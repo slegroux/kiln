@@ -53,10 +53,7 @@ float sd_ellipse(vec2 p, vec2 ab, out vec2 g) {
     ab = max(abs(ab), vec2(1e-4));
     vec2 sp = side(p);
     p = abs(p);
-    if (abs(ab.x - ab.y) < 1e-4 * max(ab.x, ab.y)) {
-        g = sp * safe_normalize(p, vec2(1.0, 0.0));
-        return length(p) - 0.5 * (ab.x + ab.y);  // a circle: exact, and no 0 / 0 at its centre
-    }
+    // For a circle e is 0 and the first step lands on the exact closest point.
     vec2 t = vec2(0.70710678);
     vec2 e_k = (ab.x * ab.x - ab.y * ab.y) * vec2(1.0 / ab.x, -1.0 / ab.y);
     for (int i = 0; i < 4; i++) {
@@ -64,7 +61,7 @@ float sd_ellipse(vec2 p, vec2 ab, out vec2 g) {
         float r = length(ab * t - e);
         vec2 q = p - e;
         t = clamp((q * (r / max(length(q), 1e-12)) + e) / ab, 0.0, 1.0);
-        float len = length(t);
+        float len = length(t);  // 0 only at the centre: pick the nearer vertex
         t = len > 1e-12 ? t / len : (ab.x < ab.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     }
     g = sp * normalize(t / ab);  // the outline's normal at the closest point

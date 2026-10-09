@@ -371,15 +371,16 @@ def _ellipse_coverage(cx, cy, rx, ry, size, ss=8):
     return inside.reshape(h, ss, w, ss).mean(axis=(1, 3))
 
 
-def test_ellipse_centre_pixel_is_filled_when_taller_than_wide():
+@pytest.mark.parametrize("w,h", [(20, 40), (40, 20), (30, 30), (30.0005, 30)])
+def test_ellipse_centre_pixel_is_filled(w, h):
     # The pixel centre lands exactly on the ellipse centre (p == 0).
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_ellipse(32.5, 32.5, 20, 40)
+        kiln.draw_ellipse(32.5, 32.5, w, h)
 
     pixels = render(draw, size=(65, 65))
     assert pixels[32, 32, 0] >= 250
-    ref = _ellipse_coverage(32.5, 32.5, 10, 20, (65, 65))
+    ref = _ellipse_coverage(32.5, 32.5, w / 2, h / 2, (65, 65))
     assert np.abs(red(pixels) - ref).max() < 0.1
 
 
@@ -412,7 +413,7 @@ def test_ellipse_50_to_1_area():
     assert cov.sum() == pytest.approx(np.pi * rx * ry, rel=0.03)
 
 
-@pytest.mark.parametrize("ratio", [1 + 1e-5, 1 + 1e-4, 1 + 1e-3, 1 + 5e-3, 1 + 1e-2])
+@pytest.mark.parametrize("ratio", [1.0, 1 + 1e-5, 1 + 1e-4, 1 + 1e-3, 1 + 5e-3, 1 + 1e-2])
 @pytest.mark.parametrize("offset", [(0.0, 0.0), (0.5, 0.5), (0.25, 0.7)])
 def test_near_circle_ellipse_matches_reference(ratio, offset):
     cx, cy, ry = 64 + offset[0], 64 + offset[1], 50.0
