@@ -110,5 +110,18 @@ website:
       - reference/set_vertical_sync.qmd
       - reference/exit.qmd
       section: Time and window
+    - contents:
+      - reference/begin_shape.qmd
+      - reference/end_shape.qmd
+      - reference/vertex.qmd
+      - reference/vertices.qmd
+      - reference/curve_vertex.qmd
+      - reference/bezier_vertex.qmd
+      - reference/next_contour.qmd
+      - reference/draw_bezier.qmd
+      - reference/draw_curve.qmd
+      - reference/set_poly_mode.qmd
+      - reference/PolyWindingMode.qmd
+      section: Custom shapes
     id: reference
   - id: dummy-sidebar

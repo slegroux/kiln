@@ -29,6 +29,8 @@ website:
             href: tutorials/noise-and-randomness.qmd
           - text: Interaction
             href: tutorials/interaction.qmd
+          - text: Custom shapes
+            href: tutorials/custom-shapes.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -171,3 +173,17 @@ quartodoc:
         - toggle_fullscreen
         - set_vertical_sync
         - exit
+    - title: Custom shapes
+      desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
+      contents:
+        - begin_shape
+        - end_shape
+        - vertex
+        - vertices
+        - curve_vertex
+        - bezier_vertex
+        - next_contour
+        - draw_bezier
+        - draw_curve
+        - set_poly_mode
+        - PolyWindingMode
