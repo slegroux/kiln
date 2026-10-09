@@ -1,6 +1,6 @@
 """Drawing style: colour, fill, line width and blend mode."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 
 
@@ -44,7 +44,10 @@ class RectMode(IntEnum):
 class Style:
     """The current drawing style. Equivalent to ofStyle.
 
-    Private for now: push_style/pop_style will define its public role.
+    ``get_style`` returns a copy and ``set_style`` applies one, so a style can
+    be kept, compared and restored. A style is plain data: edit a copy's
+    fields, then ``set_style`` it. ``push_style`` and ``pop_style`` save and
+    restore every field, so a new field needs no change there.
 
     Attributes:
         color: Draw colour as four floats in [0, 1] (r, g, b, a), not clamped.
@@ -61,3 +64,7 @@ class Style:
     line_width: float = 1.0
     rect_mode: RectMode = RectMode.CORNER
     blend_mode: BlendMode = BlendMode.ALPHA
+
+    def copy(self) -> "Style":
+        """Returns an independent copy with every field."""
+        return replace(self)

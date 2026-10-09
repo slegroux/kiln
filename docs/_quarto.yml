@@ -25,6 +25,8 @@ website:
             href: tutorials/noise-and-randomness.qmd
           - text: Color
             href: tutorials/color.qmd
+          - text: Transforms
+            href: tutorials/transforms.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -77,10 +79,32 @@ quartodoc:
         - get_rect_mode
         - set_circle_resolution
         - set_curve_resolution
+    - title: Transforms
+      desc: Moving, turning and scaling the coordinate system.
+      contents:
+        - push_matrix
+        - pop_matrix
+        - translate
+        - rotate_deg
+        - rotate_rad
+        - rotate_z_deg
+        - rotate_z_rad
+        - scale
+        - load_identity_matrix
+        - get_current_matrix
+        - mult_matrix
+        - load_matrix
+    - title: Style stack
+      contents:
+        - push_style
+        - pop_style
+        - get_style
+        - set_style
     - title: Style types
       contents:
         - BlendMode
         - RectMode
+        - Style
     - title: Testing
       contents:
         - name: testing.render_frames

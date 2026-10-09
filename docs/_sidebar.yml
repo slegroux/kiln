@@ -27,8 +27,29 @@ website:
       - reference/set_curve_resolution.qmd
       section: Drawing
     - contents:
+      - reference/push_matrix.qmd
+      - reference/pop_matrix.qmd
+      - reference/translate.qmd
+      - reference/rotate_deg.qmd
+      - reference/rotate_rad.qmd
+      - reference/rotate_z_deg.qmd
+      - reference/rotate_z_rad.qmd
+      - reference/scale.qmd
+      - reference/load_identity_matrix.qmd
+      - reference/get_current_matrix.qmd
+      - reference/mult_matrix.qmd
+      - reference/load_matrix.qmd
+      section: Transforms
+    - contents:
+      - reference/push_style.qmd
+      - reference/pop_style.qmd
+      - reference/get_style.qmd
+      - reference/set_style.qmd
+      section: Style stack
+    - contents:
       - reference/BlendMode.qmd
       - reference/RectMode.qmd
+      - reference/Style.qmd
       section: Style types
     - contents:
       - reference/testing.render_frames.qmd

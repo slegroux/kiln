@@ -1,0 +1,335 @@
+"""Transforms and the style stack, end to end through the renderer (circles only)."""
+
+import warnings
+
+import numpy as np
+import pytest
+
+import kiln
+from kiln import _state
+from kiln.testing import render_frames
+
+RED = (255, 0, 0)
+BLACK = (0, 0, 0)
+
+
+class Sketch(kiln.App):
+    def __init__(self, fn):
+        self.fn = fn
+
+    def draw(self):
+        kiln.background(0)
+        self.fn()
+
+
+def render(fn, size=(128, 128), frames=1):
+    return render_frames(Sketch(fn), frames=frames, size=size)
+
+
+def px(img, x, y):
+    return tuple(int(v) for v in img[y, x, :3])
+
+
+def test_translate():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.translate(40, 70)
+        kiln.draw_circle(10, 0, 5)
+
+    img = render(draw)
+    assert px(img, 50, 70) == RED
+    assert px(img, 10, 0) == BLACK
+
+
+def test_translate_ignores_z():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.translate(40, 70, 999)
+        kiln.draw_circle(0, 0, 5)
+
+    assert px(render(draw), 40, 70) == RED
+
+
+def test_rotate_deg_90_lands_below_origin():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.translate(64, 30)
+        kiln.rotate_deg(90)
+        kiln.draw_circle(50, 0, 6)
+
+    img = render(draw)
+    assert px(img, 64, 80) == RED  # below the origin: clockwise on screen
+    assert px(img, 114, 30) == BLACK  # not where it would be unrotated
+
+
+@pytest.mark.parametrize("rotate", ["rotate_rad", "rotate_z_rad"])
+def test_rotate_rad_and_alias(rotate):
+    def draw():
+        kiln.set_color(*RED)
+        kiln.translate(64, 30)
+        getattr(kiln, rotate)(np.pi / 2)
+        kiln.draw_circle(50, 0, 6)
+
+    assert px(render(draw), 64, 80) == RED
+
+
+def test_rotate_z_deg_alias_negative_is_counterclockwise():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.translate(64, 90)
+        kiln.rotate_z_deg(-90)
+        kiln.draw_circle(50, 0, 6)
+
+    assert px(render(draw), 64, 40) == RED  # above the origin
+
+
+def test_scale_uniform_and_non_uniform():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.push_matrix()
+        kiln.scale(2)
+        kiln.draw_circle(20, 20, 5)  # centre (40, 40), radius 10
+        kiln.pop_matrix()
+        kiln.translate(0, 64)
+        kiln.scale(3, 1)
+        kiln.draw_circle(20, 30, 5)  # centre (60, 94), 15 wide and 5 high
+
+    img = render(draw)
+    assert px(img, 40, 40) == RED
+    assert px(img, 40 + 8, 40) == RED and px(img, 40, 40 - 8) == RED
+    assert px(img, 40 + 12, 40) == BLACK
+    assert px(img, 60 + 12, 94) == RED  # stretched along x
+    assert px(img, 60, 94 + 8) == BLACK  # not along y
+
+
+def test_nested_push_pop():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.push_matrix()
+        kiln.translate(30, 0)
+        kiln.push_matrix()
+        kiln.translate(0, 40)
+        kiln.draw_circle(0, 0, 5)  # (30, 40)
+        kiln.pop_matrix()
+        kiln.draw_circle(0, 10, 5)  # (30, 10)
+        kiln.pop_matrix()
+        kiln.draw_circle(100, 100, 5)  # back to the identity
+
+    img = render(draw)
+    assert px(img, 30, 40) == RED
+    assert px(img, 30, 10) == RED
+    assert px(img, 100, 100) == RED
+
+
+def test_pop_restores_matrix():
+    seen = []
+
+    def draw():
+        kiln.push_matrix()
+        kiln.translate(10, 20)
+        kiln.rotate_deg(33)
+        kiln.scale(2, 3)
+        kiln.pop_matrix()
+        seen.append(_state.renderer.matrix)
+
+    render(draw)
+    assert seen == [(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)]
+
+
+def test_matrix_resets_each_frame():
+    seen = []
+
+    class A(kiln.App):
+        def draw(self):
+            seen.append(_state.renderer.matrix)
+            kiln.translate(5, 5)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        render_frames(A(), frames=3, size=(32, 32))
+    assert seen == [(1.0, 0.0, 0.0, 1.0, 0.0, 0.0)] * 3
+
+
+def test_get_load_mult_matrix():
+    out = {}
+
+    def draw():
+        kiln.translate(10, 20)
+        kiln.rotate_deg(90)
+        out["m"] = kiln.get_current_matrix()
+        kiln.load_identity_matrix()
+        out["ident"] = kiln.get_current_matrix()
+        kiln.load_matrix(out["m"])
+        out["loaded"] = kiln.get_current_matrix()
+        kiln.load_matrix(out["m"][:2])  # 2x3 accepted
+        kiln.mult_matrix(out["m"])
+        out["multiplied"] = kiln.get_current_matrix()
+
+    render(draw)
+    m = out["m"]
+    assert m.shape == (3, 3)
+    assert np.allclose(m @ [50, 0, 1], [10, 70, 1])
+    assert np.allclose(out["ident"], np.eye(3))
+    assert np.allclose(out["loaded"], m)
+    assert np.allclose(out["multiplied"], m @ m)
+
+
+def test_get_current_matrix_is_a_copy():
+    def draw():
+        kiln.get_current_matrix()[0, 2] = 99
+        assert kiln.get_current_matrix()[0, 2] == 0
+
+    render(draw)
+
+
+def test_underflow_raises():
+    def draw():
+        with pytest.raises(RuntimeError, match="push_matrix"):
+            kiln.pop_matrix()
+        with pytest.raises(RuntimeError, match="push_style"):
+            kiln.pop_style()
+
+    render(draw)
+
+
+def test_unbalanced_push_warns_once():
+    class A(kiln.App):
+        def draw(self):
+            kiln.push_matrix()
+
+    with pytest.warns(RuntimeWarning, match="unpopped push_matrix") as caught:
+        render_frames(A(), frames=3, size=(32, 32))
+    assert len(caught) == 1
+
+
+def test_balanced_frames_do_not_warn():
+    def draw():
+        kiln.push_matrix()
+        kiln.push_style()
+        kiln.pop_style()
+        kiln.pop_matrix()
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        render(draw)
+
+
+def test_pop_style_restores_colour_fill_width_blend():
+    seen = []
+
+    def draw():
+        kiln.set_color(10, 20, 30, 40)
+        kiln.no_fill()
+        kiln.set_line_width(3)
+        kiln.enable_blend_mode(kiln.BlendMode.SCREEN)
+        kiln.push_style()
+        kiln.set_color(RED)
+        kiln.fill()
+        kiln.set_line_width(9)
+        kiln.disable_blend_mode()
+        kiln.pop_style()
+        s = kiln.get_style()
+        seen.append((s.color, s.fill, s.line_width, s.blend_mode))
+
+    render(draw)
+    color = tuple(c / 255 for c in (10, 20, 30, 40))
+    assert seen == [(pytest.approx(color), False, 3.0, kiln.BlendMode.SCREEN)]
+
+
+def test_pop_style_restores_colour_in_pixels():
+    def draw():
+        kiln.set_color(0, 0, 255)
+        kiln.push_style()
+        kiln.set_color(*RED)
+        kiln.draw_circle(30, 64, 10)
+        kiln.pop_style()
+        kiln.draw_circle(90, 64, 10)
+
+    img = render(draw)
+    assert px(img, 30, 64) == RED
+    assert px(img, 90, 64) == (0, 0, 255)
+
+
+def test_pop_style_breaks_blend_segment():
+    """After pop_style the second circle is alpha-blended, not additive."""
+
+    def draw():
+        kiln.set_color(100, 0, 0)
+        kiln.draw_circle(40, 64, 20)
+        kiln.draw_circle(40, 64, 20)  # alpha over a different red: just 100
+        kiln.push_style()
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.draw_circle(88, 64, 20)
+        kiln.draw_circle(88, 64, 20)  # additive: 200
+        kiln.pop_style()
+        kiln.draw_circle(88, 64, 10)  # alpha again: replaces with 100
+
+    img = render(draw)
+    assert px(img, 40, 64) == (100, 0, 0)
+    assert px(img, 88 + 15, 64) == (200, 0, 0)  # outside the small circle: still additive
+    assert px(img, 88, 64) == (100, 0, 0)  # not 300: not additive
+
+
+def test_set_style_applies_a_copy():
+    seen = []
+
+    def draw():
+        s = kiln.get_style()
+        s.color = (1.0, 0.0, 0.0, 1.0)
+        assert kiln.get_style().color == (1.0, 1.0, 1.0, 1.0)
+        s.blend_mode = kiln.BlendMode.ADD
+        kiln.set_style(s)
+        s.color = (0.0, 0.0, 0.0, 1.0)  # later edits do not leak in
+        seen.append(kiln.get_style())
+
+    render(draw)
+    assert seen[0].color == (1.0, 0.0, 0.0, 1.0) and seen[0].blend_mode == kiln.BlendMode.ADD
+
+
+def test_set_style_breaks_blend_segment():
+    def draw():
+        kiln.set_color(100, 0, 0)
+        s = kiln.get_style()
+        s.blend_mode = kiln.BlendMode.ADD
+        kiln.set_style(s)
+        kiln.draw_circle(64, 64, 20)
+        kiln.draw_circle(64, 64, 20)
+        kiln.set_style(kiln.Style(color=(100 / 255, 0.0, 0.0, 1.0)))
+        kiln.draw_circle(64, 64, 8)
+
+    img = render(draw)
+    assert px(img, 64 + 15, 64) == (200, 0, 0)
+    assert px(img, 64, 64) == (100, 0, 0)
+
+
+def test_stroke_width_is_constant_under_scale():
+    """scale(4) with a 2 point outline gives a ~2 px ring, not ~8 px."""
+
+    def draw():
+        kiln.set_color(255)
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        kiln.scale(4)
+        kiln.draw_circle(16, 16, 8)  # centre (64, 64), radius 32
+
+    img = render(draw)
+    row = img[64, :, 0].astype(float) / 255
+    coverage = row[64 + 32 - 6 : 64 + 32 + 7].sum()  # across the right edge
+    assert coverage == pytest.approx(2.0, abs=0.25)
+    assert row[64 + 32] >= 0.98 and row[64 + 32 - 3] == 0 and row[64 + 32 + 3] == 0
+
+
+def test_orbit_positions_with_push_pop():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.translate(64, 64)
+        for i in range(4):
+            kiln.push_matrix()
+            kiln.rotate_deg(90 * i)
+            kiln.translate(40, 0)
+            kiln.draw_circle(0, 0, 5)
+            kiln.pop_matrix()
+
+    img = render(draw)
+    for x, y in [(104, 64), (64, 104), (24, 64), (64, 24)]:
+        assert px(img, x, y) == RED

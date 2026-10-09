@@ -82,11 +82,13 @@ anti-aliasing coverage weights every blend mode (see ``_BLEND``).
 does, and thresholds coverage at 0.5 instead of writing partial alpha.
 """
 
+import warnings
 from array import array
 from pathlib import Path
 
 import numpy as np
 
+from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.style import BlendMode, Style
 
 _INV255 = 1.0 / 255.0
@@ -94,7 +96,6 @@ _INV255 = 1.0 / 255.0
 # openFrameworks' default background, ofColor(60).
 DEFAULT_BACKGROUND = (60 * _INV255, 60 * _INV255, 60 * _INV255, 1.0)
 
-IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
 
 # Batches a segment can belong to. The mesh batch (item 7) becomes MESH = 2: its
 # pre-transformed triangles go into one vertex buffer written once per frame in
@@ -200,6 +201,8 @@ class Renderer2D:
         style: The current style. Change its blend mode only through
             ``set_blend_mode`` or ``restore_style``.
         matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
+        matrix_stack: Matrices saved by push_matrix and not yet popped.
+        style_stack: Styles saved by push_style and not yet popped.
         instances: This frame's SDF instance records.
         segments: This frame's draw segments, in order.
         open_batch: The batch of the last segment, or None when the next draw
@@ -212,6 +215,9 @@ class Renderer2D:
         self.background_auto = True
         self.style = Style()
         self.matrix = IDENTITY
+        self.matrix_stack = []
+        self.style_stack = []
+        self._warned_unbalanced = False
         self.instances = array("f")
         self.segments = []
         self.open_batch = None
@@ -371,6 +377,8 @@ class Renderer2D:
     def begin_frame(self) -> None:
         """Starts a frame: resets the transform and batches, schedules the automatic clear."""
         self.matrix = IDENTITY
+        self.matrix_stack.clear()
+        self.style_stack.clear()
         self._discard_batches()
         if self.background_auto:
             self._clear_pending = True
@@ -380,7 +388,17 @@ class Renderer2D:
 
         Each batch is uploaded once; each segment is then one draw over its
         range of the batch (``u_base`` and ``instance_count`` for SDF records).
+        Warns once if the frame left a push_matrix or push_style unpopped.
         """
+        if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
+            self._warned_unbalanced = True
+            warnings.warn(
+                f"Frame ended with {len(self.matrix_stack)} unpopped push_matrix and "
+                f"{len(self.style_stack)} unpopped push_style calls; every push needs a pop "
+                "in the same frame. (Warned once.)",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         if self._clear_pending:
             self.target.clear_value = self.bg_color
             self.target.clear()
