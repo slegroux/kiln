@@ -7,20 +7,23 @@ The module is the namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and
 from kiln.app import App, run
 from kiln.graphics import (
     background,
+    disable_blend_mode,
     draw_circle,
+    enable_blend_mode,
     fill,
     no_fill,
     set_color,
     set_line_width,
 )
-from kiln.graphics.style import BlendMode, Style
+from kiln.graphics.style import BlendMode
 
 __all__ = [
     "App",
     "BlendMode",
-    "Style",
     "background",
+    "disable_blend_mode",
     "draw_circle",
+    "enable_blend_mode",
     "fill",
     "no_fill",
     "run",

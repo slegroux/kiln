@@ -4,6 +4,7 @@ import pytest
 
 import kiln
 from kiln import _state
+from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_CIRCLE, SDF, STROKE_FILL
 from kiln.graphics.style import BlendMode
 from kiln.testing import render_frames
 
@@ -119,25 +120,22 @@ def test_batch_grows_past_initial_capacity():
 
 def test_segments_keep_order_across_blend_modes():
     def draw():
-        renderer = _state.renderer
         kiln.set_color(*RED)
         kiln.draw_circle(40, 64, 20)
-        renderer.style.blend_mode = BlendMode.DISABLED
-        renderer.open_batch = None
+        kiln.disable_blend_mode()
         kiln.set_color(0, 255, 0, 128)
         kiln.draw_circle(88, 64, 20)
-        renderer.style.blend_mode = BlendMode.ALPHA
-        renderer.open_batch = None
+        kiln.enable_blend_mode(BlendMode.ALPHA)
         kiln.set_color(0, 0, 255)
         kiln.draw_circle(40, 64, 10)
-        segments.extend(tuple(seg[:3]) for seg in renderer.segments)
+        segments.extend(tuple(seg[:3]) for seg in _state.renderer.segments)
 
     segments = []
     pixels = render(draw)
     assert segments == [
-        (1, BlendMode.ALPHA, 0),
-        (1, BlendMode.DISABLED, 1),
-        (1, BlendMode.ALPHA, 2),
+        (SDF, BlendMode.ALPHA, 0),
+        (SDF, BlendMode.DISABLED, 1),
+        (SDF, BlendMode.ALPHA, 2),
     ]
     assert rgb(pixels, 40, 64) == (0, 0, 255)
     assert rgb(pixels, 40 + 15, 64) == RED
@@ -189,7 +187,48 @@ def test_circle_record_layout():
 
     records = []
     render(draw)
-    assert records == [[1, 0, 0, 1, 0, 0, 10, 20, 5, 0, 1, 0, 0, 1, 0, 3]]
+    assert records == [
+        [1, 0, 0, 1, 0, 0, 10, 20, 5, 0, 0, 0, 0, 0, 1, 0, 0, 1, KIND_CIRCLE, 3],
+    ]
+
+
+def test_filled_record_marks_fill_with_negative_stroke():
+    def draw():
+        kiln.draw_circle(10, 20, 5)
+        records.append(list(_state.renderer.instances))
+
+    records = []
+    render(draw)
+    assert len(records[0]) == FLOATS_PER_INSTANCE
+    assert records[0][-1] == STROKE_FILL
+
+
+def test_orientation_origin_top_left_y_down():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.draw_circle(24, 16, 6)  # near the top-left corner
+
+    pixels = render(draw, size=(128, 96))
+    assert rgb(pixels, 24, 16) == RED
+    assert rgb(pixels, 24, 96 - 1 - 16) == BG  # not flipped vertically
+    assert rgb(pixels, 128 - 1 - 24, 16) == BG  # not flipped horizontally
+    assert rgb(pixels, 16, 24) == BG  # not transposed
+
+
+def test_alpha_blending_keeps_target_opaque():
+    def draw():
+        kiln.set_color(255, 0, 0, 100)
+        kiln.draw_circle(64, 64, 30)
+        kiln.set_color(0, 0, 255, 60)
+        kiln.draw_circle(64, 64, 20)
+
+    pixels = render(draw)
+    assert (pixels[..., 3] == 255).all()  # centre, AA edges and background alike
+    r, g, b = rgb(pixels, 64, 64)
+    # Blue at alpha 60 over red at alpha 100 over black.
+    assert abs(r - round(100 * (1 - 60 / 255))) <= 1
+    assert g == 0
+    assert abs(b - 60) <= 1
 
 
 def test_drawing_outside_app_raises():

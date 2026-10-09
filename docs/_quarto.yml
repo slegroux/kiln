@@ -58,11 +58,12 @@ quartodoc:
         - fill
         - no_fill
         - set_line_width
+        - enable_blend_mode
+        - disable_blend_mode
         - draw_circle
     - title: Style types
       contents:
         - BlendMode
-        - Style
     - title: Testing
       contents:
         - name: testing.render_frames
