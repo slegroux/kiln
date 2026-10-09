@@ -22,5 +22,47 @@ website:
     - contents:
       - reference/testing.render_frames.qmd
       section: Testing
+    - contents:
+      - reference/Color.qmd
+      - reference/set_hex_color.qmd
+      section: Color
+    - contents:
+      - reference/random.qmd
+      - reference/random_uniform.qmd
+      - reference/random_gaussian.qmd
+      - reference/seed_random.qmd
+      - reference/noise.qmd
+      - reference/signed_noise.qmd
+      - reference/map.qmd
+      - reference/clamp.qmd
+      - reference/lerp.qmd
+      - reference/dist.qmd
+      - reference/dist_squared.qmd
+      - reference/deg_to_rad.qmd
+      - reference/rad_to_deg.qmd
+      - reference/wrap.qmd
+      - reference/normalize.qmd
+      - reference/in_range.qmd
+      - reference/sign.qmd
+      - reference/is_power_of_two.qmd
+      - reference/next_pow2.qmd
+      section: Math
+    - contents:
+      - reference/get_elapsed_time.qmd
+      - reference/get_elapsed_time_millis.qmd
+      - reference/reset_elapsed_time_counter.qmd
+      - reference/get_frame_num.qmd
+      - reference/get_frame_rate.qmd
+      - reference/set_frame_rate.qmd
+      - reference/get_last_frame_time.qmd
+      - reference/get_width.qmd
+      - reference/get_height.qmd
+      - reference/get_window_size.qmd
+      - reference/set_window_title.qmd
+      - reference/set_fullscreen.qmd
+      - reference/toggle_fullscreen.qmd
+      - reference/set_vertical_sync.qmd
+      - reference/exit.qmd
+      section: Time and window
     id: reference
   - id: dummy-sidebar
