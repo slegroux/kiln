@@ -21,12 +21,14 @@ website:
             href: tutorials/index.qmd
           - text: Shapes
             href: tutorials/shapes.qmd
-          - text: Noise and randomness
-            href: tutorials/noise-and-randomness.qmd
           - text: Color
             href: tutorials/color.qmd
           - text: Transforms
             href: tutorials/transforms.qmd
+          - text: Noise and randomness
+            href: tutorials/noise-and-randomness.qmd
+          - text: Interaction
+            href: tutorials/interaction.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -100,6 +102,21 @@ quartodoc:
         - pop_style
         - get_style
         - set_style
+    - title: Events
+      desc: Keys, mouse and files, and the polling functions.
+      contents:
+        - Key
+        - MouseButton
+        - KeyEvent
+        - MouseEvent
+        - DragInfo
+        - get_mouse_x
+        - get_mouse_y
+        - get_previous_mouse_x
+        - get_previous_mouse_y
+        - get_mouse_pressed
+        - get_key_pressed
+        - set_escape_quits_app
     - title: Style types
       contents:
         - BlendMode

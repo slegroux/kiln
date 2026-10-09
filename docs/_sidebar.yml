@@ -47,6 +47,20 @@ website:
       - reference/set_style.qmd
       section: Style stack
     - contents:
+      - reference/Key.qmd
+      - reference/MouseButton.qmd
+      - reference/KeyEvent.qmd
+      - reference/MouseEvent.qmd
+      - reference/DragInfo.qmd
+      - reference/get_mouse_x.qmd
+      - reference/get_mouse_y.qmd
+      - reference/get_previous_mouse_x.qmd
+      - reference/get_previous_mouse_y.qmd
+      - reference/get_mouse_pressed.qmd
+      - reference/get_key_pressed.qmd
+      - reference/set_escape_quits_app.qmd
+      section: Events
+    - contents:
       - reference/BlendMode.qmd
       - reference/RectMode.qmd
       - reference/Style.qmd

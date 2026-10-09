@@ -1,5 +1,6 @@
 """The App base class and the run() entry point."""
 
+from kiln.events import DragInfo, KeyEvent, MouseEvent
 from kiln.window import GlfwWindow
 
 
@@ -39,6 +40,30 @@ class App:
         Args:
             key: The key code.
         """
+
+    def key_pressed_event(self, event: KeyEvent) -> None:
+        """Called with the full record of a key press.
+
+        Equivalent to ofBaseApp::keyPressed(ofKeyEventArgs&).
+
+        Override it to see modifiers and scancodes. The default calls ``key_pressed(event.key)``.
+
+        Args:
+            event: The key event.
+        """
+        self.key_pressed(event.key)
+
+    def key_released_event(self, event: KeyEvent) -> None:
+        """Called with the full record of a key release.
+
+        Equivalent to ofBaseApp::keyReleased(ofKeyEventArgs&).
+
+        The default calls ``key_released(event.key)``.
+
+        Args:
+            event: The key event.
+        """
+        self.key_released(event.key)
 
     def key_released(self, key: int) -> None:
         """Called when a key is released. Equivalent to ofBaseApp::keyReleased.
@@ -92,6 +117,66 @@ class App:
             scroll_y: Vertical scroll amount.
         """
 
+    def mouse_moved_event(self, event: MouseEvent) -> None:
+        """Called with the full record of a mouse move.
+
+        Equivalent to ofBaseApp::mouseMoved(ofMouseEventArgs&).
+
+        The default calls ``mouse_moved(event.x, event.y)``.
+
+        Args:
+            event: The mouse event.
+        """
+        self.mouse_moved(event.x, event.y)
+
+    def mouse_dragged_event(self, event: MouseEvent) -> None:
+        """Called with the full record of a drag.
+
+        Equivalent to ofBaseApp::mouseDragged(ofMouseEventArgs&).
+
+        The default calls ``mouse_dragged(event.x, event.y, event.button)``.
+
+        Args:
+            event: The mouse event.
+        """
+        self.mouse_dragged(event.x, event.y, event.button)
+
+    def mouse_pressed_event(self, event: MouseEvent) -> None:
+        """Called with the full record of a press.
+
+        Equivalent to ofBaseApp::mousePressed(ofMouseEventArgs&).
+
+        The default calls ``mouse_pressed(event.x, event.y, event.button)``.
+
+        Args:
+            event: The mouse event.
+        """
+        self.mouse_pressed(event.x, event.y, event.button)
+
+    def mouse_released_event(self, event: MouseEvent) -> None:
+        """Called with the full record of a release.
+
+        Equivalent to ofBaseApp::mouseReleased(ofMouseEventArgs&).
+
+        The default calls ``mouse_released(event.x, event.y, event.button)``.
+
+        Args:
+            event: The mouse event.
+        """
+        self.mouse_released(event.x, event.y, event.button)
+
+    def mouse_scrolled_event(self, event: MouseEvent) -> None:
+        """Called with the full record of a scroll.
+
+        Equivalent to ofBaseApp::mouseScrolled(ofMouseEventArgs&).
+
+        The default calls ``mouse_scrolled(event.x, event.y, event.scroll_x, event.scroll_y)``.
+
+        Args:
+            event: The mouse event.
+        """
+        self.mouse_scrolled(event.x, event.y, event.scroll_x, event.scroll_y)
+
     def mouse_entered(self, x: float, y: float) -> None:
         """Called when the mouse enters the window. Equivalent to ofBaseApp::mouseEntered.
 
@@ -116,11 +201,11 @@ class App:
             h: New window height in points.
         """
 
-    def drag_event(self, info: object) -> None:
+    def drag_event(self, info: DragInfo) -> None:
         """Called when files are dropped on the window. Equivalent to ofBaseApp::dragEvent.
 
         Args:
-            info: The dropped files and drop position.
+            info: The dropped file paths and drop position.
         """
 
 
