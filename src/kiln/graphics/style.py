@@ -1,4 +1,4 @@
-"""Drawing style: colour, fill, line width and blend mode."""
+"""Drawing style: colour, fill, line width, blend mode and custom-shape settings."""
 
 from dataclasses import dataclass, replace
 from enum import IntEnum
@@ -40,6 +40,34 @@ class RectMode(IntEnum):
     CENTER = 1
 
 
+class PolyWindingMode(IntEnum):
+    """Which parts of a custom shape are filled. Equivalent to ofPolyWindingMode.
+
+    Values match openFrameworks' OF_POLY_WINDING_* constants. The winding
+    number of a point counts how many times the shape's contours go around
+    it, with the direction that gives the whole shape a positive area counted
+    as positive (so a single contour is +1 whichever way it is drawn). A point
+    is filled when its winding number ``w`` is:
+
+    - ``ODD``: odd, the default. Inner contours make holes and the centre of
+      a self-crossing star is empty.
+    - ``NONZERO``: not zero. Overlaps and the star's centre are filled.
+    - ``POSITIVE``: above zero.
+    - ``NEGATIVE``: below zero (a contour drawn against the shape's main
+      direction).
+    - ``ABS_GEQ_TWO``: two or more in absolute value, i.e. only where
+      contours overlap.
+
+    All five are exact, for overlapping and self-crossing contours too.
+    """
+
+    ODD = 0
+    NONZERO = 1
+    POSITIVE = 2
+    NEGATIVE = 3
+    ABS_GEQ_TWO = 4
+
+
 @dataclass(slots=True)
 class Style:
     """The current drawing style. Equivalent to ofStyle.
@@ -57,6 +85,8 @@ class Style:
         blend_mode: How shapes blend with the target. Change it only through
             Renderer2D.set_blend_mode or Renderer2D.restore_style, which keep
             draw segments in order.
+        poly_mode: The winding rule that fills custom shapes.
+        curve_resolution: Points per curve_vertex stretch and per bezier (>= 1).
     """
 
     color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
@@ -64,6 +94,8 @@ class Style:
     line_width: float = 1.0
     rect_mode: RectMode = RectMode.CORNER
     blend_mode: BlendMode = BlendMode.ALPHA
+    poly_mode: PolyWindingMode = PolyWindingMode.ODD
+    curve_resolution: int = 20
 
     def copy(self) -> "Style":
         """Returns an independent copy with every field."""

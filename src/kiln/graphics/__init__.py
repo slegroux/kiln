@@ -21,6 +21,18 @@ from kiln.graphics.renderer import (
     SDF,
     STROKE_FILL,
 )
+from kiln.graphics.shape import (
+    begin_shape,
+    bezier_vertex,
+    curve_vertex,
+    draw_bezier,
+    draw_curve,
+    end_shape,
+    next_contour,
+    set_poly_mode,
+    vertex,
+    vertices,
+)
 from kiln.graphics.style import BlendMode, RectMode, Style
 
 _INV255 = 1.0 / 255.0
@@ -432,14 +444,16 @@ def set_circle_resolution(n: int) -> None:
 
 
 def set_curve_resolution(n: int) -> None:
-    """Accepted for oF parity; has no effect. Equivalent to ofSetCurveResolution.
+    """Sets how many points make up each curve. Equivalent to ofSetCurveResolution.
 
-    Kiln draws rounded corners as signed distance fields, which are smooth at
-    any size, so there is no curve segment count to set.
+    Used by ``curve_vertex`` (points per stretch), ``bezier_vertex``,
+    ``draw_curve`` and ``draw_bezier``. The default is 20, as in oF. Rounded
+    rectangles are signed distance fields and are smooth whatever the value.
 
     Args:
-        n: Ignored.
+        n: Points per curve, at least 1 (smaller values are raised to 1).
     """
+    _state.renderer.style.curve_resolution = max(int(n), 1)
 
 
 def push_matrix() -> None:
@@ -626,8 +640,13 @@ def set_style(style: Style) -> None:
 
 __all__ = [
     "background",
+    "begin_shape",
+    "bezier_vertex",
+    "curve_vertex",
     "disable_blend_mode",
+    "draw_bezier",
     "draw_circle",
+    "draw_curve",
     "draw_ellipse",
     "draw_line",
     "draw_rect_rounded",
@@ -635,6 +654,7 @@ __all__ = [
     "draw_rectangle",
     "draw_triangle",
     "enable_blend_mode",
+    "end_shape",
     "fill",
     "get_current_matrix",
     "get_rect_mode",
@@ -642,6 +662,7 @@ __all__ = [
     "load_identity_matrix",
     "load_matrix",
     "mult_matrix",
+    "next_contour",
     "no_fill",
     "pop_matrix",
     "pop_style",
@@ -657,7 +678,10 @@ __all__ = [
     "set_curve_resolution",
     "set_hex_color",
     "set_line_width",
+    "set_poly_mode",
     "set_rect_mode",
     "set_style",
     "translate",
+    "vertex",
+    "vertices",
 ]
