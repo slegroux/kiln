@@ -35,25 +35,52 @@ frame_rate = 0.0
 last_frame_time = 0.0
 # Target frames per second enforced by the frame limiter; 0 means unlimited.
 target_fps = 0.0
+# Absolute perf_counter time the current frame should end by; 0 means "anchor
+# it at the next frame end". Set back to 0 whenever target_fps changes.
+next_deadline = 0.0
+# Whether ESC closes the window; kept here so it can be set before the window exists.
+escape_quits = True
 
 
 def start_run() -> None:
     """Zeroes the clock and the frame counters when a window starts running an App."""
-    global start_time, frame_start, frame_num, frame_rate, last_frame_time
+    global start_time, frame_start, frame_num, frame_rate, last_frame_time, next_deadline
     start_time = frame_start = time.perf_counter()
     frame_num = 0
     frame_rate = 0.0
     last_frame_time = 0.0
+    next_deadline = 0.0
+
+
+def restart_frame_clock() -> None:
+    """Starts timing the next frame from now.
+
+    Called after ``setup`` and after a minimised stretch, so neither is counted
+    as part of a frame's duration. ``start_time`` is left alone.
+    """
+    global frame_start, next_deadline
+    frame_start = time.perf_counter()
+    next_deadline = 0.0
 
 
 def finish_frame() -> None:
     """Ends a frame: sleeps to hold ``target_fps``, then updates the frame counters."""
-    global frame_start, frame_num, frame_rate, last_frame_time
+    global frame_start, frame_num, frame_rate, last_frame_time, next_deadline
+    now = time.perf_counter()
     if target_fps > 0:
-        remaining = frame_start + 1.0 / target_fps - time.perf_counter()
+        period = 1.0 / target_fps
+        if next_deadline == 0.0:
+            next_deadline = frame_start + period
+        remaining = next_deadline - now
         if remaining > 0:
             time.sleep(remaining)
-    now = time.perf_counter()
+            now = time.perf_counter()
+        # An absolute deadline, so a late wake-up shortens the next sleep
+        # instead of slowing every later frame. After a stall of more than a
+        # period, start over rather than racing to catch up.
+        next_deadline += period
+        if now > next_deadline:
+            next_deadline = now + period
     last_frame_time = now - frame_start
     frame_start = now
     frame_num += 1
@@ -65,8 +92,10 @@ def finish_frame() -> None:
 
 def reset() -> None:
     """Forgets the current window, renderer and app."""
-    global renderer, window, app, target_fps
+    global renderer, window, app, target_fps, next_deadline, escape_quits
     renderer = NOT_RUNNING
     window = None
     app = None
     target_fps = 0.0
+    next_deadline = 0.0
+    escape_quits = True

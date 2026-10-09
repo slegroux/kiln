@@ -233,3 +233,12 @@ def test_bad_simulated_event_raises():
         render_frames(kiln.App(), frames=2, size=(8, 8), events=[(5, "mouse_press")])
     with pytest.raises(ValueError):
         render_frames(kiln.App(), frames=2, size=(8, 8), events=[(0, "nope")])
+
+
+def test_glfw_to_key_survives_letters_with_multi_character_upper_case(monkeypatch):
+    from kiln.events import glfw_to_key
+
+    monkeypatch.setattr(glfw, "get_key_name", lambda key, scancode: "ß")
+    assert glfw_to_key(glfw.KEY_MINUS, 0, glfw.MOD_SHIFT) == ord("ß")
+    assert glfw_to_key(glfw.KEY_MINUS, 0, glfw.MOD_CAPS_LOCK) == ord("ß")
+    assert glfw_to_key(glfw.KEY_MINUS, 0, 0) == ord("ß")

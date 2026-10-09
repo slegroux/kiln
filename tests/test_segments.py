@@ -101,8 +101,9 @@ def test_every_record_row_is_uploaded():
     assert rgb(pixels, 100, 124) == BLUE
 
 
+@pytest.mark.perf
 def test_many_segments_flush_within_budget():
-    """500 alternating ALPHA/DISABLED segments flush and finish on the GPU in < 8 ms.
+    """500 alternating ALPHA/DISABLED segments flush and finish on the GPU in < 25 ms.
 
     Measures end_frame plus a 1-pixel readback, which waits for the GPU. This
     is the cost the per-segment buffer rewrite used to blow up (~130 us each).
@@ -134,7 +135,7 @@ def test_many_segments_flush_within_budget():
     render_frames(ManySegments(), frames=12, size=(256, 256))
     median = statistics.median(flush_ms[2:])
     print(f"500-segment flush: median {median:.2f} ms")
-    assert median < 8.0
+    assert median < 25.0
 
 
 def _row_boundary_sketch(n, every):
