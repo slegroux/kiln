@@ -356,6 +356,20 @@ class Renderer2D:
     def _sdf_len(self) -> int:
         return len(self.instances) // FLOATS_PER_INSTANCE
 
+    def append_records(self, block: np.ndarray) -> None:
+        """Appends a block of SDF records to the current segment, in order.
+
+        Args:
+            block: A C-contiguous float32 array of shape (n, 20) laid out as in
+                the module docstring.
+        """
+        if len(block) == 0:
+            return
+        if self.open_batch != SDF:
+            self.open_segment(SDF)
+        # The memoryview shares the block's memory, so this is the only copy.
+        self.instances.frombytes(memoryview(block).cast("B"))
+
     def _discard_batches(self) -> None:
         del self.instances[:]
         self.segments.clear()

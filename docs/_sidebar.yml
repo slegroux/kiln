@@ -29,6 +29,10 @@ website:
       - reference/draw_rect_rounded_corners.qmd
       - reference/draw_line.qmd
       - reference/draw_triangle.qmd
+      - reference/draw_circles.qmd
+      - reference/draw_ellipses.qmd
+      - reference/draw_rectangles.qmd
+      - reference/draw_lines.qmd
       - reference/set_rect_mode.qmd
       - reference/get_rect_mode.qmd
       - reference/set_circle_resolution.qmd
