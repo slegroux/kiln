@@ -88,6 +88,7 @@ from pathlib import Path
 
 import numpy as np
 
+from kiln.graphics import bitmap_font
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.style import BlendMode, Style
 
@@ -235,6 +236,9 @@ class Renderer2D:
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
         self._sdf_frag = (_SHADER_DIR / "sdf.frag").read_text()
         self._records = ctx.image((_TEXELS_PER_ROW, 1), "rgba32float")
+        # --- glyph kind (item 10): the bitmap font atlas, created once ---
+        self._glyph_atlas = ctx.image(bitmap_font.ATLAS_SIZE, "r8unorm", bitmap_font.atlas_pixels())
+        # --- end glyph kind ---
         self._sdf_pipelines = {}
         self.resize(size, pixel_size)
         if self.target is None:
@@ -274,13 +278,18 @@ class Renderer2D:
                 "image": self._records,
                 "min_filter": "nearest",
                 "mag_filter": "nearest",
-            }
+            },
+            # glyph kind (item 10): the bitmap font atlas, sampled with texelFetch
+            {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
         ]
         base = self.ctx.pipeline(
             vertex_shader=self._sdf_vert,
             fragment_shader=self._sdf_frag,
             includes=self._includes,
-            layout=[{"name": "u_records", "binding": 0}],
+            layout=[
+                {"name": "u_records", "binding": 0},
+                {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
+            ],
             resources=resources,
             uniforms={"u_size": self.size, "u_base": 0, "u_blend_disabled": 0},
             blend=_BLEND[BlendMode.ALPHA],
