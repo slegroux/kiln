@@ -26,6 +26,20 @@ class BlendMode(IntEnum):
     SCREEN = 5
 
 
+class RectMode(IntEnum):
+    """How ``draw_rectangle`` and ``draw_rect_rounded`` read their x, y. Equivalent to ofRectMode.
+
+    Values match openFrameworks' OF_RECTMODE_* constants. Ellipses and circles
+    are always centred on (x, y) whatever the rect mode, as in oF.
+
+    - ``CORNER``: (x, y) is the top-left corner, the default.
+    - ``CENTER``: (x, y) is the centre.
+    """
+
+    CORNER = 0
+    CENTER = 1
+
+
 @dataclass(slots=True)
 class Style:
     """The current drawing style. Equivalent to ofStyle.
@@ -36,6 +50,7 @@ class Style:
         color: Draw colour as four floats in [0, 1] (r, g, b, a), not clamped.
         fill: Fill shapes when True, stroke their outlines when False.
         line_width: Stroke width in points (>= 0), whatever the current scale.
+        rect_mode: Whether rectangle coordinates are the corner or the centre.
         blend_mode: How shapes blend with the target. Change it only through
             Renderer2D.set_blend_mode or Renderer2D.restore_style, which keep
             draw segments in order.
@@ -44,4 +59,5 @@ class Style:
     color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
     fill: bool = True
     line_width: float = 1.0
+    rect_mode: RectMode = RectMode.CORNER
     blend_mode: BlendMode = BlendMode.ALPHA

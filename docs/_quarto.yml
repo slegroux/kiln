@@ -19,6 +19,8 @@ website:
         menu:
           - text: Overview
             href: tutorials/index.qmd
+          - text: Shapes
+            href: tutorials/shapes.qmd
           - text: Noise and randomness
             href: tutorials/noise-and-randomness.qmd
           - text: Color
@@ -65,9 +67,20 @@ quartodoc:
         - enable_blend_mode
         - disable_blend_mode
         - draw_circle
+        - draw_ellipse
+        - draw_rectangle
+        - draw_rect_rounded
+        - draw_rect_rounded_corners
+        - draw_line
+        - draw_triangle
+        - set_rect_mode
+        - get_rect_mode
+        - set_circle_resolution
+        - set_curve_resolution
     - title: Style types
       contents:
         - BlendMode
+        - RectMode
     - title: Testing
       contents:
         - name: testing.render_frames

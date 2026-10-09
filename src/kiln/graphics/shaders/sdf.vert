@@ -55,13 +55,30 @@ void main() {
             center = g0.xy;
             half_ext = vec2(g0.z);
             break;
-        // Line (item 4), p1 = g0.xy, p2 = g0.zw: the quad follows the segment,
-        //   center = 0.5 * (p1 + p2); axis_u = normalize(p2 - p1) (or (1, 0) when
-        //   p1 == p2); half_ext = vec2(0.5 * length(p2 - p1), 0.0). The stroke and
-        //   margin growth below adds the caps and the line's half width.
-        // Triangle (item 4), vertices g0.xy, g0.zw, g1.xy: the axis-aligned box of
-        //   the vertices, lo = min(min(a, b), c), hi = max(max(a, b), c);
-        //   center = 0.5 * (lo + hi); half_ext = 0.5 * (hi - lo); axis_u = (1, 0).
+        case KIND_ELLIPSE:
+        case KIND_RECT:
+        case KIND_RECT_ROUNDED:
+            center = g0.xy;
+            half_ext = abs(g0.zw);
+            break;
+        case KIND_LINE: {
+            // The quad follows the segment p1 = g0.xy, p2 = g0.zw, so a diagonal
+            // line rasterises a thin oriented quad, not its bounding box.
+            vec2 delta = g0.zw - g0.xy;
+            float len = length(delta);
+            center = 0.5 * (g0.xy + g0.zw);
+            axis_u = len > 1e-9 ? delta / len : vec2(1.0, 0.0);
+            half_ext = vec2(0.5 * len, 0.0);
+            break;
+        }
+        case KIND_TRIANGLE: {
+            // The axis-aligned box of the three vertices (a, b, c).
+            vec2 lo = min(min(g0.xy, g0.zw), g1.xy);
+            vec2 hi = max(max(g0.xy, g0.zw), g1.xy);
+            center = 0.5 * (lo + hi);
+            half_ext = 0.5 * (hi - lo);
+            break;
+        }
     }
     vec2 axis_v = vec2(-axis_u.y, axis_u.x);
 
