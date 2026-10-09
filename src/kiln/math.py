@@ -1,7 +1,8 @@
 """Random numbers, simplex noise and number helpers, named after openFrameworks' ofMath.
 
-Noise is Stefan Gustavson's public-domain simplex noise (the algorithm oF's
-ofNoise uses) in one to four dimensions. Every ``noise`` call accepts plain
+Noise is Stefan Gustavson's public-domain simplex noise in one to four
+dimensions, with the output scale factors oF's ofNoise uses (0.25, 40, 32, 27),
+so values match oF's (they are not clipped). Every ``noise`` call accepts plain
 floats, or numpy arrays of any common shape, in which case it returns an array
 of the same shape computed with numpy instead of a Python loop.
 """
@@ -142,7 +143,7 @@ def _noise1(x):
     t1 *= t1
     n0 = t0 * t0 * _grad1(_PERM[i0], x0)
     n1 = t1 * t1 * _grad1(_PERM[i0 + 1], x1)
-    return 0.395 * (n0 + n1)
+    return 0.25 * (n0 + n1)
 
 
 def _noise2(x, y):
@@ -172,7 +173,7 @@ def _noise2(x, y):
     if t2 > 0.0:
         t2 *= t2
         n += t2 * t2 * _grad2(_PERM[ii + 1 + _PERM[jj + 1]], x2, y2)
-    return 45.23065 * n
+    return 40.0 * n
 
 
 def _noise3(x, y, z):
@@ -296,7 +297,7 @@ def _noise4(x, y, z, w):
             tc *= tc
             h = _PERM[ii + di + _PERM[jj + dj + _PERM[kk + dk + _PERM[ll + dl]]]]
             n += tc * tc * _grad4(h, cx, cy, cz, cw)
-    return 62.77772 * n
+    return 27.0 * n
 
 
 # --- numpy versions (same arithmetic, element-wise) -------------------------
@@ -347,7 +348,7 @@ def _vnoise1(x):
     t1 = 1.0 - x1 * x1
     n0 = (t0 * t0) ** 2 * _vgrad1(_PERM_NP[i0], x0)
     n1 = (t1 * t1) ** 2 * _vgrad1(_PERM_NP[i0 + 1], x1)
-    return 0.395 * (n0 + n1)
+    return 0.25 * (n0 + n1)
 
 
 def _vnoise2(x, y):
@@ -375,7 +376,7 @@ def _vnoise2(x, y):
         + _vcontrib(0.5 - x1 * x1 - y1 * y1, g1)
         + _vcontrib(0.5 - x2 * x2 - y2 * y2, g2)
     )
-    return 45.23065 * n
+    return 40.0 * n
 
 
 def _vnoise3(x, y, z):
@@ -458,7 +459,7 @@ def _vnoise4(x, y, z, w):
         cx, cy, cz, cw = x0 - di + off, y0 - dj + off, z0 - dk + off, w0 - dl + off
         h = p[ii + di + p[jj + dj + p[kk + dk + p[ll + dl]]]]
         n = n + _vcontrib(0.6 - cx * cx - cy * cy - cz * cz - cw * cw, _vgrad4(h, cx, cy, cz, cw))
-    return 62.77772 * n
+    return 27.0 * n
 
 
 def signed_noise(x: Arr, y: Arr | None = None, z: Arr | None = None, w: Arr | None = None) -> Arr:
@@ -481,10 +482,8 @@ def signed_noise(x: Arr, y: Arr | None = None, z: Arr | None = None, w: Arr | No
     coords = [c for c in (x, y, z, w) if c is not None]
     if any(isinstance(c, np.ndarray) for c in coords):
         arrays = [np.asarray(c, dtype=np.float64) for c in np.broadcast_arrays(*coords)]
-        out = (_vnoise1, _vnoise2, _vnoise3, _vnoise4)[len(coords) - 1](*arrays)
-        return np.clip(out, -1.0, 1.0)
-    out = (_noise1, _noise2, _noise3, _noise4)[len(coords) - 1](*(float(c) for c in coords))
-    return max(-1.0, min(1.0, out))
+        return (_vnoise1, _vnoise2, _vnoise3, _vnoise4)[len(coords) - 1](*arrays)
+    return (_noise1, _noise2, _noise3, _noise4)[len(coords) - 1](*(float(c) for c in coords))
 
 
 def noise(x: Arr, y: Arr | None = None, z: Arr | None = None, w: Arr | None = None) -> Arr:

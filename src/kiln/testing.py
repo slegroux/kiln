@@ -1,11 +1,163 @@
 """Helpers for testing sketches: render an App offscreen and read the pixels."""
 
+import inspect
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from kiln.app import App
+from kiln.events import MouseButton
 from kiln.window import GlfwWindow
+
+
+@dataclass(frozen=True)
+class MouseMove:
+    """Scripted mouse move for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+
+    Args:
+        x: Mouse x in window points.
+        y: Mouse y in window points.
+    """
+
+    x: float
+    y: float
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return [("mouse_move", (self.x, self.y))]
+
+
+@dataclass(frozen=True)
+class MousePress:
+    """Scripted mouse press for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+
+    Args:
+        button: A MouseButton.
+        x: Move the mouse here first. None presses at the current position.
+        y: Move the mouse here first. None presses at the current position.
+    """
+
+    button: int = MouseButton.LEFT
+    x: float | None = None
+    y: float | None = None
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return _at(self.x, self.y) + [("mouse_press", (self.button,))]
+
+
+@dataclass(frozen=True)
+class MouseRelease:
+    """Scripted mouse release for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+
+    Args:
+        button: A MouseButton.
+        x: Move the mouse here first. None releases at the current position.
+        y: Move the mouse here first. None releases at the current position.
+    """
+
+    button: int = MouseButton.LEFT
+    x: float | None = None
+    y: float | None = None
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return _at(self.x, self.y) + [("mouse_release", (self.button,))]
+
+
+@dataclass(frozen=True)
+class Scroll:
+    """Scripted scroll for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+
+    Args:
+        scroll_x: Horizontal scroll amount.
+        scroll_y: Vertical scroll amount.
+    """
+
+    scroll_x: float
+    scroll_y: float
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return [("scroll", (self.scroll_x, self.scroll_y))]
+
+
+@dataclass(frozen=True)
+class MouseEnter:
+    """Scripted cursor entering the window. Kiln-specific, no oF equivalent."""
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return [("mouse_enter", ())]
+
+
+@dataclass(frozen=True)
+class MouseExit:
+    """Scripted cursor leaving the window. Kiln-specific, no oF equivalent."""
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return [("mouse_exit", ())]
+
+
+@dataclass(frozen=True)
+class KeyPress:
+    """Scripted key press for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+
+    Args:
+        key: A Key member or a character code such as ``ord("a")``.
+    """
+
+    key: int
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return [("key_press", (self.key,))]
+
+
+@dataclass(frozen=True)
+class KeyRelease:
+    """Scripted key release for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+
+    Args:
+        key: A Key member or a character code such as ``ord("a")``.
+    """
+
+    key: int
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return [("key_release", (self.key,))]
+
+
+@dataclass(frozen=True)
+class Drop:
+    """Scripted file drop for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+
+    Args:
+        files: Paths of the dropped files.
+    """
+
+    files: list[str] = field(default_factory=list)
+
+    def _steps(self) -> list[tuple[str, tuple]]:
+        return [("drop", (list(self.files),))]
+
+
+def _at(x: float | None, y: float | None) -> list[tuple[str, tuple]]:
+    if x is None and y is None:
+        return []
+    if x is None or y is None:
+        raise ValueError("give both x and y, or neither")
+    return [("mouse_move", (x, y))]
+
+
+def _steps(event) -> list[tuple[str, tuple]]:
+    """Turns one typed event into ``(name, args)`` steps, raising ValueError if it is bad."""
+    if hasattr(event, "_steps"):
+        return event._steps()
+    name, *args = event
+    method = getattr(GlfwWindow, "simulate_" + name, None) if isinstance(name, str) else None
+    if method is None:
+        raise ValueError(f"unknown simulated event {name!r}")
+    try:
+        inspect.signature(method).bind(None, *args)
+    except TypeError as error:
+        raise ValueError(f"bad arguments for simulated event {name!r}: {error}") from None
+    return [(name, tuple(args))]
 
 
 def render_frames(
@@ -34,9 +186,15 @@ def render_frames(
         pixel_ratio: Pixels per point of the render target; 2 emulates Retina.
         on_frame: Called after each frame with that frame's pixels, in the same
             format as the return value.
-        events: Scripted input, a sequence of ``(frame, name, *args)`` tuples.
+        events: Scripted input, a sequence of ``(frame, event)`` pairs where
+            ``event`` is a typed event (``MouseMove(x, y)``,
+            ``MousePress(button, x=None, y=None)``, ``MouseRelease``,
+            ``Scroll(scroll_x, scroll_y)``, ``MouseEnter()``, ``MouseExit()``,
+            ``KeyPress(key)``, ``KeyRelease(key)``,
+            ``Drop(files)``), or the older ``(frame, name, *args)`` tuples.
             Each fires through the same dispatch as real input, right before
-            that frame's ``update`` (frames count from 0). Names and args:
+            that frame's ``update`` (frames count from 0). Arity and names are
+            checked before the window opens. Tuple names and args:
             ``"mouse_move", x, y``; ``"mouse_press"`` and ``"mouse_release"``
             with an optional MouseButton (default LEFT), at the current mouse
             position; ``"scroll", scroll_x, scroll_y``; ``"mouse_enter"``;
@@ -49,16 +207,20 @@ def render_frames(
 
     Raises:
         ValueError: ``frames`` is less than 1, or an event names an unknown
-            event or a frame outside ``range(frames)``.
+            event, has the wrong arguments, or a frame outside ``range(frames)``.
         RuntimeError: No OpenGL 4.1 context is available (no GUI session).
     """
     if frames < 1:
         raise ValueError(f"render_frames needs at least 1 frame, got {frames}")
     schedule: dict[int, list] = {}
-    for frame, name, *args in events:
-        if not 0 <= frame < frames or not hasattr(GlfwWindow, "simulate_" + name):
-            raise ValueError(f"bad simulated event {(frame, name, *args)!r} for {frames} frames")
-        schedule.setdefault(frame, []).append((name, args))
+    for frame, *rest in events:
+        if not 0 <= frame < frames:
+            raise ValueError(f"simulated event {(frame, *rest)!r} is outside {frames} frames")
+        try:
+            steps = _steps(rest[0] if len(rest) == 1 and not isinstance(rest[0], str) else rest)
+        except (ValueError, TypeError) as error:
+            raise ValueError(f"bad simulated event {(frame, *rest)!r}: {error}") from None
+        schedule.setdefault(frame, []).extend(steps)
     window = GlfwWindow(
         size[0], size[1], title="kiln-test", visible=False, vsync=False, pixel_ratio=pixel_ratio
     )

@@ -33,10 +33,6 @@ def _acquire_glfw() -> None:
     atexit.register(glfw.terminate)
 
 
-def _release_glfw() -> None:
-    """Kept for symmetry with ``_acquire_glfw``; GLFW stays up until exit."""
-
-
 # GLFW numbers right as 1 and middle as 2; oF numbers them the other way round.
 _GLFW_BUTTONS = {
     glfw.MOUSE_BUTTON_LEFT: MouseButton.LEFT,
@@ -118,7 +114,7 @@ class GlfwWindow:
             # Context, if any, is marked lost.
             zengl.init()
             self.ctx = zengl.context()
-            self.escape_quits = True
+            self.escape_quits = _state.escape_quits
             self._pixel_ratio = pixel_ratio
             self._resized = False
             self._resized_points = False
@@ -134,7 +130,6 @@ class GlfwWindow:
             if self._handle is not None:
                 glfw.destroy_window(self._handle)
                 self._handle = None
-            _release_glfw()
             raise
         glfw.set_input_mode(self._handle, glfw.LOCK_KEY_MODS, True)
         glfw.set_key_callback(self._handle, self._on_key)
@@ -319,8 +314,14 @@ class GlfwWindow:
         ctx = self.ctx
         try:
             _state.start_run()
+            # Seed the mouse from the real cursor, so it is right before any move event.
+            self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
+            self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
+            app.mouse_x, app.mouse_y = self.mouse_x, self.mouse_y
             app.setup()
+            _state.restart_frame_clock()
             count = 0
+            minimised = False
             while frames is None or count < frames:
                 glfw.poll_events()
                 if glfw.window_should_close(self._handle):
@@ -328,7 +329,11 @@ class GlfwWindow:
                 framebuffer_size = self.framebuffer_size
                 if min(framebuffer_size) <= 0:
                     glfw.wait_events_timeout(0.05)
+                    minimised = True
                     continue
+                if minimised:
+                    minimised = False
+                    _state.restart_frame_clock()
                 if self._resized:
                     self._resized = False
                     renderer.resize(self.size, self._target_size())
@@ -367,6 +372,5 @@ class GlfwWindow:
             self.ctx.release("all")
         glfw.destroy_window(self._handle)
         self._handle = None
-        _release_glfw()
         if _state.window is self:
             _state.reset()

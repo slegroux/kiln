@@ -63,25 +63,29 @@ def test_hex_round_trip(value):
     assert Color.from_hex(0x102030, 77).a == 77
 
 
-def test_lerp_returns_new_color():
+def test_lerp_mutates_and_returns_self_get_lerped_is_pure():
     a, b = Color(0, 0, 0, 0), Color(100, 200, 50, 255)
-    mid = a.lerp(b, 0.5)
-    assert tuple(mid) == (50, 100, 25, 127.5)
+    pure = a.get_lerped(b, 0.5)
+    assert tuple(pure) == (50, 100, 25, 127.5)
     assert tuple(a) == (0, 0, 0, 0) and tuple(b) == (100, 200, 50, 255)
     assert a.get_lerped(b, 0) == a and a.get_lerped(b, 1) == b
+    assert a.lerp(b, 0.5) is a
+    assert tuple(a) == (50, 100, 25, 127.5)
+    assert tuple(b) == (100, 200, 50, 255)
 
 
 def test_invert_and_clamp():
     c = Color(10, 200, 255, 30)
     assert tuple(c.get_inverted()) == (245, 55, 0, 30)
     assert tuple(c) == (10, 200, 255, 30)
-    c.invert()
+    assert c.invert() is c
     assert tuple(c) == (245, 55, 0, 30)
     wild = Color(300, -20, 100, 999)
     assert tuple(wild.get_clamped()) == (255, 0, 100, 255)
     assert tuple(wild) == (300, -20, 100, 999)
-    wild.limit()
+    assert wild.clamp() is wild
     assert tuple(wild) == (255, 0, 100, 255)
+    assert Color.limit() == 255.0 and wild.limit() == 255.0
 
 
 def test_named_colors():
@@ -118,3 +122,32 @@ def test_hex_color_reaches_the_screen():
 
     pixels = render_frames(HexApp(), size=(64, 64))
     assert tuple(pixels[32, 32]) == (0x40, 0xA0, 0xE0, 255)
+
+
+# Values from oF's ofColor.cpp (8-bit ofColor: CSS fraction * 255, truncated).
+_OF_NAMED = {
+    "WHITE": (255, 255, 255), "BLACK": (0, 0, 0), "GRAY": (127, 127, 127),
+    "SILVER": (191, 191, 191), "RED": (255, 0, 0), "GREEN": (0, 255, 0),
+    "BLUE": (0, 0, 255), "CYAN": (0, 255, 255), "MAGENTA": (255, 0, 255),
+    "YELLOW": (255, 255, 0), "ORANGE": (255, 165, 0), "PINK": (255, 191, 202),
+    "PURPLE": (128, 0, 128), "GOLD": (255, 214, 0), "BROWN": (165, 42, 42),
+    "IVORY": (255, 255, 239), "NAVY": (0, 0, 128), "MAROON": (128, 0, 0),
+    "OLIVE": (128, 128, 0), "TEAL": (0, 128, 128), "LIME": (0, 255, 0),
+    "CORAL": (255, 126, 80), "SALMON": (249, 128, 114), "CRIMSON": (219, 20, 59),
+    "INDIGO": (75, 0, 130), "TURQUOISE": (63, 223, 207), "SKY_BLUE": (135, 205, 235),
+    "TOMATO": (255, 98, 70), "CHOCOLATE": (209, 105, 29), "FOREST_GREEN": (33, 138, 33),
+}  # fmt: skip
+
+
+def test_named_colors_match_of_exactly():
+    assert {n for n in dir(Color) if n.isupper()} == set(_OF_NAMED)
+    for name, rgb in _OF_NAMED.items():
+        assert tuple(getattr(Color, name))[:3] == rgb, name
+
+
+def test_named_colors_cannot_be_corrupted_by_mutation():
+    Color.RED.set_hue(100)
+    Color.RED.invert()
+    Color.RED.lerp(Color.BLUE, 1)
+    assert Color.RED == Color(255, 0, 0)
+    assert Color.RED is not Color.RED

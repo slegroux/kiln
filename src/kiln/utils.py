@@ -77,6 +77,7 @@ def set_frame_rate(fps: float) -> None:
         fps: Target frames per second. 0 or less removes the limit.
     """
     _state.target_fps = max(float(fps), 0.0)
+    _state.next_deadline = 0.0
 
 
 def get_last_frame_time() -> float:

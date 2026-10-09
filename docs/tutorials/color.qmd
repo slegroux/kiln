@@ -33,7 +33,7 @@ show(draw)
 ## Named colours
 
 The usual suspects are class attributes: `Color.WHITE`, `Color.RED`,
-`Color.ORANGE`, `Color.TEAL`, `Color.SKY_BLUE`, and about twenty more.
+`Color.ORANGE`, `Color.TEAL`, `Color.SKY_BLUE`, and twenty-five more (30 in all, with the exact values oF uses).
 
 ```{python}
 import kiln
@@ -77,7 +77,8 @@ A colour can also be read and changed in place: `get_hue()`, `get_saturation()`,
 
 ## Gradients with lerp
 
-`a.lerp(b, 0.5)` returns the colour halfway from `a` to `b`, as a new `Color`.
+`a.get_lerped(b, 0.5)` returns the colour halfway from `a` to `b`, as a new
+`Color`. As in oF, `a.lerp(b, 0.5)` moves `a` itself and returns it.
 
 ```{python}
 import kiln
@@ -88,7 +89,7 @@ start, end = Color(255, 90, 70), Color(60, 80, 255)
 def draw():
     kiln.background(18)
     for i in range(20):
-        kiln.set_color(start.lerp(end, i / 19))
+        kiln.set_color(start.get_lerped(end, i / 19))
         kiln.draw_circle(30 + i * 18, 150, 14)
 
 show(draw)

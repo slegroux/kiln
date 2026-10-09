@@ -187,10 +187,14 @@ def glfw_to_key(key: int, scancode: int, mods: int) -> int | None:
         return int(Key.SPACE)
     name = glfw.get_key_name(key, scancode)
     char = name.lower() if name and len(name) == 1 else chr(key).lower()
+    if len(char) != 1:
+        char = chr(key).lower()
     shift = bool(mods & glfw.MOD_SHIFT)
     if char.isalpha():
         caps = bool(mods & glfw.MOD_CAPS_LOCK)
-        return ord(char.upper() if shift != caps else char)
+        upper = char.upper()
+        # Some letters upper-case to several characters (German sharp s gives "SS").
+        return ord(upper if shift != caps and len(upper) == 1 else char)
     return ord(_US_SHIFTED.get(char, char) if shift else char)
 
 
@@ -269,10 +273,7 @@ def set_escape_quits_app(quits: bool) -> None:
 
     Args:
         quits: True to close on ESC, False to hand ESC to ``key_pressed`` only.
-
-    Raises:
-        RuntimeError: No window is open; call it from setup, update or draw.
     """
-    if _state.window is None:
-        raise RuntimeError("set_escape_quits_app needs a running App; call it from setup().")
-    _state.window.escape_quits = quits
+    _state.escape_quits = quits
+    if _state.window is not None:
+        _state.window.escape_quits = quits

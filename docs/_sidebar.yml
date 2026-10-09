@@ -83,6 +83,15 @@ website:
       section: Style types
     - contents:
       - reference/testing.render_frames.qmd
+      - reference/testing.MouseMove.qmd
+      - reference/testing.MousePress.qmd
+      - reference/testing.MouseRelease.qmd
+      - reference/testing.Scroll.qmd
+      - reference/testing.MouseEnter.qmd
+      - reference/testing.MouseExit.qmd
+      - reference/testing.KeyPress.qmd
+      - reference/testing.KeyRelease.qmd
+      - reference/testing.Drop.qmd
       section: Testing
     - contents:
       - reference/Color.qmd

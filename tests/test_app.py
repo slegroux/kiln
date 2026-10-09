@@ -188,3 +188,11 @@ def test_glfw_is_initialised_once_per_process(monkeypatch):
     for _ in range(3):
         render_frames(RecordingApp(), size=(8, 8))
     assert calls == []
+
+
+def test_glfw_init_failure_explains_itself(monkeypatch):
+    monkeypatch.setattr(kiln_window, "_glfw_ready", False)
+    monkeypatch.setattr(glfw, "init", lambda: False)
+    with pytest.raises(RuntimeError, match=r"glfw\.init\(\) failed"):
+        render_frames(RecordingApp(), size=(8, 8))
+    assert kiln_window._glfw_ready is False
