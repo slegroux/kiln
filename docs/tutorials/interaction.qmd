@@ -1,0 +1,239 @@
+---
+title: "Interaction"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show, show_gif
+```
+
+A sketch that reacts to you is a sketch that feels alive. In Kiln you override a
+method, and Kiln calls it when something happens: `mouse_moved`, `mouse_pressed`,
+`key_pressed`, and friends. The names are oF's, in `snake_case`.
+
+## Scripted input
+
+These docs have no mouse, so every example below is driven by **simulated
+events**. `kiln.testing.render_frames` (and the docs' `show` / `show_gif`) takes an
+`events` list of `(frame, name, *args)` tuples. Each one goes through the same
+dispatch as real input, right before that frame's `update`. You can use the same
+trick in your own tests.
+
+| Event | Arguments |
+|---|---|
+| `"mouse_move"` | `x, y` |
+| `"mouse_press"`, `"mouse_release"` | optional `kiln.MouseButton`, at the current position |
+| `"scroll"` | `scroll_x, scroll_y` |
+| `"mouse_enter"`, `"mouse_exit"` | none |
+| `"key_press"`, `"key_release"` | a `kiln.Key` or `ord("a")` |
+| `"drop"` | a list of file paths |
+
+Everything else in this page is the code you would write in a real `App`.
+
+## Follow the mouse
+
+`mouse_moved(x, y)` gets the position in window points, origin top-left. Kiln
+also keeps `self.mouse_x` and `self.mouse_y` up to date, so `update` and `draw`
+can read them any time.
+
+```{python}
+import math
+import kiln
+
+class Trail(kiln.App):
+    def setup(self):
+        self.trail = []
+
+    def update(self):
+        self.trail.append((self.mouse_x, self.mouse_y))
+        self.trail = self.trail[-25:]
+
+    def draw(self):
+        kiln.background(20)
+        for i, (x, y) in enumerate(self.trail):
+            kiln.set_color(255, 140, 60, 255 * i / 25)
+            kiln.draw_circle(x, y, 4 + i * 0.8)
+
+# A scripted mouse sweeping a lissajous loop.
+sweep = [
+    (f, "mouse_move", 200 + 150 * math.sin(f * 0.08), 150 + 90 * math.sin(f * 0.12))
+    for f in range(90)
+]
+show_gif(Trail(), frames=90, events=sweep)
+```
+
+## Click to spawn
+
+`mouse_pressed(x, y, button)` fires once per click. `kiln.MouseButton` has
+`LEFT`, `MIDDLE` and `RIGHT`, with oF's values.
+
+```{python}
+import random
+import kiln
+
+class Spawner(kiln.App):
+    def setup(self):
+        self.circles = []
+
+    def mouse_pressed(self, x, y, button):
+        color = (255, 90, 90) if button == kiln.MouseButton.LEFT else (90, 160, 255)
+        self.circles.append([x, y, 5, color])
+
+    def update(self):
+        for c in self.circles:
+            c[2] += 0.6          # grow
+
+    def draw(self):
+        kiln.background(20)
+        for x, y, r, color in self.circles:
+            kiln.set_color(*color)
+            kiln.draw_circle(x, y, r)
+
+clicks = []
+for i, (f, x, y) in enumerate([(5, 90, 90), (20, 250, 80), (35, 160, 200), (50, 320, 210)]):
+    clicks += [(f, "mouse_move", x, y),
+               (f, "mouse_press", kiln.MouseButton.LEFT if i % 2 == 0 else kiln.MouseButton.RIGHT),
+               (f + 1, "mouse_release")]
+show_gif(Spawner(), frames=80, events=clicks)
+```
+
+## Drag to draw
+
+When a button is held, moves arrive as `mouse_dragged(x, y, button)` instead of
+`mouse_moved`. Here every drag drops a dot, so you paint with the mouse.
+
+```{python}
+import math
+import kiln
+
+class Paint(kiln.App):
+    def setup(self):
+        self.dots = []
+
+    def mouse_dragged(self, x, y, button):
+        self.dots.append((x, y))
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(120, 220, 180)
+        for x, y in self.dots:
+            kiln.draw_circle(x, y, 7)
+
+stroke = [(0, "mouse_move", 60, 150), (0, "mouse_press")]
+stroke += [
+    (1 + f, "mouse_move", 60 + f * 3, 150 + 80 * math.sin(f * 0.15)) for f in range(90)
+]
+stroke += [(91, "mouse_release")]
+show_gif(Paint(), frames=92, events=stroke)
+```
+
+## Keys change colour
+
+`key_pressed(key)` gets a number. For printable keys it is the character's code,
+so `key == ord("r")`; shift gives `ord("R")`. Special keys are in `kiln.Key`
+(`Key.LEFT`, `Key.SPACE`, `Key.F1`, ...). `kiln.get_key_pressed(key)` tells you
+whether a key is held right now.
+
+```{python}
+import kiln
+
+class Palette(kiln.App):
+    def setup(self):
+        self.color = (255, 255, 255)
+
+    def key_pressed(self, key):
+        if key == ord("r"):
+            self.color = (255, 70, 70)
+        elif key == ord("g"):
+            self.color = (70, 220, 120)
+        elif key == ord("b"):
+            self.color = (80, 130, 255)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(*self.color)
+        kiln.draw_circle(200, 150, 80)
+
+typing = [(10, "key_press", ord("r")), (10, "key_release", ord("r")),
+          (30, "key_press", ord("g")), (30, "key_release", ord("g")),
+          (50, "key_press", ord("b")), (50, "key_release", ord("b"))]
+show_gif(Palette(), frames=70, events=typing)
+```
+
+## Scroll to resize
+
+`mouse_scrolled(x, y, scroll_x, scroll_y)` reports the wheel or trackpad.
+
+```{python}
+import kiln
+
+class Resize(kiln.App):
+    def setup(self):
+        self.radius = 40
+
+    def mouse_scrolled(self, x, y, scroll_x, scroll_y):
+        self.radius = max(5, self.radius + scroll_y * 3)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 200, 80)
+        kiln.draw_circle(200, 150, self.radius)
+
+wheel = [(f, "scroll", 0, 1) for f in range(5, 35)] + [(f, "scroll", 0, -1) for f in range(45, 70)]
+show_gif(Resize(), frames=80, events=wheel)
+```
+
+## More events
+
+There are more callbacks to override when you need them: `key_released`,
+`mouse_released`, `mouse_entered` / `mouse_exited`, `window_resized(w, h)`
+(in points) and `drag_event(info)` with `info.files` and `info.position` for
+files dropped on the window. For modifiers and scancodes, override
+`key_pressed_event(event)` and friends, which get a `kiln.KeyEvent` or
+`kiln.MouseEvent` and by default call the simple versions.
+
+Polling works too: `kiln.get_mouse_x()`, `kiln.get_mouse_y()`,
+`kiln.get_previous_mouse_x()`, `kiln.get_mouse_pressed(button)`. ESC closes the
+window; call `kiln.set_escape_quits_app(False)` in `setup` to take it over.
+
+## Try this
+
+Hold the mouse to leave a rainbow comet; scroll to change its size.
+
+```{python}
+import math
+import kiln
+
+class Comet(kiln.App):
+    def setup(self):
+        self.dots = []
+        self.size = 10
+
+    def mouse_scrolled(self, x, y, scroll_x, scroll_y):
+        self.size = max(3, self.size + scroll_y * 2)
+
+    def update(self):
+        if kiln.get_mouse_pressed():
+            self.dots.append([self.mouse_x, self.mouse_y, self.size, len(self.dots)])
+        for d in self.dots:
+            d[2] *= 0.97
+
+    def draw(self):
+        kiln.background(15)
+        for x, y, r, n in self.dots[-150:]:
+            kiln.set_color(
+                127 + 127 * math.sin(n * 0.08),
+                127 + 127 * math.sin(n * 0.08 + 2.1),
+                127 + 127 * math.sin(n * 0.08 + 4.2),
+                200,
+            )
+            kiln.draw_circle(x, y, r)
+
+script = [(0, "mouse_move", 50, 220), (0, "mouse_press")]
+script += [(f, "mouse_move", 50 + f * 3.2, 150 + 90 * math.sin(f * 0.1)) for f in range(1, 100)]
+script += [(f, "scroll", 0, 1) for f in range(30, 45)]
+script += [(100, "mouse_release")]
+show_gif(Comet(), frames=105, events=script)
+```

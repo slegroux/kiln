@@ -38,18 +38,27 @@ def _png(pixels: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def show(app_or_draw_fn, frames: int = 1, size: tuple[int, int] = (400, 300)) -> None:
-    """Renders an App (or a plain draw function) and displays the last frame as a PNG."""
-    pixels = render_frames(_as_app(app_or_draw_fn), frames=frames, size=size)
+def show(app_or_draw_fn, frames: int = 1, size: tuple[int, int] = (400, 300), events=()) -> None:
+    """Renders an App (or a plain draw function) and displays the last frame as a PNG.
+
+    ``events`` scripts input, as in ``kiln.testing.render_frames``.
+    """
+    pixels = render_frames(_as_app(app_or_draw_fn), frames=frames, size=size, events=events)
     display(Image(data=_png(pixels), format="png", width=size[0]))
 
 
 def show_gif(
-    app_or_draw_fn, frames: int = 60, size: tuple[int, int] = (400, 300), fps: int = 30
+    app_or_draw_fn,
+    frames: int = 60,
+    size: tuple[int, int] = (400, 300),
+    fps: int = 30,
+    events=(),
 ) -> None:
     """Renders ``frames`` frames of an App and displays them as an animated GIF."""
     pixels: list[np.ndarray] = []
-    render_frames(_as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append)
+    render_frames(
+        _as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append, events=events
+    )
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels]
     buf = io.BytesIO()
     images[0].save(

@@ -19,6 +19,8 @@ website:
         menu:
           - text: Overview
             href: tutorials/index.qmd
+          - text: Interaction
+            href: tutorials/interaction.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -61,6 +63,21 @@ quartodoc:
         - enable_blend_mode
         - disable_blend_mode
         - draw_circle
+    - title: Events
+      desc: Keys, mouse and files, and the polling functions.
+      contents:
+        - Key
+        - MouseButton
+        - KeyEvent
+        - MouseEvent
+        - DragInfo
+        - get_mouse_x
+        - get_mouse_y
+        - get_previous_mouse_x
+        - get_previous_mouse_y
+        - get_mouse_pressed
+        - get_key_pressed
+        - set_escape_quits_app
     - title: Style types
       contents:
         - BlendMode
