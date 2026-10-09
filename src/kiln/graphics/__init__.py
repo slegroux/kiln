@@ -11,6 +11,7 @@ import numpy as np
 
 from kiln import _state
 from kiln.graphics import matrix as _m
+from kiln.graphics.bulk import draw_circles, draw_ellipses, draw_lines, draw_rectangles  # noqa: F401
 from kiln.graphics.renderer import (
     KIND_CIRCLE,
     KIND_ELLIPSE,

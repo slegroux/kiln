@@ -29,6 +29,8 @@ website:
             href: tutorials/noise-and-randomness.qmd
           - text: Interaction
             href: tutorials/interaction.qmd
+          - text: Performance
+            href: tutorials/performance.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -77,6 +79,10 @@ quartodoc:
         - draw_rect_rounded_corners
         - draw_line
         - draw_triangle
+        - draw_circles
+        - draw_ellipses
+        - draw_rectangles
+        - draw_lines
         - set_rect_mode
         - get_rect_mode
         - set_circle_resolution

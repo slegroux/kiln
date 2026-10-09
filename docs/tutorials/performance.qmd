@@ -1,0 +1,174 @@
+---
+title: "Performance"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show, show_gif
+```
+
+Kiln can draw hundreds of thousands of shapes in a frame. This page explains why,
+then shows how to ask for that speed.
+
+## Why Kiln is fast
+
+Three ideas do all the work:
+
+1. **Batched records.** `draw_circle` does not touch the GPU. It appends one small
+   record (20 numbers: a transform, the shape, a colour) to a list and returns.
+2. **One upload per frame.** At the end of the frame every record goes to the GPU
+   in a single transfer, and the shapes are drawn in a handful of GPU calls, not
+   one per shape.
+3. **SDF shapes on the GPU.** Each record is a *signed distance function*: the
+   GPU shades a small quad per shape and works out, for each pixel, how far it is
+   from the outline. That is why edges are crisp and anti-aliased at any size and
+   why a circle costs a record, not a polygon of triangles.
+
+So the cost of a frame is mostly the time Python spends *writing records*. Each
+`draw_circle` call is cheap, but it is still a Python call. That is the part
+the bulk functions remove.
+
+## Immediate versus bulk
+
+`draw_circles`, `draw_ellipses`, `draw_rectangles` and `draw_lines` take numpy
+arrays and write all the records at once. They draw exactly what a loop of
+single calls would, in the same order, with the same fill, line width, blend
+mode, rect mode and transform.
+
+```{python}
+import numpy as np
+import kiln
+
+rng = np.random.default_rng(1)
+xy = rng.uniform(0, (400, 300), (600, 2))      # centres, shape (n, 2)
+radius = rng.uniform(3, 14, 600)               # one radius per circle, shape (n,)
+colors = rng.uniform(80, 255, (600, 3))        # one colour per circle, 0-255
+
+def draw():
+    kiln.background(14, 16, 28)
+    kiln.draw_circles(xy, radius, colors)
+
+show(draw)
+```
+
+The arguments are plain arrays:
+
+- `xy` is `(n, 2)`. `draw_lines(p1, p2)` takes two `(n, 2)` arrays instead.
+- `radius` (or `size`) is one number for every shape, or an array of `(n,)`.
+  `size` also accepts `(n, 2)` for a width and height per shape.
+- `color` is `None` (the current colour), one colour, or an `(n, 3)` or `(n, 4)`
+  array of 0 to 255 values. Fill, line width and the transform come from the
+  current style, as with the single calls.
+
+A wrongly shaped array raises a `ValueError` that says what was expected.
+
+## How much faster?
+
+The cell below measures it on this machine: the time Python spends inside the
+drawing calls ("record build"), and the whole frame including the GPU and the
+read-back ("full frame"), as the median of several frames. These numbers are
+indicative: they move with what else the computer is doing.
+
+```{python}
+import statistics, time
+import numpy as np
+import kiln
+from IPython.display import Markdown
+from kiln.testing import render_frames
+
+class Timed(kiln.App):
+    def __init__(self, fn):
+        self.fn, self.cpu = fn, []
+
+    def draw(self):
+        kiln.background(10, 10, 20)
+        t = time.perf_counter()
+        self.fn()
+        self.cpu.append(time.perf_counter() - t)
+
+def measure(fn, frames=7):
+    """Median (record build ms, full frame ms), ignoring the warm-up frame."""
+    app, stamps = Timed(fn), []
+    render_frames(app, frames=frames, size=(800, 600),
+                  on_frame=lambda _: stamps.append(time.perf_counter()))
+    return (statistics.median(app.cpu[1:]) * 1e3,
+            statistics.median(np.diff(stamps)[1:]) * 1e3)
+
+rng = np.random.default_rng(0)
+rows = []
+for n in (10_000, 100_000, 1_000_000):
+    xy = rng.uniform(0, (800, 600), (n, 2))
+    r = rng.uniform(1, 4, n)
+    if n == 10_000:
+        pts, rs = xy.tolist(), r.tolist()
+        def immediate():
+            kiln.set_color(255, 160, 60)
+            for (x, y), rr in zip(pts, rs):
+                kiln.draw_circle(x, y, rr)
+        build, full = measure(immediate)
+        rows.append(f"| `draw_circle` x {n:,} | {build:.1f} | {full:.1f} |")
+    build, full = measure(lambda: kiln.draw_circles(xy, r, (255, 160, 60)))
+    rows.append(f"| `draw_circles`, {n:,} | {build:.1f} | {full:.1f} |")
+
+Markdown("| 800x600 frame | record build (ms) | full frame (ms) |\n|---|---:|---:|\n" + "\n".join(rows))
+```
+
+Two things stand out. Per shape, the bulk call writes a record in tens of
+nanoseconds where a Python call costs a few microseconds, so building the 10,000
+records is dozens of times faster. And the full frame then becomes GPU and
+upload work, which grows roughly linearly with the shape count, not with Python
+call overhead.
+
+## Tips
+
+- **Avoid per-frame Python loops** over shapes. Compute positions, sizes and
+  colours with numpy (`kiln.noise` takes arrays too) and hand the arrays over.
+- **Prefer bulk calls beyond about 10,000 shapes.** Below a few hundred shapes
+  the single calls are just as good and read better.
+- **Keep the arrays between frames** and update them in place (`p += v`) instead
+  of rebuilding lists.
+- **Large ellipses are the costly shape**: their distance function is the most
+  expensive, and big shapes shade more pixels. Circles, rectangles and lines
+  are the cheapest.
+
+## Try this: 100,000 particles in a noise flow field
+
+Every particle follows the direction of a 3D noise field, and all 100,000 are
+moved, coloured and drawn with a few array operations per frame. No loops over
+particles.
+
+```{python}
+import math
+import numpy as np
+import kiln
+
+N = 100_000
+
+class FlowField(kiln.App):
+    def setup(self):
+        rng = np.random.default_rng(5)
+        self.p = rng.uniform(0, (400, 300), (N, 2))
+        self.t = 0.0
+
+    def update(self):
+        self.t += 0.004
+        a = kiln.noise(self.p[:, 0] * 0.005, self.p[:, 1] * 0.005, self.t) * math.tau * 2
+        self.a = a
+        self.p += np.column_stack([np.cos(a), np.sin(a)]) * 1.2
+        self.p %= (400, 300)
+
+    def draw(self):
+        kiln.background(8, 10, 22)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        hue = self.a / (math.tau * 2)
+        colors = np.column_stack([60 + 195 * hue, 90 + 80 * (1 - hue), 255 - 150 * hue, np.full(N, 70)])
+        kiln.draw_circles(self.p, 0.9, colors)
+        kiln.disable_blend_mode()
+
+show_gif(FlowField(), frames=45, fps=30)
+```
+
+Change `0.005` for tighter or broader currents, the `1.2` for speed, and the
+alpha `70` for how quickly the glow builds up where the particles bunch together.
