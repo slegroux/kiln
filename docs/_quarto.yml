@@ -133,6 +133,24 @@ quartodoc:
       contents:
         - name: testing.render_frames
           package: kiln
+        - name: testing.MouseMove
+          package: kiln
+        - name: testing.MousePress
+          package: kiln
+        - name: testing.MouseRelease
+          package: kiln
+        - name: testing.Scroll
+          package: kiln
+        - name: testing.MouseEnter
+          package: kiln
+        - name: testing.MouseExit
+          package: kiln
+        - name: testing.KeyPress
+          package: kiln
+        - name: testing.KeyRelease
+          package: kiln
+        - name: testing.Drop
+          package: kiln
     - title: Color
       desc: The Color class.
       contents:

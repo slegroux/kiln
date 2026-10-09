@@ -7,6 +7,9 @@ title: "Interaction"
 import sys
 sys.path.insert(0, "..")
 from _render import show, show_gif
+from kiln.testing import (
+    Drop, KeyPress, KeyRelease, MouseEnter, MouseExit, MouseMove, MousePress, MouseRelease, Scroll,
+)
 ```
 
 A sketch that reacts to you is a sketch that feels alive. In Kiln you override a
@@ -17,18 +20,21 @@ method, and Kiln calls it when something happens: `mouse_moved`, `mouse_pressed`
 
 These docs have no mouse, so every example below is driven by **simulated
 events**. `kiln.testing.render_frames` (and the docs' `show` / `show_gif`) takes an
-`events` list of `(frame, name, *args)` tuples. Each one goes through the same
+`events` list of `(frame, event)` pairs. Each event goes through the same
 dispatch as real input, right before that frame's `update`. You can use the same
-trick in your own tests.
+trick in your own tests. A wrong event (a typo, a missing argument) fails
+immediately with a message naming it, before any frame runs.
 
-| Event | Arguments |
+| Event | Meaning |
 |---|---|
-| `"mouse_move"` | `x, y` |
-| `"mouse_press"`, `"mouse_release"` | optional `kiln.MouseButton`, at the current position |
-| `"scroll"` | `scroll_x, scroll_y` |
-| `"mouse_enter"`, `"mouse_exit"` | none |
-| `"key_press"`, `"key_release"` | a `kiln.Key` or `ord("a")` |
-| `"drop"` | a list of file paths |
+| `MouseMove(x, y)` | move the mouse |
+| `MousePress(button, x=None, y=None)`, `MouseRelease(...)` | press or release a `kiln.MouseButton` (default left); give `x, y` to move there first |
+| `Scroll(scroll_x, scroll_y)` | wheel or trackpad |
+| `MouseEnter()`, `MouseExit()` | the cursor enters or leaves the window |
+| `KeyPress(key)`, `KeyRelease(key)` | a `kiln.Key` or `ord("a")` |
+| `Drop(files)` | a list of file paths |
+
+The older `(frame, "mouse_move", x, y)` tuple form still works too.
 
 Everything else in this page is the code you would write in a real `App`.
 
@@ -58,7 +64,7 @@ class Trail(kiln.App):
 
 # A scripted mouse sweeping a lissajous loop.
 sweep = [
-    (f, "mouse_move", 200 + 150 * math.sin(f * 0.08), 150 + 90 * math.sin(f * 0.12))
+    (f, MouseMove(200 + 150 * math.sin(f * 0.08), 150 + 90 * math.sin(f * 0.12)))
     for f in range(90)
 ]
 show_gif(Trail(), frames=90, events=sweep)
@@ -70,7 +76,6 @@ show_gif(Trail(), frames=90, events=sweep)
 `LEFT`, `MIDDLE` and `RIGHT`, with oF's values.
 
 ```{python}
-import random
 import kiln
 
 class Spawner(kiln.App):
@@ -93,9 +98,8 @@ class Spawner(kiln.App):
 
 clicks = []
 for i, (f, x, y) in enumerate([(5, 90, 90), (20, 250, 80), (35, 160, 200), (50, 320, 210)]):
-    clicks += [(f, "mouse_move", x, y),
-               (f, "mouse_press", kiln.MouseButton.LEFT if i % 2 == 0 else kiln.MouseButton.RIGHT),
-               (f + 1, "mouse_release")]
+    button = kiln.MouseButton.LEFT if i % 2 == 0 else kiln.MouseButton.RIGHT
+    clicks += [(f, MousePress(button, x, y)), (f + 1, MouseRelease(button))]
 show_gif(Spawner(), frames=80, events=clicks)
 ```
 
@@ -121,11 +125,11 @@ class Paint(kiln.App):
         for x, y in self.dots:
             kiln.draw_circle(x, y, 7)
 
-stroke = [(0, "mouse_move", 60, 150), (0, "mouse_press")]
+stroke = [(0, MousePress(x=60, y=150))]
 stroke += [
-    (1 + f, "mouse_move", 60 + f * 3, 150 + 80 * math.sin(f * 0.15)) for f in range(90)
+    (1 + f, MouseMove(60 + f * 3, 150 + 80 * math.sin(f * 0.15))) for f in range(90)
 ]
-stroke += [(91, "mouse_release")]
+stroke += [(91, MouseRelease())]
 show_gif(Paint(), frames=92, events=stroke)
 ```
 
@@ -156,9 +160,9 @@ class Palette(kiln.App):
         kiln.set_color(*self.color)
         kiln.draw_circle(200, 150, 80)
 
-typing = [(10, "key_press", ord("r")), (10, "key_release", ord("r")),
-          (30, "key_press", ord("g")), (30, "key_release", ord("g")),
-          (50, "key_press", ord("b")), (50, "key_release", ord("b"))]
+typing = []
+for frame, letter in [(10, "r"), (30, "g"), (50, "b")]:
+    typing += [(frame, KeyPress(ord(letter))), (frame, KeyRelease(ord(letter)))]
 show_gif(Palette(), frames=70, events=typing)
 ```
 
@@ -181,7 +185,7 @@ class Resize(kiln.App):
         kiln.set_color(255, 200, 80)
         kiln.draw_circle(200, 150, self.radius)
 
-wheel = [(f, "scroll", 0, 1) for f in range(5, 35)] + [(f, "scroll", 0, -1) for f in range(45, 70)]
+wheel = [(f, Scroll(0, 1)) for f in range(5, 35)] + [(f, Scroll(0, -1)) for f in range(45, 70)]
 show_gif(Resize(), frames=80, events=wheel)
 ```
 
@@ -231,9 +235,9 @@ class Comet(kiln.App):
             )
             kiln.draw_circle(x, y, r)
 
-script = [(0, "mouse_move", 50, 220), (0, "mouse_press")]
-script += [(f, "mouse_move", 50 + f * 3.2, 150 + 90 * math.sin(f * 0.1)) for f in range(1, 100)]
-script += [(f, "scroll", 0, 1) for f in range(30, 45)]
-script += [(100, "mouse_release")]
+script = [(0, MousePress(x=50, y=220))]
+script += [(f, MouseMove(50 + f * 3.2, 150 + 90 * math.sin(f * 0.1))) for f in range(1, 100)]
+script += [(f, Scroll(0, 1)) for f in range(30, 45)]
+script += [(100, MouseRelease())]
 show_gif(Comet(), frames=105, events=script)
 ```
