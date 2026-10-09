@@ -28,40 +28,100 @@ class App:
         """Called every frame to draw. Equivalent to ofBaseApp::draw."""
 
     def exit(self) -> None:
-        """Called once when the app stops. Equivalent to ofBaseApp::exit."""
+        """Called once when the app stops, however it stops. Equivalent to ofBaseApp::exit.
+
+        It also runs when setup, update or draw raises, and on Ctrl-C.
+        """
 
     def key_pressed(self, key: int) -> None:
-        """Called when a key is pressed. Equivalent to ofBaseApp::keyPressed."""
+        """Called when a key is pressed. Equivalent to ofBaseApp::keyPressed.
+
+        Args:
+            key: The key code.
+        """
 
     def key_released(self, key: int) -> None:
-        """Called when a key is released. Equivalent to ofBaseApp::keyReleased."""
+        """Called when a key is released. Equivalent to ofBaseApp::keyReleased.
+
+        Args:
+            key: The key code.
+        """
 
     def mouse_moved(self, x: float, y: float) -> None:
-        """Called when the mouse moves with no button held. Equivalent to ofBaseApp::mouseMoved."""
+        """Called when the mouse moves with no button held. Equivalent to ofBaseApp::mouseMoved.
+
+        Args:
+            x: Mouse x in window points.
+            y: Mouse y in window points.
+        """
 
     def mouse_dragged(self, x: float, y: float, button: int) -> None:
-        """Called when the mouse moves with a button held. Equivalent to ofBaseApp::mouseDragged."""
+        """Called when the mouse moves with a button held. Equivalent to ofBaseApp::mouseDragged.
+
+        Args:
+            x: Mouse x in window points.
+            y: Mouse y in window points.
+            button: The button held.
+        """
 
     def mouse_pressed(self, x: float, y: float, button: int) -> None:
-        """Called when a mouse button is pressed. Equivalent to ofBaseApp::mousePressed."""
+        """Called when a mouse button is pressed. Equivalent to ofBaseApp::mousePressed.
+
+        Args:
+            x: Mouse x in window points.
+            y: Mouse y in window points.
+            button: The button pressed.
+        """
 
     def mouse_released(self, x: float, y: float, button: int) -> None:
-        """Called when a mouse button is released. Equivalent to ofBaseApp::mouseReleased."""
+        """Called when a mouse button is released. Equivalent to ofBaseApp::mouseReleased.
+
+        Args:
+            x: Mouse x in window points.
+            y: Mouse y in window points.
+            button: The button released.
+        """
 
     def mouse_scrolled(self, x: float, y: float, scroll_x: float, scroll_y: float) -> None:
-        """Called on scroll-wheel or trackpad scroll. Equivalent to ofBaseApp::mouseScrolled."""
+        """Called on scroll-wheel or trackpad scroll. Equivalent to ofBaseApp::mouseScrolled.
+
+        Args:
+            x: Mouse x in window points.
+            y: Mouse y in window points.
+            scroll_x: Horizontal scroll amount.
+            scroll_y: Vertical scroll amount.
+        """
 
     def mouse_entered(self, x: float, y: float) -> None:
-        """Called when the mouse enters the window. Equivalent to ofBaseApp::mouseEntered."""
+        """Called when the mouse enters the window. Equivalent to ofBaseApp::mouseEntered.
+
+        Args:
+            x: Mouse x in window points.
+            y: Mouse y in window points.
+        """
 
     def mouse_exited(self, x: float, y: float) -> None:
-        """Called when the mouse leaves the window. Equivalent to ofBaseApp::mouseExited."""
+        """Called when the mouse leaves the window. Equivalent to ofBaseApp::mouseExited.
+
+        Args:
+            x: Mouse x in window points.
+            y: Mouse y in window points.
+        """
 
     def window_resized(self, w: int, h: int) -> None:
-        """Called after the window is resized. Equivalent to ofBaseApp::windowResized."""
+        """Called after the window is resized. Equivalent to ofBaseApp::windowResized.
+
+        Args:
+            w: New window width in points.
+            h: New window height in points.
+        """
 
     def drag_event(self, info: object) -> None:
-        """Called when files are dropped on the window. Equivalent to ofBaseApp::dragEvent."""
+        """Called when files are dropped on the window. Equivalent to ofBaseApp::dragEvent.
+
+        Args:
+            info: The dropped files and drop position.
+        """
 
 
 def run(
@@ -76,7 +136,8 @@ def run(
     """Opens a window and runs ``app`` until the window closes.
 
     Equivalent to ofSetupOpenGL followed by ofRunApp. Pressing ESC closes the
-    window, as in openFrameworks.
+    window, as in openFrameworks. ``app.exit()`` runs when the loop ends,
+    including on an exception or Ctrl-C, and the window is always closed.
 
     Args:
         app: The sketch to run.
@@ -85,6 +146,9 @@ def run(
         title: Window title.
         fullscreen: Open fullscreen on the primary monitor.
         vsync: Synchronise buffer swaps with the display refresh.
+
+    Raises:
+        RuntimeError: No OpenGL 4.1 core context is available (no GUI session).
     """
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:

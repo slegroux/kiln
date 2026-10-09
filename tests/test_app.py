@@ -6,7 +6,9 @@ import pytest
 
 import kiln
 from kiln import _state
+from kiln import window as kiln_window
 from kiln.testing import render_frames
+from kiln.window import GlfwWindow
 
 
 class RecordingApp(kiln.App):
@@ -56,17 +58,116 @@ def test_background_forms():
     assert np.all(render_frames(Sequence(), size=(8, 8)) == [10, 20, 30, 255])
 
 
-def test_escape_closes_window():
+def test_escape_through_registered_key_callback_closes_window():
+    """ESC closes the window when sent through the callback registered with GLFW.
+
+    GLFW cannot inject OS key events, so the test fetches the key callback GLFW
+    holds for the window and calls it the way GLFW's event dispatch would.
+    """
+
     class EscapeApp(RecordingApp):
         def update(self):
             super().update()
             if self.calls.count("update") == 2:
-                window = _state.window
-                window._on_key(window._handle, glfw.KEY_ESCAPE, 0, glfw.PRESS, 0)
+                handle = _state.window._handle
+                callback = glfw.set_key_callback(handle, None)
+                glfw.set_key_callback(handle, callback)
+                callback(handle, glfw.KEY_ESCAPE, 0, glfw.PRESS, 0)
 
     app = EscapeApp()
     render_frames(app, frames=10, size=(16, 16))
     assert app.calls == ["setup"] + ["update", "draw"] * 2 + ["exit"]
+
+
+def test_zero_frames_is_an_error():
+    with pytest.raises(ValueError, match="at least 1 frame"):
+        render_frames(RecordingApp(), frames=0)
+
+
+@pytest.mark.parametrize("error", [ZeroDivisionError, KeyboardInterrupt])
+def test_exit_runs_when_draw_raises(error):
+    class Failing(RecordingApp):
+        def draw(self):
+            super().draw()
+            raise error
+
+    app = Failing()
+    with pytest.raises(error):
+        render_frames(app, frames=3, size=(16, 16))
+    assert app.calls == ["setup", "update", "draw", "exit"]
+    assert _state.window is None
+
+
+def test_failed_renderer_construction_leaves_nothing_behind(monkeypatch):
+    def broken_renderer(*args):
+        raise RuntimeError("shader compile error")
+
+    users = kiln_window._glfw_users
+    monkeypatch.setattr(kiln_window, "Renderer2D", broken_renderer)
+    with pytest.raises(RuntimeError, match="shader compile error"):
+        render_frames(RecordingApp(), size=(16, 16))
+    assert kiln_window._glfw_users == users
+    assert _state.window is None
+    monkeypatch.undo()
+    assert render_frames(RecordingApp(), size=(8, 8)).shape == (8, 8, 4)
+
+
+def test_missing_gl_context_explains_the_gui_requirement(monkeypatch):
+    monkeypatch.setattr(glfw, "create_window", lambda *args: None)
+    with pytest.raises(RuntimeError, match="GUI session"):
+        render_frames(RecordingApp(), size=(16, 16))
+    assert kiln_window._glfw_users == 0
+
+
+def test_a_newer_window_replaces_the_older_one():
+    first = GlfwWindow(16, 16, visible=False, pixel_ratio=1.0)
+    try:
+        # Opening and closing a second window neither terminates GLFW under the
+        # first (reference count) nor leaves the first usable for rendering.
+        assert render_frames(RecordingApp(), size=(8, 8)).shape == (8, 8, 4)
+        assert kiln_window._glfw_users == 1
+        app = RecordingApp()
+        with pytest.raises(RuntimeError, match="one window at a time"):
+            first.loop(app, frames=1)
+        assert app.calls == []
+    finally:
+        first.close()
+    assert kiln_window._glfw_users == 0
+
+
+def test_framebuffer_following_target():
+    window = GlfwWindow(32, 24, visible=False)
+    try:
+        assert window.renderer.target.size == tuple(glfw.get_framebuffer_size(window._handle))
+    finally:
+        window.close()
+
+
+def test_zero_sized_resize_is_ignored():
+    class Minimise(kiln.App):
+        def draw(self):
+            renderer = _state.renderer
+            renderer.resize((0, 0), (0, 0))
+            sizes.append((renderer.size, renderer.target.size))
+
+    sizes = []
+    render_frames(Minimise(), size=(32, 24))
+    assert sizes == [((32, 24), (32, 24))]
+
+
+def test_on_frame_receives_every_frame():
+    class Ramp(kiln.App):
+        def setup(self):
+            self.n = 0
+
+        def draw(self):
+            self.n += 1
+            kiln.background(self.n * 10)
+
+    frames = []
+    last = render_frames(Ramp(), frames=3, size=(8, 8), on_frame=frames.append)
+    assert [int(f[0, 0, 0]) for f in frames] == [10, 20, 30]
+    assert np.array_equal(frames[-1], last)
 
 
 def test_pixel_ratio_scales_target():
