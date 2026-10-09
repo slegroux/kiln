@@ -1,0 +1,35 @@
+[project]
+name = "kiln-gl"
+version = "0.1.0"
+description = "A creative-coding framework for Python, in the spirit of openFrameworks."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "zengl>=2.7.3",
+    "glfw>=2.10",
+    "numpy",
+    "mapbox-earcut",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kiln"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
