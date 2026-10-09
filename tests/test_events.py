@@ -5,7 +5,17 @@ import pytest
 
 import kiln
 from kiln import Key, MouseButton
-from kiln.testing import render_frames
+from kiln.testing import (
+    KeyPress,
+    KeyRelease,
+    MouseEnter,
+    MouseExit,
+    MouseMove,
+    MousePress,
+    MouseRelease,
+    Scroll,
+    render_frames,
+)
 from kiln.window import GlfwWindow
 
 
@@ -233,6 +243,45 @@ def test_bad_simulated_event_raises():
         render_frames(kiln.App(), frames=2, size=(8, 8), events=[(5, "mouse_press")])
     with pytest.raises(ValueError):
         render_frames(kiln.App(), frames=2, size=(8, 8), events=[(0, "nope")])
+    with pytest.raises(ValueError, match="bad arguments"):
+        render_frames(kiln.App(), frames=2, size=(8, 8), events=[(0, "mouse_move", 1)])
+    with pytest.raises(ValueError, match="outside 2 frames"):
+        render_frames(kiln.App(), frames=2, size=(8, 8), events=[(2, MouseMove(1, 1))])
+    with pytest.raises(ValueError, match="both x and y"):
+        render_frames(kiln.App(), frames=2, size=(8, 8), events=[(0, MousePress(x=3))])
+    with pytest.raises(TypeError):
+        MouseMove(1)  # typed events validate arity when constructed
+
+
+def test_typed_events_match_the_tuple_form():
+    def run(events):
+        app = Recorder()
+        render_frames(app, frames=3, size=(64, 64), events=events)
+        return app.calls
+
+    typed = [
+        (0, MouseMove(5, 6)),
+        (0, MousePress(MouseButton.RIGHT, 7, 8)),
+        (1, Scroll(0, 2)),
+        (1, KeyPress(ord("x"))),
+        (1, KeyRelease(ord("x"))),
+        (2, MouseRelease(MouseButton.RIGHT)),
+        (2, MouseEnter()),
+        (2, MouseExit()),
+    ]
+    tuples = [
+        (0, "mouse_move", 5, 6),
+        (0, "mouse_move", 7, 8),
+        (0, "mouse_press", MouseButton.RIGHT),
+        (1, "scroll", 0, 2),
+        (1, "key_press", ord("x")),
+        (1, "key_release", ord("x")),
+        (2, "mouse_release", MouseButton.RIGHT),
+        (2, "mouse_enter"),
+        (2, "mouse_exit"),
+    ]
+    assert run(typed) == run(tuples)
+    assert ("mouse_pressed", 7, 8, MouseButton.RIGHT) in run(typed)
 
 
 def test_glfw_to_key_survives_letters_with_multi_character_upper_case(monkeypatch):

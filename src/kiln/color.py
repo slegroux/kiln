@@ -288,7 +288,7 @@ class Color:
 
 
 class _Named:
-    """Class attribute that returns a fresh Color on each access, so a constant cannot be mutated."""
+    """Class attribute returning a fresh Color per access, so a constant cannot be mutated."""
 
     def __init__(self, rgb: tuple[int, int, int]) -> None:
         self._rgb = rgb

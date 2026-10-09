@@ -118,6 +118,7 @@ def test_powers_of_two():
     ]  # fmt: skip
     assert [kiln.next_pow2(n) for n in (0, 1, 2, 3, 17, 64, 65)] == [1, 1, 2, 4, 32, 64, 128]
 
+
 # Reference values from oF's ofNoise.h (_slang_library_noise1..4), compiled with clang++ at
 # float32 on 2026-10-09: coordinates (1 to 4 of them) and the signed noise at that point.
 _OF_NOISE_GOLDEN = [
