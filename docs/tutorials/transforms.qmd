@@ -77,8 +77,9 @@ show(draw)
 ## Scale
 
 `scale(s)` makes everything `s` times bigger from the origin, and `scale(sx, sy)`
-stretches each axis separately. Outlines keep their `set_line_width` thickness
-however much you scale.
+stretches each axis separately. Outlines and lines keep their `set_line_width`
+thickness on screen however you scale, rotate or stretch, even when one axis
+grows more than the other, as in oF.
 
 ```{python}
 import kiln

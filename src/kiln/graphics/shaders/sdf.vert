@@ -12,6 +12,7 @@
 #include "kiln_kinds"
 
 uniform vec2 u_size;          // logical viewport size in points; origin top-left, y down
+uniform float u_pixel_ratio;  // target pixels per point
 uniform int u_base;           // record index of this draw's first instance
 uniform sampler2D u_records;  // RECORDS_PER_ROW records per row
 
@@ -19,7 +20,7 @@ out vec2 v_local;          // fragment position in shape-local coordinates
 flat out vec4 v_g0;        // g0..g3
 flat out vec4 v_g1;        // g4..g7
 flat out vec4 v_color;     // straight alpha
-flat out vec2 v_kind;      // kind, stroke width in local units (< 0: fill)
+flat out vec2 v_kind;      // kind, stroke width in points (< 0: fill)
 
 vec4 record_texel(ivec2 first, int i) {
     return texelFetch(u_records, first + ivec2(i, 0), 0);
@@ -39,11 +40,18 @@ void main() {
     vec4 g0 = vec4(t1.zw, t2.xy);
     vec4 g1 = vec4(t2.zw, t3.xy);
     int kind = int(t4.z + 0.5);
-
-    // Stroke widths are in points whatever the matrix's scale, as in oF: divide
-    // by the average scale sqrt|det m| to get local units. Fill stays negative.
+    // Stroke width in points whatever the matrix, as in oF (< 0: fill). sdf.frag
+    // measures the stroke band in screen pixels, so the matrix never stretches it.
     float stroke = t4.w;
-    float stroke_local = stroke < 0.0 ? stroke : stroke / max(sqrt(abs(determinant(m))), 1e-6);
+
+    if (kind == KIND_LINE) {
+        // A line is a stroke and nothing else, so it is built in window points:
+        // its ends go through the matrix and its width and butt caps stay exact
+        // under any transform, shear included.
+        g0 = vec4(m * g0.xy + translate, m * g0.zw + translate);
+        m = mat2(1.0);
+        translate = vec2(0.0);
+    }
 
     // Each kind's bounding box as an oriented quad in local space: a centre,
     // a unit axis_u (axis_v is its perpendicular) and half extents along them.
@@ -88,10 +96,13 @@ void main() {
     }
     vec2 axis_v = vec2(-axis_u.y, axis_u.x);
 
-    // Grow by half the stroke plus about one point of anti-aliasing margin,
-    // measured along each quad axis so scaled shapes keep their margin.
-    vec2 margin = 1.0 / max(vec2(length(m * axis_u), length(m * axis_v)), vec2(1e-6));
-    half_ext += max(stroke_local, 0.0) * 0.5 + margin;
+    // Grow each side of the quad so that, on screen, it moves out by half the
+    // stroke plus one pixel of anti-aliasing. A local step along axis_u moves a
+    // point |det m| / |m axis_v| points away from the sides parallel to axis_v,
+    // so this holds under rotation, non-uniform scale and shear alike.
+    float grow = max(stroke, 0.0) * 0.5 + 1.0 / u_pixel_ratio;
+    float inv_det = 1.0 / max(abs(determinant(m)), 1e-12);
+    half_ext += grow * inv_det * vec2(length(m * axis_v), length(m * axis_u));
 
     vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
     v_local = center + axis_u * (corner.x * half_ext.x) + axis_v * (corner.y * half_ext.y);
@@ -101,5 +112,5 @@ void main() {
     v_g0 = g0;
     v_g1 = g1;
     v_color = vec4(t3.zw, t4.xy);
-    v_kind = vec2(t4.z, stroke_local);
+    v_kind = vec2(t4.z, stroke);
 }

@@ -333,3 +333,116 @@ def test_orbit_positions_with_push_pop():
     img = render(draw)
     for x, y in [(104, 64), (64, 104), (24, 64), (64, 24)]:
         assert px(img, x, y) == RED
+
+
+def _edge_thickness(cov, a, b, width):
+    """Ink across the middle third of the screen edge a-b, per unit length: its thickness."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    h, w = cov.shape
+    ys, xs = np.mgrid[0:h, 0:w]
+    rel = np.stack([xs + 0.5, ys + 0.5], -1) - a
+    length = np.linalg.norm(b - a)
+    u = (b - a) / length
+    along = rel @ u
+    perp = np.abs(rel @ np.array([-u[1], u[0]]))
+    strip = (along > length / 3) & (along < 2 * length / 3) & (perp < width / 2 + 3)
+    return cov[strip].sum() / (length / 3)
+
+
+def _rect_outline(transform, width, pixel_ratio=1.0, bulk=False):
+    """Renders a 30x60 rect outline under ``transform``; returns coverage and screen corners."""
+    corners = [(-15, -30), (15, -30), (15, 30), (-15, 30)]
+    seen = {}
+
+    def draw():
+        kiln.set_color(*RED)
+        kiln.no_fill()
+        kiln.set_line_width(width)
+        kiln.translate(128, 128)
+        transform()
+        seen["m"] = kiln.get_current_matrix()
+        if bulk:
+            kiln.draw_rectangles(np.array([[-15.0, -30.0]]), np.array([[30.0, 60.0]]))
+        else:
+            kiln.draw_rectangle(-15, -30, 30, 60)
+
+    img = render_frames(Sketch(draw), frames=1, size=(256, 256), pixel_ratio=pixel_ratio)
+    cov = img[:, :, 0].astype(float) / 255
+    screen = [(seen["m"] @ [x, y, 1])[:2] * pixel_ratio for x, y in corners]
+    return cov, screen
+
+
+@pytest.mark.parametrize(
+    "name,transform",
+    [
+        ("scale(3, 1)", lambda: kiln.scale(3, 1)),
+        ("scale(1, 0.4)", lambda: kiln.scale(1, 0.4)),
+        ("rotate then scale", lambda: (kiln.rotate_deg(30), kiln.scale(3, 1))),
+        ("scale then rotate (shear)", lambda: (kiln.scale(3, 1), kiln.rotate_deg(30))),
+    ],
+)
+def test_stroke_width_is_constant_under_any_transform(name, transform):
+    """Every edge of a 4 pt outline is 4 px thick, whatever the matrix does to the rect."""
+    cov, screen = _rect_outline(transform, 4)
+    for i in range(4):
+        thickness = _edge_thickness(cov, screen[i], screen[(i + 1) % 4], 4)
+        assert thickness == pytest.approx(4.0, abs=0.5), (name, i)
+
+
+def test_stroke_width_under_non_uniform_scale_is_in_points_on_retina():
+    cov, screen = _rect_outline(lambda: kiln.scale(3, 1), 2, pixel_ratio=2.0)
+    for i in range(4):
+        assert _edge_thickness(cov, screen[i], screen[(i + 1) % 4], 4) == pytest.approx(
+            4.0, abs=0.5
+        )
+
+
+def test_bulk_rectangles_keep_constant_stroke_under_non_uniform_scale():
+    cov, screen = _rect_outline(lambda: kiln.scale(3, 1), 4, bulk=True)
+    immediate, _ = _rect_outline(lambda: kiln.scale(3, 1), 4)
+    assert np.array_equal(cov, immediate)
+    for i in range(4):
+        assert _edge_thickness(cov, screen[i], screen[(i + 1) % 4], 4) == pytest.approx(
+            4.0, abs=0.5
+        )
+
+
+@pytest.mark.parametrize("transform", [lambda: kiln.scale(3, 1), lambda: kiln.scale(0.5, 2)])
+def test_ellipse_and_circle_strokes_are_even_under_non_uniform_scale(transform):
+    """A circle under scale(3, 1) is a screen ellipse whose outline stays 4 px at both ends."""
+    seen = {}
+
+    def draw():
+        kiln.set_color(*RED)
+        kiln.no_fill()
+        kiln.set_line_width(4)
+        kiln.translate(128, 128)
+        transform()
+        seen["m"] = kiln.get_current_matrix()
+        kiln.draw_circle(0, 0, 30)
+
+    cov = render(draw, size=(256, 256))[:, :, 0].astype(float) / 255
+    rx, ry = 30 * seen["m"][0, 0], 30 * seen["m"][1, 1]
+    across_x = cov[128, int(128 + rx) - 8 : int(128 + rx) + 9].sum()
+    across_y = cov[int(128 + ry) - 8 : int(128 + ry) + 9, 128].sum()
+    assert across_x == pytest.approx(4.0, abs=0.5)
+    assert across_y == pytest.approx(4.0, abs=0.5)
+
+
+def test_line_width_is_constant_under_shear():
+    """A line under scale-then-rotate keeps its width perpendicular to it on screen."""
+    seen = {}
+
+    def draw():
+        kiln.set_color(*RED)
+        kiln.set_line_width(3)
+        kiln.translate(128, 128)
+        kiln.scale(3, 1)
+        kiln.rotate_deg(40)
+        seen["m"] = kiln.get_current_matrix()
+        kiln.draw_line(-30, 0, 30, 0)
+
+    cov = render(draw, size=(256, 256))[:, :, 0].astype(float) / 255
+    a, b = (seen["m"] @ [-30, 0, 1])[:2], (seen["m"] @ [30, 0, 1])[:2]
+    assert _edge_thickness(cov, a, b, 3) == pytest.approx(3.0, abs=0.3)
+    assert cov.sum() == pytest.approx(np.linalg.norm(b - a) * 3, rel=0.02)

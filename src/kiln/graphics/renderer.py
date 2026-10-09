@@ -55,8 +55,11 @@ and the AA ramp are measured in ``d`` units, so a scaled approximation such as
 vary along the outline. Use an exact SDF (e.g. iq's ellipse, box, rounded box,
 segment and triangle) or normalise ``d`` by its gradient.
 
-Under a non-uniform scale the constant stroke width is the geometric mean of
-the two axis scales, so it is exact only for rotations and uniform scales.
+Strokes stay ``stroke_w`` points wide on screen under any matrix (rotation,
+non-uniform scale, shear): ``sdf.frag`` divides ``d`` by its screen-space
+gradient to measure it in pixels, and ``sdf.vert`` grows each quad side by
+half the stroke on screen. A line is the exception that proves the rule: its
+ends go through the matrix in ``sdf.vert`` and it is built in window points.
 
 Records reach the GPU through a texture, not a vertex buffer: ``end_frame``
 uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
@@ -287,6 +290,8 @@ class Renderer2D:
     def _build_pipelines(self) -> None:
         for pipeline, _ in self._sdf_pipelines.values():
             self.ctx.release(pipeline)
+        # Strokes are measured in pixels in sdf.frag: points times this ratio.
+        pixel_ratio = self.target.size[0] / self.size[0]
         resources = [
             {
                 "type": "sampler",
@@ -307,7 +312,12 @@ class Renderer2D:
                 {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
             ],
             resources=resources,
-            uniforms={"u_size": self.size, "u_base": 0, "u_blend_disabled": 0},
+            uniforms={
+                "u_size": self.size,
+                "u_pixel_ratio": pixel_ratio,
+                "u_base": 0,
+                "u_blend_disabled": 0,
+            },
             blend=_BLEND[BlendMode.ALPHA],
             framebuffer=[self.target],
             topology="triangle_strip",
@@ -322,6 +332,7 @@ class Renderer2D:
                     resources=resources,
                     uniforms={
                         "u_size": self.size,
+                        "u_pixel_ratio": pixel_ratio,
                         "u_base": 0,
                         "u_blend_disabled": int(blend is None),
                     },

@@ -57,7 +57,8 @@ class Style:
     Attributes:
         color: Draw colour as four floats in [0, 1] (r, g, b, a), not clamped.
         fill: Fill shapes when True, stroke their outlines when False.
-        line_width: Stroke width in points (>= 0), whatever the current scale.
+        line_width: Stroke width in points (>= 0) on screen, whatever the
+            current transform.
         rect_mode: Whether rectangle coordinates are the corner or the centre.
         blend_mode: How shapes blend with the target. Change it only through
             Renderer2D.set_blend_mode or Renderer2D.restore_style, which keep

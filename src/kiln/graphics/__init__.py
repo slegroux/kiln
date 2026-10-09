@@ -116,7 +116,8 @@ def no_fill() -> None:
 def set_line_width(width: float) -> None:
     """Sets the stroke width for outlines and lines. Equivalent to ofSetLineWidth.
 
-    As in oF, the width is in points whatever the current scale. Negative
+    As in oF, the width is in points on screen whatever the current
+    transform (scale, rotation, non-uniform scale or shear). Negative
     widths are clamped to 0, and a width of 0 draws no outline at all.
 
     Args:
@@ -634,7 +635,9 @@ def rotate_z_deg(degrees: float) -> None:
 def scale(x: float, y: float | None = None) -> None:
     """Scales the coordinate system around the origin. Equivalent to ofScale.
 
-    Outline widths do not scale: ``set_line_width`` is in points whatever the scale.
+    Outline and line widths do not scale: ``set_line_width`` is in points on
+    screen whatever the transform, including a non-uniform scale or a shear,
+    so every edge of a stretched shape keeps the same thickness (as in oF).
 
     Args:
         x: Scale along x (and along y when ``y`` is omitted).
