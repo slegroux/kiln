@@ -1,5 +1,7 @@
 """GLFW window: OpenGL context, frame loop and window callbacks."""
 
+import atexit
+
 import glfw
 import zengl
 
@@ -7,9 +9,12 @@ from kiln import _state
 from kiln.events import DragInfo, Key, KeyEvent, MouseButton, MouseEvent, glfw_to_key
 from kiln.graphics.renderer import Renderer2D
 
-# Open GlfwWindows. GLFW is initialised by the first and terminated after the
-# last, so closing one window never tears GLFW down under another.
-_glfw_users = 0
+# GLFW is initialised once per process, by the first GlfwWindow, and terminated
+# at interpreter exit. Re-initialising it after glfw.terminate() can hang on
+# macOS: glfwInit runs [NSApp run] until the app-launched event arrives, and on
+# a re-init that event sometimes never comes (seen as a test run blocked in
+# _glfwInitCocoa at 0% CPU after ~100 windows).
+_glfw_ready = False
 
 _NO_GL_HINT = (
     "Kiln needs an OpenGL 4.1 core context, which on macOS needs a logged-in "
@@ -19,17 +24,17 @@ _NO_GL_HINT = (
 
 
 def _acquire_glfw() -> None:
-    global _glfw_users
-    if _glfw_users == 0 and not glfw.init():
+    global _glfw_ready
+    if _glfw_ready:
+        return
+    if not glfw.init():
         raise RuntimeError(f"glfw.init() failed. {_NO_GL_HINT}")
-    _glfw_users += 1
+    _glfw_ready = True
+    atexit.register(glfw.terminate)
 
 
 def _release_glfw() -> None:
-    global _glfw_users
-    _glfw_users -= 1
-    if _glfw_users == 0:
-        glfw.terminate()
+    """Kept for symmetry with ``_acquire_glfw``; GLFW stays up until exit."""
 
 
 # GLFW numbers right as 1 and middle as 2; oF numbers them the other way round.
@@ -53,8 +58,8 @@ class GlfwWindow:
     Kiln renders one window at a time: zengl keeps one live context per
     process, so opening a window marks the zengl context of any window opened
     before it as lost, and that older window can no longer run a loop. GLFW
-    itself is reference-counted, so closing a window never terminates GLFW
-    under another one that is still open.
+    is initialised once per process and terminated at exit, so closing a
+    window never terminates GLFW under another one that is still open.
 
     Args:
         width: Window width in points.

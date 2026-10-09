@@ -102,11 +102,9 @@ def test_failed_renderer_construction_leaves_nothing_behind(monkeypatch):
     def broken_renderer(*args):
         raise RuntimeError("shader compile error")
 
-    users = kiln_window._glfw_users
     monkeypatch.setattr(kiln_window, "Renderer2D", broken_renderer)
     with pytest.raises(RuntimeError, match="shader compile error"):
         render_frames(RecordingApp(), size=(16, 16))
-    assert kiln_window._glfw_users == users
     assert _state.window is None
     monkeypatch.undo()
     assert render_frames(RecordingApp(), size=(8, 8)).shape == (8, 8, 4)
@@ -116,23 +114,23 @@ def test_missing_gl_context_explains_the_gui_requirement(monkeypatch):
     monkeypatch.setattr(glfw, "create_window", lambda *args: None)
     with pytest.raises(RuntimeError, match="GUI session"):
         render_frames(RecordingApp(), size=(16, 16))
-    assert kiln_window._glfw_users == 0
+    assert _state.window is None
 
 
 def test_a_newer_window_replaces_the_older_one():
     first = GlfwWindow(16, 16, visible=False, pixel_ratio=1.0)
     try:
-        # Opening and closing a second window neither terminates GLFW under the
-        # first (reference count) nor leaves the first usable for rendering.
+        # Opening and closing a second window keeps GLFW up under the first,
+        # but leaves the first unusable for rendering (its context is lost).
         assert render_frames(RecordingApp(), size=(8, 8)).shape == (8, 8, 4)
-        assert kiln_window._glfw_users == 1
+        assert not glfw.window_should_close(first._handle)  # GLFW is still up
         app = RecordingApp()
         with pytest.raises(RuntimeError, match="one window at a time"):
             first.loop(app, frames=1)
         assert app.calls == []
     finally:
         first.close()
-    assert kiln_window._glfw_users == 0
+    assert render_frames(RecordingApp(), size=(8, 8)).shape == (8, 8, 4)
 
 
 def test_framebuffer_following_target():
@@ -178,3 +176,15 @@ def test_pixel_ratio_scales_target():
 def test_drawing_outside_app_raises():
     with pytest.raises(RuntimeError, match="running App"):
         kiln.background(0)
+
+
+def test_glfw_is_initialised_once_per_process(monkeypatch):
+    # Re-initialising GLFW after glfw.terminate() can hang on macOS, so many
+    # windows in one process must share a single glfw.init().
+    render_frames(RecordingApp(), size=(8, 8))
+    calls = []
+    monkeypatch.setattr(glfw, "init", lambda: calls.append("init") or True)
+    monkeypatch.setattr(glfw, "terminate", lambda: calls.append("terminate"))
+    for _ in range(3):
+        render_frames(RecordingApp(), size=(8, 8))
+    assert calls == []
