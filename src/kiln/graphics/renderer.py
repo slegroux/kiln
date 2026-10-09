@@ -39,10 +39,24 @@ corner slots (top-left, top-right, bottom-right, bottom-left, in window
 orientation before any transform). A triangle keeps its three vertices in
 local space: the matrix stays in the record, so transforms, stroke width and
 AA match every other kind. A line is always stroked (its SDF is unsigned), so
-its record carries the line width in ``stroke_w`` even under ``fill()``. Only
-the circle is implemented so far; each new kind adds a ``KIND_*`` constant to
-``_KINDS``, a ``case`` in ``sdf.vert`` (its oriented bounding quad) and a
-``case`` in ``sdf.frag`` (its signed distance).
+its record carries the line width in ``stroke_w`` even under ``fill()``.
+
+Every kind's ``KIND_*`` value is pre-assigned in ``_KINDS`` below (circle 0,
+ellipse 1, rect 2, rounded rect 3, line 4, triangle 5, glyph 6), so slices that
+add kinds in parallel never collide. Implementing a kind means a ``case`` in
+``sdf.vert`` (its oriented bounding quad) and a ``case`` in ``sdf.frag`` (its
+signed distance). ``KIND_*`` are floats in the record and ints in the shaders'
+``#define``.
+
+The distance must be a true Euclidean distance near the outline
+(``|grad d|`` close to 1), not just correct at its zero set: the stroke band
+and the AA ramp are measured in ``d`` units, so a scaled approximation such as
+``(length(p / r) - 1) * min(rx, ry)`` for an ellipse makes the stroke width
+vary along the outline. Use an exact SDF (e.g. iq's ellipse, box, rounded box,
+segment and triangle) or normalise ``d`` by its gradient.
+
+Under a non-uniform scale the constant stroke width is the geometric mean of
+the two axis scales, so it is exact only for rotations and uniform scales.
 
 Records reach the GPU through a texture, not a vertex buffer: ``end_frame``
 uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
@@ -93,7 +107,21 @@ STROKE_FILL = -1.0
 
 # SDF shape kinds; the shaders get the same values through the "kiln_kinds" include.
 KIND_CIRCLE = 0.0
-_KINDS = {"KIND_CIRCLE": KIND_CIRCLE}
+KIND_ELLIPSE = 1.0
+KIND_RECT = 2.0
+KIND_RECT_ROUNDED = 3.0
+KIND_LINE = 4.0
+KIND_TRIANGLE = 5.0
+KIND_GLYPH = 6.0
+_KINDS = {
+    "KIND_CIRCLE": KIND_CIRCLE,
+    "KIND_ELLIPSE": KIND_ELLIPSE,
+    "KIND_RECT": KIND_RECT,
+    "KIND_RECT_ROUNDED": KIND_RECT_ROUNDED,
+    "KIND_LINE": KIND_LINE,
+    "KIND_TRIANGLE": KIND_TRIANGLE,
+    "KIND_GLYPH": KIND_GLYPH,
+}
 
 FLOATS_PER_INSTANCE = 20
 _TEXELS_PER_RECORD = FLOATS_PER_INSTANCE // 4

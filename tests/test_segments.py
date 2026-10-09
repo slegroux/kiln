@@ -3,6 +3,9 @@
 import statistics
 import time
 
+import numpy as np
+import pytest
+
 import kiln
 from kiln import _state
 from kiln.graphics.renderer import RECORDS_PER_ROW, SDF
@@ -132,3 +135,29 @@ def test_many_segments_flush_within_budget():
     median = statistics.median(flush_ms[2:])
     print(f"500-segment flush: median {median:.2f} ms")
     assert median < 8.0
+
+
+def _row_boundary_sketch(n, every):
+    """Draws ``n`` one-pixel circles, switching blend mode every ``every`` records."""
+
+    def fn():
+        kiln.set_color(255, 255, 255)
+        for i in range(n):
+            if every and i % every == 0:
+                kiln.enable_blend_mode(BlendMode.ADD if (i // every) % 2 else BlendMode.ALPHA)
+            kiln.draw_circle(i % 128 + 0.5, i // 128 + 0.5, 0.5)
+
+    return fn
+
+
+@pytest.mark.parametrize("rows", [1, 2])
+@pytest.mark.parametrize("delta", [-1, 0, 1])
+@pytest.mark.parametrize("every", [0, RECORDS_PER_ROW - 1])
+def test_every_record_renders_across_texture_rows_and_segments(rows, delta, every):
+    # Each circle lights exactly one pixel; a wrong row wrap or u_base drops or moves some.
+    n = RECORDS_PER_ROW * rows + delta
+    pixels = render(_row_boundary_sketch(n, every))
+    lit = pixels[..., 0] > 100
+    idx = np.arange(n)
+    assert lit[idx // 128, idx % 128].all()
+    assert int(lit.sum()) == n
