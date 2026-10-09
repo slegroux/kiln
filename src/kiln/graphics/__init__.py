@@ -360,7 +360,8 @@ def draw_rect_rounded(x: float, y: float, w: float, h: float, r: float) -> None:
     """Draws a rectangle with all four corners rounded by radius ``r``.
 
     Equivalent to ofDrawRectRounded(x, y, w, h, r). It follows the rect mode,
-    like ``draw_rectangle``. The radius is clamped to half the shorter side.
+    like ``draw_rectangle``. The radius is clamped to half the shorter side,
+    and a negative radius counts as 0 (a sharp corner).
     For a different radius per corner use ``draw_rect_rounded_corners``.
 
     Args:
@@ -412,7 +413,7 @@ def draw_rect_rounded_corners(
     Equivalent to ofDrawRectRounded(x, y, w, h, topLeft, topRight, bottomRight,
     bottomLeft). It is a separate function from ``draw_rect_rounded`` (oF
     overloads one name) so neither has to branch on its arguments. Radii are
-    clamped to half the shorter side.
+    clamped to half the shorter side, and negative radii count as 0.
 
     Args:
         x: Corner or centre x, per the rect mode.

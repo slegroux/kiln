@@ -80,10 +80,21 @@ void main() {
             break;
         }
         case KIND_TRIANGLE: {
-            // The axis-aligned box of the three vertices (a, b, c).
-            vec2 lo = min(min(g0.xy, g0.zw), g1.xy);
-            vec2 hi = max(max(g0.xy, g0.zw), g1.xy);
-            center = 0.5 * (lo + hi);
+            // The box of the three vertices (a, b, c) aligned with the longest
+            // edge, so a long thin sliver rasterises a thin quad, not its
+            // bounding box (like the line kind).
+            vec2 e = g0.zw - g0.xy;
+            vec2 e1 = g1.xy - g0.zw;
+            vec2 e2 = g0.xy - g1.xy;
+            if (dot(e1, e1) > dot(e, e)) e = e1;
+            if (dot(e2, e2) > dot(e, e)) e = e2;
+            float len = length(e);
+            axis_u = len > 1e-9 ? e / len : vec2(1.0, 0.0);
+            mat2 to_quad = mat2(axis_u.x, -axis_u.y, axis_u.y, axis_u.x);  // rows axis_u, axis_v
+            vec2 a = to_quad * g0.xy, b = to_quad * g0.zw, c = to_quad * g1.xy;
+            vec2 lo = min(min(a, b), c);
+            vec2 hi = max(max(a, b), c);
+            center = transpose(to_quad) * (0.5 * (lo + hi));
             half_ext = 0.5 * (hi - lo);
             break;
         }

@@ -424,3 +424,48 @@ def test_near_circle_ellipse_matches_reference(ratio, offset):
 
     cov = red(render(draw))
     assert np.abs(cov - _ellipse_coverage(cx, cy, rx, ry, (128, 128))).max() < 0.12
+
+
+@pytest.mark.parametrize("fill", [True, False])
+def test_negative_rounded_radius_is_a_sharp_corner(fill):
+    def rounded(r):
+        def draw():
+            kiln.set_color(*RED)
+            (kiln.fill if fill else kiln.no_fill)()
+            kiln.set_line_width(4)
+            kiln.draw_rect_rounded(24, 34, 80, 60, r)
+            kiln.draw_rect_rounded_corners(10, 10, 20, 20, -5, -1, 0, -9)
+
+        return render(draw)
+
+    assert np.array_equal(rounded(-5), rounded(0))
+
+
+@pytest.mark.parametrize("winding", [0, 1])
+def test_long_diagonal_sliver_triangle(winding):
+    # Its quad follows the longest edge; it must still cover the whole sliver.
+    a, b, c = (10.0, 10.0), (250.0, 250.0), (250.0, 240.0)
+    if winding:
+        b, c = c, b
+
+    def draw():
+        kiln.set_color(*RED)
+        kiln.draw_triangle(*a, *b, *c)
+
+    cov = red(render(draw, size=(256, 256)))
+    assert cov.sum() == pytest.approx(1200.0, rel=0.02)
+    ys, xs = np.mgrid[0:256, 0:256]
+    p = np.stack([xs + 0.5, ys + 0.5], -1)
+    verts = np.array([a, b, c])
+    # signed distance to each edge's line, positive inside
+    inside_by = []
+    for i in range(3):
+        p0, p1 = verts[i], verts[(i + 1) % 3]
+        e = p1 - p0
+        n = np.array([-e[1], e[0]]) / np.linalg.norm(e)
+        other = verts[(i + 2) % 3]
+        n = n if (other - p0) @ n > 0 else -n
+        inside_by.append((p - p0) @ n)
+    margin = np.min(inside_by, axis=0)
+    assert cov[margin > 1.0].min() > 0.98
+    assert cov[margin < -1.0].max() == 0

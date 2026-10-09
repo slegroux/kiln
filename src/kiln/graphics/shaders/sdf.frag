@@ -83,10 +83,10 @@ float sd_box(vec2 p, vec2 b, bool miter, out vec2 g) {
 }
 
 // iq's rounded box; radii in window orientation (top-left, top-right,
-// bottom-right, bottom-left), clamped to the half extents.
+// bottom-right, bottom-left), clamped to [0, the shorter half extent].
 float sd_rounded_box(vec2 p, vec2 b, vec4 radii, out vec2 g) {
     float r = p.x > 0.0 ? (p.y > 0.0 ? radii.z : radii.y) : (p.y > 0.0 ? radii.w : radii.x);
-    r = min(r, min(b.x, b.y));
+    r = clamp(r, 0.0, min(b.x, b.y));
     vec2 q = abs(p) - b + r;
     vec2 axis = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
     g = side(p) * (min(q.x, q.y) <= 0.0 ? axis : normalize(q));
