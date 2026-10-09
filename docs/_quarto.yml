@@ -19,6 +19,8 @@ website:
         menu:
           - text: Overview
             href: tutorials/index.qmd
+          - text: Transforms
+            href: tutorials/transforms.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -61,9 +63,31 @@ quartodoc:
         - enable_blend_mode
         - disable_blend_mode
         - draw_circle
+    - title: Transforms
+      desc: Moving, turning and scaling the coordinate system.
+      contents:
+        - push_matrix
+        - pop_matrix
+        - translate
+        - rotate_deg
+        - rotate_rad
+        - rotate_z_deg
+        - rotate_z_rad
+        - scale
+        - load_identity_matrix
+        - get_current_matrix
+        - mult_matrix
+        - load_matrix
+    - title: Style stack
+      contents:
+        - push_style
+        - pop_style
+        - get_style
+        - set_style
     - title: Style types
       contents:
         - BlendMode
+        - Style
     - title: Testing
       contents:
         - name: testing.render_frames

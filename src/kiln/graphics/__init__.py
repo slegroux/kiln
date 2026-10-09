@@ -4,11 +4,15 @@ None of these call GL: they update the current renderer's state or append to
 its batches, which are flushed once per frame.
 """
 
-from collections.abc import Iterable
+import math
+from collections.abc import Iterable, Sequence
+
+import numpy as np
 
 from kiln import _state
+from kiln.graphics import matrix as _m
 from kiln.graphics.renderer import KIND_CIRCLE, SDF, STROKE_FILL
-from kiln.graphics.style import BlendMode
+from kiln.graphics.style import BlendMode, Style
 
 _INV255 = 1.0 / 255.0
 
@@ -144,13 +148,211 @@ def draw_circle(x: float, y: float, radius: float) -> None:
     )
 
 
+def push_matrix() -> None:
+    """Saves the current transform; ``pop_matrix`` brings it back. Equivalent to ofPushMatrix.
+
+    Think of it as "save the coordinate system": move, turn or scale freely,
+    then pop to return to where you were. Every push needs a pop in the same
+    frame; an unbalanced push is reported once with a warning. The transform
+    is reset to identity at the start of every frame.
+    """
+    r = _state.renderer
+    r.matrix_stack.append(r.matrix)
+
+
+def pop_matrix() -> None:
+    """Restores the transform saved by the last ``push_matrix``. Equivalent to ofPopMatrix.
+
+    Raises:
+        RuntimeError: There is no matching ``push_matrix``.
+    """
+    r = _state.renderer
+    if not r.matrix_stack:
+        raise RuntimeError("pop_matrix() without a matching push_matrix()")
+    r.matrix = r.matrix_stack.pop()
+
+
+def translate(x: float, y: float, z: float = 0.0) -> None:
+    """Moves the origin of the coordinate system. Equivalent to ofTranslate.
+
+    Args:
+        x: Offset along x, in the current (possibly rotated or scaled) axes.
+        y: Offset along y.
+        z: Accepted for oF parity and ignored: Kiln is 2D.
+    """
+    r = _state.renderer
+    r.matrix = _m.then_translate(r.matrix, x, y)
+
+
+def rotate_rad(radians: float) -> None:
+    """Rotates the coordinate system around the origin, in radians. Equivalent to ofRotateRad.
+
+    As in oF, a positive angle turns clockwise on screen, because y points down:
+    after ``rotate_deg(90)`` a circle drawn at (50, 0) lands at (0, 50), below
+    the origin.
+
+    Args:
+        radians: Angle in radians.
+    """
+    r = _state.renderer
+    r.matrix = _m.then_rotate(r.matrix, radians)
+
+
+def rotate_deg(degrees: float) -> None:
+    """Rotates the coordinate system around the origin, in degrees. Equivalent to ofRotateDeg.
+
+    Positive is clockwise on screen (see ``rotate_rad``). To rotate around a
+    point, ``translate`` there first.
+
+    Args:
+        degrees: Angle in degrees.
+    """
+    r = _state.renderer
+    r.matrix = _m.then_rotate(r.matrix, math.radians(degrees))
+
+
+def rotate_z_rad(radians: float) -> None:
+    """Same as ``rotate_rad``. Equivalent to ofRotateZRad.
+
+    Args:
+        radians: Angle in radians.
+    """
+    rotate_rad(radians)
+
+
+def rotate_z_deg(degrees: float) -> None:
+    """Same as ``rotate_deg``. Equivalent to ofRotateZDeg.
+
+    Args:
+        degrees: Angle in degrees.
+    """
+    rotate_deg(degrees)
+
+
+def scale(x: float, y: float | None = None) -> None:
+    """Scales the coordinate system around the origin. Equivalent to ofScale.
+
+    Outline widths do not scale: ``set_line_width`` is in points whatever the scale.
+
+    Args:
+        x: Scale along x (and along y when ``y`` is omitted).
+        y: Scale along y; None means uniform.
+    """
+    r = _state.renderer
+    r.matrix = _m.then_scale(r.matrix, x, x if y is None else y)
+
+
+def load_identity_matrix() -> None:
+    """Resets the transform to identity. Equivalent to ofLoadIdentityMatrix.
+
+    The push stack is kept, so a later ``pop_matrix`` still restores.
+    """
+    _state.renderer.matrix = _m.IDENTITY
+
+
+def get_current_matrix() -> np.ndarray:
+    """Returns the current transform. Equivalent to ofGetCurrentMatrix(OF_MATRIX_MODELVIEW).
+
+    Returns:
+        A new 3x3 float64 numpy array in the column-vector convention,
+        ``[[m00, m01, tx], [m10, m11, ty], [0, 0, 1]]``: a point (x, y) is
+        placed at ``(M @ [x, y, 1])[:2]``. Editing it does not change the
+        transform; pass it to ``load_matrix``.
+    """
+    return _m.to_array(_state.renderer.matrix)
+
+
+def mult_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
+    """Applies a matrix inside the current coordinate system. Equivalent to ofMultMatrix.
+
+    The current transform becomes ``current @ m``, like ``translate`` and friends.
+
+    Args:
+        m: A 3x3 (last row 0, 0, 1) or 2x3 array-like, column-vector convention,
+            as returned by ``get_current_matrix``.
+
+    Raises:
+        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
+    """
+    r = _state.renderer
+    r.matrix = _m.multiply(r.matrix, _m.from_array(m))
+
+
+def load_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
+    """Replaces the current transform. Equivalent to ofLoadMatrix.
+
+    Args:
+        m: A 3x3 (last row 0, 0, 1) or 2x3 array-like, column-vector convention.
+
+    Raises:
+        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
+    """
+    _state.renderer.matrix = _m.from_array(m)
+
+
+def push_style() -> None:
+    """Saves the drawing style: colour, fill, line width, blend mode. Equivalent to ofPushStyle.
+
+    ``pop_style`` restores it. Every push needs a pop in the same frame.
+    """
+    r = _state.renderer
+    r.style_stack.append(r.style.copy())
+
+
+def pop_style() -> None:
+    """Restores the style saved by the last ``push_style``. Equivalent to ofPopStyle.
+
+    Raises:
+        RuntimeError: There is no matching ``push_style``.
+    """
+    r = _state.renderer
+    if not r.style_stack:
+        raise RuntimeError("pop_style() without a matching push_style()")
+    r.restore_style(r.style_stack.pop())
+
+
+def get_style() -> Style:
+    """Returns a copy of the current drawing style. Equivalent to ofGetStyle.
+
+    Returns:
+        A ``Style``; editing it does not change the current style until you
+        pass it to ``set_style``.
+    """
+    return _state.renderer.style.copy()
+
+
+def set_style(style: Style) -> None:
+    """Makes ``style`` the current drawing style. Equivalent to ofSetStyle.
+
+    Args:
+        style: A ``Style``, typically from ``get_style``. It is copied.
+    """
+    _state.renderer.restore_style(style.copy())
+
+
 __all__ = [
     "background",
     "disable_blend_mode",
     "draw_circle",
     "enable_blend_mode",
     "fill",
+    "get_current_matrix",
+    "get_style",
+    "load_identity_matrix",
+    "load_matrix",
+    "mult_matrix",
     "no_fill",
+    "pop_matrix",
+    "pop_style",
+    "push_matrix",
+    "push_style",
+    "rotate_deg",
+    "rotate_rad",
+    "rotate_z_deg",
+    "rotate_z_rad",
+    "scale",
     "set_color",
     "set_line_width",
+    "set_style",
+    "translate",
 ]
