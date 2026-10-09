@@ -469,3 +469,22 @@ def test_long_diagonal_sliver_triangle(winding):
     margin = np.min(inside_by, axis=0)
     assert cov[margin > 1.0].min() > 0.98
     assert cov[margin < -1.0].max() == 0
+
+
+@pytest.mark.parametrize(
+    "p1,p2,width",
+    [
+        ((10, 10), (110, 60), 1.0),  # 100x50 diagonal
+        ((10, 10.5), (110, 10.5), 0.3),  # thinner than a pixel
+        ((20, 100), (100, 30), 2.0),
+        ((15, 20), (110, 21), 1.0),  # nearly horizontal
+    ],
+)
+def test_line_ink_is_length_times_width(p1, p2, width):
+    def draw():
+        kiln.set_color(*RED)
+        kiln.set_line_width(width)
+        kiln.draw_line(*p1, *p2)
+
+    ink = red(render(draw)).sum()
+    assert ink == pytest.approx(np.hypot(p2[0] - p1[0], p2[1] - p1[1]) * width, rel=0.02)
