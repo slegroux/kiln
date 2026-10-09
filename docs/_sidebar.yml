@@ -12,11 +12,12 @@ website:
       - reference/fill.qmd
       - reference/no_fill.qmd
       - reference/set_line_width.qmd
+      - reference/enable_blend_mode.qmd
+      - reference/disable_blend_mode.qmd
       - reference/draw_circle.qmd
       section: Drawing
     - contents:
       - reference/BlendMode.qmd
-      - reference/Style.qmd
       section: Style types
     - contents:
       - reference/testing.render_frames.qmd

@@ -4,6 +4,8 @@ None of these call GL: they update the current renderer's state or append to
 its batches, which are flushed once per frame.
 """
 
+from collections.abc import Iterable
+
 from kiln import _state
 from kiln.graphics.renderer import KIND_CIRCLE, SDF, STROKE_FILL
 from kiln.graphics.style import BlendMode
@@ -27,7 +29,9 @@ def _rgba(r, g, b, a) -> tuple[float, float, float, float]:
     return (v, v, v, (a if g is None else g) * _INV255)
 
 
-def background(r, g=None, b=None, a=255) -> None:
+def background(
+    r: float | Iterable[float], g: float | None = None, b: float | None = None, a: float = 255
+) -> None:
     """Sets the background colour and clears the screen to it. Equivalent to ofBackground.
 
     Like oF, it erases everything drawn so far this frame, and the colour is
@@ -45,7 +49,9 @@ def background(r, g=None, b=None, a=255) -> None:
     _state.renderer.set_background(_rgba(r, g, b, a))
 
 
-def set_color(r, g=None, b=None, a=255) -> None:
+def set_color(
+    r: float | Iterable[float], g: float | None = None, b: float | None = None, a: float = 255
+) -> None:
     """Sets the colour for subsequent drawing. Equivalent to ofSetColor.
 
     Accepts ``set_color(gray)``, ``set_color(gray, alpha)``,
