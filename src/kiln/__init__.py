@@ -23,6 +23,8 @@ from kiln.events import (
 from kiln.graphics import (
     background,
     disable_blend_mode,
+    draw_bitmap_string,
+    draw_bitmap_string_highlight,
     draw_circle,
     draw_ellipse,
     draw_line,
@@ -114,6 +116,8 @@ __all__ = [
     "disable_blend_mode",
     "dist",
     "dist_squared",
+    "draw_bitmap_string",
+    "draw_bitmap_string_highlight",
     "draw_circle",
     "draw_ellipse",
     "draw_line",

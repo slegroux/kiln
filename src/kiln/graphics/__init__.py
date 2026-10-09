@@ -10,10 +10,12 @@ from collections.abc import Iterable, Sequence
 import numpy as np
 
 from kiln import _state
+from kiln.color import Color
 from kiln.graphics import matrix as _m
 from kiln.graphics.renderer import (
     KIND_CIRCLE,
     KIND_ELLIPSE,
+    KIND_GLYPH,
     KIND_LINE,
     KIND_RECT,
     KIND_RECT_ROUNDED,
@@ -624,9 +626,147 @@ def set_style(style: Style) -> None:
     _state.renderer.restore_style(style.copy())
 
 
+# --- bitmap text (item 10) ---------------------------------------------------
+
+_FONT_SIZE = 8.0
+_LINE_HEIGHT = _FONT_SIZE * 1.7  # oF's leading
+_TAB_COLUMNS = 8
+_QUESTION_MARK = ord("?")
+
+
+def draw_bitmap_string(text: object, x: float, y: float, scale: float = 1.0) -> None:
+    """Draws text in the built-in 8x8 pixel font. Equivalent to ofDrawBitmapString.
+
+    The text is drawn in the current colour and follows the current matrix, as
+    in oF's default ``OF_BITMAPMODE_SIMPLE`` (rotating the matrix rotates the
+    text; ``scale`` and the matrix scale multiply). (x, y) follows oF: y is the
+    baseline of the first line, so capital letters sit just above it and
+    descenders hang a little below. As in oF, (x, y) is truncated to whole
+    points and the glyphs are sampled without smoothing, so they are crisp at
+    ``scale`` 1, 2, 3... on an untransformed matrix. A glyph is 8 points wide
+    and lines are 13.6 points apart (both times ``scale``).
+
+    ``"\\n"`` starts a new line at the original x. ``"\\t"`` moves to the next
+    multiple of 8 columns. Other control characters (below 32) are skipped, and
+    characters above 127, which the font does not have, draw as ``?``.
+    Anything that is not a ``str`` is converted with ``str()``.
+
+    Args:
+        text: The text, or any object to show with ``str()``.
+        x: Left edge of the first column.
+        y: Baseline of the first line.
+        scale: Kiln-specific size multiplier (2 and 3 give crisp big pixels).
+    """
+    if text.__class__ is not str:
+        text = str(text)
+    r = _state.renderer
+    if r.open_batch != SDF:
+        r.open_segment(SDF)
+    s = r.style
+    m = r.matrix
+    c = s.color
+    sx = x = float(int(x))
+    sy = float(int(y)) - _FONT_SIZE * scale
+    step = _FONT_SIZE * scale
+    line = _LINE_HEIGHT * scale
+    column = 0
+    buf = []
+    for ch in text:
+        code = ord(ch)
+        if code == 10:
+            sy += line
+            sx = x
+            column = 0
+        elif code == 9:
+            out = column + _TAB_COLUMNS - column % _TAB_COLUMNS
+            sx += step * (out - column)
+            column = out
+        elif code >= 32:
+            if code != 32:
+                buf.extend(
+                    (*m, sx, float(int(sy)), code if code < 128 else _QUESTION_MARK, scale)
+                    + (0.0, 0.0, 0.0, 0.0, *c, KIND_GLYPH, STROKE_FILL)
+                )
+            sx += step
+            column += 1
+    r.instances.extend(buf)
+
+
+def draw_bitmap_string_highlight(
+    text: object,
+    x: float,
+    y: float,
+    background: Iterable[float] = Color.BLACK,
+    foreground: Iterable[float] = Color.WHITE,
+    scale: float = 1.0,
+) -> None:
+    """Draws text on a filled box. Equivalent to ofDrawBitmapStringHighlight.
+
+    The box is the text's bounds plus 4 points of padding, drawn in the
+    ``background`` colour, and the text on top in ``foreground``. Position,
+    transforms, tabs and non-ASCII characters behave as in ``draw_bitmap_string``.
+    The current colour is left unchanged. The defaults are oF's: white text on black.
+
+    Args:
+        text: The text, or any object to show with ``str()``.
+        x: Left edge of the first column of text.
+        y: Baseline of the first line.
+        background: Box colour (``kiln.Color`` or (r, g, b[, a]), 0-255).
+        foreground: Text colour.
+        scale: Kiln-specific size multiplier.
+    """
+    if text.__class__ is not str:
+        text = str(text)
+    lines = text.split("\n")
+    longest = 0
+    for ln in lines:
+        n = 0
+        for ch in ln:
+            n += _TAB_COLUMNS - n % _TAB_COLUMNS if ch == "\t" else 1
+        longest = max(longest, n)
+    pad = 4.0 * scale
+    height = int(len(lines) * _LINE_HEIGHT * scale - 1)
+    width = longest * _FONT_SIZE * scale
+    r = _state.renderer
+    saved = r.style.color
+    x = float(int(x))
+    y = float(int(y))
+    bg = tuple(background)
+    fg = tuple(foreground)
+    set_color(bg)
+    if r.open_batch != SDF:
+        r.open_segment(SDF)
+    hw = (width + 2 * pad) * 0.5
+    hh = (height + 2 * pad) * 0.5
+    r.instances.extend(
+        (
+            *r.matrix,
+            x - pad + hw,
+            y - (pad + _FONT_SIZE * scale + 2 * scale) + hh,
+            hw,
+            hh,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            *r.style.color,
+            KIND_RECT,
+            STROKE_FILL,
+        )
+    )
+    set_color(fg)
+    draw_bitmap_string(text, x, y, scale)
+    r.style.color = saved
+
+
+# --- end bitmap text -----------------------------------------------------------
+
+
 __all__ = [
     "background",
     "disable_blend_mode",
+    "draw_bitmap_string",
+    "draw_bitmap_string_highlight",
     "draw_circle",
     "draw_ellipse",
     "draw_line",

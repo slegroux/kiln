@@ -29,6 +29,8 @@ website:
             href: tutorials/noise-and-randomness.qmd
           - text: Interaction
             href: tutorials/interaction.qmd
+          - text: Text
+            href: tutorials/text.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -81,6 +83,11 @@ quartodoc:
         - get_rect_mode
         - set_circle_resolution
         - set_curve_resolution
+    - title: Text
+      desc: Bitmap text in the built-in 8x8 font.
+      contents:
+        - draw_bitmap_string
+        - draw_bitmap_string_highlight
     - title: Transforms
       desc: Moving, turning and scaling the coordinate system.
       contents:

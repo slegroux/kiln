@@ -9,6 +9,7 @@
 #include "kiln_kinds"
 
 uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
+uniform sampler2D u_atlas;     // glyph kind (item 10): 128x64 r8unorm font atlas, 16x8 glyphs
 
 in vec2 v_local;
 flat in vec4 v_g0;
@@ -105,6 +106,7 @@ void main() {
     float d = 1e6;
     float dg = 0.0;  // when set, the signed variable whose gradient gives fw
     float stroke_w = v_kind.y;
+    float glyph_coverage = 0.0;  // glyph kind (item 10)
     switch (kind) {
         case KIND_CIRCLE:
             d = sd_circle(v_local, v_g0.xy, v_g0.z);
@@ -134,13 +136,28 @@ void main() {
         case KIND_TRIANGLE:
             d = sd_triangle(v_local, v_g0.xy, v_g0.zw, v_g1.xy);
             break;
+        // --- glyph kind (item 10): coverage comes from the atlas, not a distance ---
+        case KIND_GLYPH: {
+            // Nearest sampling: at scale 1 on an integer position every pixel
+            // centre falls inside exactly one atlas texel.
+            vec2 gp = floor((v_local - v_g0.xy) / v_g0.w);
+            if (all(greaterThanEqual(gp, vec2(0.0))) && all(lessThan(gp, vec2(8.0)))) {
+                int code = int(v_g0.z + 0.5);
+                ivec2 texel = ivec2((code % 16) * 8, (code / 16) * 8) + ivec2(gp);
+                glyph_coverage = texelFetch(u_atlas, texel, 0).r;
+            }
+            break;
+        }
+        // --- end glyph kind ---
     }
     // Local units per pixel, taken on d itself: the gradient of abs(d) cancels
     // across the outline, which would break thin strokes into dashes.
     float gd = kind == KIND_LINE ? dg : d;
     float fw = max(length(vec2(dFdx(gd), dFdy(gd))), 1e-6);
     float coverage;
-    if (stroke_w >= 0.0) {
+    if (kind == KIND_GLYPH) {
+        coverage = glyph_coverage;  // glyph kind (item 10)
+    } else if (stroke_w >= 0.0) {
         // Overlap of the pixel [x - 0.5, x + 0.5] with the band [-hw, hw], in pixels:
         // equal to the fill formula for strokes 1 pixel or wider, fades thinner ones,
         // and is 0 for width 0.
