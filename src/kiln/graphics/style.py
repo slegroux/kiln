@@ -11,6 +11,11 @@ class BlendMode(IntEnum):
     alpha ``a`` and the colour already drawn ``dst``:
 
     - ``DISABLED``: ``src`` replaces ``dst``, alpha included (no anti-aliasing).
+      A pixel is drawn when the shape covers at least half of it, and a
+      stroke thinner than 0.5 pt when it covers half its own width, so a thin
+      line still shows (one pixel wide). The target's alpha becomes ``src``'s,
+      so drawing a translucent colour leaves translucent pixels; call
+      ``clear_alpha`` to make them opaque again.
     - ``ALPHA``: ``src * a + dst * (1 - a)``, the default.
     - ``ADD``: ``dst + src * a``.
     - ``SUBTRACT``: ``dst - src * a``.

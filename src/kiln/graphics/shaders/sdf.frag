@@ -152,8 +152,10 @@ void main() {
     }
     if (u_blend_disabled != 0) {
         // Without blending, write the colour as is (glDisable(GL_BLEND) in oF)
-        // wherever the shape covers at least half the pixel.
-        if (coverage < 0.5) {
+        // wherever the shape covers at least half the pixel. A stroke thinner than
+        // a pixel can't cover half, so it needs only half its own width.
+        float threshold = stroke_w >= 0.0 ? min(0.5, 0.5 * stroke_w) : 0.5;
+        if (coverage <= 0.0 || coverage < threshold) {
             discard;
         }
         out_color = v_color;

@@ -29,6 +29,8 @@ website:
             href: tutorials/noise-and-randomness.qmd
           - text: Interaction
             href: tutorials/interaction.qmd
+          - text: Blending and trails
+            href: tutorials/blending.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -70,6 +72,14 @@ quartodoc:
         - set_line_width
         - enable_blend_mode
         - disable_blend_mode
+        - enable_alpha_blending
+        - disable_alpha_blending
+        - set_background_auto
+        - get_background_auto
+        - set_background_color
+        - get_background_color
+        - clear
+        - clear_alpha
         - draw_circle
         - draw_ellipse
         - draw_rectangle
