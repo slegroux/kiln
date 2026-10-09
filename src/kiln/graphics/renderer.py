@@ -183,6 +183,20 @@ _BLEND = {
 }
 
 
+_FULLSCREEN_VERT = """#version 330 core
+void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+_OPAQUE_ALPHA_FRAG = """#version 330 core
+layout (location = 0) out vec4 out_color;
+void main() {
+    out_color = vec4(0.0, 0.0, 0.0, 1.0);
+}
+"""
+
+
 class Renderer2D:
     """Batches 2D drawing and renders it into a persistent offscreen image.
 
@@ -225,6 +239,7 @@ class Renderer2D:
         self.target = None
         self.size = None
         self._clear_pending = True
+        self._clear_color = self.bg_color
         # Each batch's current length in its own units, for segment first/count.
         self._batch_len = {SDF: self._sdf_len}
         self._includes = {
@@ -240,6 +255,7 @@ class Renderer2D:
         self._glyph_atlas = ctx.image(bitmap_font.ATLAS_SIZE, "r8unorm", bitmap_font.atlas_pixels())
         # --- end glyph kind ---
         self._sdf_pipelines = {}
+        self._alpha_pipeline = None
         self.resize(size, pixel_size)
         if self.target is None:
             raise ValueError(f"Renderer2D needs a non-empty size, got {size} / {pixel_size}")
@@ -317,6 +333,25 @@ class Renderer2D:
             mode: (pipeline, pipeline.uniforms["u_base"].cast("i"))
             for mode, pipeline in pipelines.items()
         }
+        if self._alpha_pipeline is not None:
+            self.ctx.release(self._alpha_pipeline)
+        self._alpha_pipeline = self.ctx.pipeline(
+            vertex_shader=_FULLSCREEN_VERT,
+            fragment_shader=_OPAQUE_ALPHA_FRAG,
+            # rgb = dst, alpha = 1: the fragment's alpha replaces the target's.
+            blend={
+                "enable": True,
+                "src_color": "zero",
+                "dst_color": "one",
+                "op_color": "add",
+                "src_alpha": "one",
+                "dst_alpha": "zero",
+                "op_alpha": "add",
+            },
+            framebuffer=[self.target],
+            topology="triangles",
+            vertex_count=3,
+        )
 
     def _sdf_len(self) -> int:
         return len(self.instances) // FLOATS_PER_INSTANCE
@@ -380,8 +415,41 @@ class Renderer2D:
             color: The colour as four floats in [0, 1].
         """
         self.bg_color = color
+        self.clear(color)
+
+    def set_background_color(self, color: tuple[float, float, float, float]) -> None:
+        """Sets the colour the automatic clear uses, without clearing now.
+
+        Args:
+            color: The colour as four floats in [0, 1].
+        """
+        self.bg_color = color
+
+    def clear(self, color: tuple[float, float, float, float]) -> None:
+        """Clears the target to ``color``, alpha included, erasing this frame's draws so far.
+
+        Like ``set_background`` but leaves the background colour alone.
+
+        Args:
+            color: The colour as four floats in [0, 1].
+        """
+        self._clear_color = color
         self._clear_pending = True
         self._discard_batches()
+
+    def clear_alpha(self) -> None:
+        """Makes every pixel of the target opaque, keeping its colour.
+
+        Draws made so far this frame are flushed first, so they are kept.
+        """
+        # Mid-frame flush: unpopped pushes are normal here, so don't warn about them.
+        warned = self._warned_unbalanced
+        self._warned_unbalanced = True
+        try:
+            self.end_frame()
+        finally:
+            self._warned_unbalanced = warned
+        self._alpha_pipeline.render()
 
     def begin_frame(self) -> None:
         """Starts a frame: resets the transform and batches, schedules the automatic clear."""
@@ -390,6 +458,7 @@ class Renderer2D:
         self.style_stack.clear()
         self._discard_batches()
         if self.background_auto:
+            self._clear_color = self.bg_color
             self._clear_pending = True
 
     def end_frame(self) -> None:
@@ -409,7 +478,7 @@ class Renderer2D:
                 stacklevel=2,
             )
         if self._clear_pending:
-            self.target.clear_value = self.bg_color
+            self.target.clear_value = self._clear_color
             self.target.clear()
             self._clear_pending = False
         if not self.segments:

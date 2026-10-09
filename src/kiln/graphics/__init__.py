@@ -124,6 +124,111 @@ def set_line_width(width: float) -> None:
     _state.renderer.style.line_width = max(float(width), 0.0)
 
 
+def set_background_color(
+    r: float | Iterable[float], g: float | None = None, b: float | None = None, a: float = 255
+) -> None:
+    """Sets the colour of the automatic clear, without clearing. Equivalent to ofSetBackgroundColor.
+
+    Unlike ``background``, nothing is erased: the colour applies from the next
+    frame's automatic clear (see ``set_background_auto``).
+
+    Args:
+        r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted, or
+            an iterable (r, g, b[, a]).
+        g: Green, or the alpha of ``set_background_color(gray, alpha)``.
+        b: Blue.
+        a: Alpha, used with ``set_background_color(gray)`` and the 4-channel form.
+    """
+    _state.renderer.set_background_color(_rgba(r, g, b, a))
+
+
+def get_background_color() -> Color:
+    """Returns the background colour. Equivalent to ofGetBackgroundColor.
+
+    Returns:
+        A ``Color`` with channels 0-255. The default is gray 60.
+    """
+    return Color(*(c * 255.0 for c in _state.renderer.bg_color))
+
+
+def set_background_auto(auto: bool) -> None:
+    """Turns the clear at the start of each frame on or off. Equivalent to ofSetBackgroundAuto.
+
+    On (the default), every frame starts from the background colour. Off, the
+    previous frame stays and new drawing accumulates on it, which is how
+    trails are made: draw a translucent rectangle each frame instead of
+    clearing. ``background`` and ``clear`` still erase when you call them.
+
+    Args:
+        auto: True to clear every frame.
+    """
+    _state.renderer.background_auto = bool(auto)
+
+
+def get_background_auto() -> bool:
+    """Returns whether each frame starts with a clear. Equivalent to ofGetBackgroundAuto.
+
+    Returns:
+        True when the automatic clear is on, the default.
+    """
+    return _state.renderer.background_auto
+
+
+def clear(
+    r: float | Iterable[float],
+    g: float | None = None,
+    b: float | None = None,
+    a: float | None = None,
+) -> None:
+    """Clears the screen to a colour, alpha included. Equivalent to ofClear.
+
+    Unlike ``background``, the background colour is unchanged. Like oF,
+    ``clear(gray)`` clears to a *transparent* gray (alpha 0), while
+    ``clear(r, g, b)`` and ``clear(color)`` use alpha 255 unless given.
+    Channel values are not clamped.
+
+    Args:
+        r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted, or
+            an iterable (r, g, b[, a]).
+        g: Green, or the alpha of ``clear(gray, alpha)``.
+        b: Blue.
+        a: Alpha of ``clear(r, g, b, a)``; 255 when omitted.
+    """
+    if b is not None:
+        rgba = _rgba(r, g, b, 255 if a is None else a)
+    elif hasattr(r, "__iter__") or g is not None:
+        rgba = _rgba(r, g, b, 255)
+    else:
+        rgba = _rgba(r, 0, None, 0)
+    _state.renderer.clear(rgba)
+
+
+def clear_alpha() -> None:
+    """Makes the whole screen opaque, keeping its colours. Equivalent to ofClearAlpha.
+
+    Useful after drawing with ``BlendMode.DISABLED`` or ``clear(gray)``, which
+    leave alpha below 255.
+    """
+    _state.renderer.clear_alpha()
+
+
+def enable_alpha_blending() -> None:
+    """Blends shapes with what is drawn by their alpha. Equivalent to ofEnableAlphaBlending.
+
+    Same as ``enable_blend_mode(BlendMode.ALPHA)``. This is the default.
+    """
+    _state.renderer.set_blend_mode(BlendMode.ALPHA)
+
+
+def disable_alpha_blending() -> None:
+    """Turns blending off: shapes replace what is drawn. Equivalent to ofDisableAlphaBlending.
+
+    Same as ``disable_blend_mode``. openFrameworks has no function that
+    returns the current blend mode; read ``get_style().blend_mode``.
+    """
+    _state.renderer.set_blend_mode(BlendMode.DISABLED)
+
+
 def enable_blend_mode(mode: BlendMode) -> None:
     """Sets how subsequent shapes blend with what is drawn. Equivalent to ofEnableBlendMode.
 
@@ -764,6 +869,14 @@ def draw_bitmap_string_highlight(
 
 __all__ = [
     "background",
+    "clear",
+    "clear_alpha",
+    "disable_alpha_blending",
+    "enable_alpha_blending",
+    "get_background_auto",
+    "get_background_color",
+    "set_background_auto",
+    "set_background_color",
     "disable_blend_mode",
     "draw_bitmap_string",
     "draw_bitmap_string_highlight",
