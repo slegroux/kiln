@@ -5,6 +5,7 @@ its batches, which are flushed once per frame.
 """
 
 from kiln import _state
+from kiln.graphics.renderer import KIND_CIRCLE, SDF
 
 _INV255 = 1.0 / 255.0
 
@@ -36,4 +37,51 @@ def background(r, g=None, b=None, a=255) -> None:
     _state.renderer.set_background(_rgba(r, g, b, a))
 
 
-__all__ = ["background"]
+def set_color(r, g=None, b=None, a=255) -> None:
+    """Sets the colour for subsequent drawing. Equivalent to ofSetColor.
+
+    Accepts ``set_color(gray)``, ``set_color(gray, alpha)``,
+    ``set_color(r, g, b[, a])`` or ``set_color(color[, alpha])`` where ``color``
+    is any iterable of 0-255 channels (r, g, b[, a]).
+    """
+    _state.renderer.style.color = _rgba(r, g, b, a)
+
+
+def fill() -> None:
+    """Fills subsequent shapes. Equivalent to ofFill."""
+    _state.renderer.style.fill = True
+
+
+def no_fill() -> None:
+    """Draws only the outline of subsequent shapes. Equivalent to ofNoFill."""
+    _state.renderer.style.fill = False
+
+
+def set_line_width(width: float) -> None:
+    """Sets the stroke width, in points, for outlines and lines. Equivalent to ofSetLineWidth."""
+    _state.renderer.style.line_width = float(width)
+
+
+def draw_circle(x: float, y: float, radius: float) -> None:
+    """Draws a circle centred on (x, y). Equivalent to ofDrawCircle.
+
+    Filled or outlined according to ``fill``/``no_fill``; outlines are
+    ``set_line_width`` wide and centred on the circle's edge.
+    """
+    r = _state.renderer
+    if r.open_batch != SDF:
+        r.open_segment(SDF)
+    s = r.style
+    r.instances.extend(
+        (*r.matrix, x, y, radius, 0.0, *s.color, KIND_CIRCLE, 0.0 if s.fill else s.line_width)
+    )
+
+
+__all__ = [
+    "background",
+    "draw_circle",
+    "fill",
+    "no_fill",
+    "set_color",
+    "set_line_width",
+]
