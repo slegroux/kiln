@@ -19,6 +19,10 @@ website:
         menu:
           - text: Overview
             href: tutorials/index.qmd
+          - text: Noise and randomness
+            href: tutorials/noise-and-randomness.qmd
+          - text: Color
+            href: tutorials/color.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
@@ -68,3 +72,48 @@ quartodoc:
       contents:
         - name: testing.render_frames
           package: kiln
+    - title: Color
+      desc: The Color class.
+      contents:
+        - Color
+        - set_hex_color
+    - title: Math
+      desc: Random numbers, simplex noise and number helpers.
+      contents:
+        - random
+        - random_uniform
+        - random_gaussian
+        - seed_random
+        - noise
+        - signed_noise
+        - map
+        - clamp
+        - lerp
+        - dist
+        - dist_squared
+        - deg_to_rad
+        - rad_to_deg
+        - wrap
+        - normalize
+        - in_range
+        - sign
+        - is_power_of_two
+        - next_pow2
+    - title: Time and window
+      desc: Elapsed time, frame rate and the window.
+      contents:
+        - get_elapsed_time
+        - get_elapsed_time_millis
+        - reset_elapsed_time_counter
+        - get_frame_num
+        - get_frame_rate
+        - set_frame_rate
+        - get_last_frame_time
+        - get_width
+        - get_height
+        - get_window_size
+        - set_window_title
+        - set_fullscreen
+        - toggle_fullscreen
+        - set_vertical_sync
+        - exit

@@ -1,0 +1,145 @@
+---
+title: "Color"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show, show_gif
+```
+
+`kiln.Color` holds red, green, blue and alpha, each from 0 to 255. Anywhere
+you could give `set_color` or `background` three numbers, you can give a `Color`.
+
+## Making colours
+
+```{python}
+import kiln
+from kiln import Color
+
+def draw():
+    kiln.background(Color(24, 26, 38))
+    kiln.set_color(Color(255, 120, 80))
+    kiln.draw_circle(110, 150, 70)
+    kiln.set_color(Color(80, 200, 255, 160))     # with alpha
+    kiln.draw_circle(190, 150, 70)
+    kiln.set_color(Color(230))                    # a gray
+    kiln.draw_circle(310, 150, 40)
+
+show(draw)
+```
+
+## Named colours
+
+The usual suspects are class attributes: `Color.WHITE`, `Color.RED`,
+`Color.ORANGE`, `Color.TEAL`, `Color.SKY_BLUE`, and about twenty more.
+
+```{python}
+import kiln
+from kiln import Color
+
+names = ["RED", "ORANGE", "GOLD", "LIME", "TEAL", "SKY_BLUE", "INDIGO", "PINK"]
+
+def draw():
+    kiln.background(Color.BLACK)
+    for i, name in enumerate(names):
+        kiln.set_color(getattr(Color, name))
+        kiln.draw_circle(30 + i * 48, 150, 20)
+
+show(draw)
+```
+
+## Hue, saturation, brightness
+
+HSB makes rainbows easy: change the hue and nothing else. Like openFrameworks,
+Kiln's hue runs 0 to 255 around the wheel.
+
+```{python}
+import math
+import kiln
+from kiln import Color
+
+def draw():
+    kiln.background(18)
+    for i in range(36):
+        a = i / 36 * math.tau
+        kiln.set_color(Color.from_hsb(i / 36 * 255, 220, 255))
+        kiln.draw_circle(200 + 100 * math.cos(a), 150 + 100 * math.sin(a), 18)
+        kiln.set_color(Color.from_hsb(i / 36 * 255, 120, 255))
+        kiln.draw_circle(200 + 55 * math.cos(a), 150 + 55 * math.sin(a), 9)
+
+show(draw)
+```
+
+A colour can also be read and changed in place: `get_hue()`, `get_saturation()`,
+`get_brightness()`, `set_hue(h)`, `set_saturation(s)`, `set_brightness(b)`.
+
+## Gradients with lerp
+
+`a.lerp(b, 0.5)` returns the colour halfway from `a` to `b`, as a new `Color`.
+
+```{python}
+import kiln
+from kiln import Color
+
+start, end = Color(255, 90, 70), Color(60, 80, 255)
+
+def draw():
+    kiln.background(18)
+    for i in range(20):
+        kiln.set_color(start.lerp(end, i / 19))
+        kiln.draw_circle(30 + i * 18, 150, 14)
+
+show(draw)
+```
+
+## Hex
+
+`Color.from_hex(0xRRGGBB)` and `get_hex()` convert to and from hex, and
+`set_hex_color(0xRRGGBB)` sets the drawing colour directly.
+
+```{python}
+import kiln
+from kiln import Color
+
+def draw():
+    kiln.background(Color.from_hex(0x14161F))
+    kiln.set_hex_color(0xFF6B52)
+    kiln.draw_circle(140, 150, 60)
+    kiln.set_color(Color.from_hex(0x52C7FF, 180))
+    kiln.draw_circle(230, 150, 60)
+
+show(draw)
+print(hex(Color(255, 107, 82).get_hex()))
+```
+
+## Try this
+
+A colour wheel that turns, each ring a slightly different hue, brightness
+fading toward the middle.
+
+```{python}
+import math
+import kiln
+from kiln import Color
+
+class Wheel(kiln.App):
+    def setup(self):
+        self.t = 0.0
+
+    def update(self):
+        self.t += 0.04
+
+    def draw(self):
+        kiln.background(Color.from_hex(0x10121C))
+        for ring in range(6):
+            for i in range(24):
+                a = i / 24 * math.tau + self.t * (1 if ring % 2 else -1)
+                r = 25 + ring * 22
+                hue = (i / 24 * 255 + ring * 30 + self.t * 40) % 255
+                kiln.set_color(Color.from_hsb(hue, 200, 120 + ring * 27))
+                kiln.draw_circle(200 + r * math.cos(a), 150 + r * math.sin(a), 5 + ring)
+
+show_gif(Wheel(), frames=90, fps=30)
+```

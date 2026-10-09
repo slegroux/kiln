@@ -1,0 +1,120 @@
+"""kiln.Color: channels, HSB, hex, lerp, named colours, and use with set_color/background."""
+
+import numpy as np
+import pytest
+
+import kiln
+from kiln import Color
+from kiln.testing import render_frames
+
+
+def test_defaults_and_gray():
+    assert tuple(Color()) == (255, 255, 255, 255)
+    assert tuple(Color(10, 20, 30)) == (10, 20, 30, 255)
+    assert tuple(Color(1, 2, 3, 4)) == (1, 2, 3, 4)
+    assert tuple(Color(100)) == (100, 100, 100, 255)
+    assert tuple(Color(100, 50)) == (100, 100, 100, 50)
+
+
+def test_equality_iteration_and_array():
+    assert Color(1, 2, 3) == Color(1, 2, 3, 255)
+    assert Color(1, 2, 3) != Color(1, 2, 4)
+    r, g, b, a = Color(1, 2, 3, 4)
+    assert (r, g, b, a) == (1, 2, 3, 4)
+    arr = np.asarray(Color(1, 2, 3, 4))
+    assert arr.tolist() == [1, 2, 3, 4]
+    assert np.array(Color(1, 2, 3), dtype=np.uint8).dtype == np.uint8
+
+
+@pytest.mark.parametrize(
+    "rgb", [(255, 0, 0), (0, 255, 0), (0, 0, 255), (12, 200, 99), (200, 200, 200), (0, 0, 0)]
+)
+def test_hsb_round_trip(rgb):
+    c = Color(*rgb)
+    back = Color.from_hsb(c.get_hue(), c.get_saturation(), c.get_brightness())
+    assert (back.r, back.g, back.b) == pytest.approx(rgb, abs=1e-6)
+
+
+def test_hsb_values_follow_of():
+    assert Color(255, 0, 0).get_hue() == 0
+    assert Color(0, 255, 0).get_hue() == pytest.approx(85)
+    assert Color(0, 0, 255).get_hue() == pytest.approx(170)
+    assert Color(255, 128, 0).get_saturation() == 255
+    assert Color(100, 50, 50).get_brightness() == 100
+    c = Color.from_hsb(85, 255, 255, 40)
+    assert (c.r, c.g, c.b, c.a) == pytest.approx((0, 255, 0, 40), abs=1e-6)
+
+
+def test_set_hue_saturation_brightness():
+    c = Color(255, 0, 0)
+    c.set_hue(85)
+    assert (c.r, c.g, c.b) == pytest.approx((0, 255, 0), abs=1e-6)
+    c.set_saturation(0)
+    assert (c.r, c.g, c.b) == pytest.approx((255, 255, 255), abs=1e-6)
+    c.set_brightness(51)
+    assert (c.r, c.g, c.b) == pytest.approx((51, 51, 51), abs=1e-6)
+    c.set_hsb(170, 255, 255, 9)
+    assert (c.r, c.g, c.b, c.a) == pytest.approx((0, 0, 255, 9), abs=1e-6)
+
+
+@pytest.mark.parametrize("value", [0x000000, 0xFFFFFF, 0x1A2B3C, 0xFF8000])
+def test_hex_round_trip(value):
+    assert Color.from_hex(value).get_hex() == value
+    assert Color.from_hex(0x102030, 77).a == 77
+
+
+def test_lerp_returns_new_color():
+    a, b = Color(0, 0, 0, 0), Color(100, 200, 50, 255)
+    mid = a.lerp(b, 0.5)
+    assert tuple(mid) == (50, 100, 25, 127.5)
+    assert tuple(a) == (0, 0, 0, 0) and tuple(b) == (100, 200, 50, 255)
+    assert a.get_lerped(b, 0) == a and a.get_lerped(b, 1) == b
+
+
+def test_invert_and_clamp():
+    c = Color(10, 200, 255, 30)
+    assert tuple(c.get_inverted()) == (245, 55, 0, 30)
+    assert tuple(c) == (10, 200, 255, 30)
+    c.invert()
+    assert tuple(c) == (245, 55, 0, 30)
+    wild = Color(300, -20, 100, 999)
+    assert tuple(wild.get_clamped()) == (255, 0, 100, 255)
+    assert tuple(wild) == (300, -20, 100, 999)
+    wild.limit()
+    assert tuple(wild) == (255, 0, 100, 255)
+
+
+def test_named_colors():
+    names = [n for n in dir(Color) if n.isupper()]
+    assert len(names) >= 20
+    assert Color.WHITE == Color(255, 255, 255)
+    assert Color.RED == Color(255, 0, 0)
+    assert Color.ORANGE == Color(255, 165, 0)
+    assert all(isinstance(getattr(Color, n), Color) for n in names)
+
+
+class _CircleApp(kiln.App):
+    def __init__(self, bg, fg):
+        self.bg, self.fg = bg, fg
+
+    def draw(self):
+        kiln.background(self.bg)
+        kiln.set_color(self.fg)
+        kiln.draw_circle(32, 32, 20)
+
+
+def test_color_object_reaches_the_screen():
+    pixels = render_frames(_CircleApp(Color(0, 0, 255), Color(255, 128, 0)), size=(64, 64))
+    assert tuple(pixels[32, 32]) == (255, 128, 0, 255)
+    assert tuple(pixels[2, 2]) == (0, 0, 255, 255)
+
+
+def test_hex_color_reaches_the_screen():
+    class HexApp(kiln.App):
+        def draw(self):
+            kiln.background(0)
+            kiln.set_hex_color(0x40A0E0)
+            kiln.draw_circle(32, 32, 20)
+
+    pixels = render_frames(HexApp(), size=(64, 64))
+    assert tuple(pixels[32, 32]) == (0x40, 0xA0, 0xE0, 255)

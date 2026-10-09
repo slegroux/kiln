@@ -176,6 +176,7 @@ class GlfwWindow:
         renderer = self.renderer
         ctx = self.ctx
         try:
+            _state.start_run()
             app.setup()
             count = 0
             while frames is None or count < frames:
@@ -199,6 +200,7 @@ class GlfwWindow:
                 renderer.present(framebuffer_size)
                 ctx.end_frame()
                 glfw.swap_buffers(self._handle)
+                _state.finish_frame()
                 count += 1
         finally:
             app.exit()

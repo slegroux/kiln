@@ -56,7 +56,7 @@ def set_color(
 
     Accepts ``set_color(gray)``, ``set_color(gray, alpha)``,
     ``set_color(r, g, b[, a])`` or ``set_color(color[, alpha])`` where
-    ``color`` is any iterable of 0-255 channels (r, g, b[, a]). The
+    ``color`` is a ``kiln.Color`` or any iterable of 0-255 channels (r, g, b[, a]). The
     ``(gray, alpha)`` form is a Kiln extension: oF has it only on ofBackground.
     Channel values are not clamped; out-of-range values reach the GPU and the
     8-bit target clamps the result.
@@ -70,6 +70,21 @@ def set_color(
         a: Alpha, used with ``set_color(gray)`` and ``set_color(r, g, b, a)``.
     """
     _state.renderer.style.color = _rgba(r, g, b, a)
+
+
+def set_hex_color(hex_color: int, a: float = 255) -> None:
+    """Sets the colour for subsequent drawing from a 0xRRGGBB integer. Equivalent to ofSetHexColor.
+
+    Args:
+        hex_color: The colour as 0xRRGGBB.
+        a: Alpha, 0-255. oF's version takes only the hex value and is opaque.
+    """
+    _state.renderer.style.color = (
+        ((hex_color >> 16) & 255) * _INV255,
+        ((hex_color >> 8) & 255) * _INV255,
+        (hex_color & 255) * _INV255,
+        a * _INV255,
+    )
 
 
 def fill() -> None:
@@ -152,5 +167,6 @@ __all__ = [
     "fill",
     "no_fill",
     "set_color",
+    "set_hex_color",
     "set_line_width",
 ]
