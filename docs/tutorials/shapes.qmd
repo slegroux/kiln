@@ -1,0 +1,163 @@
+---
+title: "Shapes"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show
+```
+
+Everything Kiln draws is a shape: you say where, you say how big, and it appears.
+Each shape is smooth at any size and any zoom, so there is no "resolution" to tune.
+
+## Circles and ellipses
+
+`draw_circle(x, y, radius)` and `draw_ellipse(x, y, w, h)` are both centred on
+the point you give. An ellipse takes its full width and height.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255, 107, 82)
+    kiln.draw_circle(110, 150, 60)
+    kiln.set_color(80, 180, 255)
+    kiln.draw_ellipse(280, 150, 160, 70)
+
+show(draw)
+```
+
+## Fill and outline
+
+`no_fill()` switches every shape to an outline, `fill()` switches back, and
+`set_line_width(w)` sets how thick the outline is. The width stays the same all
+the way around, even on an ellipse.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.no_fill()
+    kiln.set_color(255, 220, 120)
+    kiln.set_line_width(1)
+    kiln.draw_ellipse(200, 150, 340, 200)
+    kiln.set_line_width(6)
+    kiln.draw_ellipse(200, 150, 240, 120)
+    kiln.set_line_width(16)
+    kiln.draw_ellipse(200, 150, 120, 40)
+
+show(draw)
+```
+
+## Rectangles and rect modes
+
+`draw_rectangle(x, y, w, h)` reads (x, y) as the top-left corner. After
+`set_rect_mode(kiln.RectMode.CENTER)` it reads it as the centre instead, which is
+handy for things that grow from the middle. Circles and ellipses are always
+centred, whatever the mode.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255, 107, 82)
+    kiln.draw_rectangle(100, 100, 100, 100)          # corner mode (the default)
+
+    kiln.set_rect_mode(kiln.RectMode.CENTER)
+    kiln.set_color(80, 180, 255, 200)
+    kiln.draw_rectangle(100, 100, 100, 100)          # same numbers, centred
+    kiln.set_color(255, 255, 255)
+    kiln.draw_circle(100, 100, 4)
+
+    kiln.no_fill()
+    kiln.set_line_width(5)
+    kiln.set_color(255, 220, 120)
+    kiln.draw_rectangle(290, 150, 140, 90)
+
+show(draw)
+```
+
+## Rounded corners
+
+`draw_rect_rounded(x, y, w, h, r)` rounds all four corners. When the corners should
+differ, `draw_rect_rounded_corners` takes one radius each: top-left, top-right,
+bottom-right, bottom-left.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255, 107, 82)
+    kiln.draw_rect_rounded(30, 60, 150, 180, 30)
+    kiln.set_color(80, 180, 255)
+    kiln.draw_rect_rounded_corners(220, 60, 150, 180, 0, 60, 0, 20)
+
+show(draw)
+```
+
+## Lines and triangles
+
+`draw_line(x1, y1, x2, y2)` is always drawn with the line width, filled or not.
+`draw_triangle` takes three points, in either direction around.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255, 220, 120)
+    kiln.set_line_width(1)
+    for i in range(0, 400, 20):
+        kiln.draw_line(i, 0, 400 - i, 300)
+    kiln.set_color(255, 107, 82)
+    kiln.draw_triangle(60, 250, 200, 50, 340, 250)
+    kiln.no_fill()
+    kiln.set_color(255, 255, 255)
+    kiln.set_line_width(4)
+    kiln.draw_triangle(120, 230, 200, 100, 280, 230)
+
+show(draw)
+```
+
+## Try this: a Bauhaus poster
+
+Every primitive, a limited palette, and a grid. Change the numbers and see what
+happens.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(238, 230, 211)
+    red, blue, yellow, ink = (214, 64, 49), (36, 71, 138), (242, 190, 52), (25, 25, 25)
+
+    kiln.set_color(*blue)
+    kiln.draw_rectangle(0, 0, 200, 300)
+    kiln.set_color(*yellow)
+    kiln.draw_circle(110, 170, 80)
+    kiln.set_color(*red)
+    kiln.draw_triangle(200, 300, 400, 300, 400, 120)
+
+    kiln.set_color(*ink)
+    kiln.set_line_width(3)
+    for i in range(8):
+        kiln.draw_line(215 + i * 22, 20, 215 + i * 22 + 60, 100)
+    kiln.no_fill()
+    kiln.set_line_width(6)
+    kiln.draw_ellipse(110, 170, 200, 90)
+    kiln.fill()
+    kiln.set_rect_mode(kiln.RectMode.CENTER)
+    kiln.set_color(238, 230, 211)
+    kiln.draw_rect_rounded_corners(320, 210, 90, 60, 30, 0, 30, 0)
+    kiln.set_color(*ink)
+    kiln.draw_circle(320, 210, 8)
+    kiln.set_rect_mode(kiln.RectMode.CORNER)
+
+show(draw, size=(400, 300))
+```
