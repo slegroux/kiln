@@ -16,6 +16,12 @@ dev = [
     "pytest",
     "ruff",
 ]
+docs = [
+    "ipython>=9.17.1",
+    "jupyter>=1.1.1",
+    "pillow>=12.3.0",
+    "quartodoc>=0.11.1",
+]
 
 [build-system]
 requires = ["hatchling"]

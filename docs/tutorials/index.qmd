@@ -1,0 +1,11 @@
+---
+title: "Tutorials"
+---
+
+Each tutorial teaches one idea with short sketches you can copy and run. The code
+on every page is executed when the site is built, and the images are real renders
+from Kiln.
+
+New to Kiln? Start with [Getting started](../getting-started.qmd). More tutorials
+(shapes, transforms, blending, interaction, and more) land here as the
+features they teach do.

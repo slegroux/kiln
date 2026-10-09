@@ -1,0 +1,59 @@
+---
+title: "Kiln"
+subtitle: "Creative coding in Python, in the spirit of openFrameworks"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, ".")
+from _render import show
+```
+
+**Kiln** is a small creative-coding framework for Python. If you know
+openFrameworks or p5, you already know the shape of it: subclass `App`, fill in
+`setup`, `update` and `draw`, and call functions like `draw_circle` and
+`set_color`. The names follow oF, in Python style (`ofDrawCircle` is
+`kiln.draw_circle`).
+
+It is fast because drawing calls never touch the GPU one by one. Each call adds a
+record to a batch, and the whole frame is flushed to the GPU, through
+[zengl](https://github.com/szabolcsdombi/zengl), in a handful of draw calls.
+
+```{python}
+import random
+import kiln
+
+def draw():
+    kiln.background(18, 16, 28)
+    random.seed(7)
+    for _ in range(400):
+        x, y = random.uniform(0, 600), random.uniform(0, 400)
+        r = random.uniform(4, 46)
+        kiln.set_color(
+            random.randint(200, 255), random.randint(60, 170), random.randint(40, 120),
+            random.randint(40, 140),
+        )
+        kiln.draw_circle(x, y, r)
+
+show(draw, size=(600, 400))
+```
+
+That is the whole sketch: 400 translucent circles, each with its own colour, size
+and alpha.
+
+## Install
+
+Kiln is not on PyPI yet and the repository is private, so install it from git
+with [uv](https://docs.astral.sh/uv/):
+
+```bash
+uv add "kiln-gl @ git+https://github.com/slegroux/kiln"
+```
+
+Once published, it will be `uv add kiln-gl`. Kiln targets macOS (Apple Silicon)
+and Python 3.11 or newer.
+
+## Next
+
+Head to [Getting started](getting-started.qmd) to write your first sketch.

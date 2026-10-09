@@ -4,3 +4,6 @@ __pycache__/
 .omc/
 dist/
 .pytest_cache/
+docs/_site/
+docs/.quarto/
+docs/reference/
