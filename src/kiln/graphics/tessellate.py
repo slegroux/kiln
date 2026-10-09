@@ -123,13 +123,6 @@ def _tri_area(t: np.ndarray) -> float:
     return 0.5 * float(np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]).sum())
 
 
-def _rings_area(verts: np.ndarray, ends: np.ndarray) -> float:
-    """Net unsigned area of rings stored back to back in verts (outer minus holes)."""
-    if len(ends) == 1:
-        return abs(_area(verts))
-    return abs(sum(_area(r) for r in np.split(verts, ends[:-1])))
-
-
 def _is_convex(d: np.ndarray) -> bool:
     """True for a convex ring with edge vectors d: every turn the same way, one full turn."""
     e = _next(d)
@@ -369,33 +362,38 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
     if not loops:
         return None
     fringes = []  # (n, 6, 2) quads per ring: inner edge (coverage c) to outer (coverage 0)
-    inner_cov = []  # c per quad
+    halves = []  # True for rings whose fringe starts at coverage 0.5 (see below)
     fills = []
     bounds = _boundary_loops(loops, _RULES[mode])
     # A lone boundary loop is always an outer one: holes need an outer around them.
     for outer, holes in [(bounds[0], [])] if len(bounds) == 1 else _group_holes(bounds):
         rings = [outer, *holes]
         miters = [_miters(ring) * fringe for ring in rings]
-        ends = np.cumsum([len(r) for r in rings], dtype=np.uint32)
-        verts = np.concatenate([r + m for r, m in zip(rings, miters, strict=True)])
-        tris = mapbox_earcut.triangulate_float64(verts, ends)
+        if holes:
+            ends = np.cumsum([len(r) for r in rings], dtype=np.uint32)
+            verts = np.concatenate([r + m for r, m in zip(rings, miters, strict=True)])
+            area = abs(sum(_area(r) for r in np.split(verts, ends[:-1])))
+        else:
+            ends = np.array([len(outer)], np.uint32)
+            verts = outer + miters[0]
+            area = abs(_area(verts))
+        tri = verts[mapbox_earcut.triangulate_float64(verts, ends)]
         # Exact AA insets the fill half a pixel. Features thinner than about a
         # pixel make the inset ring cross itself, which earcut over-covers; the
         # triangles then outweigh the ring's area, and the group falls back to
         # filling its exact outline with a half fringe (coverage 0.5 to 0) outside.
-        coverage = 1.0
-        if abs(_tri_area(verts[tris]) - _rings_area(verts, ends)) > 1e-6 * _tri_area(verts[tris]):
+        half = abs(_tri_area(tri) - area) > 1e-6 * area + 1e-9
+        if half:
             verts = np.concatenate(rings)
-            tris = mapbox_earcut.triangulate_float64(verts, ends)
-            coverage = 0.5
+            tri = verts[mapbox_earcut.triangulate_float64(verts, ends)]
             miters = [0.5 * m for m in miters]
         for ring, m in zip(rings, miters, strict=True):
-            inner = ring + m if coverage == 1.0 else ring
+            inner = ring if half else ring + m
             out = ring - m
             fringes.append(np.stack((inner, out, _next(out), inner, _next(out), _next(inner)), 1))
-            inner_cov.append(np.full(len(ring), coverage))
-        if len(tris):
-            fills.append(verts[tris])
+            halves.append(np.full(len(ring), half))
+        if len(tri):
+            fills.append(tri)
     if not fringes:
         return None
     quads = fringes[0] if len(fringes) == 1 else np.concatenate(fringes)
@@ -403,8 +401,10 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
     nq = 6 * len(quads)
     out = np.empty((nq + len(tris), 7), np.float32)
     out[:nq, :2] = quads.reshape(-1, 2)
-    c = inner_cov[0] if len(inner_cov) == 1 else np.concatenate(inner_cov)
-    out[:nq].reshape(-1, 6, 7)[:, :, 2] = _FRINGE_COV * c[:, None]
+    cov = out[:nq].reshape(-1, 6, 7)[:, :, 2]
+    cov[:] = _FRINGE_COV
+    if any(h[0] for h in halves):
+        cov[np.concatenate(halves)] *= 0.5
     out[nq:, :2] = tris
     out[nq:, 2] = 1.0
     out[:, 3:] = color
