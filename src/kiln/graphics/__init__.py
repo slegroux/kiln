@@ -5,6 +5,7 @@ its batches, which are flushed once per frame.
 """
 
 import math
+import warnings
 from collections.abc import Iterable, Sequence
 
 import numpy as np
@@ -335,7 +336,7 @@ def draw_rectangle(x: float, y: float, w: float, h: float) -> None:
     s = r.style
     hw = w * 0.5
     hh = h * 0.5
-    if s.rect_mode is not RectMode.CENTER:
+    if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
     r.instances.extend(
@@ -377,7 +378,7 @@ def draw_rect_rounded(x: float, y: float, w: float, h: float, r: float) -> None:
     s = rd.style
     hw = w * 0.5
     hh = h * 0.5
-    if s.rect_mode is not RectMode.CENTER:
+    if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
     rd.instances.extend(
@@ -431,7 +432,7 @@ def draw_rect_rounded_corners(
     s = rd.style
     hw = w * 0.5
     hh = h * 0.5
-    if s.rect_mode is not RectMode.CENTER:
+    if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
     rd.instances.extend(
@@ -564,15 +565,27 @@ def push_matrix() -> None:
     r.matrix_stack.append(r.matrix)
 
 
+def _warn_underflow(r, call: str, push: str) -> None:
+    """Warns, once per renderer, that ``call`` had no matching ``push``."""
+    if not r.warned_underflow:
+        r.warned_underflow = True
+        warnings.warn(
+            f"{call}() without a matching {push}() is ignored, as in oF. (Warned once.)",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+
+
 def pop_matrix() -> None:
     """Restores the transform saved by the last ``push_matrix``. Equivalent to ofPopMatrix.
 
-    Raises:
-        RuntimeError: There is no matching ``push_matrix``.
+    As in oF, a pop without a matching push does nothing: the transform is
+    kept, and the first such pop warns once with a ``RuntimeWarning``.
     """
     r = _state.renderer
     if not r.matrix_stack:
-        raise RuntimeError("pop_matrix() without a matching push_matrix()")
+        _warn_underflow(r, "pop_matrix", "push_matrix")
+        return
     r.matrix = r.matrix_stack.pop()
 
 
@@ -708,12 +721,13 @@ def push_style() -> None:
 def pop_style() -> None:
     """Restores the style saved by the last ``push_style``. Equivalent to ofPopStyle.
 
-    Raises:
-        RuntimeError: There is no matching ``push_style``.
+    As in oF, a pop without a matching push does nothing: the style is kept,
+    and the first such pop warns once with a ``RuntimeWarning``.
     """
     r = _state.renderer
     if not r.style_stack:
-        raise RuntimeError("pop_style() without a matching push_style()")
+        _warn_underflow(r, "pop_style", "push_style")
+        return
     r.restore_style(r.style_stack.pop())
 
 
@@ -731,9 +745,13 @@ def set_style(style: Style) -> None:
     """Makes ``style`` the current drawing style. Equivalent to ofSetStyle.
 
     Args:
-        style: A ``Style``, typically from ``get_style``. It is copied.
+        style: A ``Style``, typically from ``get_style``. It is copied, and a
+            plain int ``rect_mode`` or ``blend_mode`` becomes its enum member.
     """
-    _state.renderer.restore_style(style.copy())
+    s = style.copy()
+    s.rect_mode = RectMode(s.rect_mode)
+    s.blend_mode = BlendMode(s.blend_mode)
+    _state.renderer.restore_style(s)
 
 
 # --- bitmap text (item 10) ---------------------------------------------------

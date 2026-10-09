@@ -1,6 +1,6 @@
 """Drawing style: colour, fill, line width and blend mode."""
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import IntEnum
 
 
@@ -52,7 +52,7 @@ class Style:
     ``get_style`` returns a copy and ``set_style`` applies one, so a style can
     be kept, compared and restored. A style is plain data: edit a copy's
     fields, then ``set_style`` it. ``push_style`` and ``pop_style`` save and
-    restore every field, so a new field needs no change there.
+    restore every field (through ``copy``).
 
     Attributes:
         color: Draw colour as four floats in [0, 1] (r, g, b, a), not clamped.
@@ -72,5 +72,10 @@ class Style:
     blend_mode: BlendMode = BlendMode.ALPHA
 
     def copy(self) -> "Style":
-        """Returns an independent copy with every field."""
-        return replace(self)
+        """Returns an independent copy with every field.
+
+        Built field by field because push_style calls it on the hot path
+        (dataclasses.replace is ~5x slower). A new field must be added here;
+        tests/test_transform_render.py checks that every field is copied.
+        """
+        return Style(self.color, self.fill, self.line_width, self.rect_mode, self.blend_mode)

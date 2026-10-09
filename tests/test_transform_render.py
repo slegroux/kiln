@@ -174,6 +174,24 @@ def test_get_load_mult_matrix():
     assert np.allclose(out["multiplied"], m @ m)
 
 
+def test_mult_matrix_post_multiplies_like_of():
+    """mult_matrix(o) gives current @ o, which differs from o @ current."""
+    out = {}
+    other = np.array([[2.0, 0.5, 7.0], [0.0, 1.0, -3.0], [0.0, 0.0, 1.0]])
+
+    def draw():
+        kiln.translate(10, 20)
+        kiln.rotate_deg(90)
+        out["m"] = kiln.get_current_matrix()
+        kiln.mult_matrix(other)
+        out["multiplied"] = kiln.get_current_matrix()
+
+    render(draw)
+    m = out["m"]
+    assert not np.allclose(m @ other, other @ m)
+    assert np.allclose(out["multiplied"], m @ other)
+
+
 def test_get_current_matrix_is_a_copy():
     def draw():
         kiln.get_current_matrix()[0, 2] = 99
@@ -182,14 +200,30 @@ def test_get_current_matrix_is_a_copy():
     render(draw)
 
 
-def test_underflow_raises():
-    def draw():
-        with pytest.raises(RuntimeError, match="push_matrix"):
-            kiln.pop_matrix()
-        with pytest.raises(RuntimeError, match="push_style"):
-            kiln.pop_style()
+def test_underflow_is_ignored_with_one_warning_like_of():
+    seen = []
 
-    render(draw)
+    class A(kiln.App):
+        def draw(self):
+            kiln.translate(5, 6)
+            kiln.set_color(*RED)
+            kiln.pop_matrix()
+            kiln.pop_style()
+            kiln.pop_matrix()
+            seen.append((_state.renderer.matrix, kiln.get_style().color))
+
+    with pytest.warns(RuntimeWarning, match="without a matching push_matrix") as caught:
+        render_frames(A(), frames=3, size=(32, 32))
+    assert len(caught) == 1  # once per window, not per call or per frame
+    assert seen == [((1.0, 0.0, 0.0, 1.0, 5.0, 6.0), (1.0, 0.0, 0.0, 1.0))] * 3
+
+
+def test_pop_style_underflow_warns_too():
+    def draw():
+        kiln.pop_style()
+
+    with pytest.warns(RuntimeWarning, match="without a matching push_style"):
+        render(draw)
 
 
 def test_unbalanced_push_warns_once():
@@ -268,6 +302,66 @@ def test_pop_style_breaks_blend_segment():
     assert px(img, 40, 64) == (100, 0, 0)
     assert px(img, 88 + 15, 64) == (200, 0, 0)  # outside the small circle: still additive
     assert px(img, 88, 64) == (100, 0, 0)  # not 300: not additive
+
+
+def test_style_copy_copies_every_field():
+    import dataclasses
+
+    sentinels = {f.name: object() for f in dataclasses.fields(kiln.Style)}
+    copied = kiln.Style(**sentinels).copy()
+    for name, value in sentinels.items():
+        assert getattr(copied, name) is value, name
+
+
+def test_set_style_coerces_plain_int_modes():
+    seen = []
+
+    def draw():
+        kiln.set_color(*RED)
+        st = kiln.get_style()
+        st.rect_mode = 1
+        st.blend_mode = 2
+        kiln.set_style(st)
+        seen.append((kiln.get_rect_mode(), kiln.get_style().blend_mode))
+        kiln.draw_rectangle(64, 64, 20, 20)
+
+    img = render(draw)
+    assert seen == [(kiln.RectMode.CENTER, kiln.BlendMode.ADD)]
+    assert type(seen[0][0]) is kiln.RectMode and type(seen[0][1]) is kiln.BlendMode
+    assert px(img, 56, 56) == RED  # read as CENTER: the rect spans 54..74
+
+
+def test_rect_mode_compares_by_value():
+    def draw():
+        kiln.set_color(*RED)
+        _state.renderer.style.rect_mode = 1  # a plain int, bypassing set_rect_mode
+        kiln.draw_rectangle(64, 64, 20, 20)
+        kiln.draw_rect_rounded(30, 30, 20, 20, 2)
+        kiln.draw_rect_rounded_corners(100, 30, 20, 20, 2, 2, 2, 2)
+
+    img = render(draw)
+    assert px(img, 56, 56) == RED and px(img, 22, 30) == RED and px(img, 92, 30) == RED
+
+
+def test_style_persists_across_frames_like_of():
+    """oF keeps the style from frame to frame; only the matrix resets."""
+    seen = []
+
+    class A(kiln.App):
+        def draw(self):
+            if kiln.get_frame_num() == 0:
+                kiln.set_rect_mode(kiln.RectMode.CENTER)
+                kiln.set_color(1, 2, 3, 4)
+                kiln.no_fill()
+                kiln.set_line_width(7)
+                kiln.enable_blend_mode(kiln.BlendMode.SCREEN)
+            s = kiln.get_style()
+            seen.append((s.rect_mode, s.color, s.fill, s.line_width, s.blend_mode))
+
+    render_frames(A(), frames=2, size=(32, 32))
+    color = tuple(c / 255 for c in (1, 2, 3, 4))
+    expected = (kiln.RectMode.CENTER, pytest.approx(color), False, 7.0, kiln.BlendMode.SCREEN)
+    assert seen == [expected, expected]
 
 
 def test_set_style_applies_a_copy():

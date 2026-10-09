@@ -142,7 +142,7 @@ def test_ellipse_and_circle_ignore_rect_mode_rounded_follows_it():
     assert rgb(pixels, 96 + 30, 96) == BG
 
 
-def test_rect_mode_default_is_corner_and_is_per_frame_state():
+def test_rect_mode_default_is_corner():
     class A(kiln.App):
         def draw(self):
             assert kiln.get_rect_mode() == kiln.RectMode.CORNER

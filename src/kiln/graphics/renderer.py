@@ -221,6 +221,7 @@ class Renderer2D:
         matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
         matrix_stack: Matrices saved by push_matrix and not yet popped.
         style_stack: Styles saved by push_style and not yet popped.
+        warned_underflow: A pop without a matching push has been warned about.
         instances: This frame's SDF instance records.
         segments: This frame's draw segments, in order.
         open_batch: The batch of the last segment, or None when the next draw
@@ -236,6 +237,7 @@ class Renderer2D:
         self.matrix_stack = []
         self.style_stack = []
         self._warned_unbalanced = False
+        self.warned_underflow = False
         self.instances = array("f")
         self.segments = []
         self.open_batch = None
