@@ -123,6 +123,104 @@ def test_the_current_transform_applies(tmp_path):
     assert pixels[18, 38, :3].max() == 0
 
 
+def test_a_quarter_turn_moves_every_texel_where_the_matrix_says(tmp_path):
+    path = save_png(tmp_path, CHECKER)
+
+    def setup(app):
+        app.image = kiln.Image(path)
+
+    def draw(app):
+        kiln.translate(20, 4)
+        kiln.rotate_deg(90)  # local (x, y) -> window (20 - y, 4 + x)
+        app.image.draw(0, 0)
+
+    pixels, _ = render(draw, setup)
+    for ty in range(4):
+        for tx in range(4):
+            assert tuple(pixels[4 + tx, 19 - ty]) == tuple(CHECKER[ty, tx])
+
+
+def test_a_rotated_and_stretched_texture_covers_what_the_same_rectangle_does():
+    def setup(app):
+        app.white = kiln.Texture()
+        app.white.load_data(solid((255, 255, 255, 255), (2, 2)))
+
+    def transform():
+        kiln.translate(32, 32)
+        kiln.rotate_deg(30)
+        kiln.scale(2, 1)  # anisotropic, so the matrix's off-diagonal order matters
+
+    def textured(app):
+        transform()
+        app.white.draw(-8, -8, 16, 16)
+
+    def rectangle(app):
+        transform()
+        kiln.draw_rectangle(-8, -8, 16, 16)
+
+    a = render(textured, setup)[0][..., 0].astype(int)
+    b = render(rectangle, setup)[0][..., 0].astype(int)
+    assert ((a > 127) ^ (b > 127)).sum() == 0 and (b > 127).sum() > 300
+    # Both edges are anti-aliased the same way, within a few levels.
+    assert np.abs(a - b).max() <= 32
+    assert ((a > 0) & (a < 255)).sum() > 40
+
+
+def test_rotated_texture_edges_are_anti_aliased_but_whole_pixel_draws_are_exact():
+    def setup(app):
+        app.white = kiln.Texture()
+        app.white.load_data(solid((255, 255, 255, 255), (2, 2)))
+
+    def draw(app):
+        app.white.draw(2, 2, 20, 20)  # whole pixels: no partial coverage
+        kiln.translate(44, 44)
+        kiln.rotate_deg(20)
+        app.white.draw(-10, -10, 20, 20)
+
+    pixels, _ = render(draw, setup)
+    red = pixels[..., 0].astype(int)
+    straight, turned = red[:32, :32], red[30:, 30:]
+    assert set(np.unique(straight)) == {0, 255}
+    assert straight[2:22, 2:22].min() == 255 and straight[22, 2:22].max() == 0
+    assert ((turned > 0) & (turned < 255)).sum() > 40
+
+
+def test_disabled_blending_writes_whole_pixels_on_rotated_edges():
+    def setup(app):
+        app.white = kiln.Texture()
+        app.white.load_data(solid((255, 255, 255, 255), (2, 2)))
+
+    def draw(app):
+        kiln.disable_blend_mode()
+        kiln.translate(32, 32)
+        kiln.rotate_deg(20)
+        app.white.draw(-10, -10, 20, 20)
+
+    pixels, _ = render(draw, setup)
+    assert set(np.unique(pixels[..., 0])) == {0, 255}
+
+
+def test_at_pixel_ratio_2_a_point_sized_draw_is_magnified_and_a_half_size_draw_is_exact():
+    # One texel per point is 2x2 pixels on a 2x display: linear filtering blends
+    # neighbouring texels, so it is not a nearest-neighbour 2x upscale.
+    def setup(app):
+        app.checker = kiln.Texture()
+        app.checker.load_data(CHECKER)
+
+    def draw(app):
+        app.checker.draw(4, 4)  # 4x4 points: pixels 8..16
+        app.checker.draw(20, 4, 2, 2)  # 2x2 points: pixels 40..44, one texel each
+
+    pixels, _ = render(draw, setup, size=(32, 16), pixel_ratio=2)
+    nearest = np.repeat(np.repeat(CHECKER, 2, 0), 2, 1)
+    magnified = pixels[8:16, 8:16].astype(int)
+    assert not np.array_equal(magnified, nearest)
+    assert np.abs(magnified - nearest).max() >= 64
+    # The corner pixel of each texel's 2x2 block that faces outward is exact.
+    assert tuple(pixels[8, 8]) == tuple(CHECKER[0, 0])
+    assert np.array_equal(pixels[8:12, 40:44], CHECKER)
+
+
 def test_rect_mode_center_and_the_anchor_move_the_drawn_quad(tmp_path):
     path = save_png(tmp_path, solid((255, 255, 255, 255)))
 

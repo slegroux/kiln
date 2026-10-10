@@ -110,10 +110,13 @@ per frame:
   ``clamp_to_edge`` for the pixels, whatever the pooled image's size.
 
 ``tex.vert`` builds the quad from the record (``u_base`` + ``gl_InstanceID``,
-as ``sdf.vert`` does) and ``tex.frag`` outputs ``texel * tint``,
-premultiplied. A quad has coverage 1 inside and hard edges, as in oF, so
-``BlendMode.DISABLED`` writes every pixel it covers. TEX segments count
-records, like SDF ones, and are keyed by the texture's ``TextureSlot``.
+as ``sdf.vert`` does), grown by one pixel on screen, and ``tex.frag`` outputs
+``texel * tint`` times the quad's analytic edge coverage, premultiplied: a
+quad drawn on whole pixels covers its pixels exactly (coverage 1 inside, 0
+in the grown fringe), and a rotated or fractional edge is anti-aliased like
+every other shape. ``BlendMode.DISABLED`` writes the tinted texel as is
+wherever coverage is at least one half. TEX segments count records, like SDF
+ones, and are keyed by the texture's ``TextureSlot``.
 
 Segments and blending
 ---------------------
@@ -700,6 +703,8 @@ class Renderer2D:
         ]
         kwargs["uniforms"] = {
             "u_size": self.size,
+            # The anti-aliased edge is measured in pixels: points times this ratio.
+            "u_pixel_ratio": self.pixel_size[0] / self.size[0],
             "u_base": 0,
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }

@@ -90,8 +90,15 @@ class Texture:
     the pixels only need to live on the GPU.
 
     Drawing many quads of one texture in a row costs a single draw call.
-    Sampling is linear and clamps at the edges (oF's defaults), so an image
-    drawn at its own size on whole-number coordinates is pixel exact.
+    Sampling is linear and clamps at the edges (oF's defaults). At a pixel
+    ratio of 1, a texture drawn at its own size on whole-number coordinates
+    is pixel exact. On a 2x (Retina) display a point is two pixels, so the
+    same draw magnifies each texel to 2x2 pixels with linear filtering, which
+    softens it slightly; draw it at half its size for one texel per pixel.
+    Nearest filtering, for crisp magnified pixels (oF's
+    ``setTextureMinMagFilter``), is on the way.
+    Quad edges are anti-aliased, so a rotated texture has smooth edges, and a
+    draw on whole pixels still covers them exactly.
 
     Released textures give their GPU image back to a pool that the next
     texture of a similar size reuses, along with its pipelines, so creating
@@ -236,6 +243,10 @@ class Texture:
         tint multiplies every pixel, so ``set_color(255)`` (the default)
         draws the texture as it is and ``set_color(255, 128)`` at half
         opacity. Drawing an unallocated texture warns and draws nothing.
+
+        At a pixel ratio of 1, a draw at the texture's own size on whole
+        coordinates is pixel exact; on a 2x display it is magnified 2x with
+        linear filtering (see the class docstring). Edges are anti-aliased.
 
         Args:
             x: Left (or centre) x.

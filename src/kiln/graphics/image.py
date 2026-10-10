@@ -38,8 +38,11 @@ class Image:
     ``load`` reads PNG, JPEG, GIF, BMP, TIFF and anything else Pillow reads.
     The pixels stay in memory, so the image can be drawn in any window: the
     texture is uploaded on the first draw in a window (and again in a new
-    window). Drawing is tinted by the current colour, as in oF, and an image
-    drawn at its own size on whole-number coordinates is pixel exact.
+    window). Drawing is tinted by the current colour, as in oF. At a pixel
+    ratio of 1, an image drawn at its own size on whole-number coordinates is
+    pixel exact. On a 2x (Retina) display, one image pixel per point means
+    each pixel is magnified to 2x2 screen pixels with linear filtering, so
+    draw it at half its size to keep it pixel for pixel (see ``Texture``).
 
         class Sketch(kiln.App):
             def setup(self):
