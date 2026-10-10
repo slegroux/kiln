@@ -118,6 +118,36 @@ show_gif(Water(), frames=60, size=(400, 460))
 Texture coordinates are plain data, so you can animate them (as above), the vertices, or both.
 Use `get_vertices()` to edit positions in place.
 
+### Wrapping and mipmaps on meshes
+
+Texture wrap and mipmaps work on meshes exactly as they do for `draw`. Set the texture to
+`REPEAT` and let `tex_coords` run past 1: the picture tiles. Here a patch of the plate
+repeats three times across and four down a single quad.
+
+```{python}
+class Tiled(kiln.App):
+    def setup(self):
+        patch = kiln.Image(plate_path).get_pixels()[40:140, 250:350]
+        self.tile = kiln.Image.from_pixels(patch)
+        self.tile.get_texture().set_texture_wrap("repeat")   # once, in setup
+        self.quad = kiln.Mesh(
+            vertices=[(20, 20), (320, 20), (320, 420), (20, 420)],
+            tex_coords=[(0, 0), (3, 0), (3, 4), (0, 4)],
+            indices=[0, 1, 2, 0, 2, 3],
+        )
+
+    def draw(self):
+        kiln.background(24, 22, 28)
+        with self.tile:
+            self.quad.draw()
+
+show(Tiled(), size=(340, 440))
+```
+
+`MIRRORED_REPEAT` flips every other copy, and `enable_mipmaps()` keeps a mesh drawn small
+free of shimmer. Set these once in `setup`: changing them moves the pixels to another GPU
+image.
+
 ## A generative ribbon
 
 A `TRIANGLE_STRIP` makes a triangle from each vertex and the two before it, so alternating

@@ -464,7 +464,8 @@ uses that.
   `generateMipmap` call after each change.
 - **`REPEAT`, `MIRRORED_REPEAT` and mipmaps use an exact-size GPU image.** Ordinary
   textures share larger pooled images, which would tile or average in unrelated pixels.
-  You never see this, apart from a little more memory.
+  Meshes sample the same image, so wrap and mipmaps work on them too. You never see this,
+  apart from a little more memory.
 - **16-bit gray files keep their top 8 bits.** Kiln does not stretch the image's own
   minimum and maximum, so the result does not depend on the file's contents. (We could not
   confirm what oF's FreeImage path does, and make no claim about it.)

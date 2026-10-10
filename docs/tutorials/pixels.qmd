@@ -109,7 +109,8 @@ show(Magnify(), size=(416, 232), pixel_ratio=2)
 ```
 
 Both are the same 24 × 24 pixels from the plate, drawn 8 times larger. Changing the filter
-keeps the pixels, so you can switch it whenever you like.
+keeps the pixels, so you can switch it when you need to (it reads them back from the GPU,
+so do it now and then, not every frame).
 
 ## Mipmaps: shrinking without shimmer
 
@@ -143,7 +144,8 @@ show_gif(Shrink(), frames=48, size=(230, 180))
 ```
 
 Mipmaps cost a third more GPU memory, and the texture gets an image of exactly its size
-(Kiln handles that for you). They help when drawing at half size or less; for upscaling or
+(Kiln handles that for you). Changing the filter, wrap or mipmaps moves the pixels to a
+different GPU image, so set them once in `setup`, not every frame. They help when drawing at half size or less; for upscaling or
 1:1 drawing leave them off.
 
 ## Tiling with REPEAT
@@ -172,6 +174,12 @@ show_gif(Wallpaper(), frames=100, size=(400, 300))
 
 `MIRRORED_REPEAT` flips every other copy, which hides seams in textures that don't tile.
 
+Behind the scenes Kiln keeps the GPU images of released textures in a pool, so creating
+and releasing textures is cheap. The pool holds up to 64 MB of free images (a soft cap: it
+always keeps the most recently released one, however big). If your sketch makes new
+textures faster than they can be reused, Kiln warns once and suggests keeping one `Texture`
+and calling `load_data()` into it.
+
 ## Grabbing the screen: feedback
 
 `image.grab_screen(x, y, w, h)` copies a rectangle of what you have drawn so far into an
@@ -180,14 +188,13 @@ Coordinates are in points, like all drawing. `kiln.save_screen("shot.png")` writ
 whole frame to a file.
 
 Grab the frame at the end of `draw`, and draw it again, slightly bigger and turned, at the
-start of the next one: every frame is a copy of the last, so whatever you add at the
-centre streams outwards into a tunnel.
+start of the next one: every frame is a copy of the last, so whatever you add near the
+centre streams outwards into a tunnel. Here the only new thing in each frame is a small dot
+that changes hue as it orbits, and the spiral trail is all feedback.
 
 ```{python}
 class Tunnel(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
-        self.plate.set_anchor_percent(0.5, 0.5)
         self.last = kiln.Image()
         self.have_last = False
 
@@ -203,16 +210,19 @@ class Tunnel(kiln.App):
             kiln.set_color(255, 255, 255, 235)       # fade a little each pass
             self.last.draw(-w / 2, -h / 2, w, h)
             kiln.pop_matrix()
-        kiln.set_color(kiln.Color.from_hsb((t * 6) % 255, 160, 255))
-        self.plate.draw(w / 2, h / 2, 60 + 20 * np.sin(t / 5), 86 + 28 * np.sin(t / 5))
+        # A small bright dot orbiting the centre: the only new thing in each frame.
+        kiln.set_color(kiln.Color.from_hsb((t * 6) % 255, 200, 255))
+        kiln.draw_circle(w / 2 + 60 * np.cos(t / 7), h / 2 + 40 * np.sin(t / 5), 12)
         self.last.grab_screen(0, 0, w, h)             # keep this frame for the next
         self.have_last = True
 
 show_gif(Tunnel(), frames=90, size=(400, 300))
 ```
 
-On a Retina display (`pixel_ratio=2`) the grabbed image has twice as many pixels as the
-rectangle has points, so it stays sharp; drawing it back at `w, h` points still lines up.
+Each pass resamples the grab linearly, rotated and scaled, so edges soften a little more
+every time; that blur is part of the look. On a Retina display (`pixel_ratio=2`) the
+grabbed image has twice as many pixels as the rectangle has points, so it stays sharp;
+drawing it back at `w, h` points still lines up.
 
 ## Try this: the unravelling plate
 
@@ -225,6 +235,9 @@ class Unravel(kiln.App):
         self.original = kiln.Image(plate_path).get_pixels()[:, :, :3].astype(np.float32)
         self.plate = kiln.Image.from_pixels(self.original.astype(np.uint8))
         self.plate.set_anchor_percent(0.5, 0.5)
+        patch = kiln.Image(plate_path).get_pixels()[40:140, 250:350]
+        self.tile = kiln.Image.from_pixels(patch)
+        self.tile.get_texture().set_texture_wrap("repeat")
         self.last = kiln.Image()
         self.have_last = False
 
@@ -236,6 +249,8 @@ class Unravel(kiln.App):
         tint = np.array([1.0, 0.8 + 0.2 * np.sin(t / 9), 0.7])
         self.plate.set_from_pixels(np.minimum(np.rint(self.original / step) * step * tint, 255).astype(np.uint8))
         kiln.background(10, 8, 14)
+        kiln.set_color(110)                           # the wallpaper, dimmed, behind everything
+        self.tile.draw_subsection(0, 0, w, h, t, t * 0.5, w, h)
         if self.have_last:
             kiln.push_matrix()
             kiln.translate(w / 2, h / 2)
