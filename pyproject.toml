@@ -27,6 +27,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://github.com/slegroux/kiln"
+Sisyphe = "https://slegroux.github.io/sisyphe/"
 Source = "https://github.com/slegroux/kiln"
 Issues = "https://github.com/slegroux/kiln/issues"
 

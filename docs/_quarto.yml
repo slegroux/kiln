@@ -8,6 +8,10 @@ metadata-files:
 website:
   title: "Kiln, by Sisyphe"
   bread-crumbs: false
+  open-graph:
+    image: assets/logo/social-card.png
+  twitter-card:
+    image: assets/logo/social-card.png
   favicon: assets/logo/favicon.svg
   navbar:
     logo: assets/logo/kiln-mark-navbar.svg
@@ -46,7 +50,10 @@ website:
         href: of-to-kiln.qmd
       - text: Reference
         href: reference/index.qmd
-  page-footer: "Kiln, by Sisyphe"
+    right:
+      - text: Sisyphe
+        href: https://slegroux.github.io/sisyphe/
+  page-footer: "Kiln, by [Sisyphe](https://slegroux.github.io/sisyphe/)"
 
 format:
   html:

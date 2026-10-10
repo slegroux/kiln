@@ -143,9 +143,9 @@ uv run pytest -q
 
 The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
-## Built by Sisyphe
+## Built by [Sisyphe](https://slegroux.github.io/sisyphe/)
 
-Kiln is built by Sisyphe.
+Kiln is built by [Sisyphe](https://slegroux.github.io/sisyphe/).
 
 ## Licence
 
