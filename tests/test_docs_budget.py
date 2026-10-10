@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MEDIA_MB = 6  # the videos, posters and images under docs/**/media
+MEDIA_MB = 10  # the videos, posters, images and sounds under docs/**/media (raised from 6 for sound, user 2026-10-10)
 TOTAL_MB = 25  # those plus the executed pages' output in docs/_freeze
 PAGE_MB = 4  # one page's media and freeze output
 

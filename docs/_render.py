@@ -244,7 +244,7 @@ def show_video(
 #     record_app(MyApp(), frames=240)      # a sketch's sound, 1/60 s per frame
 #     record_visual(MyApp(), frames=240)   # its animation and its sound, as one MP4
 #
-# Each recording writes media/<page>-<n>.mp3 (mono, 128 kbps, at the engine's rate) and a
+# Each recording writes media/<page>-<n>.mp3 (mono, AUDIO_KBPS, at the engine's rate) and a
 # waveform or spectrogram PNG (a 64-colour palette), and shows an <audio> player and the
 # picture. MP3 plays in every browser and keeps the repository small; where libsndfile
 # cannot write MP3, the sound is saved as FLAC instead. Sketches run on the pinned clock,
@@ -313,8 +313,11 @@ def _show_sound(audio: np.ndarray, view: str) -> None:
     )
 
 
-def _write_audio(stem: Path, mono: np.ndarray, rate: int) -> str:
-    """Writes ``stem.mp3`` (mono, 128 kbps constant), or ``stem.flac`` without MP3 support.
+AUDIO_KBPS = 64  # docs media budget (user, 2026-10-10): lean clips, mono, 64 kbps
+
+
+def _write_audio(stem: Path, mono: np.ndarray, rate: int, kbps: int = AUDIO_KBPS) -> str:
+    """Writes ``stem.mp3`` (mono, ``kbps`` constant), or ``stem.flac`` without MP3 support.
 
     Returns the file's name.
     """
@@ -330,7 +333,7 @@ def _write_audio(stem: Path, mono: np.ndarray, rate: int) -> str:
             format="MP3",
             subtype="MPEG_LAYER_III",
             bitrate_mode="CONSTANT",
-            compression_level=(320 - 128) / (320 - 32),
+            compression_level=(320 - kbps) / (320 - 32),
         )
     else:
         path = stem.with_suffix(".flac")
