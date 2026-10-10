@@ -67,27 +67,38 @@ Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
 - ``at``: the sample (on the ``H_FRAMES`` clock) the event fires on. 0, or a
   time already past, fires at the start of the next buffer. A later time fires
   on exactly that sample: the kernel moves the event to the schedule and splits
-  the buffer there. Due scheduled events fire before the queue's immediate ones,
-  in ``(at, order pushed)`` order.
+  the buffer there.
 - ``H_EV_WRITE`` and ``H_EV_READ`` count events ever written and read; event
   ``t`` sits in row ``t % EVENT_CAP``. Python writes the record, fences, then
   bumps ``H_EV_WRITE`` (``_events.push_event``); the kernel reads
   ``H_EV_WRITE``, fences, reads the records, fences, then bumps ``H_EV_READ``.
   A full queue makes Python wait for the audio thread, never drop.
+- Rows between ``H_EV_READ`` and ``H_EV_WRITE`` belong to the kernel, which may
+  mark them: type 0 when handled, a negated type once seen due (with ``at``
+  then set to the sample it was first due on). ``H_EV_READ`` only passes rows
+  marked handled, so the kernel can read past events that must wait.
 
-The kernel drains the queue at every buffer and at every event sample inside it,
-and allocates voices (``_kernel._drain_events``). An event that would release,
-steal or retune a note that has not sounded yet waits for the next buffer's first
-sample, so every note is heard, even a ``note_on`` and ``note_off`` in the same
-``update()``. Only that instrument waits: its later events in the buffer follow
-the waiting one, in order, and every other instrument keeps its own samples. At
-most ``_kernel.EVENT_BUDGET`` events are handled per buffer; the rest stay queued.
+Every event has a key, ``(at, seq)`` with ``seq`` its index in the queue, and
+due events apply in key order, from the schedule and the queue alike. The
+kernel drains at every buffer and at every event sample inside it, and
+allocates voices (``_kernel._drain_events``):
+
+- A future event moves to the schedule, however many events wait ahead of it
+  in the queue, so one instrument's backlog never delays another's timed notes.
+- An event that would release, steal or retune a note that has not sounded yet
+  waits for the next buffer, so every note is heard, even a ``note_on`` and
+  ``note_off`` in the same ``update()``. Only that instrument waits: its later
+  due events wait behind it, in order, and every other instrument keeps its own
+  samples. A chain of same-sample ``note_on``/``note_off`` pairs on one
+  instrument therefore plays one pair per buffer.
+- At most ``_kernel.EVENT_BUDGET`` queue events and ``_kernel.SCHED_BUDGET``
+  scheduled events apply per buffer; the rest wait for the next buffers, in
+  order. Moving an event to the schedule costs nothing, and a spent queue
+  budget holds back only queue events.
 
 Schedule records (``SCHED_W`` = 6 slots), owned by the audio thread: an event
-record plus ``seq``, its position in the queue, which orders events due on the
-same sample (waiting events get negative ``seq`` numbers, in the order they were
-deferred, so they go first). ``H_SCHED_N`` rows are in use, unordered. When the
-schedule is full, timed events wait in the queue.
+record plus ``seq``. ``H_SCHED_N`` rows are in use, unordered. When the
+schedule is full, the queue stops at the next future event until rows free up.
 
 ``H_FRAMES`` is the sample clock: frames rendered, ever. The kernel publishes it
 after a fence at the end of each buffer; ``_events.sample_time`` reads it.

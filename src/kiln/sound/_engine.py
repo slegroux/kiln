@@ -290,12 +290,31 @@ def _start_watchdog() -> None:
 
 
 def _watch() -> None:
-    """Reopens the stream when its device goes away (see the module docstring)."""
-    while not _quit.wait(WATCH_S):
+    """Reopens the stream when its device goes away (see the module docstring).
+
+    The watchdog outlives any error. ``_tick`` reports a failed reopen itself; an error
+    in its monitoring (a PortAudio call that raises) is warned about once per run of
+    failures, and the watchdog looks again after a back-off: ``LOST_S`` doubling up to
+    ``MAX_BACKOFF_S``, back to every ``WATCH_S`` once a look succeeds.
+    """
+    delay = WATCH_S
+    failing = False
+    while not _quit.wait(delay):
         try:
             _tick(time.monotonic())
-        except Exception:  # the watchdog must outlive anything; _tick reports its failures
-            pass
+        except Exception as error:
+            if not failing:
+                failing = True
+                warnings.warn(
+                    f"the audio watchdog could not check the stream ({error!r});"
+                    " it will keep trying, less often",
+                    RuntimeWarning,
+                    stacklevel=1,
+                )
+            delay = min(max(2.0 * delay, LOST_S), MAX_BACKOFF_S)
+            continue
+        failing = False
+        delay = WATCH_S
 
 
 def _watch_reset(now: float) -> None:

@@ -273,10 +273,126 @@ def test_a_waiting_instruments_later_events_follow_it_in_order():
     assert sounding(synth) == 2
 
 
+def drain_all() -> None:
+    while block[H_EV_READ] < block[H_EV_WRITE] or block[_shared.H_SCHED_N] > 0:
+        one_buffer()
+
+
+@pytest.mark.parametrize("timed_first", [True, False])
+def test_300_immediate_events_never_delay_a_timed_note(timed_first):
+    # More events than one buffer's budget: before, the budget charged the timed note
+    # twice and then stopped all draining, so B slipped a buffer (N1).
+    a, b = kiln.Synth(), kiln.Synth()
+    start = sample_time(block)
+    if timed_first:
+        b._note_on_at(start + 100, 330.0, 1.0)
+    for _ in range(300):
+        a.note_off(5000.0)  # matches nothing: pure event load
+    if not timed_first:
+        b._note_on_at(start + 100, 330.0, 1.0)
+    one_buffer()
+    assert onset(b) == [start + 100]
+    drain_all()
+
+
+def test_a_flood_from_one_instrument_never_delays_anothers_timed_note():
+    # 4000 events from A queued ahead of B's note, 10 samples ahead: the queue is read
+    # past A's backlog, so B's note reaches the schedule and starts on its sample.
+    a, b = kiln.Synth(), kiln.Synth()
+    for _ in range(4000):
+        a.note_off(5000.0)
+    start = sample_time(block)
+    b._note_on_at(start + 10, 330.0, 1.0)
+    one_buffer()
+    assert onset(b) == [start + 10]
+    drain_all()  # A's backlog still drains, EVENT_BUDGET per buffer
+
+
+def test_the_event_budgets_spill_the_rest_into_the_next_buffers():
+    from kiln.sound._kernel import EVENT_BUDGET, SCHED_BUDGET
+
+    a = kiln.Synth()
+    read = block[H_EV_READ]
+    for _ in range(EVENT_BUDGET + 100):
+        a.note_off(5000.0)
+    one_buffer()
+    assert block[H_EV_READ] - read == EVENT_BUDGET  # applied this buffer; 100 wait, in order
+    one_buffer()
+    assert block[H_EV_READ] == block[H_EV_WRITE]
+
+    at = sample_time(block) + 10
+    for _ in range(SCHED_BUDGET + 44):
+        a._note_off_at(at, 5000.0)
+    one_buffer()
+    assert block[_shared.H_SCHED_N] == 44  # timed: SCHED_BUDGET fired, the rest wait
+    one_buffer()
+    assert block[_shared.H_SCHED_N] == 0
+
+
+def test_a_spent_queue_budget_holds_back_only_queue_events():
+    # A's backlog spends the queue budget; B's timed notes in the same buffer still fire
+    # and still split the buffer on their own samples.
+    from kiln.sound._kernel import EVENT_BUDGET
+
+    a, b = kiln.Synth(), kiln.Synth()
+    start = sample_time(block)
+    for _ in range(EVENT_BUDGET * 2):
+        a.note_off(5000.0)
+    b._note_on_at(start + 50, 220.0, 1.0)
+    b._note_on_at(start + 150, 330.0, 1.0)
+    one_buffer()
+    assert onset(b) == [start + 50, start + 150]
+    drain_all()
+
+
+def test_a_chain_of_same_sample_note_pairs_takes_one_buffer_per_pair():
+    # A note_on and its note_off on one sample: the release waits for the note to sound,
+    # one buffer, and every later pair of the instrument queues behind it in order (N2).
+    synth, other = kiln.Synth(), kiln.Synth()
+    start = sample_time(block)
+    pitches = [220.0, 247.0, 277.0, 294.0]
+    for freq in pitches:
+        synth._note_on_at(start + 10, freq, 1.0)
+        synth._note_off_at(start + 10, freq)
+    other._note_on_at(start + 300, 440.0, 1.0)  # another instrument keeps its own time
+    for k, freq in enumerate(pitches):
+        one_buffer()
+        assert held(synth) == [freq], k
+    one_buffer()
+    assert held(synth) == []
+    assert onset(synth) == [start + 10] + [start + BUFFER * k for k in (1, 2, 3)]
+    assert onset(other) == [start + 300]
+
+
+def test_waiting_events_of_a_dropped_instrument_never_reach_its_slots_next_owner(
+    monkeypatch,
+):
+    old = kiln.Synth()
+    start = sample_time(block)
+    old._note_on_at(start + 10, 220.0, 1.0)
+    old._note_off_at(start + 10, 220.0)  # waits for the next buffer ...
+    old._note_on_at(start + 20, 330.0, 1.0)  # ... and so does this, behind it
+    one_buffer()
+    old_gen, slot = old._gen, old._slot
+    del old  # dropped with events still waiting in the schedule
+    monkeypatch.setattr(_shared, "_free_slots", [slot])
+    new = kiln.Synth()
+    assert new._slot == slot
+    at = sample_time(block) + 30
+    new._note_on_at(at, 440.0, 1.0)
+    started = block[H_NOTES_ON]
+    one_buffer()
+    assert block[H_NOTES_ON] - started == 1  # only the new owner's note
+    assert onset(new) == [at] and held(new) == [440.0]
+    old_voices = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == old_gen)
+    assert not old_voices.any()
+    assert block[_shared.H_SCHED_N] == 0
+
+
 @pytest.mark.perf
 def test_the_drain_stays_cheap_in_the_worst_case():
     """4000 note_offs that match nothing, with all 256 voices sounding: under 10% of a buffer."""
-    from kiln.sound._kernel import EVENT_BUDGET, _drain_events
+    from kiln.sound._kernel import EVENT_BUDGET, SCHED_BUDGET, _drain_events
 
     synths = [kiln.Synth(polyphony=32) for _ in range(8)]
     for synth in synths:
@@ -286,7 +402,7 @@ def test_the_drain_stays_cheap_in_the_worst_case():
     # Allocate all 256 voices with the drain itself: a render would let the sounding-voice
     # budget fade most of them, and this measures the drain over a full table.
     clock = sample_time(block)
-    _drain_events(block, clock, clock + BUFFER, 0, 0, EVENT_BUDGET)
+    _drain_events(block, clock, 0, -1.0, EVENT_BUDGET, SCHED_BUDGET)
     assert int(voices[:, V_ACTIVE].sum()) == 256
     times = []
     for _ in range(5):
@@ -294,7 +410,7 @@ def test_the_drain_stays_cheap_in_the_worst_case():
             synths[0].note_off(5000.0)
         clock = sample_time(block)
         t = time.perf_counter()
-        _drain_events(block, clock, clock + BUFFER, 0, 0, EVENT_BUDGET)
+        _drain_events(block, clock, 0, -1.0, EVENT_BUDGET, SCHED_BUDGET)
         times.append(time.perf_counter() - t)
         render(0.5)  # drains the rest
     assert block[H_EV_READ] == block[H_EV_WRITE]

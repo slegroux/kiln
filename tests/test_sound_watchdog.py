@@ -5,6 +5,7 @@ times instead of waiting, and the fake stands in for the ctypes library.
 """
 
 import threading
+import time
 import types
 
 import pytest
@@ -151,22 +152,71 @@ def test_the_backoff_doubles_up_to_its_cap(fake):
     assert gaps[:5] == [1.0, 2.0, 4.0, 8.0, 10.0] and set(gaps[4:]) == {10.0}
 
 
-def test_the_watchdog_thread_survives_an_exception(monkeypatch):
-    seen = []
+class FakeQuit:
+    """The watchdog's quit event: records each wait, and quits after ``looks`` of them."""
+
+    def __init__(self, looks: int):
+        self.looks = looks
+        self.waits: list[float] = []
+
+    def wait(self, timeout: float) -> bool:
+        self.waits.append(timeout)
+        return len(self.waits) > self.looks
+
+
+def test_monitoring_errors_are_warned_once_and_backed_off(monkeypatch):
+    # The first five looks raise (a PortAudio call failing), the next two succeed.
+    looks = []
 
     def tick(now):
-        seen.append(now)
-        if len(seen) == 1:
+        looks.append(now)
+        if len(looks) <= 5:
             raise RuntimeError("PortAudio blew up")
-        _engine._quit.set()
 
+    quit_event = FakeQuit(looks=7)
     monkeypatch.setattr(_engine, "_tick", tick)
-    monkeypatch.setattr(_engine, "WATCH_S", 0.001)
-    _engine._quit.clear()
-    thread = threading.Thread(target=_engine._watch)
-    thread.start()
-    thread.join(timeout=5)
-    assert not thread.is_alive() and len(seen) == 2
+    monkeypatch.setattr(_engine, "_quit", quit_event)
+    with pytest.warns(RuntimeWarning, match="watchdog could not check") as caught:
+        _engine._watch()  # returns when the fake quits: it survived every error
+    assert len(caught) == 1  # once per run of failures, not every look
+    assert len(looks) == 7
+    w, lost = _engine.WATCH_S, _engine.LOST_S
+    # Backed off after each failure (1, 2, 4, 8 s, capped), then every WATCH_S again.
+    assert quit_event.waits == [w, lost, 2 * lost, 4 * lost, 8 * lost, 10.0, w, w]
+
+
+def test_the_real_watchdog_thread_reopens_a_lost_stream(monkeypatch):
+    # No stand-in for the thread: open_stream starts it, it takes the engine lock, sees
+    # the lost device, reopens, and stops when asked.
+    _engine.close()
+    pa = FakePortAudio()
+    monkeypatch.setattr(_engine, "_pa", pa)
+    monkeypatch.setattr(_engine, "_pa_ready", True)
+    monkeypatch.setattr(_engine, "WATCH_S", 0.01)
+    monkeypatch.setattr(_engine, "_watchdog", None)
+    monkeypatch.setattr(_engine, "_quit", threading.Event())
+    calls = _shared.block[H_CALLS]
+    thread = None
+    try:
+        with pytest.warns(RuntimeWarning, match="stopped"):
+            _engine.open_stream(*SETTINGS, None)
+            thread = _engine._watchdog
+            assert thread is not None and thread.is_alive()
+            pa.lose_device()
+            deadline = time.monotonic() + 5.0
+            while pa.opened < 2 and time.monotonic() < deadline:
+                time.sleep(0.01)
+            assert pa.opened == 2 and _engine.is_open()
+        _engine.close()
+        time.sleep(0.05)  # a few more looks: nothing is reopened after close()
+    finally:
+        _engine._quit.set()
+        if thread is not None:
+            thread.join(timeout=2)
+        _engine.close()
+        _shared.block[H_CALLS] = calls
+    assert not thread.is_alive()
+    assert pa.opened == 2
 
 
 def test_close_during_a_reopen_stops_it_for_good(lost):
