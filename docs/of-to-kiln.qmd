@@ -553,8 +553,14 @@ uses that.
 - **Fbos composite transparency correctly.** Blending stores premultiplied colour (colour
   times alpha) in an Fbo, and Kiln samples Fbos as premultiplied, so a half-transparent or
   anti-aliased shape drawn into a transparent Fbo looks the same, once the Fbo is drawn, as
-  drawn directly; a float glow keeps its value through any number of passes. oF samples
-  Fbo pixels as straight alpha, which darkens such edges. `clear` inside an Fbo stores its
+  drawn directly; a float glow keeps its value through any number of passes. oF has no such
+  step: it blends with `GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA` for all four channels
+  (`ofGLProgrammableRenderer::setBlendMode`, `ofGLProgrammableRenderer.cpp` line 1185), so a
+  translucent pixel lands in an Fbo as colour times alpha with alpha squared; `ofFbo.cpp`
+  has no blend or alpha code; and the texture shaders multiply the texel by the colour as
+  it is (`FRAG_COLOR = TEXTURE(src_tex_unit0, texCoordVarying) * globalColor;`, line 2690),
+  to be blended by `GL_SRC_ALPHA` again. So oF treats Fbo pixels as straight alpha,
+  which darkens such edges (line numbers at openFrameworks commit `04d2e08`). `clear` inside an Fbo stores its
   colour premultiplied too, `read_to_pixels`, `grab_screen` and `save_screen` of an 8-bit
   Fbo return straight alpha (what a PNG holds) and `load_data` takes it; float Fbos read
   and write the stored values as they are. For data passes, keep alpha at 255 or use
