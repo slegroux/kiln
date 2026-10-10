@@ -227,12 +227,14 @@ class Showcase(kiln.App):
 
         self.material = kiln.Shader(MATERIAL)
         self.material["speed"] = 4.0
+        self.shader_error = "no error raised"
         try:
             kiln.Shader(BROKEN)
         except kiln.ShaderError as error:
-            # The first problem it reports, e.g. "line 5: unknown 'speeed'".
-            report = str(error).splitlines()[1].strip()
-            self.shader_error = report.replace("Use of undeclared identifier", "unknown")
+            # The first line Kiln locates ("line N: ..."), else the first non-empty one.
+            lines = [line.strip() for line in str(error).splitlines() if line.strip()]
+            located = [line for line in lines if line.startswith("line ")]
+            self.shader_error = (located or lines or ["ShaderError"])[0][:37]
 
         # A Mesh is sent to the GPU at every draw; a Vbo once. TRIANGLE_FAN: a wheel.
         a = np.linspace(0.0, math.tau, 13)
@@ -1040,7 +1042,7 @@ class Showcase(kiln.App):
         text(f"{self.plate.width}x{self.plate.height} px", 12, 196)
         text("loupe", 124, 152)
         text(f"{filt.name}", 236, 152, GOLD)
-        text(f"{wrap.name}", 236, 166, TEAL)
+        text(f"{wrap.name}", 124, 166, TEAL)
         text(f"{TextureFormat.RGBA8.name}", 236, 180)
         text(self.shot, 12, 244)
         text("n filter  e wrap", 12, 228)
@@ -1089,7 +1091,8 @@ class Showcase(kiln.App):
         kiln.set_color(*GOLD)
         self.wave.draw()
         text(f"{self.fan.mode.name}", 12, 168)
-        text(f"{self.ribbon.mode.name}, {self.ribbon.usage.name}", 112, 168)
+        text(f"{self.ribbon.mode.name}", 140, 168)
+        text(f"{self.ribbon.usage.name}", 140, 182)
         text(f"{self.wave.mode.name}, {self.wave.usage.name}", 12, 244)
 
     def key_pressed_event(self, event: kiln.KeyEvent):

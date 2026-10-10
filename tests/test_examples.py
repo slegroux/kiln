@@ -1,6 +1,7 @@
 """The examples render a few frames, with scripted input where they use it."""
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -205,7 +206,15 @@ def test_vbo_matches_mesh():
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "filename", ["05_image_loader.py", "06_fbo_trails.py", "07_shader.py", "08_vbo.py"]
+    "filename",
+    [
+        "05_image_loader.py",
+        "06_fbo_trails.py",
+        "07_shader.py",
+        "08_vbo.py",
+        "showcase.py",
+        "stress.py",
+    ],
 )
 def test_example_runs_120_frames_and_exits(filename):
     result = subprocess.run(
@@ -292,16 +301,15 @@ def test_showcase_hover_every_panel():
 
 def test_showcase_names_every_public_api():
     """Every name in kiln.__all__ appears in the showcase (run: through run_example)."""
-    import re
+    import ast
 
     import kiln
 
-    source = (EXAMPLES / "showcase.py").read_text()
-    missing = [
-        name
-        for name in kiln.__all__
-        if name != "run" and not re.search(rf"\b{re.escape(name)}\b", source)
-    ]
+    # Real uses only: names in code, not in strings, comments or docstrings.
+    tree = ast.parse((EXAMPLES / "showcase.py").read_text())
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    missing = [name for name in kiln.__all__ if name != "run" and name not in used]
     assert missing == []
 
 
@@ -313,4 +321,4 @@ def test_showcase_gpu_keys():
     assert not_blank(pixels)
     assert (app.filter_index, app.wrap_index) == (1, 1)
     assert app.shot == f"saved {module.SHOT.name}"
-    assert app.shader_error.startswith("line 5")
+    assert re.match(r"line 5\b", app.shader_error)  # Kiln's line number, not the compiler's words
