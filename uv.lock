@@ -1078,7 +1078,6 @@ wheels = [
 
 [[package]]
 name = "kiln-gl"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "glfw" },
@@ -1102,10 +1101,10 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "glfw", specifier = ">=2.10" },
-    { name = "mapbox-earcut" },
-    { name = "numpy" },
-    { name = "zengl", specifier = ">=2.7.3" },
+    { name = "glfw", specifier = ">=2.10,<3" },
+    { name = "mapbox-earcut", specifier = ">=2.1,<3" },
+    { name = "numpy", specifier = ">=2.0" },
+    { name = "zengl", specifier = ">=2.7.3,<3" },
 ]
 
 [package.metadata.requires-dev]

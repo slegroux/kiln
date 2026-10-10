@@ -2,6 +2,7 @@
 
 Ported from openFrameworks, MIT:
 https://github.com/openframeworks/openFrameworks/tree/master/examples/math/noiseField2dExample
+Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
 A 2D slice of a 3D noise field gives each particle its direction. Click to
 reset the particles, press any key to toggle the debug view of the field.

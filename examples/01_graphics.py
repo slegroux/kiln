@@ -2,6 +2,7 @@
 
 Ported from openFrameworks, MIT:
 https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/graphicsExample
+Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
 Press 's' to toggle thick lines. (oF's 's' toggles anti-aliasing; Kiln shapes
 are always anti-aliased, so the key switches the line width instead.)

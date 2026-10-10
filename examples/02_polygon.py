@@ -2,6 +2,7 @@
 
 Ported from openFrameworks, MIT:
 https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/polygonExample
+Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
 Move the mouse over the star (c) to change its shape. Drag the points of the
 curve (f) to reshape it.

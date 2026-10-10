@@ -4,6 +4,9 @@ The module is the namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and
 ``ofBaseApp`` is ``kiln.App``.
 """
 
+# The package version, read by hatch for the distribution's metadata.
+__version__ = "0.1.0"
+
 from kiln.app import App, run
 from kiln.color import Color
 from kiln.events import (
