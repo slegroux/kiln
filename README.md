@@ -28,10 +28,9 @@ Kiln is a fast creative-coding framework for Python. You subclass `kiln.App`, fi
 `setup`, `update` and `draw`, and call functions like `draw_circle` and `set_color`. If
 you know [openFrameworks](https://openframeworks.cc), you already know the API, renamed to
 Python style: `ofDrawCircle` is `kiln.draw_circle`, `ofBaseApp::keyPressed`
-is `App.key_pressed`, and `OF_BLENDMODE_ADD` is `kiln.BlendMode.ADD`. This is the 2D core
-for macOS on Apple Silicon: shapes, custom paths, transforms, blending, bitmap text,
-mouse and keyboard, noise and colour. TrueType fonts, images, framebuffers, shaders,
-meshes and 3D come later.
+is `App.key_pressed`, and `OF_BLENDMODE_ADD` is `kiln.BlendMode.ADD`. It runs on macOS
+on Apple Silicon. It draws in 2D and puts the GPU in reach: pictures, offscreen buffers,
+your own shaders, meshes and instanced geometry. TrueType fonts and 3D come later.
 
 **Why it's fast.** A `draw_*` call never talks to the GPU. It does a little arithmetic in
 plain Python (it applies the current transform) and appends one record to a batch. At the
@@ -42,6 +41,35 @@ of identical-style shapes, the bulk functions (`draw_circles`, `draw_rectangles`
 `draw_lines`, `draw_ellipses`) take numpy arrays and build the records in one go.
 The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 [glfw](https://pypi.org/project/glfw/).
+
+## What's in it
+
+- **Shapes and style.** Circles, ellipses, rectangles, rounded rectangles, lines, triangles,
+  and custom shapes with holes, curves and beziers (`begin_shape`); transforms, a style
+  stack, blend modes, bitmap text; mouse, keyboard and file-drop events; simplex noise and
+  colour (HSB, hex).
+- **Images and textures.** `kiln.Image` and `kiln.Texture` load PNG, JPEG and the rest,
+  and draw them scaled, tinted, cropped (`draw_subsection`) and as thousands of sprites in
+  one batch. Read and write pixels as numpy arrays, set filters, wrap modes and mipmaps,
+  and copy the screen back (`grab_screen`, `save_screen`).
+- **Fbos.** `with fbo:` draws offscreen, in 8-bit or float, and the Fbo is a texture:
+  posters and masks, feedback trails, and ping-pong simulations. Transparency
+  composites as it does on screen.
+- **Shaders.** `kiln.Shader` colours anything Kiln draws with one GLSL function
+  (`vec4 shade(Material m)`), keeping every shape's anti-aliasing; or loads a raw
+  vertex and fragment program (`Shader.load`) for meshes and Vbos. Compile errors name
+  your lines.
+- **Meshes.** `kiln.Mesh` holds vertices, colours, texture coordinates, normals and indices,
+  draws every `PrimitiveMode`, loads `.obj` and `.ply` files, and warps a picture on a grid.
+- **Vbos.** `kiln.Vbo` keeps geometry on the GPU and draws it again without re-uploading,
+  with partial updates and your own vertex attributes.
+- **Instancing.** `Vbo.draw_instanced` and per-instance attributes draw thousands of
+  copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
+- **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
+  particles in a curl-noise flow.
+- **Examples.** Eight sketches ported from or inspired by the openFrameworks examples, from graphics and
+  polygons to an image loader, Fbo trails, a vertex shader and a Vbo
+  (`examples/`, rendered in the [gallery](docs/gallery.qmd)).
 
 ## Install
 
@@ -59,6 +87,7 @@ Kiln needs Python 3.11 or newer on macOS (Apple Silicon). It is not on PyPI yet.
 ```python
 import kiln
 
+
 class Sketch(kiln.App):
     def setup(self):
         kiln.background(18, 16, 28)
@@ -68,6 +97,7 @@ class Sketch(kiln.App):
         for i in range(12):
             kiln.set_color(255, 140 + i * 8, 60, 200)
             kiln.draw_circle(self.mouse_x + i * 20, self.mouse_y, 12 + i * 3)
+
 
 kiln.run(Sketch(), 800, 600)
 ```
@@ -87,10 +117,11 @@ cd docs && uv run quartodoc build && uv run quarto render
 then open `docs/_site/index.html`. It has:
 
 - **Getting started**: the sketch lifecycle and `run()`.
-- **Tutorials**: shapes, colour, transforms, noise and randomness, interaction, text,
-  blending and trails, custom shapes, and performance. Every code cell is executed and
-  its render shown.
-- **Gallery**: the example ports below, rendered.
+- **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
+  screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
+  blending and trails, noise and randomness, interaction, text, and performance. Every
+  code cell is executed and its render shown; animations are short looping videos.
+- **Gallery**: the eight examples below, rendered.
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
 - **Reference**: the API, generated from the docstrings.
@@ -102,13 +133,17 @@ are internals and may change without notice.
 
 ## Examples
 
-Four sketches ported from the openFrameworks examples live in `examples/`:
+Eight sketches, ported from or inspired by the openFrameworks examples, live in `examples/`:
 
 ```bash
-uv run python examples/01_graphics.py
-uv run python examples/02_polygon.py
-uv run python examples/03_blending.py
-uv run python examples/04_noise_field.py
+uv run python examples/01_graphics.py       # shapes, transparency, lines
+uv run python examples/02_polygon.py        # winding rules, curves, draggable points
+uv run python examples/03_blending.py       # blend modes
+uv run python examples/04_noise_field.py    # 4,096 particles in a noise field
+uv run python examples/05_image_loader.py   # an engraving, a halftone of 9,000 circles, a loupe
+uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
+uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
+uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo
 ```
 
 Add `--frames 120` to any of them to run 120 frames and exit.
@@ -117,23 +152,30 @@ Add `--frames 120` to any of them to run 120 frames and exit.
 
 `bench/bench_2d.py` times the frame in a visible 800x600 window with vsync off (no pixel
 readback). Run it with `uv run python bench/bench_2d.py --check`. The numbers below are
-median frame times on the Apple M3 Pro development machine, 2026-10-09, after 20 warm-up
-frames and over 120 timed frames, from the better of two runs at load average 2.4 on 12
-cores (lightly loaded; a quiet machine should do slightly better).
+median frame times on the Apple M3 Pro development machine, from one run on 2026-10-10,
+after 20 warm-up frames and over 120 timed frames, at load average 3.7 on 12 cores (other
+jobs were running, so the bench flagged them as inflated; a quiet machine should do better).
 
 | Scenario | Frame, median |
 |---|---:|
 | 10,000 `draw_circle` calls | 6.8 ms |
 | 10,000 `draw_rectangle` calls | 7.3 ms |
-| 1,000 five-vertex `begin_shape` polygons | 12.3 ms |
-| 2,000 bitmap glyphs | 1.7 ms |
-| 10,000 `draw_circles` (bulk) | 0.38 ms |
-| 100,000 `draw_circles` (bulk) | 2.0 ms |
-| 200,000 `draw_circles` (bulk) | 7.0 ms |
+| 1,000 five-vertex `begin_shape` polygons | 12.7 ms |
+| 2,000 bitmap glyphs | 1.8 ms |
+| 10,000 `draw_circles` (bulk) | 0.41 ms |
+| 100,000 `draw_circles` (bulk) | 1.8 ms |
+| 200,000 `draw_circles` (bulk) | 3.9 ms |
 | 500 alternating SDF / custom-shape segments | 3.6 ms |
+| 10,000 sprites of one texture | 8.2 ms |
+| 1,000 sprites alternating two textures | 3.3 ms |
+| One Fbo pass (10,000 circles in, one draw out) | 0.45 ms |
+| A full-screen material (a 3-octave loop) | 0.35 ms |
+| A static 1M-vertex `Vbo` | 1.4 ms |
+| 4,096 instances of 12 floats, rewritten every frame | 0.53 ms |
 
-The project goal is 10,000 immediate-mode shapes within 16.7 ms (60 fps), and 200,000
-bulk circles within the same budget; both pass (`--check` exits 0). Immediate calls cost
+The project goal is 10,000 immediate-mode shapes within 16.7 ms (60 fps), 200,000 bulk
+circles, 10,000 sprites of one texture and 4,096 instances rewritten every frame within the
+same budget; all pass (`--check` exits 0). Immediate calls cost
 about 0.65 µs each in Python; bulk calls about 10-15 ns per shape.
 
 ## Tests
@@ -142,6 +184,10 @@ about 0.65 µs each in Python; bulk calls about 10-15 ns per shape.
 uv sync
 uv run pytest -q
 ```
+
+`uv sync` installs the `dev` group with the package: pytest, ruff, and the two packages the
+docs-helper tests use (`ipython` and `imageio-ffmpeg`). Building the docs site needs the
+`docs` group as well (see [Documentation](#documentation)).
 
 Tests open hidden (and a few visible) windows. They run as a background app, so they never
 take focus from your terminal or editor. To run examples or the benchmark the same way,

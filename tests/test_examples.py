@@ -1,15 +1,19 @@
 """The examples render a few frames, with scripted input where they use it."""
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pytest
 
+import kiln
 from kiln.testing import (
     Drop,
     KeyPress,
+    KeyRelease,
     MouseEnter,
     MouseMove,
     MousePress,
@@ -40,6 +44,7 @@ def not_blank(pixels: np.ndarray) -> bool:
     return len(np.unique(pixels.reshape(-1, 4), axis=0)) > 3
 
 
+@pytest.mark.slow
 def test_graphics():
     module = load("01_graphics.py")
     pixels = render_frames(
@@ -50,6 +55,7 @@ def test_graphics():
     assert pixels[400, 100, :3].tolist() == [255, 130, 0]
 
 
+@pytest.mark.slow
 def test_polygon_drag_handle():
     module = load("02_polygon.py")
     app = module.PolygonExample()
@@ -65,6 +71,7 @@ def test_polygon_drag_handle():
     assert not app.handles[0].dragging
 
 
+@pytest.mark.slow
 def test_blending_keys_switch_mode():
     module = load("03_blending.py")
     app = module.BlendingExample()
@@ -74,6 +81,7 @@ def test_blending_keys_switch_mode():
     assert app.event_string == "Add"
 
 
+@pytest.mark.slow
 def test_noise_field_click_and_debug():
     module = load("04_noise_field.py")
     app = module.NoiseFieldExample()
@@ -82,6 +90,131 @@ def test_noise_field_click_and_debug():
     assert not_blank(pixels)
     assert app.debug_mode
     assert app.points.shape == (module.N_POINTS, 2)
+
+
+def test_image_loader_loupe_and_halftone():
+    module = load("05_image_loader.py")
+    app = module.ImageLoaderExample()
+    events = [(0, MouseMove(100, 200)), (1, KeyPress(ord("c")))]
+    pixels = render_frames(app, frames=3, size=SIZE, events=events)
+    assert not_blank(pixels)
+    assert app.coloured
+    # The loupe looks at the plate under the mouse, in image pixels.
+    assert app.look == (100 - module.PLATE_X, 200 - module.PLATE_Y)
+    # The original is drawn pixel for pixel; the halftone has ink where the plate is dark.
+    plate = app.plate.get_pixels()
+    x, y = 50, 300
+    shown = pixels[module.PLATE_Y + y, module.PLATE_X + x, :3].astype(int)
+    assert np.abs(shown - plate[y, x, :3]).max() <= 3
+    halftone = pixels[
+        module.PLATE_Y : module.PLATE_Y + plate.shape[0],
+        module.HALFTONE_X : module.HALFTONE_X + plate.shape[1],
+    ]
+    assert (halftone[..., :3].sum(axis=2) < 3 * 140).any()
+
+
+def test_fbo_trails_fade_keys_and_mouse():
+    module = load("06_fbo_trails.py")
+    app = module.FboTrailsExample()
+    events = [(0, KeyPress(ord("2"))), (1, MouseMove(300, 300)), (2, KeyRelease(ord("2")))]
+    pixels = render_frames(app, frames=4, size=(1030, 680), events=events)
+    assert not_blank(pixels)
+    assert app.fade == 40  # the key was let go
+    # The circle at the mouse is in both Fbos, at (300, 300 - TOP) in each.
+    left = pixels[300, module.GAP + 300, :3]
+    right = pixels[300, 2 * module.GAP + module.SIDE + 300, :3]
+    assert left.max() > 150 and right.max() > 150
+
+
+@pytest.mark.parametrize("key, fade", [("1", 1), ("2", 5), ("3", 15)])
+def test_fbo_trails_number_keys_set_the_fade_amount(key, fade):
+    module = load("06_fbo_trails.py")
+    app = module.FboTrailsExample()
+    render_frames(app, frames=3, size=(1030, 680), events=[(0, KeyPress(ord(key)))])
+    assert app.fade == fade  # held to the end
+
+
+def test_fbo_trails_c_clears_the_fbos_every_frame():
+    module = load("06_fbo_trails.py")
+    # The mouse draws a circle at (100, 106) of each Fbo, then moves on to (400, 106).
+    events = [(0, MouseMove(100, 150)), (1, MouseMove(400, 150))]
+
+    def render(held):
+        app = module.FboTrailsExample()
+        keys = [(0, KeyPress(ord("c")))] if held else []
+        return render_frames(app, frames=4, size=(1030, 680), events=events + keys)
+
+    trails, cleared = render(False), render(True)
+    old = (module.TOP + 106, module.GAP + 100)  # the first circle, in the 8-bit Fbo on screen
+    assert trails[old][:3].max() > 40  # faded, but still there
+    assert cleared[old][:3].max() == 0  # wiped by the clear
+    now = (module.TOP + 106, module.GAP + 400)
+    assert cleared[now][:3].max() > 150  # the circle at the mouse is drawn after the clear
+
+
+def test_shader_prints_lines_and_toggles():
+    module = load("07_shader.py")
+    app = module.ShaderExample()
+    lined = render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(100, 100))])
+    assert not_blank(lined)
+    # The lines are fixed to the screen: a column down the plate alternates ink and paper.
+    column = lined[300:340, 512, :3].astype(int).sum(axis=1)
+    assert column.max() - column.min() > 60
+    app = module.ShaderExample()
+    flat = render_frames(
+        app, frames=3, size=SIZE, events=[(0, MouseMove(100, 100)), (1, KeyPress(ord("s")))]
+    )
+    assert not app.use_shader
+    assert np.abs(flat[300:340, 512, :3].astype(int).sum(axis=1) - column).max() > 60
+
+
+def test_shader_pushes_the_picture_away_from_the_mouse():
+    module = load("07_shader.py")
+
+    def render(mouse):
+        app = module.ShaderExample()
+        # Pin the clock, so the noise in the vertex shader is the same in both renders.
+        with mock.patch.object(kiln, "get_elapsed_time", lambda: 1.0):
+            return render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(*mouse))])
+
+    near, away = render((400, 400)), render((2, 760))
+    assert not_blank(near)
+    # Around the cursor the lines are pushed aside; 330 points from it, nothing moves
+    # (the push reaches 300 points out, and vertices move up to 90 further).
+    around = np.s_[330:470, 330:470]
+    assert np.abs(near[around].astype(int) - away[around]).max() > 60
+    far = np.s_[300:500, 730:760]
+    assert np.array_equal(near[far], away[far])
+
+
+def test_vbo_matches_mesh():
+    module = load("08_vbo.py")
+
+    def render(held):
+        with mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 60):
+            events = [(0, KeyPress(ord("x")))] if held else []
+            return render_frames(module.VboExample(), frames=3, size=SIZE, events=events)
+
+    mesh, vbo = render(False), render(True)
+    assert not_blank(mesh)
+    # Below the text block, the Mesh and the Vbo pictures are the same.
+    hud = module.HUD_Y + int(13.6 * module.HUD_LINES)  # 13.6: the bitmap font's line height
+    assert np.abs(mesh[hud:].astype(int) - vbo[hud:]).max() <= 2
+    assert (mesh[:hud] != vbo[:hud]).any()  # "Current mode" differs
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "filename", ["05_image_loader.py", "06_fbo_trails.py", "07_shader.py", "08_vbo.py"]
+)
+def test_example_runs_120_frames_and_exits(filename):
+    result = subprocess.run(
+        [sys.executable, str(EXAMPLES / filename), "--frames", "120"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_logo_draws_the_ember():
@@ -149,12 +282,12 @@ def test_showcase_hover_every_panel():
     module = load("showcase.py")
     app = module.Showcase()
     events = [(0, MouseEnter())]
-    for i in range(12):
+    for i in range(16):
         x, y = module.origin(i)
         events.append((i + 1, MouseMove(x + module.PW * 0.7, y + module.PH * 0.4)))
-    pixels = render_frames(app, frames=14, size=(module.W, module.H), events=events)
+    pixels = render_frames(app, frames=18, size=(module.W, module.H), events=events)
     assert not_blank(pixels)
-    assert app.hover == 11
+    assert app.hover == 15
 
 
 def test_showcase_names_every_public_api():
@@ -170,3 +303,14 @@ def test_showcase_names_every_public_api():
         if name != "run" and not re.search(rf"\b{re.escape(name)}\b", source)
     ]
     assert missing == []
+
+
+def test_showcase_gpu_keys():
+    module = load("showcase.py")
+    app = module.Showcase()
+    events = [(1, KeyPress(ord("n"))), (2, KeyPress(ord("e"))), (3, KeyPress(ord("s")))]
+    pixels = render_frames(app, frames=6, size=(module.W, module.H), events=events)
+    assert not_blank(pixels)
+    assert (app.filter_index, app.wrap_index) == (1, 1)
+    assert app.shot == f"saved {module.SHOT.name}"
+    assert app.shader_error.startswith("line 5")

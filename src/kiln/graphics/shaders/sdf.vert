@@ -2,7 +2,7 @@
 
 // One instance of a 4-vertex quad per shape. The 20-float instance record
 // (layout and per-kind geometry slots documented in renderer.py) is read from
-// u_records, 5 rgba32f texels per record:
+// kiln_records, 5 rgba32f texels per record:
 //   texel 0: m00 m01 m10 m11      texel 1: tx ty g0 g1
 //   texel 2: g2 g3 g4 g5          texel 3: g6 g7 r g
 //   texel 4: b a kind stroke_w
@@ -11,10 +11,10 @@
 
 #include "kiln_kinds"
 
-uniform vec2 u_size;          // logical viewport size in points; origin top-left, y down
-uniform float u_pixel_ratio;  // target pixels per point
-uniform int u_base;           // record index of this draw's first instance
-uniform sampler2D u_records;  // RECORDS_PER_ROW records per row
+uniform vec2 kiln_size;          // logical viewport size in points; origin top-left, y down
+uniform float kiln_pixel_ratio;  // target pixels per point
+uniform int kiln_base;           // record index of this draw's first instance
+uniform sampler2D kiln_records;  // RECORDS_PER_ROW records per row
 
 out vec2 v_local;          // fragment position in shape-local coordinates
 flat out vec4 v_g0;        // g0..g3
@@ -23,11 +23,11 @@ flat out vec4 v_color;     // straight alpha
 flat out vec2 v_kind;      // kind, stroke width in points (< 0: fill)
 
 vec4 record_texel(ivec2 first, int i) {
-    return texelFetch(u_records, first + ivec2(i, 0), 0);
+    return texelFetch(kiln_records, first + ivec2(i, 0), 0);
 }
 
 void main() {
-    int index = gl_InstanceID + u_base;
+    int index = gl_InstanceID + kiln_base;
     ivec2 first = ivec2((index % RECORDS_PER_ROW) * 5, index / RECORDS_PER_ROW);
     vec4 t0 = record_texel(first, 0);
     vec4 t1 = record_texel(first, 1);
@@ -111,14 +111,14 @@ void main() {
     // stroke plus one pixel of anti-aliasing. A local step along axis_u moves a
     // point |det m| / |m axis_v| points away from the sides parallel to axis_v,
     // so this holds under rotation, non-uniform scale and shear alike.
-    float grow = max(stroke, 0.0) * 0.5 + 1.0 / u_pixel_ratio;
+    float grow = max(stroke, 0.0) * 0.5 + 1.0 / kiln_pixel_ratio;
     float inv_det = 1.0 / max(abs(determinant(m)), 1e-12);
     half_ext += grow * inv_det * vec2(length(m * axis_v), length(m * axis_u));
 
     vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
     v_local = center + axis_u * (corner.x * half_ext.x) + axis_v * (corner.y * half_ext.y);
     vec2 world = m * v_local + translate;
-    gl_Position = vec4(world.x / u_size.x * 2.0 - 1.0, 1.0 - world.y / u_size.y * 2.0, 0.0, 1.0);
+    gl_Position = vec4(world.x / kiln_size.x * 2.0 - 1.0, 1.0 - world.y / kiln_size.y * 2.0, 0.0, 1.0);
 
     v_g0 = g0;
     v_g1 = g1;

@@ -5,13 +5,13 @@ title: "Gallery"
 ```{python}
 #| echo: false
 import importlib.util
+import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../examples")
-from _render import show, show_gif
-from unittest import mock
+from _render import compact_video, show, show_video
 
 import kiln
 from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease
@@ -28,9 +28,10 @@ def example(filename):
 
 
 SIZE = (1024, 768)
+compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
-Four classic openFrameworks examples, ported to Kiln. Each one runs with
+Eight examples ported from or inspired by openFrameworks. Each one runs with
 
 ```
 uv run python examples/0X_name.py
@@ -70,9 +71,7 @@ events = [
     (4, MouseRelease()),
     (5, MouseMove(700, 150)),
 ]
-# The example animates with get_elapsed_time; a 60 fps clock makes the render repeatable.
-with mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 60):
-    show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=events)
+show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=events)
 ```
 
 ## Blending
@@ -80,8 +79,9 @@ with mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 
 A port of [`blendingExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/blendingExample):
 a rainbow follows the mouse and mixes with the text behind it. Keys `1` to `5`
 pick alpha, add, multiply, subtract and screen. The original uses an image and a
-TrueType font, which Kiln does not have yet, so the rainbow is drawn from
-rectangles and the text is bitmap text. Here is the Screen mode. Source:
+TrueType font. This port was written before Kiln had images, and Kiln has no
+TrueType text yet, so the rainbow is drawn from rectangles and the text is
+bitmap text. Here is the Screen mode. Source:
 [`examples/03_blending.py`](https://github.com/slegroux/kiln/blob/main/examples/03_blending.py).
 
 ```{python}
@@ -99,5 +99,67 @@ trails. Click to reset, press any key for the debug view of the wind. Source:
 
 ```{python}
 #| echo: false
-show_gif(example("04_noise_field.py").NoiseFieldExample(), frames=90, size=SIZE, fps=30)
+show_video(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZE, fps=30, width=640)
+```
+
+## Image loader
+
+Inspired by [`imageLoaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/input_output/imageLoaderExample)
+and [`imageSubsectionExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/imageSubsectionExample).
+One picture, a plate from Haeckel's *Kunstformen der Natur* (public domain), used
+four ways: drawn as it is, read back as pixels and turned into a halftone of 9,000
+circles in one call, shrunk to grayscale and tinted, and faded in and out. Move the
+mouse over the original for a loupe (`draw_subsection`), press `c` to colour the
+halftone. Source: [`examples/05_image_loader.py`](https://github.com/slegroux/kiln/blob/main/examples/05_image_loader.py).
+
+```{python}
+#| echo: false
+events = [(0, MouseMove(190, 330)), (1, KeyPress(ord("c")))]
+show(example("05_image_loader.py").ImageLoaderExample(), frames=40, size=SIZE, events=events)
+```
+
+## Fbo trails
+
+A port of [`fboTrailsExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/fboTrailsExample):
+two Fbos fade a little every frame and get a turning cube, the mouse and a sweeping
+bar drawn on top. The left Fbo has 8 bits per channel, the right one is floating
+point. Both fade by the same small amount (hold `2`), but the left one cannot store
+steps that small, so its dim trails stop fading and stay as a grey haze. Source:
+[`examples/06_fbo_trails.py`](https://github.com/slegroux/kiln/blob/main/examples/06_fbo_trails.py).
+
+```{python}
+#| echo: false
+events = [(0, KeyPress(ord("2")))] + [
+    (i, MouseMove(300 + 190 * math.cos(i / 20), 300 + 140 * math.sin(i / 20))) for i in range(300)
+]
+show(example("06_fbo_trails.py").FboTrailsExample(), frames=300, size=(1030, 680), events=events)
+```
+
+## Shader
+
+Inspired by [`shaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/shaderExample).
+oF's noise vertex shader (every point shaken by noise and pushed away from the mouse)
+is run on the Haeckel plate laid over a grid of triangles, and the fragment shader
+keeps the screen-fixed pattern of the original as smooth lines whose width follows how
+dark the picture is. Press `s` to turn the shader off. Source:
+[`examples/07_shader.py`](https://github.com/slegroux/kiln/blob/main/examples/07_shader.py).
+
+```{python}
+#| echo: false
+show(example("07_shader.py").ShaderExample(), frames=30, size=SIZE, events=[(0, MouseMove(650, 300))])
+```
+
+## Vbo
+
+A port of [`vboExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/vboExample):
+a relief built from the plate's darkness, drawn 25 times, swaying and leaning (here with a key held, so it is the Vbo). Kiln
+has no camera, so the vertex shader does the 3D and the copies are drawn back to
+front. Hold any key to draw the `Vbo` (data already on the GPU) instead of the `Mesh`
+(sent again at every draw): 1.4 million vertices a frame take about 8 ms as a Mesh and
+about 1 ms as a Vbo on an M-series Mac. Source:
+[`examples/08_vbo.py`](https://github.com/slegroux/kiln/blob/main/examples/08_vbo.py).
+
+```{python}
+#| echo: false
+show(example("08_vbo.py").VboExample(), frames=90, size=SIZE, events=[(0, KeyPress(ord("v")))])
 ```
