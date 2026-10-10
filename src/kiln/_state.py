@@ -40,6 +40,9 @@ target_fps = 0.0
 next_deadline = 0.0
 # Whether ESC closes the window; kept here so it can be set before the window exists.
 escape_quits = True
+# Called with no arguments every frame, after App.update and before App.draw, on the
+# main thread (the sound Sequencer schedules its next notes here).
+frame_hooks: list = []
 
 
 def start_run() -> None:

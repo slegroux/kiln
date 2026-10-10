@@ -7,6 +7,7 @@ this package loads neither Numba nor PortAudio; the first instrument, the first
 
 from kiln.sound import offline
 from kiln.sound.instrument import Instrument, Synth
+from kiln.sound.sequencer import Sequencer
 from kiln.sound.stream import SoundStream
 
-__all__ = ["Instrument", "SoundStream", "Synth", "offline"]
+__all__ = ["Instrument", "Sequencer", "SoundStream", "Synth", "offline"]

@@ -476,6 +476,8 @@ class GlfwWindow:
                     for name, args in events.get(count, ()):
                         getattr(self, "simulate_" + name)(*args)
                 app.update()
+                for hook in tuple(_state.frame_hooks):
+                    hook()
                 ctx.new_frame()
                 renderer.begin_frame()
                 app.draw()
