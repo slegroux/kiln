@@ -491,6 +491,14 @@ These have no oF counterpart.
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
 | none | `kiln.get_level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
 | none | `kiln.get_waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
+| none | `kiln.Kick` | A synthesised bass drum (TR-808/909): `hit(velocity)`; tune, decay, drop, drop_time, click, tone, drive. |
+| none | `kiln.Snare` | A snare: two struck resonators and noise for the wires; tune, decay, tone, snappy. |
+| none | `kiln.Clap` | A hand clap: band-passed noise struck four times; tune, decay, tone. |
+| none | `kiln.HiHat` | A hi-hat, `HiHat(open=False)`: the 808's six metallic squares; a closed hat chokes an open one. |
+| none | `kiln.Tom` | A tom, tuned: `note_on(freq)` plays it at a pitch; tune, decay, drop, drop_time, tone, click. |
+| none | `kiln.Rimshot` | A rimshot: two short resonators, a click and drive. |
+| none | `kiln.Cowbell` | The 808 cowbell: two squares, band-passed. |
+| none | `kiln.Cymbal` | A cymbal: the metallic bank in two bands. |
 | none | `kiln.Instrument.polyphony` | How many notes an instrument holds at once, 1 to 16 (clamped); 1 is mono legato. |
 
 ## Behaviour differences

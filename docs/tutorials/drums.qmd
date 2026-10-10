@@ -1,0 +1,223 @@
+---
+title: "Drums"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import record, sound_page, wait
+sound_page("drums")
+```
+
+Kiln has a drum machine built in: eight drums, one class each, made the way the
+Roland TR-808 and TR-909 make them. Nothing is a recording. A kick is a resonator
+struck by a click, a hi-hat is six square waves through a filter, a clap is noise
+that strikes four times. So every drum has knobs, and every hit is a little different,
+as on the real machines.
+
+| Drum | What it is made of |
+|---|---|
+| `kiln.Kick` | a struck resonator whose pitch falls, a click, optional drive |
+| `kiln.Snare` | two struck resonators, and noise for the snare wires |
+| `kiln.Clap` | band-passed noise that strikes four times, 10 ms apart |
+| `kiln.HiHat` | six square waves at odd, metallic pitches, high-passed |
+| `kiln.Tom` | the kick's recipe, higher, with a little noise |
+| `kiln.Rimshot` | two short resonators, a click and some drive |
+| `kiln.Cowbell` | two square waves, band-passed |
+| `kiln.Cymbal` | the hi-hat's squares in two bands, ringing long |
+
+You need the sound extra: `pip install "kiln-gl[sound]"`. As on the
+[Sound](sound.qmd) page, the examples here are recorded with `with record():` and
+`wait(seconds)`, and each recording is raised to a comfortable listening level.
+
+## Hit it
+
+A drum is an instrument you `hit()`. That's all:
+
+```{python}
+import kiln
+
+with record():
+    kick = kiln.Kick()
+    for _ in range(4):
+        kick.hit()
+        wait(0.5)
+```
+
+`hit()` takes a velocity, from 0 to 1, which is how hard you hit: there's more on it
+under [Accents](#accents). A drum rings out on its own, so there is no `note_off`:
+you hit it and let it go.
+
+## Kick
+
+The kick's pitch starts at `tune * drop` and falls to `tune` over `drop_time`.
+`decay` is how long the boom takes to die away (60 dB down). A long decay with a
+small drop is the 808's boom; a deep, fast drop with some `drive` and `click` is the
+909's punch. Here is one, then the other:
+
+```{python}
+import kiln
+
+with record():
+    kick = kiln.Kick()
+    kick.tune, kick.decay, kick.drop = 48, 1.2, 1.5     # 808: a long, low boom
+    kick.hit()
+    wait(1.0)
+    kick.tune, kick.decay, kick.drop = 55, 0.35, 5.0    # 909: a deep, fast sweep
+    kick.click, kick.drive = 0.7, 0.6                   # and a hard, driven attack
+    kick.hit()
+    wait(0.6)
+```
+
+## Snare and clap
+
+A snare is a drum skin (two resonators, at `tune` and about 1.8 times it) and the
+rattle of the snare wires underneath, which is noise. `snappy` is how much wire.
+The clap is noise too, struck four times about 10 ms apart, as several hands never
+clap at quite the same moment:
+
+```{python}
+import kiln
+
+with record():
+    snare = kiln.Snare()
+    snare.hit()
+    wait(0.4)
+    snare.snappy = 1.0          # all wires
+    snare.tune = 230
+    snare.hit()
+    wait(0.4)
+    clap = kiln.Clap()
+    clap.hit()
+    wait(0.5)
+```
+
+## Hi-hats
+
+A hi-hat is closed (a short tick) or open (it rings). Make one of each:
+`kiln.HiHat()` and `kiln.HiHat(open=True)`. They choke each other like a real pair
+of hats: a closed hat cuts a ringing open one short. Listen to the open hat ring
+out the first time and get cut off by the closed one the second time:
+
+```{python}
+import kiln
+
+with record():
+    closed = kiln.HiHat()
+    opened = kiln.HiHat(open=True)
+    opened.hit()
+    wait(0.6)
+    opened.hit()
+    wait(0.15)
+    closed.hit()                # chokes the open hat
+    wait(0.35)
+```
+
+## Toms, rimshot, cowbell, cymbal
+
+A tom is tuned: `note_on(freq)` hits it at that pitch (`hit()` is the same as
+`note_on(tom.tune)`), so a few notes make a fill. The rest are the 808's odd ones:
+
+```{python}
+import kiln
+
+with record():
+    tom = kiln.Tom()
+    for freq in (196, 165, 131, 110):     # a fill, high to low
+        tom.note_on(freq)
+        wait(0.12)
+    wait(0.25)
+    kiln.Rimshot().hit()
+    wait(0.25)
+    kiln.Cowbell().hit()
+    wait(0.35)
+    kiln.Cymbal().hit()
+    wait(1.4)
+```
+
+## Accents {#accents}
+
+Drum machines have an accent button that makes a step hit harder. In Kiln that is
+the velocity: `hit(1.0)` against `hit(0.5)`. A harder hit isn't only louder, it's
+brighter too (a sharper click, a higher band of noise, a deeper sweep), as a real
+drum is. Here are sixteenth-note hats with every fourth one accented:
+
+```{python}
+import kiln
+
+with record():
+    hat = kiln.HiHat()
+    for i in range(16):
+        hat.hit(1.0 if i % 4 == 0 else 0.5)
+        wait(0.123)
+```
+
+## A beat
+
+Put them together: a kick on every beat, open hats on the off-beats, closed hats in
+between and a clap on beats 2 and 4. At 122 beats per minute, a sixteenth note lasts
+60 / 122 / 4 = 0.123 seconds:
+
+```{python}
+import kiln
+
+STEP = 60 / 122 / 4     # one sixteenth note at 122 BPM
+
+with record():
+    kick, clap = kiln.Kick(), kiln.Clap()
+    closed, opened = kiln.HiHat(), kiln.HiHat(open=True)
+    kick.volume = 0.9
+    for step in range(32):                  # two bars
+        if step % 4 == 0:
+            kick.hit()
+        if step % 4 == 2:
+            opened.hit(0.8)
+        elif step % 2 == 1:
+            closed.hit(0.6)
+        if step % 8 == 4:
+            clap.hit()
+        wait(STEP)
+    wait(0.4)
+```
+
+In a sketch you hit the drums from `update()`, on the steps that have come by your
+sketch's clock. `examples/14_drums.py` does that: a 16-step grid you click to edit,
+and a picture that pumps with the kick, flashes with the clap and throws sparks
+with the hats. Run it with `uv run python examples/14_drums.py`.
+
+Steps fired from `update()` land on the frame they fall in, so they can be up to a
+frame (17 ms) late, which you can hear on fast hats. A sample-accurate sequencer is
+on its way.
+
+## How many drums at once
+
+Each drum plays one hit at a time by default (`polyphony=1`): a new hit chokes the
+last one, as on the 808, where each drum is one circuit. Give a cymbal
+`kiln.Cymbal(polyphony=3)` to let crashes overlap.
+
+Drums are cheap. Kiln keeps the sound within a budget of 24 synth voices' worth
+(see `kiln.Instrument`), and a drum hit counts as a small fraction of a synth voice:
+a kick or a snare about a twentieth, a hi-hat or a cymbal up to about a half (they
+make twenty-four square waves a sample). A whole kit on one step costs less than two
+synth notes.
+
+## Try this
+
+Make the beat swing: delay every second sixteenth by a third of a step.
+
+```python
+for step in range(32):
+    swing = STEP / 3 if step % 2 else 0.0
+    ...
+```
+
+Or make the kick melodic: call `kick.note_on(freq)` with a bass line instead of
+`kick.hit()`, and turn its `decay` up.
+
+## Where the recipes come from
+
+The drums follow Gordon Reid's *Synth Secrets* articles on the 808 and 909 (Sound On
+Sound, 2002, parts 34 to 37) and the physically informed models of the TR-808's bass
+drum and cymbal by Kurt James Werner, Jonathan Abel and Julius Smith (DAFx 2014 and
+ICMC 2014). `kiln.sound.dsp.drums` has the details.
