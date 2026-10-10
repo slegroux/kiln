@@ -33,6 +33,12 @@ Sisyphe = "https://slegroux.github.io/sisyphe/"
 Source = "https://github.com/slegroux/kiln"
 Issues = "https://github.com/slegroux/kiln/issues"
 
+[project.optional-dependencies]
+sound = [
+    "numba>=0.68,<1",
+    "sounddevice>=0.5,<1",
+]
+
 [dependency-groups]
 dev = [
     "pytest",
@@ -70,4 +76,6 @@ testpaths = ["tests"]
 markers = [
     "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
+    "audio: needs an audio output device; CI deselects with -m 'not audio'",
+    "slow: tests over ~1 s; deselect with -m 'not slow'",
 ]

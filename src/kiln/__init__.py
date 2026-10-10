@@ -7,6 +7,8 @@ namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and ``ofBaseApp`` is ``kiln.
 # The package version, read by hatch for the distribution's metadata.
 __version__ = "0.1.0"
 
+from typing import TYPE_CHECKING
+
 from kiln.app import App, run
 from kiln.color import Color
 from kiln.events import (
@@ -129,13 +131,16 @@ __all__ = [
     "BlendMode",
     "Color",
     "DragInfo",
+    "Instrument",
     "Key",
     "KeyEvent",
     "MouseButton",
     "MouseEvent",
     "PolyWindingMode",
     "RectMode",
+    "SoundStream",
     "Style",
+    "Synth",
     "background",
     "begin_shape",
     "bezier_vertex",
@@ -238,3 +243,19 @@ __all__ = [
     "vertices",
     "wrap",
 ]
+
+# Sound loads on first use: `import kiln` imports neither Numba nor PortAudio.
+# (The TYPE_CHECKING import is for type checkers and the API reference only.)
+if TYPE_CHECKING:
+    from kiln.sound import Instrument, SoundStream, Synth
+
+_SOUND_NAMES = ("Instrument", "SoundStream", "Synth")
+
+
+def __getattr__(name: str):
+    if name in _SOUND_NAMES or name == "sound":
+        import importlib
+
+        sound = importlib.import_module("kiln.sound")
+        return sound if name == "sound" else getattr(sound, name)
+    raise AttributeError(f"module 'kiln' has no attribute {name!r}")
