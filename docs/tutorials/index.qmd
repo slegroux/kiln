@@ -82,3 +82,4 @@ show(draw, size=(620, 300))
 | [Text](text.qmd) | Bitmap strings, highlights, an FPS counter and text on a circle. |
 | [Performance](performance.qmd) | Why Kiln is fast, and the bulk numpy API for hundreds of thousands of shapes. |
 | [Sound](sound.qmd) | Play a synth from your sketch: notes, pitch, and a filter you can turn with the mouse. |
+| [Audio-reactive visuals](audio-reactive.qmd) | Draw the sound: loudness, a spectrum of 64 bands and the waveform, live from a synth or your microphone. |

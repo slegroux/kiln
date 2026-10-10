@@ -152,6 +152,13 @@ website:
       - reference/Instrument.qmd
       - reference/Synth.qmd
       - reference/SoundStream.qmd
+      - reference/set_sound_volume.qmd
+      - reference/get_sound_volume.qmd
       section: Sound
+    - contents:
+      - reference/get_spectrum.qmd
+      - reference/get_level.qmd
+      - reference/get_waveform.qmd
+      section: Analysis
     id: reference
   - id: dummy-sidebar

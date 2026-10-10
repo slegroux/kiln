@@ -113,11 +113,7 @@ def test_the_layout_stamp_is_exact_in_float64():
 
 
 def test_cache_hygiene_deletes_compiled_code_from_other_sources(tmp_path, monkeypatch):
-    class FakeCache:
-        def __init__(self, func):
-            self.cache_path = str(tmp_path)
-
-    monkeypatch.setattr(_cache, "FunctionCache", FakeCache)
+    monkeypatch.setattr(_cache, "_cache_folder", lambda: tmp_path)
     old = [tmp_path / "_kernel.mix-1.py313.nbi", tmp_path / "_kernel.mix-1.py313.1.nbc"]
     for path in old:
         path.write_bytes(b"old")
@@ -193,3 +189,11 @@ def test_missing_portaudio_on_linux_names_libportaudio(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *args: None)
     with pytest.raises(ImportError, match=r'pip install "kiln-gl\[sound\]"'):
         _engine._portaudio()  # without sounddevice at all, the extra is what is missing
+
+
+def test_cache_hygiene_survives_a_changed_numba_internal(monkeypatch):
+    def moved():
+        raise ImportError("numba.core.caching moved")
+
+    monkeypatch.setattr(_cache, "_cache_folder", moved)
+    _cache.clear_stale()  # must not raise: the block's stamp is the guarantee

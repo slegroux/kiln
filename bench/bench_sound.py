@@ -58,7 +58,7 @@ t0 = time.perf_counter()
 import numpy as np
 import kiln
 from kiln.sound import _shared
-_shared.block[_shared.H_OUT_GAIN] = 0.0
+kiln.set_sound_volume(0.0)
 synth = kiln.Synth()
 synth.note_on(220)
 ring = _shared.block[_shared.RING_OFF : _shared.RING_OFF + _shared.RING_LEN]
@@ -147,7 +147,7 @@ def run_load(seconds: float) -> dict:
     from kiln.sound import _engine, _shared
 
     block = _shared.block
-    block[_shared.H_OUT_GAIN] = 0.0
+    kiln.set_sound_volume(0.0)
     kiln.SoundStream().setup(sample_rate=48000, buffer_size=BUFFER)
     app = Load(seconds)
     window = GlfwWindow(*SIZE, title="bench: sound under 10k draw_circle", vsync=False)

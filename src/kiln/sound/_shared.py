@@ -211,7 +211,8 @@ DEFAULT_OUTPUT_CHANNELS = 2
 
 # The build stamp. The last header slot never moves, so a kernel built for any layout
 # reads its stamp from the same place.
-H_LAYOUT = HEADER_LEN - 1
+H_LAYOUT = 63  # pinned: the stamp's slot must never move
+assert H_LAYOUT == HEADER_LEN - 1, "H_LAYOUT must stay the last header slot"
 
 
 def _layout_id() -> float:

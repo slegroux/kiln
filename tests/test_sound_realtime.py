@@ -24,7 +24,6 @@ from kiln.sound._shared import (
     H_EV_READ,
     H_EV_WRITE,
     H_NOTES_ON,
-    H_OUT_GAIN,
     H_RING_POS,
     H_SR,
     H_T0,
@@ -44,11 +43,10 @@ DURATION_S = 10.0
 def device(monkeypatch):
     """The device may open (conftest keeps it closed); silent: the user may be working nearby."""
     monkeypatch.delenv("KILN_AUDIO", raising=False)
-    block = _shared.block
-    block[H_OUT_GAIN] = 0.0
-    yield block
+    kiln.set_sound_volume(0.0)
+    yield _shared.block
     kiln.SoundStream().close()
-    block[H_OUT_GAIN] = 1.0
+    kiln.set_sound_volume(1.0)
 
 
 @pytest.fixture
