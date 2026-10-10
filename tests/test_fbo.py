@@ -533,6 +533,7 @@ def test_500_frames_of_begin_end_build_nothing_after_the_first():
 
 
 @pytest.mark.parametrize("mode", ["release", "drop"])
+@pytest.mark.slow
 def test_100_fbo_create_release_cycles_reuse_one_image_and_its_pipelines(mode):
     counts = []
 

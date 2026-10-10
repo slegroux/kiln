@@ -66,6 +66,7 @@ select = ["E", "F", "W", "I", "N", "UP", "B"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
+    "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\"",
     "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
 ]

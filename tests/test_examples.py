@@ -31,6 +31,7 @@ def not_blank(pixels: np.ndarray) -> bool:
     return len(np.unique(pixels.reshape(-1, 4), axis=0)) > 3
 
 
+@pytest.mark.slow
 def test_graphics():
     module = load("01_graphics.py")
     pixels = render_frames(
@@ -41,6 +42,7 @@ def test_graphics():
     assert pixels[400, 100, :3].tolist() == [255, 130, 0]
 
 
+@pytest.mark.slow
 def test_polygon_drag_handle():
     module = load("02_polygon.py")
     app = module.PolygonExample()
@@ -56,6 +58,7 @@ def test_polygon_drag_handle():
     assert not app.handles[0].dragging
 
 
+@pytest.mark.slow
 def test_blending_keys_switch_mode():
     module = load("03_blending.py")
     app = module.BlendingExample()
@@ -65,6 +68,7 @@ def test_blending_keys_switch_mode():
     assert app.event_string == "Add"
 
 
+@pytest.mark.slow
 def test_noise_field_click_and_debug():
     module = load("04_noise_field.py")
     app = module.NoiseFieldExample()

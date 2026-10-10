@@ -768,6 +768,7 @@ def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline(
     assert tuple(pixels[1, 1, :3]) == (255, 0, 0)
 
 
+@pytest.mark.slow
 def test_textures_dropped_without_release_are_reused_once_collected():
     counts = []
 
@@ -896,6 +897,7 @@ def test_size_classes_round_up_by_at_most_a_quarter():
 
 
 @pytest.mark.parametrize("mode", ["release", "drop"])
+@pytest.mark.slow
 def test_texture_churn_memory_stays_bounded_over_1000_frames(mode):
     # Before pooling, each frame built a pipeline (and with no other textured
     # draw alive, compiled the program), which kept ~2-50 KB per frame.
