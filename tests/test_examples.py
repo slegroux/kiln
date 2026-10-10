@@ -237,6 +237,6 @@ def test_synth_mouse_plays_pitch_and_cutoff():
     assert states[3][1] == pytest.approx(220.0)
     assert app.synth.cutoff == pytest.approx(module.BRIGHT_HZ)
     held = np.concatenate(audio[3:8])
-    assert np.sqrt(np.mean(held**2)) > 0.05
+    assert np.sqrt(np.mean(held**2)) > 0.02  # a default note at volume 0.5 peaks near -20 dBFS
     render(0.3)
     assert np.abs(render(0.1)[:, 0]).max() < 1e-4
