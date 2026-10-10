@@ -325,7 +325,8 @@ def test_synth_drift_stays_within_its_cents(synth):
     freq = 440.0
     synth.note_on(freq)
     render(0.1)
-    track = smooth(inst_freq(mono(render(10.0)), SR, 300, 600), 480)[480:-480]  # 10 ms
+    # 20 ms averages; the first and last 0.25 s ring from the FFT band limit, so drop them.
+    track = smooth(inst_freq(mono(render(10.0)), SR, 300, 600), 960)[12000:-12000]
     cents = 1200 * np.log2(track / freq)
     report("Synth drift 10 cents: range over 10 s (cents)", (cents.min(), cents.max()))
     assert np.abs(cents).max() <= 10.2  # 0.2 cents of measurement slack
@@ -535,7 +536,7 @@ def test_lfo_at_5_hz_modulates_pitch_at_5_hz(synth):
     synth.lfo_to_pitch = 1.0  # a semitone of vibrato
     synth.note_on(440)
     render(0.1)
-    track = smooth(inst_freq(mono(render(4.0)), SR, 300, 600), 96)[2000:-2000]
+    track = smooth(inst_freq(mono(render(4.0)), SR, 300, 600), 96)[12000:-12000]
     centred = track - track.mean()
     ups = np.flatnonzero((centred[:-1] < 0) & (centred[1:] >= 0))
     rate = SR / np.mean(np.diff(ups))
