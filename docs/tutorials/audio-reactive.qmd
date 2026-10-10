@@ -20,9 +20,7 @@ A sketch can listen to itself. Three functions read the sound that Kiln is playi
   lowest pitch first.
 
 Everything on this page is real: each animation is drawn from the spectrum of the
-sound beside it. Press play to hear it. (On this page the animation and the sound
-are recorded separately, so they won't stay in step if you play them by hand; in a
-sketch they always do.)
+sound in the same video. Press play to hear it.
 
 You need the sound extra: `pip install "kiln-gl[sound]"`.
 
@@ -170,12 +168,8 @@ rings swelling with the loudness. Here is the animation, with its sound:
 
 ```{python}
 #| echo: false
-record_visual(example.AudioReactiveExample(), frames=360, gif_fps=20, view="spectrogram", events=mouse)
+record_visual(example.AudioReactiveExample(), frames=360, events=mouse)
 ```
-
-The picture under the player is the spectrogram of the sound: the same information
-as the bars, laid out over time. The bass is the bright band at the bottom, and the
-lead's arpeggio the busy region above it.
 
 Run it yourself:
 

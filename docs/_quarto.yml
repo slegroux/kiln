@@ -5,7 +5,7 @@ project:
     - tutorials/media/*.mp3
     - tutorials/media/*.flac
     - tutorials/media/*.png
-    - tutorials/media/*.gif
+    - tutorials/media/*.mp4
   output-dir: _site
 
 metadata-files:
