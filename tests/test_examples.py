@@ -83,3 +83,28 @@ def test_logo_draws_the_ember():
     assert pixels[100, 200, :3].tolist() == list(module.EMBER)
     r, g, b = pixels[288, 200, :3].tolist()
     assert r > 240 and g > 150 and b < 140
+
+
+def test_synth_mouse_plays_pitch_and_cutoff():
+    from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
+
+    module = load("05_synth.py")
+    app = module.SynthExample()
+    # Halfway across is two octaves up from 55 Hz; the top edge is the brightest cutoff.
+    events = [(0, MouseMove(512, 0)), (1, MousePress(x=512, y=0)), (8, MouseRelease())]
+    audio = []
+    states = []
+
+    def on_frame(_pixels):
+        audio.append(render(1 / 60)[:, 0])  # the sound of each frame, as the device would play it
+        states.append((app.playing, round(app.pitch(), 6)))
+
+    pixels = render_frames(app, frames=10, size=SIZE, events=events, on_frame=on_frame)
+    assert not_blank(pixels)
+    assert [playing for playing, _ in states] == [False] + [True] * 7 + [False] * 2
+    assert states[3][1] == pytest.approx(220.0)
+    assert app.synth.cutoff == pytest.approx(module.BRIGHT_HZ)
+    held = np.concatenate(audio[3:8])
+    assert np.sqrt(np.mean(held**2)) > 0.05
+    render(0.3)
+    assert np.abs(render(0.1)[:, 0]).max() < 1e-4
