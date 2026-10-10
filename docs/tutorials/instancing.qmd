@@ -115,8 +115,10 @@ Rewriting the whole table every frame is cheap: 4,096 rows of 12 floats are 196 
 the upload takes a few tens of microseconds. Even a rewrite after the Vbo was already
 drawn in the same frame doesn't wait for the GPU: Kiln writes it into a fresh copy of the
 buffer while the earlier draw keeps reading its own, so you can draw the swarm, change it
-and draw it again. (A *partial* `update_attribute_data` after a same-frame draw is the one
-case that still waits, about a tenth of a millisecond.)
+and draw it again. (Kiln keeps up to 16 copies of an attribute per frame; past that, or for
+new data that outgrows the buffers, it renders the frame so far first. A *partial*
+`update_attribute_data` after a same-frame draw still waits, about a tenth of a
+millisecond.)
 
 ## Try this
 

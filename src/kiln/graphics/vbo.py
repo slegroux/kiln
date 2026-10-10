@@ -157,7 +157,10 @@ class Vbo:
     ``update_*_data`` methods, which upload only the range you give. Earlier
     draws of the frame always keep the data they were drawn with. Replacing
     a whole attribute costs only its upload, even after the Vbo was drawn in
-    the same frame: it goes into a fresh copy of the buffer. A *partial*
+    the same frame (in ``update`` or ``draw``): it goes into a fresh copy of
+    the buffer. Two cases render the frame so far first instead: a rewrite
+    once all 16 copies of an attribute were drawn in the frame, and new data
+    that outgrows the Vbo's buffers. A *partial*
     update of a Vbo already drawn in the frame first renders the frame so
     far and then writes into a buffer the GPU may still be reading, which on
     macOS stalls the CPU for about 0.1 ms per update; do those at the top of
@@ -187,7 +190,7 @@ class Vbo:
     the same frame: a whole rewrite (``set_attribute``, or an
     ``update_attribute_data`` of all of it) goes into another copy of the
     buffer while the earlier draw keeps reading its own, so nothing waits
-    for the GPU.
+    for the GPU (within the two limits above).
 
     Args:
         mesh: Optional Mesh to copy (see ``set_mesh``); its mode becomes the

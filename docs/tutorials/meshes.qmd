@@ -391,9 +391,11 @@ Do partial edits like this one at the top of the frame, in `update`, as above. D
 the data they were drawn with, as in oF's immediate mode: if you update part of a Vbo that
 was already drawn *in the same frame*, Kiln first renders the frame so far and then writes
 into a buffer the GPU may still be reading, which on macOS stalls for about a tenth of a
-millisecond. Replacing a whole attribute never waits, even mid-frame: Kiln writes it into
-a fresh copy of the buffer (the [Instancing](instancing.qmd) tutorial rewrites 4,096 rows
-every frame this way).
+millisecond. Replacing a whole attribute doesn't wait, even mid-frame or after a draw in
+`update`: Kiln writes it into a fresh copy of the buffer (the [Instancing](instancing.qmd)
+tutorial rewrites 4,096 rows every frame this way). Two cases render the frame so far
+first: a rewrite once all 16 copies of an attribute were drawn in the frame, and new data
+that outgrows the Vbo's buffers.
 
 Two details match `Mesh`. A texture bound while you draw a Vbo that has no `tex_coords` is
 sampled at its top-left texel everywhere, just as for a Mesh without them, so give the Vbo

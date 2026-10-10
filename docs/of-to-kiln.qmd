@@ -633,7 +633,9 @@ uses that.
   mode does. Replacing a whole attribute (`set_*`, or an `update_*` of all of it) costs
   only its upload, even right after a draw: Kiln writes it into another copy of the buffer
   (one per rewrite in a frame, reused every frame) instead of into one the GPU is still
-  reading, which on macOS waits about 0.1 ms. A *partial* `update_*_data` after a draw in
+  reading, which on macOS waits about 0.1 ms. Two cases render the frame so far first:
+  a rewrite once all 16 copies of an attribute were drawn in the frame, and new data that
+  outgrows the Vbo's buffers. A *partial* `update_*_data` after a draw in
   the same frame still renders the frame so far and then waits; do those at the top of
   the frame. `Vbo.uploads` and `Vbo.uploaded_bytes` count the writes: drawing never adds
   to them. *Why:* per-frame instance data (a swarm) is rewritten whole, often between

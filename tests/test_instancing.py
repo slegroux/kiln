@@ -278,6 +278,48 @@ def test_a_rewrite_after_a_same_frame_draw_neither_flushes_nor_changes_the_earli
     assert seen[0] == seen[1]  # no pipelines, buffers or GL objects made after warm-up
 
 
+def test_draws_in_update_and_draw_share_a_frame_so_a_rewrite_in_draw_takes_a_new_generation():
+    n = 64
+    flushes, generations = [], []
+
+    class Both(kiln.App):
+        def setup(self):
+            self.shader = kiln.Shader(vertex=INSTANCE_ONLY_VERT, fragment=V_FRAG)
+            self.vbo = kiln.Vbo(
+                vertices=[(0.5, 0.5)],
+                mode=kiln.PrimitiveMode.POINTS,
+                instance_attributes={"offset": grid_offsets(n)},
+            )
+            r = _state.renderer
+            real = r.flush
+
+            def counted():
+                flushes.append(_state.frame_num)
+                real()
+
+            r.flush = counted
+
+        def update(self):
+            with self.shader:
+                self.vbo.set_attribute("offset", grid_offsets(n) + (0, 10), divisor=1)
+                self.vbo.draw()  # row 10, rendered at the next frame start
+
+        def draw(self):
+            with self.shader:
+                # update's draw read the current generation, so this one can't be it.
+                self.vbo.set_attribute("offset", grid_offsets(n) + (0, 20), divisor=1)
+                generations.append(self.vbo._storage.current.get("@offset", 0))
+                self.vbo.draw()  # row 20
+
+    pixels = render_frames(Both(), frames=4, size=(64, 64))
+    lit = pixels[..., 0] > 128
+    # With the automatic background on, the frame's clear covers update's draws (as in
+    # oF), but they were rendered at the frame start (one flush a frame, no other).
+    assert lit[20].all() and lit.sum() == n
+    assert all(g >= 1 for g in generations), generations
+    assert flushes == list(range(4)), flushes  # only begin_frame's, for update's draws
+
+
 def test_a_partial_update_after_a_same_frame_draw_still_keeps_the_earlier_draw():
     n = 64
 

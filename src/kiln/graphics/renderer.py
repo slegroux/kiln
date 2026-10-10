@@ -189,7 +189,11 @@ needed, and the storage's ``current`` generations join the ``VboBinding``, so
 earlier draws keep theirs and later ones read the new data, with no mid-frame
 render. Each frame starts again from generation 0, so a sketch that rewrites
 a buffer k times a frame uses k + 1 of them, and their pipelines, frame after
-frame, building nothing new. A partial update of a buffer read this frame
+frame, building nothing new. A frame here runs from the end of the last real
+``end_frame`` (``frame_serial`` advances there, not during a ``flush``), so
+draws made in ``update`` and in ``draw`` count as one frame: a rewrite in
+``draw`` never writes the generation ``update``'s draws, rendered at the frame
+start, are reading. A partial update of a buffer read this frame
 still renders the frame so far first (``flush_if_used``), as before.
 
 Materials (user shaders)
@@ -1104,7 +1108,8 @@ class Renderer2D:
         # What a raw program's built-in input reads when the Vbo has none, per instance.
         self._raw_defaults_capacity = 1
         self._raw_defaults = ctx.buffer(self._raw_defaults_data(1))
-        # Counts frames (begin_frame), for the Vbo generations' "read this frame".
+        # Counts frames, for the Vbo generations' "read this frame". It advances at the
+        # real end of a frame (end_frame), so the next frame's update and draw share one.
         self.frame_serial = 0
         self._warned_raw_bind = False
         # Every pipeline is built on its first use and kept across frames.
@@ -1987,7 +1992,6 @@ class Renderer2D:
             )
             self.current_shader = None
         self._shrink_if_oversized()
-        self.frame_serial += 1
         self.draw_calls = 0
         self.matrix = IDENTITY
         self.matrix_stack.clear()
@@ -2022,8 +2026,11 @@ class Renderer2D:
                 "push needs a pop in the same frame. (Warned once.)"
             )
         self._render_segments()
-        if self.target_stack and not self._flushing:
-            self._end_unended_targets()
+        if not self._flushing:
+            # The next frame's draws, from its update on, read generations afresh.
+            self.frame_serial += 1
+            if self.target_stack:
+                self._end_unended_targets()
 
     def _render_segments(self) -> None:
         """The frame's pending clear, then each segment in order (see ``end_frame``)."""
