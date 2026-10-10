@@ -7,6 +7,8 @@ import kiln
 from kiln import Color
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 
 def test_defaults_and_gray():
     assert tuple(Color()) == (255, 255, 255, 255)

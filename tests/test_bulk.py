@@ -6,6 +6,8 @@ import pytest
 import kiln
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 SIZE = (200, 160)
 
 

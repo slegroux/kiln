@@ -5,6 +5,23 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://github.com/slegroux/kiln/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/slegroux/kiln/actions/workflows/ci.yml/badge.svg?branch=main"></a>
+  <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB">
+  <img alt="macOS, OpenGL 4.1" src="https://img.shields.io/badge/macOS-OpenGL%204.1-1F1F22">
+  <img alt="openFrameworks-style" src="https://img.shields.io/badge/openFrameworks-style-D9432B">
+  <a href="docs/"><img alt="Docs: Quarto" src="https://img.shields.io/badge/docs-Quarto-1F1F22"></a>
+  <a href="https://slegroux.github.io/sisyphe/"><img alt="Made by Sisyphe" src="https://img.shields.io/badge/made%20by-Sisyphe-D9432B"></a>
+</p>
+
+<p align="center">
+  <a href="docs/getting-started.qmd">Getting started</a> ·
+  <a href="docs/tutorials/">Tutorials</a> ·
+  <a href="docs/gallery.qmd">Gallery</a> ·
+  <a href="docs/of-to-kiln.qmd">Coming from openFrameworks</a> ·
+  <a href="examples/">Examples</a>
+</p>
+
 Kiln is a creative-coding framework for Python, in the spirit of
 [openFrameworks](https://openframeworks.cc). You subclass `kiln.App`, fill in `setup`,
 `update` and `draw`, and call functions like `draw_circle` and `set_color`. The names
@@ -126,9 +143,9 @@ uv run pytest -q
 
 The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
-## Built by Sisyphe
+## Built by [Sisyphe](https://slegroux.github.io/sisyphe/)
 
-Kiln is built by Sisyphe.
+Kiln is built by [Sisyphe](https://slegroux.github.io/sisyphe/).
 
 ## Licence
 

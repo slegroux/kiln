@@ -9,6 +9,8 @@ from kiln.graphics.bitmap_font import FONT_8X8
 from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_GLYPH
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 
 class Sketch(kiln.App):
     def __init__(self, fn):

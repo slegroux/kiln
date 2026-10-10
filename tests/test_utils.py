@@ -7,6 +7,8 @@ import pytest
 import kiln
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 
 class Probe(kiln.App):
     def __init__(self, exit_at=None):

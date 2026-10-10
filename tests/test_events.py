@@ -18,6 +18,8 @@ from kiln.testing import (
 )
 from kiln.window import GlfwWindow
 
+pytestmark = pytest.mark.gpu
+
 
 class Recorder(kiln.App):
     def __init__(self):

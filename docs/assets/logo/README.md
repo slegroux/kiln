@@ -49,3 +49,5 @@ copyright the Bricolage Grotesque Project Authors (Mathieu Triay), licensed unde
 embedding the outlines in a logo; the font itself is not redistributed here.
 
 The mark and wordmark are (c) Sisyphe.
+
+Made by [Sisyphe](https://slegroux.github.io/sisyphe/).

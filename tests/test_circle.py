@@ -8,6 +8,8 @@ from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_CIRCLE, SDF, STROKE
 from kiln.graphics.style import BlendMode
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 BG = (0, 0, 0)
 RED = (255, 0, 0)
 
