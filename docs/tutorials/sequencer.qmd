@@ -1,0 +1,182 @@
+---
+title: "Sequencer"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import record, record_visual, sound_page, wait
+sound_page("sequencer")
+```
+
+A drum machine plays in **steps**: a bar cut into 16 little slots, each one a hit or
+a rest. `kiln.Sequencer` is that machine. You give each instrument a row of steps,
+press `start()`, and it plays them in time, while `draw()` gets on with the pictures.
+
+Why not just call `note_on` in `update()` when the frame count says so? Because frames
+are not a clock you can hear by. At 60 fps a frame lasts 16.7 ms, and a note started
+by a frame lands anywhere in it: a hat line played that way wobbles audibly. The
+sequencer works a little ahead of the music instead (a tenth of a second), and hands
+each note to the audio thread with the exact sample it starts on. Every note lands on
+the grid, to the sample, however busy the frame.
+
+As in the [Sound](sound.qmd) tutorial, the examples on this page are recorded:
+`wait(seconds)` lets that much music go by. You need the sound extra:
+`pip install "kiln-gl[sound]"`.
+
+## A first beat
+
+Two synths dressed up as drums: a kick (a sine whose pitch falls fast) and a hat (a
+burst of noise through a high-pass filter). A pattern is a string, one character per
+step: `x` is a hit and `.` a rest. With 16 steps to a bar (four to a beat), `"x..."`
+is a kick on every beat:
+
+```{python}
+import kiln
+
+kick = kiln.Synth()
+kick.osc1_wave, kick.osc2_level = "sine", 0.0
+kick.pitch_env_amount, kick.filter_decay, kick.filter_sustain = 30, 0.04, 0
+kick.decay, kick.sustain, kick.volume = 0.3, 0, 1.0
+
+hat = kiln.Synth()
+hat.osc1_level, hat.osc2_level, hat.noise_level = 0, 0, 1
+hat.filter_type, hat.cutoff = "hp", 8000
+hat.decay, hat.sustain, hat.release, hat.volume = 0.04, 0, 0.03, 0.35
+
+seq = kiln.Sequencer(bpm=122)
+seq.pattern(kick, "x...x...x...x...")
+seq.pattern(hat, "..x...x...x...x.")
+
+with record():
+    seq.start()
+    wait(2.0)           # one bar at 122 beats per minute
+    seq.stop()
+    wait(0.3)
+```
+
+Spaces and `|` in a pattern are ignored, so `"x... x... | x... x..."` reads in beats.
+Each instrument's steps loop on their own length: a 3-step pattern against a 16-step
+one is a polyrhythm.
+
+## Accents and swing
+
+A capital `X` is an accent, a louder hit. And `swing` pushes every second step late,
+by a share of a step: `0.2` is a light shuffle, about `0.33` a triplet feel. Swing is
+what makes a hat line groove instead of tick:
+
+```{python}
+seq = kiln.Sequencer(bpm=122, swing=0.25)
+seq.pattern(kick, "x...x...x...x...")
+seq.pattern(hat, "xxXx xxXx xxXx xxXX")
+
+with record():
+    seq.start()
+    wait(2.0)
+    seq.stop()
+    wait(0.3)
+```
+
+`bpm` and `swing` can change while it plays; the change applies from the next step.
+
+## Notes
+
+`notes` gives an instrument a line of pitches, one per step: a note name (`"A1"`,
+`"C#4"`, `"Eb3"`; A4 is 440 Hz), a MIDI number (`45`), `None` for a rest, or `"-"` to
+hold the note before it for one more step. Each note is let go after half of its last
+step; `gate=` sets that share, from short and plucky to fully legato (`1.0`):
+
+```{python}
+bass = kiln.Synth(polyphony=1)
+bass.cutoff, bass.resonance, bass.sub_level = 600, 0.5, 0.6
+bass.filter_env_amount, bass.filter_decay, bass.filter_sustain = 2.5, 0.12, 0
+
+seq = kiln.Sequencer(bpm=122)
+seq.pattern(kick, "x...x...x...x...")
+seq.notes(bass, [None, None, "A1", "A1", None, "A2", "A1", None,
+                 None, None, "A1", "C2", "-", "-", "G1", None], gate=0.6)
+
+with record():
+    seq.start()
+    wait(2.0)
+    seq.stop()
+    wait(0.3)
+```
+
+For pitched instruments, `pattern` plays every hit at one note: `note="A1"` sets it.
+
+## Automation
+
+Some changes take bars, not steps: a filter that opens slowly over a whole build-up.
+`ramp(instrument, control, start, end, bars)` moves a control in a straight line from
+the next bar line, and lands on `end` exactly on the bar line `bars` later. Here the
+bass filter opens over two bars:
+
+```{python}
+seq = kiln.Sequencer(bpm=122)
+seq.pattern(kick, "x...x...x...x...")
+seq.notes(bass, ["A1", "A1", "A2", "A1"] * 4, gate=0.5)
+seq.ramp(bass, "cutoff", 150, 3000, bars=2)
+
+with record(view="spectrogram"):
+    seq.start()
+    wait(4.0)
+    seq.stop()
+    wait(0.3)
+```
+
+In the picture, the bass's harmonics climb higher with every note as the filter opens
+over the two bars.
+
+## Drawing on the beat
+
+`beat`, `bar` and `phase` tell `draw()` where the music is: `beat` counts beats since
+`start()` (2.5 is halfway through the third), `bar` counts bars of four beats, and
+`phase` goes from 0 on each beat to just below 1 before the next. So `1 - phase` is a
+pulse that jumps on every beat and falls away through it.
+
+Live, these follow the sound **as it reaches your speaker**: the sequencer takes the
+device's output delay off, so a shape drawn on the beat lands with the kick you hear.
+
+```{python}
+class Pulse(kiln.App):
+    def setup(self):
+        self.seq = kiln.Sequencer(bpm=122)
+        self.seq.pattern(kick, "x...x...x...x...")
+        self.seq.pattern(hat, "..x...x...x...xX")
+        self.seq.start()
+
+    def draw(self):
+        kiln.background(18, 16, 24)
+        pulse = (1 - self.seq.phase) ** 3        # 1 on the beat, then fading
+        kiln.set_color(255, 107, 82)
+        kiln.draw_circle(240, 135, 40 + 50 * pulse)
+        step = int(self.seq.beat * 4) % 16       # the 16th note being heard
+        kiln.set_color(255, 255, 255, 120)
+        kiln.draw_rectangle(48 + step * 24, 240, 20, 12)
+
+
+record_visual(Pulse(), frames=150)
+```
+
+## How it keeps time
+
+Live, Kiln's frame loop asks the sequencer once a frame for every step due in the next
+0.1 s, and those notes go to the audio thread with their sample time. A frame can be
+late by up to a tenth of a second and nothing moves. When rendering offline, as on
+this page, it is asked before every buffer instead.
+
+If the main thread stalls for longer than that (a slow load, a long computation in
+`update()`), the steps whose time has passed are **skipped**, not played late in a
+burst; the music carries on in time from the next step. Changes you make (a new
+pattern, `bpm`, `stop()`) apply to the steps not yet scheduled, about 0.1 s ahead.
+
+## Try this
+
+- Give the hat `"x.x.x.x.x.x.x.xX"` and slide `swing` from 0 to 0.4 with the mouse.
+- Put an arpeggio in `notes` with 6 steps against the 16-step kick: it shifts against
+  the bar every time round.
+- Draw one ring per kick that grows through the beat: radius `100 + 200 * phase`.
+- `examples/18_sequencer.py` puts it all together: four instruments, a filter
+  opening over eight bars, and a picture that pulses with them.

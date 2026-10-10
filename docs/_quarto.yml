@@ -70,6 +70,8 @@ website:
             href: tutorials/sound.qmd
           - text: Audio-reactive visuals
             href: tutorials/audio-reactive.qmd
+          - text: Sequencer
+            href: tutorials/sequencer.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Coming from oF
@@ -311,6 +313,7 @@ quartodoc:
         - SoundStream
         - set_sound_volume
         - get_sound_volume
+        - Sequencer
     - title: Analysis
       desc: Reading the sound back, to drive visuals.
       contents:
