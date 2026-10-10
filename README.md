@@ -121,7 +121,7 @@ then open `docs/_site/index.html`. It has:
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
   blending and trails, noise and randomness, interaction, text, and performance. Every
   code cell is executed and its render shown; animations are short looping videos.
-- **Gallery**: the eight example ports below, rendered.
+- **Gallery**: the eight examples below, rendered.
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
 - **Reference**: the API, generated from the docstrings.
@@ -152,23 +152,30 @@ Add `--frames 120` to any of them to run 120 frames and exit.
 
 `bench/bench_2d.py` times the frame in a visible 800x600 window with vsync off (no pixel
 readback). Run it with `uv run python bench/bench_2d.py --check`. The numbers below are
-median frame times on the Apple M3 Pro development machine, 2026-10-09, after 20 warm-up
-frames and over 120 timed frames, from the better of two runs at load average 2.4 on 12
-cores (lightly loaded; a quiet machine should do slightly better).
+median frame times on the Apple M3 Pro development machine, from one run on 2026-10-10,
+after 20 warm-up frames and over 120 timed frames, at load average 3.7 on 12 cores (other
+jobs were running, so the bench flagged them as inflated; a quiet machine should do better).
 
 | Scenario | Frame, median |
 |---|---:|
 | 10,000 `draw_circle` calls | 6.8 ms |
 | 10,000 `draw_rectangle` calls | 7.3 ms |
-| 1,000 five-vertex `begin_shape` polygons | 12.3 ms |
-| 2,000 bitmap glyphs | 1.7 ms |
-| 10,000 `draw_circles` (bulk) | 0.38 ms |
-| 100,000 `draw_circles` (bulk) | 2.0 ms |
-| 200,000 `draw_circles` (bulk) | 7.0 ms |
+| 1,000 five-vertex `begin_shape` polygons | 12.7 ms |
+| 2,000 bitmap glyphs | 1.8 ms |
+| 10,000 `draw_circles` (bulk) | 0.41 ms |
+| 100,000 `draw_circles` (bulk) | 1.8 ms |
+| 200,000 `draw_circles` (bulk) | 3.9 ms |
 | 500 alternating SDF / custom-shape segments | 3.6 ms |
+| 10,000 sprites of one texture | 8.2 ms |
+| 1,000 sprites alternating two textures | 3.3 ms |
+| One Fbo pass (10,000 circles in, one draw out) | 0.45 ms |
+| A full-screen material (a 3-octave loop) | 0.35 ms |
+| A static 1M-vertex `Vbo` | 1.4 ms |
+| 4,096 instances of 12 floats, rewritten every frame | 0.53 ms |
 
-The project goal is 10,000 immediate-mode shapes within 16.7 ms (60 fps), and 200,000
-bulk circles within the same budget; both pass (`--check` exits 0). Immediate calls cost
+The project goal is 10,000 immediate-mode shapes within 16.7 ms (60 fps), 200,000 bulk
+circles, 10,000 sprites of one texture and 4,096 instances rewritten every frame within the
+same budget; all pass (`--check` exits 0). Immediate calls cost
 about 0.65 µs each in Python; bulk calls about 10-15 ns per shape.
 
 ## Tests

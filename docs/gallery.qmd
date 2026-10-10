@@ -31,7 +31,7 @@ SIZE = (1024, 768)
 compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
-Eight openFrameworks examples, ported to Kiln. Each one runs with
+Eight examples ported from or inspired by openFrameworks. Each one runs with
 
 ```
 uv run python examples/0X_name.py

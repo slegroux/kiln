@@ -62,8 +62,8 @@ colour make up the 2D core. On top of it Kiln puts the GPU in reach:
 - **Instancing and GPGPU.** Draw one shape [thousands of times](tutorials/instancing.qmd) in
   one call, and simulate [a quarter of a million particles](tutorials/gpgpu.qmd) on the GPU.
 
-The [Gallery](gallery.qmd) shows eight ported openFrameworks examples running, and
-[Coming from oF](of-to-kiln.qmd) maps every openFrameworks name to its Kiln name.
+The [Gallery](gallery.qmd) shows eight examples ported from or inspired by openFrameworks
+running, and [Coming from oF](of-to-kiln.qmd) maps every openFrameworks name to its Kiln name.
 
 ## Install
 

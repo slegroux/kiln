@@ -363,10 +363,11 @@ A material compiles as soon as you create it inside a running app (in `setup`, s
 errors show up there, not in the middle of drawing. (Only the copy that draws `Vbo`s waits
 for the first `Vbo` draw with the shader. It runs the same fragment shader as the copy for
 textured meshes, which compiles at once, so an error in it still shows up when you create
-the shader.) You can keep a material in its own file and load it with `shader.load_material_file("glow.glsl")`; errors then name the file.
-Loading a new material into a shader that works keeps the working one if the new one
-doesn't compile, so a live-coding reload with a typo doesn't blank your sketch. (Load it
-outside `with shader:`; loading while the shader is active raises.)
+the shader.) You can keep a material in its own file and load it with
+`shader.load_material_file("glow.glsl")`; errors then name the file. Loading a new
+material into a shader that works keeps the working one if the new one doesn't compile, so
+a live-coding reload with a typo doesn't blank your sketch. (Load it outside
+`with shader:`; loading while the shader is active raises.)
 
 Your material is compiled *after* Kiln's own code, so your `#define`s only change your
 code: `#define a 1.0` or `#define S smoothstep` is fine. A few names belong to the shaders

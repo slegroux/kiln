@@ -219,6 +219,6 @@ You now have the lifecycle, a coordinate system, colour, fill and outline. The
   [GPGPU particles](tutorials/gpgpu.qmd) and [instancing](tutorials/instancing.qmd) put the
   GPU to work.
 
-The [Gallery](gallery.qmd) runs eight examples ported from openFrameworks, and every
-function is listed in the [Reference](reference/index.qmd). If you know openFrameworks,
-[Coming from oF](of-to-kiln.qmd) maps its names to Kiln's.
+The [Gallery](gallery.qmd) runs eight examples ported from or inspired by openFrameworks,
+and every function is listed in the [Reference](reference/index.qmd). If you know
+openFrameworks, [Coming from oF](of-to-kiln.qmd) maps its names to Kiln's.
