@@ -39,6 +39,7 @@ from kiln.graphics.renderer import (
     RAW_ATTRIBUTES,
     RAW_PRELUDE,
     RAW_UNIFORMS,
+    RAW_USER_UNIFORMS,
     RAW_VERTEX_PRELUDE,
     SDF,
     SHADER_MACROS,
@@ -483,6 +484,7 @@ class _RawStage(_Source):
         code: The user's code as compiled (comments blanked, lookups rewritten,
             attribute locations filled in), before Kiln's header.
         version: The ``#version`` number to compile with.
+        old_version: The user's ``#version`` was below 330 (so Kiln replaced it).
     """
 
     def __init__(self, source: str, label: str, stage: str) -> None:
@@ -498,6 +500,7 @@ class _RawStage(_Source):
         self.uniforms, self.uniform_lines, self.samplers = self._parse_uniforms(bare, "shader")
         version = _VERSION_NUMBER.search(bare)
         self.version = version[1] if version and version[1] in _VERSIONS else "330"
+        self.old_version = bool(version) and int(version[1]) < 330
         code = _VERSION.sub("// (#version is set by Kiln)", bare)
         self.attributes = self._attributes(bare) if stage == "vertex" else {}
         if self.attributes:
@@ -615,7 +618,10 @@ class _RawProgram:
         fragment: The fragment _RawStage.
         name: How messages name the program.
         uniforms: The user's non-sampler uniforms (both stages), name -> (type, length).
-        builtins: The RAW_UNIFORMS it declares, which Kiln sets.
+        builtins: The oF uniforms (RAW_UNIFORMS) it declares, which Kiln sets and the user may not.
+        filled: The RAW_UNIFORMS it declares as Kiln's types, which Kiln sets: builtins, plus
+            the Kiln-only ones (RAW_USER_UNIFORMS) until the user sets them; those
+            declared with another type are the user's, in ``uniforms``.
         samplers: Its sampler2D uniforms (both stages), in order.
         attributes: The vertex inputs, name -> location.
         active_attributes: Those the compiled program uses (set when compiled).
@@ -638,20 +644,26 @@ class _RawProgram:
         self.active = {}
         self.vertex = _RawStage(vertex, labels[0] or f"{name}'s vertex shader", "vertex")
         self.fragment = _RawStage(fragment, labels[1] or f"{name}'s fragment shader", "fragment")
-        self.uniforms, self.samplers, builtins = {}, [], set()
+        self.uniforms, self.samplers, builtins, filled = {}, [], set(), set()
         for stage in (self.vertex, self.fragment):
             for uname, declared in stage.uniforms.items():
                 line = stage.uniform_lines[uname]
                 if uname in RAW_UNIFORMS:
                     want = RAW_UNIFORMS[uname]
+                    mine = uname in RAW_USER_UNIFORMS
                     if declared != (want, 1):
-                        raise stage._refuse(
-                            line,
-                            f"{uname} is one of Kiln's built-in uniforms, a {want}; declare it "
-                            f"uniform {want} {uname}; or give yours another name",
-                        )
-                    builtins.add(uname)
-                    continue
+                        if not mine:
+                            raise stage._refuse(
+                                line,
+                                f"{uname} is one of Kiln's built-in uniforms, a {want}; declare "
+                                f"it uniform {want} {uname}; or give yours another name",
+                            )
+                        # Another type (Shadertoy's vec3 resolution): the user's own uniform.
+                    else:
+                        filled.add(uname)
+                        if not mine:
+                            builtins.add(uname)
+                            continue
                 if self.uniforms.setdefault(uname, declared) != declared:
                     raise stage._refuse(
                         line, f"uniform {uname} is declared with another type in the vertex shader"
@@ -662,6 +674,11 @@ class _RawProgram:
                 f"{name} declares {len(self.samplers)} textures; at most {_MAX_TEXTURES}"
             )
         self.builtins = frozenset(builtins)
+        self.filled = frozenset(filled)
+        if "time" not in filled:
+            self.time_name = None
+        if "mouse" not in filled:
+            self.mouse_name = None
         self.attributes = self.vertex.attributes
         self.active_attributes = dict(self.attributes)
         self.vertex_source = self.vertex.compiled()
@@ -683,11 +700,18 @@ class _RawProgram:
         """
         heading = log.lstrip().split("\n", 1)[0]
         stage = {"Vertex": self.vertex, "Fragment": self.fragment}.get(heading.split(" ")[0])
+        old = self.vertex.old_version or self.fragment.old_version
+        hint = (
+            "\n\nKiln compiles as #version 330 core, whatever #version you wrote: "
+            "use `in`/`out` instead of `attribute`/`varying`, and declare your own fragment output."
+            if old
+            else ""
+        )
         if stage is None:  # a link error: no lines to point at
             body = log.strip().split("\n", 1)[-1].strip()
             return ShaderError(
                 f"{self.name} doesn't link (its vertex and fragment shaders don't fit "
-                f"together):\n  {body.replace(chr(10), chr(10) + '  ')}",
+                f"together):\n  {body.replace(chr(10), chr(10) + '  ')}" + hint,
                 [],
                 log,
             )
@@ -695,7 +719,8 @@ class _RawProgram:
         return ShaderError(
             f"{stage.label} doesn't compile:\n"
             + "\n".join(report)
-            + f"\n\nDriver log:\n{log.strip()}",
+            + f"\n\nDriver log:\n{log.strip()}"
+            + hint,
             lines,
             log,
         )
@@ -739,10 +764,10 @@ class ShaderState:
                 n = min(len(view), len(data))
                 view[:n] = data[:n]
         program = self.program
-        view = uniforms.get(program.time_name)
+        view = None if program.time_name in self.values else uniforms.get(program.time_name)
         if view is not None:
             view.cast("f")[0] = _state.frame_start - _state.start_time
-        view = uniforms.get(program.mouse_name)
+        view = None if program.mouse_name in self.values else uniforms.get(program.mouse_name)
         if view is not None:
             window = _state.window
             if window is not None:
@@ -816,8 +841,10 @@ class Shader:
         | in vec3 normal;    | 2        | (0, 0, 1): Vbos have no normals yet        |
         | in vec2 texcoord;  | 3        | tex_coords, 0-1; (0, 0) without            |
 
-    Locations from 4 up are kept for custom attributes. Kiln sets these
-    uniforms when a stage declares them (setting one yourself raises):
+    Locations from 4 up are kept for custom attributes. Under a raw program a
+    ``Mesh`` is drawn through a ``Vbo`` Kiln fills at each draw; for a mesh
+    drawn many times a frame, build a ``Vbo`` once and draw that. Kiln sets
+    these uniforms when a stage declares them:
 
         | Uniform                          | Value                                       |
         |----------------------------------|---------------------------------------------|
@@ -825,11 +852,19 @@ class Shader:
         |                                  | transform, then the target's projection     |
         | mat4 modelViewMatrix             | the current transform (2D, as a mat4)       |
         | mat4 projectionMatrix            | drawing units to clip space, y down; z -> 0 |
+        | mat4 textureMatrix               | the identity                                |
         | vec4 globalColor                 | the current colour (set_color), 0-1         |
         | vec2 resolution                  | the target's size in pixels (gl_FragCoord's) |
         | float pixelRatio                 | pixels per drawing unit (1 in an Fbo)       |
         | float time                       | seconds since the app started               |
         | vec2 mouse                       | the mouse, in window points                 |
+
+    The first five (oF's) are Kiln's alone: ``shader[name] = value`` for one
+    raises. The last four (``resolution``, ``pixelRatio``, ``time`` and
+    ``mouse``) are Kiln additions: once you set one (``shader["time"] =
+    t``), Kiln stops filling it for that shader and your value wins, and
+    declaring one with another type (Shadertoy's ``uniform vec3
+    resolution``) makes it entirely yours, never filled.
 
     The fragment shader writes one ``out vec4``, a straight-alpha colour as
     in oF; Kiln premultiplies it after your ``main()`` so every blend mode
@@ -839,7 +874,13 @@ class Shader:
     top-left first, over the texture's own pixels) but *as stored*: an Fbo's
     texels stay premultiplied and float data comes back exactly, so a
     simulation can keep any value in any channel. ``Texture.bind`` doesn't
-    reach a raw program. ``gl_FragCoord`` counts pixels from the bottom-left;
+    reach a raw program. To get straight alpha back from an Fbo's premultiplied
+    texel (for output under ``BlendMode.ALPHA``, which would darken it again),
+    both stages have ``kiln_unpremultiply(vec4)``:
+
+        fragColor = kiln_unpremultiply(texture(canvas, uv));
+
+    ``gl_FragCoord`` counts pixels from the bottom-left;
     inside an Fbo, ``ivec2(gl_FragCoord.x, resolution.y - gl_FragCoord.y)`` is
     the texel being written, top-left first. ``gl_VertexID`` numbers a Vbo's
     vertices, so a Vbo of N points can draw N particles whose positions a
@@ -940,7 +981,7 @@ class Shader:
 
         See the class docstring for the attributes and uniforms Kiln
         provides. Each argument is GLSL source, or a file: a ``Path``, or a
-        one-line ``str`` without ``{`` or ``;`` (as oF's
+        one-line ``str`` without ``{``, ``;`` or a newline (as oF's
         ``load("shader.vert", "shader.frag")``).
         It replaces whatever the shader had loaded, material or program, and
         resets its uniforms. With an App running it compiles right away;
@@ -954,17 +995,32 @@ class Shader:
             ShaderError: The code doesn't compile, or uses an attribute or a
                 built-in uniform Kiln doesn't provide; the message names the
                 stage and your line. The shader keeps what it had loaded.
+            ValueError: A source is empty.
             RuntimeError: The shader is active (between ``begin`` and ``end``).
-            OSError: A file can't be read.
+            OSError: A file can't be read (``FileNotFoundError`` for a ``str``
+                that is neither GLSL with a ``main()`` nor an existing file).
             TypeError: An argument is neither a str nor a path.
         """
         sources, labels = [], []
         for given in (vertex, fragment):
+            if isinstance(given, str) and not given.strip():
+                raise ValueError(
+                    "Shader.load(): empty shader; pass GLSL source with a main(), "
+                    "or a file (a Path, or its name)"
+                )
             if isinstance(given, PathLike) or (
                 isinstance(given, str) and not any(c in given for c in "{;\n")
             ):
                 path = Path(given)
-                sources.append(path.read_text())
+                try:
+                    sources.append(path.read_text())
+                except FileNotFoundError as e:
+                    if isinstance(given, PathLike):
+                        raise
+                    raise FileNotFoundError(
+                        f"{e}. Shader.load() read {given!r} as a file name; if this is GLSL, "
+                        "it needs a main(); if it's a file, pass Path(...)"
+                    ) from None
                 labels.append(str(path))
             else:
                 sources.append(given)

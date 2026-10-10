@@ -219,9 +219,10 @@ batch while one is active. Its draws go to the ``RAW`` batch, which shares
 ``_RAW_DRAW_UNIFORMS`` (the model-view-projection and model-view matrices,
 column-major, and the current colour) and the range. Per segment,
 ``end_frame`` writes ``projectionMatrix``, ``resolution`` (the target's
-pixels) and ``pixelRatio``. The pipeline binds the ``RAW_ATTRIBUTES`` the
-compiled program uses at their fixed locations, from the Vbo's buffers or,
-for one it lacks, a constant read per instance from ``_raw_defaults``. Kiln's
+pixels) and ``pixelRatio``, each unless the user set it or declared another type
+(``_RawProgram.filled``), and an identity ``textureMatrix``. The pipeline binds
+the ``RAW_ATTRIBUTES`` the compiled program uses at their fixed locations, from the
+Vbo's buffers or, for one it lacks, a constant read per instance from ``_raw_defaults``. Kiln's
 ``main`` wraps the user's fragment shader (``kiln_main``) to premultiply its
 straight-alpha output unless ``kiln_blend_disabled``, so every blend mode
 composes as for the built-in drawing and DISABLED writes data unchanged.
@@ -367,12 +368,16 @@ RAW_UNIFORMS = {
     "modelViewProjectionMatrix": "mat4",
     "modelViewMatrix": "mat4",
     "projectionMatrix": "mat4",
+    "textureMatrix": "mat4",
     "globalColor": "vec4",
     "resolution": "vec2",
     "pixelRatio": "float",
     "time": "float",
     "mouse": "vec2",
 }
+# The Kiln-only ones (not in oF): a user-set value, or another declared type, wins.
+RAW_USER_UNIFORMS = frozenset(("resolution", "pixelRatio", "time", "mouse"))
+_IDENTITY_4 = array("f", (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
 # The ones a raw draw record carries (Renderer2D.push_vbo), in record order.
 _RAW_DRAW_UNIFORMS = ("modelViewProjectionMatrix", "modelViewMatrix", "globalColor")
 # Before a raw stage that declares sampler2Ds: the lookups, reading texels as stored.
@@ -380,9 +385,16 @@ _RAW_DRAW_UNIFORMS = ("modelViewProjectionMatrix", "modelViewMatrix", "globalCol
 RAW_PRELUDE = (
     "vec4 kiln_texel(vec4 t, int premultiplied) {\n"
     "    return t;  // a raw program reads texels as stored\n"
+    "}\n"
+    "vec4 kiln_unpremultiply(vec4 t) {  // straight alpha, from an Fbo's premultiplied texel\n"
+    "    return t.a > 0.0 ? vec4(t.rgb / t.a, t.a) : vec4(0.0);\n"
     "}\n" + SAMPLING
 )
 RAW_VERTEX_PRELUDE = re.sub(r"vec4 kiln_sample\([^)]*float bias\) \{[^}]*\}\n", "", RAW_PRELUDE)
+if RAW_VERTEX_PRELUDE == RAW_PRELUDE or any(
+    name not in RAW_VERTEX_PRELUDE for name in ("kiln_texel", "kiln_unpremultiply", "kiln_fetch")
+):
+    raise ImportError("RAW_VERTEX_PRELUDE: sampling.glsl changed; update the biased-lookup regex")
 # The macros Kiln's shaders define ("kiln_kinds"); a material's code #undefs them.
 SHADER_MACROS = {**{k: int(v) for k, v in _KINDS.items()}, "RECORDS_PER_ROW": RECORDS_PER_ROW}
 
@@ -1882,8 +1894,10 @@ class Renderer2D:
                     for name, value in zip(
                         ("projectionMatrix", "resolution", "pixelRatio"), values, strict=True
                     ):
-                        if name in uniforms:
+                        if name in shader.program.filled and name not in shader.values:
                             uniforms[name].cast("f")[:] = value
+                    if "textureMatrix" in uniforms:
+                        uniforms["textureMatrix"].cast("f")[:] = _IDENTITY_4
                 k = len(names)
                 for draw in self.vbo_draws[first : first + count]:
                     for i, view in views:

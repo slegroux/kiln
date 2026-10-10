@@ -1678,8 +1678,10 @@ def test_raw_shaders_explain_unknown_attributes_and_uniforms():
         kiln.Shader(
             vertex="layout(location = 3) in vec4 position;\nvoid main() {}", fragment=RAW_FRAG
         )
-    with pytest.raises(kiln.ShaderError, match=r"line 1: time is .* float"):
-        kiln.Shader(vertex=FLAT_VERT, fragment="uniform vec3 time;\nout vec4 c;\nvoid main() {}")
+    with pytest.raises(kiln.ShaderError, match=r"line 1: globalColor is .* vec4"):
+        kiln.Shader(
+            vertex=FLAT_VERT, fragment="uniform vec3 globalColor;\nout vec4 c;\nvoid main() {}"
+        )
     with pytest.raises(kiln.ShaderError, match="no output"):
         kiln.Shader(vertex=FLAT_VERT, fragment="void main() {}")
     with pytest.raises(kiln.ShaderError, match="has no main"):
@@ -1913,3 +1915,267 @@ void main() {
     next = texelFetch(x, ivec2(gl_FragCoord.x, resolution.y - gl_FragCoord.y), 0) + 1.0;
 }
 """
+
+
+# --- Raw programs: review follow-ups (attributes, GPGPU mapping, built-ins, errors) -----
+
+# The documented locations, written out: normal at 2 and texcoord at 3.
+ATTRIBUTES_VERT = """
+in vec2 position;
+layout(location = 2) in vec3 normal;
+layout(location = 3) in vec2 texcoord;
+uniform mat4 modelViewProjectionMatrix;
+out vec3 vn;
+out vec2 vt;
+void main() {
+    vn = normal;
+    vt = texcoord;
+    gl_Position = modelViewProjectionMatrix * vec4(position, 0.0, 1.0);
+}
+"""
+ATTRIBUTES_FRAG = """
+in vec3 vn;
+in vec2 vt;
+out vec4 c;
+void main() { c = vec4(vt, vn.z * 0.5, 1.0); }
+"""
+
+
+def test_raw_texcoord_and_normal_bind_to_their_attributes_and_default_without_data():
+    quad = [(0, 0), (64, 0), (64, 64), (0, 64)]
+
+    def setup(app):
+        app.shader = kiln.Shader(vertex=ATTRIBUTES_VERT, fragment=ATTRIBUTES_FRAG)
+        app.with_uv = kiln.Vbo(
+            vertices=quad, tex_coords=[(0, 0), (1, 0), (1, 1), (0, 1)], indices=[0, 1, 2, 0, 2, 3]
+        )
+        app.without_uv = kiln.Vbo(vertices=quad, indices=[0, 1, 2, 0, 2, 3])
+
+    def draw(app):
+        with app.shader:
+            app.with_uv.draw()
+
+    def draw_without(app):
+        with app.shader:
+            app.without_uv.draw()
+
+    pixels, _ = render(draw, setup)
+    # uv (0.758, 0.258) at the centre of pixel (48, 16); the normal defaults to (0, 0, 1),
+    # so blue is 0.5.
+    assert np.abs(pixels[16, 48, :3].astype(int) - (193, 66, 128)).max() <= 1
+    pixels, _ = render(draw_without, setup)
+    assert np.abs(pixels[16, 48, :3].astype(int) - (0, 0, 127)).max() <= 1  # texcoord (0, 0)
+
+
+def test_raw_vertex_id_maps_to_texels_row_by_row_and_padding_texels_draw_nothing():
+    w, h, n = 7, 5, 30  # 35 texels, 30 particles: the last row is padded
+    vertex = """
+    uniform sampler2D state;
+    uniform mat4 modelViewProjectionMatrix;
+    void main() {
+        ivec2 size = textureSize(state, 0);
+        vec4 s = texelFetch(state, ivec2(gl_VertexID % size.x, gl_VertexID / size.x), 0);
+        gl_Position = modelViewProjectionMatrix * vec4(s.xy, 0.0, 1.0);
+        gl_PointSize = 1.0;
+    }
+    """
+    points = np.stack(np.meshgrid(np.arange(8, 56, 2), np.arange(8, 40, 4)), -1).reshape(-1, 2)[:n]
+
+    def setup(app):
+        texels = np.zeros((h * w, 4), np.float32)
+        texels[:n, :2] = points + 0.5
+        texels[n:, :2] = 60.5  # the padding texels, which no vertex reads
+        app.state = kiln.Fbo(w, h, kiln.TextureFormat.RGBA32F)
+        app.state.get_texture().load_data(texels.reshape(h, w, 4))
+        app.shader = kiln.Shader(
+            vertex=vertex, fragment="out vec4 c;\nvoid main() { c = vec4(1.0); }"
+        )
+        app.vbo = kiln.Vbo(vertices=np.zeros((n, 2)), mode=kiln.PrimitiveMode.POINTS)
+
+    def draw(app):
+        app.shader["state"] = app.state
+        with app.shader:
+            app.vbo.draw()
+
+    pixels, _ = render(draw, setup)
+    lit = {(int(x), int(y)) for y, x in np.argwhere(pixels[..., 0] > 128)}
+    assert len(lit) == n
+    assert lit == {(int(x), int(y)) for x, y in points}
+
+
+def test_raw_unpremultiply_gives_back_straight_alpha_for_an_fbo_under_alpha_blending():
+    def setup(app):
+        app.fbo = kiln.Fbo(8, 8)
+        with app.fbo:
+            kiln.set_color(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
+            kiln.draw_rectangle(0, 0, 8, 8)
+        decl = "uniform sampler2D photo; uniform vec2 resolution;"
+        uv = "gl_FragCoord.xy / resolution"
+        app.raw = flat(f"fragColor = texture(photo, {uv});", decl)
+        app.fixed = flat(f"fragColor = kiln_unpremultiply(texture(photo, {uv}));", decl)
+        app.quad = kiln.Vbo(
+            vertices=[(0, 0), (64, 0), (64, 64), (0, 64)], indices=[0, 1, 2, 0, 2, 3]
+        )
+
+    def draw(app):
+        kiln.background(255)
+        for shader, x in ((app.raw, 0), (app.fixed, 32)):
+            kiln.push_matrix()
+            kiln.translate(x, 0)
+            kiln.scale(0.5, 1)
+            with shader:
+                shader["photo"] = app.fbo
+                app.quad.draw()
+            kiln.pop_matrix()
+
+    pixels, _ = render(draw, setup)
+    assert np.abs(pixels[32, 48, :3].astype(int) - (255, 127, 127)).max() <= 1
+    assert np.abs(pixels[32, 16, :3].astype(int) - (191, 127, 127)).max() <= 1  # as stored: darker
+
+
+def test_raw_unpremultiply_is_in_the_vertex_stage_too():
+    vertex = """
+    uniform sampler2D state;
+    uniform mat4 modelViewProjectionMatrix;
+    out vec4 v;
+    void main() {
+        v = kiln_unpremultiply(texelFetch(state, ivec2(0), 0));
+        gl_Position = modelViewProjectionMatrix * vec4(32.0, 32.0, 0.0, 1.0);
+        gl_PointSize = 4.0;
+    }
+    """
+    fragment = "in vec4 v;\nout vec4 c;\nvoid main() { c = vec4(v.rgb, 1.0); }"
+
+    def setup(app):
+        app.fbo = kiln.Fbo(2, 2)
+        with app.fbo:
+            kiln.set_color(0, 0, 255, 128)
+            kiln.draw_rectangle(0, 0, 2, 2)
+        app.shader = kiln.Shader(vertex=vertex, fragment=fragment)
+        app.vbo = kiln.Vbo(vertices=[(0, 0)], mode=kiln.PrimitiveMode.POINTS)
+
+    def draw(app):
+        app.shader["state"] = app.fbo
+        with app.shader:
+            app.vbo.draw()
+
+    pixels, _ = render(draw, setup)
+    assert np.abs(pixels[32, 32, :3].astype(int) - (0, 0, 255)).max() <= 1
+
+
+def test_a_user_set_kiln_built_in_wins_and_the_ones_you_leave_alone_are_still_filled():
+    everything = flat(
+        "fragColor = vec4(time, mouse.x, resolution.x / 100.0, 1.0);",
+        "uniform float time; uniform vec2 mouse; uniform vec2 resolution;",
+    )
+    partly = flat(
+        "fragColor = vec4(time, resolution.x / 256.0, pixelRatio / 2.0, 1.0);",
+        "uniform float time; uniform vec2 resolution; uniform float pixelRatio;",
+    )
+
+    def setup(app):
+        app.vbo = kiln.Vbo(
+            vertices=[(0, 0), (64, 0), (0, 64), (64, 64)], indices=[0, 1, 2, 1, 3, 2]
+        )
+
+    def draw(app):
+        everything["time"] = 0.25
+        everything["mouse"] = (0.5, 0.0)
+        everything["resolution"] = (50.0, 10.0)
+        partly["time"] = 0.5
+        for shader in (everything, partly):
+            with shader:
+                app.vbo.draw()
+            kiln.translate(64, 0)
+
+    pixels, _ = render(draw, setup, size=(128, 64), frames=3, pixel_ratio=2)
+    # Set by the user: 0.25, 0.5 and 50 / 100. Left to Kiln: 256 pixels wide, ratio 2.
+    assert np.abs(pixels[64, 64].astype(int) - (64, 128, 128, 255)).max() <= 1
+    assert np.abs(pixels[64, 192].astype(int) - (128, 255, 255, 255)).max() <= 1
+
+
+def test_a_built_in_declared_with_another_type_is_yours_and_kiln_leaves_it_alone():
+    shader = flat("fragColor = vec4(resolution, 1.0);", "uniform vec3 resolution;")
+
+    def setup(app):
+        app.shader = shader
+        app.vbo = kiln.Vbo(
+            vertices=[(0, 0), (64, 0), (0, 64), (64, 64)], indices=[0, 1, 2, 1, 3, 2]
+        )
+
+    def draw(app):
+        with app.shader:
+            app.vbo.draw()
+
+    shader["resolution"] = (0.2, 0.4, 0.6)
+    pixels, _ = render(draw, setup)
+    assert np.abs(pixels[32, 32, :3].astype(int) - (51, 102, 153)).max() <= 1
+    assert shader["resolution"] == pytest.approx((0.2, 0.4, 0.6))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "modelViewProjectionMatrix",
+        "modelViewMatrix",
+        "projectionMatrix",
+        "textureMatrix",
+        "globalColor",
+    ],
+)
+def test_the_of_built_in_uniforms_still_refuse_user_writes_and_other_types(name):
+    types = {"globalColor": "vec4"}
+    declared = types.get(name, "mat4")
+    shader = flat("fragColor = vec4(1.0);", f"uniform {declared} {name};")
+    with pytest.raises(ValueError, match=f"{name} is set by Kiln"):
+        shader[name] = np.eye(4) if declared == "mat4" else (1, 1, 1, 1)
+    wrong = "float"
+    with pytest.raises(kiln.ShaderError, match=f"line 1: {name} is .* {declared}"):
+        flat("fragColor = vec4(1.0);", f"uniform {wrong} {name};")
+
+
+def test_raw_texture_matrix_is_identity():
+    shader = flat(
+        "fragColor = vec4(textureMatrix[0][0], textureMatrix[1][1], textureMatrix[3][0],"
+        " textureMatrix[3][3]);",
+        "uniform mat4 textureMatrix;",
+    )
+
+    def setup(app):
+        app.shader = shader
+        app.vbo = kiln.Vbo(
+            vertices=[(0, 0), (64, 0), (0, 64), (64, 64)], indices=[0, 1, 2, 1, 3, 2]
+        )
+
+    def draw(app):
+        with app.shader:
+            app.vbo.draw()
+
+    pixels, _ = render(draw, setup)
+    assert pixels[32, 32].tolist() == [255, 255, 0, 255]
+
+
+def test_raw_load_refuses_an_empty_string_and_hints_at_a_misread_path():
+    with pytest.raises(ValueError, match="empty"):
+        kiln.Shader(vertex="", fragment=RAW_FRAG)
+    with pytest.raises(FileNotFoundError, match=r"if this is GLSL, it needs a main\(\)") as caught:
+        kiln.Shader(vertex="gl_Position = vec4(0.0)", fragment=RAW_FRAG)
+    assert "pass Path(...)" in str(caught.value)
+
+
+def test_a_failed_old_style_shader_says_kiln_compiles_as_330_core():
+    old = "#version 120\nattribute vec4 position;\nvoid main() { gl_Position = position; }\n"
+    newer = "#version 330 core\nattribute vec4 position;\nvoid main() { gl_Position = position; }\n"
+    errors = {}
+
+    def setup(app):
+        for name, vertex in (("old", old), ("new", newer), ("none", newer.split("\n", 1)[1])):
+            with pytest.raises(kiln.ShaderError) as caught:
+                kiln.Shader(vertex=vertex, fragment=RAW_FRAG)
+            errors[name] = str(caught.value)
+
+    render(lambda app: None, setup)
+    assert "compiles as #version 330 core" in errors["old"]
+    assert "`in`/`out`" in errors["old"] and "attribute" in errors["old"]
+    assert "compiles as #version 330 core" not in errors["new"]
+    assert "compiles as #version 330 core" not in errors["none"]

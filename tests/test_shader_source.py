@@ -92,3 +92,12 @@ def test_the_reserved_names_come_from_kilns_shaders():
     assert "kiln_sample" in names and "Material" in names
     assert "shade" not in names  # the material's own
     assert not any(n.startswith("KIND_") for n in names)  # undefined for materials
+
+
+def test_the_raw_vertex_prelude_drops_the_biased_lookup_and_keeps_the_helpers():
+    from kiln.graphics.renderer import RAW_PRELUDE, RAW_VERTEX_PRELUDE
+
+    assert RAW_VERTEX_PRELUDE != RAW_PRELUDE
+    for name in ("kiln_texel", "kiln_unpremultiply", "kiln_sample_lod", "kiln_fetch"):
+        assert name in RAW_VERTEX_PRELUDE
+    assert "float bias" in RAW_PRELUDE and "float bias" not in RAW_VERTEX_PRELUDE
