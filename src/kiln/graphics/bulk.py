@@ -127,7 +127,7 @@ def draw_circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = Non
     xy = _points("xy", xy)
     n = len(xy)
     rad = _per_shape("radius", radius, n, allow_pairs=False)
-    col = _colors(color, n, _state.renderer.style.color)
+    col = _colors(color, n, _state.renderer.style._rgba)
     block = _block(n, KIND_CIRCLE, _stroke(), col)
     block[:, 6:8] = xy
     block[:, 8] = rad[:, 0]
@@ -156,7 +156,7 @@ def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None
     xy = _points("xy", xy)
     n = len(xy)
     half = _per_shape("size", size, n, allow_pairs=True) * 0.5
-    col = _colors(color, n, _state.renderer.style.color)
+    col = _colors(color, n, _state.renderer.style._rgba)
     block = _block(n, KIND_ELLIPSE, _stroke(), col)
     block[:, 6:8] = xy
     block[:, 8:10] = half  # a single column broadcasts to rx and ry
@@ -187,7 +187,7 @@ def draw_rectangles(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = No
     wh = _per_shape("size", size, n, allow_pairs=True)
     half = wh * 0.5
     r = _state.renderer
-    col = _colors(color, n, r.style.color)
+    col = _colors(color, n, r.style._rgba)
     block = _block(n, KIND_RECT, _stroke(), col)
     block[:, 6:8] = xy if r.style.rect_mode == RectMode.CENTER else xy + half
     block[:, 8:10] = half
@@ -214,7 +214,7 @@ def draw_lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> 
     n = len(p1)
     p2 = _points("p2", p2, n)
     r = _state.renderer
-    col = _colors(color, n, r.style.color)
+    col = _colors(color, n, r.style._rgba)
     block = _block(n, KIND_LINE, r.style.line_width, col)
     block[:, 6:8] = p1
     block[:, 8:10] = p2

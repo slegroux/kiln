@@ -215,7 +215,7 @@ def test_underflow_is_ignored_with_one_warning_like_of():
     with pytest.warns(RuntimeWarning, match="without a matching push_matrix") as caught:
         render_frames(A(), frames=3, size=(32, 32))
     assert len(caught) == 1  # once per window, not per call or per frame
-    assert seen == [((1.0, 0.0, 0.0, 1.0, 5.0, 6.0), (1.0, 0.0, 0.0, 1.0))] * 3
+    assert seen == [((1.0, 0.0, 0.0, 1.0, 5.0, 6.0), (255, 0, 0, 255))] * 3
 
 
 def test_pop_style_underflow_warns_too():
@@ -266,8 +266,7 @@ def test_pop_style_restores_colour_fill_width_blend():
         seen.append((s.color, s.fill, s.line_width, s.blend_mode))
 
     render(draw)
-    color = tuple(c / 255 for c in (10, 20, 30, 40))
-    assert seen == [(pytest.approx(color), False, 3.0, kiln.BlendMode.SCREEN)]
+    assert seen == [((10, 20, 30, 40), False, 3.0, kiln.BlendMode.SCREEN)]
 
 
 def test_pop_style_restores_colour_in_pixels():
@@ -307,8 +306,14 @@ def test_pop_style_breaks_blend_segment():
 def test_style_copy_copies_every_field():
     import dataclasses
 
-    sentinels = {f.name: object() for f in dataclasses.fields(kiln.Style)}
-    copied = kiln.Style(**sentinels).copy()
+    fields = dataclasses.fields(kiln.Style)
+    sentinels = {f.name: object() for f in fields if f.init}
+    style = kiln.Style(**sentinels)
+    for f in fields:
+        if not f.init:  # private caches such as _rgba
+            sentinels[f.name] = object()
+            setattr(style, f.name, sentinels[f.name])
+    copied = style.copy()
     for name, value in sentinels.items():
         assert getattr(copied, name) is value, name
 
@@ -329,6 +334,59 @@ def test_set_style_coerces_plain_int_modes():
     assert seen == [(kiln.RectMode.CENTER, kiln.BlendMode.ADD)]
     assert type(seen[0][0]) is kiln.RectMode and type(seen[0][1]) is kiln.BlendMode
     assert px(img, 56, 56) == RED  # read as CENTER: the rect spans 54..74
+
+
+def test_style_color_is_0_255_like_set_color():
+    seen = []
+
+    def draw():
+        kiln.set_color(128, 0, 0)
+        seen.append(kiln.get_style().color)
+        kiln.draw_rectangle(0, 0, 64, 128)
+        st = kiln.get_style()
+        st.color = kiln.Color(0, 128, 0)  # a Color works, alpha defaults to 255
+        kiln.set_style(st)
+        seen.append(kiln.get_style().color)
+        kiln.draw_rectangle(64, 0, 64, 128)
+
+    img = render(draw)
+    assert seen == [(128, 0, 0, 255), (0, 128, 0, 255)]
+    assert px(img, 30, 64) == (128, 0, 0)  # dark red, not 128 / 255 read as 0-1
+    assert px(img, 90, 64) == (0, 128, 0)
+
+
+def test_set_style_clamps_and_coerces_like_the_setters():
+    seen = []
+
+    def draw():
+        st = kiln.get_style()
+        st.line_width = -3
+        st.curve_resolution = 0
+        st.poly_mode = 1
+        st.color = (10, 20, 30)
+        kiln.set_style(st)
+        seen.append(kiln.get_style())
+        st.blend_mode = 99
+        with pytest.raises(ValueError):
+            kiln.set_style(st)
+
+    render(draw)
+    st = seen[0]
+    assert (st.line_width, st.curve_resolution) == (0.0, 1)
+    assert type(st.poly_mode) is kiln.PolyWindingMode and st.poly_mode == 1
+    assert st.color == (10, 20, 30, 255)
+
+
+def test_negative_style_line_width_does_not_fill_an_outline():
+    def draw():
+        kiln.set_color(*RED)
+        kiln.no_fill()
+        st = kiln.get_style()
+        st.line_width = -1  # the record's fill marker, if it got through
+        kiln.set_style(st)
+        kiln.draw_rectangle(32, 32, 64, 64)
+
+    assert px(render(draw), 64, 64) == (0, 0, 0)
 
 
 def test_rect_mode_compares_by_value():
@@ -359,8 +417,7 @@ def test_style_persists_across_frames_like_of():
             seen.append((s.rect_mode, s.color, s.fill, s.line_width, s.blend_mode))
 
     render_frames(A(), frames=2, size=(32, 32))
-    color = tuple(c / 255 for c in (1, 2, 3, 4))
-    expected = (kiln.RectMode.CENTER, pytest.approx(color), False, 7.0, kiln.BlendMode.SCREEN)
+    expected = (kiln.RectMode.CENTER, (1, 2, 3, 4), False, 7.0, kiln.BlendMode.SCREEN)
     assert seen == [expected, expected]
 
 
@@ -369,15 +426,15 @@ def test_set_style_applies_a_copy():
 
     def draw():
         s = kiln.get_style()
-        s.color = (1.0, 0.0, 0.0, 1.0)
-        assert kiln.get_style().color == (1.0, 1.0, 1.0, 1.0)
+        s.color = (255, 0, 0, 255)
+        assert kiln.get_style().color == (255, 255, 255, 255)
         s.blend_mode = kiln.BlendMode.ADD
         kiln.set_style(s)
-        s.color = (0.0, 0.0, 0.0, 1.0)  # later edits do not leak in
+        s.color = (0, 0, 0, 255)  # later edits do not leak in
         seen.append(kiln.get_style())
 
     render(draw)
-    assert seen[0].color == (1.0, 0.0, 0.0, 1.0) and seen[0].blend_mode == kiln.BlendMode.ADD
+    assert seen[0].color == (255, 0, 0, 255) and seen[0].blend_mode == kiln.BlendMode.ADD
 
 
 def test_set_style_breaks_blend_segment():
@@ -388,7 +445,7 @@ def test_set_style_breaks_blend_segment():
         kiln.set_style(s)
         kiln.draw_circle(64, 64, 20)
         kiln.draw_circle(64, 64, 20)
-        kiln.set_style(kiln.Style(color=(100 / 255, 0.0, 0.0, 1.0)))
+        kiln.set_style(kiln.Style(color=(100, 0, 0, 255)))
         kiln.draw_circle(64, 64, 8)
 
     img = render(draw)

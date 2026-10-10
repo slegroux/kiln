@@ -14,7 +14,8 @@ The SDF instance batch is an ``array('f')`` of 20-float records, one per shape:
 - ``m00 m01 m10 m11 tx ty``: the 2x3 matrix that maps shape-local coordinates
   to window points, ``world = (m00 x + m01 y + tx, m10 x + m11 y + ty)``.
 - ``g0..g7``: the shape's geometry in local coordinates, per kind (table below).
-- ``r g b a``: the colour, straight (not premultiplied) alpha, in [0, 1].
+- ``r g b a``: the colour, straight (not premultiplied) alpha, in [0, 1]
+  (the style's private ``_rgba``; the public ``Style.color`` is 0-255).
 - ``kind``: one of the ``KIND_*`` values; it selects the bounding quad in
   ``sdf.vert`` and the signed distance function in ``sdf.frag``.
 - ``stroke_w``: ``-1`` fills the shape (``STROKE_FILL``); a value ``>= 0``
@@ -230,7 +231,8 @@ class Renderer2D:
         bg_color: Background colour as four floats in [0, 1].
         background_auto: Clear to ``bg_color`` at the start of every frame.
         style: The current style. Change its blend mode only through
-            ``set_blend_mode`` or ``restore_style``.
+            ``set_blend_mode`` or ``restore_style``, and its colour only
+            together with its ``_rgba`` (``set_color`` does both).
         matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
         matrix_stack: Matrices saved by push_matrix and not yet popped.
         style_stack: Styles saved by push_style and not yet popped.
@@ -455,7 +457,8 @@ class Renderer2D:
         """Makes ``style`` current, starting a new segment if the blend mode changes.
 
         Args:
-            style: The style to restore, typically one saved by push_style.
+            style: The style to restore, typically one saved by push_style. Its
+                ``_rgba`` must match its ``color`` (``set_style`` makes sure).
         """
         if style.blend_mode != self.style.blend_mode:
             self.open_batch = None

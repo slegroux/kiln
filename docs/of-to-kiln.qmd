@@ -381,8 +381,8 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **Blending.** The six blend modes use oF's formulas, and match oF on opaque, fully
   covered pixels. On anti-aliased edges `MULTIPLY` and `SCREEN` weight the source by the
   pixel's coverage, so shapes leave no halo.
-- **Colours.** Values are 0-255 and are not clamped. `get_style().color` is a tuple of
-  four floats in 0-1.
+- **Colours.** Values are 0-255 everywhere, `get_style().color` included (a tuple of
+  four numbers), and are not clamped.
 - **Scalars only.** Draw functions take numbers, not `glm::vec`, `ofPoint` or
   `ofRectangle`. Rounded corners have their own function (`draw_rect_rounded_corners`).
 

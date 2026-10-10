@@ -1,6 +1,6 @@
 """Drawing style: colour, fill, line width, blend mode and custom-shape settings."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import IntEnum
 
 
@@ -83,7 +83,8 @@ class Style:
     restore every field (through ``copy``).
 
     Attributes:
-        color: Draw colour as four floats in [0, 1] (r, g, b, a), not clamped.
+        color: Draw colour as four numbers in 0-255 (r, g, b, a), like
+            ``set_color``, not clamped.
         fill: Fill shapes when True, stroke their outlines when False.
         line_width: Stroke width in points (>= 0) on screen, whatever the
             current transform.
@@ -95,13 +96,18 @@ class Style:
         curve_resolution: Points per curve_vertex stretch and per bezier (>= 1).
     """
 
-    color: tuple[float, float, float, float] = (1.0, 1.0, 1.0, 1.0)
+    color: tuple[float, float, float, float] = (255, 255, 255, 255)
     fill: bool = True
     line_width: float = 1.0
     rect_mode: RectMode = RectMode.CORNER
     blend_mode: BlendMode = BlendMode.ALPHA
     poly_mode: PolyWindingMode = PolyWindingMode.ODD
     curve_resolution: int = 20
+    # ``color`` as four floats in [0, 1], the form the draw records hold, kept
+    # by set_color and set_style so the hot path never converts from 0-255.
+    _rgba: tuple[float, float, float, float] = field(
+        default=(1.0, 1.0, 1.0, 1.0), init=False, repr=False, compare=False
+    )
 
     def copy(self) -> "Style":
         """Returns an independent copy with every field.
@@ -110,7 +116,7 @@ class Style:
         (dataclasses.replace is ~5x slower). A new field must be added here;
         tests/test_transform_render.py checks that every field is copied.
         """
-        return Style(
+        style = Style(
             self.color,
             self.fill,
             self.line_width,
@@ -119,3 +125,5 @@ class Style:
             self.poly_mode,
             self.curve_resolution,
         )
+        style._rgba = self._rgba
+        return style

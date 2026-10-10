@@ -94,12 +94,12 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
             if wx - wx == 0.0 and wy - wy == 0.0:  # false for NaN and infinities
                 world.append([wx, wy])
         if s.fill:
-            block = tessellate.fill_points(world, s.poly_mode, fringe, s.color)
+            block = tessellate.fill_points(world, s.poly_mode, fringe, s._rgba)
         elif s.poly_mode == PolyWindingMode.ODD:
-            block = tessellate.stroke_points(world, closed, s.line_width, fringe, s.color)
+            block = tessellate.stroke_points(world, closed, s.line_width, fringe, s._rgba)
         else:
             paths = tessellate.outline([(np.array(world).reshape(-1, 2), closed)], s.poly_mode)
-            block = tessellate.stroke(paths, s.line_width, fringe, s.color) if paths else None
+            block = tessellate.stroke(paths, s.line_width, fringe, s._rgba) if paths else None
     else:
         flat = np.array([v for pts, _ in contours for v in pts]) if len(contours) > 1 else None
         local = (np.array(contours[0][0]) if flat is None else flat).reshape(-1, 2)
@@ -111,12 +111,12 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
         world = local @ np.array(((m00, m10), (m01, m11))) + (tx, ty)
         parts = [world] if len(contours) == 1 else np.split(world, np.cumsum(counts)[:-1])
         if s.fill:
-            block = tessellate.fill(parts, s.poly_mode, fringe, s.color)
+            block = tessellate.fill(parts, s.poly_mode, fringe, s._rgba)
         else:
             paths = list(zip(parts, [c for _, c in contours], strict=True))
             if s.poly_mode != PolyWindingMode.ODD:
                 paths = tessellate.outline(paths, s.poly_mode)
-            block = tessellate.stroke(paths, s.line_width, fringe, s.color) if paths else None
+            block = tessellate.stroke(paths, s.line_width, fringe, s._rgba) if paths else None
     if block is not None:
         if r.open_batch != MESH:
             r.open_segment(MESH)

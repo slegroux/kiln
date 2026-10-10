@@ -115,7 +115,8 @@ def test_highlight_keeps_current_colour():
     def draw():
         kiln.set_color(10, 20, 30)
         kiln.draw_bitmap_string_highlight("x", 4, 20)
-        assert _state.renderer.style.color == (10 / 255, 20 / 255, 30 / 255, 1.0)
+        assert _state.renderer.style.color == (10, 20, 30, 255)
+        assert _state.renderer.style._rgba == (10 / 255, 20 / 255, 30 / 255, 1.0)
 
     render(draw)
 

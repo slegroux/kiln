@@ -37,9 +37,21 @@ from kiln.graphics.shape import (
     vertex,
     vertices,
 )
-from kiln.graphics.style import BlendMode, RectMode, Style
+from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 
 _INV255 = 1.0 / 255.0
+
+
+def _color255(r, g, a) -> tuple[float, float, float, float]:
+    """``set_color``'s colour as four 0-255 numbers, for every form but (r, g, b[, a]).
+
+    Accepts (gray), (gray, alpha), or an iterable (r, g, b[, a]) as ``r`` with
+    an optional alpha override in ``g``.
+    """
+    if hasattr(r, "__iter__"):
+        c = tuple(r)
+        return (c[0], c[1], c[2], g if g is not None else (c[3] if len(c) > 3 else 255))
+    return (r, r, r, a if g is None else g)
 
 
 def _rgba(r, g, b, a) -> tuple[float, float, float, float]:
@@ -98,7 +110,10 @@ def set_color(
         b: Blue.
         a: Alpha, used with ``set_color(gray)`` and ``set_color(r, g, b, a)``.
     """
-    _state.renderer.style.color = _rgba(r, g, b, a)
+    c = (r, g, b, a) if b is not None else _color255(r, g, a)
+    style = _state.renderer.style
+    style.color = c
+    style._rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
 
 
 def set_hex_color(hex_color: int, a: float = 255) -> None:
@@ -108,12 +123,7 @@ def set_hex_color(hex_color: int, a: float = 255) -> None:
         hex_color: The colour as 0xRRGGBB.
         a: Alpha, 0-255. oF's version takes only the hex value and is opaque.
     """
-    _state.renderer.style.color = (
-        ((hex_color >> 16) & 255) * _INV255,
-        ((hex_color >> 8) & 255) * _INV255,
-        (hex_color & 255) * _INV255,
-        a * _INV255,
-    )
+    set_color((hex_color >> 16) & 255, (hex_color >> 8) & 255, hex_color & 255, a)
 
 
 def fill() -> None:
@@ -289,7 +299,7 @@ def draw_circle(x: float, y: float, radius: float) -> None:
             0.0,
             0.0,
             0.0,
-            *s.color,
+            *s._rgba,
             KIND_CIRCLE,
             STROKE_FILL if s.fill else s.line_width,
         )
@@ -324,7 +334,7 @@ def draw_ellipse(x: float, y: float, w: float, h: float) -> None:
             0.0,
             0.0,
             0.0,
-            *s.color,
+            *s._rgba,
             KIND_ELLIPSE,
             STROKE_FILL if s.fill else s.line_width,
         )
@@ -364,7 +374,7 @@ def draw_rectangle(x: float, y: float, w: float, h: float) -> None:
             0.0,
             0.0,
             0.0,
-            *s.color,
+            *s._rgba,
             KIND_RECT,
             STROKE_FILL if s.fill else s.line_width,
         )
@@ -406,7 +416,7 @@ def draw_rect_rounded(x: float, y: float, w: float, h: float, r: float) -> None:
             r,
             r,
             r,
-            *s.color,
+            *s._rgba,
             KIND_RECT_ROUNDED,
             STROKE_FILL if s.fill else s.line_width,
         )
@@ -460,7 +470,7 @@ def draw_rect_rounded_corners(
             top_right,
             bottom_right,
             bottom_left,
-            *s.color,
+            *s._rgba,
             KIND_RECT_ROUNDED,
             STROKE_FILL if s.fill else s.line_width,
         )
@@ -484,7 +494,7 @@ def draw_line(x1: float, y1: float, x2: float, y2: float) -> None:
         r.open_segment(SDF)
     s = r.style
     r.instances.extend(
-        (*r.matrix, x1, y1, x2, y2, 0.0, 0.0, 0.0, 0.0, *s.color, KIND_LINE, s.line_width)
+        (*r.matrix, x1, y1, x2, y2, 0.0, 0.0, 0.0, 0.0, *s._rgba, KIND_LINE, s.line_width)
     )
 
 
@@ -517,7 +527,7 @@ def draw_triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: flo
             y3,
             0.0,
             0.0,
-            *s.color,
+            *s._rgba,
             KIND_TRIANGLE,
             STROKE_FILL if s.fill else s.line_width,
         )
@@ -726,7 +736,10 @@ def load_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
 
 
 def push_style() -> None:
-    """Saves the drawing style: colour, fill, line width, blend mode. Equivalent to ofPushStyle.
+    """Saves the drawing style. Equivalent to ofPushStyle.
+
+    The style is every field of ``Style``: colour, fill, line width, rect
+    mode, blend mode, poly winding mode and curve resolution.
 
     ``pop_style`` restores it. Every push needs a pop in the same frame.
     """
@@ -760,13 +773,27 @@ def get_style() -> Style:
 def set_style(style: Style) -> None:
     """Makes ``style`` the current drawing style. Equivalent to ofSetStyle.
 
+    The style is checked as the matching setters check their arguments:
+    ``color`` may be any 0-255 colour ``set_color`` takes as one argument (a
+    ``kiln.Color`` or an (r, g, b[, a]) iterable), ``line_width`` is clamped to
+    0 or more and ``curve_resolution`` to 1 or more, as ``set_line_width`` and
+    ``set_curve_resolution`` do, and a plain int ``rect_mode``, ``blend_mode``
+    or ``poly_mode`` becomes its enum member.
+
     Args:
-        style: A ``Style``, typically from ``get_style``. It is copied, and a
-            plain int ``rect_mode`` or ``blend_mode`` becomes its enum member.
+        style: A ``Style``, typically from ``get_style``. It is copied.
+
+    Raises:
+        ValueError: A mode is not a member of its enum.
     """
     s = style.copy()
+    c = s.color = _color255(s.color, None, 255)
+    s._rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    s.line_width = max(float(s.line_width), 0.0)
+    s.curve_resolution = max(int(s.curve_resolution), 1)
     s.rect_mode = RectMode(s.rect_mode)
     s.blend_mode = BlendMode(s.blend_mode)
+    s.poly_mode = PolyWindingMode(s.poly_mode)
     _state.renderer.restore_style(s)
 
 
@@ -816,9 +843,8 @@ def draw_bitmap_string(text: object, x: float, y: float, scale: float = 1.0) -> 
     r = _state.renderer
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    s = r.style
     m = r.matrix
-    c = s.color
+    c = r.style._rgba
     sx = x = float(int(x))
     sy = float(int(y)) - _FONT_SIZE * scale
     step = _FONT_SIZE * scale
@@ -887,7 +913,7 @@ def draw_bitmap_string_highlight(
     height = int(len(lines) * _LINE_HEIGHT * scale - 1)
     width = longest * _FONT_SIZE * scale
     r = _state.renderer
-    saved = r.style.color
+    saved = r.style.color, r.style._rgba
     x = float(int(x))
     y = float(int(y))
     bg = tuple(background)
@@ -908,14 +934,14 @@ def draw_bitmap_string_highlight(
             0.0,
             0.0,
             0.0,
-            *r.style.color,
+            *r.style._rgba,
             KIND_RECT,
             STROKE_FILL,
         )
     )
     set_color(fg)
     draw_bitmap_string(text, x, y, scale)
-    r.style.color = saved
+    r.style.color, r.style._rgba = saved
 
 
 # --- end bitmap text -----------------------------------------------------------
