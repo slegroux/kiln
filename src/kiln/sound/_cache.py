@@ -13,18 +13,27 @@ cannot be written.
 from pathlib import Path
 
 import numba
-from numba.core.caching import FunctionCache
 
 from kiln.sound._shared import LAYOUT_ID
 
 STAMP_NAME = "kiln_sound.stamp"
 
 
+def _cache_folder() -> Path:
+    """Numba's cache folder for this package (Numba picks one per source folder).
+
+    Uses a private Numba API, imported here so that a release which moves it
+    only disables the cleanup instead of breaking ``import kiln.sound``.
+    """
+    from numba.core.caching import FunctionCache
+
+    return Path(FunctionCache(clear_stale).cache_path)
+
+
 def clear_stale() -> None:
     """Deletes kiln.sound's cached compiled code if it was built from other sources."""
     try:
-        # Numba picks the cache folder per source folder, so this file's is the package's.
-        folder = Path(FunctionCache(clear_stale).cache_path)
+        folder = _cache_folder()
         stamp = folder / STAMP_NAME
         current = f"{LAYOUT_ID:.0f} numba {numba.__version__}"
         if stamp.is_file() and stamp.read_text() == current:
@@ -33,5 +42,5 @@ def clear_stale() -> None:
             path.unlink(missing_ok=True)
         folder.mkdir(parents=True, exist_ok=True)
         stamp.write_text(current)
-    except OSError:
-        pass  # a read-only cache: the stamp in the block still refuses stale code
+    except Exception:  # noqa: BLE001 - best effort; the stamp in the block is the guarantee
+        pass  # read-only cache or a changed Numba internal: the stamp still refuses stale code
