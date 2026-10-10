@@ -65,8 +65,8 @@ ends go through the matrix in ``sdf.vert`` and it is built in window points.
 Records reach the GPU through a texture, not a vertex buffer: ``end_frame``
 uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
 (20 floats) per record and ``RECORDS_PER_ROW`` records per row, and
-``sdf.vert`` reads record ``gl_InstanceID + u_base`` with ``texelFetch``. Each
-segment sets ``u_base`` to its first record, so no buffer is rewritten between
+``sdf.vert`` reads record ``gl_InstanceID + kiln_base`` with ``texelFetch``. Each
+segment sets ``kiln_base`` to its first record, so no buffer is rewritten between
 draws (GL 4.1 has no base instance, and rewriting a buffer that an earlier draw
 in the same frame still reads stalls the GPU on macOS). A mid-frame flush
 (``load_data`` or ``release`` of a drawn texture, ``clear_alpha``) uploads only
@@ -109,7 +109,7 @@ per frame:
   sampling to ``[half a texel, (u_max, v_max)]``: that is exactly
   ``clamp_to_edge`` for the pixels, whatever the pooled image's size.
 
-``tex.vert`` builds the quad from the record (``u_base`` + ``gl_InstanceID``,
+``tex.vert`` builds the quad from the record (``kiln_base`` + ``gl_InstanceID``,
 as ``sdf.vert`` does), grown by one pixel on screen, and ``tex.frag`` outputs
 ``texel * tint`` times the quad's analytic edge coverage, premultiplied: a
 quad drawn on whole pixels covers its pixels exactly (coverage 1 inside, 0
@@ -121,11 +121,11 @@ ones, and are keyed by the texture's ``TextureSlot``.
 An Fbo's pixels are premultiplied (blending stores colour times alpha), where
 an image's are straight, so a ``TextureSlot`` carries a ``premultiplied``
 flag: ``Fbo.allocate`` sets it, ``TexturePool.acquire`` clears it. The records
-are full, so TEX pipelines take it as the ``u_premultiplied`` uniform, which
-``end_frame`` sets from the segment's slot before each draw (as ``u_base``),
+are full, so TEX pipelines take it as the ``kiln_premultiplied`` uniform, which
+``end_frame`` sets from the segment's slot before each draw (as ``kiln_base``),
 and ``tex.frag`` turns such a texel back to straight alpha before tinting.
 The slot's ``bottom_up`` flag (an Fbo's rows) reaches materials the same way,
-as ``u_bottom_up``, so Material.uv runs top-down on every texture.
+as ``kiln_bottom_up``, so Material.uv runs top-down on every texture.
 Under ``BlendMode.DISABLED`` texels are copied as they are, premultiplied or
 not, so a pass that writes data with DISABLED reads it back unchanged.
 
@@ -220,7 +220,7 @@ the template, is the shader's. Material uv per batch: the shape's local
 bounding box (SDF; lines run along and across), the texture's pixels (TEX),
 the mesh's texture coordinates over the bound texture's pixels (TMESH; 0
 untextured), 0 (MESH, which has no texture coordinates). Inside an Fbo a
-material's ``u_size`` and ``u_pixel_ratio`` are the Fbo's (its size in
+material's ``kiln_size`` and ``kiln_pixel_ratio`` are the Fbo's (its size in
 pixels, 1), so Material.position and resolution are in its pixels. A
 material's samplers honour an Fbo texture's premultiplied colour and
 orientation as the built-in shaders do (``kiln_premultiplied_*`` and the
@@ -285,7 +285,7 @@ Offscreen targets (Fbo)
 to identity and the style saved, and ``end_target`` restores all three. A
 segment's ``target`` is the Fbo's ``TextureSlot``, an exact-size pooled image,
 so the builders draw into that image with its own viewport and a projection
-of its size in pixels (``u_size`` = the Fbo's size, ``u_pixel_ratio`` = 1).
+of its size in pixels (``kiln_size`` = the Fbo's size, ``kiln_pixel_ratio`` = 1).
 Fbo pixels are stored bottom row first, as GL renders them, so an Fbo's
 texture is drawn with flipped texture coordinates and read back flipped.
 
@@ -756,7 +756,7 @@ class VboBinding:
 _VBO_STRIDE = {"vertices": 12, "colors": 4, "tex_coords": 8, "normals": 12, "indices": 4}
 _VBO_FORMAT = {"vertices": "3f", "colors": "4nu1", "tex_coords": "2f", "normals": "3f"}
 # The uniforms vbo.vert reads; a Vbo draw record carries their values (Renderer2D.push_vbo).
-_VBO_UNIFORMS = ("u_matrix", "u_xf", "u_color", "u_uv", "u_tex")
+_VBO_UNIFORMS = ("kiln_matrix", "kiln_xf", "kiln_color", "kiln_uv", "kiln_tex")
 _VBO_TOPOLOGY = (
     "triangles",
     "triangle_strip",
@@ -1212,10 +1212,10 @@ class Renderer2D:
                 continue  # an offscreen target keeps its own size
             pipeline.viewport = viewport
             uniforms = pipeline.uniforms or {}
-            if "u_size" in uniforms:
-                uniforms["u_size"].cast("f")[:] = array("f", self.size)
-            if "u_pixel_ratio" in uniforms:
-                uniforms["u_pixel_ratio"].cast("f")[0] = ratio
+            if "kiln_size" in uniforms:
+                uniforms["kiln_size"].cast("f")[:] = array("f", self.size)
+            if "kiln_pixel_ratio" in uniforms:
+                uniforms["kiln_pixel_ratio"].cast("f")[0] = ratio
 
     # --- Pipeline builders (see PipelineCache) -----------------------------------
 
@@ -1233,7 +1233,7 @@ class Renderer2D:
         return {"blend": _BLEND[blend], "framebuffer": [image], "viewport": viewport}
 
     def _projection(self, target=None) -> tuple:
-        """Returns ``(u_size, u_pixel_ratio)`` for ``target``.
+        """Returns ``(kiln_size, kiln_pixel_ratio)`` for ``target``.
 
         The window projects its size in points (pixels per point: the pixel
         ratio); an Fbo projects its own size in pixels, one pixel per unit.
@@ -1274,8 +1274,8 @@ class Renderer2D:
                 fragment_shader=self._sdf_frag,
                 includes=self._includes,
                 layout=[
-                    {"name": "u_records", "binding": 0},
-                    {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
+                    {"name": "kiln_records", "binding": 0},
+                    {"name": "kiln_atlas", "binding": 1},  # glyph kind (item 10)
                 ],
                 resources=[
                     self._records_sampler(self._placeholder),
@@ -1293,11 +1293,11 @@ class Renderer2D:
         ]
         size, ratio = self._projection(target)
         kwargs["uniforms"] = {
-            "u_size": size,
+            "kiln_size": size,
             # Strokes are measured in pixels in sdf.frag: points times this ratio.
-            "u_pixel_ratio": ratio,
-            "u_base": 0,
-            "u_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_pixel_ratio": ratio,
+            "kiln_base": 0,
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
         }
         self._material_settings(SDF, shader, kwargs, target)
         # The template's compiled program is reused (~55 us vs ~370 us per pipeline).
@@ -1318,8 +1318,8 @@ class Renderer2D:
             )
         kwargs = self._target_settings(blend, target)
         kwargs["uniforms"] = {
-            "u_size": self._projection(target)[0],
-            "u_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_size": self._projection(target)[0],
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
         self._material_settings(MESH, shader, kwargs, target)
@@ -1333,7 +1333,10 @@ class Renderer2D:
                 vertex_shader=self._tex_vert,
                 fragment_shader=self._tex_frag,
                 includes=self._includes,
-                layout=[{"name": "u_records", "binding": 0}, {"name": "u_texture", "binding": 1}],
+                layout=[
+                    {"name": "kiln_records", "binding": 0},
+                    {"name": "kiln_texture", "binding": 1},
+                ],
                 resources=[
                     self._records_sampler(self._placeholder),
                     {"type": "sampler", "binding": 1, "image": self._placeholder},
@@ -1349,16 +1352,16 @@ class Renderer2D:
         ]
         size, ratio = self._projection(target)
         kwargs["uniforms"] = {
-            "u_size": size,
+            "kiln_size": size,
             # The anti-aliased edge is measured in pixels: points times this ratio.
-            "u_pixel_ratio": ratio,
-            "u_base": 0,
-            "u_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_pixel_ratio": ratio,
+            "kiln_base": 0,
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
             # Set again before every draw (end_frame): the slot may change hands.
-            "u_premultiplied": int(slot.premultiplied),
+            "kiln_premultiplied": int(slot.premultiplied),
         }
         if shader is not None:  # Material.uv only: the built-in program drops it
-            kwargs["uniforms"]["u_bottom_up"] = int(slot.bottom_up)
+            kwargs["uniforms"]["kiln_bottom_up"] = int(slot.bottom_up)
         self._material_settings(TEX, shader, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
 
@@ -1373,7 +1376,7 @@ class Renderer2D:
                 vertex_shader=self._tmesh_vert,
                 fragment_shader=self._tmesh_frag,
                 includes=self._includes,
-                layout=[{"name": "u_texture", "binding": 0}],
+                layout=[{"name": "kiln_texture", "binding": 0}],
                 resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
                 topology="triangles",
                 vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3, 4),
@@ -1383,8 +1386,8 @@ class Renderer2D:
         sampler = {"image": self._white} if slot is None else {"image": slot.image, **slot.sampler}
         kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
         kwargs["uniforms"] = {
-            "u_size": self._projection(target)[0],
-            "u_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_size": self._projection(target)[0],
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3, 4)
         self._material_settings(TMESH, shader, kwargs, target)
@@ -1400,7 +1403,7 @@ class Renderer2D:
                 vertex_shader=self._vbo_vert,
                 fragment_shader=self._tmesh_frag,
                 includes=self._includes,
-                layout=[{"name": "u_texture", "binding": 0}],
+                layout=[{"name": "kiln_texture", "binding": 0}],
                 resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
                 topology="triangles",
                 vertex_buffers=[
@@ -1416,13 +1419,13 @@ class Renderer2D:
         sampler = {"image": self._white} if slot is None else {"image": slot.image, **slot.sampler}
         kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
         kwargs["uniforms"] = {
-            "u_size": self._projection(target)[0],
-            "u_blend_disabled": int(blend == BlendMode.DISABLED),
-            "u_matrix": (1.0, 0.0, 0.0, 1.0),
-            "u_xf": (0.0, 0.0, 0.0, 0.0),
-            "u_color": (1.0, 1.0, 1.0, 1.0),
-            "u_uv": (1.0, 1.0, 0.0, 0.0),
-            "u_tex": (1.0, 1.0, 0.0, 1.0),
+            "kiln_size": self._projection(target)[0],
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_matrix": (1.0, 0.0, 0.0, 1.0),
+            "kiln_xf": (0.0, 0.0, 0.0, 0.0),
+            "kiln_color": (1.0, 1.0, 1.0, 1.0),
+            "kiln_uv": (1.0, 1.0, 0.0, 0.0),
+            "kiln_tex": (1.0, 1.0, 0.0, 1.0),
         }
         vertex_buffers = zengl.bind(buffer("vertices"), "3f", 0)
         # An attribute the Vbo lacks reads one default value, through a buffer stepped per
@@ -1546,13 +1549,13 @@ class Renderer2D:
             # Every uniform the pipelines may set, and every texture.
             candidates = dict.fromkeys(
                 (
-                    "u_size",
-                    "u_pixel_ratio",
-                    "u_base",
-                    "u_blend_disabled",
-                    "u_premultiplied",
-                    "u_bottom_up",
-                    *_VBO_UNIFORMS,
+                    "kiln_size",
+                    "kiln_pixel_ratio",
+                    "kiln_base",
+                    "kiln_blend_disabled",
+                    "kiln_premultiplied",
+                    "kiln_bottom_up",
+                    *(_VBO_UNIFORMS if kind == VBO else ()),
                     *program.uniform_names,
                 )
             )
@@ -1604,13 +1607,13 @@ class Renderer2D:
         A no-op for the built-in material (``state`` None). The uniforms are
         the ones the program uses (see ``_compile``); ShaderState.apply
         writes their values before each of the pipeline's draws.
-        ``u_pixel_ratio`` (Material.position) is ``target``'s: 1 in an Fbo.
+        ``kiln_pixel_ratio`` (Material.position) is ``target``'s: 1 in an Fbo.
         """
         if state is None:
             return
         active, active_samplers = state.program.active[kind]
         given = kwargs["uniforms"]
-        given.setdefault("u_pixel_ratio", self._projection(target)[1])
+        given.setdefault("kiln_pixel_ratio", self._projection(target)[1])
         kwargs["uniforms"] = {name: given.get(name) for name in active}
         samplers = []
         for i, (name, slot) in enumerate(zip(state.program.samplers, state.slots, strict=True)):
@@ -2021,7 +2024,7 @@ class Renderer2D:
 
         Each batch is uploaded once (from the watermark, after a mid-frame
         flush); each segment is then one draw over its range of the batch
-        (``u_base`` and ``instance_count`` for SDF and TEX records,
+        (``kiln_base`` and ``instance_count`` for SDF and TEX records,
         ``first_vertex`` and ``vertex_count`` for mesh vertices), with the
         pipeline the cache keeps for the segment's key.
         Warns once if the frame left a push_matrix or push_style unpopped. At
@@ -2101,10 +2104,10 @@ class Renderer2D:
                 pipeline.instance_count = count
                 if batch == TEX:  # the slot's current pixels (see "Textured quads")
                     uniforms = pipeline.uniforms
-                    view = uniforms.get("u_premultiplied")  # a material may not use it
+                    view = uniforms.get("kiln_premultiplied")  # a material may not use it
                     if view is not None:
                         view.cast("i")[0] = texture.premultiplied
-                    view = uniforms.get("u_bottom_up")
+                    view = uniforms.get("kiln_bottom_up")
                     if view is not None:
                         view.cast("i")[0] = texture.bottom_up
             pipeline.render()

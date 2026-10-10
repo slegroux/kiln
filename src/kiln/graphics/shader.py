@@ -206,6 +206,13 @@ class _Source:
                 if m is None:
                     continue
                 uname, length = m.group(1), int(m.group(2) or 1)
+                if what == "material" and uname.startswith(("kiln_", "gl_")):
+                    # Kiln's own uniforms are kiln_ names: one of the user's would be
+                    # shared with (or fail to link against) a stage's built-in one.
+                    raise self._refuse(
+                        _line_of(bare, decl.start()),
+                        f"{uname}: uniform names starting kiln_ or gl_ are reserved; rename yours",
+                    )
                 if gltype == "sampler2D":
                     if m.group(2) is not None:
                         raise self._refuse(
@@ -401,8 +408,10 @@ class _Program(_Source):
 
     raw = False
     # The Vbo variant is the costliest to build and the least often used: it
-    # compiles at the first Vbo draw. The same shade() already compiled in
-    # the other kinds, so a broken material still raises at load.
+    # compiles at the first Vbo draw. It is vbo.vert with tmesh.frag, and the
+    # textured-mesh variant, which compiles at load, is tmesh.frag too, with the
+    # same vertex outputs; the vertex uniforms are kiln_ names, which a material
+    # can't declare. So whatever breaks the Vbo variant breaks that one, at load.
     kinds = tuple(kind for kind in MATERIAL_KINDS if kind != VBO)
     builtins = frozenset()
     time_name = "kiln_time"

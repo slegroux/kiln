@@ -1094,6 +1094,121 @@ def test_a_broken_material_still_raises_at_load_and_never_reaches_the_vbo_varian
     render(draw)
 
 
+# --- A material's uniform names are its own on every kind (final review H1) ----------------
+
+
+def _every_kind(app):
+    """One 8x8 square per material kind, left to right: SDF, MESH, TEX, TMESH, VBO, in red."""
+    kiln.set_color(255, 0, 0)
+    kiln.draw_rectangle(0, 0, 8, 8)
+    kiln.begin_shape()
+    kiln.vertices([(8, 0), (16, 0), (16, 8), (8, 8)])
+    kiln.end_shape()
+    app.texture.draw(16, 0, 8, 8)
+    with app.texture:
+        app.mesh.draw()
+    app.vbo.draw()
+
+
+def _every_kind_setup(source, **uniforms):
+    def setup(app):
+        app.texture = kiln.Texture()
+        app.texture.load_data(QUAD)
+        app.mesh = _quad_mesh(24, 0, 8, 8)
+        app.vbo = kiln.Vbo(
+            vertices=[(32, 0), (40, 0), (40, 8), (32, 8)], indices=[0, 1, 2, 0, 2, 3]
+        )
+        app.shader = kiln.Shader(source)
+        for name, value in uniforms.items():
+            app.shader[name] = value(app) if callable(value) else value
+
+    def draw(app):
+        with app.shader:
+            _every_kind(app)
+
+    return draw, setup
+
+
+def _assert_every_kind(pixels, rgb):
+    for x, kind in zip((4, 12, 20, 28, 36), ("SDF", "MESH", "TEX", "TMESH", "VBO"), strict=True):
+        assert np.array_equal(pixels[4, x, :3], rgb), (kind, pixels[4, x])
+
+
+# The names Kiln's own uniforms had before they became kiln_ names (final review H1).
+OLD_BUILT_IN_NAMES = [
+    ("vec3 u_color", (0, 1, 0), "vec4(u_color, 1.0)"),
+    ("vec4 u_color", (0, 1, 0, 1), "u_color"),  # the user's value, not the current colour
+    ("vec4 u_matrix", (0, 1, 0, 1), "u_matrix"),
+    ("vec2 u_xf", (0, 1), "vec4(u_xf, 0.0, 1.0)"),
+    ("vec4 u_uv", (0, 1, 0, 1), "u_uv"),
+    ("vec4 u_tex", (0, 1, 0, 1), "u_tex"),
+    ("float u_size", 1, "vec4(0.0, u_size, 0.0, 1.0)"),
+    ("float u_pixel_ratio", 1, "vec4(0.0, u_pixel_ratio, 0.0, 1.0)"),
+    ("float u_base", 1, "vec4(0.0, u_base, 0.0, 1.0)"),
+    ("float u_blend_disabled", 1, "vec4(0.0, u_blend_disabled, 0.0, 1.0)"),
+    ("float u_premultiplied", 1, "vec4(0.0, u_premultiplied, 0.0, 1.0)"),
+    ("float u_bottom_up", 1, "vec4(0.0, u_bottom_up, 0.0, 1.0)"),
+]
+
+
+@pytest.mark.parametrize(
+    ("declaration", "value", "use"),
+    OLD_BUILT_IN_NAMES,
+    ids=[case[0] for case in OLD_BUILT_IN_NAMES],
+)
+def test_a_material_uniform_named_like_a_built_in_one_is_the_users_on_every_kind(
+    declaration, value, use
+):
+    name = declaration.split()[1]
+    source = f"uniform {declaration};\nvec4 shade(Material m) {{ return {use}; }}\n"
+    pixels, _ = render(*_every_kind_setup(source, **{name: value}), size=(40, 8))
+    _assert_every_kind(pixels, [0, 255, 0])
+
+
+@pytest.mark.parametrize("name", ["u_tex", "u_texture", "u_records", "u_atlas"])
+def test_a_material_sampler_named_like_a_built_in_one_loads_and_samples_on_every_kind(name):
+    blue = np.zeros((2, 2, 4), np.uint8)
+    blue[...] = (0, 0, 255, 255)
+
+    def bound(app):
+        app.blue = kiln.Texture()
+        app.blue.load_data(blue)
+        return app.blue
+
+    source = (
+        f"uniform sampler2D {name};\nvec4 shade(Material m) {{ return texture({name}, m.uv); }}"
+    )
+    pixels, _ = render(*_every_kind_setup(source, **{name: bound}), size=(40, 8))
+    _assert_every_kind(pixels, [0, 0, 255])
+
+
+@pytest.mark.parametrize(
+    ("source", "message"),
+    [
+        ("vec4 shade(Material m) { return vec4(nope); }", "nope"),
+        ("uniform vec4 kiln_color;\nvec4 shade(Material m) { return kiln_color; }", "reserved"),
+        ("uniform sampler2D kiln_tex;\nvec4 shade(Material m) { return m.color; }", "reserved"),
+        ("uniform float a, kiln_size;\nvec4 shade(Material m) { return m.color; }", "reserved"),
+        ("vec4 out_color;\nvec4 shade(Material m) { return m.color; }", "one of Kiln's names"),
+        ("uniform vec3 v_color;\nvec4 shade(Material m) { return m.color; }", "Kiln's names"),
+    ],
+    ids=["undeclared", "kiln_ uniform", "kiln_ sampler", "kiln_ in a list", "out_color", "v_color"],
+)
+def test_a_broken_material_raises_at_load_material_and_then_draws_every_kind_with_the_old_one(
+    source, message
+):
+    red = "vec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }"
+    draw, setup = _every_kind_setup(red)
+
+    def load_then_draw(app):
+        with pytest.raises(kiln.ShaderError, match=message):
+            app.shader.load_material(source)
+        draw(app)
+
+    pixels, _ = render(load_then_draw, setup, size=(40, 8))
+    _assert_every_kind(pixels, [255, 0, 0])
+
+
 # --- Materials with meshes, wrap modes, mipmaps and Fbos (item 4 integration) ------------
 
 UV = "vec4 shade(Material m) { return vec4(m.uv, 0.0, 1.0); }"

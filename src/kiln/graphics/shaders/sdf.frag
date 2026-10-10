@@ -12,10 +12,10 @@
 
 #include "kiln_kinds"
 
-uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
-uniform float u_pixel_ratio;   // target pixels per point
-uniform vec2 u_size;           // logical viewport size in points (Material.position)
-uniform sampler2D u_atlas;     // glyph kind (item 10): 128x64 r8unorm font atlas, 16x8 glyphs
+uniform int kiln_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
+uniform float kiln_pixel_ratio;   // target pixels per point
+uniform vec2 kiln_size;           // logical viewport size in points (Material.position)
+uniform sampler2D kiln_atlas;     // glyph kind (item 10): 128x64 r8unorm font atlas, 16x8 glyphs
 
 in vec2 v_local;
 flat in vec4 v_g0;
@@ -181,7 +181,7 @@ void main() {
             if (all(greaterThanEqual(gp, vec2(0.0))) && all(lessThan(gp, vec2(8.0)))) {
                 int code = int(v_g0.z + 0.5);
                 ivec2 texel = ivec2((code % 16) * 8, (code / 16) * 8) + ivec2(gp);
-                glyph_coverage = texelFetch(u_atlas, texel, 0).r;
+                glyph_coverage = texelFetch(kiln_atlas, texel, 0).r;
             }
             break;
         }
@@ -190,7 +190,7 @@ void main() {
     // fw: how much d changes per screen pixel, so d / fw is in pixels. v_local is
     // affine on screen, so its derivatives are exact and constant per shape.
     float fw = max(length(vec2(dot(g, dFdx(v_local)), dot(g, dFdy(v_local)))), 1e-6);
-    float stroke_px = stroke_w * u_pixel_ratio;
+    float stroke_px = stroke_w * kiln_pixel_ratio;
     float coverage;
     if (kind == KIND_GLYPH) {
         coverage = glyph_coverage;  // glyph kind (item 10)
@@ -204,7 +204,7 @@ void main() {
     } else {
         coverage = clamp(0.5 - d / fw, 0.0, 1.0);
     }
-    if (u_blend_disabled != 0) {
+    if (kiln_blend_disabled != 0) {
         // Without blending, write the colour as is (glDisable(GL_BLEND) in oF)
         // wherever the shape covers at least half the pixel. A stroke thinner than
         // a pixel can't cover half, so it needs only half its own width; the

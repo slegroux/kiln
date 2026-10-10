@@ -88,7 +88,7 @@ class PipelineCache:
         self.builds = 0
         self.source_builds = 0
         self._builders = {}
-        # key -> (pipeline, writable int view of its u_base uniform, or None)
+        # key -> (pipeline, writable int view of its kiln_base uniform, or None)
         self._entries = {}
         # (kind, shader key) -> the pinned template pipeline of that program
         self._templates = {}
@@ -116,8 +116,8 @@ class PipelineCache:
             shader: The user shader, or None for the built-in one.
 
         Returns:
-            ``(pipeline, u_base)``: the pipeline and a writable int view of its
-            ``u_base`` uniform, or None if it has none.
+            ``(pipeline, kiln_base)``: the pipeline and a writable int view of its
+            ``kiln_base`` uniform, or None if it has none.
         """
         key = (kind, blend, _key(target), _key(texture), _key(shader))
         entry = self._entries.get(key)
@@ -125,7 +125,7 @@ class PipelineCache:
             template = self.template(kind, shader)
             pipeline = self._builders[kind](blend, target, texture, shader, template)
             uniforms = pipeline.uniforms
-            base = uniforms["u_base"].cast("i") if uniforms and "u_base" in uniforms else None
+            base = uniforms["kiln_base"].cast("i") if uniforms and "kiln_base" in uniforms else None
             entry = self._entries[key] = (pipeline, base)
             self.builds += 1
         return entry

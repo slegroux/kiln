@@ -4,6 +4,8 @@ Kiln refuses, at load and on the user's line, anything that would silently
 read the wrong pixels of a material's texture (see Shader, "texture lookups").
 """
 
+import re
+
 import pytest
 
 import kiln
@@ -87,11 +89,44 @@ def test_the_reserved_names_come_from_kilns_shaders():
     names = _reserved_names()
     for name in ("side", "safe_normalize", "sd_circle", "seg_offset", "out_color", "main"):
         assert name in names
-    for name in ("u_size", "u_pixel_ratio", "u_base", "u_texture", "u_atlas", "u_records"):
+    for name in ("kiln_size", "kiln_pixel_ratio", "kiln_base", "kiln_texture", "kiln_atlas"):
         assert name in names
     assert "kiln_sample" in names and "Material" in names
     assert "shade" not in names  # the material's own
     assert not any(n.startswith("KIND_") for n in names)  # undefined for materials
+
+
+def test_every_uniform_of_kilns_shaders_is_a_reserved_kiln_name():
+    # A material's uniforms join the program of every shader it is compiled into, vertex
+    # stage included: a built-in uniform a material may also declare would be shared with
+    # it (or fail to link). Only kiln_ names, which a material can't declare, are safe.
+    from kiln.graphics.renderer import _SHADER_DIR
+    from kiln.graphics.shader import _strip_comments
+
+    found = {}
+    for path in sorted(_SHADER_DIR.iterdir()):
+        code = _strip_comments(path.read_text())
+        for names in re.findall(r"^\s*uniform\s+\w+\s+([^;]+);", code, re.M):
+            for name in names.split(","):
+                found.setdefault(name.split("[")[0].strip(), path.name)
+    assert found
+    assert {n: where for n, where in found.items() if not n.startswith("kiln_")} == {}
+    assert set(found) <= set(_reserved_names())
+
+
+def test_the_vbo_variant_links_a_material_exactly_as_the_textured_mesh_one():
+    # Why a material's Vbo variant may compile at the first Vbo draw: it is vbo.vert with
+    # tmesh.frag, and the textured-mesh variant (tmesh.vert with tmesh.frag) compiles at
+    # load. With the same fragment shader, the same outputs from the vertex stage, and
+    # vertex uniforms a material can't name, whatever fails in one fails in the other.
+    from kiln.graphics.renderer import _SHADER_DIR
+    from kiln.graphics.shader import _strip_comments
+
+    def outputs(name):
+        code = _strip_comments((_SHADER_DIR / name).read_text())
+        return set(re.findall(r"^\s*(?:flat\s+)?out\s+(\w+)\s+(\w+);", code, re.M))
+
+    assert outputs("vbo.vert") == outputs("tmesh.vert")
 
 
 def test_the_raw_vertex_prelude_drops_the_biased_lookup_and_keeps_the_helpers():

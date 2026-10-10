@@ -1,6 +1,6 @@
 // The material hook (renderer.py, "Materials"). sdf.frag, mesh.frag, tex.frag
 // and tmesh.frag include this as "kiln_material" before main(), after their own
-// declarations (u_size, u_pixel_ratio and u_blend_disabled among them), and pass the colour they
+// declarations (kiln_size, kiln_pixel_ratio and kiln_blend_disabled among them), and pass the colour they
 // computed through kiln_shade() before applying their anti-aliasing coverage.
 // shade() itself comes last, as "kiln_shade" after main(): the built-in one is
 // shade() { return m.color; }, and a Shader's material replaces it with the
@@ -22,8 +22,8 @@ vec4 shade(Material m);
 
 vec4 kiln_shade(vec4 color, vec2 uv) {
     // gl_FragCoord counts pixels from the bottom-left; Kiln's points start top-left.
-    vec2 position = vec2(gl_FragCoord.x, u_size.y * u_pixel_ratio - gl_FragCoord.y) / u_pixel_ratio;
-    return shade(Material(color, uv, position, kiln_time, u_size, kiln_mouse));
+    vec2 position = vec2(gl_FragCoord.x, kiln_size.y * kiln_pixel_ratio - gl_FragCoord.y) / kiln_pixel_ratio;
+    return shade(Material(color, uv, position, kiln_time, kiln_size, kiln_mouse));
 }
 
 // A texel as straight alpha: an Fbo's premultiplied texels are divided by
@@ -32,7 +32,7 @@ vec4 kiln_shade(vec4 color, vec2 uv) {
 // that call it (kiln_sample and the rest) are in sampling.glsl, which
 // renderer.py appends to this file; raw programs share them.
 vec4 kiln_texel(vec4 t, int premultiplied) {
-    if (premultiplied == 0 || u_blend_disabled != 0) {
+    if (premultiplied == 0 || kiln_blend_disabled != 0) {
         return t;
     }
     return t.a > 0.0 ? vec4(t.rgb / t.a, t.a) : vec4(0.0);

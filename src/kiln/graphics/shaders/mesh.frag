@@ -6,9 +6,9 @@
 // material hook) before coverage; mesh vertices carry no texture
 // coordinates yet, so Material.uv is 0.
 
-uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
-uniform float u_pixel_ratio;   // target pixels per point (Material.position)
-uniform vec2 u_size;           // logical viewport size in points (Material.position)
+uniform int kiln_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
+uniform float kiln_pixel_ratio;   // target pixels per point (Material.position)
+uniform vec2 kiln_size;           // logical viewport size in points (Material.position)
 
 in float v_coverage;
 flat in float v_stroke_px;  // stroke width in pixels, -1 for fills
@@ -22,7 +22,7 @@ layout (location = 0) out vec4 out_color;
 
 void main() {
     float coverage = clamp(v_coverage, 0.0, 1.0);
-    if (u_blend_disabled != 0) {
+    if (kiln_blend_disabled != 0) {
         // A stroke thinner than a pixel can't cover half of one, so, as in
         // sdf.frag, it needs only half its own width; the epsilon keeps
         // pixels exactly at the threshold despite interpolation rounding.

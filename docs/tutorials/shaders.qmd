@@ -361,16 +361,18 @@ render_frames(Semicolon());
 
 A material compiles as soon as you create it inside a running app (in `setup`, say), so
 errors show up there, not in the middle of drawing. (Only the copy that draws `Vbo`s waits
-for the first `Vbo` draw with the shader; it is the same `shade()`, already compiled for
-shapes, images and meshes, so an error in it still shows up when you create the shader.) You can keep a material in its own
-file and load it with `shader.load_material_file("glow.glsl")`; errors then name the file.
+for the first `Vbo` draw with the shader. It runs the same fragment shader as the copy for
+textured meshes, which compiles at once, so an error in it still shows up when you create
+the shader.) You can keep a material in its own file and load it with `shader.load_material_file("glow.glsl")`; errors then name the file.
 Loading a new material into a shader that works keeps the working one if the new one
 doesn't compile, so a live-coding reload with a typo doesn't blank your sketch. (Load it
 outside `with shader:`; loading while the shader is active raises.)
 
 Your material is compiled *after* Kiln's own code, so your `#define`s only change your
 code: `#define a 1.0` or `#define S smoothstep` is fine. A few names belong to the shaders
-your material joins, though, so don't declare these yourself (Kiln says so if you do):
+your material joins, though, so don't declare these yourself (Kiln says so if you do). All
+of Kiln's uniforms start with `kiln_`, and a material can't declare a uniform starting with
+`kiln_` or `gl_`; the other names are Kiln's functions, inputs and outputs:
 
 ```{python}
 #| echo: false
@@ -382,7 +384,8 @@ print(", ".join(f"`{n}`" for n in names if not n.startswith("kiln_"))
       + ", and anything starting with `kiln_`.")
 ```
 
-Your own `u_time`, `u_color` and so on are fine, and so is a function of your own with the
+Your own uniforms are yours on everything you draw, `Vbo`s included: a `u_time`, a
+`vec3 u_color` or a `sampler2D u_tex` of yours is fine. So is a function of your own with the
 same name as one of Kiln's but different parameters.
 
 ## Raw shaders: when you want the whole program

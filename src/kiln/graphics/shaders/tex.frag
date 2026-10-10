@@ -9,12 +9,12 @@
 // quad covers at least half the pixel, as for the other shapes.
 // The tinted texel goes through shade() (the material hook) before coverage.
 
-uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED
-uniform int u_premultiplied;   // 1: u_texture holds premultiplied colour (an Fbo's)
-uniform int u_bottom_up;       // 1: its rows are stored bottom first (an Fbo's); for Material.uv
-uniform sampler2D u_texture;   // straight alpha, or premultiplied (u_premultiplied)
-uniform float u_pixel_ratio;   // target pixels per point (Material.position)
-uniform vec2 u_size;           // logical viewport size in points (Material.position)
+uniform int kiln_blend_disabled;  // 1 for BlendMode.DISABLED
+uniform int kiln_premultiplied;   // 1: kiln_texture holds premultiplied colour (an Fbo's)
+uniform int kiln_bottom_up;       // 1: its rows are stored bottom first (an Fbo's); for Material.uv
+uniform sampler2D kiln_texture;   // straight alpha, or premultiplied (kiln_premultiplied)
+uniform float kiln_pixel_ratio;   // target pixels per point (Material.position)
+uniform vec2 kiln_size;           // logical viewport size in points (Material.position)
 
 in vec2 v_uv;
 in vec2 v_offset;
@@ -38,13 +38,13 @@ void main() {
     // clamping to their edge texel centres is clamp_to_edge for them. A
     // negative v_uv_max marks an image of exactly the texture's size (wrapping
     // or mipmapped), where the sampler does the clamping or wrapping itself.
-    vec2 half_texel = 0.5 / vec2(textureSize(u_texture, 0));
+    vec2 half_texel = 0.5 / vec2(textureSize(kiln_texture, 0));
     vec2 uv = v_uv_max.x < 0.0 ? v_uv : clamp(v_uv, half_texel, v_uv_max);
-    vec4 texel = texture(u_texture, uv);
+    vec4 texel = texture(kiln_texture, uv);
     // An Fbo's pixels are premultiplied (blending stored colour times alpha):
     // back to straight alpha, so they tint and blend like an image's. DISABLED
     // copies texels as they are, so data passes read back what they wrote.
-    if (u_premultiplied != 0 && u_blend_disabled == 0) {
+    if (kiln_premultiplied != 0 && kiln_blend_disabled == 0) {
         texel = texel.a > 0.0 ? vec4(texel.rgb / texel.a, texel.a) : vec4(0.0);
     }
     texel *= v_color;
@@ -52,8 +52,8 @@ void main() {
     // (0, 0) at its top-left texel's corner and (1, 1) at the bottom-right's.
     // An exact image's uv already is that, upside down for an Fbo's.
     vec2 pixels_uv = v_uv_max.x < 0.0 ? v_uv : v_uv / (v_uv_max + half_texel);
-    pixels_uv.y = u_bottom_up != 0 ? 1.0 - pixels_uv.y : pixels_uv.y;
-    if (u_blend_disabled != 0) {
+    pixels_uv.y = kiln_bottom_up != 0 ? 1.0 - pixels_uv.y : pixels_uv.y;
+    if (kiln_blend_disabled != 0) {
         if (coverage < 0.5) {
             discard;
         }

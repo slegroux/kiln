@@ -1,7 +1,7 @@
 #version 330 core
 
 // One instance of a 4-vertex quad per textured draw. The 20-float record
-// (layout in renderer.py, "Textured quads") is read from u_records, 5 rgba32f
+// (layout in renderer.py, "Textured quads") is read from kiln_records, 5 rgba32f
 // texels per record, like sdf.vert:
 //   texel 0: m00 m01 m10 m11      texel 1: tx ty x0 y0
 //   texel 2: x1 y1 u0 v0          texel 3: u1 v1 r g
@@ -9,10 +9,10 @@
 
 #include "kiln_kinds"
 
-uniform vec2 u_size;          // logical viewport size in points; origin top-left, y down
-uniform float u_pixel_ratio;  // target pixels per point
-uniform int u_base;           // record index of this draw's first instance
-uniform sampler2D u_records;  // RECORDS_PER_ROW records per row
+uniform vec2 kiln_size;          // logical viewport size in points; origin top-left, y down
+uniform float kiln_pixel_ratio;  // target pixels per point
+uniform int kiln_base;           // record index of this draw's first instance
+uniform sampler2D kiln_records;  // RECORDS_PER_ROW records per row
 
 out vec2 v_uv;
 out vec2 v_offset;        // local position relative to the quad's centre
@@ -22,11 +22,11 @@ flat out vec2 v_uv_max;   // the last texel centre of the texture's pixels
 flat out vec4 v_color;    // the tint, straight alpha
 
 vec4 record_texel(ivec2 first, int i) {
-    return texelFetch(u_records, first + ivec2(i, 0), 0);
+    return texelFetch(kiln_records, first + ivec2(i, 0), 0);
 }
 
 void main() {
-    int index = gl_InstanceID + u_base;
+    int index = gl_InstanceID + kiln_base;
     ivec2 first = ivec2((index % RECORDS_PER_ROW) * 5, index / RECORDS_PER_ROW);
     vec4 t0 = record_texel(first, 0);
     vec4 t1 = record_texel(first, 1);
@@ -42,7 +42,7 @@ void main() {
     // A local step along x moves a point |det m| / |m (0, 1)| points away from
     // the quad's left and right sides (see sdf.vert), and likewise along y.
     float det = abs(determinant(m));
-    v_px = u_pixel_ratio * det / max(vec2(length(m[1]), length(m[0])), vec2(1e-12));
+    v_px = kiln_pixel_ratio * det / max(vec2(length(m[1]), length(m[0])), vec2(1e-12));
     v_half_px = 0.5 * extent * v_px;
 
     // Grow the quad by one pixel on screen for the anti-aliased edge; the
@@ -55,7 +55,7 @@ void main() {
     v_offset = local - 0.5 * (p0 + p1);
     v_uv = mix(t2.zw, t3.xy, t);
     vec2 world = m * local + t1.xy;
-    gl_Position = vec4(world.x / u_size.x * 2.0 - 1.0, 1.0 - world.y / u_size.y * 2.0, 0.0, 1.0);
+    gl_Position = vec4(world.x / kiln_size.x * 2.0 - 1.0, 1.0 - world.y / kiln_size.y * 2.0, 0.0, 1.0);
     v_uv_max = t4.zw;
     v_color = vec4(t3.zw, t4.xy);
 }
