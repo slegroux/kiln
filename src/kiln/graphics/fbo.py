@@ -170,7 +170,9 @@ class Fbo:
     straight alpha, ready for a PNG. Float Fbos read back their stored,
     premultiplied values. For data rather than pictures (simulations), keep
     alpha at 255 or draw with ``BlendMode.DISABLED``, which stores and copies
-    values unchanged.
+    values unchanged on the GPU. Reading an ``RGBA8`` Fbo back always
+    un-premultiplies, so to read four independent 8-bit values per pixel keep
+    alpha at 255, or use a float Fbo, which reads back exactly what it stores.
 
     Drawing an Fbo into itself raises ``ValueError``: GPUs can't read and
     write one image at once. For feedback effects use two Fbos and swap them

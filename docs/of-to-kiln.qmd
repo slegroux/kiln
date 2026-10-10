@@ -531,7 +531,8 @@ uses that.
   colour premultiplied too, `read_to_pixels`, `grab_screen` and `save_screen` of an 8-bit
   Fbo return straight alpha (what a PNG holds) and `load_data` takes it; float Fbos read
   and write the stored values as they are. For data passes, keep alpha at 255 or use
-  `BlendMode.DISABLED`, which writes and copies values unchanged.
+  `BlendMode.DISABLED`, which writes and copies values unchanged on the GPU; read data with
+  alpha below 255 back from a float Fbo, since 8-bit readback always un-premultiplies.
 - As in oF: `begin()` resets the transform to identity and saves the style
   (`ofGLProgrammableRenderer::begin` calls `pushStyle`), and `end()` restores both, so the
   Fbo has its own coordinates (top-left origin, y down) and nothing done inside leaks out. An Fbo is sized in its own pixels whatever the window's pixel ratio,
