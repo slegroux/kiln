@@ -5,14 +5,18 @@ scripted visit: a click on the style panel, a key press, a scroll, a drag that
 paints the pointer trail, then the mouse circling the Fbo panel. Run it from the
 repository root after the showcase changes, and commit the JPEG:
 
-    KILN_BACKGROUND=1 uv run python scripts/render_showcase.py
+    uv run python scripts/render_showcase.py
 """
 
 import math
+import os
 import sys
 from pathlib import Path
 
 from PIL import Image
+
+# The render window never takes focus from the terminal or editor.
+os.environ.setdefault("KILN_BACKGROUND", "1")
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "docs"), str(ROOT / "examples")]
