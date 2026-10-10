@@ -1072,6 +1072,8 @@ class Renderer2D:
         pipelines: The PipelineCache every segment's pipeline comes from.
         textures: The TexturePool that Textures store their pixels in.
         vbos: The VboPool that Vbos keep their buffers in.
+        font_atlases: The glyph atlases every TrueTypeFont shares, by pixel
+            ratio (see ``truetype.py``).
         vbo_draws: This frame's Vbo draw records not rendered yet.
         draw_calls: Draws issued so far this frame (after the frame: in it).
     """
@@ -1167,6 +1169,7 @@ class Renderer2D:
         self.pipelines = PipelineCache(ctx)
         self.textures = TexturePool(ctx, self.pipelines)
         self.vbos = VboPool(ctx, self.pipelines)
+        self.font_atlases = {}
         self.pipelines.register(SDF, self._build_sdf)
         self.pipelines.register(MESH, self._build_mesh)
         self.pipelines.register(TEX, self._build_tex)

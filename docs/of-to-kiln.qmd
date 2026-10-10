@@ -199,7 +199,7 @@ Kiln name in full; it is generated from the docstrings.
 |---|---|---|
 | `ofTrueTypeFont` | `kiln.TrueTypeFont` | `TrueTypeFont("Inter", 14)` loads; Inter (Regular, Medium, SemiBold) is bundled. |
 | `ofTrueTypeFont::load` | `kiln.TrueTypeFont` | The constructor loads: `TrueTypeFont(name_or_path, size)`. There is no `load` method (see Behaviour differences). |
-| `ofTrueTypeFont::drawString` | `kiln.TrueTypeFont.draw_string` | y is the baseline. Strings of one font drawn in a row are one draw call. |
+| `ofTrueTypeFont::drawString` | `kiln.TrueTypeFont.draw_string` | y is the baseline. Text drawn in a row is one draw call, in any number of fonts. |
 | `ofTrueTypeFont::stringWidth` | `kiln.TrueTypeFont.string_width` | The advance width (Pillow's `getlength`), not the ink's. |
 | `ofTrueTypeFont::getStringBoundingBox` | `kiln.TrueTypeFont.string_bounding_box` | Returns a `kiln.Rectangle`. |
 | `ofTrueTypeFont::getLineHeight`, `ofTrueTypeFont::setLineHeight` | `kiln.TrueTypeFont.line_height` | An attribute: read it or set it. |
@@ -697,6 +697,9 @@ uses that.
 - **Glyphs are unhinted.** They are drawn at four times their size and averaged down,
   the shape of the true outline as on macOS, where oF's FreeType hints them. On an
   untransformed matrix each glyph still lands on whole device pixels.
+- **All fonts share one glyph atlas** per window and pixel ratio, where each oF font has
+  its own texture: text drawn in a row is one draw call whatever its fonts, sizes and
+  weights. A font also works in every window, rasterizing its glyphs again in a new one.
 - **`string_width` is the advance width**, where the next character would go (kerning
   included), not the ink's width; `string_bounding_box` gives the ink. A tab advances by
   four spaces and characters outside the font's set (printable ASCII and

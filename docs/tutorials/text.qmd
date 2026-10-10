@@ -237,8 +237,8 @@ show(draw, pixel_ratio=2)
 ## Text that turns
 
 Text follows the transform like any shape. Turned or scaled, it is smoothly filtered
-instead of snapped to pixels. All the text of one font drawn in a row costs a single draw
-call, so a thousand labels are as cheap as one.
+instead of snapped to pixels. All the text drawn in a row costs a single draw call,
+whatever its fonts, so a thousand labels are as cheap as one.
 
 ```{python}
 import kiln
