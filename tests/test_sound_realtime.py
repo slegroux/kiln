@@ -171,8 +171,10 @@ def test_a_lost_device_is_reopened(stream):
     start = time.perf_counter()
     with warnings.catch_warnings(record=True):
         warnings.simplefilter("always")
-        # Stop the stream behind the engine's back, as a vanished device does.
-        _engine._pa.Pa_AbortStream(_engine._stream)
+        # Stop the stream behind the engine's back, as a vanished device does (holding
+        # the engine's lock, so the watchdog can't be closing it at the same moment).
+        with _engine._lock:
+            _engine._pa.Pa_AbortStream(_engine._stream)
         while _engine.device_losses == losses:
             assert time.perf_counter() - start < 3.0, "the watchdog never noticed"
             time.sleep(0.01)
