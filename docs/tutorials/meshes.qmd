@@ -387,11 +387,13 @@ print(f"{per_frame / 1000:.0f} KB uploaded per frame, against {100_000 * 4 / 100
       f"all the colours")
 ```
 
-Do your edits at the top of the frame, in `update`, as above. If you update a Vbo that was
-already drawn *in the same frame*, Kiln first renders the frame so far, so those draws keep the
-old data (as in oF's immediate mode), and then writes into a buffer the GPU may still be
-reading. On macOS that stalls for about a tenth of a millisecond per update, so batch such
-edits into one call.
+Do partial edits like this one at the top of the frame, in `update`, as above. Draws keep
+the data they were drawn with, as in oF's immediate mode: if you update part of a Vbo that
+was already drawn *in the same frame*, Kiln first renders the frame so far and then writes
+into a buffer the GPU may still be reading, which on macOS stalls for about a tenth of a
+millisecond. Replacing a whole attribute never waits, even mid-frame: Kiln writes it into
+a fresh copy of the buffer (the [Instancing](instancing.qmd) tutorial rewrites 4,096 rows
+every frame this way).
 
 Two details match `Mesh`. A texture bound while you draw a Vbo that has no `tex_coords` is
 sampled at its top-left texel everywhere, just as for a Mesh without them, so give the Vbo

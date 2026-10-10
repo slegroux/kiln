@@ -416,6 +416,9 @@ Kiln name in full; it is generated from the docstrings.
 | `ofVbo::getNumVertices`, `getNumIndices`, `getUsingColors`, `getUsingTexCoords`, `getUsingIndices` | `kiln.Vbo.get_num_vertices`, `kiln.Vbo.get_num_indices`, `kiln.Vbo.has_colors`, `kiln.Vbo.has_tex_coords`, `kiln.Vbo.has_indices` | |
 | `ofVbo::setNormalData`, `updateNormalData`, `getUsingNormals` | `kiln.Vbo.set_normal_data`, `kiln.Vbo.update_normal_data`, `kiln.Vbo.has_normals` | Normals for raw shaders (`in vec3 normal;`). |
 | `ofVbo::setAttributeData`, `updateAttributeData`, `hasAttribute` | `kiln.Vbo.set_attribute_data`, `kiln.Vbo.set_attribute`, `kiln.Vbo.update_attribute_data`, `kiln.Vbo.has_attribute`, `kiln.Vbo.get_attribute_names` | By GLSL name, not location: `set_attribute("age", a)` reaches `in float age;`. `set_attribute_data` is the same method. float32, int32 or uint32, 1-4 components (see Behaviour differences). |
+| `ofVbo::setAttributeDivisor` | `kiln.Vbo.set_attribute` | `set_attribute(name, data, divisor=1)` makes an attribute per instance; or `Vbo(..., instance_attributes={...})`. Divisors 0 and 1 only. |
+| `ofVbo::drawInstanced`, `drawElementsInstanced` | `kiln.Vbo.draw_instanced`, `kiln.Vbo.draw_elements_instanced` | Same as `draw(mode, first, count, instances=n)` and `draw_elements(mode, count, instances=n)`; one draw call; needs a raw shader. Without `instances`, a raw shader draws as many copies as the per-instance attributes have rows. |
+| (no oF equivalent) | `kiln.Vbo.get_num_instances` | The rows of the per-instance attributes (the smallest if they differ). |
 | `ofVbo::clear` | `kiln.Vbo.release` | Frees the buffers to a pool. Also on garbage collection. |
 | `GL_STATIC_DRAW`, `GL_DYNAMIC_DRAW`, `GL_STREAM_DRAW` | `kiln.BufferUsage` | `STATIC`, `DYNAMIC`, `STREAM`, with GL's values. A hint; Apple's drivers ignore it. |
 
@@ -625,11 +628,22 @@ uses that.
   `Mesh`.
 - **Vertex colours are stored as 8 bits** per channel: values are rounded and clamped to
   0-255 when the Vbo is filled, as a `Mesh` clamps them when it is drawn.
-- **Updating mid-frame renders first.** `update_*_data` on a Vbo already drawn this frame
-  renders the frame so far, so those draws keep the old data (oF's immediate mode), then
-  writes into a buffer the GPU may still read. On macOS that costs about 0.1 ms. Update at
-  the top of the frame (in `update`) and it costs only the upload. `Vbo.uploads` and
-  `Vbo.uploaded_bytes` count the writes: drawing never adds to them.
+- **Earlier draws keep their data, and rewrites don't wait.** A Vbo drawn and then changed
+  in the same frame draws the old data first and the new data after, as oF's immediate
+  mode does. Replacing a whole attribute (`set_*`, or an `update_*` of all of it) costs
+  only its upload, even right after a draw: Kiln writes it into another copy of the buffer
+  (one per rewrite in a frame, reused every frame) instead of into one the GPU is still
+  reading, which on macOS waits about 0.1 ms. A *partial* `update_*_data` after a draw in
+  the same frame still renders the frame so far and then waits; do those at the top of
+  the frame. `Vbo.uploads` and `Vbo.uploaded_bytes` count the writes: drawing never adds
+  to them. *Why:* per-frame instance data (a swarm) is rewritten whole, often between
+  draws.
+- **Instancing needs a raw shader, and counts itself.** `draw(instances=n)` without one
+  raises (Kiln's own drawing has nothing to tell the copies apart), and without
+  `instances` a raw shader draws as many copies as the per-instance attributes have rows.
+  Built-in inputs the Vbo lacks (`color`, `normal`, `texcoord`) read their constants in
+  every instance. *Why:* the table of copies is the data, so its length is the natural
+  count.
 - **Dropped Vbos are cheap.** Released or garbage-collected Vbos give their buffers, and
   the pipelines built for them, to the next Vbo of a similar size, so creating Vbos every
   frame does not leak or recompile anything.
@@ -788,7 +802,7 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
 - `ofTrueTypeFont` (text uses the bitmap font only)
-- `ofPolyline`, and `ofVbo`'s instanced drawing (`drawInstanced`)
+- `ofPolyline`
 - 3D drawing, cameras and lights
 - Sound, video, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)

@@ -48,6 +48,8 @@ website:
             href: tutorials/shaders.qmd
           - text: GPGPU particles
             href: tutorials/gpgpu.qmd
+          - text: Instancing
+            href: tutorials/instancing.qmd
           - text: Blending and trails
             href: tutorials/blending.qmd
           - text: Noise and randomness
@@ -277,7 +279,7 @@ quartodoc:
         - Mesh
         - PrimitiveMode
     - title: Vbos
-      desc: Geometry kept on the GPU and drawn many times without re-uploading.
+      desc: Geometry kept on the GPU and drawn many times without re-uploading, and instanced drawing.
       contents:
         - Vbo
         - BufferUsage
