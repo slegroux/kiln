@@ -22,15 +22,25 @@ from kiln.sound._shared import (
     H_OUT_CH,
     H_SR,
     LAYOUT_ID,
-    P_FREQ,
-    P_VELOCITY,
     RING_LEN,
     RING_OFF,
+    V_ACTIVE,
+    V_FREQ,
+    V_GATE,
+    V_GEN,
+    V_VELOCITY,
 )
 from kiln.sound.offline import render
 
 FLOATS = ctypes.POINTER(ctypes.c_float)
 DOUBLES = ctypes.POINTER(ctypes.c_double)
+
+
+def voice_of(synth) -> int:
+    """The block offset of ``synth``'s one sounding voice."""
+    voices = _shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, _shared.VOICE_W)
+    (row,) = np.flatnonzero((voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == synth._gen))
+    return _shared.VOICE_OFF + int(row) * _shared.VOICE_W
 
 
 def call_device_callback(block, out, inp, frames, now, dac):
@@ -134,12 +144,14 @@ def test_freq_above_nyquist_is_clamped_to_it():
     synth = kiln.Synth()
     synth.note_on(1e19)
     nyquist = 0.5 * _shared.block[H_SR]
-    assert _shared.block[_shared.param(synth._slot, P_FREQ)] == nyquist
     audio = render(0.2)[:, 0]
+    voice = voice_of(synth)
+    assert _shared.block[voice + V_FREQ] == nyquist
     assert np.all(np.isfinite(audio))
     assert abs(float(audio[4800:].mean())) < 1e-3  # no DC offset
     synth.note_off(1e19)  # the note is still known by the pitch it was played at
-    assert synth._note is None
+    render(0.01)
+    assert _shared.block[voice + V_GATE] == 0.0
 
 
 def test_the_final_clip_turns_nan_into_silence():
@@ -148,7 +160,7 @@ def test_the_final_clip_turns_nan_into_silence():
     render(0.05)
     state = _shared.block.copy()
     # A NaN that got past Python (a future DSP bug) poisons the voice, and so the bus.
-    state[_shared.param(synth._slot, P_VELOCITY)] = math.nan
+    state[voice_of(synth) + V_VELOCITY] = math.nan
     out = np.ones(512, dtype=np.float32)
     assert mix(state, out, np.zeros(0, dtype=np.float32), 256, 0.0, 0.0)
     assert not out.any()  # silence, not NaN
@@ -162,8 +174,8 @@ def test_volume_glide_to_zero_snaps_to_zero_instead_of_going_subnormal():
     render(0.05)
     synth.volume = 0.0
     render(0.5)
-    voice = _shared.VOICE_OFF + synth._slot * _shared.VOICE_W
-    assert _shared.block[voice + _shared.V_STATE + S_VOL] == 0.0  # exactly: no subnormal tail
+    # Exactly 0: no subnormal tail.
+    assert _shared.block[voice_of(synth) + _shared.V_STATE + S_VOL] == 0.0
 
 
 def test_missing_portaudio_on_linux_names_libportaudio(monkeypatch):
@@ -177,6 +189,18 @@ def test_missing_portaudio_on_linux_names_libportaudio(monkeypatch):
     monkeypatch.setattr(importlib.util, "find_spec", lambda name, *args: None)
     with pytest.raises(ImportError, match=r'pip install "kiln-gl\[sound\]"'):
         _engine._portaudio()  # without sounddevice at all, the extra is what is missing
+
+
+def test_a_portaudio_preload_failure_is_raised_where_the_library_is_needed(monkeypatch):
+    from kiln.sound import _portaudio
+
+    monkeypatch.setattr(_engine, "_pa", None)
+    monkeypatch.setitem(sys.modules, "_sounddevice_data", None)
+    monkeypatch.setattr(ctypes.util, "find_library", lambda name: None)
+    _portaudio.preload()  # on a thread, as an instrument does before importing Numba
+    with pytest.raises(RuntimeError, match="libportaudio"):
+        _engine._portaudio()
+    assert _portaudio._preload is None and not _portaudio._result
 
 
 def test_cache_hygiene_survives_a_changed_numba_internal(monkeypatch):

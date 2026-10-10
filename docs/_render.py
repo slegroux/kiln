@@ -3,19 +3,45 @@
 Used by the executed code cells in the tutorials, so each cell stays short:
 
     from _render import show
-    show(draw_fn)                 # one frame as a PNG
-    show_gif(MyApp(), frames=60)  # an animation as a GIF
+    show(draw_fn)                   # one frame as a PNG
+    show_video(MyApp(), frames=60)  # an animation as a looping MP4
+
+A page sets its video defaults once, in its hidden setup cell:
+``compact_video("page-name")``. Each animation is then written to ``media/``
+next to the page as an H.264 file with a poster frame, and embedded as a
+muted, looping ``<video>``; Quarto copies the files with the site.
+
+Every render runs on a pinned clock, so ``kiln.get_elapsed_time()``,
+``Material.time`` and the like depend only on the frame number: the same
+page renders to the same bytes every time.
+
+Sound pages record instead (see "Sound" below): ``record``, ``wait``,
+``record_app``, ``record_visual`` and ``save_frame``.
 """
 
 import base64
 import io
+import os
+import subprocess
+import tempfile
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
+import imageio_ffmpeg
 import numpy as np
 from IPython.display import HTML, Image, display
 from PIL import Image as PILImage
 
 import kiln
+from kiln import _state, utils
 from kiln.testing import render_frames
+
+# show_video's settings for the page being rendered (one kernel per page).
+_video = {"frames": 60, "fps": 30, "page": None, "count": 0}
+
+STILL_FPS = 60  # the clock `show` pins: frame n is at n / 60 seconds
 
 
 class _DrawApp(kiln.App):
@@ -32,41 +58,177 @@ def _as_app(app_or_draw_fn):
     return app_or_draw_fn if isinstance(app_or_draw_fn, kiln.App) else _DrawApp(app_or_draw_fn)
 
 
+@contextmanager
+def pinned_clock(fps: float):
+    """Runs Kiln's clock off the frame number: frame n starts at ``n / fps`` seconds.
+
+    Inside the block ``get_elapsed_time``, ``get_elapsed_time_millis``,
+    ``Material.time`` (a shader's ``kiln_time``) and the frame start are
+    ``frame / fps``, whatever the renderer's speed, and frames are not paced
+    (``set_frame_rate`` waits for nothing). ``get_frame_rate`` reads ``fps``.
+    On exit, the clock's state is as it was before the block.
+    """
+
+    def start_run():
+        _state.start_time = _state.frame_start = 0.0
+        _state.frame_num = 0
+        _state.frame_rate = float(fps)
+        _state.last_frame_time = 0.0
+
+    def restart_frame_clock():
+        _state.frame_start = _state.frame_num / fps
+
+    def finish_frame():
+        _state.frame_num += 1
+        _state.frame_start = _state.frame_num / fps
+        _state.last_frame_time = 1.0 / fps
+        _state.frame_rate = float(fps)
+
+    clock = SimpleNamespace(perf_counter=lambda: _state.frame_num / fps)
+    names = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
+    saved = {name: getattr(_state, name) for name in names}
+
+    def restore():
+        for name, value in saved.items():
+            setattr(_state, name, value)
+
+    with ExitStack() as stack:
+        stack.callback(restore)
+        stack.enter_context(mock.patch.object(_state, "start_run", start_run))
+        stack.enter_context(mock.patch.object(_state, "restart_frame_clock", restart_frame_clock))
+        stack.enter_context(mock.patch.object(_state, "finish_frame", finish_frame))
+        stack.enter_context(mock.patch.object(utils, "time", clock))
+        yield
+
+
 def _png(pixels: np.ndarray) -> bytes:
     buf = io.BytesIO()
     PILImage.fromarray(pixels, "RGBA").save(buf, format="PNG")
     return buf.getvalue()
 
 
-def show(app_or_draw_fn, frames: int = 1, size: tuple[int, int] = (400, 300), events=()) -> None:
+def show(
+    app_or_draw_fn,
+    frames: int = 1,
+    size: tuple[int, int] = (400, 300),
+    events=(),
+    pixel_ratio: float = 1.0,
+) -> None:
     """Renders an App (or a plain draw function) and displays the last frame as a PNG.
 
-    ``events`` scripts input, as in ``kiln.testing.render_frames``.
+    ``events`` scripts input, as in ``kiln.testing.render_frames``. ``pixel_ratio=2`` renders
+    at Retina density and displays at ``size``, for pages where detail matters (images).
+    The clock is pinned at 60 fps (see ``pinned_clock``).
     """
-    pixels = render_frames(_as_app(app_or_draw_fn), frames=frames, size=size, events=events)
+    with pinned_clock(STILL_FPS):
+        pixels = render_frames(
+            _as_app(app_or_draw_fn),
+            frames=frames,
+            size=size,
+            events=events,
+            pixel_ratio=pixel_ratio,
+        )
     display(Image(data=_png(pixels), format="png", width=size[0]))
 
 
-def show_gif(
+def compact_video(page: str, frames: int = 30, fps: int = 15) -> None:
+    """Sets this page's video defaults: call it once, in the page's hidden setup cell.
+
+    From then on ``show_video`` defaults to ``frames`` frames at ``fps``, and writes
+    the n-th animation of the page to ``media/<page>-<n>.mp4`` (with a poster,
+    ``media/<page>-<n>.jpg``) next to the page. Commit those files with the page's freeze.
+    """
+    _video.update(frames=frames, fps=fps, page=page, count=0)
+
+
+def _encode_mp4(images: list, fps: int, path: Path, audio: Path | None = None) -> None:
+    """Writes ``images`` (RGB) to ``path`` as H.264, yuv420p, with the index up front.
+
+    Tagged BT.709 so every browser reads the colours the same way, and bit-exact
+    (no encoder version, no timestamps) on one thread, so the same frames give
+    the same bytes. ``audio``, a sound file, adds an AAC track (mono, 64 kbps),
+    cut to the video's length.
+    """
+    width, height = images[0].size
+    sound = ["-an"]
+    if audio is not None:
+        sound = ["-i", str(audio), "-c:a", "aac", "-b:a", "64k", "-ac", "1", "-shortest"]
+        sound += ["-flags:a", "+bitexact"]
+    command = [
+        imageio_ffmpeg.get_ffmpeg_exe(),
+        *("-loglevel", "error", "-y"),
+        *("-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}"),
+        *("-framerate", str(fps), "-i", "-", *sound),
+        # Even sides (yuv420p needs them), full-range RGB to BT.709 limited-range YUV.
+        *("-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv"),
+        *("-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryslow", "-crf", "25"),
+        *("-threads", "1"),
+        *("-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"),
+        *("-movflags", "+faststart", "-fflags", "+bitexact", "-flags:v", "+bitexact"),
+        *("-map_metadata", "-1", str(path)),
+    ]
+    subprocess.run(command, input=b"".join(im.tobytes() for im in images), check=True)
+
+
+def show_video(
     app_or_draw_fn,
-    frames: int = 60,
+    frames: int | None = None,
     size: tuple[int, int] = (400, 300),
-    fps: int = 30,
+    fps: int | None = None,
     events=(),
+    width: int | None = None,
 ) -> None:
-    """Renders ``frames`` frames of an App and displays them as an animated GIF."""
+    """Renders ``frames`` frames of an App and displays them as a looping MP4.
+
+    ``frames`` and ``fps`` default to 60 at 30 fps, or to ``compact_video``'s settings.
+    The clock is pinned to the playback speed: frame n starts at n / fps seconds (see
+    ``pinned_clock``). ``width`` scales the video down to that many pixels across.
+    The video is a muted, looping, autoplaying ``<video>`` with a poster frame (the
+    middle one), written to ``media/`` next to the page when the page called
+    ``compact_video``, and embedded in the page otherwise or if the file can't be written.
+    """
+    frames = _video["frames"] if frames is None else frames
+    fps = _video["fps"] if fps is None else fps
     pixels: list[np.ndarray] = []
-    render_frames(
-        _as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append, events=events
-    )
+    with pinned_clock(fps):
+        render_frames(
+            _as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append, events=events
+        )
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels]
-    buf = io.BytesIO()
-    images[0].save(
-        buf, format="GIF", save_all=True, append_images=images[1:], duration=1000 // fps, loop=0
+    if width is not None and width < images[0].width:
+        height = round(images[0].height * width / images[0].width)
+        images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
+    poster = io.BytesIO()
+    images[len(images) // 2].save(poster, format="JPEG", quality=80, optimize=True)
+    shown, high = images[0].size
+    video_src = poster_src = None
+    if _video["page"] is not None:
+        _video["count"] += 1
+        name = f"{_video['page']}-{_video['count']}"
+        try:
+            # The kernel runs in the page's folder; Quarto says so too.
+            folder = Path(os.environ.get("QUARTO_DOCUMENT_PATH", ".")) / "media"
+            folder.mkdir(exist_ok=True)
+            _encode_mp4(images, fps, folder / f"{name}.mp4")
+            (folder / f"{name}.jpg").write_bytes(poster.getvalue())
+        except OSError:
+            pass  # fall back to embedding it
+        else:
+            video_src, poster_src = f"media/{name}.mp4", f"media/{name}.jpg"
+    if video_src is None:
+        with tempfile.TemporaryDirectory() as folder:
+            _encode_mp4(images, fps, Path(folder) / "clip.mp4")
+            data = (Path(folder) / "clip.mp4").read_bytes()
+        video_src = "data:video/mp4;base64," + base64.b64encode(data).decode()
+        poster_src = "data:image/jpeg;base64," + base64.b64encode(poster.getvalue()).decode()
+    display(
+        HTML(
+            f'<video class="kiln-video" width="{shown}" height="{high}" autoplay loop muted '
+            f'playsinline preload="metadata" poster="{poster_src}" aria-label="animation" '
+            f'style="max-width: 100%; height: auto">'
+            f'<source src="{video_src}" type="video/mp4"></video>'
+        )
     )
-    # Jupyter has no image/gif output type, so embed the GIF in an HTML <img>.
-    data = base64.b64encode(buf.getvalue()).decode()
-    display(HTML(f'<img src="data:image/gif;base64,{data}" width="{size[0]}" alt="animation">'))
 
 
 # --- Sound -------------------------------------------------------------------------
@@ -79,18 +241,14 @@ def show_gif(
 #         synth = kiln.Synth()
 #         synth.note_on(220)
 #         wait(1.0)                 # let a second of sound go by
-#     record_app(MyApp(), frames=240)   # a sketch's sound, 1/60 s per frame
+#     record_app(MyApp(), frames=240)      # a sketch's sound, 1/60 s per frame
+#     record_visual(MyApp(), frames=240)   # its animation and its sound, as one MP4
 #
-# Each recording writes media/<page>-<n>.mp3 (mono, 128 kbps, at the engine's rate) and a
+# Each recording writes media/<page>-<n>.mp3 (mono, AUDIO_KBPS, at the engine's rate) and a
 # waveform or spectrogram PNG (a 64-colour palette), and shows an <audio> player and the
 # picture. MP3 plays in every browser and keeps the repository small; where libsndfile
-# cannot write MP3, the sound is saved as FLAC instead.
-
-import contextlib  # noqa: E402
-import os  # noqa: E402
-from pathlib import Path  # noqa: E402
-
-import soundfile  # noqa: E402
+# cannot write MP3, the sound is saved as FLAC instead. Sketches run on the pinned clock,
+# as ``show_video`` does. soundfile (the docs group) loads on the first recording.
 
 # Instruments made on a docs page never open the audio device.
 os.environ.setdefault("KILN_AUDIO", "offline")
@@ -114,7 +272,7 @@ def wait(seconds: float) -> None:
         _sound["clip"].append(audio)
 
 
-@contextlib.contextmanager
+@contextmanager
 def record(view: str = "waveform"):
     """Records the sound made inside the ``with`` block and shows a player and a picture.
 
@@ -130,7 +288,7 @@ def record(view: str = "waveform"):
 
 def record_app(app, frames: int = 240, fps: int = 60, events=(), view: str = "waveform"):
     """Runs an App offscreen for ``frames`` frames and shows the sound it made."""
-    with record(view):
+    with record(view), pinned_clock(fps):
         render_frames(app, frames=frames, events=events, on_frame=lambda _: wait(1 / fps))
 
 
@@ -155,11 +313,16 @@ def _show_sound(audio: np.ndarray, view: str) -> None:
     )
 
 
-def _write_audio(stem: Path, mono: np.ndarray, rate: int) -> str:
-    """Writes ``stem.mp3`` (mono, 128 kbps constant), or ``stem.flac`` without MP3 support.
+AUDIO_KBPS = 64  # docs media budget (user, 2026-10-10): lean clips, mono, 64 kbps
+
+
+def _write_audio(stem: Path, mono: np.ndarray, rate: int, kbps: int = AUDIO_KBPS) -> str:
+    """Writes ``stem.mp3`` (mono, ``kbps`` constant), or ``stem.flac`` without MP3 support.
 
     Returns the file's name.
     """
+    import soundfile
+
     if "MP3" in soundfile.available_formats():
         path = stem.with_suffix(".mp3")
         # libsndfile maps compression 0..1 to 320..32 kbps for MPEG-1 rates (32 kHz and up).
@@ -170,7 +333,7 @@ def _write_audio(stem: Path, mono: np.ndarray, rate: int) -> str:
             format="MP3",
             subtype="MPEG_LAYER_III",
             bitrate_mode="CONSTANT",
-            compression_level=(320 - 128) / (320 - 32),
+            compression_level=(320 - kbps) / (320 - 32),
         )
     else:
         path = stem.with_suffix(".flac")
@@ -216,14 +379,6 @@ def _spectrogram(x: np.ndarray, rate: int, height: int = 300, top_hz: float = 80
     return image.resize((1200, height), PILImage.Resampling.BILINEAR)
 
 
-# --- Sound and picture together ----------------------------------------------------
-#
-#     record_visual(MyApp(), frames=240)   # the animation and the sound it makes
-#
-# Renders the sketch once, 1/60 s of sound per frame, and saves one video,
-# media/<page>-<n>.mp4 (every other frame, with the sound), a file beside the page.
-
-
 def record_visual(
     app,
     frames: int = 240,
@@ -234,13 +389,13 @@ def record_visual(
 ):
     """Runs an App offscreen and shows one video: its animation with the sound it made.
 
-    Writes ``media/<page>-<n>.mp4`` (H.264 and AAC at 64 kbps, through imageio-ffmpeg's
-    bundled ffmpeg), a file beside the page.
+    The sketch runs at ``fps`` on the pinned clock, 1/``fps`` s of sound per frame. The
+    video keeps every ``fps // video_fps``-th frame and the sound as an AAC track, and is
+    written with ``show_video``'s encoder to ``media/<page>-<n>.mp4``, with a poster
+    (``media/<page>-<n>.jpg``, the middle frame). It plays with controls, not by itself,
+    because it has sound.
     """
-    import subprocess
-    import tempfile
-
-    import imageio_ffmpeg
+    import soundfile
 
     from kiln.sound import _shared
 
@@ -252,31 +407,27 @@ def record_visual(
 
     _sound["clip"] = []
     try:
-        render_frames(app, frames=frames, size=size, events=events, on_frame=on_frame)
+        with pinned_clock(fps):
+            render_frames(app, frames=frames, size=size, events=events, on_frame=on_frame)
     finally:
         clip, _sound["clip"] = _sound["clip"], None
     _sound["count"] += 1
-    name = f"{_sound['page']}-{_sound['count']}.mp4"
+    name = f"{_sound['page']}-{_sound['count']}"
     _SOUND_MEDIA.mkdir(exist_ok=True)
     rate = int(_shared.block[_shared.H_SR])
     audio = np.clip(np.concatenate(clip)[:, 0], -1, 1)
-    rgb = [np.ascontiguousarray(f[..., :3]) for f in pixels[:: fps // video_fps]]
-    with tempfile.TemporaryDirectory() as tmp:
-        wav = Path(tmp) / "sound.wav"
+    images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels[:: fps // video_fps]]
+    poster = images[len(images) // 2]
+    poster.save(_SOUND_MEDIA / f"{name}.jpg", format="JPEG", quality=80, optimize=True)
+    with tempfile.TemporaryDirectory() as folder:
+        wav = Path(folder) / "sound.wav"
         soundfile.write(wav, audio, rate, subtype="PCM_16")
-        command = [
-            imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error",
-            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
-            "-r", str(video_fps), "-i", "-", "-i", str(wav),
-            "-c:v", "libx264", "-preset", "slow", "-crf", "30", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-b:a", "64k", "-ac", "1",
-            "-movflags", "+faststart", "-shortest", str(_SOUND_MEDIA / name),
-        ]  # fmt: skip
-        subprocess.run(command, input=b"".join(f.tobytes() for f in rgb), check=True)
+        _encode_mp4(images, video_fps, _SOUND_MEDIA / f"{name}.mp4", audio=wav)
     display(
         HTML(
-            f'<video controls preload="metadata" loop width="{size[0]}" src="media/{name}">'
-            "</video>"
+            f'<video controls loop preload="metadata" width="{size[0]}" height="{size[1]}" '
+            f'poster="media/{name}.jpg" style="max-width: 100%; height: auto">'
+            f'<source src="media/{name}.mp4" type="video/mp4"></video>'
         )
     )
 
@@ -285,9 +436,14 @@ def save_frame(
     app, name: str, frames: int = 1, size: tuple[int, int] = (960, 540), events=()
 ) -> None:
     """Runs an App (sound included) and shows its last frame as media/<name>.png, a file."""
-    pixels = render_frames(
-        _as_app(app), frames=frames, size=size, events=events, on_frame=lambda _: wait(1 / 60)
-    )
+    with pinned_clock(STILL_FPS):
+        pixels = render_frames(
+            _as_app(app),
+            frames=frames,
+            size=size,
+            events=events,
+            on_frame=lambda _: wait(1 / STILL_FPS),
+        )
     _SOUND_MEDIA.mkdir(exist_ok=True)
     picture = PILImage.fromarray(pixels, "RGBA").convert("RGB")
     picture = picture.quantize(128, method=PILImage.Quantize.FASTOCTREE)

@@ -54,3 +54,19 @@ def test_kiln_testing_star_import_exports_only_its_helpers():
         "Scroll",
         "render_frames",
     }
+
+
+def test_a_method_may_have_its_own_reference_entry_but_it_must_exist(tmp_path, capsys, monkeypatch):
+    module = _load()
+    config = tmp_path / "_quarto.yml"
+    config.write_text(
+        module.QUARTO.read_text().replace(
+            "        - Vbo.draw_instanced\n", "        - Vbo.no_such\n"
+        )
+    )
+    monkeypatch.setattr(module, "QUARTO", config)
+
+    assert module.main() == 1
+    out = capsys.readouterr().out
+    assert "in a quartodoc section but not public: Vbo.no_such" in out
+    assert "Vbo.draw_instanced" not in out

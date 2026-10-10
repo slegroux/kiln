@@ -7,6 +7,7 @@ runs hung when launched through ``uv run`` piped into ``tail``.
 """
 
 import time
+import warnings
 
 import numpy as np
 import pytest
@@ -20,6 +21,9 @@ from kiln.sound._shared import (
     H_CALLS,
     H_CTRL_LOGN,
     H_CTRL_SEQ,
+    H_EV_READ,
+    H_EV_WRITE,
+    H_NOTES_ON,
     H_RING_POS,
     H_SR,
     H_T0,
@@ -36,13 +40,28 @@ DURATION_S = 10.0
 
 
 @pytest.fixture
-def stream():
-    kiln.set_sound_volume(0.0)  # silent: the user may be working nearby
+def device(monkeypatch):
+    """The device may open (conftest keeps it closed); silent: the user may be working nearby."""
+    monkeypatch.delenv("KILN_AUDIO", raising=False)
+    kiln.set_sound_volume(0.0)
+    yield _shared.block
+    kiln.SoundStream().close()
+    kiln.set_sound_volume(1.0)
+
+
+@pytest.fixture
+def stream(device):
     stream = kiln.SoundStream()
     stream.setup(sample_rate=48000, buffer_size=BUFFER)
-    yield stream
-    stream.close()
-    kiln.set_sound_volume(1.0)
+    return stream
+
+
+def wait_for_buffers(count: float, timeout: float = 2.0) -> None:
+    """Waits until the kernel has rendered ``count`` buffers since the stream (re)started."""
+    end = time.perf_counter() + timeout
+    while _shared.block[H_CALLS] < count:
+        assert time.perf_counter() < end, "the stream stopped rendering"
+        time.sleep(0.0005)
 
 
 def busy(seconds: float) -> float:
@@ -60,6 +79,7 @@ def test_no_lost_buffers_under_busy_python_and_control_latency(stream):
     synth = kiln.Synth()
     synth.note_on(220)
     time.sleep(0.2)
+    ring_start, calls_start = block[H_RING_POS], block[H_CALLS]
 
     writes = {}  # control sequence number -> stream time just before the write
     start = time.perf_counter()
@@ -97,7 +117,74 @@ def test_no_lost_buffers_under_busy_python_and_control_latency(stream):
     # A write waits at most for the buffer being rendered plus the next; allow for jitter.
     assert np.percentile(latency, 99) < 25.0
     # The note was rendered into the analysis ring all along.
-    assert block[H_RING_POS] >= calls * BUFFER
+    assert block[H_RING_POS] - ring_start >= (calls - calls_start - 1) * BUFFER
+
+
+def test_10000_note_ons_in_bursts_of_10_per_buffer_all_sound_on_the_device(stream):
+    block = _shared.block
+    synth = kiln.Synth(polyphony=16)
+    scale = [110.0 * 2 ** (k / 12) for k in range(24)]
+    wait_for_buffers(1)
+    notes_before = block[H_NOTES_ON]
+    previous: list[float] = []
+    for burst in range(1000):
+        calls = block[H_CALLS]
+        for freq in previous:
+            synth.note_off(freq)
+        previous = [scale[(burst + k) % 24] for k in range(10)]
+        for freq in previous:
+            synth.note_on(freq)
+        wait_for_buffers(calls + 1)  # the next burst goes to the next buffer
+    wait_for_buffers(block[H_CALLS] + 2)
+    span = block[H_TLAST] - block[H_T0]
+    lost = span * block[H_SR] / BUFFER + 1 - block[H_CALLS]
+    notes = block[H_NOTES_ON] - notes_before
+    print(f"\n{notes:.0f} of 10000 notes started in the kernel; lost buffers {lost:.1f}")
+    assert notes == 10_000
+    assert block[H_EV_READ] == block[H_EV_WRITE]
+    assert abs(lost) < 1.0
+
+
+def test_first_instrument_opens_the_default_device_and_setup_replaces_it(device):
+    block = device
+    _engine.close()
+    synth = kiln.Synth()  # the path every sketch takes: no setup
+    assert _engine.is_open() and _engine.is_running()
+    synth.note_on(220)
+    wait_for_buffers(20)
+    kiln.SoundStream().setup(buffer_size=512)  # while the note is held
+    assert kiln.SoundStream().buffer_size == 512
+    ring, calls = block[H_RING_POS], block[H_CALLS]
+    wait_for_buffers(calls + 10)
+    # H_CALLS counts a buffer when it starts and the ring when it ends: one may be in flight.
+    assert block[H_RING_POS] - ring >= (block[H_CALLS] - calls - 1) * 512
+    recent = block[_shared.RING_OFF : _shared.RING_OFF + _shared.RING_LEN]
+    assert np.abs(recent).max() > 0.05  # the voice kept sounding
+
+
+def test_a_lost_device_is_reopened(stream):
+    block = _shared.block
+    synth = kiln.Synth()
+    synth.note_on(220)
+    wait_for_buffers(10)
+    losses = _engine.device_losses
+    start = time.perf_counter()
+    with warnings.catch_warnings(record=True):
+        warnings.simplefilter("always")
+        # Stop the stream behind the engine's back, as a vanished device does (holding
+        # the engine's lock, so the watchdog can't be closing it at the same moment).
+        with _engine._lock:
+            _engine._pa.Pa_AbortStream(_engine._stream)
+        while _engine.device_losses == losses:
+            assert time.perf_counter() - start < 3.0, "the watchdog never noticed"
+            time.sleep(0.01)
+        wait_for_buffers(10)
+    took = time.perf_counter() - start
+    print(f"\ndevice loss noticed and the stream reopened in {took:.2f} s")
+    assert _engine.is_running()
+    synth.note_on(330)  # notes still reach the audio thread
+    wait_for_buffers(block[H_CALLS] + 2)
+    assert block[H_EV_READ] == block[H_EV_WRITE]
 
 
 def test_offline_render_refuses_while_the_device_runs(stream):

@@ -766,6 +766,7 @@ def test_glide_slides_between_notes(synth):
     synth.osc1_wave = "sine"
     synth.filter_type = "lp"
     synth.cutoff = 20000
+    synth.polyphony = 1  # glide is mono legato: a held note's voice slides to the next
     synth.glide = 0.1
     synth.note_on(220)
     render(0.5)
@@ -822,3 +823,10 @@ def test_delay_line_reads_fractional_delays():
     assert y[10] == pytest.approx(0.75) and y[11] == pytest.approx(0.25)
     assert np.sum(np.abs(y)) == pytest.approx(1.0)
     assert _delay(x, 32, 0.0)[0] == 1.0
+
+
+def test_the_analog_state_fits_in_a_voice_record():
+    from kiln.sound._kernel import S_END
+
+    # Past VOICE_W, the voice's state would overwrite the next voice's record.
+    assert _shared.V_STATE + S_END <= _shared.VOICE_W

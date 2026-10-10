@@ -25,6 +25,7 @@ dependencies = [
     "glfw>=2.10,<3",
     "numpy>=2.0",
     "mapbox-earcut>=2.1,<3",
+    "pillow>=11.0,<13",
 ]
 
 [project.urls]
@@ -41,14 +42,16 @@ sound = [
 
 [dependency-groups]
 dev = [
+    # docs/_render.py, which the docs tests import, needs these two (not the rest of docs).
+    "imageio-ffmpeg>=0.6.0",
+    "ipython>=9.17.1",
     "pytest",
     "ruff",
 ]
 docs = [
-    "imageio-ffmpeg>=0.5",
+    "imageio-ffmpeg>=0.6.0",
     "ipython>=9.17.1",
     "jupyter>=1.1.1",
-    "pillow>=12.3.0",
     "quartodoc>=0.11.1",
     "soundfile>=0.13",
 ]
@@ -64,7 +67,22 @@ path = "src/kiln/__init__.py"
 packages = ["src/kiln"]
 
 [tool.hatch.build.targets.sdist]
-exclude = ["docs/_freeze", "docs/_site", "docs/.quarto", "docs/reference", "bench", ".omc"]
+# The docs' rendered output, videos and site assets stay in the repository; the sdist keeps
+# their sources and the one picture the examples load (docs/assets/images).
+exclude = [
+    "docs/_freeze",
+    "docs/_site",
+    "docs/.quarto",
+    "docs/reference",
+    "docs/media",
+    "docs/tutorials/media",
+    "docs/assets/brand",
+    "docs/assets/logo",
+    "docs/assets/models",
+    "docs/assets/lazy-video.html",
+    "bench",
+    ".omc",
+]
 
 [tool.ruff]
 line-length = 100
@@ -76,8 +94,8 @@ select = ["E", "F", "W", "I", "N", "UP", "B"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
+    "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\"",
     "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
     "audio: needs an audio output device; CI deselects with -m 'not audio'",
-    "slow: tests over ~1 s; deselect with -m 'not slow'",
 ]

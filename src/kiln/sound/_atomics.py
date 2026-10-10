@@ -16,6 +16,13 @@ raw NumPy writes.
 from numba import njit, types
 from numba.extending import intrinsic
 
+from kiln.sound import _cache
+
+# The lowest module that compiles: whichever sound module loads first, stale cache entries
+# go before anything compiles, or a fresh entry would be deleted with them (and recompiled
+# on the next run).
+_cache.clear_stale()
+
 
 @intrinsic
 def fence(typingctx):

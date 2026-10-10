@@ -551,6 +551,7 @@ RULES = {
 }
 
 
+@pytest.mark.slow
 def test_random_self_crossing_fills_match_the_winding_rule():
     """Random scribbles (1-3 contours, 4-30 points) under every rule, checked per pixel.
 
@@ -732,6 +733,7 @@ def test_touching_contours_match_the_winding_rule(name, mode):
     assert wrong == 0, f"{wrong} wrong of {lit} lit"
 
 
+@pytest.mark.slow
 def test_random_lattice_fills_match_an_exact_winding_reference():
     """Random contours on a 15-point lattice, under every rule, against exact ray casting.
 

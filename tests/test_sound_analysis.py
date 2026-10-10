@@ -125,8 +125,9 @@ def test_bad_arguments():
 
 
 @pytest.mark.audio
-def test_spectrum_follows_the_running_device_stream():
+def test_spectrum_follows_the_running_device_stream(monkeypatch):
     """On the device (silent: gain 0), the spectrum reads the live ring while the stream runs."""
+    monkeypatch.delenv("KILN_AUDIO", raising=False)  # setup opens the device
     import time
 
     kiln.set_sound_volume(0.0)
@@ -206,19 +207,22 @@ def test_audio_reactive_example_draws_the_sound_and_follows_the_mouse():
     def run(mouse_y):
         an._reset()
         app = module.AudioReactiveExample()
-        pixels = render_frames(
-            app,
-            frames=90,
-            size=(640, 480),
-            events=[(0, MouseMove(320, mouse_y))],
-            on_frame=lambda _: offline.render(1 / 60),
-        )
+        app.levels = []
+
+        def on_frame(_):
+            offline.render(1 / 60)
+            app.levels.append(app.level)
+
+        events = [(0, MouseMove(320, mouse_y))]
+        pixels = render_frames(app, frames=90, size=(640, 480), events=events, on_frame=on_frame)
         return app, pixels
 
     dark, pixels = run(480)  # bottom edge: the darkest filter
     assert pixels[..., :3].any()
     bright, _ = run(0)  # top edge: the brightest
-    assert dark.level > 0.01 and bright.level > 0.01
+    # The sketch's clock follows the real frame time, so the last frame may be a note's very
+    # first one, still quiet: look at the last half second, not the last frame.
+    assert max(dark.levels[-30:]) > 0.01 and max(bright.levels[-30:]) > 0.01
     assert dark.cutoff == pytest.approx(module.DARK_HZ)
     assert bright.cutoff == pytest.approx(module.BRIGHT_HZ)
     # The picture follows the sound: opening the filter lifts the upper half of the spectrum.
@@ -288,8 +292,9 @@ def test_reader_never_tears_against_a_paced_writer():
 
 
 @pytest.mark.audio
-def test_device_data_is_at_most_a_buffer_and_a_frame_old():
+def test_device_data_is_at_most_a_buffer_and_a_frame_old(monkeypatch):
     """On the running device (gain 0), the ring's counter tracks the clock to within a buffer."""
+    monkeypatch.delenv("KILN_AUDIO", raising=False)  # setup opens the device
     import time
 
     kiln.set_sound_volume(0.0)

@@ -6,7 +6,8 @@ title: "Color"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_video, show, show_video
+compact_video("color", frames=60, fps=30)  # videos as light files next to the page
 ```
 
 `kiln.Color` holds red, green, blue and alpha, each from 0 to 255. Anywhere
@@ -142,5 +143,5 @@ class Wheel(kiln.App):
                 kiln.set_color(Color.from_hsb(hue, 200, 120 + ring * 27))
                 kiln.draw_circle(200 + r * math.cos(a), 150 + r * math.sin(a), 5 + ring)
 
-show_gif(Wheel(), frames=90, fps=30)
+show_video(Wheel(), frames=90, fps=30)
 ```

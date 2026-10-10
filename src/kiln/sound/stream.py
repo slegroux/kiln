@@ -5,9 +5,11 @@ import sys
 
 from kiln.sound import _shared
 
-# KILN_AUDIO=offline keeps instruments from opening the audio device: tests and the
+# KILN_AUDIO=offline keeps Kiln from ever opening the audio device: tests and the
 # docs render with kiln.sound.offline.render instead.
 OFFLINE_ENV = "KILN_AUDIO"
+
+_device: int | str | None = None  # what the last setup asked for
 
 
 def _offline() -> bool:
@@ -17,6 +19,21 @@ def _offline() -> bool:
 def _loaded_engine():
     """The engine module if a stream was ever opened, else None (and nothing is compiled)."""
     return sys.modules.get("kiln.sound._engine")
+
+
+def _preload_output() -> None:
+    """Starts PortAudio on a thread when an instrument is about to open the device.
+
+    ``Pa_Initialize`` takes 50 to 200 ms (more for Bluetooth devices) and releases
+    the GIL, so it overlaps importing Numba and loading the compiled kernel.
+    """
+    if _offline():
+        return
+    engine = _loaded_engine()
+    if engine is None or engine._pa is None:
+        from kiln.sound import _portaudio
+
+        _portaudio.preload()
 
 
 def _ensure_output() -> None:
@@ -72,13 +89,20 @@ class SoundStream:
 
     Optional: the first instrument opens the default device with the default
     settings on its own. Call ``setup`` to choose other settings or another
-    device. Kiln has one stream: ``setup`` replaces the one already open.
+    device. Kiln has one stream: ``setup`` replaces the one already open, and
+    every ``SoundStream`` object reports its settings. After ``close``, existing
+    instruments are silent until ``setup`` (or a new instrument) opens it again.
+
+    If the device goes away while playing (headphones pulled, a Bluetooth speaker
+    switched off), Kiln reopens the stream on its own within about a second, on
+    the default device if the one chosen is gone.
 
     There is no ``audioOut`` callback: sound comes from instruments, which run in
     compiled code on the audio thread, so a busy ``draw()`` never interrupts it.
 
-    Under ``KILN_AUDIO=offline`` instruments do not open the device, and
-    ``kiln.sound.offline.render`` renders their sound into an array instead.
+    Under ``KILN_AUDIO=offline`` nothing opens the device: ``setup`` only
+    records the settings, and ``kiln.sound.offline.render`` renders the sound
+    into an array with them.
 
         stream = kiln.SoundStream()
         stream.setup(sample_rate=48000, buffer_size=256)
@@ -91,12 +115,25 @@ class SoundStream:
         device: The device asked for: None (the default), an index, or part of a name.
     """
 
-    def __init__(self) -> None:
-        self.sample_rate = _shared.DEFAULT_SAMPLE_RATE
-        self.buffer_size = _shared.DEFAULT_BUFFER_SIZE
-        self.output_channels = _shared.DEFAULT_OUTPUT_CHANNELS
-        self.input_channels = 0
-        self.device: int | str | None = None
+    @property
+    def sample_rate(self) -> int:
+        return int(_shared.block[_shared.H_SR])
+
+    @property
+    def buffer_size(self) -> int:
+        return int(_shared.block[_shared.H_BUFFER])
+
+    @property
+    def output_channels(self) -> int:
+        return int(_shared.block[_shared.H_OUT_CH])
+
+    @property
+    def input_channels(self) -> int:
+        return int(_shared.block[_shared.H_IN_CH])
+
+    @property
+    def device(self) -> int | str | None:
+        return _device
 
     def setup(
         self,
@@ -122,16 +159,18 @@ class SoundStream:
             RuntimeError: PortAudio could not open the stream.
         """
         _shared.require_sound_extra()
-        from kiln.sound import _engine
+        settings = (int(sample_rate), int(buffer_size), int(output_channels), int(input_channels))
+        if _offline():
+            _shared.check_settings(*settings)
+            block = _shared.block
+            block[_shared.H_SR], block[_shared.H_BUFFER] = settings[0], settings[1]
+            block[_shared.H_OUT_CH], block[_shared.H_IN_CH] = settings[2], settings[3]
+        else:
+            from kiln.sound import _engine
 
-        _engine.open_stream(
-            int(sample_rate), int(buffer_size), int(output_channels), int(input_channels), device
-        )
-        self.sample_rate = int(sample_rate)
-        self.buffer_size = int(buffer_size)
-        self.output_channels = int(output_channels)
-        self.input_channels = int(input_channels)
-        self.device = device
+            _engine.open_stream(*settings, device)
+        global _device
+        _device = device
 
     def start(self) -> None:
         """Starts the stream again after ``stop``. Equivalent to ofSoundStream::start."""
