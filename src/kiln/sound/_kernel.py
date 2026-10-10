@@ -23,8 +23,8 @@ in parallel never collide:
 
     | Kind       | Value | Slice  | DSP                                                  |
     |------------|-------|--------|------------------------------------------------------|
-    | saw        | 0     | item 1 | 4 detuned naive saws -> 2 one-pole lowpasses -> gate |
-    | analog     | 1     | item 3 | the classic analog voice (reserved)                  |
+    | saw        | 0     | item 1 | retired by item 3; the value stays reserved          |
+    | analog     | 1     | item 3 | the classic analog voice (``Synth``), below          |
     | pluck      | 2     | item 5 | Karplus-Strong (reserved)                            |
     | sfx        | 3     | item 5 | sfxr (reserved)                                      |
     | user       | 16+   | item 4 | ``@kiln.voice`` kinds (reserved)                     |
@@ -33,20 +33,66 @@ Implementing a kind means a ``_start_<kind>`` (initial state when a voice
 starts from silence), a ``_render_<kind>`` (adds ``n`` samples to the bus and
 clears ``V_ACTIVE`` when it has decayed) and a branch in both dispatches.
 
-State slots per kind, from ``V_STATE`` (the single source of truth):
+The analog kind
+---------------
 
-    | Kind | 0..3        | 4   | 5   | 6   | 7    | 8      | 9      |
-    |------|-------------|-----|-----|-----|------|--------|--------|
-    | saw  | saw phases  | lp1 | lp2 | env | freq | cutoff | volume |
+A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
 
-``freq``, ``cutoff`` and ``volume`` here are the voice's glided copies of its
-targets. The saw kind's controls (``P_CTRL + k``): 0 ``cutoff`` in Hz.
+    osc1 --+
+    osc2 --+-> mixer -> drive -> filter (SVF LP/BP/HP or ladder) -> /2 -> DC block -> amp
+    sub ---+     ^                 ^ cutoff: keytrack, filter env, LFO
+    noise -+     2x oversampled ---+--------------------------------+
 
-The saw kind is the engine probe's voice: four naive sawtooths detuned by
--0.6, -0.2, +0.2 and +0.6 percent, through two cascaded one-pole lowpasses at
-the cutoff, times a gate envelope (5 ms attack, 30 ms release time constants).
-Pitch, cutoff and volume glide with a 5 ms time constant (``GLIDE_S``). It
-aliases (the saws are naive); item 3 replaces it with band-limited units.
+- Oscillators: PolyBLEP saw and pulse (PWM), PolyBLAMP triangle, sine; osc2
+  ``detune`` cents above osc1; a square sub-oscillator an octave below osc1;
+  white or pink noise. Each oscillator drifts on its own within ``drift`` cents.
+- Everything from the oscillators to the filter runs at twice the sample rate,
+  then ``halfband_down`` returns to the stream rate: the oscillators' residual
+  aliases and the harmonics of the drive and the saturating filters stay
+  above the audio band.
+- Drive scales the filter input from 0.5 (``drive`` 0, already warm) up by
+  30 dB (``drive`` 1), into the filter's ``tanh`` (the ladder's in-loop
+  saturation; the SVF saturates its input). The output gives back half of
+  that gain in dB, so drive adds harmonics and loudness, but not 30 dB.
+- Envelopes (exponential RC ADSRs) and the LFO run at the stream rate. The
+  filter envelope also drives ``pitch_env_amount``.
+- Pitch glides in octaves with time constant ``max(glide, GLIDE_S)``; a note
+  that starts from silence, or retriggers with ``glide`` 0, starts at its pitch.
+- Continuous controls glide per voice over ``GLIDE_S``; waveforms, the filter
+  type and the envelope and LFO settings apply at the next buffer.
+
+Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges):
+
+    0 cutoff, 1 resonance, 2 filter_type, 3 keytrack, 4 drive, 5 osc1_wave,
+    6 osc2_wave, 7 detune, 8 pulse_width, 9 drift, 10 osc1_level, 11 osc2_level,
+    12 sub, 13 noise, 14 noise_color, 15 attack, 16 decay, 17 sustain, 18 release,
+    19 f_attack, 20 f_decay, 21 f_sustain, 22 f_release, 23 filter_env_amount,
+    24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
+    28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide
+
+State slots, from ``V_STATE`` (54 of the 57):
+
+    | Slots  | Holds                                                             |
+    |--------|-------------------------------------------------------------------|
+    | 0      | ``S_FREQ``: glided pitch, Hz                                      |
+    | 1      | gate seen at the last buffer (note-on and note-off edges)         |
+    | 2      | xorshift32 noise state (noise, drift, sample-and-hold)            |
+    | 3..5   | osc1, osc2 and sub phases, cycles                                 |
+    | 6, 7   | osc1 and osc2 drift wander                                        |
+    | 8..14  | pink-noise filter                                                 |
+    | 15..18 | filter: SVF integrators (15, 16) or the ladder's four stages      |
+    | 19     | filter type the state belongs to (a change clears 15..18)         |
+    | 20..27 | half-band decimator allpasses                                     |
+    | 28, 29 | DC blocker                                                        |
+    | 30..32 | amp envelope level, stage and release target                      |
+    | 33..35 | filter envelope level, stage and release target                   |
+    | 36, 37 | LFO phase and sample-and-hold value                               |
+    | 38..53 | glided controls: cutoff (log2 Hz), resonance, drive, volume,      |
+    |        | pulse_width, osc1/osc2/sub/noise levels, detune,                  |
+    |        | filter_env_amount, pitch_env_amount, lfo_to_pitch, lfo_to_cutoff, |
+    |        | lfo_to_pwm, keytrack                                              |
+
+The voice stops (``V_ACTIVE`` 0) when its amp envelope has released to 0.
 """
 
 import math
@@ -54,6 +100,37 @@ import math
 from numba import njit
 
 from kiln.sound._shared import (
+    A_ATTACK,
+    A_CUTOFF,
+    A_DECAY,
+    A_DETUNE,
+    A_DRIFT,
+    A_DRIVE,
+    A_F_ATTACK,
+    A_F_DECAY,
+    A_F_RELEASE,
+    A_F_SUSTAIN,
+    A_FILTER_ENV_AMOUNT,
+    A_FILTER_TYPE,
+    A_GLIDE,
+    A_KEYTRACK,
+    A_LFO_RATE,
+    A_LFO_SHAPE,
+    A_LFO_TO_CUTOFF,
+    A_LFO_TO_PITCH,
+    A_LFO_TO_PWM,
+    A_NOISE,
+    A_NOISE_COLOR,
+    A_OSC1_LEVEL,
+    A_OSC1_WAVE,
+    A_OSC2_LEVEL,
+    A_OSC2_WAVE,
+    A_PITCH_ENV_AMOUNT,
+    A_PULSE_WIDTH,
+    A_RELEASE,
+    A_RESONANCE,
+    A_SUB,
+    A_SUSTAIN,
     CTRL_LOG_LEN,
     CTRL_LOG_OFF,
     CTRL_LOG_W,
@@ -70,6 +147,7 @@ from kiln.sound._shared import (
     H_SR,
     H_T0,
     H_TLAST,
+    KIND_ANALOG,
     KIND_SAW,
     MAX_FRAMES,
     MAX_INSTR,
@@ -99,93 +177,273 @@ from kiln.sound._shared import (
     VOICE_OFF,
     VOICE_W,
 )
-
-# Saw kind.
-SAW_DETUNE = 0.004  # ratio step between the four saws
-SAW_ATTACK_S = 0.005
-SAW_RELEASE_S = 0.030
-SAW_SILENT = 1e-6  # envelope level (-120 dB) below which a released voice stops
-# State slots.
-S_PHASE = 0
-S_LP1 = 4
-S_LP2 = 5
-S_ENV = 6
-S_FREQ = 7
-S_CUT = 8
-S_VOL = 9
-CTRL_CUTOFF = 0
+from kiln.sound.dsp import env, lfo, osc
+from kiln.sound.dsp import filter as flt
 
 _JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
 
+# Analog kind: state slots from V_STATE (the table in the docstring).
+S_FREQ = 0
+S_GATE = 1
+S_RNG = 2
+S_PH1 = 3
+S_PH2 = 4
+S_PHSUB = 5
+S_DRIFT1 = 6
+S_DRIFT2 = 7
+S_PINK = 8
+S_FILT = 15
+S_FTYPE = 19
+S_DEC = 20
+S_DC = 28
+S_AMP = 30
+S_FENV = 33
+S_LFO = 36
+S_SMOOTH = 38
+# The glided controls, in slot order from S_SMOOTH (S_SMOOTH + 3 is the volume).
+SMOOTHED = (
+    A_CUTOFF,
+    A_RESONANCE,
+    A_DRIVE,
+    -1,
+    A_PULSE_WIDTH,
+    A_OSC1_LEVEL,
+    A_OSC2_LEVEL,
+    A_SUB,
+    A_NOISE,
+    A_DETUNE,
+    A_FILTER_ENV_AMOUNT,
+    A_PITCH_ENV_AMOUNT,
+    A_LFO_TO_PITCH,
+    A_LFO_TO_CUTOFF,
+    A_LFO_TO_PWM,
+    A_KEYTRACK,
+)
+LADDER = 3  # filter_type 3; 0 to 2 are the SVF outputs (dsp.filter.LOWPASS ...)
+DRIVE_BASE = 0.5  # filter input gain at drive 0
+DRIVE_DB = 30.0  # extra input gain at drive 1
+LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the cutoff
+DC_HZ = 10.0
+
 
 @njit(**_JIT)
-def _start_saw(block, v, p):
+def _target(block, p, control):
+    """The value voice smoothing aims at for a ``SMOOTHED`` entry (cutoff in log2 Hz)."""
+    if control < 0:
+        return block[p + P_VOLUME]
+    value = block[p + P_CTRL + control]
+    if control == A_CUTOFF:
+        return math.log2(max(value, 1.0))
+    return value
+
+
+@njit(**_JIT)
+def _start_analog(block, v, p):
     s = v + V_STATE
-    block[s + S_PHASE] = 0.0
-    block[s + S_PHASE + 1] = 0.37
-    block[s + S_PHASE + 2] = 0.61
-    block[s + S_PHASE + 3] = 0.83
-    block[s + S_LP1] = 0.0
-    block[s + S_LP2] = 0.0
-    block[s + S_ENV] = 0.0
+    for i in range(S_SMOOTH):
+        block[s + i] = 0.0
     block[s + S_FREQ] = block[v + V_FREQ]
-    block[s + S_CUT] = block[p + P_CTRL + CTRL_CUTOFF]
-    block[s + S_VOL] = block[p + P_VOLUME]
+    osc.seed(block, s + S_RNG, block[H_FRAMES] * 977.0 + v)
+    # Free-running analog oscillators: each note starts at a random phase.
+    block[s + S_PH1] = 0.5 + 0.5 * osc.white(block, s + S_RNG)
+    block[s + S_PH2] = 0.5 + 0.5 * osc.white(block, s + S_RNG)
+    block[s + S_PHSUB] = 0.5 * block[s + S_PH1]
+    # Start each drift somewhere in its range, so voices spread from the first note.
+    a, scale = osc.drift_coefs(block[H_SR])
+    for i in range(2):
+        w = osc.white(block, s + S_RNG) + osc.white(block, s + S_RNG) + osc.white(block, s + S_RNG)
+        block[s + S_DRIFT1 + i] = w / scale
+    block[s + S_FTYPE] = block[p + P_CTRL + A_FILTER_TYPE]
+    block[s + S_LFO + 1] = osc.white(block, s + S_RNG)
+    for i in range(len(SMOOTHED)):
+        block[s + S_SMOOTH + i] = _target(block, p, SMOOTHED[i])
 
 
 @njit(**_JIT)
-def _render_saw(block, v, n, sr, k_glide):
+def _render_analog(block, v, n, sr, k_glide):
     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
+    c = p + P_CTRL
     s = v + V_STATE
-    freq_t = block[v + V_FREQ]
+    sr2 = 2.0 * sr
     gate = block[v + V_GATE]
     velocity = block[v + V_VELOCITY]
-    cut_t = block[p + P_CTRL + CTRL_CUTOFF]
-    vol_t = block[p + P_VOLUME]
-    k_attack = 1.0 - math.exp(-1.0 / (SAW_ATTACK_S * sr))
-    k_release = 1.0 - math.exp(-1.0 / (SAW_RELEASE_S * sr))
-    w = 2.0 * math.pi / sr
-    cut_max = 0.45 * sr
-    p0 = block[s + S_PHASE]
-    p1 = block[s + S_PHASE + 1]
-    p2 = block[s + S_PHASE + 2]
-    p3 = block[s + S_PHASE + 3]
-    lp1 = block[s + S_LP1]
-    lp2 = block[s + S_LP2]
-    env = block[s + S_ENV]
-    f = block[s + S_FREQ]
-    c = block[s + S_CUT]
-    vol = block[s + S_VOL]
+    t_logf = math.log2(max(block[v + V_FREQ], 1e-3))
+    wave1 = int(block[c + A_OSC1_WAVE])
+    wave2 = int(block[c + A_OSC2_WAVE])
+    ftype = int(block[c + A_FILTER_TYPE])
+    pink = block[c + A_NOISE_COLOR] > 0.5
+    glide_s = block[c + A_GLIDE]
+    k_port = env.glide_coef(max(glide_s, GLIDE_S), sr)
+    a_c = env.rc_coef(block[c + A_ATTACK], sr, env.ATTACK_RATIO)
+    d_c = env.rc_coef(block[c + A_DECAY], sr, env.DECAY_RATIO)
+    sus = block[c + A_SUSTAIN]
+    r_c = env.rc_coef(block[c + A_RELEASE], sr, env.RELEASE_RATIO)
+    fa_c = env.rc_coef(block[c + A_F_ATTACK], sr, env.ATTACK_RATIO)
+    fd_c = env.rc_coef(block[c + A_F_DECAY], sr, env.DECAY_RATIO)
+    fsus = block[c + A_F_SUSTAIN]
+    fr_c = env.rc_coef(block[c + A_F_RELEASE], sr, env.RELEASE_RATIO)
+    lfo_inc = block[c + A_LFO_RATE] / sr
+    lfo_shape = int(block[c + A_LFO_SHAPE])
+    drift_c = block[c + A_DRIFT] / 1200.0
+    drift_a, drift_scale = osc.drift_coefs(sr)
+    dc_pole = math.exp(-2.0 * math.pi * DC_HZ / sr)
+    cut_max = math.log2(0.45 * sr2)
+    drive_in = math.log(10.0) * DRIVE_DB / 20.0
+    s_frq = s + S_FREQ
+
+    logf = math.log2(max(block[s_frq], 1e-3))
+    prev_gate = block[s + S_GATE]
+    if gate > 0.0 and prev_gate == 0.0:
+        env.adsr_gate(block, s + S_AMP, True)
+        env.adsr_gate(block, s + S_FENV, True)
+        block[s + S_LFO] = 0.0
+        if glide_s <= 0.0:
+            logf = t_logf
+    elif gate == 0.0 and prev_gate > 0.0:
+        env.adsr_gate(block, s + S_AMP, False)
+        env.adsr_gate(block, s + S_FENV, False)
+    block[s + S_GATE] = gate
+    if ftype != int(block[s + S_FTYPE]):
+        for i in range(4):
+            block[s + S_FILT + i] = 0.0
+        block[s + S_FTYPE] = ftype
+
+    sm = s + S_SMOOTH
+    t_cut = _target(block, p, A_CUTOFF)
+    t_res = block[c + A_RESONANCE]
+    t_drive = block[c + A_DRIVE]
+    t_vol = block[p + P_VOLUME]
+    t_pw = block[c + A_PULSE_WIDTH]
+    t_l1 = block[c + A_OSC1_LEVEL]
+    t_l2 = block[c + A_OSC2_LEVEL]
+    t_ls = block[c + A_SUB]
+    t_ln = block[c + A_NOISE]
+    t_det = block[c + A_DETUNE]
+    t_fea = block[c + A_FILTER_ENV_AMOUNT]
+    t_pea = block[c + A_PITCH_ENV_AMOUNT]
+    t_lp = block[c + A_LFO_TO_PITCH]
+    t_lc = block[c + A_LFO_TO_CUTOFF]
+    t_lw = block[c + A_LFO_TO_PWM]
+    t_kt = block[c + A_KEYTRACK]
+    cut = block[sm]
+    res = block[sm + 1]
+    drive = block[sm + 2]
+    vol = block[sm + 3]
+    pw = block[sm + 4]
+    l1 = block[sm + 5]
+    l2 = block[sm + 6]
+    ls = block[sm + 7]
+    ln = block[sm + 8]
+    det = block[sm + 9]
+    fea = block[sm + 10]
+    pea = block[sm + 11]
+    lp = block[sm + 12]
+    lc = block[sm + 13]
+    lw = block[sm + 14]
+    kt = block[sm + 15]
+    ph1 = block[s + S_PH1]
+    ph2 = block[s + S_PH2]
+    phs = block[s + S_PHSUB]
+    k = k_glide
     for j in range(n):
-        f += k_glide * (freq_t - f)
-        c += k_glide * (cut_t - c)
-        vol += k_glide * (vol_t - vol)
-        env += (k_attack if gate > env else k_release) * (gate - env)
-        inc = f / sr
-        p0 += inc * (1.0 - 1.5 * SAW_DETUNE)
-        p1 += inc * (1.0 - 0.5 * SAW_DETUNE)
-        p2 += inc * (1.0 + 0.5 * SAW_DETUNE)
-        p3 += inc * (1.0 + 1.5 * SAW_DETUNE)
-        p0 -= math.floor(p0)
-        p1 -= math.floor(p1)
-        p2 -= math.floor(p2)
-        p3 -= math.floor(p3)
-        x = 0.5 * (p0 + p1 + p2 + p3) - 1.0  # the mean of four saws in [-1, 1)
-        a = 1.0 - math.exp(-w * min(max(c, 10.0), cut_max))
-        lp1 += a * (x - lp1)
-        lp2 += a * (lp1 - lp2)
-        block[SCRATCH_OFF + j] += lp2 * env * velocity * vol
-    block[s + S_PHASE] = p0
-    block[s + S_PHASE + 1] = p1
-    block[s + S_PHASE + 2] = p2
-    block[s + S_PHASE + 3] = p3
-    block[s + S_LP1] = lp1
-    block[s + S_LP2] = lp2
-    block[s + S_ENV] = env
-    block[s + S_FREQ] = f
-    block[s + S_CUT] = c
-    block[s + S_VOL] = vol
-    if gate == 0.0 and env < SAW_SILENT:
+        cut += k * (t_cut - cut)
+        res += k * (t_res - res)
+        drive += k * (t_drive - drive)
+        vol += k * (t_vol - vol)
+        pw += k * (t_pw - pw)
+        l1 += k * (t_l1 - l1)
+        l2 += k * (t_l2 - l2)
+        ls += k * (t_ls - ls)
+        ln += k * (t_ln - ln)
+        det += k * (t_det - det)
+        fea += k * (t_fea - fea)
+        pea += k * (t_pea - pea)
+        lp += k * (t_lp - lp)
+        lc += k * (t_lc - lc)
+        lw += k * (t_lw - lw)
+        kt += k * (t_kt - kt)
+        logf += k_port * (t_logf - logf)
+
+        amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c)
+        fenv = env.adsr(block, s + S_FENV, fa_c, fd_c, fsus, fr_c)
+        mod = lfo.lfo(block, s + S_LFO, lfo_inc, lfo_shape, s + S_RNG)
+        d1 = osc.drift(block, s + S_DRIFT1, osc.white(block, s + S_RNG), drift_a, drift_scale)
+        d2 = osc.drift(block, s + S_DRIFT2, osc.white(block, s + S_RNG), drift_a, drift_scale)
+        noise = osc.white(block, s + S_RNG)
+        if pink:
+            noise = osc.pink(block, s + S_PINK, noise)
+
+        pitch = logf + (pea * fenv + lp * mod) / 12.0
+        dt1 = min(2.0 ** (pitch + drift_c * d1) / sr2, 0.45)
+        dt2 = min(2.0 ** (pitch + det / 1200.0 + drift_c * d2) / sr2, 0.45)
+        dts = 0.5 * dt1
+        width = min(max(pw + lw * mod, 0.02), 0.98)
+        fc = cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
+        g = flt.prewarp(2.0 ** min(max(fc, 3.3), cut_max), sr2)
+        gain_in = DRIVE_BASE * math.exp(drive_in * drive)
+        gain_out = 1.0 / (DRIVE_BASE * math.exp(0.5 * drive_in * drive))
+
+        y0 = 0.0
+        y1 = 0.0
+        for h in range(2):
+            x = (
+                l1 * osc.wave(wave1, ph1, dt1, width)
+                + l2 * osc.wave(wave2, ph2, dt2, width)
+                + ls * osc.pulse(phs, dts, 0.5)
+                + ln * noise
+            ) * gain_in
+            ph1 += dt1
+            if ph1 >= 1.0:
+                ph1 -= 1.0
+            ph2 += dt2
+            if ph2 >= 1.0:
+                ph2 -= 1.0
+            phs += dts
+            if phs >= 1.0:
+                phs -= 1.0
+            if ftype == LADDER:
+                y = flt.ladder(block, s + S_FILT, x, g, flt.LADDER_K_MAX * res)
+            else:
+                y = flt.svf(block, s + S_FILT, math.tanh(x), g, flt.svf_damping(res), ftype)
+            if h == 0:
+                y0 = y
+            else:
+                y1 = y
+        y = flt.halfband_down(block, s + S_DEC, y0, y1) * gain_out
+        y = flt.dc_block(block, s + S_DC, y, dc_pole)
+        block[SCRATCH_OFF + j] += y * amp * velocity * vol
+
+    block[s_frq] = 2.0**logf
+    block[s + S_PH1] = ph1
+    block[s + S_PH2] = ph2
+    block[s + S_PHSUB] = phs
+    block[sm] = cut
+    block[sm + 1] = res
+    block[sm + 2] = drive
+    block[sm + 3] = vol
+    block[sm + 4] = pw
+    block[sm + 5] = l1
+    block[sm + 6] = l2
+    block[sm + 7] = ls
+    block[sm + 8] = ln
+    block[sm + 9] = det
+    block[sm + 10] = fea
+    block[sm + 11] = pea
+    block[sm + 12] = lp
+    block[sm + 13] = lc
+    block[sm + 14] = lw
+    block[sm + 15] = kt
+    # Snap settled glides to their targets and decayed filter state to 0: no denormals.
+    for i in range(len(SMOOTHED)):
+        t = _target(block, p, SMOOTHED[i])
+        if abs(block[sm + i] - t) < 1e-9 * max(1.0, abs(t)):
+            block[sm + i] = t
+    flt.flush(block, s + S_DRIFT1, 2)
+    flt.flush(block, s + S_PINK, 7)
+    flt.flush(block, s + S_FILT, 4)
+    flt.flush(block, s + S_DEC, flt.HALFBAND_SLOTS)
+    flt.flush(block, s + S_DC, 2)
+    if gate == 0.0 and block[s + S_AMP + 1] == env.IDLE:
         block[v + V_ACTIVE] = 0.0
 
 
@@ -193,8 +451,8 @@ def _render_saw(block, v, n, sr, k_glide):
 def _start(block, v, p):
     """Initialises voice ``v``'s state for its kind (a voice starting from silence)."""
     kind = int(block[v + V_KIND])
-    if kind == KIND_SAW:
-        _start_saw(block, v, p)
+    if kind == KIND_ANALOG:
+        _start_analog(block, v, p)
 
 
 @njit(**_JIT)
@@ -272,8 +530,8 @@ def mix(block, out, inp, frames, now, dac):
             v = VOICE_OFF + k * VOICE_W
             if block[v + V_ACTIVE] != 0.0:
                 kind = int(block[v + V_KIND])
-                if kind == KIND_SAW:
-                    _render_saw(block, v, n, sr, k_glide)
+                if kind == KIND_ANALOG:
+                    _render_analog(block, v, n, sr, k_glide)
                 block[v + V_AGE] += n
         pos = int(block[H_RING_POS])
         for j in range(n):

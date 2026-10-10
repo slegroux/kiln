@@ -104,22 +104,22 @@ def test_controls_are_attributes_and_control_change():
     assert synth.cutoff == 1200.0
     synth.cutoff = 1e9
     assert synth.cutoff == 20000.0  # clamped to the range
-    with pytest.raises(ValueError, match="no control 'resonance'"):
-        synth.control_change("resonance", 1.0)
+    with pytest.raises(ValueError, match="no control 'wobble'"):
+        synth.control_change("wobble", 1.0)
     with pytest.raises(ValueError):
         synth.note_on(-5)
 
 
 def test_volume_scales_the_output():
     synth = kiln.Synth()
+    synth.osc2_level = 0.0  # one oscillator, steady: no beating against a detuned second
     synth.note_on(220)
     render(0.1)
-    # The detuned saws beat with a period of 1 / (220 Hz * 0.4%); measure over two of them.
-    beats = 2 / (220 * 0.004)
-    loud = rms(render(beats)[:, 0])
+    window = 0.5  # seconds
+    loud = rms(render(window)[:, 0])
     synth.volume = 0.25
     render(0.1)
-    quiet = rms(render(beats)[:, 0])
+    quiet = rms(render(window)[:, 0])
     assert quiet / loud == pytest.approx(0.5, rel=0.02)
 
 

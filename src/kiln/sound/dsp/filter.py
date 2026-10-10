@@ -1,0 +1,268 @@
+"""Filters: zero-delay-feedback analog models, STK's simple filters, and a half-band decimator.
+
+The analog filters are topology-preserving transforms (TPT) of their analog
+circuits, solved without a unit delay in the feedback loop ("zero-delay
+feedback", ZDF), so cutoff and resonance behave as on the analog prototype up
+to high frequencies and can be modulated every sample (Vadim Zavalishin, *The
+Art of VA Filter Design*, rev. 2.1, chapters 3 to 6):
+
+- ``svf``: the state-variable filter (low-pass, band-pass, high-pass; 12 dB per
+  octave), with a soft limiter in its damping path, the feedback that sets the
+  resonance.
+- ``ladder``: the Moog-style four-pole (24 dB per octave) low-pass. The input
+  stage saturates inside the feedback loop, as in Antti Huovilainen's
+  non-linear ladder model ("Non-linear digital implementation of the Moog
+  ladder filter", DAFx 2004), so loud input and high resonance compress like
+  the transistor ladder, and at maximum resonance it self-oscillates as a
+  sine at the cutoff, with bounded output.
+
+Both take ``g = prewarp(cutoff, sample_rate)``. The non-linear stages generate
+harmonics, so the analog voice runs them at twice the sample rate and returns
+to the stream rate with ``halfband_down``.
+
+Stateful units take ``(st, o, ...)``: their state lives at ``st[o:]`` (see
+``kiln.sound.dsp``).
+"""
+
+import math
+
+import numpy as np
+from numba import njit
+
+_JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
+
+# SVF outputs (Synth's filter_type numbers 0 to 2).
+LOWPASS = 0
+BANDPASS = 1
+HIGHPASS = 2
+
+# The SVF's resonance limiter starts to bite around this band-pass level.
+SVF_SATURATION = 1.0
+# The ladder's feedback gain at resonance 1; it self-oscillates above 4.
+LADDER_K_MAX = 4.2
+
+
+@njit(**_JIT)
+def prewarp(cutoff, sr):
+    """The TPT integrator gain ``g = tan(pi * cutoff / sr)`` (bilinear transform, prewarped).
+
+    The cutoff is clamped below ``0.49 * sr``.
+    """
+    return math.tan(math.pi * min(cutoff, 0.49 * sr) / sr)
+
+
+@njit(**_JIT)
+def svf_damping(resonance):
+    """SVF damping ``R`` for a resonance from 0 to 1.
+
+    0 is the Butterworth response (``R = 0.707``, no peak); every 1/6 of the range
+    doubles the Q, up to Q = 45 (a 33 dB peak) at 1.
+    """
+    return 0.7071067811865476 * 2.0 ** (-6.0 * min(max(resonance, 0.0), 1.0))
+
+
+@njit(**_JIT)
+def svf(st, o, x, g, damping, mode):
+    """One sample of Zavalishin's TPT state-variable filter. Two slots.
+
+    The linear part is the analog SVF solved without delay (Zavalishin, ch. 4):
+    ``LP = 1 / (s^2 + 2 R s + 1)``, ``BP = s / (...)``, ``HP = s^2 / (...)``, with ``s``
+    normalised to the cutoff. The damping path, which sets the resonance, has a
+    soft limiter in it, as the diode limiters in the resonance loop of analog
+    SVFs do: band-pass swings beyond about ``SVF_SATURATION`` get extra damping
+    ``1 - tanh(bp) / bp``, so the resonance compresses on loud input instead of
+    growing without bound. The limiter is linearised at the zero-delay estimate
+    of the band-pass output and the loop is solved again with that damping, so
+    every sample is a stable linear TPT step. Small signals see the linear
+    response (within 0.2 dB at a band-pass swing of 0.05).
+
+    Args:
+        st, o: State (two slots: the band-pass and low-pass integrators).
+        x: Input sample.
+        g: ``prewarp(cutoff, sr)``.
+        damping: ``R`` from ``svf_damping``; ``Q = 1 / (2 R)``.
+        mode: ``LOWPASS``, ``BANDPASS`` or ``HIGHPASS``.
+
+    Returns:
+        The output sample for ``mode``.
+    """
+    s1 = st[o]
+    s2 = st[o + 1]
+    r2 = 2.0 * damping
+    bp = g * (x - (r2 + g) * s1 - s2) / (1.0 + g * (r2 + g)) + s1
+    if abs(bp) > 1e-9:
+        r2 += 1.0 - SVF_SATURATION * math.tanh(bp / SVF_SATURATION) / bp
+    hp = (x - (r2 + g) * s1 - s2) / (1.0 + g * (r2 + g))
+    v1 = g * hp
+    bp = v1 + s1
+    v2 = g * bp
+    lp = v2 + s2
+    st[o] = bp + v1
+    st[o + 1] = lp + v2
+    if mode == LOWPASS:
+        return lp
+    if mode == BANDPASS:
+        return bp
+    return hp
+
+
+@njit(**_JIT)
+def ladder(st, o, x, g, k):
+    """One sample of the four-pole ladder low-pass with in-loop saturation. Four slots.
+
+    Four TPT one-pole stages with global negative feedback ``k``. The
+    zero-delay loop is solved for the linear ladder (Zavalishin, ch. 5), and
+    the solved stage-one input goes through ``tanh`` before the stages run,
+    which puts the saturation inside the feedback loop as in Huovilainen's
+    model. The output is scaled by ``1 + k / 2``, which gives back half of the
+    passband the feedback takes away (a ladder's DC gain is ``1 / (1 + k)``).
+
+    Small signals see the linear response
+    ``(1 + k / 2) / ((1 + s)^4 + k)``, with ``s`` normalised to the cutoff. Above
+    ``k = 4`` it self-oscillates at the cutoff; the ``tanh`` bounds the swing.
+    Up to a quarter of the sample rate the output stays within +-(1 + k / 2); near
+    Nyquist the bilinear stages overshoot a little (measured: 1.45 times that at
+    0.42 of the sample rate, on loud noise).
+
+    Args:
+        st, o: State (four slots, one per stage).
+        x: Input sample.
+        g: ``prewarp(cutoff, sr)``.
+        k: Feedback (resonance), 0 to ``LADDER_K_MAX``.
+
+    Returns:
+        The low-pass output sample.
+    """
+    big_g = g / (1.0 + g)
+    s1 = st[o]
+    s2 = st[o + 1]
+    s3 = st[o + 2]
+    s4 = st[o + 3]
+    # Each stage's output is G * input + s / (1 + g); chain them to the ladder output.
+    h = 1.0 / (1.0 + g)
+    sigma = big_g * (big_g * (big_g * s1 * h + s2 * h) + s3 * h) + s4 * h
+    g4 = big_g * big_g * big_g * big_g
+    u = math.tanh((x - k * sigma) / (1.0 + k * g4))
+    v = (u - s1) * big_g
+    y1 = v + s1
+    st[o] = y1 + v
+    v = (y1 - s2) * big_g
+    y2 = v + s2
+    st[o + 1] = y2 + v
+    v = (y2 - s3) * big_g
+    y3 = v + s3
+    st[o + 2] = y3 + v
+    v = (y3 - s4) * big_g
+    y4 = v + s4
+    st[o + 3] = y4 + v
+    return y4 * (1.0 + 0.5 * k)
+
+
+@njit(**_JIT)
+def one_pole(st, o, x, pole):
+    """A one-pole low-pass, ``y = (1 - pole) x + pole y[-1]``. One slot.
+
+    Equivalent to STK's OnePole (``setPole``), with unity gain at DC.
+    """
+    y = (1.0 - pole) * x + pole * st[o]
+    st[o] = y
+    return y
+
+
+@njit(**_JIT)
+def dc_block(st, o, x, pole):
+    """A DC blocker, ``y = x - x[-1] + pole y[-1]``. Two slots.
+
+    Equivalent to STK's PoleZero with ``setBlockZero(pole)``. A pole of
+    ``exp(-2 pi 10 / sr)`` puts the corner at 10 Hz.
+    """
+    y = x - st[o] + pole * st[o + 1]
+    st[o] = x
+    st[o + 1] = y
+    return y
+
+
+def halfband_coefficients(n: int, transition: float) -> np.ndarray:
+    """Allpass coefficients of an elliptic polyphase IIR half-band low-pass.
+
+    The Valenzuela-Constantinides design, as computed in Laurent de Soras'
+    HIIR library (``PolyphaseIir2Designer``). ``transition`` is the half-width
+    of the transition band as a fraction of the high sample rate: the passband
+    ends at ``0.25 - transition`` and the stopband starts at ``0.25 + transition``.
+
+    Returns:
+        ``n`` coefficients; even indices form one allpass branch, odd the other.
+    """
+    k = math.tan((1.0 - 2.0 * transition) * math.pi / 4.0) ** 2
+    kk = (1.0 - k * k) ** 0.25
+    e = 0.5 * (1.0 - kk) / (1.0 + kk)
+    e4 = e**4
+    q = e * (1.0 + e4 * (2.0 + e4 * (15.0 + 150.0 * e4)))
+    order = 2 * n + 1
+    coefs = []
+    for index in range(n):
+        c = index + 1
+        num, i, sign = 0.0, 0, 1.0
+        while True:
+            term = q ** (i * (i + 1)) * math.sin((2 * i + 1) * c * math.pi / order) * sign
+            num += term
+            sign, i = -sign, i + 1
+            if abs(term) < 1e-100:
+                break
+        den, i, sign = 0.0, 1, -1.0
+        while True:
+            term = q ** (i * i) * math.cos(2 * i * c * math.pi / order) * sign
+            den += term
+            sign, i = -sign, i + 1
+            if abs(term) < 1e-100:
+                break
+        ww = num * q**0.25 / (den + 0.5)
+        wwsq = ww * ww
+        x = math.sqrt((1.0 - wwsq * k) * (1.0 - wwsq / k)) / (1.0 + wwsq)
+        coefs.append((1.0 - x) / (1.0 + x))
+    return np.array(coefs)
+
+
+# Eight coefficients with a 0.04 transition: at 2x 48 kHz the passband is flat
+# (ripple below 1e-9 dB) to 20.2 kHz and the stopband, from 27.8 kHz, is 99 dB down.
+HALFBAND = halfband_coefficients(8, 0.04)
+HALFBAND_EVEN = HALFBAND[0::2].copy()
+HALFBAND_ODD = HALFBAND[1::2].copy()
+HALFBAND_SLOTS = 8
+
+
+@njit(**_JIT)
+def halfband_down(st, o, x0, x1):
+    """Decimates by two: two samples at the high rate in, one sample out. Eight slots.
+
+    The polyphase IIR half-band ``H(z) = (A0(z^2) + z^-1 A1(z^2)) / 2``, with
+    ``A0`` and ``A1`` cascades of first-order allpasses (``HALFBAND``), evaluated
+    at the odd output phase: ``y = (A0(x1) + A1(x0)) / 2``, each branch running at
+    the low rate. Each allpass is ``(a + z^-1) / (1 + a z^-1)`` in transposed form,
+    one slot each.
+
+    Args:
+        st, o: State (eight slots).
+        x0, x1: Two consecutive samples at the high rate, oldest first.
+    """
+    a = x1
+    for i in range(4):
+        c = HALFBAND_EVEN[i]
+        y = c * a + st[o + i]
+        st[o + i] = a - c * y
+        a = y
+    b = x0
+    for i in range(4):
+        c = HALFBAND_ODD[i]
+        y = c * b + st[o + 4 + i]
+        st[o + 4 + i] = b - c * y
+        b = y
+    return 0.5 * (a + b)
+
+
+@njit(**_JIT)
+def flush(st, o, n):
+    """Snaps ``n`` state slots from ``st[o]`` that are below 1e-30 to 0 (no denormals)."""
+    for i in range(n):
+        if abs(st[o + i]) < 1e-30:
+            st[o + i] = 0.0
