@@ -390,6 +390,7 @@ def test_pwm_harmonics_match_the_analytic_amplitudes(width):
     assert np.all(np.abs(error) < 1)
 
 
+@pytest.mark.slow
 def test_pink_noise_falls_3_db_per_octave_and_white_is_flat():
     centres = 50 * 2 ** np.arange(0, 8.5, 0.5)  # 50 Hz to 11 kHz
 
@@ -411,6 +412,7 @@ def test_pink_noise_falls_3_db_per_octave_and_white_is_flat():
     assert 0.25 < np.std(pink) / np.std(white) < 4
 
 
+@pytest.mark.slow
 def test_drift_unit_stays_in_range_and_wanders():
     d = _drift(SR * 120, SR, 5)
     report("drift unit range over 2 minutes", (d.min(), d.max(), d.std()))
@@ -418,6 +420,7 @@ def test_drift_unit_stays_in_range_and_wanders():
     assert d.std() > 0.2 and d.max() > 0.5 and d.min() < -0.5
 
 
+@pytest.mark.slow
 def test_synth_drift_stays_within_its_cents(synth):
     synth.osc1_wave = "sine"
     synth.filter_type = "lp"
@@ -596,6 +599,7 @@ def test_output_finite_at_maximum_resonance_and_drive(synth):
         report(f"{filter_type} at max resonance and drive: peak over 10 s of white noise", peak)
 
 
+@pytest.mark.slow
 def test_filters_stay_bounded_on_loud_noise_at_maximum_resonance():
     noise = np.random.default_rng(1).uniform(-1, 1, SR4 * 10)
     peaks = {}
@@ -842,6 +846,7 @@ def _sounding(slot=None):
     return int(active.sum())
 
 
+@pytest.mark.slow
 def test_long_releases_stay_within_the_voice_budget():
     from kiln.sound._kernel import SOUNDING_PER_INSTRUMENT
 
