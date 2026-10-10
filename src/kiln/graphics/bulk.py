@@ -85,12 +85,18 @@ def _colors(color, n: int, default: tuple) -> np.ndarray:
 
 
 def _block(n: int, kind: float, stroke: float, color: np.ndarray) -> np.ndarray:
-    r = _state.renderer
-    block = np.zeros((n, FLOATS_PER_INSTANCE), dtype=np.float32)
-    block[:, _MATRIX] = r.matrix
-    block[:, _COLOR] = color
-    block[:, _KIND] = kind
-    block[:, _STROKE] = stroke
+    # One template row broadcast into the block is ~2x faster than zero-filling
+    # and then writing each constant column with a strided store.
+    row = np.zeros(FLOATS_PER_INSTANCE, dtype=np.float32)
+    row[_MATRIX] = _state.renderer.matrix
+    row[_KIND] = kind
+    row[_STROKE] = stroke
+    if len(color) == 1:
+        row[_COLOR] = color[0]
+    block = np.empty((n, FLOATS_PER_INSTANCE), dtype=np.float32)
+    block[:] = row
+    if len(color) != 1:
+        block[:, _COLOR] = color
     return block
 
 

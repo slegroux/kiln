@@ -196,3 +196,9 @@ def test_glfw_init_failure_explains_itself(monkeypatch):
     with pytest.raises(RuntimeError, match=r"glfw\.init\(\) failed"):
         render_frames(RecordingApp(), size=(8, 8))
     assert kiln_window._glfw_ready is False
+
+
+def test_run_stops_after_the_requested_frames():
+    app = RecordingApp()
+    kiln.run(app, 32, 24, frames=3)
+    assert app.calls == ["setup"] + ["update", "draw"] * 3 + ["exit"]

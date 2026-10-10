@@ -217,6 +217,7 @@ def run(
     title: str = "kiln",
     fullscreen: bool = False,
     vsync: bool = True,
+    frames: int | None = None,
 ) -> None:
     """Opens a window and runs ``app`` until the window closes.
 
@@ -231,12 +232,14 @@ def run(
         title: Window title.
         fullscreen: Open fullscreen on the primary monitor.
         vsync: Synchronise buffer swaps with the display refresh.
+        frames: Stop after this many frames (Kiln-specific; handy for scripts,
+            demos and smoke tests). ``None`` runs until the window closes.
 
     Raises:
         RuntimeError: No OpenGL 4.1 core context is available (no GUI session).
     """
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
-        window.loop(app)
+        window.loop(app, frames=frames)
     finally:
         window.close()
