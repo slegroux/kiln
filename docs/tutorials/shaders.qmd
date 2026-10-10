@@ -383,6 +383,26 @@ print(", ".join(f"`{n}`" for n in names if not n.startswith("kiln_"))
 Your own `u_time`, `u_color` and so on are fine, and so is a function of your own with the
 same name as one of Kiln's but different parameters.
 
+## Raw shaders: when you want the whole program
+
+A material colours what Kiln draws. Sometimes you want more: to move the vertices
+yourself, or to draw 200,000 points whose positions live on the GPU. For that, a Shader
+can hold a **raw program** instead, a whole vertex and fragment shader with their own
+`main()`, as in oF's `ofShader::load`:
+
+```python
+shader = kiln.Shader(vertex=VERTEX_SOURCE, fragment=FRAGMENT_SOURCE)
+shader.load("wave.vert", "wave.frag")      # or from files, like oF
+with shader:
+    vbo.draw()                              # raw programs draw Vbos and Meshes
+```
+
+Kiln passes the Vbo's data in as `position`, `color` and `texcoord`, and sets
+`modelViewProjectionMatrix`, `globalColor`, `resolution`, `time` and a few more if you
+declare them: the same names oF uses. A shader is one kind or the other: draw shapes, text
+and images with a material. The [GPGPU particles](gpgpu.qmd) tutorial starts with a raw
+shader and builds up to a quarter of a million particles simulated on the GPU.
+
 ## Try this: a glowing reef
 
 Everything at once: a full-window pattern for the water, the plate as an edge-lit

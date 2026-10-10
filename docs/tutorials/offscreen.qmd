@@ -264,8 +264,9 @@ print("largest difference from numpy:", np.abs(check.result[..., 0] - expected).
 
 This is the idea behind GPU simulations on hardware without compute shaders, which is how
 oF does it on macOS too: particle positions and velocities live in float Fbos, and each
-step is a full-screen draw from one Fbo into the other. With your own shaders (coming in
-a later tutorial) the step can be any formula, for a million particles at once.
+step is a full-screen draw from one Fbo into the other. With your own shaders the step can
+be any formula, for a quarter of a million particles at once: see
+[GPGPU particles](gpgpu.qmd).
 
 ## Try this: a kaleidoscope
 

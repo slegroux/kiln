@@ -417,21 +417,26 @@ Kiln name in full; it is generated from the docstrings.
 ### Shaders
 
 Kiln's shaders are *materials*: one GLSL function, `vec4 shade(Material m)`, that colours
-everything drawn between `begin` and `end`. See [Shaders](tutorials/shaders.qmd) and the
+everything drawn between `begin` and `end`. A Shader can instead hold a *raw program*, a
+whole vertex and fragment shader as in oF, which draws Vbos and Meshes. See
+[Shaders](tutorials/shaders.qmd), [GPGPU particles](tutorials/gpgpu.qmd) and the
 behaviour differences below.
 
 | oF | Kiln | Notes |
 |---|---|---|
-| `ofShader` | `kiln.Shader` | `Shader(material)` loads right away. `with shader:` is `begin`/`end`. |
+| `ofShader` | `kiln.Shader` | `Shader(material)` or `Shader(vertex=..., fragment=...)` loads right away. `with shader:` is `begin`/`end`. |
 | `ofShader::setupShaderFromSource` | `kiln.Shader.load_material` | Takes a material (a `shade()` function), not a fragment shader with `main()`. A material that doesn't compile raises and keeps the previous one. |
-| `ofShader::load` | `kiln.Shader.load_material_file` | Loads a material from a file. Whole programs with a vertex shader are coming. |
+| `ofShader::load(vertName, fragName)` | `kiln.Shader.load` | A raw program: a whole vertex and fragment shader, as sources or files (a `Path`, or a one-line string). Draws Vbos and Meshes; shapes, text and images under it raise. |
+| `ofShader::setupShaderFromSource(GL_VERTEX_SHADER, …)` + `(GL_FRAGMENT_SHADER, …)` + `linkProgram` | `kiln.Shader` | One step: `Shader(vertex=source, fragment=source)`. |
+| oF's default attributes and uniforms | `kiln.Shader` | The same names in a raw program: inputs `position` (0), `color` (1), `normal` (2), `texcoord` (3); uniforms `modelViewProjectionMatrix`, `modelViewMatrix`, `projectionMatrix`, `globalColor`. Kiln adds `resolution`, `pixelRatio`, `time` and `mouse`. |
+| `ofShader::load(fragName)` | `kiln.Shader.load_material_file` | Loads a material from a file. |
 | `ofShader::begin` | `kiln.Shader.begin` | Shaders don't nest: `begin` while another shader is active raises. |
 | `ofShader::end` | `kiln.Shader.end` | |
 | `ofShader::setUniform1f` … `setUniform4f`, `setUniform1i` … `setUniform4i`, `setUniform1fv`, `setUniformMatrix3f`, `setUniformMatrix4f` | `kiln.Shader.set_uniform` | One method for every type, checked against the declaration. `shader["name"] = value` does the same. |
 | `ofShader::setUniformTexture` | `kiln.Shader.set_uniform_texture` | Takes a `Texture`, `Image` or `Fbo`; the unit is optional. Sample it with `texture`, `textureLod`, `texelFetch` or `textureSize` on the uniform's name; other lookups raise. |
 | `ofShader::isLoaded` | `kiln.Shader.is_loaded` | |
 | `ofShader::unload` | `kiln.Shader.release` | |
-| none | `kiln.ShaderError` | Raised when a material doesn't compile, with your line numbers. |
+| none | `kiln.ShaderError` | Raised when a material or raw program doesn't compile, with your line numbers (and the stage). |
 
 ### Kiln-only names
 
@@ -697,6 +702,33 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   *Why:* a live-coding reload with a typo shouldn't blank the sketch.
 - **Uniform changes apply per draw**, as in oF: draws before a change keep the old value.
   Each change between draws costs one more draw call.
+- **A Shader is a material or a raw program, not both.** Raw programs draw Vbos and Meshes
+  only; a shape, text or image drawn under one raises `RuntimeError`. A Mesh is drawn
+  through a Vbo made at the draw, so its lines and points are GPU lines and points.
+  *Why:* Kiln's shapes come from its own vertex shaders (signed distance fields), which a
+  user's vertex shader would replace.
+- **Raw programs write straight alpha, and Kiln premultiplies it** after your `main()`,
+  except under `BlendMode.DISABLED`, which writes your value unchanged. *Why:* every blend
+  mode then composes as for Kiln's own drawing (oF's results for opaque colour), and
+  data passes keep every channel exactly.
+- **Attributes are bound by name.** `in vec4 position;` (oF's names) is enough: Kiln adds
+  the `layout(location = …)`, binds what the Vbo has and gives a constant for what it lacks
+  (white colour, (0, 0) texcoord, (0, 0, 1) normal). An unknown input, a wrong type or a
+  built-in uniform declared with another type raises `ShaderError` on your line. Setting a
+  built-in uniform yourself raises `ValueError`. *Why:* oF shaders port unchanged, and
+  typos are loud.
+- **`projectionMatrix` is 2D**: drawing units (points, or an Fbo's pixels) with y down, and
+  z dropped. `resolution` is in pixels, like `gl_FragCoord`, which counts from the
+  bottom-left. *Why:* a raw program draws into the same coordinates as everything else,
+  and `gl_FragCoord.xy / resolution` is 0-1.
+- **Textures read top-left first and as stored in a raw program.** Lookups on a bound
+  `sampler2D` cover the texture's own pixels as in a material, but an Fbo's texels are not
+  divided by their alpha. `Texture.bind` doesn't reach a raw program (it warns once); use
+  `set_uniform_texture`. *Why:* a GPGPU state texture holds data, not colour, and must
+  come back bit for bit.
+- **`load` takes sources or files.** A one-line string without `{` or `;` (or a `Path`) is
+  a file, anything else is GLSL. `#version` is 330 core unless you ask for 400 or 410.
+  *Why:* oF code passes file names, Python code often inlines the source.
 
 ### Window and input
 
@@ -724,7 +756,6 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
 - `ofTrueTypeFont` (text uses the bitmap font only)
-- `ofShader` whole programs with a vertex shader (materials work)
 - `ofPolyline`, and `ofVbo`'s custom attributes and instanced drawing (`setAttributeData`, `drawInstanced`)
 - 3D drawing, cameras and lights
 - Sound, video, addons and touch events

@@ -46,6 +46,8 @@ website:
             href: tutorials/meshes.qmd
           - text: Shaders
             href: tutorials/shaders.qmd
+          - text: GPGPU particles
+            href: tutorials/gpgpu.qmd
           - text: Blending and trails
             href: tutorials/blending.qmd
           - text: Noise and randomness
