@@ -1,5 +1,7 @@
 project:
   type: website
+  resources:
+    - assets/brand/*.svg
   output-dir: _site
 
 metadata-files:
@@ -53,7 +55,9 @@ website:
     right:
       - text: Sisyphe
         href: https://slegroux.github.io/sisyphe/
-  page-footer: "Kiln, by [Sisyphe](https://slegroux.github.io/sisyphe/)"
+  page-footer:
+    center: 'Kiln, by <a href="https://slegroux.github.io/sisyphe/" class="sisyphe-credit">Sisyphe</a>'
+
 
 format:
   html:
