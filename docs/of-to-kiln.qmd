@@ -400,6 +400,25 @@ Kiln name in full; it is generated from the docstrings.
 | `ofMesh::draw` | `kiln.Mesh.draw` | Always filled; `no_fill()` does not make it a wireframe. |
 | `ofMesh::drawWireframe` | `kiln.Mesh.draw_wireframe` | Strokes each triangle edge once, `set_line_width` points wide. |
 
+### Shaders
+
+Kiln's shaders are *materials*: one GLSL function, `vec4 shade(Material m)`, that colours
+everything drawn between `begin` and `end`. See [Shaders](tutorials/shaders.qmd) and the
+behaviour differences below.
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofShader` | `kiln.Shader` | `Shader(material)` loads right away. `with shader:` is `begin`/`end`. |
+| `ofShader::setupShaderFromSource` | `kiln.Shader.load_material` | Takes a material (a `shade()` function), not a fragment shader with `main()`. A material that doesn't compile raises and keeps the previous one. |
+| `ofShader::load` | `kiln.Shader.load_material_file` | Loads a material from a file. Whole programs with a vertex shader are coming. |
+| `ofShader::begin` | `kiln.Shader.begin` | Shaders don't nest: `begin` while another shader is active raises. |
+| `ofShader::end` | `kiln.Shader.end` | |
+| `ofShader::setUniform1f` … `setUniform4f`, `setUniform1i` … `setUniform4i`, `setUniform1fv`, `setUniformMatrix3f`, `setUniformMatrix4f` | `kiln.Shader.set_uniform` | One method for every type, checked against the declaration. `shader["name"] = value` does the same. |
+| `ofShader::setUniformTexture` | `kiln.Shader.set_uniform_texture` | Takes a `Texture`, `Image` or `Fbo`; the unit is optional. Sample it with `texture`, `textureLod`, `texelFetch` or `textureSize` on the uniform's name; other lookups raise. |
+| `ofShader::isLoaded` | `kiln.Shader.is_loaded` | |
+| `ofShader::unload` | `kiln.Shader.release` | |
+| none | `kiln.ShaderError` | Raised when a material doesn't compile, with your line numbers. |
+
 ### Kiln-only names
 
 These have no oF counterpart.
@@ -583,6 +602,50 @@ uses that.
   take a `z` for parity, `vertices` accepts `(n, 3)` points, and `rotate_z_deg` and
   `rotate_z_rad` are `rotate_deg` and `rotate_rad`. Kiln is 2D.
 
+### Shaders
+
+Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API exists.
+
+- **Materials instead of whole programs.** You write `vec4 shade(Material m)`, not a
+  fragment shader with `main()`, and Kiln compiles it into its shaders for shapes, custom
+  shapes, text and images, applying the anti-aliased edge after it. *Why:* one short
+  function then works on everything Kiln draws and keeps smooth edges, which a raw
+  fragment shader would have to rebuild for every shape.
+- **The Shadertoy basics come free.** `Material` carries the pixel's colour, uv,
+  position, the time, the window size and the mouse, so the usual
+  `setUniform1f("time", ofGetElapsedTimef())` lines aren't needed. *Why:* the shortest
+  path from an idea to a moving pattern.
+- **One `set_uniform` for every type, checked.** The values must fit the uniform's
+  declared GLSL type, or Kiln raises; a name the material doesn't declare warns once. oF
+  has a method per type and silently ignores mismatches. `shader["name"] = value` is the
+  same call. *Why:* Python has no overloads to pick from, and typos should be loud.
+- **Matrices from numpy are in maths order**: a 2-D array `m` uploads so that `M * v` in
+  GLSL equals `m @ v`. Flat values stay in GLSL's column order. *Why:* that's how numpy
+  users write matrices.
+- **`texture(name, uv)` covers a texture's pixels with uv 0-1, top-left first**, for any
+  texture, Image or Fbo, clamped at the edges. oF's default (ARB) textures take pixel
+  coordinates. The `unit` of `set_uniform_texture` is optional. *Why:* one convention for
+  every texture, and units are bookkeeping Kiln can do.
+- **Only `texture`, `textureLod`, `texelFetch` and `textureSize`, called on a sampler's
+  own name, can read a material's texture.** `texelFetch` counts texels from the top-left
+  and clamps to the texture. `textureOffset`, `textureGrad`, `textureGather` and
+  `textureProj`, a `sampler2D` function parameter, or a lookup inside a `#define` raise a
+  `ShaderError` on your line. *Why:* Kiln may keep a small texture inside a larger image
+  and rewrites those four calls to see only its pixels; anything it can't rewrite would
+  read the wrong pixels silently.
+- **A material's `#define`s and names stay in the material.** Kiln puts your code after
+  its own, so `#define a 1.0` can't break it. *Why:* short macros are idiomatic in
+  Shadertoy code.
+- **`with shader:`** begins and ends the shader, even if the drawing raises.
+- **Shaders don't nest.** `begin` while another shader is active raises, where oF
+  silently switches programs. A frame that ends inside `begin` warns and ends it.
+- **Compile errors raise `ShaderError`** with the line numbers of *your* material and its
+  code, where oF logs the driver's message and returns false. A `load_material` that fails
+  keeps the shader's working material, and loading while the shader is active raises.
+  *Why:* a live-coding reload with a typo shouldn't blank the sketch.
+- **Uniform changes apply per draw**, as in oF: draws before a change keep the old value.
+  Each change between draws costs one more draw call.
+
 ### Window and input
 
 - **One window at a time.** Opening a second window while the first is still open makes
@@ -609,7 +672,7 @@ uses that.
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
 - `ofTrueTypeFont` (text uses the bitmap font only)
-- `ofShader`
+- `ofShader` whole programs with a vertex shader (materials work)
 - `ofVbo` and `ofPolyline`
 - 3D drawing, cameras and lights
 - Sound, video, addons and touch events

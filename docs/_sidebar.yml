@@ -163,5 +163,9 @@ website:
       - reference/Mesh.qmd
       - reference/PrimitiveMode.qmd
       section: Meshes
+    - contents:
+      - reference/Shader.qmd
+      - reference/ShaderError.qmd
+      section: Shaders
     id: reference
   - id: dummy-sidebar

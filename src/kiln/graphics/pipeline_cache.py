@@ -47,6 +47,16 @@ def _key(owner) -> int | None:
     return None if owner is None else owner._key
 
 
+def _program(shader_key):
+    """The program part of a shader key: a user shader's state keys as (shader, bound slots...)."""
+    return shader_key[0] if type(shader_key) is tuple else shader_key
+
+
+def _uses(key: tuple, k: int) -> bool:
+    shader = key[4]
+    return k in (key[2], key[3], shader) or (type(shader) is tuple and k in shader)
+
+
 class PipelineCache:
     """Gets or builds the zengl pipelines of the renderer. Kiln-specific, no oF equivalent.
 
@@ -75,6 +85,8 @@ class PipelineCache:
         self._entries = {}
         # (kind, shader key) -> the pinned template pipeline of that program
         self._templates = {}
+        # Keys of owners collected by the GC, released at the next ``drain``.
+        self._collected = []
 
     def register(self, kind: int, build) -> None:
         """Sets the builder for ``kind``.
@@ -103,18 +115,32 @@ class PipelineCache:
         key = (kind, blend, _key(target), _key(texture), _key(shader))
         entry = self._entries.get(key)
         if entry is None:
-            build = self._builders[kind]
-            program = (kind, key[4])
-            template = self._templates.get(program)
-            if template is None:
-                template = self._templates[program] = build(None, None, None, shader, None)
-                self.source_builds += 1
-            pipeline = build(blend, target, texture, shader, template)
+            template = self.template(kind, shader)
+            pipeline = self._builders[kind](blend, target, texture, shader, template)
             uniforms = pipeline.uniforms
             base = uniforms["u_base"].cast("i") if uniforms and "u_base" in uniforms else None
             entry = self._entries[key] = (pipeline, base)
             self.builds += 1
         return entry
+
+    def template(self, kind: int, shader=None):
+        """Returns the pinned template of ``(kind, shader)``, compiling it on first use.
+
+        A user shader's key may be a tuple ``(shader key, bound slot keys...)``
+        (its uniforms bind textures); the program, and so the template, is
+        the first item's.
+
+        Args:
+            kind: The batch.
+            shader: The user shader (state), or None for the built-in one.
+        """
+        program = (kind, _program(_key(shader)))
+        template = self._templates.get(program)
+        if template is None:
+            template = self._builders[kind](None, None, None, shader, None)
+            self._templates[program] = template
+            self.source_builds += 1
+        return template
 
     def keys(self) -> list[tuple]:
         """Returns the keys of the live pipelines (templates aside)."""
@@ -149,10 +175,25 @@ class PipelineCache:
         A shader owner's template goes too, since nothing can use it again.
 
         Args:
-            owner: A TextureSlot (or, later, an Fbo or Shader) with a ``_key``.
+            owner: A TextureSlot, Fbo or Shader with a ``_key``.
         """
-        k = owner._key
-        self.release_where(lambda key: k in (key[2], key[3], key[4]))
+        self._release_key(owner._key)
+
+    def release_later(self, k: int) -> None:
+        """Releases the pipelines of the owner keyed ``k`` at the next ``drain``.
+
+        For finalisers, which must not touch GL or the cache's dicts.
+        """
+        self._collected.append(k)
+
+    def drain(self) -> None:
+        """Releases the pipelines of owners collected since the last call (each frame start)."""
+        collected = self._collected
+        while collected:
+            self._release_key(collected.pop())
+
+    def _release_key(self, k: int) -> None:
+        self.release_where(lambda key: _uses(key, k))
         for program in [p for p in self._templates if p[1] == k]:
             self.ctx.release(self._templates.pop(program))
 

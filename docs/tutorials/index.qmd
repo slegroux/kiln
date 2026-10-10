@@ -80,6 +80,7 @@ show(draw, size=(620, 300))
 | [Pixels and screen](pixels.qmd) | Edit pixels, filter and tile textures, shrink with mipmaps, grab the screen. |
 | [Offscreen drawing](offscreen.qmd) | Draw into an `Fbo` and reuse it: posters, feedback trails, float glow and ping-pong simulations. |
 | [Meshes](meshes.qmd) | Vertices, colours and primitive modes; textured, warped images; generative ribbons and wireframes. |
+| [Shaders](shaders.qmd) | Colour anything with your own GLSL material: gradients, patterns, duotones. |
 | [Blending and trails](blending.qmd) | Additive light, multiply, screen, and fading trails with `set_background_auto(False)`. |
 | [Noise and randomness](noise-and-randomness.qmd) | Random scatter, simplex noise fields and animated flow. |
 | [Interaction](interaction.qmd) | Mouse, keyboard, scrolling and dropped files, shown with scripted input. |

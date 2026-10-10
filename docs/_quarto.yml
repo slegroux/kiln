@@ -44,6 +44,8 @@ website:
             href: tutorials/offscreen.qmd
           - text: Meshes
             href: tutorials/meshes.qmd
+          - text: Shaders
+            href: tutorials/shaders.qmd
           - text: Blending and trails
             href: tutorials/blending.qmd
           - text: Noise and randomness
@@ -272,3 +274,8 @@ quartodoc:
       contents:
         - Mesh
         - PrimitiveMode
+    - title: Shaders
+      desc: Materials, your own GLSL colour for anything Kiln draws.
+      contents:
+        - Shader
+        - ShaderError

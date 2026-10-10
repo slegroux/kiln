@@ -87,6 +87,7 @@ from kiln.graphics import (
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
+from kiln.graphics.shader import Shader, ShaderError
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
 from kiln.math import (
@@ -143,6 +144,8 @@ __all__ = [
     "PolyWindingMode",
     "PrimitiveMode",
     "RectMode",
+    "Shader",
+    "ShaderError",
     "Style",
     "Texture",
     "TextureFilter",
