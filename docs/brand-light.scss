@@ -1,3 +1,15 @@
 /*-- scss:defaults --*/
 $primary: #D9432B;
 $link-color: #D9432B;
+
+/*-- scss:rules --*/
+
+/* Sisyphe mark beside every "Sisyphe" credit (footer) and the navbar link.
+   Quarto resolves these URLs relative to this .scss file and rewrites them for the compiled CSS, so they work at any page depth. */
+.sisyphe-credit::before, .navbar a.nav-link[href^="https://slegroux.github.io/sisyphe"]::before {
+  content: ""; display: inline-block; width: 1.15em; height: 1.15em;
+  margin-right: .35em; vertical-align: -.22em;
+  background: no-repeat center / contain;
+}
+.navbar a.nav-link[href^="https://slegroux.github.io/sisyphe"]::before { background-image: url("assets/brand/sisyphe-mark-navbar.svg"); }
+.sisyphe-credit::before { background-image: url("assets/brand/sisyphe-mark-light.svg"); }
