@@ -18,7 +18,10 @@ class TextureFormat(IntEnum):
 
     - ``RGBA8``: four 8-bit channels, 0-255. The default, and what images use.
     - ``RGBA16F``: four half floats, for values outside 0-1 (offscreen
-      accumulation, GPGPU).
+      accumulation, GPGPU). 16-bit-float precision is requested, but the
+      pixels are stored as 32-bit floats (like ``RGBA32F``, at twice the
+      memory) until zengl fixes its ``rgba16float`` transfers, which in
+      zengl 2.7.3 move 16 bytes per pixel for an 8-byte format.
     - ``RGBA32F``: four 32-bit floats.
     """
 
@@ -27,14 +30,18 @@ class TextureFormat(IntEnum):
     RGBA32F = 0x8814
 
 
+# zengl 2.7.3's "rgba16float" declares 8 bytes per pixel but transfers with
+# GL_FLOAT (16 bytes), so uploads read past the data and reads overflow the
+# destination (_zengl.py, the 'rgba16float' row of the format table). RGBA16F
+# is stored as rgba32float until that is fixed.
 _ZENGL_FORMAT = {
     TextureFormat.RGBA8: "rgba8unorm",
-    TextureFormat.RGBA16F: "rgba16float",
+    TextureFormat.RGBA16F: "rgba32float",
     TextureFormat.RGBA32F: "rgba32float",
 }
 _DTYPE = {
     TextureFormat.RGBA8: np.uint8,
-    TextureFormat.RGBA16F: np.float16,
+    TextureFormat.RGBA16F: np.float32,
     TextureFormat.RGBA32F: np.float32,
 }
 

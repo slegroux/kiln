@@ -367,6 +367,28 @@ def test_texture_format_values_are_the_gl_internal_formats():
     assert kiln.TextureFormat.RGBA32F == 0x8814
 
 
+@pytest.mark.parametrize("fmt", [kiln.TextureFormat.RGBA16F, kiln.TextureFormat.RGBA32F])
+def test_float_textures_draw_uniformly_and_read_back_their_values(fmt):
+    # zengl 2.7.3's rgba16float moves 16 bytes per pixel for 8 declared, so its
+    # uploads were garbage and reads overflowed; RGBA16F is stored as 32-bit floats.
+    data = np.zeros((64, 64, 4), np.float32)
+    data[..., 0] = 0.5
+    data[..., 3] = 1.0
+
+    def setup(app):
+        app.texture = kiln.Texture(format=fmt)
+        app.texture.load_data(data)
+        slot = app.texture._slot
+        raw = slot.image.read(size=(64, 64), offset=(0, 0))
+        app.read = np.frombuffer(raw, np.float32).reshape(64, 64, 4).copy()
+
+    pixels, app = render(lambda app: app.texture.draw(0, 0), setup)
+    assert app.texture.format == fmt
+    assert np.array_equal(app.read, data)
+    values = np.unique(pixels.reshape(-1, 4), axis=0)
+    assert values.tolist() == [[128, 0, 0, 255]]
+
+
 # --- Segments and draw calls ---------------------------------------------------
 
 
