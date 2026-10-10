@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/slegroux/kiln/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/slegroux/kiln/ci.yml?branch=main&label=CI"></a>
+  <a href="https://github.com/slegroux/kiln/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/slegroux/kiln/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB">
   <img alt="macOS, OpenGL 4.1" src="https://img.shields.io/badge/macOS-OpenGL%204.1-1F1F22">
   <img alt="openFrameworks-style" src="https://img.shields.io/badge/openFrameworks-style-D9432B">
