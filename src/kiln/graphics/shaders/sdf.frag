@@ -7,12 +7,15 @@
 // it stays w points wide under any scale, rotation or shear, as in oF.
 // Anti-aliasing is the exact box-filter coverage of that region across one pixel.
 // Output is premultiplied, so coverage weights every blend mode.
+// The colour goes through shade() (the material hook, "kiln_material") before
+// coverage is applied, so a user material keeps the anti-aliased edge.
 
 #include "kiln_kinds"
 
-uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
-uniform float u_pixel_ratio;   // target pixels per point
-uniform sampler2D u_atlas;     // glyph kind (item 10): 128x64 r8unorm font atlas, 16x8 glyphs
+uniform int kiln_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
+uniform float kiln_pixel_ratio;   // target pixels per point
+uniform vec2 kiln_size;           // logical viewport size in points (Material.position)
+uniform sampler2D kiln_atlas;     // glyph kind (item 10): 128x64 r8unorm font atlas, 16x8 glyphs
 
 in vec2 v_local;
 flat in vec4 v_g0;
@@ -21,6 +24,10 @@ flat in vec4 v_color;
 flat in vec2 v_kind;  // kind, stroke width in points (< 0: fill)
 
 layout (location = 0) out vec4 out_color;
+
+// --- material hook (item 4): struct Material and kiln_shade(); shade() is at the end ---
+#include "kiln_material"
+// --- end material hook ---
 
 // Each sd_* returns the signed distance d in local units and, in g, the unit
 // direction in which d grows fastest (its local gradient), computed
@@ -119,12 +126,19 @@ float sd_triangle(vec2 p, vec2 p0, vec2 p1, vec2 p2, out vec2 g) {
 void main() {
     int kind = int(v_kind.x + 0.5);
     float d = 1e6;
+    vec2 box_p = v_local;  // the point uv is measured at (lines: along, across)
     vec2 g = vec2(1.0, 0.0);  // local gradient direction of d
     float stroke_w = v_kind.y;
     float glyph_coverage = 0.0;  // glyph kind (item 10)
+    // Material.uv: the shape's bounding box in local coordinates, (0, 0) at its
+    // top-left (before any transform) and (1, 1) at its bottom-right.
+    vec2 box_min = v_g0.xy - abs(v_g0.zw);
+    vec2 box_size = 2.0 * abs(v_g0.zw);
     switch (kind) {
         case KIND_CIRCLE:
             d = sd_circle(v_local, v_g0.xy, v_g0.z, g);
+            box_min = v_g0.xy - v_g0.z;
+            box_size = vec2(2.0 * v_g0.z);
             break;
         case KIND_ELLIPSE:
             d = sd_ellipse(v_local - v_g0.xy, v_g0.zw, g);
@@ -146,20 +160,28 @@ void main() {
             float along = dot(rel, u);
             float across = dot(rel, vec2(-u.y, u.x));
             d = max(abs(along) - 0.5 * len + 0.5 * stroke_w, abs(across));
+            // uv along the line (u, start to end) and across its width (v).
+            box_min = vec2(-0.5 * len, -0.5 * stroke_w);
+            box_size = vec2(len, stroke_w);
+            box_p = vec2(along, across);
             break;
         }
         case KIND_TRIANGLE:
             d = sd_triangle(v_local, v_g0.xy, v_g0.zw, v_g1.xy, g);
+            box_min = min(min(v_g0.xy, v_g0.zw), v_g1.xy);
+            box_size = max(max(v_g0.xy, v_g0.zw), v_g1.xy) - box_min;
             break;
         // --- glyph kind (item 10): coverage comes from the atlas, not a distance ---
         case KIND_GLYPH: {
             // Nearest sampling: at scale 1 on an integer position every pixel
             // centre falls inside exactly one atlas texel.
             vec2 gp = floor((v_local - v_g0.xy) / v_g0.w);
+            box_min = v_g0.xy;
+            box_size = vec2(8.0 * v_g0.w);
             if (all(greaterThanEqual(gp, vec2(0.0))) && all(lessThan(gp, vec2(8.0)))) {
                 int code = int(v_g0.z + 0.5);
                 ivec2 texel = ivec2((code % 16) * 8, (code / 16) * 8) + ivec2(gp);
-                glyph_coverage = texelFetch(u_atlas, texel, 0).r;
+                glyph_coverage = texelFetch(kiln_atlas, texel, 0).r;
             }
             break;
         }
@@ -168,7 +190,7 @@ void main() {
     // fw: how much d changes per screen pixel, so d / fw is in pixels. v_local is
     // affine on screen, so its derivatives are exact and constant per shape.
     float fw = max(length(vec2(dot(g, dFdx(v_local)), dot(g, dFdy(v_local)))), 1e-6);
-    float stroke_px = stroke_w * u_pixel_ratio;
+    float stroke_px = stroke_w * kiln_pixel_ratio;
     float coverage;
     if (kind == KIND_GLYPH) {
         coverage = glyph_coverage;  // glyph kind (item 10)
@@ -182,7 +204,7 @@ void main() {
     } else {
         coverage = clamp(0.5 - d / fw, 0.0, 1.0);
     }
-    if (u_blend_disabled != 0) {
+    if (kiln_blend_disabled != 0) {
         // Without blending, write the colour as is (glDisable(GL_BLEND) in oF)
         // wherever the shape covers at least half the pixel. A stroke thinner than
         // a pixel can't cover half, so it needs only half its own width; the
@@ -192,12 +214,17 @@ void main() {
         if (coverage <= 0.0 || coverage < threshold) {
             discard;
         }
-        out_color = v_color;
+        out_color = kiln_shade(v_color, (box_p - box_min) / max(box_size, vec2(1e-6)));
         return;
     }
     if (coverage <= 0.0) {
         discard;
     }
-    float a = v_color.a * coverage;
-    out_color = vec4(v_color.rgb * a, a);
+    vec4 c = kiln_shade(v_color, (box_p - box_min) / max(box_size, vec2(1e-6)));
+    float a = c.a * coverage;
+    out_color = vec4(c.rgb * a, a);
 }
+
+// --- material hook (item 4): shade(), built in or the user's. It comes after main(), so
+// nothing in the material (its #defines, say) can change Kiln's code above. ---
+#include "kiln_shade"

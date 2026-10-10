@@ -131,7 +131,7 @@ with record():
 ```
 
 In a sketch, notes usually come from the mouse or the keyboard. Here is a simpler
-version of `examples/05_synth.py`, where left to right is pitch and up and down is
+version of `examples/10_synth.py`, where left to right is pitch and up and down is
 cutoff:
 
 ```python

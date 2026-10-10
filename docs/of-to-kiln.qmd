@@ -331,6 +331,122 @@ Kiln name in full; it is generated from the docstrings.
 | `ofIsPow2` | `kiln.is_power_of_two` | |
 | `ofNextPow2` | `kiln.next_pow2` | |
 
+### Images and textures
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofImage` | `kiln.Image` | Keeps its pixels in memory and draws through a `Texture`. Reads any file Pillow reads. |
+| `ofImage::load` | `kiln.Image.load` | Returns False and warns when the file can't be read, as oF does. `kiln.Image(path)` loads too. 16-bit gray keeps its top 8 bits; EXIF orientation is ignored, as in oF. |
+| `ofImage::draw` | `kiln.Image.draw` | `draw(x, y, w=None, h=None)`. Tinted by `set_color`, and placed by `RectMode` and the anchor, as in oF. Edges are anti-aliased, as oF's default 4× MSAA does. On a 2× display, one image pixel per point is magnified with linear filtering. |
+| `ofImage::getWidth`, `ofImage::getHeight` | `kiln.Image.width`, `kiln.Image.height` | Properties. |
+| `ofImage::getTexture` | `kiln.Image.get_texture` | |
+| `ofImage::isAllocated` | `kiln.Image.is_allocated` | |
+| `ofImage::clear` | `kiln.Image.release` | Frees the pixels and the texture (named like `Texture.release` and `Fbo.release`). Draws made earlier in the frame are kept. |
+| `ofImage::setAnchorPercent` | `kiln.Image.set_anchor_percent` | |
+| `ofImage::setAnchorPoint` | `kiln.Image.set_anchor_point` | |
+| `ofImage::resetAnchor` | `kiln.Image.reset_anchor` | |
+| `ofTexture` | `kiln.Texture` | `Texture(width, height, format)` allocates right away. `getWidth` and `getHeight` are the `width` and `height` attributes. |
+| `ofTexture::allocate` | `kiln.Texture.allocate` | |
+| `ofTexture::loadData` | `kiln.Texture.load_data` | Takes a numpy array, (h, w) or (h, w, 1-4), uint8 or float, top row first. |
+| `ofTexture::draw` | `kiln.Texture.draw` | One draw call for any number of consecutive draws of one texture. |
+| `ofTexture::clear` | `kiln.Texture.release` | Frees the GPU storage (oF's `clear`, not clearing pixels). The image goes back to a pool that the next texture of a similar size reuses, so per-frame textures are cheap. Also happens when the texture is garbage collected. |
+| `ofTexture::isAllocated` | `kiln.Texture.is_allocated` | |
+| `ofTexture::setAnchorPercent` | `kiln.Texture.set_anchor_percent` | |
+| `ofTexture::setAnchorPoint` | `kiln.Texture.set_anchor_point` | |
+| `ofTexture::resetAnchor` | `kiln.Texture.reset_anchor` | |
+| `ofTexture::bind`, `ofTexture::unbind` | `kiln.Texture.bind`, `kiln.Texture.unbind` | Make `Mesh.draw` sample the texture. Also `with texture:`. Texture coordinates are normalised (see Behaviour differences). |
+| `ofImage::bind`, `ofImage::unbind` | `kiln.Image.bind`, `kiln.Image.unbind` | As for `Texture`; also `with image:`. |
+| `GL_RGBA8`, `GL_RGBA16F`, `GL_RGBA32F` | `kiln.TextureFormat` | `RGBA8`, `RGBA16F`, `RGBA32F`, with the GL values. `RGBA16F` is stored as 32-bit floats for now (a zengl 2.7.3 bug). |
+| `ofImage::getPixels` | `kiln.Image.get_pixels` | Returns the image's own (h, w, c) numpy array: edit it in place, then call `update`. |
+| `ofImage::setFromPixels` | `kiln.Image.set_from_pixels` | Copies a uint8 or float array, (h, w) or (h, w, 1-4), and uploads at once. A float array makes a float image (an `RGBA32F` texture). |
+| (`allocate` + `setFromPixels`) | `kiln.Image.from_pixels` | Static constructor from a numpy array. |
+| `ofImage::update` | `kiln.Image.update` | Uploads the pixels again. |
+| `ofImage::save` | `kiln.Image.save` | Returns True or False (with a warning). Format from the extension; float pixels are written as 8 bits; JPEG drops alpha. |
+| `ofImage::grabScreen` | `kiln.Image.grab_screen` | Coordinates in points (see Behaviour differences). Flushes pending draws first. Inside an Fbo, grabs from the Fbo. |
+| `ofSaveScreen` | `kiln.save_screen` | Writes the frame so far, in framebuffer pixels. Inside an Fbo, writes the Fbo. |
+| `ofImage::drawSubsection` | `kiln.Image.draw_subsection` | Source rectangle in image pixels; with `TextureWrap.REPEAT` it tiles. |
+| `ofTexture::drawSubsection` | `kiln.Texture.draw_subsection` | |
+| `ofTexture::readToPixels` | `kiln.Texture.read_to_pixels` | Returns an (h, w, 4) numpy array of the texture's own pixels. |
+| `ofTexture::setTextureMinMagFilter` | `kiln.Texture.set_texture_min_mag_filter` | Takes a `TextureFilter` or a name (`"nearest"`); `mag_filter` defaults to the min filter. |
+| `ofTexture::setTextureWrap` | `kiln.Texture.set_texture_wrap` | Takes a `TextureWrap` or a name (`"repeat"`); `wrap_t` defaults to `wrap_s`. |
+| `ofTexture::enableMipmap`, `ofTexture::disableMipmap`, `ofTexture::generateMipmap` | `kiln.Texture.enable_mipmaps`, `kiln.Texture.disable_mipmaps`, `kiln.Texture.generate_mipmaps` | Plural names. Enabled mipmaps are rebuilt on every `load_data`. |
+| `GL_NEAREST`, `GL_LINEAR`, `GL_LINEAR_MIPMAP_LINEAR`, ... | `kiln.TextureFilter` | `NEAREST`, `LINEAR` and the four `*_MIPMAP_*` filters, with the GL values. |
+| `GL_CLAMP_TO_EDGE`, `GL_REPEAT`, `GL_MIRRORED_REPEAT` | `kiln.TextureWrap` | `CLAMP_TO_EDGE`, `REPEAT`, `MIRRORED_REPEAT`, with the GL values. |
+
+### Offscreen drawing
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofFbo` | `kiln.Fbo` | `Fbo(width, height, format)` allocates right away. `getWidth` and `getHeight` are the `width` and `height` attributes, in Fbo pixels on any display. |
+| `ofFbo::allocate` | `kiln.Fbo.allocate` | `RGBA8`, `RGBA16F` (stored as 32-bit floats for now) or `RGBA32F`. Starts transparent black. |
+| `ofFbo::begin`, `ofFbo::end` | `kiln.Fbo.begin`, `kiln.Fbo.end` | Nest. Also `with fbo:`, which ends the Fbo even when the block raises. |
+| `ofFbo::draw` | `kiln.Fbo.draw` | `draw(x, y, w=None, h=None)`, like `Texture.draw`: tinted, `RectMode`, transforms, and the anchor set on `get_texture()` (`Fbo` has no anchor methods of its own). A negative `w` or `h` mirrors. |
+| `ofFbo::getTexture` | `kiln.Fbo.get_texture` | A `Texture` that always shows the Fbo's pixels. `load_data` on it writes into the Fbo. It takes filters and wrap modes and binds to meshes; mipmaps raise. |
+| `ofFbo::readToPixels` | `kiln.Fbo.read_to_pixels` | An (h, w, 4) numpy array, top row first: uint8 in straight alpha, or float32 for float Fbos, as stored (premultiplied). |
+| `ofFbo::clearColorBuffer` | `kiln.Fbo.clear` | Takes `kiln.clear`'s arguments; `fbo.clear()` is transparent black. Works without `begin`. |
+| `ofFbo::clear` | `kiln.Fbo.release` | Frees the storage, as `Texture.release` does. Also as soon as the last reference to the Fbo (or its texture) goes. |
+| `ofFbo::isAllocated` | `kiln.Fbo.is_allocated` | |
+
+### Meshes
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofMesh` | `kiln.Mesh` | `Mesh(vertices=, colors=, tex_coords=, indices=, mode=, normals=, attributes=)` builds one from numpy arrays in a single call. Kiln's drawing is 2D: z is stored and reaches raw shaders, never Kiln's own drawing. |
+| `ofPrimitiveMode` | `kiln.PrimitiveMode` | `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, `LINES`, `LINE_STRIP`, `LINE_LOOP`, `POINTS`, with oF's values. The adjacency and patch modes are not supported. |
+| `ofMesh::addVertex`, `addColor`, `addTexCoord`, `addIndex` | `kiln.Mesh.add_vertex`, `kiln.Mesh.add_color`, `kiln.Mesh.add_tex_coord`, `kiln.Mesh.add_index` | `add_color` takes a `Color` or an (r, g, b[, a]) tuple, 0-255. |
+| `ofMesh::addVertices`, `addColors`, `addTexCoords`, `addIndices` | `kiln.Mesh.add_vertices`, `kiln.Mesh.add_colors`, `kiln.Mesh.add_tex_coords`, `kiln.Mesh.add_indices` | Take numpy arrays. |
+| `ofMesh::getVertices`, `getColors`, `getTexCoords`, `getIndices` | `kiln.Mesh.get_vertices`, `kiln.Mesh.get_colors`, `kiln.Mesh.get_tex_coords`, `kiln.Mesh.get_indices` | Return numpy arrays: (n, 3), (n, 4) in 0-255, (n, 2), flat. |
+| (no oF equivalent) | `kiln.Mesh.set_vertices`, `kiln.Mesh.set_colors`, `kiln.Mesh.set_tex_coords`, `kiln.Mesh.set_indices` | Replace the data from numpy; oF clears and re-adds. |
+| `ofMesh::getNumVertices`, `getNumIndices`, `hasColors`, `hasTexCoords`, `hasIndices`, `clear` | `kiln.Mesh.get_num_vertices`, `kiln.Mesh.get_num_indices`, `kiln.Mesh.has_colors`, `kiln.Mesh.has_tex_coords`, `kiln.Mesh.has_indices`, `kiln.Mesh.clear` | |
+| `ofMesh::addNormal`, `addNormals`, `getNormals`, `hasNormals` | `kiln.Mesh.add_normal`, `kiln.Mesh.add_normals`, `kiln.Mesh.get_normals`, `kiln.Mesh.has_normals` | Normals are for raw shaders (`in vec3 normal;`); `set_normals` replaces them from numpy. |
+| (no oF equivalent) | `kiln.Mesh.set_normals`, `kiln.Mesh.set_attribute`, `kiln.Mesh.get_attribute`, `kiln.Mesh.get_attribute_names`, `kiln.Mesh.has_attribute` | Named per-vertex attributes for raw shaders: `set_attribute("age", a)` reaches `in float age;` (oF has them on `ofVbo` only, by location). |
+| `ofMesh::load` | `kiln.Mesh.load` | Reads `.obj` (ASCII) and `.ply` (ASCII, binary little-endian); oF reads PLY only. Returns False with a warning when the file can't be read, as `Image.load`. |
+| `ofMesh::draw` | `kiln.Mesh.draw` | Always filled; `no_fill()` does not make it a wireframe. |
+| `ofMesh::drawWireframe` | `kiln.Mesh.draw_wireframe` | Strokes each triangle edge once, `set_line_width` points wide. |
+
+### Vbos
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofVbo` | `kiln.Vbo` | `Vbo(mesh)` or `Vbo(vertices=, colors=, tex_coords=, indices=, mode=, normals=, attributes=)` fills it from numpy in one call; the oF setters below also work. `Vbo(mesh)` takes the mesh's normals and named attributes too. |
+| `ofVbo::setMesh` | `kiln.Vbo.set_mesh` | Copies the mesh's data and mode; the usage argument is optional. |
+| `ofVbo::setVertexData`, `setColorData`, `setTexCoordData`, `setIndexData` | `kiln.Vbo.set_vertex_data`, `kiln.Vbo.set_color_data`, `kiln.Vbo.set_tex_coord_data`, `kiln.Vbo.set_index_data` | Take numpy arrays (no pointer and count) and replace one attribute, whatever its new size. |
+| `ofVbo::updateVertexData`, `updateColorData`, `updateTexCoordData`, `updateIndexData` | `kiln.Vbo.update_vertex_data`, `kiln.Vbo.update_color_data`, `kiln.Vbo.update_tex_coord_data`, `kiln.Vbo.update_index_data` | Upload only the range given: `update_vertex_data(data, offset)`, `offset` in vertices (indices). |
+| `ofVbo::draw` | `kiln.Vbo.draw` | `draw(mode=None, first=0, count=None)`; the mode defaults to the Vbo's own. Draws the indices when there are any (see Behaviour differences). |
+| `ofVbo::drawElements` | `kiln.Vbo.draw_elements` | `draw_elements(mode=None, count=None, offset=0)`. |
+| `ofVbo::getNumVertices`, `getNumIndices`, `getUsingColors`, `getUsingTexCoords`, `getUsingIndices` | `kiln.Vbo.get_num_vertices`, `kiln.Vbo.get_num_indices`, `kiln.Vbo.has_colors`, `kiln.Vbo.has_tex_coords`, `kiln.Vbo.has_indices` | |
+| `ofVbo::setNormalData`, `updateNormalData`, `getUsingNormals` | `kiln.Vbo.set_normal_data`, `kiln.Vbo.update_normal_data`, `kiln.Vbo.has_normals` | Normals for raw shaders (`in vec3 normal;`). |
+| `ofVbo::setAttributeData`, `updateAttributeData`, `hasAttribute` | `kiln.Vbo.set_attribute_data`, `kiln.Vbo.set_attribute`, `kiln.Vbo.update_attribute_data`, `kiln.Vbo.has_attribute`, `kiln.Vbo.get_attribute_names` | By GLSL name, not location: `set_attribute("age", a)` reaches `in float age;`. `set_attribute_data` is the same method. float32, int32 or uint32, 1-4 components (see Behaviour differences). |
+| `ofVbo::setAttributeDivisor` | `kiln.Vbo.set_attribute` | `set_attribute(name, data, divisor=1)` makes an attribute per instance; or `Vbo(..., instance_attributes={...})`. Divisors 0 and 1 only. |
+| `ofVbo::drawInstanced`, `drawElementsInstanced` | `kiln.Vbo.draw_instanced`, `kiln.Vbo.draw_elements_instanced` | Same as `draw(mode, first, count, instances=n)` and `draw_elements(mode, count, instances=n)`; one draw call; needs a raw shader. Without `instances`, a raw shader draws as many copies as the per-instance attributes have rows. |
+| (no oF equivalent) | `kiln.Vbo.get_num_instances` | The rows of the per-instance attributes (the smallest if they differ). |
+| `ofVbo::clear` | `kiln.Vbo.release` | Frees the buffers to a pool. Also on garbage collection. |
+| `GL_STATIC_DRAW`, `GL_DYNAMIC_DRAW`, `GL_STREAM_DRAW` | `kiln.BufferUsage` | `STATIC`, `DYNAMIC`, `STREAM`, with GL's values. A hint; Apple's drivers ignore it. |
+
+### Shaders
+
+Kiln's shaders are *materials*: one GLSL function, `vec4 shade(Material m)`, that colours
+everything drawn between `begin` and `end`. A Shader can instead hold a *raw program*, a
+whole vertex and fragment shader as in oF, which draws Vbos and Meshes. See
+[Shaders](tutorials/shaders.qmd), [GPGPU particles](tutorials/gpgpu.qmd) and the
+behaviour differences below.
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofShader` | `kiln.Shader` | `Shader(material)` or `Shader(vertex=..., fragment=...)` loads right away. `with shader:` is `begin`/`end`. |
+| `ofShader::setupShaderFromSource` | `kiln.Shader.load_material` | Takes a material (a `shade()` function), not a fragment shader with `main()`. A material that doesn't compile raises and keeps the previous one. |
+| `ofShader::load(vertName, fragName)` | `kiln.Shader.load` | A raw program: a whole vertex and fragment shader, as sources or files (a `Path`, or a one-line string with no `{`, `;` or newline). Draws Vbos and Meshes; shapes, text and images under it raise. |
+| `ofShader::setupShaderFromSource(GL_VERTEX_SHADER, …)` + `(GL_FRAGMENT_SHADER, …)` + `linkProgram` | `kiln.Shader` | One step: `Shader(vertex=source, fragment=source)`. |
+| oF's default attributes and uniforms | `kiln.Shader` | The same names in a raw program: inputs `position` (0), `color` (1), `normal` (2), `texcoord` (3); uniforms `modelViewProjectionMatrix`, `modelViewMatrix`, `projectionMatrix`, `textureMatrix` (always the identity), `globalColor`. Kiln adds `resolution`, `pixelRatio`, `time` and `mouse`; set one of those yourself and yours wins. |
+| `ofShader::load(fragName)` | `kiln.Shader.load_material_file` | Loads a material from a file. |
+| `ofShader::begin` | `kiln.Shader.begin` | Shaders don't nest: `begin` while another shader is active raises. |
+| `ofShader::end` | `kiln.Shader.end` | |
+| `ofShader::setUniform1f` … `setUniform4f`, `setUniform1i` … `setUniform4i`, `setUniform1fv`, `setUniformMatrix3f`, `setUniformMatrix4f` | `kiln.Shader.set_uniform` | One method for every type, checked against the declaration. `shader["name"] = value` does the same. |
+| `ofShader::setUniformTexture` | `kiln.Shader.set_uniform_texture` | Takes a `Texture`, `Image` or `Fbo`; the unit is optional. Sample it with `texture`, `textureLod`, `texelFetch` or `textureSize` on the uniform's name; other lookups raise. |
+| `ofShader::isLoaded` | `kiln.Shader.is_loaded` | |
+| `ofShader::unload` | `kiln.Shader.release` | |
+| none | `kiln.ShaderError` | Raised when a material or raw program doesn't compile, with your line numbers (and the stage). |
+
 ### Sound
 
 | oF | Kiln | Notes |
@@ -413,6 +529,157 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **Scalars only.** Draw functions take numbers, not `glm::vec`, `ofPoint` or
   `ofRectangle`. Rounded corners have their own function (`draw_rect_rounded_corners`).
 
+### Images and textures
+
+Kiln takes inspiration from oF rather than copying it, so where a clearer API exists it
+uses that.
+
+- **Filters and wrap take names as well as enums.** `set_texture_min_mag_filter("nearest")`
+  and `TextureFilter.NEAREST` are the same, and the second argument is optional. Strings
+  read better in a sketch and cost nothing.
+- **`grab_screen` takes points, not pixels.** Everything else in Kiln is in points, so a
+  grab of `(x, y, w, h)` covers what you drew at those coordinates at any pixel ratio, and
+  drawing the image back at `(x, y, w, h)` lines up. The grabbed image has the rectangle's
+  *pixels* (`w * pixel_ratio` wide), so nothing is lost on a Retina display. `save_screen`
+  writes framebuffer pixels.
+- **`save` returns a bool and warns**, like `load`, rather than failing silently.
+- **Mipmaps are on or off, never half-built.** A mipmap minification filter turns
+  mipmaps on by itself, and they are rebuilt after every `load_data`, where oF needs a
+  `generateMipmap` call after each change.
+- **`REPEAT`, `MIRRORED_REPEAT` and mipmaps use an exact-size GPU image.** Ordinary
+  textures share larger pooled images, which would tile or average in unrelated pixels.
+  Meshes sample the same image, so wrap and mipmaps work on them too. You never see this,
+  apart from a little more memory.
+- **16-bit gray files keep their top 8 bits.** Kiln does not stretch the image's own
+  minimum and maximum, so the result does not depend on the file's contents. (We could not
+  confirm what oF's FreeImage path does, and make no claim about it.)
+
+### Offscreen drawing (Fbo)
+
+- **`with fbo:` draws into an Fbo**, as well as `begin()`/`end()`: the block can't forget its
+  `end`, even when it raises.
+- **`background()` inside an Fbo clears the Fbo and leaves the window's background colour
+  alone**, where `ofBackground` would also change the colour every later frame starts from.
+  Clearing an Fbo shouldn't repaint the window.
+- **`fbo.clear(...)` clears the pixels** (oF's `clearColorBuffer`), with or without `begin`;
+  freeing the storage is `release`, as for textures. "Clear" means pixels everywhere else in Kiln.
+- **Drawing an Fbo into itself raises `ValueError`.** In oF it reads and writes one image
+  at once, which GL leaves undefined; the error points to the two-Fbo ping-pong instead.
+- **`end()` must end the Fbo begun last** and raises `RuntimeError` otherwise. An Fbo left
+  begun at the end of a frame is ended there, after the frame's draws, with a warning once,
+  so the next frame's events and `update` draw to the window. oF ends whatever is bound.
+- **`with fbo:` exiting on an exception ends the Fbo quietly**, with any Fbo begun inside
+  it, and lets your exception through unchanged.
+- **Draws made in `setup` or `update` are kept**, into Fbos and onto the window alike. Kiln
+  batches drawing, so it renders them before the next frame starts instead of losing them.
+  With the automatic background on, the frame's clear then covers the window's, as in oF;
+  with it off, they stay on screen.
+- **Fbos composite transparency correctly.** Blending stores premultiplied colour (colour
+  times alpha) in an Fbo, and Kiln samples Fbos as premultiplied, so a half-transparent or
+  anti-aliased shape drawn into a transparent Fbo looks the same, once the Fbo is drawn, as
+  drawn directly; a float glow keeps its value through any number of passes. oF has no such
+  step: it blends with `GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA` for all four channels
+  (`ofGLProgrammableRenderer::setBlendMode`, `ofGLProgrammableRenderer.cpp` line 1185), so a
+  translucent pixel lands in an Fbo as colour times alpha with alpha squared; `ofFbo.cpp`
+  has no blend or alpha code; and the texture shaders multiply the texel by the colour as
+  it is (`FRAG_COLOR = TEXTURE(src_tex_unit0, texCoordVarying) * globalColor;`, line 2690),
+  to be blended by `GL_SRC_ALPHA` again. So oF treats Fbo pixels as straight alpha,
+  which darkens such edges (line numbers at openFrameworks commit `04d2e08`). `clear` inside an Fbo stores its
+  colour premultiplied too, `read_to_pixels`, `grab_screen` and `save_screen` of an 8-bit
+  Fbo return straight alpha (what a PNG holds) and `load_data` takes it; float Fbos read
+  and write the stored values as they are. For data passes, keep alpha at 255 or use
+  `BlendMode.DISABLED`, which writes and copies values unchanged on the GPU; read data with
+  alpha below 255 back from a float Fbo, since 8-bit readback always un-premultiplies.
+- As in oF: `begin()` resets the transform to identity and saves the style
+  (`ofGLProgrammableRenderer::begin` calls `pushStyle`), and `end()` restores both, so the
+  Fbo has its own coordinates (top-left origin, y down) and nothing done inside leaks out. An Fbo is sized in its own pixels whatever the window's pixel ratio,
+  so it holds the same pixels on any display, which simulations and readback rely on.
+- **Grabbing inside an Fbo reads the Fbo.** Between `begin()` and `end()`, `grab_screen`
+  takes the Fbo's coordinates (one unit per Fbo pixel, top-left origin) and returns its
+  pixels upright, float for a float Fbo, and `save_screen` writes the whole Fbo. oF also
+  reads whichever framebuffer is bound, but in GL's bottom-up rows; Kiln keeps one
+  convention everywhere.
+- **Meshes draw into Fbos like every other shape**, and an Fbo's texture binds to a mesh
+  upright, with normalised coordinates. Binding an Fbo's texture while drawing a mesh into
+  that same Fbo raises `ValueError`, as drawing the Fbo into itself does.
+- **An Fbo's texture takes filters and wrap modes, but not mipmaps.** `NEAREST` and
+  `REPEAT` work as on any texture. Mipmaps would have to be rebuilt after every pass, so
+  `enable_mipmaps`, `generate_mipmaps` and a mipmap filter raise `ValueError` for now. To
+  shrink an Fbo smoothly, allocate it at the size you draw it, or copy it once into a
+  mipmapped `Texture` with `load_data(fbo.read_to_pixels())`.
+
+### Meshes and textures
+
+- **Mesh colours multiply the current colour.** oF's default shader uses a mesh's vertex
+  colours instead of the `ofSetColor` colour. In Kiln `set_color(255, 128)` fades a
+  coloured mesh, and a mesh without colours takes the current colour. It is one rule for
+  every shape, and a coloured mesh can be tinted or faded without editing its data.
+- **Texture coordinates are normalised.** (0, 0) is the texture's top-left and (1, 1) its
+  bottom-right, whatever its size. oF's default rectangle textures take pixel
+  coordinates, but its programmable renderer uses normalised ones, and a mesh then
+  works with any size of image.
+- **`with texture:` / `with image:`** bind and unbind for you, next to `bind()` and
+  `unbind()`. An exception can't leave a texture bound.
+- **Mesh construction from numpy.** `Mesh(vertices=..., colors=..., indices=...)` builds a
+  mesh in one call; oF needs a call per vertex or a vector copy.
+- **Named attributes, bound by name.** oF's `ofVbo::setAttributeData(location, ...)` needs
+  the shader's `getAttributeLocation`. In Kiln a Mesh or Vbo holds attributes by name
+  (`set_attribute("age", ages)`), and a raw shader's `in float age;` gets them: Kiln gives
+  each such input a location from 4 up (or the `layout` one you write) and binds it at the
+  draw. A declared input the mesh lacks, or holds with other components or number type,
+  raises `ValueError` at the draw; an attribute the shader doesn't read warns once.
+  *Why:* the name is the contract between data and shader, so a typo is loud and there is
+  no location bookkeeping.
+- **`Mesh.load` reads OBJ as well as PLY, and flips v.** Files put texture v = 0 at the
+  bottom; Kiln's texture coordinates start at the top. Polygons become triangle fans.
+  *Why:* OBJ is the most common exchange format, and every Kiln texture coordinate means
+  the same thing.
+- **Mesh triangles are not anti-aliased** (oF relies on MSAA). Lines and points are, and
+  keep their width and size under any transform. Coloured line modes have no mitred
+  joins, and `POINTS` are round dots as wide as `set_line_width` (oF's `glPointSize`).
+
+### Vbos
+
+- **A Vbo draws like the Mesh it came from**: vertex colours times the current colour, the
+  bound texture with normalised coordinates, any blend mode, inside Fbos and under Shader
+  materials. The matrix is applied by the GPU at each draw, so one Vbo is drawn many times
+  with different transforms, colours and textures, and no vertex data moves.
+- **`draw` follows the indices.** oF's `draw(mode, first, total)` always reads vertices and
+  `drawElements` reads indices. In Kiln `draw` reads the indices when the Vbo has any (so
+  `Vbo(mesh).draw()` does what `mesh.draw()` does), and `draw_elements` is there for the
+  explicit form.
+- **Constructor from numpy and a remembered mode.** `Vbo(vertices=..., colors=...,
+  indices=..., mode=...)` replaces the call-per-attribute setup, and `draw()` needs no mode
+  argument. The oF setters are kept for ports.
+- **Lines are one pixel wide and points are squares.** The GPU draws only hairlines and
+  square points, which is what `LINES`, `LINE_STRIP`, `LINE_LOOP` and `POINTS` give a Vbo
+  (the points `set_line_width` pixels across). `Mesh` strokes real, constant-width lines and
+  draws round dots; use it when width matters. Triangle edges are not anti-aliased, as for
+  `Mesh`.
+- **Vertex colours are stored as 8 bits** per channel: values are rounded and clamped to
+  0-255 when the Vbo is filled, as a `Mesh` clamps them when it is drawn.
+- **Earlier draws keep their data, and rewrites don't wait.** A Vbo drawn and then changed
+  in the same frame draws the old data first and the new data after, as oF's immediate
+  mode does. Replacing a whole attribute (`set_*`, or an `update_*` of all of it) costs
+  only its upload, even right after a draw: Kiln writes it into another copy of the buffer
+  (one per rewrite in a frame, reused every frame) instead of into one the GPU is still
+  reading, which on macOS waits about 0.1 ms. Two cases render the frame so far first:
+  a rewrite once all 16 copies of an attribute were drawn in the frame, and new data that
+  outgrows the Vbo's buffers. A *partial* `update_*_data` after a draw in
+  the same frame still renders the frame so far and then waits; do those at the top of
+  the frame. `Vbo.uploads` and `Vbo.uploaded_bytes` count the writes: drawing never adds
+  to them. *Why:* per-frame instance data (a swarm) is rewritten whole, often between
+  draws.
+- **Instancing needs a raw shader, and counts itself.** `draw(instances=n)` without one
+  raises (Kiln's own drawing has nothing to tell the copies apart), and without
+  `instances` a raw shader draws as many copies as the per-instance attributes have rows.
+  Built-in inputs the Vbo lacks (`color`, `normal`, `texcoord`) read their constants in
+  every instance. *Why:* the table of copies is the data, so its length is the natural
+  count.
+- **Dropped Vbos are cheap.** Released or garbage-collected Vbos give their buffers, and
+  the pipelines built for them, to the next Vbo of a similar size, so creating Vbos every
+  frame does not leak or recompile anything.
+
 ### Text
 
 - **The bitmap font is 8x8, not oF's 8x13.** Kiln uses the public-domain font8x8 glyphs, so
@@ -446,6 +713,100 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **3D arguments are accepted and ignored.** `translate`, `vertex` and `curve_vertex`
   take a `z` for parity, `vertices` accepts `(n, 3)` points, and `rotate_z_deg` and
   `rotate_z_rad` are `rotate_deg` and `rotate_rad`. Kiln is 2D.
+
+### Shaders
+
+Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API exists.
+
+- **Materials instead of whole programs.** You write `vec4 shade(Material m)`, not a
+  fragment shader with `main()`, and Kiln compiles it into its shaders for shapes, custom
+  shapes, text, images and meshes, applying the anti-aliased edge after it. *Why:* one short
+  function then works on everything Kiln draws and keeps smooth edges, which a raw
+  fragment shader would have to rebuild for every shape.
+- **The Shadertoy basics come free.** `Material` carries the pixel's colour, uv,
+  position, the time, the window size and the mouse, so the usual
+  `setUniform1f("time", ofGetElapsedTimef())` lines aren't needed. *Why:* the shortest
+  path from an idea to a moving pattern.
+- **One `set_uniform` for every type, checked.** The values must fit the uniform's
+  declared GLSL type, or Kiln raises; a name the material doesn't declare warns once. oF
+  has a method per type and silently ignores mismatches. `shader["name"] = value` is the
+  same call. *Why:* Python has no overloads to pick from, and typos should be loud.
+- **Matrices from numpy are in maths order**: a 2-D array `m` uploads so that `M * v` in
+  GLSL equals `m @ v`. Flat values stay in GLSL's column order. *Why:* that's how numpy
+  users write matrices.
+- **`texture(name, uv)` covers a texture's pixels with uv 0-1, top-left first**, for any
+  texture, Image or Fbo, clamped at the edges, or tiled by the texture's `REPEAT` and
+  `MIRRORED_REPEAT` wrap modes, with its mipmaps for `textureLod`. An Fbo's texture reads
+  upright and in straight alpha, as `Fbo.draw` shows it. oF's default (ARB) textures take
+  pixel coordinates. The `unit` of `set_uniform_texture` is optional. *Why:* one convention for
+  every texture, and units are bookkeeping Kiln can do.
+- **Only `texture`, `textureLod`, `texelFetch` and `textureSize`, called on a sampler's
+  own name, can read a material's texture.** `texelFetch` counts texels from the top-left
+  and clamps to the texture. `textureOffset`, `textureGrad`, `textureGather` and
+  `textureProj`, a `sampler2D` function parameter, or a lookup inside a `#define` raise a
+  `ShaderError` on your line. *Why:* Kiln may keep a small texture inside a larger image
+  and rewrites those four calls to see only its pixels; anything it can't rewrite would
+  read the wrong pixels silently.
+- **A material's `#define`s and names stay in the material.** Kiln puts your code after
+  its own, so `#define a 1.0` can't break it. *Why:* short macros are idiomatic in
+  Shadertoy code.
+- **Inside an Fbo, `Material.position` and `Material.resolution` are in the Fbo's
+  pixels**, top-left first, as everything else drawn there is. *Why:* one coordinate
+  system per target, whatever the display's pixel ratio.
+- **Sampling the Fbo being drawn into raises `ValueError`**, from `set_uniform_texture`
+  inside the Fbo or when a shaded draw starts, as drawing the Fbo into itself does. oF
+  leaves the result undefined.
+- **`with shader:`** begins and ends the shader, even if the drawing raises.
+- **Shaders don't nest.** `begin` while another shader is active raises, where oF
+  silently switches programs. A frame that ends inside `begin` warns and ends it.
+- **Compile errors raise `ShaderError`** with the line numbers of *your* material and its
+  code, where oF logs the driver's message and returns false. A `load_material` that fails
+  keeps the shader's working material, and loading while the shader is active raises.
+  *Why:* a live-coding reload with a typo shouldn't blank the sketch.
+- **Uniform changes apply per draw**, as in oF: draws before a change keep the old value.
+  Each change between draws costs one more draw call.
+- **A Shader is a material or a raw program, not both.** Raw programs draw Vbos and Meshes
+  only; a shape, text or image drawn under one raises `RuntimeError`. A Mesh is drawn
+  through a Vbo made at the draw, so its lines and points are GPU lines and points.
+  *Why:* Kiln's shapes come from its own vertex shaders (signed distance fields), which a
+  user's vertex shader would replace.
+- **Raw programs write straight alpha, and Kiln premultiplies it** after your `main()`,
+  except under `BlendMode.DISABLED`, which writes your value unchanged. *Why:* every blend
+  mode then composes as for Kiln's own drawing (oF's results for opaque colour), and
+  data passes keep every channel exactly.
+- **Attributes are bound by name.** `in vec4 position;` (oF's names) is enough: Kiln adds
+  the `layout(location = …)`, binds what the Vbo has and gives a constant for what it lacks
+  (white colour, (0, 0) texcoord, (0, 0, 1) normal). Any other input is a named attribute
+  (see Meshes and textures). A built-in input of the wrong type or a
+  oF built-in uniform (the matrices and `globalColor`) declared with another type raises
+  `ShaderError` on your line, and setting one yourself raises `ValueError`. The four Kiln
+  adds (`time`, `mouse`, `resolution`, `pixelRatio`) are looser: once you set one
+  (`shader["time"] = t`), Kiln stops filling it for that shader, and declared with another
+  type (Shadertoy's `uniform vec3 resolution;`) it is simply yours, never filled. *Why:*
+  oF shaders port unchanged and typos are loud, but oF has no `time`, so ports often
+  declare and set their own.
+- **`projectionMatrix` is 2D**: drawing units (points, or an Fbo's pixels) with y down, and
+  z dropped. `resolution` is in pixels, like `gl_FragCoord`, which counts from the
+  bottom-left. *Why:* a raw program draws into the same coordinates as everything else,
+  and `gl_FragCoord.xy / resolution` is 0-1.
+- **Textures read top-left first and as stored in a raw program.** Lookups on a bound
+  `sampler2D` cover the texture's own pixels as in a material, but an Fbo's texels are not
+  divided by their alpha. `Texture.bind` doesn't reach a raw program (it warns once); use
+  `set_uniform_texture`. *Why:* a GPGPU state texture holds data, not colour, and must
+  come back bit for bit. To read an Fbo's *colour* back as straight alpha (a translucent
+  Fbo shown under `BlendMode.ALPHA` would otherwise darken, because Kiln premultiplies
+  your output again), un-premultiply the lookup; both stages have the helper:
+
+  ```glsl
+  fragColor = kiln_unpremultiply(texture(canvas, uv));
+  ```
+- **`load` takes sources or files.** A one-line string without `{`, `;` or `\n` (or a
+  `Path`) is a file, anything else is GLSL; an empty string raises `ValueError`, and a
+  string that is neither GLSL with a `main()` nor an existing file raises
+  `FileNotFoundError`. `#version` is 330 core unless you ask for 400 or 410; if an older
+  `#version` (such as 120) fails to compile, the error reminds you to use `in`/`out`
+  instead of `attribute`/`varying`. *Why:* oF code passes file names, Python code often
+  inlines the source.
 
 ### Window and input
 
@@ -498,10 +859,7 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
 - `ofTrueTypeFont` (text uses the bitmap font only)
-- `ofImage`, `ofTexture` and image loading
-- `ofFbo`
-- `ofShader`
-- `ofMesh`, `ofVbo` and `ofPolyline`
+- `ofPolyline`
 - 3D drawing, cameras and lights
 - Sound files, sound input, video, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)

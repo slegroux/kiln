@@ -16,21 +16,24 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      # One environment for every step: `uv run` would otherwise re-sync to
-      # .python-version and drop the sound extra.
+      # Pin every uv command to 3.11; without it each `uv run` re-syncs to
+      # .python-version (3.13), drops the sound extra, and the tests never run on
+      # the oldest Python.
       UV_PYTHON: "3.11"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Python 3.11
         run: uv python install 3.11
-      - name: Install
-        run: uv sync --extra sound
+      - name: Install (fails if uv.lock is out of date with pyproject.toml)
+        run: uv sync --locked --extra sound
       - name: Lint
         run: uv run --no-sync ruff check src tests
       - name: Tests (GL and audio-device tests are marked gpu and audio, and run locally only)
         run: uv run --no-sync pytest -q -m "not gpu and not audio"
       - name: API map
         run: uv run --no-sync python scripts/check_api_map.py
+      - name: Python version
+        run: uv run --no-sync python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version"
       - name: Build
         run: uv build
