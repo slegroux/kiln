@@ -12,13 +12,15 @@ import pytest
 from numba import njit
 
 import kiln
+from kiln.sound import _shared
 from kiln.sound.dsp import env, lfo, osc
 from kiln.sound.dsp import filter as flt
 from kiln.sound.dsp.delay import delay_l
 from kiln.sound.offline import render
 
 SR = 48000
-SR2 = 2 * SR  # the analog voice's oversampled rate
+SR2 = 2 * SR
+SR4 = 4 * SR  # the analog voice runs its filters at 4x (oscillators and drive at 8x)
 
 
 # --- Unit drivers: run a unit over a whole signal, compiled ----------------------------
@@ -26,21 +28,32 @@ SR2 = 2 * SR  # the analog voice's oversampled rate
 
 @njit
 def _osc_decimated(shape, freq, width, n):
-    """``n`` samples at SR of a waveform made at 4x and decimated twice, as the voice does."""
-    st = np.zeros(14)
+    """``n`` samples at SR of a waveform made as the voice makes it.
+
+    8x, with corrections spread over four 8x samples (``2 * dt``), then decimated
+    8x -> 4x -> 2x -> 1x through the voice's half-bands.
+    """
+    st = np.zeros(20)
     out = np.empty(n)
-    dt = freq / (4 * SR)
+    dt = freq / (8 * SR)
     t = 0.0
     for i in range(n):
-        y = np.zeros(2)
+        y2 = np.zeros(2)
         for h in range(2):
-            x = np.zeros(2)
+            y4 = np.zeros(2)
             for q in range(2):
-                x[q] = osc.wave(shape, t, dt, width)
-                t += dt
-                t -= math.floor(t)
-            y[h] = flt.halfband_down(st, 8, x[0], x[1], flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD)
-        out[i] = flt.halfband_down(st, 0, y[0], y[1], flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
+                x = np.zeros(2)
+                for r in range(2):
+                    x[r] = osc.wave(shape, t, 2 * dt, width)
+                    t += dt
+                    t -= math.floor(t)
+                y4[q] = flt.halfband_down(
+                    st, 14, x[0], x[1], flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
+                )
+            y2[h] = flt.halfband_down(
+                st, 8, y4[0], y4[1], flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
+            )
+        out[i] = flt.halfband_down(st, 0, y2[0], y2[1], flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
     return out
 
 
@@ -262,6 +275,94 @@ def test_4khz_synth_aliases_below_minus_40_db(synth, wave):
     assert worst < -40
 
 
+DRIVE_FREQS = (441.1, 882.3, 1763.9) + ALIAS_FREQS
+
+
+def synth_alias(synth, freqs):
+    """The worst alias level of ``synth`` over ``freqs`` (one oscillator, no drift)."""
+    worst = -999.0
+    for f in freqs:
+        synth.note_on(f)
+        render(0.05)
+        worst = max(worst, alias_db(mono(render(1.0)), SR, f))
+        synth.note_off()
+        render(0.05)
+    return worst
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("filter_type", ["ladder", "lp"])
+def test_full_drive_aliases_below_minus_50_db(synth, filter_type):
+    # Drive is a tanh with antiderivative anti-aliasing at 8x; the filter opens wide so
+    # nothing hides the aliases.
+    synth.filter_type = filter_type
+    synth.cutoff = 20000
+    synth.drive = 1.0
+    worst = synth_alias(synth, DRIVE_FREQS)
+    report(f"{filter_type} at drive 1, 441 Hz to 4.2 kHz: worst alias (dB)", worst)
+    assert worst < -50
+
+
+@pytest.mark.slow
+def test_default_patch_aliases_below_minus_50_db(synth):
+    # The default patch (ladder, cutoff 2 kHz, drive 0.2), one oscillator and no drift so
+    # the measurement sees one harmonic series. Above the cutoff the fundamental is
+    # filtered down, so aliases below it count against a quieter reference.
+    worst = synth_alias(synth, DRIVE_FREQS)
+    report("default patch, 441 Hz to 4.2 kHz: worst alias (dB)", worst)
+    assert worst < -50
+
+
+@pytest.mark.slow
+def test_fast_deep_pwm_on_a_low_note_stays_clean(synth):
+    # The width ramps across the 8x sub-samples, so its edge never jumps a correction.
+    synth.osc1_wave = "pulse"
+    synth.filter_type = "lp"
+    synth.cutoff = 20000
+    synth.drive = 0.0
+    synth.lfo_shape = "triangle"
+    synth.lfo_rate = 27.5  # half the note: the sound repeats every 2 cycles
+    synth.lfo_to_pwm = 0.45
+    synth.note_on(55.0)
+    render(0.1)
+    level = alias_db(mono(render(2.0)), SR, 27.5)
+    report("pulse at 55 Hz, PWM depth 0.45 at 27.5 Hz: alias (dB)", level)
+    assert level < -50
+
+
+def test_a_default_note_peaks_near_minus_12_dbfs_at_full_volume(synth):
+    plain = kiln.Synth()
+    plain.volume = 1.0
+    plain.note_on(110)
+    peak = np.abs(mono(render(1.0))).max()
+    plain.note_off()
+    render(0.3)
+    report("default note at volume 1: peak (dBFS)", 20 * np.log10(peak))
+    assert -15 < 20 * np.log10(peak) < -9
+
+
+def test_a_four_note_chord_at_full_volume_does_not_clip():
+    synths = []
+    for freq in (220.0, 261.63, 329.63, 392.0):  # A minor 7
+        s = kiln.Synth()
+        s.volume = 1.0
+        s.note_on(freq)
+        synths.append(s)
+    audio = mono(render(2.0))
+    for s in synths:
+        s.note_off()
+    render(0.3)
+    clipped = int(np.sum(np.abs(audio) >= 0.999))
+    report(
+        "Am7, four default Synths at volume 1: peak (dBFS), clipped samples",
+        (
+            20 * np.log10(np.abs(audio).max()),
+            clipped,
+        ),
+    )
+    assert np.abs(audio).max() < 1.0 and clipped == 0
+
+
 def test_triangle_odd_harmonics_fall_12_db_per_octave():
     f0 = 220.0
     harmonics = np.arange(1, 16, 2)
@@ -349,24 +450,24 @@ def ladder_analytic(f, fc, k):
 
 @pytest.mark.parametrize("fc", [250.0, 1000.0, 4000.0])
 def test_svf_and_ladder_at_low_drive_match_their_analytic_responses(fc):
-    g = flt.prewarp(fc, SR2)
+    g = flt.prewarp(fc, SR4)
     worst = 0.0
     for ratio in (0.5, 1.0, 2.0):
         f = fc * ratio
-        n = int(SR2 * 0.5)
-        x = 1e-3 * np.sin(2 * np.pi * f * np.arange(n) / SR2)
+        n = int(SR4 * 0.5)
+        x = 1e-3 * np.sin(2 * np.pi * f * np.arange(n) / SR4)
         tail = slice(n // 2, n)  # steady state
         for mode in (flt.LOWPASS, flt.BANDPASS, flt.HIGHPASS):
             for res in (0.0, 0.5):
                 damping = flt.svf_damping(res)
                 y = _filter(mode, x, g, damping)
-                got = 20 * np.log10(gain_at(x[tail], y[tail], f, SR2))
+                got = 20 * np.log10(gain_at(x[tail], y[tail], f, SR4))
                 want = 20 * np.log10(svf_analytic(mode, f, fc, damping))
                 worst = max(worst, abs(got - want))
         for res in (0.0, 0.5, 0.9):
             k = flt.LADDER_K_MAX * res
             y = _filter(3, x, g, k)
-            got = 20 * np.log10(gain_at(x[tail], y[tail], f, SR2))
+            got = 20 * np.log10(gain_at(x[tail], y[tail], f, SR4))
             want = 20 * np.log10(ladder_analytic(f, fc, k))
             worst = max(worst, abs(got - want))
     report(f"cutoff {fc:.0f} Hz: worst error vs analytic (dB)", worst)
@@ -375,18 +476,72 @@ def test_svf_and_ladder_at_low_drive_match_their_analytic_responses(fc):
 
 @pytest.mark.parametrize("fc", [220.0, 1000.0, 5000.0])
 def test_ladder_self_oscillates_at_the_cutoff_as_a_bounded_sine(fc):
-    n = SR2 * 2
+    n = SR4 * 2
     x = np.zeros(n)
     x[:8] = 0.1  # a kick to start it
-    y = _filter(3, x, flt.prewarp(fc, SR2), flt.LADDER_K_MAX)
-    late = _decimate(y[n // 2 :])
-    f = peak_hz(late, SR)
-    db = harmonic_db(late, SR, f, [1, 2, 3, 5])
+    y = _filter(3, x, flt.prewarp(fc, SR4), flt.LADDER_K_MAX)
+    late = y[n // 2 :]
+    f = peak_hz(late, SR4)
+    db = harmonic_db(late, SR4, f, [1, 2, 3, 5])
     report(f"self-oscillation at cutoff {fc:.0f} Hz", (f, np.round(db - db[0], 1)))
     assert f == pytest.approx(fc, rel=0.02)
     assert np.all(db[1:] - db[0] < -30)  # a sine: every harmonic 30 dB down
     assert np.abs(late).max() > 0.3  # it sustains
     assert np.abs(y).max() <= 1 + flt.LADDER_K_MAX / 2
+
+
+@pytest.mark.parametrize("resonance", [0.5, 0.7, 0.8, 0.9])
+def test_svf_resonance_peak_tracks_analytic_at_a_musical_level(resonance):
+    # The resonance limiter only bites near self-oscillation, so the whole knob is heard:
+    # a sine of 0.5 at the cutoff sees the linear peak within 3 dB up to resonance 0.9.
+    fc = 1000.0
+    n = SR4
+    t = np.arange(n) / SR4
+    x = 0.5 * np.sin(2 * np.pi * fc * t)
+    damping = flt.svf_damping(resonance)
+    y = _filter(flt.LOWPASS, x, flt.prewarp(fc, SR4), damping)
+    tail = slice(n // 2, n)
+    got = 20 * np.log10(gain_at(x[tail], y[tail], fc, SR4))
+    want = 20 * np.log10(svf_analytic(flt.LOWPASS, fc, fc, damping))
+    report(f"SVF resonance {resonance} at input 0.5: peak (dB) measured, analytic", (got, want))
+    assert abs(got - want) < 3
+
+
+def test_synth_ladder_sings_with_no_oscillators(synth):
+    # Its internal noise floor is enough to start the self-oscillation.
+    synth.osc1_level = 0.0
+    synth.resonance = 1.0
+    synth.cutoff = 1000.0
+    synth.note_on(220)
+    render(1.0)
+    audio = mono(render(0.5))
+    report(
+        "ladder at resonance 1, no oscillators: peak, pitch",
+        (
+            np.abs(audio).max(),
+            peak_hz(audio, SR),
+        ),
+    )
+    assert np.abs(audio).max() > 0.02
+    assert peak_hz(audio, SR) == pytest.approx(1000, rel=0.02)
+
+
+def test_a_retrigger_at_another_velocity_does_not_click(synth):
+    synth.osc1_wave = "sine"
+    synth.filter_type = "lp"
+    synth.cutoff = 20000
+    synth.attack = 0.005
+    synth.release = 1.0
+    synth.note_on(220, 1.0)
+    steady = mono(render(0.5))
+    synth.note_off()
+    render(0.1)
+    synth.note_on(220, 0.1)  # the same voice, re-attacking from its release at velocity 0.1
+    after = mono(render(0.1))
+    calm = np.abs(np.diff(steady[12000:], 2)).max()
+    jump = np.abs(np.diff(after[:600], 2)).max()
+    report("2nd difference: steady, around the retrigger", (calm, jump))
+    assert jump < 2 * calm
 
 
 def test_synth_ladder_self_oscillates_at_the_cutoff(synth):
@@ -433,22 +588,29 @@ def test_output_finite_at_maximum_resonance_and_drive(synth):
             audio = mono(render(10.0 / 3))
             peak = np.abs(audio).max()
             assert np.all(np.isfinite(audio)), filter_type
+            # The master maps NaN to 0, so check the voices' own state too.
+            assert np.all(np.isfinite(_shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF]))
             assert 0.01 < peak < 0.99, (filter_type, cutoff, peak)  # under the master clip
         report(f"{filter_type} at max resonance and drive: peak over 10 s of white noise", peak)
 
 
 def test_filters_stay_bounded_on_loud_noise_at_maximum_resonance():
-    noise = np.random.default_rng(1).uniform(-1, 1, SR2 * 10)
+    noise = np.random.default_rng(1).uniform(-1, 1, SR4 * 10)
     peaks = {}
     for fc in (100.0, 2000.0, 20000.0, 40000.0):
-        g = flt.prewarp(fc, SR2)
+        g = flt.prewarp(fc, SR4)
         for mode in (flt.LOWPASS, flt.BANDPASS, flt.HIGHPASS):
             y = _filter(mode, np.tanh(16 * noise), g, flt.svf_damping(1.0))
             peaks[("svf", mode, fc)] = np.abs(y).max()
         y = _filter(3, 16 * noise, g, flt.LADDER_K_MAX)
         peaks[("ladder", fc)] = np.abs(y).max()
-    report("worst peak over 10 s of loud noise, SVF and ladder", max(peaks.values()))
-    assert all(np.isfinite(p) and p < 5 for p in peaks.values()), peaks
+    svf = max(v for key, v in peaks.items() if key[0] == "svf")
+    ladder = max(v for key, v in peaks.items() if key[0] == "ladder")
+    report("worst peak over 10 s of loud noise: SVF, ladder", (svf, ladder))
+    assert all(np.isfinite(p) for p in peaks.values()), peaks
+    # The SVF's limiter scales with Q, so its bound is its linear peak gain on a +-1 input
+    # (Q = 45 at resonance 1); the ladder's tanh bounds it near 1 + k / 2.
+    assert svf < 1 / (2 * flt.svf_damping(1.0)) and ladder < 5, peaks
 
 
 def test_halfband_decimator_passes_audio_and_stops_the_upper_band():
@@ -467,16 +629,17 @@ def test_halfband_decimator_passes_audio_and_stops_the_upper_band():
 # --- Envelopes, LFO, modulation ------------------------------------------------------
 
 
-def fit_exponential(y):
-    """R^2 of the best ``a + b * exp(-t / tau)`` fit (tau by search, a and b by least squares)."""
+def fit(y, tau=None):
+    """Residual power of the best fit to ``y``: ``a + b * exp(-t / tau)``, or a line if no tau."""
     t = np.arange(len(y), dtype=np.float64)
-    best = -np.inf
-    for tau in np.geomspace(len(y) / 200, len(y) * 20, 400):
-        basis = np.column_stack([np.ones_like(t), np.exp(-t / tau)])
-        coef = np.linalg.lstsq(basis, y, rcond=None)[0]
-        r2 = 1 - np.sum((y - basis @ coef) ** 2) / np.sum((y - y.mean()) ** 2)
-        best = max(best, r2)
-    return best
+    second = np.exp(-t / tau) if tau is not None else t
+    basis = np.column_stack([np.ones_like(t), second])
+    coef = np.linalg.lstsq(basis, y, rcond=None)[0]
+    return float(np.sum((y - basis @ coef) ** 2))
+
+
+def r_squared(y, residual):
+    return 1 - residual / float(np.sum((y - y.mean()) ** 2))
 
 
 def test_envelope_segments_are_exponential_with_exact_stage_times():
@@ -489,15 +652,39 @@ def test_envelope_segments_are_exponential_with_exact_stage_times():
     times = (peak + 1 - attack * SR, settled - peak - decay * SR, ended - hold + 1 - release * SR)
     report("stage time errors, samples (attack, decay, release)", times)
     assert all(abs(e) <= 1 for e in times)
-    fits = (
-        fit_exponential(level[: peak + 1]),
-        fit_exponential(level[peak:settled]),
-        fit_exponential(level[hold:ended]),
-    )
-    report("segment R^2 (attack, decay, release)", fits)
-    assert all(r2 > 0.999 for r2 in fits)
+    segments = {
+        # (samples, the RC time constant in samples, from the segment's own coefficient)
+        "attack": (level[: peak + 1], env.rc_coef(attack, SR, env.ATTACK_RATIO)),
+        "decay": (level[peak:settled], env.rc_coef(decay, SR, env.DECAY_RATIO)),
+        "release": (level[hold:ended], env.rc_coef(release, SR, env.RELEASE_RATIO)),
+    }
+    for name, (y, coef) in segments.items():
+        tau = -1 / math.log(coef)
+        exponential = fit(y, tau)
+        line = fit(y)
+        report(
+            f"{name}: R^2 at the coefficient's tau, and line/exponential residual ratio",
+            (r_squared(y, exponential), line / max(exponential, 1e-300)),
+        )
+        # An exponential with this exact time constant, and not a straight line: STK's
+        # linear ramps would score R^2 0.99996 against a free tau, but fail both here.
+        assert r_squared(y, exponential) > 0.999999
+        assert line > 100 * exponential
+    curvature = {
+        "attack": np.diff(level[: peak + 1], 2),
+        "decay": np.diff(level[peak:settled], 2),
+        "release": np.diff(level[hold:ended], 2),
+    }
+    assert np.all(curvature["attack"] < 0)  # an RC charge: rising, slowing down
+    assert np.all(curvature["decay"] > 0) and np.all(curvature["release"] > 0)  # falling, easing
     assert level[peak] == 1.0 and level[settled] == sustain and level[ended] == 0.0
-    assert np.all(np.diff(level[:peak]) > 0)  # convex charge, rising all the way
+
+
+def test_a_linear_envelope_would_fail_the_exponential_gate():
+    t = np.arange(480, dtype=np.float64)
+    ramp = 1 - t / 480  # STK's linear release
+    tau = -1 / math.log(env.rc_coef(0.01, SR, env.RELEASE_RATIO))
+    assert not fit(ramp) > 100 * fit(ramp, tau)
 
 
 def test_release_from_the_middle_of_the_attack_starts_where_it_is():
@@ -609,7 +796,7 @@ def test_every_waveform_and_filter_renders(synth):
             synth.filter_type = filter_type
             synth.note_on(330)
             audio = mono(render(0.1))
-            assert np.all(np.isfinite(audio)) and np.abs(audio[2400:]).max() > 0.01, (
+            assert np.all(np.isfinite(audio)) and np.abs(audio[2400:]).max() > 0.001, (
                 wave,
                 filter_type,
             )

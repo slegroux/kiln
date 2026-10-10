@@ -8,18 +8,30 @@ Art of VA Filter Design*, rev. 2.1, chapters 3 to 6):
 
 - ``svf``: the state-variable filter (low-pass, band-pass, high-pass; 12 dB per
   octave), with a soft limiter in its damping path, the feedback that sets the
-  resonance.
-- ``ladder``: the Moog-style four-pole (24 dB per octave) low-pass. The input
-  stage saturates inside the feedback loop, as in Antti Huovilainen's
-  non-linear ladder model ("Non-linear digital implementation of the Moog
-  ladder filter", DAFx 2004), so loud input and high resonance compress like
-  the transistor ladder, and at maximum resonance it self-oscillates as a
+  resonance, which only bites near self-oscillation levels.
+- ``ladder``: the Moog-style four-pole (24 dB per octave) low-pass, with a
+  ``tanh`` on the input stage inside the feedback loop. It is a linearised
+  zero-delay solve with input-stage saturation: a simplification of Antti
+  Huovilainen's non-linear ladder ("Non-linear digital implementation of the
+  Moog ladder filter", DAFx 2004), which saturates every stage. Loud input and
+  high resonance compress, and at maximum resonance it self-oscillates as a
   sine at the cutoff, with bounded output.
 
-Both take ``g = prewarp(cutoff, sample_rate)``. The non-linear stages generate
-harmonics, so the analog voice runs them at twice the sample rate and returns
-to the stream rate with ``halfband_down`` (its oscillators run at four times,
-with a second, cheaper half-band from 4x to 2x).
+Both take ``g = prewarp(cutoff, sample_rate)``.
+
+Waveshapers: ``tanh_adaa`` and ``knee_adaa`` are memoryless saturators with
+first-order antiderivative anti-aliasing (ADAA: Parker, Zavalishin and Le
+Bivic, "Reducing the aliasing of nonlinear waveshaping using continuous-time
+convolution", DAFx 2016): each output is the average of the curve over the
+straight line between the last two inputs, ``(F(x) - F(x1)) / (x - x1)`` with
+``F`` the curve's antiderivative. That removes most of the harmonics a hard
+curve would fold back, at the cost of a half-sample delay (so ADAA is kept out
+of the ladder's feedback loop, where that delay would detune the resonance:
+-7% at a 5 kHz cutoff at 96 kHz).
+
+The analog voice runs its oscillators and drive at eight times the sample
+rate, the filters at twice, and returns to the stream rate through
+``halfband_down``.
 
 Stateful units take ``(st, o, ...)``: their state lives at ``st[o:]`` (see
 ``kiln.sound.dsp``).
@@ -37,8 +49,10 @@ LOWPASS = 0
 BANDPASS = 1
 HIGHPASS = 2
 
-# The SVF's resonance limiter starts to bite around this band-pass level.
-SVF_SATURATION = 1.0
+# The SVF's resonance limiter bites when the band-pass swing passes this many times
+# the filter's Q, which a +-1 input only reaches when the resonance builds up near
+# self-oscillation.
+SVF_SATURATION = 3.0
 # The ladder's feedback gain at resonance 1; it self-oscillates above 4.
 LADDER_K_MAX = 4.2
 
@@ -70,12 +84,13 @@ def svf(st, o, x, g, damping, mode):
     ``LP = 1 / (s^2 + 2 R s + 1)``, ``BP = s / (...)``, ``HP = s^2 / (...)``, with ``s``
     normalised to the cutoff. The damping path, which sets the resonance, has a
     soft limiter in it, as the diode limiters in the resonance loop of analog
-    SVFs do: band-pass swings beyond about ``SVF_SATURATION`` get extra damping
-    ``1 - tanh(bp) / bp``, so the resonance compresses on loud input instead of
-    growing without bound. The limiter is linearised at the zero-delay estimate
-    of the band-pass output and the loop is solved again with that damping, so
-    every sample is a stable linear TPT step. Small signals see the linear
-    response (within 0.2 dB at a band-pass swing of 0.05).
+    SVFs do: band-pass swings beyond about ``L = SVF_SATURATION * Q`` get extra
+    damping ``1 - L tanh(bp / L) / bp``, so the resonance compresses instead of
+    growing without bound. Scaling ``L`` with ``Q`` keeps the whole resonance
+    range audible: an input of 0.5 at the cutoff stays within 3 dB of the
+    linear peak up to resonance 0.9. The limiter is linearised at the
+    zero-delay estimate of the band-pass output and the loop is solved again
+    with that damping, so every sample is a stable linear TPT step.
 
     Args:
         st, o: State (two slots: the band-pass and low-pass integrators).
@@ -92,7 +107,8 @@ def svf(st, o, x, g, damping, mode):
     r2 = 2.0 * damping
     bp = g * (x - (r2 + g) * s1 - s2) / (1.0 + g * (r2 + g)) + s1
     if abs(bp) > 1e-9:
-        r2 += 1.0 - SVF_SATURATION * math.tanh(bp / SVF_SATURATION) / bp
+        level = SVF_SATURATION / r2  # SVF_SATURATION * Q
+        r2 += 1.0 - level * math.tanh(bp / level) / bp
     hp = (x - (r2 + g) * s1 - s2) / (1.0 + g * (r2 + g))
     v1 = g * hp
     bp = v1 + s1
@@ -114,9 +130,11 @@ def ladder(st, o, x, g, k):
     Four TPT one-pole stages with global negative feedback ``k``. The
     zero-delay loop is solved for the linear ladder (Zavalishin, ch. 5), and
     the solved stage-one input goes through ``tanh`` before the stages run,
-    which puts the saturation inside the feedback loop as in Huovilainen's
-    model. The output is scaled by ``1 + k / 2``, which gives back half of the
-    passband the feedback takes away (a ladder's DC gain is ``1 / (1 + k)``).
+    which puts the saturation inside the feedback loop. This is a single,
+    linearised pass with input-stage saturation only, a simplification of
+    Huovilainen's model (which saturates every stage). The output is scaled by
+    ``1 + k / 2``, which gives back half of the passband the feedback takes away
+    (a ladder's DC gain is ``1 / (1 + k)``).
 
     Small signals see the linear response
     ``(1 + k / 2) / ((1 + s)^4 + k)``, with ``s`` normalised to the cutoff. Above
@@ -180,6 +198,75 @@ def dc_block(st, o, x, pole):
     y = x - st[o] + pole * st[o + 1]
     st[o] = x
     st[o + 1] = y
+    return y
+
+
+LN2 = math.log(2.0)
+
+
+@njit(**_JIT)
+def log_cosh(x):
+    """``log(cosh(x))``, the antiderivative of ``tanh``, without overflow."""
+    a = abs(x)
+    return a + math.log1p(math.exp(-2.0 * a)) - LN2
+
+
+@njit(**_JIT)
+def tanh_adaa(st, o, x):
+    """``tanh(x)`` with first-order antiderivative anti-aliasing. Two slots.
+
+    Returns ``(log cosh(x) - log cosh(x1)) / (x - x1)``, the mean of ``tanh`` between
+    the previous input ``x1`` and ``x`` (``tanh`` of their midpoint when they are
+    within 1e-5). Small, slow signals see ``tanh``, half a sample late.
+
+    Args:
+        st, o: State (the previous input and its ``log_cosh``).
+        x: Input sample.
+    """
+    f = log_cosh(x)
+    d = x - st[o]
+    if abs(d) > 1e-5:
+        y = (f - st[o + 1]) / d
+    else:
+        y = math.tanh(0.5 * (x + st[o]))
+    st[o] = x
+    st[o + 1] = f
+    return y
+
+
+@njit(**_JIT)
+def knee(x, k, ceiling):
+    """A soft ceiling: ``x`` up to ``|x| = k``, then a ``tanh`` bend toward ``+-ceiling``."""
+    a = abs(x)
+    if a <= k:
+        return x
+    room = ceiling - k
+    return math.copysign(k + room * math.tanh((a - k) / room), x)
+
+
+@njit(**_JIT)
+def _knee_integral(x, k, ceiling):
+    a = abs(x)
+    if a <= k:
+        return 0.5 * x * x
+    room = ceiling - k
+    return 0.5 * k * k + k * (a - k) + room * room * log_cosh((a - k) / room)
+
+
+@njit(**_JIT)
+def knee_adaa(st, o, x, k, ceiling):
+    """``knee(x, k, ceiling)`` with first-order antiderivative anti-aliasing. Two slots.
+
+    Below ``k`` it is exactly linear, half a sample late. See ``tanh_adaa``.
+    """
+    f = _knee_integral(x, k, ceiling)
+    d = x - st[o]
+    if abs(d) > 1e-5:
+        y = (f - st[o + 1]) / d
+    else:
+        y = knee(0.5 * (x + st[o]), k, ceiling)
+    st[o] = x
+    st[o + 1] = f
     return y
 
 

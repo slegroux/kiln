@@ -82,7 +82,7 @@ def test_note_off_falls_below_minus_60_db_within_0_3_s():
     synth.note_off()
     release = render(0.3)[:, 0]
     tail = max(rms(release[-480:]), 1e-12)  # the last 10 ms of the 0.3 s; 0 is fine
-    assert held > 0.05
+    assert held > 0.02  # a default note at volume 0.5 sits near -18 dBFS peak
     assert 20 * np.log10(tail / held) < -60
 
 
@@ -91,7 +91,7 @@ def test_note_off_for_another_note_keeps_this_one():
     synth.note_on(220)
     render(0.2)
     synth.note_off(330)
-    assert rms(render(0.2)[-4800:, 0]) > 0.05
+    assert rms(render(0.2)[-4800:, 0]) > 0.02
     synth.note_off(220)
     render(0.3)
     assert rms(render(0.1)[:, 0]) < 1e-5

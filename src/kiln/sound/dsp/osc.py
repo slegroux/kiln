@@ -12,13 +12,15 @@ instead of a wavetable:
   two-sample BLAMP residual used here is the integral of the BLEP one,
   ``(1 - |x|)**3 / 6`` at ``x`` samples from the corner.
 
-Two-sample corrections leave aliases about 25 dB down at 4 kHz on their own;
-the analog voice runs them at twice the sample rate and decimates with a
-half-band filter (``filter.halfband_down``), which brings the audible aliases of
-a 4 kHz saw or pulse below -48 dB (``tests/test_sound_dsp.py`` measures it).
+Two-sample corrections leave aliases about 25 dB down at 4 kHz on their own.
+The analog voice runs the oscillators at eight times the sample rate, spreads
+each correction over four of those samples (passing ``2 * dt``), and decimates
+through half-band filters (``filter.halfband_down``): the audible aliases of a
+4 kHz saw or pulse fall below -80 dB (``tests/test_sound_dsp.py`` measures it).
 
-Phases are in cycles, in ``[0, 1)``; ``dt`` is the phase increment per sample
-(frequency over sample rate), which must stay below 0.5.
+Phases are in cycles, in ``[0, 1)``. ``dt`` is the width of the corrections in
+cycles: the phase increment per sample (frequency over sample rate), or a
+multiple of it for wider corrections. It must stay below 0.5.
 
 Stateful units take ``(st, o, ...)``: their state lives at ``st[o:]`` (see
 ``kiln.sound.dsp``).
@@ -109,7 +111,8 @@ def pulse(t, dt, width):
     Args:
         t: Phase in cycles, ``[0, 1)``.
         dt: Phase increment per sample, below 0.5.
-        width: Duty cycle, in ``(dt, 1 - dt)``.
+        width: Duty cycle, 0 to 1. Within ``dt`` of 0 or 1 the two edges' corrections
+            overlap and add, which stays band-limited.
     """
     naive = 1.0 if t < width else -1.0
     down = t - width
