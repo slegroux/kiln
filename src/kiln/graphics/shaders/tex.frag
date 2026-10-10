@@ -7,9 +7,12 @@
 // tex.vert adds) and rotated or fractional edges are anti-aliased.
 // Under BlendMode.DISABLED the tinted texel is written as is wherever the
 // quad covers at least half the pixel, as for the other shapes.
+// The tinted texel goes through shade() (the material hook) before coverage.
 
 uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED
 uniform sampler2D u_texture;   // straight alpha
+uniform float u_pixel_ratio;   // target pixels per point (Material.position)
+uniform vec2 u_size;           // logical viewport size in points (Material.position)
 
 in vec2 v_uv;
 in vec2 v_offset;
@@ -20,6 +23,10 @@ flat in vec4 v_color;
 
 layout (location = 0) out vec4 out_color;
 
+// --- material hook (item 4): struct Material and shade(), built in or the user's ---
+#include "kiln_material"
+// --- end material hook ---
+
 void main() {
     // Overlap of the pixel [x - 0.5, x + 0.5] with the quad [-hw, hw], per axis.
     vec2 x = abs(v_offset) * v_px;
@@ -28,17 +35,21 @@ void main() {
     // The texture's pixels may sit in the corner of a larger pooled image:
     // clamping to their edge texel centres is clamp_to_edge for them.
     vec2 uv = clamp(v_uv, 0.5 / vec2(textureSize(u_texture, 0)), v_uv_max);
-    vec4 c = texture(u_texture, uv) * v_color;
+    vec4 texel = texture(u_texture, uv) * v_color;
+    // Material.uv: the texture coordinates over the texture's own pixels,
+    // (0, 0) at its top-left texel's corner and (1, 1) at the bottom-right's.
+    vec2 pixels_uv = v_uv / (v_uv_max + 0.5 / vec2(textureSize(u_texture, 0)));
     if (u_blend_disabled != 0) {
         if (coverage < 0.5) {
             discard;
         }
-        out_color = c;
+        out_color = kiln_shade(texel, pixels_uv);
         return;
     }
     if (coverage <= 0.0) {
         discard;
     }
+    vec4 c = kiln_shade(texel, pixels_uv);
     float a = c.a * coverage;
     out_color = vec4(c.rgb * a, a);
 }
