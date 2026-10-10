@@ -13,8 +13,11 @@ from PIL import Image as PILImage
 import kiln
 from kiln import _state
 from kiln.graphics import renderer as renderer_module
+from kiln.graphics.image import _pixels_from_pil
 from kiln.graphics.renderer import MESH, SDF, TEX, _size_class
 from kiln.testing import render_frames
+
+pytestmark = pytest.mark.gpu
 
 # A 4x4 checker of four distinct colours (RGBA), top row first.
 CHECKER = np.array(
@@ -485,6 +488,32 @@ def test_float_textures_draw_uniformly_and_read_back_their_values(fmt):
     assert np.array_equal(app.read, data)
     values = np.unique(pixels.reshape(-1, 4), axis=0)
     assert values.tolist() == [[128, 0, 0, 255]]
+
+
+def test_16_bit_and_float_gray_files_are_scaled_not_clipped(tmp_path):
+    ramp16 = np.array([[0, 20000], [40000, 60000]], np.uint16)
+    path16 = tmp_path / "depth.png"
+    PILImage.fromarray(ramp16).save(path16)
+    with PILImage.open(path16) as picture:
+        assert picture.mode == "I;16"
+        assert _pixels_from_pil(picture)[..., 0].tolist() == [[0, 78], [156, 234]]  # >> 8
+    path_i = tmp_path / "int.tif"
+    PILImage.fromarray(ramp16.astype(np.int32)).save(path_i)
+    with PILImage.open(path_i) as picture:
+        assert picture.mode == "I"
+        assert _pixels_from_pil(picture)[..., 0].tolist() == [[0, 78], [156, 234]]
+    path_f = tmp_path / "unit.tif"
+    PILImage.fromarray(np.array([[0, 0.25], [0.5, 1]], np.float32)).save(path_f)
+    with PILImage.open(path_f) as picture:
+        assert picture.mode == "F"
+        assert _pixels_from_pil(picture)[..., 0].tolist() == [[0, 64], [128, 255]]
+    path_hdr = tmp_path / "hdr.tif"
+    PILImage.fromarray(np.array([[-2, 0], [2, 6]], np.float32)).save(path_hdr)
+    with PILImage.open(path_hdr) as picture:
+        assert _pixels_from_pil(picture)[..., 0].tolist() == [[0, 64], [128, 255]]  # min-max
+    image = kiln.Image(path16)
+    pixels, _ = render(lambda app: image.draw(0, 0))
+    assert pixels[1, 1, 0] == 234 and pixels[0, 1, 0] == 78
 
 
 # --- Segments and draw calls ---------------------------------------------------

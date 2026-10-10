@@ -13,17 +13,47 @@ from kiln.graphics.texture import Texture, TextureFormat
 _KEPT_MODES = {"L": 1, "RGB": 3, "RGBA": 4}
 
 
+def _gray_to_8_bits(picture: _PILImage.Image) -> np.ndarray:
+    """Scales a 16-bit, 32-bit integer or float gray image to (h, w, 1) uint8.
+
+    Pillow's own conversion to 8 bits clips (60000 becomes 255), which turns
+    most 16-bit images white. As FreeImage does for oF, 16-bit values keep
+    their top 8 bits (``>> 8``). 32-bit integers in the 16-bit range are
+    treated the same way, floats in 0-1 are scaled by 255 (Kiln's float
+    convention), and anything else is stretched from its minimum to its
+    maximum.
+    """
+    values = np.asarray(picture)
+    mode = picture.mode
+    if mode.startswith("I;16"):
+        gray = values.astype(np.uint16) >> 8
+    else:
+        lo, hi = values.min(), values.max()
+        if mode == "I" and lo >= 0 and hi <= 0xFFFF:
+            gray = values.astype(np.int64) >> 8
+        elif mode == "F" and lo >= 0 and hi <= 1:
+            gray = np.rint(values * 255.0)
+        elif hi > lo:
+            gray = np.rint((values - float(lo)) * (255.0 / (float(hi) - float(lo))))
+        else:
+            gray = np.zeros(values.shape)
+    return gray.astype(np.uint8).reshape(picture.height, picture.width, 1)
+
+
 def _pixels_from_pil(picture: _PILImage.Image) -> np.ndarray:
     """Returns a Pillow image as (h, w, 1|3|4) uint8, top row first.
 
-    Gray stays gray, RGB stays RGB, and anything with transparency (a
+    Gray stays gray (16-bit and float gray scaled to 8 bits, see
+    ``_gray_to_8_bits``), RGB stays RGB, and anything with transparency (a
     palette with a transparent colour, gray + alpha) becomes RGBA.
     """
     mode = picture.mode
+    if mode in ("I", "F") or mode.startswith("I;16"):
+        return _gray_to_8_bits(picture)
     if mode not in _KEPT_MODES:
         if "A" in mode or "a" in mode or "transparency" in picture.info:
             mode = "RGBA"
-        elif mode in ("1", "I", "I;16", "F"):
+        elif mode == "1":
             mode = "L"
         else:
             mode = "RGB"
@@ -43,6 +73,8 @@ class Image:
     pixel exact. On a 2x (Retina) display, one image pixel per point means
     each pixel is magnified to 2x2 screen pixels with linear filtering, so
     draw it at half its size to keep it pixel for pixel (see ``Texture``).
+    EXIF orientation is ignored, as in oF: a phone photo loads the way its
+    camera stored it, possibly sideways.
 
         class Sketch(kiln.App):
             def setup(self):
