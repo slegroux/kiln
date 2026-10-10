@@ -5,6 +5,7 @@ project:
     - tutorials/media/*.mp3
     - tutorials/media/*.flac
     - tutorials/media/*.png
+    - tutorials/media/*.mp4
   output-dir: _site
 
 metadata-files:
@@ -51,6 +52,8 @@ website:
             href: tutorials/performance.qmd
           - text: Sound
             href: tutorials/sound.qmd
+          - text: Audio-reactive visuals
+            href: tutorials/audio-reactive.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Coming from oF
@@ -257,3 +260,11 @@ quartodoc:
         - Instrument
         - Synth
         - SoundStream
+        - set_sound_volume
+        - get_sound_volume
+    - title: Analysis
+      desc: Reading the sound back, to drive visuals.
+      contents:
+        - get_spectrum
+        - get_level
+        - get_waveform

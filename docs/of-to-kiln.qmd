@@ -340,6 +340,9 @@ Kiln name in full; it is generated from the docstrings.
 | `ofSoundStream::start` | `kiln.SoundStream.start` | |
 | `ofSoundStream::stop` | `kiln.SoundStream.stop` | |
 | `ofSoundStream::close` | `kiln.SoundStream.close` | |
+| `ofSoundSetVolume` | `kiln.set_sound_volume` | Clamped to 0..1. The analysis is taken before it, so muting keeps `get_spectrum` alive. |
+| `ofSoundGetVolume` | `kiln.get_sound_volume` | |
+| `ofSoundGetSpectrum` | `kiln.get_spectrum` | `get_spectrum(n_bands=128, source="output")`: log-spaced pitch bands from 40 Hz to 16 kHz, each 0 to 1 (-80 dB to 0 dB), smoothed. `source="input"` reads the microphone. |
 | `ofBaseApp::audioOut` | `kiln.Instrument` | No Python audio callback: instruments run compiled on the audio thread. |
 | STK `Instrmnt` | `kiln.Instrument` | The base class of every instrument. |
 | STK `Instrmnt::noteOn` | `kiln.Instrument.note_on` | `note_on(freq, velocity=1.0)`. |
@@ -370,6 +373,8 @@ These have no oF counterpart.
 | none | `kiln.testing.Drop` | Scripted event, a file drop. |
 | none | `kiln.Synth` | A virtual-analog subtractive synth: two drifting oscillators, sub and noise, a resonant ladder or SVF filter with drive, amp and filter envelopes, an LFO and glide. |
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
+| none | `kiln.get_level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
+| none | `kiln.get_waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
 
 ## Behaviour differences
 
@@ -476,6 +481,9 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   setting one every frame never clicks.
 - **One note at a time, for now.** `Synth` is monophonic: a `note_on` while a note is
   held glides to it.
+- **Analysis is bands, not bins.** `get_spectrum(n_bands)` returns log-spaced bands (equal musical
+  intervals) on a 0 to 1 decibel scale with fast attack and slow release, ready to draw; oF returns
+  raw linear FFT bins. It reads the analysis ring on the main thread, so it never touches the audio thread.
 - Sound is an optional extra: `pip install "kiln-gl[sound]"`.
 - **Choices are names.** Controls that pick an option, such as `synth.filter_type`
   or `synth.osc1_wave`, take and return a name (`"ladder"`, `"saw"`), not a MIDI
