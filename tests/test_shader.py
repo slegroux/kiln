@@ -9,6 +9,7 @@ from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
+from kiln.graphics.renderer import MATERIAL_KINDS
 from kiln.testing import MouseMove, render_frames
 
 pytestmark = pytest.mark.gpu
@@ -657,7 +658,7 @@ def test_pipeline_builds_stay_flat_over_300_frames_of_changing_uniforms():
 
     render(draw, setup, frames=300)
     assert counts[2] == counts[-1]
-    assert counts[-1][2] == 4  # the material for SDF, MESH and TEX; the built-in SDF
+    assert counts[-1][2] == len(MATERIAL_KINDS) + 1  # the material per kind; the built-in SDF
 
 
 def test_a_shader_released_while_cached_is_cleaned_up():
@@ -686,8 +687,10 @@ def test_a_shader_released_while_cached_is_cleaned_up():
 
     pixels, app = render(draw, frames=3)
     shader_key = app.shader._key
-    assert app.cached[0] == 3 and app.cached[1] == 6  # SDF + MESH, SDF; 3 templates each
-    assert app.after_release == (1, 3)
+    # Pipelines: SDF + MESH, then SDF; templates: one per material kind for each shader.
+    kinds = len(MATERIAL_KINDS)
+    assert app.cached[0] == 3 and app.cached[1] == 2 * kinds
+    assert app.after_release == (1, kinds)
     assert app.after_gc == (0, 0)
     assert shader_key not in {k[4] for k in app.renderer.pipelines.keys()}
 
@@ -995,4 +998,4 @@ def test_a_failed_reload_keeps_the_working_material():
     pixels, app = render(draw, lambda app: setattr(app, "shader", kiln.Shader(red)), size=(16, 8))
     assert np.array_equal(pixels[4, 4, :3], [255, 0, 0])
     assert np.array_equal(pixels[4, 12, :3], [255, 0, 0])
-    assert app.templates == 3  # the material's, one per kind; nothing of the broken one
+    assert app.templates == len(MATERIAL_KINDS)  # the material's; nothing of the broken one
