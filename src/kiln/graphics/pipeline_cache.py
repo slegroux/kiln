@@ -21,11 +21,16 @@ zengl 2.7.3 cannot point an existing pipeline's sampler at a different image
 (resources become a fixed descriptor set at creation, and ``Pipeline`` exposes
 only its counts, viewport and uniforms), so a texture is part of the key
 rather than a binding slot. The count stays bounded: pipelines exist only for
-the (texture, blend) pairs actually drawn, and die with their texture.
+the (texture, blend) pairs actually drawn, and a texture's "owner" is the
+pooled image it draws from (``TextureSlot`` in renderer.py), which outlives
+the Texture and is reused by the next texture of a compatible size. So a
+texture created and released every frame reuses the same pipelines.
 
-Builds after the first for a ``(kind, shader)`` pass the first pipeline as
-zengl's ``template``, which reuses the compiled program (~55 us instead of
-~370 us).
+Each ``(kind, shader)`` program is compiled once: the cache pins a template
+pipeline per program, built from source against permanent placeholder
+resources and never released with an owner, and every pipeline is then built
+from that template, which reuses the compiled program (~55 us instead of
+~370 us, and none of the ~48 KB zengl and the driver keep per program link).
 """
 
 import itertools
@@ -46,25 +51,29 @@ class PipelineCache:
     """Gets or builds the zengl pipelines of the renderer. Kiln-specific, no oF equivalent.
 
     Each kind registers a builder, ``build(blend, target, texture, shader,
-    template) -> Pipeline``, which must pass every per-key setting
-    (resources, uniforms, blend, framebuffer, viewport, vertex buffers)
-    explicitly, because ``template`` may come from a pipeline with other
-    owners.
+    template) -> Pipeline``. Called with ``template=None`` (and blend, target
+    and texture None), it returns the kind's template: a pipeline built from
+    source against permanent resources, never rendered. Otherwise it builds
+    from ``template`` and must pass every per-key setting (resources,
+    uniforms, blend, framebuffer, viewport, vertex buffers) explicitly.
 
     Args:
         ctx: The zengl context.
 
     Attributes:
-        builds: How many pipelines have been built so far, for tests.
+        builds: How many cached pipelines have been built so far, for tests.
+        source_builds: How many templates have been compiled from source, for
+            tests: one per ``(kind, shader)`` for the life of the context.
     """
 
     def __init__(self, ctx) -> None:
         self.ctx = ctx
         self.builds = 0
+        self.source_builds = 0
         self._builders = {}
         # key -> (pipeline, writable int view of its u_base uniform, or None)
         self._entries = {}
-        # (kind, shader key) -> the key of a live entry to use as a template
+        # (kind, shader key) -> the pinned template pipeline of that program
         self._templates = {}
 
     def register(self, kind: int, build) -> None:
@@ -73,8 +82,7 @@ class PipelineCache:
         Args:
             kind: A batch constant.
             build: ``build(blend, target, texture, shader, template)``, returning
-                a new zengl pipeline. ``template`` is None or a live pipeline
-                with the same program.
+                a new zengl pipeline; see the class docstring.
         """
         self._builders[kind] = build
 
@@ -85,7 +93,7 @@ class PipelineCache:
             kind: The batch.
             blend: The blend mode, or None for kinds that don't blend.
             target: The render target's owner (None: the window's target).
-            texture: The sampled texture, or None.
+            texture: The sampled texture's owner, or None.
             shader: The user shader, or None for the built-in one.
 
         Returns:
@@ -95,24 +103,25 @@ class PipelineCache:
         key = (kind, blend, _key(target), _key(texture), _key(shader))
         entry = self._entries.get(key)
         if entry is None:
+            build = self._builders[kind]
             program = (kind, key[4])
-            template_key = self._templates.get(program)
-            template = None if template_key is None else self._entries[template_key][0]
-            pipeline = self._builders[kind](blend, target, texture, shader, template)
+            template = self._templates.get(program)
+            if template is None:
+                template = self._templates[program] = build(None, None, None, shader, None)
+                self.source_builds += 1
+            pipeline = build(blend, target, texture, shader, template)
             uniforms = pipeline.uniforms
             base = uniforms["u_base"].cast("i") if uniforms and "u_base" in uniforms else None
             entry = self._entries[key] = (pipeline, base)
-            if template_key is None:
-                self._templates[program] = key
             self.builds += 1
         return entry
 
     def keys(self) -> list[tuple]:
-        """Returns the keys of the live pipelines."""
+        """Returns the keys of the live pipelines (templates aside)."""
         return list(self._entries)
 
     def items(self):
-        """Returns ``(key, pipeline)`` for every live pipeline."""
+        """Returns ``(key, pipeline)`` for every live pipeline (templates aside)."""
         return [(key, entry[0]) for key, entry in self._entries.items()]
 
     def __len__(self) -> int:
@@ -121,31 +130,35 @@ class PipelineCache:
     def release_where(self, predicate) -> None:
         """Releases every pipeline whose key satisfies ``predicate(key)``.
 
+        Templates are kept, so later builds still skip compiling.
+
         Args:
             predicate: Called with each key ``(kind, blend, target, texture,
                 shader)``, owners as serial numbers or None.
         """
-        doomed = [key for key in self._entries if predicate(key)]
+        # A list first: a finaliser running during the scan must not change the dict.
+        doomed = [key for key in list(self._entries) if predicate(key)]
         for key in doomed:
-            pipeline, _ = self._entries.pop(key)
-            self.ctx.release(pipeline)
-        if doomed:
-            self._templates = {
-                program: key for program, key in self._templates.items() if key in self._entries
-            }
-            # Promote another live pipeline of the same program, if any.
-            for key in self._entries:
-                self._templates.setdefault((key[0], key[4]), key)
+            entry = self._entries.pop(key, None)
+            if entry is not None:
+                self.ctx.release(entry[0])
 
     def release_owner(self, owner) -> None:
         """Releases every pipeline that draws into, samples or runs ``owner``.
 
+        A shader owner's template goes too, since nothing can use it again.
+
         Args:
-            owner: A Texture (or, later, an Fbo or Shader) with a ``_key``.
+            owner: A TextureSlot (or, later, an Fbo or Shader) with a ``_key``.
         """
         k = owner._key
         self.release_where(lambda key: k in (key[2], key[3], key[4]))
+        for program in [p for p in self._templates if p[1] == k]:
+            self.ctx.release(self._templates.pop(program))
 
     def clear(self) -> None:
-        """Releases every pipeline."""
+        """Releases every pipeline, templates included."""
         self.release_where(lambda key: True)
+        for template in self._templates.values():
+            self.ctx.release(template)
+        self._templates.clear()

@@ -5,7 +5,7 @@
 // texels per record, like sdf.vert:
 //   texel 0: m00 m01 m10 m11      texel 1: tx ty x0 y0
 //   texel 2: x1 y1 u0 v0          texel 3: u1 v1 r g
-//   texel 4: b a (unused) (unused)
+//   texel 4: b a u_max v_max
 
 #include "kiln_kinds"
 
@@ -14,7 +14,8 @@ uniform int u_base;           // record index of this draw's first instance
 uniform sampler2D u_records;  // RECORDS_PER_ROW records per row
 
 out vec2 v_uv;
-flat out vec4 v_color;  // the tint, straight alpha
+flat out vec2 v_uv_max;  // the last texel centre of the texture's pixels
+flat out vec4 v_color;   // the tint, straight alpha
 
 vec4 record_texel(ivec2 first, int i) {
     return texelFetch(u_records, first + ivec2(i, 0), 0);
@@ -35,5 +36,6 @@ void main() {
     v_uv = mix(t2.zw, t3.xy, corner);
     vec2 world = m * local + t1.xy;
     gl_Position = vec4(world.x / u_size.x * 2.0 - 1.0, 1.0 - world.y / u_size.y * 2.0, 0.0, 1.0);
+    v_uv_max = t4.zw;
     v_color = vec4(t3.zw, t4.xy);
 }

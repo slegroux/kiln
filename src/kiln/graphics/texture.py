@@ -6,7 +6,6 @@ from enum import IntEnum
 import numpy as np
 
 from kiln import _state
-from kiln.graphics.pipeline_cache import next_owner_key
 from kiln.graphics.renderer import TEX
 from kiln.graphics.style import RectMode
 
@@ -49,7 +48,7 @@ def _rgba(pixels: np.ndarray, format: TextureFormat) -> np.ndarray:
     pixels = np.asarray(pixels)
     if pixels.ndim == 2:
         pixels = pixels[:, :, None]
-    if pixels.ndim != 3 or pixels.shape[2] not in (1, 2, 3, 4) or 0 in pixels.shape[:2]:
+    if pixels.ndim != 3 or pixels.shape[2] not in (1, 2, 3, 4) or 0 in pixels.shape:
         raise ValueError(
             f"load_data() needs (h, w) or (h, w, 1|2|3|4) pixels, got shape {pixels.shape}"
         )
@@ -87,22 +86,28 @@ class Texture:
     Sampling is linear and clamps at the edges (oF's defaults), so an image
     drawn at its own size on whole-number coordinates is pixel exact.
 
+    Released textures give their GPU image back to a pool that the next
+    texture of a similar size reuses, along with its pipelines, so creating
+    and releasing a texture every frame costs no new GPU objects.
+
     Args:
         width: Width in pixels; with ``height``, allocates right away.
         height: Height in pixels.
         format: How the pixels are stored.
 
     Attributes:
-        width: Width in pixels (0 until allocated).
-        height: Height in pixels (0 until allocated).
+        width: Width in pixels: 0 until allocated, and again after
+            ``release``. A texture whose window has closed keeps its size
+            (as oF's does), though ``is_allocated`` is then False.
+        height: Height in pixels, like ``width``.
         format: The TextureFormat.
     """
 
     def __init__(
         self, width: int = 0, height: int = 0, format: TextureFormat = TextureFormat.RGBA8
     ) -> None:
-        self._key = next_owner_key()
-        self._image = None
+        # The pooled image the pixels live in (a renderer.TextureSlot), or None.
+        self._slot = None
         self._renderer = None
         self.width = 0
         self.height = 0
@@ -114,8 +119,10 @@ class Texture:
             "wrap_x": "clamp_to_edge",
             "wrap_y": "clamp_to_edge",
         }
-        # Texture coordinates of the drawn quad's top-left and bottom-right corners.
+        # Texture coordinates of the drawn quad's top-left and bottom-right
+        # corners, and of the last texel centre (the pixels' clamp edge).
         self._uv = (0.0, 0.0, 1.0, 1.0)
+        self._uv_max = (1.0, 1.0)
         # (x, y, is_percent), or None when no anchor is set.
         self._anchor = None
         if width and height:
@@ -140,13 +147,43 @@ class Texture:
         width, height = int(width), int(height)
         if width < 1 or height < 1:
             raise ValueError(f"Texture.allocate() needs at least 1x1 pixels, got {width}x{height}")
+        if self._store(width, height, TextureFormat(format)):
+            image = self._slot.image  # a reused image: make it transparent black
+            image.clear_value = (0.0, 0.0, 0.0, 0.0)
+            image.clear()
+
+    def _store(self, width: int, height: int, format: TextureFormat) -> bool:
+        """Points the texture at a pooled image for ``width`` x ``height`` pixels.
+
+        Keeps the current image when the new size fits it, or takes one from
+        the pool. Draws made earlier in the frame are flushed first.
+
+        Returns:
+            True if the image held other pixels before (reused), False if new.
+
+        Raises:
+            RuntimeError: No App is running.
+        """
         renderer = _state.renderer
-        ctx = renderer.ctx  # NOT_RUNNING raises a RuntimeError that says what to do
-        self.release()
-        self.format = TextureFormat(format)
-        self._image = ctx.image((width, height), _ZENGL_FORMAT[self.format])
-        self._renderer = renderer
+        pool = renderer.textures  # NOT_RUNNING raises a RuntimeError that says what to do
+        zformat = _ZENGL_FORMAT[format]
+        slot = self._slot
+        if self._renderer is renderer and slot.key == pool.key_for(
+            width, height, zformat, self._sampler
+        ):
+            renderer.flush_if_used(self)  # earlier draws keep the old pixels
+            reused = True
+        else:
+            self.release()
+            slot, reused = pool.acquire(width, height, zformat, self._sampler)
+            self._slot = slot
+            self._renderer = renderer
+        self.format = format
         self.width, self.height = width, height
+        sw, sh = slot.size
+        self._uv = (0.0, 0.0, width / sw, height / sh)
+        self._uv_max = ((width - 0.5) / sw, (height - 0.5) / sh)
+        return reused
 
     def load_data(self, pixels: np.ndarray) -> None:
         """Uploads pixels, allocating the texture first if it isn't, or is another size.
@@ -160,18 +197,20 @@ class Texture:
                 texture).
 
         Draws of the texture made earlier in the frame keep the old pixels.
+        Pixels that are rejected leave the texture as it was.
 
         Raises:
             ValueError: The array has another shape.
             TypeError: The array is neither uint8 nor floating point.
+            RuntimeError: No App is running.
         """
-        pixels = np.asarray(pixels)
-        h, w = pixels.shape[:2]
+        data = _rgba(pixels, self.format)  # validate before touching the texture
+        h, w = data.shape[:2]
         if self._renderer is not _state.renderer or (w, h) != (self.width, self.height):
-            self.allocate(w, h, self.format)
+            self._store(w, h, self.format)
         else:
             self._renderer.flush_if_used(self)  # earlier draws keep the old pixels
-        self._image.write(_rgba(pixels, self.format))
+        self._slot.image.write(data, size=(w, h), offset=(0, 0))
 
     def is_allocated(self) -> bool:
         """Returns whether the texture is ready to draw. Equivalent to ofTexture::isAllocated.
@@ -179,7 +218,7 @@ class Texture:
         Returns:
             True once allocated, until released or its window closes.
         """
-        return self._image is not None and self._renderer is _state.renderer
+        return self._slot is not None and self._renderer is _state.renderer
 
     def draw(self, x: float, y: float, w: float | None = None, h: float | None = None) -> None:
         """Draws the texture as a quad, tinted by the current colour. Equivalent to ofTexture::draw.
@@ -198,11 +237,12 @@ class Texture:
             h: Drawn height; defaults to the texture's height.
 
         Raises:
-            RuntimeError: The texture was made in a window that has closed.
+            RuntimeError: No App is running, or the texture was made in a window
+                that has closed.
         """
         r = _state.renderer
         if self._renderer is not r:
-            self._unusable("draw")
+            self._unusable("draw", r)
             return
         if w is None:
             w = self.width
@@ -223,10 +263,12 @@ class Texture:
             else:
                 x -= ax
                 y -= ay
-        r.instances.extend((*r.matrix, x, y, x + w, y + h, *self._uv, *s._rgba, 0.0, 0.0))
+        r.instances.extend((*r.matrix, x, y, x + w, y + h, *self._uv, *s._rgba, *self._uv_max))
 
-    def _unusable(self, call: str) -> None:
-        if self._image is not None:
+    def _unusable(self, call: str, renderer) -> None:
+        if renderer is _state.NOT_RUNNING:
+            renderer.ctx  # noqa: B018 (raises the "need a running App" RuntimeError)
+        if self._slot is not None:
             raise RuntimeError(
                 f"Texture.{call}(): this texture belongs to a window that has closed; "
                 "create textures in App.setup"
@@ -262,25 +304,32 @@ class Texture:
         self._anchor = None
 
     def release(self) -> None:
-        """Frees the texture's GPU storage and its cached pipelines. Equivalent to ofTexture::clear.
+        """Frees the texture's GPU storage. Equivalent to ofTexture::clear.
 
-        Draws of it made earlier in the frame are kept. The texture can be
-        allocated again afterwards. Textures are also released when garbage
-        collected, and with their window.
+        Draws of it made earlier in the frame are kept. The storage goes back
+        to a pool for the next texture of a similar size (and is freed for
+        good when the pool is full, or with the window), so releasing and
+        creating textures every frame is cheap. The texture can be allocated
+        again afterwards. Textures are also released when garbage collected,
+        and with their window.
         """
-        if self._image is None:
+        slot = self._slot
+        if slot is None:
             return
         r = self._renderer
         if r is _state.renderer:  # otherwise the window closed and took the image with it
-            r.release_owner(self)
-            r.ctx.release(self._image)
-        self._image = None
+            r.flush_if_used(self)
+            r.textures.release(slot)
+        self._slot = None
         self._renderer = None
         self.width = self.height = 0
 
     def __del__(self) -> None:
         try:
-            if self._image is not None and self._renderer is _state.renderer:
-                self.release()
+            slot = self._slot
+            if slot is not None and self._renderer is _state.renderer:
+                # No GL calls in a finaliser: the pool takes the image back at the
+                # next frame start (a collected texture has no pending draws).
+                self._renderer.textures.release_later(slot)
         except Exception:  # never raise from a finaliser (at exit, say)
             pass

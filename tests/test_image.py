@@ -1,6 +1,9 @@
 """Image and Texture: loading, drawing, tint, alpha, batching and GPU resource lifetime."""
 
 import gc
+import resource
+import sys
+import tracemalloc
 import warnings
 
 import numpy as np
@@ -9,7 +12,8 @@ from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
-from kiln.graphics.renderer import MESH, SDF, TEX
+from kiln.graphics import renderer as renderer_module
+from kiln.graphics.renderer import MESH, SDF, TEX, _size_class
 from kiln.testing import render_frames
 
 # A 4x4 checker of four distinct colours (RGBA), top row first.
@@ -312,19 +316,38 @@ def test_texture_load_data_rejects_bad_shapes_and_dtypes():
 
     def draw(app):
         texture = kiln.Texture()
-        for bad, kind in [
-            (np.zeros((4, 4, 5), np.uint8), ValueError),
-            (np.zeros(4, np.uint8), ValueError),
-            (np.zeros((4, 4, 4), np.int32), TypeError),
+        for bad, kind, match in [
+            (np.zeros((4, 4, 5), np.uint8), ValueError, "needs"),
+            (np.zeros(4, np.uint8), ValueError, r"needs \(h, w\)"),  # 1-D: a clear message
+            (np.zeros((0, 4, 3), np.uint8), ValueError, "needs"),
+            (np.zeros((4, 4, 4), np.int32), TypeError, "uint8 or float"),
         ]:
-            with pytest.raises(kind):
+            with pytest.raises(kind, match=match):
                 texture.load_data(bad)
             errors.append(kind)
         with pytest.raises(ValueError):
             texture.allocate(0, 4)
 
     render(draw)
-    assert len(errors) == 3
+    assert len(errors) == 4
+
+
+def test_rejected_pixels_leave_the_texture_as_it_was():
+    def draw(app):
+        with pytest.raises(ValueError):
+            app.red.load_data(np.zeros((3, 3, 5), np.uint8))
+        app.size = (app.red.width, app.red.height)
+        app.red.draw(0, 0, 4, 4)
+
+    pixels, app = render(draw, two_textures)
+    assert app.size == (2, 2)
+    assert tuple(pixels[1, 1, :3]) == (255, 0, 0)
+
+
+def test_drawing_an_unallocated_texture_outside_an_app_raises():
+    texture = kiln.Texture()
+    with pytest.raises(RuntimeError, match="need a running App"):
+        texture.draw(0, 0)
 
 
 def test_loading_new_pixels_mid_frame_keeps_the_earlier_draws():
@@ -455,6 +478,64 @@ def test_clear_alpha_flushes_texture_draws_and_counts_its_draw():
     assert tuple(pixels[1, 1, :3]) == (255, 0, 0) and tuple(pixels[6, 6, :3]) == (0, 0, 255)
 
 
+def test_flush_if_used_only_flushes_for_textures_drawn_this_frame():
+    def draw(app):
+        r = _state.renderer
+        app.red.draw(0, 0)
+        r.flush_if_used(app.blue)  # not drawn: nothing to flush
+        app.before = r.draw_calls
+        r.flush_if_used(app.red)
+        app.after = r.draw_calls
+
+    _, app = render(draw, two_textures)
+    assert (app.before, app.after) == (0, 1)
+
+
+def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
+    def triangle(x):
+        kiln.begin_shape()
+        for p in [(x, 40), (x + 6, 40), (x + 3, 46)]:
+            kiln.vertex(*p)
+        kiln.end_shape(True)
+
+    def draw(app):
+        r = _state.renderer
+        app.firsts = []
+        for i in range(20):  # 20 edit-then-draw rounds in one frame
+            app.red.draw(2 * i, 0)
+            kiln.draw_circle(2 * i + 1, 20, 1)
+            triangle(3 * i)
+            app.firsts.append([(s[0], s[2]) for s in r.segments])
+            app.red.load_data(solid((255, 0, 0, 255), (2, 2)))  # flushes the draws so far
+        app.uploaded = (r._records_uploaded, r._mesh_uploaded, len(r.instances) // 20)
+
+    pixels, app = render(draw, two_textures)
+    # Each flush's segments start where the previous upload ended: records and
+    # vertices already drawn this frame are never rewritten.
+    per_shape = app.firsts[1][2][1]  # vertices per triangle (fill and outline)
+    assert per_shape > 0
+    for i, segments in enumerate(app.firsts):
+        assert segments == [(TEX, 2 * i), (SDF, 2 * i + 1), (MESH, per_shape * i)]
+    assert app.uploaded == (40, 20 * per_shape, 40)
+    assert all(tuple(pixels[0, 2 * i, :3]) == (255, 0, 0) for i in range(20))
+    assert all(pixels[20, 2 * i + 1, 0] > 200 for i in range(20))
+    assert all(pixels[42, 3 * i + 3, 0] > 200 for i in range(20))
+
+
+def test_records_that_outgrow_the_records_image_mid_frame_still_draw():
+    def draw(app):
+        for k in range(3):
+            for i in range(1500):  # 4,500 records: past two rows of 2,048
+                kiln.draw_circle(i % 60 + 2, 10 + 20 * k, 1)
+            app.red.draw(0, 20 * k + 2, 2, 2)
+            app.red.load_data(solid((255, 0, 0, 255), (2, 2)))  # a mid-frame flush
+
+    pixels, app = render(draw, two_textures)
+    for k in range(3):
+        assert pixels[10 + 20 * k, 30, 0] > 200
+        assert tuple(pixels[20 * k + 2, 0, :3]) == (255, 0, 0)
+
+
 # --- GPU resource lifetime -----------------------------------------------------
 
 
@@ -482,7 +563,18 @@ def test_pipelines_and_zengl_objects_stay_flat_over_300_frames(tmp_path):
     assert counts[0][0] == 3  # SDF, MESH and TEX, alpha blending
 
 
-def test_texture_create_and_release_cycles_leave_nothing_behind():
+def _gpu_counts():
+    r = _state.renderer
+    return (
+        len(r.pipelines),
+        r.pipelines.builds,
+        r.pipelines.source_builds,
+        r.textures.created,
+        len(r.ctx.gc()),
+    )
+
+
+def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline():
     counts = []
 
     def draw(app):
@@ -490,33 +582,168 @@ def test_texture_create_and_release_cycles_leave_nothing_behind():
         texture.load_data(solid((255, 0, 0, 255), (4, 4)))
         texture.draw(0, 0)
         texture.release()  # right after drawing: the draw is kept
-        r = _state.renderer
         if kiln.get_frame_num() in (5, 199):
-            counts.append((len(r.pipelines), len(r.ctx.gc())))
+            counts.append(_gpu_counts())
         app.released = not texture.is_allocated() and texture.width == 0
 
     pixels, app = render(draw, frames=200)
+    # No pipeline built, program compiled, image created or zengl object
+    # leaked after the first frame: the pooled image and its pipeline are reused.
     assert counts[0] == counts[1]
+    assert counts[0][1:4] == (1, 1, 1)  # one TEX pipeline, one TEX program, one image
     assert app.released
     assert tuple(pixels[1, 1, :3]) == (255, 0, 0)
 
 
-def test_textures_dropped_without_release_are_freed_when_collected():
+def test_textures_dropped_without_release_are_reused_once_collected():
     counts = []
 
     def draw(app):
         texture = kiln.Texture()
         texture.load_data(solid((0, 255, 0, 255), (4, 4)))
         texture.draw(0, 0)
-        del texture  # the frame's segment keeps it until the frame is drawn
+        del texture  # the frame keeps it until its draws are rendered
         gc.collect()
-        r = _state.renderer
-        if kiln.get_frame_num() in (5, 99):
-            counts.append((len(r.pipelines), len(r.ctx.gc())))
+        if kiln.get_frame_num() in (5, 199):
+            counts.append(_gpu_counts())
 
-    pixels, _ = render(draw, frames=100)
+    pixels, _ = render(draw, frames=200)
     assert counts[0] == counts[1]
+    assert counts[0][3] <= 2  # the image collected last frame comes back next frame
     assert tuple(pixels[1, 1, :3]) == (0, 255, 0)
+
+
+def test_a_persistent_texture_updated_every_frame_builds_one_pipeline():
+    counts = []
+
+    def setup(app):
+        app.texture = kiln.Texture()
+
+    def draw(app):
+        value = kiln.get_frame_num() % 256
+        app.texture.load_data(solid((value, 0, 0, 255), (16, 16)))
+        app.texture.draw(0, 0)
+        if kiln.get_frame_num() in (1, 199):
+            counts.append(_gpu_counts())
+
+    pixels, _ = render(draw, setup, frames=200)
+    assert counts[0] == counts[1] and counts[0][1:4] == (1, 1, 1)
+    assert pixels[1, 1, 0] == 199
+
+
+def test_texture_sizes_within_a_size_class_share_one_image():
+    sizes = [(10, 10), (12, 9), (16, 16), (11, 14)]
+    counts = []
+
+    def draw(app):
+        w, h = sizes[kiln.get_frame_num() % len(sizes)]
+        texture = kiln.Texture()
+        texture.load_data(solid((0, 0, 255, 255), (h, w)))
+        texture.draw(0, 0)
+        app.drawn = (w, h)
+        texture.release()
+        if kiln.get_frame_num() in (4, 99):
+            counts.append(_gpu_counts())
+
+    pixels, app = render(draw, frames=100)
+    assert counts[0] == counts[1] and counts[0][3] == 1
+    w, h = app.drawn
+    lit = pixels[..., 2] > 128
+    assert lit[:h, :w].all() and not lit[h, :w].any() and not lit[:h, w].any()
+
+
+def test_a_reused_image_clamps_sampling_to_the_textures_own_pixels():
+    # A white 16x16 texture is released, so its pooled image still holds white
+    # outside the 5x3 red texture that reuses it. Magnified 8x, the red
+    # texture's edges must clamp to its own edge texels, never blend in white.
+    def setup(app):
+        white = kiln.Texture()
+        white.load_data(solid((255, 255, 255, 255), (16, 16)))
+        white.release()
+        app.red = kiln.Texture()
+        app.red.load_data(solid((255, 0, 0, 255), (3, 5)))
+        app.reused = app.red._slot.size
+
+    pixels, app = render(lambda app: app.red.draw(0, 0, 40, 24), setup)
+    assert app.reused == (16, 16)
+    block = pixels[:24, :40].astype(int)
+    assert block[..., 0].min() == 255 and block[..., 1:3].max() == 0
+
+
+def test_allocate_on_a_reused_image_starts_transparent():
+    def setup(app):
+        white = kiln.Texture()
+        white.load_data(solid((255, 255, 255, 255), (8, 8)))
+        white.release()
+        app.blank = kiln.Texture(8, 8)
+
+    pixels, _ = render(lambda app: app.blank.draw(0, 0), setup)
+    assert pixels[:8, :8, :3].max() == 0
+
+
+def test_the_pool_drops_its_oldest_images_beyond_its_budget_and_warns_once(monkeypatch):
+    # 16x16 RGBA8 images are 1 KB; a 2.5 KB budget keeps two free ones.
+    monkeypatch.setattr(renderer_module, "_POOL_BYTES", 2560)
+    monkeypatch.setattr(renderer_module, "_POOL_CHURN_WARNING", 2)
+
+    def draw(app):
+        r = _state.renderer
+        textures = [kiln.Texture(8, 8) for _ in range(6)]
+        for t in textures:
+            t.draw(0, 0)
+        slots = [t._slot for t in textures]
+        with pytest.warns(RuntimeWarning, match="faster than they can be reused"):
+            for t in textures:
+                t.release()
+        app.result = (r.textures.dropped, len(r.textures._lru))
+        app.kept = [s in r.textures._lru for s in slots]
+        # Dropped slots took their pipelines with them.
+        app.tex_pipelines = len([k for k in r.pipelines.keys() if k[0] == TEX])
+
+    _, app = render(draw)
+    assert app.result == (4, 2)
+    assert app.kept == [False] * 4 + [True] * 2
+    assert app.tex_pipelines == 2
+
+
+def test_size_classes_round_up_by_at_most_a_quarter():
+    assert [_size_class(n) for n in (1, 16, 17, 20, 21, 390, 560, 1920, 4000)] == [
+        16, 16, 20, 20, 24, 448, 640, 2048, 4096,
+    ]
+    for n in range(17, 5000):
+        assert n <= _size_class(n) < 1.25 * n + 4
+
+
+@pytest.mark.parametrize("mode", ["release", "drop"])
+def test_texture_churn_memory_stays_bounded_over_1000_frames(mode):
+    # Before pooling, each frame built a pipeline (and with no other textured
+    # draw alive, compiled the program), which kept ~2-50 KB per frame.
+    marks = {}
+
+    def draw(app):
+        texture = kiln.Texture()
+        texture.load_data(solid((kiln.get_frame_num() % 256, 0, 0, 255), (16, 16)))
+        texture.draw(0, 0)
+        if mode == "release":
+            texture.release()
+        else:
+            del texture
+        frame = kiln.get_frame_num()
+        if frame in (100, 1099):
+            gc.collect()
+            peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+            marks[frame] = (tracemalloc.get_traced_memory()[0], peak, _gpu_counts())
+
+    tracemalloc.start()
+    try:
+        render(draw, frames=1100)
+    finally:
+        tracemalloc.stop()
+    (py0, rss0, gpu0), (py1, rss1, gpu1) = marks[100], marks[1099]
+    assert gpu0 == gpu1
+    assert py1 - py0 < 256 * 1024  # Python-side allocations (zengl objects included)
+    rss_unit = 1 if sys.platform == "darwin" else 1024  # ru_maxrss: bytes on macOS
+    assert (rss1 - rss0) * rss_unit < 16 * 1024 * 1024
 
 
 def test_window_growth_rebuilds_texture_pipelines_lazily(tmp_path):

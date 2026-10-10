@@ -68,7 +68,11 @@ uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
 ``sdf.vert`` reads record ``gl_InstanceID + u_base`` with ``texelFetch``. Each
 segment sets ``u_base`` to its first record, so no buffer is rewritten between
 draws (GL 4.1 has no base instance, and rewriting a buffer that an earlier draw
-in the same frame still reads stalls the GPU on macOS).
+in the same frame still reads stalls the GPU on macOS). A mid-frame flush
+(``load_data`` or ``release`` of a drawn texture, ``clear_alpha``) uploads only
+the records added since the last upload, at their own rows: the frame keeps
+an upload watermark, reset by ``begin_frame``, so records and mesh vertices
+already drawn are never overwritten within a frame.
 
 Mesh batch
 ----------
@@ -80,8 +84,9 @@ inside and ramps to 0 across the one-pixel anti-aliasing fringe.
 ``stroke_px`` is the stroke width in pixels, or -1 for fills: with
 ``BlendMode.DISABLED``, mesh.frag thresholds a stroke thinner than a pixel at
 half its width, as sdf.frag does, so it doesn't vanish. ``end_frame``
-uploads the frame's vertices once into one vertex buffer, and each MESH
-segment is one draw of its range with ``first_vertex`` and ``vertex_count``.
+uploads the frame's vertices once into one vertex buffer (a mid-frame flush
+appends at the watermark, as for records), and each MESH segment is one draw
+of its range with ``first_vertex`` and ``vertex_count``.
 
 Textured quads (TEX)
 --------------------
@@ -90,7 +95,7 @@ Textured quads (TEX)
 the same instance array as the SDF shapes, so it is uploaded with them, once
 per frame:
 
-    [m00 m01 m10 m11 tx ty | x0 y0 x1 y1 u0 v0 u1 v1 | r g b a | 0 0]
+    [m00 m01 m10 m11 tx ty | x0 y0 x1 y1 u0 v0 u1 v1 | r g b a | u_max v_max]
 
 - ``x0 y0 x1 y1``: the quad's top-left and bottom-right corners in local
   coordinates (``RectMode`` and the texture's anchor are resolved in Python).
@@ -98,13 +103,17 @@ per frame:
   uploaded top row first, so ``v = 0`` is the image's top row.
 - ``r g b a``: the tint, the current colour as for every shape (oF tints
   images with ``ofSetColor``), straight alpha in [0, 1].
-- The last two slots are unused.
+- ``u_max v_max``: the last texel centre of the texture's pixels, in texture
+  coordinates. A texture's pixels sit in the top-left corner of a pooled
+  image that may be larger (see ``TexturePool``), so ``tex.frag`` clamps
+  sampling to ``[half a texel, (u_max, v_max)]``: that is exactly
+  ``clamp_to_edge`` for the pixels, whatever the pooled image's size.
 
 ``tex.vert`` builds the quad from the record (``u_base`` + ``gl_InstanceID``,
 as ``sdf.vert`` does) and ``tex.frag`` outputs ``texel * tint``,
 premultiplied. A quad has coverage 1 inside and hard edges, as in oF, so
 ``BlendMode.DISABLED`` writes every pixel it covers. TEX segments count
-records, like SDF ones.
+records, like SDF ones, and are keyed by the texture's ``TextureSlot``.
 
 Segments and blending
 ---------------------
@@ -136,7 +145,7 @@ import zengl
 from kiln import _state
 from kiln.graphics import bitmap_font
 from kiln.graphics.matrix import IDENTITY
-from kiln.graphics.pipeline_cache import PipelineCache
+from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
 from kiln.graphics.style import BlendMode, Style
 
 _INV255 = 1.0 / 255.0
@@ -190,6 +199,147 @@ _SHRINK_AFTER_FRAMES = 120
 
 def _round_up(n: int) -> int:
     return min(-(-n // _TARGET_STEP) * _TARGET_STEP, 16384)
+
+
+# Texture pool: free images kept for reuse, up to this many bytes (the most
+# recently freed image is always kept), and a one-time warning after this many
+# images have been dropped to stay under it.
+_POOL_BYTES = 64 << 20
+_POOL_CHURN_WARNING = 256
+_BYTES_PER_PIXEL = {"rgba8unorm": 4, "rgba32float": 16}
+_MAX_TEXTURE_SIDE = 16384
+
+
+def _size_class(n: int) -> int:
+    """Rounds a texture side up to its pool size class: 16, or 4 steps per octave above.
+
+    17-20 -> 20, 390 -> 448, 560 -> 640, 1920 -> 2048: at most 25% more per side.
+    """
+    if n <= 16:
+        return 16
+    step = (1 << ((n - 1).bit_length() - 1)) // 4
+    size = -(-n // step) * step
+    return size if size <= _MAX_TEXTURE_SIDE else n
+
+
+class TextureSlot:
+    """A pooled zengl image that Textures store their pixels in. Kiln-specific, no oF equivalent.
+
+    A slot belongs to one Texture at a time, which uses its top-left corner.
+    It owns the TEX pipelines that sample it (it has a pipeline-cache
+    ``_key``), so those pipelines outlive the Texture and serve the next one.
+
+    Attributes:
+        image: The zengl image.
+        size: The image's (width, height), a size class per side.
+        format: The zengl format, ``"rgba8unorm"`` or ``"rgba32float"``.
+        sampler: The zengl sampler settings, a dict.
+        key: The pool key, ``(size, format, sampler items)``.
+    """
+
+    __slots__ = ("_key", "image", "size", "format", "sampler", "key")
+
+    def __init__(self, image, key) -> None:
+        self._key = next_owner_key()
+        self.image = image
+        self.key = key
+        self.size, self.format, sampler = key
+        self.sampler = dict(sampler)
+
+
+class TexturePool:
+    """Reuses the zengl images of released Textures. Kiln-specific, no oF equivalent.
+
+    zengl keeps about 2 KB of memory per pipeline it builds, even after
+    release, so a texture created and released every frame must not build a
+    pipeline every frame. Instead, released (and garbage-collected) textures
+    give their ``TextureSlot`` back here, keyed by size class, format and
+    sampler settings, and the next texture of a compatible size takes it, with
+    the pipelines already built for it. Free slots are kept up to
+    ``_POOL_BYTES`` (the most recent one always), oldest dropped first.
+
+    Args:
+        ctx: The zengl context.
+        pipelines: The renderer's PipelineCache, to drop a slot's pipelines.
+
+    Attributes:
+        created: How many images the pool has created, for tests.
+        dropped: How many free images it has released to stay in budget.
+    """
+
+    def __init__(self, ctx, pipelines) -> None:
+        self.ctx = ctx
+        self.pipelines = pipelines
+        self.created = 0
+        self.dropped = 0
+        self._free = {}  # key -> [slot, ...], most recent last
+        self._lru = {}  # slot -> None, oldest first (dicts keep insertion order)
+        self._bytes = 0
+        # Slots of textures collected by the GC, freed at the next safe point
+        # (finalisers make no GL calls and touch no dict).
+        self._collected = []
+
+    @staticmethod
+    def key_for(width: int, height: int, format: str, sampler: dict) -> tuple:
+        """Returns the pool key of a ``width`` x ``height`` texture."""
+        return (_size_class(width), _size_class(height)), format, tuple(sorted(sampler.items()))
+
+    def acquire(self, width: int, height: int, format: str, sampler: dict):
+        """Returns ``(slot, reused)``: a free slot that fits, or a new one.
+
+        Args:
+            width: The texture's width in pixels.
+            height: The texture's height in pixels.
+            format: The zengl format.
+            sampler: The zengl sampler settings.
+        """
+        self.drain()
+        key = self.key_for(width, height, format, sampler)
+        free = self._free.get(key)
+        if free:
+            slot = free.pop()
+            del self._lru[slot]
+            self._bytes -= self._nbytes(slot)
+            return slot, True
+        self.created += 1
+        return TextureSlot(self.ctx.image(key[0], format), key), False
+
+    def release(self, slot: TextureSlot) -> None:
+        """Takes back a slot no Texture uses any more."""
+        self._free.setdefault(slot.key, []).append(slot)
+        self._lru[slot] = None
+        self._bytes += self._nbytes(slot)
+        while self._bytes > _POOL_BYTES and len(self._lru) > 1:
+            oldest = next(iter(self._lru))
+            del self._lru[oldest]
+            self._free[oldest.key].remove(oldest)
+            self._bytes -= self._nbytes(oldest)
+            self.pipelines.release_owner(oldest)
+            self.ctx.release(oldest.image)
+            self.dropped += 1
+            if self.dropped == _POOL_CHURN_WARNING:
+                warnings.warn(
+                    f"Kiln has freed {self.dropped} pooled textures to stay under "
+                    f"{_POOL_BYTES >> 20} MB: textures are being created faster than they can "
+                    "be reused, and each new one costs a pipeline build. Keep a Texture and "
+                    "load_data() into it instead. (Warned once.)",
+                    RuntimeWarning,
+                    stacklevel=4,
+                )
+
+    def release_later(self, slot: TextureSlot) -> None:
+        """Takes back the slot of a garbage-collected Texture, at the next ``drain``."""
+        self._collected.append(slot)
+
+    def drain(self) -> None:
+        """Takes back the slots of collected textures (from ``begin_frame`` and ``acquire``)."""
+        collected = self._collected
+        while collected:
+            self.release(collected.pop())
+
+    @staticmethod
+    def _nbytes(slot: TextureSlot) -> int:
+        return slot.size[0] * slot.size[1] * _BYTES_PER_PIXEL[slot.format]
 
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
@@ -282,15 +432,17 @@ class Renderer2D:
         style_stack: Styles saved by push_style and not yet popped.
         warned_underflow: A pop without a matching push has been warned about.
         instances: This frame's SDF and TEX instance records.
-        mesh_blocks: This frame's mesh vertex blocks, (m, 8) float32 arrays.
+        mesh_blocks: This frame's mesh vertex blocks not uploaded yet, (m, 8)
+            float32 arrays.
         segments: This frame's draw segments, in order.
         open_batch: The batch of the last segment, or None when the next draw
             must start a new segment.
-        open_texture: The texture of the last segment (TEX), else None.
+        open_texture: The Texture of the last segment (TEX), else None.
         current_target: The owner of the target draws go to; None is the
             window's target.
         current_shader: The user shader draws run; None is the built-in one.
         pipelines: The PipelineCache every segment's pipeline comes from.
+        textures: The TexturePool that Textures store their pixels in.
         draw_calls: Draws issued so far this frame (after the frame: in it).
     """
 
@@ -308,6 +460,12 @@ class Renderer2D:
         self.segments = []
         self.open_batch = None
         self.open_texture = None
+        # The owners (Textures, later Fbos and Shaders) the pending segments use;
+        # it also keeps a drawn Texture alive until its draws are rendered.
+        self._used = set()
+        # Records and mesh vertices already uploaded this frame (the watermark).
+        self._records_uploaded = 0
+        self._mesh_uploaded = 0
         self.current_target = None
         self.current_shader = None
         self.draw_calls = 0
@@ -342,8 +500,12 @@ class Renderer2D:
         self._mesh_buffer = ctx.buffer(size=4096 * FLOATS_PER_MESH_VERTEX * 4)
         self._tex_vert = (_SHADER_DIR / "tex.vert").read_text()
         self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
+        # Permanent stand-ins that the pipeline templates are built against.
+        self._placeholder = ctx.image((1, 1), "rgba8unorm")
+        self._placeholder_buffer = ctx.buffer(size=FLOATS_PER_MESH_VERTEX * 4)
         # Every pipeline is built on its first use and kept across frames.
         self.pipelines = PipelineCache(ctx)
+        self.textures = TexturePool(ctx, self.pipelines)
         self.pipelines.register(SDF, self._build_sdf)
         self.pipelines.register(MESH, self._build_mesh)
         self.pipelines.register(TEX, self._build_tex)
@@ -451,16 +613,40 @@ class Renderer2D:
             "viewport": (0, 0, *self.pixel_size),
         }
 
+    def _template_settings(self) -> dict:
+        """The placeholder settings a template is built with (it is never rendered)."""
+        return {"framebuffer": [self._placeholder], "viewport": (0, 0, 1, 1)}
+
+    def _records_sampler(self, image=None) -> dict:
+        return {
+            "type": "sampler",
+            "binding": 0,
+            "image": self._records if image is None else image,
+            "min_filter": "nearest",
+            "mag_filter": "nearest",
+        }
+
     def _build_sdf(self, blend, target, texture, shader, template):
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=self._sdf_vert,
+                fragment_shader=self._sdf_frag,
+                includes=self._includes,
+                layout=[
+                    {"name": "u_records", "binding": 0},
+                    {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
+                ],
+                resources=[
+                    self._records_sampler(self._placeholder),
+                    {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
+                ],
+                topology="triangle_strip",
+                vertex_count=4,
+                **self._template_settings(),
+            )
         kwargs = self._target_settings(blend)
         kwargs["resources"] = [
-            {
-                "type": "sampler",
-                "binding": 0,
-                "image": self._records,
-                "min_filter": "nearest",
-                "mag_filter": "nearest",
-            },
+            self._records_sampler(),
             # glyph kind (item 10): the bitmap font atlas, sampled with texelFetch
             {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
         ]
@@ -471,85 +657,75 @@ class Renderer2D:
             "u_base": 0,
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
-        if template is not None:
-            # A template reuses the compiled program (~55 us vs ~370 us per pipeline).
-            return self.ctx.pipeline(template=template, **kwargs)
-        return self.ctx.pipeline(
-            vertex_shader=self._sdf_vert,
-            fragment_shader=self._sdf_frag,
-            includes=self._includes,
-            layout=[
-                {"name": "u_records", "binding": 0},
-                {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
-            ],
-            topology="triangle_strip",
-            vertex_count=4,
-            **kwargs,
-        )
+        # The template's compiled program is reused (~55 us vs ~370 us per pipeline).
+        return self.ctx.pipeline(template=template, **kwargs)
 
     def _build_mesh(self, blend, target, texture, shader, template):
+        layout = "2f 1f 1f 4f"
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=self._mesh_vert,
+                fragment_shader=self._mesh_frag,
+                topology="triangles",
+                vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3),
+                **self._template_settings(),
+            )
         kwargs = self._target_settings(blend)
         kwargs["uniforms"] = {
             "u_size": self.size,
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
-        kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, "2f 1f 1f 4f", 0, 1, 2, 3)
-        if template is not None:
-            return self.ctx.pipeline(template=template, **kwargs)
-        return self.ctx.pipeline(
-            vertex_shader=self._mesh_vert,
-            fragment_shader=self._mesh_frag,
-            topology="triangles",
-            **kwargs,
-        )
+        kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
+        return self.ctx.pipeline(template=template, **kwargs)
 
-    def _build_tex(self, blend, target, texture, shader, template):
+    def _build_tex(self, blend, target, slot, shader, template):
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=self._tex_vert,
+                fragment_shader=self._tex_frag,
+                includes=self._includes,
+                layout=[{"name": "u_records", "binding": 0}, {"name": "u_texture", "binding": 1}],
+                resources=[
+                    self._records_sampler(self._placeholder),
+                    {"type": "sampler", "binding": 1, "image": self._placeholder},
+                ],
+                topology="triangle_strip",
+                vertex_count=4,
+                **self._template_settings(),
+            )
         kwargs = self._target_settings(blend)
         kwargs["resources"] = [
-            {
-                "type": "sampler",
-                "binding": 0,
-                "image": self._records,
-                "min_filter": "nearest",
-                "mag_filter": "nearest",
-            },
-            {"type": "sampler", "binding": 1, "image": texture._image, **texture._sampler},
+            self._records_sampler(),
+            {"type": "sampler", "binding": 1, "image": slot.image, **slot.sampler},
         ]
         kwargs["uniforms"] = {
             "u_size": self.size,
             "u_base": 0,
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
-        if template is not None:
-            return self.ctx.pipeline(template=template, **kwargs)
-        return self.ctx.pipeline(
-            vertex_shader=self._tex_vert,
-            fragment_shader=self._tex_frag,
-            includes=self._includes,
-            layout=[{"name": "u_records", "binding": 0}, {"name": "u_texture", "binding": 1}],
-            topology="triangle_strip",
-            vertex_count=4,
-            **kwargs,
-        )
+        return self.ctx.pipeline(template=template, **kwargs)
 
     def _build_opaque(self, blend, target, texture, shader, template):
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=_FULLSCREEN_VERT,
+                fragment_shader=_OPAQUE_ALPHA_FRAG,
+                # rgb = dst, alpha = 1: the fragment's alpha replaces the target's.
+                blend={
+                    "enable": True,
+                    "src_color": "zero",
+                    "dst_color": "one",
+                    "op_color": "add",
+                    "src_alpha": "one",
+                    "dst_alpha": "zero",
+                    "op_alpha": "add",
+                },
+                topology="triangles",
+                vertex_count=3,
+                **self._template_settings(),
+            )
         return self.ctx.pipeline(
-            vertex_shader=_FULLSCREEN_VERT,
-            fragment_shader=_OPAQUE_ALPHA_FRAG,
-            # rgb = dst, alpha = 1: the fragment's alpha replaces the target's.
-            blend={
-                "enable": True,
-                "src_color": "zero",
-                "dst_color": "one",
-                "op_color": "add",
-                "src_alpha": "one",
-                "dst_alpha": "zero",
-                "op_alpha": "add",
-            },
-            framebuffer=[self.target],
-            viewport=(0, 0, *self.pixel_size),
-            topology="triangles",
-            vertex_count=3,
+            template=template, framebuffer=[self.target], viewport=(0, 0, *self.pixel_size)
         )
 
     def _sdf_len(self) -> int:
@@ -570,10 +746,22 @@ class Renderer2D:
         self.instances.frombytes(memoryview(block).cast("B"))
 
     def _discard_batches(self) -> None:
+        """Empties the frame's batches and resets the upload watermark (a new frame)."""
         del self.instances[:]
+        self._records_uploaded = 0
+        self._mesh_count = self._mesh_uploaded = 0
+        self._discard_pending()
+
+    def _discard_pending(self) -> None:
+        """Drops the draws not rendered yet, keeping the records already uploaded."""
+        del self.instances[self._records_uploaded * FLOATS_PER_INSTANCE :]
         self.mesh_blocks.clear()
-        self._mesh_count = 0
+        self._mesh_count = self._mesh_uploaded
+        self._segments_done()
+
+    def _segments_done(self) -> None:
         self.segments.clear()
+        self._used.clear()
         self.open_batch = None
         self.open_texture = None
 
@@ -587,14 +775,24 @@ class Renderer2D:
         Args:
             batch: The batch the next draws append to (``SDF``, ``MESH`` or ``TEX``).
             texture: The Texture the next TEX draws sample; None for other batches.
+                The segment keeps its ``TextureSlot``.
         """
         segments = self.segments
         if segments:
             self._close_segment()
             if segments[-1][3] == 0:
                 segments.pop()
+        self.open_texture = texture
         blend = self.style.blend_mode
         target, shader = self.current_target, self.current_shader
+        used = self._used
+        if texture is not None:
+            used.add(texture)
+            texture = texture._slot
+        if target is not None:
+            used.add(target)
+        if shader is not None:
+            used.add(shader)
         last = segments[-1] if segments else None
         if not (
             last
@@ -606,7 +804,6 @@ class Renderer2D:
         ):
             segments.append([batch, blend, self._batch_len[batch](), 0, target, texture, shader])
         self.open_batch = batch
-        self.open_texture = texture
 
     def _close_segment(self) -> None:
         if self.segments:
@@ -663,7 +860,7 @@ class Renderer2D:
         """
         self._clear_color = color
         self._clear_pending = True
-        self._discard_batches()
+        self._discard_pending()
 
     def clear_alpha(self) -> None:
         """Makes every pixel of the target opaque, keeping its colour.
@@ -689,11 +886,12 @@ class Renderer2D:
 
         Call it before changing or freeing a Texture (later an Fbo or Shader),
         so draws already made keep what they drew, as in oF's immediate mode.
+        It is a set lookup, so calling it often is cheap.
 
         Args:
-            owner: A Texture (or other pipeline owner).
+            owner: A Texture (or, later, an Fbo or Shader).
         """
-        if any(owner is seg[4] or owner is seg[5] or owner is seg[6] for seg in self.segments):
+        if owner in self._used:
             self.flush()
 
     def release_owner(self, owner) -> None:
@@ -710,6 +908,7 @@ class Renderer2D:
 
     def begin_frame(self) -> None:
         """Starts a frame: resets the transform and batches, schedules the automatic clear."""
+        self.textures.drain()
         self._shrink_if_oversized()
         self.draw_calls = 0
         self.matrix = IDENTITY
@@ -725,10 +924,11 @@ class Renderer2D:
     def end_frame(self) -> None:
         """Flushes the frame into the target: the clear, then each segment in order.
 
-        Each batch is uploaded once; each segment is then one draw over its
-        range of the batch (``u_base`` and ``instance_count`` for SDF and TEX
-        records, ``first_vertex`` and ``vertex_count`` for mesh vertices),
-        with the pipeline the cache keeps for the segment's key.
+        Each batch is uploaded once (from the watermark, after a mid-frame
+        flush); each segment is then one draw over its range of the batch
+        (``u_base`` and ``instance_count`` for SDF and TEX records,
+        ``first_vertex`` and ``vertex_count`` for mesh vertices), with the
+        pipeline the cache keeps for the segment's key.
         Warns once if the frame left a push_matrix or push_style unpopped.
         """
         if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
@@ -764,7 +964,7 @@ class Renderer2D:
             pipeline.render()
             draws += 1
         self.draw_calls += draws
-        self._discard_batches()
+        self._segments_done()
 
     @staticmethod
     def _warn_at_draw(message: str) -> None:
@@ -778,21 +978,26 @@ class Renderer2D:
             )
 
     def _upload_records(self) -> None:
-        count = self._sdf_len()
-        if count == 0:
+        """Uploads the records added since the watermark, at their own rows."""
+        start, end = self._records_uploaded, self._sdf_len()
+        if end <= start:
             return
-        rows, rest = divmod(count, RECORDS_PER_ROW)
-        self._reserve_rows(rows + (rest > 0))
+        self._reserve_rows(-(-end // RECORDS_PER_ROW))
+        write = self._records.write
         with memoryview(self.instances) as view:
-            if rows:
-                with view[: rows * _FLOATS_PER_ROW] as chunk:
-                    self._records.write(chunk, size=(_TEXELS_PER_ROW, rows), offset=(0, 0))
-            if rest:
-                start = rows * _FLOATS_PER_ROW
-                with view[start : start + rest * FLOATS_PER_INSTANCE] as chunk:
-                    self._records.write(
-                        chunk, size=(rest * _TEXELS_PER_RECORD, 1), offset=(0, rows)
-                    )
+            i = start
+            while i < end:
+                row, col = divmod(i, RECORDS_PER_ROW)
+                if col == 0 and end - i >= RECORDS_PER_ROW:  # whole rows in one write
+                    rows = (end - i) // RECORDS_PER_ROW
+                    n, size = rows * RECORDS_PER_ROW, (_TEXELS_PER_ROW, rows)
+                else:  # the rest of one row
+                    n = min(end - i, RECORDS_PER_ROW - col)
+                    size = (n * _TEXELS_PER_RECORD, 1)
+                with view[i * FLOATS_PER_INSTANCE : (i + n) * FLOATS_PER_INSTANCE] as chunk:
+                    write(chunk, size=size, offset=(col * _TEXELS_PER_RECORD, row))
+                i += n
+        self._records_uploaded = end
 
     def _reserve_rows(self, rows: int) -> None:
         height = self._records.size[1]
@@ -800,7 +1005,8 @@ class Renderer2D:
             return
         while height < rows:
             height *= 2
-        # The SDF and TEX pipelines sample the records image.
+        # The SDF and TEX pipelines sample the records image. Records already
+        # uploaded this frame have been drawn, so the new image needs none of them.
         self.pipelines.release_where(lambda key: key[0] in (SDF, TEX))
         self.ctx.release(self._records)
         self._records = self.ctx.image((_TEXELS_PER_ROW, height), "rgba32float")
@@ -834,18 +1040,24 @@ class Renderer2D:
         return self._mesh_count
 
     def _upload_mesh(self) -> None:
+        """Uploads the vertices added since the watermark, at their own offset."""
         blocks = self.mesh_blocks
         if not blocks:
             return
         data = blocks[0] if len(blocks) == 1 else np.concatenate(blocks)
-        if data.nbytes > self._mesh_buffer.size:
+        vertex_bytes = FLOATS_PER_MESH_VERTEX * 4
+        end = self._mesh_count * vertex_bytes
+        if end > self._mesh_buffer.size:
             size = self._mesh_buffer.size
-            while size < data.nbytes:
+            while size < end:
                 size *= 2
+            # Vertices already uploaded this frame have been drawn: none to copy.
             self.pipelines.release_where(lambda key: key[0] == MESH)
             self.ctx.release(self._mesh_buffer)
             self._mesh_buffer = self.ctx.buffer(size=size)
-        self._mesh_buffer.write(data)
+        self._mesh_buffer.write(data, offset=self._mesh_uploaded * vertex_bytes)
+        self._mesh_uploaded = self._mesh_count
+        blocks.clear()
 
     # ---------------------------------------------------------------------------
 
