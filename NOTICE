@@ -15,6 +15,10 @@ Third-party material distributed with Kiln:
   public domain.
 - docs/assets/images/: plates by Ernst Haeckel, "Kunstformen der Natur" (1904),
   public domain, via Wikimedia Commons.
+- src/kiln/sound/dsp/delay.py: delay lines ported from the Synthesis ToolKit
+  (STK) by Perry R. Cook and Gary P. Scavone, used under the STK licence
+  (MIT-style). STK also gives Kiln's sound units their names and parameter
+  meanings (ADSR, OnePole, PoleZero, DelayL, Noise).
 - docs/assets/logo/: the Kiln wordmark is outlined from Bricolage Grotesque,
   licensed under the SIL Open Font License 1.1.
 
