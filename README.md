@@ -111,10 +111,15 @@ group and [Quarto](https://quarto.org) 1.6 or newer):
 
 ```bash
 uv sync --group docs
-cd docs && uv run quartodoc build && uv run quarto render
+scripts/docs_publish.sh --render
 ```
 
-then open `docs/_site/index.html`. It has:
+then open <http://localhost:4040>. The script renders this checkout's docs and copies
+them to one fixed folder served at that address, so renders from any checkout or
+worktree show up at the same URL: refresh the tab. Without `--render` it publishes what
+was last rendered (`cd docs && uv run quartodoc build && uv run quarto render`), and
+<http://localhost:4040/published.txt> says which branch and commit you're looking at.
+The site has:
 
 - **Getting started**: the sketch lifecycle and `run()`.
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
