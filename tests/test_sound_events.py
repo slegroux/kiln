@@ -389,6 +389,7 @@ def test_waiting_events_of_a_dropped_instrument_never_reach_its_slots_next_owner
     assert block[_shared.H_SCHED_N] == 0
 
 
+@pytest.mark.slow
 @pytest.mark.perf
 def test_the_drain_stays_cheap_in_the_worst_case():
     """4000 note_offs that match nothing, with all 256 voices sounding: under 10% of a buffer."""

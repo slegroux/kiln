@@ -36,6 +36,7 @@ def rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
 
 
+@pytest.mark.slow
 def test_import_kiln_loads_neither_numba_nor_sounddevice():
     code = (
         "import kiln, sys; "
