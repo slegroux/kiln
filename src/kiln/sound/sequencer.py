@@ -125,6 +125,7 @@ class Sequencer:
 
     def __init__(self, bpm: float = 120.0, swing: float = 0.0, steps_per_beat: int = 4):
         _shared.require_sound_extra()
+        _load_event_path()
         if int(steps_per_beat) != steps_per_beat or steps_per_beat < 1:
             raise ValueError(f"steps_per_beat must be a whole number above 0, got {steps_per_beat}")
         self._steps_per_beat = int(steps_per_beat)
@@ -420,6 +421,21 @@ class Sequencer:
         off = min(round(on + track.gate * length), following)
         instrument._note_off_at(max(off, on + 1), freq)
         track.open = None
+
+
+def _load_event_path() -> None:
+    """Compiles (or loads from the cache) the event functions now, not at the first step.
+
+    A cold compile takes up to a second; done inside ``start()``, it would make the
+    first steps late. The push goes to a copy of the block, so nothing is played.
+    """
+    import numpy as np
+
+    from kiln.sound._events import push_event, sample_time
+
+    scratch = np.zeros_like(_shared.block)
+    push_event(scratch, 0.0, 0.0, 0.0, 0.0, 0.0)
+    sample_time(scratch)
 
 
 def _live() -> bool:

@@ -334,16 +334,20 @@ def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample
     seq.stop()
     time.sleep(0.2)
     fps = frame / (time.perf_counter() - start)
-    onsets = np.array(onsets)
-    n = np.round((onsets - onsets[0]) / step)
-    error = onsets - onsets[0] - n * step
+    # Ring sample t is sample t of the stream clock (both count every frame rendered), so
+    # each onset is compared with the grid the sequencer scheduled, from its first step.
+    origin = seq._map[0][0]
+    onsets = np.array([t for t in onsets if t >= origin - 1])
+    n = np.round((onsets - origin) / step)
+    error = onsets - origin - n * step
     print(
         f"\n{len(onsets)} hats at {fps:.1f} fps; onset error vs the grid:"
         f" {error.min():+.2f} .. {error.max():+.2f} samples; skipped steps {seq._skipped},"
         f" frames too late to read the ring {gaps}"
     )
-    assert len(onsets) >= 256
+    assert len(onsets) >= 256 and len(set(n.tolist())) == len(n)
     assert error.max() - error.min() <= 1.0  # jitter: within one sample
+    assert np.abs(error).max() <= 0.5  # and on the grid: rounded to the nearest sample
 
 
 def load_example():
