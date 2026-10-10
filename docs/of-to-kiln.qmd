@@ -355,6 +355,20 @@ Kiln name in full; it is generated from the docstrings.
 | `ofTexture::resetAnchor` | `kiln.Texture.reset_anchor` | |
 | `GL_RGBA8`, `GL_RGBA16F`, `GL_RGBA32F` | `kiln.TextureFormat` | `RGBA8`, `RGBA16F`, `RGBA32F`, with the GL values. `RGBA16F` is stored as 32-bit floats for now (a zengl 2.7.3 bug). |
 
+### Offscreen drawing
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofFbo` | `kiln.Fbo` | `Fbo(width, height, format)` allocates right away. `getWidth` and `getHeight` are the `width` and `height` attributes, in Fbo pixels on any display. |
+| `ofFbo::allocate` | `kiln.Fbo.allocate` | `RGBA8`, `RGBA16F` (stored as 32-bit floats for now) or `RGBA32F`. Starts transparent black. |
+| `ofFbo::begin`, `ofFbo::end` | `kiln.Fbo.begin`, `kiln.Fbo.end` | Nest. Also `with fbo:`, which ends the Fbo even when the block raises. |
+| `ofFbo::draw` | `kiln.Fbo.draw` | `draw(x, y, w=None, h=None)`, like `Texture.draw`: tinted, `RectMode`, anchors, transforms. |
+| `ofFbo::getTexture` | `kiln.Fbo.get_texture` | A `Texture` that always shows the Fbo's pixels. `load_data` on it writes into the Fbo. |
+| `ofFbo::readToPixels` | `kiln.Fbo.read_to_pixels` | An (h, w, 4) numpy array, top row first: uint8, or float32 for float Fbos. |
+| `ofFbo::clearColorBuffer` | `kiln.Fbo.clear` | Takes `kiln.clear`'s arguments; `fbo.clear()` is transparent black. Works without `begin`. |
+| `ofFbo::clear` | `kiln.Fbo.release` | Frees the storage, as `Texture.release` does. Also on garbage collection. |
+| `ofFbo::isAllocated` | `kiln.Fbo.is_allocated` | |
+
 ### Kiln-only names
 
 These have no oF counterpart.
@@ -469,13 +483,32 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **`mouse_x` and `mouse_y` are seeded before `setup`** from the real cursor position.
 - **ESC quits** unless you call `set_escape_quits_app(False)`, as in oF.
 
+### Offscreen drawing (Fbo)
+
+- **`with fbo:` draws into an Fbo**, as well as `begin()`/`end()`: the block can't forget its
+  `end`, even when it raises.
+- **`background()` inside an Fbo clears the Fbo and leaves the window's background colour
+  alone**, where `ofBackground` would also change the colour every later frame starts from.
+  Clearing an Fbo shouldn't repaint the window.
+- **`fbo.clear(...)` clears the pixels** (oF's `clearColorBuffer`), with or without `begin`;
+  freeing the storage is `release`, as for textures. "Clear" means pixels everywhere else in Kiln.
+- **Drawing an Fbo into itself raises `ValueError`.** In oF it reads and writes one image
+  at once, which GL leaves undefined; the error points to the two-Fbo ping-pong instead.
+- **`end()` must end the Fbo begun last** and raises `RuntimeError` otherwise; an Fbo left
+  begun at the end of a frame warns once. oF ends whatever is bound.
+- **Draws into an Fbo made in `setup` or `update` are kept.** Kiln batches drawing, so it
+  renders them before the next frame starts instead of losing them.
+- As in oF: `begin()` resets the transform to identity and saves the style, and `end()`
+  restores both, so the Fbo has its own coordinates (top-left origin, y down) and nothing
+  done inside leaks out. An Fbo is sized in its own pixels whatever the window's pixel ratio,
+  so it holds the same pixels on any display, which simulations and readback rely on.
+
 ### Not yet implemented
 
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
 - `ofTrueTypeFont` (text uses the bitmap font only)
 - `ofImage`, `ofTexture` and image loading
-- `ofFbo`
 - `ofShader`
 - `ofMesh`, `ofVbo` and `ofPolyline`
 - 3D drawing, cameras and lights

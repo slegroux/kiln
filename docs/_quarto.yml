@@ -32,6 +32,8 @@ website:
             href: tutorials/shapes.qmd
           - text: Images
             href: tutorials/images.qmd
+          - text: Offscreen drawing
+            href: tutorials/offscreen.qmd
           - text: Color
             href: tutorials/color.qmd
           - text: Transforms
@@ -254,3 +256,7 @@ quartodoc:
         - Image
         - Texture
         - TextureFormat
+    - title: Offscreen drawing
+      desc: Drawing into an Fbo and reusing it as a texture.
+      contents:
+        - Fbo
