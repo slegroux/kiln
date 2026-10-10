@@ -151,6 +151,15 @@ _FLOATS_PER_ROW = RECORDS_PER_ROW * FLOATS_PER_INSTANCE
 
 _SHADER_DIR = Path(__file__).parent / "shaders"
 
+# The render target grows in steps of this many pixels per side, and shrinks
+# after this many frames at under half its area (see Renderer2D.resize).
+_TARGET_STEP = 256
+_SHRINK_AFTER_FRAMES = 120
+
+
+def _round_up(n: int) -> int:
+    return min(-(-n // _TARGET_STEP) * _TARGET_STEP, 16384)
+
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
 # opaque background. At k = 1 every mode equals openFrameworks' blend settings.
@@ -218,9 +227,10 @@ class Renderer2D:
     """Batches 2D drawing and renders it into a persistent offscreen image.
 
     Equivalent to ofGLProgrammableRenderer. The target is an ``rgba8unorm``
-    image at framebuffer resolution that is blitted to the screen each frame;
-    nothing clears it except the background, so turning the automatic
-    background off keeps previous frames.
+    image at least as large as the framebuffer; each frame draws into its
+    ``pixel_size`` corner, which is blitted to the screen. Nothing clears it
+    except the background, so turning the automatic background off keeps
+    previous frames.
 
     Args:
         ctx: The zengl context.
@@ -229,6 +239,9 @@ class Renderer2D:
 
     Attributes:
         bg_color: Background colour as four floats in [0, 1].
+        size: The frame's size in points (the projection).
+        pixel_size: The frame's size in pixels, the drawn corner of ``target``.
+        target: The render target image, possibly larger than ``pixel_size``.
         background_auto: Clear to ``bg_color`` at the start of every frame.
         style: The current style. Change its blend mode only through
             ``set_blend_mode`` or ``restore_style``, and its colour only
@@ -259,6 +272,8 @@ class Renderer2D:
         self.open_batch = None
         self.target = None
         self.size = None
+        self.pixel_size = None
+        self._oversized_frames = 0
         self._clear_pending = True
         # The pending clear's colour. None (the start-up and resize clears) means
         # bg_color as it is at end_frame, so with the automatic background off a
@@ -295,7 +310,22 @@ class Renderer2D:
         """Matches the target and projection to a new window and framebuffer size.
 
         A zero width or height (a minimised window) is ignored, so the target
-        and its contents survive until the window is restored.
+        and its contents survive until the window is restored. A new pixel
+        size clears the target, as a new framebuffer would.
+
+        The target image only grows: a frame draws into its bottom-left
+        ``pixel_size`` corner through each pipeline's viewport, and
+        ``present`` and ``read_pixels`` crop to it. So resizing within the
+        image's size just updates uniforms and viewports. The image and the
+        pipelines are rebuilt only when the frame outgrows it, growing each
+        side to a multiple of ``_TARGET_STEP`` pixels so a window dragged
+        larger rebuilds every few hundred pixels rather than on every event.
+        An image left more than twice the size it needs (after leaving
+        fullscreen, say) shrinks at the start of a frame once it has stayed
+        that way for ``_SHRINK_AFTER_FRAMES`` frames, so sizes that jump
+        back and forth don't rebuild either. zengl keeps about 36 KB of
+        memory per rebuild of the pipelines, which rebuilding on every resize
+        event turned into a leak.
 
         Args:
             size: Window size in points.
@@ -305,23 +335,67 @@ class Renderer2D:
         pixel_size = (int(pixel_size[0]), int(pixel_size[1]))
         if min(*size, *pixel_size) <= 0:
             return
-        if self.target is not None and self.target.size == pixel_size and self.size == size:
+        if self.target is not None and self.pixel_size == pixel_size and self.size == size:
             return
         self.size = size
-        if self.target is None or self.target.size != pixel_size:
-            if self.target is not None:
-                self.ctx.release(self.target)
-            self.target = self.ctx.image(pixel_size, "rgba8unorm")
+        if self.pixel_size != pixel_size:
+            self.pixel_size = pixel_size
             self._clear_pending = True
             self._clear_color = None
+        w, h = pixel_size
+        if self.target is None:
+            self._new_target(pixel_size)
+            return
+        cw, ch = self.target.size
+        if w <= cw and h <= ch:
+            self._update_viewports()
+        else:
+            # Grow each side to a whole step, never narrowing a side.
+            self._new_target((max(_round_up(w), cw), max(_round_up(h), ch)))
+
+    def _new_target(self, size: tuple[int, int]) -> None:
+        """Replaces the target with a ``size`` image, keeping the frame drawn so far."""
+        old = self.target
+        self.target = self.ctx.image(size, "rgba8unorm")
+        if old is not None:
+            if not self._clear_pending:
+                w, h = self.pixel_size
+                old.blit(self.target, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
+            self.ctx.release(old)
+        self._oversized_frames = 0
         self._build_pipelines()
         self._build_mesh_pipelines()
+
+    def _shrink_if_oversized(self) -> None:
+        """Shrinks the target once it has been over twice the needed size for a while."""
+        w, h = _round_up(self.pixel_size[0]), _round_up(self.pixel_size[1])
+        cw, ch = self.target.size
+        if cw * ch <= 2 * w * h:
+            self._oversized_frames = 0
+            return
+        self._oversized_frames += 1
+        if self._oversized_frames >= _SHRINK_AFTER_FRAMES:
+            self._new_target((w, h))
+
+    def _update_viewports(self) -> None:
+        """Points every pipeline at the current size, without rebuilding any."""
+        viewport = (0, 0, *self.pixel_size)
+        ratio = self.pixel_size[0] / self.size[0]
+        for pipeline, _ in self._sdf_pipelines.values():
+            pipeline.viewport = viewport
+            pipeline.uniforms["u_size"].cast("f")[:] = array("f", self.size)
+            pipeline.uniforms["u_pixel_ratio"].cast("f")[0] = ratio
+        for pipeline in self._mesh_pipelines.values():
+            pipeline.viewport = viewport
+            pipeline.uniforms["u_size"].cast("f")[:] = array("f", self.size)
+        self._alpha_pipeline.viewport = viewport
 
     def _build_pipelines(self) -> None:
         for pipeline, _ in self._sdf_pipelines.values():
             self.ctx.release(pipeline)
         # Strokes are measured in pixels in sdf.frag: points times this ratio.
-        pixel_ratio = self.target.size[0] / self.size[0]
+        pixel_ratio = self.pixel_size[0] / self.size[0]
+        viewport = (0, 0, *self.pixel_size)
         resources = [
             {
                 "type": "sampler",
@@ -350,6 +424,7 @@ class Renderer2D:
             },
             blend=_BLEND[BlendMode.ALPHA],
             framebuffer=[self.target],
+            viewport=viewport,
             topology="triangle_strip",
             vertex_count=4,
         )
@@ -368,6 +443,7 @@ class Renderer2D:
                     },
                     blend=blend,
                     framebuffer=[self.target],
+                    viewport=viewport,
                 )
         # Each pipeline with a writable int view of its own u_base uniform.
         self._sdf_pipelines = {
@@ -390,6 +466,7 @@ class Renderer2D:
                 "op_alpha": "add",
             },
             framebuffer=[self.target],
+            viewport=viewport,
             topology="triangles",
             vertex_count=3,
         )
@@ -511,6 +588,7 @@ class Renderer2D:
 
     def begin_frame(self) -> None:
         """Starts a frame: resets the transform and batches, schedules the automatic clear."""
+        self._shrink_if_oversized()
         self.matrix = IDENTITY
         self.matrix_stack.clear()
         self.style_stack.clear()
@@ -622,12 +700,14 @@ class Renderer2D:
     def _build_mesh_pipelines(self) -> None:
         for pipeline in self._mesh_pipelines.values():
             self.ctx.release(pipeline)
+        viewport = (0, 0, *self.pixel_size)
         base = self.ctx.pipeline(
             vertex_shader=self._mesh_vert,
             fragment_shader=self._mesh_frag,
             uniforms={"u_size": self.size, "u_blend_disabled": 0},
             blend=_BLEND[BlendMode.ALPHA],
             framebuffer=[self.target],
+            viewport=viewport,
             vertex_buffers=zengl.bind(self._mesh_buffer, "2f 1f 1f 4f", 0, 1, 2, 3),
             topology="triangles",
         )
@@ -639,6 +719,7 @@ class Renderer2D:
                     uniforms={"u_size": self.size, "u_blend_disabled": int(blend is None)},
                     blend=blend,
                     framebuffer=[self.target],
+                    viewport=viewport,
                 )
 
     def _upload_mesh(self) -> None:
@@ -658,22 +739,27 @@ class Renderer2D:
     # ---------------------------------------------------------------------------
 
     def present(self, framebuffer_size: tuple[int, int]) -> None:
-        """Blits the target to the window's default framebuffer.
+        """Blits the frame (the target's ``pixel_size`` corner) to the window's framebuffer.
 
         Args:
             framebuffer_size: The window's framebuffer size in pixels.
         """
-        if tuple(framebuffer_size) == self.target.size:
+        framebuffer_size = tuple(framebuffer_size)
+        if framebuffer_size == self.pixel_size == self.target.size:
             self.target.blit()
         else:
-            self.target.blit(size=tuple(framebuffer_size), filter=True)
+            self.target.blit(
+                size=framebuffer_size,
+                crop=(0, 0, *self.pixel_size),
+                filter=framebuffer_size != self.pixel_size,
+            )
 
     def read_pixels(self) -> np.ndarray:
-        """Returns the target's pixels. Equivalent to ofGrabScreen into an ofPixels.
+        """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.
 
         Returns:
-            An (h, w, 4) uint8 RGBA array, top row first.
+            An (h, w, 4) uint8 RGBA array of ``pixel_size``, top row first.
         """
-        w, h = self.target.size
-        data = np.frombuffer(self.target.read(), dtype=np.uint8).reshape(h, w, 4)
-        return data[::-1].copy()
+        w, h = self.pixel_size
+        data = self.target.read(size=(w, h), offset=(0, 0))
+        return np.frombuffer(data, dtype=np.uint8).reshape(h, w, 4)[::-1].copy()

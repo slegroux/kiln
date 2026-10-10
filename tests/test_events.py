@@ -141,7 +141,7 @@ def test_resize_in_points_under_pixel_ratio_2(win):
     glfw.poll_events()
     win.loop(win.app, frames=1)
     assert ("window_resized", 120, 90) in win.app.calls
-    assert win.renderer.target.size == (240, 180)
+    assert win.renderer.pixel_size == (240, 180)
 
 
 def test_printable_keys_follow_shift_and_caps(win):

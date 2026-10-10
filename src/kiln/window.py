@@ -136,8 +136,9 @@ class GlfwWindow:
             self.ctx = zengl.context()
             self.escape_quits = _state.escape_quits
             self._pixel_ratio = pixel_ratio
+            # Set by the size callbacks; the loop applies the latest size once,
+            # at the start of the next frame, however many events came in.
             self._resized = False
-            self._resized_points = False
             self.app = None
             self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
             self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
@@ -277,7 +278,6 @@ class GlfwWindow:
 
     def _on_window_size(self, handle, width: int, height: int) -> None:
         self._resized = True
-        self._resized_points = True
 
     def _on_resize(self, handle, width: int, height: int) -> None:
         self._resized = True
@@ -409,10 +409,10 @@ class GlfwWindow:
                     _state.restart_frame_clock()
                 if self._resized:
                     self._resized = False
-                    renderer.resize(self.size, self._target_size())
-                    if self._resized_points:
-                        self._resized_points = False
-                        app.window_resized(*self.size)
+                    before = renderer.size
+                    renderer.resize(self.size, self._target_size())  # a no-op if nothing changed
+                    if renderer.size != before:
+                        app.window_resized(*renderer.size)
                 if events:
                     for name, args in events.get(count, ()):
                         getattr(self, "simulate_" + name)(*args)

@@ -359,7 +359,7 @@ def test_resize_clear_uses_the_background_colour_not_the_last_clear():
                 kiln.clear(40)  # transparent gray
             elif kiln.get_frame_num() == 1:
                 r = renderer["r"]
-                r.resize(r.size, (r.target.size[0] + 2, r.target.size[1]))
+                r.resize(r.size, (r.pixel_size[0] + 2, r.pixel_size[1]))
 
     pixels = render_frames(App(), frames=2, size=(64, 64))
     assert px(pixels, 5, 5) == (0, 0, 200, 255)

@@ -81,7 +81,7 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
     s = r.style
     m00, m01, m10, m11, tx, ty = r.matrix
     # Half a pixel, in points: the anti-aliasing fringe's half width.
-    fringe = 0.5 * r.size[0] / r.target.size[0]
+    fringe = 0.5 * r.size[0] / r.pixel_size[0]
     if len(contours) == 1 and len(contours[0][0]) <= 2 * tessellate.SMALL:
         # A short single contour, the common case, stays in plain Python.
         pts, closed = contours[0]

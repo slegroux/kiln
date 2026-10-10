@@ -138,7 +138,7 @@ def test_a_newer_window_replaces_the_older_one():
 def test_framebuffer_following_target():
     window = GlfwWindow(32, 24, visible=False)
     try:
-        assert window.renderer.target.size == tuple(glfw.get_framebuffer_size(window._handle))
+        assert window.renderer.pixel_size == tuple(glfw.get_framebuffer_size(window._handle))
     finally:
         window.close()
 
@@ -148,7 +148,7 @@ def test_zero_sized_resize_is_ignored():
         def draw(self):
             renderer = _state.renderer
             renderer.resize((0, 0), (0, 0))
-            sizes.append((renderer.size, renderer.target.size))
+            sizes.append((renderer.size, renderer.pixel_size))
 
     sizes = []
     render_frames(Minimise(), size=(32, 24))
