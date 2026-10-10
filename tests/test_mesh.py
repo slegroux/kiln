@@ -467,7 +467,7 @@ def test_releasing_the_bound_texture_clears_the_binding():
 
 
 def test_with_exit_after_shutdown_does_not_mask_the_original_error():
-    class Boom(Exception):
+    class BoomError(Exception):
         pass
 
     holder = {}
@@ -479,11 +479,11 @@ def test_with_exit_after_shutdown_does_not_mask_the_original_error():
     render(lambda app: None, setup)
     texture = holder["texture"]
     texture._previous_bindings.append(None)
-    with pytest.raises(Boom):
+    with pytest.raises(BoomError):
         try:
-            raise Boom
+            raise BoomError
         finally:
-            texture.__exit__(Boom, Boom(), None)
+            texture.__exit__(BoomError, BoomError(), None)
 
 
 # --- Lines and points ----------------------------------------------------------------
