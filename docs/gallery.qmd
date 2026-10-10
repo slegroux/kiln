@@ -87,8 +87,9 @@ with elapsed_clock():
 A port of [`blendingExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/blendingExample):
 a rainbow follows the mouse and mixes with the text behind it. Keys `1` to `5`
 pick alpha, add, multiply, subtract and screen. The original uses an image and a
-TrueType font, which Kiln does not have yet, so the rainbow is drawn from
-rectangles and the text is bitmap text. Here is the Screen mode. Source:
+TrueType font. This port was written before Kiln had images, and Kiln has no
+TrueType text yet, so the rainbow is drawn from rectangles and the text is
+bitmap text. Here is the Screen mode. Source:
 [`examples/03_blending.py`](https://github.com/slegroux/kiln/blob/main/examples/03_blending.py).
 
 ```{python}

@@ -1,6 +1,6 @@
 """A relief of a Haeckel plate, twenty-five times: Mesh against Vbo.
 
-Ported from openFrameworks, MIT:
+Inspired by the openFrameworks vboExample, MIT:
 https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/vboExample
 Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
