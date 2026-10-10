@@ -1,6 +1,6 @@
 ---
 title: "Kiln"
-subtitle: "Creative coding in Python, in the spirit of openFrameworks"
+subtitle: "Shape ideas in code. Fire them into art."
 ---
 
 ```{python}

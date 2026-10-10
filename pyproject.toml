@@ -1,7 +1,7 @@
 [project]
 name = "kiln-gl"
 dynamic = ["version"]
-description = "A creative-coding framework for Python, in the spirit of openFrameworks. macOS (Apple Silicon) only for now."
+description = "Shape ideas in code. Fire them into art. A fast creative-coding framework for Python; macOS (Apple Silicon) only for now."
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [{ name = "Sisyphe" }]
