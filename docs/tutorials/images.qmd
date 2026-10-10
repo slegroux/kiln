@@ -60,13 +60,20 @@ show(Plate(), size=(640, 300), pixel_ratio=2)
 ```
 
 The plate is 390 × 560 pixels and we draw it 195 × 280 **points**. This page renders at
-2× density (like a Retina screen), so that's exactly one image pixel per screen pixel, and
-every engraved line stays crisp. `draw(x, y)` without a size draws one image pixel per point.
+2× density (like a Retina screen), where a point is two pixels across, so that's exactly one
+image pixel per screen pixel, and every engraved line stays crisp.
+
+`draw(x, y)` without a size draws one image pixel per **point**. On a regular screen that's
+pixel for pixel. On a Retina screen each image pixel is stretched over 2 × 2 screen pixels
+and smoothed (linear filtering, as in oF), so it looks a little soft. Draw at half size, as
+here, when you want it sharp. Crisp, blocky magnification (nearest filtering) arrives in
+part 2.
 
 ## Scale and transform
 
 Give `draw` any width and height to stretch the image. Transforms work too, so you can
-`translate`, `rotate_deg` and `scale` pictures like any other shape.
+`translate`, `rotate_deg` and `scale` pictures like any other shape. A turned image gets
+smooth, anti-aliased edges, like every other shape.
 
 ```{python}
 plate = kiln.Image(plate_path)
@@ -85,6 +92,13 @@ show(draw, size=(640, 300), pixel_ratio=2)
 ```
 
 An image loaded outside an App, as here, is sent to the GPU the first time it's drawn.
+
+A few things worth knowing about loading:
+
+- Gray 16-bit files (depth maps, scans) keep their top 8 bits, so they look as they should
+  instead of coming out white.
+- EXIF orientation is ignored, as in oF: a phone photo loads the way the camera stored it,
+  possibly on its side. Rotate it with `rotate_deg`, or fix the file.
 
 ## Tint and transparency
 
@@ -135,7 +149,9 @@ show(draw)
 
 Drawing the same image many times in a row is cheap: Kiln sends all of them to the GPU in
 one draw call, so a thousand sprites cost about what a thousand circles do. With
-`BlendMode.ADD`, overlapping dots add up to light.
+`BlendMode.ADD`, overlapping dots add up to light. Making a fresh `kiln.Texture` every
+frame is fine too: released textures hand their GPU memory to the next one of a similar
+size, so nothing piles up.
 
 ```{python}
 class Sparks(kiln.App):

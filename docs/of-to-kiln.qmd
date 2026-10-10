@@ -336,8 +336,8 @@ Kiln name in full; it is generated from the docstrings.
 | oF | Kiln | Notes |
 |---|---|---|
 | `ofImage` | `kiln.Image` | Keeps its pixels in memory and draws through a `Texture`. Reads any file Pillow reads. |
-| `ofImage::load` | `kiln.Image.load` | Returns False and warns when the file can't be read, as oF does. `kiln.Image(path)` loads too. |
-| `ofImage::draw` | `kiln.Image.draw` | `draw(x, y, w=None, h=None)`. Tinted by `set_color`, and placed by `RectMode` and the anchor, as in oF. |
+| `ofImage::load` | `kiln.Image.load` | Returns False and warns when the file can't be read, as oF does. `kiln.Image(path)` loads too. 16-bit gray keeps its top 8 bits, as FreeImage does; EXIF orientation is ignored, as in oF. |
+| `ofImage::draw` | `kiln.Image.draw` | `draw(x, y, w=None, h=None)`. Tinted by `set_color`, and placed by `RectMode` and the anchor, as in oF. Edges are anti-aliased, as oF's default 4× MSAA does. On a 2× display, one image pixel per point is magnified with linear filtering. |
 | `ofImage::getWidth`, `ofImage::getHeight` | `kiln.Image.width`, `kiln.Image.height` | Properties. |
 | `ofImage::getTexture` | `kiln.Image.get_texture` | |
 | `ofImage::isAllocated` | `kiln.Image.is_allocated` | |
@@ -348,12 +348,12 @@ Kiln name in full; it is generated from the docstrings.
 | `ofTexture::allocate` | `kiln.Texture.allocate` | |
 | `ofTexture::loadData` | `kiln.Texture.load_data` | Takes a numpy array, (h, w) or (h, w, 1-4), uint8 or float, top row first. |
 | `ofTexture::draw` | `kiln.Texture.draw` | One draw call for any number of consecutive draws of one texture. |
-| `ofTexture::clear` | `kiln.Texture.release` | Also happens when the texture is garbage collected. |
+| `ofTexture::clear` | `kiln.Texture.release` | Frees the GPU storage (oF's `clear`, not clearing pixels). The image goes back to a pool that the next texture of a similar size reuses, so per-frame textures are cheap. Also happens when the texture is garbage collected. |
 | `ofTexture::isAllocated` | `kiln.Texture.is_allocated` | |
 | `ofTexture::setAnchorPercent` | `kiln.Texture.set_anchor_percent` | |
 | `ofTexture::setAnchorPoint` | `kiln.Texture.set_anchor_point` | |
 | `ofTexture::resetAnchor` | `kiln.Texture.reset_anchor` | |
-| `GL_RGBA8`, `GL_RGBA16F`, `GL_RGBA32F` | `kiln.TextureFormat` | `RGBA8`, `RGBA16F`, `RGBA32F`, with the GL values. |
+| `GL_RGBA8`, `GL_RGBA16F`, `GL_RGBA32F` | `kiln.TextureFormat` | `RGBA8`, `RGBA16F`, `RGBA32F`, with the GL values. `RGBA16F` is stored as 32-bit floats for now (a zengl 2.7.3 bug). |
 
 ### Kiln-only names
 
