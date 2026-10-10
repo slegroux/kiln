@@ -847,7 +847,8 @@ class ShaderState:
                 view.cast("f")[:] = array("f", texture._uv)
             view = uniforms.get(f"kiln_premultiplied_{name}")
             if view is not None:  # an Fbo's texture: colour times alpha (material.glsl)
-                view.cast("i")[0] = texture._premultiplied
+                slot = texture._slot  # the flag the built-in shaders read too
+                view.cast("i")[0] = slot is not None and slot.premultiplied
 
 
 class Shader:

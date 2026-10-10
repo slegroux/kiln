@@ -1030,6 +1030,31 @@ def test_a_failed_reload_keeps_the_working_material():
     assert app.templates == LOAD_KINDS  # the material's; nothing of the broken one
 
 
+def test_a_material_and_the_built_in_shaders_read_the_same_premultiplied_flag():
+    # A plain texture whose pooled image is flagged premultiplied (the one flag, the slot's):
+    # drawn plain and sampled by a material, both read (64, 0, 0, 128) as red 128 at half alpha.
+    data = np.zeros((4, 4, 4), np.uint8)
+    data[...] = (64, 0, 0, 128)
+
+    def setup(app):
+        app.texture = kiln.Texture()
+        app.texture.load_data(data)
+        app.texture._slot.premultiplied = True
+        app.shader = kiln.Shader(SAMPLE)
+        app.shader["photo"] = app.texture
+
+    def draw(app):
+        kiln.set_color(255)
+        app.texture.draw(0, 0)
+        with app.shader:
+            kiln.draw_rectangle(4, 0, 4, 4)
+
+    pixels, _ = render(draw, setup, size=(8, 4))
+    plain, material = pixels[2, 2].astype(int), pixels[2, 6].astype(int)
+    assert np.abs(plain - material).max() <= 1
+    assert abs(plain[0] - 64) <= 1  # un-premultiplied: red 128 at half alpha; as straight, 32
+
+
 # --- The Vbo variant compiles lazily ---------------------------------------------------------
 
 

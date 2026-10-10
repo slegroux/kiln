@@ -199,11 +199,6 @@ class Texture:
         format: The TextureFormat.
     """
 
-    # The pixels hold straight-alpha colour, as loaded images do. An Fbo's
-    # texture holds premultiplied colour (blending stores colour times alpha),
-    # and the shaders that sample it turn it back (renderer.py, "Textured quads").
-    _premultiplied = False
-
     def __init__(
         self, width: int = 0, height: int = 0, format: TextureFormat = TextureFormat.RGBA8
     ) -> None:

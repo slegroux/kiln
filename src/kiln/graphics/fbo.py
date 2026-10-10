@@ -34,7 +34,8 @@ class _FboTexture(Texture):
     once, by reference counting.
     """
 
-    _premultiplied = True
+    # Whether its pixels are premultiplied is the slot's flag (Fbo.allocate sets it),
+    # read by the built-in shaders and by materials alike.
     # Rows are stored bottom first: the top-left corner samples v = 1.
     _uv = (0.0, 1.0, 1.0, 0.0)
     # Negative: the image is exactly the Fbo, so the sampler clamps or wraps by itself.
