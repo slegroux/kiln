@@ -37,6 +37,8 @@ website:
             href: tutorials/performance.qmd
           - text: Custom shapes
             href: tutorials/custom-shapes.qmd
+      - text: Gallery
+        href: gallery.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
