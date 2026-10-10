@@ -1,13 +1,16 @@
 """The ported examples render a few frames, with scripted input where they use it."""
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pytest
 
-from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames
+import kiln
+from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease, render_frames
 
 pytestmark = pytest.mark.gpu
 
@@ -77,6 +80,85 @@ def test_noise_field_click_and_debug():
     assert not_blank(pixels)
     assert app.debug_mode
     assert app.points.shape == (module.N_POINTS, 2)
+
+
+def test_image_loader_loupe_and_halftone():
+    module = load("05_image_loader.py")
+    app = module.ImageLoaderExample()
+    events = [(0, MouseMove(100, 200)), (1, KeyPress(ord("c")))]
+    pixels = render_frames(app, frames=3, size=SIZE, events=events)
+    assert not_blank(pixels)
+    assert app.coloured
+    # The loupe looks at the plate under the mouse, in image pixels.
+    assert app.look == (100 - module.PLATE_X, 200 - module.PLATE_Y)
+    # The original is drawn pixel for pixel; the halftone has ink where the plate is dark.
+    plate = app.plate.get_pixels()
+    x, y = 50, 300
+    shown = pixels[module.PLATE_Y + y, module.PLATE_X + x, :3].astype(int)
+    assert np.abs(shown - plate[y, x, :3]).max() <= 3
+    halftone = pixels[
+        module.PLATE_Y : module.PLATE_Y + plate.shape[0],
+        module.HALFTONE_X : module.HALFTONE_X + plate.shape[1],
+    ]
+    assert (halftone[..., :3].sum(axis=2) < 3 * 140).any()
+
+
+def test_fbo_trails_fade_keys_and_mouse():
+    module = load("06_fbo_trails.py")
+    app = module.FboTrailsExample()
+    events = [(0, KeyPress(ord("2"))), (1, MouseMove(300, 300)), (2, KeyRelease(ord("2")))]
+    pixels = render_frames(app, frames=4, size=(1030, 680), events=events)
+    assert not_blank(pixels)
+    assert app.fade == 40  # the key was let go
+    # The circle at the mouse is in both Fbos, at (300, 300 - TOP) in each.
+    left = pixels[300, module.GAP + 300, :3]
+    right = pixels[300, 2 * module.GAP + module.SIDE + 300, :3]
+    assert left.max() > 150 and right.max() > 150
+
+
+def test_shader_prints_lines_and_toggles():
+    module = load("07_shader.py")
+    app = module.ShaderExample()
+    lined = render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(100, 100))])
+    assert not_blank(lined)
+    # The lines are fixed to the screen: a column down the plate alternates ink and paper.
+    column = lined[300:340, 512, :3].astype(int).sum(axis=1)
+    assert column.max() - column.min() > 60
+    app = module.ShaderExample()
+    flat = render_frames(
+        app, frames=3, size=SIZE, events=[(0, MouseMove(100, 100)), (1, KeyPress(ord("s")))]
+    )
+    assert not app.use_shader
+    assert np.abs(flat[300:340, 512, :3].astype(int).sum(axis=1) - column).max() > 60
+
+
+def test_vbo_matches_mesh():
+    module = load("08_vbo.py")
+
+    def render(held):
+        with mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 60):
+            events = [(0, KeyPress(ord("x")))] if held else []
+            return render_frames(module.VboExample(), frames=3, size=SIZE, events=events)
+
+    mesh, vbo = render(False), render(True)
+    assert not_blank(mesh)
+    # Below the text, the Mesh and the Vbo pictures are the same.
+    assert np.abs(mesh[100:].astype(int) - vbo[100:]).max() <= 2
+    assert (mesh[:100] != vbo[:100]).any()  # "Current mode" differs
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    "filename", ["05_image_loader.py", "06_fbo_trails.py", "07_shader.py", "08_vbo.py"]
+)
+def test_example_runs_120_frames_and_exits(filename):
+    result = subprocess.run(
+        [sys.executable, str(EXAMPLES / filename), "--frames", "120"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_logo_draws_the_ember():
