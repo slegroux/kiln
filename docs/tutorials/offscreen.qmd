@@ -74,6 +74,13 @@ Inside `with fbo:`, everything that reads "the screen" reads the Fbo instead:
 `image.grab_screen(x, y, w, h)` copies part of the Fbo, in its pixels, and
 `kiln.save_screen("fbo.png")` writes the whole Fbo to a file.
 
+An Fbo can be transparent too: `kiln.clear(0)` inside it clears to transparent black, and
+whatever you draw on top keeps its own transparency. A half-transparent shape drawn into
+it looks exactly as it would drawn straight onto the window once the Fbo is shown, soft
+edges included, which makes Fbos good for sprites and masks. (Under the hood blending
+stores *premultiplied* colour, colour times alpha; Kiln knows, so when you read an 8-bit
+Fbo back, or save it as a PNG, you get ordinary straight alpha.)
+
 ## Feedback trails
 
 An Fbo keeps its pixels until you clear it: the automatic background clears only the
@@ -173,6 +180,13 @@ operation is **diffusion**: each step adds up five copies of the Fbo, one at hal
 and four shifted one pixel up, down, left and right at an eighth each, so every pixel
 becomes a blend of itself and its neighbours, and heat spreads out. Nothing here is
 special to graphics: it's the discrete heat equation, and numpy agrees with the GPU.
+
+One rule makes numbers survive: **keep alpha at 255, or draw with `BlendMode.DISABLED`.**
+Blended modes store colour times alpha, so a value drawn at alpha 128 is stored halved
+(and alpha itself is blended "over"). Here every colour, the clear and the loaded data are
+opaque, so the values pass through untouched. To keep four independent numbers per pixel,
+alpha included, use `DISABLED`, which writes and copies them exactly; float Fbos read them
+back as stored.
 
 ```{python}
 size = 64

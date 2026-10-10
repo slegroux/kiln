@@ -393,7 +393,10 @@ class Texture:
 
         Changing the filters, the wrap mode or the mipmaps moves the pixels to
         another pooled image, which reads them back from the GPU. Set them once,
-        in ``setup``, not every frame.
+        in ``setup``, not every frame. An Fbo's texture is the exception: its
+        image already has exactly its size, so the change applies in place,
+        keeping the pixels without a read back (only the pipelines that sample
+        it are rebuilt).
 
         Args:
             wrap_s: A ``TextureWrap`` or its name (``"clamp_to_edge"``,
@@ -476,11 +479,15 @@ class Texture:
         coordinates is pixel exact; on a 2x display it is magnified 2x with
         linear filtering (see the class docstring). Edges are anti-aliased.
 
+        A negative ``w`` or ``h`` mirrors the texture: ``draw(x, y, -w, h)``
+        flips it left to right, drawn from ``x`` leftwards (``x`` becomes its
+        right edge), as in oF.
+
         Args:
             x: Left (or centre) x.
             y: Top (or centre) y.
-            w: Drawn width; defaults to the texture's width.
-            h: Drawn height; defaults to the texture's height.
+            w: Drawn width; defaults to the texture's width. Negative mirrors.
+            h: Drawn height; defaults to the texture's height. Negative mirrors.
 
         Raises:
             RuntimeError: No App is running, or the texture was made in a window

@@ -379,11 +379,11 @@ Kiln name in full; it is generated from the docstrings.
 | `ofFbo` | `kiln.Fbo` | `Fbo(width, height, format)` allocates right away. `getWidth` and `getHeight` are the `width` and `height` attributes, in Fbo pixels on any display. |
 | `ofFbo::allocate` | `kiln.Fbo.allocate` | `RGBA8`, `RGBA16F` (stored as 32-bit floats for now) or `RGBA32F`. Starts transparent black. |
 | `ofFbo::begin`, `ofFbo::end` | `kiln.Fbo.begin`, `kiln.Fbo.end` | Nest. Also `with fbo:`, which ends the Fbo even when the block raises. |
-| `ofFbo::draw` | `kiln.Fbo.draw` | `draw(x, y, w=None, h=None)`, like `Texture.draw`: tinted, `RectMode`, anchors, transforms. |
+| `ofFbo::draw` | `kiln.Fbo.draw` | `draw(x, y, w=None, h=None)`, like `Texture.draw`: tinted, `RectMode`, transforms, and the anchor set on `get_texture()` (`Fbo` has no anchor methods of its own). A negative `w` or `h` mirrors. |
 | `ofFbo::getTexture` | `kiln.Fbo.get_texture` | A `Texture` that always shows the Fbo's pixels. `load_data` on it writes into the Fbo. It takes filters and wrap modes and binds to meshes; mipmaps raise. |
-| `ofFbo::readToPixels` | `kiln.Fbo.read_to_pixels` | An (h, w, 4) numpy array, top row first: uint8, or float32 for float Fbos. |
+| `ofFbo::readToPixels` | `kiln.Fbo.read_to_pixels` | An (h, w, 4) numpy array, top row first: uint8 in straight alpha, or float32 for float Fbos, as stored (premultiplied). |
 | `ofFbo::clearColorBuffer` | `kiln.Fbo.clear` | Takes `kiln.clear`'s arguments; `fbo.clear()` is transparent black. Works without `begin`. |
-| `ofFbo::clear` | `kiln.Fbo.release` | Frees the storage, as `Texture.release` does. Also on garbage collection. |
+| `ofFbo::clear` | `kiln.Fbo.release` | Frees the storage, as `Texture.release` does. Also as soon as the last reference to the Fbo (or its texture) goes. |
 | `ofFbo::isAllocated` | `kiln.Fbo.is_allocated` | |
 
 ### Meshes
@@ -495,13 +495,27 @@ uses that.
   freeing the storage is `release`, as for textures. "Clear" means pixels everywhere else in Kiln.
 - **Drawing an Fbo into itself raises `ValueError`.** In oF it reads and writes one image
   at once, which GL leaves undefined; the error points to the two-Fbo ping-pong instead.
-- **`end()` must end the Fbo begun last** and raises `RuntimeError` otherwise; an Fbo left
-  begun at the end of a frame warns once. oF ends whatever is bound.
-- **Draws into an Fbo made in `setup` or `update` are kept.** Kiln batches drawing, so it
-  renders them before the next frame starts instead of losing them.
-- As in oF: `begin()` resets the transform to identity and saves the style, and `end()`
-  restores both, so the Fbo has its own coordinates (top-left origin, y down) and nothing
-  done inside leaks out. An Fbo is sized in its own pixels whatever the window's pixel ratio,
+- **`end()` must end the Fbo begun last** and raises `RuntimeError` otherwise. An Fbo left
+  begun at the end of a frame is ended there, after the frame's draws, with a warning once,
+  so the next frame's events and `update` draw to the window. oF ends whatever is bound.
+- **`with fbo:` exiting on an exception ends the Fbo quietly**, with any Fbo begun inside
+  it, and lets your exception through unchanged.
+- **Draws made in `setup` or `update` are kept**, into Fbos and onto the window alike. Kiln
+  batches drawing, so it renders them before the next frame starts instead of losing them.
+  With the automatic background on, the frame's clear then covers the window's, as in oF;
+  with it off, they stay on screen.
+- **Fbos composite transparency correctly.** Blending stores premultiplied colour (colour
+  times alpha) in an Fbo, and Kiln samples Fbos as premultiplied, so a half-transparent or
+  anti-aliased shape drawn into a transparent Fbo looks the same, once the Fbo is drawn, as
+  drawn directly; a float glow keeps its value through any number of passes. oF samples
+  Fbo pixels as straight alpha, which darkens such edges. `clear` inside an Fbo stores its
+  colour premultiplied too, `read_to_pixels`, `grab_screen` and `save_screen` of an 8-bit
+  Fbo return straight alpha (what a PNG holds) and `load_data` takes it; float Fbos read
+  and write the stored values as they are. For data passes, keep alpha at 255 or use
+  `BlendMode.DISABLED`, which writes and copies values unchanged.
+- As in oF: `begin()` resets the transform to identity and saves the style
+  (`ofGLProgrammableRenderer::begin` calls `pushStyle`), and `end()` restores both, so the
+  Fbo has its own coordinates (top-left origin, y down) and nothing done inside leaks out. An Fbo is sized in its own pixels whatever the window's pixel ratio,
   so it holds the same pixels on any display, which simulations and readback rely on.
 - **Grabbing inside an Fbo reads the Fbo.** Between `begin()` and `end()`, `grab_screen`
   takes the Fbo's coordinates (one unit per Fbo pixel, top-left origin) and returns its
