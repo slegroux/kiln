@@ -10,6 +10,7 @@ import pytest
 
 import kiln
 from kiln import _state
+from kiln.graphics import tessellate
 from kiln.graphics.renderer import MESH, SDF
 from kiln.graphics.style import BlendMode, PolyWindingMode
 from kiln.graphics.tessellate import MITER_LIMIT
@@ -810,6 +811,50 @@ def test_non_finite_vertices_are_dropped_without_warnings(points):
         pixels = render(draw(bad))
     assert np.array_equal(pixels, render(draw(ring)))
     assert pixels[64, 64, 0] >= 250
+
+
+def _star_shaped(rng, n):
+    """A random simple polygon: n points at jittered angles around a centre."""
+    a = (np.arange(n) + rng.uniform(-0.2, 0.2, n)) * math.tau / n
+    r = rng.uniform(15, 40, n)
+    p = np.column_stack((60 + r * np.cos(a), 60 + r * np.sin(a)))
+    return p[::-1].copy() if rng.integers(2) else p
+
+
+def test_small_fill_fast_path_matches_the_general_path():
+    rng = np.random.default_rng(5)
+    color = (1.0, 0.5, 0.25, 0.8)
+    for n in range(3, tessellate.SMALL + 1):
+        for _ in range(20):
+            p = _star_shaped(rng, n)
+            fringe = float(rng.choice([0.5, 0.25]))
+            fast = tessellate._fill_small(p.tolist(), fringe, color)
+            assert fast is not None  # the fast path really ran
+            general = tessellate._fill_groups(
+                [p if tessellate._area(p) > 0 else p[::-1]], fringe, color
+            )
+            assert fast.shape == general.shape
+            assert np.allclose(fast, general, atol=1e-4)
+
+
+def test_small_stroke_fast_path_matches_the_general_path():
+    rng = np.random.default_rng(6)
+    color = (1.0, 0.5, 0.25, 0.8)
+    for n in range(2, tessellate.SMALL + 1):
+        for _ in range(20):
+            p = rng.uniform(10, 110, (n, 2))
+            if rng.integers(4) == 0:
+                p[1] = p[0]  # a repeated point
+            closed = bool(rng.integers(2))
+            width = float(rng.choice([0.4, 1.0, 3.0, 8.0]))
+            fringe = float(rng.choice([0.5, 0.25]))
+            fast = tessellate._stroke_small(p.tolist(), closed, width, fringe, color)
+            general = tessellate._stroke_paths([(p, closed)], width, fringe, color)
+            if general is None:  # two equal points
+                assert fast is None
+                continue
+            assert fast.shape == general.shape
+            assert np.allclose(fast, general, atol=1e-4)
 
 
 def test_disabled_blending_writes_crisp_shapes():

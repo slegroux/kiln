@@ -82,20 +82,36 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
     m00, m01, m10, m11, tx, ty = r.matrix
     # Half a pixel, in points: the anti-aliasing fringe's half width.
     fringe = 0.5 * r.size[0] / r.target.size[0]
-    flat = np.array([v for pts, _ in contours for v in pts]) if len(contours) > 1 else None
-    local = (np.array(contours[0][0]) if flat is None else flat).reshape(-1, 2)
-    counts = [len(pts) // 2 for pts, _ in contours]
-    finite = np.isfinite(local).all(axis=1)
-    if not finite.all():
-        counts = np.add.reduceat(finite, np.cumsum([0, *counts[:-1]])).tolist()
-        local = local[finite]
-    world = local @ np.array(((m00, m10), (m01, m11))) + (tx, ty)
-    parts = [world] if len(contours) == 1 else np.split(world, np.cumsum(counts)[:-1])
-    if s.fill:
-        block = tessellate.fill(parts, s.poly_mode, fringe, s.color)
+    if len(contours) == 1 and len(contours[0][0]) <= 2 * tessellate.SMALL:
+        # A short single contour, the common case, stays in plain Python.
+        pts, closed = contours[0]
+        world = []
+        for k in range(0, len(pts), 2):
+            x = pts[k]
+            y = pts[k + 1]
+            wx = x * m00 + y * m01 + tx
+            wy = x * m10 + y * m11 + ty
+            if wx - wx == 0.0 and wy - wy == 0.0:  # false for NaN and infinities
+                world.append([wx, wy])
+        if s.fill:
+            block = tessellate.fill_points(world, s.poly_mode, fringe, s.color)
+        else:
+            block = tessellate.stroke_points(world, closed, s.line_width, fringe, s.color)
     else:
-        paths = list(zip(parts, [c for _, c in contours], strict=True))
-        block = tessellate.stroke(paths, s.line_width, fringe, s.color)
+        flat = np.array([v for pts, _ in contours for v in pts]) if len(contours) > 1 else None
+        local = (np.array(contours[0][0]) if flat is None else flat).reshape(-1, 2)
+        counts = [len(pts) // 2 for pts, _ in contours]
+        finite = np.isfinite(local).all(axis=1)
+        if not finite.all():
+            counts = np.add.reduceat(finite, np.cumsum([0, *counts[:-1]])).tolist()
+            local = local[finite]
+        world = local @ np.array(((m00, m10), (m01, m11))) + (tx, ty)
+        parts = [world] if len(contours) == 1 else np.split(world, np.cumsum(counts)[:-1])
+        if s.fill:
+            block = tessellate.fill(parts, s.poly_mode, fringe, s.color)
+        else:
+            paths = list(zip(parts, [c for _, c in contours], strict=True))
+            block = tessellate.stroke(paths, s.line_width, fringe, s.color)
     if block is not None:
         if r.open_batch != MESH:
             r.open_segment(MESH)

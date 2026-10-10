@@ -37,6 +37,8 @@ or MULTIPLY, as oF's overlapping GL lines do.
 Fills follow the five winding rules of ``PolyWindingMode`` exactly, including
 self-intersecting and self-touching paths:
 
+- A single contour of at most 12 points whose edges never touch takes a
+  plain-Python path (numpy's per-call cost dominates such small shapes).
 - When no two edges touch or cross, each contour is either a boundary of the
   filled area or not, decided by the winding numbers on its two sides.
 - Otherwise the edges are split wherever they cross or touch: at proper
@@ -55,6 +57,7 @@ way it is drawn.
 """
 
 import math
+from array import array
 
 import mapbox_earcut
 import numpy as np
@@ -69,7 +72,7 @@ _S2_LIMIT = 4.0 * _COS_LIMIT * _COS_LIMIT
 # Largest offset of the winding-number probes from an edge, in points.
 _PROBE = 1e-5
 
-# Single contours of at most this many points are checked for contacts in plain Python.
+# Contours of at most this many points take the plain-Python paths.
 SMALL = 12
 
 # Contact tolerance relative to the shape's size.
@@ -94,7 +97,10 @@ _STRIP = np.array([0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6])
 _FRINGE_COV = np.array((1.0, 0.0, 0.0, 1.0, 0.0, 1.0))
 _LEFT = np.array((-1.0, 1.0))  # (x, y)[::-1] * _LEFT is (-y, x), the left normal
 
+_ENDS: dict[int, np.ndarray] = {}  # earcut ring ends of a single ring, by its length
+_QUADS: dict[int, np.ndarray] = {}  # small-fill fringe quad indices, by ring length
 _STRIPS: dict[int, np.ndarray] = {}  # stroke strip indices, by sections (negative: closed)
+_TRIANGLE = np.array((1, 2, 0))  # earcut's triangulation of a positive triangle
 
 # Shifted copies of a ring. np.roll costs ~10x a concatenate on small arrays.
 
@@ -369,11 +375,7 @@ def _boundary_loops(loops: list[np.ndarray], rule) -> list[np.ndarray]:
     """
     areas = [_area(p) for p in loops]
     contact = None
-    p = loops[0]
-    simple = len(loops) == 1 and (
-        _is_simple_small(p.tolist()) if len(p) <= SMALL else _is_convex(_next(p) - p)
-    )
-    if not simple:
+    if len(loops) > 1 or len(loops[0]) <= SMALL or not _is_convex(_next(loops[0]) - loops[0]):
         a = np.concatenate(loops)
         b = np.concatenate([_next(p) for p in loops])
         sizes = np.array([len(p) for p in loops])
@@ -583,6 +585,101 @@ def _triangulate(verts: np.ndarray, ends: np.ndarray, area: float) -> np.ndarray
     return tri
 
 
+def _ring_ends(n: int) -> np.ndarray:
+    ends = _ENDS.get(n)
+    if ends is None:
+        ends = _ENDS[n] = np.array([n], np.uint32)
+    return ends
+
+
+def _fill_index(n: int, tri: np.ndarray) -> np.ndarray:
+    """Point indices of a small fill: the fringe quads of ``_fill_groups``, then the triangles.
+
+    Inner points are 0..n-1 and outer ones n..2n-1; ``tri`` is earcut's
+    answer for the inner ring.
+    """
+    quads = _QUADS.get(n)
+    if quads is None:
+        i = np.arange(n)
+        j = (i + 1) % n
+        quads = _QUADS[n] = np.stack((i, n + i, n + j, i, n + j, j), 1).reshape(-1)
+    return np.concatenate((quads, tri))
+
+
+def _fill_small(pts: list[list[float]], fringe: float, color) -> np.ndarray | None:
+    """The fill block of a small simple ring, in plain Python.
+
+    Gives the same block as ``_fill_groups`` on the ring, or None to leave
+    the rare cases to it: a ring thinner than a pixel (which includes zero
+    area), or one whose inset ring crosses itself.
+    """
+    n = len(pts)
+    xs = [p[0] for p in pts]
+    ys = [p[1] for p in pts]
+    a2 = 0.0
+    for i in range(n):
+        a2 += xs[i - 1] * ys[i] - xs[i] * ys[i - 1]
+    if a2 < 0.0:
+        xs.reverse()
+        ys.reverse()
+        a2 = -a2
+    nx = [0.0] * n
+    ny = [0.0] * n
+    perimeter = 0.0
+    for i in range(n):
+        j = i + 1 if i + 1 < n else 0
+        dx = xs[j] - xs[i]
+        dy = ys[j] - ys[i]
+        length = math.sqrt(dx * dx + dy * dy)
+        perimeter += length
+        nx[i] = -dy / length
+        ny[i] = dx / length
+    # Thinner than a pixel: 2 * area / perimeter < 2 * fringe.
+    if a2 < 2.0 * perimeter * fringe:
+        return None
+    # Inner (inset, coverage 1) points 0..n-1, then outer (coverage 0) points n..2n-1.
+    flat = [0.0] * (6 * n)
+    for i in range(n):
+        sx = nx[i - 1] + nx[i]
+        sy = ny[i - 1] + ny[i]
+        s2 = sx * sx + sy * sy
+        k = 2.0 / (s2 if s2 > _S2_LIMIT else _S2_LIMIT) * fringe
+        sx *= k
+        sy *= k
+        x = xs[i]
+        y = ys[i]
+        flat[3 * i] = x + sx
+        flat[3 * i + 1] = y + sy
+        flat[3 * i + 2] = 1.0
+        flat[3 * (n + i)] = x - sx
+        flat[3 * (n + i) + 1] = y - sy
+    points = np.frombuffer(array("d", flat)).reshape(2 * n, 3)
+    if n == 3:
+        idx = _fill_index(3, _TRIANGLE)
+    else:
+        tri = mapbox_earcut.triangulate_float64(points[:n, :2], _ring_ends(n))
+        # The inset ring crosses itself when earcut's triangles outweigh it.
+        ix = flat[0 : 3 * n : 3]
+        iy = flat[1 : 3 * n : 3]
+        ring2 = 0.0
+        for i in range(n):
+            ring2 += ix[i - 1] * iy[i] - ix[i] * iy[i - 1]
+        ring2 = abs(ring2)
+        tri2 = 0.0
+        t = tri.tolist()
+        for k in range(0, len(t), 3):
+            p, q, r = t[k], t[k + 1], t[k + 2]
+            tri2 += abs((ix[q] - ix[p]) * (iy[r] - iy[p]) - (iy[q] - iy[p]) * (ix[r] - ix[p]))
+        if abs(tri2 - ring2) > 1e-6 * ring2 + 2e-9:
+            return None
+        idx = _fill_index(n, tri)
+    out = np.empty((len(idx), 8), np.float32)
+    out[:, :3] = points[idx]
+    out[:, 3] = _FILL_PX
+    out[:, 4:] = color
+    return out
+
+
 def _fill_groups(bounds: list[np.ndarray], fringe: float, color) -> np.ndarray | None:
     """Triangulates boundary loops (filled side on their left) with their AA fringe."""
     quads = []  # (n, 6, 2) fringe quads per ring: inner edge (coverage c) to outer (coverage 0)
@@ -670,6 +767,8 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
     Returns:
         The triangle vertex block, or None when nothing is filled.
     """
+    if len(contours) == 1 and len(contours[0]) <= SMALL:
+        return fill_points(contours[0].tolist(), mode, fringe, color)
     loops = []
     for c in contours:
         c = clean(c, True)
@@ -679,6 +778,42 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
         return None
     bounds = _boundary_loops(loops, _RULES[mode])
     return _fill_groups(bounds, fringe, color) if bounds else None
+
+
+def fill_points(points: list[list[float]], mode: int, fringe: float, color) -> np.ndarray | None:
+    """``fill`` for a single contour given as a list of ``[x, y]`` window points.
+
+    A short simple contour, the most common custom shape, is tessellated in
+    plain Python, which is several times faster than numpy for so few points.
+    """
+    q = _clean_list(points, True)
+    if len(q) < 3:
+        return None
+    rule = _RULES[mode]
+    if len(q) <= SMALL and _is_simple_small(q):
+        # A simple contour has winding +1 inside (normalised), 0 outside.
+        if not rule(1):
+            return None
+        block = _fill_small(q, fringe, color)
+        if block is not None:
+            return block
+        p = np.array(q)
+        bounds = [p if _area(p) > 0 else p[::-1]]
+    else:
+        bounds = _boundary_loops([np.array(q)], rule)
+    return _fill_groups(bounds, fringe, color) if bounds else None
+
+
+def _clean_list(points: list[list[float]], closed: bool) -> list[list[float]]:
+    """``clean`` for a list of points."""
+    q = points[:1]
+    for p in points:
+        if p != q[-1]:
+            q.append(p)
+    if closed:
+        while len(q) > 1 and q[-1] == q[0]:
+            q.pop()
+    return q
 
 
 def _strip_index(sections: int, closed: bool) -> np.ndarray:
@@ -693,8 +828,87 @@ def _strip_index(sections: int, closed: bool) -> np.ndarray:
     return idx
 
 
+def _stroke_small(pts: list[list[float]], closed: bool, width: float, fringe: float, color):
+    """The stroke block of one short path, in plain Python: the same block as ``_stroke_paths``."""
+    q = _clean_list(pts, closed)
+    n = len(q)
+    if n < 2:
+        return None
+    closed = closed and n >= 3
+    peak = min(width / (2.0 * fringe), 1.0)
+    hw = 0.5 * width
+    o_out = hw + fringe
+    o_in = abs(hw - fringe)
+    segs = n if closed else n - 1
+    ux = [0.0] * segs
+    uy = [0.0] * segs
+    ln = [0.0] * segs
+    for i in range(segs):
+        x0, y0 = q[i]
+        x1, y1 = q[i + 1 if i + 1 < n else 0]
+        dx = x1 - x0
+        dy = y1 - y0
+        length = math.sqrt(dx * dx + dy * dy)
+        ln[i] = length
+        ux[i] = dx / length
+        uy[i] = dy / length
+    sections = []  # (x, y, left normal x, y, right normal x, y, core coverage)
+    if not closed:
+        x, y = q[0]
+        a0 = min(fringe, 0.5 * ln[0])
+        nx, ny = -uy[0], ux[0]
+        sections.append((x - ux[0] * fringe, y - uy[0] * fringe, nx, ny, nx, ny, 0.0))
+        sections.append((x + ux[0] * a0, y + uy[0] * a0, nx, ny, nx, ny, peak))
+    for v in range(n) if closed else range(1, n - 1):
+        x, y = q[v]
+        h = v - 1  # the segment into v (-1 wraps round for closed paths)
+        n0x, n0y, n1x, n1y = -uy[h], ux[h], -uy[v], ux[v]
+        sx = n0x + n1x
+        sy = n0y + n1y
+        s2 = sx * sx + sy * sy
+        k = 2.0 / max(s2, 1e-12)
+        mx = sx * k
+        my = sy * k
+        bevel = s2 < _S2_LIMIT
+        tan_half = math.sqrt(max(4.0 - s2, 0.0) / max(s2, 1e-12))
+        inner_ok = o_out * tan_half <= min(ln[h], ln[v])
+        if bevel or not inner_ok:
+            # Two sections, each with its own segment's normal where the join splits.
+            turn_left = n0x * n1y - n0y * n1x > 0.0
+            for ox, oy in ((n0x, n0y), (n1x, n1y)):
+                ix, iy = (mx, my) if inner_ok else (ox, oy)
+                if not bevel:
+                    ox, oy = mx, my
+                if turn_left:
+                    sections.append((x, y, ix, iy, ox, oy, peak))
+                else:
+                    sections.append((x, y, ox, oy, ix, iy, peak))
+        else:
+            sections.append((x, y, mx, my, mx, my, peak))
+    if not closed:
+        x, y = q[-1]
+        a1 = min(fringe, 0.5 * ln[-1])
+        nx, ny = -uy[-1], ux[-1]
+        sections.append((x - ux[-1] * a1, y - uy[-1] * a1, nx, ny, nx, ny, peak))
+        sections.append((x + ux[-1] * fringe, y + uy[-1] * fringe, nx, ny, nx, ny, 0.0))
+    # Four points per section: left fringe, left core, right core, right fringe.
+    flat = []
+    for x, y, lx, ly, rx, ry, c in sections:
+        flat += (
+            x + lx * o_out, y + ly * o_out, 0.0, x + lx * o_in, y + ly * o_in, c,
+            x - rx * o_in, y - ry * o_in, c, x - rx * o_out, y - ry * o_out, 0.0,
+        )  # fmt: skip
+    points = np.frombuffer(array("d", flat)).reshape(-1, 3)
+    idx = _strip_index(len(sections), closed)
+    out = np.empty((len(idx), 8), np.float32)
+    out[:, :3] = points[idx]
+    out[:, 3] = width / (2.0 * fringe)
+    out[:, 4:] = color
+    return out
+
+
 def _stroke_paths(paths: list[tuple[np.ndarray, bool]], width: float, fringe: float, color):
-    """``stroke``'s geometry."""
+    """``stroke`` for any number of paths of any length, in numpy."""
     # Strokes thinner than a pixel fade instead of thinning, like the SDF strokes.
     peak = min(width / (2.0 * fringe), 1.0)
     hw = 0.5 * width
@@ -799,4 +1013,15 @@ def stroke(paths: list[tuple[np.ndarray, bool]], width: float, fringe: float, co
     """
     if width <= 0.0:
         return None
+    if len(paths) == 1 and len(paths[0][0]) <= SMALL:
+        return _stroke_small(paths[0][0].tolist(), paths[0][1], width, fringe, color)
     return _stroke_paths(paths, width, fringe, color)
+
+
+def stroke_points(points: list[list[float]], closed: bool, width: float, fringe: float, color):
+    """``stroke`` for a single path given as a list of ``[x, y]`` window points."""
+    if width <= 0.0:
+        return None
+    if len(points) <= SMALL:
+        return _stroke_small(points, closed, width, fringe, color)
+    return _stroke_paths([(np.array(points), closed)], width, fringe, color)
