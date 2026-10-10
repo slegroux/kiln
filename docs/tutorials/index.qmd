@@ -73,6 +73,7 @@ show(draw, size=(620, 300))
 | Tutorial | What you'll learn |
 |---|---|
 | [Shapes](shapes.qmd) | Circles, ellipses, rectangles, rounded corners, lines and triangles; fill versus outline. |
+| [Images](images.qmd) | Load pictures and draw them scaled, tinted, see-through and as sprites. |
 | [Color](color.qmd) | `kiln.Color`, HSB, hex, named colours and gradients. |
 | [Transforms](transforms.qmd) | Translate, rotate and scale; `push_matrix` and `push_style`; orbits and fractal trees. |
 | [Custom shapes](custom-shapes.qmd) | Polygons, stars, holes, curves and beziers with `begin_shape`. |

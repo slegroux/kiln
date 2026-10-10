@@ -1,0 +1,193 @@
+---
+title: "Images"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show, show_gif
+```
+
+Shapes take you a long way, but sometimes you want a photo, a hand-drawn texture or a
+sprite. `kiln.Image` loads a picture from a file and draws it anywhere, at any size, in any
+colour. It works like oF's `ofImage`.
+
+## Making a picture to load
+
+Any PNG, JPEG or GIF will do. To keep this page self-contained, we paint two small
+pictures with numpy and save them with Pillow (which Kiln uses to read files): a soft
+white dot that fades to transparent, and a little sunset.
+
+```{python}
+import pathlib
+import tempfile
+
+import numpy as np
+from PIL import Image as PILImage
+
+folder = pathlib.Path(tempfile.mkdtemp())
+
+# A soft dot: white, opaque in the middle, fading to transparent at the edge.
+y, x = np.mgrid[-1:1:64j, -1:1:64j]
+dot = np.zeros((64, 64, 4), np.uint8)
+dot[..., :3] = 255
+dot[..., 3] = 255 * np.clip(1 - np.hypot(x, y), 0, 1) ** 1.5
+PILImage.fromarray(dot).save(folder / "dot.png")
+
+# A sunset: a sky gradient, a sun and a line of hills.
+y, x = np.mgrid[0:120, 0:160]
+t = (y / 120)[..., None]
+sunset = (1 - t) * [30, 40, 110] + t * [255, 150, 80]
+sunset[np.hypot(x - 110, y - 70) < 22] = [255, 230, 150]
+sunset[y > 88 + 8 * np.sin(x / 13)] = [45, 30, 70]
+PILImage.fromarray(sunset.astype(np.uint8)).save(folder / "sunset.png")
+```
+
+## Load and draw
+
+Load an image once, in `setup` (never in `draw`, which runs every frame), then draw it
+with `draw(x, y)`. As with rectangles, (x, y) is the top-left corner, and the image comes
+out pixel for pixel at its own size.
+
+```{python}
+import kiln
+
+class Postcard(kiln.App):
+    def setup(self):
+        self.sunset = kiln.Image(folder / "sunset.png")
+
+    def draw(self):
+        kiln.background(20)
+        self.sunset.draw(20, 20)
+        kiln.draw_bitmap_string(f"{self.sunset.width} x {self.sunset.height}", 20, 160)
+
+show(Postcard())
+```
+
+## Scale
+
+Give `draw` a width and a height to stretch the image. Transforms work too, so you can
+`translate`, `rotate_deg` and `scale` pictures like any other shape.
+
+```{python}
+sunset = kiln.Image(folder / "sunset.png")
+
+def draw():
+    kiln.background(20)
+    sunset.draw(10, 10, 80, 60)       # half size
+    sunset.draw(100, 10, 290, 120)    # wide
+    kiln.push_matrix()
+    kiln.translate(250, 220)
+    kiln.rotate_deg(-12)
+    sunset.draw(-80, -60)             # turned around its centre
+    kiln.pop_matrix()
+
+show(draw)
+```
+
+An image loaded outside an App, as here, is sent to the GPU the first time it's drawn.
+
+## Tint and transparency
+
+The current colour tints the image, as `ofSetColor` does in oF: each pixel is multiplied by
+it. White (the default) leaves the image as it is, a colour tints it, and the alpha makes
+it see-through. The dot's own transparency blends with what's underneath.
+
+```{python}
+dot = kiln.Image(folder / "dot.png")
+
+def draw():
+    kiln.background(20)
+    sunset.draw(0, 0, 400, 300)
+    for i, color in enumerate([(255, 255, 255), (255, 90, 90), (90, 200, 255), (255, 220, 90)]):
+        kiln.set_color(*color)
+        dot.draw(30 + i * 90, 40, 80, 80)
+        kiln.set_color(*color, 128)        # the same tint at half the opacity
+        dot.draw(30 + i * 90, 160, 80, 80)
+
+show(draw)
+```
+
+## Centring and anchors
+
+`set_anchor_percent(0.5, 0.5)` makes (x, y) the centre of the image, which is what you
+want for sprites that move and spin. `set_anchor_point` takes an offset in points
+instead, and `reset_anchor` goes back to the corner. `set_rect_mode(kiln.RectMode.CENTER)`
+centres images too, as in oF.
+
+```{python}
+def draw():
+    kiln.background(20)
+    dot.set_anchor_percent(0.5, 0.5)
+    for i in range(12):
+        kiln.push_matrix()
+        kiln.translate(200, 150)
+        kiln.rotate_deg(i * 30)
+        kiln.set_color(kiln.Color.from_hsb(i * 21, 180, 255))
+        dot.draw(100, 0, 40 + i * 4, 20)  # a squashed dot, centred 100 points out
+        kiln.pop_matrix()
+    kiln.set_color(255)
+    dot.draw(200, 150, 90, 90)
+    dot.reset_anchor()
+
+show(draw)
+```
+
+## Sprites in a loop
+
+Drawing the same image many times in a row is cheap: Kiln sends all of them to the GPU in
+one draw call, so a thousand sprites cost about what a thousand circles do. With
+`BlendMode.ADD`, overlapping dots add up to light.
+
+```{python}
+class Sparks(kiln.App):
+    def setup(self):
+        self.dot = kiln.Image(folder / "dot.png")
+        self.dot.set_anchor_percent(0.5, 0.5)
+
+    def draw(self):
+        kiln.background(10, 10, 25)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        t = kiln.get_frame_num() / 30  # seconds, at the GIF's 30 fps
+        for i in range(1000):
+            angle = kiln.noise(i * 0.05, t * 0.2) * 12
+            radius = 20 + (i * 0.13 + t * 30) % 140
+            x = 200 + radius * np.cos(angle)
+            y = 150 + radius * np.sin(angle)
+            kiln.set_color(255, 120 + i % 120, 60, 120)
+            self.dot.draw(x, y, 14, 14)
+
+show_gif(Sparks(), frames=60)
+```
+
+## Try this: fireflies at dusk
+
+The sunset fills the window, and fireflies drift over it on noise paths, each blinking at
+its own pace. Change the tint to cool them down, or draw the sunset at half opacity each
+frame (with `set_background_auto(False)`) for glowing trails.
+
+```{python}
+class Dusk(kiln.App):
+    def setup(self):
+        self.sunset = kiln.Image(folder / "sunset.png")
+        self.dot = kiln.Image(folder / "dot.png")
+        self.dot.set_anchor_percent(0.5, 0.5)
+
+    def draw(self):
+        kiln.set_color(255)
+        self.sunset.draw(0, 0, kiln.get_width(), kiln.get_height())
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        t = kiln.get_frame_num() / 30  # seconds, at the GIF's 30 fps
+        for i in range(150):
+            x = kiln.noise(i * 0.31, t * 0.15) * 400
+            y = 120 + kiln.noise(i * 0.31 + 50, t * 0.15) * 180
+            glow = max(0.0, kiln.signed_noise(i * 0.7, t * 1.5)) * 255
+            kiln.set_color(255, 240, 140, glow)
+            self.dot.draw(x, y, 24, 24)
+            kiln.set_color(255, 255, 220, glow)
+            self.dot.draw(x, y, 6, 6)
+        kiln.enable_alpha_blending()
+
+show_gif(Dusk(), frames=90)
+```
