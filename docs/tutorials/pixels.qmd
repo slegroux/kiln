@@ -6,7 +6,8 @@ title: "Pixels and screen"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_gifs, show, show_gif
+compact_gifs("pixels", fps=30)  # GIFs as light files next to the page
 ```
 
 [Images](images.qmd) loaded a picture and drew it. Here you reach inside: change its pixels
@@ -169,7 +170,7 @@ class Wallpaper(kiln.App):
         # A 400 x 300 area showing 4 x 3 tiles, scrolled by t pixels each way.
         self.tile.draw_subsection(0, 0, 400, 300, t * 1.5, t, 400, 300)
 
-show_gif(Wallpaper(), frames=100, size=(400, 300))
+show_gif(Wallpaper(), frames=100, size=(400, 300), width=260)
 ```
 
 `MIRRORED_REPEAT` flips every other copy, which hides seams in textures that don't tile.
@@ -264,7 +265,7 @@ class Unravel(kiln.App):
         self.last.grab_screen(0, 0, w, h)
         self.have_last = True
 
-show_gif(Unravel(), frames=100, size=(400, 300))
+show_gif(Unravel(), frames=100, size=(400, 300), width=280)
 ```
 
 *Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public

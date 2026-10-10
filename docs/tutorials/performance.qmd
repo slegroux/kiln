@@ -6,7 +6,8 @@ title: "Performance"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_gifs, show, show_gif
+compact_gifs("performance", fps=30)  # GIFs as light files next to the page
 ```
 
 Kiln can draw hundreds of thousands of shapes in a frame. This page explains why,
@@ -169,7 +170,7 @@ class FlowField(kiln.App):
         kiln.draw_circles(self.p, 0.9, colors)
         kiln.enable_alpha_blending()
 
-show_gif(FlowField(), frames=45, fps=30)
+show_gif(FlowField(), frames=45, fps=30, width=300)
 ```
 
 Change `0.005` for tighter or broader currents, the `1.2` for speed, and the

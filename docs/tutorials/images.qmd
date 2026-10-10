@@ -6,7 +6,8 @@ title: "Images"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_gifs, show, show_gif
+compact_gifs("images", fps=30)  # GIFs as light files next to the page
 ```
 
 Shapes take you a long way, but sometimes you want a photo, a hand-drawn texture or a
@@ -171,7 +172,7 @@ class Sparks(kiln.App):
             kiln.set_color(255, 120 + i % 120, 60, 120)
             self.dot.draw(x, y, 14, 14)
 
-show_gif(Sparks(), frames=60)
+show_gif(Sparks(), frames=60, width=300)
 ```
 
 ## Try this: bioluminescence

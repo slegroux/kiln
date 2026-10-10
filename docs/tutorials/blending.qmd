@@ -6,7 +6,8 @@ title: "Blending and trails"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_gifs, show, show_gif
+compact_gifs("blending", fps=30)  # GIFs as light files next to the page
 ```
 
 Blending decides what happens where a new shape lands on top of old pixels.
@@ -184,7 +185,7 @@ class Glow(kiln.App):
                 kiln.set_color(255 - hue * 0.6, 120 + hue * 0.3, 90 + hue * 0.6, a)
                 kiln.draw_circle(x, y, r)
 
-show_gif(Glow(), frames=180)
+show_gif(Glow(), frames=180, width=280)
 ```
 
 Change the fade alpha for longer or shorter tails, and try `SCREEN` instead of

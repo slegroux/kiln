@@ -6,7 +6,8 @@ title: "Offscreen drawing"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_gifs, show, show_gif
+compact_gifs("offscreen", fps=30)  # GIFs as light files next to the page
 ```
 
 Everything so far has been drawn straight onto the window. A `kiln.Fbo` (a *framebuffer

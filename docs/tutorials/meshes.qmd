@@ -6,7 +6,8 @@ title: "Meshes"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_gifs, show, show_gif
+compact_gifs("meshes", fps=30)  # GIFs as light files next to the page
 ```
 
 A circle is one number and a rectangle is four, but sometimes you want to say exactly where
@@ -112,7 +113,7 @@ class Water(kiln.App):
         with self.plate:
             self.mesh.draw()
 
-show_gif(Water(), frames=60, size=(400, 460))
+show_gif(Water(), frames=60, size=(400, 460), width=280)
 ```
 
 Texture coordinates are plain data, so you can animate them (as above), the vertices, or both.
