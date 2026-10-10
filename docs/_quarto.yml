@@ -32,6 +32,8 @@ website:
             href: tutorials/shapes.qmd
           - text: Images
             href: tutorials/images.qmd
+          - text: Pixels and screen
+            href: tutorials/pixels.qmd
           - text: Color
             href: tutorials/color.qmd
           - text: Transforms
@@ -254,3 +256,6 @@ quartodoc:
         - Image
         - Texture
         - TextureFormat
+        - TextureFilter
+        - TextureWrap
+        - save_screen

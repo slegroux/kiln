@@ -193,14 +193,19 @@ def test_disabled_blending_writes_whole_pixels_on_rotated_edges():
         app.white = kiln.Texture()
         app.white.load_data(solid((255, 255, 255, 255), (2, 2)))
 
-    def draw(app):
+    def turned(app, draw_shape):
         kiln.disable_blend_mode()
         kiln.translate(32, 32)
         kiln.rotate_deg(20)
-        app.white.draw(-10, -10, 20, 20)
+        draw_shape(app)
 
-    pixels, _ = render(draw, setup)
-    assert set(np.unique(pixels[..., 0])) == {0, 255}
+    texture, _ = render(lambda app: turned(app, lambda a: a.white.draw(-10, -10, 20, 20)), setup)
+    shape, _ = render(lambda app: turned(app, lambda a: kiln.draw_rectangle(-10, -10, 20, 20)))
+    assert set(np.unique(texture[..., 0])) == {0, 255}
+    # The same coverage >= 0.5 rule as a DISABLED rectangle lights the same
+    # area: a looser threshold would fatten the edge by about a pixel all round.
+    lit_texture, lit_shape = (texture[..., 0] == 255).sum(), (shape[..., 0] == 255).sum()
+    assert lit_shape > 300 and abs(int(lit_texture) - int(lit_shape)) <= 4
 
 
 def test_at_pixel_ratio_2_a_point_sized_draw_is_magnified_and_a_half_size_draw_is_exact():
@@ -647,8 +652,23 @@ def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
             kiln.vertex(*p)
         kiln.end_shape(True)
 
+    class WriteSpy:
+        """Records the offsets of the writes to the records image."""
+
+        def __init__(self, image):
+            self.image, self.offsets = image, []
+
+        def write(self, data, size=None, offset=None, **kwargs):
+            self.offsets.append((offset, size))
+            return self.image.write(data, size=size, offset=offset, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self.image, name)
+
     def draw(app):
         r = _state.renderer
+        if kiln.get_frame_num() == 1:  # frame 0 built the pipelines, which hold the real image
+            app.spy = r._records = WriteSpy(r._records)
         app.firsts = []
         for i in range(20):  # 20 edit-then-draw rounds in one frame
             app.red.draw(2 * i, 0)
@@ -658,7 +678,7 @@ def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
             app.red.load_data(solid((255, 0, 0, 255), (2, 2)))  # flushes the draws so far
         app.uploaded = (r._records_uploaded, r._mesh_uploaded, len(r.instances) // 20)
 
-    pixels, app = render(draw, two_textures)
+    pixels, app = render(draw, two_textures, frames=2)
     # Each flush's segments start where the previous upload ended: records and
     # vertices already drawn this frame are never rewritten.
     per_shape = app.firsts[1][2][1]  # vertices per triangle (fill and outline)
@@ -666,6 +686,10 @@ def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
     for i, segments in enumerate(app.firsts):
         assert segments == [(TEX, 2 * i), (SDF, 2 * i + 1), (MESH, per_shape * i)]
     assert app.uploaded == (40, 20 * per_shape, 40)
+    # Each flush writes its new records right after the previous ones (5 texels
+    # per record, all in row 0): an upload from offset 0 would rewrite rows
+    # that earlier draws already read.
+    assert app.spy.offsets == [((10 * i, 0), (10, 1)) for i in range(20)]
     assert all(tuple(pixels[0, 2 * i, :3]) == (255, 0, 0) for i in range(20))
     assert all(pixels[20, 2 * i + 1, 0] > 200 for i in range(20))
     assert all(pixels[42, 3 * i + 3, 0] > 200 for i in range(20))

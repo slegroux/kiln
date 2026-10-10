@@ -30,6 +30,66 @@ class TextureFormat(IntEnum):
     RGBA32F = 0x8814
 
 
+class TextureFilter(IntEnum):
+    """How a texture is sampled when it is drawn smaller or larger than it is.
+
+    Equivalent to the GL filter constants ofTexture::setTextureMinMagFilter takes.
+    Values are those GL constants.
+
+    - ``NEAREST``: the closest texel: crisp, blocky pixels when magnified.
+    - ``LINEAR``: a blend of the four closest texels (the default).
+    - The ``*_MIPMAP_*`` filters, for shrinking only, pick from (and for
+      ``LINEAR_MIPMAP_LINEAR`` blend between) pre-shrunk copies of the
+      texture, so detailed images shrink without shimmering. They need
+      mipmaps, which Kiln turns on for you (see ``Texture.enable_mipmaps``).
+    """
+
+    NEAREST = 0x2600
+    LINEAR = 0x2601
+    NEAREST_MIPMAP_NEAREST = 0x2700
+    LINEAR_MIPMAP_NEAREST = 0x2701
+    NEAREST_MIPMAP_LINEAR = 0x2702
+    LINEAR_MIPMAP_LINEAR = 0x2703
+
+
+class TextureWrap(IntEnum):
+    """What a texture does for coordinates outside it. Equivalent to the GL wrap constants.
+
+    Values are the GL constants ofTexture::setTextureWrap takes.
+
+    - ``CLAMP_TO_EDGE``: repeat the edge texels (the default).
+    - ``REPEAT``: tile the texture.
+    - ``MIRRORED_REPEAT``: tile it, flipping every other copy.
+    """
+
+    CLAMP_TO_EDGE = 0x812F
+    REPEAT = 0x2901
+    MIRRORED_REPEAT = 0x8370
+
+
+_FILTER_NAMES = {
+    TextureFilter.NEAREST: "nearest",
+    TextureFilter.LINEAR: "linear",
+    TextureFilter.NEAREST_MIPMAP_NEAREST: "nearest_mipmap_nearest",
+    TextureFilter.LINEAR_MIPMAP_NEAREST: "linear_mipmap_nearest",
+    TextureFilter.NEAREST_MIPMAP_LINEAR: "nearest_mipmap_linear",
+    TextureFilter.LINEAR_MIPMAP_LINEAR: "linear_mipmap_linear",
+}
+_WRAP_NAMES = {
+    TextureWrap.CLAMP_TO_EDGE: "clamp_to_edge",
+    TextureWrap.REPEAT: "repeat",
+    TextureWrap.MIRRORED_REPEAT: "mirrored_repeat",
+}
+# A min filter without mipmaps and its mipmapped twin, and back.
+_MIPMAPPED = {"nearest": "nearest_mipmap_nearest", "linear": "linear_mipmap_linear"}
+_UNMIPMAPPED = {
+    "nearest_mipmap_nearest": "nearest",
+    "linear_mipmap_nearest": "linear",
+    "nearest_mipmap_linear": "nearest",
+    "linear_mipmap_linear": "linear",
+}
+
+
 # zengl 2.7.3's "rgba16float" declares 8 bytes per pixel but transfers with
 # GL_FLOAT (16 bytes), so uploads read past the data and reads overflow the
 # destination (_zengl.py, the 'rgba16float' row of the format table). RGBA16F
@@ -81,6 +141,19 @@ def _rgba(pixels: np.ndarray, format: TextureFormat) -> np.ndarray:
     return np.ascontiguousarray(pixels, _DTYPE[format])
 
 
+def _name(value, enum, names: dict, what: str) -> str:
+    """Returns the zengl name of a filter or wrap given as an enum member, an int or a string."""
+    if isinstance(value, str):
+        key = value.lower()
+        if key in names.values():
+            return key
+        raise ValueError(f"unknown texture {what} {value!r}; use one of {sorted(names.values())}")
+    try:
+        return names[enum(value)]
+    except ValueError:
+        raise ValueError(f"unknown texture {what} {value!r}") from None
+
+
 class Texture:
     """Pixels on the GPU, drawn as a quad tinted by the current colour. Equivalent to ofTexture.
 
@@ -90,13 +163,13 @@ class Texture:
     the pixels only need to live on the GPU.
 
     Drawing many quads of one texture in a row costs a single draw call.
-    Sampling is linear and clamps at the edges (oF's defaults). At a pixel
+    Sampling is linear and clamps at the edges (oF's defaults; change them with
+    ``set_texture_min_mag_filter`` and ``set_texture_wrap``). At a pixel
     ratio of 1, a texture drawn at its own size on whole-number coordinates
     is pixel exact. On a 2x (Retina) display a point is two pixels, so the
     same draw magnifies each texel to 2x2 pixels with linear filtering, which
-    softens it slightly; draw it at half its size for one texel per pixel.
-    Nearest filtering, for crisp magnified pixels (oF's
-    ``setTextureMinMagFilter``), is on the way.
+    softens it slightly; draw it at half its size for one texel per pixel, or
+    use ``TextureFilter.NEAREST`` for crisp magnified pixels.
     Quad edges are anti-aliased, so a rotated texture has smooth edges, and a
     draw on whole pixels still covers them exactly.
 
@@ -133,6 +206,7 @@ class Texture:
             "wrap_x": "clamp_to_edge",
             "wrap_y": "clamp_to_edge",
         }
+        self._mipmaps = False
         # Texture coordinates of the drawn quad's top-left and bottom-right
         # corners, and of the last texel centre (the pixels' clamp edge).
         self._uv = (0.0, 0.0, 1.0, 1.0)
@@ -165,6 +239,8 @@ class Texture:
             image = self._slot.image  # a reused image: make it transparent black
             image.clear_value = (0.0, 0.0, 0.0, 0.0)
             image.clear()
+            if self._mipmaps:
+                image.mipmaps()
 
     def _store(self, width: int, height: int, format: TextureFormat) -> bool:
         """Points the texture at a pooled image for ``width`` x ``height`` pixels.
@@ -181,22 +257,30 @@ class Texture:
         renderer = _state.renderer
         pool = renderer.textures  # NOT_RUNNING raises a RuntimeError that says what to do
         zformat = _ZENGL_FORMAT[format]
+        sampler = self._sampler
+        # Wrapping and mipmaps need an image of exactly the texture's size: hardware
+        # wrapping repeats the image, and mipmaps would average in the spare area.
+        exact = self._mipmaps or sampler["wrap_x"] != "clamp_to_edge" or (
+            sampler["wrap_y"] != "clamp_to_edge"
+        )
+        levels = max(width, height).bit_length() if self._mipmaps else 1
         slot = self._slot
         if self._renderer is renderer and slot.key == pool.key_for(
-            width, height, zformat, self._sampler
+            width, height, zformat, sampler, levels, exact
         ):
             renderer.flush_if_used(self)  # earlier draws keep the old pixels
             reused = True
         else:
             self.release()
-            slot, reused = pool.acquire(width, height, zformat, self._sampler)
+            slot, reused = pool.acquire(width, height, zformat, sampler, levels, exact)
             self._slot = slot
             self._renderer = renderer
         self.format = format
         self.width, self.height = width, height
         sw, sh = slot.size
         self._uv = (0.0, 0.0, width / sw, height / sh)
-        self._uv_max = ((width - 0.5) / sw, (height - 0.5) / sh)
+        # Negative: tex.frag does not clamp (the image is the texture, the sampler wraps).
+        self._uv_max = (-1.0, -1.0) if exact else ((width - 0.5) / sw, (height - 0.5) / sh)
         return reused
 
     def load_data(self, pixels: np.ndarray) -> None:
@@ -224,7 +308,132 @@ class Texture:
             self._store(w, h, self.format)
         else:
             self._renderer.flush_if_used(self)  # earlier draws keep the old pixels
-        self._slot.image.write(data, size=(w, h), offset=(0, 0))
+        self._write(data)
+
+    def _write(self, data: np.ndarray) -> None:
+        """Writes RGBA ``data`` of the texture's size into its image, and its mipmaps."""
+        h, w = data.shape[:2]
+        image = self._slot.image
+        image.write(data, size=(w, h), offset=(0, 0))
+        if self._mipmaps:
+            image.mipmaps()
+
+    def read_to_pixels(self) -> np.ndarray:
+        """Returns the texture's pixels as a numpy array. Equivalent to ofTexture::readToPixels.
+
+        Reads only the texture's own pixels, not the spare area of the (pooled)
+        GPU image behind it. A call stalls until the GPU has finished.
+
+        Returns:
+            An (h, w, 4) array, top row first: uint8 for ``RGBA8``, float32
+            for the float formats. Empty (0, 0, 4) if the texture isn't allocated.
+        """
+        r = _state.renderer
+        if self._renderer is not r:
+            self._unusable("read_to_pixels", r)
+            return np.zeros((0, 0, 4), np.uint8)
+        raw = self._slot.image.read(size=(self.width, self.height), offset=(0, 0))
+        return np.frombuffer(raw, _DTYPE[self.format]).reshape(self.height, self.width, 4).copy()
+
+    def set_texture_min_mag_filter(
+        self,
+        min_filter: TextureFilter | int | str,
+        mag_filter: TextureFilter | int | str | None = None,
+    ) -> None:
+        """Sets the sampling filters. Equivalent to ofTexture::setTextureMinMagFilter.
+
+        Use ``NEAREST`` to magnify without blur (pixel art). A mipmap
+        minification filter turns mipmaps on (see ``enable_mipmaps``). The
+        texture keeps its pixels.
+
+        Args:
+            min_filter: A ``TextureFilter`` or its name (``"nearest"``,
+                ``"linear"``, ``"linear_mipmap_linear"``, ...), used when the
+                texture is drawn smaller than it is.
+            mag_filter: ``NEAREST`` or ``LINEAR`` (or ``"nearest"`` / ``"linear"``),
+                used when it is drawn larger. Defaults to ``min_filter``, or to
+                its unmipmapped version for a mipmap filter.
+
+        Raises:
+            ValueError: An unknown filter, or a mipmap filter as ``mag_filter``.
+        """
+        lo = _name(min_filter, TextureFilter, _FILTER_NAMES, "filter")
+        mag = lo
+        if mag_filter is not None:
+            mag = _name(mag_filter, TextureFilter, _FILTER_NAMES, "filter")
+        if mag in _UNMIPMAPPED:
+            if mag_filter is not None:
+                raise ValueError("the magnification filter must be NEAREST or LINEAR")
+            mag = _UNMIPMAPPED[mag]
+        mipmaps = self._mipmaps or lo in _UNMIPMAPPED
+        self._reconfigure({"min_filter": lo, "mag_filter": mag}, mipmaps)
+
+    def set_texture_wrap(
+        self, wrap_s: TextureWrap | int | str, wrap_t: TextureWrap | int | str | None = None
+    ) -> None:
+        """Sets what the texture does outside its edges. Equivalent to ofTexture::setTextureWrap.
+
+        ``REPEAT`` and ``MIRRORED_REPEAT`` tile when a draw reaches past the
+        texture (see ``draw_subsection``). Such a texture gets a GPU image of
+        exactly its own size. The texture keeps its pixels.
+
+        Args:
+            wrap_s: A ``TextureWrap`` or its name (``"clamp_to_edge"``,
+                ``"repeat"``, ``"mirrored_repeat"``) for x.
+            wrap_t: The same for y; defaults to ``wrap_s``.
+
+        Raises:
+            ValueError: An unknown wrap mode.
+        """
+        s = _name(wrap_s, TextureWrap, _WRAP_NAMES, "wrap mode")
+        t = s if wrap_t is None else _name(wrap_t, TextureWrap, _WRAP_NAMES, "wrap mode")
+        self._reconfigure({"wrap_x": s, "wrap_y": t}, self._mipmaps)
+
+    def enable_mipmaps(self) -> None:
+        """Keeps pre-shrunk copies for clean shrinking. Equivalent to ofTexture::enableMipmap.
+
+        Drawing a detailed image much smaller than it is makes plain linear
+        filtering shimmer and alias; with mipmaps it stays smooth. The
+        minification filter becomes ``LINEAR_MIPMAP_LINEAR`` (or
+        ``NEAREST_MIPMAP_NEAREST`` if it was ``NEAREST``). Kiln then rebuilds
+        the copies after every ``load_data``, and the texture gets a GPU image
+        of exactly its size plus a third more memory.
+        """
+        min_name = self._sampler["min_filter"]
+        self._reconfigure({"min_filter": _MIPMAPPED.get(min_name, min_name)}, True)
+
+    def disable_mipmaps(self) -> None:
+        """Drops the pre-shrunk copies. Equivalent to ofTexture::disableMipmap."""
+        min_name = self._sampler["min_filter"]
+        self._reconfigure({"min_filter": _UNMIPMAPPED.get(min_name, min_name)}, False)
+
+    def generate_mipmaps(self) -> None:
+        """Rebuilds the mipmaps from the current pixels. Equivalent to ofTexture::generateMipmap.
+
+        Turns mipmaps on first if they aren't. Needed only after the pixels
+        changed some other way; ``load_data`` already does it.
+        """
+        if not self._mipmaps:
+            self.enable_mipmaps()
+        elif self.is_allocated():
+            self._renderer.flush_if_used(self)
+            self._slot.image.mipmaps()
+
+    def _reconfigure(self, sampler: dict, mipmaps: bool) -> None:
+        """Changes the sampler and mipmap settings, moving the pixels to a matching pooled image.
+
+        The sampler is part of an image's pool key (its pipelines bake it in),
+        so the texture gives its image back and takes another one.
+        """
+        new = {**self._sampler, **sampler}
+        if new == self._sampler and mipmaps == self._mipmaps:
+            return
+        keep = self.is_allocated()
+        pixels = self.read_to_pixels() if keep else None
+        self._sampler, self._mipmaps = new, mipmaps
+        if keep:
+            self._store(self.width, self.height, self.format)  # releases the old image first
+            self._write(pixels)
 
     def is_allocated(self) -> bool:
         """Returns whether the texture is ready to draw. Equivalent to ofTexture::isAllocated.
@@ -282,6 +491,62 @@ class Texture:
                 x -= ax
                 y -= ay
         r.instances.extend((*r.matrix, x, y, x + w, y + h, *self._uv, *s._rgba, *self._uv_max))
+
+    def draw_subsection(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        sx: float,
+        sy: float,
+        sw: float | None = None,
+        sh: float | None = None,
+    ) -> None:
+        """Draws part of the texture. Equivalent to ofTexture::drawSubsection.
+
+        Placement, anchor, tint and transform work as in ``draw``. With
+        ``TextureWrap.REPEAT`` or ``MIRRORED_REPEAT`` the section may reach
+        past the texture, which tiles it: ``draw_subsection(0, 0, 400, 300, 0,
+        0, 1600, 1200)`` repeats a texture so that each copy is a quarter of
+        its drawn size. With the default clamping it repeats the edge texels.
+
+        Args:
+            x: Left (or centre) x.
+            y: Top (or centre) y.
+            w: Drawn width.
+            h: Drawn height.
+            sx: Left edge of the section, in texture pixels.
+            sy: Top edge of the section, in texture pixels.
+            sw: Section width in texture pixels; defaults to ``w``.
+            sh: Section height in texture pixels; defaults to ``h``.
+        """
+        r = _state.renderer
+        if self._renderer is not r:
+            self._unusable("draw_subsection", r)
+            return
+        if sw is None:
+            sw = w
+        if sh is None:
+            sh = h
+        if r.open_batch != TEX or r.open_texture is not self:
+            r.open_segment(TEX, self)
+        s = r.style
+        if s.rect_mode == RectMode.CENTER:
+            x -= w * 0.5
+            y -= h * 0.5
+        anchor = self._anchor
+        if anchor is not None:
+            ax, ay, percent = anchor
+            if percent:
+                x -= ax * w
+                y -= ay * h
+            else:
+                x -= ax
+                y -= ay
+        slot_w, slot_h = self._slot.size
+        uv = ((sx) / slot_w, sy / slot_h, (sx + sw) / slot_w, (sy + sh) / slot_h)
+        r.instances.extend((*r.matrix, x, y, x + w, y + h, *uv, *s._rgba, *self._uv_max))
 
     def _unusable(self, call: str, renderer) -> None:
         if renderer is _state.NOT_RUNNING:

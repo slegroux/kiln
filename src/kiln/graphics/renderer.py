@@ -237,16 +237,17 @@ class TextureSlot:
         size: The image's (width, height), a size class per side.
         format: The zengl format, ``"rgba8unorm"`` or ``"rgba32float"``.
         sampler: The zengl sampler settings, a dict.
-        key: The pool key, ``(size, format, sampler items)``.
+        levels: Mipmap levels (1 without mipmaps).
+        key: The pool key, ``(size, format, sampler items, levels)``.
     """
 
-    __slots__ = ("_key", "image", "size", "format", "sampler", "key")
+    __slots__ = ("_key", "image", "size", "format", "sampler", "levels", "key")
 
     def __init__(self, image, key) -> None:
         self._key = next_owner_key()
         self.image = image
         self.key = key
-        self.size, self.format, sampler = key
+        self.size, self.format, sampler, self.levels = key
         self.sampler = dict(sampler)
 
 
@@ -259,7 +260,12 @@ class TexturePool:
     give their ``TextureSlot`` back here, keyed by size class, format and
     sampler settings, and the next texture of a compatible size takes it, with
     the pipelines already built for it. Free slots are kept up to
-    ``_POOL_BYTES`` (the most recent one always), oldest dropped first.
+    ``_POOL_BYTES``, oldest dropped first. The cap is soft: the most recently
+    released image is always kept, however big. Evicting it instead would make
+    a big texture created and released every frame build a new image and
+    pipeline each frame, which leaks (about 2 KB of pipeline memory, plus the
+    image's churn) and costs far more than holding one image until the next
+    release.
 
     Args:
         ctx: The zengl context.
@@ -283,11 +289,26 @@ class TexturePool:
         self._collected = []
 
     @staticmethod
-    def key_for(width: int, height: int, format: str, sampler: dict) -> tuple:
-        """Returns the pool key of a ``width`` x ``height`` texture."""
-        return (_size_class(width), _size_class(height)), format, tuple(sorted(sampler.items()))
+    def key_for(
+        width: int, height: int, format: str, sampler: dict, levels: int = 1, exact: bool = False
+    ) -> tuple:
+        """Returns the pool key of a ``width`` x ``height`` texture.
 
-    def acquire(self, width: int, height: int, format: str, sampler: dict):
+        ``exact`` asks for an image of exactly that size (for wrapping and
+        mipmaps), not a size class.
+        """
+        size = (width, height) if exact else (_size_class(width), _size_class(height))
+        return size, format, tuple(sorted(sampler.items())), levels
+
+    def acquire(
+        self,
+        width: int,
+        height: int,
+        format: str,
+        sampler: dict,
+        levels: int = 1,
+        exact: bool = False,
+    ):
         """Returns ``(slot, reused)``: a free slot that fits, or a new one.
 
         Args:
@@ -295,9 +316,11 @@ class TexturePool:
             height: The texture's height in pixels.
             format: The zengl format.
             sampler: The zengl sampler settings.
+            levels: Mipmap levels.
+            exact: Whether the image must be exactly this size.
         """
         self.drain()
-        key = self.key_for(width, height, format, sampler)
+        key = self.key_for(width, height, format, sampler, levels, exact)
         free = self._free.get(key)
         if free:
             slot = free.pop()
@@ -305,7 +328,7 @@ class TexturePool:
             self._bytes -= self._nbytes(slot)
             return slot, True
         self.created += 1
-        return TextureSlot(self.ctx.image(key[0], format), key), False
+        return TextureSlot(self.ctx.image(key[0], format, levels=levels), key), False
 
     def release(self, slot: TextureSlot) -> None:
         """Takes back a slot no Texture uses any more."""
@@ -315,7 +338,10 @@ class TexturePool:
         while self._bytes > _POOL_BYTES and len(self._lru) > 1:
             oldest = next(iter(self._lru))
             del self._lru[oldest]
-            self._free[oldest.key].remove(oldest)
+            free = self._free[oldest.key]
+            free.remove(oldest)
+            if not free:
+                del self._free[oldest.key]
             self._bytes -= self._nbytes(oldest)
             self.pipelines.release_owner(oldest)
             self.ctx.release(oldest.image)
@@ -342,7 +368,8 @@ class TexturePool:
 
     @staticmethod
     def _nbytes(slot: TextureSlot) -> int:
-        return slot.size[0] * slot.size[1] * _BYTES_PER_PIXEL[slot.format]
+        n = slot.size[0] * slot.size[1] * _BYTES_PER_PIXEL[slot.format]
+        return n * 4 // 3 if slot.levels > 1 else n
 
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
@@ -1081,6 +1108,35 @@ class Renderer2D:
                 crop=(0, 0, *self.pixel_size),
                 filter=framebuffer_size != self.pixel_size,
             )
+
+    def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
+        """Returns a rectangle of the frame drawn so far, in window points.
+
+        Draws made so far are rendered first. The rectangle is clipped to the
+        frame and rounded to whole pixels, so the result has
+        about ``w * pixel_ratio`` by ``h * pixel_ratio`` pixels.
+
+        Args:
+            x: Left edge in points.
+            y: Top edge in points.
+            w: Width in points.
+            h: Height in points.
+
+        Returns:
+            An (h, w, 4) uint8 RGBA array in pixels, top row first.
+
+        Raises:
+            ValueError: The rectangle is empty or outside the frame.
+        """
+        self.flush()
+        pw, ph = self.pixel_size
+        kx, ky = pw / self.size[0], ph / self.size[1]
+        x0, y0 = max(round(x * kx), 0), max(round(y * ky), 0)
+        x1, y1 = min(round((x + w) * kx), pw), min(round((y + h) * ky), ph)
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError(f"the region ({x}, {y}, {w}, {h}) is empty or outside the window")
+        data = self.target.read(size=(x1 - x0, y1 - y0), offset=(x0, ph - y1))
+        return np.frombuffer(data, dtype=np.uint8).reshape(y1 - y0, x1 - x0, 4)[::-1].copy()
 
     def read_pixels(self) -> np.ndarray:
         """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.
