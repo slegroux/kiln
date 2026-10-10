@@ -211,7 +211,8 @@ You now have the lifecycle, a coordinate system, colour, fill and outline. The
 - [Shapes](tutorials/shapes.qmd), [color](tutorials/color.qmd),
   [transforms](tutorials/transforms.qmd) and [custom shapes](tutorials/custom-shapes.qmd)
   finish the 2D toolbox, and [blending and trails](tutorials/blending.qmd) and
-  [interaction](tutorials/interaction.qmd) bring it to life.
+  [interaction](tutorials/interaction.qmd) bring it to life, and a
+  [`kiln.Gui` slider](tutorials/gui.qmd) lets you tune a number while the sketch runs.
 - [Images](tutorials/images.qmd) and [pixels and screen](tutorials/pixels.qmd) load and edit
   pictures; [offscreen drawing](tutorials/offscreen.qmd) draws into an `Fbo` and reuses it
   as a texture.

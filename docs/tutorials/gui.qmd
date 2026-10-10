@@ -1,0 +1,334 @@
+---
+title: "GUI: sliders and panels"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show
+from kiln.testing import KeyPress, KeyRelease, MousePress, MouseMove, MouseRelease
+```
+
+A slider is the fastest way to find out what a number should be. `kiln.Gui` is a small
+panel of controls that Kiln draws on top of your sketch. You make it in `setup`, add a
+slider, and read its value in `draw`. That is all there is to it.
+
+Today the panel has one kind of control, the **slider**. [Coming next](#coming-next)
+lists the rest.
+
+## A first slider
+
+`gui.slider(name, value, min, max)` adds a row and returns a `Parameter`. Its
+`.value` is the number the slider is showing right now.
+
+```{python}
+import kiln
+
+class Sketch(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.radius = self.gui.slider("radius", 70.0, 10.0, 120.0)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(360, 170, self.radius.value)
+
+show(Sketch(), size=(480, 300), pixel_ratio=2, with_gui=True)
+```
+
+The panel is not part of the picture you draw. The docs ask for it with
+`with_gui=True`; a plain render, a screenshot or a saved frame leaves it out
+([more below](#screenshots-without-the-panel)).
+
+## What a Parameter knows
+
+A `Parameter` is a number with a range. The slider edits it; you read it. It can be
+changed from code too, and it never holds a value outside its range.
+
+```{python}
+import kiln
+
+class Probe(kiln.App):
+    def setup(self):
+        gui = kiln.Gui("Probe")
+        self.size = gui.slider("size", 40.0, 10.0, 100.0)
+        self.log = []
+        self.size.on_change(lambda v: self.log.append(f"size is now {v}"))
+
+    def draw(self):
+        p = self.size
+        if kiln.get_frame_num() == 0:
+            p.value = 500            # too big: clamped to the max
+            p.value = 25
+            p.reset()                # back to the default
+        kiln.background(20)
+        lines = [
+            f"value   {p.value}",
+            f"default {p.default}",
+            f"min/max {p.min} / {p.max}",
+            *self.log,
+        ]
+        kiln.set_color(255, 220, 160)
+        kiln.draw_bitmap_string("\n".join(lines), 300, 40)
+
+show(Probe(), size=(560, 160), with_gui=True)
+```
+
+| Name | What it does |
+|---|---|
+| `.value` | The current number. Set it to change it; it is clamped to `[min, max]`. |
+| `.default` | The value it started with. |
+| `.min`, `.max` | The ends of the range. |
+| `reset()` | Goes back to `.default`. A double-click on the slider does the same. |
+| `on_change(fn)` | Calls `fn(value)` every time the value changes, whoever changed it. Setting the value it already has calls nobody. |
+
+When the value, `min` and `max` are all ints, you get an **int slider** that only
+ever gives ints. Give any one of them a decimal point and it is a float slider.
+
+```{python}
+import kiln
+
+class Kinds(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Kinds")
+        self.count = self.gui.slider("count", 6, 1, 12)         # all ints: int slider
+        self.scale = self.gui.slider("scale", 1.0, 0.5, 2.0)    # floats: float slider
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(120, 220, 255)
+        n = self.count.value                 # always an int, fine for range()
+        for i in range(n):
+            kiln.draw_circle(250 + i * 20, 170, 8 * self.scale.value)
+
+show(Kinds(), size=(480, 240), pixel_ratio=2, with_gui=True)
+```
+
+## Using the panel
+
+Everything is by mouse:
+
+| Do this | To get this |
+|---|---|
+| Click a slider | The value jumps there. |
+| Drag a slider | The value follows the mouse. |
+| Hold **Shift** while dragging | Fine control: the value moves a tenth as far. |
+| Double-click a slider | It resets to its default. |
+| Drag the header | Moves the panel (it stays inside the window). |
+| Click the chevron | Folds the panel to its header, and back. |
+| Press **Tab** | Hides every panel, or shows them all again. |
+
+Here is a scripted mouse (these docs have no real one; see
+[Interaction](interaction.qmd#scripted-input)) pressing on the slider and dragging it
+right. The frame shows the **dragging state**: a thin white marker follows the pointer
+and the row lights up.
+
+```{python}
+import kiln
+
+class Drag(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.radius = self.gui.slider("radius", 30.0, 10.0, 120.0)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(360, 170, self.radius.value)
+
+# The slider row spans x = 26..266 at y = 76 (see the panel's x, y and width).
+events = [(2, MousePress(x=60, y=76))]
+events += [(3 + f, MouseMove(60 + f * 8, 76)) for f in range(20)]   # drag right, no release
+show(Drag(), frames=30, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
+### Several panels
+
+Make as many panels as you like and give each its own spot with `x`, `y` and `width`.
+A click raises a panel above the others, so you can always reach the one you want.
+
+```{python}
+import kiln
+
+class Two(kiln.App):
+    def setup(self):
+        self.look = kiln.Gui("Look", x=16, y=16, width=200)
+        self.hue = self.look.slider("hue", 20, 0, 255)
+        self.size = self.look.slider("size", 60.0, 10.0, 120.0)
+        self.move = kiln.Gui("Move", x=250, y=60, width=200)
+        self.shift = self.move.slider("shift", 0, -100, 100)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 100 + self.hue.value // 2, 70)
+        kiln.draw_circle(240 + self.shift.value, 220, self.size.value)
+
+show(Two(), size=(480, 300), pixel_ratio=2, with_gui=True)
+```
+
+### Controlling a panel from code
+
+| Name | What it does |
+|---|---|
+| `gui.visible` | `True` or `False`: whether the panel is drawn and takes the mouse. Tab flips it on every panel. |
+| `gui.collapsed` | `True` shows only the header. The chevron flips it. |
+| `gui.remove()` | Takes the panel away for good. Its parameters keep working. |
+| `gui.x`, `gui.y`, `gui.width` | Where it is. Dragging the header changes `x` and `y`. |
+
+Pressing Tab in a render works like it does in a window. Here frame 5 presses it:
+
+```{python}
+import kiln
+
+class Hide(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Hidden soon")
+        self.radius = self.gui.slider("radius", 70.0, 10.0, 120.0)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(360, 170, self.radius.value)
+
+tab = [(5, KeyPress(kiln.Key.TAB)), (6, KeyRelease(kiln.Key.TAB))]
+show(Hide(), frames=10, size=(480, 300), events=tab, with_gui=True)
+```
+
+The sketch is untouched; only the panel is gone. Tab still reaches your
+`key_pressed`, so you can use it too.
+
+## The panel and your sketch
+
+**The panel keeps its own clicks.** A click or scroll that lands on a panel never
+reaches `mouse_pressed`, `mouse_dragged`, `mouse_released` or `mouse_scrolled`. Clicks
+anywhere else do. So you can move a circle with the mouse and have sliders, and they
+will not fight. (Moves always reach `mouse_moved`.)
+
+```{python}
+import kiln
+
+class Clicks(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.radius = self.gui.slider("radius", 40.0, 10.0, 80.0)
+        self.centre = (360, 170)
+        self.clicks = 0
+
+    def mouse_pressed(self, x, y, button):
+        self.centre = (x, y)        # only clicks outside the panel get here
+        self.clicks += 1
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(*self.centre, self.radius.value)
+        kiln.set_color(255)
+        kiln.draw_bitmap_string(f"clicks that reached the sketch: {self.clicks}", 16, 280)
+
+# One click on the panel, one on the canvas.
+events = [
+    (2, MousePress(x=60, y=76)), (3, MouseRelease()),
+    (5, MousePress(x=200, y=200)), (6, MouseRelease()),
+]
+show(Clicks(), frames=10, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
+Two clicks, one counted: the click on the slider stayed with the panel.
+
+**There is no `gui.draw()`.** Kiln draws every panel after your `draw()` finishes, on
+top of everything, with its own colours and transform. You do not need to be careful
+about your own `set_color`, `translate` or an unfinished `Fbo`.
+
+**The panel never ends up in your art.** It is drawn on a copy of the frame, so a
+sketch that keeps its frames with `set_background_auto(False)` keeps its trails
+*under* the panel, not smeared through it. Here a dot circles for a hundred frames and
+the panel sits on top of the trail:
+
+```{python}
+import math
+import kiln
+
+class Trails(kiln.App):
+    def setup(self):
+        kiln.set_background_auto(False)
+        kiln.background(20)
+        self.gui = kiln.Gui("Orbit", x=16, y=16, width=200)
+        self.radius = self.gui.slider("radius", 100.0, 20.0, 140.0)
+
+    def draw(self):
+        t = kiln.get_frame_num() * 0.07
+        r = self.radius.value
+        kiln.set_color(255, 122, 69, 160)
+        kiln.draw_circle(240 + r * math.cos(t), 170 + r * 0.8 * math.sin(t * 1.3), 5)
+
+show(Trails(), frames=200, size=(480, 340), pixel_ratio=2, with_gui=True)
+```
+
+## Screenshots without the panel
+
+`kiln.save_screen`, `Image.grab_screen` and `kiln.testing.render_frames` give you the
+sketch **without** panels. A poster is never ruined by the slider you used to make
+it. Pass `with_gui=True` to `render_frames` when you want the window as it looked, as
+these docs do for every picture above.
+
+```{python}
+import kiln
+from kiln.testing import render_frames
+
+class Plain(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.radius = self.gui.slider("radius", 70.0, 10.0, 120.0)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(360, 170, self.radius.value)
+
+art = render_frames(Plain(), size=(480, 300))
+window = render_frames(Plain(), size=(480, 300), with_gui=True)
+print("pixels differ between the two:", (art != window).any())
+print("panel corner, art only:      ", art[40, 40, :3])
+print("panel corner, with the panel:", window[40, 40, :3])
+```
+
+## Try this
+
+A rose that you tune. Three sliders shape it: how many petals, how far they swing
+out, and how much they twist. Drag them in a real window (`kiln.run(Rose(), 640, 480)`)
+and the picture breathes. The still below has the sliders set to something lovely.
+
+```{python}
+import math
+import kiln
+
+class Rose(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Rose", x=16, y=16, width=220)
+        self.petals = self.gui.slider("petals", 6, 2, 16)
+        self.swing = self.gui.slider("swing", 0.45, 0.0, 0.9)
+        self.twist = self.gui.slider("twist", 1.4, 0.0, 3.0)
+
+    def draw(self):
+        kiln.background(14, 12, 22)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        n, swing, twist = self.petals.value, self.swing.value, self.twist.value
+        for layer in range(1, 25):
+            f = layer / 24                       # 0 at the centre, 1 at the rim
+            kiln.set_color(255 - 120 * f, 110 + 20 * f, 70 + 150 * f, 9)
+            for i in range(160):
+                a = i / 160 * math.tau
+                r = 120 * f * (1 + swing * math.cos(n * a + twist * f * 3))
+                kiln.draw_circle(400 + r * math.cos(a), 235 + r * math.sin(a), 5 + 9 * f)
+        kiln.enable_alpha_blending()
+
+show(Rose(), size=(640, 460), pixel_ratio=2, with_gui=True)
+```
+
+## Coming next
+
+The panel will grow. Planned, not built yet, and with no dates: a colour picker,
+toggles, buttons, folders, choices, an XY pad, a range slider, knobs, monitors, a text
+field and presets. Until then, sliders go a long way.

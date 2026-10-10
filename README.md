@@ -104,6 +104,25 @@ kiln.run(Sketch(), 800, 600)
 
 A window opens and a row of circles follows the mouse. ESC closes it.
 
+## Sliders
+
+`kiln.Gui` is a panel Kiln draws on top of your sketch. Make it in `setup`, add sliders, read
+their `.value` in `draw`:
+
+```python
+class Sketch(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.radius = self.gui.slider("radius", 70.0, 10.0, 200.0)
+
+    def draw(self):
+        kiln.draw_circle(320, 240, self.radius.value)
+```
+
+Click or drag a slider, Shift for fine control, double-click to reset, Tab to hide the panel.
+Panels keep their clicks, and never show up in `save_screen`. See the
+[GUI tutorial](docs/tutorials/gui.qmd).
+
 ## Documentation
 
 The docs site is not published yet. Build it locally (this needs the `docs` dependency
@@ -124,7 +143,7 @@ The site has:
 - **Getting started**: the sketch lifecycle and `run()`.
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
-  blending and trails, noise and randomness, interaction, text, and performance. Every
+  blending and trails, noise and randomness, interaction, text, GUI sliders, and performance. Every
   code cell is executed and its render shown; animations are short looping videos.
 - **Gallery**: the eight examples below, rendered.
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
