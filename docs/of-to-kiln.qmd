@@ -372,7 +372,10 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   joinless GL lines.
 - **Custom-shape fills are exact for every winding rule.** `PolyWindingMode.ODD`,
   `NONZERO`, `POSITIVE`, `NEGATIVE` and `ABS_GEQ_TWO` all work, including
-  self-crossing and overlapping contours.
+  self-crossing and overlapping contours. Under `no_fill()` the outline follows the
+  rule's boundary as in oF (`NONZERO` outlines the union, `ABS_GEQ_TWO` the
+  intersection). One difference: a contour that bounds the filled area whole keeps
+  its open end, where oF closes every outline when the rule is not `ODD`.
 - **`draw_bezier` and `draw_curve` follow `fill()`**, as in oF. Call `no_fill()` first
   for a curve line.
 - **Blending.** The six blend modes use oF's formulas, and match oF on opaque, fully

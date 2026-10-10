@@ -94,6 +94,40 @@ def draw():
 show(draw)
 ```
 
+The rule shapes outlines too. Under `no_fill()` with a rule other than `ODD`,
+Kiln outlines the boundary of what that rule would fill, as oF does: `NONZERO`
+traces the union of overlapping contours and `ABS_GEQ_TWO` only the part where
+they overlap. With `ODD` every contour is outlined as drawn.
+
+```{python}
+import math
+import kiln
+
+def petals(cx, cy):
+    kiln.begin_shape()
+    for k in range(3):
+        a0 = k * math.tau / 3
+        if k:
+            kiln.next_contour(True)
+        for i in range(40):
+            a = i * math.tau / 40
+            kiln.vertex(cx + 26 * math.cos(a0) + 34 * math.cos(a), cy + 26 * math.sin(a0) + 34 * math.sin(a))
+    kiln.end_shape(True)
+
+def draw():
+    kiln.background(20)
+    kiln.no_fill()
+    kiln.set_line_width(3)
+    modes = [kiln.PolyWindingMode.ODD, kiln.PolyWindingMode.NONZERO, kiln.PolyWindingMode.ABS_GEQ_TWO]
+    colours = [(255, 220, 120), (80, 180, 255), (255, 107, 82)]
+    for i, (mode, colour) in enumerate(zip(modes, colours)):
+        kiln.set_poly_mode(mode)
+        kiln.set_color(*colour)
+        petals(70 + i * 130, 150)
+
+show(draw)
+```
+
 ## Holes
 
 `next_contour()` starts a new outline inside the same shape. Under the default
@@ -232,6 +266,18 @@ class Blob(kiln.App):
 
 show_gif(Blob(), frames=90, fps=30)
 ```
+
+## Tips
+
+- **Self-crossing fills cost more.** A simple shape, even with a couple of
+  hundred points, takes about a millisecond or less. Where contours cross or touch, Kiln
+  splits the edges at every contact to apply the winding rule exactly, and
+  that costs O(edges²) or more: a scribble of 20 points that crosses itself
+  everywhere fills in about 5 ms, 80 points in 60 to 100 ms. Random-walk
+  polygons and noise blobs that fold over themselves are fine a few at a
+  time; for hundreds per frame, keep them small or make them not cross.
+- **Outlines under `ODD` are cheap**, whatever the shape: they are stroked as
+  drawn. Outlines under the other rules pay a tenth or so of the fill cost.
 
 ## Try this: a tide pool
 

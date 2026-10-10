@@ -47,7 +47,8 @@ self-intersecting and self-touching paths:
   into one, and coincident pieces count once. The winding number on each
   side of each piece decides whether it bounds the fill, and the bounding
   pieces are traced back into loops. This costs O(edges^2) for the winding
-  test, so very large self-intersecting shapes are slower.
+  test, plus the pieces every crossing adds: a scribble of 80 points that
+  crosses itself everywhere takes 60-100 ms to fill.
 
 The boundary loops are then triangulated with earcut, outer loops with their
 holes. Winding numbers are counted like oF's tessellator (libtess2 with an
@@ -778,6 +779,49 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
         return None
     bounds = _boundary_loops(loops, _RULES[mode])
     return _fill_groups(bounds, fringe, color) if bounds else None
+
+
+def outline(paths: list[tuple[np.ndarray, bool]], mode: int) -> list[tuple[np.ndarray, bool]]:
+    """The paths that a ``no_fill()`` shape outlines under a winding rule other than ODD.
+
+    As oF's ofPath::getOutline does, the outline follows the boundary of the
+    area ``fill`` would fill, so ``NONZERO`` outlines the union of overlapping
+    contours and ``ABS_GEQ_TWO`` their intersection. (Under ODD every edge
+    bounds the fill, so the contours are outlined as drawn and this is not
+    called.) A contour that bounds the filled area whole keeps its own
+    open or closed outline; where contours cross or overlap, the boundary is
+    traced into closed loops. Contours that bound nothing are dropped.
+
+    Args:
+        paths: ``(points, closed)`` pairs, points as (n, 2) float64 window points.
+        mode: A PolyWindingMode value.
+
+    Returns:
+        The ``(points, closed)`` pairs to stroke.
+    """
+    rule = _RULES[mode]
+    if len(paths) == 1 and len(paths[0][0]) <= SMALL:
+        q = _clean_list(paths[0][0].tolist(), True)
+        if len(q) < 3:
+            return []
+        if _is_simple_small(q):
+            # A simple contour has winding +1 inside (normalised), 0 outside.
+            return list(paths) if rule(1) else []
+    loops = []
+    owners = []  # the index in ``paths`` of each loop
+    for i, (points, _) in enumerate(paths):
+        c = clean(points, True)
+        if len(c) >= 3:
+            loops.append(c)
+            owners.append(i)
+    if not loops:
+        return []
+    out = []
+    for b in _boundary_loops(loops, rule):
+        # A loop that bounds the fill whole comes back as itself or reversed.
+        k = next((k for k, c in enumerate(loops) if np.shares_memory(b, c)), None)
+        out.append((b, True) if k is None else paths[owners[k]])
+    return out
 
 
 def fill_points(points: list[list[float]], mode: int, fringe: float, color) -> np.ndarray | None:

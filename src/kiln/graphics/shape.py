@@ -95,8 +95,11 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
                 world.append([wx, wy])
         if s.fill:
             block = tessellate.fill_points(world, s.poly_mode, fringe, s.color)
-        else:
+        elif s.poly_mode == PolyWindingMode.ODD:
             block = tessellate.stroke_points(world, closed, s.line_width, fringe, s.color)
+        else:
+            paths = tessellate.outline([(np.array(world).reshape(-1, 2), closed)], s.poly_mode)
+            block = tessellate.stroke(paths, s.line_width, fringe, s.color) if paths else None
     else:
         flat = np.array([v for pts, _ in contours for v in pts]) if len(contours) > 1 else None
         local = (np.array(contours[0][0]) if flat is None else flat).reshape(-1, 2)
@@ -111,7 +114,9 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
             block = tessellate.fill(parts, s.poly_mode, fringe, s.color)
         else:
             paths = list(zip(parts, [c for _, c in contours], strict=True))
-            block = tessellate.stroke(paths, s.line_width, fringe, s.color)
+            if s.poly_mode != PolyWindingMode.ODD:
+                paths = tessellate.outline(paths, s.poly_mode)
+            block = tessellate.stroke(paths, s.line_width, fringe, s.color) if paths else None
     if block is not None:
         if r.open_batch != MESH:
             r.open_segment(MESH)
@@ -121,7 +126,9 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
 def begin_shape() -> None:
     """Starts a custom shape; add points with ``vertex`` and friends. Equivalent to ofBeginShape.
 
-    Anything collected since the last ``end_shape`` is discarded.
+    Anything collected since the last ``end_shape`` is discarded. Simple
+    shapes are cheap; filling one whose contours cross themselves many times
+    costs O(edges^2) or more (see ``end_shape``).
     """
     _shape.reset()
 
@@ -130,10 +137,22 @@ def end_shape(close: bool = False) -> None:
     """Finishes the shape and draws it. Equivalent to ofEndShape.
 
     Under ``fill()`` the shape is filled (every contour is implicitly closed)
-    following the current ``set_poly_mode`` rule. Under ``no_fill()`` each
-    contour is outlined ``set_line_width`` points wide with mitred corners;
-    ``close`` joins the last contour's end back to its start. The transform is
-    the one current at this call, as in oF.
+    following the current ``set_poly_mode`` rule. Under ``no_fill()`` it is
+    outlined ``set_line_width`` points wide with mitred corners; ``close``
+    joins the last contour's end back to its start. With the default
+    ``PolyWindingMode.ODD`` each contour is outlined as drawn. With another
+    rule the outline follows the boundary of what that rule fills, as oF's
+    ofPath does: ``NONZERO`` outlines the union of overlapping contours and
+    ``ABS_GEQ_TWO`` their intersection, with no interior edges. The transform
+    is the one current at this call, as in oF.
+
+    Filling contours that cross or touch costs O(edges^2) or more, since
+    every crossing splits edges: a scribble of 20 points that crosses itself
+    everywhere takes about 5 ms to fill, 80 points 60-100 ms and 160 points
+    several hundred, where a simple contour of the same size takes under a
+    millisecond. Outlining such a shape under a rule other than ODD costs
+    about a tenth of that. Keep heavily self-crossing shapes small, or few
+    per frame.
 
     Args:
         close: Close the outline of the last contour.
@@ -296,6 +315,11 @@ def set_poly_mode(mode: PolyWindingMode) -> None:
     direction wins. oF then picks one by rounding noise; Kiln counts the
     contours as drawn, so a part traced clockwise on screen is positive.
     Nearly cancelling areas can still tip either way.
+
+    The rule also shapes ``no_fill()`` outlines (see ``end_shape``). Contours
+    that cross or touch are split at every contact, which costs O(edges^2)
+    or more: a scribble of 80 points that crosses itself everywhere takes
+    60-100 ms to fill (see ``end_shape``).
 
     Args:
         mode: A ``PolyWindingMode`` member.

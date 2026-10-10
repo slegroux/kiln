@@ -245,6 +245,106 @@ def test_open_and_closed_outlines():
     assert open_px[64, 108, 0] >= 250 and closed_px[64, 108, 0] >= 250
 
 
+SQUARE_A = [(20, 20), (70, 20), (70, 70), (20, 70)]
+SQUARE_B = [(45, 45), (100, 45), (100, 100), (45, 100)]
+
+
+def two_squares(mode, close=True):
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        kiln.set_color(255, 0, 0)
+        kiln.set_poly_mode(mode)
+        kiln.begin_shape()
+        kiln.vertices(SQUARE_A)
+        kiln.next_contour(True)
+        kiln.vertices(SQUARE_B)
+        kiln.end_shape(close)
+
+    return render(draw)
+
+
+# Points on square A's edges inside B, on B's edges inside A, and on the union's outline.
+INSIDE_EDGES = [(70, 58), (58, 70), (45, 58), (58, 45)]
+UNION_EDGES = [(20, 40), (40, 20), (100, 80), (80, 100)]
+
+
+def test_nonzero_outline_of_overlapping_squares_is_their_union():
+    pixels = two_squares(PolyWindingMode.NONZERO)
+    for x, y in UNION_EDGES:
+        assert rgb(pixels, x, y)[0] >= 250, (x, y)
+    for x, y in INSIDE_EDGES:
+        assert rgb(pixels, x, y) == (0, 0, 0), (x, y)
+    # One loop, with no interior edges: the union's eight corners.
+    paths = tessellate.outline(
+        [(np.array(SQUARE_A, float), True), (np.array(SQUARE_B, float), True)],
+        PolyWindingMode.NONZERO,
+    )
+    assert len(paths) == 1 and paths[0][1] and len(paths[0][0]) == 8
+
+
+def test_abs_geq_two_outline_is_the_intersection():
+    pixels = two_squares(PolyWindingMode.ABS_GEQ_TWO)
+    for x, y in INSIDE_EDGES:
+        assert rgb(pixels, x, y)[0] >= 250, (x, y)
+    for x, y in UNION_EDGES:
+        assert rgb(pixels, x, y) == (0, 0, 0), (x, y)
+
+
+def test_odd_outline_strokes_every_contour_as_drawn():
+    pixels = two_squares(PolyWindingMode.ODD)
+    for x, y in INSIDE_EDGES + UNION_EDGES:
+        assert rgb(pixels, x, y)[0] >= 250, (x, y)
+
+
+def test_outlines_that_bound_the_fill_whole_keep_their_open_ends():
+    def draw(mode):
+        def fn():
+            kiln.no_fill()
+            kiln.set_line_width(2)
+            kiln.set_color(255, 0, 0)
+            kiln.set_poly_mode(mode)
+            shape(L_SHAPE, close=False)
+
+        return fn
+
+    odd = render(draw(PolyWindingMode.ODD))
+    nonzero = render(draw(PolyWindingMode.NONZERO))
+    assert np.array_equal(odd, nonzero)
+    assert rgb(nonzero, 20, 60) == (0, 0, 0)  # the open closing edge is not drawn
+    # A simple contour has winding 1, which ABS_GEQ_TWO and NEGATIVE don't fill.
+    for mode in (PolyWindingMode.ABS_GEQ_TWO, PolyWindingMode.NEGATIVE):
+        assert render(draw(mode))[..., :3].max() == 0
+
+
+def test_winding_outline_of_a_long_self_crossing_contour():
+    # More than SMALL points, crossing itself: the NONZERO outline drops the
+    # pentagram's inner pentagon, which the ODD outline keeps.
+    points = star_points(64, 64, 50)
+    dense = []
+    for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True):
+        dense += [(x0 + (x1 - x0) * t / 4, y0 + (y1 - y0) * t / 4) for t in range(4)]
+    assert len(dense) > tessellate.SMALL
+
+    def draw(mode):
+        def fn():
+            kiln.no_fill()
+            kiln.set_line_width(2)
+            kiln.set_color(255, 0, 0)
+            kiln.set_poly_mode(mode)
+            shape(dense)
+
+        return fn
+
+    odd = render(draw(PolyWindingMode.ODD))
+    nonzero = render(draw(PolyWindingMode.NONZERO))
+    # The inner pentagon's top edge crosses the vertical through the centre here.
+    inner_y = round(64 - 50 * math.sin(math.radians(18)) * 1.0)
+    column = slice(inner_y - 3, inner_y + 4)
+    assert odd[column, 64, 0].max() >= 250
+    assert nonzero[column, 64, 0].max() == 0
+
+
 def test_sharp_corner_bevels_instead_of_spiking():
     # A 10-degree V: its miter would reach 5 / sin(5 deg) = 57 points past the corner.
     half = math.radians(5)
