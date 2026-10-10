@@ -201,6 +201,47 @@ class Both(Water):
 show(Both(), frames=20, size=(400, 460))
 ```
 
+## Meshes into Fbos
+
+A mesh draws into an [Fbo](offscreen.qmd) like any other shape, and an Fbo's texture binds
+to a mesh like any picture, upright and with the same normalised coordinates. Together they
+make a kaleidoscope: draw the swirling plate into an Fbo once, in `setup`, then show one
+narrow slice of it on every wedge of a fan, mirroring every other wedge.
+
+```{python}
+class Mirrors(kiln.App):
+    def setup(self):
+        plate = kiln.Image(plate_path)
+        swirl = (uv0 - 0.5) @ [[0.9, 0.25], [-0.25, 0.9]] + 0.5   # a little turn of the uvs
+        grid = kiln.Mesh(vertices=uv0 * (280, 400), tex_coords=swirl, indices=indices)
+        self.fbo = kiln.Fbo(280, 400)
+        with self.fbo:                     # the mesh lands in the Fbo, in its pixels
+            kiln.clear(24, 22, 28)
+            with plate:
+                grid.draw()
+        # A fan: the centre, then 25 rim points; each wedge shows the same slice of the
+        # Fbo, flipped on every other wedge because the rim's u alternates.
+        a = np.linspace(0, 2 * np.pi, 25)
+        rim = np.stack((200 + 190 * np.cos(a), 200 + 190 * np.sin(a)), 1)
+        u = np.where(np.arange(25) % 2 == 0, 0.38, 0.62)
+        self.fan = kiln.Mesh(
+            vertices=np.vstack(([200, 200], rim)),
+            tex_coords=np.vstack(([0.5, 0.62], np.stack((u, np.full(25, 0.05)), 1))),
+            mode=kiln.PrimitiveMode.TRIANGLE_FAN,
+        )
+
+    def draw(self):
+        kiln.background(14, 16, 24)
+        with self.fbo.get_texture():
+            self.fan.draw()
+
+show(Mirrors(), size=(400, 400))
+```
+
+The one thing you can't do is bind an Fbo's texture while drawing into that same Fbo: the
+GPU can't read and write one image at once, so Kiln raises `ValueError`. Use two Fbos and
+swap them each step, as in the [ping-pong](offscreen.qmd#ping-pong-as-computation) examples.
+
 ## Try this
 
 Draw the plate onto a ribbon: give a triangle strip texture coordinates that run along the

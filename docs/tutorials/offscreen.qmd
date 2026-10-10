@@ -70,6 +70,10 @@ pixels on any display, and `fbo.read_to_pixels()` returns exactly that as a nump
 magnified a little softly, like an image. So, as here, allocate it at twice the size and
 show it at half size when crispness matters.
 
+Inside `with fbo:`, everything that reads "the screen" reads the Fbo instead:
+`image.grab_screen(x, y, w, h)` copies part of the Fbo, in its pixels, and
+`kiln.save_screen("fbo.png")` writes the whole Fbo to a file.
+
 ## Feedback trails
 
 An Fbo keeps its pixels until you clear it: the automatic background clears only the

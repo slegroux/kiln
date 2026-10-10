@@ -185,7 +185,7 @@ and calling `load_data()` into it.
 `image.grab_screen(x, y, w, h)` copies a rectangle of what you have drawn so far into an
 image (oF's `ofImage::grabScreen`), including everything drawn earlier in the same frame.
 Coordinates are in points, like all drawing. `kiln.save_screen("shot.png")` writes the
-whole frame to a file.
+whole frame to a file. Inside an [Fbo](offscreen.qmd), both read the Fbo instead of the window.
 
 Grab the frame at the end of `draw`, and draw it again, slightly bigger and turned, at the
 start of the next one: every frame is a copy of the last, so whatever you add near the

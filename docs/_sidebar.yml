@@ -152,9 +152,16 @@ website:
       - reference/Image.qmd
       - reference/Texture.qmd
       - reference/TextureFormat.qmd
+      - reference/TextureFilter.qmd
+      - reference/TextureWrap.qmd
+      - reference/save_screen.qmd
       section: Images and textures
     - contents:
       - reference/Fbo.qmd
       section: Offscreen drawing
+    - contents:
+      - reference/Mesh.qmd
+      - reference/PrimitiveMode.qmd
+      section: Meshes
     id: reference
   - id: dummy-sidebar

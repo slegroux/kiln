@@ -361,8 +361,8 @@ Kiln name in full; it is generated from the docstrings.
 | (`allocate` + `setFromPixels`) | `kiln.Image.from_pixels` | Static constructor from a numpy array. |
 | `ofImage::update` | `kiln.Image.update` | Uploads the pixels again. |
 | `ofImage::save` | `kiln.Image.save` | Returns True or False (with a warning). Format from the extension; float pixels are written as 8 bits; JPEG drops alpha. |
-| `ofImage::grabScreen` | `kiln.Image.grab_screen` | Coordinates in points (see Behaviour differences). Flushes pending draws first. |
-| `ofSaveScreen` | `kiln.save_screen` | Writes the frame so far, in framebuffer pixels. |
+| `ofImage::grabScreen` | `kiln.Image.grab_screen` | Coordinates in points (see Behaviour differences). Flushes pending draws first. Inside an Fbo, grabs from the Fbo. |
+| `ofSaveScreen` | `kiln.save_screen` | Writes the frame so far, in framebuffer pixels. Inside an Fbo, writes the Fbo. |
 | `ofImage::drawSubsection` | `kiln.Image.draw_subsection` | Source rectangle in image pixels; with `TextureWrap.REPEAT` it tiles. |
 | `ofTexture::drawSubsection` | `kiln.Texture.draw_subsection` | |
 | `ofTexture::readToPixels` | `kiln.Texture.read_to_pixels` | Returns an (h, w, 4) numpy array of the texture's own pixels. |
@@ -371,6 +371,20 @@ Kiln name in full; it is generated from the docstrings.
 | `ofTexture::enableMipmap`, `ofTexture::disableMipmap`, `ofTexture::generateMipmap` | `kiln.Texture.enable_mipmaps`, `kiln.Texture.disable_mipmaps`, `kiln.Texture.generate_mipmaps` | Plural names. Enabled mipmaps are rebuilt on every `load_data`. |
 | `GL_NEAREST`, `GL_LINEAR`, `GL_LINEAR_MIPMAP_LINEAR`, ... | `kiln.TextureFilter` | `NEAREST`, `LINEAR` and the four `*_MIPMAP_*` filters, with the GL values. |
 | `GL_CLAMP_TO_EDGE`, `GL_REPEAT`, `GL_MIRRORED_REPEAT` | `kiln.TextureWrap` | `CLAMP_TO_EDGE`, `REPEAT`, `MIRRORED_REPEAT`, with the GL values. |
+
+### Offscreen drawing
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofFbo` | `kiln.Fbo` | `Fbo(width, height, format)` allocates right away. `getWidth` and `getHeight` are the `width` and `height` attributes, in Fbo pixels on any display. |
+| `ofFbo::allocate` | `kiln.Fbo.allocate` | `RGBA8`, `RGBA16F` (stored as 32-bit floats for now) or `RGBA32F`. Starts transparent black. |
+| `ofFbo::begin`, `ofFbo::end` | `kiln.Fbo.begin`, `kiln.Fbo.end` | Nest. Also `with fbo:`, which ends the Fbo even when the block raises. |
+| `ofFbo::draw` | `kiln.Fbo.draw` | `draw(x, y, w=None, h=None)`, like `Texture.draw`: tinted, `RectMode`, anchors, transforms. |
+| `ofFbo::getTexture` | `kiln.Fbo.get_texture` | A `Texture` that always shows the Fbo's pixels. `load_data` on it writes into the Fbo. It takes filters and wrap modes and binds to meshes; mipmaps raise. |
+| `ofFbo::readToPixels` | `kiln.Fbo.read_to_pixels` | An (h, w, 4) numpy array, top row first: uint8, or float32 for float Fbos. |
+| `ofFbo::clearColorBuffer` | `kiln.Fbo.clear` | Takes `kiln.clear`'s arguments; `fbo.clear()` is transparent black. Works without `begin`. |
+| `ofFbo::clear` | `kiln.Fbo.release` | Frees the storage, as `Texture.release` does. Also on garbage collection. |
+| `ofFbo::isAllocated` | `kiln.Fbo.is_allocated` | |
 
 ### Meshes
 
@@ -385,20 +399,6 @@ Kiln name in full; it is generated from the docstrings.
 | `ofMesh::getNumVertices`, `getNumIndices`, `hasColors`, `hasTexCoords`, `hasIndices`, `clear` | `kiln.Mesh.get_num_vertices`, `kiln.Mesh.get_num_indices`, `kiln.Mesh.has_colors`, `kiln.Mesh.has_tex_coords`, `kiln.Mesh.has_indices`, `kiln.Mesh.clear` | |
 | `ofMesh::draw` | `kiln.Mesh.draw` | Always filled; `no_fill()` does not make it a wireframe. |
 | `ofMesh::drawWireframe` | `kiln.Mesh.draw_wireframe` | Strokes each triangle edge once, `set_line_width` points wide. |
-
-### Offscreen drawing
-
-| oF | Kiln | Notes |
-|---|---|---|
-| `ofFbo` | `kiln.Fbo` | `Fbo(width, height, format)` allocates right away. `getWidth` and `getHeight` are the `width` and `height` attributes, in Fbo pixels on any display. |
-| `ofFbo::allocate` | `kiln.Fbo.allocate` | `RGBA8`, `RGBA16F` (stored as 32-bit floats for now) or `RGBA32F`. Starts transparent black. |
-| `ofFbo::begin`, `ofFbo::end` | `kiln.Fbo.begin`, `kiln.Fbo.end` | Nest. Also `with fbo:`, which ends the Fbo even when the block raises. |
-| `ofFbo::draw` | `kiln.Fbo.draw` | `draw(x, y, w=None, h=None)`, like `Texture.draw`: tinted, `RectMode`, anchors, transforms. |
-| `ofFbo::getTexture` | `kiln.Fbo.get_texture` | A `Texture` that always shows the Fbo's pixels. `load_data` on it writes into the Fbo. |
-| `ofFbo::readToPixels` | `kiln.Fbo.read_to_pixels` | An (h, w, 4) numpy array, top row first: uint8, or float32 for float Fbos. |
-| `ofFbo::clearColorBuffer` | `kiln.Fbo.clear` | Takes `kiln.clear`'s arguments; `fbo.clear()` is transparent black. Works without `begin`. |
-| `ofFbo::clear` | `kiln.Fbo.release` | Frees the storage, as `Texture.release` does. Also on garbage collection. |
-| `ofFbo::isAllocated` | `kiln.Fbo.is_allocated` | |
 
 ### Kiln-only names
 
@@ -483,6 +483,40 @@ uses that.
 - **16-bit gray files keep their top 8 bits.** Kiln does not stretch the image's own
   minimum and maximum, so the result does not depend on the file's contents. (We could not
   confirm what oF's FreeImage path does, and make no claim about it.)
+
+### Offscreen drawing (Fbo)
+
+- **`with fbo:` draws into an Fbo**, as well as `begin()`/`end()`: the block can't forget its
+  `end`, even when it raises.
+- **`background()` inside an Fbo clears the Fbo and leaves the window's background colour
+  alone**, where `ofBackground` would also change the colour every later frame starts from.
+  Clearing an Fbo shouldn't repaint the window.
+- **`fbo.clear(...)` clears the pixels** (oF's `clearColorBuffer`), with or without `begin`;
+  freeing the storage is `release`, as for textures. "Clear" means pixels everywhere else in Kiln.
+- **Drawing an Fbo into itself raises `ValueError`.** In oF it reads and writes one image
+  at once, which GL leaves undefined; the error points to the two-Fbo ping-pong instead.
+- **`end()` must end the Fbo begun last** and raises `RuntimeError` otherwise; an Fbo left
+  begun at the end of a frame warns once. oF ends whatever is bound.
+- **Draws into an Fbo made in `setup` or `update` are kept.** Kiln batches drawing, so it
+  renders them before the next frame starts instead of losing them.
+- As in oF: `begin()` resets the transform to identity and saves the style, and `end()`
+  restores both, so the Fbo has its own coordinates (top-left origin, y down) and nothing
+  done inside leaks out. An Fbo is sized in its own pixels whatever the window's pixel ratio,
+  so it holds the same pixels on any display, which simulations and readback rely on.
+- **Grabbing inside an Fbo reads the Fbo.** Between `begin()` and `end()`, `grab_screen`
+  takes the Fbo's coordinates (one unit per Fbo pixel, top-left origin) and returns its
+  pixels upright, float for a float Fbo, and `save_screen` writes the whole Fbo. oF also
+  reads whichever framebuffer is bound, but in GL's bottom-up rows; Kiln keeps one
+  convention everywhere.
+- **Meshes draw into Fbos like every other shape**, and an Fbo's texture binds to a mesh
+  upright, with normalised coordinates. Binding an Fbo's texture while drawing a mesh into
+  that same Fbo raises `ValueError`, as drawing the Fbo into itself does.
+- **An Fbo's texture takes filters and wrap modes, but not mipmaps.** `NEAREST` and
+  `REPEAT` work as on any texture. Mipmaps would have to be rebuilt after every pass, so
+  `enable_mipmaps`, `generate_mipmaps` and a mipmap filter raise `ValueError` for now. To
+  shrink an Fbo smoothly, allocate it at the size you draw it, or copy it once into a
+  mipmapped `Texture` with `load_data(fbo.read_to_pixels())`.
+
 ### Meshes and textures
 
 - **Mesh colours multiply the current colour.** oF's default shader uses a mesh's vertex
@@ -556,34 +590,13 @@ uses that.
 - **`mouse_x` and `mouse_y` are seeded before `setup`** from the real cursor position.
 - **ESC quits** unless you call `set_escape_quits_app(False)`, as in oF.
 
-### Offscreen drawing (Fbo)
-
-- **`with fbo:` draws into an Fbo**, as well as `begin()`/`end()`: the block can't forget its
-  `end`, even when it raises.
-- **`background()` inside an Fbo clears the Fbo and leaves the window's background colour
-  alone**, where `ofBackground` would also change the colour every later frame starts from.
-  Clearing an Fbo shouldn't repaint the window.
-- **`fbo.clear(...)` clears the pixels** (oF's `clearColorBuffer`), with or without `begin`;
-  freeing the storage is `release`, as for textures. "Clear" means pixels everywhere else in Kiln.
-- **Drawing an Fbo into itself raises `ValueError`.** In oF it reads and writes one image
-  at once, which GL leaves undefined; the error points to the two-Fbo ping-pong instead.
-- **`end()` must end the Fbo begun last** and raises `RuntimeError` otherwise; an Fbo left
-  begun at the end of a frame warns once. oF ends whatever is bound.
-- **Draws into an Fbo made in `setup` or `update` are kept.** Kiln batches drawing, so it
-  renders them before the next frame starts instead of losing them.
-- As in oF: `begin()` resets the transform to identity and saves the style, and `end()`
-  restores both, so the Fbo has its own coordinates (top-left origin, y down) and nothing
-  done inside leaks out. An Fbo is sized in its own pixels whatever the window's pixel ratio,
-  so it holds the same pixels on any display, which simulations and readback rely on.
-
 ### Not yet implemented
 
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
 - `ofTrueTypeFont` (text uses the bitmap font only)
-- `ofImage`, `ofTexture` and image loading
 - `ofShader`
-- `ofMesh`, `ofVbo` and `ofPolyline`
+- `ofVbo` and `ofPolyline`
 - 3D drawing, cameras and lights
 - Sound, video, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)
