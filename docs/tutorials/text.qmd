@@ -9,8 +9,11 @@ sys.path.insert(0, "..")
 from _render import show
 ```
 
-Kiln ships a tiny pixel font so you can label a sketch without loading anything.
-Every character is an 8 by 8 grid of dots, drawn in the current colour.
+Kiln has two kinds of text. A tiny pixel font labels a sketch without loading anything:
+every character is an 8 by 8 grid of dots. For text that should look good, a title, a
+caption, a poster, `TrueTypeFont` draws smooth letters from a real font, and Kiln ships
+one, [Inter](https://rsms.me/inter/). Both draw in the current colour. The pixel font
+comes first; [TrueType fonts](#truetype-fonts) are further down.
 
 ## Hello, world
 
@@ -151,4 +154,142 @@ def draw():
     kiln.draw_bitmap_string_highlight("made with kiln", 230, 275, kiln.Color(30, 30, 50), kiln.Color(245, 235, 215))
 
 show(draw)
+```
+
+## TrueType fonts
+
+`kiln.TrueTypeFont(name, size)` loads a font at a size in points. Kiln bundles Inter in
+three weights, `"Inter"`, `"Inter Medium"` and `"Inter SemiBold"`; any other name is the
+path to a `.ttf` or `.otf` file of your own. Make a font once, outside `draw` (or in
+`setup`), then call `draw_string(text, x, y)` as often as you like. As with the pixel
+font, y is the baseline.
+
+```{python}
+import kiln
+
+title = kiln.TrueTypeFont("Inter SemiBold", 40)
+body = kiln.TrueTypeFont("Inter", 16)
+
+def draw():
+    kiln.background(20, 20, 25)
+    kiln.set_color(255, 122, 69)
+    title.draw_string("Hello, Kiln!", 40, 120)
+    kiln.set_color(230)
+    body.draw_string("Smooth letters, in any colour.", 42, 160)
+
+show(draw, pixel_ratio=2)
+```
+
+This picture is rendered at twice the pixels, like a Retina screen, and the letters stay
+sharp: Kiln draws the glyphs for the screen's pixel density and puts each one on whole
+pixels.
+
+## Measuring text
+
+`string_width(text)` is how far the text advances, so `(width - string_width(text)) / 2`
+centres it. `string_bounding_box(text, x, y)` returns the box around the ink as a
+`kiln.Rectangle` with `x`, `y`, `width` and `height`, handy for a label's background.
+
+```{python}
+import kiln
+
+font = kiln.TrueTypeFont("Inter Medium", 32)
+
+def draw():
+    kiln.background(245, 240, 230)
+    text = "Centred"
+    x = (kiln.get_width() - font.string_width(text)) / 2
+    y = 160
+    box = font.string_bounding_box(text, x, y)
+    kiln.set_color(255, 122, 69, 70)
+    kiln.draw_rect_rounded(box.x - 10, box.y - 10, box.width + 20, box.height + 20, 8)
+    kiln.set_color(255, 122, 69)
+    kiln.draw_line(0, y, kiln.get_width(), y)  # the baseline
+    kiln.set_color(30, 30, 40)
+    font.draw_string(text, x, y)
+
+show(draw, pixel_ratio=2)
+```
+
+## Weights and lines
+
+Each weight is its own font. A newline starts the next line `line_height` points
+below; set `line_height` to open the lines up or pack them tight.
+
+```{python}
+import kiln
+
+weights = [kiln.TrueTypeFont(name, 24) for name in ("Inter", "Inter Medium", "Inter SemiBold")]
+note = kiln.TrueTypeFont("Inter", 13)
+note.line_height = 22
+
+def draw():
+    kiln.background(20, 20, 25)
+    kiln.set_color(255)
+    for i, (font, name) in enumerate(zip(weights, ("Regular", "Medium", "SemiBold"))):
+        font.draw_string(name, 40, 100 + 44 * i)
+    kiln.set_color(170)
+    note.draw_string("A newline starts\nthe next line,\nline_height below.", 230, 100)
+
+show(draw, pixel_ratio=2)
+```
+
+## Text that turns
+
+Text follows the transform like any shape. Turned or scaled, it is smoothly filtered
+instead of snapped to pixels. All the text of one font drawn in a row costs a single draw
+call, so a thousand labels are as cheap as one.
+
+```{python}
+import kiln
+
+font = kiln.TrueTypeFont("Inter SemiBold", 22)
+
+def draw():
+    kiln.background(20, 20, 25)
+    kiln.translate(200, 150)
+    for i in range(12):
+        kiln.set_color(kiln.Color.from_hsb(i * 18, 170, 255))
+        font.draw_string("kiln", 36, 8)
+        kiln.rotate_deg(30)
+
+show(draw, pixel_ratio=2)
+```
+
+## Try this: a type ring
+
+Measure each character with `string_width`, and walk around a circle: turn, step out,
+stand the letter up, draw it centred. A big word sits in the middle, centred with its
+bounding box.
+
+```{python}
+import math
+
+import kiln
+
+word = kiln.TrueTypeFont("Inter SemiBold", 64)
+small = kiln.TrueTypeFont("Inter Medium", 15)
+ring = "shape ideas in code  •  fire them into art  •  " * 2
+
+def draw():
+    kiln.background(14, 14, 20)
+    kiln.translate(200, 150)
+    radius = 112
+    spread = 2 * math.pi * radius / small.string_width(ring)  # stretch the line around
+    pen = 0.0
+    for i, ch in enumerate(ring):
+        w = small.string_width(ch)
+        kiln.push_matrix()
+        kiln.rotate_rad((pen + w / 2) * spread / radius - math.pi / 2)
+        kiln.translate(radius, 0)
+        kiln.rotate_deg(90)
+        kiln.set_color(kiln.Color.from_hsb(10 + 30 * math.sin(i / 6), 170, 255))
+        small.draw_string(ch, -w / 2, 0)
+        kiln.pop_matrix()
+        pen += w
+    box = word.string_bounding_box("kiln", 0, 0)
+    kiln.set_color(255)
+    word.draw_string("kiln", -box.x - box.width / 2, -box.y - box.height / 2)
+
+show(draw, pixel_ratio=2)
 ```

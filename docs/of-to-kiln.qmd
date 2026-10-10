@@ -193,6 +193,21 @@ Kiln name in full; it is generated from the docstrings.
 | `ofDrawBitmapString` | `kiln.draw_bitmap_string` | Takes an optional `scale`. |
 | `ofDrawBitmapStringHighlight` | `kiln.draw_bitmap_string_highlight` | Takes an optional `scale`. |
 
+### TrueType text
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofTrueTypeFont` | `kiln.TrueTypeFont` | `TrueTypeFont("Inter", 14)` loads; Inter (Regular, Medium, SemiBold) is bundled. |
+| `ofTrueTypeFont::load` | `kiln.TrueTypeFont` | The constructor loads: `TrueTypeFont(name_or_path, size)`. There is no `load` method (see Behaviour differences). |
+| `ofTrueTypeFont::drawString` | `kiln.TrueTypeFont.draw_string` | y is the baseline. Strings of one font drawn in a row are one draw call. |
+| `ofTrueTypeFont::stringWidth` | `kiln.TrueTypeFont.string_width` | The advance width (Pillow's `getlength`), not the ink's. |
+| `ofTrueTypeFont::getStringBoundingBox` | `kiln.TrueTypeFont.string_bounding_box` | Returns a `kiln.Rectangle`. |
+| `ofTrueTypeFont::getLineHeight`, `ofTrueTypeFont::setLineHeight` | `kiln.TrueTypeFont.line_height` | An attribute: read it or set it. |
+| `ofTrueTypeFont::getAscenderHeight` | `kiln.TrueTypeFont.ascender_height` | An attribute, in points. |
+| `ofTrueTypeFont::getDescenderHeight` | `kiln.TrueTypeFont.descender_height` | An attribute, negative as in oF. |
+| `ofTrueTypeFont::getSize` | `kiln.TrueTypeFont.size` | An attribute, in points. |
+| `ofRectangle` | `kiln.Rectangle` | A named tuple `(x, y, width, height)`; none of oF's methods yet. |
+
 ### Shapes: begin, vertices, end
 
 | oF | Kiln | Notes |
@@ -669,6 +684,24 @@ uses that.
 - **Characters above 127 draw as `?`**, where oF skips them.
 - Text follows the current matrix, as oF's default bitmap mode does. It is crisp at
   integer scales on an untransformed matrix and jagged when rotated or scaled by a fraction.
+- **`TrueTypeFont` loads in its constructor**, `TrueTypeFont("Inter", 14)`, where oF
+  declares an `ofTrueTypeFont` and calls `load`: one way to make a font, and it is never
+  half-made. Metrics need no window, so a font can be made at import time; the glyphs are
+  rasterized on its first draw.
+- **Fonts by name are Kiln's bundled ones.** `"Inter"`, `"Inter Medium"` and `"Inter
+  SemiBold"` ship with Kiln, so sketches render the same on every machine; any other
+  string is a file path. oF looks in `bin/data` and loads system fonts by name.
+- **Sizes are points and the pixel ratio is automatic.** oF's `dpi` and
+  `setGlobalDpi` are gone: glyphs are rasterized at the window's pixel ratio (again when
+  it changes, and at one pixel per unit in an Fbo), so text is crisp at 1x and 2x.
+- **Glyphs are unhinted.** They are drawn at four times their size and averaged down,
+  the shape of the true outline as on macOS, where oF's FreeType hints them. On an
+  untransformed matrix each glyph still lands on whole device pixels.
+- **`string_width` is the advance width**, where the next character would go (kerning
+  included), not the ink's width; `string_bounding_box` gives the ink. A tab advances by
+  four spaces and characters outside the font's set (printable ASCII and
+  `° · × – — • … −`) draw as `?`. There are no `full_character_set`, contours or
+  `getStringMesh` yet.
 
 ### Colour and maths
 
@@ -810,7 +843,6 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
-- `ofTrueTypeFont` (text uses the bitmap font only)
 - `ofPolyline`
 - 3D drawing, cameras and lights
 - Sound, video, addons and touch events
