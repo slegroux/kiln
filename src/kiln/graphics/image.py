@@ -82,7 +82,9 @@ def save_screen(path: str | PathLike) -> bool:
 
     Draws made so far this frame are rendered first. The file has the
     framebuffer's pixels, so at a pixel ratio of 2 it is twice the window's
-    size in points. The format comes from the extension.
+    size in points. Inside ``Fbo.begin``/``end`` it saves the Fbo instead
+    (its pixels, float values clipped to 0-1). The format comes from the
+    extension.
 
     Args:
         path: The file to write, e.g. ``"frame.png"``.
@@ -94,6 +96,9 @@ def save_screen(path: str | PathLike) -> bool:
         RuntimeError: No App is running.
     """
     r = _state.renderer
+    fbo = r.current_target
+    if fbo is not None:
+        return _save_pixels(path, fbo.read_to_pixels(), "save_screen()")
     r.flush()
     return _save_pixels(path, r.read_pixels(), "save_screen()")
 
@@ -268,6 +273,10 @@ class Image:
         back at ``(x, y, w, h)`` therefore covers what was grabbed, at any pixel
         ratio. The rectangle is clipped to the window.
 
+        Inside ``Fbo.begin``/``end`` it grabs from the Fbo instead, in the
+        Fbo's units (one per pixel), so the image is exactly ``w`` x ``h``;
+        a float Fbo makes a float image.
+
         Args:
             x: Left edge in points.
             y: Top edge in points.
@@ -275,7 +284,7 @@ class Image:
             h: Height in points.
 
         Raises:
-            ValueError: The rectangle is empty or outside the window.
+            ValueError: The rectangle is empty or outside the window (or Fbo).
             RuntimeError: No App is running.
         """
         self.set_from_pixels(_state.renderer.read_region(x, y, w, h))

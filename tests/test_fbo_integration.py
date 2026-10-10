@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
@@ -297,6 +298,73 @@ def test_sampler_changes_build_no_pipeline_after_the_first_frame():
 
     _, app = render(draw, setup, frames=5)
     assert app.counts[1:] == [app.counts[1]] * 4
+
+
+# --- Readback inside an Fbo --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("ratio", [1, 2])
+def test_grab_screen_inside_an_fbo_grabs_the_fbo_in_its_pixels(ratio):
+    def setup(app):
+        app.fbo = kiln.Fbo(32, 32)
+        app.whole, app.part, app.window = kiln.Image(), kiln.Image(), kiln.Image()
+
+    def draw(app):
+        fill_quadrants(app.fbo)
+        kiln.set_color(80, 90, 100)
+        kiln.draw_rectangle(0, 0, 64, 64)  # the window differs from the Fbo everywhere
+        with app.fbo:
+            app.whole.grab_screen(0, 0, 32, 32)
+            app.part.grab_screen(16, 0, 16, 16)
+        app.window.grab_screen(0, 0, 16, 16)
+        app.read = app.fbo.read_to_pixels()
+
+    _, app = render(draw, setup, pixel_ratio=ratio)
+    np.testing.assert_array_equal(app.whole.get_pixels(), app.read)
+    part = app.part.get_pixels()
+    assert part.shape == (16, 16, 4) and (part == GREEN).all()
+    # Outside the Fbo, the grab is the window again, in its pixels.
+    window = app.window.get_pixels()
+    assert window.shape == (16 * ratio, 16 * ratio, 4) and (window == (80, 90, 100, 255)).all()
+
+
+def test_grab_screen_inside_a_float_fbo_makes_a_float_image():
+    def draw(app):
+        fbo = kiln.Fbo(8, 8, kiln.TextureFormat.RGBA32F)
+        fbo.get_texture().load_data(np.full((8, 8, 4), 2.5, np.float32))
+        image = kiln.Image()
+        with fbo:
+            image.grab_screen(0, 0, 4, 4)
+        app.pixels = image.get_pixels()
+
+    _, app = render(draw)
+    assert app.pixels.dtype == np.float32 and app.pixels.shape == (4, 4, 4)
+    np.testing.assert_allclose(app.pixels, 2.5)
+
+
+def test_grab_screen_inside_an_fbo_outside_it_raises():
+    def draw(app):
+        fbo = kiln.Fbo(8, 8)
+        with fbo, pytest.raises(ValueError, match="outside the Fbo"):
+            kiln.Image().grab_screen(10, 10, 4, 4)
+
+    render(draw)
+
+
+def test_save_screen_inside_an_fbo_saves_the_fbo(tmp_path):
+    def draw(app):
+        fbo = kiln.Fbo(20, 12)
+        fill_quadrants(fbo)
+        with fbo:
+            app.ok = kiln.save_screen(tmp_path / "fbo.png")
+        app.ok_window = kiln.save_screen(tmp_path / "window.png")
+        app.read = fbo.read_to_pixels()
+
+    _, app = render(draw, size=(40, 40))
+    assert app.ok and app.ok_window
+    saved = np.asarray(PILImage.open(tmp_path / "fbo.png"))
+    np.testing.assert_array_equal(saved, app.read)
+    assert PILImage.open(tmp_path / "window.png").size == (40, 40)
 
 
 # --- Ping-pong with a textured mesh -------------------------------------------------------

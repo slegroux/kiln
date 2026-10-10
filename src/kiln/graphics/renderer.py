@@ -1323,33 +1323,42 @@ class Renderer2D:
             )
 
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
-        """Returns a rectangle of the frame drawn so far, in window points.
+        """Returns a rectangle of the current target drawn so far: the window, or the Fbo begun.
 
-        Draws made so far are rendered first. The rectangle is clipped to the
-        frame and rounded to whole pixels, so the result has
-        about ``w * pixel_ratio`` by ``h * pixel_ratio`` pixels.
+        Draws made so far are rendered first. The rectangle is in drawing
+        units: window points, or the Fbo's pixels inside ``Fbo.begin``. It is
+        clipped to the target and rounded to whole pixels, so from the window
+        the result has about ``w * pixel_ratio`` by ``h * pixel_ratio`` pixels.
 
         Args:
-            x: Left edge in points.
-            y: Top edge in points.
-            w: Width in points.
-            h: Height in points.
+            x: Left edge.
+            y: Top edge.
+            w: Width.
+            h: Height.
 
         Returns:
-            An (h, w, 4) uint8 RGBA array in pixels, top row first.
+            An (h, w, 4) RGBA array in pixels, top row first: uint8, or float32
+            from a float Fbo.
 
         Raises:
-            ValueError: The rectangle is empty or outside the frame.
+            ValueError: The rectangle is empty or outside the target.
         """
         self.flush()
-        pw, ph = self.pixel_size
-        kx, ky = pw / self.size[0], ph / self.size[1]
+        fbo = self.current_target
+        if fbo is None:
+            image, (pw, ph), where = self.target, self.pixel_size, "window"
+            kx, ky = pw / self.size[0], ph / self.size[1]
+        else:
+            # An Fbo: one unit is one pixel, and the rows are stored bottom first too.
+            image, pw, ph, where = fbo._slot.image, fbo.width, fbo.height, "Fbo"
+            kx = ky = 1.0
         x0, y0 = max(round(x * kx), 0), max(round(y * ky), 0)
         x1, y1 = min(round((x + w) * kx), pw), min(round((y + h) * ky), ph)
         if x1 <= x0 or y1 <= y0:
-            raise ValueError(f"the region ({x}, {y}, {w}, {h}) is empty or outside the window")
-        data = self.target.read(size=(x1 - x0, y1 - y0), offset=(x0, ph - y1))
-        return np.frombuffer(data, dtype=np.uint8).reshape(y1 - y0, x1 - x0, 4)[::-1].copy()
+            raise ValueError(f"the region ({x}, {y}, {w}, {h}) is empty or outside the {where}")
+        data = image.read(size=(x1 - x0, y1 - y0), offset=(x0, ph - y1))
+        dtype = np.float32 if image.format.endswith("float") else np.uint8
+        return np.frombuffer(data, dtype=dtype).reshape(y1 - y0, x1 - x0, 4)[::-1].copy()
 
     def read_pixels(self) -> np.ndarray:
         """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.
