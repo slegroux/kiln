@@ -1,0 +1,205 @@
+---
+title: "Meshes"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show, show_gif
+```
+
+A circle is one number and a rectangle is four, but sometimes you want to say exactly where
+every corner goes. A `kiln.Mesh` is a list of points, optionally with a colour and a picture
+coordinate on each, that Kiln turns into triangles, lines or dots in one call. It works like
+oF's `ofMesh`, and it's the way to draw a warped photo, a ribbon or ten thousand triangles.
+
+## Vertices and colours
+
+Build a mesh a point at a time with `add_vertex` and `add_color`, then `draw()` it. The
+default mode is `TRIANGLES`, three vertices per triangle. Kiln blends the colours smoothly
+across each triangle. Here is a gradient triangle fan: `TRIANGLE_FAN` pins the first vertex
+as a hub and makes a triangle with each pair of neighbours around it.
+
+```{python}
+import math
+import kiln
+
+fan = kiln.Mesh(mode=kiln.PrimitiveMode.TRIANGLE_FAN)
+fan.add_vertex(200, 150)
+fan.add_color(kiln.Color(255))                       # a white hub
+for i in range(25):
+    a = i * math.tau / 24
+    fan.add_vertex(200 + 130 * math.cos(a), 150 + 130 * math.sin(a))
+    fan.add_color(kiln.Color.from_hsb(i * 255 / 24, 200, 255))   # hues around the rim
+
+def draw():
+    kiln.background(20)
+    fan.draw()
+
+show(draw)
+```
+
+Colours are 0-255 like `set_color`, and they multiply the current colour, so
+`set_color(255, 120)` before `draw()` fades the whole mesh.
+
+For bigger meshes, hand over numpy arrays in one call: `Mesh(vertices=..., colors=...,
+indices=..., mode=...)`. `indices` reuse vertices, so a quad is four points and six indices
+instead of six points.
+
+## Primitive modes
+
+The mode decides how the same points are read. Here are the same six points in each mode.
+Lines are `set_line_width` points wide, whatever the transform, and points are round dots
+that wide.
+
+```{python}
+import numpy as np
+
+pts = np.array([(0, 40), (20, 0), (40, 40), (60, 0), (80, 40), (100, 0)], float)
+modes = list(kiln.PrimitiveMode)
+palette = [kiln.Color.from_hsb(i * 36, 160, 255) for i in range(7)]
+
+def draw():
+    kiln.background(20)
+    kiln.set_line_width(6)
+    for i, mode in enumerate(modes):
+        col, row = i % 4, i // 4
+        kiln.push_matrix()
+        kiln.translate(20 + col * 125, 40 + row * 110)
+        kiln.set_color(palette[i])
+        kiln.Mesh(vertices=pts * 0.9, mode=mode).draw()
+        kiln.pop_matrix()
+        kiln.set_color(200)
+        kiln.draw_bitmap_string(mode.name.lower(), 20 + col * 125, 120 + row * 110)
+
+show(draw, size=(520, 260))
+```
+
+## A picture on a warped grid
+
+Bind a texture and a mesh's `tex_coords` pick which part of the picture each vertex shows.
+They are normalised: (0, 0) is the top-left corner of the picture and (1, 1) the
+bottom-right, whatever its size. `with image:` binds the image for the block, or call
+`bind()` and `unbind()` yourself.
+
+Here is the Haeckel plate on a grid. The vertices stay put and a flowing field of noise
+slides the picture coordinates, so the jellyfish seem to swim in moving water.
+
+```{python}
+import pathlib
+plate_path = pathlib.Path("../assets/images/haeckel-discomedusae.jpg")
+
+COLS, ROWS = 24, 34
+gx, gy = np.meshgrid(np.linspace(0, 1, COLS + 1), np.linspace(0, 1, ROWS + 1))
+uv0 = np.stack((gx.ravel(), gy.ravel()), 1)           # where each vertex looks, at rest
+corner = np.arange((COLS + 1) * (ROWS + 1)).reshape(ROWS + 1, COLS + 1)
+a, b, c, d = corner[:-1, :-1], corner[:-1, 1:], corner[1:, 1:], corner[1:, :-1]
+indices = np.stack((a, b, c, a, c, d), -1)             # two triangles per cell
+
+class Water(kiln.App):
+    def setup(self):
+        self.plate = kiln.Image(plate_path)
+        self.mesh = kiln.Mesh(vertices=uv0 * (280, 400) + (60, 30), tex_coords=uv0, indices=indices)
+
+    def draw(self):
+        kiln.background(24, 22, 28)
+        t = kiln.get_frame_num() * 0.03
+        edge = np.sin(np.pi * uv0) ** 0.5               # 0 on the border, so the frame holds still
+        flow = np.stack((kiln.noise(uv0[:, 0] * 3, uv0[:, 1] * 4 + t, 7.0),
+                         kiln.noise(uv0[:, 0] * 3 + 5, uv0[:, 1] * 4, t)), 1) - 0.5
+        self.mesh.set_tex_coords(uv0 + flow * 0.22 * edge[:, :1] * edge[:, 1:])
+        with self.plate:
+            self.mesh.draw()
+
+show_gif(Water(), frames=60, size=(400, 460))
+```
+
+Texture coordinates are plain data, so you can animate them (as above), the vertices, or both.
+Use `get_vertices()` to edit positions in place.
+
+## A generative ribbon
+
+A `TRIANGLE_STRIP` makes a triangle from each vertex and the two before it, so alternating
+left and right edge points of a path give a ribbon. Give each point a colour and the ribbon
+shades along its length.
+
+```{python}
+def ribbon(seed, y0, hue):
+    mesh = kiln.Mesh(mode=kiln.PrimitiveMode.TRIANGLE_STRIP)
+    for i in range(80):
+        x = 10 + i * 5
+        y = y0 + 70 * (kiln.noise(i * 0.05, seed) - 0.5)
+        width = 4 + 26 * kiln.noise(i * 0.04, seed + 10)
+        c = kiln.Color.from_hsb((hue + i * 1.2) % 255, 190, 255)
+        c.a = 230
+        mesh.add_vertex(x, y - width)
+        mesh.add_color(c)
+        mesh.add_vertex(x, y + width)
+        mesh.add_color(c)
+    return mesh
+
+ribbons = [ribbon(s * 3.7, 70 + s * 80, s * 70) for s in range(3)]
+
+def draw():
+    kiln.background(18, 18, 26)
+    for r in ribbons:
+        r.draw()
+
+show(draw, size=(420, 300))
+```
+
+## The wireframe view
+
+`draw_wireframe()` strokes each triangle edge once, `set_line_width` points wide. It's a
+good way to see what you built, or a style of its own. Here the plate's grid wobbles
+with its wireframe drawn on top.
+
+```{python}
+class Both(Water):
+    def draw(self):
+        kiln.background(24, 22, 28)
+        t = kiln.get_frame_num() * 0.03
+        wobble = np.stack((np.sin(uv0[:, 1] * 9 + t * 3), np.cos(uv0[:, 0] * 7 + t * 2)), 1) * 8
+        self.mesh.set_vertices(uv0 * (280, 400) + (60, 30) + wobble)
+        with self.plate:
+            self.mesh.draw()
+        kiln.set_line_width(1)
+        kiln.set_color(255, 255, 255, 70)
+        self.mesh.draw_wireframe()
+
+show(Both(), frames=20, size=(400, 460))
+```
+
+## Try this
+
+Draw the plate onto a ribbon: give a triangle strip texture coordinates that run along the
+picture, and let the path wander on noise. Because the mesh is cleared and rebuilt every
+frame, the ribbon moves in time. Try giving it vertex colours, a `set_color` tint, or a
+wireframe pass of its own.
+
+```{python}
+class Stream(kiln.App):
+    def setup(self):
+        self.plate = kiln.Image(plate_path)
+        self.mesh = kiln.Mesh(mode=kiln.PrimitiveMode.TRIANGLE_STRIP)
+
+    def draw(self):
+        kiln.background(14, 16, 24)
+        t = kiln.get_frame_num() * 0.02
+        m = self.mesh
+        m.clear()
+        for i in range(100):
+            f = i / 99
+            x = 20 + f * 360
+            y = 150 + 80 * (kiln.noise(f * 2.2, t) - 0.5) * 2
+            w = 20 + 45 * kiln.noise(f * 3, 9 + t)
+            m.add_vertex(x, y - w)
+            m.add_tex_coord(f, 0.1 + 0.3 * f)
+            m.add_vertex(x, y + w)
+            m.add_tex_coord(f, 0.5 + 0.3 * f)
+        with self.plate:
+            m.draw()
+
+show_gif(Stream(), frames=60, size=(400, 300))
+```

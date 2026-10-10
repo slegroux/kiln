@@ -353,7 +353,23 @@ Kiln name in full; it is generated from the docstrings.
 | `ofTexture::setAnchorPercent` | `kiln.Texture.set_anchor_percent` | |
 | `ofTexture::setAnchorPoint` | `kiln.Texture.set_anchor_point` | |
 | `ofTexture::resetAnchor` | `kiln.Texture.reset_anchor` | |
+| `ofTexture::bind`, `ofTexture::unbind` | `kiln.Texture.bind`, `kiln.Texture.unbind` | Make `Mesh.draw` sample the texture. Also `with texture:`. Texture coordinates are normalised (see Behaviour differences). |
+| `ofImage::bind`, `ofImage::unbind` | `kiln.Image.bind`, `kiln.Image.unbind` | As for `Texture`; also `with image:`. |
 | `GL_RGBA8`, `GL_RGBA16F`, `GL_RGBA32F` | `kiln.TextureFormat` | `RGBA8`, `RGBA16F`, `RGBA32F`, with the GL values. `RGBA16F` is stored as 32-bit floats for now (a zengl 2.7.3 bug). |
+
+### Meshes
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofMesh` | `kiln.Mesh` | `Mesh(vertices=, colors=, tex_coords=, indices=, mode=)` builds one from numpy arrays in a single call. 2D for now: z is stored, never used. |
+| `ofPrimitiveMode` | `kiln.PrimitiveMode` | `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, `LINES`, `LINE_STRIP`, `LINE_LOOP`, `POINTS`, with oF's values. The adjacency and patch modes are not supported. |
+| `ofMesh::addVertex`, `addColor`, `addTexCoord`, `addIndex` | `kiln.Mesh.add_vertex`, `kiln.Mesh.add_color`, `kiln.Mesh.add_tex_coord`, `kiln.Mesh.add_index` | `add_color` takes a `Color` or an (r, g, b[, a]) tuple, 0-255. |
+| `ofMesh::addVertices`, `addColors`, `addTexCoords`, `addIndices` | `kiln.Mesh.add_vertices`, `kiln.Mesh.add_colors`, `kiln.Mesh.add_tex_coords`, `kiln.Mesh.add_indices` | Take numpy arrays. |
+| `ofMesh::getVertices`, `getColors`, `getTexCoords`, `getIndices` | `kiln.Mesh.get_vertices`, `kiln.Mesh.get_colors`, `kiln.Mesh.get_tex_coords`, `kiln.Mesh.get_indices` | Return numpy arrays: (n, 3), (n, 4) in 0-255, (n, 2), flat. |
+| (no oF equivalent) | `kiln.Mesh.set_vertices`, `kiln.Mesh.set_colors`, `kiln.Mesh.set_tex_coords`, `kiln.Mesh.set_indices` | Replace the data from numpy; oF clears and re-adds. |
+| `ofMesh::getNumVertices`, `getNumIndices`, `hasColors`, `hasTexCoords`, `hasIndices`, `clear` | `kiln.Mesh.get_num_vertices`, `kiln.Mesh.get_num_indices`, `kiln.Mesh.has_colors`, `kiln.Mesh.has_tex_coords`, `kiln.Mesh.has_indices`, `kiln.Mesh.clear` | |
+| `ofMesh::draw` | `kiln.Mesh.draw` | Always filled; `no_fill()` does not make it a wireframe. |
+| `ofMesh::drawWireframe` | `kiln.Mesh.draw_wireframe` | Strokes each triangle edge once, `set_line_width` points wide. |
 
 ### Kiln-only names
 
@@ -413,6 +429,24 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   four numbers), and are not clamped.
 - **Scalars only.** Draw functions take numbers, not `glm::vec`, `ofPoint` or
   `ofRectangle`. Rounded corners have their own function (`draw_rect_rounded_corners`).
+
+### Meshes and textures
+
+- **Mesh colours multiply the current colour.** oF's default shader uses a mesh's vertex
+  colours instead of the `ofSetColor` colour. In Kiln `set_color(255, 128)` fades a
+  coloured mesh, and a mesh without colours takes the current colour. It is one rule for
+  every shape, and a coloured mesh can be tinted or faded without editing its data.
+- **Texture coordinates are normalised.** (0, 0) is the texture's top-left and (1, 1) its
+  bottom-right, whatever its size. oF's default rectangle textures take pixel
+  coordinates, but its programmable renderer uses normalised ones, and a mesh then
+  works with any size of image.
+- **`with texture:` / `with image:`** bind and unbind for you, next to `bind()` and
+  `unbind()`. An exception can't leave a texture bound.
+- **Mesh construction from numpy.** `Mesh(vertices=..., colors=..., indices=...)` builds a
+  mesh in one call; oF needs a call per vertex or a vector copy.
+- **Mesh triangles are not anti-aliased** (oF relies on MSAA). Lines and points are, and
+  keep their width and size under any transform. Coloured line modes have no mitred
+  joins, and `POINTS` are round dots as wide as `set_line_width` (oF's `glPointSize`).
 
 ### Text
 

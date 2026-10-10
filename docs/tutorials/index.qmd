@@ -77,6 +77,7 @@ show(draw, size=(620, 300))
 | [Color](color.qmd) | `kiln.Color`, HSB, hex, named colours and gradients. |
 | [Transforms](transforms.qmd) | Translate, rotate and scale; `push_matrix` and `push_style`; orbits and fractal trees. |
 | [Custom shapes](custom-shapes.qmd) | Polygons, stars, holes, curves and beziers with `begin_shape`. |
+| [Meshes](meshes.qmd) | Vertices, colours and primitive modes; textured, warped images; generative ribbons and wireframes. |
 | [Blending and trails](blending.qmd) | Additive light, multiply, screen, and fading trails with `set_background_auto(False)`. |
 | [Noise and randomness](noise-and-randomness.qmd) | Random scatter, simplex noise fields and animated flow. |
 | [Interaction](interaction.qmd) | Mouse, keyboard, scrolling and dropped files, shown with scripted input. |
