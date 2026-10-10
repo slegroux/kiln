@@ -2,7 +2,8 @@ project:
   type: website
   resources:
     - assets/brand/*.svg
-    - tutorials/media/*.wav
+    - tutorials/media/*.mp3
+    - tutorials/media/*.flac
     - tutorials/media/*.png
     - tutorials/media/*.gif
   output-dir: _site

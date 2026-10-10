@@ -100,18 +100,24 @@ class Instrument:
         """Starts a note. Equivalent to STK's Instrmnt::noteOn.
 
         Args:
-            freq: Pitch in Hz, above 0.
+            freq: Pitch in Hz, above 0. Pitches above half the sample rate (the
+                highest the stream can play) are clamped to it.
             velocity: Loudness, 0 to 1 (clamped).
 
         Raises:
-            ValueError: ``freq`` is not a positive, finite number.
+            ValueError: ``freq`` is not a positive, finite number, or ``velocity``
+                is not finite.
         """
         freq = float(freq)
         if not (math.isfinite(freq) and freq > 0.0):
             raise ValueError(f"freq must be a positive number of Hz, got {freq}")
-        velocity = min(max(float(velocity), 0.0), 1.0)
+        velocity = float(velocity)
+        if not math.isfinite(velocity):
+            raise ValueError(f"velocity must be a finite number, 0 to 1, got {velocity}")
+        velocity = min(max(velocity, 0.0), 1.0)
         block = _shared.block
-        block[_shared.param(self._slot, P_FREQ)] = freq
+        nyquist = 0.5 * block[_shared.H_SR]
+        block[_shared.param(self._slot, P_FREQ)] = min(freq, nyquist)
         block[_shared.param(self._slot, P_VELOCITY)] = velocity
         block[_shared.param(self._slot, P_GATE)] = 1.0
         block[_shared.param(self._slot, P_NOTE_SEQ)] = _shared.publish()

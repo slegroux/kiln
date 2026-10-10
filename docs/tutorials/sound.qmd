@@ -112,8 +112,9 @@ straight from the mouse, never clicks. `volume` is a control too, from 0 to 1.
 
 ## Note on, note off
 
-`note_on` opens a gate and `note_off` closes it. The sound fades in over 5 ms and
-fades out over about 30 ms when the gate closes, so notes start and stop cleanly.
+`note_on` opens a gate and `note_off` closes it. The sound fades in over 5 ms and,
+when the gate closes, fades out in about a fifth of a second, so notes start and stop
+cleanly.
 Short gates make a rhythm:
 
 ```{python}
