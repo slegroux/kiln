@@ -1976,7 +1976,8 @@ class Renderer2D:
         stack = self.target_stack
         if not stack or stack[-1][0] is not fbo:
             raise RuntimeError(
-                "Fbo.end() without a matching begin(): end the Fbo begun last first"
+                "Fbo.end() must end the Fbo begun last: end the Fbos in the reverse order "
+                "of their begin()"
                 if stack
                 else "Fbo.end() without a matching begin()"
             )

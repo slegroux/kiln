@@ -60,7 +60,22 @@ path = "src/kiln/__init__.py"
 packages = ["src/kiln"]
 
 [tool.hatch.build.targets.sdist]
-exclude = ["docs/_freeze", "docs/_site", "docs/.quarto", "docs/reference", "bench", ".omc"]
+# The docs' rendered output, videos and site assets stay in the repository; the sdist keeps
+# their sources and the one picture the examples load (docs/assets/images).
+exclude = [
+    "docs/_freeze",
+    "docs/_site",
+    "docs/.quarto",
+    "docs/reference",
+    "docs/media",
+    "docs/tutorials/media",
+    "docs/assets/brand",
+    "docs/assets/logo",
+    "docs/assets/models",
+    "docs/assets/lazy-video.html",
+    "bench",
+    ".omc",
+]
 
 [tool.ruff]
 line-length = 100

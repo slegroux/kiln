@@ -72,6 +72,24 @@ def test_the_real_clock_returns_after_the_block(render_module):
     assert _state.finish_frame.__module__ == "kiln._state"
 
 
+def test_the_pinned_clock_restores_the_clock_state_on_exit(render_module):
+    # Set by a pinned run (frame n at n / fps), so restored after the block (L9).
+    names = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
+    kiln.testing.render_frames(Clocked(), frames=2, size=(80, 60))  # a real run's values
+    before = {name: getattr(_state, name) for name in names}
+    with render_module.pinned_clock(20):
+        kiln.testing.render_frames(Clocked(), frames=6, size=(80, 60))
+    assert {name: getattr(_state, name) for name in names} == before
+    with pytest.raises(ValueError), render_module.pinned_clock(20):
+        _state.frame_rate = 1.0
+        raise ValueError  # restored on an error too
+    assert _state.frame_rate == before["frame_rate"]
+
+
+def test_render_has_no_show_gif_alias_left(render_module):
+    assert not hasattr(render_module, "show_gif")
+
+
 def test_show_video_writes_the_same_h264_file_every_time(render_module, tmp_path, monkeypatch):
     monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
 

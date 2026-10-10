@@ -250,8 +250,9 @@ def test_end_must_match_the_last_begin():
             app.a.end()
         app.a.begin()
         app.b.begin()
-        with pytest.raises(RuntimeError, match="begun last"):
+        with pytest.raises(RuntimeError, match=r"^Fbo\.end\(\) must end the Fbo begun last") as out:
             app.a.end()
+        assert "without a matching begin" not in str(out.value)
         app.b.end()
         app.a.end()
 
@@ -473,6 +474,30 @@ def test_release_frees_the_fbo_and_keeps_draws_made_before_it():
     pixels, app = render(draw, make_fbo(8, 8))
     assert app.after == (0, 0, False) and app.again == 4
     assert tuple(pixels[4, 4]) == RED
+
+
+def test_an_unallocated_fbo_warns_naming_the_fbo_draws_nothing_and_reads_empty():
+    # The one rule for Textures and Fbos (L2): drawing or reading one that isn't
+    # allocated warns, naming its class and the call, and does nothing.
+    def draw(app):
+        fbo = kiln.Fbo()
+        with pytest.warns(RuntimeWarning, match=r"^Fbo\.draw\(\): the Fbo is not allocated"):
+            fbo.draw(0, 0, 8, 8)
+        with pytest.warns(RuntimeWarning, match=r"^Fbo\.read_to_pixels\(\): the Fbo is not"):
+            app.read = fbo.read_to_pixels()
+        texture = fbo.get_texture()
+        for call in (lambda: texture.draw(0, 0, 8, 8), texture.bind, texture.read_to_pixels):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                call()
+            assert len(caught) == 1 and str(caught[0].message).startswith("Fbo."), caught
+            assert "Texture" not in str(caught[0].message)
+        with pytest.raises(RuntimeError, match=r"Fbo\.begin\(\): the Fbo is not allocated"):
+            fbo.begin()  # nothing to draw into
+
+    pixels, app = render(draw, size=(8, 8))
+    assert app.read.shape == (0, 0, 4) and app.read.dtype == np.uint8
+    assert pixels[..., :3].max() == 0
 
 
 def test_an_fbo_cannot_be_released_or_reallocated_while_drawn_into():

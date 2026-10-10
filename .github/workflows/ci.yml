@@ -22,8 +22,8 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Python 3.11
         run: uv python install 3.11
-      - name: Install
-        run: uv sync
+      - name: Install (fails if uv.lock is out of date with pyproject.toml)
+        run: uv sync --locked
       - name: Lint
         run: uv run --no-sync ruff check src tests
       - name: Tests (GL tests are marked gpu and run locally only)

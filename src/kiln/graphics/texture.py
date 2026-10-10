@@ -338,7 +338,12 @@ class Texture:
 
         Returns:
             An (h, w, 4) array, top row first: uint8 for ``RGBA8``, float32
-            for the float formats. Empty (0, 0, 4) if the texture isn't allocated.
+            for the float formats. If the texture isn't allocated, a warning
+            and an empty (0, 0, 4) uint8 array, as for drawing it (which
+            warns and draws nothing).
+
+        Raises:
+            RuntimeError: No App is running, or the texture's window has closed.
         """
         r = _state.renderer
         if self._renderer is not r:
@@ -617,16 +622,20 @@ class Texture:
         except RuntimeError:
             pass  # the App has shut down: nothing to restore, and don't mask the original error
 
+    # How messages name the object (an Fbo's texture names the Fbo), and what allocates it.
+    _who, _noun, _allocate = "Texture", "texture", "allocate() or load_data()"
+
     def _unusable(self, call: str, renderer) -> None:
+        """Raises for a closed window or no App; warns for an unallocated texture."""
         if renderer is _state.NOT_RUNNING:
             renderer.ctx  # noqa: B018 (raises the "need a running App" RuntimeError)
         if self._slot is not None:
             raise RuntimeError(
-                f"Texture.{call}(): this texture belongs to a window that has closed; "
-                "create textures in App.setup"
+                f"{self._who}.{call}(): this {self._noun} belongs to a window that has closed; "
+                f"create {self._noun}s in App.setup"
             )
         warnings.warn(
-            f"Texture.{call}(): the texture is not allocated; call allocate() or load_data() first",
+            f"{self._who}.{call}(): the {self._noun} is not allocated; call {self._allocate} first",
             RuntimeWarning,
             stacklevel=3,
         )

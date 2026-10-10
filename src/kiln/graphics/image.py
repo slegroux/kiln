@@ -128,6 +128,11 @@ class Image:
 
     Args:
         path: An image file to load right away, like ``load(path)``.
+
+    Attributes:
+        width: Width in pixels, 0 before loading and after ``release``
+            (read-only; equivalent to ofImage::getWidth).
+        height: Height in pixels, like ``width`` (equivalent to ofImage::getHeight).
     """
 
     def __init__(self, path: str | PathLike | None = None) -> None:
@@ -386,15 +391,41 @@ class Image:
         """Makes ``Mesh.draw`` sample this image. Equivalent to ofImage::bind.
 
         See ``Texture.bind``. ``with image:`` binds, then restores the previous binding.
+        Binding an image that isn't loaded warns and leaves the binding as it was.
         """
+        if self._unloaded("bind"):
+            return
         self.get_texture().bind()
+
+    def _unloaded(self, call: str) -> bool:
+        """Warns, naming the Image, if it holds no pixels; returns whether it does not."""
+        if self._pixels is not None:
+            return False
+        warnings.warn(
+            f"Image.{call}(): the image is not loaded; call load() first",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+        return True
+
+    def release(self) -> None:
+        """Frees the image's pixels and its texture. Equivalent to ofImage::clear.
+
+        Draws of it made earlier in the frame are kept. The texture's GPU
+        image goes back to the pool (see ``Texture.release``). Afterwards the
+        image is empty (``width`` 0, ``is_allocated`` False) until it is
+        loaded or set again.
+        """
+        self._pixels = None
+        self._texture.release()
 
     def unbind(self) -> None:
         """Stops texturing meshes with this image. Equivalent to ofImage::unbind."""
         self._texture.unbind()
 
     def __enter__(self) -> "Image":
-        self.get_texture().__enter__()
+        if not self._unloaded("bind"):
+            self.get_texture().__enter__()
         return self
 
     def __exit__(self, *exc) -> None:

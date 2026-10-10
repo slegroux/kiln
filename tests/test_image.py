@@ -294,6 +294,39 @@ def test_drawing_an_image_that_is_not_loaded_warns_and_draws_nothing():
     assert pixels[..., :3].max() == 0
 
 
+def test_binding_an_image_that_is_not_loaded_warns_naming_the_image():
+    image = kiln.Image()
+
+    def draw(app):
+        with pytest.warns(RuntimeWarning, match=r"^Image\.bind\(\): the image is not loaded"):
+            image.bind()
+
+    render(draw)
+
+
+def test_release_empties_an_image_keeps_earlier_draws_and_it_loads_again():
+    def setup(app):
+        app.image = kiln.Image.from_pixels(solid((255, 0, 0, 255), (8, 8)))
+
+    def draw(app):
+        app.image.draw(0, 0)
+        app.image.release()  # right after drawing: the draw is kept
+        app.after = (app.image.width, app.image.height, app.image.is_allocated())
+        app.empty = app.image.get_pixels().shape
+        app.texture = app.image.get_texture().is_allocated()
+        with pytest.warns(RuntimeWarning, match="not loaded"):
+            app.image.draw(8, 0)
+        app.image.release()  # twice is fine
+        app.image.set_from_pixels(solid((0, 255, 0, 255), (8, 8)))
+        app.image.draw(16, 0)
+
+    pixels, app = render(draw, setup, size=(24, 8))
+    assert app.after == (0, 0, False) and app.empty == (0, 0, 4) and not app.texture
+    assert tuple(pixels[4, 4, :3]) == (255, 0, 0)
+    assert pixels[4, 12, :3].max() == 0
+    assert tuple(pixels[4, 20, :3]) == (0, 255, 0)
+
+
 def test_drawing_an_unallocated_texture_warns_and_draws_nothing():
     texture = kiln.Texture()
     with pytest.warns(RuntimeWarning, match="not allocated"):

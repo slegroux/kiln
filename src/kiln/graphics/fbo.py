@@ -1,5 +1,6 @@
 """Fbo: an offscreen image you draw into and then use as a texture, like oF's ofFbo."""
 
+import warnings
 import weakref
 
 import numpy as np
@@ -41,6 +42,7 @@ class _FboTexture(Texture):
     # Negative: the image is exactly the Fbo, so the sampler clamps or wraps by itself.
     _uv_max = (-1.0, -1.0)
     _mipmaps = False
+    _who, _noun, _allocate = "Fbo", "Fbo", "allocate()"
 
     def __init__(self, fbo) -> None:
         # Not Texture.__init__: every other attribute is the Fbo's (see the properties).
@@ -430,11 +432,20 @@ class Fbo:
             straight alpha (the stored premultiplied colour divided by its
             alpha, as a PNG wants it); float32 for the float formats, the
             stored values as they are (premultiplied where drawn blended),
-            values outside 0-1 kept.
+            values outside 0-1 kept. If the Fbo isn't allocated, a warning
+            and an empty (0, 0, 4) uint8 array, as for a Texture (drawing it
+            warns and draws nothing too).
 
         Raises:
-            RuntimeError: The Fbo is not allocated, or no App is running.
+            RuntimeError: No App is running, or the Fbo's window has closed.
         """
+        if self._slot is None and _state.renderer is not _state.NOT_RUNNING:
+            warnings.warn(
+                "Fbo.read_to_pixels(): the Fbo is not allocated; call allocate() first",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return np.zeros((0, 0, 4), np.uint8)
         self._check_usable("read_to_pixels")
         self._flush_if_used()
         w, h = self.width, self.height

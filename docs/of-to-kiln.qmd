@@ -341,6 +341,7 @@ Kiln name in full; it is generated from the docstrings.
 | `ofImage::getWidth`, `ofImage::getHeight` | `kiln.Image.width`, `kiln.Image.height` | Properties. |
 | `ofImage::getTexture` | `kiln.Image.get_texture` | |
 | `ofImage::isAllocated` | `kiln.Image.is_allocated` | |
+| `ofImage::clear` | `kiln.Image.release` | Frees the pixels and the texture (named like `Texture.release` and `Fbo.release`). Draws made earlier in the frame are kept. |
 | `ofImage::setAnchorPercent` | `kiln.Image.set_anchor_percent` | |
 | `ofImage::setAnchorPoint` | `kiln.Image.set_anchor_point` | |
 | `ofImage::resetAnchor` | `kiln.Image.reset_anchor` | |

@@ -63,6 +63,7 @@ def pinned_clock(fps: float):
     ``Material.time`` (a shader's ``kiln_time``) and the frame start are
     ``frame / fps``, whatever the renderer's speed, and frames are not paced
     (``set_frame_rate`` waits for nothing). ``get_frame_rate`` reads ``fps``.
+    On exit, the clock's state is as it was before the block.
     """
 
     def start_run():
@@ -81,7 +82,15 @@ def pinned_clock(fps: float):
         _state.frame_rate = float(fps)
 
     clock = SimpleNamespace(perf_counter=lambda: _state.frame_num / fps)
+    names = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
+    saved = {name: getattr(_state, name) for name in names}
+
+    def restore():
+        for name, value in saved.items():
+            setattr(_state, name, value)
+
     with ExitStack() as stack:
+        stack.callback(restore)
         stack.enter_context(mock.patch.object(_state, "start_run", start_run))
         stack.enter_context(mock.patch.object(_state, "restart_frame_clock", restart_frame_clock))
         stack.enter_context(mock.patch.object(_state, "finish_frame", finish_frame))
@@ -212,8 +221,3 @@ def show_video(
             f'<source src="{video_src}" type="video/mp4"></video>'
         )
     )
-
-
-def show_gif(*args, **kwargs) -> None:
-    """The old name of ``show_video``: the animations are MP4s now."""
-    show_video(*args, **kwargs)
