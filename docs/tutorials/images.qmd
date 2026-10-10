@@ -13,11 +13,12 @@ Shapes take you a long way, but sometimes you want a photo, a hand-drawn texture
 sprite. `kiln.Image` loads a picture from a file and draws it anywhere, at any size, in any
 colour. It works like oF's `ofImage`.
 
-## Making a picture to load
+## A picture to load
 
-Any PNG, JPEG or GIF will do. To keep this page self-contained, we paint two small
-pictures with numpy and save them with Pillow (which Kiln uses to read files): a soft
-white dot that fades to transparent, and a little sunset.
+Any PNG, JPEG or GIF will do. This page uses a plate from Ernst Haeckel's *Kunstformen der
+Natur* (1904), *Discomedusae*: jellyfish drawn in exquisite detail, and in the public domain.
+It ships with these docs, so the page builds without the network. We also paint one tiny
+picture with numpy: a soft white dot that fades to transparent, which makes a perfect sprite.
 
 ```{python}
 import pathlib
@@ -26,64 +27,61 @@ import tempfile
 import numpy as np
 from PIL import Image as PILImage
 
-folder = pathlib.Path(tempfile.mkdtemp())
+plate_path = pathlib.Path("../assets/images/haeckel-discomedusae.jpg")
 
-# A soft dot: white, opaque in the middle, fading to transparent at the edge.
-y, x = np.mgrid[-1:1:64j, -1:1:64j]
-dot = np.zeros((64, 64, 4), np.uint8)
+folder = pathlib.Path(tempfile.mkdtemp())
+y, x = np.mgrid[-1:1:128j, -1:1:128j]
+dot = np.zeros((128, 128, 4), np.uint8)
 dot[..., :3] = 255
 dot[..., 3] = 255 * np.clip(1 - np.hypot(x, y), 0, 1) ** 1.5
 PILImage.fromarray(dot).save(folder / "dot.png")
-
-# A sunset: a sky gradient, a sun and a line of hills.
-y, x = np.mgrid[0:120, 0:160]
-t = (y / 120)[..., None]
-sunset = (1 - t) * [30, 40, 110] + t * [255, 150, 80]
-sunset[np.hypot(x - 110, y - 70) < 22] = [255, 230, 150]
-sunset[y > 88 + 8 * np.sin(x / 13)] = [45, 30, 70]
-PILImage.fromarray(sunset.astype(np.uint8)).save(folder / "sunset.png")
 ```
 
 ## Load and draw
 
 Load an image once, in `setup` (never in `draw`, which runs every frame), then draw it
-with `draw(x, y)`. As with rectangles, (x, y) is the top-left corner, and the image comes
-out pixel for pixel at its own size.
+with `draw(x, y, w, h)`. As with rectangles, (x, y) is the top-left corner.
 
 ```{python}
 import kiln
 
-class Postcard(kiln.App):
+class Plate(kiln.App):
     def setup(self):
-        self.sunset = kiln.Image(folder / "sunset.png")
+        self.plate = kiln.Image(plate_path)
 
     def draw(self):
-        kiln.background(20)
-        self.sunset.draw(20, 20)
-        kiln.draw_bitmap_string(f"{self.sunset.width} x {self.sunset.height}", 20, 160)
+        kiln.background(24, 22, 28)
+        self.plate.draw(20, 10, 195, 280)
+        kiln.set_color(230)
+        kiln.draw_bitmap_string(f"{self.plate.width} x {self.plate.height} pixels", 240, 30)
+        kiln.draw_bitmap_string("Haeckel, Discomedusae (1904)", 240, 50)
 
-show(Postcard())
+show(Plate(), size=(640, 300), pixel_ratio=2)
 ```
 
-## Scale
+The plate is 390 × 560 pixels and we draw it 195 × 280 **points**. This page renders at
+2× density (like a Retina screen), so that's exactly one image pixel per screen pixel, and
+every engraved line stays crisp. `draw(x, y)` without a size draws one image pixel per point.
 
-Give `draw` a width and a height to stretch the image. Transforms work too, so you can
+## Scale and transform
+
+Give `draw` any width and height to stretch the image. Transforms work too, so you can
 `translate`, `rotate_deg` and `scale` pictures like any other shape.
 
 ```{python}
-sunset = kiln.Image(folder / "sunset.png")
+plate = kiln.Image(plate_path)
 
 def draw():
-    kiln.background(20)
-    sunset.draw(10, 10, 80, 60)       # half size
-    sunset.draw(100, 10, 290, 120)    # wide
+    kiln.background(24, 22, 28)
+    plate.draw(10, 10, 98, 140)          # small
+    plate.draw(120, 10, 300, 140)        # stretched wide
     kiln.push_matrix()
-    kiln.translate(250, 220)
-    kiln.rotate_deg(-12)
-    sunset.draw(-80, -60)             # turned around its centre
+    kiln.translate(530, 150)
+    kiln.rotate_deg(-10)
+    plate.draw(-95, -135, 190, 270)      # turned around its centre
     kiln.pop_matrix()
 
-show(draw)
+show(draw, size=(640, 300), pixel_ratio=2)
 ```
 
 An image loaded outside an App, as here, is sent to the GPU the first time it's drawn.
@@ -98,15 +96,14 @@ it see-through. The dot's own transparency blends with what's underneath.
 dot = kiln.Image(folder / "dot.png")
 
 def draw():
-    kiln.background(20)
-    sunset.draw(0, 0, 400, 300)
-    for i, color in enumerate([(255, 255, 255), (255, 90, 90), (90, 200, 255), (255, 220, 90)]):
+    kiln.background(24, 22, 28)
+    for i, color in enumerate([(255, 255, 255), (255, 150, 120), (120, 200, 255), (255, 220, 120)]):
         kiln.set_color(*color)
-        dot.draw(30 + i * 90, 40, 80, 80)
-        kiln.set_color(*color, 128)        # the same tint at half the opacity
-        dot.draw(30 + i * 90, 160, 80, 80)
+        plate.draw(10 + i * 158, 10, 146, 210)
+        kiln.set_color(*color, 110)        # the same tint at under half the opacity
+        dot.draw(43 + i * 158, 225, 70, 70)
 
-show(draw)
+show(draw, size=(640, 300), pixel_ratio=2)
 ```
 
 ## Centring and anchors
@@ -161,33 +158,37 @@ class Sparks(kiln.App):
 show_gif(Sparks(), frames=60)
 ```
 
-## Try this: fireflies at dusk
+## Try this: bioluminescence
 
-The sunset fills the window, and fireflies drift over it on noise paths, each blinking at
-its own pace. Change the tint to cool them down, or draw the sunset at half opacity each
-frame (with `set_background_auto(False)`) for glowing trails.
+Tint the plate deep blue and dim, and it becomes the sea floor; glowing plankton drift
+up over it on noise paths, each pulsing at its own pace. Try a warmer tint, more plankton,
+or `set_background_auto(False)` for luminous trails.
 
 ```{python}
-class Dusk(kiln.App):
+class Abyss(kiln.App):
     def setup(self):
-        self.sunset = kiln.Image(folder / "sunset.png")
+        self.plate = kiln.Image(plate_path)
         self.dot = kiln.Image(folder / "dot.png")
         self.dot.set_anchor_percent(0.5, 0.5)
 
     def draw(self):
-        kiln.set_color(255)
-        self.sunset.draw(0, 0, kiln.get_width(), kiln.get_height())
+        kiln.background(4, 8, 20)
+        kiln.set_color(70, 110, 170)
+        self.plate.draw(0, 0, kiln.get_width(), kiln.get_width() * 560 / 390)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         t = kiln.get_frame_num() / 30  # seconds, at the GIF's 30 fps
-        for i in range(150):
-            x = kiln.noise(i * 0.31, t * 0.15) * 400
-            y = 120 + kiln.noise(i * 0.31 + 50, t * 0.15) * 180
-            glow = max(0.0, kiln.signed_noise(i * 0.7, t * 1.5)) * 255
-            kiln.set_color(255, 240, 140, glow)
-            self.dot.draw(x, y, 24, 24)
-            kiln.set_color(255, 255, 220, glow)
-            self.dot.draw(x, y, 6, 6)
+        for i in range(160):
+            x = kiln.noise(i * 0.31, t * 0.1) * kiln.get_width()
+            y = (kiln.noise(i * 0.31 + 50, 0.0) * 340 - t * (8 + i % 7)) % 320 - 10
+            glow = max(0.0, kiln.signed_noise(i * 0.7, t * 1.2)) * 255
+            kiln.set_color(120, 230, 255, glow)
+            self.dot.draw(x, y, 22, 22)
+            kiln.set_color(230, 255, 255, glow)
+            self.dot.draw(x, y, 5, 5)
         kiln.enable_alpha_blending()
 
-show_gif(Dusk(), frames=90)
+show_gif(Abyss(), frames=90, size=(400, 300))
 ```
+
+*Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public
+domain, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg).*

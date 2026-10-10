@@ -38,12 +38,17 @@ def _png(pixels: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
-def show(app_or_draw_fn, frames: int = 1, size: tuple[int, int] = (400, 300), events=()) -> None:
+def show(
+    app_or_draw_fn, frames: int = 1, size: tuple[int, int] = (400, 300), events=(), pixel_ratio: float = 1.0
+) -> None:
     """Renders an App (or a plain draw function) and displays the last frame as a PNG.
 
-    ``events`` scripts input, as in ``kiln.testing.render_frames``.
+    ``events`` scripts input, as in ``kiln.testing.render_frames``. ``pixel_ratio=2`` renders
+    at Retina density and displays at ``size``, for pages where detail matters (images).
     """
-    pixels = render_frames(_as_app(app_or_draw_fn), frames=frames, size=size, events=events)
+    pixels = render_frames(
+        _as_app(app_or_draw_fn), frames=frames, size=size, events=events, pixel_ratio=pixel_ratio
+    )
     display(Image(data=_png(pixels), format="png", width=size[0]))
 
 
