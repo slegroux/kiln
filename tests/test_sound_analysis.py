@@ -186,6 +186,7 @@ def test_waveform_of_silence_and_bad_sizes():
         kiln.get_waveform(64, "speaker")
 
 
+@pytest.mark.gpu
 def test_audio_reactive_example_draws_the_sound_and_follows_the_mouse():
     import importlib.util
     import sys
