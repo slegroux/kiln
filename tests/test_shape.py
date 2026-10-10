@@ -16,6 +16,8 @@ from kiln.graphics.style import BlendMode, PolyWindingMode
 from kiln.graphics.tessellate import MITER_LIMIT
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 RED = (255, 0, 0)
 BLUE = (0, 0, 255)
 

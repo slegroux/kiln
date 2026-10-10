@@ -5,8 +5,11 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames
+
+pytestmark = pytest.mark.gpu
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 

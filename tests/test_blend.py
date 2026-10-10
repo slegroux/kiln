@@ -9,6 +9,8 @@ from kiln.graphics.renderer import SDF
 from kiln.graphics.style import BlendMode
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 C = (64, 64)  # circle centre in a 128x128 window
 
 
