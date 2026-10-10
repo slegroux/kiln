@@ -300,12 +300,14 @@ VCA_LEVEL = 0.9  # and bends softly toward here
 LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the cutoff
 DC_HZ = 10.0
 # Sounding-voice budget. One analog voice costs about 1/60 of an M3 Pro core (measured
-# 56-74 voices per core), so 40 voices take about two thirds of the audio thread's
-# time, leaving room for the rest of the mix on slower machines. Beyond the budget the
-# quietest released voice (else the oldest held one) fades out over FADE_S.
-SOUNDING_MAX = 40
-SOUNDING_PER_INSTRUMENT = 32
-FADE_S = 0.005
+# 56-74 voices per core on a quiet machine, fewer under load), so 24 voices take about
+# 40% of the audio thread's time, leaving room for the voices that are fading out, the
+# rest of the mix, a busy machine and slower ones. Beyond the budget the quietest
+# released voice (else the oldest held one) fades out over FADE_S, and stops rendering
+# once silent.
+SOUNDING_MAX = 24
+SOUNDING_PER_INSTRUMENT = 16
+FADE_S = 0.002
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 _cache.clear_stale()  # before anything below compiles or loads from the cache
 
@@ -482,6 +484,8 @@ def _render_analog(block, v, n, sr, k_glide):
         logf += k_port * (t_logf - logf)
 
         amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c)
+        if amp == 0.0 and gate == 0.0 and block[s + S_AMP + 1] == env.IDLE:
+            break  # released to silence: the rest of the buffer adds nothing
         fenv = env.adsr(block, s + S_FENV, fa_c, fd_c, fsus, fr_c)
         mod = lfo.lfo(block, s + S_LFO, lfo_inc, lfo_shape, s + S_RNG)
         d1 = osc.drift(block, s + S_DRIFT1, osc.white(block, s + S_RNG), drift_a, drift_scale)

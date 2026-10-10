@@ -283,7 +283,10 @@ def test_the_drain_stays_cheap_in_the_worst_case():
         synth.volume = 0.0
         for k in range(32):
             synth.note_on(100.0 + k)
-    render(0.05)
+    # Allocate all 256 voices with the drain itself: a render would let the sounding-voice
+    # budget fade most of them, and this measures the drain over a full table.
+    clock = sample_time(block)
+    _drain_events(block, clock, clock + BUFFER, 0, 0, EVENT_BUDGET)
     assert int(voices[:, V_ACTIVE].sum()) == 256
     times = []
     for _ in range(5):
