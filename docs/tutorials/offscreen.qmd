@@ -6,8 +6,8 @@ title: "Offscreen drawing"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_gifs, show, show_gif
-compact_gifs("offscreen", fps=30)  # GIFs as light files next to the page
+from _render import compact_video, show, show_video
+compact_video("offscreen", fps=30)  # videos as light files next to the page
 ```
 
 Everything so far has been drawn straight onto the window. A `kiln.Fbo` (a *framebuffer
@@ -101,7 +101,7 @@ class Trails(kiln.App):
         self.write = kiln.Fbo(400, 300)
 
     def draw(self):
-        t = kiln.get_frame_num() / 30  # seconds, at the GIF's 30 fps
+        t = kiln.get_frame_num() / 30  # seconds, at the video's 30 fps
         with self.write:
             kiln.clear(8, 6, 16)
             # Last frame, a bit darker, grown by 3% and turned 2 degrees around the centre.
@@ -121,7 +121,7 @@ class Trails(kiln.App):
         kiln.set_color(255)
         self.read.draw(0, 0)
 
-show_gif(Trails(), frames=90)
+show_video(Trails(), frames=90)
 ```
 
 `kiln.clear` and `kiln.background` inside the block clear the Fbo, not the window, and
@@ -224,7 +224,7 @@ class Heat(kiln.App):
         kiln.set_color(255, 120, 30)  # tint the heat: red first, then orange, then yellow
         self.src.draw(0, 0, 300, 300)
 
-show_gif(Heat(), frames=60, size=(300, 300))
+show_video(Heat(), frames=60, size=(300, 300))
 ```
 
 To check it, run three steps and compare with the same sum in numpy (where the edges are
@@ -308,7 +308,7 @@ class Kaleidoscope(kiln.App):
         self.read.draw(0, 2 * h, w, -h)            # mirrored top-bottom
         self.read.draw(2 * w, 2 * h, -w, -h)       # both
 
-show_gif(Kaleidoscope(), frames=120)
+show_video(Kaleidoscope(), frames=120)
 ```
 
 *Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public

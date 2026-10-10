@@ -6,8 +6,8 @@ title: "Meshes"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_gifs, show, show_gif
-compact_gifs("meshes", fps=30)  # GIFs as light files next to the page
+from _render import compact_video, show, show_video
+compact_video("meshes", fps=30)  # videos as light files next to the page
 ```
 
 A circle is one number and a rectangle is four, but sometimes you want to say exactly where
@@ -113,7 +113,7 @@ class Water(kiln.App):
         with self.plate:
             self.mesh.draw()
 
-show_gif(Water(), frames=60, size=(400, 460), width=280)
+show_video(Water(), frames=60, size=(400, 460), width=280)
 ```
 
 Texture coordinates are plain data, so you can animate them (as above), the vertices, or both.
@@ -304,7 +304,7 @@ class Mandala(kiln.App):
             kiln.pop_matrix()
 
 mandala = Mandala()
-show_gif(mandala, size=(400, 400), width=400)
+show_video(mandala, size=(400, 400), width=400)
 ```
 
 The same sketch with a `Mesh` has to move 800,000 vertices to the GPU every frame, which
@@ -378,7 +378,7 @@ class Glow(Mandala):
             kiln.pop_matrix()
 
 glow = Glow()
-show_gif(glow, size=(400, 400), width=400)
+show_video(glow, size=(400, 400), width=400)
 ```
 
 ```{python}
@@ -605,5 +605,5 @@ class Stream(kiln.App):
         with self.plate:
             m.draw()
 
-show_gif(Stream(), frames=60, size=(400, 300))
+show_video(Stream(), frames=60, size=(400, 300))
 ```

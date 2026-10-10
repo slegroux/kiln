@@ -6,8 +6,8 @@ title: "GPGPU particles"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_gifs, show, show_gif
-compact_gifs("gpgpu", fps=30)
+from _render import compact_video, show, show_video
+compact_video("gpgpu", fps=30)
 ```
 
 A quarter of a million particles, each following its own path through a swirling flow,
@@ -312,7 +312,7 @@ class Fountain(kiln.App):
         with self.sparks:
             self.points.draw()
 
-show_gif(Fountain(), size=(400, 300))
+show_video(Fountain(), size=(400, 300))
 ```
 
 Python does almost nothing here: per frame, two draws and a swap. The GPU does 65,536
@@ -459,7 +459,7 @@ class CurlFlow(kiln.App):
         with self.tonemap:
             self.canvas.draw(0, 0)
 
-show_gif(CurlFlow(), size=(W, H), width=480)
+show_video(CurlFlow(), size=(W, H), width=480)
 ```
 
 On an Apple M3 Pro the step and the draw of a quarter of a million particles take about a

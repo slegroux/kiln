@@ -1,0 +1,96 @@
+"""The docs' render helpers: a clock pinned to the frame number, and animations as MP4s."""
+
+import hashlib
+import importlib.util
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+import kiln
+from kiln import _state
+
+pytestmark = pytest.mark.gpu
+
+DOCS = Path(__file__).resolve().parent.parent / "docs"
+
+
+@pytest.fixture(scope="module")
+def render_module():
+    spec = importlib.util.spec_from_file_location("docs_render", DOCS / "_render.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class Clocked(kiln.App):
+    """Reads every clock in draw, and uses the material's time, which is pinned too."""
+
+    def __init__(self):
+        self.seen = []
+
+    def setup(self):
+        kiln.set_frame_rate(240)  # a real clock would wait for this
+        self.shader = kiln.Shader(
+            "vec4 shade(Material m) { return vec4(fract(m.time * 1.7), m.uv.x, 0.5, 1.0); }"
+        )
+
+    def draw(self):
+        kiln.background(10)
+        self.seen.append(
+            (
+                kiln.get_frame_num(),
+                kiln.get_elapsed_time(),
+                kiln.get_elapsed_time_millis(),
+                _state.frame_start - _state.start_time,
+                kiln.get_frame_rate(),
+            )
+        )
+        with self.shader:
+            kiln.draw_circle(40, 30, 20)
+
+
+def test_the_pinned_clock_follows_the_frame_number(render_module):
+    app = Clocked()
+    started = time.perf_counter()
+    with render_module.pinned_clock(20):
+        kiln.testing.render_frames(app, frames=6, size=(80, 60))
+    assert time.perf_counter() - started < 5  # no pacing
+    for frame, elapsed, millis, frame_start, rate in app.seen:
+        assert elapsed == pytest.approx(frame / 20)
+        assert millis == frame * 50
+        assert frame_start == pytest.approx(frame / 20)
+        assert rate == 20
+    assert [s[0] for s in app.seen] == list(range(6))
+
+
+def test_the_real_clock_returns_after_the_block(render_module):
+    with render_module.pinned_clock(20):
+        pass
+    assert kiln.utils.time is time
+    assert _state.finish_frame.__module__ == "kiln._state"
+
+
+def test_show_video_writes_the_same_h264_file_every_time(render_module, tmp_path, monkeypatch):
+    monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
+
+    def render() -> tuple[str, str]:
+        render_module.compact_video("page", frames=12, fps=10)
+        render_module.show_video(Clocked(), size=(80, 60))
+        video, poster = tmp_path / "media/page-1.mp4", tmp_path / "media/page-1.jpg"
+        return (
+            hashlib.md5(video.read_bytes()).hexdigest(),
+            hashlib.md5(poster.read_bytes()).hexdigest(),
+        )
+
+    first, second = render(), render()
+    assert first == second
+    info = subprocess.run(
+        [render_module.imageio_ffmpeg.get_ffmpeg_exe(), "-hide_banner", "-i", "media/page-1.mp4"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    ).stderr
+    assert "h264" in info and "yuv420p" in info and "80x60" in info and "10 fps" in info
+    assert not list(tmp_path.glob("media/*.gif"))

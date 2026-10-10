@@ -11,8 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../examples")
-from _render import compact_gifs, show, show_gif
-from unittest import mock
+from _render import compact_video, show, show_video
 
 import kiln
 from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease
@@ -29,12 +28,7 @@ def example(filename):
 
 
 SIZE = (1024, 768)
-compact_gifs("gallery", fps=30)  # GIFs as light files next to the page
-
-
-def elapsed_clock():
-    """A 60 fps clock for sketches that animate with get_elapsed_time, so renders repeat."""
-    return mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 60)
+compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
 Eight openFrameworks examples, ported to Kiln. Each one runs with
@@ -77,9 +71,7 @@ events = [
     (4, MouseRelease()),
     (5, MouseMove(700, 150)),
 ]
-# The example animates with get_elapsed_time; a 60 fps clock makes the render repeatable.
-with elapsed_clock():
-    show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=events)
+show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=events)
 ```
 
 ## Blending
@@ -107,7 +99,7 @@ trails. Click to reset, press any key for the debug view of the wind. Source:
 
 ```{python}
 #| echo: false
-show_gif(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZE, fps=30, width=640)
+show_video(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZE, fps=30, width=640)
 ```
 
 ## Image loader
@@ -140,8 +132,7 @@ steps that small, so its dim trails stop fading and stay as a grey haze. Source:
 events = [(0, KeyPress(ord("2")))] + [
     (i, MouseMove(300 + 190 * math.cos(i / 20), 300 + 140 * math.sin(i / 20))) for i in range(300)
 ]
-with elapsed_clock():
-    show(example("06_fbo_trails.py").FboTrailsExample(), frames=300, size=(1030, 680), events=events)
+show(example("06_fbo_trails.py").FboTrailsExample(), frames=300, size=(1030, 680), events=events)
 ```
 
 ## Shader
@@ -155,8 +146,7 @@ dark the picture is. Press `s` to turn the shader off. Source:
 
 ```{python}
 #| echo: false
-with elapsed_clock():
-    show(example("07_shader.py").ShaderExample(), frames=30, size=SIZE, events=[(0, MouseMove(650, 300))])
+show(example("07_shader.py").ShaderExample(), frames=30, size=SIZE, events=[(0, MouseMove(650, 300))])
 ```
 
 ## Vbo
@@ -171,6 +161,5 @@ about 1 ms as a Vbo on an M-series Mac. Source:
 
 ```{python}
 #| echo: false
-with elapsed_clock():
-    show(example("08_vbo.py").VboExample(), frames=90, size=SIZE, events=[(0, KeyPress(ord("v")))])
+show(example("08_vbo.py").VboExample(), frames=90, size=SIZE, events=[(0, KeyPress(ord("v")))])
 ```

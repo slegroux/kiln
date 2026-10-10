@@ -6,8 +6,8 @@ title: "Images"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_gifs, show, show_gif
-compact_gifs("images", fps=30)  # GIFs as light files next to the page
+from _render import compact_video, show, show_video
+compact_video("images", fps=30)  # videos as light files next to the page
 ```
 
 Shapes take you a long way, but sometimes you want a photo, a hand-drawn texture or a
@@ -163,7 +163,7 @@ class Sparks(kiln.App):
     def draw(self):
         kiln.background(10, 10, 25)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        t = kiln.get_frame_num() / 30  # seconds, at the GIF's 30 fps
+        t = kiln.get_frame_num() / 30  # seconds, at the video's 30 fps
         for i in range(1000):
             angle = kiln.noise(i * 0.05, t * 0.2) * 12
             radius = 20 + (i * 0.13 + t * 30) % 140
@@ -172,7 +172,7 @@ class Sparks(kiln.App):
             kiln.set_color(255, 120 + i % 120, 60, 120)
             self.dot.draw(x, y, 14, 14)
 
-show_gif(Sparks(), frames=60, width=300)
+show_video(Sparks(), frames=60, width=300)
 ```
 
 ## Try this: bioluminescence
@@ -193,7 +193,7 @@ class Abyss(kiln.App):
         kiln.set_color(70, 110, 170)
         self.plate.draw(0, 0, kiln.get_width(), kiln.get_width() * 560 / 390)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        t = kiln.get_frame_num() / 30  # seconds, at the GIF's 30 fps
+        t = kiln.get_frame_num() / 30  # seconds, at the video's 30 fps
         for i in range(160):
             x = kiln.noise(i * 0.31, t * 0.1) * kiln.get_width()
             y = (kiln.noise(i * 0.31 + 50, 0.0) * 340 - t * (8 + i % 7)) % 320 - 10
@@ -204,7 +204,7 @@ class Abyss(kiln.App):
             self.dot.draw(x, y, 5, 5)
         kiln.enable_alpha_blending()
 
-show_gif(Abyss(), frames=90, size=(400, 300))
+show_video(Abyss(), frames=90, size=(400, 300))
 ```
 
 *Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public

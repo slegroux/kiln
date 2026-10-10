@@ -3,29 +3,42 @@
 Used by the executed code cells in the tutorials, so each cell stays short:
 
     from _render import show
-    show(draw_fn)                 # one frame as a PNG
-    show_gif(MyApp(), frames=60)  # an animation as a GIF
+    show(draw_fn)                   # one frame as a PNG
+    show_video(MyApp(), frames=60)  # an animation as a looping MP4
 
-A page can make its GIFs light with one call in its hidden setup cell,
-``compact_gifs("page-name")``: fewer frames, one shared palette, and each GIF
-written to ``media/`` next to the page instead of inlined into it.
+A page sets its video defaults once, in its hidden setup cell:
+``compact_video("page-name")``. Each animation is then written to ``media/``
+next to the page as an H.264 file with a poster frame, and embedded as a
+muted, looping ``<video>``; Quarto copies the files with the site.
+
+Every render runs on a pinned clock, so ``kiln.get_elapsed_time()``,
+``Material.time`` and the like depend only on the frame number: the same
+page renders to the same bytes every time.
 """
 
 import base64
 import io
 import os
+import subprocess
+import tempfile
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
+import imageio_ffmpeg
 import numpy as np
 from IPython.display import HTML, Image, display
 from PIL import Image as PILImage
 
 import kiln
+from kiln import _state, utils
 from kiln.testing import render_frames
 
-# show_gif's settings for the page being rendered (one kernel per page).
-# The defaults are those of the pages written before compact_gifs.
-_gifs = {"frames": 60, "fps": 30, "colors": None, "page": None, "count": 0}
+# show_video's settings for the page being rendered (one kernel per page).
+_video = {"frames": 60, "fps": 30, "page": None, "count": 0}
+
+STILL_FPS = 60  # the clock `show` pins: frame n is at n / 60 seconds
 
 
 class _DrawApp(kiln.App):
@@ -40,6 +53,40 @@ class _DrawApp(kiln.App):
 
 def _as_app(app_or_draw_fn):
     return app_or_draw_fn if isinstance(app_or_draw_fn, kiln.App) else _DrawApp(app_or_draw_fn)
+
+
+@contextmanager
+def pinned_clock(fps: float):
+    """Runs Kiln's clock off the frame number: frame n starts at ``n / fps`` seconds.
+
+    Inside the block ``get_elapsed_time``, ``get_elapsed_time_millis``,
+    ``Material.time`` (a shader's ``kiln_time``) and the frame start are
+    ``frame / fps``, whatever the renderer's speed, and frames are not paced
+    (``set_frame_rate`` waits for nothing). ``get_frame_rate`` reads ``fps``.
+    """
+
+    def start_run():
+        _state.start_time = _state.frame_start = 0.0
+        _state.frame_num = 0
+        _state.frame_rate = float(fps)
+        _state.last_frame_time = 0.0
+
+    def restart_frame_clock():
+        _state.frame_start = _state.frame_num / fps
+
+    def finish_frame():
+        _state.frame_num += 1
+        _state.frame_start = _state.frame_num / fps
+        _state.last_frame_time = 1.0 / fps
+        _state.frame_rate = float(fps)
+
+    clock = SimpleNamespace(perf_counter=lambda: _state.frame_num / fps)
+    with ExitStack() as stack:
+        stack.enter_context(mock.patch.object(_state, "start_run", start_run))
+        stack.enter_context(mock.patch.object(_state, "restart_frame_clock", restart_frame_clock))
+        stack.enter_context(mock.patch.object(_state, "finish_frame", finish_frame))
+        stack.enter_context(mock.patch.object(utils, "time", clock))
+        yield
 
 
 def _png(pixels: np.ndarray) -> bytes:
@@ -59,45 +106,54 @@ def show(
 
     ``events`` scripts input, as in ``kiln.testing.render_frames``. ``pixel_ratio=2`` renders
     at Retina density and displays at ``size``, for pages where detail matters (images).
+    The clock is pinned at 60 fps (see ``pinned_clock``).
     """
-    pixels = render_frames(
-        _as_app(app_or_draw_fn), frames=frames, size=size, events=events, pixel_ratio=pixel_ratio
-    )
+    with pinned_clock(STILL_FPS):
+        pixels = render_frames(
+            _as_app(app_or_draw_fn),
+            frames=frames,
+            size=size,
+            events=events,
+            pixel_ratio=pixel_ratio,
+        )
     display(Image(data=_png(pixels), format="png", width=size[0]))
 
 
-def compact_gifs(page: str, frames: int = 30, fps: int = 15, colors: int = 96) -> None:
-    """Makes this page's GIFs light: call it once, in the page's hidden setup cell.
+def compact_video(page: str, frames: int = 30, fps: int = 15) -> None:
+    """Sets this page's video defaults: call it once, in the page's hidden setup cell.
 
-    From then on ``show_gif`` defaults to ``frames`` frames at ``fps`` (2 seconds;
-    a sketch that animates with real time should ``kiln.set_frame_rate(fps)``),
-    quantises every frame to one shared palette of ``colors`` colours, and writes
-    the GIF to ``media/<page>-<n>.gif`` next to the page (the n-th GIF of the page),
-    which Quarto copies with the site. Commit those files with the page's freeze.
+    From then on ``show_video`` defaults to ``frames`` frames at ``fps``, and writes
+    the n-th animation of the page to ``media/<page>-<n>.mp4`` (with a poster,
+    ``media/<page>-<n>.jpg``) next to the page. Commit those files with the page's freeze.
     """
-    _gifs.update(frames=frames, fps=fps, colors=colors, page=page, count=0)
+    _video.update(frames=frames, fps=fps, page=page, count=0)
 
 
-def _encode_gif(images: list, fps: int, colors: int | None) -> bytes:
-    """GIF bytes for ``images`` (RGB), with one shared palette when ``colors`` is set."""
-    buf = io.BytesIO()
-    options = {"save_all": True, "duration": 1000 // fps, "loop": 0}
-    if colors:
-        # One palette for the whole animation, from a few frames stacked together:
-        # stable colours between frames, which compress far better than per-frame ones.
-        sample = images[:: max(1, len(images) // 8)]
-        sheet = PILImage.new("RGB", (images[0].width, images[0].height * len(sample)))
-        for i, image in enumerate(sample):
-            sheet.paste(image, (0, i * image.height))
-        palette = sheet.quantize(colors, method=PILImage.Quantize.MEDIANCUT)
-        # No dithering: dither noise defeats the GIF's compression.
-        images = [im.quantize(palette=palette, dither=PILImage.Dither.NONE) for im in images]
-        options["optimize"] = True
-    images[0].save(buf, format="GIF", append_images=images[1:], **options)
-    return buf.getvalue()
+def _encode_mp4(images: list, fps: int, path: Path) -> None:
+    """Writes ``images`` (RGB) to ``path`` as H.264, yuv420p, with the index up front.
+
+    Tagged BT.709 so every browser reads the colours the same way, and bit-exact
+    (no encoder version, no timestamps) on one thread, so the same frames give
+    the same bytes.
+    """
+    width, height = images[0].size
+    command = [
+        imageio_ffmpeg.get_ffmpeg_exe(),
+        *("-loglevel", "error", "-y"),
+        *("-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{width}x{height}"),
+        *("-framerate", str(fps), "-i", "-", "-an"),
+        # Even sides (yuv420p needs them), full-range RGB to BT.709 limited-range YUV.
+        *("-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv"),
+        *("-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryslow", "-crf", "25"),
+        *("-threads", "1"),
+        *("-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"),
+        *("-movflags", "+faststart", "-fflags", "+bitexact", "-flags:v", "+bitexact"),
+        *("-map_metadata", "-1", str(path)),
+    ]
+    subprocess.run(command, input=b"".join(im.tobytes() for im in images), check=True)
 
 
-def show_gif(
+def show_video(
     app_or_draw_fn,
     frames: int | None = None,
     size: tuple[int, int] = (400, 300),
@@ -105,38 +161,59 @@ def show_gif(
     events=(),
     width: int | None = None,
 ) -> None:
-    """Renders ``frames`` frames of an App and displays them as an animated GIF.
+    """Renders ``frames`` frames of an App and displays them as a looping MP4.
 
-    ``frames`` and ``fps`` default to 60 at 30 fps, or to ``compact_gifs``'s settings.
-    ``width`` scales the GIF down to that many pixels across (full-window noise is the
-    heaviest content for a GIF). The GIF is inlined into the page unless the page called
-    ``compact_gifs``; it is also inlined if its file can't be written.
+    ``frames`` and ``fps`` default to 60 at 30 fps, or to ``compact_video``'s settings.
+    The clock is pinned to the playback speed: frame n starts at n / fps seconds (see
+    ``pinned_clock``). ``width`` scales the video down to that many pixels across.
+    The video is a muted, looping, autoplaying ``<video>`` with a poster frame (the
+    middle one), written to ``media/`` next to the page when the page called
+    ``compact_video``, and embedded in the page otherwise or if the file can't be written.
     """
-    frames = _gifs["frames"] if frames is None else frames
-    fps = _gifs["fps"] if fps is None else fps
+    frames = _video["frames"] if frames is None else frames
+    fps = _video["fps"] if fps is None else fps
     pixels: list[np.ndarray] = []
-    render_frames(
-        _as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append, events=events
-    )
+    with pinned_clock(fps):
+        render_frames(
+            _as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append, events=events
+        )
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels]
     if width is not None and width < images[0].width:
         height = round(images[0].height * width / images[0].width)
         images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
-    data = _encode_gif(images, fps, _gifs["colors"])
-    shown = images[0].width
-    if _gifs["page"] is not None:
-        _gifs["count"] += 1
-        name = f"media/{_gifs['page']}-{_gifs['count']}.gif"
+    poster = io.BytesIO()
+    images[len(images) // 2].save(poster, format="JPEG", quality=80, optimize=True)
+    shown, high = images[0].size
+    video_src = poster_src = None
+    if _video["page"] is not None:
+        _video["count"] += 1
+        name = f"{_video['page']}-{_video['count']}"
         try:
             # The kernel runs in the page's folder; Quarto says so too.
-            path = Path(os.environ.get("QUARTO_DOCUMENT_PATH", ".")) / name
-            path.parent.mkdir(exist_ok=True)
-            path.write_bytes(data)
+            folder = Path(os.environ.get("QUARTO_DOCUMENT_PATH", ".")) / "media"
+            folder.mkdir(exist_ok=True)
+            _encode_mp4(images, fps, folder / f"{name}.mp4")
+            (folder / f"{name}.jpg").write_bytes(poster.getvalue())
         except OSError:
-            pass  # fall back to inlining it
+            pass  # fall back to embedding it
         else:
-            display(HTML(f'<img src="{name}" width="{shown}" alt="animation" loading="lazy">'))
-            return
-    # Jupyter has no image/gif output type (Quarto drops it), so embed it in an HTML <img>.
-    encoded = base64.b64encode(data).decode()
-    display(HTML(f'<img src="data:image/gif;base64,{encoded}" width="{shown}" alt="animation">'))
+            video_src, poster_src = f"media/{name}.mp4", f"media/{name}.jpg"
+    if video_src is None:
+        with tempfile.TemporaryDirectory() as folder:
+            _encode_mp4(images, fps, Path(folder) / "clip.mp4")
+            data = (Path(folder) / "clip.mp4").read_bytes()
+        video_src = "data:video/mp4;base64," + base64.b64encode(data).decode()
+        poster_src = "data:image/jpeg;base64," + base64.b64encode(poster.getvalue()).decode()
+    display(
+        HTML(
+            f'<video class="kiln-video" width="{shown}" height="{high}" autoplay loop muted '
+            f'playsinline preload="metadata" poster="{poster_src}" aria-label="animation" '
+            f'style="max-width: 100%; height: auto">'
+            f'<source src="{video_src}" type="video/mp4"></video>'
+        )
+    )
+
+
+def show_gif(*args, **kwargs) -> None:
+    """The old name of ``show_video``: the animations are MP4s now."""
+    show_video(*args, **kwargs)

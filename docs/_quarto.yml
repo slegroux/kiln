@@ -2,6 +2,8 @@ project:
   type: website
   resources:
     - assets/brand/*.svg
+    - media/*.jpg
+    - tutorials/media/*.jpg
   output-dir: _site
 
 metadata-files:
@@ -81,6 +83,7 @@ format:
     code-copy: true
     code-overflow: wrap
     toc: true
+    include-after-body: assets/lazy-video.html
 
 execute:
   freeze: auto

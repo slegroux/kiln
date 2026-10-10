@@ -6,8 +6,8 @@ title: "Instancing: a swarm in one draw"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_gifs, show, show_gif
-compact_gifs("instancing", fps=30)
+from _render import compact_video, show, show_video
+compact_video("instancing", fps=30)
 ```
 
 Four thousand creatures, each with its own colour, size, speed and wriggle, drawn with
@@ -203,7 +203,7 @@ class Galaxy(kiln.App):
         with self.shader:
             self.swarm.draw()
 
-show_gif(Galaxy(), size=(W, H))
+show_video(Galaxy(), size=(W, H))
 ```
 
 ## What it costs

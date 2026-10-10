@@ -6,8 +6,8 @@ title: "Shaders"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import compact_gifs, show, show_gif
-compact_gifs("shaders")
+from _render import compact_video, show, show_video
+compact_video("shaders")
 ```
 
 Everything Kiln draws gets its colour from a tiny program on the GPU. A `kiln.Shader` lets
@@ -111,7 +111,7 @@ class Pulse(kiln.App):
                 for j in range(6):
                     kiln.draw_circle(25 + i * 34, 45 + j * 42, 15)
 
-show_gif(Pulse(), size=(420, 290))
+show_video(Pulse(), size=(420, 290))
 ```
 
 Changing a uniform between two draws gives each draw its own value, just like oF: draws
@@ -171,7 +171,7 @@ class Ripples(kiln.App):
         with self.ripples:
             kiln.draw_rectangle(0, 0, kiln.get_width(), kiln.get_height())
 
-show_gif(Ripples(), size=(400, 260), width=320)
+show_video(Ripples(), size=(400, 260), width=320)
 ```
 
 The material doesn't have to fill a rectangle. Draw the same pattern into circles and
@@ -360,7 +360,9 @@ render_frames(Semicolon());
 ```
 
 A material compiles as soon as you create it inside a running app (in `setup`, say), so
-errors show up there, not in the middle of drawing. You can keep a material in its own
+errors show up there, not in the middle of drawing. (Only the copy that draws `Vbo`s waits
+for the first `Vbo` draw with the shader; it is the same `shade()`, already compiled for
+shapes, images and meshes, so an error in it still shows up when you create the shader.) You can keep a material in its own
 file and load it with `shader.load_material_file("glow.glsl")`; errors then name the file.
 Loading a new material into a shader that works keeps the working one if the new one
 doesn't compile, so a live-coding reload with a typo doesn't blank your sketch. (Load it
@@ -453,7 +455,7 @@ class Reef(kiln.App):
                 kiln.draw_circle(x, y, 4 + i % 4 * 3)
         kiln.enable_alpha_blending()
 
-show_gif(Reef(), size=(450, 300),
+show_video(Reef(), size=(450, 300),
          events=[(f, MouseMove(60 + f * 12, 150)) for f in range(0, 30, 2)])
 ```
 
