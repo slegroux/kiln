@@ -1,6 +1,10 @@
 """GLFW window: OpenGL context, frame loop and window callbacks."""
 
 import atexit
+import ctypes
+import ctypes.util
+import os
+import sys
 
 import glfw
 import zengl
@@ -35,14 +39,60 @@ _NO_GL_HINT = (
 )
 
 
-def _acquire_glfw() -> None:
+def _acquire_glfw(background: bool = False) -> None:
+    """Initialises GLFW once per process.
+
+    With ``background`` (the first window is hidden, as in tests, docs renders
+    and ``render_frames``), the process stays a background app on macOS: no
+    menu bar, no Dock icon, and it never takes keyboard focus from the
+    terminal or editor. A later visible window turns it back into a regular
+    app (see ``_set_foreground_app``).
+    """
     global _glfw_ready
     if _glfw_ready:
         return
+    if background:
+        glfw.init_hint(glfw.COCOA_MENUBAR, False)
     if not glfw.init():
         raise RuntimeError(f"glfw.init() failed. {_NO_GL_HINT}")
     _glfw_ready = True
     atexit.register(glfw.terminate)
+    if background:
+        _set_activation_policy(_POLICY_ACCESSORY)
+
+
+# NSApplicationActivationPolicy values.
+_POLICY_REGULAR = 0
+_POLICY_ACCESSORY = 1
+_activation_policy = None
+
+
+def _set_activation_policy(policy: int) -> None:
+    """Sets the macOS app activation policy through the Objective-C runtime.
+
+    Accessory apps have no Dock icon or menu bar and are never activated, so
+    hidden windows can't steal focus. No-op off macOS or if the runtime is
+    unavailable.
+    """
+    global _activation_policy
+    if sys.platform != "darwin" or policy == _activation_policy:
+        return
+    try:
+        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        send = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+        get = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(send)
+        set_policy = ctypes.CFUNCTYPE(
+            ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long
+        )(send)
+        app = get(objc.objc_getClass(b"NSApplication"), objc.sel_registerName(b"sharedApplication"))
+        if app and set_policy(app, objc.sel_registerName(b"setActivationPolicy:"), policy):
+            _activation_policy = policy
+    except (OSError, AttributeError, TypeError):
+        pass
 
 
 # GLFW numbers right as 1 and middle as 2; oF numbers them the other way round.
@@ -108,7 +158,13 @@ class GlfwWindow:
         pixel_ratio: float | None = None,
     ) -> None:
         self._handle = None
-        _acquire_glfw()
+        # Background windows never take focus: hidden ones always, and visible
+        # ones too when KILN_BACKGROUND=1 (set by the test suite; handy for
+        # scripted runs of examples and benchmarks).
+        background = not visible or os.environ.get("KILN_BACKGROUND") == "1"
+        _acquire_glfw(background=background)
+        if not background and _activation_policy == _POLICY_ACCESSORY:
+            _set_activation_policy(_POLICY_REGULAR)
         try:
             glfw.default_window_hints()
             glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 4)
@@ -116,6 +172,9 @@ class GlfwWindow:
             glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
             glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, True)
             glfw.window_hint(glfw.VISIBLE, visible)
+            if background:
+                glfw.window_hint(glfw.FOCUSED, False)
+                glfw.window_hint(glfw.FOCUS_ON_SHOW, False)
             if pixel_ratio is not None:
                 # A fixed ratio makes the framebuffer independent of the display.
                 glfw.window_hint(glfw.COCOA_RETINA_FRAMEBUFFER, False)

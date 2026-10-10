@@ -144,6 +144,15 @@ uv sync
 uv run pytest -q
 ```
 
+Tests open hidden (and a few visible) windows. They run as a background app, so they never
+take focus from your terminal or editor. To run examples or the benchmark the same way,
+set `KILN_BACKGROUND=1`:
+
+```bash
+KILN_BACKGROUND=1 uv run python examples/01_graphics.py --frames 120
+KILN_BACKGROUND=1 uv run python bench/bench_2d.py --check
+```
+
 The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
 ## Built by [Sisyphe](https://slegroux.github.io/sisyphe/)
