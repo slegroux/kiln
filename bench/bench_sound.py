@@ -10,6 +10,13 @@ Three measurements, all on the default output device at gain 0 (silent):
    60 fps target for ``--seconds`` while a Synth plays notes and its cutoff moves
    every frame. Buffers rendered by the kernel are counted against the stream
    clock, because macOS PortAudio reports no underflows even when it loses them.
+   Each frame samples the deficit, ``buffers expected from the clock - buffers
+   rendered``. A lost buffer is a step of +1 in it. Two other things move it and
+   are not losses: timestamp jitter (noise) and the device's crystal running a
+   few tens of ppm off the host clock that stream time follows (a steady ramp,
+   about 0.7 buffer a minute measured on a USB interface). So the gate counts
+   steps: the medians of half-second windows, minus the run's typical drift per
+   window, rising by more than half a buffer.
 3. Control -> audio latency: for every control or note write, the stream time
    just before it against the stream time of the first buffer that saw it (the
    kernel's control log).
@@ -85,6 +92,7 @@ class Load(kiln.App):
         self.latency_ms = []
         self.log_read = 0
         self.frame_starts = []
+        self.deficit = []  # buffers expected from the stream clock minus buffers rendered
 
     def setup(self):
         kiln.set_frame_rate(FPS)
@@ -122,6 +130,10 @@ class Load(kiln.App):
         elif frame % 15 == 10:
             self.write(lambda: self.synth.note_off())
         self.collect()
+        block, s = self.shared.block, self.shared
+        if block[s.H_CALLS] > 0:
+            expected = (block[s.H_TLAST] - block[s.H_T0]) * block[s.H_SR] / BUFFER + 1
+            self.deficit.append(expected - block[s.H_CALLS])
 
     def draw(self):
         self.frame_starts.append(time.perf_counter())
@@ -152,14 +164,25 @@ def run_load(seconds: float) -> dict:
     losses = _engine.device_losses
     kiln.SoundStream().close()
     frames = np.diff(app.frame_starts) * 1e3
+    deficit = np.array(app.deficit)
+    window = FPS // 2
+    medians = np.median(deficit[: len(deficit) // window * window].reshape(-1, window), axis=1)
+    jumps = np.diff(medians)
+    drift = float(np.median(jumps))
+    steps = jumps - drift
+    lost = float(np.round(steps[steps > 0.5]).sum())
+    drift_ppm = drift / (window / FPS) * BUFFER / block[_shared.H_SR] * 1e6
     latency = np.array(app.latency_ms)
     return {
         "device": device,
         "device_losses": losses,
-        "seconds": span,
-        "buffers": calls,
-        "expected_buffers": expected,
-        "lost_buffers": expected - calls,
+        "seconds": float(span),
+        "buffers": float(calls),
+        "expected_buffers": float(expected),
+        "lost_buffers_raw": expected - calls,
+        "lost_buffers": lost,
+        "clock_drift_ppm": float(drift_ppm),
+        "deficit": [float(d) for d in app.deficit],
         "fps": (len(app.frame_starts) - 1) / (app.frame_starts[-1] - app.frame_starts[0]),
         "frame_median_ms": float(np.median(frames)),
         "frame_p90_ms": float(np.percentile(frames, 90)),
@@ -199,7 +222,8 @@ def main():
     )
     print(
         f"buffers: {r['buffers']:.0f} rendered, {r['expected_buffers']:.1f} expected from the"
-        f" stream clock over {r['seconds']:.1f} s: lost {r['lost_buffers']:.1f}"
+        f" stream clock over {r['seconds']:.1f} s ({r['lost_buffers_raw']:.2f} short);"
+        f" lost {r['lost_buffers']:.0f}, device clock drift {r['clock_drift_ppm']:.0f} ppm"
     )
     print(
         f"control -> audio: {r['writes']} writes, median {r['latency_median_ms']:.2f} ms,"
@@ -208,9 +232,9 @@ def main():
     )
 
     gates = {
-        f"lost buffers = {GATE_LOST:.0f}": abs(r["lost_buffers"]) < 1.0,
-        f"control -> audio p99 <= {GATE_P99_MS} ms": r["latency_p99_ms"] <= GATE_P99_MS,
-        f"warm start <= {GATE_WARM_S} s": warm <= GATE_WARM_S,
+        f"lost buffers = {GATE_LOST:.0f}": bool(abs(r["lost_buffers"]) < 0.5),
+        f"control -> audio p99 <= {GATE_P99_MS} ms": bool(r["latency_p99_ms"] <= GATE_P99_MS),
+        f"warm start <= {GATE_WARM_S} s": bool(warm <= GATE_WARM_S),
     }
     print()
     for name, ok in gates.items():
