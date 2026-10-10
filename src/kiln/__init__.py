@@ -134,21 +134,31 @@ from kiln.utils import (
 
 __all__ = [
     "App",
+    "Bitcrush",
     "BlendMode",
     "BufferUsage",
+    "Chorus",
     "Color",
+    "Delay",
     "DragInfo",
+    "Drive",
+    "Effect",
     "Fbo",
+    "Flanger",
     "Image",
     "Instrument",
     "Key",
     "KeyEvent",
+    "Limiter",
+    "Master",
     "Mesh",
     "MouseButton",
     "MouseEvent",
+    "Phaser",
     "PolyWindingMode",
     "PrimitiveMode",
     "RectMode",
+    "Reverb",
     "Shader",
     "ShaderError",
     "SoundStream",
@@ -220,6 +230,7 @@ __all__ = [
     "load_identity_matrix",
     "load_matrix",
     "map",
+    "master",
     "mult_matrix",
     "next_contour",
     "next_pow2",
@@ -273,9 +284,35 @@ __all__ = [
 if TYPE_CHECKING:
     from kiln.sound import Instrument, SoundStream, Synth
     from kiln.sound.analysis import get_level, get_spectrum, get_waveform
+    from kiln.sound.effects import (
+        Bitcrush,
+        Chorus,
+        Delay,
+        Drive,
+        Effect,
+        Flanger,
+        Limiter,
+        Master,
+        Phaser,
+        Reverb,
+        master,
+    )
     from kiln.sound.stream import get_sound_volume, set_sound_volume
 
 _SOUND_NAMES = ("Instrument", "SoundStream", "Synth")
+_EFFECT_NAMES = (
+    "Bitcrush",
+    "Chorus",
+    "Delay",
+    "Drive",
+    "Effect",
+    "Flanger",
+    "Limiter",
+    "Master",
+    "Phaser",
+    "Reverb",
+    "master",
+)
 _FUNCTION_MODULES = {
     "get_level": "kiln.sound.analysis",
     "get_spectrum": "kiln.sound.analysis",
@@ -286,7 +323,7 @@ _FUNCTION_MODULES = {
 
 
 def __getattr__(name: str):
-    if name in _SOUND_NAMES or name == "sound":
+    if name in _SOUND_NAMES or name in _EFFECT_NAMES or name == "sound":
         import importlib
 
         sound = importlib.import_module("kiln.sound")

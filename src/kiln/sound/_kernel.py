@@ -15,9 +15,12 @@ Per buffer it:
    ``_shared``), keeps the sounding voices within budget (``_budget``:
    ``SOUNDING_MAX`` in all, ``SOUNDING_PER_INSTRUMENT`` each; the quietest
    released voice fades out over ``FADE_S``), then runs every active voice by
-   its ``kind`` into the scratch mix bus;
-4. clips the bus to +-1 (NaN to 0), writes it to every output channel times the device
-   gain, and copies the bus and the first input channel into the analysis ring.
+   its ``kind`` into scratch and adds it to its instrument's bus (NaN to 0);
+4. pans each instrument bus to stereo, runs its effects (``synth.fx``), sums the
+   buses into the master, runs the master's effects (``kiln.master.fx``) and the
+   always-on lookahead limiter (``dsp.fx.limiter``), writes left and right times
+   the device gain, and copies the mid and the first input channel into the
+   analysis ring (``_buses``, ``_output``; layout in ``_shared``).
 
 Voice kinds
 -----------
@@ -167,6 +170,14 @@ from kiln.sound._shared import (
     A_SUB_LEVEL,
     A_SUSTAIN,
     AGE_STEP,
+    B_GEN,
+    B_PAN,
+    B_USED,
+    BUS_OFF,
+    BUS_W,
+    BUSES_OFF,
+    CHAIN_OFF,
+    CHAIN_W,
     CTRL_LOG_LEN,
     CTRL_LOG_OFF,
     CTRL_LOG_W,
@@ -175,6 +186,11 @@ from kiln.sound._shared import (
     EVENT_CAP,
     EVENT_OFF,
     EVENT_W,
+    FX_SLOTS,
+    FXP_OFF,
+    FXP_W,
+    FXS_OFF,
+    FXS_W,
     GLIDE_S,
     H_CALLS,
     H_CTRL_LOGN,
@@ -196,6 +212,12 @@ from kiln.sound._shared import (
     H_TLAST,
     KIND_ANALOG,
     LAYOUT_ID,
+    LIM_MEM_OFF,
+    LIM_OFF,
+    MASTER,
+    MASTER_L,
+    MASTER_R,
+    MAX_CHAIN,
     MAX_FRAMES,
     MAX_INSTR,
     MAX_VOICES,
@@ -203,6 +225,7 @@ from kiln.sound._shared import (
     P_CTRL,
     P_GEN,
     P_KIND,
+    P_PAN,
     P_POLYPHONY,
     P_VOLUME,
     PARAM_OFF,
@@ -224,8 +247,10 @@ from kiln.sound._shared import (
     V_VELOCITY,
     VOICE_OFF,
     VOICE_W,
+    WORK_L,
+    WORK_R,
 )
-from kiln.sound.dsp import env, lfo, osc
+from kiln.sound.dsp import env, fx, lfo, osc
 from kiln.sound.dsp import filter as flt
 
 # Events handled per buffer at most: a burst beyond it spills into the next buffers
@@ -955,6 +980,143 @@ def _drain_events(block, clock, end, waiting, defers, budget):
     return next_at, waiting, defers, budget, blocked
 
 
+# --- buses, effects and the master limiter (item 11) ---------------------------------
+
+
+@njit(**_JIT)
+def _voice_begin(block, n):
+    """Clears scratch for the next voice, which adds its ``n`` samples there."""
+    for j in range(n):
+        block[SCRATCH_OFF + j] = 0.0
+
+
+@njit(**_JIT)
+def _voice_end(block, v, n):
+    """Adds the voice in scratch to its instrument's mono bus (NaN and infinity become 0)."""
+    slot = int(block[v + V_INSTR])
+    used = BUS_OFF + slot * BUS_W + B_USED
+    bus = BUSES_OFF + slot * MAX_FRAMES
+    if block[used] == 0.0:
+        block[used] = 1.0
+        for j in range(n):
+            y = block[SCRATCH_OFF + j]
+            block[bus + j] = y if y - y == 0.0 else 0.0
+    else:
+        for j in range(n):
+            y = block[SCRATCH_OFF + j]
+            block[bus + j] += y if y - y == 0.0 else 0.0
+
+
+@njit(**_JIT)
+def _pan(pan):
+    """Equal-power gains (left, right) for ``pan`` in -1..1, unity at the centre."""
+    if pan == 0.0:
+        return 1.0, 1.0
+    angle = (min(max(pan, -1.0), 1.0) + 1.0) * 0.25 * math.pi
+    return math.sqrt(2.0) * math.cos(angle), math.sqrt(2.0) * math.sin(angle)
+
+
+@njit(**_JIT)
+def _chain(block, row):
+    """(count, offset of the first effect slot index) of chain ``row``'s published half."""
+    c = CHAIN_OFF + row * CHAIN_W
+    half = 1 if block[c] != 0.0 else 0
+    fence()  # the selector was published after the half it points to
+    base = c + 1 + half * (1 + MAX_CHAIN)
+    return min(max(int(block[base]), 0), MAX_CHAIN), base + 1
+
+
+@njit(**_JIT)
+def _run_chain(block, row, left, right, n, sr):
+    """Runs chain ``row``'s effects in order on the stereo bus at ``left``/``right``."""
+    count, first = _chain(block, row)
+    for i in range(count):
+        e = min(max(int(block[first + i]), 0), FX_SLOTS - 1)
+        fx.process(block, FXP_OFF + e * FXP_W, FXS_OFF + e * FXS_W, left, right, n, sr)
+
+
+@njit(**_JIT)
+def _buses(block, n, sr):
+    """Pans each instrument bus to stereo, runs its chain, sums the master and runs its chain.
+
+    An instrument with effects is processed even when none of its voices sound, so
+    its echoes and reverb tail ring on. Pan glides over ``GLIDE_S``.
+    """
+    for j in range(n):
+        block[MASTER_L + j] = 0.0
+        block[MASTER_R + j] = 0.0
+    k = math.exp(-n / (GLIDE_S * sr))
+    for slot in range(MAX_INSTR):
+        b = BUS_OFF + slot * BUS_W
+        used = block[b + B_USED] != 0.0
+        count, first = _chain(block, slot)
+        if not used and count == 0:
+            continue
+        bus = BUSES_OFF + slot * MAX_FRAMES
+        if not used:
+            for j in range(n):
+                block[bus + j] = 0.0
+        block[b + B_USED] = 0.0
+        p = PARAM_OFF + slot * PARAM_W
+        target = min(max(block[p + P_PAN], -1.0), 1.0)
+        if block[b + B_GEN] != block[p + P_GEN]:  # a new instrument in this slot
+            block[b + B_GEN] = block[p + P_GEN]
+            block[b + B_PAN] = target
+        start = block[b + B_PAN]
+        end = target + (start - target) * k
+        if abs(end - target) <= 1e-9:
+            end = target
+        block[b + B_PAN] = end
+        l0, r0 = _pan(start)
+        l1, r1 = _pan(end)
+        dl = (l1 - l0) / n
+        dr = (r1 - r0) / n
+        if count == 0:
+            for j in range(n):
+                y = block[bus + j]
+                block[MASTER_L + j] += y * (l0 + dl * (j + 1.0))
+                block[MASTER_R + j] += y * (r0 + dr * (j + 1.0))
+        else:
+            for j in range(n):
+                y = block[bus + j]
+                block[WORK_L + j] = y * (l0 + dl * (j + 1.0))
+                block[WORK_R + j] = y * (r0 + dr * (j + 1.0))
+            _run_chain(block, slot, WORK_L, WORK_R, n, sr)
+            for j in range(n):
+                block[MASTER_L + j] += block[WORK_L + j]
+                block[MASTER_R + j] += block[WORK_R + j]
+    _run_chain(block, MASTER, MASTER_L, MASTER_R, n, sr)
+
+
+@njit(**_JIT)
+def _output(block, out, inp, done, n, frames, out_ch, in_ch, gain, sr):
+    """Limits the master bus, writes it to ``out`` and to the analysis ring.
+
+    Left and right go to the first two channels (any others are silent; a mono
+    device gets the mid). The ring keeps the mid and the first input channel.
+    """
+    fx.limiter(block, LIM_OFF, LIM_MEM_OFF, MASTER_L, MASTER_R, n, sr)
+    pos = int(block[H_RING_POS])
+    has_input = in_ch > 0 and inp.shape[0] >= frames * in_ch
+    for j in range(n):
+        left = block[MASTER_L + j]
+        right = block[MASTER_R + j]
+        mid = 0.5 * (left + right)
+        o = (done + j) * out_ch
+        if out_ch == 1:
+            out[o] = mid * gain
+        else:
+            out[o] = left * gain
+            out[o + 1] = right * gain
+            for c in range(2, out_ch):
+                out[o + c] = 0.0
+        r = (pos + j) % RING_LEN
+        block[RING_OFF + r] = mid
+        block[RING_OFF + RING_LEN + r] = inp[(done + j) * in_ch] if has_input else 0.0
+    fence()  # the samples become visible before the counter that announces them
+    block[H_RING_POS] = pos + n
+
+
 @njit(**_JIT)
 def mix(block, out, inp, frames, now, dac):
     """Renders ``frames`` frames into ``out`` (interleaved float32), from the shared block.
@@ -1013,28 +1175,17 @@ def mix(block, out, inp, frames, now, dac):
             if not blocked and next_at < clock + done + n:
                 n = max(1, int(math.ceil(next_at - clock - done)))
         _budget(block)
-        for j in range(n):
-            block[SCRATCH_OFF + j] = 0.0
         for k in range(MAX_VOICES):
             v = VOICE_OFF + k * VOICE_W
             if block[v + V_ACTIVE] != 0.0:
+                _voice_begin(block, n)
                 kind = int(block[v + V_KIND])
                 if kind == KIND_ANALOG:
                     _render_analog(block, v, n, sr, k_glide)
                 block[v + V_AGE] += n
-        pos = int(block[H_RING_POS])
-        for j in range(n):
-            y = block[SCRATCH_OFF + j]
-            y = min(max(y, -1.0), 1.0) if y == y else 0.0  # NaN -> 0
-            o = (done + j) * out_ch
-            for c in range(out_ch):
-                out[o + c] = y * gain
-            r = (pos + j) % RING_LEN
-            block[RING_OFF + r] = y
-            has_input = in_ch > 0 and inp.shape[0] >= frames * in_ch
-            block[RING_OFF + RING_LEN + r] = inp[(done + j) * in_ch] if has_input else 0.0
-        fence()  # the samples become visible before the counter that announces them
-        block[H_RING_POS] = pos + n
+                _voice_end(block, v, n)
+        _buses(block, n, sr)
+        _output(block, out, inp, done, n, frames, out_ch, in_ch, gain, sr)
         done += n
     fence()  # everything this buffer wrote is visible before the clock that announces it
     block[H_FRAMES] = clock + frames

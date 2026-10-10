@@ -5,7 +5,7 @@ import math
 import sys
 import time
 
-from kiln.sound import _shared
+from kiln.sound import _shared, effects
 from kiln.sound._shared import (
     A_ATTACK,
     A_CUTOFF,
@@ -47,6 +47,7 @@ from kiln.sound._shared import (
     P_CTRL,
     P_GEN,
     P_KIND,
+    P_PAN,
     P_POLYPHONY,
     P_VOLUME,
 )
@@ -144,18 +145,25 @@ class Instrument:
 
     Attributes:
         volume: Output level, 0 to 1 (default 0.5).
+        pan: Stereo position, -1 (left) to 1 (right), default 0 (centre). Equal
+            power: a sound panned to one side is as loud as in the centre.
         polyphony: How many notes it holds at once; changing it applies from the
             next note.
+        fx: This instrument's effects, in order (a list of ``Effect``; empty by
+            default). Assign a new list to change them; it swaps in whole, without
+            a glitch. ``kiln.master.fx`` processes every instrument.
     """
 
     _KIND: int | None = None
 
     volume = _Control(P_VOLUME, 0.5, 0.0, 1.0, "Output level, 0 to 1.")
+    pan = _Control(P_PAN, 0.0, -1.0, 1.0, "Stereo position, -1 (left) to 1 (right).")
 
     def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
         if self._KIND is None:
             raise TypeError("Instrument is a base class; create a Synth (or another subclass)")
         self._slot = None
+        self._fx: list = []
         polyphony = _check_polyphony(polyphony)
         _preload_output()
         _shared.require_sound_extra()
@@ -177,6 +185,7 @@ class Instrument:
         for control in self._controls().values():
             block[start + control.index] = control.default
         block[start + P_POLYPHONY] = polyphony
+        effects._clear_chain(slot)
         publish(block, start + P_ACTIVE, 1.0)
         _shared.publish()
         self._slot = slot
@@ -190,6 +199,15 @@ class Instrument:
     @polyphony.setter
     def polyphony(self, value: int) -> None:
         _shared.block[_shared.param(self._slot, P_POLYPHONY)] = _check_polyphony(value)
+
+    @property
+    def fx(self) -> list:
+        """This instrument's effects, in order (a copy: assign a list to change them)."""
+        return list(self._fx)
+
+    @fx.setter
+    def fx(self, effects_list) -> None:
+        self._fx = effects._set_chain(self._slot, effects_list, self._fx)
 
     @classmethod
     def _controls(cls) -> dict[str, _Control]:
@@ -306,6 +324,9 @@ class Instrument:
         slot = getattr(self, "_slot", None)
         if slot is not None:
             self._slot = None
+            effects._clear_chain(slot)
+            for effect in self._fx:
+                effect._owner = None
             _shared.free_slot(slot)
 
 
