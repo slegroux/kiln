@@ -39,6 +39,8 @@ website:
             href: tutorials/custom-shapes.qmd
       - text: Gallery
         href: gallery.qmd
+      - text: Coming from oF
+        href: of-to-kiln.qmd
       - text: Reference
         href: reference/index.qmd
   page-footer: "Kiln, by Sisyphe"
