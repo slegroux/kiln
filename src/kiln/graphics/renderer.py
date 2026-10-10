@@ -83,15 +83,42 @@ half its width, as sdf.frag does, so it doesn't vanish. ``end_frame``
 uploads the frame's vertices once into one vertex buffer, and each MESH
 segment is one draw of its range with ``first_vertex`` and ``vertex_count``.
 
+Textured quads (TEX)
+--------------------
+
+``Texture.draw`` (and ``Image.draw``) appends one 20-float record per quad to
+the same instance array as the SDF shapes, so it is uploaded with them, once
+per frame:
+
+    [m00 m01 m10 m11 tx ty | x0 y0 x1 y1 u0 v0 u1 v1 | r g b a | 0 0]
+
+- ``x0 y0 x1 y1``: the quad's top-left and bottom-right corners in local
+  coordinates (``RectMode`` and the texture's anchor are resolved in Python).
+- ``u0 v0 u1 v1``: the texture coordinates at those corners. Pixel rows are
+  uploaded top row first, so ``v = 0`` is the image's top row.
+- ``r g b a``: the tint, the current colour as for every shape (oF tints
+  images with ``ofSetColor``), straight alpha in [0, 1].
+- The last two slots are unused.
+
+``tex.vert`` builds the quad from the record (``u_base`` + ``gl_InstanceID``,
+as ``sdf.vert`` does) and ``tex.frag`` outputs ``texel * tint``,
+premultiplied. A quad has coverage 1 inside and hard edges, as in oF, so
+``BlendMode.DISABLED`` writes every pixel it covers. TEX segments count
+records, like SDF ones.
+
 Segments and blending
 ---------------------
 
 Draw order across batches and blend modes is kept by the segment list: each
-segment is ``[batch, blend_mode, first, count]``, where ``first`` and ``count``
-are measured in that batch's own units (records for SDF). A new segment starts
-whenever the batch or the blend mode changes. ``set_blend_mode`` and
-``restore_style`` are the only ways to change the blend mode, and both close
-the open segment when the mode changes.
+segment is ``[batch, blend_mode, first, count, target, texture, shader]``,
+where ``first`` and ``count`` are measured in that batch's own units (records
+for SDF and TEX, vertices for MESH). ``target`` (None: the window's target),
+``texture`` (TEX only) and ``shader`` (None: built in) complete the key that
+picks the segment's pipeline from the ``PipelineCache``. A new segment starts
+whenever any part of the key changes, so consecutive draws of one texture
+share one segment and one draw call, and draws of alternating textures take
+one each. ``set_blend_mode`` and ``restore_style`` are the only ways to change
+the blend mode, and both close the open segment when the mode changes.
 
 Shaders output premultiplied colour, ``(rgb * a * coverage, a * coverage)``, so
 anti-aliasing coverage weights every blend mode (see ``_BLEND``).
@@ -109,6 +136,7 @@ import zengl
 from kiln import _state
 from kiln.graphics import bitmap_font
 from kiln.graphics.matrix import IDENTITY
+from kiln.graphics.pipeline_cache import PipelineCache
 from kiln.graphics.style import BlendMode, Style
 
 _INV255 = 1.0 / 255.0
@@ -120,6 +148,8 @@ DEFAULT_BACKGROUND = (60 * _INV255, 60 * _INV255, 60 * _INV255, 1.0)
 # Batches a segment can belong to; register each one's length in Renderer2D._batch_len.
 SDF = 1
 MESH = 2  # custom-shape triangles, counted in vertices
+TEX = 3  # textured quads, records in the SDF instance array
+_OPAQUE = 4  # the clear_alpha pass (not a batch: never in a segment)
 
 # The stroke_w value that marks a filled shape.
 STROKE_FILL = -1.0
@@ -251,11 +281,17 @@ class Renderer2D:
         matrix_stack: Matrices saved by push_matrix and not yet popped.
         style_stack: Styles saved by push_style and not yet popped.
         warned_underflow: A pop without a matching push has been warned about.
-        instances: This frame's SDF instance records.
+        instances: This frame's SDF and TEX instance records.
         mesh_blocks: This frame's mesh vertex blocks, (m, 8) float32 arrays.
         segments: This frame's draw segments, in order.
         open_batch: The batch of the last segment, or None when the next draw
             must start a new segment.
+        open_texture: The texture of the last segment (TEX), else None.
+        current_target: The owner of the target draws go to; None is the
+            window's target.
+        current_shader: The user shader draws run; None is the built-in one.
+        pipelines: The PipelineCache every segment's pipeline comes from.
+        draw_calls: Draws issued so far this frame (after the frame: in it).
     """
 
     def __init__(self, ctx, size: tuple[int, int], pixel_size: tuple[int, int]) -> None:
@@ -271,6 +307,10 @@ class Renderer2D:
         self.instances = array("f")
         self.segments = []
         self.open_batch = None
+        self.open_texture = None
+        self.current_target = None
+        self.current_shader = None
+        self.draw_calls = 0
         self.target = None
         self.size = None
         self.pixel_size = None
@@ -281,7 +321,7 @@ class Renderer2D:
         # set_background_color in setup still colours the first frame.
         self._clear_color = None
         # Each batch's current length in its own units, for segment first/count.
-        self._batch_len = {SDF: self._sdf_len, MESH: self._mesh_len}
+        self._batch_len = {SDF: self._sdf_len, MESH: self._mesh_len, TEX: self._sdf_len}
         self._includes = {
             "kiln_kinds": "\n".join(
                 [f"#define {k} {int(v)}" for k, v in _KINDS.items()]
@@ -294,15 +334,20 @@ class Renderer2D:
         # --- glyph kind (item 10): the bitmap font atlas, created once ---
         self._glyph_atlas = ctx.image(bitmap_font.ATLAS_SIZE, "r8unorm", bitmap_font.atlas_pixels())
         # --- end glyph kind ---
-        self._sdf_pipelines = {}
-        self._alpha_pipeline = None
         # Mesh batch state.
         self.mesh_blocks = []
         self._mesh_count = 0
         self._mesh_vert = (_SHADER_DIR / "mesh.vert").read_text()
         self._mesh_frag = (_SHADER_DIR / "mesh.frag").read_text()
         self._mesh_buffer = ctx.buffer(size=4096 * FLOATS_PER_MESH_VERTEX * 4)
-        self._mesh_pipelines = {}
+        self._tex_vert = (_SHADER_DIR / "tex.vert").read_text()
+        self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
+        # Every pipeline is built on its first use and kept across frames.
+        self.pipelines = PipelineCache(ctx)
+        self.pipelines.register(SDF, self._build_sdf)
+        self.pipelines.register(MESH, self._build_mesh)
+        self.pipelines.register(TEX, self._build_tex)
+        self.pipelines.register(_OPAQUE, self._build_opaque)
         self.resize(size, pixel_size)
         if self.target is None:
             raise ValueError(f"Renderer2D needs a non-empty size, got {size} / {pixel_size}")
@@ -317,8 +362,9 @@ class Renderer2D:
         The target image only grows: a frame draws into its bottom-left
         ``pixel_size`` corner through each pipeline's viewport, and
         ``present`` and ``read_pixels`` crop to it. So resizing within the
-        image's size just updates uniforms and viewports. The image and the
-        pipelines are rebuilt only when the frame outgrows it, growing each
+        image's size just updates uniforms and viewports. The image is
+        replaced, and the cached pipelines that draw into it dropped (each
+        rebuilds on its next use), only when the frame outgrows it, growing each
         side to a multiple of ``_TARGET_STEP`` pixels so a window dragged
         larger rebuilds every few hundred pixels rather than on every event.
         An image left more than twice the size it needs (after leaving
@@ -358,14 +404,17 @@ class Renderer2D:
         """Replaces the target with a ``size`` image, keeping the frame drawn so far."""
         old = self.target
         self.target = self.ctx.image(size, "rgba8unorm")
-        if old is not None:
-            if not self._clear_pending:
-                w, h = self.pixel_size
-                old.blit(self.target, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
-            self.ctx.release(old)
+        if old is not None and not self._clear_pending:
+            w, h = self.pixel_size
+            old.blit(self.target, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
         self._oversized_frames = 0
-        self._build_pipelines()
-        self._build_mesh_pipelines()
+        self._release_target_pipelines()
+        if old is not None:
+            self.ctx.release(old)
+
+    def _release_target_pipelines(self) -> None:
+        """Drops the cached pipelines that draw into the window's target, for a new target."""
+        self.pipelines.release_where(lambda key: key[2] is None)
 
     def _shrink_if_oversized(self) -> None:
         """Shrinks the target once it has been over twice the needed size for a while."""
@@ -382,22 +431,29 @@ class Renderer2D:
         """Points every pipeline at the current size, without rebuilding any."""
         viewport = (0, 0, *self.pixel_size)
         ratio = self.pixel_size[0] / self.size[0]
-        for pipeline, _ in self._sdf_pipelines.values():
+        for key, pipeline in self.pipelines.items():
+            if key[2] is not None:
+                continue  # an offscreen target keeps its own size
             pipeline.viewport = viewport
-            pipeline.uniforms["u_size"].cast("f")[:] = array("f", self.size)
-            pipeline.uniforms["u_pixel_ratio"].cast("f")[0] = ratio
-        for pipeline in self._mesh_pipelines.values():
-            pipeline.viewport = viewport
-            pipeline.uniforms["u_size"].cast("f")[:] = array("f", self.size)
-        self._alpha_pipeline.viewport = viewport
+            uniforms = pipeline.uniforms or {}
+            if "u_size" in uniforms:
+                uniforms["u_size"].cast("f")[:] = array("f", self.size)
+            if "u_pixel_ratio" in uniforms:
+                uniforms["u_pixel_ratio"].cast("f")[0] = ratio
 
-    def _build_pipelines(self) -> None:
-        for pipeline, _ in self._sdf_pipelines.values():
-            self.ctx.release(pipeline)
-        # Strokes are measured in pixels in sdf.frag: points times this ratio.
-        pixel_ratio = self.pixel_size[0] / self.size[0]
-        viewport = (0, 0, *self.pixel_size)
-        resources = [
+    # --- Pipeline builders (see PipelineCache) -----------------------------------
+
+    def _target_settings(self, blend) -> dict:
+        """The settings every built-in pipeline into the window's target shares."""
+        return {
+            "blend": _BLEND[blend],
+            "framebuffer": [self.target],
+            "viewport": (0, 0, *self.pixel_size),
+        }
+
+    def _build_sdf(self, blend, target, texture, shader, template):
+        kwargs = self._target_settings(blend)
+        kwargs["resources"] = [
             {
                 "type": "sampler",
                 "binding": 0,
@@ -408,7 +464,17 @@ class Renderer2D:
             # glyph kind (item 10): the bitmap font atlas, sampled with texelFetch
             {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
         ]
-        base = self.ctx.pipeline(
+        kwargs["uniforms"] = {
+            "u_size": self.size,
+            # Strokes are measured in pixels in sdf.frag: points times this ratio.
+            "u_pixel_ratio": self.pixel_size[0] / self.size[0],
+            "u_base": 0,
+            "u_blend_disabled": int(blend == BlendMode.DISABLED),
+        }
+        if template is not None:
+            # A template reuses the compiled program (~55 us vs ~370 us per pipeline).
+            return self.ctx.pipeline(template=template, **kwargs)
+        return self.ctx.pipeline(
             vertex_shader=self._sdf_vert,
             fragment_shader=self._sdf_frag,
             includes=self._includes,
@@ -416,44 +482,58 @@ class Renderer2D:
                 {"name": "u_records", "binding": 0},
                 {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
             ],
-            resources=resources,
-            uniforms={
-                "u_size": self.size,
-                "u_pixel_ratio": pixel_ratio,
-                "u_base": 0,
-                "u_blend_disabled": 0,
-            },
-            blend=_BLEND[BlendMode.ALPHA],
-            framebuffer=[self.target],
-            viewport=viewport,
             topology="triangle_strip",
             vertex_count=4,
+            **kwargs,
         )
-        pipelines = {BlendMode.ALPHA: base}
-        for mode, blend in _BLEND.items():
-            if mode != BlendMode.ALPHA:
-                # A template reuses the compiled program (~55 us vs ~370 us per pipeline).
-                pipelines[mode] = self.ctx.pipeline(
-                    template=base,
-                    resources=resources,
-                    uniforms={
-                        "u_size": self.size,
-                        "u_pixel_ratio": pixel_ratio,
-                        "u_base": 0,
-                        "u_blend_disabled": int(blend is None),
-                    },
-                    blend=blend,
-                    framebuffer=[self.target],
-                    viewport=viewport,
-                )
-        # Each pipeline with a writable int view of its own u_base uniform.
-        self._sdf_pipelines = {
-            mode: (pipeline, pipeline.uniforms["u_base"].cast("i"))
-            for mode, pipeline in pipelines.items()
+
+    def _build_mesh(self, blend, target, texture, shader, template):
+        kwargs = self._target_settings(blend)
+        kwargs["uniforms"] = {
+            "u_size": self.size,
+            "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
-        if self._alpha_pipeline is not None:
-            self.ctx.release(self._alpha_pipeline)
-        self._alpha_pipeline = self.ctx.pipeline(
+        kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, "2f 1f 1f 4f", 0, 1, 2, 3)
+        if template is not None:
+            return self.ctx.pipeline(template=template, **kwargs)
+        return self.ctx.pipeline(
+            vertex_shader=self._mesh_vert,
+            fragment_shader=self._mesh_frag,
+            topology="triangles",
+            **kwargs,
+        )
+
+    def _build_tex(self, blend, target, texture, shader, template):
+        kwargs = self._target_settings(blend)
+        kwargs["resources"] = [
+            {
+                "type": "sampler",
+                "binding": 0,
+                "image": self._records,
+                "min_filter": "nearest",
+                "mag_filter": "nearest",
+            },
+            {"type": "sampler", "binding": 1, "image": texture._image, **texture._sampler},
+        ]
+        kwargs["uniforms"] = {
+            "u_size": self.size,
+            "u_base": 0,
+            "u_blend_disabled": int(blend == BlendMode.DISABLED),
+        }
+        if template is not None:
+            return self.ctx.pipeline(template=template, **kwargs)
+        return self.ctx.pipeline(
+            vertex_shader=self._tex_vert,
+            fragment_shader=self._tex_frag,
+            includes=self._includes,
+            layout=[{"name": "u_records", "binding": 0}, {"name": "u_texture", "binding": 1}],
+            topology="triangle_strip",
+            vertex_count=4,
+            **kwargs,
+        )
+
+    def _build_opaque(self, blend, target, texture, shader, template):
+        return self.ctx.pipeline(
             vertex_shader=_FULLSCREEN_VERT,
             fragment_shader=_OPAQUE_ALPHA_FRAG,
             # rgb = dst, alpha = 1: the fragment's alpha replaces the target's.
@@ -467,7 +547,7 @@ class Renderer2D:
                 "op_alpha": "add",
             },
             framebuffer=[self.target],
-            viewport=viewport,
+            viewport=(0, 0, *self.pixel_size),
             topology="triangles",
             vertex_count=3,
         )
@@ -495,16 +575,18 @@ class Renderer2D:
         self._mesh_count = 0
         self.segments.clear()
         self.open_batch = None
+        self.open_texture = None
 
-    def open_segment(self, batch: int) -> None:
-        """Starts a draw segment for ``batch`` in the current blend mode.
+    def open_segment(self, batch: int, texture=None) -> None:
+        """Starts a draw segment for ``batch`` with the current blend mode, target and shader.
 
         A segment that received no draws is dropped, and when the segment
-        before it has the same batch and blend mode it is reopened instead, so
-        toggling a mode back and forth without drawing costs no extra draw.
+        before it has the same key it is reopened instead, so toggling a mode
+        back and forth without drawing costs no extra draw.
 
         Args:
-            batch: The batch the next draws append to (``SDF`` or ``MESH``).
+            batch: The batch the next draws append to (``SDF``, ``MESH`` or ``TEX``).
+            texture: The Texture the next TEX draws sample; None for other batches.
         """
         segments = self.segments
         if segments:
@@ -512,9 +594,19 @@ class Renderer2D:
             if segments[-1][3] == 0:
                 segments.pop()
         blend = self.style.blend_mode
-        if not (segments and segments[-1][0] == batch and segments[-1][1] == blend):
-            segments.append([batch, blend, self._batch_len[batch](), 0])
+        target, shader = self.current_target, self.current_shader
+        last = segments[-1] if segments else None
+        if not (
+            last
+            and last[0] == batch
+            and last[1] == blend
+            and last[4] is target
+            and last[5] is texture
+            and last[6] is shader
+        ):
+            segments.append([batch, blend, self._batch_len[batch](), 0, target, texture, shader])
         self.open_batch = batch
+        self.open_texture = texture
 
     def _close_segment(self) -> None:
         if self.segments:
@@ -578,18 +670,48 @@ class Renderer2D:
 
         Draws made so far this frame are flushed first, so they are kept.
         """
-        # Mid-frame flush: unpopped pushes are normal here, so don't warn about them.
+        self.flush()
+        self.pipelines.get(_OPAQUE, None)[0].render()
+        self.draw_calls += 1
+
+    def flush(self) -> None:
+        """Renders this frame's draws so far into the target, mid-frame."""
+        # Unpopped pushes are normal mid-frame, so don't warn about them.
         warned = self._warned_unbalanced
         self._warned_unbalanced = True
         try:
             self.end_frame()
         finally:
             self._warned_unbalanced = warned
-        self._alpha_pipeline.render()
+
+    def flush_if_used(self, owner) -> None:
+        """Renders this frame's draws so far if any of them uses ``owner``.
+
+        Call it before changing or freeing a Texture (later an Fbo or Shader),
+        so draws already made keep what they drew, as in oF's immediate mode.
+
+        Args:
+            owner: A Texture (or other pipeline owner).
+        """
+        if any(owner is seg[4] or owner is seg[5] or owner is seg[6] for seg in self.segments):
+            self.flush()
+
+    def release_owner(self, owner) -> None:
+        """Releases the cached pipelines of a Texture (later an Fbo or Shader) being released.
+
+        Draws of ``owner`` already made this frame are rendered first, so
+        releasing it right after drawing it keeps the drawing, as in oF.
+
+        Args:
+            owner: The object being released, with a ``_key``.
+        """
+        self.flush_if_used(owner)
+        self.pipelines.release_owner(owner)
 
     def begin_frame(self) -> None:
         """Starts a frame: resets the transform and batches, schedules the automatic clear."""
         self._shrink_if_oversized()
+        self.draw_calls = 0
         self.matrix = IDENTITY
         self.matrix_stack.clear()
         self.style_stack.clear()
@@ -604,8 +726,9 @@ class Renderer2D:
         """Flushes the frame into the target: the clear, then each segment in order.
 
         Each batch is uploaded once; each segment is then one draw over its
-        range of the batch (``u_base`` and ``instance_count`` for SDF records,
-        ``first_vertex`` and ``vertex_count`` for mesh vertices).
+        range of the batch (``u_base`` and ``instance_count`` for SDF and TEX
+        records, ``first_vertex`` and ``vertex_count`` for mesh vertices),
+        with the pipeline the cache keeps for the segment's key.
         Warns once if the frame left a push_matrix or push_style unpopped.
         """
         if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
@@ -626,19 +749,21 @@ class Renderer2D:
         self._close_segment()
         self._upload_records()
         self._upload_mesh()
-        for batch, blend, first, count in self.segments:
+        get = self.pipelines.get
+        draws = 0
+        for batch, blend, first, count, target, texture, shader in self.segments:
             if count == 0:
                 continue
-            if batch == SDF:
-                pipeline, base = self._sdf_pipelines[blend]
-                base[0] = first
-                pipeline.instance_count = count
-                pipeline.render()
-            elif batch == MESH:
-                pipeline = self._mesh_pipelines[blend]
+            pipeline, base = get(batch, blend, target, texture, shader)
+            if batch == MESH:
                 pipeline.first_vertex = first
                 pipeline.vertex_count = count
-                pipeline.render()
+            else:
+                base[0] = first
+                pipeline.instance_count = count
+            pipeline.render()
+            draws += 1
+        self.draw_calls += draws
         self._discard_batches()
 
     @staticmethod
@@ -675,9 +800,10 @@ class Renderer2D:
             return
         while height < rows:
             height *= 2
+        # The SDF and TEX pipelines sample the records image.
+        self.pipelines.release_where(lambda key: key[0] in (SDF, TEX))
         self.ctx.release(self._records)
         self._records = self.ctx.image((_TEXELS_PER_ROW, height), "rgba32float")
-        self._build_pipelines()
 
     # --- Mesh batch ------------------------------------------------------------
 
@@ -707,31 +833,6 @@ class Renderer2D:
     def _mesh_len(self) -> int:
         return self._mesh_count
 
-    def _build_mesh_pipelines(self) -> None:
-        for pipeline in self._mesh_pipelines.values():
-            self.ctx.release(pipeline)
-        viewport = (0, 0, *self.pixel_size)
-        base = self.ctx.pipeline(
-            vertex_shader=self._mesh_vert,
-            fragment_shader=self._mesh_frag,
-            uniforms={"u_size": self.size, "u_blend_disabled": 0},
-            blend=_BLEND[BlendMode.ALPHA],
-            framebuffer=[self.target],
-            viewport=viewport,
-            vertex_buffers=zengl.bind(self._mesh_buffer, "2f 1f 1f 4f", 0, 1, 2, 3),
-            topology="triangles",
-        )
-        self._mesh_pipelines = {BlendMode.ALPHA: base}
-        for mode, blend in _BLEND.items():
-            if mode != BlendMode.ALPHA:
-                self._mesh_pipelines[mode] = self.ctx.pipeline(
-                    template=base,
-                    uniforms={"u_size": self.size, "u_blend_disabled": int(blend is None)},
-                    blend=blend,
-                    framebuffer=[self.target],
-                    viewport=viewport,
-                )
-
     def _upload_mesh(self) -> None:
         blocks = self.mesh_blocks
         if not blocks:
@@ -741,9 +842,9 @@ class Renderer2D:
             size = self._mesh_buffer.size
             while size < data.nbytes:
                 size *= 2
+            self.pipelines.release_where(lambda key: key[0] == MESH)
             self.ctx.release(self._mesh_buffer)
             self._mesh_buffer = self.ctx.buffer(size=size)
-            self._build_mesh_pipelines()
         self._mesh_buffer.write(data)
 
     # ---------------------------------------------------------------------------

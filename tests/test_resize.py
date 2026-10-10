@@ -25,13 +25,13 @@ class Disc(kiln.App):
 
 def count_rebuilds(monkeypatch):
     calls = []
-    original = renderer_module.Renderer2D._build_pipelines
+    original = renderer_module.Renderer2D._release_target_pipelines
 
     def spy(self):
         calls.append(self.target.size)
         original(self)
 
-    monkeypatch.setattr(renderer_module.Renderer2D, "_build_pipelines", spy)
+    monkeypatch.setattr(renderer_module.Renderer2D, "_release_target_pipelines", spy)
     return calls
 
 
