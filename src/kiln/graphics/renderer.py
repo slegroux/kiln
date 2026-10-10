@@ -70,9 +70,12 @@ Mesh batch
 ----------
 
 Custom shapes (``end_shape``, ``draw_bezier``, ``draw_curve``) are tessellated
-on the CPU into triangles already in window points, 7 floats per vertex:
-``[x y coverage r g b a]``, colour straight alpha. ``coverage`` is 1 inside
-and ramps to 0 across the one-pixel anti-aliasing fringe. ``end_frame``
+on the CPU into triangles already in window points, 8 floats per vertex:
+``[x y coverage stroke_px r g b a]``, colour straight alpha. ``coverage`` is 1
+inside and ramps to 0 across the one-pixel anti-aliasing fringe.
+``stroke_px`` is the stroke width in pixels, or -1 for fills: with
+``BlendMode.DISABLED``, mesh.frag thresholds a stroke thinner than a pixel at
+half its width, as sdf.frag does, so it doesn't vanish. ``end_frame``
 uploads the frame's vertices once into one vertex buffer, and each MESH
 segment is one draw of its range with ``first_vertex`` and ``vertex_count``.
 
@@ -135,7 +138,7 @@ _KINDS = {
 }
 
 FLOATS_PER_INSTANCE = 20
-FLOATS_PER_MESH_VERTEX = 7
+FLOATS_PER_MESH_VERTEX = 8
 _TEXELS_PER_RECORD = FLOATS_PER_INSTANCE // 4
 # GL 4.1 guarantees textures at least 16384 texels wide; 2048 records use 10240.
 RECORDS_PER_ROW = 2048
@@ -229,7 +232,7 @@ class Renderer2D:
         matrix_stack: Matrices saved by push_matrix and not yet popped.
         style_stack: Styles saved by push_style and not yet popped.
         instances: This frame's SDF instance records.
-        mesh_blocks: This frame's mesh vertex blocks, (m, 7) float32 arrays.
+        mesh_blocks: This frame's mesh vertex blocks, (m, 8) float32 arrays.
         segments: This frame's draw segments, in order.
         open_batch: The batch of the last segment, or None when the next draw
             must start a new segment.
@@ -572,9 +575,20 @@ class Renderer2D:
         Call ``open_segment(MESH)`` first when ``open_batch`` is not MESH.
 
         Args:
-            block: An (m, 7) float32 array of ``[x y coverage r g b a]``
-                vertices in window points, m a multiple of 3.
+            block: An (m, 8) array of ``[x y coverage stroke_px r g b a]``
+                vertices in window points, m a multiple of 3 (see "Mesh
+                batch" above). Other dtypes and layouts are converted to
+                contiguous float32.
+
+        Raises:
+            ValueError: If block is not (m, 8) with m a multiple of 3.
         """
+        block = np.ascontiguousarray(block, np.float32)
+        if block.ndim != 2 or block.shape[1] != FLOATS_PER_MESH_VERTEX or len(block) % 3:
+            raise ValueError(
+                f"push_mesh() needs an (m, {FLOATS_PER_MESH_VERTEX}) block of triangle vertices "
+                f"with m a multiple of 3, got {block.shape}"
+            )
         self.mesh_blocks.append(block)
         self._mesh_count += len(block)
 
@@ -590,7 +604,7 @@ class Renderer2D:
             uniforms={"u_size": self.size, "u_blend_disabled": 0},
             blend=_BLEND[BlendMode.ALPHA],
             framebuffer=[self.target],
-            vertex_buffers=zengl.bind(self._mesh_buffer, "2f 1f 4f", 0, 1, 2),
+            vertex_buffers=zengl.bind(self._mesh_buffer, "2f 1f 1f 4f", 0, 1, 2, 3),
             topology="triangles",
         )
         self._mesh_pipelines = {BlendMode.ALPHA: base}

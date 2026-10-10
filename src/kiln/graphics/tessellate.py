@@ -2,8 +2,10 @@
 
 Everything here works in window points, after the current transform, so
 stroke widths and the anti-aliasing fringe stay constant whatever the scale.
-The output is a block of triangle vertices, an (m, 7) float32 array of
-``[x, y, coverage, r, g, b, a]`` that the mesh batch draws as is.
+The output is a block of triangle vertices, an (m, 8) float32 array of
+``[x, y, coverage, stroke_px, r, g, b, a]`` that the mesh batch draws as is.
+``stroke_px`` is the stroke width in pixels (-1 for fills); with
+BlendMode.DISABLED, mesh.frag thresholds coverage with it as sdf.frag does.
 
 Anti-aliasing is nanovg-style fringe AA: every edge of a fill or stroke gets
 an extra one-pixel quad strip whose per-vertex coverage ramps from 1 to 0, so
@@ -66,6 +68,9 @@ _STRIP = np.array([0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6])
 # Coverage of the 6 vertices of a fill fringe quad (inner, outer, outer', inner, outer', inner').
 _FRINGE_COV = np.array((1.0, 0.0, 0.0, 1.0, 0.0, 1.0))
 _LEFT = np.array((-1.0, 1.0))  # (x, y)[::-1] * _LEFT is (-y, x), the left normal
+
+# The stroke_px value of fill vertices.
+_FILL_PX = -1.0
 
 # Shifted copies of a ring. np.roll costs ~10x a concatenate on small arrays.
 
@@ -399,15 +404,16 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
     quads = fringes[0] if len(fringes) == 1 else np.concatenate(fringes)
     tris = fills[0] if len(fills) == 1 else np.concatenate(fills) if fills else np.empty((0, 2))
     nq = 6 * len(quads)
-    out = np.empty((nq + len(tris), 7), np.float32)
+    out = np.empty((nq + len(tris), 8), np.float32)
     out[:nq, :2] = quads.reshape(-1, 2)
-    cov = out[:nq].reshape(-1, 6, 7)[:, :, 2]
+    cov = out[:nq].reshape(-1, 6, 8)[:, :, 2]
     cov[:] = _FRINGE_COV
     if any(h[0] for h in halves):
         cov[np.concatenate(halves)] *= 0.5
     out[nq:, :2] = tris
     out[nq:, 2] = 1.0
-    out[:, 3:] = color
+    out[:, 3] = _FILL_PX
+    out[:, 4:] = color
     return out
 
 
@@ -507,8 +513,9 @@ def stroke(paths: list[tuple[np.ndarray, bool]], width: float, fringe: float, co
         cov.append(pc.reshape(-1)[idx])
     if not pos:
         return None
-    out = np.empty((sum(len(q) for q in pos), 7), np.float32)
+    out = np.empty((sum(len(q) for q in pos), 8), np.float32)
     out[:, :2] = pos[0] if len(pos) == 1 else np.concatenate(pos)
     out[:, 2] = cov[0] if len(cov) == 1 else np.concatenate(cov)
-    out[:, 3:] = color
+    out[:, 3] = width / (2.0 * fringe)
+    out[:, 4:] = color
     return out

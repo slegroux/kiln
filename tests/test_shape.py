@@ -491,6 +491,41 @@ def test_random_self_crossing_fills_match_the_winding_rule():
         assert not (got != want)[far].any(), mode
 
 
+def test_thin_mesh_stroke_draws_with_blending_disabled():
+    def draw():
+        kiln.disable_blend_mode()
+        kiln.no_fill()
+        kiln.set_line_width(0.4)
+        kiln.set_color(255, 255, 255)
+        shape([(10, 40.3), (118, 40.3)], close=False)
+
+    pixels = render(draw)
+    assert (pixels[..., 0] == 255).sum() >= 100
+    assert set(np.unique(pixels[..., 0])) == {0, 255}
+
+
+def test_push_mesh_converts_and_validates_blocks():
+    seen = []
+
+    def draw():
+        r = _state.renderer
+        block = np.zeros((3, 8))  # float64, converted to float32
+        block[:, :2] = [(10, 10), (120, 10), (10, 120)]
+        block[:, 2] = 1.0
+        block[:, 3] = -1.0
+        block[:, 4:] = (1.0, 0.0, 0.0, 1.0)
+        r.open_segment(MESH)
+        r.push_mesh(block)
+        seen.append(r.mesh_blocks[-1].dtype)
+        for bad in (np.zeros((3, 7)), np.zeros((4, 8)), np.zeros(24)):
+            with pytest.raises(ValueError):
+                r.push_mesh(bad)
+
+    pixels = render(draw)
+    assert seen == [np.float32]
+    assert pixels[20, 20, 0] >= 250
+
+
 def test_disabled_blending_writes_crisp_shapes():
     def draw():
         kiln.disable_blend_mode()
