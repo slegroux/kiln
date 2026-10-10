@@ -608,7 +608,7 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 
 - **Materials instead of whole programs.** You write `vec4 shade(Material m)`, not a
   fragment shader with `main()`, and Kiln compiles it into its shaders for shapes, custom
-  shapes, text and images, applying the anti-aliased edge after it. *Why:* one short
+  shapes, text, images and meshes, applying the anti-aliased edge after it. *Why:* one short
   function then works on everything Kiln draws and keeps smooth edges, which a raw
   fragment shader would have to rebuild for every shape.
 - **The Shadertoy basics come free.** `Material` carries the pixel's colour, uv,
@@ -623,8 +623,10 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   GLSL equals `m @ v`. Flat values stay in GLSL's column order. *Why:* that's how numpy
   users write matrices.
 - **`texture(name, uv)` covers a texture's pixels with uv 0-1, top-left first**, for any
-  texture, Image or Fbo, clamped at the edges. oF's default (ARB) textures take pixel
-  coordinates. The `unit` of `set_uniform_texture` is optional. *Why:* one convention for
+  texture, Image or Fbo, clamped at the edges, or tiled by the texture's `REPEAT` and
+  `MIRRORED_REPEAT` wrap modes, with its mipmaps for `textureLod`. An Fbo's texture reads
+  upright and in straight alpha, as `Fbo.draw` shows it. oF's default (ARB) textures take
+  pixel coordinates. The `unit` of `set_uniform_texture` is optional. *Why:* one convention for
   every texture, and units are bookkeeping Kiln can do.
 - **Only `texture`, `textureLod`, `texelFetch` and `textureSize`, called on a sampler's
   own name, can read a material's texture.** `texelFetch` counts texels from the top-left
@@ -636,6 +638,12 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 - **A material's `#define`s and names stay in the material.** Kiln puts your code after
   its own, so `#define a 1.0` can't break it. *Why:* short macros are idiomatic in
   Shadertoy code.
+- **Inside an Fbo, `Material.position` and `Material.resolution` are in the Fbo's
+  pixels**, top-left first, as everything else drawn there is. *Why:* one coordinate
+  system per target, whatever the display's pixel ratio.
+- **Sampling the Fbo being drawn into raises `ValueError`**, from `set_uniform_texture`
+  inside the Fbo or when a shaded draw starts, as drawing the Fbo into itself does. oF
+  leaves the result undefined.
 - **`with shader:`** begins and ends the shader, even if the drawing raises.
 - **Shaders don't nest.** `begin` while another shader is active raises, where oF
   silently switches programs. A frame that ends inside `begin` warns and ends it.

@@ -30,10 +30,10 @@ uses the colour you return. Kiln still draws each shape's smooth, anti-aliased e
 | `Material` field | What it is |
 |---|---|
 | `vec4 color` | The colour Kiln would use: the `set_color` colour, or for an image its pixel times the tint. 0-1, straight alpha. |
-| `vec2 uv` | Where the pixel is inside the shape: (0, 0) at the top-left of its bounding box, (1, 1) at the bottom-right. For an image, across its pixels. |
-| `vec2 position` | The pixel's position in window points, (0, 0) at the top-left. |
+| `vec2 uv` | Where the pixel is inside the shape: (0, 0) at the top-left of its bounding box, (1, 1) at the bottom-right. For an image, across its pixels; for a textured mesh, its texture coordinates. |
+| `vec2 position` | The pixel's position in window points, (0, 0) at the top-left. Inside an Fbo, in the Fbo's pixels. |
 | `float time` | Seconds since the app started. |
-| `vec2 resolution` | The window's size in points. |
+| `vec2 resolution` | The window's size in points. Inside an Fbo, the Fbo's size in pixels. |
 | `vec2 mouse` | The mouse position in window points. |
 
 ## Your first material
@@ -196,7 +196,8 @@ show(Portholes(), size=(400, 260), pixel_ratio=2)
 A material works on images too. There, `m.color` is the image's pixel (times the tint)
 and `m.uv` runs across the image. Here is a two-tone print of Ernst Haeckel's jellyfish
 plate (the one from [Images](images.qmd)): each pixel's brightness picks a colour between
-deep ink and warm paper.
+deep ink and warm paper. The same goes for a textured `Mesh` (`m.uv` is then its texture
+coordinates) and for an `Fbo`'s texture, drawn or sampled.
 
 ```{python}
 import pathlib
