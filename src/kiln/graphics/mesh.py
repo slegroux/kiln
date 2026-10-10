@@ -104,7 +104,8 @@ class Mesh:
     texture:``). Triangles are not anti-aliased (oF relies on MSAA). ``LINES``,
     ``LINE_STRIP`` and ``LINE_LOOP`` are stroked ``set_line_width`` points wide
     whatever the transform, and ``POINTS`` are anti-aliased dots as wide as
-    the line width. ``draw_wireframe`` strokes the triangle edges.
+    the line width. ``draw_wireframe`` strokes the triangle edges. Wireframes
+    and line modes use the ``set_color`` colour, not the stroke colour.
     Vertices are in the current transform's local coordinates, applied when
     ``draw`` is called. z is stored but ignored in 2D. A mesh is cheap to
     redraw every frame (10,000 triangles take about a millisecond).
@@ -559,7 +560,8 @@ class Mesh:
         """Strokes the edges of the mesh's triangles. Equivalent to ofMesh::drawWireframe.
 
         Each edge is drawn once, ``set_line_width`` points wide whatever the
-        transform. Line and point modes draw as ``draw`` does.
+        transform, in the ``set_color`` colour (not the stroke colour). Line
+        and point modes draw as ``draw`` does.
 
         Raises:
             ValueError: As for ``draw``.

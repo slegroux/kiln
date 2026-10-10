@@ -1841,7 +1841,8 @@ class Renderer2D:
 
         Args:
             style: The style to restore, typically one saved by push_style. Its
-                ``_rgba`` must match its ``color`` (``set_style`` makes sure).
+                ``_rgba`` must match its ``color``, and its ``_stroke_rgba`` its
+                ``stroke_color`` (``set_style`` makes sure).
         """
         if style.blend_mode != self.style.blend_mode:
             self.open_batch = None

@@ -129,13 +129,76 @@ def set_hex_color(hex_color: int, a: float = 255) -> None:
 
 
 def fill() -> None:
-    """Fills subsequent shapes. Equivalent to ofFill."""
+    """Fills subsequent shapes. Equivalent to ofFill.
+
+    With a stroke colour set (``set_stroke_color``), shapes are filled and
+    then outlined in it.
+    """
     _state.renderer.style.fill = True
 
 
 def no_fill() -> None:
-    """Draws only the outline of subsequent shapes. Equivalent to ofNoFill."""
+    """Draws only the outline of subsequent shapes. Equivalent to ofNoFill.
+
+    The outline is in the stroke colour when one is set (``set_stroke_color``),
+    otherwise in the ``set_color`` colour, as in oF.
+    """
     _state.renderer.style.fill = False
+
+
+def set_stroke_color(
+    r: float | Iterable[float] | None,
+    g: float | None = None,
+    b: float | None = None,
+    a: float = 255,
+) -> None:
+    """Outlines subsequent shapes in this colour, on top of their fill.
+
+    Kiln-specific, no oF equivalent (oF fills or outlines in one colour); it
+    is Processing's ``stroke``. Once a stroke colour is set, ``fill()`` shapes are filled in
+    the ``set_color`` colour and then outlined in the stroke colour, and
+    ``no_fill()`` shapes are only outlined, in the stroke colour. Lines and
+    curve lines are strokes, so they take it too. The outline is
+    ``set_line_width`` points wide (1 by default), centred on the shape's
+    edge, so a translucent stroke shows the fill through its inner half, as
+    in Processing and SVG. ``no_stroke`` goes back to oF's one colour. Text,
+    images, meshes and Vbos keep the ``set_color`` colour. Accepts the same
+    forms as ``set_color``; channel values are not clamped.
+    ``set_stroke_color(None)`` is ``no_stroke()``.
+
+    Under a material, ``shade()`` runs once for the fill and once for the
+    stroke, with ``m.color`` set to each colour in turn, so a stroked shape
+    costs two material passes.
+
+    Args:
+        r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted, or
+            an iterable (r, g, b[, a]), or None for ``no_stroke()``.
+        g: Green, or the alpha of ``set_stroke_color(gray, alpha)`` or
+            ``set_stroke_color(color, alpha)``.
+        b: Blue.
+        a: Alpha, used with ``set_stroke_color(gray)`` and
+            ``set_stroke_color(r, g, b, a)``.
+    """
+    if r is None:
+        no_stroke()
+        return
+    c = (r, g, b, a) if b is not None else _color255(r, g, a)
+    style = _state.renderer.style
+    style.stroke_color = c
+    style._stroke_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+
+
+def no_stroke() -> None:
+    """Forgets the stroke colour: shapes are filled or outlined, as in oF.
+
+    Kiln-specific, no oF equivalent; it is Processing's ``noStroke``. Undoes ``set_stroke_color``:
+    ``fill()`` shapes are filled only, and ``no_fill()`` shapes are outlined
+    in the ``set_color`` colour, as oF's ``ofNoFill`` does (where Processing
+    would draw nothing at all). This is the default.
+    """
+    style = _state.renderer.style
+    style.stroke_color = None
+    style._stroke_rgba = None
 
 
 def set_line_width(width: float) -> None:
@@ -149,6 +212,27 @@ def set_line_width(width: float) -> None:
         width: Stroke width in points.
     """
     _state.renderer.style.line_width = max(float(width), 0.0)
+
+
+def _stroked(r, s, kind, g0, g1, g2, g3, g4, g5, g6, g7) -> None:
+    """Appends a shape outlined in the stroke colour, after its fill under ``fill()``.
+
+    The SDF draw functions' path when a stroke colour is set: two records
+    (the fill, then the stroke over it) or one (the outline). The stroke
+    record repeats the fill record's matrix and geometry, copied from the
+    array itself, which is cheaper than converting those 14 floats again.
+    """
+    inst = r.instances
+    if s.fill:
+        inst.extend((*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7, *s._rgba, kind, STROKE_FILL))
+        # The fill record is the last 20 floats: nothing may append or flush
+        # between the two extends.
+        inst.extend(inst[-20:-6])
+        inst.extend((*s._stroke_rgba, kind, s.line_width))
+    else:
+        inst.extend(
+            (*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7, *s._stroke_rgba, kind, s.line_width)
+        )
 
 
 def set_background_color(
@@ -283,7 +367,8 @@ def disable_blend_mode() -> None:
 def draw_circle(x: float, y: float, radius: float) -> None:
     """Draws a circle centred on (x, y). Equivalent to ofDrawCircle.
 
-    Filled or outlined according to ``fill``/``no_fill``; outlines are
+    Filled or outlined according to ``fill``/``no_fill``, and outlined on top
+    of the fill once ``set_stroke_color`` is set; outlines are
     ``set_line_width`` points wide and centred on the circle's edge.
 
     Args:
@@ -295,6 +380,9 @@ def draw_circle(x: float, y: float, radius: float) -> None:
     if r.open_batch != SDF:
         r.open_segment(SDF)
     s = r.style
+    if s._stroke_rgba is not None:
+        _stroked(r, s, KIND_CIRCLE, x, y, radius, 0.0, 0.0, 0.0, 0.0, 0.0)
+        return
     r.instances.extend(
         (
             *r.matrix,
@@ -330,6 +418,9 @@ def draw_ellipse(x: float, y: float, w: float, h: float) -> None:
     if r.open_batch != SDF:
         r.open_segment(SDF)
     s = r.style
+    if s._stroke_rgba is not None:
+        _stroked(r, s, KIND_ELLIPSE, x, y, w * 0.5, h * 0.5, 0.0, 0.0, 0.0, 0.0)
+        return
     r.instances.extend(
         (
             *r.matrix,
@@ -370,6 +461,9 @@ def draw_rectangle(x: float, y: float, w: float, h: float) -> None:
     if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
+    if s._stroke_rgba is not None:
+        _stroked(r, s, KIND_RECT, x, y, hw, hh, 0.0, 0.0, 0.0, 0.0)
+        return
     r.instances.extend(
         (
             *r.matrix,
@@ -412,6 +506,9 @@ def draw_rect_rounded(x: float, y: float, w: float, h: float, r: float) -> None:
     if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
+    if s._stroke_rgba is not None:
+        _stroked(rd, s, KIND_RECT_ROUNDED, x, y, hw, hh, r, r, r, r)
+        return
     rd.instances.extend(
         (
             *rd.matrix,
@@ -466,6 +563,11 @@ def draw_rect_rounded_corners(
     if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
+    if s._stroke_rgba is not None:
+        _stroked(
+            rd, s, KIND_RECT_ROUNDED, x, y, hw, hh, top_left, top_right, bottom_right, bottom_left
+        )
+        return
     rd.instances.extend(
         (
             *rd.matrix,
@@ -489,6 +591,8 @@ def draw_line(x1: float, y1: float, x2: float, y2: float) -> None:
 
     Lines are always stroked with ``set_line_width`` points (1 by default),
     whether or not ``fill`` is on, and have flat (butt) ends like oF's GL lines.
+    They are drawn in the stroke colour when one is set (``set_stroke_color``),
+    otherwise in the ``set_color`` colour.
 
     Args:
         x1: Start x.
@@ -501,7 +605,20 @@ def draw_line(x1: float, y1: float, x2: float, y2: float) -> None:
         r.open_segment(SDF)
     s = r.style
     r.instances.extend(
-        (*r.matrix, x1, y1, x2, y2, 0.0, 0.0, 0.0, 0.0, *s._rgba, KIND_LINE, s.line_width)
+        (
+            *r.matrix,
+            x1,
+            y1,
+            x2,
+            y2,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            *(s._stroke_rgba or s._rgba),
+            KIND_LINE,
+            s.line_width,
+        )
     )
 
 
@@ -523,6 +640,9 @@ def draw_triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: flo
     if r.open_batch != SDF:
         r.open_segment(SDF)
     s = r.style
+    if s._stroke_rgba is not None:
+        _stroked(r, s, KIND_TRIANGLE, x1, y1, x2, y2, x3, y3, 0.0, 0.0)
+        return
     r.instances.extend(
         (
             *r.matrix,
@@ -746,7 +866,7 @@ def push_style() -> None:
     """Saves the drawing style. Equivalent to ofPushStyle.
 
     The style is every field of ``Style``: colour, fill, line width, rect
-    mode, blend mode, poly winding mode and curve resolution.
+    mode, blend mode, poly winding mode, curve resolution and stroke colour.
 
     ``pop_style`` restores it. Every push needs a pop in the same frame.
     """
@@ -782,7 +902,8 @@ def set_style(style: Style) -> None:
 
     The style is checked as the matching setters check their arguments:
     ``color`` may be any 0-255 colour ``set_color`` takes as one argument (a
-    ``kiln.Color`` or an (r, g, b[, a]) iterable), ``line_width`` is clamped to
+    ``kiln.Color`` or an (r, g, b[, a]) iterable), and ``stroke_color`` too
+    or None (no stroke colour), ``line_width`` is clamped to
     0 or more and ``curve_resolution`` to 1 or more, as ``set_line_width`` and
     ``set_curve_resolution`` do, and a plain int ``rect_mode``, ``blend_mode``
     or ``poly_mode`` becomes its enum member.
@@ -796,6 +917,11 @@ def set_style(style: Style) -> None:
     s = style.copy()
     c = s.color = _color255(s.color, None, 255)
     s._rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+    if s.stroke_color is None:
+        s._stroke_rgba = None
+    else:
+        c = s.stroke_color = _color255(s.stroke_color, None, 255)
+        s._stroke_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
     s.line_width = max(float(s.line_width), 0.0)
     s.curve_resolution = max(int(s.curve_resolution), 1)
     s.rect_mode = RectMode(s.rect_mode)
@@ -992,6 +1118,7 @@ __all__ = [
     "mult_matrix",
     "next_contour",
     "no_fill",
+    "no_stroke",
     "pop_matrix",
     "pop_style",
     "push_matrix",
@@ -1010,6 +1137,7 @@ __all__ = [
     "set_line_width",
     "set_poly_mode",
     "set_rect_mode",
+    "set_stroke_color",
     "set_style",
     "translate",
     "vertex",

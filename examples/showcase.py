@@ -454,6 +454,8 @@ class Showcase(kiln.App):
             y = 75 + row * 62
             kiln.fill() if filled else kiln.no_fill()
             kiln.set_line_width(1 + 4 * k)
+            if filled:
+                kiln.set_stroke_color(*INK)  # filled and outlined, in two colours
             kiln.set_color(*EMBER)
             kiln.draw_circle(36, y, 18 + 4 * math.sin(t * 2))
             kiln.set_color(*GOLD)
@@ -467,12 +469,13 @@ class Showcase(kiln.App):
                 kiln.draw_rect_rounded_corners(192, y - 20, 40, 40, 20 * k, 2, 20 * (1 - k), 10)
             kiln.set_color(120, 200, 255)
             kiln.draw_triangle(250, y + 20, 270 + 10 * math.sin(t), y - 20, 292, y + 20)
+            kiln.no_stroke()
         for j in range(9):
             kiln.set_line_width(0.5 + j * 0.7)
             kiln.set_color(*INK, 120 + j * 15)
             x = 18 + j * 32
             kiln.draw_line(x, 228, x + 20 + 10 * math.sin(t + j), 180)
-        text("fill / no_fill   width 0.5-6", 12, 244)
+        text("fill + stroke / no_fill   width 0.5-6", 12, 244)
 
     # --- 02 rect mode ------------------------------------------------------
 

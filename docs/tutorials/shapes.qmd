@@ -53,6 +53,35 @@ def draw():
 show(draw)
 ```
 
+## Fill and stroke together
+
+`set_stroke_color(c)` gives every shape an outline in `c`, drawn on top of its
+fill: `set_color` is the inside, the stroke colour the edge, and `set_line_width`
+still sets how thick the edge is. Lines take the stroke colour too. `no_fill()`
+now draws only the outline, in the stroke colour, and `no_stroke()` goes back to
+one colour per shape.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_line_width(6)
+    kiln.set_stroke_color(250, 240, 225)
+    kiln.set_color(255, 107, 82)
+    kiln.draw_circle(80, 120, 52)
+    kiln.set_color(80, 180, 255)
+    kiln.draw_rect_rounded(150, 68, 104, 104, 22)
+    kiln.set_color(255, 205, 90)
+    kiln.draw_triangle(278, 172, 330, 68, 382, 172)
+
+    kiln.no_fill()                       # outline only, in the stroke colour
+    kiln.draw_ellipse(200, 240, 300, 60)
+    kiln.no_stroke()                     # back to one colour per shape
+
+show(draw, pixel_ratio=2)
+```
+
 ## Rectangles and rect modes
 
 `draw_rectangle(x, y, w, h)` reads (x, y) as the top-left corner. After
@@ -140,7 +169,10 @@ def draw():
     kiln.set_color(*blue)
     kiln.draw_rectangle(0, 0, 200, 300)
     kiln.set_color(*yellow)
+    kiln.set_stroke_color(*ink)          # a yellow disc with an ink rim
+    kiln.set_line_width(5)
     kiln.draw_circle(110, 170, 80)
+    kiln.no_stroke()
     kiln.set_color(*red)
     kiln.draw_triangle(200, 300, 400, 300, 400, 120)
 
