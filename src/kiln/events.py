@@ -79,7 +79,10 @@ class KeyEvent:
         key: The key code: a Key member, or the typed character's code.
         keycode: The GLFW key code of the physical key, independent of shift.
         scancode: The raw platform scancode.
-        modifiers: GLFW modifier bits (glfw.MOD_SHIFT and friends).
+        modifiers: The modifier keys held, as oF's bits: ``Key.SHIFT``,
+            ``Key.CONTROL``, ``Key.ALT`` and ``Key.SUPER`` (``Key.COMMAND``),
+            so ``event.modifiers & kiln.Key.COMMAND`` tests for Command. Lock
+            keys (Caps Lock, Num Lock) are not included.
     """
 
     key: int
@@ -98,6 +101,7 @@ class MouseEvent:
         button: The button involved, or -1 for moves and scrolls.
         scroll_x: Horizontal scroll amount, 0 for other events.
         scroll_y: Vertical scroll amount, 0 for other events.
+        modifiers: The modifier keys held, as oF's bits (see ``KeyEvent.modifiers``).
     """
 
     x: float
@@ -105,6 +109,7 @@ class MouseEvent:
     button: int = -1
     scroll_x: float = 0.0
     scroll_y: float = 0.0
+    modifiers: int = 0
 
 
 @dataclass
@@ -156,6 +161,43 @@ _KEYPAD_CHARS = {
     glfw.KEY_KP_ADD: "+",
     glfw.KEY_KP_EQUAL: "=",
 }
+
+# oF's modifier bit for each GLFW modifier bit; the lock bits have none.
+_GLFW_MODS = (
+    (glfw.MOD_SHIFT, Key.SHIFT),
+    (glfw.MOD_CONTROL, Key.CONTROL),
+    (glfw.MOD_ALT, Key.ALT),
+    (glfw.MOD_SUPER, Key.SUPER),
+)
+
+# The generic modifier code held while either side's key is down, as in oF.
+MODIFIER_KEYS = {
+    Key.LEFT_SHIFT: Key.SHIFT,
+    Key.RIGHT_SHIFT: Key.SHIFT,
+    Key.LEFT_CONTROL: Key.CONTROL,
+    Key.RIGHT_CONTROL: Key.CONTROL,
+    Key.LEFT_ALT: Key.ALT,
+    Key.RIGHT_ALT: Key.ALT,
+    Key.LEFT_SUPER: Key.SUPER,
+    Key.RIGHT_SUPER: Key.SUPER,
+}
+
+
+def glfw_to_modifiers(mods: int) -> int:
+    """Converts GLFW modifier bits to oF's (``Key.SHIFT`` | ``Key.CONTROL`` ...).
+
+    Args:
+        mods: GLFW modifier bits, lock bits included or not.
+
+    Returns:
+        The same modifiers as oF's OF_KEY_* bits, without the lock keys.
+    """
+    out = 0
+    for glfw_bit, of_bit in _GLFW_MODS:
+        if mods & glfw_bit:
+            out |= of_bit
+    return out
+
 
 # What shift types for the non-letter printable keys, on a US layout.
 _US_SHIFTED = dict(zip("1234567890-=[]\\;',./`", '!@#$%^&*()_+{}|:"<>?~', strict=True))

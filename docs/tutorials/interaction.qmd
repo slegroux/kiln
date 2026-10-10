@@ -196,7 +196,10 @@ There are more callbacks to override when you need them: `key_released`,
 (in points) and `drag_event(info)` with `info.files` and `info.position` for
 files dropped on the window. For modifiers and scancodes, override
 `key_pressed_event(event)` and friends, which get a `kiln.KeyEvent` or
-`kiln.MouseEvent` and by default call the simple versions.
+`kiln.MouseEvent` and by default call the simple versions. Their
+`modifiers` hold oF's bits, so `event.modifiers & kiln.Key.COMMAND` is true
+while Command is held; `kiln.get_key_pressed(kiln.Key.SHIFT)` polls either
+shift key.
 
 Polling works too: `kiln.get_mouse_x()`, `kiln.get_mouse_y()`,
 `kiln.get_previous_mouse_x()`, `kiln.get_mouse_pressed(button)`. ESC closes the

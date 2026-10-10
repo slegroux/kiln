@@ -206,8 +206,82 @@ def test_event_overloads_default_to_scalar_callbacks(win):
     win.app = Full()
     press(win, glfw.KEY_A, glfw.MOD_SHIFT)
     assert events[0].key == ord("A") and events[0].keycode == glfw.KEY_A
-    assert events[0].modifiers == glfw.MOD_SHIFT
+    assert events[0].modifiers == Key.SHIFT
     assert win.app.calls == [("key_pressed", ord("A"))]
+
+
+class ModifierSpy(Recorder):
+    def __init__(self):
+        super().__init__()
+        self.events = []
+
+    def key_pressed_event(self, event):
+        self.events.append(("key", event.key, event.modifiers))
+
+    def mouse_pressed_event(self, event):
+        self.events.append(("press", event.button, event.modifiers))
+
+    def mouse_moved_event(self, event):
+        self.events.append(("move", event.modifiers))
+
+
+def test_modifiers_use_of_bits_and_ignore_caps_lock(win):
+    win.app = ModifierSpy()
+    press(win, glfw.KEY_A, glfw.MOD_CAPS_LOCK)
+    assert win.app.events[-1] == ("key", ord("A"), 0)
+    assert not win.app.events[-1][2] & Key.COMMAND
+    press(win, glfw.KEY_A, glfw.MOD_SUPER)
+    assert win.app.events[-1][2] & Key.COMMAND
+    assert win.app.events[-1][2] == Key.SUPER
+    press(win, glfw.KEY_B, glfw.MOD_SHIFT | glfw.MOD_CONTROL | glfw.MOD_ALT | glfw.MOD_NUM_LOCK)
+    assert win.app.events[-1][2] == Key.SHIFT | Key.CONTROL | Key.ALT
+
+
+def test_mouse_events_carry_modifiers(win):
+    win.app = ModifierSpy()
+    win._on_mouse_button(win._handle, glfw.MOUSE_BUTTON_LEFT, glfw.PRESS, glfw.MOD_SHIFT)
+    assert win.app.events[-1] == ("press", MouseButton.LEFT, Key.SHIFT)
+    win._on_mouse_button(win._handle, glfw.MOUSE_BUTTON_LEFT, glfw.RELEASE, 0)
+    press(win, glfw.KEY_LEFT_ALT, glfw.MOD_ALT)
+    win._on_cursor_pos(win._handle, 3.0, 4.0)
+    assert win.app.events[-1] == ("move", Key.ALT)
+
+
+def test_generic_modifier_held_while_either_side_is_down(win):
+    press(win, glfw.KEY_LEFT_SHIFT, glfw.MOD_SHIFT)
+    assert kiln.get_key_pressed(Key.SHIFT) and kiln.get_key_pressed(Key.LEFT_SHIFT)
+    press(win, glfw.KEY_RIGHT_SHIFT, glfw.MOD_SHIFT)
+    press(win, glfw.KEY_LEFT_SHIFT, glfw.MOD_SHIFT, action=glfw.RELEASE)
+    assert kiln.get_key_pressed(Key.SHIFT)
+    press(win, glfw.KEY_RIGHT_SHIFT, 0, action=glfw.RELEASE)
+    assert not kiln.get_key_pressed(Key.SHIFT)
+    press(win, glfw.KEY_LEFT_SUPER, glfw.MOD_SUPER)
+    assert kiln.get_key_pressed(Key.COMMAND) and not kiln.get_key_pressed(Key.SHIFT)
+    # One callback per key, with the side-specific code.
+    assert win.app.calls[-1] == ("key_pressed", Key.LEFT_SUPER)
+
+
+def test_simulated_modifiers_follow_held_keys():
+    app = ModifierSpy()
+    render_frames(
+        app,
+        frames=2,
+        size=(20, 20),
+        events=[
+            (0, KeyPress(Key.LEFT_COMMAND)),
+            (0, KeyPress(ord("s"))),
+            (0, MousePress(x=2, y=3)),
+            (1, KeyRelease(Key.LEFT_COMMAND)),
+            (1, KeyPress(ord("t"))),
+        ],
+    )
+    assert app.events == [
+        ("key", Key.LEFT_COMMAND, Key.COMMAND),
+        ("key", ord("s"), Key.COMMAND),
+        ("move", Key.COMMAND),
+        ("press", MouseButton.LEFT, Key.COMMAND),
+        ("key", ord("t"), 0),
+    ]
 
 
 def test_simulated_events_through_render_frames():

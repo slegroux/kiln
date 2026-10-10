@@ -265,7 +265,7 @@ Kiln name in full; it is generated from the docstrings.
 | `OF_KEY_ESC` | `kiln.Key.ESC` | |
 | `OF_KEY_LEFT` | `kiln.Key.LEFT` | `UP`, `RIGHT` and `DOWN` likewise. |
 | `OF_KEY_F1` | `kiln.Key.F1` | Up to `F12`. |
-| `OF_KEY_SHIFT` | `kiln.Key.SHIFT` | `CONTROL`, `ALT`, `SUPER` and their `LEFT_` and `RIGHT_` forms likewise. |
+| `OF_KEY_SHIFT` | `kiln.Key.SHIFT` | `CONTROL`, `ALT`, `SUPER` (`COMMAND`) and their `LEFT_` and `RIGHT_` forms likewise. The generic codes are oF's modifier bits: test `event.modifiers & kiln.Key.COMMAND`, or `kiln.get_key_pressed(kiln.Key.SHIFT)`. |
 | `OF_MOUSE_BUTTON_LEFT` | `kiln.MouseButton.LEFT` | |
 | `OF_MOUSE_BUTTON_MIDDLE` | `kiln.MouseButton.MIDDLE` | |
 | `OF_MOUSE_BUTTON_RIGHT` | `kiln.MouseButton.RIGHT` | |
@@ -427,6 +427,11 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **Shifted symbols assume the US layout.** Letters follow shift and caps lock. For other
   printable keys, Kiln reads the layout's unshifted character and applies a US shift table,
   so `shift+2` types `@` even on a layout where it would not.
+- **Modifier keys call `key_pressed` once**, with the side-specific code
+  (`Key.LEFT_SHIFT`). oF calls it a second time with the generic code (`Key.SHIFT`).
+  The generic code is still held, so `get_key_pressed(Key.SHIFT)` is true while either
+  shift is down, as in oF. `KeyEvent.modifiers` and `MouseEvent.modifiers` use oF's bits
+  and leave out Caps Lock and Num Lock.
 - **Key repeats do not call `key_pressed`.** Keys without a mapping (caps lock, menu, print screen)
   call nothing.
 - **`exit()` finishes the frame.** `kiln.exit` lets the current `draw` complete, then `App.exit` runs.

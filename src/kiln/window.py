@@ -6,7 +6,16 @@ import glfw
 import zengl
 
 from kiln import _state
-from kiln.events import DragInfo, Key, KeyEvent, MouseButton, MouseEvent, glfw_to_key
+from kiln.events import (
+    MODIFIER_KEYS,
+    DragInfo,
+    Key,
+    KeyEvent,
+    MouseButton,
+    MouseEvent,
+    glfw_to_key,
+    glfw_to_modifiers,
+)
 from kiln.graphics.renderer import Renderer2D
 
 # GLFW is initialised once per process, by the first GlfwWindow, and terminated
@@ -42,6 +51,14 @@ _GLFW_BUTTONS = {
 
 
 _GLFW_BUTTON_OF = {of: glfw_button for glfw_button, of in _GLFW_BUTTONS.items()}
+
+# The GLFW modifier bit behind each of oF's generic modifier codes.
+_OF_TO_GLFW_MODS = (
+    (Key.SHIFT, glfw.MOD_SHIFT),
+    (Key.CONTROL, glfw.MOD_CONTROL),
+    (Key.ALT, glfw.MOD_ALT),
+    (Key.SUPER, glfw.MOD_SUPER),
+)
 
 
 class GlfwWindow:
@@ -124,6 +141,8 @@ class GlfwWindow:
             # Held mouse buttons in press order; held keys as Kiln key codes.
             self.buttons_down: list[int] = []
             self.keys_down: set[int] = set()
+            # The modifiers held, as oF bits, from the latest key or button event.
+            self.modifiers = 0
             self._key_for_glfw: dict[int, int] = {}
             self.renderer = Renderer2D(self.ctx, self.size, self._target_size())
         except BaseException:
@@ -175,14 +194,31 @@ class GlfwWindow:
                 return
         if pressed and key == glfw.KEY_ESCAPE and self.escape_quits:
             glfw.set_window_should_close(handle, True)
-        self.dispatch_key(code, pressed, KeyEvent(code, key, scancode, mods))
+        modifiers = glfw_to_modifiers(mods)
+        self.dispatch_key(code, pressed, KeyEvent(code, key, scancode, modifiers))
 
     def dispatch_key(self, code: int, pressed: bool, event: KeyEvent) -> None:
-        """Updates held keys and calls the App's key callback."""
+        """Updates held keys and modifiers, then calls the App's key callback.
+
+        A side-specific modifier key (``Key.LEFT_SHIFT``...) also holds its
+        generic code (``Key.SHIFT``...) while either side is down, as in oF,
+        so ``get_key_pressed(Key.SHIFT)`` works. Unlike oF, the App gets one
+        callback, with the side-specific code, not a second one with the
+        generic code.
+        """
+        keys = self.keys_down
+        generic = MODIFIER_KEYS.get(code)
         if pressed:
-            self.keys_down.add(code)
+            keys.add(code)
+            if generic is not None:
+                keys.add(generic)
         else:
-            self.keys_down.discard(code)
+            keys.discard(code)
+            if generic is not None and not any(
+                MODIFIER_KEYS[k] == generic for k in keys if k in MODIFIER_KEYS
+            ):
+                keys.discard(generic)
+        self.modifiers = event.modifiers
         if self.app is not None:
             if pressed:
                 self.app.key_pressed_event(event)
@@ -197,17 +233,18 @@ class GlfwWindow:
             return
         app.mouse_x, app.mouse_y = x, y
         if self.buttons_down:
-            event = MouseEvent(x, y, self.buttons_down[-1])
+            event = MouseEvent(x, y, self.buttons_down[-1], modifiers=self.modifiers)
             app.mouse_dragged_event(event)
         else:
-            app.mouse_moved_event(MouseEvent(x, y))
+            app.mouse_moved_event(MouseEvent(x, y, modifiers=self.modifiers))
 
     def _on_mouse_button(self, handle, button: int, action: int, mods: int) -> None:
         button = _GLFW_BUTTONS.get(button)
         if button is None:
             return
         x, y = self.mouse_x, self.mouse_y
-        event = MouseEvent(x, y, button)
+        self.modifiers = glfw_to_modifiers(mods)
+        event = MouseEvent(x, y, button, modifiers=self.modifiers)
         if action == glfw.PRESS:
             self.buttons_down.append(button)
             if self.app is not None:
@@ -220,7 +257,8 @@ class GlfwWindow:
 
     def _on_scroll(self, handle, dx: float, dy: float) -> None:
         if self.app is not None:
-            self.app.mouse_scrolled_event(MouseEvent(self.mouse_x, self.mouse_y, -1, dx, dy))
+            event = MouseEvent(self.mouse_x, self.mouse_y, -1, dx, dy, self.modifiers)
+            self.app.mouse_scrolled_event(event)
 
     def _on_cursor_enter(self, handle, entered: int) -> None:
         if self.app is None:
@@ -247,11 +285,21 @@ class GlfwWindow:
     def simulate_mouse_move(self, x: float, y: float) -> None:
         self._on_cursor_pos(self._handle, x, y)
 
+    def _held_glfw_mods(self) -> int:
+        # The GLFW bits of the modifiers held, from the simulated key state.
+        held = 0
+        for of_bit, glfw_bit in _OF_TO_GLFW_MODS:
+            if of_bit in self.keys_down:
+                held |= glfw_bit
+        return held
+
     def simulate_mouse_press(self, button: int = MouseButton.LEFT) -> None:
-        self._on_mouse_button(self._handle, _GLFW_BUTTON_OF[button], glfw.PRESS, 0)
+        mods = self._held_glfw_mods()
+        self._on_mouse_button(self._handle, _GLFW_BUTTON_OF[button], glfw.PRESS, mods)
 
     def simulate_mouse_release(self, button: int = MouseButton.LEFT) -> None:
-        self._on_mouse_button(self._handle, _GLFW_BUTTON_OF[button], glfw.RELEASE, 0)
+        mods = self._held_glfw_mods()
+        self._on_mouse_button(self._handle, _GLFW_BUTTON_OF[button], glfw.RELEASE, mods)
 
     def simulate_scroll(self, scroll_x: float, scroll_y: float) -> None:
         self._on_scroll(self._handle, scroll_x, scroll_y)
@@ -262,13 +310,26 @@ class GlfwWindow:
     def simulate_mouse_exit(self) -> None:
         self._on_cursor_enter(self._handle, 0)
 
+    def _simulated_key_event(self, key: int, pressed: bool) -> KeyEvent:
+        # Modifiers as GLFW reports them: held after this event, so a modifier
+        # key's own bit is set on its press and cleared on its release.
+        held = {MODIFIER_KEYS[k] for k in self.keys_down if k in MODIFIER_KEYS and k != key}
+        if pressed and key in MODIFIER_KEYS:
+            held.add(MODIFIER_KEYS[key])
+        modifiers = 0
+        for bit in held:
+            modifiers |= bit
+        return KeyEvent(key, modifiers=modifiers)
+
     def simulate_key_press(self, key: int) -> None:
         if key == Key.ESC and self.escape_quits:
             glfw.set_window_should_close(self._handle, True)
-        self.dispatch_key(int(key), True, KeyEvent(int(key)))
+        key = int(key)
+        self.dispatch_key(key, True, self._simulated_key_event(key, True))
 
     def simulate_key_release(self, key: int) -> None:
-        self.dispatch_key(int(key), False, KeyEvent(int(key)))
+        key = int(key)
+        self.dispatch_key(key, False, self._simulated_key_event(key, False))
 
     def simulate_drop(self, files: list[str]) -> None:
         self._on_drop(self._handle, files)
