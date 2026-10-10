@@ -5,7 +5,7 @@ Three measurements, all on the default output device at gain 0 (silent):
 1. Start time: a fresh Python process, from ``import kiln`` to the first non-zero
    sample the audio thread renders. Cold is an empty Numba cache (a temporary
    ``NUMBA_CACHE_DIR``, so the project's cache is untouched); warm is the median
-   of three runs on that filled cache.
+   of seven runs on that filled cache.
 2. Lost buffers: a real Kiln window draws 10k ``draw_circle`` per frame at a
    60 fps target for ``--seconds`` while a Synth plays notes and its cutoff moves
    every frame. Buffers rendered by the kernel are counted against the stream
@@ -46,6 +46,7 @@ from kiln.window import GlfwWindow
 GATE_LOST = 0.0
 GATE_P99_MS = 11.0
 GATE_WARM_S = 0.5
+WARM_RUNS = 7  # start time is noisy on a busy machine: the median of several fresh processes
 SIZE = (800, 600)
 BUFFER = 256
 CIRCLES = 10_000
@@ -210,7 +211,7 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="kiln-numba-") as cache_dir:
         cold = start_time(cache_dir)
-        warm = statistics.median(start_time(cache_dir) for _ in range(3))
+        warm = statistics.median(start_time(cache_dir) for _ in range(WARM_RUNS))
     print(f"\nstart (import kiln -> first sound): cold {cold:.2f} s, warm {warm:.2f} s")
 
     r = run_load(args.seconds)
