@@ -1,4 +1,4 @@
-"""The ported examples render a few frames, with scripted input where they use it."""
+"""The examples render a few frames, with scripted input where they use it."""
 
 import importlib.util
 import sys
@@ -7,7 +7,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames
+from kiln.testing import (
+    Drop,
+    KeyPress,
+    MouseEnter,
+    MouseMove,
+    MousePress,
+    MouseRelease,
+    Scroll,
+    render_frames,
+)
 
 pytestmark = pytest.mark.gpu
 
@@ -83,3 +92,81 @@ def test_logo_draws_the_ember():
     assert pixels[100, 200, :3].tolist() == list(module.EMBER)
     r, g, b = pixels[288, 200, :3].tolist()
     assert r > 240 and g > 150 and b < 140
+
+
+def test_showcase_reacts_to_input():
+    module = load("showcase.py")
+    app = module.Showcase()
+    events = [
+        (0, MouseEnter()),
+        (1, Scroll(0, 6)),
+        (2, KeyPress(ord("b"))),
+        (3, MousePress(x=500, y=330)),  # the style panel: next style
+        (4, MouseMove(560, 360)),
+        (5, MouseRelease()),
+        (6, Drop(["/tmp/photo.png"])),
+        (7, KeyPress(ord("t"))),  # trails on: background auto off
+    ]
+    size = (module.W, module.H)
+    pixels = render_frames(app, frames=10, size=size, events=events)
+    assert not_blank(pixels)
+    assert app.depth == 10
+    assert app.bg_index == 1
+    assert app.style_index == 1
+    assert app.dropped == "photo.png"
+    assert app.in_window
+    # The frame stays opaque even after the DISABLED blend cell.
+    assert (pixels[..., 3] == 255).all()
+
+
+def test_stress_layers_and_keys():
+    module = load("stress.py")
+    app = module.Supernova()
+    events = [
+        (1, KeyPress(ord("-"))),  # halve the galaxy
+        (2, KeyPress(ord("2"))),  # plexus off
+        (3, KeyPress(ord("]"))),  # more rose vertices
+        (4, MousePress(x=700, y=400)),
+    ]
+    pixels = render_frames(app, frames=6, size=(module.W, module.H), events=events)
+    assert not_blank(pixels)
+    assert app.n == 50_000 == len(app.pos)
+    assert not app.enabled["plexus"] and app.counts["plexus"] == 0
+    assert app.rose_points == 450
+    assert app.counts["galaxy"] == 50_000
+
+
+def test_stress_grows_from_the_floor():
+    module = load("stress.py")
+    app = module.Supernova()
+    # Seven halvings reach the 1,000 floor; growing from there must add exactly.
+    events = [(i, KeyPress(ord("-"))) for i in range(1, 8)] + [(8, KeyPress(ord("+")))]
+    render_frames(app, frames=10, size=(module.W, module.H), events=events)
+    assert app.n == 2_000 == len(app.pos) == len(app.vel)
+
+
+def test_showcase_hover_every_panel():
+    module = load("showcase.py")
+    app = module.Showcase()
+    events = [(0, MouseEnter())]
+    for i in range(12):
+        x, y = module.origin(i)
+        events.append((i + 1, MouseMove(x + module.PW * 0.7, y + module.PH * 0.4)))
+    pixels = render_frames(app, frames=14, size=(module.W, module.H), events=events)
+    assert not_blank(pixels)
+    assert app.hover == 11
+
+
+def test_showcase_names_every_public_api():
+    """Every name in kiln.__all__ appears in the showcase (run: through run_example)."""
+    import re
+
+    import kiln
+
+    source = (EXAMPLES / "showcase.py").read_text()
+    missing = [
+        name
+        for name in kiln.__all__
+        if name != "run" and not re.search(rf"\b{re.escape(name)}\b", source)
+    ]
+    assert missing == []

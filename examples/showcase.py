@@ -1,0 +1,967 @@
+"""Every Kiln feature in one live window: twelve panels you can poke at.
+
+Each panel exercises one part of the API and reacts to the mouse while it is
+over it. The header, the status bar and the pointer layer cover the app,
+window, time and input functions. This is Kiln's own feature map rather than
+a port: when a feature lands, it gets a place here too.
+
+Mouse   hover a panel to steer it, click for ripples, drag to paint,
+        scroll to grow the tree, click the style panel to change style,
+        drop a file on the window
+Keys    space pause   t trails   c clear trails   b background colour
+        1 / 2 / 3 / 0  30 / 60 / 120 fps / uncapped   v vsync
+        f fullscreen   w windowed   r reset clock   esc or q quit
+
+Run: uv run python examples/showcase.py [--frames N]
+"""
+
+import math
+from pathlib import Path
+
+import numpy as np
+from _common import run_example
+
+import kiln
+from kiln import BlendMode, Color, Key, MouseButton, PolyWindingMode, RectMode
+
+# The design canvas. A bigger or fullscreen window scales it to fit.
+W, H = 1280, 870
+HEADER, FOOTER, GAP = 48, 40, 8
+COLS, ROWS = 4, 3
+PW = (W - GAP * (COLS + 1)) / COLS  # 310
+PH = (H - HEADER - FOOTER - GAP * (ROWS + 1)) / ROWS  # 250
+
+BG = (18, 16, 20)
+PANEL = (30, 27, 34)
+INK = (244, 236, 226)
+DIM = (150, 140, 152)
+EMBER = (255, 107, 82)
+GOLD = (255, 196, 92)
+TEAL = (64, 200, 190)
+BACKGROUNDS = [BG, (12, 22, 30), (34, 14, 20), (44, 44, 48)]
+FPS = {ord("1"): 30, ord("2"): 60, ord("3"): 120, ord("0"): 0}
+
+# Every form set_color takes, plus set_hex_color, as (label, setter).
+COLOR_FORMS = [
+    ("g", lambda: kiln.set_color(200)),
+    ("ga", lambda: kiln.set_color(200, 90)),
+    ("rgb", lambda: kiln.set_color(255, 107, 82)),
+    ("rgba", lambda: kiln.set_color(255, 107, 82, 110)),
+    ("Col", lambda: kiln.set_color(Color.SKY_BLUE)),
+    ("hex", lambda: kiln.set_hex_color(0xFFC45C, 160)),
+]
+NAMED = [
+    "RED",
+    "ORANGE",
+    "GOLD",
+    "LIME",
+    "TEAL",
+    "SKY_BLUE",
+    "INDIGO",
+    "PURPLE",
+    "PINK",
+    "CHOCOLATE",
+    "SILVER",
+    "WHITE",
+]
+WINDING = [
+    ("ODD", "ODD"),
+    ("NONZERO", "NONZ"),
+    ("POSITIVE", "POS"),
+    ("NEGATIVE", "NEG"),
+    ("ABS_GEQ_TWO", ">=2"),
+]
+
+
+def origin(i):
+    """Top-left corner of panel ``i`` on the canvas."""
+    return GAP + (i % COLS) * (PW + GAP), HEADER + GAP + (i // COLS) * (PH + GAP)
+
+
+def panel_at(x, y):
+    """The panel under canvas point (x, y), or None."""
+    for i in range(COLS * ROWS):
+        px, py = origin(i)
+        if px <= x < px + PW and py <= y < py + PH:
+            return i
+    return None
+
+
+def text(s, x, y, color=DIM):
+    kiln.set_color(*color)
+    kiln.draw_bitmap_string(s, x, y)
+
+
+def ring(cx, cy, r, n=28, reverse=False):
+    """Points of a circle as an (n, 2) array: clockwise on screen (y down), or reversed."""
+    a = np.linspace(0.0, math.tau, n, endpoint=False)
+    pts = np.column_stack([cx + r * np.cos(a), cy + r * np.sin(a)])
+    return pts[::-1] if reverse else pts
+
+
+def key_name(code):
+    try:
+        return Key(code).name
+    except ValueError:
+        return chr(code) if 32 < code < 127 else str(code)
+
+
+class Showcase(kiln.App):
+    # --- lifecycle ---------------------------------------------------------
+
+    def setup(self):
+        kiln.set_window_title("kiln showcase")
+        kiln.set_escape_quits_app(False)  # ESC reaches key_pressed; we quit ourselves
+        kiln.set_frame_rate(60)
+        kiln.set_vertical_sync(True)
+        kiln.set_circle_resolution(64)  # oF parity only: circles are SDFs, always smooth
+        kiln.seed_random(7)
+        kiln.set_background_color(*BG)
+        kiln.background(*BG)
+
+        self.fps_target = 60
+        self.vsync = True
+        self.bg_index = 0
+        self.paused = False
+        self.wipe = False
+        self.t = 0.0  # animation clock, frozen while paused
+        self.canvas = (1.0, 0.0, 0.0)  # scale, offset x, offset y
+        self.cx = self.cy = -1.0  # the mouse on the canvas
+        self.hover = None  # panel under the mouse
+        self.mods = 0
+        self.last_key = None
+        self.last_released = None
+        self.last_button = None
+        self.scroll = 0.0
+        self.depth = 8
+        self.in_window = False
+        self.dropped = "drop a file on the window"
+        self.resized = None
+        self.ripples = []  # [x, y, age, color]
+        self.trail = []  # [x, y, age]
+        self.hist = np.zeros(31)
+        self.style_index = 0
+        self.styles = [
+            ("ink", kiln.Style(color=(*GOLD, 255), fill=False, line_width=3)),
+            ("wash", kiln.Style(color=(*TEAL, 150), rect_mode=RectMode.CENTER)),
+            ("glow", kiln.Style(color=(*EMBER, 200), blend_mode=BlendMode.ADD)),
+        ]
+        self.panels = [
+            ("primitives", self.p_primitives),
+            ("rect mode", self.p_rect_mode),
+            ("color", self.p_color),
+            ("blend modes", self.p_blend),
+            ("transforms", self.p_transforms),
+            ("style stack", self.p_style),
+            ("shapes & winding", self.p_winding),
+            ("curves", self.p_curves),
+            ("bulk numpy draws", self.p_bulk),
+            ("noise & random", self.p_noise),
+            ("math helpers", self.p_math),
+            ("input & events", self.p_input),
+        ]
+        n = 420
+        self.phyllo_colors = np.array(
+            [list(Color.from_hsb(i * 255 / n, 190, 255, 230)) for i in range(n)]
+        )
+        gx, gy = np.meshgrid(np.arange(14), np.arange(9))
+        self.grid = np.column_stack([gx.ravel(), gy.ravel()]).astype(float)
+
+    def update(self):
+        dt = min(kiln.get_last_frame_time(), 0.1)
+        if not self.paused:
+            self.t += dt
+            for _ in range(60):
+                b = round(kiln.random_gaussian(15, 5))
+                if 0 <= b < len(self.hist):
+                    self.hist[b] += 1
+            if self.hist.max() > 400:
+                self.hist *= 0.5
+
+        self.refit()
+
+        for r in self.ripples:
+            r[2] += dt
+        self.ripples = [r for r in self.ripples if r[2] < 1.2]
+        for p in self.trail:
+            p[2] += dt
+        self.trail = [p for p in self.trail if p[2] < 1.5]
+
+    def draw(self):
+        auto = kiln.get_background_auto()
+        if not auto:
+            # Trails: nothing is cleared, so fade the last frame a little instead.
+            if self.wipe:
+                kiln.clear(kiln.get_background_color())
+                self.wipe = False
+            kiln.set_color(*kiln.get_background_color()[:3], 40)
+            kiln.draw_rectangle(0, 0, *kiln.get_window_size())
+        self.panel_alpha = 255 if auto else 70
+
+        s, ox, oy = self.canvas
+        kiln.push_matrix()
+        kiln.translate(ox, oy)
+        kiln.scale(s)
+        self.draw_header()
+        for i, (title, body) in enumerate(self.panels):
+            self.draw_panel(i, title, body)
+        self.draw_footer()
+        self.draw_pointer()
+        kiln.pop_matrix()
+        # The DISABLED blend cell writes translucent pixels; make the frame opaque.
+        kiln.clear_alpha()
+
+    def exit(self):
+        print(f"showcase: {kiln.get_frame_num()} frames in {kiln.get_elapsed_time():.1f} s")
+
+    # --- frame furniture ---------------------------------------------------
+
+    def refit(self):
+        """Fits the canvas to the window and re-reads the mouse through it."""
+        w, h = kiln.get_window_size()
+        s = min(w / W, h / H)
+        self.canvas = (s, (w - W * s) / 2, (h - H * s) / 2)
+        self.cx, self.cy = self.to_canvas(self.mouse_x, self.mouse_y)
+        self.hover = panel_at(self.cx, self.cy) if self.in_window else None
+
+    def to_canvas(self, x, y):
+        s, ox, oy = self.canvas
+        return (x - ox) / s, (y - oy) / s
+
+    def draw_header(self):
+        kiln.set_color(*EMBER)
+        kiln.draw_bitmap_string("KILN", 16, 38, 3)
+        text(f"v{kiln.__version__}  every feature, one window", 120, 38, INK)
+        kiln.draw_bitmap_string_highlight(
+            "spc pause t trails c clear b bg 1-3/0 fps v vsync f/w full r clock q quit",
+            W - 612,
+            34,
+            PANEL,
+            INK,
+        )
+
+    def draw_footer(self):
+        w, h = kiln.get_window_size()
+        fps = f"{self.fps_target}" if self.fps_target else "max"
+        stats = (
+            f"fps {kiln.get_frame_rate():5.1f}/{fps}   frame {kiln.get_frame_num()}   "
+            f"clock {kiln.get_elapsed_time():6.1f}s ({kiln.get_elapsed_time_millis()} ms)   "
+            f"dt {kiln.get_last_frame_time() * 1000:4.1f} ms   "
+            f"window {kiln.get_width()}x{kiln.get_height()} ({w}x{h})   "
+            f"bg #{kiln.get_background_color().get_hex():06X}   "
+            f"auto bg {kiln.get_background_auto()}   vsync {self.vsync}"
+        )
+        text(stats, 16, H - 16)
+        if self.paused:
+            kiln.draw_bitmap_string_highlight("PAUSED", W - 70, H - 16, EMBER, BG)
+
+    def draw_panel(self, i, title, body):
+        x, y = origin(i)
+        mx, my = self.cx - x, self.cy - y
+        hover = self.hover == i
+        kiln.push_matrix()
+        kiln.translate(x, y)
+        kiln.push_style()
+        kiln.fill()
+        kiln.set_color(*PANEL, self.panel_alpha)
+        kiln.draw_rect_rounded(0, 0, PW, PH, 10)
+        if hover:
+            kiln.no_fill()
+            kiln.set_line_width(1.5)
+            kiln.set_color(*EMBER, 170)
+            kiln.draw_rect_rounded(0, 0, PW, PH, 10)
+            kiln.fill()
+        text(f"{i + 1:02d}", 12, 22, EMBER)
+        text(title, 40, 22, INK)
+        body(mx, my, hover)
+        kiln.pop_style()
+        kiln.pop_matrix()
+
+    def draw_pointer(self):
+        """Click ripples and the drag trail, added on top, plus a raw-window crosshair."""
+        kiln.push_style()
+        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        for x, y, age, color in self.ripples:
+            kiln.set_color(*color, 255 * (1 - age / 1.2))
+            kiln.draw_circle(x, y, 6 + age * 70)
+        if len(self.trail) > 1:
+            pts = np.array([(x, y) for x, y, _ in self.trail])
+            fade = np.array([max(0.0, 1 - age / 1.5) for _, _, age in self.trail[1:]])
+            colors = np.column_stack(
+                [
+                    np.full_like(fade, GOLD[0]),
+                    np.full_like(fade, GOLD[1]),
+                    np.full_like(fade, GOLD[2]),
+                    255 * fade,
+                ]
+            )
+            kiln.set_line_width(4)
+            kiln.draw_lines(pts[:-1], pts[1:], colors)
+        kiln.pop_style()
+
+        # load_identity_matrix drops the canvas scaling: these coordinates are
+        # the window's own, so the crosshair sits on the real cursor.
+        saved = kiln.get_current_matrix()
+        kiln.load_identity_matrix()
+        if self.in_window:
+            kiln.set_color(*INK, 120)
+            mx, my = kiln.get_mouse_x(), kiln.get_mouse_y()
+            kiln.draw_line(mx - 10, my, mx - 4, my)
+            kiln.draw_line(mx + 4, my, mx + 10, my)
+            kiln.draw_line(mx, my - 10, mx, my - 4)
+            kiln.draw_line(mx, my + 4, mx, my + 10)
+        kiln.load_matrix(saved)
+
+    # --- 01 primitives -----------------------------------------------------
+
+    def p_primitives(self, mx, my, hover):
+        t = self.t
+        k = kiln.clamp(mx / PW, 0, 1) if hover else 0.5 + 0.5 * math.sin(t)
+        for row, filled in ((0, True), (1, False)):
+            y = 75 + row * 62
+            kiln.fill() if filled else kiln.no_fill()
+            kiln.set_line_width(1 + 4 * k)
+            kiln.set_color(*EMBER)
+            kiln.draw_circle(36, y, 18 + 4 * math.sin(t * 2))
+            kiln.set_color(*GOLD)
+            kiln.draw_ellipse(100, y, 60, 30 + 10 * math.cos(t * 1.3))
+            kiln.set_color(*TEAL)
+            kiln.draw_rectangle(140, y - 20, 40, 40)
+            kiln.set_color(200, 120, 255)
+            if filled:
+                kiln.draw_rect_rounded(192, y - 20, 40, 40, 2 + 18 * k)
+            else:
+                kiln.draw_rect_rounded_corners(192, y - 20, 40, 40, 20 * k, 2, 20 * (1 - k), 10)
+            kiln.set_color(120, 200, 255)
+            kiln.draw_triangle(250, y + 20, 270 + 10 * math.sin(t), y - 20, 292, y + 20)
+        for j in range(9):
+            kiln.set_line_width(0.5 + j * 0.7)
+            kiln.set_color(*INK, 120 + j * 15)
+            x = 18 + j * 32
+            kiln.draw_line(x, 228, x + 20 + 10 * math.sin(t + j), 180)
+        text("fill / no_fill   width 0.5-6", 12, 244)
+
+    # --- 02 rect mode ------------------------------------------------------
+
+    def p_rect_mode(self, mx, my, hover):
+        ax, ay = 75, 110
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        kiln.set_rect_mode(RectMode.CORNER)
+        kiln.set_color(*GOLD)
+        kiln.draw_rectangle(ax, ay, 60, 40)
+        kiln.set_rect_mode(RectMode.CENTER)
+        kiln.set_color(*TEAL)
+        kiln.draw_rectangle(ax, ay, 60, 40)
+        kiln.set_color(*EMBER)
+        kiln.draw_line(ax - 8, ay, ax + 8, ay)
+        kiln.draw_line(ax, ay - 8, ax, ay + 8)
+        text("CORNER", 20, 180, GOLD)
+        text("CENTER", 20, 194, TEAL)
+
+        # Squares spin about their centres in CENTER mode, and grow near the mouse.
+        kiln.fill()
+        for gx in range(4):
+            for gy in range(4):
+                px, py = 170 + gx * 36, 60 + gy * 36
+                d = kiln.dist(px, py, mx, my) if hover else 120
+                size = kiln.map(d, 0, 110, 32, 14, clamp=True)
+                kiln.push_matrix()
+                kiln.translate(px, py)
+                kiln.rotate_deg(self.t * 50 + (gx + gy) * 15)
+                kiln.set_color(Color.from_hsb(130 + gx * 8 + gy * 8, 150, 230, 220))
+                kiln.draw_rect_rounded(0, 0, size, size, 4)
+                kiln.pop_matrix()
+        text(f"get_rect_mode() {kiln.get_rect_mode().name}", 12, 244)
+
+    # --- 03 color ----------------------------------------------------------
+
+    def p_color(self, mx, my, hover):
+        shift = (mx / PW * 255) if hover else self.t * 20
+        amt = kiln.clamp(my / PH, 0, 1) if hover else 0.5 + 0.5 * math.sin(self.t)
+
+        # An HSB wheel, its hue turned by the mouse.
+        for i in range(24):
+            a = i / 24 * math.tau
+            kiln.set_color(Color.from_hsb((i * 255 / 24 + shift) % 255, 210, 255))
+            kiln.draw_circle(62 + 42 * math.cos(a), 105 + 42 * math.sin(a), 9)
+        base = Color.from_hex(0xFF6B52)
+        base.set_hue(shift % 255)
+        kiln.set_color(base)
+        kiln.draw_circle(62, 105, 22)
+        text(f"#{base.get_hex():06X}", 30, 176, INK)
+        text(f"h{base.get_hue():.0f} s{base.get_saturation():.0f}", 22, 192)
+        text(f"b{base.get_brightness():.0f}", 46, 206)
+
+        # get_lerped across a bar; the marker follows the mouse's y.
+        a, b = Color.CORAL, Color.TEAL
+        for i in range(16):
+            kiln.set_color(a.get_lerped(b, i / 15))
+            kiln.draw_rectangle(130 + i * 10, 40, 10, 18)
+        marker = Color()
+        marker.set_hsb(shift % 255, 60, 255)
+        kiln.set_color(marker)
+        mark = 130 + amt * 160
+        kiln.draw_triangle(mark - 5, 68, mark + 5, 68, mark, 60)
+
+        # In-place and copying operations, one swatch each.
+        # The in-place forms (lerp, invert, clamp) change and return the colour;
+        # the get_ forms return a new one.
+        mixed = Color.GOLD.lerp(Color.MAGENTA, amt)
+        sb = Color.SKY_BLUE
+        sb.set_saturation(255 * amt)
+        sb.set_brightness(120 + 135 * amt)
+        swatches = [
+            ("lerp", mixed),
+            ("inv", mixed.get_inverted()),
+            ("s/b", sb),
+            ("clamp", Color(400, 120, -50).clamp()),
+        ]
+        for i, (name, c) in enumerate(swatches):
+            kiln.set_color(c)
+            kiln.draw_rect_rounded(130 + i * 42, 78, 34, 30, 4)
+            text(name, 130 + i * 42, 124)
+        # A ring round the centre swatch in its complement: invert a copy in place.
+        kiln.no_fill()
+        kiln.set_line_width(3)
+        kiln.set_color(Color(*base).invert())
+        kiln.draw_circle(62, 105, 25)
+        kiln.fill()
+
+        for i, name in enumerate(NAMED):
+            kiln.set_color(getattr(Color, name))
+            kiln.draw_rectangle(130 + i * 14, 134, 13, 16)
+
+        for i, (_label, setter) in enumerate(COLOR_FORMS):
+            setter()
+            kiln.draw_rect_rounded(130 + i * 28, 160, 24, 24, 3)
+        text("g ga rgb rgba Col hex", 130, 200)
+        text(
+            f"limit {Color.limit():g}   named x{len(NAMED)}",
+            130,
+            220,
+            Color(300, 280, 260).get_clamped(),
+        )
+        text("hover: x hue  y lerp", 12, 244)
+
+    # --- 04 blend modes ----------------------------------------------------
+
+    def p_blend(self, mx, my, hover):
+        # When the mouse is over a cell, the red disc follows it in every cell.
+        follow = None
+        if hover:
+            for j in range(6):
+                x0, y0 = 8 + (j % 3) * 98, 32 + (j // 3) * 106
+                if x0 <= mx < x0 + 98 and y0 <= my < y0 + 106:
+                    follow = (mx - x0 - 49, my - y0 - 44)
+        for j, mode in enumerate(BlendMode):
+            x0, y0 = 8 + (j % 3) * 98, 32 + (j // 3) * 106
+            kiln.enable_alpha_blending()
+            kiln.set_color(64, 60, 70)
+            kiln.draw_rectangle(x0 + 2, y0, 94, 44)
+            kiln.set_color(200, 194, 188)
+            kiln.draw_rectangle(x0 + 2, y0 + 44, 94, 44)
+            if mode == BlendMode.DISABLED:
+                kiln.disable_alpha_blending()  # the same as enable_blend_mode(DISABLED)
+            else:
+                kiln.enable_blend_mode(mode)
+            for k, col in enumerate([(255, 60, 60, 190), (60, 255, 90, 190), (70, 110, 255, 190)]):
+                a = self.t * 0.8 + k * math.tau / 3
+                dx, dy = 14 * math.cos(a), 14 * math.sin(a)
+                if k == 0 and follow:
+                    dx, dy = follow
+                kiln.set_color(*col)
+                kiln.draw_circle(x0 + 49 + dx, y0 + 44 + dy, 20)
+            kiln.disable_blend_mode()  # back to DISABLED, the oF meaning
+            kiln.enable_alpha_blending()
+            text(mode.name, x0 + 4, y0 + 102)
+
+    # --- 05 transforms -----------------------------------------------------
+
+    def branch(self, length, depth, spread):
+        kiln.set_line_width(max(depth * 0.45, 0.5))
+        kiln.set_color(Color.from_hsb(10 + depth * 9, 170, 255))
+        kiln.draw_line(0, 0, 0, -length)
+        if depth == 0:
+            return
+        kiln.translate(0, -length)
+        for side in (-1, 1):
+            kiln.push_matrix()
+            kiln.rotate_deg(side * spread + 5 * math.sin(self.t + depth))
+            kiln.scale(0.72)
+            self.branch(length, depth - 1, spread)
+            kiln.pop_matrix()
+
+    def p_transforms(self, mx, my, hover):
+        spread = kiln.map(mx, 0, PW, 8, 55, clamp=True) if hover else 26 + 10 * math.sin(self.t)
+        kiln.push_matrix()
+        kiln.translate(85, 240)
+        self.branch(40, self.depth, spread)
+        kiln.pop_matrix()
+
+        # A sun, a planet (rotate_rad) and a moon (rotate_z_deg), nested.
+        kiln.push_matrix()
+        kiln.translate(235, 85)
+        kiln.push_matrix()
+        kiln.rotate_z_rad(-self.t * 0.5)
+        kiln.set_color(*DIM)
+        for _ in range(12):
+            kiln.rotate_z_deg(30)
+            kiln.draw_line(40, 0, 46, 0)
+        kiln.pop_matrix()
+        kiln.set_color(*GOLD)
+        kiln.draw_circle(0, 0, 10)
+        kiln.rotate_rad(self.t)
+        kiln.translate(43, 0)
+        kiln.set_color(*TEAL)
+        kiln.draw_circle(0, 0, 6)
+        kiln.rotate_z_deg(self.t * 240)
+        kiln.translate(13, 0)
+        kiln.set_color(*INK)
+        kiln.draw_circle(0, 0, 3)
+        kiln.pop_matrix()
+
+        # mult_matrix with a shear: rotate/translate/scale cannot make this one.
+        kiln.push_matrix()
+        kiln.translate(195, 160)
+        kiln.mult_matrix([[1, 0.6 * math.sin(self.t), 0], [0, 1, 0], [0, 0, 1]])
+        kiln.set_color(*EMBER, 200)
+        kiln.draw_rectangle(0, 0, 70, 34)
+        kiln.set_color(*BG)
+        kiln.draw_bitmap_string("shear", 14, 22)
+        m = kiln.get_current_matrix()
+        kiln.pop_matrix()
+        text(f"[{m[0, 0]:.2f} {m[0, 1]:+.2f} {m[0, 2]:.0f}]", 168, 220)
+        text(f"depth {self.depth} (scroll)", 168, 240)
+
+    # --- 06 style stack ----------------------------------------------------
+
+    def nest(self, level):
+        kiln.push_style()
+        kiln.set_color(Color.from_hsb((level * 40 + self.t * 30) % 255, 180, 255, 220))
+        if level % 2:
+            kiln.no_fill()
+            kiln.set_line_width(level + 1)
+        else:
+            kiln.fill()
+        inset = level * 15
+        kiln.draw_rect_rounded(14 + inset, 36 + inset, 150 - 2 * inset, 150 - 2 * inset, 10)
+        if level < 4:
+            self.nest(level + 1)
+        kiln.pop_style()
+
+    def p_style(self, mx, my, hover):
+        self.nest(0)  # each level pushes, changes, draws, recurses and pops
+        for k, (name, style) in enumerate(self.styles):
+            y = 50 + k * 46
+            kiln.push_style()
+            kiln.set_style(style)
+            kiln.draw_rectangle(232, y, 36, 26)
+            kiln.draw_circle(284, y + 13, 12)
+            kiln.pop_style()
+            text(name, 176, y + 17, INK if k == self.style_index else DIM)
+            if k == self.style_index:
+                text(">", 168, y + 17, EMBER)
+        kiln.push_style()
+        kiln.set_style(self.styles[self.style_index][1])
+        s = kiln.get_style()
+        kiln.pop_style()
+        text(
+            f"color {tuple(int(c) for c in s.color)}\n"
+            f"fill {s.fill}  width {s.line_width:g}  {s.rect_mode.name}\n"
+            f"blend {s.blend_mode.name}  poly {s.poly_mode.name}",
+            12,
+            204,
+        )
+        text("click: set_style", 168, 186)
+
+    # --- 07 shapes & winding -----------------------------------------------
+
+    def p_winding(self, mx, my, hover):
+        # Three overlapping contours; the third runs the other way, so NEGATIVE
+        # has something to fill.
+        for j, (mode_name, short) in enumerate(WINDING):
+            x0 = 10 + j * 58
+            cx, cy = x0 + 29, 82
+            kiln.set_poly_mode(PolyWindingMode[mode_name])
+            kiln.set_color(Color.from_hsb(j * 40 + 10, 170, 255))
+            kiln.begin_shape()
+            for k in range(3):
+                a = self.t * 0.6 + k * math.tau / 3
+                px, py = cx + 12 * math.cos(a), cy + 12 * math.sin(a)
+                if k == 2 and hover and x0 <= mx < x0 + 58 and 40 <= my < 125:
+                    px, py = mx, my
+                kiln.vertices(ring(px, py, 15, reverse=k == 2))
+                kiln.next_contour(True)
+            kiln.end_shape(True)
+            text(short, x0 + 29 - len(short) * 4, 136)
+
+        # A hole: an outer star, then an inner circle with next_contour.
+        kiln.set_poly_mode(PolyWindingMode.ODD)
+        kiln.set_color(*EMBER)
+        kiln.begin_shape()
+        for i in range(16):
+            r = 42 if i % 2 == 0 else 28
+            a = i / 16 * math.tau + self.t * 0.3
+            kiln.vertex(55 + r * math.cos(a), 192 + r * math.sin(a))
+        kiln.next_contour(True)
+        kiln.vertices(ring(55, 192, 14 + 6 * math.sin(self.t * 2)))
+        kiln.end_shape(True)
+
+        # Outlines: NONZERO outlines the union of overlapping contours.
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        kiln.set_poly_mode(PolyWindingMode.NONZERO)
+        kiln.set_color(*TEAL)
+        kiln.begin_shape()
+        kiln.vertices(ring(140, 192, 24))
+        kiln.next_contour(True)
+        kiln.vertices(ring(165 + 8 * math.sin(self.t), 192, 24))
+        kiln.end_shape(True)
+
+        # An open polyline, then the same one closed.
+        kiln.set_poly_mode(PolyWindingMode.ODD)
+        for close, dy, col in ((False, -18, GOLD), (True, 18, INK)):
+            kiln.set_color(*col)
+            kiln.begin_shape()
+            for i in range(5):
+                kiln.vertex(222 + i * 18, 192 + dy + (8 if i % 2 else -8))
+            kiln.end_shape(close)
+        text("hole   union    open/closed", 20, 244)
+
+    # --- 08 curves ---------------------------------------------------------
+
+    def p_curves(self, mx, my, hover):
+        res = int(kiln.map(mx, 0, PW, 1, 24, clamp=True)) if hover else 20
+        kiln.set_curve_resolution(res)
+        text(f"res {res}", 240, 22, GOLD)
+
+        # A closed Catmull-Rom blob: repeat the ends so the curve wraps round.
+        n = 7
+        pts = []
+        for i in range(n):
+            r = 30 + 22 * kiln.noise(i * 0.7, self.t * 0.5)
+            a = i / n * math.tau
+            pts.append((80 + r * math.cos(a), 100 + r * math.sin(a)))
+        kiln.set_color(*TEAL, 190)
+        kiln.begin_shape()
+        kiln.curve_vertex(*pts[-1])
+        for p in pts:
+            kiln.curve_vertex(*p)
+        kiln.curve_vertex(*pts[0])
+        kiln.curve_vertex(*pts[1])
+        kiln.end_shape(True)
+        kiln.set_color(*INK)
+        for p in pts:
+            kiln.draw_circle(*p, 2)
+
+        # A petal from two bezier_vertex calls.
+        w = 20 * math.sin(self.t * 1.5)
+        kiln.set_color(*EMBER, 220)
+        kiln.begin_shape()
+        kiln.vertex(180, 120)
+        kiln.bezier_vertex(190, 50 + w, 280, 60, 295, 105)
+        kiln.bezier_vertex(265, 140, 215, 150 - w, 180, 120)
+        kiln.end_shape(True)
+
+        # draw_bezier and draw_curve follow no_fill; the second handle follows the mouse.
+        c2 = (mx, my) if hover else (220, 215 + 25 * math.sin(self.t))
+        c1 = (90, 150)
+        kiln.no_fill()
+        kiln.set_line_width(1)
+        kiln.set_color(*DIM)
+        kiln.draw_line(20, 190, *c1)
+        kiln.draw_line(290, 190, *c2)
+        kiln.draw_circle(*c1, 3)
+        kiln.draw_circle(*c2, 3)
+        kiln.set_line_width(3)
+        kiln.set_color(*GOLD)
+        kiln.draw_bezier(20, 190, *c1, *c2, 290, 190)
+        kiln.set_line_width(2)
+        kiln.set_color(200, 120, 255)
+        kiln.draw_curve(0, 150, 20, 222, 290, 222, 310, 160 + 50 * math.sin(self.t))
+        text("hover x: curve resolution", 12, 244)
+
+    # --- 09 bulk numpy draws -----------------------------------------------
+
+    def p_bulk(self, mx, my, hover):
+        # draw_circles: a phyllotaxis spiral that shies away from the mouse.
+        n = len(self.phyllo_colors)
+        i = np.arange(n)
+        ang = i * 2.39996 + self.t * 0.3
+        rad = 4.0 * np.sqrt(i)
+        xy = np.column_stack([92 + rad * np.cos(ang), 135 + rad * np.sin(ang)])
+        if hover:
+            d = xy - (mx, my)
+            dist = np.hypot(d[:, 0], d[:, 1]) + 1e-6
+            push = np.clip(40 - dist, 0, None) / 40 * 22
+            xy += d / dist[:, None] * push[:, None]
+        shift = kiln.get_frame_num() % n
+        kiln.draw_circles(xy, 1.2 + 2.4 * i / n, np.roll(self.phyllo_colors, shift, axis=0))
+
+        # draw_lines: a burst whose rays breathe with noise.
+        m = 48
+        a = np.linspace(0, math.tau, m, endpoint=False)
+        length = 14 + 26 * kiln.noise(a * 2, np.full(m, self.t))
+        centre = np.tile((245.0, 76.0), (m, 1))
+        tips = centre + np.column_stack([np.cos(a), np.sin(a)]) * length[:, None]
+        burst = np.column_stack([np.full(m, 255), 120 + 120 * a / math.tau, np.full(m, 90)])
+        kiln.set_line_width(1.5)
+        kiln.draw_lines(centre, tips, burst)
+
+        # draw_ellipses: a row, each its own size.
+        k = 8
+        ex = np.column_stack([188 + np.arange(k) * 15, np.full(k, 140)])
+        sizes = np.column_stack(
+            [np.full(k, 12), 6 + 14 * (0.5 + 0.5 * np.sin(self.t * 3 + np.arange(k)))]
+        )
+        kiln.draw_ellipses(ex, sizes, (*TEAL, 220))
+
+        # draw_rectangles: a bar meter on noise, coloured by height.
+        b = 16
+        heights = 6 + 54 * kiln.noise(np.arange(b) * 0.4, np.full(b, self.t * 1.2))
+        corners = np.column_stack([180 + np.arange(b) * 7.5, 226 - heights])
+        bars = np.column_stack([np.full(b, 6), heights])
+        colors = np.column_stack(
+            [150 + 100 * heights / 60, 200 - 100 * heights / 60, np.full(b, 255)]
+        )
+        kiln.draw_rectangles(corners, bars, colors)
+        text(f"{n + m + k + b} shapes in 4 calls", 12, 244)
+
+    # --- 10 noise & random -------------------------------------------------
+
+    def p_noise(self, mx, my, hover):
+        # 3D noise over a whole grid at once (numpy arrays in, array out).
+        freq = kiln.map(mx, 0, PW, 0.03, 0.4, clamp=True) if hover else 0.15
+        v = kiln.noise(self.grid[:, 0] * freq, self.grid[:, 1] * freq, self.t * 0.4)
+        colors = np.outer(1 - v, (40, 30, 60)) + np.outer(v, EMBER)
+        kiln.draw_rectangles(self.grid * 10 + (12, 32), 9, colors)
+        text(f"noise f{freq:.2f}", 12, 140)
+
+        # random_gaussian, accumulated into a histogram; random_uniform sparkles.
+        top = self.hist.max() or 1
+        hx = 170 + np.arange(len(self.hist)) * 4
+        hh = self.hist / top * 80
+        bars = np.column_stack([np.full_like(hh, 3), hh])
+        kiln.draw_rectangles(np.column_stack([hx, 126 - hh]), bars, (*TEAL, 230))
+        kiln.set_color(*INK)
+        for _ in range(12):
+            kiln.draw_circle(kiln.random_uniform(170, 294), kiln.random(40, 120), 1)
+        text("gaussian", 170, 140)
+
+        # 1D noise and signed_noise as polylines.
+        xs = np.arange(12, 298, 3.0)
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        kiln.set_color(*GOLD)
+        kiln.begin_shape()
+        kiln.vertices(np.column_stack([xs, 200 - 44 * kiln.noise(xs * 0.02 + self.t)]))
+        kiln.end_shape()
+        kiln.set_color(*TEAL)
+        kiln.begin_shape()
+        kiln.vertices(np.column_stack([xs, 220 - 16 * kiln.signed_noise(xs * 0.05 - self.t)]))
+        kiln.end_shape()
+        text("noise / signed_noise   seed 7", 12, 244)
+
+    # --- 11 math helpers ---------------------------------------------------
+
+    def p_math(self, mx, my, hover):
+        x0, x1 = 92, 296
+        v = kiln.map(mx, 0, PW, -1.5, 1.5) if hover else 1.5 * math.sin(self.t)
+        xm = kiln.map(v, -1.5, 1.5, x0, x1)
+        rows = [
+            ("map", xm),
+            ("clamp", kiln.clamp(kiln.map(v * 1.8, -1.5, 1.5, x0, x1), x0, x1)),
+            ("lerp", kiln.lerp(x0, x1, kiln.normalize(v, -1.5, 1.5) ** 2)),
+            ("wrap", kiln.wrap(x0 + self.t * 80 + v * 40, x0, x1)),
+            ("normalize", None),
+            ("in_range", xm),
+            ("sign", None),
+        ]
+        for j, (name, x) in enumerate(rows):
+            y = 46 + j * 22
+            text(name, 12, y + 4)
+            kiln.set_color(*DIM, 90)
+            kiln.draw_line(x0, y, x1, y)
+            if name == "normalize":
+                kiln.set_color(*TEAL)
+                kiln.draw_rectangle(x0, y - 4, kiln.normalize(xm, x0, x1) * (x1 - x0), 8)
+                continue
+            if name == "sign":
+                s = kiln.sign(v)
+                kiln.set_color(*GOLD)
+                c = (x0 + x1) / 2
+                kiln.draw_triangle(c + 14 * s, y, c - 6 * s, y - 7, c - 6 * s, y + 7)
+                text(f"{s:+d}", x1 - 20, y + 4, INK)
+                continue
+            if name == "in_range":
+                kiln.set_color(*TEAL, 50)
+                kiln.draw_rectangle(160, y - 6, 70, 12)
+                inside = kiln.in_range(x, 160, 230)
+                kiln.set_color(*(TEAL if inside else EMBER))
+            else:
+                kiln.set_color(*GOLD)
+            kiln.draw_circle(x, y, 5)
+
+        d = kiln.dist(PW / 2, PH / 2, mx, my) if hover else 0.0
+        d2 = kiln.dist_squared(PW / 2, PH / 2, mx, my) if hover else 0.0
+        deg = (self.t * 40) % 360
+        n = int(self.t * 4) % 300 + 1
+        text(f"dist {d:.0f}  dist_squared {d2:.0f}", 12, 208, INK)
+        text(
+            f"{deg:3.0f}deg = {kiln.deg_to_rad(deg):.2f} rad"
+            f" = {kiln.rad_to_deg(kiln.deg_to_rad(deg)):.0f}",
+            12,
+            226,
+        )
+        pow2 = "yes" if kiln.is_power_of_two(n) else "no"
+        text(f"n {n:3d}  next_pow2 {kiln.next_pow2(n):3d}  pow2 {pow2}", 12, 244)
+
+    # --- 12 input & events -------------------------------------------------
+
+    def p_input(self, mx, my, hover):
+        text(f"mouse_x/y      {self.mouse_x:6.1f} {self.mouse_y:6.1f}", 12, 44, INK)
+        text(f"get_mouse_x/y  {kiln.get_mouse_x():6.1f} {kiln.get_mouse_y():6.1f}", 12, 58)
+        text(
+            f"previous       {kiln.get_previous_mouse_x():6.1f} {kiln.get_previous_mouse_y():6.1f}",
+            12,
+            72,
+        )
+
+        def lamp(label, on, x, y, w=40):
+            kiln.set_color(*(EMBER if on else PANEL))
+            kiln.draw_rect_rounded(x, y, w, 16, 4)
+            kiln.no_fill()
+            kiln.set_line_width(1)
+            kiln.set_color(*DIM)
+            kiln.draw_rect_rounded(x, y, w, 16, 4)
+            kiln.fill()
+            text(label, x + (w - 8 * len(label)) / 2, y + 12, INK if on else DIM)
+
+        for j, (name, button) in enumerate(
+            (("L", MouseButton.LEFT), ("M", MouseButton.MIDDLE), ("R", MouseButton.RIGHT))
+        ):
+            lamp(name, kiln.get_mouse_pressed(button), 12 + j * 30, 84, 26)
+        lamp("any key", kiln.get_key_pressed(), 110, 84, 72)
+        lamp("space", kiln.get_key_pressed(Key.SPACE), 190, 84, 56)
+        for j, (name, bit, keys) in enumerate(
+            (
+                ("SHFT", Key.SHIFT, (Key.LEFT_SHIFT, Key.RIGHT_SHIFT)),
+                ("CTRL", Key.CONTROL, (Key.LEFT_CONTROL, Key.RIGHT_CONTROL)),
+                ("ALT", Key.ALT, (Key.LEFT_ALT, Key.RIGHT_ALT)),
+                ("CMD", Key.COMMAND, (Key.LEFT_COMMAND, Key.RIGHT_COMMAND)),
+            )
+        ):
+            held = any(kiln.get_key_pressed(k) for k in keys)
+            lamp(name, held or bool(self.mods & bit), 12 + j * 50, 108, 44)
+
+        key = key_name(self.last_key.key) if self.last_key else "-"
+        code = self.last_key.keycode if self.last_key else 0
+        released = key_name(self.last_released) if self.last_released is not None else "-"
+        button = self.last_button if self.last_button is not None else "-"
+        text(f"key {key}  up {released}", 12, 142, INK)
+        text(f"keycode {code}  button {button}", 12, 156)
+        where = ("in window", TEAL) if self.in_window else ("outside", EMBER)
+        text(where[0], 12, 170, where[1])
+        size = f"{self.resized[0]}x{self.resized[1]}" if self.resized else "-"
+        text(f"resized {size}", 120, 170)
+        name = self.dropped if len(self.dropped) <= 36 else self.dropped[:33] + "..."
+        text(name, 12, 186, GOLD)
+
+        # A scroll dial.
+        kiln.push_matrix()
+        kiln.translate(268, 214)
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        kiln.set_color(*DIM)
+        kiln.draw_circle(0, 0, 22)
+        kiln.rotate_rad(self.scroll * 0.3)
+        kiln.set_color(*GOLD)
+        kiln.draw_line(0, 0, 0, -18)
+        kiln.pop_matrix()
+        kiln.fill()
+        text(f"scroll {self.scroll:+.1f}", 12, 214)
+        text("click / drag / scroll / drop", 12, 244)
+
+    # --- events ------------------------------------------------------------
+
+    def key_pressed_event(self, event: kiln.KeyEvent):
+        self.last_key = event
+        self.mods = event.modifiers
+        super().key_pressed_event(event)  # then key_pressed(event.key)
+
+    def key_pressed(self, key):
+        if key in (Key.ESC, ord("q")):
+            kiln.exit()
+        elif key == Key.SPACE:
+            self.paused = not self.paused
+        elif key == ord("t"):
+            kiln.set_background_auto(not kiln.get_background_auto())
+        elif key == ord("c"):
+            self.wipe = True
+        elif key == ord("b"):
+            self.bg_index = (self.bg_index + 1) % len(BACKGROUNDS)
+            kiln.set_background_color(*BACKGROUNDS[self.bg_index])
+        elif key in FPS:
+            self.fps_target = FPS[key]
+            kiln.set_frame_rate(self.fps_target)
+        elif key == ord("v"):
+            self.vsync = not self.vsync
+            kiln.set_vertical_sync(self.vsync)
+        elif key == ord("f"):
+            kiln.toggle_fullscreen()
+        elif key == ord("w"):
+            kiln.set_fullscreen(False)
+        elif key == ord("r"):
+            kiln.reset_elapsed_time_counter()
+
+    def key_released(self, key):
+        self.last_released = key
+
+    def mouse_moved(self, x, y):
+        self.hover = panel_at(*self.to_canvas(x, y))
+
+    def mouse_pressed_event(self, event: kiln.MouseEvent):
+        self.mods = event.modifiers
+        super().mouse_pressed_event(event)  # then mouse_pressed(x, y, button)
+
+    def mouse_pressed(self, x, y, button):
+        self.last_button = MouseButton(button).name
+        cx, cy = self.to_canvas(x, y)
+        self.ripples.append([cx, cy, 0.0, EMBER])
+        if panel_at(cx, cy) == 5:
+            self.style_index = (self.style_index + 1) % len(self.styles)
+
+    def mouse_dragged(self, x, y, button):
+        self.hover = panel_at(*self.to_canvas(x, y))
+        self.trail.append([*self.to_canvas(x, y), 0.0])
+        del self.trail[:-160]
+
+    def mouse_released(self, x, y, button):
+        self.ripples.append([*self.to_canvas(x, y), 0.4, TEAL])
+
+    def mouse_scrolled(self, x, y, scroll_x, scroll_y):
+        self.scroll = kiln.clamp(self.scroll + scroll_y, -15, 6)
+        self.depth = int(kiln.clamp(8 + self.scroll / 3, 3, 10))
+
+    def mouse_entered(self, x, y):
+        self.in_window = True
+
+    def mouse_exited(self, x, y):
+        self.in_window = False
+        self.hover = None
+
+    def window_resized(self, w, h):
+        self.resized = (w, h)
+        self.refit()
+
+    def drag_event(self, info: kiln.DragInfo):
+        if info.files:
+            self.dropped = Path(info.files[0]).name
+        self.ripples.append([*self.to_canvas(*info.position), 0.0, GOLD])
+
+
+if __name__ == "__main__":
+    run_example(Showcase(), W, H, "kiln showcase")
