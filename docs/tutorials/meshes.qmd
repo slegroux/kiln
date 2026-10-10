@@ -243,6 +243,156 @@ The one thing you can't do is bind an Fbo's texture while drawing into that same
 GPU can't read and write one image at once, so Kiln raises `ValueError`. Use two Fbos and
 swap them each step, as in the [ping-pong](offscreen.qmd#ping-pong-as-computation) examples.
 
+## VBOs: a hundred thousand vertices, drawn again and again
+
+A `Mesh` hands all its vertices to the GPU every time you `draw()` it, which is fine for a
+few thousand triangles and slow for a few hundred thousand. A `kiln.Vbo` (oF's `ofVbo`) keeps
+its vertices **on the GPU**: you give it the data once, and from then on `draw()` sends
+nothing but a command. The transform, colour, blend mode, texture and shader still apply at
+each draw, so one Vbo can be drawn as often as you like in as many ways as you like.
+
+Here is a ribbon of 50,000 steps, which is 100,000 vertices, traced along a spirograph curve.
+We build it with numpy, and hand it to `Vbo` in one call, with `mode` saying how to read the
+vertices (a strip, as in the ribbon above).
+
+```{python}
+STEPS = 50_000
+t = np.linspace(0, 1, STEPS)
+theta = t * 2 * np.pi * 3                          # three turns close the curve
+curve = np.stack((4 * np.cos(theta) + 5 * np.cos(theta * 4 / 3),
+                  4 * np.sin(theta) - 5 * np.sin(theta * 4 / 3)), 1) * 19.5
+tangent = np.gradient(curve, axis=0)
+normal = np.stack((-tangent[:, 1], tangent[:, 0]), 1)
+normal /= np.linalg.norm(normal, axis=1, keepdims=True)
+width = 0.5 + 1.6 * np.sin(t * 2 * np.pi * 90) ** 2     # a beaded edge
+
+ribbon_xy = np.empty((2 * STEPS, 2))
+ribbon_xy[0::2] = curve + normal * width[:, None]       # left edge, right edge, left, right...
+ribbon_xy[1::2] = curve - normal * width[:, None]
+
+hue = np.repeat(t, 2)[:, None] + [0, 1 / 3, 2 / 3]      # one trip round the colour wheel
+ribbon_rgba = np.empty((2 * STEPS, 4))
+ribbon_rgba[:, :3] = 255 * (0.55 + 0.45 * np.cos(2 * np.pi * hue))
+ribbon_rgba[:, 3] = 90                                  # translucent: the copies will add up
+
+print(len(ribbon_xy), "vertices")
+```
+
+Drawing it eight times, each copy turned a little further than the one before, makes a
+mandala. We open the fan up and close it again, so the eight copies bloom out of a single
+ribbon. That is 800,000 vertices a frame, from one 100,000-vertex Vbo that never leaves the
+GPU. `rotate_deg` just changes the matrix for the next `draw()`.
+
+```{python}
+class Mandala(kiln.App):
+    COPIES = 8
+
+    def setup(self):
+        self.vbo = kiln.Vbo(vertices=ribbon_xy, colors=ribbon_rgba,
+                            mode=kiln.PrimitiveMode.TRIANGLE_STRIP)
+
+    def draw(self):
+        kiln.background(10, 10, 18)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)      # overlapping copies glow
+        kiln.translate(200, 200)
+        # 0 degrees stacks the copies, 45 spaces them evenly; it loops every 30 frames
+        spread = 45 * (0.5 - 0.5 * math.cos(math.tau * kiln.get_frame_num() / 30))
+        for i in range(self.COPIES):
+            kiln.push_matrix()
+            kiln.rotate_deg(i * spread)
+            self.vbo.draw()
+            kiln.pop_matrix()
+
+mandala = Mandala()
+show_gif(mandala, size=(400, 400), width=400)
+```
+
+The same sketch with a `Mesh` has to move 800,000 vertices to the GPU every frame, which
+takes about 50 milliseconds on an M-series Mac, three frames' worth at 60 fps. The Vbo takes under
+two, and `mandala.vbo.uploads` tells you why:
+
+```{python}
+print("uploads:", mandala.vbo.uploads, "-", mandala.vbo.uploaded_bytes, "bytes, "
+      "after drawing the whole animation")
+```
+
+Every upload happened in `setup`, one per attribute. Drawing never adds to the count, which is
+how Kiln's own tests check that a static Vbo costs nothing per frame.
+
+### Drawing part of it
+
+`draw(mode, first, count)` takes a range, counted in vertices (or in indices, for a Vbo with
+indices). The mode defaults to the Vbo's own. Here the same ribbon is drawn a quarter, a half
+and all the way: nothing is re-sent, only the count changes.
+
+```{python}
+class Partial(kiln.App):
+    def setup(self):
+        solid = ribbon_rgba.copy()
+        solid[:, 3] = 255                      # opaque: there is only one copy here
+        self.vbo = kiln.Vbo(vertices=ribbon_xy, colors=solid,
+                            mode=kiln.PrimitiveMode.TRIANGLE_STRIP)
+
+    def draw(self):
+        kiln.background(10, 10, 18)
+        for k, share in enumerate((0.25, 0.5, 1.0)):
+            kiln.push_matrix()
+            kiln.translate(70 + k * 140, 100)
+            kiln.scale(0.38, 0.38)
+            self.vbo.draw(first=0, count=int(self.vbo.get_num_vertices() * share))
+            kiln.pop_matrix()
+
+show(Partial(), size=(420, 200))
+```
+
+### Changing a few vertices
+
+A Vbo is for geometry that stays put, but you can still edit it. `set_vertex_data`,
+`set_color_data`, `set_tex_coord_data` and `set_index_data` replace a whole attribute, and the
+`update_*` versions overwrite just a range: `update_color_data(colors, offset)` uploads only
+those colours. Here a glow travels down the ribbon. Each frame recolours 8,500 of the 100,000
+vertices (the band's new position, plus the tail it just left), so only a few kilobytes move
+instead of the 400 KB of all the colours.
+
+```{python}
+class Glow(Mandala):
+    WIDTH, STEP = 5000, 3500          # the band is 5,000 vertices wide and moves 3,500 a frame
+
+    def update(self):                 # edit at the top of the frame, before anything is drawn
+        head = (kiln.get_frame_num() % 30) * self.STEP
+        lo = max(head - self.STEP, 0)                    # from the tail just left...
+        hi = min(head + self.WIDTH, len(ribbon_rgba))    # ...to the band's new head
+        if hi > lo:
+            colors = ribbon_rgba[lo:hi].copy()
+            colors[head - lo:] = (255, 255, 255, 255)    # the band: everything from the head on
+            self.vbo.update_color_data(colors, offset=lo)
+
+    def draw(self):
+        kiln.background(10, 10, 18)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.translate(200, 200)
+        for i in range(self.COPIES):
+            kiln.push_matrix()
+            kiln.rotate_deg(i * 360 / self.COPIES)
+            self.vbo.draw()
+            kiln.pop_matrix()
+
+glow = Glow()
+show_gif(glow, size=(400, 400), width=400)
+```
+
+```{python}
+per_frame = (glow.vbo.uploaded_bytes - 100_000 * (12 + 4)) / 30
+print(f"{per_frame / 1000:.0f} KB uploaded per frame, against {100_000 * 4 / 1000:.0f} KB for "
+      f"all the colours")
+```
+
+Do your edits at the top of the frame, in `update`, as above. If you update a Vbo that was
+already drawn *in the same frame*, Kiln first renders the frame so far, so those draws keep the
+old data (as in oF's immediate mode), and then writes into a buffer the GPU may still be
+reading. On macOS that stalls for about a tenth of a millisecond per update, so batch such
+edits into one call.
+
 ## Try this
 
 Draw the plate onto a ribbon: give a triangle strip texture coordinates that run along the

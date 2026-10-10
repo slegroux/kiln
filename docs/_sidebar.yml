@@ -164,6 +164,10 @@ website:
       - reference/PrimitiveMode.qmd
       section: Meshes
     - contents:
+      - reference/Vbo.qmd
+      - reference/BufferUsage.qmd
+      section: Vbos
+    - contents:
       - reference/Shader.qmd
       - reference/ShaderError.qmd
       section: Shaders
