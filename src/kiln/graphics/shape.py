@@ -73,24 +73,45 @@ def _bezier(points: list[float], cx1, cy1, cx2, cy2, x, y, resolution: int) -> N
 
 
 def _draw(contours: list[tuple[list[float], bool]]) -> None:
-    """Tessellates contours (local coordinates) with the current style and transform."""
+    """Tessellates contours (local coordinates) with the current style and transform.
+
+    NaN and infinite points are dropped, so the rest of the shape still draws.
+    """
     r = _state.renderer
     s = r.style
     m00, m01, m10, m11, tx, ty = r.matrix
-    flat = np.array([v for pts, _ in contours for v in pts]) if len(contours) > 1 else None
-    local = (np.array(contours[0][0]) if flat is None else flat).reshape(-1, 2)
-    world = local @ np.array(((m00, m10), (m01, m11))) + (tx, ty)
     # Half a pixel, in points: the anti-aliasing fringe's half width.
     fringe = 0.5 * r.size[0] / r.target.size[0]
-    if len(contours) == 1:
-        parts = [world]
+    if len(contours) == 1 and len(contours[0][0]) <= 2 * tessellate.SMALL:
+        # A short single contour, the common case, stays in plain Python.
+        pts, closed = contours[0]
+        world = []
+        for k in range(0, len(pts), 2):
+            x = pts[k]
+            y = pts[k + 1]
+            wx = x * m00 + y * m01 + tx
+            wy = x * m10 + y * m11 + ty
+            if wx - wx == 0.0 and wy - wy == 0.0:  # false for NaN and infinities
+                world.append([wx, wy])
+        if s.fill:
+            block = tessellate.fill_points(world, s.poly_mode, fringe, s.color)
+        else:
+            block = tessellate.stroke_points(world, closed, s.line_width, fringe, s.color)
     else:
-        parts = np.split(world, np.cumsum([len(pts) // 2 for pts, _ in contours])[:-1])
-    if s.fill:
-        block = tessellate.fill(parts, s.poly_mode, fringe, s.color)
-    else:
-        paths = list(zip(parts, [c for _, c in contours], strict=True))
-        block = tessellate.stroke(paths, s.line_width, fringe, s.color)
+        flat = np.array([v for pts, _ in contours for v in pts]) if len(contours) > 1 else None
+        local = (np.array(contours[0][0]) if flat is None else flat).reshape(-1, 2)
+        counts = [len(pts) // 2 for pts, _ in contours]
+        finite = np.isfinite(local).all(axis=1)
+        if not finite.all():
+            counts = np.add.reduceat(finite, np.cumsum([0, *counts[:-1]])).tolist()
+            local = local[finite]
+        world = local @ np.array(((m00, m10), (m01, m11))) + (tx, ty)
+        parts = [world] if len(contours) == 1 else np.split(world, np.cumsum(counts)[:-1])
+        if s.fill:
+            block = tessellate.fill(parts, s.poly_mode, fringe, s.color)
+        else:
+            paths = list(zip(parts, [c for _, c in contours], strict=True))
+            block = tessellate.stroke(paths, s.line_width, fringe, s.color)
     if block is not None:
         if r.open_batch != MESH:
             r.open_segment(MESH)
@@ -265,9 +286,16 @@ def draw_curve(
 def set_poly_mode(mode: PolyWindingMode) -> None:
     """Sets the winding rule that decides what a custom shape fills. Equivalent to ofSetPolyMode.
 
-    Matters where contours overlap or a contour crosses itself. The default,
+    Matters where contours overlap, touch or cross themselves. The default,
     ``PolyWindingMode.ODD``, makes a contour inside another one a hole and
     leaves the centre of a self-crossing star empty; ``NONZERO`` fills them.
+
+    ``POSITIVE`` and ``NEGATIVE`` depend on which direction counts as
+    positive: as in oF, the one that gives the whole shape a positive total
+    area. When the areas cancel out, as for a symmetric figure-8, neither
+    direction wins. oF then picks one by rounding noise; Kiln counts the
+    contours as drawn, so a part traced clockwise on screen is positive.
+    Nearly cancelling areas can still tip either way.
 
     Args:
         mode: A ``PolyWindingMode`` member.

@@ -111,7 +111,7 @@ def draw():
     kiln.background(20)
     kiln.set_color(255, 220, 120)
     kiln.draw_circle(290, 150, 30)  # drawn first: it shows through the ring's hole
-    kiln.draw_circle(290, 60, 20)  # and the ring covers this one
+    kiln.draw_circle(290, 60, 20)  # and the ring covers most of this one
 
     kiln.set_color(80, 180, 255)
     kiln.begin_shape()
@@ -152,7 +152,10 @@ import kiln
 def dot(x, y, filled):
     kiln.push_style()
     kiln.set_line_width(1.5)
-    kiln.fill() if filled else kiln.no_fill()
+    if filled:
+        kiln.fill()
+    else:
+        kiln.no_fill()
     kiln.draw_circle(x, y, 4)
     kiln.pop_style()
 
