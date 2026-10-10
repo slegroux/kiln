@@ -234,6 +234,10 @@ def test_unbalanced_push_warns_once():
     with pytest.warns(RuntimeWarning, match="unpopped push_matrix") as caught:
         render_frames(A(), frames=3, size=(32, 32))
     assert len(caught) == 1
+    # It points at the sketch's draw, not at Kiln's frame loop.
+    assert caught[0].filename == __file__
+    assert caught[0].lineno == A.draw.__code__.co_firstlineno
+    assert str(caught[0].message).startswith("Frame 0 ended with 1 unpopped push_matrix")
 
 
 def test_balanced_frames_do_not_warn():

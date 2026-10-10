@@ -15,6 +15,10 @@ The structure is the same, the function names are the same in a different spelli
 and the drawing defaults follow oF. This page is the lookup table and the list of
 places where Kiln deliberately does something else.
 
+Only `kiln` and `kiln.testing` are public API: import from those two. Internal
+modules (`kiln.window`, `kiln.graphics.renderer`, `kiln.graphics.tessellate` and so
+on) may change in any release.
+
 ## Naming rules
 
 Kiln follows the [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html).

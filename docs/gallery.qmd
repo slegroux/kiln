@@ -11,11 +11,15 @@ from pathlib import Path
 sys.path.insert(0, "..")
 sys.path.insert(0, "../examples")
 from _render import show, show_gif
+from unittest import mock
+
+import kiln
 from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease
 
 
 def example(filename):
-    """Imports a file from ../examples."""
+    """Imports a file from ../examples, with kiln.random seeded so renders repeat."""
+    kiln.seed_random(0)
     path = Path("../examples") / filename
     spec = importlib.util.spec_from_file_location("gallery_" + filename[:2], path)
     module = importlib.util.module_from_spec(spec)
@@ -65,7 +69,9 @@ events = [
     (4, MouseRelease()),
     (5, MouseMove(700, 150)),
 ]
-show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=events)
+# The example animates with get_elapsed_time; a 60 fps clock makes the render repeatable.
+with mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 60):
+    show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=events)
 ```
 
 ## Blending

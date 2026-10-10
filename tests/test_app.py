@@ -251,3 +251,18 @@ def test_iconified_window_pauses_the_loop(monkeypatch):
         assert app.frame_times[1] < 0.1
     finally:
         window.close()
+
+
+def test_ctrl_c_in_run_exits_quietly_after_app_exit(capsys):
+    class Interrupted(RecordingApp):
+        def update(self):
+            super().update()
+            raise KeyboardInterrupt
+
+    app = Interrupted()
+    kiln.run(app, 40, 30, frames=5)  # returns instead of raising
+    assert app.calls == ["setup", "update", "exit"]
+    err = capsys.readouterr().err
+    assert err.strip() == "kiln: interrupted (Ctrl-C), window closed."
+    assert "Traceback" not in err
+    assert _state.window is None  # the window was closed

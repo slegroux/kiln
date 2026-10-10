@@ -229,3 +229,17 @@ def render_frames(
         return window.renderer.read_pixels()
     finally:
         window.close()
+
+
+__all__ = [
+    "Drop",
+    "KeyPress",
+    "KeyRelease",
+    "MouseEnter",
+    "MouseExit",
+    "MouseMove",
+    "MousePress",
+    "MouseRelease",
+    "Scroll",
+    "render_frames",
+]

@@ -1,5 +1,7 @@
 """The App base class and the run() entry point."""
 
+import sys
+
 from kiln.events import DragInfo, KeyEvent, MouseEvent
 from kiln.window import GlfwWindow
 
@@ -224,6 +226,8 @@ def run(
     Equivalent to ofSetupOpenGL followed by ofRunApp. Pressing ESC closes the
     window, as in openFrameworks. ``app.exit()`` runs when the loop ends,
     including on an exception or Ctrl-C, and the window is always closed.
+    Ctrl-C then prints one line to stderr and ``run`` returns, with no
+    traceback; any other exception propagates.
 
     Args:
         app: The sketch to run.
@@ -241,5 +245,8 @@ def run(
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
         window.loop(app, frames=frames)
+    except KeyboardInterrupt:
+        # app.exit() has run; a traceback would only point into the frame loop.
+        print("kiln: interrupted (Ctrl-C), window closed.", file=sys.stderr)
     finally:
         window.close()

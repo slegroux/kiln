@@ -25,7 +25,7 @@ The repository is private for now, so you need access to it. Then, with
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add git+https://github.com/slegroux/kiln
+uv add "kiln-gl @ git+https://github.com/slegroux/kiln"
 ```
 
 Kiln needs Python 3.11 or newer on macOS (Apple Silicon). It is not on PyPI yet.
@@ -70,6 +70,11 @@ then open `docs/_site/index.html`. It has:
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
 - **Reference**: the API, generated from the docstrings.
+
+**Public API.** Everything you need is in `kiln` (`kiln.draw_circle`, `kiln.App`, ...)
+and in `kiln.testing` for offscreen renders in tests. Those two namespaces are the public
+API. Modules such as `kiln.window`, `kiln.graphics.renderer` or `kiln.graphics.tessellate`
+are internals and may change without notice.
 
 ## Examples
 

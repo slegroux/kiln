@@ -117,9 +117,9 @@ for n in (10_000, 100_000, 1_000_000):
 Markdown("| 800x600 frame | record build (ms) | full frame (ms) |\n|---|---:|---:|\n" + "\n".join(rows))
 ```
 
-Two things stand out. Per shape, the bulk call writes a record in tens of
-nanoseconds where a Python call costs a few microseconds, so building the 10,000
-records is dozens of times faster. And the full frame then becomes GPU and
+Two things stand out. Per shape, the bulk call writes a record in about ten
+nanoseconds, where a `draw_circle` call costs well under a microsecond (about
+0.65 µs), so building the 10,000 records is dozens of times faster. And the full frame then becomes GPU and
 upload work, which grows roughly linearly with the shape count, not with Python
 call overhead.
 

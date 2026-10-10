@@ -199,8 +199,9 @@ show(draw)
 
 ## Style: push_style and pop_style
 
-Colour, fill, line width and blend mode are the *style*. `push_style()` and
-`pop_style()` save and restore them the same way, so a helper can set what it
+Colour, fill, line width, rect mode, blend mode, poly winding mode and curve
+resolution are the *style*. `push_style()` and `pop_style()` save and restore
+them the same way, so a helper can set what it
 likes without disturbing the caller. `get_style()` returns a `Style` copy you can
 keep, and `set_style(style)` applies one.
 

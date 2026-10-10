@@ -12,8 +12,9 @@ class BlendMode(IntEnum):
 
     - ``DISABLED``: ``src`` replaces ``dst``, alpha included (no anti-aliasing).
       A pixel is drawn when the shape covers at least half of it, and a
-      stroke thinner than 0.5 pt when it covers half its own width, so a thin
-      line still shows (one pixel wide). The target's alpha becomes ``src``'s,
+      stroke thinner than one pixel (1 pt, or 0.5 pt on a Retina display)
+      when it covers half its own width, so a thin line still shows (one
+      pixel wide). The target's alpha becomes ``src``'s,
       so drawing a translucent colour leaves translucent pixels; call
       ``clear_alpha`` to make them opaque again.
     - ``ALPHA``: ``src * a + dst * (1 - a)``, the default.
@@ -110,11 +111,15 @@ class Style:
     )
 
     def copy(self) -> "Style":
-        """Returns an independent copy with every field.
+        """Returns an independent copy with every field. Kiln-specific, no oF equivalent.
 
-        Built field by field because push_style calls it on the hot path
-        (dataclasses.replace is ~5x slower). A new field must be added here;
-        tests/test_transform_render.py checks that every field is copied.
+        (oF copies an ofStyle by value.) Built field by field because
+        push_style calls it on the hot path (dataclasses.replace is ~5x
+        slower). A new field must be added here; tests/test_transform_render.py
+        checks that every field is copied.
+
+        Returns:
+            A new Style equal to this one.
         """
         style = Style(
             self.color,

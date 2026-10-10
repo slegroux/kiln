@@ -36,3 +36,21 @@ def test_checker_reports_a_missing_table_row_and_a_missing_reference_entry(
     assert "in the table but not in kiln: kiln.no_such_name" in out
     assert "public but not in the oF table: draw_circle" in out
     assert "public but not in a quartodoc section of _quarto.yml: draw_triangle" in out
+
+
+def test_kiln_testing_star_import_exports_only_its_helpers():
+    namespace = {}
+    exec("from kiln.testing import *", namespace)
+    names = {n for n in namespace if not n.startswith("__")}
+    assert names == {
+        "Drop",
+        "KeyPress",
+        "KeyRelease",
+        "MouseEnter",
+        "MouseExit",
+        "MouseMove",
+        "MousePress",
+        "MouseRelease",
+        "Scroll",
+        "render_frames",
+    }

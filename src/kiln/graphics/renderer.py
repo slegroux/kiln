@@ -106,6 +106,7 @@ from pathlib import Path
 import numpy as np
 import zengl
 
+from kiln import _state
 from kiln.graphics import bitmap_font
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.style import BlendMode, Style
@@ -609,12 +610,10 @@ class Renderer2D:
         """
         if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
             self._warned_unbalanced = True
-            warnings.warn(
-                f"Frame ended with {len(self.matrix_stack)} unpopped push_matrix and "
-                f"{len(self.style_stack)} unpopped push_style calls; every push needs a pop "
-                "in the same frame. (Warned once.)",
-                RuntimeWarning,
-                stacklevel=2,
+            self._warn_at_draw(
+                f"Frame {_state.frame_num} ended with {len(self.matrix_stack)} unpopped "
+                f"push_matrix and {len(self.style_stack)} unpopped push_style calls; every "
+                "push needs a pop in the same frame. (Warned once.)"
             )
         if self._clear_pending:
             color = self._clear_color
@@ -641,6 +640,17 @@ class Renderer2D:
                 pipeline.vertex_count = count
                 pipeline.render()
         self._discard_batches()
+
+    @staticmethod
+    def _warn_at_draw(message: str) -> None:
+        """Warns with the running App's ``draw`` as the location, not Kiln's frame loop."""
+        code = getattr(getattr(type(_state.app), "draw", None), "__code__", None)
+        if code is None:
+            warnings.warn(message, RuntimeWarning, stacklevel=3)
+        else:
+            warnings.warn_explicit(
+                message, RuntimeWarning, code.co_filename, code.co_firstlineno, module="kiln"
+            )
 
     def _upload_records(self) -> None:
         count = self._sdf_len()
