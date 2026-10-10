@@ -25,6 +25,9 @@ from kiln.graphics.renderer import Renderer2D
 # _glfwInitCocoa at 0% CPU after ~100 windows).
 _glfw_ready = False
 
+# How long the loop sleeps between event checks while the window is minimised.
+_MINIMISED_WAIT = 0.05
+
 _NO_GL_HINT = (
     "Kiln needs an OpenGL 4.1 core context, which on macOS needs a logged-in "
     "GUI session (an ssh session or a locked screen without one cannot open a "
@@ -347,7 +350,12 @@ class GlfwWindow:
 
         ``app.exit()`` runs however the loop ends: the window closing, the
         frame count being reached, an exception or Ctrl-C. While the window is
-        minimised (a zero-sized framebuffer) frames are skipped, not counted.
+        minimised (iconified, or with a zero-sized framebuffer) the loop waits
+        for events in short sleeps: no update or draw runs and no frame is
+        counted, and the frame clock restarts when the window comes back.
+
+        As in oF, the default frame rate is unlimited and vsync (on by
+        default) is the only throttle; ``set_frame_rate`` sets a target.
 
         Args:
             app: The App to drive.
@@ -388,8 +396,12 @@ class GlfwWindow:
                 if glfw.window_should_close(self._handle):
                     break
                 framebuffer_size = self.framebuffer_size
-                if min(framebuffer_size) <= 0:
-                    glfw.wait_events_timeout(0.05)
+                # GLFW on macOS keeps the framebuffer size of a minimised
+                # window, so the iconified attribute is the test that works there.
+                if min(framebuffer_size) <= 0 or glfw.get_window_attrib(
+                    self._handle, glfw.ICONIFIED
+                ):
+                    glfw.wait_events_timeout(_MINIMISED_WAIT)
                     minimised = True
                     continue
                 if minimised:

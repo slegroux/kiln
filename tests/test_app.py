@@ -1,5 +1,7 @@
 """Window and app lifecycle: call order, background clear, ESC, pixel ratio."""
 
+import time
+
 import glfw
 import numpy as np
 import pytest
@@ -202,3 +204,50 @@ def test_run_stops_after_the_requested_frames():
     app = RecordingApp()
     kiln.run(app, 32, 24, frames=3)
     assert app.calls == ["setup"] + ["update", "draw"] * 3 + ["exit"]
+
+
+def test_iconified_window_pauses_the_loop(monkeypatch):
+    # GLFW on macOS keeps a minimised window's framebuffer size, so the loop
+    # must check the iconified attribute itself.
+    class Count(kiln.App):
+        def setup(self):
+            self.updates = 0
+            self.draws = 0
+            self.frame_times = []
+
+        def update(self):
+            self.updates += 1
+
+        def draw(self):
+            self.draws += 1
+            self.frame_times.append(kiln.get_last_frame_time())
+
+    window = GlfwWindow(40, 30, visible=False, vsync=False)
+    try:
+        glfw.iconify_window(window._handle)
+        deadline = time.perf_counter() + 5.0
+        while not glfw.get_window_attrib(window._handle, glfw.ICONIFIED):
+            assert time.perf_counter() < deadline, "the window never iconified"
+            glfw.wait_events_timeout(0.05)
+        assert min(window.framebuffer_size) > 0
+        waits = []
+        real_wait = glfw.wait_events_timeout
+
+        def wait(timeout):
+            waits.append((timeout, app.updates, app.draws))
+            if len(waits) == 3:
+                glfw.restore_window(window._handle)
+            real_wait(timeout)
+
+        monkeypatch.setattr(glfw, "wait_events_timeout", wait)
+        app = Count()
+        window.loop(app, frames=2)
+        assert len(waits) >= 3
+        # Every wait sleeps (no busy spin) and none of them ran a frame.
+        assert all(timeout > 0 and (u, d) == (0, 0) for timeout, u, d in waits)
+        assert (app.updates, app.draws) == (2, 2)
+        assert kiln.get_frame_num() == 2
+        # The minimised stretch (at least 3 waits) is not counted in the first frame.
+        assert app.frame_times[1] < 0.1
+    finally:
+        window.close()

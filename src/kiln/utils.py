@@ -72,6 +72,9 @@ def set_frame_rate(fps: float) -> None:
     """Sets the target frame rate, enforced by the frame loop. Equivalent to ofSetFrameRate.
 
     With vertical sync on, the display refresh can still be the slower limit.
+    As in oF, there is no target until this is called: vsync (on by default)
+    is the only throttle, so a sketch with vsync off, or whose window is
+    hidden behind others, runs as fast as it can.
 
     Args:
         fps: Target frames per second. 0 or less removes the limit.
