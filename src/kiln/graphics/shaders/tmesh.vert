@@ -1,7 +1,7 @@
 #version 330 core
 
-// Mesh triangles (renderer.py, "Textured mesh batch"): positions in window
-// points, uv in the pooled image's space, a smooth per-vertex colour.
+// Mesh triangles (renderer.py, "Textured mesh batch"): positions in the target's
+// units (window points, or Fbo pixels), uv in the pooled image's space, a smooth per-vertex colour.
 
 uniform vec2 u_size;  // logical viewport size in points; origin top-left, y down
 

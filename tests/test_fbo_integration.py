@@ -1,0 +1,337 @@
+"""Fbos with the other GPU objects: meshes into Fbos, Fbo textures on meshes, samplers, grabs."""
+
+import numpy as np
+import pytest
+
+import kiln
+from kiln import _state
+from kiln.testing import render_frames
+
+pytestmark = pytest.mark.gpu
+
+RED = (255, 0, 0, 255)
+GREEN = (0, 255, 0, 255)
+BLUE = (0, 0, 255, 255)
+WHITE = (255, 255, 255, 255)
+
+# 2x2 texels of each colour: red top-left, green top-right, blue bottom-left, white bottom-right.
+QUADRANTS = np.zeros((4, 4, 4), np.uint8)
+QUADRANTS[:2, :2], QUADRANTS[:2, 2:] = RED, GREEN
+QUADRANTS[2:, :2], QUADRANTS[2:, 2:] = BLUE, WHITE
+
+UNIT_QUAD = [(0, 0), (1, 0), (1, 1), (0, 1)]
+
+
+class Sketch(kiln.App):
+    def __init__(self, fn, setup=None):
+        self.fn = fn
+        self._setup = setup
+
+    def setup(self):
+        if self._setup:
+            self._setup(self)
+
+    def draw(self):
+        kiln.background(0)
+        self.fn(self)
+
+
+def render(fn, setup=None, size=(64, 64), frames=1, **kwargs):
+    app = Sketch(fn, setup)
+    return render_frames(app, frames=frames, size=size, **kwargs), app
+
+
+def quad_mesh(x0, y0, x1, y1, uv=UNIT_QUAD):
+    return kiln.Mesh(
+        vertices=[(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+        tex_coords=uv,
+        indices=[0, 1, 2, 0, 2, 3],
+    )
+
+
+def fill_quadrants(fbo):
+    """Fills an Fbo like QUADRANTS, scaled to its size, through draws."""
+    w, h = fbo.width / 2, fbo.height / 2
+    with fbo:
+        kiln.clear(0, 0, 0, 255)
+        for color, x, y in [(RED, 0, 0), (GREEN, w, 0), (BLUE, 0, h), (WHITE, w, h)]:
+            kiln.set_color(*color)
+            kiln.draw_rectangle(x, y, w, h)
+
+
+def plain_mesh():
+    # Asymmetric, so a flip or a wrong size shows.
+    return kiln.Mesh(vertices=[(6, 4), (58, 12), (20, 60)])
+
+
+def coloured_mesh():
+    return kiln.Mesh(
+        vertices=[(6, 4), (58, 12), (20, 60)],
+        colors=[(255, 0, 0), (0, 255, 0), (0, 0, 255)],
+    )
+
+
+def textured_mesh():
+    return kiln.Mesh(
+        vertices=[(8, 6), (56, 10), (52, 58), (4, 50)],
+        tex_coords=UNIT_QUAD,
+        indices=[0, 1, 2, 0, 2, 3],
+    )
+
+
+# --- A Mesh drawn into an Fbo is the same as on screen ---------------------------------
+
+
+@pytest.mark.parametrize("kind", ["plain", "coloured", "textured"])
+@pytest.mark.parametrize("ratio", [1, 2])
+def test_a_mesh_drawn_into_an_fbo_matches_the_same_mesh_on_screen(kind, ratio):
+    """Right size (Fbo pixels, whatever the pixel ratio) and upright, in every mesh flavour."""
+
+    def setup(app):
+        app.fbo = kiln.Fbo(64, 64)
+        app.tex = kiln.Texture()
+        app.tex.load_data(QUADRANTS)
+        app.tex.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        app.mesh = {"plain": plain_mesh, "coloured": coloured_mesh, "textured": textured_mesh}[
+            kind
+        ]()
+
+    def draw_mesh(app):
+        if kind == "plain":
+            kiln.set_color(255, 200, 100)
+        else:
+            kiln.set_color(255)
+        if kind == "textured":
+            with app.tex:
+                app.mesh.draw()
+        else:
+            app.mesh.draw()
+
+    def draw(app):
+        with app.fbo:
+            kiln.clear(0, 0, 0, 255)
+            draw_mesh(app)
+        draw_mesh(app)
+        app.read = app.fbo.read_to_pixels()
+
+    pixels, app = render(draw, setup, pixel_ratio=ratio)
+    screen = pixels[::ratio, ::ratio] if ratio == 2 else pixels
+    lit = (app.read[..., :3].max(axis=2) > 0).sum()
+    assert lit > 1000
+    if ratio == 1:
+        # Same pipelines but the target: the same pixels, give or take rounding.
+        assert np.abs(app.read.astype(int) - screen.astype(int)).max() <= 1
+    else:
+        # A 2x screen samples the triangles at other pixel centres: compare coverage.
+        diff = (app.read[..., :3].max(axis=2) > 0) != (screen[..., :3].max(axis=2) > 0)
+        assert diff.sum() < 0.05 * lit
+
+
+def test_a_mesh_in_an_fbo_is_drawn_in_fbo_pixels_at_any_pixel_ratio():
+    def setup(app):
+        app.fbo = kiln.Fbo(40, 30)
+        app.mesh = quad_mesh(10, 5, 30, 25)
+
+    def draw(app):
+        with app.fbo:
+            kiln.clear(0, 0, 0, 255)
+            kiln.set_color(*RED)
+            app.mesh.draw()
+        app.read = app.fbo.read_to_pixels()
+
+    reads = []
+    for ratio in (1, 2):
+        _, app = render(draw, setup, size=(48, 48), pixel_ratio=ratio)
+        reads.append(app.read)
+        lit = np.argwhere(app.read[..., 0] > 0)
+        assert lit.min(axis=0).tolist() == [5, 10] and lit.max(axis=0).tolist() == [24, 29]
+    assert np.array_equal(reads[0], reads[1])
+
+
+# --- An Fbo's texture on a Mesh ------------------------------------------------------
+
+
+def test_an_fbo_texture_bound_to_a_mesh_is_upright():
+    def setup(app):
+        app.fbo = kiln.Fbo(32, 32)
+        app.mesh = quad_mesh(10, 20, 42, 52)
+
+    def draw(app):
+        fill_quadrants(app.fbo)
+        kiln.set_color(255)
+        with app.fbo.get_texture():
+            app.mesh.draw()
+        app.read = app.fbo.read_to_pixels()
+
+    pixels, app = render(draw, setup)
+    assert tuple(pixels[24, 14]) == RED
+    assert tuple(pixels[24, 38]) == GREEN
+    assert tuple(pixels[48, 14]) == BLUE
+    assert tuple(pixels[48, 38]) == WHITE
+    # At 1:1 the mesh shows the Fbo's pixels exactly, as fbo.draw does.
+    assert np.array_equal(pixels[20:52, 10:42], app.read)
+
+
+def test_binding_an_fbo_texture_while_drawing_a_mesh_into_that_fbo_raises():
+    def setup(app):
+        app.fbo = kiln.Fbo(16, 16)
+        app.mesh = quad_mesh(0, 0, 16, 16)
+
+    def draw(app):
+        texture = app.fbo.get_texture()
+        texture.bind()
+        app.mesh.draw()  # onto the screen: fine
+        with app.fbo, pytest.raises(ValueError, match="feedback"):
+            app.mesh.draw()
+        texture.unbind()
+
+    render(draw, setup)
+
+
+def test_an_fbo_keeps_its_binding_across_allocate_and_drops_it_on_release():
+    def draw(app):
+        fbo = kiln.Fbo(8, 8)
+        texture = fbo.get_texture()
+        texture.bind()
+        fbo.allocate(16, 16)
+        app.kept = _state.renderer.bound_texture is texture
+        fbo.release()
+        app.dropped = _state.renderer.bound_texture is None
+
+    _, app = render(draw)
+    assert app.kept and app.dropped
+
+
+# --- Filters and wrap on an Fbo's texture ----------------------------------------------
+
+
+def test_repeat_and_nearest_on_an_fbo_texture_tile_crisply_and_keep_it_exact_size():
+    def setup(app):
+        app.fbo = kiln.Fbo(4, 4)
+        texture = app.fbo.get_texture()
+        texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
+        texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        # Two tiles each way, with a mesh (uv 0-2) and with draw_subsection.
+        app.mesh = quad_mesh(32, 0, 64, 32, [(0, 0), (2, 0), (2, 2), (0, 2)])
+
+    def draw(app):
+        fill_quadrants(app.fbo)
+        kiln.set_color(255)
+        app.fbo.get_texture().draw_subsection(0, 0, 32, 32, 0, 0, 8, 8)
+        with app.fbo.get_texture():
+            app.mesh.draw()
+        app.slot_size = app.fbo._slot.size
+        app.read = app.fbo.read_to_pixels()
+
+    pixels, app = render(draw, setup)
+    assert app.slot_size == (4, 4)
+    np.testing.assert_array_equal(app.read, QUADRANTS)
+    # 8 screen pixels per 2-texel quadrant; every pixel a pure colour (nearest).
+    expected = np.kron(np.tile(QUADRANTS[::2, ::2], (2, 2, 1)), np.ones((8, 8, 1), np.uint8))
+    np.testing.assert_array_equal(pixels[:32, :32], expected)
+    np.testing.assert_array_equal(pixels[:32, 32:64], expected)
+
+
+def test_a_filter_change_keeps_earlier_draws_and_the_fbo_drawable():
+    def setup(app):
+        app.fbo = kiln.Fbo(4, 4)
+        fill_quadrants(app.fbo)
+
+    def draw(app):
+        texture = app.fbo.get_texture()
+        texture.set_texture_min_mag_filter(kiln.TextureFilter.LINEAR)
+        kiln.set_color(255)
+        texture.draw(0, 0, 32, 32)  # linear: blends across the quadrant edges
+        texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        texture.draw(32, 0, 32, 32)
+        with app.fbo:  # still a target after the change
+            kiln.set_color(*RED)
+            kiln.draw_rectangle(2, 2, 2, 2)
+        app.read = app.fbo.read_to_pixels()
+
+    pixels, app = render(draw, setup, frames=2)
+    left, right = pixels[:32, :32, :3].reshape(-1, 3), pixels[:32, 32:64, :3].reshape(-1, 3)
+    pure = {(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)}
+    assert len({tuple(p) for p in right} - pure) == 0
+    assert len({tuple(p) for p in left} - pure) > 10
+    assert tuple(app.read[3, 3]) == RED
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda t: t.enable_mipmaps(),
+        lambda t: t.generate_mipmaps(),
+        lambda t: t.set_texture_min_mag_filter(kiln.TextureFilter.LINEAR_MIPMAP_LINEAR),
+    ],
+    ids=["enable", "generate", "filter"],
+)
+def test_mipmaps_on_an_fbo_texture_raise_and_change_nothing(call):
+    def draw(app):
+        fbo = kiln.Fbo(8, 8)
+        fill_quadrants(fbo)
+        texture = fbo.get_texture()
+        before = dict(texture._sampler)
+        with pytest.raises(ValueError, match="mipmaps"):
+            call(texture)
+        app.same = texture._sampler == before and fbo._slot.levels == 1
+        app.read = fbo.read_to_pixels()
+
+    _, app = render(draw)
+    assert app.same
+    assert tuple(app.read[0, 0]) == RED
+
+
+def test_sampler_changes_build_no_pipeline_after_the_first_frame():
+    def setup(app):
+        app.fbo = kiln.Fbo(16, 16)
+        app.counts = []
+
+    def draw(app):
+        texture = app.fbo.get_texture()
+        texture.set_texture_wrap(kiln.TextureWrap.REPEAT)  # set once: later calls are no-ops
+        fill_quadrants(app.fbo)
+        texture.draw(0, 0)
+        r = _state.renderer
+        app.counts.append((r.pipelines.builds, r.textures.created))
+
+    _, app = render(draw, setup, frames=5)
+    assert app.counts[1:] == [app.counts[1]] * 4
+
+
+# --- Ping-pong with a textured mesh -------------------------------------------------------
+
+
+def test_ping_pong_with_a_textured_mesh_matches_numpy():
+    """Each step draws one Fbo into the other through a mesh whose uvs mirror it."""
+    steps = 3
+
+    def setup(app):
+        app.a, app.b = kiln.Fbo(32, 32), kiln.Fbo(32, 32)
+        fill_quadrants(app.a)
+        # u -> 1 - u: a horizontal mirror.
+        app.mirror = quad_mesh(0, 0, 32, 32, [(1, 0), (0, 0), (0, 1), (1, 1)])
+        app.start = None
+
+    def draw(app):
+        if app.start is None:
+            app.start = app.a.read_to_pixels()
+            src, dst = app.a, app.b
+            kiln.set_color(255)
+            for _ in range(steps):
+                with dst:
+                    kiln.clear(0, 0, 0, 0)
+                    with src.get_texture():
+                        app.mirror.draw()
+                src, dst = dst, src
+            app.result = src.read_to_pixels()  # b, after an odd number of steps
+        app.a.draw(0, 0)
+
+    pixels, app = render(draw, setup, frames=2)
+    expected = app.start
+    for _ in range(steps):
+        expected = expected[:, ::-1]
+    np.testing.assert_array_equal(app.result, expected)
+    assert tuple(app.start[0, 0]) == RED and tuple(app.result[0, 0]) == GREEN
+    # a was mirrored twice: back to the start, and upright on screen.
+    assert tuple(pixels[4, 4]) == RED and tuple(pixels[4, 20]) == GREEN

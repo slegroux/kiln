@@ -55,6 +55,26 @@ class _FboTexture(Texture):
         """Returns the Fbo's pixels. See ``Fbo.read_to_pixels``."""
         return self._fbo.read_to_pixels()
 
+    def _reconfigure(self, sampler: dict, mipmaps: bool) -> None:
+        """Changes the filters or wrap modes in place: an Fbo keeps its exact-size image.
+
+        Raises:
+            ValueError: Mipmaps were asked for (see ``Fbo``).
+        """
+        if mipmaps:
+            raise ValueError(
+                "an Fbo's texture has no mipmaps: Kiln would have to rebuild them after every "
+                "pass. Allocate the Fbo at the size you draw it, or copy it once into a "
+                "Texture with mipmaps (texture.load_data(fbo.read_to_pixels()))"
+            )
+        new = {**self._sampler, **sampler}
+        if new == self._sampler:
+            return
+        self._sampler = new
+        fbo = self._fbo
+        if fbo.is_allocated():
+            fbo._resample()
+
     def release(self) -> None:
         """Releases the Fbo this texture belongs to. See ``Fbo.release``."""
         self._fbo.release()
@@ -92,7 +112,15 @@ class Fbo:
 
     Drawing an Fbo into itself raises ``ValueError``: GPUs can't read and
     write one image at once. For feedback effects use two Fbos and swap them
-    each frame (ping-pong).
+    each frame (ping-pong). The same goes for binding its texture to a
+    Mesh drawn into it.
+
+    Its texture takes ``set_texture_min_mag_filter`` and
+    ``set_texture_wrap`` like any Texture (``NEAREST`` for crisp pixels,
+    ``REPEAT`` to tile with ``draw_subsection`` or mesh texture
+    coordinates), but not mipmaps, which raise ``ValueError``. Inside
+    ``begin``/``end``, ``Image.grab_screen`` and ``kiln.save_screen`` read
+    the Fbo rather than the window, in its pixels.
 
     Args:
         width: Width in pixels; with ``height``, allocates right away.
@@ -141,8 +169,9 @@ class Fbo:
         format = TextureFormat(format)
         renderer = _state.renderer
         pool = renderer.textures  # NOT_RUNNING raises a RuntimeError that says what to do
-        self.release()
         texture = self._texture
+        was_bound = renderer.bound_texture is texture
+        self.release()  # clears a binding; allocating again keeps it
         slot, _ = pool.acquire(width, height, _ZENGL_FORMAT[format], texture._sampler, exact=True)
         slot.image.clear_value = (0.0, 0.0, 0.0, 0.0)
         slot.image.clear()
@@ -152,7 +181,25 @@ class Fbo:
         texture.width, texture.height, texture.format = width, height, format
         # Rows are stored bottom first: the top-left corner samples v = 1.
         texture._uv = (0.0, 1.0, 1.0, 0.0)
-        texture._uv_max = ((width - 0.5) / width, (height - 0.5) / height)
+        # Negative: the image is exactly the Fbo, so the sampler clamps or wraps by itself.
+        texture._uv_max = (-1.0, -1.0)
+        if was_bound:
+            renderer.bound_texture = texture
+
+    def _resample(self) -> None:
+        """Applies the texture's new sampler to the Fbo's image, keeping its pixels.
+
+        Pipelines bake the sampler in, so the ones that sample the image are
+        dropped (after rendering draws already made); the ones that draw into
+        it don't sample it and stay.
+        """
+        self._flush_if_used()
+        slot, sampler = self._slot, self._texture._sampler
+        size, zformat, _, levels = slot.key
+        slot.sampler = dict(sampler)
+        slot.key = (size, zformat, tuple(sorted(sampler.items())), levels)
+        k = slot._key
+        self._renderer.pipelines.release_where(lambda key: key[3] == k)
 
     def is_allocated(self) -> bool:
         """Returns whether the Fbo can be drawn into. Equivalent to ofFbo::isAllocated.
@@ -318,6 +365,8 @@ class Fbo:
             if self._in_use_as_target():
                 raise RuntimeError("Fbo.release(): the Fbo is being drawn into; call end() first")
             self._flush_if_used()
+            if r.bound_texture is self._texture:
+                r.bound_texture = None
             r.textures.release(slot)
         self._slot = self._renderer = None
         self.width = self.height = 0

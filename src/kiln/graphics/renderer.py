@@ -835,11 +835,11 @@ class Renderer2D:
                 vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3),
                 **self._template_settings(),
             )
-        kwargs = self._target_settings(blend)
+        kwargs = self._target_settings(blend, target)
         sampler = {"image": self._white} if slot is None else {"image": slot.image, **slot.sampler}
         kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
         kwargs["uniforms"] = {
-            "u_size": self.size,
+            "u_size": self._projection(target)[0],
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)

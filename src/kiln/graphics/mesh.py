@@ -434,8 +434,11 @@ class Mesh:
             elif len(uv) != n:
                 raise ValueError(f"Mesh has {len(uv)} tex_coords for {n} vertices")
             else:
+                # Through _uv: the pooled image's corner, flipped for an Fbo's texture.
                 u0, v0, u1, v1 = tex._uv
-                block[:, 2:4] = uv[tris] * np.array((u1 - u0, v1 - v0), np.float32)
+                block[:, 2:4] = uv[tris] * np.array((u1 - u0, v1 - v0), np.float32) + np.array(
+                    (u0, v0), np.float32
+                )
             block[:, 5:7] = tex._uv_max
         block[:, 7] = 0.0
         packed = block.view(np.uint32)
