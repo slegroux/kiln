@@ -261,7 +261,7 @@ quartodoc:
         - set_poly_mode
         - PolyWindingMode
     - title: Images and textures
-      desc: Loading, drawing and tinting pictures.
+      desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
       contents:
         - Image
         - Texture
@@ -269,22 +269,26 @@ quartodoc:
         - TextureFilter
         - TextureWrap
         - save_screen
-    - title: Offscreen drawing
-      desc: Drawing into an Fbo and reusing it as a texture.
+    - title: Fbo
+      desc: Drawing offscreen into an Fbo and reusing it as a texture.
       contents:
         - Fbo
-    - title: Meshes
-      desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call; .obj and .ply loading.
+    - title: Mesh and Vbo
+      desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU.
       contents:
         - Mesh
         - PrimitiveMode
-    - title: Vbos
-      desc: Geometry kept on the GPU and drawn many times without re-uploading, and instanced drawing.
-      contents:
         - Vbo
         - BufferUsage
-    - title: Shaders
-      desc: Materials, your own GLSL colour for anything Kiln draws.
+    - title: Instancing
+      desc: One shape drawn many times in one call, each copy with its own attributes.
+      contents:
+        - Vbo.set_attribute
+        - Vbo.draw_instanced
+        - Vbo.draw_elements_instanced
+        - Vbo.get_num_instances
+    - title: Shader
+      desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
       contents:
         - Shader
         - ShaderError

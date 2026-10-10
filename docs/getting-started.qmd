@@ -204,7 +204,20 @@ show(draw)
 
 ## What's next
 
-You now have the lifecycle, a coordinate system, colour, fill and outline. More
-shapes, transforms, blending and interaction arrive in the
-[Tutorials](tutorials/index.qmd), and every function is listed in the
-[Reference](reference/index.qmd).
+You now have the lifecycle, a coordinate system, colour, fill and outline. The
+[Tutorials](tutorials/index.qmd) go further:
+
+- [Shapes](tutorials/shapes.qmd), [color](tutorials/color.qmd),
+  [transforms](tutorials/transforms.qmd) and [custom shapes](tutorials/custom-shapes.qmd)
+  finish the 2D toolbox, and [blending and trails](tutorials/blending.qmd) and
+  [interaction](tutorials/interaction.qmd) bring it to life.
+- [Images](tutorials/images.qmd) and [pixels and screen](tutorials/pixels.qmd) load and edit
+  pictures; [offscreen drawing](tutorials/offscreen.qmd) draws into an `Fbo` and reuses it
+  as a texture.
+- [Meshes](tutorials/meshes.qmd) (and `Vbo`s), [shaders](tutorials/shaders.qmd),
+  [GPGPU particles](tutorials/gpgpu.qmd) and [instancing](tutorials/instancing.qmd) put the
+  GPU to work.
+
+The [Gallery](gallery.qmd) runs eight examples ported from openFrameworks, and every
+function is listed in the [Reference](reference/index.qmd). If you know openFrameworks,
+[Coming from oF](of-to-kiln.qmd) maps its names to Kiln's.

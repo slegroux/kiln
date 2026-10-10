@@ -27,10 +27,9 @@ Kiln is a fast creative-coding framework for Python. You subclass `kiln.App`, fi
 `setup`, `update` and `draw`, and call functions like `draw_circle` and `set_color`. If
 you know [openFrameworks](https://openframeworks.cc), you already know the API, renamed to
 Python style: `ofDrawCircle` is `kiln.draw_circle`, `ofBaseApp::keyPressed`
-is `App.key_pressed`, and `OF_BLENDMODE_ADD` is `kiln.BlendMode.ADD`. This is the 2D core
-for macOS on Apple Silicon: shapes, custom paths, transforms, blending, bitmap text,
-mouse and keyboard, noise and colour. TrueType fonts, images, framebuffers, shaders,
-meshes and 3D come later.
+is `App.key_pressed`, and `OF_BLENDMODE_ADD` is `kiln.BlendMode.ADD`. It runs on macOS
+on Apple Silicon. It draws in 2D and puts the GPU in reach: pictures, offscreen buffers,
+your own shaders, meshes and instanced geometry. TrueType fonts and 3D come later.
 
 **Why it's fast.** A `draw_*` call never talks to the GPU. It does a little arithmetic in
 plain Python (it applies the current transform) and appends one record to a batch. At the
@@ -41,6 +40,35 @@ of identical-style shapes, the bulk functions (`draw_circles`, `draw_rectangles`
 `draw_lines`, `draw_ellipses`) take numpy arrays and build the records in one go.
 The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 [glfw](https://pypi.org/project/glfw/).
+
+## What's in it
+
+- **Shapes and style.** Circles, ellipses, rectangles, rounded rectangles, lines, triangles,
+  and custom shapes with holes, curves and beziers (`begin_shape`); transforms, a style
+  stack, blend modes, bitmap text; mouse, keyboard and file-drop events; simplex noise and
+  colour (HSB, hex).
+- **Images and textures.** `kiln.Image` and `kiln.Texture` load PNG, JPEG and the rest,
+  and draw them scaled, tinted, cropped (`draw_subsection`) and as thousands of sprites in
+  one batch. Read and write pixels as numpy arrays, set filters, wrap modes and mipmaps,
+  and copy the screen back (`grab_screen`, `save_screen`).
+- **Fbos.** `with fbo:` draws offscreen, in 8-bit or float, and the Fbo is a texture:
+  posters and masks, feedback trails, and ping-pong simulations. Transparency
+  composites as it does on screen.
+- **Shaders.** `kiln.Shader` colours anything Kiln draws with one GLSL function
+  (`vec4 shade(Material m)`), keeping every shape's anti-aliasing; or loads a raw
+  vertex and fragment program (`Shader.load`) for meshes and Vbos. Compile errors name
+  your lines.
+- **Meshes.** `kiln.Mesh` holds vertices, colours, texture coordinates, normals and indices,
+  draws every `PrimitiveMode`, loads `.obj` and `.ply` files, and warps a picture on a grid.
+- **Vbos.** `kiln.Vbo` keeps geometry on the GPU and draws it again without re-uploading,
+  with partial updates and your own vertex attributes.
+- **Instancing.** `Vbo.draw_instanced` and per-instance attributes draw thousands of
+  copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
+- **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
+  particles in a curl-noise flow.
+- **Examples.** Eight sketches ported from or inspired by the openFrameworks examples, from graphics and
+  polygons to an image loader, Fbo trails, a vertex shader and a Vbo
+  (`examples/`, rendered in the [gallery](docs/gallery.qmd)).
 
 ## Install
 
@@ -88,10 +116,11 @@ cd docs && uv run quartodoc build && uv run quarto render
 then open `docs/_site/index.html`. It has:
 
 - **Getting started**: the sketch lifecycle and `run()`.
-- **Tutorials**: shapes, colour, transforms, noise and randomness, interaction, text,
-  blending and trails, custom shapes, and performance. Every code cell is executed and
-  its render shown.
-- **Gallery**: the example ports below, rendered.
+- **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
+  screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
+  blending and trails, noise and randomness, interaction, text, and performance. Every
+  code cell is executed and its render shown; animations are short looping videos.
+- **Gallery**: the eight example ports below, rendered.
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
 - **Reference**: the API, generated from the docstrings.
@@ -103,13 +132,17 @@ are internals and may change without notice.
 
 ## Examples
 
-Four sketches ported from the openFrameworks examples live in `examples/`:
+Eight sketches, ported from or inspired by the openFrameworks examples, live in `examples/`:
 
 ```bash
-uv run python examples/01_graphics.py
-uv run python examples/02_polygon.py
-uv run python examples/03_blending.py
-uv run python examples/04_noise_field.py
+uv run python examples/01_graphics.py       # shapes, transparency, lines
+uv run python examples/02_polygon.py        # winding rules, curves, draggable points
+uv run python examples/03_blending.py       # blend modes
+uv run python examples/04_noise_field.py    # 4,096 particles in a noise field
+uv run python examples/05_image_loader.py   # an engraving, a halftone of 9,000 circles, a loupe
+uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
+uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
+uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo
 ```
 
 Add `--frames 120` to any of them to run 120 frames and exit.

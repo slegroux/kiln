@@ -158,18 +158,22 @@ website:
       section: Images and textures
     - contents:
       - reference/Fbo.qmd
-      section: Offscreen drawing
+      section: Fbo
     - contents:
       - reference/Mesh.qmd
       - reference/PrimitiveMode.qmd
-      section: Meshes
-    - contents:
       - reference/Vbo.qmd
       - reference/BufferUsage.qmd
-      section: Vbos
+      section: Mesh and Vbo
+    - contents:
+      - reference/Vbo.set_attribute.qmd
+      - reference/Vbo.draw_instanced.qmd
+      - reference/Vbo.draw_elements_instanced.qmd
+      - reference/Vbo.get_num_instances.qmd
+      section: Instancing
     - contents:
       - reference/Shader.qmd
       - reference/ShaderError.qmd
-      section: Shaders
+      section: Shader
     id: reference
   - id: dummy-sidebar

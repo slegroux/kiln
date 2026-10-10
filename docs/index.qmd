@@ -45,6 +45,26 @@ show(draw, size=(600, 400))
 That is the whole sketch: 400 translucent circles, each with its own colour, size
 and alpha.
 
+## What it does
+
+Shapes, custom paths, transforms, blending, bitmap text, mouse and keyboard, noise and
+colour make up the 2D core. On top of it Kiln puts the GPU in reach:
+
+- **Pictures.** Load an [image](tutorials/images.qmd), draw it scaled, tinted and cropped,
+  [edit its pixels](tutorials/pixels.qmd) as a numpy array, and send thousands of sprites
+  in one batch.
+- **Offscreen buffers.** Draw into an [Fbo](tutorials/offscreen.qmd) with `with fbo:`, in 8
+  bits or float, and use it as a texture: posters, feedback trails, simulations.
+- **Your own shaders.** Colour anything with one [GLSL function](tutorials/shaders.qmd), and
+  keep every shape's anti-aliasing; or write whole programs.
+- **Meshes and Vbos.** Draw [meshes](tutorials/meshes.qmd), load `.obj` and `.ply` models,
+  and keep geometry on the GPU in a `Vbo`.
+- **Instancing and GPGPU.** Draw one shape [thousands of times](tutorials/instancing.qmd) in
+  one call, and simulate [a quarter of a million particles](tutorials/gpgpu.qmd) on the GPU.
+
+The [Gallery](gallery.qmd) shows eight ported openFrameworks examples running, and
+[Coming from oF](of-to-kiln.qmd) maps every openFrameworks name to its Kiln name.
+
 ## Install
 
 Kiln is not on PyPI yet and the repository is private, so install it from git
@@ -60,3 +80,5 @@ and Python 3.11 or newer.
 ## Next
 
 Head to [Getting started](getting-started.qmd) to write your first sketch.
+
+Kiln is made by [Sisyphe](https://slegroux.github.io/sisyphe/).
