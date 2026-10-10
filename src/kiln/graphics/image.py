@@ -376,7 +376,7 @@ class Image:
     def bind(self) -> None:
         """Makes ``Mesh.draw`` sample this image. Equivalent to ofImage::bind.
 
-        See ``Texture.bind``. ``with image:`` binds and unbinds for you.
+        See ``Texture.bind``. ``with image:`` binds, then restores the previous binding.
         """
         self.get_texture().bind()
 
@@ -385,11 +385,11 @@ class Image:
         self._texture.unbind()
 
     def __enter__(self) -> "Image":
-        self.bind()
+        self.get_texture().__enter__()
         return self
 
     def __exit__(self, *exc) -> None:
-        self.unbind()
+        self._texture.__exit__(*exc)
 
     def set_anchor_percent(self, x_pct: float, y_pct: float) -> None:
         """Draws from a fraction of the drawn size. Equivalent to ofImage::setAnchorPercent.

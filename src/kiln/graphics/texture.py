@@ -196,6 +196,7 @@ class Texture:
         # The pooled image the pixels live in (a renderer.TextureSlot), or None.
         self._slot = None
         self._renderer = None
+        self._previous_bindings = []  # what each active ``with`` block restores
         self.width = 0
         self.height = 0
         self.format = TextureFormat(format)
@@ -273,10 +274,13 @@ class Texture:
             renderer.flush_if_used(self)  # earlier draws keep the old pixels
             reused = True
         else:
-            self.release()
+            was_bound = renderer.bound_texture is self
+            self.release()  # clears a binding; reallocating keeps it
             slot, reused = pool.acquire(width, height, zformat, sampler, levels, exact)
             self._slot = slot
             self._renderer = renderer
+            if was_bound:
+                renderer.bound_texture = self
         self.format = format
         self.width, self.height = width, height
         sw, sh = slot.size
@@ -379,6 +383,10 @@ class Texture:
         texture (see ``draw_subsection``). Such a texture gets a GPU image of
         exactly its own size. The texture keeps its pixels.
 
+        Changing the filters, the wrap mode or the mipmaps moves the pixels to
+        another pooled image, which reads them back from the GPU. Set them once,
+        in ``setup``, not every frame.
+
         Args:
             wrap_s: A ``TextureWrap`` or its name (``"clamp_to_edge"``,
                 ``"repeat"``, ``"mirrored_repeat"``) for x.
@@ -399,7 +407,8 @@ class Texture:
         minification filter becomes ``LINEAR_MIPMAP_LINEAR`` (or
         ``NEAREST_MIPMAP_NEAREST`` if it was ``NEAREST``). Kiln then rebuilds
         the copies after every ``load_data``, and the texture gets a GPU image
-        of exactly its size plus a third more memory.
+        of exactly its size plus a third more memory. Enabling them moves the pixels to
+        another pooled image, which reads them back from the GPU: do it once, in ``setup``.
         """
         min_name = self._sampler["min_filter"]
         self._reconfigure({"min_filter": _MIPMAPPED.get(min_name, min_name)}, True)
@@ -558,7 +567,9 @@ class Texture:
         (1, 1) the bottom-right (oF's default rectangle textures use pixels;
         its programmable renderer uses normalised, as Kiln does). The vertex
         colours, or the current colour, tint the texels. ``with texture:``
-        binds and unbinds for you. Binding an unallocated texture warns.
+        binds, then restores the previous binding, so it nests. A binding
+        lasts to the end of the frame: each frame starts unbound. Binding an
+        unallocated texture warns.
 
         Raises:
             RuntimeError: No App is running, or the texture was made in a window
@@ -577,11 +588,19 @@ class Texture:
             r.bound_texture = None
 
     def __enter__(self) -> "Texture":
+        r = _state.renderer
+        self._previous_bindings.append(r.bound_texture if self._renderer is r else None)
         self.bind()
         return self
 
     def __exit__(self, *exc) -> None:
-        self.unbind()
+        previous = self._previous_bindings.pop() if self._previous_bindings else None
+        try:
+            r = _state.renderer
+            if r.bound_texture is self:
+                r.bound_texture = previous
+        except RuntimeError:
+            pass  # the App has shut down: nothing to restore, and don't mask the original error
 
     def _unusable(self, call: str, renderer) -> None:
         if renderer is _state.NOT_RUNNING:
@@ -636,6 +655,8 @@ class Texture:
             return
         r = self._renderer
         if r is _state.renderer:  # otherwise the window closed and took the image with it
+            if r.bound_texture is self:
+                r.bound_texture = None
             r.flush_if_used(self)
             r.textures.release(slot)
         self._slot = None

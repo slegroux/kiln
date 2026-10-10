@@ -1008,6 +1008,8 @@ class Renderer2D:
         self.matrix = IDENTITY
         self.matrix_stack.clear()
         self.style_stack.clear()
+        # A texture binding lasts to the end of the frame, like the transform.
+        self.bound_texture = None
         self._discard_batches()
         if self.background_auto:
             # As in oF, the frame's colour is fixed now; a later

@@ -76,6 +76,16 @@ def test_primitive_mode_has_of_values():
     assert kiln.PrimitiveMode.POINTS.name == "POINTS"
 
 
+def test_non_integer_indices_raise():
+    with pytest.raises(TypeError, match="integers"):
+        kiln.Mesh(indices=[0.7, 1.9])
+    with pytest.raises(TypeError, match="integers"):
+        kiln.Mesh().add_indices(np.array([0.5]))
+    mesh = kiln.Mesh(indices=[0, 1])
+    mesh.add_indices(np.array([2], np.uint8))
+    assert mesh.get_indices().ravel().tolist() == [0, 1, 2]
+
+
 def test_bad_shapes_and_mismatched_attributes_raise():
     with pytest.raises(ValueError, match="vertices"):
         kiln.Mesh(vertices=[1, 2, 3])
@@ -409,6 +419,71 @@ def test_a_sampler_change_between_two_mesh_draws_gives_both_halves_right():
         RED, GREEN, RED, GREEN,
         BLUE, YELLOW, BLUE, YELLOW,
     ]  # fmt: skip
+
+
+def test_a_binding_does_not_outlive_its_frame():
+    seen = []
+
+    def draw(app):
+        seen.append(_state.renderer.bound_texture)
+        app.texture.bind()
+
+    render(draw, make_texture, frames=3)
+    assert seen == [None, None, None]
+
+
+def test_nested_with_restores_the_outer_binding():
+    def draw(app):
+        with app.texture:
+            with app.other:
+                assert _state.renderer.bound_texture is app.other
+            assert _state.renderer.bound_texture is app.texture
+            with app.texture:
+                pass
+            assert _state.renderer.bound_texture is app.texture
+        assert _state.renderer.bound_texture is None
+        with app.image:
+            with app.texture:
+                assert _state.renderer.bound_texture is app.texture
+            assert _state.renderer.bound_texture is app.image.get_texture()
+        assert _state.renderer.bound_texture is None
+
+    def setup(app):
+        make_texture(app)
+        app.other = kiln.Texture()
+        app.other.load_data(checker())
+        app.image = kiln.Image.from_pixels(checker())
+
+    render(draw, setup)
+
+
+def test_releasing_the_bound_texture_clears_the_binding():
+    def draw(app):
+        app.texture.bind()
+        app.texture.release()
+        assert _state.renderer.bound_texture is None
+
+    render(draw, make_texture)
+
+
+def test_with_exit_after_shutdown_does_not_mask_the_original_error():
+    class Boom(Exception):
+        pass
+
+    holder = {}
+
+    def setup(app):
+        make_texture(app)
+        holder["texture"] = app.texture
+
+    render(lambda app: None, setup)
+    texture = holder["texture"]
+    texture._previous_bindings.append(None)
+    with pytest.raises(Boom):
+        try:
+            raise Boom
+        finally:
+            texture.__exit__(Boom, Boom(), None)
 
 
 # --- Lines and points ----------------------------------------------------------------

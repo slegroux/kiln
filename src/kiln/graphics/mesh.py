@@ -204,10 +204,20 @@ class Mesh:
 
         Args:
             indices: Vertex indices.
+
+        Raises:
+            TypeError: The indices are not integers.
         """
-        self.set_indices(np.concatenate((self.get_indices(), np.ravel(indices).astype(np.int64))))
+        self.set_indices(np.concatenate((self.get_indices(), self._indices_from(indices).ravel())))
 
     # --- numpy setters and getters ---------------------------------------------
+
+    @staticmethod
+    def _indices_from(indices) -> np.ndarray:
+        a = np.asarray(indices)
+        if a.size and a.dtype.kind not in "iu":
+            raise TypeError(f"indices must be integers, not {a.dtype}")
+        return a.astype(np.int64)
 
     @staticmethod
     def _vertices_from(xy) -> np.ndarray:
@@ -261,8 +271,11 @@ class Mesh:
 
         Args:
             indices: An integer array of vertex indices, any shape (it is flattened).
+
+        Raises:
+            TypeError: The indices are not integers.
         """
-        self._indices.set(np.array(indices, np.int64).reshape(-1, 1))
+        self._indices.set(self._indices_from(indices).reshape(-1, 1))
 
     def get_vertices(self) -> np.ndarray:
         """Returns the vertices. Equivalent to ofMesh::getVertices.
