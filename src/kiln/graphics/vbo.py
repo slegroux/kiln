@@ -79,11 +79,23 @@ def _normals(normals: ArrayLike) -> np.ndarray:
     return Mesh._normals_from(normals)
 
 
-def _named(name: str, data: ArrayLike) -> tuple[str, np.ndarray, str]:
-    """Checks a named attribute: returns its buffer name, its array and its zengl format."""
+def _named(name: str, data: ArrayLike, divisor=0) -> tuple[str, np.ndarray, str]:
+    """Checks a named attribute: returns its buffer name, its array and its zengl format.
+
+    A per-instance attribute's format ends ``" /i"`` (zengl's instance step).
+    """
+    divisor = _integer(divisor, "divisor")
+    if divisor not in (0, 1):
+        raise ValueError(
+            f"divisor must be 0 (one value per vertex) or 1 (one per instance), got {divisor}"
+        )
     array = Mesh._attribute_from(name, data)
     components = 1 if array.ndim == 1 else array.shape[1]
-    return _NAMED + name, array, f"{components}{array.dtype.kind}"
+    return _NAMED + name, array, f"{components}{array.dtype.kind}" + (" /i" if divisor else "")
+
+
+def _per_instance(layout: str) -> bool:
+    return layout.endswith("/i")
 
 
 def _indices(indices: ArrayLike) -> np.ndarray:
@@ -142,13 +154,14 @@ class Vbo:
 
     Change data with the ``set_*_data`` methods (they replace an attribute,
     possibly with a different size) or, for a few vertices, the
-    ``update_*_data`` methods, which upload only the range you give. Updating
-    is cheap *before* the Vbo is drawn in a frame, for example in ``update``.
-    Updating a Vbo that was already drawn in the same frame first renders the
-    frame so far, so earlier draws keep the old data, and then writes into a
-    buffer the GPU may still be reading, which on macOS stalls the CPU for
-    about 0.1 ms per update. Do per-frame edits at the top of the frame, or
-    batch them into one update.
+    ``update_*_data`` methods, which upload only the range you give. Earlier
+    draws of the frame always keep the data they were drawn with. Replacing
+    a whole attribute costs only its upload, even after the Vbo was drawn in
+    the same frame: it goes into a fresh copy of the buffer. A *partial*
+    update of a Vbo already drawn in the frame first renders the frame so
+    far and then writes into a buffer the GPU may still be reading, which on
+    macOS stalls the CPU for about 0.1 ms per update; do those at the top of
+    the frame (in ``update``), or rewrite the whole attribute.
 
     Memory is pooled: a released or garbage-collected Vbo gives its GPU
     buffers (and the pipelines built for them) to the next Vbo of a similar
@@ -159,6 +172,22 @@ class Vbo:
     or ``set_attribute("age", ages)``), which reach the vertex inputs of the
     same name: ``in vec3 normal;``, ``in float age;``. Kiln's own drawing
     ignores them, and z.
+
+    **Instancing.** Per-instance attributes (``instance_attributes={"center":
+    xy}``, or ``divisor=1``) hold one value per *instance*: ``draw()`` under a
+    raw shader then draws the whole Vbo once per row of them, in one draw
+    call, and the vertex shader places each copy with its values (and
+    ``gl_InstanceID``)::
+
+        swarm = kiln.Vbo(fish_mesh, instance_attributes={"center": xy, "tint": rgba})
+        with shader:
+            swarm.draw()                   # len(xy) fish; or draw(instances=n)
+
+    Rewriting per-instance data every frame is cheap, even after a draw in
+    the same frame: a whole rewrite (``set_attribute``, or an
+    ``update_attribute_data`` of all of it) goes into another copy of the
+    buffer while the earlier draw keeps reading its own, so nothing waits
+    for the GPU.
 
     Args:
         mesh: Optional Mesh to copy (see ``set_mesh``); its mode becomes the
@@ -172,6 +201,8 @@ class Vbo:
         normals: Optional (n, 3) array of normals.
         attributes: Optional named per-vertex attributes, ``{name: array}``
             (see ``set_attribute``).
+        instance_attributes: Optional named per-instance attributes, ``{name:
+            array}``, one row per instance (``set_attribute(..., divisor=1)``).
 
     Attributes:
         mode: The default PrimitiveMode of ``draw``.
@@ -192,6 +223,7 @@ class Vbo:
         usage: BufferUsage = BufferUsage.STATIC,
         normals: ArrayLike | None = None,
         attributes: dict | None = None,
+        instance_attributes: dict | None = None,
     ) -> None:
         self._mode = PrimitiveMode.TRIANGLES
         self.usage = BufferUsage(usage)
@@ -218,10 +250,11 @@ class Vbo:
             "indices": indices,
         }
         arrays.update({k: _CONVERT[k](v) for k, v in given.items() if v is not None})
-        for name, data in (attributes or {}).items():
-            key, array, layout = _named(name, data)
-            arrays[key] = array
-            self._formats[key] = layout
+        for divisor, named in enumerate((attributes, instance_attributes)):
+            for name, data in (named or {}).items():
+                key, array, layout = _named(name, data, divisor)
+                arrays[key] = array
+                self._formats[key] = layout
         if mode is not None:
             self.mode = PrimitiveMode(mode)
         if arrays:
@@ -333,29 +366,41 @@ class Vbo:
         """
         self._set("normals", normals, usage)
 
-    def set_attribute(self, name: str, data: ArrayLike, usage: BufferUsage | None = None) -> None:
-        """Gives each vertex a named value for raw shaders. Equivalent to ofVbo::setAttributeData.
+    def set_attribute(
+        self,
+        name: str,
+        data: ArrayLike,
+        divisor: int = 0,
+        usage: BufferUsage | None = None,
+    ) -> None:
+        """Gives each vertex, or each instance, a named value for raw shaders.
 
+        Equivalent to ofVbo::setAttributeData and ofVbo::setAttributeDivisor.
         A raw shader (``Shader.load``) that declares ``in float age;`` reads
         the Vbo's ``"age"``. oF binds attributes by location; Kiln binds them
         by name, and gives each named input a location from 4 up. Setting a
-        name again replaces it (with another size or type if you like).
-        ``set_attribute_data`` is the same method under oF's name.
+        name again replaces it (with another size or type if you like); a
+        rewrite of the same size is cheap even after a draw in the same frame
+        (see the class docstring). ``set_attribute_data`` is the same method
+        under oF's name.
 
         Args:
             name: The GLSL input's name (not ``position``, ``color``,
                 ``normal`` or ``texcoord``, which are the built-in data).
-            data: An (n,) or (n, k) array, k from 1 to 4, n the vertex count:
-                floats for ``float``/``vecK`` inputs, integers for
-                ``int``/``ivecK`` (signed) or ``uint``/``uvecK`` (unsigned).
+            data: An (n,) or (n, k) array, k from 1 to 4: floats for
+                ``float``/``vecK`` inputs, integers for ``int``/``ivecK``
+                (signed) or ``uint``/``uvecK`` (unsigned). n is the vertex
+                count, or the instance count with ``divisor=1``.
+            divisor: 0 for one value per vertex, 1 for one per instance
+                (``draw(instances=...)``); oF's other divisors aren't supported.
             usage: A ``BufferUsage`` hint; the current one if omitted.
 
         Raises:
-            ValueError: A bad name or shape, or integers out of 32-bit range.
+            ValueError: A bad name, shape or divisor, or integers out of 32-bit range.
             TypeError: The data isn't numbers.
             RuntimeError: No App is running.
         """
-        key, array, layout = _named(name, data)
+        key, array, layout = _named(name, data, divisor)
         self._set_usage(usage)
         formats = dict(self._formats)
         self._formats[key] = layout
@@ -380,11 +425,12 @@ class Vbo:
                 it, or the data's components or type differ.
             RuntimeError: No App is running.
         """
-        key, array, layout = _named(name, data)
-        if key in self._formats and layout != self._formats[key]:
+        have = self._formats.get(_NAMED + name, "")
+        key, array, layout = _named(name, data, int(_per_instance(have)))
+        if have and layout != have:
             raise ValueError(
-                f"Vbo.update_attribute_data(): {name} holds {self._formats[key]} values, not "
-                f"{layout}; use set_attribute to change its type"
+                f"Vbo.update_attribute_data(): {name} holds {have.split()[0]} values, not "
+                f"{layout.split()[0]}; use set_attribute to change its type"
             )
         self._update(key, array, offset, f"update_attribute_data({name!r})")
 
@@ -432,34 +478,45 @@ class Vbo:
         counts = dict.fromkeys(_ATTRIBUTES, 0) if replace_all else dict(self._counts)
         counts.update({k: len(a) for k, a in arrays.items()})
         keep = () if replace_all else tuple(k for k in counts if k not in arrays)
-        r.flush_if_used(self)  # earlier draws keep the old data
-        self._resize(r, counts, keep)
-        for attribute, array in arrays.items():
-            if len(array):
-                self._write(attribute, array, 0)
+        key = self._pool_key(r, counts)
+        if self._storage is not None and _fits(self._storage.key, key):
+            # Same buffers: each whole rewrite goes to a generation no draw of this
+            # frame reads, so earlier draws keep the old data without a render.
+            for attribute, array in arrays.items():
+                if len(array):
+                    self._rewrite(r, attribute, array)
+        else:
+            r.flush_if_used(self)  # earlier draws keep the old data
+            self._resize(r, key, keep)
+            for attribute, array in arrays.items():
+                if len(array):
+                    self._write(attribute, array, 0)
         self._counts = counts
         self._checked = None
         if "indices" in arrays:
             self._index_max = int(arrays["indices"].max()) if len(arrays["indices"]) else -1
             self._index_max_exact = True
 
-    def _resize(self, r, counts: dict, keep: tuple) -> None:
-        """Makes sure the storage fits ``counts``, moving the ``keep`` attributes if it changes."""
-        pool = r.vbos
+    def _pool_key(self, r, counts: dict) -> tuple:
+        """The VboPool key for buffers holding ``counts`` elements (by buffer name)."""
         layouts = {
             k: _VBO_FORMAT.get(k) or self._formats[k]
             for k, n in counts.items()
             if n and k not in ("vertices", "indices")
         }
-        key = pool.key_for(
-            max(n for k, n in counts.items() if k != "indices"),
+        per_instance = {k for k, f in layouts.items() if _per_instance(f)}
+        return r.vbos.key_for(
+            max(n for k, n in counts.items() if k != "indices" and k not in per_instance),
             counts["indices"],
+            max((counts[k] for k in per_instance), default=0),
             layouts,
             _ACCESS[self.usage],
         )
+
+    def _resize(self, r, key: tuple, keep: tuple) -> None:
+        """Moves the Vbo to a storage of pool key ``key``, copying the ``keep`` buffers."""
+        pool = r.vbos
         old = self._storage
-        if old is not None and _fits(old.key, key):
-            return
         new = pool.acquire(key)
         self._storage = new
         self._renderer = r
@@ -479,11 +536,19 @@ class Vbo:
         stride = _VBO_STRIDE.get(attribute)
         return stride if stride is not None else 4 * int(self._formats[attribute][0])
 
-    def _write(self, attribute: str, array: np.ndarray, offset: int) -> None:
+    def _write(self, attribute: str, array: np.ndarray, offset: int, buffer=None) -> None:
         array = np.ascontiguousarray(array)
-        self._storage.buffers[attribute].write(array, offset=offset * self._stride(attribute))
+        buffer = self._storage.buffers[attribute] if buffer is None else buffer
+        buffer.write(array, offset=offset * self._stride(attribute))
         self.uploads += 1
         self.uploaded_bytes += array.nbytes
+
+    def _rewrite(self, r, attribute: str, array: np.ndarray) -> None:
+        """Replaces a whole buffer's data, in a generation no draw of this frame reads."""
+        buffer = r.vbos.rewrite_target(self._storage, attribute, r.frame_serial)
+        if buffer is None:  # rewritten too often this frame: render the frame so far first
+            r.flush_if_used(self)
+        self._write(attribute, array, 0, buffer)
 
     # --- Partial updates --------------------------------------------------------------
 
@@ -574,8 +639,11 @@ class Vbo:
             )
         if len(array) == 0:
             return
-        r.flush_if_used(self)  # earlier draws keep the old data
-        self._write(attribute, array, offset)
+        if offset == 0 and len(array) == n:
+            self._rewrite(r, attribute, array)  # all of it: no render needed
+        else:
+            r.flush_if_used(self)  # earlier draws keep the old data
+            self._write(attribute, array, offset)
         if attribute == "indices":
             self._index_max = max(self._index_max, int(array.max()))
             self._index_max_exact = False
@@ -614,10 +682,23 @@ class Vbo:
         """Returns the names of the Vbo's named attributes, in the order set. Kiln-specific."""
         return [k[1:] for k in self._formats if self._counts.get(k)]
 
+    def get_num_instances(self) -> int:
+        """Returns how many instances a draw can have. Kiln-specific, no oF equivalent.
+
+        Returns:
+            The smallest per-instance attribute's count, or 0 without any.
+        """
+        counts = [self._counts[k] for k, f in self._formats.items() if _per_instance(f)]
+        return min(counts, default=0)
+
     # --- Drawing ------------------------------------------------------------------------
 
     def draw(
-        self, mode: PrimitiveMode | None = None, first: int = 0, count: int | None = None
+        self,
+        mode: PrimitiveMode | None = None,
+        first: int = 0,
+        count: int | None = None,
+        instances: int | None = None,
     ) -> None:
         """Draws the Vbo, or a range of it. Equivalent to ofVbo::draw.
 
@@ -626,23 +707,34 @@ class Vbo:
         ``draw_elements`` does here). The current transform, colour, blend
         mode, target, bound texture and shader apply, as for ``Mesh.draw``.
         Under a raw shader (``Shader.load``) the program draws it, reading
-        the Vbo's data through its attributes (see ``Shader``).
+        the Vbo's data through its attributes (see ``Shader``), once per
+        instance when it has per-instance attributes.
 
         Args:
             mode: How to read the vertices; the Vbo's own ``mode`` if omitted.
             first: The first vertex (or index) to draw.
             count: How many; all from ``first`` on if omitted.
+            instances: How many copies a raw shader draws, in one draw call
+                (``draw_instanced``); if omitted, as many as the per-instance
+                attributes have, or one without them. 0 draws nothing.
 
         Raises:
             ValueError: The range is outside the data, a colour or texture
-                coordinate count differs from the vertex count, or an index
-                is out of range.
-            RuntimeError: No App is running, or the Vbo's window has closed.
+                coordinate count differs from the vertex count, an index
+                is out of range, or a per-instance attribute has fewer rows
+                than ``instances`` (or, without it, they differ).
+            TypeError: ``instances`` is not an integer.
+            RuntimeError: No App is running, the Vbo's window has closed, or
+                ``instances`` is given without a raw shader.
         """
-        self._draw("draw", mode, self._counts["indices"] > 0, first, count)
+        self._draw("draw", mode, self._counts["indices"] > 0, first, count, instances)
 
     def draw_elements(
-        self, mode: PrimitiveMode | None = None, count: int | None = None, offset: int = 0
+        self,
+        mode: PrimitiveMode | None = None,
+        count: int | None = None,
+        offset: int = 0,
+        instances: int | None = None,
     ) -> None:
         """Draws a range of the indices. Equivalent to ofVbo::drawElements.
 
@@ -650,16 +742,75 @@ class Vbo:
             mode: How to read the vertices; the Vbo's own ``mode`` if omitted.
             count: How many indices; all from ``offset`` on if omitted.
             offset: The first index to draw.
+            instances: How many instances, as for ``draw``.
 
         Raises:
             ValueError: The Vbo has no indices, or as for ``draw``.
-            RuntimeError: No App is running, or the Vbo's window has closed.
+            TypeError: As for ``draw``.
+            RuntimeError: No App is running, or as for ``draw``.
         """
         if not self.has_indices():
             raise ValueError("Vbo.draw_elements(): the Vbo has no indices; use draw()")
-        self._draw("draw_elements", mode, True, offset, count)
+        self._draw("draw_elements", mode, True, offset, count, instances)
 
-    def _draw(self, call: str, mode, indexed: bool, first: int, count) -> None:
+    def draw_instanced(self, mode: PrimitiveMode | None, first: int, count: int, instances: int):
+        """Draws a range ``instances`` times, in one call. Equivalent to ofVbo::drawInstanced.
+
+        The same as ``draw(mode, first, count, instances=instances)``: needs a
+        raw shader, which tells the copies apart by ``gl_InstanceID`` or by
+        per-instance attributes.
+
+        Args:
+            mode: How to read the vertices; the Vbo's own ``mode`` if None.
+            first: The first vertex (or index, with indices) to draw.
+            count: How many.
+            instances: How many instances.
+        """
+        self._draw("draw_instanced", mode, self._counts["indices"] > 0, first, count, instances)
+
+    def draw_elements_instanced(self, mode: PrimitiveMode | None, count: int, instances: int):
+        """Draws ``count`` indices ``instances`` times. Equivalent to ofVbo::drawElementsInstanced.
+
+        Args:
+            mode: How to read the vertices; the Vbo's own ``mode`` if None.
+            count: How many indices, from the first.
+            instances: How many instances.
+        """
+        if not self.has_indices():
+            raise ValueError("Vbo.draw_elements_instanced(): the Vbo has no indices")
+        self._draw("draw_elements_instanced", mode, True, 0, count, instances)
+
+    def _instances(self, call: str, instances, raw: bool) -> int:
+        """The draw's instance count, checked against the per-instance attributes."""
+        if instances is not None:
+            instances = _integer(instances, "instances")
+            if instances < 0:
+                raise ValueError(f"Vbo.{call}(): instances must be 0 or more, got {instances}")
+            if not raw:
+                raise RuntimeError(
+                    f"Vbo.{call}(): instances need a raw shader (Shader.load) that places each "
+                    "copy, with gl_InstanceID or per-instance attributes; Kiln's own drawing "
+                    "draws one"
+                )
+        if not raw:
+            return 1
+        rows = {k[1:]: self._counts[k] for k, f in self._formats.items() if _per_instance(f)}
+        if instances is None:
+            if len(set(rows.values())) > 1:
+                listed = ", ".join(f"{name} {n}" for name, n in rows.items())
+                raise ValueError(
+                    f"Vbo.{call}(): the per-instance attributes differ: {listed}; pass "
+                    "instances= to say how many to draw"
+                )
+            return next(iter(rows.values()), 1)
+        for name, n in rows.items():
+            if instances > n:
+                raise ValueError(
+                    f"Vbo.{call}(): the draw asks for {instances} instances but its {name} has {n}"
+                )
+        return instances
+
+    def _draw(self, call: str, mode, indexed: bool, first: int, count, instances=None) -> None:
         r = self._live(call)
         mode = self._mode if mode is None else PrimitiveMode(mode)
         first = _integer(first, "first" if call == "draw" else "offset")
@@ -681,11 +832,15 @@ class Vbo:
             raise ValueError(f"Vbo has {counts['colors']} colors for {n} vertices")
         if counts["normals"] and counts["normals"] != n:
             raise ValueError(f"Vbo has {counts['normals']} normals for {n} vertices")
-        for key in self._formats:
-            if counts[key] != n:
+        for key, layout in self._formats.items():
+            if counts[key] != n and not _per_instance(layout):
                 raise ValueError(f"Vbo has {counts[key]} {key[1:]} values for {n} vertices")
         shader = r.current_shader
-        if shader is not None and shader._raw and self._checked != (shader._program, self._formats):
+        raw = shader is not None and shader._raw
+        instances = self._instances(call, instances, raw)
+        if instances == 0:
+            return
+        if raw and self._checked != (shader._program, self._formats):
             self._check_raw(r, shader)
         tex = r.bound_texture
         if tex is not None and (tex._slot is None or tex._renderer is not r):
@@ -694,7 +849,7 @@ class Vbo:
             raise ValueError(f"Vbo has {counts['tex_coords']} tex_coords for {n} vertices")
         if indexed and self._index_max >= n:
             self._check_indices(r, n)
-        r.push_vbo(self, tex, int(mode), indexed, first, count)
+        r.push_vbo(self, tex, int(mode), indexed, first, count, instances)
 
     def _check_raw(self, r, shader) -> None:
         """Checks a raw program's named inputs against the Vbo's attributes (once per layout).
@@ -785,7 +940,10 @@ class Vbo:
 
 
 def _fits(have: tuple, want: tuple) -> bool:
-    """Whether a storage with key ``have`` can hold what ``want`` asks, without wasting over 2x."""
-    if have[2:] != want[2:] or (have[1] == 0) != (want[1] == 0):
+    """Whether a storage with key ``have`` can hold what ``want`` asks, without wasting over 2x.
+
+    Keys are ``(vertex, index, instance capacity, buffers, access)``.
+    """
+    if have[3:] != want[3:]:
         return False
-    return want[0] <= have[0] <= 2 * want[0] and want[1] <= have[1] <= max(2 * want[1], 0)
+    return all(w <= h <= 2 * w for h, w in zip(have[:3], want[:3], strict=True))

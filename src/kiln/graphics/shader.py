@@ -899,7 +899,11 @@ class Shader:
     ``ivec2``-``ivec4``, ``uint`` or ``uvec2``-``uvec4``, with data of the same
     components and number type. Drawing a Vbo that lacks one, or has it in
     another shape, raises ``ValueError``; a named attribute the shader
-    doesn't read warns once. Under a raw program a
+    doesn't read warns once. A Vbo's per-instance attributes
+    (``instance_attributes=``, or ``divisor=1``) are read once per instance
+    of an instanced draw (``vbo.draw(instances=n)``, one draw call), and
+    ``gl_InstanceID`` numbers the instances; built-in inputs the Vbo lacks
+    read their constants in every instance. Under a raw program a
     ``Mesh`` is drawn through a ``Vbo`` Kiln fills at each draw; for a mesh
     drawn many times a frame, build a ``Vbo`` once and draw that. Kiln sets
     these uniforms when a stage declares them:

@@ -28,8 +28,8 @@ texture created and released every frame reuses the same pipelines.
 
 A Vbo draw bakes in its buffers, primitive mode and indexing as well, so for
 the ``VBO`` and ``RAW`` kinds the ``texture`` part is a tuple ``(storage key, texture slot key
-or 0, mode, indexed)``, whose first two items are owners (``VboBinding`` in
-renderer.py).
+or 0, mode, indexed, buffer generations)``, whose first two items are owners
+(``VboBinding`` in renderer.py).
 
 Each ``(kind, shader)`` program is compiled once: the cache pins a template
 pipeline per program, built from source against permanent placeholder
@@ -59,7 +59,7 @@ def _program(shader_key):
 
 def _uses(key: tuple, k: int) -> bool:
     texture, shader = key[3], key[4]
-    if type(texture) is tuple:  # a Vbo draw's (storage key, texture slot key, mode, indexed)
+    if type(texture) is tuple:  # a Vbo draw's (storage key, texture slot key, mode, ...)
         texture = k if k in texture[:2] else None
     return k in (key[2], texture, shader) or (type(shader) is tuple and k in shader)
 

@@ -179,6 +179,19 @@ attributes included, by name and format). A storage
 holds buffers sized to a class (about 25% over the data), so a Vbo smaller than
 its storage draws a range of it.
 
+Rewrites without stalls (the watermark rule): a buffer an earlier draw of the
+same frame reads is never written again in that frame, because on macOS that
+write waits for the GPU (about 0.1 ms each). A whole rewrite of a buffer
+(``set_*``, or an ``update_*`` of all of it) goes instead to another
+*generation* of that buffer: ``VboPool.rewrite_target`` picks the lowest
+generation no draw of this frame has read, making one the first time it is
+needed, and the storage's ``current`` generations join the ``VboBinding``, so
+earlier draws keep theirs and later ones read the new data, with no mid-frame
+render. Each frame starts again from generation 0, so a sketch that rewrites
+a buffer k times a frame uses k + 1 of them, and their pipelines, frame after
+frame, building nothing new. A partial update of a buffer read this frame
+still renders the frame so far first (``flush_if_used``), as before.
+
 Materials (user shaders)
 ------------------------
 
@@ -225,7 +238,13 @@ pixels) and ``pixelRatio``, each unless the user set it or declared another type
 the ``RAW_ATTRIBUTES`` the compiled program uses at their fixed locations, from the
 Vbo's buffers or, for one it lacks, a constant read per instance from ``_raw_defaults``,
 and its other inputs, the *named attributes*, at locations from 4 up in declaration
-order, each from the Vbo buffer ``"@" + name`` (a draw without it raises). Kiln's
+order, each from the Vbo buffer ``"@" + name`` (a draw without it raises), per vertex
+or, for a per-instance attribute (format ending ``" /i"``), per instance. A raw record
+ends with the draw's instance count, which ``end_frame`` sets as the pipeline's
+``instance_count``, so an instanced draw is one draw call. The constants are a
+grow-only buffer of one element per instance (``_raw_defaults_for``): zengl can step
+an attribute only per vertex or per instance, so instance i of an instanced draw
+reads element i. Kiln's
 ``main`` wraps the user's fragment shader (``kiln_main``) to premultiply its
 straight-alpha output unless ``kiln_blend_disabled``, so every blend mode
 composes as for the built-in drawing and DISABLED writes data unchanged.
@@ -371,10 +390,10 @@ RAW_INPUT_TYPES = {
 }
 RAW_FIRST_NAMED_LOCATION = 4
 RAW_LOCATIONS = 16
-# Where an attribute the Vbo lacks reads its constant default in Renderer2D._raw_defaults:
-# white, (0, 0, 1), (0, 0).
-_RAW_DEFAULTS = b"\xff\xff\xff\xff" + np.array([0, 0, 1, 0, 0], np.float32).tobytes()
-_RAW_DEFAULT_OFFSET = {"color": 0, "normal": 4, "texcoord": 16}
+# What a built-in input the Vbo lacks reads, per instance, from Renderer2D._raw_defaults:
+# one array each of white colours, (0, 0, 1) normals and (0, 0) texcoords, one element
+# per instance (grow-only, see Renderer2D._raw_defaults_for). Bytes per element:
+_RAW_DEFAULT_SIZE = {"color": 4, "normal": 12, "texcoord": 8}
 # The uniforms Kiln sets in a raw program that declares them, and their GLSL types.
 RAW_UNIFORMS = {
     "modelViewProjectionMatrix": "mat4",
@@ -657,40 +676,69 @@ class VboStorage:
             (float32x2), ``"normals"`` (float32x3), ``"@" + name`` for a named
             attribute, and ``"indices"`` (uint32); all but the vertices only if
             the key has them. Each holds its capacity's elements.
-        formats: The zengl format of each buffer but the indices.
+        formats: The zengl format of each buffer but the indices; a per-instance
+            one ends ``" /i"``.
+        generations: Per buffer rewritten mid-frame, every generation of it
+            (see "Vbo batch"); ``buffers`` holds the current one.
+        current: The buffers whose current generation isn't 0, name -> index.
+        read_serial: The frame serial of the last draw of this storage.
+        read_gens: The ``VboBinding.gens`` that frame's draws read.
     """
 
-    __slots__ = ("_key", "key", "buffers", "formats")
+    __slots__ = (
+        "_key",
+        "key",
+        "buffers",
+        "formats",
+        "generations",
+        "current",
+        "read_serial",
+        "read_gens",
+    )
 
     def __init__(self, key, buffers) -> None:
         self._key = next_owner_key()
         self.key = key
         self.buffers = buffers
-        self.formats = {"vertices": "3f", **dict(key[2])}
+        self.formats = {"vertices": "3f", **dict(key[3])}
+        self.generations = {}
+        self.current = {}
+        self.read_serial = -1
+        self.read_gens = set()
 
 
 class VboBinding:
     """What a Vbo segment's pipeline bakes in. Kiln-specific, no oF equivalent.
 
     Its ``_key`` is the pipeline-cache key part ``(storage key, texture slot
-    key or 0, mode, indexed)``; the first two are owners, so releasing either
-    releases the pipelines.
+    key or 0, mode, indexed, gens)``; the first two are owners, so releasing
+    either releases the pipelines.
 
     Attributes:
         storage: The VboStorage drawn.
         slot: The TextureSlot sampled, or None.
         mode: The PrimitiveMode value, which picks the topology.
         indexed: Drawn with the storage's index buffer.
+        gens: The storage's ``current`` generations when drawn, as sorted
+            ``(buffer, generation)`` pairs; ``()`` when all are 0.
     """
 
-    __slots__ = ("storage", "slot", "mode", "indexed", "_key")
+    __slots__ = ("storage", "slot", "mode", "indexed", "gens", "_key")
 
     def __init__(self, storage, slot, mode: int, indexed: bool) -> None:
         self.storage = storage
         self.slot = slot
         self.mode = mode
         self.indexed = indexed
-        self._key = (storage._key, 0 if slot is None else slot._key, mode, indexed)
+        self.gens = tuple(sorted(storage.current.items())) if storage.current else ()
+        self._key = (storage._key, 0 if slot is None else slot._key, mode, indexed, self.gens)
+
+    def buffer(self, name: str):
+        """The zengl buffer ``name`` of the generation this draw reads."""
+        generations = self.storage.generations.get(name)
+        if generations is None:
+            return self.storage.buffers[name]
+        return generations[dict(self.gens).get(name, 0)]
 
     def __eq__(self, other) -> bool:
         return type(other) is VboBinding and other._key == self._key
@@ -715,6 +763,9 @@ _VBO_TOPOLOGY = (
 )
 # Free Vbo storages kept for reuse, up to this many bytes (the most recently freed is always kept).
 _VBO_POOL_BYTES = 128 << 20
+# At most this many generations of one buffer per frame (see "Vbo batch"); a rewrite
+# beyond them renders the frame so far first instead.
+_MAX_GENERATIONS = 16
 
 
 class VboPool:
@@ -747,19 +798,23 @@ class VboPool:
         self._collected = []  # storages of collected Vbos, freed at the next safe point
 
     @staticmethod
-    def key_for(vertices: int, indices: int, attributes: dict, access: str) -> tuple:
+    def key_for(
+        vertices: int, indices: int, instances: int, attributes: dict, access: str
+    ) -> tuple:
         """Returns the pool key for a Vbo of these element counts and buffers.
 
         Args:
             vertices: The vertex count.
             indices: The index count.
+            instances: The largest per-instance attribute's count (0: none).
             attributes: Buffer name -> zengl format, for the buffers besides
-                the vertices and indices.
+                the vertices and indices (per-instance formats end ``" /i"``).
             access: The zengl buffer access hint.
         """
         return (
             _count_class(vertices),
             _count_class(indices) if indices else 0,
+            _count_class(instances) if instances else 0,
             tuple(sorted(attributes.items())),
             access,
         )
@@ -771,23 +826,29 @@ class VboPool:
         if free:
             storage = free.pop()
             del self._lru[storage]
-            self._bytes -= self._nbytes(key)
+            self._bytes -= self._nbytes(storage)
             return storage
         self.created += 1
-        cap, index_cap, attributes, access = key
+        cap, index_cap, instance_cap, attributes, access = key
         make = self.ctx.buffer
         buffers = {"vertices": make(size=cap * 12, access=access)}
         for name, layout in attributes:
-            buffers[name] = make(size=cap * zengl.calcsize(layout), access=access)
+            n = instance_cap if layout.endswith("/i") else cap
+            buffers[name] = make(size=n * zengl.calcsize(layout), access=access)
         if index_cap:
             buffers["indices"] = make(size=index_cap * 4, access=access, index=True)
         return VboStorage(key, buffers)
 
     def release(self, storage: VboStorage) -> None:
-        """Takes back a storage no Vbo uses any more."""
+        """Takes back a storage no Vbo uses any more, at generation 0."""
+        for name in storage.current:
+            storage.buffers[name] = storage.generations[name][0]
+        storage.current.clear()
+        storage.read_serial = -1
+        storage.read_gens = set()
         self._free.setdefault(storage.key, []).append(storage)
         self._lru[storage] = None
-        self._bytes += self._nbytes(storage.key)
+        self._bytes += self._nbytes(storage)
         while self._bytes > _VBO_POOL_BYTES and len(self._lru) > 1:
             oldest = next(iter(self._lru))
             del self._lru[oldest]
@@ -795,11 +856,44 @@ class VboPool:
             free.remove(oldest)
             if not free:
                 del self._free[oldest.key]
-            self._bytes -= self._nbytes(oldest.key)
+            self._bytes -= self._nbytes(oldest)
             self.pipelines.release_owner(oldest)
-            for buffer in oldest.buffers.values():
-                self.ctx.release(buffer)
+            for name, buffer in oldest.buffers.items():
+                for generation in oldest.generations.get(name, (buffer,)):
+                    self.ctx.release(generation)
             self.dropped += 1
+
+    def rewrite_target(self, storage: VboStorage, name: str, serial: int):
+        """Returns the buffer a whole rewrite of ``name`` writes into (see "Vbo batch").
+
+        It is the lowest generation of the buffer that no draw of frame
+        ``serial`` has read, made on first use, and becomes the current one.
+        Returns None when ``_MAX_GENERATIONS`` are all read this frame.
+        """
+        read = set()
+        if storage.read_serial == serial:
+            read = {dict(gens).get(name, 0) for gens in storage.read_gens}
+        generation = 0
+        while generation in read:
+            generation += 1
+        if generation >= _MAX_GENERATIONS:
+            return None
+        generations = storage.generations.get(name)
+        if generations is None:
+            if generation == 0:
+                return storage.buffers[name]  # the usual case: no draw read it this frame
+            # buffers[name] is generation 0 until a first switch.
+            generations = storage.generations[name] = [storage.buffers[name]]
+        while len(generations) <= generation:
+            size = generations[0].size
+            index = name == "indices"
+            generations.append(self.ctx.buffer(size=size, access=storage.key[-1], index=index))
+        storage.buffers[name] = generations[generation]
+        if generation:
+            storage.current[name] = generation
+        else:
+            storage.current.pop(name, None)
+        return generations[generation]
 
     def release_later(self, storage: VboStorage) -> None:
         """Takes back the storage of a garbage-collected Vbo, at the next ``drain``."""
@@ -812,9 +906,10 @@ class VboPool:
             self.release(collected.pop())
 
     @staticmethod
-    def _nbytes(key: tuple) -> int:
-        cap, index_cap, attributes, _ = key
-        return cap * (12 + sum(zengl.calcsize(f) for _, f in attributes)) + index_cap * 4
+    def _nbytes(storage: VboStorage) -> int:
+        buffers = storage.buffers
+        extra = sum(b.size for gens in storage.generations.values() for b in gens[1:])
+        return sum(b.size for b in buffers.values()) + extra
 
 
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
@@ -1006,8 +1101,11 @@ class Renderer2D:
         # What a material's unbound sampler2D reads: transparent black.
         self._blank = ctx.image((1, 1), "rgba8unorm", bytes(4))
         self._placeholder_buffer = ctx.buffer(size=FLOATS_PER_MESH_VERTEX * 4)
-        # What a raw program's attribute reads when the Vbo has none (see RAW_ATTRIBUTES).
-        self._raw_defaults = ctx.buffer(_RAW_DEFAULTS)
+        # What a raw program's built-in input reads when the Vbo has none, per instance.
+        self._raw_defaults_capacity = 1
+        self._raw_defaults = ctx.buffer(self._raw_defaults_data(1))
+        # Counts frames (begin_frame), for the Vbo generations' "read this frame".
+        self.frame_serial = 0
         self._warned_raw_bind = False
         # Every pipeline is built on its first use and kept across frames.
         self.pipelines = PipelineCache(ctx)
@@ -1297,7 +1395,7 @@ class Renderer2D:
                 **self._template_settings(),
             )
         storage, slot = binding.storage, binding.slot
-        buffers = storage.buffers
+        buffers, buffer = storage.buffers, binding.buffer
         kwargs = self._target_settings(blend, target)
         sampler = {"image": self._white} if slot is None else {"image": slot.image, **slot.sampler}
         kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
@@ -1310,21 +1408,22 @@ class Renderer2D:
             "u_uv": (1.0, 1.0, 0.0, 0.0),
             "u_tex": (1.0, 1.0, 0.0, 1.0),
         }
-        vertex_buffers = zengl.bind(buffers["vertices"], "3f", 0)
+        vertex_buffers = zengl.bind(buffer("vertices"), "3f", 0)
         # An attribute the Vbo lacks reads one default value, through a buffer stepped per
-        # instance (vbo.vert ignores it, but every attribute the program uses must be bound).
+        # instance (vbo.vert ignores it, but every attribute the program uses must be bound;
+        # Kiln's own Vbo drawing is never instanced).
         if "colors" in buffers:
-            vertex_buffers += zengl.bind(buffers["colors"], "4nu1", 1)
+            vertex_buffers += zengl.bind(buffer("colors"), "4nu1", 1)
         else:
             vertex_buffers += zengl.bind(self._placeholder_buffer, "4nu1", 1, instance=True)
         if "tex_coords" in buffers:
-            vertex_buffers += zengl.bind(buffers["tex_coords"], "2f", 2)
+            vertex_buffers += zengl.bind(buffer("tex_coords"), "2f", 2)
         else:
             vertex_buffers += zengl.bind(self._placeholder_buffer, "2f", 2, instance=True)
         kwargs["vertex_buffers"] = vertex_buffers
         kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
         if binding.indexed:
-            kwargs["index_buffer"] = buffers["indices"]
+            kwargs["index_buffer"] = buffer("indices")
         self._material_settings(VBO, shader, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
 
@@ -1333,7 +1432,7 @@ class Renderer2D:
     def _build_raw(self, blend, target, binding, state, template):
         if template is None:
             return self._compile(RAW, state, topology="triangles", **self._template_settings())
-        buffers = binding.storage.buffers
+        buffers, buffer = binding.storage.buffers, binding.buffer
         kwargs = self._target_settings(blend, target)
         kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == BlendMode.DISABLED)}
         vertex_buffers = []
@@ -1341,22 +1440,54 @@ class Renderer2D:
         for name, location in state.program.active_attributes.items():
             if location >= RAW_FIRST_NAMED_LOCATION:  # a named attribute (Vbo._check_raw)
                 source = "@" + name
-                vertex_buffers += zengl.bind(buffers[source], formats[source], location)
+                vertex_buffers += zengl.bind(buffer(source), formats[source], location)
                 continue
             _, _, source, layout = RAW_ATTRIBUTES[name]
             if source in buffers:
-                vertex_buffers += zengl.bind(buffers[source], layout, location)
-            else:  # a constant, read per instance (one instance)
-                offset = _RAW_DEFAULT_OFFSET[name]
+                vertex_buffers += zengl.bind(buffer(source), layout, location)
+            else:  # a constant, one element per instance
+                offset = self._raw_default_offset(name)
                 vertex_buffers += zengl.bind(
                     self._raw_defaults, layout, location, offset=offset, instance=True
                 )
         kwargs["vertex_buffers"] = vertex_buffers
         kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
         if binding.indexed:
-            kwargs["index_buffer"] = buffers["indices"]
+            kwargs["index_buffer"] = buffer("indices")
         self._material_settings(RAW, state, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
+
+    @staticmethod
+    def _raw_defaults_data(capacity: int) -> bytes:
+        """``capacity`` white colours, then as many (0, 0, 1) normals and (0, 0) texcoords."""
+        normals = np.tile(np.array([0.0, 0.0, 1.0], np.float32), capacity).tobytes()
+        return b"\xff" * (4 * capacity) + normals + bytes(8 * capacity)
+
+    def _raw_default_offset(self, name: str) -> int:
+        """Where the constants of the built-in input ``name`` start in ``_raw_defaults``."""
+        capacity = self._raw_defaults_capacity
+        return {"color": 0, "normal": 4 * capacity, "texcoord": 16 * capacity}[name]
+
+    def _raw_defaults_for(self, instances: int, storage, program) -> None:
+        """Grows ``_raw_defaults`` to ``instances`` elements if this draw reads them.
+
+        The constants are one element per instance (zengl steps an attribute
+        per vertex or per instance, never not at all), so an instanced draw
+        of a Vbo lacking a built-in input its program uses needs ``instances``
+        copies. The buffer only grows, by size class; the RAW pipelines,
+        which bake in its offsets, are released to be built again.
+        """
+        if instances <= self._raw_defaults_capacity:
+            return
+        if all(
+            location >= RAW_FIRST_NAMED_LOCATION or RAW_ATTRIBUTES[name][2] in storage.buffers
+            for name, location in program.active_attributes.items()
+        ):
+            return
+        self.pipelines.release_where(lambda key: key[0] == RAW)
+        self.ctx.release(self._raw_defaults)
+        self._raw_defaults_capacity = capacity = _count_class(instances)
+        self._raw_defaults = self.ctx.buffer(self._raw_defaults_data(capacity))
 
     def _raw_target_values(self, target) -> tuple:
         """Returns ``(projectionMatrix, resolution, pixelRatio)`` for a raw program in ``target``.
@@ -1591,7 +1722,14 @@ class Renderer2D:
             texture = texture._slot
         if vbo is not None:
             used.add(vbo)
-            texture = VboBinding(vbo._storage, texture, mode, indexed)
+            storage = vbo._storage
+            texture = VboBinding(storage, texture, mode, indexed)
+            # What this frame's draws read (the generations, see "Vbo batch").
+            if storage.read_serial != self.frame_serial:
+                storage.read_serial = self.frame_serial
+                storage.read_gens = {texture.gens}
+            else:
+                storage.read_gens.add(texture.gens)
         if target is not None:
             used.add(target)
             target = target._slot  # the Fbo's image owns the pipelines that draw into it
@@ -1849,6 +1987,7 @@ class Renderer2D:
             )
             self.current_shader = None
         self._shrink_if_oversized()
+        self.frame_serial += 1
         self.draw_calls = 0
         self.matrix = IDENTITY
         self.matrix_stack.clear()
@@ -1931,6 +2070,8 @@ class Renderer2D:
                         view[:] = draw[i]
                     pipeline.first_vertex = draw[k]
                     pipeline.vertex_count = draw[k + 1]
+                    if batch == RAW:
+                        pipeline.instance_count = draw[k + 2]
                     pipeline.render()
                 draws += count
                 continue
@@ -2029,7 +2170,16 @@ class Renderer2D:
     def _vbo_len(self) -> int:
         return len(self.vbo_draws)
 
-    def push_vbo(self, vbo, texture, mode: int, indexed: bool, first: int, count: int) -> None:
+    def push_vbo(
+        self,
+        vbo,
+        texture,
+        mode: int,
+        indexed: bool,
+        first: int,
+        count: int,
+        instances: int = 1,
+    ) -> None:
         """Appends one draw of ``vbo``'s buffers, with the current matrix, colour and texture.
 
         Args:
@@ -2039,10 +2189,12 @@ class Renderer2D:
             indexed: Draw ``count`` indices from ``first`` rather than vertices.
             first: The first vertex (or index).
             count: How many vertices (or indices).
+            instances: How many instances, under a raw program (Kiln's own
+                Vbo drawing draws one).
         """
         shader = self.current_shader
         if shader is not None and shader._raw:
-            self._push_raw(vbo, texture, mode, indexed, first, count)
+            self._push_raw(vbo, texture, mode, indexed, first, count, instances)
             return
         self.open_segment(VBO, texture, vbo, mode, indexed)
         m00, m01, m10, m11, tx, ty = self.matrix
@@ -2078,7 +2230,9 @@ class Renderer2D:
             )
         )
 
-    def _push_raw(self, vbo, texture, mode: int, indexed: bool, first: int, count: int) -> None:
+    def _push_raw(
+        self, vbo, texture, mode: int, indexed: bool, first: int, count: int, instances: int
+    ) -> None:
         """Appends one draw of ``vbo`` under the current raw program (see "Raw programs")."""
         if texture is not None and not self._warned_raw_bind:
             self._warned_raw_bind = True
@@ -2087,6 +2241,7 @@ class Renderer2D:
                 "give it to the shader with set_uniform_texture() (or shader['name'] = "
                 "texture). (Warned once.)"
             )
+        self._raw_defaults_for(instances, vbo._storage, self.current_shader._program)
         self.open_segment(RAW, None, vbo, mode, indexed)
         m00, m01, m10, m11, tx, ty = self.matrix
         target = self.current_target
@@ -2107,6 +2262,7 @@ class Renderer2D:
                 array("f", self.style._rgba),
                 first,
                 count,
+                instances,
             )
         )
 

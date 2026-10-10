@@ -7,9 +7,10 @@ buffer swap); "build" is the time spent inside the drawing calls.
 
     uv run python bench/bench_2d.py [--frames 120] [--json out.json] [--check]
 
---check exits 1 if a plan gate fails: 10k draw_circle and 200k draw_circles
-must each take at most 16.7 ms per frame (median). Run it on a quiet machine:
-the header warns when the load average is above 2.
+--check exits 1 if a plan gate fails: 10k draw_circle, 200k draw_circles and
+4,096 instances with all 12 floats of each rewritten every frame must each
+take at most 16.7 ms per frame (median). Run it on a quiet machine: the header
+warns when the load average is above 2.
 """
 
 import argparse
@@ -142,6 +143,68 @@ def segments(n):
     return prepare
 
 
+SWARM_VERTEX = """
+in vec4 position;
+in vec2 center;
+in float size;
+in float angle;
+in vec4 tint;
+in float phase;
+in vec3 shape;
+uniform mat4 modelViewProjectionMatrix;
+out vec4 v_color;
+void main() {
+    vec2 p = position.xy * vec2(shape.x, 1.0);
+    p.y += shape.y * sin(phase + p.x * 3.0);
+    float c = cos(angle), s = sin(angle);
+    p = mat2(c, s, -s, c) * p * size + center;
+    v_color = vec4(tint.rgb * (0.6 + 0.4 * shape.z), tint.a);
+    gl_Position = modelViewProjectionMatrix * vec4(p, 0.0, 1.0);
+}
+"""
+SWARM_FRAGMENT = "in vec4 v_color;\nout vec4 fragColor;\nvoid main() { fragColor = v_color; }"
+
+
+def instanced_swarm(n):
+    """n instanced creatures, all 12 floats of each (6 attributes) rewritten every frame."""
+
+    def prepare():
+        rng = np.random.default_rng(5)
+        t = np.linspace(0, 2 * np.pi, 8, endpoint=False)
+        outline = np.vstack(([0, 0], np.column_stack((np.cos(t) * 1.4, 0.5 * np.sin(t)))))
+        fan = np.array([(0, 1 + i, 1 + (i + 1) % 8) for i in range(8)]).ravel()
+        data = {
+            "center": rng.uniform(0, SIZE, (n, 2)),
+            "size": rng.uniform(3, 6, n),
+            "angle": rng.uniform(0, 2 * np.pi, n),
+            "tint": np.column_stack((rng.uniform(0.3, 1, (n, 3)), np.full(n, 0.9))),
+            "phase": rng.uniform(0, 2 * np.pi, n),
+            "shape": rng.uniform(0.2, 1.2, (n, 3)),
+        }
+        velocity = rng.normal(0, 1.5, (n, 2))
+        state = {}
+
+        def draw():
+            if not state:  # GPU objects need the window, which opens after prepare
+                state["vbo"] = kiln.Vbo(vertices=outline, indices=fan, instance_attributes=data)
+                state["shader"] = kiln.Shader(vertex=SWARM_VERTEX, fragment=SWARM_FRAGMENT)
+            data["center"] = (data["center"] + velocity) % SIZE
+            data["angle"] = np.arctan2(velocity[:, 1], velocity[:, 0])
+            data["phase"] = data["phase"] + 0.2
+            data["size"] = 3 + 1.5 * (1 + np.sin(data["phase"] * 0.3))
+            data["tint"][:, 3] = 0.6 + 0.3 * np.cos(data["phase"])
+            data["shape"][:, 1] = 0.3 * np.sin(data["phase"] * 0.5)
+            vbo = state["vbo"]
+            for name, values in data.items():
+                vbo.set_attribute(name, values, divisor=1)
+            with state["shader"]:
+                vbo.draw()
+
+        return draw
+
+    return prepare
+
+
 SCENARIOS = [
     Scenario("10k draw_circle", circles_loop(10_000), gate=True),
     Scenario("10k draw_rectangle", rectangles_loop(10_000)),
@@ -151,6 +214,7 @@ SCENARIOS = [
     Scenario("100k draw_circles (bulk)", circles_bulk(100_000)),
     Scenario("200k draw_circles (bulk)", circles_bulk(200_000), gate=True),
     Scenario("500 alternating SDF/mesh segments", segments(500)),
+    Scenario("4,096 instances x 12 floats, per frame", instanced_swarm(4096), gate=True),
 ]
 
 
