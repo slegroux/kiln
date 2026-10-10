@@ -7,10 +7,11 @@ buffer swap); "build" is the time spent inside the drawing calls.
 
     uv run python bench/bench_2d.py [--frames 120] [--json out.json] [--check]
 
---check exits 1 if a plan gate fails: 10k draw_circle, 200k draw_circles and
-4,096 instances with all 12 floats of each rewritten every frame must each
-take at most 16.7 ms per frame (median). Run it on a quiet machine: the header
-warns when the load average is above 2.
+--check exits 1 if a plan gate fails: 10k draw_circle, 200k draw_circles, 10k
+same-texture sprites and 4,096 instances with all 12 floats of each rewritten
+every frame must each take at most 16.7 ms per frame (median). The Fbo,
+material, Vbo and two-texture scenarios are reported but not gated. Run it on a
+quiet machine: the header warns when the load average is above 2.
 """
 
 import argparse
@@ -205,6 +206,118 @@ def instanced_swarm(n):
     return prepare
 
 
+def soft_dot():
+    """A 64 x 64 white dot that fades to transparent at its rim, anti-aliased."""
+    y, x = np.mgrid[-1:1:64j, -1:1:64j]
+    pixels = np.full((64, 64, 4), 255, np.uint8)
+    pixels[..., 3] = 255 * np.clip(1.6 * (1 - np.hypot(x, y)), 0, 1)
+    return pixels
+
+
+def sprites(n, textures):
+    """n sprites drawn one by one, cycling through ``textures`` soft dots of different tints."""
+
+    def prepare():
+        rng = np.random.default_rng(6)
+        pts = rng.uniform(0, SIZE, (n, 2)).tolist()
+        state = {}
+
+        def draw():
+            if not state:  # an Image is sent to the GPU by the window that draws it
+                state["images"] = [
+                    kiln.Image.from_pixels(soft_dot() // (k + 1)) for k in range(textures)
+                ]
+            images = state["images"]
+            kiln.set_color(255, 200, 120)
+            for i, (x, y) in enumerate(pts):
+                images[i % textures].draw(x - 4, y - 4, 8, 8)
+
+        return draw
+
+    return prepare
+
+
+def fbo_pass(n):
+    """One Fbo pass: n circles drawn into an Fbo, which is then drawn full-window."""
+
+    def prepare():
+        rng = np.random.default_rng(7)
+        xy = rng.uniform(0, SIZE, (n, 2))
+        radius = rng.uniform(2, 6, n)
+        state = {}
+
+        def draw():
+            if not state:
+                state["fbo"] = kiln.Fbo(*SIZE)
+            with state["fbo"]:
+                kiln.clear(10, 10, 20, 255)
+                kiln.draw_circles(xy, radius, (255, 160, 60))
+            kiln.set_color(255)
+            state["fbo"].draw(0, 0)
+
+        return draw
+
+    return prepare
+
+
+RIPPLES = """
+vec3 palette(float t) {
+    return 0.5 + 0.5 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
+}
+vec4 shade(Material m) {
+    vec2 p = (2.0 * m.position - m.resolution) / m.resolution.y;
+    vec3 c = vec3(0.0);
+    for (float i = 0.0; i < 3.0; i++) {
+        p = fract(p * 1.5) - 0.5;
+        float d = length(p) * exp(-length(m.uv - 0.5));
+        d = abs(sin(d * 8.0 + m.time * 1.5)) / 8.0;
+        c += palette(length(m.uv - 0.5) + i * 0.4 + m.time * 0.2) * pow(0.012 / d, 1.2);
+    }
+    return vec4(c, 1.0);
+}
+"""
+
+
+def full_screen_material():
+    """One window-sized rectangle through a material with a three-octave loop per pixel."""
+
+    def prepare():
+        state = {}
+
+        def draw():
+            if not state:
+                state["shader"] = kiln.Shader(RIPPLES)
+            with state["shader"]:
+                kiln.draw_rectangle(0, 0, *SIZE)
+
+        return draw
+
+    return prepare
+
+
+def static_vbo(vertices):
+    """A Vbo of ``vertices`` vertices (small triangles) uploaded once, drawn every frame."""
+
+    def prepare():
+        rng = np.random.default_rng(8)
+        centres = rng.uniform(0, SIZE, (vertices // 3, 2))
+        corners = np.array([(-3, -2), (3, -2), (0, 3)], float)
+        xy = (centres[:, None, :] + corners[None]).reshape(-1, 2)
+        colors = np.repeat(rng.uniform(80, 255, (vertices // 3, 4)), 3, axis=0)
+        colors[:, 3] = 120
+        state = {}
+
+        def draw():
+            if not state:
+                state["vbo"] = kiln.Vbo(vertices=xy, colors=colors)
+            kiln.set_color(255)
+            state["vbo"].draw()
+
+        return draw
+
+    return prepare
+
+
 SCENARIOS = [
     Scenario("10k draw_circle", circles_loop(10_000), gate=True),
     Scenario("10k draw_rectangle", rectangles_loop(10_000)),
@@ -214,6 +327,11 @@ SCENARIOS = [
     Scenario("100k draw_circles (bulk)", circles_bulk(100_000)),
     Scenario("200k draw_circles (bulk)", circles_bulk(200_000), gate=True),
     Scenario("500 alternating SDF/mesh segments", segments(500)),
+    Scenario("10k same-texture sprites", sprites(10_000, 1), gate=True),
+    Scenario("1k sprites alternating 2 textures", sprites(1_000, 2)),
+    Scenario("1 Fbo pass (10k circles in, 1 draw out)", fbo_pass(10_000)),
+    Scenario("full-screen material (3-octave loop)", full_screen_material()),
+    Scenario("1M-vertex static Vbo", static_vbo(999_999)),
     Scenario("4,096 instances x 12 floats, per frame", instanced_swarm(4096), gate=True),
 ]
 
