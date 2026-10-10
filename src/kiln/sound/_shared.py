@@ -96,7 +96,19 @@ written after the samples.
 The control log records, for each buffer that saw a new ``H_CTRL_SEQ``,
 ``(seq, stream time, DAC time, H_FRAMES)``: it measures control-to-audio
 latency against the stream clock.
+
+The last header slot, ``H_LAYOUT``, holds ``LAYOUT_ID``: a stamp of this
+build, hashed from every layout constant and from the source of every module
+in ``kiln.sound``. The kernel compiles the stamp in as a constant and renders
+silence when the block's stamp differs, so a kernel loaded from a stale Numba
+cache (Numba checks only the timestamp of the file that defines a function,
+and freezes the constants it imports) can never read or write the block with
+old offsets. ``offline.render`` and opening the stream raise instead, and
+``_cache`` deletes the package's Numba cache whenever the stamp changes.
 """
+
+import hashlib
+from pathlib import Path
 
 import numpy as np
 
@@ -197,11 +209,42 @@ DEFAULT_SAMPLE_RATE = 48000
 DEFAULT_BUFFER_SIZE = 256
 DEFAULT_OUTPUT_CHANNELS = 2
 
+# The build stamp. The last header slot never moves, so a kernel built for any layout
+# reads its stamp from the same place.
+H_LAYOUT = HEADER_LEN - 1
+
+
+def _layout_id() -> float:
+    """Hashes every constant above and the sources of kiln.sound into a float64-exact stamp."""
+    digest = hashlib.sha256()
+    constants = sorted(
+        (name, value)
+        for name, value in globals().items()
+        if name.isupper() and isinstance(value, int | float)
+    )
+    digest.update(repr(constants).encode())
+    folder = Path(__file__).parent
+    for path in sorted(folder.rglob("*.py")):
+        digest.update(path.relative_to(folder).as_posix().encode())
+        digest.update(path.read_bytes())
+    return float(int.from_bytes(digest.digest()[:6], "big"))  # 48 bits: exact in float64
+
+
+LAYOUT_ID = _layout_id()
+
+STALE_MESSAGE = (
+    "Kiln's compiled sound kernel does not match its sources (a stale Numba cache). "
+    "Delete the cache and run again: "
+    f"find {Path(__file__).parent} -name '*.nb[ic]' -delete "
+    "(or the same files under NUMBA_CACHE_DIR, if you set it)"
+)
+
 block = np.zeros(BLOCK_LEN, dtype=np.float64)
 block[H_SR] = DEFAULT_SAMPLE_RATE
 block[H_BUFFER] = DEFAULT_BUFFER_SIZE
 block[H_OUT_CH] = DEFAULT_OUTPUT_CHANNELS
 block[H_OUT_GAIN] = 1.0
+block[H_LAYOUT] = LAYOUT_ID
 
 _free_slots = list(range(MAX_INSTR))  # first in, first out: a slot is reused as late as possible
 

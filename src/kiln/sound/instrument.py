@@ -138,11 +138,13 @@ class Instrument:
         (legato; its velocity stays).
 
         Args:
-            freq: Pitch in Hz, above 0.
+            freq: Pitch in Hz, above 0. Pitches above half the sample rate (the
+                highest the stream can play) are clamped to it.
             velocity: Loudness, 0 to 1 (clamped).
 
         Raises:
-            ValueError: ``freq`` is not a positive, finite number, or ``velocity`` is NaN.
+            ValueError: ``freq`` is not a positive, finite number, or ``velocity``
+                is not finite.
         """
         self._note_on_at(0.0, freq, velocity)
 
@@ -152,8 +154,9 @@ class Instrument:
         if not (math.isfinite(freq) and freq > 0.0):
             raise ValueError(f"freq must be a positive number of Hz, got {freq}")
         velocity = float(velocity)
-        if math.isnan(velocity):
-            raise ValueError("velocity cannot be NaN")
+        if not math.isfinite(velocity):
+            raise ValueError(f"velocity must be a finite number, 0 to 1, got {velocity}")
+        freq = min(freq, 0.5 * _shared.block[_shared.H_SR])  # above Nyquist: Nyquist
         self._push(EV_NOTE_ON, freq, min(max(velocity, 0.0), 1.0), float(at))
 
     def note_off(self, freq: float | None = None, velocity: float = 0.0) -> None:
@@ -175,6 +178,7 @@ class Instrument:
             freq = float(freq)
             if not (math.isfinite(freq) and freq > 0.0):
                 return
+            freq = min(freq, 0.5 * _shared.block[_shared.H_SR])  # as note_on stored it
         self._push(EV_NOTE_OFF, freq, float(velocity), float(at))
 
     def _push(self, kind: int, a: float, b: float, at: float) -> None:

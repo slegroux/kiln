@@ -74,20 +74,23 @@ def show_gif(
 # Sound cells render offline, with the same kernel the audio device runs, and save
 # their sound as files beside the page (never base64):
 #
-#     sound_page("sound")           # once per page: names its files sound-1.wav, ...
+#     sound_page("sound")           # once per page: names its files sound-1.mp3, ...
 #     with record():                # everything inside is recorded, then shown
 #         synth = kiln.Synth()
 #         synth.note_on(220)
 #         wait(1.0)                 # let a second of sound go by
 #     record_app(MyApp(), frames=240)   # a sketch's sound, 1/60 s per frame
 #
-# Each recording writes media/<page>-<n>.wav and a waveform or spectrogram PNG, and
-# shows an <audio> player and the picture.
+# Each recording writes media/<page>-<n>.mp3 (mono, 128 kbps, at the engine's rate) and a
+# waveform or spectrogram PNG (a 64-colour palette), and shows an <audio> player and the
+# picture. MP3 plays in every browser and keeps the repository small; where libsndfile
+# cannot write MP3, the sound is saved as FLAC instead.
 
 import contextlib  # noqa: E402
 import os  # noqa: E402
-import wave  # noqa: E402
 from pathlib import Path  # noqa: E402
+
+import soundfile  # noqa: E402
 
 # Instruments made on a docs page never open the audio device.
 os.environ.setdefault("KILN_AUDIO", "offline")
@@ -97,7 +100,7 @@ _sound = {"page": "sound", "count": 0, "clip": None}
 
 
 def sound_page(slug: str) -> None:
-    """Names this page's sound files ``media/<slug>-<n>.wav``, counting from 1."""
+    """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1."""
     _sound["page"] = slug
     _sound["count"] = 0
 
@@ -139,19 +142,40 @@ def _show_sound(audio: np.ndarray, view: str) -> None:
     _sound["count"] += 1
     name = f"{_sound['page']}-{_sound['count']}"
     _SOUND_MEDIA.mkdir(exist_ok=True)
-    with wave.open(str(_SOUND_MEDIA / f"{name}.wav"), "wb") as f:
-        f.setnchannels(1)
-        f.setsampwidth(2)
-        f.setframerate(rate)
-        f.writeframes((np.clip(mono, -1, 1) * 32767).astype("<i2").tobytes())
+    audio_file = _write_audio(_SOUND_MEDIA / name, np.clip(mono, -1, 1), rate)
     picture = _spectrogram(mono, rate) if view == "spectrogram" else _waveform(mono)
+    # A two-colour gradient needs few colours; octree keeps the PNG about 5x smaller.
+    picture = picture.quantize(64, method=PILImage.Quantize.FASTOCTREE)
     picture.save(_SOUND_MEDIA / f"{name}.png", optimize=True)
     display(
         HTML(
-            f'<audio controls preload="none" src="media/{name}.wav"></audio><br>'
+            f'<audio controls preload="none" src="media/{audio_file}"></audio><br>'
             f'<img src="media/{name}.png" width="{picture.width // 2}" alt="{view} of the sound">'
         )
     )
+
+
+def _write_audio(stem: Path, mono: np.ndarray, rate: int) -> str:
+    """Writes ``stem.mp3`` (mono, 128 kbps constant), or ``stem.flac`` without MP3 support.
+
+    Returns the file's name.
+    """
+    if "MP3" in soundfile.available_formats():
+        path = stem.with_suffix(".mp3")
+        # libsndfile maps compression 0..1 to 320..32 kbps for MPEG-1 rates (32 kHz and up).
+        soundfile.write(
+            path,
+            mono,
+            rate,
+            format="MP3",
+            subtype="MPEG_LAYER_III",
+            bitrate_mode="CONSTANT",
+            compression_level=(320 - 128) / (320 - 32),
+        )
+    else:
+        path = stem.with_suffix(".flac")
+        soundfile.write(path, mono, rate, format="FLAC", subtype="PCM_16")
+    return path.name
 
 
 _INK = (20, 20, 28)

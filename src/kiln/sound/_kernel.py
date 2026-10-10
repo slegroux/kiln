@@ -14,7 +14,7 @@ Per buffer it:
    events due, allocating and stealing voices (``_drain_events``, protocol in
    ``_shared``), then runs every active voice by its ``kind`` into the scratch
    mix bus;
-4. clips the bus to +-1, writes it to every output channel times the device
+4. clips the bus to +-1 (NaN to 0), writes it to every output channel times the device
    gain, and copies the bus and the first input channel into the analysis ring.
 
 Voice kinds
@@ -55,6 +55,7 @@ import math
 
 from numba import njit
 
+from kiln.sound import _cache
 from kiln.sound._atomics import fence
 from kiln.sound._shared import (
     AGE_STEP,
@@ -75,6 +76,7 @@ from kiln.sound._shared import (
     H_EV_WRITE,
     H_FRAMES,
     H_IN_CH,
+    H_LAYOUT,
     H_NOTES_ON,
     H_OUT_CH,
     H_OUT_GAIN,
@@ -85,6 +87,7 @@ from kiln.sound._shared import (
     H_T0,
     H_TLAST,
     KIND_SAW,
+    LAYOUT_ID,
     MAX_FRAMES,
     MAX_INSTR,
     MAX_VOICES,
@@ -131,6 +134,14 @@ S_VOL = 9
 CTRL_CUTOFF = 0
 
 _JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
+
+_cache.clear_stale()  # before anything below compiles or loads from the cache
+
+
+@njit(**_JIT)
+def _settle(x, target):
+    """Snaps glide ``x`` to ``target`` within 1e-9, so a glide to 0 never goes subnormal."""
+    return target if abs(target - x) <= 1e-9 * max(1.0, abs(target)) else x
 
 
 @njit(**_JIT)
@@ -199,7 +210,7 @@ def _render_saw(block, v, n, sr, k_glide):
     block[s + S_ENV] = env
     block[s + S_FREQ] = f
     block[s + S_CUT] = c
-    block[s + S_VOL] = vol
+    block[s + S_VOL] = _settle(vol, vol_t)
     if gate == 0.0 and env < SAW_SILENT:
         block[v + V_ACTIVE] = 0.0
 
@@ -461,7 +472,15 @@ def mix(block, out, inp, frames, now, dac):
         frames: Frames in this buffer.
         now: Stream time of this buffer, seconds (PortAudio's currentTime).
         dac: When this buffer reaches the speaker, seconds (outputBufferDacTime).
+
+    Returns:
+        True; False, with ``out`` silent and the block untouched, when the block's
+        ``H_LAYOUT`` stamp is not the one this kernel was compiled with (a stale cache).
     """
+    if block[H_LAYOUT] != LAYOUT_ID:
+        for j in range(out.shape[0]):
+            out[j] = 0.0
+        return False
     calls = block[H_CALLS]
     if calls == 0.0:
         block[H_T0] = now
@@ -505,7 +524,8 @@ def mix(block, out, inp, frames, now, dac):
                 block[v + V_AGE] += n
         pos = int(block[H_RING_POS])
         for j in range(n):
-            y = min(max(block[SCRATCH_OFF + j], -1.0), 1.0)
+            y = block[SCRATCH_OFF + j]
+            y = min(max(y, -1.0), 1.0) if y == y else 0.0  # NaN -> 0
             o = (done + j) * out_ch
             for c in range(out_ch):
                 out[o + c] = y * gain
@@ -516,3 +536,4 @@ def mix(block, out, inp, frames, now, dac):
         done += n
     fence()  # everything this buffer wrote is visible before the clock that announces it
     block[H_FRAMES] = clock + frames
+    return True
