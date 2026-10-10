@@ -214,6 +214,8 @@ def test_vbo_matches_mesh():
         "08_vbo.py",
         "showcase.py",
         "stress.py",
+        "abyss.py",
+        "pilgrim.py",
     ],
 )
 def test_example_runs_120_frames_and_exits(filename):
