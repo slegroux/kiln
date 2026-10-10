@@ -344,3 +344,60 @@ def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample
     )
     assert len(onsets) >= 256
     assert error.max() - error.min() <= 1.0  # jitter: within one sample
+
+
+def load_example():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    examples = Path(__file__).resolve().parent.parent / "examples"
+    sys.path.insert(0, str(examples))
+    try:
+        spec = importlib.util.spec_from_file_location("ex18", examples / "18_sequencer.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(examples))
+    return module, examples / "18_sequencer.py"
+
+
+@pytest.mark.gpu
+def test_the_sequencer_example_pulses_with_its_beat():
+    from kiln.testing import render_frames
+
+    module, _ = load_example()
+    app = module.SequencerExample()
+    audio, beats = [], []
+
+    def on_frame(_):
+        beats.append(app.seq.beat)  # what draw() saw, before this frame's sound
+        audio.append(render(1 / 60)[:, 0])
+
+    pixels = render_frames(app, frames=120, size=(640, 480), on_frame=on_frame)
+    app.seq.stop()
+    assert pixels[..., :3].any()
+    # Two seconds at 122 BPM: the clock draw() reads moves 122/60 beats a second.
+    assert beats == sorted(beats) and abs(beats[-1] - 119 / 60 * 122 / 60) < 0.01
+    # Every beat is a kick: the sound jumps right on it.
+    sound = np.concatenate(audio)
+    beat_len = 60 / 122 * SR
+    for k in range(1, 4):
+        at = int(round(k * beat_len))
+        before = np.abs(sound[at - 480 : at]).max()
+        after = np.abs(sound[at : at + 480]).max()
+        assert after > 2 * before, k
+    render(0.5)
+
+
+@pytest.mark.gpu
+@pytest.mark.slow
+def test_the_sequencer_example_runs_120_frames_and_exits():
+    import subprocess
+    import sys
+
+    _, path = load_example()
+    done = subprocess.run(
+        [sys.executable, str(path), "--frames", "120"], capture_output=True, text=True, timeout=300
+    )
+    assert done.returncode == 0, done.stderr

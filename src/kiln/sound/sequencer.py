@@ -120,6 +120,7 @@ class Sequencer:
     Attributes:
         bpm: Tempo, beats per minute; a change applies from the next step.
         swing: The swing amount; a change applies from the next step.
+        playing: True from ``start()`` until ``stop()`` (read-only).
     """
 
     def __init__(self, bpm: float = 120.0, swing: float = 0.0, steps_per_beat: int = 4):
@@ -309,6 +310,11 @@ class Sequencer:
             if track.open is not None:
                 track.instrument._note_off_at(self._grid, track.open)
                 track.open = None
+
+    @property
+    def playing(self) -> bool:
+        """True from ``start()`` until ``stop()``."""
+        return self._running
 
     @property
     def beat(self) -> float:
