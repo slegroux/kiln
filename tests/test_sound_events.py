@@ -273,6 +273,7 @@ def test_a_waiting_instruments_later_events_follow_it_in_order():
     assert sounding(synth) == 2
 
 
+@pytest.mark.slow
 @pytest.mark.perf
 def test_the_drain_stays_cheap_in_the_worst_case():
     """4000 note_offs that match nothing, with all 256 voices sounding: under 10% of a buffer."""
