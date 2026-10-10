@@ -297,6 +297,7 @@ def _show_sound(audio: np.ndarray, view: str) -> None:
 
     rate = int(_shared.block[_shared.H_SR])
     mono = audio[:, 0] if audio.ndim == 2 else audio
+    mono = mono * _listening_gain(mono)
     _sound["count"] += 1
     name = f"{_sound['page']}-{_sound['count']}"
     _SOUND_MEDIA.mkdir(exist_ok=True)
@@ -314,6 +315,17 @@ def _show_sound(audio: np.ndarray, view: str) -> None:
 
 
 AUDIO_KBPS = 64  # docs media budget (user, 2026-10-10): lean clips, mono, 64 kbps
+# Instruments keep headroom (a default note peaks near -14 dBFS at volume 1, so chords
+# don't clip), which would make clips quiet and waveforms flat. Each clip is raised to
+# peak near LISTEN_PEAK, by at most LISTEN_GAIN_MAX; levels within a clip keep their
+# proportions.
+LISTEN_PEAK = 0.7
+LISTEN_GAIN_MAX = 4.0
+
+
+def _listening_gain(mono: np.ndarray) -> float:
+    peak = float(np.abs(mono).max()) if len(mono) else 0.0
+    return min(LISTEN_GAIN_MAX, LISTEN_PEAK / peak) if peak > 0.0 else 1.0
 
 
 def _write_audio(stem: Path, mono: np.ndarray, rate: int, kbps: int = AUDIO_KBPS) -> str:

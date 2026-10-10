@@ -22,7 +22,8 @@ pip install "kiln-gl[sound]"     # or: uv add "kiln-gl[sound]"
 
 In a sketch, sound plays live through your speakers. On this page every example
 is recorded instead: `with record():` captures what happens inside it, and
-`wait(seconds)` lets that much time go by. Press play under each one to hear it.
+`wait(seconds)` lets that much time go by. Press play under each one to hear it
+(each recording is raised to a comfortable listening level).
 
 ## A first beep
 
@@ -180,15 +181,16 @@ with record(view="spectrogram"):
     for wave in ["sine", "triangle", "saw", "pulse"]:
         synth.osc1_wave = wave
         synth.note_on(220)
-        wait(0.6)
+        wait(0.45)
         synth.note_off()
-        wait(0.2)
+        wait(0.1)
 ```
 
 In the spectrogram each waveform is a stack of harmonics: one strong line for the sine
 (the faint ones above it are the filter's analog warmth), a few fading odd ones for
-the triangle, every harmonic for the saw, the odd ones for the square pulse. Kiln draws these waveforms band-limited, so even high notes stay clean
-instead of growing the whistling "aliases" of cheap digital oscillators.
+the triangle, every harmonic for the saw, the odd ones for the square pulse. Kiln
+draws these waveforms band-limited, so even high notes stay clean instead of growing
+the whistling "aliases" of cheap digital oscillators.
 
 `pulse_width` changes the pulse from square (0.5) to thin and nasal (0.1).
 `sub_level` adds a square sub-oscillator an octave below, and `noise_level` adds hiss
@@ -199,7 +201,7 @@ instead of growing the whistling "aliases" of cheap digital oscillators.
 Two oscillators a few cents apart drift in and out of phase, and that slow beating
 is the classic thick analog sound. `detune` sets how far oscillator 2 sits above
 oscillator 1, in cents (hundredths of a semitone); 700 cents is a fifth. Here is one
-oscillator, then two 12 cents apart, then a fifth:
+oscillator, then two 12 cents apart:
 
 ```{python}
 import kiln
@@ -207,16 +209,16 @@ import kiln
 with record():
     synth = kiln.Synth()
     synth.cutoff = 1500
-    for detune, level in [(0, 0.0), (12, 0.8), (700, 0.6)]:
+    for detune, level, seconds in [(0, 0.0, 0.5), (12, 0.8, 1.4)]:
         synth.detune = detune
         synth.osc2_level = level
         synth.note_on(110)
-        wait(1.2)
+        wait(seconds)
         synth.note_off()
-        wait(0.2)
+        wait(0.1)
 ```
 
-You can see the beating in the middle note: its loudness swells and dips. Real analog
+You can see the beating in the second note: its loudness swells and dips. Real analog
 oscillators never hold perfectly still either, and neither do Kiln's: each one
 wanders slowly by up to `drift` cents (3 by default), so no two notes are exactly
 alike.
@@ -233,11 +235,11 @@ with record(view="spectrogram"):
     synth = kiln.Synth()
     synth.resonance = 0.85
     synth.note_on(55)
-    for step in range(120):
-        synth.cutoff = 80 * 1.04 ** step     # 80 Hz up to about 8 kHz
+    for step in range(80):
+        synth.cutoff = 80 * 1.06 ** step     # 80 Hz up to about 8 kHz
         wait(0.025)
     synth.note_off()
-    wait(0.2)
+    wait(0.1)
 ```
 
 The bright curve climbing through the picture is the resonant peak. At a
@@ -260,9 +262,9 @@ with record(view="spectrogram"):
     for filter_type in ["ladder", "lp", "bp", "hp"]:
         synth.filter_type = filter_type
         synth.note_on(110)
-        wait(0.7)
+        wait(0.4)
         synth.note_off()
-        wait(0.2)
+        wait(0.1)
 ```
 
 `keytrack` makes the cutoff follow the note, so high notes are as bright as low ones.
@@ -282,13 +284,13 @@ with record():
     synth = kiln.Synth()
     synth.attack, synth.decay, synth.sustain, synth.release = 0.002, 0.3, 0.0, 0.1
     synth.note_on(220)
-    wait(0.8)
+    wait(0.5)
     synth.note_off()
-    synth.attack, synth.decay, synth.sustain, synth.release = 0.5, 0.5, 0.7, 0.8
+    synth.attack, synth.decay, synth.sustain, synth.release = 0.4, 0.3, 0.7, 0.5
     synth.note_on(220)
-    wait(1.2)
+    wait(0.9)
     synth.note_off()
-    wait(1.0)
+    wait(0.6)
 ```
 
 The curves are exponential, like the charging capacitor of an analog envelope:
@@ -309,7 +311,7 @@ with record(view="spectrogram"):
     synth.filter_env_amount = 5          # opens 5 octaves at the peak
     synth.filter_decay, synth.filter_sustain = 0.18, 0.0
     synth.release = 0.05
-    for step in range(16):
+    for step in range(12):
         synth.note_on([55, 55, 110, 82.4][step % 4])
         wait(0.11)
         synth.note_off()
@@ -334,17 +336,17 @@ with record(view="spectrogram"):
     synth.osc2_level = 0
     synth.note_on(330)
     synth.lfo_rate, synth.lfo_to_pitch = 6, 0.3          # vibrato: 0.3 semitones
-    wait(1.5)
+    wait(0.8)
     synth.lfo_to_pitch = 0
-    synth.lfo_rate, synth.lfo_to_cutoff = 3, 2           # wah: 2 octaves
+    synth.lfo_rate, synth.lfo_to_cutoff = 4, 2           # wah: 2 octaves
     synth.resonance = 0.6
-    wait(1.5)
+    wait(0.8)
     synth.lfo_to_cutoff, synth.resonance = 0, 0
     synth.osc1_wave, synth.cutoff = "pulse", 6000
-    synth.lfo_rate, synth.lfo_to_pwm = 0.7, 0.4          # pulse-width modulation
-    wait(2.0)
+    synth.lfo_rate, synth.lfo_to_pwm = 1.5, 0.4          # pulse-width modulation
+    wait(1.0)
     synth.note_off()
-    wait(0.3)
+    wait(0.1)
 ```
 
 ### Drive
@@ -362,16 +364,16 @@ with record(view="spectrogram"):
     synth.osc2_level = 0
     synth.cutoff = 8000
     synth.note_on(110)
-    for step in range(100):
-        synth.drive = step / 99             # 0 to 1 over 2.5 seconds
+    for step in range(64):
+        synth.drive = step / 63             # 0 to 1 over 1.6 seconds
         wait(0.025)
     synth.note_off()
-    wait(0.2)
+    wait(0.1)
 ```
 
 The sine starts almost pure, and harmonic after harmonic lights up above it as the
-drive rises. `glide` is the last knob: give it a time in seconds and each new note
-slides from the last one, like a Minimoog's portamento.
+drive rises. `glide` is the last knob: on a `Synth(polyphony=1)`, a note played while
+another is held slides from it over that many seconds, like a Minimoog's portamento.
 
 ```{python}
 #| echo: false
