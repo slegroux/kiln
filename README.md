@@ -10,6 +10,7 @@
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB">
   <img alt="macOS, OpenGL 4.1" src="https://img.shields.io/badge/macOS-OpenGL%204.1-1F1F22">
   <a href="docs/"><img alt="Docs: Quarto" src="https://img.shields.io/badge/docs-Quarto-1F1F22"></a>
+  <img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-1F1F22">
   <a href="https://slegroux.github.io/sisyphe/"><img alt="Made by Sisyphe" src="https://img.shields.io/badge/made%20by-Sisyphe-D9432B"></a>
 </p>
 
@@ -153,10 +154,15 @@ KILN_BACKGROUND=1 uv run python bench/bench_2d.py --check
 
 The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
+## Licence
+
+Kiln is licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) for
+third-party material (the examples ported from openFrameworks stay MIT, and the bundled
+font and images are public domain).
+
+The Kiln name and logo, and the [Sisyphe](https://slegroux.github.io/sisyphe/) name and
+logo, are trademarks of Sisyphe LLC and are not covered by the code licence.
+
 ## Built by [Sisyphe](https://slegroux.github.io/sisyphe/)
 
 Kiln is built by [Sisyphe](https://slegroux.github.io/sisyphe/).
-
-## Licence
-
-No licence has been chosen yet.

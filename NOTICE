@@ -1,0 +1,24 @@
+Kiln
+Copyright 2026 Sisyphe LLC
+
+This product includes software developed by Sisyphe
+(https://slegroux.github.io/sisyphe/).
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party material distributed with Kiln:
+
+- examples/: sketches ported from the openFrameworks examples, used under
+  the MIT License. See examples/NOTICE for the openFrameworks copyright and
+  licence text.
+- src/kiln/graphics/bitmap_font.py: the font8x8 bitmap font by Daniel Hepper,
+  public domain.
+- docs/assets/images/: plates by Ernst Haeckel, "Kunstformen der Natur" (1904),
+  public domain, via Wikimedia Commons.
+- docs/assets/logo/: the Kiln wordmark is outlined from Bricolage Grotesque,
+  licensed under the SIL Open Font License 1.1.
+
+Trademarks: "Kiln", the Kiln logo, "Sisyphe" and the Sisyphe logo are
+trademarks of Sisyphe LLC. The Apache License does not grant permission to
+use them (see section 6 of the License), beyond the customary use needed to
+describe the origin of the work.
