@@ -402,8 +402,8 @@ def test_a_sampler_change_between_two_mesh_draws_gives_both_halves_right():
 
     px = render(draw, quadrant_texture)
     assert [sample(px, x, y) for y in (8, 56) for x in (8, 24)] == [RED, GREEN, BLUE, YELLOW]
-    # Right half: the texture tiled twice over 32 px, so each quadrant is 8 px.
-    assert [sample(px, x, y) for y in (4, 12, 20, 28) for x in (36, 44, 52, 60)] == [
+    # Right half (32 wide, 64 tall): two tiles, so a quadrant is 8 px wide and 16 tall.
+    assert [sample(px, x, y) for y in (8, 24, 40, 56) for x in (36, 44, 52, 60)] == [
         RED, GREEN, RED, GREEN,
         BLUE, YELLOW, BLUE, YELLOW,
         RED, GREEN, RED, GREEN,
