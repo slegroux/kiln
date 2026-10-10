@@ -1,4 +1,9 @@
-# Kiln
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/kiln-logo-dark.svg">
+    <img alt="Kiln" src="docs/assets/logo/kiln-logo-light.svg" height="96">
+  </picture>
+</p>
 
 Kiln is a creative-coding framework for Python, in the spirit of
 [openFrameworks](https://openframeworks.cc). You subclass `kiln.App`, fill in `setup`,

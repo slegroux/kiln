@@ -70,3 +70,13 @@ def test_noise_field_click_and_debug():
     assert not_blank(pixels)
     assert app.debug_mode
     assert app.points.shape == (module.N_POINTS, 2)
+
+
+def test_logo_draws_the_ember():
+    module = load("logo.py")
+    pixels = render_frames(module.LogoExample(), frames=3, size=(module.SIZE, module.SIZE))
+    assert not_blank(pixels)
+    # The vault's roof, left of the mouth, and the ember at the mouth's centre.
+    assert pixels[100, 200, :3].tolist() == list(module.EMBER)
+    r, g, b = pixels[288, 200, :3].tolist()
+    assert r > 240 and g > 150 and b < 140
