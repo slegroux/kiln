@@ -1,5 +1,6 @@
 """Vbo: geometry that lives on the GPU and is drawn without re-uploading, like oF's ofVbo."""
 
+import operator
 from enum import IntEnum
 
 import numpy as np
@@ -32,8 +33,24 @@ _ACCESS = {
     BufferUsage.DYNAMIC: "dynamic_draw",
     BufferUsage.STREAM: "stream_draw",
 }
+_UPDATE_METHODS = {
+    "vertices": "update_vertex_data",
+    "colors": "update_color_data",
+    "tex_coords": "update_tex_coord_data",
+    "indices": "update_index_data",
+}
 _ATTRIBUTES = tuple(_VBO_STRIDE)  # vertices, colors, tex_coords, indices
 _MAX_INDEX = 2**32 - 1
+
+
+def _integer(value, name: str) -> int:
+    """Returns ``value`` as an int, or raises a TypeError naming the argument (float, bool, NaN)."""
+    if isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer, got {value!r}")
+    try:
+        return operator.index(value)
+    except TypeError:
+        raise TypeError(f"{name} must be an integer, got {value!r}") from None
 
 
 def _vertices(xy: ArrayLike) -> np.ndarray:
@@ -94,6 +111,12 @@ class Vbo:
     round dots; the GPU draws only these), and triangles are not
     anti-aliased, as for Mesh. Vertex colours are stored as 8 bits per channel.
 
+    A texture bound to a Vbo that has no ``tex_coords`` is sampled at its
+    texel (0, 0) everywhere, exactly as for a Mesh without them. Keywords
+    given with a ``mesh`` override that mesh's arrays: ``Vbo(mesh,
+    vertices=xy)`` takes the mesh's colours, texture coordinates and indices
+    and the new vertices; ``mode`` overrides the mesh's mode too.
+
     Change data with the ``set_*_data`` methods (they replace an attribute,
     possibly with a different size) or, for a few vertices, the
     ``update_*_data`` methods, which upload only the range you give. Updating
@@ -136,7 +159,7 @@ class Vbo:
         mode: PrimitiveMode | None = None,
         usage: BufferUsage = BufferUsage.STATIC,
     ) -> None:
-        self.mode = PrimitiveMode.TRIANGLES
+        self._mode = PrimitiveMode.TRIANGLES
         self.usage = BufferUsage(usage)
         self.uploads = 0
         self.uploaded_bytes = 0
@@ -161,6 +184,15 @@ class Vbo:
             self.mode = PrimitiveMode(mode)
         if arrays:
             self._fill(arrays, replace_all=mesh is not None)
+
+    @property
+    def mode(self) -> PrimitiveMode:
+        """The default PrimitiveMode of ``draw``; setting an invalid one raises ValueError."""
+        return self._mode
+
+    @mode.setter
+    def mode(self, mode: PrimitiveMode) -> None:
+        self._mode = PrimitiveMode(mode)
 
     # --- Setting data -----------------------------------------------------------------
 
@@ -377,13 +409,13 @@ class Vbo:
 
     def _update(self, attribute: str, data: ArrayLike, offset: int) -> None:
         array = _CONVERT[attribute](data)
-        r = self._live(f"update_{attribute.removesuffix('s')}_data")
+        r = self._live(_UPDATE_METHODS[attribute])
         n = self._counts[attribute]
         if n == 0:
             raise ValueError(
                 f"Vbo has no {attribute} to update: give it some with the set_*_data methods first"
             )
-        offset = int(offset)
+        offset = _integer(offset, "offset")
         if offset < 0 or offset + len(array) > n:
             raise ValueError(
                 f"the update range [{offset}, {offset + len(array)}) is outside the Vbo's "
@@ -464,11 +496,15 @@ class Vbo:
 
     def _draw(self, call: str, mode, indexed: bool, first: int, count) -> None:
         r = self._live(call)
+        mode = self._mode if mode is None else PrimitiveMode(mode)
+        first = _integer(first, "first" if call == "draw" else "offset")
+        if count is not None:
+            count = _integer(count, "count")
         counts = self._counts
         n = counts["vertices"]
         total = counts["indices"] if indexed else n
-        first = int(first)
-        count = total - first if count is None else int(count)
+        if count is None:
+            count = total - first
         if first < 0 or count < 0 or first + count > total:
             what = "indices" if indexed else "vertices"
             raise ValueError(
@@ -485,7 +521,7 @@ class Vbo:
             raise ValueError(f"Vbo has {counts['tex_coords']} tex_coords for {n} vertices")
         if indexed and self._index_max >= n:
             self._check_indices(r, n)
-        r.push_vbo(self, tex, self.mode if mode is None else int(mode), indexed, first, count)
+        r.push_vbo(self, tex, int(mode), indexed, first, count)
 
     def _check_indices(self, r, n: int) -> None:
         """Raises if an index is out of range, finding the true maximum after updates."""

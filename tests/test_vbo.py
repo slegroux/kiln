@@ -51,6 +51,28 @@ def make_texture(app):
     app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST, kiln.TextureFilter.NEAREST)
 
 
+@pytest.fixture
+def buffer_writes(monkeypatch):
+    """Records every real zengl.Buffer.write as (buffer, bytes), whoever makes it."""
+    import zengl
+
+    log = []
+    real = zengl.Buffer.write
+
+    def spy(self, data, offset=0):
+        log.append((self, memoryview(data).nbytes))
+        return real(self, data, offset)
+
+    monkeypatch.setattr(zengl.Buffer, "write", spy)
+    return log
+
+
+def vbo_writes(log, vbo):
+    """The (buffer, nbytes) writes in ``log`` that went into ``vbo``'s GPU buffers."""
+    ids = {id(b) for b in vbo._storage.buffers.values()}
+    return [w for w in log if id(w[0]) in ids]
+
+
 def colored_mesh():
     rng = np.random.default_rng(3)
     return kiln.Mesh(
@@ -81,6 +103,56 @@ def test_bad_arrays_are_rejected_before_any_gpu_work():
         kiln.Vbo(vertices=np.zeros((3, 5)))
     with pytest.raises(TypeError, match="integers"):
         kiln.Vbo(indices=[0.5, 1.5])
+
+
+@pytest.mark.parametrize("bad", [99, -1, 3.5, "x"])
+def test_an_invalid_mode_raises_at_the_call_and_never_reaches_the_renderer(bad):
+    with pytest.raises((ValueError, TypeError)):
+        kiln.Vbo(mode=bad)
+    vbo = kiln.Vbo()
+    with pytest.raises((ValueError, TypeError)):
+        vbo.mode = bad
+    assert vbo.mode == kiln.PrimitiveMode.TRIANGLES
+    vbo.mode = kiln.PrimitiveMode.LINES
+    assert vbo.mode is kiln.PrimitiveMode.LINES
+
+
+@gpu
+def test_draw_with_an_invalid_mode_raises_at_the_call_not_at_end_of_frame():
+    def setup(app):
+        app.vbo = kiln.Vbo(vertices=TRI, indices=[0, 1, 2])
+
+    def draw(app):
+        for bad in (99, -1):
+            with pytest.raises(ValueError):
+                app.vbo.draw(mode=bad)
+            with pytest.raises(ValueError):
+                app.vbo.draw_elements(mode=bad)
+        assert not _state.renderer.vbo_draws  # nothing was recorded
+        app.vbo.draw()
+
+    render(draw, setup)
+
+
+@gpu
+def test_non_integer_ranges_raise_a_clear_type_error():
+    def setup(app):
+        app.vbo = kiln.Vbo(vertices=SIX, indices=[0, 1, 2])
+
+    def draw(app):
+        vbo = app.vbo
+        for bad in (1.5, float("nan"), True, "1"):
+            with pytest.raises(TypeError, match="first"):
+                vbo.draw(first=bad)
+            with pytest.raises(TypeError, match="count"):
+                vbo.draw(count=bad)
+            with pytest.raises(TypeError, match="offset"):
+                vbo.draw_elements(offset=bad)
+            with pytest.raises(TypeError, match="offset"):
+                vbo.update_vertex_data(TRI, offset=bad)
+        vbo.draw(first=np.int64(0), count=np.int32(3))  # numpy integers are fine
+
+    render(draw, setup)
 
 
 # --- Pixels equal Mesh ----------------------------------------------------------------
@@ -195,6 +267,28 @@ def test_a_vbo_draws_inside_an_fbo_like_mesh():
     b = render(make(True), setup).astype(int)
     assert a[..., :3].max() > 100
     assert np.abs(a - b).max() <= 1
+
+
+@gpu
+def test_a_texture_without_tex_coords_samples_texel_zero_like_mesh():
+    mesh = kiln.Mesh(vertices=TRI, colors=[(255, 255, 255, 255)] * 3)
+
+    def with_mesh(app):
+        with app.texture:
+            mesh.draw()
+
+    def with_vbo(app):
+        with app.texture:
+            app.vbo.draw()
+
+    def setup(app):
+        make_texture(app)
+        app.vbo = kiln.Vbo(mesh)
+
+    a = render(with_mesh, make_texture).astype(int)
+    b = render(with_vbo, setup).astype(int)
+    assert np.abs(a - b).max() <= 1
+    assert {tuple(p) for p in b[12:24, 12:24].reshape(-1, 4)} == {(255, 0, 0, 255)}  # texel (0, 0)
 
 
 @gpu
@@ -380,7 +474,7 @@ def test_mismatched_colours_raise_at_draw():
 
 
 @gpu
-def test_a_partial_update_changes_only_that_range_and_uploads_only_those_bytes():
+def test_a_partial_update_changes_only_that_range_and_uploads_only_those_bytes(buffer_writes):
     def setup(app):
         app.vbo = kiln.Vbo(vertices=SIX)
 
@@ -389,7 +483,10 @@ def test_a_partial_update_changes_only_that_range_and_uploads_only_those_bytes()
         vbo = app.vbo
         if kiln.get_frame_num() == 1:
             before = (vbo.uploads, vbo.uploaded_bytes)
+            buffer_writes.clear()
             vbo.update_vertex_data(np.array([(24, 4), (56, 4), (24, 20)], np.float32), offset=3)
+            # The real GPU writes, not the Vbo's own counters: one, of exactly three vertices.
+            assert [n for _, n in vbo_writes(buffer_writes, vbo)] == [3 * 12]
             assert vbo.uploads == before[0] + 1
             assert vbo.uploaded_bytes == before[1] + 3 * 12  # three float32x3 vertices
         vbo.draw()
@@ -467,7 +564,7 @@ def test_growing_and_replacing_data_keeps_the_other_attributes():
 
 
 @gpu
-def test_100_draws_a_frame_of_a_static_vbo_upload_nothing_and_stay_flat():
+def test_100_draws_a_frame_of_a_static_vbo_upload_nothing_and_stay_flat(buffer_writes):
     n = 60
     gx, gy = np.meshgrid(np.arange(n + 1), np.arange(n + 1))
     xy = np.stack((gx.ravel() * 6.0, gy.ravel() * 5.0), 1)
@@ -475,10 +572,11 @@ def test_100_draws_a_frame_of_a_static_vbo_upload_nothing_and_stay_flat():
     a, b, c, d = idx[:-1, :-1], idx[:-1, 1:], idx[1:, 1:], idx[1:, :-1]
     tris = np.stack((a, b, c, a, c, d), -1).reshape(-1)
     rng = np.random.default_rng(1)
-    cost, uploads = [], []
+    cost, uploads, real_writes = [], [], []
 
     def setup(app):
         app.vbo = kiln.Vbo(vertices=xy, colors=rng.integers(0, 256, (len(xy), 3)), indices=tris)
+        buffer_writes.clear()  # the fill is the one upload; count what happens after it
 
     def draw(app):
         t = time.perf_counter()
@@ -489,10 +587,13 @@ def test_100_draws_a_frame_of_a_static_vbo_upload_nothing_and_stay_flat():
             kiln.pop_matrix()
         cost.append(time.perf_counter() - t)
         uploads.append((app.vbo.uploads, app.vbo.uploaded_bytes))
+        real_writes.append(len(vbo_writes(buffer_writes, app.vbo)))
 
     render(draw, setup, size=(400, 300), frames=40)
     assert len(tris) // 3 == 2 * n * n
     assert len(set(uploads)) == 1  # drawing uploads nothing, frame after frame
+    # The counters above are the Vbo's own word; the buffers' real writes are the truth.
+    assert real_writes == [0] * 40
     # Flat: the last frames cost what the first did (the work is in the GPU, not per frame).
     assert np.median(cost[25:]) < 1.5 * np.median(cost[5:15]) + 0.002
     assert np.median(cost[5:]) < 0.012  # 100 draw calls' submission, well within a frame
@@ -543,6 +644,15 @@ def test_a_vbo_made_in_a_closed_window_is_unusable_not_a_crash():
     def draw(app):
         with pytest.raises(RuntimeError, match="closed"):
             vbo.draw()
+        # The messages name the methods that exist, not "update_vertice_data".
+        with pytest.raises(RuntimeError, match=r"Vbo\.update_vertex_data\(\)"):
+            vbo.update_vertex_data(TRI)
+        with pytest.raises(RuntimeError, match=r"Vbo\.update_color_data\(\)"):
+            vbo.update_color_data([(1, 2, 3, 4)] * 3)
+        with pytest.raises(RuntimeError, match=r"Vbo\.update_tex_coord_data\(\)"):
+            vbo.update_tex_coord_data([(0, 0)] * 3)
+        with pytest.raises(RuntimeError, match=r"Vbo\.update_index_data\(\)"):
+            vbo.update_index_data([0, 1, 2])
 
     render(draw)
     vbo.release()  # quiet: the window took the buffers with it
