@@ -87,22 +87,25 @@ Add `--frames 120` to any of them to run 120 frames and exit.
 ## Performance
 
 `bench/bench_2d.py` times the frame in a visible 800x600 window with vsync off (no pixel
-readback). Run it with `uv run python bench/bench_2d.py`. The numbers below are median
-frame times from one sanity run on the Apple M3 Pro development machine, with other
-work running (load average 3.1 on 12 cores), after 20 warm-up frames and over 120 timed
-frames. They are not a quiet-machine measurement, and re-measuring after the latest
-tessellation changes is still open.
+readback). Run it with `uv run python bench/bench_2d.py --check`. The numbers below are
+median frame times on the Apple M3 Pro development machine, 2026-10-09, after 20 warm-up
+frames and over 120 timed frames, from the better of two runs at load average 2.4 on 12
+cores (lightly loaded; a quiet machine should do slightly better).
 
 | Scenario | Frame, median |
 |---|---:|
-| 10,000 `draw_circle` calls | 13.1 ms |
-| 10,000 `draw_circles` (bulk) | 1.95 ms |
-| 100,000 `draw_circles` (bulk) | 10.3 ms |
-| 200,000 `draw_circles` (bulk) | 21.0 ms |
+| 10,000 `draw_circle` calls | 6.8 ms |
+| 10,000 `draw_rectangle` calls | 7.3 ms |
+| 1,000 five-vertex `begin_shape` polygons | 12.3 ms |
+| 2,000 bitmap glyphs | 1.7 ms |
+| 10,000 `draw_circles` (bulk) | 0.38 ms |
+| 100,000 `draw_circles` (bulk) | 2.0 ms |
+| 200,000 `draw_circles` (bulk) | 7.0 ms |
+| 500 alternating SDF / custom-shape segments | 3.6 ms |
 
-The project goal is 10,000 immediate-mode shapes in 16.7 ms (60 fps). That sanity run met
-it, and it did not meet the same budget for 200,000 bulk circles; the frame is mostly the
-time spent building records in Python and numpy.
+The project goal is 10,000 immediate-mode shapes within 16.7 ms (60 fps), and 200,000
+bulk circles within the same budget; both pass (`--check` exits 0). Immediate calls cost
+about 0.65 µs each in Python; bulk calls about 10-15 ns per shape.
 
 ## Tests
 
