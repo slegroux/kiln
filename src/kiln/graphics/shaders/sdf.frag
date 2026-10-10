@@ -1,126 +1,142 @@
 #version 330 core
 
 // Evaluates the signed distance field of one shape instance (negative inside)
-// in local coordinates. Fill covers d <= 0; a stroke of width w covers
-// abs(d) <= w / 2, centred on the outline. Anti-aliasing is the exact box-filter
-// coverage of that region across one pixel, from the screen-space gradient of d.
+// in local coordinates. Dividing d by its screen-space gradient turns it into
+// pixels on screen, whatever the transform. Fill covers d <= 0; a stroke of
+// width w points covers abs(d) <= w / 2 on screen, centred on the outline, so
+// it stays w points wide under any scale, rotation or shear, as in oF.
+// Anti-aliasing is the exact box-filter coverage of that region across one pixel.
 // Output is premultiplied, so coverage weights every blend mode.
 
 #include "kiln_kinds"
 
 uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
+uniform float u_pixel_ratio;   // target pixels per point
 uniform sampler2D u_atlas;     // glyph kind (item 10): 128x64 r8unorm font atlas, 16x8 glyphs
 
 in vec2 v_local;
 flat in vec4 v_g0;
 flat in vec4 v_g1;
 flat in vec4 v_color;
-flat in vec2 v_kind;  // kind, stroke width in local units (< 0: fill)
+flat in vec2 v_kind;  // kind, stroke width in points (< 0: fill)
 
 layout (location = 0) out vec4 out_color;
 
-float sd_circle(vec2 p, vec2 c, float r) {
+// Each sd_* returns the signed distance d in local units and, in g, the unit
+// direction in which d grows fastest (its local gradient), computed
+// analytically. main() maps g to the screen to measure d in pixels; a finite
+// difference of d itself would break where the gradient jumps (the diagonals
+// of a mitred corner, the medial axis inside a shape).
+
+// The component-wise sign, with sign(0) = +1.
+vec2 side(vec2 p) {
+    return mix(vec2(-1.0), vec2(1.0), step(0.0, p));
+}
+
+vec2 safe_normalize(vec2 v, vec2 fallback) {
+    float l = length(v);
+    return l > 1e-12 ? v / l : fallback;
+}
+
+float sd_circle(vec2 p, vec2 c, float r, out vec2 g) {
+    g = safe_normalize(p - c, vec2(1.0, 0.0));
     return length(p - c) - r;
 }
 
-// iq's exact ellipse distance (analytic roots of the quartic), radii ab.
-float sd_ellipse(vec2 p, vec2 ab) {
+// Signed distance to the ellipse with radii ab, centred on the origin. The
+// closest point comes from a few iterations of the curvature (evolute) method
+// of Chatfield/0xfaded, which converges for any aspect ratio in float32 and
+// has no acos or cube roots to lose precision near the axes (iq's analytic
+// form left holes in very flat ellipses). The sign comes from the implicit
+// equation, so it is exact even where the closest point is ambiguous.
+float sd_ellipse(vec2 p, vec2 ab, out vec2 g) {
     ab = max(abs(ab), vec2(1e-4));
+    vec2 sp = side(p);
     p = abs(p);
-    if (abs(ab.x - ab.y) < 1e-4 * max(ab.x, ab.y)) {
-        return length(p) - 0.5 * (ab.x + ab.y);  // the analytic form divides by ab.y^2 - ab.x^2
+    // For a circle e is 0 and the first step lands on the exact closest point.
+    vec2 t = vec2(0.70710678);
+    vec2 e_k = (ab.x * ab.x - ab.y * ab.y) * vec2(1.0 / ab.x, -1.0 / ab.y);
+    for (int i = 0; i < 4; i++) {
+        vec2 e = e_k * t * t * t;  // centre of curvature of the current point
+        float r = length(ab * t - e);
+        vec2 q = p - e;
+        t = clamp((q * (r / max(length(q), 1e-12)) + e) / ab, 0.0, 1.0);
+        float len = length(t);  // 0 only at the centre: pick the nearer vertex
+        t = len > 1e-12 ? t / len : (ab.x < ab.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0));
     }
-    if (p.x > p.y) {
-        p = p.yx;
-        ab = ab.yx;
-    }
-    float l = ab.y * ab.y - ab.x * ab.x;
-    float m = ab.x * p.x / l;
-    float m2 = m * m;
-    float n = ab.y * p.y / l;
-    float n2 = n * n;
-    float c = (m2 + n2 - 1.0) / 3.0;
-    float c3 = c * c * c;
-    float q = c3 + m2 * n2 * 2.0;
-    float d = c3 + m2 * n2;
-    float g = m + m * n2;
-    float co;
-    if (d < 0.0) {
-        float h = acos(clamp(q / c3, -1.0, 1.0)) / 3.0;
-        float s = cos(h);
-        float t = sin(h) * sqrt(3.0);
-        float rx = sqrt(max(-c * (s + t + 2.0) + m2, 0.0));
-        float ry = sqrt(max(-c * (s - t + 2.0) + m2, 0.0));
-        co = (ry + sign(l) * rx + abs(g) / max(rx * ry, 1e-12) - m) / 2.0;
-    } else {
-        float h = 2.0 * m * n * sqrt(d);
-        float s = sign(q + h) * pow(abs(q + h), 1.0 / 3.0);
-        float u = sign(q - h) * pow(abs(q - h), 1.0 / 3.0);
-        float rx = -s - u - c * 4.0 + 2.0 * m2;
-        float ry = (s - u) * sqrt(3.0);
-        float rm = max(sqrt(rx * rx + ry * ry), 1e-12);
-        co = (ry / max(sqrt(max(rm - rx, 0.0)), 1e-12) + 2.0 * g / rm - m) / 2.0;
-    }
-    co = clamp(co, -1.0, 1.0);
-    vec2 r = ab * vec2(co, sqrt(1.0 - co * co));
-    return length(r - p) * (p.y - r.y >= 0.0 ? 1.0 : -1.0);
+    g = sp * normalize(t / ab);  // the outline's normal at the closest point
+    vec2 pn = p / ab;
+    return length(p - ab * t) * (dot(pn, pn) - 1.0 > 0.0 ? 1.0 : -1.0);
 }
 
 // iq's box with half extents b. With miter, the outside distance is the
 // Chebyshev one, so a stroke has sharp outer corners as with oF's rectangles.
-float sd_box(vec2 p, vec2 b, bool miter) {
+float sd_box(vec2 p, vec2 b, bool miter, out vec2 g) {
     vec2 q = abs(p) - b;
+    vec2 axis = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    g = side(p) * (miter || min(q.x, q.y) <= 0.0 ? axis : normalize(q));
     float outside = miter ? max(max(q.x, q.y), 0.0) : length(max(q, 0.0));
     return min(max(q.x, q.y), 0.0) + outside;
 }
 
 // iq's rounded box; radii in window orientation (top-left, top-right,
-// bottom-right, bottom-left), clamped to the half extents.
-float sd_rounded_box(vec2 p, vec2 b, vec4 radii) {
+// bottom-right, bottom-left), clamped to [0, the shorter half extent].
+float sd_rounded_box(vec2 p, vec2 b, vec4 radii, out vec2 g) {
     float r = p.x > 0.0 ? (p.y > 0.0 ? radii.z : radii.y) : (p.y > 0.0 ? radii.w : radii.x);
-    r = min(r, min(b.x, b.y));
+    r = clamp(r, 0.0, min(b.x, b.y));
     vec2 q = abs(p) - b + r;
+    vec2 axis = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
+    g = side(p) * (min(q.x, q.y) <= 0.0 ? axis : normalize(q));
     return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
-// Distance to the closest point of segment ab, signed by which side of it p is on.
-float seg_dist2(vec2 p, vec2 a, vec2 e) {
+// The vector from the closest point of the segment a + [0, 1] e to p.
+vec2 seg_offset(vec2 p, vec2 a, vec2 e) {
     vec2 v = p - a;
-    vec2 pq = v - e * clamp(dot(v, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
-    return dot(pq, pq);
+    return v - e * clamp(dot(v, e) / max(dot(e, e), 1e-12), 0.0, 1.0);
 }
 
 // iq's exact triangle, either winding.
-float sd_triangle(vec2 p, vec2 p0, vec2 p1, vec2 p2) {
+float sd_triangle(vec2 p, vec2 p0, vec2 p1, vec2 p2, out vec2 g) {
     vec2 e0 = p1 - p0, e1 = p2 - p1, e2 = p0 - p2;
     vec2 v0 = p - p0, v1 = p - p1, v2 = p - p2;
     float s = e0.x * e2.y - e0.y * e2.x >= 0.0 ? 1.0 : -1.0;
-    vec2 d = min(min(vec2(seg_dist2(p, p0, e0), s * (v0.x * e0.y - v0.y * e0.x)),
-                     vec2(seg_dist2(p, p1, e1), s * (v1.x * e1.y - v1.y * e1.x))),
-                 vec2(seg_dist2(p, p2, e2), s * (v2.x * e2.y - v2.y * e2.x)));
-    return -sqrt(d.x) * (d.y >= 0.0 ? 1.0 : -1.0);
+    // s * cross(v, e) >= 0 on the inner side of each edge.
+    float inner = min(min(s * (v0.x * e0.y - v0.y * e0.x), s * (v1.x * e1.y - v1.y * e1.x)),
+                      s * (v2.x * e2.y - v2.y * e2.x));
+    vec2 o0 = seg_offset(p, p0, e0), o1 = seg_offset(p, p1, e1), o2 = seg_offset(p, p2, e2);
+    float d0 = dot(o0, o0), d1 = dot(o1, o1), d2 = dot(o2, o2);
+    vec2 o = o0, e = e0;
+    float dist2 = d0;
+    if (d1 < dist2) { o = o1; e = e1; dist2 = d1; }
+    if (d2 < dist2) { o = o2; e = e2; dist2 = d2; }
+    float sgn = inner >= 0.0 ? -1.0 : 1.0;
+    // On the edge itself the offset is 0: use the edge's outward normal.
+    g = safe_normalize(sgn * o, s * normalize(vec2(-e.y, e.x)));
+    return sgn * sqrt(dist2);
 }
 
 void main() {
     int kind = int(v_kind.x + 0.5);
     float d = 1e6;
-    float dg = 0.0;  // when set, the signed variable whose gradient gives fw
+    vec2 g = vec2(1.0, 0.0);  // local gradient direction of d
     float stroke_w = v_kind.y;
     float glyph_coverage = 0.0;  // glyph kind (item 10)
     switch (kind) {
         case KIND_CIRCLE:
-            d = sd_circle(v_local, v_g0.xy, v_g0.z);
+            d = sd_circle(v_local, v_g0.xy, v_g0.z, g);
             break;
         case KIND_ELLIPSE:
-            d = sd_ellipse(v_local - v_g0.xy, v_g0.zw);
+            d = sd_ellipse(v_local - v_g0.xy, v_g0.zw, g);
             break;
         case KIND_RECT:
-            d = sd_box(v_local - v_g0.xy, abs(v_g0.zw), stroke_w >= 0.0);
+            d = sd_box(v_local - v_g0.xy, abs(v_g0.zw), stroke_w >= 0.0, g);
             break;
         case KIND_RECT_ROUNDED:
-            d = sd_rounded_box(v_local - v_g0.xy, abs(v_g0.zw), v_g1);
+            d = sd_rounded_box(v_local - v_g0.xy, abs(v_g0.zw), v_g1, g);
             break;
         case KIND_LINE: {
+            // In window points (see sdf.vert), so g can stay any unit vector.
             // Butt caps: the stroke band |d| <= w / 2 is the rectangle along the
             // segment, d = max(|along| - half length + w / 2, |across|).
             vec2 delta = v_g0.zw - v_g0.xy;
@@ -130,11 +146,10 @@ void main() {
             float along = dot(rel, u);
             float across = dot(rel, vec2(-u.y, u.x));
             d = max(abs(along) - 0.5 * len + 0.5 * stroke_w, abs(across));
-            dg = across;  // abs(across) would cancel its own gradient on the line
             break;
         }
         case KIND_TRIANGLE:
-            d = sd_triangle(v_local, v_g0.xy, v_g0.zw, v_g1.xy);
+            d = sd_triangle(v_local, v_g0.xy, v_g0.zw, v_g1.xy, g);
             break;
         // --- glyph kind (item 10): coverage comes from the atlas, not a distance ---
         case KIND_GLYPH: {
@@ -150,10 +165,10 @@ void main() {
         }
         // --- end glyph kind ---
     }
-    // Local units per pixel, taken on d itself: the gradient of abs(d) cancels
-    // across the outline, which would break thin strokes into dashes.
-    float gd = kind == KIND_LINE ? dg : d;
-    float fw = max(length(vec2(dFdx(gd), dFdy(gd))), 1e-6);
+    // fw: how much d changes per screen pixel, so d / fw is in pixels. v_local is
+    // affine on screen, so its derivatives are exact and constant per shape.
+    float fw = max(length(vec2(dot(g, dFdx(v_local)), dot(g, dFdy(v_local)))), 1e-6);
+    float stroke_px = stroke_w * u_pixel_ratio;
     float coverage;
     if (kind == KIND_GLYPH) {
         coverage = glyph_coverage;  // glyph kind (item 10)
@@ -162,7 +177,7 @@ void main() {
         // equal to the fill formula for strokes 1 pixel or wider, fades thinner ones,
         // and is 0 for width 0.
         float x = abs(d) / fw;
-        float hw = 0.5 * stroke_w / fw;
+        float hw = 0.5 * stroke_px;
         coverage = clamp(min(x + 0.5, hw) - max(x - 0.5, -hw), 0.0, 1.0);
     } else {
         coverage = clamp(0.5 - d / fw, 0.0, 1.0);
@@ -170,8 +185,10 @@ void main() {
     if (u_blend_disabled != 0) {
         // Without blending, write the colour as is (glDisable(GL_BLEND) in oF)
         // wherever the shape covers at least half the pixel. A stroke thinner than
-        // a pixel can't cover half, so it needs only half its own width.
-        float threshold = stroke_w >= 0.0 ? min(0.5, 0.5 * stroke_w) : 0.5;
+        // a pixel can't cover half, so it needs only half its own width; the
+        // epsilon (above the rasteriser's interpolation noise) keeps a thin line
+        // that straddles two pixels exactly in both.
+        float threshold = stroke_w >= 0.0 ? min(0.5, 0.5 * stroke_px) - 1e-3 : 0.5;
         if (coverage <= 0.0 || coverage < threshold) {
             discard;
         }

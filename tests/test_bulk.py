@@ -193,12 +193,12 @@ def test_blend_mode_is_respected():
         kiln.set_color(100, 0, 0)
         kiln.draw_circle(80, 80, 30)
         kiln.draw_circle(100, 80, 30)
-        kiln.disable_blend_mode()
+        kiln.enable_alpha_blending()
 
     def bulk():
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         kiln.draw_circles(np.array([[80.0, 80.0], [100.0, 80.0]]), 30, (100, 0, 0))
-        kiln.disable_blend_mode()
+        kiln.enable_alpha_blending()
 
     same(immediate, bulk)
 
@@ -221,8 +221,53 @@ def test_empty_arrays_draw_nothing():
         lambda: kiln.draw_rectangles(np.zeros((3, 2)), np.ones((2, 2))),
         lambda: kiln.draw_lines(np.zeros((3, 2)), np.zeros((2, 2))),
         lambda: kiln.draw_lines(np.zeros((3, 2)), np.zeros((3, 3))),
+        lambda: kiln.draw_circles(np.zeros((3, 2)), None),
+        lambda: kiln.draw_ellipses(np.zeros((3, 2)), None),
+        lambda: kiln.draw_rectangles(np.zeros((2, 2)), (10, 20)),  # ambiguous pair
+        lambda: kiln.draw_ellipses(np.zeros((5, 2)), np.array([10.0, 20.0])),
+        lambda: kiln.draw_circles(np.zeros((3, 2)), np.ones((1, 2))),
     ],
 )
 def test_wrong_shapes_raise_value_error(call):
     with pytest.raises(ValueError):
         render(call)
+
+
+@pytest.mark.parametrize("n", [1, 2, 5])
+def test_one_size_pair_broadcasts_with_double_brackets(n):
+    xy = np.column_stack([np.linspace(20, 160, n), np.full(n, 80.0)])
+
+    def immediate():
+        for x, y in xy:
+            kiln.draw_rectangle(x, y, 12, 30)
+        for x, y in xy:
+            kiln.draw_ellipse(x, y + 40, 12, 30)
+
+    def bulk():
+        kiln.draw_rectangles(xy, [[12, 30]])
+        kiln.draw_ellipses(xy + (0, 40), np.array([[12.0, 30.0]]))
+
+    same(immediate, bulk)
+
+
+def test_column_radius_and_size_arrays_are_accepted():
+    xy, sizes, _ = make(50, 7)
+
+    def immediate():
+        for (x, y), (w, _h) in zip(xy, sizes, strict=True):
+            kiln.draw_circle(x, y, w)
+        for (x, y), (w, _h) in zip(xy, sizes, strict=True):
+            kiln.draw_rectangle(x, y, w, w)
+
+    def bulk():
+        kiln.draw_circles(xy, sizes[:, :1])
+        kiln.draw_rectangles(xy, sizes[:, :1])
+
+    same(immediate, bulk)
+
+
+def test_bulk_functions_are_in_graphics_all():
+    import kiln.graphics
+
+    for name in ("draw_circles", "draw_ellipses", "draw_lines", "draw_rectangles"):
+        assert name in kiln.graphics.__all__

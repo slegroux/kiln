@@ -5,6 +5,7 @@ its batches, which are flushed once per frame.
 """
 
 import math
+import warnings
 from collections.abc import Iterable, Sequence
 
 import numpy as np
@@ -12,7 +13,7 @@ import numpy as np
 from kiln import _state
 from kiln.color import Color
 from kiln.graphics import matrix as _m
-from kiln.graphics.bulk import draw_circles, draw_ellipses, draw_lines, draw_rectangles  # noqa: F401
+from kiln.graphics.bulk import draw_circles, draw_ellipses, draw_lines, draw_rectangles
 from kiln.graphics.renderer import (
     KIND_CIRCLE,
     KIND_ELLIPSE,
@@ -128,7 +129,8 @@ def no_fill() -> None:
 def set_line_width(width: float) -> None:
     """Sets the stroke width for outlines and lines. Equivalent to ofSetLineWidth.
 
-    As in oF, the width is in points whatever the current scale. Negative
+    As in oF, the width is in points on screen whatever the current
+    transform (scale, rotation, non-uniform scale or shear). Negative
     widths are clamped to 0, and a width of 0 draws no outline at all.
 
     Args:
@@ -196,7 +198,8 @@ def clear(
     """Clears the screen to a colour, alpha included. Equivalent to ofClear.
 
     Unlike ``background``, the background colour is unchanged. Like oF,
-    ``clear(gray)`` clears to a *transparent* gray (alpha 0), while
+    ``clear(gray)`` clears to a *transparent* gray (alpha 0) unless an alpha
+    is given (``clear(gray, alpha)`` or ``clear(gray, a=alpha)``), while
     ``clear(r, g, b)`` and ``clear(color)`` use alpha 255 unless given.
     Channel values are not clamped.
 
@@ -205,14 +208,15 @@ def clear(
             an iterable (r, g, b[, a]).
         g: Green, or the alpha of ``clear(gray, alpha)``.
         b: Blue.
-        a: Alpha of ``clear(r, g, b, a)``; 255 when omitted.
+        a: Alpha of ``clear(r, g, b, a)`` (255 when omitted) or of
+            ``clear(gray, a=alpha)`` (0 when omitted).
     """
     if b is not None:
         rgba = _rgba(r, g, b, 255 if a is None else a)
     elif hasattr(r, "__iter__") or g is not None:
         rgba = _rgba(r, g, b, 255)
     else:
-        rgba = _rgba(r, 0, None, 0)
+        rgba = _rgba(r, None, None, 0 if a is None else a)
     _state.renderer.clear(rgba)
 
 
@@ -346,7 +350,7 @@ def draw_rectangle(x: float, y: float, w: float, h: float) -> None:
     s = r.style
     hw = w * 0.5
     hh = h * 0.5
-    if s.rect_mode is not RectMode.CENTER:
+    if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
     r.instances.extend(
@@ -371,7 +375,8 @@ def draw_rect_rounded(x: float, y: float, w: float, h: float, r: float) -> None:
     """Draws a rectangle with all four corners rounded by radius ``r``.
 
     Equivalent to ofDrawRectRounded(x, y, w, h, r). It follows the rect mode,
-    like ``draw_rectangle``. The radius is clamped to half the shorter side.
+    like ``draw_rectangle``. The radius is clamped to half the shorter side,
+    and a negative radius counts as 0 (a sharp corner).
     For a different radius per corner use ``draw_rect_rounded_corners``.
 
     Args:
@@ -387,7 +392,7 @@ def draw_rect_rounded(x: float, y: float, w: float, h: float, r: float) -> None:
     s = rd.style
     hw = w * 0.5
     hh = h * 0.5
-    if s.rect_mode is not RectMode.CENTER:
+    if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
     rd.instances.extend(
@@ -423,7 +428,7 @@ def draw_rect_rounded_corners(
     Equivalent to ofDrawRectRounded(x, y, w, h, topLeft, topRight, bottomRight,
     bottomLeft). It is a separate function from ``draw_rect_rounded`` (oF
     overloads one name) so neither has to branch on its arguments. Radii are
-    clamped to half the shorter side.
+    clamped to half the shorter side, and negative radii count as 0.
 
     Args:
         x: Corner or centre x, per the rect mode.
@@ -441,7 +446,7 @@ def draw_rect_rounded_corners(
     s = rd.style
     hw = w * 0.5
     hh = h * 0.5
-    if s.rect_mode is not RectMode.CENTER:
+    if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
     rd.instances.extend(
@@ -576,15 +581,27 @@ def push_matrix() -> None:
     r.matrix_stack.append(r.matrix)
 
 
+def _warn_underflow(r, call: str, push: str) -> None:
+    """Warns, once per renderer, that ``call`` had no matching ``push``."""
+    if not r.warned_underflow:
+        r.warned_underflow = True
+        warnings.warn(
+            f"{call}() without a matching {push}() is ignored, as in oF. (Warned once.)",
+            RuntimeWarning,
+            stacklevel=3,
+        )
+
+
 def pop_matrix() -> None:
     """Restores the transform saved by the last ``push_matrix``. Equivalent to ofPopMatrix.
 
-    Raises:
-        RuntimeError: There is no matching ``push_matrix``.
+    As in oF, a pop without a matching push does nothing: the transform is
+    kept, and the first such pop warns once with a ``RuntimeWarning``.
     """
     r = _state.renderer
     if not r.matrix_stack:
-        raise RuntimeError("pop_matrix() without a matching push_matrix()")
+        _warn_underflow(r, "pop_matrix", "push_matrix")
+        return
     r.matrix = r.matrix_stack.pop()
 
 
@@ -648,7 +665,9 @@ def rotate_z_deg(degrees: float) -> None:
 def scale(x: float, y: float | None = None) -> None:
     """Scales the coordinate system around the origin. Equivalent to ofScale.
 
-    Outline widths do not scale: ``set_line_width`` is in points whatever the scale.
+    Outline and line widths do not scale: ``set_line_width`` is in points on
+    screen whatever the transform, including a non-uniform scale or a shear,
+    so every edge of a stretched shape keeps the same thickness (as in oF).
 
     Args:
         x: Scale along x (and along y when ``y`` is omitted).
@@ -718,12 +737,13 @@ def push_style() -> None:
 def pop_style() -> None:
     """Restores the style saved by the last ``push_style``. Equivalent to ofPopStyle.
 
-    Raises:
-        RuntimeError: There is no matching ``push_style``.
+    As in oF, a pop without a matching push does nothing: the style is kept,
+    and the first such pop warns once with a ``RuntimeWarning``.
     """
     r = _state.renderer
     if not r.style_stack:
-        raise RuntimeError("pop_style() without a matching push_style()")
+        _warn_underflow(r, "pop_style", "push_style")
+        return
     r.restore_style(r.style_stack.pop())
 
 
@@ -741,9 +761,13 @@ def set_style(style: Style) -> None:
     """Makes ``style`` the current drawing style. Equivalent to ofSetStyle.
 
     Args:
-        style: A ``Style``, typically from ``get_style``. It is copied.
+        style: A ``Style``, typically from ``get_style``. It is copied, and a
+            plain int ``rect_mode`` or ``blend_mode`` becomes its enum member.
     """
-    _state.renderer.restore_style(style.copy())
+    s = style.copy()
+    s.rect_mode = RectMode(s.rect_mode)
+    s.blend_mode = BlendMode(s.blend_mode)
+    _state.renderer.restore_style(s)
 
 
 # --- bitmap text (item 10) ---------------------------------------------------
@@ -759,12 +783,17 @@ def draw_bitmap_string(text: object, x: float, y: float, scale: float = 1.0) -> 
 
     The text is drawn in the current colour and follows the current matrix, as
     in oF's default ``OF_BITMAPMODE_SIMPLE`` (rotating the matrix rotates the
-    text; ``scale`` and the matrix scale multiply). (x, y) follows oF: y is the
-    baseline of the first line, so capital letters sit just above it and
-    descenders hang a little below. As in oF, (x, y) is truncated to whole
-    points and the glyphs are sampled without smoothing, so they are crisp at
-    ``scale`` 1, 2, 3... on an untransformed matrix. A glyph is 8 points wide
-    and lines are 13.6 points apart (both times ``scale``).
+    text; ``scale`` and the matrix scale multiply). y is the baseline of the
+    first line: each glyph's 8x8 cell is the 8 rows just above it (y - 8 to
+    y - 1), so capitals end at y - 2 and nothing, not even a descender, goes
+    below y. The font is font8x8, not oF's 8x13 bitmap font, so the glyph
+    shapes differ and text ported from oF (whose glyphs span y - 11 to y + 2)
+    sits about 3 points higher; the advance, line height, tabs and the
+    highlight box are oF's. As in oF, (x, y) is truncated to whole points and
+    the glyphs are sampled without smoothing, so they are crisp at ``scale``
+    1, 2, 3... on an untransformed matrix, and jagged when rotated or scaled
+    by a fraction. A glyph is 8 points wide and lines are 13.6 points apart
+    (both times ``scale``).
 
     ``"\\n"`` starts a new line at the original x. ``"\\t"`` moves to the next
     multiple of 8 columns. Other control characters (below 32) are skipped, and
@@ -776,7 +805,12 @@ def draw_bitmap_string(text: object, x: float, y: float, scale: float = 1.0) -> 
         x: Left edge of the first column.
         y: Baseline of the first line.
         scale: Kiln-specific size multiplier (2 and 3 give crisp big pixels).
+
+    Raises:
+        ValueError: ``scale`` is not a positive finite number.
     """
+    if not 0.0 < scale < math.inf:
+        raise ValueError(f"scale must be a positive finite number, got {scale!r}")
     if text.__class__ is not str:
         text = str(text)
     r = _state.renderer
@@ -834,7 +868,12 @@ def draw_bitmap_string_highlight(
         background: Box colour (``kiln.Color`` or (r, g, b[, a]), 0-255).
         foreground: Text colour.
         scale: Kiln-specific size multiplier.
+
+    Raises:
+        ValueError: ``scale`` is not a positive finite number.
     """
+    if not 0.0 < scale < math.inf:
+        raise ValueError(f"scale must be a positive finite number, got {scale!r}")
     if text.__class__ is not str:
         text = str(text)
     lines = text.split("\n")
@@ -895,12 +934,16 @@ __all__ = [
     "draw_bitmap_string",
     "draw_bitmap_string_highlight",
     "draw_circle",
+    "draw_circles",
     "draw_curve",
     "draw_ellipse",
+    "draw_ellipses",
     "draw_line",
+    "draw_lines",
     "draw_rect_rounded",
     "draw_rect_rounded_corners",
     "draw_rectangle",
+    "draw_rectangles",
     "draw_triangle",
     "enable_alpha_blending",
     "enable_blend_mode",

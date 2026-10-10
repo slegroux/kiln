@@ -180,6 +180,24 @@ def test_thin_outline_still_draws_under_disabled():
     assert render(draw)[:, :, 0].sum() == 0
 
 
+@pytest.mark.parametrize(
+    "scale,width,y",
+    [(0.5, 0.5, 70.0), (0.5, 0.5, 70.5), (0.1, 0.3, 70.0), (1.0, 0.3, 70.0), (1.0, 0.3, 64.5)],
+)
+def test_thin_line_draws_under_disabled_at_any_scale_and_on_pixel_boundaries(scale, width, y):
+    # The threshold is in pixels, and a line straddling two pixels exactly lights both.
+    def draw():
+        kiln.disable_blend_mode()
+        kiln.set_color(255, 0, 0)
+        kiln.set_line_width(width)
+        kiln.scale(scale)
+        kiln.draw_line(10 / scale, y / scale, 110 / scale, y / scale)
+
+    lit_rows = (render(draw)[:, :, 0] > 0).any(axis=1)
+    assert 1 <= lit_rows.sum() <= 2
+    assert lit_rows[int(y - 0.5) : int(y) + 1].all()
+
+
 def test_push_pop_style_restores_blend_mode_with_a_segment_break():
     def draw():
         kiln.set_color(128, 0, 0)
@@ -315,3 +333,40 @@ def test_clear_alpha_makes_pixels_opaque_and_keeps_earlier_draws():
     assert px(pixels)[:3] == (200, 0, 0)
     assert px(pixels, 3, 3)[:3] == (20, 40, 60)
     assert px(pixels, 100, 100)[:3] == (0, 255, 0)
+
+
+def test_background_color_set_in_setup_colours_the_first_frame_with_auto_off():
+    class App(kiln.App):
+        def setup(self):
+            kiln.set_background_auto(False)
+            kiln.set_background_color(200, 0, 0)
+
+    pixels = render_frames(App(), frames=1, size=(64, 64))
+    assert px(pixels, 5, 5) == (200, 0, 0, 255)
+
+
+def test_resize_clear_uses_the_background_colour_not_the_last_clear():
+    renderer = {}
+
+    class App(kiln.App):
+        def setup(self):
+            kiln.set_background_auto(False)
+            kiln.set_background_color(0, 0, 200)
+            renderer["r"] = _state.renderer
+
+        def draw(self):
+            if kiln.get_frame_num() == 0:
+                kiln.clear(40)  # transparent gray
+            elif kiln.get_frame_num() == 1:
+                r = renderer["r"]
+                r.resize(r.size, (r.target.size[0] + 2, r.target.size[1]))
+
+    pixels = render_frames(App(), frames=2, size=(64, 64))
+    assert px(pixels, 5, 5) == (0, 0, 200, 255)
+
+
+def test_clear_gray_honours_an_alpha_keyword():
+    def draw():
+        kiln.clear(40, a=100)
+
+    assert px(render(draw)) == (40, 40, 40, 100)

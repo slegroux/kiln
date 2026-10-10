@@ -174,6 +174,24 @@ def test_get_load_mult_matrix():
     assert np.allclose(out["multiplied"], m @ m)
 
 
+def test_mult_matrix_post_multiplies_like_of():
+    """mult_matrix(o) gives current @ o, which differs from o @ current."""
+    out = {}
+    other = np.array([[2.0, 0.5, 7.0], [0.0, 1.0, -3.0], [0.0, 0.0, 1.0]])
+
+    def draw():
+        kiln.translate(10, 20)
+        kiln.rotate_deg(90)
+        out["m"] = kiln.get_current_matrix()
+        kiln.mult_matrix(other)
+        out["multiplied"] = kiln.get_current_matrix()
+
+    render(draw)
+    m = out["m"]
+    assert not np.allclose(m @ other, other @ m)
+    assert np.allclose(out["multiplied"], m @ other)
+
+
 def test_get_current_matrix_is_a_copy():
     def draw():
         kiln.get_current_matrix()[0, 2] = 99
@@ -182,14 +200,30 @@ def test_get_current_matrix_is_a_copy():
     render(draw)
 
 
-def test_underflow_raises():
-    def draw():
-        with pytest.raises(RuntimeError, match="push_matrix"):
-            kiln.pop_matrix()
-        with pytest.raises(RuntimeError, match="push_style"):
-            kiln.pop_style()
+def test_underflow_is_ignored_with_one_warning_like_of():
+    seen = []
 
-    render(draw)
+    class A(kiln.App):
+        def draw(self):
+            kiln.translate(5, 6)
+            kiln.set_color(*RED)
+            kiln.pop_matrix()
+            kiln.pop_style()
+            kiln.pop_matrix()
+            seen.append((_state.renderer.matrix, kiln.get_style().color))
+
+    with pytest.warns(RuntimeWarning, match="without a matching push_matrix") as caught:
+        render_frames(A(), frames=3, size=(32, 32))
+    assert len(caught) == 1  # once per window, not per call or per frame
+    assert seen == [((1.0, 0.0, 0.0, 1.0, 5.0, 6.0), (1.0, 0.0, 0.0, 1.0))] * 3
+
+
+def test_pop_style_underflow_warns_too():
+    def draw():
+        kiln.pop_style()
+
+    with pytest.warns(RuntimeWarning, match="without a matching push_style"):
+        render(draw)
 
 
 def test_unbalanced_push_warns_once():
@@ -270,6 +304,66 @@ def test_pop_style_breaks_blend_segment():
     assert px(img, 88, 64) == (100, 0, 0)  # not 300: not additive
 
 
+def test_style_copy_copies_every_field():
+    import dataclasses
+
+    sentinels = {f.name: object() for f in dataclasses.fields(kiln.Style)}
+    copied = kiln.Style(**sentinels).copy()
+    for name, value in sentinels.items():
+        assert getattr(copied, name) is value, name
+
+
+def test_set_style_coerces_plain_int_modes():
+    seen = []
+
+    def draw():
+        kiln.set_color(*RED)
+        st = kiln.get_style()
+        st.rect_mode = 1
+        st.blend_mode = 2
+        kiln.set_style(st)
+        seen.append((kiln.get_rect_mode(), kiln.get_style().blend_mode))
+        kiln.draw_rectangle(64, 64, 20, 20)
+
+    img = render(draw)
+    assert seen == [(kiln.RectMode.CENTER, kiln.BlendMode.ADD)]
+    assert type(seen[0][0]) is kiln.RectMode and type(seen[0][1]) is kiln.BlendMode
+    assert px(img, 56, 56) == RED  # read as CENTER: the rect spans 54..74
+
+
+def test_rect_mode_compares_by_value():
+    def draw():
+        kiln.set_color(*RED)
+        _state.renderer.style.rect_mode = 1  # a plain int, bypassing set_rect_mode
+        kiln.draw_rectangle(64, 64, 20, 20)
+        kiln.draw_rect_rounded(30, 30, 20, 20, 2)
+        kiln.draw_rect_rounded_corners(100, 30, 20, 20, 2, 2, 2, 2)
+
+    img = render(draw)
+    assert px(img, 56, 56) == RED and px(img, 22, 30) == RED and px(img, 92, 30) == RED
+
+
+def test_style_persists_across_frames_like_of():
+    """oF keeps the style from frame to frame; only the matrix resets."""
+    seen = []
+
+    class A(kiln.App):
+        def draw(self):
+            if kiln.get_frame_num() == 0:
+                kiln.set_rect_mode(kiln.RectMode.CENTER)
+                kiln.set_color(1, 2, 3, 4)
+                kiln.no_fill()
+                kiln.set_line_width(7)
+                kiln.enable_blend_mode(kiln.BlendMode.SCREEN)
+            s = kiln.get_style()
+            seen.append((s.rect_mode, s.color, s.fill, s.line_width, s.blend_mode))
+
+    render_frames(A(), frames=2, size=(32, 32))
+    color = tuple(c / 255 for c in (1, 2, 3, 4))
+    expected = (kiln.RectMode.CENTER, pytest.approx(color), False, 7.0, kiln.BlendMode.SCREEN)
+    assert seen == [expected, expected]
+
+
 def test_set_style_applies_a_copy():
     seen = []
 
@@ -333,3 +427,119 @@ def test_orbit_positions_with_push_pop():
     img = render(draw)
     for x, y in [(104, 64), (64, 104), (24, 64), (64, 24)]:
         assert px(img, x, y) == RED
+
+
+def _edge_thickness(cov, a, b, width):
+    """Ink across the middle third of the screen edge a-b, per unit length: its thickness."""
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    h, w = cov.shape
+    ys, xs = np.mgrid[0:h, 0:w]
+    rel = np.stack([xs + 0.5, ys + 0.5], -1) - a
+    length = np.linalg.norm(b - a)
+    u = (b - a) / length
+    along = rel @ u
+    perp = np.abs(rel @ np.array([-u[1], u[0]]))
+    strip = (along > length / 3) & (along < 2 * length / 3) & (perp < width / 2 + 3)
+    return cov[strip].sum() / (length / 3)
+
+
+def _rect_outline(transform, width, pixel_ratio=1.0, bulk=False):
+    """Renders a 30x60 rect outline under ``transform``; returns coverage and screen corners."""
+    corners = [(-15, -30), (15, -30), (15, 30), (-15, 30)]
+    seen = {}
+
+    def draw():
+        kiln.set_color(*RED)
+        kiln.no_fill()
+        kiln.set_line_width(width)
+        kiln.translate(128, 128)
+        transform()
+        seen["m"] = kiln.get_current_matrix()
+        if bulk:
+            kiln.draw_rectangles(np.array([[-15.0, -30.0]]), np.array([[30.0, 60.0]]))
+        else:
+            kiln.draw_rectangle(-15, -30, 30, 60)
+
+    img = render_frames(Sketch(draw), frames=1, size=(256, 256), pixel_ratio=pixel_ratio)
+    cov = img[:, :, 0].astype(float) / 255
+    screen = [(seen["m"] @ [x, y, 1])[:2] * pixel_ratio for x, y in corners]
+    return cov, screen
+
+
+@pytest.mark.parametrize(
+    "name,transform",
+    [
+        ("scale(3, 1)", lambda: kiln.scale(3, 1)),
+        ("scale(1, 0.4)", lambda: kiln.scale(1, 0.4)),
+        ("rotate then scale", lambda: (kiln.rotate_deg(30), kiln.scale(3, 1))),
+        ("scale then rotate (shear)", lambda: (kiln.scale(3, 1), kiln.rotate_deg(30))),
+    ],
+)
+def test_stroke_width_is_constant_under_any_transform(name, transform):
+    """Every edge of a 4 pt outline is 4 px thick, whatever the matrix does to the rect."""
+    cov, screen = _rect_outline(transform, 4)
+    for i in range(4):
+        thickness = _edge_thickness(cov, screen[i], screen[(i + 1) % 4], 4)
+        assert thickness == pytest.approx(4.0, abs=0.5), (name, i)
+
+
+@pytest.mark.parametrize("width_pt", [2.0, 4.0])
+def test_stroke_width_under_non_uniform_scale_is_in_points_on_retina(width_pt):
+    """width_px = width_pt * pixel_ratio on every edge, as for mesh strokes (item 7)."""
+    cov, screen = _rect_outline(lambda: kiln.scale(3, 1), width_pt, pixel_ratio=2.0)
+    width_px = width_pt * 2.0
+    for i in range(4):
+        assert _edge_thickness(cov, screen[i], screen[(i + 1) % 4], width_px) == pytest.approx(
+            width_px, abs=0.5
+        )
+
+
+def test_bulk_rectangles_keep_constant_stroke_under_non_uniform_scale():
+    cov, screen = _rect_outline(lambda: kiln.scale(3, 1), 4, bulk=True)
+    immediate, _ = _rect_outline(lambda: kiln.scale(3, 1), 4)
+    assert np.array_equal(cov, immediate)
+    for i in range(4):
+        assert _edge_thickness(cov, screen[i], screen[(i + 1) % 4], 4) == pytest.approx(
+            4.0, abs=0.5
+        )
+
+
+@pytest.mark.parametrize("transform", [lambda: kiln.scale(3, 1), lambda: kiln.scale(0.5, 2)])
+def test_ellipse_and_circle_strokes_are_even_under_non_uniform_scale(transform):
+    """A circle under scale(3, 1) is a screen ellipse whose outline stays 4 px at both ends."""
+    seen = {}
+
+    def draw():
+        kiln.set_color(*RED)
+        kiln.no_fill()
+        kiln.set_line_width(4)
+        kiln.translate(128, 128)
+        transform()
+        seen["m"] = kiln.get_current_matrix()
+        kiln.draw_circle(0, 0, 30)
+
+    cov = render(draw, size=(256, 256))[:, :, 0].astype(float) / 255
+    rx, ry = 30 * seen["m"][0, 0], 30 * seen["m"][1, 1]
+    across_x = cov[128, int(128 + rx) - 8 : int(128 + rx) + 9].sum()
+    across_y = cov[int(128 + ry) - 8 : int(128 + ry) + 9, 128].sum()
+    assert across_x == pytest.approx(4.0, abs=0.5)
+    assert across_y == pytest.approx(4.0, abs=0.5)
+
+
+def test_line_width_is_constant_under_shear():
+    """A line under scale-then-rotate keeps its width perpendicular to it on screen."""
+    seen = {}
+
+    def draw():
+        kiln.set_color(*RED)
+        kiln.set_line_width(3)
+        kiln.translate(128, 128)
+        kiln.scale(3, 1)
+        kiln.rotate_deg(40)
+        seen["m"] = kiln.get_current_matrix()
+        kiln.draw_line(-30, 0, 30, 0)
+
+    cov = render(draw, size=(256, 256))[:, :, 0].astype(float) / 255
+    a, b = (seen["m"] @ [-30, 0, 1])[:2], (seen["m"] @ [30, 0, 1])[:2]
+    assert _edge_thickness(cov, a, b, 3) == pytest.approx(3.0, abs=0.3)
+    assert cov.sum() == pytest.approx(np.linalg.norm(b - a) * 3, rel=0.02)

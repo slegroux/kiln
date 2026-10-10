@@ -55,8 +55,11 @@ and the AA ramp are measured in ``d`` units, so a scaled approximation such as
 vary along the outline. Use an exact SDF (e.g. iq's ellipse, box, rounded box,
 segment and triangle) or normalise ``d`` by its gradient.
 
-Under a non-uniform scale the constant stroke width is the geometric mean of
-the two axis scales, so it is exact only for rotations and uniform scales.
+Strokes stay ``stroke_w`` points wide on screen under any matrix (rotation,
+non-uniform scale, shear): ``sdf.frag`` divides ``d`` by its screen-space
+gradient to measure it in pixels, and ``sdf.vert`` grows each quad side by
+half the stroke on screen. A line is the exception that proves the rule: its
+ends go through the matrix in ``sdf.vert`` and it is built in window points.
 
 Records reach the GPU through a texture, not a vertex buffer: ``end_frame``
 uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
@@ -228,6 +231,7 @@ class Renderer2D:
         matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
         matrix_stack: Matrices saved by push_matrix and not yet popped.
         style_stack: Styles saved by push_style and not yet popped.
+        warned_underflow: A pop without a matching push has been warned about.
         instances: This frame's SDF instance records.
         mesh_blocks: This frame's mesh vertex blocks, (m, 7) float32 arrays.
         segments: This frame's draw segments, in order.
@@ -244,13 +248,17 @@ class Renderer2D:
         self.matrix_stack = []
         self.style_stack = []
         self._warned_unbalanced = False
+        self.warned_underflow = False
         self.instances = array("f")
         self.segments = []
         self.open_batch = None
         self.target = None
         self.size = None
         self._clear_pending = True
-        self._clear_color = self.bg_color
+        # The pending clear's colour. None (the start-up and resize clears) means
+        # bg_color as it is at end_frame, so with the automatic background off a
+        # set_background_color in setup still colours the first frame.
+        self._clear_color = None
         # Each batch's current length in its own units, for segment first/count.
         self._batch_len = {SDF: self._sdf_len, MESH: self._mesh_len}
         self._includes = {
@@ -300,12 +308,15 @@ class Renderer2D:
                 self.ctx.release(self.target)
             self.target = self.ctx.image(pixel_size, "rgba8unorm")
             self._clear_pending = True
+            self._clear_color = None
         self._build_pipelines()
         self._build_mesh_pipelines()
 
     def _build_pipelines(self) -> None:
         for pipeline, _ in self._sdf_pipelines.values():
             self.ctx.release(pipeline)
+        # Strokes are measured in pixels in sdf.frag: points times this ratio.
+        pixel_ratio = self.target.size[0] / self.size[0]
         resources = [
             {
                 "type": "sampler",
@@ -326,7 +337,12 @@ class Renderer2D:
                 {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
             ],
             resources=resources,
-            uniforms={"u_size": self.size, "u_base": 0, "u_blend_disabled": 0},
+            uniforms={
+                "u_size": self.size,
+                "u_pixel_ratio": pixel_ratio,
+                "u_base": 0,
+                "u_blend_disabled": 0,
+            },
             blend=_BLEND[BlendMode.ALPHA],
             framebuffer=[self.target],
             topology="triangle_strip",
@@ -341,6 +357,7 @@ class Renderer2D:
                     resources=resources,
                     uniforms={
                         "u_size": self.size,
+                        "u_pixel_ratio": pixel_ratio,
                         "u_base": 0,
                         "u_blend_disabled": int(blend is None),
                     },
@@ -493,6 +510,8 @@ class Renderer2D:
         self.style_stack.clear()
         self._discard_batches()
         if self.background_auto:
+            # As in oF, the frame's colour is fixed now; a later
+            # set_background_color applies from the next frame.
             self._clear_color = self.bg_color
             self._clear_pending = True
 
@@ -514,9 +533,11 @@ class Renderer2D:
                 stacklevel=2,
             )
         if self._clear_pending:
-            self.target.clear_value = self._clear_color
+            color = self._clear_color
+            self.target.clear_value = self.bg_color if color is None else color
             self.target.clear()
             self._clear_pending = False
+            self._clear_color = None
         if not self.segments:
             return
         self._close_segment()

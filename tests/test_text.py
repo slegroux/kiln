@@ -1,6 +1,7 @@
 """Bitmap text: the glyph kind in the SDF batch, font8x8 pixel for pixel."""
 
 import numpy as np
+import pytest
 
 import kiln
 from kiln import _state
@@ -189,3 +190,21 @@ def test_one_record_per_visible_glyph():
         assert r.instances[18] == KIND_GLYPH
 
     render(draw)
+
+
+def test_non_positive_or_non_finite_scale_raises():
+    def draw():
+        for bad in (0, -1, float("nan"), float("inf")):
+            with pytest.raises(ValueError, match="scale"):
+                kiln.draw_bitmap_string("A", 10, 20, scale=bad)
+            with pytest.raises(ValueError, match="scale"):
+                kiln.draw_bitmap_string_highlight("A", 10, 20, scale=bad)
+
+    render(draw)
+
+
+def test_glyphs_stay_above_the_baseline():
+    # font8x8 has no descenders below y: every glyph's cell is y - 8 .. y - 1.
+    pixels = render(lambda: (kiln.set_color(255), kiln.draw_bitmap_string("gjpqyAQ", 8, 40)))
+    assert lit(pixels, 0, 32, None, 40).any()
+    assert not lit(pixels, 0, 40).any()

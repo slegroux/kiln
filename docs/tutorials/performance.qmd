@@ -57,7 +57,9 @@ The arguments are plain arrays:
 
 - `xy` is `(n, 2)`. `draw_lines(p1, p2)` takes two `(n, 2)` arrays instead.
 - `radius` (or `size`) is one number for every shape, or an array of `(n,)`.
-  `size` also accepts `(n, 2)` for a width and height per shape.
+  `size` also accepts `(n, 2)` for a width and height per shape, and
+  `[[w, h]]` for one width and height for all of them (a bare `(w, h)` is
+  refused, since with two shapes it could mean one size each).
 - `color` is `None` (the current colour), one colour, or an `(n, 3)` or `(n, 4)`
   array of 0 to 255 values. Fill, line width and the transform come from the
   current style, as with the single calls.
@@ -165,7 +167,7 @@ class FlowField(kiln.App):
         hue = self.a / (math.tau * 2)
         colors = np.column_stack([60 + 195 * hue, 90 + 80 * (1 - hue), 255 - 150 * hue, np.full(N, 70)])
         kiln.draw_circles(self.p, 0.9, colors)
-        kiln.disable_blend_mode()
+        kiln.enable_alpha_blending()
 
 show_gif(FlowField(), frames=45, fps=30)
 ```
