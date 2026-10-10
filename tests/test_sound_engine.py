@@ -232,6 +232,7 @@ print("ok")
 """
 
 
+@pytest.mark.slow
 def test_importing_atomics_clears_a_stale_cache_once_before_anything_compiles():
     # _atomics is the lowest compiling module: it runs the cleanup on import, before any
     # module with compiled code loads, and no later module runs it again (N5, N6).

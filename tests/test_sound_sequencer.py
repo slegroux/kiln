@@ -363,6 +363,7 @@ def load_example():
 
 
 @pytest.mark.gpu
+@pytest.mark.slow
 def test_the_sequencer_example_pulses_with_its_beat():
     from kiln.testing import render_frames
 
