@@ -272,7 +272,7 @@ quartodoc:
       contents:
         - Fbo
     - title: Meshes
-      desc: Vertices, colours and texture coordinates drawn in one call.
+      desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call; .obj and .ply loading.
       contents:
         - Mesh
         - PrimitiveMode

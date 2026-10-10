@@ -390,13 +390,16 @@ Kiln name in full; it is generated from the docstrings.
 
 | oF | Kiln | Notes |
 |---|---|---|
-| `ofMesh` | `kiln.Mesh` | `Mesh(vertices=, colors=, tex_coords=, indices=, mode=)` builds one from numpy arrays in a single call. 2D for now: z is stored, never used. |
+| `ofMesh` | `kiln.Mesh` | `Mesh(vertices=, colors=, tex_coords=, indices=, mode=, normals=, attributes=)` builds one from numpy arrays in a single call. Kiln's drawing is 2D: z is stored and reaches raw shaders, never Kiln's own drawing. |
 | `ofPrimitiveMode` | `kiln.PrimitiveMode` | `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN`, `LINES`, `LINE_STRIP`, `LINE_LOOP`, `POINTS`, with oF's values. The adjacency and patch modes are not supported. |
 | `ofMesh::addVertex`, `addColor`, `addTexCoord`, `addIndex` | `kiln.Mesh.add_vertex`, `kiln.Mesh.add_color`, `kiln.Mesh.add_tex_coord`, `kiln.Mesh.add_index` | `add_color` takes a `Color` or an (r, g, b[, a]) tuple, 0-255. |
 | `ofMesh::addVertices`, `addColors`, `addTexCoords`, `addIndices` | `kiln.Mesh.add_vertices`, `kiln.Mesh.add_colors`, `kiln.Mesh.add_tex_coords`, `kiln.Mesh.add_indices` | Take numpy arrays. |
 | `ofMesh::getVertices`, `getColors`, `getTexCoords`, `getIndices` | `kiln.Mesh.get_vertices`, `kiln.Mesh.get_colors`, `kiln.Mesh.get_tex_coords`, `kiln.Mesh.get_indices` | Return numpy arrays: (n, 3), (n, 4) in 0-255, (n, 2), flat. |
 | (no oF equivalent) | `kiln.Mesh.set_vertices`, `kiln.Mesh.set_colors`, `kiln.Mesh.set_tex_coords`, `kiln.Mesh.set_indices` | Replace the data from numpy; oF clears and re-adds. |
 | `ofMesh::getNumVertices`, `getNumIndices`, `hasColors`, `hasTexCoords`, `hasIndices`, `clear` | `kiln.Mesh.get_num_vertices`, `kiln.Mesh.get_num_indices`, `kiln.Mesh.has_colors`, `kiln.Mesh.has_tex_coords`, `kiln.Mesh.has_indices`, `kiln.Mesh.clear` | |
+| `ofMesh::addNormal`, `addNormals`, `getNormals`, `hasNormals` | `kiln.Mesh.add_normal`, `kiln.Mesh.add_normals`, `kiln.Mesh.get_normals`, `kiln.Mesh.has_normals` | Normals are for raw shaders (`in vec3 normal;`); `set_normals` replaces them from numpy. |
+| (no oF equivalent) | `kiln.Mesh.set_normals`, `kiln.Mesh.set_attribute`, `kiln.Mesh.get_attribute`, `kiln.Mesh.get_attribute_names`, `kiln.Mesh.has_attribute` | Named per-vertex attributes for raw shaders: `set_attribute("age", a)` reaches `in float age;` (oF has them on `ofVbo` only, by location). |
+| `ofMesh::load` | `kiln.Mesh.load` | Reads `.obj` (ASCII) and `.ply` (ASCII, binary little-endian); oF reads PLY only. Returns False with a warning when the file can't be read, as `Image.load`. |
 | `ofMesh::draw` | `kiln.Mesh.draw` | Always filled; `no_fill()` does not make it a wireframe. |
 | `ofMesh::drawWireframe` | `kiln.Mesh.draw_wireframe` | Strokes each triangle edge once, `set_line_width` points wide. |
 
@@ -404,13 +407,15 @@ Kiln name in full; it is generated from the docstrings.
 
 | oF | Kiln | Notes |
 |---|---|---|
-| `ofVbo` | `kiln.Vbo` | `Vbo(mesh)` or `Vbo(vertices=, colors=, tex_coords=, indices=, mode=)` fills it from numpy in one call; the oF setters below also work. |
+| `ofVbo` | `kiln.Vbo` | `Vbo(mesh)` or `Vbo(vertices=, colors=, tex_coords=, indices=, mode=, normals=, attributes=)` fills it from numpy in one call; the oF setters below also work. `Vbo(mesh)` takes the mesh's normals and named attributes too. |
 | `ofVbo::setMesh` | `kiln.Vbo.set_mesh` | Copies the mesh's data and mode; the usage argument is optional. |
 | `ofVbo::setVertexData`, `setColorData`, `setTexCoordData`, `setIndexData` | `kiln.Vbo.set_vertex_data`, `kiln.Vbo.set_color_data`, `kiln.Vbo.set_tex_coord_data`, `kiln.Vbo.set_index_data` | Take numpy arrays (no pointer and count) and replace one attribute, whatever its new size. |
 | `ofVbo::updateVertexData`, `updateColorData`, `updateTexCoordData`, `updateIndexData` | `kiln.Vbo.update_vertex_data`, `kiln.Vbo.update_color_data`, `kiln.Vbo.update_tex_coord_data`, `kiln.Vbo.update_index_data` | Upload only the range given: `update_vertex_data(data, offset)`, `offset` in vertices (indices). |
 | `ofVbo::draw` | `kiln.Vbo.draw` | `draw(mode=None, first=0, count=None)`; the mode defaults to the Vbo's own. Draws the indices when there are any (see Behaviour differences). |
 | `ofVbo::drawElements` | `kiln.Vbo.draw_elements` | `draw_elements(mode=None, count=None, offset=0)`. |
 | `ofVbo::getNumVertices`, `getNumIndices`, `getUsingColors`, `getUsingTexCoords`, `getUsingIndices` | `kiln.Vbo.get_num_vertices`, `kiln.Vbo.get_num_indices`, `kiln.Vbo.has_colors`, `kiln.Vbo.has_tex_coords`, `kiln.Vbo.has_indices` | |
+| `ofVbo::setNormalData`, `updateNormalData`, `getUsingNormals` | `kiln.Vbo.set_normal_data`, `kiln.Vbo.update_normal_data`, `kiln.Vbo.has_normals` | Normals for raw shaders (`in vec3 normal;`). |
+| `ofVbo::setAttributeData`, `updateAttributeData`, `hasAttribute` | `kiln.Vbo.set_attribute_data`, `kiln.Vbo.set_attribute`, `kiln.Vbo.update_attribute_data`, `kiln.Vbo.has_attribute`, `kiln.Vbo.get_attribute_names` | By GLSL name, not location: `set_attribute("age", a)` reaches `in float age;`. `set_attribute_data` is the same method. float32, int32 or uint32, 1-4 components (see Behaviour differences). |
 | `ofVbo::clear` | `kiln.Vbo.release` | Frees the buffers to a pool. Also on garbage collection. |
 | `GL_STATIC_DRAW`, `GL_DYNAMIC_DRAW`, `GL_STREAM_DRAW` | `kiln.BufferUsage` | `STATIC`, `DYNAMIC`, `STREAM`, with GL's values. A hint; Apple's drivers ignore it. |
 
@@ -584,6 +589,18 @@ uses that.
   `unbind()`. An exception can't leave a texture bound.
 - **Mesh construction from numpy.** `Mesh(vertices=..., colors=..., indices=...)` builds a
   mesh in one call; oF needs a call per vertex or a vector copy.
+- **Named attributes, bound by name.** oF's `ofVbo::setAttributeData(location, ...)` needs
+  the shader's `getAttributeLocation`. In Kiln a Mesh or Vbo holds attributes by name
+  (`set_attribute("age", ages)`), and a raw shader's `in float age;` gets them: Kiln gives
+  each such input a location from 4 up (or the `layout` one you write) and binds it at the
+  draw. A declared input the mesh lacks, or holds with other components or number type,
+  raises `ValueError` at the draw; an attribute the shader doesn't read warns once.
+  *Why:* the name is the contract between data and shader, so a typo is loud and there is
+  no location bookkeeping.
+- **`Mesh.load` reads OBJ as well as PLY, and flips v.** Files put texture v = 0 at the
+  bottom; Kiln's texture coordinates start at the top. Polygons become triangle fans.
+  *Why:* OBJ is the most common exchange format, and every Kiln texture coordinate means
+  the same thing.
 - **Mesh triangles are not anti-aliased** (oF relies on MSAA). Lines and points are, and
   keep their width and size under any transform. Coloured line modes have no mitred
   joins, and `POINTS` are round dots as wide as `set_line_width` (oF's `glPointSize`).
@@ -713,7 +730,8 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   data passes keep every channel exactly.
 - **Attributes are bound by name.** `in vec4 position;` (oF's names) is enough: Kiln adds
   the `layout(location = …)`, binds what the Vbo has and gives a constant for what it lacks
-  (white colour, (0, 0) texcoord, (0, 0, 1) normal). An unknown input, a wrong type or a
+  (white colour, (0, 0) texcoord, (0, 0, 1) normal). Any other input is a named attribute
+  (see Meshes and textures). A built-in input of the wrong type or a
   oF built-in uniform (the matrices and `globalColor`) declared with another type raises
   `ShaderError` on your line, and setting one yourself raises `ValueError`. The four Kiln
   adds (`time`, `mouse`, `resolution`, `pixelRatio`) are looser: once you set one
@@ -770,7 +788,7 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
 - `ofTrueTypeFont` (text uses the bitmap font only)
-- `ofPolyline`, and `ofVbo`'s custom attributes and instanced drawing (`setAttributeData`, `drawInstanced`)
+- `ofPolyline`, and `ofVbo`'s instanced drawing (`drawInstanced`)
 - 3D drawing, cameras and lights
 - Sound, video, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)
