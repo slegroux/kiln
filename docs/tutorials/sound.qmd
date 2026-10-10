@@ -64,15 +64,15 @@ with record():
         wait(0.06)
 ```
 
-A `Synth` plays one note at a time. A new `note_on` while a note is still held
-doesn't restart it: the pitch slides to the new note. That is how you bend a note
-with the mouse:
+To bend a note, make the synth play one note at a time with `polyphony=1`. Then a
+new `note_on` while a note is still held doesn't start another note: the held one
+slides to the new pitch. That is how you bend a note with the mouse:
 
 ```{python}
 import kiln
 
 with record():
-    synth = kiln.Synth()
+    synth = kiln.Synth(polyphony=1)
     synth.note_on(110)
     for step in range(60):
         synth.note_on(110 * 2 ** (step / 30))   # two octaves up, held all the way
@@ -182,4 +182,64 @@ class Wander(kiln.App):
 
 
 record_app(Wander(), frames=240)
+```
+
+## Chords
+
+An instrument can hold several notes at once. Call `note_on` once for each note,
+and they sound together as a chord:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.volume = 0.3                    # three notes add up: leave them room
+    for freq in (220.0, 277.0, 330.0):    # A major: A, C sharp and E
+        synth.note_on(freq)
+    wait(1.0)
+    synth.note_off()                      # no pitch: let go of every note
+    wait(0.4)
+```
+
+`note_off` with a pitch lets go of just that note, so you can build a chord up one
+note at a time and take it apart again while the low note keeps ringing. The sound
+swells as each note joins and thins out as they leave:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.volume = 0.25
+    synth.cutoff = 1500
+    for freq in (110.0, 165.0, 220.0, 277.0, 330.0):   # build up, from the bass
+        synth.note_on(freq)
+        wait(0.3)
+    for freq in (330.0, 277.0, 220.0, 165.0):          # let go from the top
+        synth.note_off(freq)
+        wait(0.3)
+    synth.note_off()
+    wait(0.4)
+```
+
+A `Synth` holds up to 8 notes; that number is its `polyphony`. When you play one
+more, the oldest held note lets go to make room, so a fast run of notes never piles
+up. Set it when you create the synth: `kiln.Synth(polyphony=2)` keeps only the last
+two notes, and `kiln.Synth(polyphony=1)` is the one-note, sliding synth from the
+Pitch section. Notes are never lost: ten `note_on` calls in one frame play ten
+notes, and a note that starts and stops in the same frame still sounds.
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth(polyphony=2)
+    synth.volume = 0.3
+    for freq in (220.0, 277.0, 330.0, 440.0, 554.0, 659.0):   # a rising arpeggio
+        synth.note_on(freq)                                   # only the last two ring on
+        wait(0.2)
+    wait(0.4)
+    synth.note_off()
+    wait(0.4)
 ```

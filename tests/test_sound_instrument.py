@@ -128,11 +128,13 @@ def test_dropping_an_instrument_silences_it_and_frees_its_slot():
     synth = kiln.Synth()
     synth.note_on(220)
     render(0.1)
-    voice = _shared.VOICE_OFF + synth._slot * _shared.VOICE_W  # item 1: slot i plays voice i
-    assert _shared.block[voice + _shared.V_ACTIVE] == 1.0
+    voices = _shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, _shared.VOICE_W)
+    (row,) = np.flatnonzero(
+        (voices[:, _shared.V_ACTIVE] == 1.0) & (voices[:, _shared.V_GEN] == synth._gen)
+    )
     del synth
-    render(0.01)
-    assert _shared.block[voice + _shared.V_ACTIVE] == 0.0
+    render(0.5)  # the dropped instrument's note is released and fades out
+    assert voices[row, _shared.V_ACTIVE] == 0.0
     # More instruments than slots, one after another: each frees its slot when dropped.
     for _ in range(100):
         kiln.Synth()

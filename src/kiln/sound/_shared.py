@@ -18,41 +18,79 @@ kernel:
     | header        | [HEADER_LEN]       | both       | settings, clocks, counters (H_*)     |
     | voice table   | [MAX_VOICES, 64]   | audio      | one record per sounding voice (V_*)  |
     | param block   | [MAX_INSTR, 64]    | Python     | one record per instrument (P_*)      |
-    | event queue   | [EVENT_CAP, 4]     | Python     | reserved for item 2, unused for now  |
+    | event queue   | [EVENT_CAP, 5]     | Python     | notes, in order (EV_*), never dropped |
     | analysis ring | [2, RING_LEN]      | audio      | output and input, latest samples     |
     | control log   | [CTRL_LOG_LEN, 4]  | audio      | when the audio thread saw a control  |
+    | schedule      | [SCHED_CAP, 6]     | audio      | events waiting for their sample time |
     | scratch       | [MAX_FRAMES]       | audio      | the mix bus of the current buffer    |
 
 Voice records (``VOICE_W`` = 64 slots):
 
-    [kind active instrument freq velocity gate age | 57 state slots, per kind]
+    [kind active instrument freq velocity gate age gen | 56 state slots, per kind]
 
 - ``kind``: one of the ``KIND_*`` values below; it selects the DSP in ``_kernel``.
 - ``active``: 1 while the voice sounds. The kernel clears it when the release
   has decayed, and the voice is skipped from then on.
 - ``instrument``: the param-block row the voice reads its controls from.
 - ``freq``, ``velocity``, ``gate``: the note. ``gate`` is 1 while held.
-- ``age``: samples since the note started (item 2 steals the oldest voice).
+- ``age``: samples since the note started, minus a fraction of a sample that
+  orders the notes started in the same buffer (``AGE_STEP``); the oldest voice
+  is the one stolen. A voice under half a sample old has not sounded yet.
+- ``gen``: the generation of the instrument that started it (``P_GEN``). A voice
+  whose instrument slot has been reused by another instrument stops at once.
 - State slots belong to the kind; each kind's ``_kernel`` docstring lists them.
 
 Param records (``PARAM_W`` = 64 slots), the targets Python writes:
 
-    [active kind volume pan | freq velocity gate note_seq note_seen | ... | controls from P_CTRL]
+    [active kind volume pan | 4..8 unused | 12 polyphony, 13 gen | controls from P_CTRL]
 
-- ``active``: 1 while the ``Instrument`` object exists; 0 silences its voices.
+- ``active``: 1 while the ``Instrument`` object exists; 0 releases its voices.
 - ``kind``: the kind its notes start with.
 - ``volume``, ``pan``: glided like every control (``pan`` is reserved).
-- ``freq`` .. ``note_seen``: item 1's monophonic note, "latest write wins".
-  ``note_seq`` changes on every ``note_on``/``note_off`` (a value of the
-  global ``H_CTRL_SEQ`` counter, so it never repeats); the kernel copies it to
-  ``note_seen`` when it has applied it. Item 2 moves notes to the event queue
-  and leaves these slots unused.
+- ``freq`` .. ``note_seen``: item 1's monophonic note slots, now unused: notes
+  travel through the event queue. Kept so the offsets of later slots hold.
+- ``polyphony``: how many notes the instrument holds at once (1 is mono legato).
+- ``gen``: a number Python never reuses, written when an instrument takes the
+  slot. Events and voices carry it, so nothing of a dropped instrument reaches
+  the next owner of its slot. The param record has no slot the audio thread
+  writes: Python owns all of it.
 - Named controls from ``P_CTRL`` on: control ``k`` of an instrument class
   lives at ``P_CTRL + k``. Each voice glides its own copy over ``GLIDE_S``.
 
-Item 1 is monophonic: instrument slot ``i`` plays voice row ``i``. Item 2
-replaces that fixed mapping with allocation from the event queue; the records
-keep their shape.
+Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
+
+    [instrument type a b at]
+
+- ``instrument``: ``slot + MAX_INSTR * gen``, so a stale event is recognised.
+- ``type``: ``EV_NOTE_ON`` (``a`` = freq, ``b`` = velocity) or ``EV_NOTE_OFF``
+  (``a`` = freq, 0 for every held note).
+- ``at``: the sample (on the ``H_FRAMES`` clock) the event fires on. 0, or a
+  time already past, fires at the start of the next buffer. A later time fires
+  on exactly that sample: the kernel moves the event to the schedule and splits
+  the buffer there. Due scheduled events fire before the queue's immediate ones,
+  in ``(at, order pushed)`` order.
+- ``H_EV_WRITE`` and ``H_EV_READ`` count events ever written and read; event
+  ``t`` sits in row ``t % EVENT_CAP``. Python writes the record, fences, then
+  bumps ``H_EV_WRITE`` (``_events.push_event``); the kernel reads
+  ``H_EV_WRITE``, fences, reads the records, fences, then bumps ``H_EV_READ``.
+  A full queue makes Python wait for the audio thread, never drop.
+
+The kernel drains the queue at every buffer and at every event sample inside it,
+and allocates voices (``_kernel._drain_events``). An event that would release,
+steal or retune a note that has not sounded yet waits for the next buffer's first
+sample, so every note is heard, even a ``note_on`` and ``note_off`` in the same
+``update()``. Only that instrument waits: its later events in the buffer follow
+the waiting one, in order, and every other instrument keeps its own samples. At
+most ``_kernel.EVENT_BUDGET`` events are handled per buffer; the rest stay queued.
+
+Schedule records (``SCHED_W`` = 6 slots), owned by the audio thread: an event
+record plus ``seq``, its position in the queue, which orders events due on the
+same sample (waiting events get negative ``seq`` numbers, in the order they were
+deferred, so they go first). ``H_SCHED_N`` rows are in use, unordered. When the
+schedule is full, timed events wait in the queue.
+
+``H_FRAMES`` is the sample clock: frames rendered, ever. The kernel publishes it
+after a fence at the end of each buffer; ``_events.sample_time`` reads it.
 
 The analysis ring keeps the mix (clipped, before the device gain) in row 0 and
 the first input channel in row 1. ``H_RING_POS`` counts every sample ever
@@ -90,11 +128,14 @@ H_TLAST = 7  # stream time of the latest buffer
 H_FRAMES = 8  # frames rendered (the sample clock)
 H_UNDERFLOWS = 9  # PortAudio output underflow flags (macOS reports none; count H_CALLS)
 H_RING_POS = 10  # samples written to the analysis ring, ever
-H_EV_WRITE = 11  # event queue write index (item 2)
-H_EV_READ = 12  # event queue read index (item 2)
+H_EV_WRITE = 11  # events ever written to the queue (Python, after a fence)
+H_EV_READ = 12  # events ever read from the queue (audio thread, after a fence)
 H_CTRL_SEQ = 13  # bumped by Python on every control or note write
 H_CTRL_SEEN = 14  # the last H_CTRL_SEQ the kernel saw
 H_CTRL_LOGN = 15  # entries written to the control log, ever
+H_NOTES_ON = 24  # notes started (a voice, or a legato retune), counted in the kernel
+H_STEALS = 25  # held notes released, or voices reused, to make room for a new note
+H_SCHED_N = 26  # rows in use in the schedule (audio thread)
 HEADER_LEN = 64
 
 # Voice table.
@@ -107,7 +148,8 @@ V_FREQ = 3
 V_VELOCITY = 4
 V_GATE = 5
 V_AGE = 6
-V_STATE = 7
+V_GEN = 7
+V_STATE = 8
 
 # Param block.
 MAX_INSTR = 64
@@ -121,12 +163,22 @@ P_VELOCITY = 5
 P_GATE = 6
 P_NOTE_SEQ = 7
 P_NOTE_SEEN = 8
+P_POLYPHONY = 12
+P_GEN = 13
 P_CTRL = 16
 MAX_CONTROLS = PARAM_W - P_CTRL
 
-# Event queue (item 2): (instrument, type, a, b) records.
+# Event queue: (instrument, type, a, b) records.
 EVENT_CAP = 4096
-EVENT_W = 4
+EVENT_W = 5
+EV_NOTE_ON = 1
+EV_NOTE_OFF = 2
+AGE_STEP = 1e-4  # orders the notes started in one buffer (at most 4096 * 1e-4 < 0.5 sample)
+DEFAULT_POLYPHONY = 8
+
+# Schedule: timed events, until their sample comes.
+SCHED_CAP = 1024
+SCHED_W = 6
 
 # Analysis ring.
 RING_LEN = 8192
@@ -143,7 +195,8 @@ PARAM_OFF = VOICE_OFF + MAX_VOICES * VOICE_W
 EVENT_OFF = PARAM_OFF + MAX_INSTR * PARAM_W
 RING_OFF = EVENT_OFF + EVENT_CAP * EVENT_W
 CTRL_LOG_OFF = RING_OFF + 2 * RING_LEN
-SCRATCH_OFF = CTRL_LOG_OFF + CTRL_LOG_LEN * CTRL_LOG_W
+SCHED_OFF = CTRL_LOG_OFF + CTRL_LOG_LEN * CTRL_LOG_W
+SCRATCH_OFF = SCHED_OFF + SCHED_CAP * SCHED_W
 BLOCK_LEN = SCRATCH_OFF + MAX_FRAMES
 
 # Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
@@ -198,7 +251,7 @@ block[H_OUT_CH] = DEFAULT_OUTPUT_CHANNELS
 block[H_OUT_GAIN] = 1.0
 block[H_LAYOUT] = LAYOUT_ID
 
-_free_slots = list(range(MAX_INSTR - 1, -1, -1))
+_free_slots = list(range(MAX_INSTR))  # first in, first out: a slot is reused as late as possible
 
 EXTRA_MESSAGE = (
     'Kiln sound needs the optional "sound" extra: pip install "kiln-gl[sound]" '
@@ -212,6 +265,18 @@ def require_sound_extra() -> None:
         import numba  # noqa: F401
     except ImportError as error:
         raise ImportError(EXTRA_MESSAGE) from error
+
+
+def check_settings(
+    sample_rate: int, buffer_size: int, output_channels: int, input_channels: int
+) -> None:
+    """Raises ValueError for stream settings the kernel cannot run."""
+    if not sample_rate > 0:
+        raise ValueError(f"sample_rate must be above 0, got {sample_rate}")
+    if not 1 <= buffer_size <= MAX_FRAMES:
+        raise ValueError(f"buffer_size must be in 1..{MAX_FRAMES}, got {buffer_size}")
+    if output_channels < 1 or input_channels < 0:
+        raise ValueError("need at least 1 output channel and 0 or more input channels")
 
 
 def param(slot: int, index: int) -> int:
@@ -230,15 +295,23 @@ def publish() -> float:
 
 
 def alloc_slot() -> int:
-    """Takes a free param-block row. Raises RuntimeError when all are in use."""
+    """Takes a free param-block row. Raises RuntimeError when all are in use.
+
+    The longest-free row whose voices have all finished, so a dropped instrument's notes
+    fade out undisturbed; if every free row still sounds, the longest-free one.
+    """
     if not _free_slots:
         raise RuntimeError(f"too many instruments: Kiln plays at most {MAX_INSTR} at once")
-    return _free_slots.pop()
+    voices = block[VOICE_OFF:PARAM_OFF].reshape(MAX_VOICES, VOICE_W)
+    sounding = set(voices[voices[:, V_ACTIVE] != 0.0, V_INSTR].astype(int).tolist())
+    for i, slot in enumerate(_free_slots):
+        if slot not in sounding:
+            return _free_slots.pop(i)
+    return _free_slots.pop(0)
 
 
 def free_slot(slot: int) -> None:
-    """Silences instrument ``slot`` and returns its row to the free list."""
+    """Releases instrument ``slot``'s notes and returns its row to the free list."""
     block[param(slot, P_ACTIVE)] = 0.0
-    block[param(slot, P_GATE)] = 0.0
     publish()
     _free_slots.append(slot)
