@@ -830,3 +830,48 @@ def test_the_analog_state_fits_in_a_voice_record():
 
     # Past VOICE_W, the voice's state would overwrite the next voice's record.
     assert _shared.V_STATE + S_END <= _shared.VOICE_W
+
+
+def _sounding(slot=None):
+    voices = _shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(
+        _shared.MAX_VOICES, _shared.VOICE_W
+    )
+    active = voices[:, _shared.V_ACTIVE] != 0
+    if slot is not None:
+        active &= voices[:, _shared.V_INSTR] == slot
+    return int(active.sum())
+
+
+def test_long_releases_stay_within_the_voice_budget():
+    from kiln.sound._kernel import SOUNDING_PER_INSTRUMENT
+
+    pad = kiln.Synth(polyphony=64)
+    pad.release = 10.0  # every note rings for 10 s after its note_off
+    for i in range(48):
+        pad.note_on(110 * 2 ** (i / 24))
+        render(0.02)
+        pad.note_off()
+    render(0.05)
+    report("sounding voices after 48 long-release notes", _sounding(pad._slot))
+    assert 0 < _sounding(pad._slot) <= SOUNDING_PER_INSTRUMENT
+    del pad
+    render(11.0)
+
+
+def test_many_instruments_stay_within_the_total_budget():
+    from kiln.sound._kernel import SOUNDING_MAX
+
+    synths = []
+    for i in range(3):
+        s = kiln.Synth(polyphony=20)
+        for j in range(20):
+            s.note_on(110 * 2 ** ((i * 20 + j) / 24))
+        synths.append(s)
+    audio = mono(render(0.2))
+    report("sounding voices with 60 held notes", _sounding())
+    assert _sounding() <= SOUNDING_MAX
+    assert np.all(np.isfinite(audio))  # 40 voices at volume 0.5 may clip: item 11's limiter
+    for s in synths:
+        s.note_off()
+    del synths
+    render(0.5)

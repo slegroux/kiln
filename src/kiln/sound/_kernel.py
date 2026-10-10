@@ -12,8 +12,10 @@ Per buffer it:
 2. stops the voices of dropped instruments (``_reap``);
 3. in chunks that end on the sample of the next scheduled event: applies the
    events due, allocating and stealing voices (``_drain_events``, protocol in
-   ``_shared``), then runs every active voice by its ``kind`` into the scratch
-   mix bus;
+   ``_shared``), keeps the sounding voices within budget (``_budget``:
+   ``SOUNDING_MAX`` in all, ``SOUNDING_PER_INSTRUMENT`` each; the quietest
+   released voice fades out over ``FADE_S``), then runs every active voice by
+   its ``kind`` into the scratch mix bus;
 4. clips the bus to +-1 (NaN to 0), writes it to every output channel times the device
    gain, and copies the bus and the first input channel into the analysis ring.
 
@@ -92,7 +94,7 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide
 
-State slots, from ``V_STATE`` (74 of the 121):
+State slots, from ``V_STATE`` (86 of the 120):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -119,6 +121,9 @@ State slots, from ``V_STATE`` (74 of the 121):
     |        | pulse_width, osc1/osc2/sub/noise levels, detune,                  |
     |        | filter_env_amount, pitch_env_amount, lfo_to_pitch, lfo_to_cutoff, |
     |        | lfo_to_pwm, keytrack                                              |
+    | 74..83 | this buffer's coefficients: glide, the six ADSR rates, drift, DC  |
+    | 84     | the ``H_CALLS`` they were computed in                             |
+    | 85     | 1 when the voice budget fades this voice out (``FADE_S``)         |
 
 The voice stops (``V_ACTIVE`` 0) when its amp envelope has released to 0.
 """
@@ -257,7 +262,10 @@ S_VEL = 56  # glided velocity
 S_WIDTH = 57  # pulse width at the previous stream sample
 S_SMOOTH = 58
 S_VOL = S_SMOOTH + 3  # the glided volume
-S_END = 74
+S_COEF = 74  # coefficients computed once per buffer (10 slots)
+S_COEF_CALL = 84  # the H_CALLS they were computed in
+S_FADE = 85  # 1 once the voice budget has asked this voice to fade out
+S_END = 86
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -291,6 +299,13 @@ VCA_KNEE = 0.5  # the VCA is linear up to here (after VOICE_GAIN),
 VCA_LEVEL = 0.9  # and bends softly toward here
 LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the cutoff
 DC_HZ = 10.0
+# Sounding-voice budget. One analog voice costs about 1/60 of an M3 Pro core (measured
+# 56-74 voices per core), so 40 voices take about two thirds of the audio thread's
+# time, leaving room for the rest of the mix on slower machines. Beyond the budget the
+# quietest released voice (else the oldest held one) fades out over FADE_S.
+SOUNDING_MAX = 40
+SOUNDING_PER_INSTRUMENT = 32
+FADE_S = 0.005
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 _cache.clear_stale()  # before anything below compiles or loads from the cache
 
@@ -353,20 +368,39 @@ def _render_analog(block, v, n, sr, k_glide):
     ftype = int(block[c + A_FILTER_TYPE])
     pink = block[c + A_NOISE_COLOR] > 0.5
     glide_s = block[c + A_GLIDE]
-    k_port = env.glide_coef(max(glide_s, GLIDE_S), sr)
-    a_c = env.rc_coef(block[c + A_ATTACK], sr, env.ATTACK_RATIO)
-    d_c = env.rc_coef(block[c + A_DECAY], sr, env.DECAY_RATIO)
     sus = block[c + A_SUSTAIN]
-    r_c = env.rc_coef(block[c + A_RELEASE], sr, env.RELEASE_RATIO)
-    fa_c = env.rc_coef(block[c + A_FILTER_ATTACK], sr, env.ATTACK_RATIO)
-    fd_c = env.rc_coef(block[c + A_FILTER_DECAY], sr, env.DECAY_RATIO)
     fsus = block[c + A_FILTER_SUSTAIN]
-    fr_c = env.rc_coef(block[c + A_FILTER_RELEASE], sr, env.RELEASE_RATIO)
     lfo_inc = block[c + A_LFO_RATE] / sr
     lfo_shape = int(block[c + A_LFO_SHAPE])
     drift_c = block[c + A_DRIFT] / 1200.0
-    drift_a, drift_scale = osc.drift_coefs(sr)
-    dc_pole = math.exp(-2.0 * math.pi * DC_HZ / sr)
+    # Events split a buffer into chunks; the transcendental coefficients are worked out
+    # on the voice's first chunk of each buffer and reused for the rest.
+    cf = s + S_COEF
+    if block[s + S_COEF_CALL] != block[H_CALLS]:
+        block[s + S_COEF_CALL] = block[H_CALLS]
+        block[cf] = env.glide_coef(max(glide_s, GLIDE_S), sr)
+        block[cf + 1] = env.rc_coef(block[c + A_ATTACK], sr, env.ATTACK_RATIO)
+        block[cf + 2] = env.rc_coef(block[c + A_DECAY], sr, env.DECAY_RATIO)
+        block[cf + 3] = env.rc_coef(block[c + A_RELEASE], sr, env.RELEASE_RATIO)
+        block[cf + 4] = env.rc_coef(block[c + A_FILTER_ATTACK], sr, env.ATTACK_RATIO)
+        block[cf + 5] = env.rc_coef(block[c + A_FILTER_DECAY], sr, env.DECAY_RATIO)
+        block[cf + 6] = env.rc_coef(block[c + A_FILTER_RELEASE], sr, env.RELEASE_RATIO)
+        drift_a, drift_scale = osc.drift_coefs(sr)
+        block[cf + 7] = drift_a
+        block[cf + 8] = drift_scale
+        block[cf + 9] = math.exp(-2.0 * math.pi * DC_HZ / sr)
+    k_port = block[cf]
+    a_c = block[cf + 1]
+    d_c = block[cf + 2]
+    r_c = block[cf + 3]
+    if block[s + S_FADE] != 0.0:  # the voice budget took this voice: fade out fast
+        r_c = env.rc_coef(FADE_S, sr, env.RELEASE_RATIO)
+    fa_c = block[cf + 4]
+    fd_c = block[cf + 5]
+    fr_c = block[cf + 6]
+    drift_a = block[cf + 7]
+    drift_scale = block[cf + 8]
+    dc_pole = block[cf + 9]
     cut_max = math.log2(0.45 * sr2)
     drive_in = math.log(10.0) * DRIVE_DB / 20.0
     s_frq = s + S_FREQ
@@ -563,6 +597,89 @@ def _start(block, v, p):
     kind = int(block[v + V_KIND])
     if kind == KIND_ANALOG:
         _start_analog(block, v, p)
+
+
+@njit(**_JIT)
+def _fade(block, v):
+    """Asks voice ``v`` to fade out over ``FADE_S`` (the voice budget's way to stop it)."""
+    block[v + V_GATE] = 0.0
+    if int(block[v + V_KIND]) == KIND_ANALOG:
+        block[v + V_STATE + S_FADE] = 1.0
+
+
+@njit(**_JIT)
+def _fading(block, v):
+    return int(block[v + V_KIND]) == KIND_ANALOG and block[v + V_STATE + S_FADE] != 0.0
+
+
+@njit(**_JIT)
+def _loudness(block, v):
+    """How loud voice ``v`` is now, 0 to 1, for choosing the quietest."""
+    if int(block[v + V_KIND]) == KIND_ANALOG:
+        s = v + V_STATE
+        return block[s + S_AMP] * block[s + S_VEL]
+    return block[v + V_VELOCITY]
+
+
+@njit(**_JIT)
+def _victim(block, slot):
+    """The voice to fade: of instrument ``slot`` (all when -1), the quietest released one,
+    else the oldest held one; -1 when there is none (fresh voices are never taken)."""
+    best = -1
+    best_released = False
+    best_key = 0.0
+    for k in range(MAX_VOICES):
+        v = VOICE_OFF + k * VOICE_W
+        if block[v + V_ACTIVE] == 0.0 or _fading(block, v) or _fresh(block, v):
+            continue
+        if slot >= 0 and int(block[v + V_INSTR]) != slot:
+            continue
+        released = block[v + V_GATE] == 0.0
+        key = _loudness(block, v) if released else -block[v + V_AGE]
+        if (
+            best < 0
+            or (released and not best_released)
+            or (released == best_released and key < best_key)
+        ):
+            best = v
+            best_released = released
+            best_key = key
+    return best
+
+
+@njit(**_JIT)
+def _budget(block):
+    """Keeps at most SOUNDING_PER_INSTRUMENT voices per instrument and SOUNDING_MAX in all."""
+    total = 0
+    for k in range(MAX_VOICES):
+        v = VOICE_OFF + k * VOICE_W
+        if block[v + V_ACTIVE] != 0.0 and not _fading(block, v):
+            total += 1
+    if total <= min(SOUNDING_MAX, SOUNDING_PER_INSTRUMENT):
+        return
+    for slot in range(MAX_INSTR):
+        count = 0
+        for k in range(MAX_VOICES):
+            v = VOICE_OFF + k * VOICE_W
+            if (
+                block[v + V_ACTIVE] != 0.0
+                and int(block[v + V_INSTR]) == slot
+                and not _fading(block, v)
+            ):
+                count += 1
+        while count > SOUNDING_PER_INSTRUMENT:
+            v = _victim(block, slot)
+            if v < 0:
+                break
+            _fade(block, v)
+            count -= 1
+            total -= 1
+    while total > SOUNDING_MAX:
+        v = _victim(block, -1)
+        if v < 0:
+            break
+        _fade(block, v)
+        total -= 1
 
 
 @njit(**_JIT)
@@ -891,6 +1008,7 @@ def mix(block, out, inp, frames, now, dac):
             )
             if not blocked and next_at < clock + done + n:
                 n = max(1, int(math.ceil(next_at - clock - done)))
+        _budget(block)
         for j in range(n):
             block[SCRATCH_OFF + j] = 0.0
         for k in range(MAX_VOICES):
