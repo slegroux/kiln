@@ -183,14 +183,17 @@ __all__ = [
     "get_height",
     "get_key_pressed",
     "get_last_frame_time",
+    "get_level",
     "get_mouse_pressed",
     "get_mouse_x",
     "get_mouse_y",
     "get_previous_mouse_x",
     "get_previous_mouse_y",
     "get_rect_mode",
+    "get_spectrum",
     "get_style",
     "get_width",
+    "get_waveform",
     "get_window_size",
     "in_range",
     "is_power_of_two",
@@ -248,8 +251,10 @@ __all__ = [
 # (The TYPE_CHECKING import is for type checkers and the API reference only.)
 if TYPE_CHECKING:
     from kiln.sound import Instrument, SoundStream, Synth
+    from kiln.sound.analysis import get_level, get_spectrum, get_waveform
 
 _SOUND_NAMES = ("Instrument", "SoundStream", "Synth")
+_ANALYSIS_NAMES = ("get_level", "get_spectrum", "get_waveform")
 
 
 def __getattr__(name: str):
@@ -258,4 +263,8 @@ def __getattr__(name: str):
 
         sound = importlib.import_module("kiln.sound")
         return sound if name == "sound" else getattr(sound, name)
+    if name in _ANALYSIS_NAMES:
+        import importlib
+
+        return getattr(importlib.import_module("kiln.sound.analysis"), name)
     raise AttributeError(f"module 'kiln' has no attribute {name!r}")

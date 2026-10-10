@@ -190,3 +190,62 @@ def _spectrogram(x: np.ndarray, rate: int, height: int = 300, top_hz: float = 80
     rgb = np.array(_INK) + level[..., None] * (np.array(_EMBER) - np.array(_INK))
     image = PILImage.fromarray(rgb.astype(np.uint8), "RGB")
     return image.resize((1200, height), PILImage.Resampling.BILINEAR)
+
+
+# --- Sound and picture together ----------------------------------------------------
+#
+#     record_visual(MyApp(), frames=240)   # the animation and the sound it makes
+#
+# Renders the sketch once, 1/60 s of sound per frame, and saves media/<page>-<n>.gif
+# (every other frame) and the sound as in ``record_app``. Both are files beside the page.
+
+
+def record_visual(
+    app,
+    frames: int = 240,
+    size: tuple[int, int] = (480, 270),
+    fps: int = 60,
+    gif_fps: int = 30,
+    events=(),
+    view: str = "waveform",
+):
+    """Runs an App offscreen: shows its animation, then a player for the sound it made."""
+    pixels: list[np.ndarray] = []
+
+    def on_frame(frame):
+        pixels.append(frame)
+        wait(1 / fps)
+
+    _sound["clip"] = []
+    try:
+        render_frames(app, frames=frames, size=size, events=events, on_frame=on_frame)
+    finally:
+        clip, _sound["clip"] = _sound["clip"], None
+    name = f"{_sound['page']}-{_sound['count'] + 1}.gif"
+    _SOUND_MEDIA.mkdir(exist_ok=True)
+    images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels[:: fps // gif_fps]]
+    images[0].save(
+        _SOUND_MEDIA / name,
+        format="GIF",
+        save_all=True,
+        append_images=images[1:],
+        duration=1000 // gif_fps,
+        loop=0,
+        optimize=True,
+    )
+    display(HTML(f'<img src="media/{name}" width="{size[0]}" alt="animation of the sketch">'))
+    _show_sound(np.concatenate(clip) if clip else np.zeros((0, 1), np.float32), view)
+
+
+def save_frame(
+    app, name: str, frames: int = 1, size: tuple[int, int] = (960, 540), events=()
+) -> None:
+    """Runs an App (sound included) and shows its last frame as media/<name>.png, a file."""
+    pixels = render_frames(
+        _as_app(app), frames=frames, size=size, events=events, on_frame=lambda _: wait(1 / 60)
+    )
+    _SOUND_MEDIA.mkdir(exist_ok=True)
+    PILImage.fromarray(pixels, "RGBA").convert("RGB").save(
+        _SOUND_MEDIA / f"{name}.png", optimize=True
+    )
+    display(HTML(f'<img src="media/{name}.png" width="{size[0] // 2 + 200}" alt="{name}">'))

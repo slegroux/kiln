@@ -51,7 +51,11 @@ def _callback(inp, out, frames, time_info, flags, user):
     times = carray(time_info, (3,))
     n = int(frames)
     o = carray(out, (n * int(block[H_OUT_CH]),))
-    i = carray(inp, (n * int(block[H_IN_CH]),))
+    # PortAudio may pass a NULL input pointer: then the kernel sees an empty input.
+    n_in = n * int(block[H_IN_CH])
+    if carray(inp, (1,)).ctypes.data == 0:
+        n_in = 0
+    i = carray(inp, (n_in,))
     if flags & _PA_OUTPUT_UNDERFLOW:
         block[H_UNDERFLOWS] += 1.0
     mix(block, o, i, n, times[1], times[2])

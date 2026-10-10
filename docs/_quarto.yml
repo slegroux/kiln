@@ -4,6 +4,7 @@ project:
     - assets/brand/*.svg
     - tutorials/media/*.wav
     - tutorials/media/*.png
+    - tutorials/media/*.gif
   output-dir: _site
 
 metadata-files:
@@ -50,6 +51,8 @@ website:
             href: tutorials/performance.qmd
           - text: Sound
             href: tutorials/sound.qmd
+          - text: Audio-reactive visuals
+            href: tutorials/audio-reactive.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Coming from oF
@@ -256,3 +259,9 @@ quartodoc:
         - Instrument
         - Synth
         - SoundStream
+    - title: Analysis
+      desc: Reading the sound back, to drive visuals.
+      contents:
+        - get_spectrum
+        - get_level
+        - get_waveform
