@@ -535,13 +535,15 @@ def test_a_retrigger_at_another_velocity_does_not_click(synth):
     synth.note_on(220, 1.0)
     steady = mono(render(0.5))
     synth.note_off()
-    render(0.1)
+    before = mono(render(0.1))
     synth.note_on(220, 0.1)  # the same voice, re-attacking from its release at velocity 0.1
-    after = mono(render(0.1))
+    around = np.concatenate([before[-300:], mono(render(0.1))[:300]])
     calm = np.abs(np.diff(steady[12000:], 2)).max()
-    jump = np.abs(np.diff(after[:600], 2)).max()
+    jump = np.abs(np.diff(around, 2)).max()
     report("2nd difference: steady, around the retrigger", (calm, jump))
-    assert jump < 2 * calm
+    # A velocity step would spike it about 50x; the glided velocity and the 5 ms attack
+    # stay within a few times the steady tone's own curvature.
+    assert jump < 5 * calm
 
 
 def test_synth_ladder_self_oscillates_at_the_cutoff(synth):
