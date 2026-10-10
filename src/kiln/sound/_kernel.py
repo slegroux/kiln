@@ -14,7 +14,7 @@ Per buffer it:
    events due, allocating and stealing voices (``_drain_events``, protocol in
    ``_shared``), keeps the sounding voices within budget (``_budget`` and
    ``_admit``: ``SOUNDING_PER_INSTRUMENT`` each, ``SOUNDING_MAX`` analog voices'
-   worth in all; the quietest released voice fades out over ``FADE_S``, and new
+   worth in all; the quietest released voice, else the oldest held one, fades out, and new
    voices past ``SOUNDING_MAX + ADMIT_SLACK`` wait a buffer), then runs every
    active voice by its ``kind`` into the scratch mix bus;
 4. clips the bus to +-1 (NaN to 0), writes it to every output channel times the device
@@ -111,7 +111,7 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide
 
-State slots, from ``V_STATE`` (86 of the 120):
+State slots, from ``V_STATE`` (87 of the 120):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -140,7 +140,8 @@ State slots, from ``V_STATE`` (86 of the 120):
     |        | lfo_to_pwm, keytrack                                              |
     | 74..83 | this buffer's coefficients: glide, the six ADSR rates, drift, DC  |
     | 84     | the ``H_CALLS`` they were computed in                             |
-    | 85     | 0, or 1 + samples into the voice budget's fade-out (``FADE_S``)   |
+    | 85     | 0, or 1 + samples into the voice budget's fade-out                |
+    | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended.
@@ -296,8 +297,9 @@ S_SMOOTH = 58
 S_VOL = S_SMOOTH + 3  # the glided volume
 S_COEF = 74  # coefficients computed once per buffer (10 slots)
 S_COEF_CALL = 84  # the H_CALLS they were computed in
-S_FADE = 85  # 0, or 1 + samples into the voice budget's fade (FADE_S)
-S_END = 86
+S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
+S_FADE_N = 86  # that fade's length, samples
+S_END = 87
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -335,12 +337,15 @@ DC_HZ = 10.0
 # voice costs about 1/60 of an M3 Pro core (measured 56-74 voices per core on a quiet
 # machine, fewer under load), so 24 voices take about 40% of the audio thread's time,
 # leaving room for the voices that are fading out, the rest of the mix, a busy machine
-# and slower ones. Beyond the budget the quietest released voice (else the oldest held
-# one) fades out over FADE_S with a raised-cosine curve, which keeps a loud held note's
-# fade free of clicks. A new voice is admitted while the voices sounding, fresh ones
+# and slower ones. Beyond the budget the quietest released voice fades out over
+# FADE_RELEASED_S (a tail already decaying: the short fade keeps fading voices cheap
+# when a fast run of notes steals one every note), else the oldest held one over
+# FADE_S; both raised cosines, which keep even a loud held note's fade free of
+# clicks. A new voice is admitted while the voices sounding, fresh ones
 # included, stay within SOUNDING_MAX + ADMIT_SLACK; past that it waits one buffer, so a
 # burst of notes across many instruments cannot overrun a buffer.
 FADE_S = 0.005
+FADE_RELEASED_S = 0.002
 ADMIT_SLACK = 8
 # A released voice stops once it is this quiet, at full scale (-90 dBFS): the last
 # quarter of an exponential release is inaudible, but would still cost a voice.
@@ -435,7 +440,7 @@ def _render_analog(block, v, n, sr, k_glide):
     d_c = block[cf + 2]
     r_c = block[cf + 3]
     fade = block[s + S_FADE]  # 0, or 1 + samples into the budget's fade-out
-    fade_n = FADE_S * sr
+    fade_n = block[s + S_FADE_N]
     stopped = False
     fa_c = block[cf + 4]
     fd_c = block[cf + 5]
@@ -685,14 +690,18 @@ def _start(block, v, p):
 
 @njit(**_JIT)
 def _fade(block, v):
-    """Fades voice ``v`` out over ``FADE_S`` (the voice budget's way to stop it)."""
+    """Fades voice ``v`` out (the voice budget's way to stop it): over ``FADE_S`` while
+    it is held, ``FADE_RELEASED_S`` once released."""
+    seconds = FADE_S if block[v + V_GATE] > 0.0 else FADE_RELEASED_S
+    samples = max(seconds * block[H_SR], 1.0)
     block[v + V_GATE] = 0.0
     kind = int(block[v + V_KIND])
     if kind == KIND_ANALOG:
         if block[v + V_STATE + S_FADE] == 0.0:
             block[v + V_STATE + S_FADE] = 1.0
+            block[v + V_STATE + S_FADE_N] = samples
     elif _is_drum(kind):
-        drums.fade(block, v + V_STATE, FADE_S * block[H_SR])
+        drums.fade(block, v + V_STATE, samples)
     else:
         block[v + V_ACTIVE] = 0.0  # a kind without a fade stops
     block[H_BUDGET_FADES] += 1.0

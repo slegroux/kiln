@@ -464,7 +464,7 @@ notes, and a note that starts and stops in the same frame still sounds.
 Kiln also keeps the whole sound within a budget, so it never stutters: at most 16
 notes sound per instrument (held ones and fading tails together, so `polyphony` goes
 up to 16) and 24 across all of them. Beyond that, the quietest fading tail, or else
-the oldest held note, fades out over 5 ms, and a pile of new notes in one frame waits
+the oldest held note, fades out within 5 ms, and a pile of new notes in one frame waits
 a few milliseconds for room. In practice you only meet it with very long releases.
 
 ```{python}

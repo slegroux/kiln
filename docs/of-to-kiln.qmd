@@ -857,7 +857,7 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   stops within one frame still sounds for one audio buffer.
 - **A fixed voice budget.** At most 16 voices sound per instrument and 24 synth
   voices' worth in all (a drum hit costs a fraction of one); past that the quietest
-  release tail, else the oldest held note, fades out over 5 ms, and a burst of new
+  release tail, else the oldest held note, fades out within 5 ms, and a burst of new
   notes waits a buffer for room. Fixed rather than CPU-adaptive, so a sketch sounds the
   same offline, live and on another machine.
 - **The stream reopens itself.** If the output device goes away, Kiln reopens the
