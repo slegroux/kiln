@@ -195,7 +195,8 @@ def test_vbo_matches_mesh():
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "filename", ["05_image_loader.py", "06_fbo_trails.py", "07_shader.py", "08_vbo.py"]
+    "filename",
+    ["05_image_loader.py", "06_fbo_trails.py", "07_shader.py", "08_vbo.py", "14_drums.py"],
 )
 def test_example_runs_120_frames_and_exits(filename):
     result = subprocess.run(
@@ -240,3 +241,35 @@ def test_synth_mouse_plays_pitch_and_cutoff():
     assert np.sqrt(np.mean(held**2)) > 0.02  # a default note at volume 0.5 peaks near -20 dBFS
     render(0.3)
     assert np.abs(render(0.1)[:, 0]).max() < 1e-4
+
+
+def test_drums_example_plays_its_pattern_and_lights_the_picture():
+    from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
+
+    module = load("14_drums.py")
+    app = module.DrumsExample()
+    # A click on the snare row's first cell turns a hit on there.
+    row = [name for name, *_ in module.TRACKS].index("snare")
+    x = module.GRID_X + module.CELL / 2
+    y = module.GRID_Y + row * (module.CELL + module.GAP) + module.CELL / 2
+    events = [(0, MouseMove(x, y)), (1, MousePress(x=x, y=y)), (2, MouseRelease())]
+    audio = []
+    kicks = []
+
+    def on_frame(_pixels):
+        audio.append(render(1 / 60)[:, 0])
+        kicks.append(app.kick)
+
+    frames = 120  # 2 s at 60 fps: 16 steps a bar at 122 BPM is 1.97 s
+    pixels = render_frames(app, frames=frames, size=(1024, 600), events=events, on_frame=on_frame)
+    assert not_blank(pixels)
+    assert app.grid[row][0] == 1
+    steps = app.next_step
+    assert steps == int(app.clock / app.step_s) + 1  # every step so far, none skipped
+    assert steps >= 16
+    for track in (0, 1):  # kick and clap: one hit per step of their pattern played
+        assert app.hits[track] == sum(1 for k in range(steps) if app.grid[track][k % 16])
+    assert app.hits[row] >= 1
+    sound = np.concatenate(audio)
+    assert np.sqrt(np.mean(sound**2)) > 0.01
+    assert max(kicks) > 0.8  # the ring pumped
