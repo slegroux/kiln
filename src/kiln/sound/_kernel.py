@@ -46,7 +46,9 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
 
 - Oscillators: PolyBLEP saw and pulse (PWM), PolyBLAMP triangle, sine; osc2
   ``detune`` cents above osc1; a square sub-oscillator an octave below osc1;
-  white or pink noise. Each oscillator drifts on its own within ``drift`` cents.
+  white or pink noise. Each oscillator drifts on its own within ``drift`` cents,
+  and none goes above ``0.45 * sr`` (so two oscillators pushed past the audio
+  band meet there instead of beating through the saturating filter).
 - The oscillators run at four times the sample rate, the drive, filter and VCA
   at twice, and two polyphase half-bands (``halfband_down``) bring it back:
   the oscillators' residual aliases and the harmonics of the saturating
@@ -298,6 +300,7 @@ def _render_analog(block, v, n, sr, k_glide):
     s = v + V_STATE
     sr2 = 2.0 * sr
     sr4 = 4.0 * sr
+    osc_max = 0.45 * sr  # oscillators stop below Nyquist: nothing ultrasonic to beat
     gate = block[v + V_GATE]
     velocity = block[v + V_VELOCITY]
     t_logf = math.log2(max(block[v + V_FREQ], 1e-3))
@@ -407,8 +410,8 @@ def _render_analog(block, v, n, sr, k_glide):
             noise = osc.pink(block, s + S_PINK, noise)
 
         pitch = logf + (pea * fenv + lp * mod) / 12.0
-        dt1 = min(2.0 ** (pitch + drift_c * d1) / sr4, 0.45)
-        dt2 = min(2.0 ** (pitch + det / 1200.0 + drift_c * d2) / sr4, 0.45)
+        dt1 = min(2.0 ** (pitch + drift_c * d1), osc_max) / sr4
+        dt2 = min(2.0 ** (pitch + det / 1200.0 + drift_c * d2), osc_max) / sr4
         dts = 0.5 * dt1
         width = min(max(pw + lw * mod, 0.02), 0.98)
         fc = cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
