@@ -72,8 +72,8 @@ show(draw, size=(620, 300))
 
 | Tutorial | What you'll learn |
 |---|---|
-| [Shapes](shapes.qmd) | Circles, ellipses, rectangles, rounded corners, lines and triangles; fill versus outline. |
-| [Color](color.qmd) | `kiln.Color`, HSB, hex, named colours and gradients. |
+| [Shapes](shapes.qmd) | Circles, ellipses, rectangles, rounded corners, lines and triangles; fill, outline, and fill and stroke in two colours. |
+| [Color](color.qmd) | `kiln.Color`, HSB, hex, named colours, gradients, and a stroke colour of its own. |
 | [Transforms](transforms.qmd) | Translate, rotate and scale; `push_matrix` and `push_style`; orbits and fractal trees. |
 | [Custom shapes](custom-shapes.qmd) | Polygons, stars, holes, curves and beziers with `begin_shape`. |
 | [Images](images.qmd) | Load pictures and draw them scaled, tinted, see-through and as sprites. |
@@ -87,4 +87,4 @@ show(draw, size=(620, 300))
 | [Noise and randomness](noise-and-randomness.qmd) | Random scatter, simplex noise fields and animated flow. |
 | [Interaction](interaction.qmd) | Mouse, keyboard, scrolling and dropped files, shown with scripted input. |
 | [Text](text.qmd) | Bitmap strings, highlights, an FPS counter and text on a circle. |
-| [Performance](performance.qmd) | Why Kiln is fast, and the bulk numpy API for hundreds of thousands of shapes. |
+| [Performance](performance.qmd) | Why Kiln is fast, the bulk numpy API for hundreds of thousands of shapes, and a stress scene that pushes it to the limit. |
