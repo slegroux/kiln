@@ -393,6 +393,13 @@ old data (as in oF's immediate mode), and then writes into a buffer the GPU may 
 reading. On macOS that stalls for about a tenth of a millisecond per update, so batch such
 edits into one call.
 
+Two details match `Mesh`. A texture bound while you draw a Vbo that has no `tex_coords` is
+sampled at its top-left texel everywhere, just as for a Mesh without them, so give the Vbo
+texture coordinates to see the picture. And `Vbo(mesh, vertices=...)` lets a keyword replace
+that array of the mesh while the mesh's other arrays and its mode are kept. An invalid `mode`
+(`vbo.draw(mode=99)`, `vbo.mode = 99`) raises `ValueError` at once, and `first`, `count` and
+`offset` must be integers.
+
 ## Try this
 
 Draw the plate onto a ribbon: give a triangle strip texture coordinates that run along the
