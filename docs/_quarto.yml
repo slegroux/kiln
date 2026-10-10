@@ -8,7 +8,7 @@ metadata-files:
   - _sidebar.yml
 
 website:
-  title: "Kiln, by Sisyphe"
+  title: "Kiln"
   bread-crumbs: false
   open-graph:
     image: assets/logo/social-card.png
