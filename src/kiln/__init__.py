@@ -85,6 +85,7 @@ from kiln.graphics import (
     vertices,
 )
 from kiln.graphics.image import Image
+from kiln.graphics.shader import Shader, ShaderError
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.texture import Texture, TextureFormat
 from kiln.math import (
@@ -138,6 +139,8 @@ __all__ = [
     "MouseEvent",
     "PolyWindingMode",
     "RectMode",
+    "Shader",
+    "ShaderError",
     "Style",
     "Texture",
     "TextureFormat",

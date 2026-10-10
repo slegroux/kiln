@@ -153,5 +153,9 @@ website:
       - reference/Texture.qmd
       - reference/TextureFormat.qmd
       section: Images and textures
+    - contents:
+      - reference/Shader.qmd
+      - reference/ShaderError.qmd
+      section: Shaders
     id: reference
   - id: dummy-sidebar

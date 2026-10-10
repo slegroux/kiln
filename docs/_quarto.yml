@@ -32,6 +32,8 @@ website:
             href: tutorials/shapes.qmd
           - text: Images
             href: tutorials/images.qmd
+          - text: Shaders
+            href: tutorials/shaders.qmd
           - text: Color
             href: tutorials/color.qmd
           - text: Transforms
@@ -254,3 +256,8 @@ quartodoc:
         - Image
         - Texture
         - TextureFormat
+    - title: Shaders
+      desc: Materials, your own GLSL colour for anything Kiln draws.
+      contents:
+        - Shader
+        - ShaderError
