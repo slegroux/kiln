@@ -3,7 +3,9 @@
 import gc
 import tracemalloc
 
+import glfw
 import numpy as np
+import pytest
 
 import kiln
 from kiln import _state
@@ -123,3 +125,171 @@ def test_an_oversized_target_shrinks_later_and_keeps_the_picture(monkeypatch):
     assert tuple(pixels[10, 10, :3]) == (255, 0, 0)
     assert tuple(pixels[25, 30, :3]) == (0, 0, 80)
     assert np.array_equal(pixels.shape, (30, 40, 4))
+
+
+def scene():
+    """Draws with the mesh, SDF, alpha-clear and blend pipelines, in an 80 x 60 frame."""
+    kiln.background(10, 20, 30)
+    kiln.set_color(255, 0, 0)
+    kiln.draw_circle(20, 20, 12)
+    kiln.no_fill()
+    kiln.set_line_width(3)
+    kiln.set_color(0, 255, 0)
+    kiln.begin_shape()
+    for p in [(5, 40), (30, 58), (45, 42), (60, 58)]:
+        kiln.vertex(*p)
+    kiln.end_shape(False)
+    kiln.fill()
+    kiln.set_color(0, 0, 255, 200)
+    kiln.begin_shape()
+    for p in [(50, 35), (75, 35), (62, 55)]:
+        kiln.vertex(*p)
+    kiln.end_shape(True)
+    kiln.enable_alpha_blending()
+    kiln.clear_alpha()
+
+
+class Scene(kiln.App):
+    """Resizes on the frames in ``plan`` ({frame: (size, pixel_size)}), then draws the scene."""
+
+    def __init__(self, plan):
+        self.plan = plan
+
+    def update(self):
+        step = self.plan.get(kiln.get_frame_num())
+        if step:
+            _state.renderer.resize(*step)
+
+    def draw(self):
+        scene()
+
+
+def run_scene(init, plan, frames, ratio=1.0, on_present=None):
+    """Runs the scene in a hidden window; returns the frames read back."""
+    out = []
+    window = GlfwWindow(*init, visible=False, vsync=False, pixel_ratio=ratio)
+    try:
+        if on_present:
+            on_present(window)
+        window.loop(Scene(plan), frames=frames, on_frame=out.append)
+    finally:
+        window.close()
+    return out
+
+
+class Offscreen:
+    """Stands in for the target: a blit to the screen lands in ``dest`` instead."""
+
+    def __init__(self, target, dest):
+        self._target, self._dest = target, dest
+
+    def __getattr__(self, name):
+        return getattr(self._target, name)
+
+    def blit(self, *args, **kwargs):
+        return self._target.blit(self._dest, *args, **kwargs)
+
+
+@pytest.mark.parametrize("ratio", [1.0, 2.0])
+def test_present_shows_the_frame_not_the_oversized_target(ratio):
+    """What present() blits to the screen equals read_pixels, after a grow then a shrink.
+
+    zengl has no way to read the default framebuffer, so the target is wrapped
+    to send the blit that present() issues into an offscreen image of the frame's
+    size instead. The blit's crop and size arguments are unchanged, so this
+    checks the same arithmetic that reaches the window. Without the crop, a
+    frame smaller than the target is stretched from the whole target.
+    """
+    f = int(ratio)
+    plan = {
+        1: ((500, 400), (500 * f, 400 * f)),
+        2: ((80, 60), (80 * f, 60 * f)),
+    }
+    shown = []
+
+    def hook(window):
+        renderer = window.renderer
+        original = renderer.present
+
+        def present(_framebuffer_size):
+            w, h = renderer.pixel_size
+            dest = window.ctx.image((w, h), "rgba8unorm")
+            real = renderer.target
+            renderer.target = Offscreen(real, dest)
+            try:
+                original((w, h))  # a framebuffer the size of the frame
+            finally:
+                renderer.target = real
+            shown.append(np.frombuffer(dest.read(), np.uint8).reshape(h, w, 4)[::-1].copy())
+
+        renderer.present = present
+
+    read = run_scene((80, 60), plan, 3, ratio, on_present=hook)
+    assert read[2].shape == (60 * f, 80 * f, 4)  # a shrink, inside the grown target
+    assert len(shown) == 3
+    for on_screen, pixels in zip(shown, read, strict=True):
+        assert np.array_equal(on_screen, pixels)
+
+
+@pytest.mark.parametrize("ratio", [1.0, 2.0])
+def test_shapes_and_alpha_clear_render_as_in_a_fresh_window_after_a_shrink(ratio):
+    f = int(ratio)
+    fresh = run_scene((80, 60), {}, 1, ratio)[0]
+    plan = {
+        1: ((80, 60), (80 * f, 60 * f)),  # shrink in place
+        2: ((500, 400), (500 * f, 400 * f)),
+        3: ((80, 60), (80 * f, 60 * f)),
+    }
+    frames = run_scene((200, 160), plan, 4, ratio)
+    for pixels in (frames[1], frames[3]):
+        assert pixels.shape == fresh.shape
+        assert np.abs(pixels.astype(int) - fresh).max() <= 1
+
+
+def test_clear_alpha_stays_inside_the_frame_after_a_shrink():
+    class Clear(kiln.App):
+        def update(self):
+            if kiln.get_frame_num() == 0:
+                _state.renderer.resize((60, 40), (60, 40))
+
+        def draw(self):
+            kiln.clear(10, 20, 30, 0)  # alpha 0 over the whole target
+            kiln.clear_alpha()
+
+    window = GlfwWindow(300, 200, visible=False, vsync=False, pixel_ratio=1.0)
+    try:
+        window.loop(Clear(), frames=1)
+        r = window.renderer
+        tw, th = r.target.size
+        full = np.frombuffer(r.target.read(), np.uint8).reshape(th, tw, 4)
+        assert full[:40, :60, 3].min() == 255
+        assert full[40:, :, 3].max() == 0 and full[:, 60:, 3].max() == 0
+    finally:
+        window.close()
+
+
+def test_several_window_size_events_in_one_frame_resize_once(monkeypatch):
+    sizes = []
+
+    class Watch(kiln.App):
+        def window_resized(self, w, h):
+            sizes.append((w, h))
+
+    window = GlfwWindow(100, 80, visible=False, vsync=False, pixel_ratio=1.0)
+    try:
+        resizes = []
+        original = window.renderer.resize
+        monkeypatch.setattr(
+            window.renderer, "resize", lambda *a: (resizes.append(a), original(*a))[1]
+        )
+        for w, h in [(110, 90), (130, 100), (150, 120), (140, 110)]:
+            glfw.set_window_size(window._handle, w, h)
+            glfw.poll_events()
+            window._on_window_size(window._handle, w, h)  # in case GLFW defers the event
+            window._on_resize(window._handle, w, h)
+        assert resizes == [] and sizes == []  # the callbacks only note the change
+        window.loop(Watch(), frames=1)
+        assert len(resizes) == 1
+        assert sizes == [(140, 110)]
+    finally:
+        window.close()

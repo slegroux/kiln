@@ -58,6 +58,7 @@ winding rules, a star that follows the mouse, a spiral, a Catmull-Rom curve with
 draggable points, a bezier, holes and constructive-solid-geometry-style
 contours. Source: [`examples/02_polygon.py`](https://github.com/slegroux/kiln/blob/main/examples/02_polygon.py).
 Here the mouse sits over the star and one curve point has been dragged.
+The picture was rendered with a fixed 60 fps clock, so it is reproducible.
 
 ```{python}
 #| echo: false
