@@ -11,9 +11,10 @@ buffer swap); "build" is the time spent inside the drawing calls.
 same-texture sprites and 4,096 instances with all 12 floats of each rewritten
 every frame must each take at most 16.7 ms per frame (median), and the same 10k
 draw_circle filled and stroked (set_stroke_color) at most twice as long as
-filled only. The Fbo, material, Vbo and two-texture scenarios are reported but
-not gated. Run it on a quiet machine: the header warns when the load average is
-above 2.
+filled only. The 200k bulk circles with a stroke are reported next to the
+unstroked ones with their ratio, not gated. The Fbo, material, Vbo and
+two-texture scenarios are reported but not gated. Run it on a quiet machine:
+the header warns when the load average is above 2.
 """
 
 import argparse
@@ -41,12 +42,13 @@ class Scenario:
     """A named drawing workload. ``prepare`` builds the data once, outside the timing.
 
     ``gate`` gates its median frame at GATE_MS; ``relative_to`` (a scenario
-    name) gates it at RATIO_GATE times that scenario's instead.
+    name) gates it at RATIO_GATE times that scenario's instead, or, with
+    ``report_only``, just reports the ratio.
     """
 
-    def __init__(self, name, prepare, gate=False, relative_to=None):
+    def __init__(self, name, prepare, gate=False, relative_to=None, report_only=False):
         self.name, self.prepare, self.gate = name, prepare, gate
-        self.relative_to = relative_to
+        self.relative_to, self.report_only = relative_to, report_only
 
 
 def circles_loop(n):
@@ -141,6 +143,23 @@ def circles_bulk(n):
             kiln.draw_circles(xy, radius, (255, 160, 60))
 
         return draw
+
+    return prepare
+
+
+def stroked_circles_bulk(n):
+    """``circles_bulk``'s circles, filled and outlined in a stroke colour."""
+    filled = circles_bulk(n)
+
+    def prepare():
+        draw = filled()
+
+        def stroked():
+            kiln.set_stroke_color(40, 20, 10)
+            draw()
+            kiln.no_stroke()
+
+        return stroked
 
     return prepare
 
@@ -356,6 +375,12 @@ SCENARIOS = [
     Scenario("10k draw_circles (bulk)", circles_bulk(10_000)),
     Scenario("100k draw_circles (bulk)", circles_bulk(100_000)),
     Scenario("200k draw_circles (bulk)", circles_bulk(200_000), gate=True),
+    Scenario(
+        "200k draw_circles (bulk) + stroke",
+        stroked_circles_bulk(200_000),
+        relative_to="200k draw_circles (bulk)",
+        report_only=True,
+    ),
     Scenario("500 alternating SDF/mesh segments", segments(500)),
     Scenario("10k same-texture sprites", sprites(10_000, 1), gate=True),
     Scenario("1k sprites alternating 2 textures", sprites(1_000, 2)),
@@ -419,31 +444,38 @@ def main():
         )
     print(f"{args.frames} timed frames after {args.warmup} warm-up frames each\n")
 
-    results = []
     header = f"{'scenario':<40} {'frame med':>10} {'frame p90':>10} {'build med':>10}  gate"
     print(header)
     print("-" * len(header))
+    results, by_name, notes = [], {}, []
     for scenario in SCENARIOS:
         r = run_scenario(scenario, args.frames, args.warmup)
         results.append(r)
+        by_name[r["name"]] = r
+        if scenario.relative_to is not None:  # its reference always comes first
+            reference = by_name[scenario.relative_to]
+            r["ratio"] = r["frame_median_ms"] / reference["frame_median_ms"]
+            build = r["build_median_ms"] / reference["build_median_ms"]
+            if scenario.report_only:
+                verdict = "reported, not gated"
+            else:
+                r["gate"] = True
+                r["pass"] = bool(r["ratio"] <= RATIO_GATE)
+                verdict = f"gate <= {RATIO_GATE}x: {'PASS' if r['pass'] else 'FAIL'}"
+            notes.append(
+                f"{r['name']}: frame {r['ratio']:.2f}x {scenario.relative_to} ({verdict}); "
+                f"build {build:.2f}x"
+            )
         gate = "" if r["pass"] is None else ("PASS" if r["pass"] else "FAIL")
+        if "ratio" in r:
+            gate = f"{r['ratio']:.2f}x {gate}".strip()
         print(
             f"{r['name']:<40} {r['frame_median_ms']:>8.2f}ms {r['frame_p90_ms']:>8.2f}ms"
             f" {r['build_median_ms']:>8.2f}ms  {gate}"
         )
-
-    by_name = {r["name"]: r for r in results}
-    for scenario, r in zip(SCENARIOS, results, strict=True):
-        if scenario.relative_to is not None:
-            reference = by_name[scenario.relative_to]
-            r["ratio"] = r["frame_median_ms"] / reference["frame_median_ms"]
-            r["gate"] = True
-            r["pass"] = bool(r["ratio"] <= RATIO_GATE)
-            build = r["build_median_ms"] / reference["build_median_ms"]
-            print(
-                f"{r['name']}: frame {r['ratio']:.2f}x {scenario.relative_to} "
-                f"(gate <= {RATIO_GATE}x): {'PASS' if r['pass'] else 'FAIL'}; build {build:.2f}x"
-            )
+    print()
+    for note in notes:
+        print(note)
 
     failed = [r["name"] for r in results if r["pass"] is False]
     print(

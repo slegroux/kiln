@@ -6,7 +6,8 @@ the current segment with one call, so n shapes cost a few vectorised operations
 instead of n Python calls. Fill, stroke, colour, rect mode, blend mode and the
 current matrix are read once, exactly as the single-shape functions read them.
 With a stroke colour set, a filled shape's stroke record follows its fill
-record, as the single-shape functions append them.
+record, as the single-shape functions append them. That second record per
+shape makes a stroked bulk call build about 4x slower than an unstroked one.
 """
 
 import numpy as np
@@ -135,6 +136,9 @@ def draw_circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = Non
     Fill, stroke colour, line width, blend mode and the current matrix apply
     as for ``draw_circle``.
 
+    With a stroke colour set, each filled shape adds a second record, so the
+    call builds about 4x slower than without a stroke.
+
     Args:
         xy: Centres, an array of shape (n, 2).
         radius: One radius for all circles, or an array of shape (n,) or
@@ -165,6 +169,9 @@ def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None
     Identical to calling ``draw_ellipse`` for each row, in order. Ellipses are
     always centred on their point, whatever the rect mode.
 
+    With a stroke colour set, each filled shape adds a second record, so the
+    call builds about 4x slower than without a stroke.
+
     Args:
         xy: Centres, an array of shape (n, 2).
         size: Full width and height: one number for circles, an array of shape
@@ -194,6 +201,9 @@ def draw_rectangles(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = No
 
     Identical to calling ``draw_rectangle`` for each row, in order. ``xy`` is
     each top-left corner, or each centre after ``set_rect_mode(RectMode.CENTER)``.
+
+    With a stroke colour set, each filled shape adds a second record, so the
+    call builds about 4x slower than without a stroke.
 
     Args:
         xy: Corners or centres, an array of shape (n, 2).

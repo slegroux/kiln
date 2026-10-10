@@ -508,6 +508,13 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   *Why:* a filled shape with an edge is one of the most common things a sketch draws, and
   two calls with two `set_color`s around them was the only way. With no stroke colour set
   (the default, and after `no_stroke()`) every shape draws exactly as in oF.
+  `set_stroke_color(None)` is `no_stroke()`. Under a material, `shade()` runs once for the
+  fill and once for the stroke, with `m.color` set to each colour in turn, so a stroked
+  shape costs two material passes.
+- **A stroke adds a second record per shape,** so a stroked bulk call (`draw_circles` and
+  its siblings) builds about 4x slower than the same call without a stroke. *Why:* each
+  filled shape is a fill record and a stroke record, as in the single-shape calls; the
+  bulk path already copies them with numpy, so there is no cheaper form.
 - **`no_fill()` with `no_stroke()` outlines in the `set_color` colour**, as oF's `ofNoFill`
   does, where Processing draws nothing. *Why:* `no_stroke()` means "back to oF's one
   colour", so oF sketches behave as before.

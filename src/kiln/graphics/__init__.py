@@ -147,7 +147,10 @@ def no_fill() -> None:
 
 
 def set_stroke_color(
-    r: float | Iterable[float], g: float | None = None, b: float | None = None, a: float = 255
+    r: float | Iterable[float] | None,
+    g: float | None = None,
+    b: float | None = None,
+    a: float = 255,
 ) -> None:
     """Outlines subsequent shapes in this colour, on top of their fill.
 
@@ -161,16 +164,24 @@ def set_stroke_color(
     in Processing and SVG. ``no_stroke`` goes back to oF's one colour. Text,
     images, meshes and Vbos keep the ``set_color`` colour. Accepts the same
     forms as ``set_color``; channel values are not clamped.
+    ``set_stroke_color(None)`` is ``no_stroke()``.
+
+    Under a material, ``shade()`` runs once for the fill and once for the
+    stroke, with ``m.color`` set to each colour in turn, so a stroked shape
+    costs two material passes.
 
     Args:
         r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted, or
-            an iterable (r, g, b[, a]).
+            an iterable (r, g, b[, a]), or None for ``no_stroke()``.
         g: Green, or the alpha of ``set_stroke_color(gray, alpha)`` or
             ``set_stroke_color(color, alpha)``.
         b: Blue.
         a: Alpha, used with ``set_stroke_color(gray)`` and
             ``set_stroke_color(r, g, b, a)``.
     """
+    if r is None:
+        no_stroke()
+        return
     c = (r, g, b, a) if b is not None else _color255(r, g, a)
     style = _state.renderer.style
     style.stroke_color = c
@@ -214,6 +225,8 @@ def _stroked(r, s, kind, g0, g1, g2, g3, g4, g5, g6, g7) -> None:
     inst = r.instances
     if s.fill:
         inst.extend((*r.matrix, g0, g1, g2, g3, g4, g5, g6, g7, *s._rgba, kind, STROKE_FILL))
+        # The fill record is the last 20 floats: nothing may append or flush
+        # between the two extends.
         inst.extend(inst[-20:-6])
         inst.extend((*s._stroke_rgba, kind, s.line_width))
     else:

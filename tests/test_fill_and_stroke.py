@@ -153,13 +153,22 @@ def write_baseline():
     np.savez_compressed(BASELINE, **data)
 
 
+def assert_pixels_close(pixels, expected):
+    """Pixels within 2 levels: they come from this machine's GPU (rasterisation and
+    blending differ slightly between drivers). The records and mesh arrays, compared
+    exactly, are the portable guarantee that nothing changed."""
+    assert pixels.shape == expected.shape
+    diff = np.abs(pixels.astype(np.int16) - expected.astype(np.int16))
+    assert diff.max() <= 2
+
+
 @pytest.mark.parametrize("ratio", [1, 2])
 def test_no_stroke_color_is_identical_to_the_base_commit(ratio):
     base = np.load(BASELINE)
     pixels, records, mesh = capture(baseline_scene, BASELINE_SIZE, pixel_ratio=ratio)
     assert np.array_equal(records, base[f"records_{ratio}"])
     assert np.array_equal(mesh, base[f"mesh_{ratio}"])
-    assert np.array_equal(pixels, base[f"pixels_{ratio}"])
+    assert_pixels_close(pixels, base[f"pixels_{ratio}"])
 
 
 def test_no_stroke_after_a_stroke_color_is_identical_to_the_base_commit():
@@ -172,7 +181,7 @@ def test_no_stroke_after_a_stroke_color_is_identical_to_the_base_commit():
     pixels, records, mesh = capture(scene, BASELINE_SIZE)
     assert np.array_equal(records, base["records_1"])
     assert np.array_equal(mesh, base["mesh_1"])
-    assert np.array_equal(pixels, base["pixels_1"])
+    assert_pixels_close(pixels, base["pixels_1"])
 
 
 # --- helpers -----------------------------------------------------------------------
@@ -256,6 +265,21 @@ def test_no_stroke_goes_back_to_one_color():
     d = distances(img, 100, 64)
     assert_color(img[..., :3][(d >= 18.5) & (d <= 21.5)], RED, "outline")
     assert_color(img[..., :3][d <= 17.5], (0, 0, 0), "outline only")
+
+
+def test_set_stroke_color_none_is_no_stroke():
+    def draw():
+        fill_and_stroke()
+        kiln.set_stroke_color(None)
+        seen.append(kiln.get_style().stroke_color)
+        kiln.draw_circle(64, 64, 30)
+
+    seen = []
+    img = render(draw)
+    assert seen == [None]
+    d = distances(img, 64, 64)
+    assert_color(img[..., :3][d <= 29.5], RED, "fill")
+    assert_color(img[..., :3][(d >= 30.5) & (d <= 40)], (0, 0, 0), "no ring")
 
 
 def test_get_style_reports_the_stroke_color():
