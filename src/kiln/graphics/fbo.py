@@ -271,8 +271,7 @@ class Fbo:
         size, zformat, _, levels = slot.key
         slot.sampler = dict(sampler)
         slot.key = (size, zformat, tuple(sorted(sampler.items())), levels)
-        k = slot._key
-        self._renderer.pipelines.release_where(lambda key: key[3] == k)
+        self._renderer.pipelines.release_sampling(slot._key)
 
     def is_allocated(self) -> bool:
         """Returns whether the Fbo can be drawn into. Equivalent to ofFbo::isAllocated.

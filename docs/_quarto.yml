@@ -274,6 +274,11 @@ quartodoc:
       contents:
         - Mesh
         - PrimitiveMode
+    - title: Vbos
+      desc: Geometry kept on the GPU and drawn many times without re-uploading.
+      contents:
+        - Vbo
+        - BufferUsage
     - title: Shaders
       desc: Materials, your own GLSL colour for anything Kiln draws.
       contents:

@@ -400,6 +400,20 @@ Kiln name in full; it is generated from the docstrings.
 | `ofMesh::draw` | `kiln.Mesh.draw` | Always filled; `no_fill()` does not make it a wireframe. |
 | `ofMesh::drawWireframe` | `kiln.Mesh.draw_wireframe` | Strokes each triangle edge once, `set_line_width` points wide. |
 
+### Vbos
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofVbo` | `kiln.Vbo` | `Vbo(mesh)` or `Vbo(vertices=, colors=, tex_coords=, indices=, mode=)` fills it from numpy in one call; the oF setters below also work. |
+| `ofVbo::setMesh` | `kiln.Vbo.set_mesh` | Copies the mesh's data and mode; the usage argument is optional. |
+| `ofVbo::setVertexData`, `setColorData`, `setTexCoordData`, `setIndexData` | `kiln.Vbo.set_vertex_data`, `kiln.Vbo.set_color_data`, `kiln.Vbo.set_tex_coord_data`, `kiln.Vbo.set_index_data` | Take numpy arrays (no pointer and count) and replace one attribute, whatever its new size. |
+| `ofVbo::updateVertexData`, `updateColorData`, `updateTexCoordData`, `updateIndexData` | `kiln.Vbo.update_vertex_data`, `kiln.Vbo.update_color_data`, `kiln.Vbo.update_tex_coord_data`, `kiln.Vbo.update_index_data` | Upload only the range given: `update_vertex_data(data, offset)`, `offset` in vertices (indices). |
+| `ofVbo::draw` | `kiln.Vbo.draw` | `draw(mode=None, first=0, count=None)`; the mode defaults to the Vbo's own. Draws the indices when there are any (see Behaviour differences). |
+| `ofVbo::drawElements` | `kiln.Vbo.draw_elements` | `draw_elements(mode=None, count=None, offset=0)`. |
+| `ofVbo::getNumVertices`, `getNumIndices`, `getUsingColors`, `getUsingTexCoords`, `getUsingIndices` | `kiln.Vbo.get_num_vertices`, `kiln.Vbo.get_num_indices`, `kiln.Vbo.has_colors`, `kiln.Vbo.has_tex_coords`, `kiln.Vbo.has_indices` | |
+| `ofVbo::clear` | `kiln.Vbo.release` | Frees the buffers to a pool. Also on garbage collection. |
+| `GL_STATIC_DRAW`, `GL_DYNAMIC_DRAW`, `GL_STREAM_DRAW` | `kiln.BufferUsage` | `STATIC`, `DYNAMIC`, `STREAM`, with GL's values. A hint; Apple's drivers ignore it. |
+
 ### Shaders
 
 Kiln's shaders are *materials*: one GLSL function, `vec4 shade(Material m)`, that colours
@@ -569,6 +583,35 @@ uses that.
   keep their width and size under any transform. Coloured line modes have no mitred
   joins, and `POINTS` are round dots as wide as `set_line_width` (oF's `glPointSize`).
 
+### Vbos
+
+- **A Vbo draws like the Mesh it came from**: vertex colours times the current colour, the
+  bound texture with normalised coordinates, any blend mode, inside Fbos and under Shader
+  materials. The matrix is applied by the GPU at each draw, so one Vbo is drawn many times
+  with different transforms, colours and textures, and no vertex data moves.
+- **`draw` follows the indices.** oF's `draw(mode, first, total)` always reads vertices and
+  `drawElements` reads indices. In Kiln `draw` reads the indices when the Vbo has any (so
+  `Vbo(mesh).draw()` does what `mesh.draw()` does), and `draw_elements` is there for the
+  explicit form.
+- **Constructor from numpy and a remembered mode.** `Vbo(vertices=..., colors=...,
+  indices=..., mode=...)` replaces the call-per-attribute setup, and `draw()` needs no mode
+  argument. The oF setters are kept for ports.
+- **Lines are one pixel wide and points are squares.** The GPU draws only hairlines and
+  square points, which is what `LINES`, `LINE_STRIP`, `LINE_LOOP` and `POINTS` give a Vbo
+  (the points `set_line_width` pixels across). `Mesh` strokes real, constant-width lines and
+  draws round dots; use it when width matters. Triangle edges are not anti-aliased, as for
+  `Mesh`.
+- **Vertex colours are stored as 8 bits** per channel: values are rounded and clamped to
+  0-255 when the Vbo is filled, as a `Mesh` clamps them when it is drawn.
+- **Updating mid-frame renders first.** `update_*_data` on a Vbo already drawn this frame
+  renders the frame so far, so those draws keep the old data (oF's immediate mode), then
+  writes into a buffer the GPU may still read. On macOS that costs about 0.1 ms. Update at
+  the top of the frame (in `update`) and it costs only the upload. `Vbo.uploads` and
+  `Vbo.uploaded_bytes` count the writes: drawing never adds to them.
+- **Dropped Vbos are cheap.** Released or garbage-collected Vbos give their buffers, and
+  the pipelines built for them, to the next Vbo of a similar size, so creating Vbos every
+  frame does not leak or recompile anything.
+
 ### Text
 
 - **The bitmap font is 8x8, not oF's 8x13.** Kiln uses the public-domain font8x8 glyphs, so
@@ -682,7 +725,7 @@ Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 
 - `ofTrueTypeFont` (text uses the bitmap font only)
 - `ofShader` whole programs with a vertex shader (materials work)
-- `ofVbo` and `ofPolyline`
+- `ofPolyline`, and `ofVbo`'s custom attributes and instanced drawing (`setAttributeData`, `drawInstanced`)
 - 3D drawing, cameras and lights
 - Sound, video, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)

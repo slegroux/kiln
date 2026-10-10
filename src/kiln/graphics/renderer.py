@@ -154,6 +154,30 @@ Untextured TMESH segments sample a 1x1 white image. The colour interpolates
 across the triangle (the MESH batch's is flat). Edges are not anti-aliased.
 TMESH segments are keyed by the bound texture's ``TextureSlot``.
 
+Vbo batch
+---------
+
+``Vbo.draw`` appends one *draw record*, not vertices: the vertices already live
+in the Vbo's GPU buffers (a ``VboStorage``, below), uploaded when the Vbo was
+filled. A VBO segment counts draw records in ``Renderer2D.vbo_draws``, and each
+record holds that draw's uniforms: the matrix, the current colour, the bound
+texture's mapping, the point size and the range (``first`` and ``count``, in
+vertices, or indices for an indexed draw). ``end_frame`` writes a record's
+uniforms into the segment's pipeline and renders its range, so one draw call
+per ``Vbo.draw``, with no vertex data touched. ``vbo.vert`` places the
+vertices (local positions, times the matrix) and hands them to ``tmesh.frag``,
+so a Vbo is shaded like a textured Mesh: colour times the current colour,
+the bound texture, materials, any target. The pipeline bakes in the Vbo's
+buffers, the primitive mode, indexed or not, and the texture, so a segment is
+keyed by a ``VboBinding`` of those (a pipeline-cache owner key tuple).
+Consecutive draws with an equal binding share a segment.
+
+Buffers are pooled like textures: a released or collected Vbo gives its
+``VboStorage`` back to the ``VboPool``, which hands it, with the pipelines
+built for it, to the next Vbo of the same size class and attributes. A storage
+holds buffers sized to a class (about 25% over the data), so a Vbo smaller than
+its storage draws a range of it.
+
 Materials (user shaders)
 ------------------------
 
@@ -251,6 +275,7 @@ TEX = 3  # textured quads, records in the SDF instance array
 _OPAQUE = 4  # the clear_alpha pass (not a batch: never in a segment)
 TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH's buffer)
 CLEAR = 6  # an ordered clear of a segment's target (Fbo item 3); its blend slot holds the colour
+VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here when it loads.
@@ -259,6 +284,7 @@ MATERIAL_KINDS = {
     MESH: "custom shapes",
     TEX: "images and textures",
     TMESH: "textured meshes",
+    VBO: "Vbos",
 }
 
 # The stroke_w value that marks a filled shape.
@@ -333,6 +359,14 @@ def _size_class(n: int) -> int:
     step = (1 << ((n - 1).bit_length() - 1)) // 4
     size = -(-n // step) * step
     return size if size <= _MAX_TEXTURE_SIDE else n
+
+
+def _count_class(n: int) -> int:
+    """Rounds an element count up to its buffer size class: 16, or 4 steps per octave above."""
+    if n <= 16:
+        return 16
+    step = (1 << ((n - 1).bit_length() - 1)) // 4
+    return -(-n // step) * step
 
 
 def unpremultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
@@ -523,6 +557,172 @@ class TexturePool:
         return n * 4 // 3 if slot.levels > 1 else n
 
 
+class VboStorage:
+    """The pooled GPU buffers of a Vbo. Kiln-specific, no oF equivalent.
+
+    Like a ``TextureSlot`` it belongs to one Vbo at a time and owns the
+    pipelines that draw it (it has a pipeline-cache ``_key``), so they
+    outlive the Vbo and serve the next one.
+
+    Attributes:
+        key: The pool key, ``(vertex capacity, index capacity, has colours,
+            has texture coordinates, access)``.
+        buffers: The zengl buffers by attribute: ``"vertices"`` (float32x3),
+            ``"colors"`` (unorm8x4, straight alpha), ``"tex_coords"``
+            (float32x2) and ``"indices"`` (uint32), the last three only if the
+            key has them. Each holds its capacity's elements.
+    """
+
+    __slots__ = ("_key", "key", "buffers")
+
+    def __init__(self, key, buffers) -> None:
+        self._key = next_owner_key()
+        self.key = key
+        self.buffers = buffers
+
+
+class VboBinding:
+    """What a Vbo segment's pipeline bakes in. Kiln-specific, no oF equivalent.
+
+    Its ``_key`` is the pipeline-cache key part ``(storage key, texture slot
+    key or 0, mode, indexed)``; the first two are owners, so releasing either
+    releases the pipelines.
+
+    Attributes:
+        storage: The VboStorage drawn.
+        slot: The TextureSlot sampled, or None.
+        mode: The PrimitiveMode value, which picks the topology.
+        indexed: Drawn with the storage's index buffer.
+    """
+
+    __slots__ = ("storage", "slot", "mode", "indexed", "_key")
+
+    def __init__(self, storage, slot, mode: int, indexed: bool) -> None:
+        self.storage = storage
+        self.slot = slot
+        self.mode = mode
+        self.indexed = indexed
+        self._key = (storage._key, 0 if slot is None else slot._key, mode, indexed)
+
+    def __eq__(self, other) -> bool:
+        return type(other) is VboBinding and other._key == self._key
+
+    def __hash__(self) -> int:
+        return hash(self._key)
+
+
+# The bytes per element of each Vbo buffer.
+_VBO_STRIDE = {"vertices": 12, "colors": 4, "tex_coords": 8, "indices": 4}
+# The uniforms vbo.vert reads; a Vbo draw record carries their values (Renderer2D.push_vbo).
+_VBO_UNIFORMS = ("u_matrix", "u_xf", "u_color", "u_uv", "u_tex")
+_VBO_TOPOLOGY = (
+    "triangles",
+    "triangle_strip",
+    "triangle_fan",
+    "lines",
+    "line_strip",
+    "line_loop",
+    "points",
+)
+# Free Vbo storages kept for reuse, up to this many bytes (the most recently freed is always kept).
+_VBO_POOL_BYTES = 128 << 20
+
+
+class VboPool:
+    """Reuses the GPU buffers of released Vbos. Kiln-specific, no oF equivalent.
+
+    The same idea as ``TexturePool``: zengl keeps memory for every pipeline it
+    builds, and a pipeline bakes in its buffers, so a Vbo created and dropped
+    every frame must not build pipelines every frame. A released or
+    garbage-collected Vbo gives its ``VboStorage`` back here, keyed by size
+    class and attributes, and the next compatible Vbo takes it with the
+    pipelines already built.
+
+    Args:
+        ctx: The zengl context.
+        pipelines: The renderer's PipelineCache, to drop an evicted storage's pipelines.
+
+    Attributes:
+        created: How many storages the pool has created, for tests.
+        dropped: How many free storages it has released to stay in budget.
+    """
+
+    def __init__(self, ctx, pipelines) -> None:
+        self.ctx = ctx
+        self.pipelines = pipelines
+        self.created = 0
+        self.dropped = 0
+        self._free = {}  # key -> [storage, ...], most recent last
+        self._lru = {}  # storage -> None, oldest first
+        self._bytes = 0
+        self._collected = []  # storages of collected Vbos, freed at the next safe point
+
+    @staticmethod
+    def key_for(vertices: int, indices: int, colors: bool, tex_coords: bool, access: str) -> tuple:
+        """Returns the pool key for a Vbo of these element counts and attributes."""
+        return (
+            _count_class(vertices),
+            _count_class(indices) if indices else 0,
+            colors,
+            tex_coords,
+            access,
+        )
+
+    def acquire(self, key: tuple) -> VboStorage:
+        """Returns a free storage with this key, or a new one (``created`` counts those)."""
+        self.drain()
+        free = self._free.get(key)
+        if free:
+            storage = free.pop()
+            del self._lru[storage]
+            self._bytes -= self._nbytes(key)
+            return storage
+        self.created += 1
+        cap, index_cap, colors, tex_coords, access = key
+        make = self.ctx.buffer
+        buffers = {"vertices": make(size=cap * 12, access=access)}
+        if colors:
+            buffers["colors"] = make(size=cap * 4, access=access)
+        if tex_coords:
+            buffers["tex_coords"] = make(size=cap * 8, access=access)
+        if index_cap:
+            buffers["indices"] = make(size=index_cap * 4, access=access, index=True)
+        return VboStorage(key, buffers)
+
+    def release(self, storage: VboStorage) -> None:
+        """Takes back a storage no Vbo uses any more."""
+        self._free.setdefault(storage.key, []).append(storage)
+        self._lru[storage] = None
+        self._bytes += self._nbytes(storage.key)
+        while self._bytes > _VBO_POOL_BYTES and len(self._lru) > 1:
+            oldest = next(iter(self._lru))
+            del self._lru[oldest]
+            free = self._free[oldest.key]
+            free.remove(oldest)
+            if not free:
+                del self._free[oldest.key]
+            self._bytes -= self._nbytes(oldest.key)
+            self.pipelines.release_owner(oldest)
+            for buffer in oldest.buffers.values():
+                self.ctx.release(buffer)
+            self.dropped += 1
+
+    def release_later(self, storage: VboStorage) -> None:
+        """Takes back the storage of a garbage-collected Vbo, at the next ``drain``."""
+        self._collected.append(storage)
+
+    def drain(self) -> None:
+        """Takes back the storages of collected Vbos (from ``begin_frame`` and ``acquire``)."""
+        collected = self._collected
+        while collected:
+            self.release(collected.pop())
+
+    @staticmethod
+    def _nbytes(key: tuple) -> int:
+        cap, index_cap, colors, tex_coords, _ = key
+        return cap * (12 + 4 * colors + 8 * tex_coords) + index_cap * 4
+
+
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
 # opaque background. At k = 1 every mode equals openFrameworks' blend settings.
@@ -627,6 +827,8 @@ class Renderer2D:
         current_shader: The user shader draws run; None is the built-in one.
         pipelines: The PipelineCache every segment's pipeline comes from.
         textures: The TexturePool that Textures store their pixels in.
+        vbos: The VboPool that Vbos keep their buffers in.
+        vbo_draws: This frame's Vbo draw records not rendered yet.
         draw_calls: Draws issued so far this frame (after the frame: in it).
     """
 
@@ -675,6 +877,7 @@ class Renderer2D:
             MESH: self._mesh_len,
             TEX: self._sdf_len,
             TMESH: self._mesh_len,
+            VBO: self._vbo_len,
             CLEAR: _one,  # a CLEAR segment always counts 1 (first is 0)
         }
         self._includes = {
@@ -698,6 +901,9 @@ class Renderer2D:
         self._tmesh_vert = (_SHADER_DIR / "tmesh.vert").read_text()
         self._tmesh_frag = (_SHADER_DIR / "tmesh.frag").read_text()
         self._white = ctx.image((1, 1), "rgba8unorm", b"\xff\xff\xff\xff")
+        # Vbo draws: one record per Vbo.draw, rendered in order (see "Vbo batch").
+        self.vbo_draws = []
+        self._vbo_vert = (_SHADER_DIR / "vbo.vert").read_text()
         self._tex_vert = (_SHADER_DIR / "tex.vert").read_text()
         self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
         # Permanent stand-ins that the pipeline templates are built against.
@@ -708,10 +914,12 @@ class Renderer2D:
         # Every pipeline is built on its first use and kept across frames.
         self.pipelines = PipelineCache(ctx)
         self.textures = TexturePool(ctx, self.pipelines)
+        self.vbos = VboPool(ctx, self.pipelines)
         self.pipelines.register(SDF, self._build_sdf)
         self.pipelines.register(MESH, self._build_mesh)
         self.pipelines.register(TEX, self._build_tex)
         self.pipelines.register(TMESH, self._build_tmesh)
+        self.pipelines.register(VBO, self._build_vbo)
         self.pipelines.register(_OPAQUE, self._build_opaque)
         self.resize(size, pixel_size)
         if self.target is None:
@@ -969,6 +1177,58 @@ class Renderer2D:
         self._material_settings(TMESH, shader, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
 
+    # --- Vbo batch ---------------------------------------------------------------
+
+    def _build_vbo(self, blend, target, binding, shader, template):
+        if template is None:
+            return self._compile(
+                VBO,
+                shader,
+                vertex_shader=self._vbo_vert,
+                fragment_shader=self._tmesh_frag,
+                includes=self._includes,
+                layout=[{"name": "u_texture", "binding": 0}],
+                resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
+                topology="triangles",
+                vertex_buffers=[
+                    *zengl.bind(self._placeholder_buffer, "3f", 0),
+                    *zengl.bind(self._placeholder_buffer, "4nu1", 1),
+                    *zengl.bind(self._placeholder_buffer, "2f", 2),
+                ],
+                **self._template_settings(),
+            )
+        storage, slot = binding.storage, binding.slot
+        buffers = storage.buffers
+        kwargs = self._target_settings(blend, target)
+        sampler = {"image": self._white} if slot is None else {"image": slot.image, **slot.sampler}
+        kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
+        kwargs["uniforms"] = {
+            "u_size": self._projection(target)[0],
+            "u_blend_disabled": int(blend == BlendMode.DISABLED),
+            "u_matrix": (1.0, 0.0, 0.0, 1.0),
+            "u_xf": (0.0, 0.0, 0.0, 0.0),
+            "u_color": (1.0, 1.0, 1.0, 1.0),
+            "u_uv": (1.0, 1.0, 0.0, 0.0),
+            "u_tex": (1.0, 1.0, 0.0, 1.0),
+        }
+        vertex_buffers = zengl.bind(buffers["vertices"], "3f", 0)
+        # An attribute the Vbo lacks reads one default value, through a buffer stepped per
+        # instance (vbo.vert ignores it, but every attribute the program uses must be bound).
+        if "colors" in buffers:
+            vertex_buffers += zengl.bind(buffers["colors"], "4nu1", 1)
+        else:
+            vertex_buffers += zengl.bind(self._placeholder_buffer, "4nu1", 1, instance=True)
+        if "tex_coords" in buffers:
+            vertex_buffers += zengl.bind(buffers["tex_coords"], "2f", 2)
+        else:
+            vertex_buffers += zengl.bind(self._placeholder_buffer, "2f", 2, instance=True)
+        kwargs["vertex_buffers"] = vertex_buffers
+        kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
+        if binding.indexed:
+            kwargs["index_buffer"] = buffers["indices"]
+        self._material_settings(VBO, shader, kwargs, target)
+        return self.ctx.pipeline(template=template, **kwargs)
+
     # ---------------------------------------------------------------------------
 
     # --- Materials (item 4): a Shader's code in the built-in pipelines -------------
@@ -998,6 +1258,7 @@ class Renderer2D:
                 "u_blend_disabled",
                 "u_premultiplied",
                 "u_bottom_up",
+                *_VBO_UNIFORMS,
                 *program.uniform_names,
             )
         )
@@ -1109,11 +1370,14 @@ class Renderer2D:
 
     def _segments_done(self) -> None:
         self.segments.clear()
+        self.vbo_draws.clear()
         self._used.clear()
         self.open_batch = None
         self.open_texture = None
 
-    def open_segment(self, batch: int, texture=None) -> None:
+    def open_segment(
+        self, batch: int, texture=None, vbo=None, mode: int = 0, indexed: bool = False
+    ) -> None:
         """Starts a draw segment for ``batch`` with the current blend mode, target and shader.
 
         A segment that received no draws is dropped, and when the segment
@@ -1122,8 +1386,10 @@ class Renderer2D:
 
         Args:
             batch: The batch the next draws append to (``SDF``, ``MESH`` or ``TEX``).
-            texture: The Texture the next TEX draws sample; None for other batches.
-                The segment keeps its ``TextureSlot``.
+            texture: The Texture the next TEX, TMESH or VBO draws sample, or
+                None. The segment keeps its ``TextureSlot``.
+            vbo: The Vbo the next VBO draws read (with ``mode``, a PrimitiveMode
+                value, and ``indexed``); None for other batches.
 
         Raises:
             ValueError: ``texture``, or a texture the current shader samples,
@@ -1152,6 +1418,9 @@ class Renderer2D:
         if texture is not None:
             used.add(texture)
             texture = texture._slot
+        if vbo is not None:
+            used.add(vbo)
+            texture = VboBinding(vbo._storage, texture, mode, indexed)
         if target is not None:
             used.add(target)
             target = target._slot  # the Fbo's image owns the pipelines that draw into it
@@ -1165,7 +1434,7 @@ class Renderer2D:
             and last[0] == batch
             and last[1] == blend
             and last[4] is target
-            and last[5] is texture
+            and last[5] == texture
             and last[6] is shader
         ):
             segments.append([batch, blend, self._batch_len[batch](), 0, target, texture, shader])
@@ -1400,6 +1669,7 @@ class Renderer2D:
             self.target_stack.clear()
             self.current_target = None
         self.textures.drain()
+        self.vbos.drain()
         self.pipelines.drain()
         if self.current_shader is not None:
             self._warn_at_draw(
@@ -1471,6 +1741,19 @@ class Renderer2D:
             pipeline, base = get(batch, blend, target, texture, shader)
             if shader is not None:
                 shader.apply(pipeline)  # the segment's uniform values (Materials, item 4)
+            if batch == VBO:
+                uniforms = pipeline.uniforms
+                views = [
+                    (i, uniforms[n].cast("f")) for i, n in enumerate(_VBO_UNIFORMS) if n in uniforms
+                ]
+                for draw in self.vbo_draws[first : first + count]:
+                    for i, view in views:
+                        view[:] = draw[i]
+                    pipeline.first_vertex = draw[5]
+                    pipeline.vertex_count = draw[6]
+                    pipeline.render()
+                draws += count
+                continue
             if batch == MESH or batch == TMESH:
                 pipeline.first_vertex = first
                 pipeline.vertex_count = count
@@ -1562,6 +1845,54 @@ class Renderer2D:
 
     def _mesh_len(self) -> int:
         return self._mesh_count
+
+    def _vbo_len(self) -> int:
+        return len(self.vbo_draws)
+
+    def push_vbo(self, vbo, texture, mode: int, indexed: bool, first: int, count: int) -> None:
+        """Appends one draw of ``vbo``'s buffers, with the current matrix, colour and texture.
+
+        Args:
+            vbo: The Vbo, with its buffers filled.
+            texture: The Texture to sample (already checked usable), or None.
+            mode: The PrimitiveMode value.
+            indexed: Draw ``count`` indices from ``first`` rather than vertices.
+            first: The first vertex (or index).
+            count: How many vertices (or indices).
+        """
+        self.open_segment(VBO, texture, vbo, mode, indexed)
+        m00, m01, m10, m11, tx, ty = self.matrix
+        if texture is None:
+            uv = (0.0, 0.0, 0.0, 0.0)
+            tex = (1.0, 1.0, 0.0)
+        else:
+            u0, v0, u1, v1 = texture._uv
+            slot = texture._slot
+            uv = (u1 - u0, v1 - v0, u0, v0)
+            tex = (*texture._uv_max, slot.premultiplied + 2.0 * slot.bottom_up)
+        target = self.current_target
+        point = (
+            self.style.line_width * self._projection(None if target is None else target._slot)[1]
+        )
+        self.vbo_draws.append(
+            (
+                array("f", (m00, m01, m10, m11)),
+                array(
+                    "f",
+                    (
+                        tx,
+                        ty,
+                        float(vbo.has_colors()),
+                        float(texture is not None and vbo.has_tex_coords()),
+                    ),
+                ),
+                array("f", self.style._rgba),
+                array("f", uv),
+                array("f", (*tex, point)),
+                first,
+                count,
+            )
+        )
 
     def _upload_mesh(self) -> None:
         """Uploads the vertices added since the watermark, at their own offset."""

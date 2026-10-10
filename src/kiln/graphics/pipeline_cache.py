@@ -26,6 +26,11 @@ pooled image it draws from (``TextureSlot`` in renderer.py), which outlives
 the Texture and is reused by the next texture of a compatible size. So a
 texture created and released every frame reuses the same pipelines.
 
+A Vbo draw bakes in its buffers, primitive mode and indexing as well, so for
+the ``VBO`` kind the ``texture`` part is a tuple ``(storage key, texture slot key
+or 0, mode, indexed)``, whose first two items are owners (``VboBinding`` in
+renderer.py).
+
 Each ``(kind, shader)`` program is compiled once: the cache pins a template
 pipeline per program, built from source against permanent placeholder
 resources and never released with an owner, and every pipeline is then built
@@ -53,8 +58,10 @@ def _program(shader_key):
 
 
 def _uses(key: tuple, k: int) -> bool:
-    shader = key[4]
-    return k in (key[2], key[3], shader) or (type(shader) is tuple and k in shader)
+    texture, shader = key[3], key[4]
+    if type(texture) is tuple:  # a Vbo draw's (storage key, texture slot key, mode, indexed)
+        texture = k if k in texture[:2] else None
+    return k in (key[2], texture, shader) or (type(shader) is tuple and k in shader)
 
 
 class PipelineCache:
@@ -168,6 +175,14 @@ class PipelineCache:
             entry = self._entries.pop(key, None)
             if entry is not None:
                 self.ctx.release(entry[0])
+
+    def release_sampling(self, k: int) -> None:
+        """Releases the pipelines that sample the texture slot keyed ``k``.
+
+        Pipelines bake in the slot's sampler, so they go when it changes.
+        Pipelines that draw into the slot stay.
+        """
+        self.release_where(lambda key: key[3] == k or (type(key[3]) is tuple and key[3][1] == k))
 
     def release_owner(self, owner) -> None:
         """Releases every pipeline that draws into, samples or runs ``owner``.

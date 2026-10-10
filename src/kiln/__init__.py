@@ -90,6 +90,7 @@ from kiln.graphics.mesh import Mesh, PrimitiveMode
 from kiln.graphics.shader import Shader, ShaderError
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
+from kiln.graphics.vbo import BufferUsage, Vbo
 from kiln.math import (
     clamp,
     deg_to_rad,
@@ -132,6 +133,7 @@ from kiln.utils import (
 __all__ = [
     "App",
     "BlendMode",
+    "BufferUsage",
     "Color",
     "DragInfo",
     "Fbo",
@@ -151,6 +153,7 @@ __all__ = [
     "TextureFilter",
     "TextureFormat",
     "TextureWrap",
+    "Vbo",
     "background",
     "begin_shape",
     "bezier_vertex",
