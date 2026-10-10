@@ -449,6 +449,13 @@ def _round_up(n: int) -> int:
 # images have been dropped to stay under it.
 _POOL_BYTES = 64 << 20
 _POOL_CHURN_WARNING = 256
+# Free images of an exact size (Fbos, and wrapping or mipmapped Textures) only
+# serve that same size again: at most this many are kept, oldest dropped first,
+# and a one-time warning follows this many dropped of different sizes within
+# _EXACT_CHURN_FRAMES frames.
+_POOL_EXACT_FREE = 32
+_EXACT_CHURN_SIZES = 32
+_EXACT_CHURN_FRAMES = 300
 _BYTES_PER_PIXEL = {"rgba8unorm": 4, "rgba32float": 16}
 _MAX_TEXTURE_SIDE = 16384
 
@@ -515,10 +522,13 @@ class TextureSlot:
             straight alpha (an image's).
         bottom_up: The rows are stored bottom first (an Fbo's), which
             Material.uv corrects for.
+        exact: The image was made for an exact size (an Fbo's, or a wrapping
+            or mipmapped Texture's), not a size class.
     """
 
     __slots__ = (
         "_key",
+        "exact",
         "image",
         "size",
         "format",
@@ -529,8 +539,9 @@ class TextureSlot:
         "bottom_up",
     )
 
-    def __init__(self, image, key) -> None:
+    def __init__(self, image, key, exact: bool = False) -> None:
         self._key = next_owner_key()
+        self.exact = exact
         self.image = image
         self.key = key
         self.size, self.format, sampler, self.levels = key
@@ -557,6 +568,13 @@ class TexturePool:
     image's churn) and costs far more than holding one image until the next
     release.
 
+    A free image of an exact size (an Fbo's, or a wrapping or mipmapped
+    Texture's) serves only that size again, so at most ``_POOL_EXACT_FREE`` of
+    them are kept, oldest dropped first: Fbos of a new size every frame keep a
+    bounded number of images and pipelines, though each new size still builds
+    its own. Dropping ``_EXACT_CHURN_SIZES`` of different sizes within
+    ``_EXACT_CHURN_FRAMES`` frames warns once.
+
     Args:
         ctx: The zengl context.
         pipelines: The renderer's PipelineCache, to drop a slot's pipelines.
@@ -573,7 +591,11 @@ class TexturePool:
         self.dropped = 0
         self._free = {}  # key -> [slot, ...], most recent last
         self._lru = {}  # slot -> None, oldest first (dicts keep insertion order)
+        self._exact = {}  # the free slots with slot.exact, the same way
         self._bytes = 0
+        self._bytes_dropped = 0  # to stay under _POOL_BYTES, for its warning
+        self._exact_drops = {}  # exact size -> frame it was last dropped
+        self._exact_warned = False
         # Slots of textures collected by the GC, freed at the next safe point
         # (finalisers make no GL calls and touch no dict).
         self._collected = []
@@ -617,36 +639,64 @@ class TexturePool:
         if free:
             slot = free.pop()
             del self._lru[slot]
+            self._exact.pop(slot, None)
             self._bytes -= self._nbytes(slot)
             slot.premultiplied = slot.bottom_up = False  # an Fbo sets them again
             return slot, True
         self.created += 1
-        return TextureSlot(self.ctx.image(key[0], format, levels=levels), key), False
+        return TextureSlot(self.ctx.image(key[0], format, levels=levels), key, exact), False
 
     def release(self, slot: TextureSlot) -> None:
         """Takes back a slot no Texture uses any more."""
         self._free.setdefault(slot.key, []).append(slot)
         self._lru[slot] = None
+        if slot.exact:
+            self._exact[slot] = None
+            if len(self._exact) > _POOL_EXACT_FREE:
+                self._drop(next(iter(self._exact)))
         self._bytes += self._nbytes(slot)
         while self._bytes > _POOL_BYTES and len(self._lru) > 1:
-            oldest = next(iter(self._lru))
-            del self._lru[oldest]
-            free = self._free[oldest.key]
-            free.remove(oldest)
-            if not free:
-                del self._free[oldest.key]
-            self._bytes -= self._nbytes(oldest)
-            self.pipelines.release_owner(oldest)
-            self.ctx.release(oldest.image)
-            self.dropped += 1
-            if self.dropped == _POOL_CHURN_WARNING:
+            self._drop(next(iter(self._lru)))
+            self._bytes_dropped += 1
+            if self._bytes_dropped == _POOL_CHURN_WARNING:
                 warnings.warn(
-                    f"Kiln has freed {self.dropped} pooled textures to stay under "
+                    f"Kiln has freed {self._bytes_dropped} pooled textures to stay under "
                     f"{_POOL_BYTES >> 20} MB: textures are being created faster than they can "
                     "be reused, and each new one costs a pipeline build. Keep a Texture and "
                     "load_data() into it instead. (Warned once.)",
                     RuntimeWarning,
                     stacklevel=4,
+                )
+
+    def _drop(self, slot: TextureSlot) -> None:
+        """Releases a free slot's image and pipelines; warns once on exact-size churn."""
+        del self._lru[slot]
+        free = self._free[slot.key]
+        free.remove(slot)
+        if not free:
+            del self._free[slot.key]
+        self._bytes -= self._nbytes(slot)
+        self.pipelines.release_owner(slot)
+        self.ctx.release(slot.image)
+        self.dropped += 1
+        if self._exact.pop(slot, False) is None and not self._exact_warned:
+            now = _state.frame_num
+            drops = self._exact_drops
+            drops[slot.size] = now
+            if len(drops) >= _EXACT_CHURN_SIZES:
+                for size, frame in list(drops.items()):
+                    if frame < now - _EXACT_CHURN_FRAMES:
+                        del drops[size]
+            if len(drops) >= _EXACT_CHURN_SIZES:
+                self._exact_warned = True
+                warnings.warn(
+                    f"Kiln has freed pooled images of {len(drops)} different exact sizes in "
+                    f"{_EXACT_CHURN_FRAMES} frames. An Fbo (or a Texture that repeats, mirrors "
+                    "or has mipmaps) gets an image of exactly its size, and every new size "
+                    "costs a new image and pipelines: give it a fixed size and keep it, rather "
+                    "than one sized to each frame's content. (Warned once.)",
+                    RuntimeWarning,
+                    stacklevel=5,
                 )
 
     def release_later(self, slot: TextureSlot) -> None:

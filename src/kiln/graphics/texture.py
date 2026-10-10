@@ -184,7 +184,10 @@ class Texture:
 
     Released textures give their GPU image back to a pool that the next
     texture of a similar size reuses, along with its pipelines, so creating
-    and releasing a texture every frame costs no new GPU objects.
+    and releasing a texture every frame costs no new GPU objects. A texture
+    that repeats, mirrors or has mipmaps needs an image of exactly its size,
+    reused only by one of the same size: at the same size that is free too,
+    but varying sizes cost a new image and new pipelines each time.
 
     Args:
         width: Width in pixels; with ``height``, allocates right away.

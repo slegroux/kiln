@@ -179,7 +179,10 @@ Behind the scenes Kiln keeps the GPU images of released textures in a pool, so c
 and releasing textures is cheap. The pool holds up to 64 MB of free images (a soft cap: it
 always keeps the most recently released one, however big). If your sketch makes new
 textures faster than they can be reused, Kiln warns once and suggests keeping one `Texture`
-and calling `load_data()` into it.
+and calling `load_data()` into it. A texture that repeats, mirrors or has mipmaps (and every
+[Fbo](offscreen.qmd)) has an image of exactly its size, which only a texture of the same size
+reuses: the pool keeps 32 of those, and if each frame brings a new size, Kiln warns that a
+fixed size would be cheaper.
 
 ## Grabbing the screen: feedback
 

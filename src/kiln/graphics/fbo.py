@@ -449,9 +449,12 @@ class Fbo:
 
         Draws made earlier in the frame that use it are kept. Like a
         Texture's, the image goes back to a pool, with its pipelines, for the
-        next Fbo of the same size and format, so creating Fbos often is
-        cheap. Fbos are also released when garbage collected, and with their
-        window. The Fbo can be allocated again afterwards.
+        next Fbo of exactly the same size and format, so an Fbo of the same
+        size created every frame costs no new GPU objects. An Fbo of a new
+        size every frame costs a new image and new pipelines each time (the
+        pool keeps a few, and warns about the churn): keep one Fbo of a fixed
+        size instead. Fbos are also released when garbage collected, and with
+        their window. The Fbo can be allocated again afterwards.
 
         Raises:
             RuntimeError: The Fbo is being drawn into (between begin and end).

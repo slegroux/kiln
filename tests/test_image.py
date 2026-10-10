@@ -1,6 +1,7 @@
 """Image and Texture: loading, drawing, tint, alpha, batching and GPU resource lifetime."""
 
 import gc
+import random
 import resource
 import sys
 import tracemalloc
@@ -878,6 +879,118 @@ def test_the_pool_drops_its_oldest_images_beyond_its_budget_and_warns_once(monke
     assert app.result == (4, 2)
     assert app.kept == [False] * 4 + [True] * 2
     assert app.tex_pipelines == 2
+
+
+def _images(r):
+    return sum(type(o).__name__ == "Image" for o in r.ctx.gc())
+
+
+def test_the_pool_keeps_a_few_free_exact_size_images_oldest_dropped_first(monkeypatch):
+    monkeypatch.setattr(renderer_module, "_POOL_EXACT_FREE", 4)
+
+    def draw(app):
+        r = _state.renderer
+        if kiln.get_frame_num() == 0:
+            # Repeating textures (and Fbos) get images of exactly their size: 10 distinct ones.
+            textures = []
+            for i in range(10):
+                t = kiln.Texture()
+                t.set_texture_wrap(kiln.TextureWrap.REPEAT)
+                t.load_data(solid((255, 0, 0, 255), (17 + i, 17)))
+                t.draw(0, 0)
+                textures.append(t)
+            app.slots = [t._slot for t in textures]
+            app.images = _images(r)
+            for t in textures:
+                t.release()  # flushes its draws, then goes back to the pool
+            return
+        app.kept = [s in r.textures._lru for s in app.slots]
+        app.free = len(r.textures._exact)
+        app.freed = app.images - _images(r)
+        app.tex_pipelines = len([k for k in r.pipelines.keys() if k[0] == TEX])
+
+    _, app = render(draw, frames=2)
+    assert app.kept == [False] * 6 + [True] * 4  # the newest four
+    assert app.free == 4
+    assert app.tex_pipelines == 4  # the dropped images took their pipelines with them
+    assert app.freed == 6
+
+
+def test_fbos_of_a_new_size_every_frame_warn_once_early_and_fixed_sizes_dont():
+    def churn(app):
+        rng = app.rng
+        fbo = kiln.Fbo(rng.randrange(20, 120), rng.randrange(20, 120))
+        with fbo:
+            kiln.clear(255, 0, 0, 255)
+        fbo.draw(0, 0)
+
+    def setup(app):
+        app.rng = random.Random(1)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        render(churn, setup, frames=120)
+    churned = [str(w.message) for w in caught if "a fixed size" in str(w.message)]
+    assert len(churned) == 1, churned
+    assert "Fbo" in churned[0] and "exact size" in churned[0]
+
+    sizes = [(20 + 3 * i, 30) for i in range(renderer_module._POOL_EXACT_FREE)]
+
+    def cycle(app):
+        fbo = kiln.Fbo(*sizes[kiln.get_frame_num() % len(sizes)])
+        with fbo:
+            kiln.clear(255, 0, 0, 255)
+        fbo.draw(0, 0)
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        render(cycle, frames=120)
+    assert not [w for w in caught if "a fixed size" in str(w.message)]
+
+
+@pytest.mark.slow
+def test_3000_frames_of_random_size_fbos_and_repeating_textures_stay_bounded():
+    # No gc.collect(): each frame's Fbo and Texture go back to the pool by refcount.
+    samples = {}
+
+    def setup(app):
+        app.rng = random.Random(1)
+        app.data = solid((200, 200, 200, 255), (128, 128))
+
+    def draw(app):
+        rng = app.rng
+        w, h = rng.randrange(20, 120), rng.randrange(20, 120)
+        fbo = kiln.Fbo(w, h)
+        with fbo:
+            kiln.clear(0, 0, 0, 0)
+            kiln.draw_circle(w / 2, h / 2, min(w, h) / 3)
+        fbo.draw(10, 10)
+        texture = kiln.Texture()
+        texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
+        texture.load_data(app.data[: rng.randrange(8, 128), : rng.randrange(8, 128)])
+        texture.draw(0, 0, 40, 40)
+        n = kiln.get_frame_num()
+        if n in (1000, 2999):
+            r = _state.renderer
+            samples[n] = (
+                r.pipelines.builds,
+                len(r.pipelines),
+                len(r.textures._exact),
+                len(r.ctx.gc()),
+            )
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)  # the churn warning, tested above
+        render(draw, setup, size=(160, 120), frames=3000)
+    cap = renderer_module._POOL_EXACT_FREE
+    (b0, p0, f0, o0), (b1, p1, f1, o1) = samples[1000], samples[2999]
+    # A new size builds the Fbo's circle pipeline, its TEX pipeline and the texture's
+    # TEX pipeline: at most three a frame, fewer when a free image of the size is reused.
+    assert (b1 - b0) / 1999 <= 3.0
+    # The pool, the pipeline cache and zengl's objects stay bounded by the cap.
+    assert f0 == f1 == cap
+    assert abs(p1 - p0) <= 8 and p1 <= 3 * cap + 16
+    assert abs(o1 - o0) <= 16 and o1 <= 4 * cap + 48
 
 
 def test_size_classes_round_up_by_at_most_a_quarter():
