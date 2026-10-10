@@ -22,7 +22,15 @@ import math
 
 import numpy as np
 
-from kiln.sound._shared import H_RING_POS, H_SR, RING_LEN, RING_OFF, block, require_sound_extra
+from kiln.sound._shared import (
+    H_RING_POS,
+    H_SR,
+    MAX_FRAMES,
+    RING_LEN,
+    RING_OFF,
+    block,
+    require_sound_extra,
+)
 
 require_sound_extra()
 
@@ -42,6 +50,10 @@ FLOOR_DB = -80.0
 # A falling value decays by 1/e every RELEASE_S seconds.
 RELEASE_S = 0.12
 
+# get_waveform reads 2 * n samples, and the audio thread may be writing one chunk of up to
+# MAX_FRAMES samples ahead of the counter, so a read must leave that chunk alone.
+MAX_WAVEFORM = (RING_LEN - MAX_FRAMES) // 2
+
 SOURCES = ("output", "input")
 
 _window = np.hanning(FFT_SIZE)
@@ -56,15 +68,22 @@ def _read_ring(block, row, out):
 
     Returns the write counter it read: the sample after ``out[-1]`` is number
     ``pos``. Reads the counter, fences, then reads the samples, which pairs with
-    the fence before the counter store in ``_kernel.mix``.
+    the fence before the counter store in ``_kernel.mix``; it then checks the counter again
+    and reads once more if the writer lapped the samples it was copying.
     """
-    pos = int(block[H_RING_POS])
-    fence()
     n = out.shape[0]
     base = RING_OFF + row * RING_LEN
-    for j in range(n):
-        out[j] = block[base + (pos - n + j) % RING_LEN]
-    return pos
+    while True:
+        pos = int(block[H_RING_POS])
+        fence()
+        for j in range(n):
+            out[j] = block[base + (pos - n + j) % RING_LEN]
+        fence()
+        # If the writer got within a chunk of the oldest sample we copied while we were
+        # copying (this thread was descheduled for most of a ring), the copy may be torn:
+        # read it again.
+        if int(block[H_RING_POS]) - (pos - n) <= RING_LEN - MAX_FRAMES:
+            return pos
 
 
 def _latest(source: str, n: int) -> tuple[np.ndarray, int]:
@@ -120,7 +139,8 @@ def _release(key, values: np.ndarray, pos: int, sample_rate: float) -> np.ndarra
 def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
     """Returns the loudness of ``n_bands`` pitch bands of the sound, each from 0 to 1.
 
-    Equivalent to ofSoundGetSpectrum. Call it in ``draw()`` and size circles or
+    Equivalent to ofSoundGetSpectrum, but returns ready-to-draw log bands in decibels, not raw
+    linear FFT bins. Call it in ``draw()`` and size circles or
     bars by the values:
 
         bands = kiln.get_spectrum(32)
@@ -161,6 +181,8 @@ def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
         ValueError: ``n_bands`` is out of range, or ``source`` is not
             ``"output"`` or ``"input"``.
     """
+    if isinstance(n_bands, bool) or not isinstance(n_bands, (int, np.integer)):
+        raise ValueError(f"n_bands must be an int, not {n_bands!r}")
     if not 1 <= n_bands <= 1024:
         raise ValueError(f"n_bands must be 1 to 1024, not {n_bands}")
     samples, pos = _latest(source, FFT_SIZE)
@@ -220,7 +242,7 @@ def get_waveform(n: int = 512, source: str = "output") -> np.ndarray:
         points = np.column_stack([np.linspace(0, 1024, 256), 384 - 200 * wave])
 
     Args:
-        n: How many samples to return, 2 to 4096.
+        n: How many samples to return, 2 to 2048.
         source: ``"output"`` for the sound Kiln plays, or ``"input"`` for the
             microphone (needs ``SoundStream.setup(input_channels=1)``).
 
@@ -231,10 +253,11 @@ def get_waveform(n: int = 512, source: str = "output") -> np.ndarray:
         ImportError: The "sound" extra is not installed.
         ValueError: ``n`` is out of range, or ``source`` is not ``"output"`` or ``"input"``.
     """
-    if not 2 <= n <= RING_LEN // 2:
-        raise ValueError(f"n must be 2 to {RING_LEN // 2}, not {n}")
+    if not 2 <= n <= MAX_WAVEFORM:
+        raise ValueError(f"n must be 2 to {MAX_WAVEFORM}, not {n}")
     samples, _ = _latest(source, 2 * n)
-    rising = np.flatnonzero((samples[: n - 1] < 0.0) & (samples[1:n] >= 0.0))
+    centred = samples - samples.mean()  # a DC offset must not hide the zero crossings
+    rising = np.flatnonzero((centred[: n - 1] < 0.0) & (centred[1:n] >= 0.0))
     start = int(rising[0]) + 1 if len(rising) else n
     return samples[start : start + n].copy()
 

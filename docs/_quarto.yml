@@ -259,6 +259,8 @@ quartodoc:
         - Instrument
         - Synth
         - SoundStream
+        - set_sound_volume
+        - get_sound_volume
     - title: Analysis
       desc: Reading the sound back, to drive visuals.
       contents:

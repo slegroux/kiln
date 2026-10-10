@@ -340,6 +340,8 @@ Kiln name in full; it is generated from the docstrings.
 | `ofSoundStream::start` | `kiln.SoundStream.start` | |
 | `ofSoundStream::stop` | `kiln.SoundStream.stop` | |
 | `ofSoundStream::close` | `kiln.SoundStream.close` | |
+| `ofSoundSetVolume` | `kiln.set_sound_volume` | Clamped to 0..1. The analysis is taken before it, so muting keeps `get_spectrum` alive. |
+| `ofSoundGetVolume` | `kiln.get_sound_volume` | |
 | `ofSoundGetSpectrum` | `kiln.get_spectrum` | `get_spectrum(n_bands=128, source="output")`: log-spaced pitch bands from 40 Hz to 16 kHz, each 0 to 1 (-80 dB to 0 dB), smoothed. `source="input"` reads the microphone. |
 | `ofBaseApp::audioOut` | `kiln.Instrument` | No Python audio callback: instruments run compiled on the audio thread. |
 | STK `Instrmnt` | `kiln.Instrument` | The base class of every instrument. |

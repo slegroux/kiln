@@ -35,9 +35,11 @@ import kiln
 
 N_BANDS = 64  # spectrum bands, low pitch to high
 N_WAVE = 512  # waveform samples drawn
-FRAMES_PER_STEP = 15  # one sixteenth note: 4 steps a second at 60 fps (tempo counts frames)
+STEP_S = 0.25  # one sixteenth note: 4 steps a second
 STEPS_PER_CHORD = 16
-GATE_FRAMES = 11  # a note is held this many frames of its step, then released
+GATE_S = 0.18  # a note is held this long within its step, then released
+PEAK_FALL_PER_S = 0.7  # how fast the peak caps fall, in full bar heights a second
+MIC_GAIN = 8.0  # a microphone is quiet next to a synth: the rings swell this much more
 DARK_HZ, BRIGHT_HZ = 200.0, 9000.0
 BACKGROUND = (10, 9, 16)
 
@@ -69,6 +71,10 @@ class AudioReactiveExample(kiln.App):
         self.transpose = 1.0
         self.cutoff = 3000.0
         self.stream_has_input = False
+        self.message = ""
+        self.clock = 0.0  # seconds of sketch time: the score and the peak caps keep real time
+        self.step = -1
+        self.gate_open = False
         # A rainbow from red (lows) round to violet (highs), one colour per band.
         self.colors = np.array(
             [kiln.Color.from_hsb(8 + 190 * i / (N_BANDS - 1), 200, 255) for i in range(N_BANDS)]
@@ -84,8 +90,14 @@ class AudioReactiveExample(kiln.App):
 
     def use_microphone(self):
         if not self.stream_has_input:
-            kiln.SoundStream().setup(input_channels=1)  # the microphone feeds the analysis
+            try:
+                kiln.SoundStream().setup(input_channels=1)  # the microphone feeds the analysis
+            except (ValueError, RuntimeError) as error:
+                self.message = f"no microphone: {error}"
+                self.mic = False
+                return
             self.stream_has_input = True
+        self.message = ""
         self.mic = True
         self.bass.note_off()
         self.lead.note_off()
@@ -97,20 +109,23 @@ class AudioReactiveExample(kiln.App):
             else:
                 self.use_microphone()
 
-    def play(self, frame):
+    def play(self):
         """The score: a note on every step, a release near its end."""
-        step_in_bar, phase = divmod(frame, FRAMES_PER_STEP)
-        bar = step_in_bar // STEPS_PER_CHORD % len(CHORDS)
-        step = step_in_bar % STEPS_PER_CHORD
+        step = int(self.clock / STEP_S)
+        bar = step // STEPS_PER_CHORD % len(CHORDS)
+        beat = step % STEPS_PER_CHORD
         root, tones = CHORDS[bar]
-        if phase == 0:
-            octave = 2 if step % 8 == 7 else 1
-            self.lead.note_on(tones[ARP[step]] * octave * self.transpose)
-            if step in BASS_STEPS:
+        if step != self.step:
+            self.step = step
+            octave = 2 if beat % 8 == 7 else 1
+            self.lead.note_on(tones[ARP[beat]] * octave * self.transpose)
+            if beat in BASS_STEPS:
                 self.bass.note_on(root * self.transpose)
-        elif phase == GATE_FRAMES:
+            self.gate_open = True
+        elif self.gate_open and self.clock - step * STEP_S >= GATE_S:
             self.lead.note_off()
             self.bass.note_off()
+            self.gate_open = False
         self.lead.cutoff = self.cutoff
 
     def update(self):
@@ -120,13 +135,17 @@ class AudioReactiveExample(kiln.App):
         self.transpose = 2.0 ** (semitones / 12)
         t = kiln.map(self.mouse_y, height, 0, 0.0, 1.0, clamp=True)
         self.cutoff = DARK_HZ * (BRIGHT_HZ / DARK_HZ) ** t
+        # Sketch time is the frame time, but never more than 0.1 s or less than 1/60 s, so a
+        # stall can't skip the tune and offscreen renders keep a steady 60 fps tempo.
+        dt = min(max(kiln.get_last_frame_time(), 1 / 60), 0.1)
+        self.clock += dt
         if not self.mic:
-            self.play(kiln.get_frame_num())
+            self.play()
         # Read the sound once per frame; the bands and the level are smoothed by its clock.
         self.bands = kiln.get_spectrum(N_BANDS, self.source)
         self.level = kiln.get_level(self.source)
         self.wave = kiln.get_waveform(N_WAVE, self.source)
-        self.peaks = np.maximum(self.bands, self.peaks - 0.012)
+        self.peaks = np.maximum(self.bands, self.peaks - PEAK_FALL_PER_S * dt)
 
     def draw(self):
         width, height = kiln.get_window_size()
@@ -139,7 +158,8 @@ class AudioReactiveExample(kiln.App):
         label = "microphone" if self.mic else f"synth  cutoff {self.cutoff:5.0f} Hz"
         kiln.draw_bitmap_string_highlight(
             f"{label}   level {self.level:4.2f}\n"
-            "mouse: x transposes, y turns the filter   m: microphone",
+            "mouse: x transposes, y turns the filter   m: microphone"
+            + (f"\n{self.message}" if self.message else ""),
             10,
             10,
             kiln.Color.WHITE,
@@ -148,7 +168,7 @@ class AudioReactiveExample(kiln.App):
 
     def draw_heart(self, cx, cy, size):
         """Rings that ripple outward with the loudness, around a glowing core."""
-        loud = min(3.0 * self.level, 1.0)
+        loud = min((MIC_GAIN if self.mic else 3.0) * self.level, 1.0)
         kiln.no_fill()
         for i in range(6):
             reach = size * (0.35 + 0.22 * i) * (1.0 + 0.9 * loud * (i + 1) / 6)
@@ -208,7 +228,5 @@ if __name__ == "__main__":
         sys.argv.remove("--mic")
     if "--frames" in sys.argv:
         # A scripted run: play silently (the analysis still sees the sound).
-        from kiln.sound import _shared
-
-        _shared.block[_shared.H_OUT_GAIN] = 0.0
+        kiln.set_sound_volume(0.0)
     run_example(AudioReactiveExample(mic=mic), 1024, 768, "audio reactive example")

@@ -115,8 +115,9 @@ print("8 bands:", " | ".join(f"{e:,.0f}" for e in edges), "Hz")
 
 The values are in decibels: a band of -80 dB or quieter is 0, and full scale (0 dB) is
 1, in between linearly. A sine at half volume reads 0.93, and a faint sound still moves
-the bars. Rises show at once and falls decay over about a tenth of a second, the way
-ofSoundGetSpectrum users expect for bars that don't flicker. Under the hood Kiln takes
+the bars. Rises show at once and falls decay over about a tenth of a second, so bars fall back instead of
+flickering. (openFrameworks' `ofSoundGetSpectrum` returns raw linear FFT bins; Kiln returns these ready-to-draw
+bands.) Under the hood Kiln takes
 the newest 2048 samples (43 ms), applies a Hann window and an FFT on the main thread;
 the audio thread is never involved, so a busy `draw()` can't make the sound stutter.
 

@@ -284,7 +284,7 @@ def mix(block, out, inp, frames, now, dac):
                 out[o + c] = y * gain
             r = (pos + j) % RING_LEN
             block[RING_OFF + r] = y
-            has_input = in_ch > 0 and inp.shape[0] > 0
+            has_input = in_ch > 0 and inp.shape[0] >= frames * in_ch
             block[RING_OFF + RING_LEN + r] = inp[(done + j) * in_ch] if has_input else 0.0
         fence()  # the samples become visible before the counter that announces them
         block[H_RING_POS] = pos + n
