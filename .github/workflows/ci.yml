@@ -13,18 +13,24 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      # Pin every uv command to 3.11; without it each `uv run` re-syncs to
+      # .python-version (3.13) and the tests never run on the oldest Python.
+      UV_PYTHON: "3.11"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
       - name: Python 3.11
         run: uv python install 3.11
       - name: Install
-        run: uv sync --python 3.11
+        run: uv sync
       - name: Lint
-        run: uv run ruff check src tests
+        run: uv run --no-sync ruff check src tests
       - name: Tests (GL tests are marked gpu and run locally only)
-        run: uv run pytest -q -m "not gpu"
+        run: uv run --no-sync pytest -q -m "not gpu"
       - name: API map
-        run: uv run python scripts/check_api_map.py
+        run: uv run --no-sync python scripts/check_api_map.py
+      - name: Python version
+        run: uv run --no-sync python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version"
       - name: Build
         run: uv build
