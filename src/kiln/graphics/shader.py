@@ -463,6 +463,12 @@ _IN = re.compile(
     r"(\w+(?:\s*,\s*\w+)*)\s*;",
     re.M,
 )
+# An array vertex input, ``in float w[2];`` or ``in float[2] w;`` (which _IN doesn't match).
+_IN_ARRAY = re.compile(
+    r"(?:^|(?<=[;{}]))[ \t]*(?:layout\s*\([^)]*\)\s*)?in\s+(?:(?:lowp|mediump|highp)\s+)?"
+    r"\w+\s*(?:\[[^\]]*\]\s*\w+|\s\w+\s*\[)[^;]*;",
+    re.M,
+)
 _OUT = re.compile(
     r"(?:^|(?<=[;{}]))[ \t]*(?:layout\s*\([^)]*\)\s*)?out\s+(?:(?:lowp|mediump|highp)\s+)?"
     r"(\w+)\s+(\w+)\s*;",
@@ -523,9 +529,16 @@ class _RawStage(_Source):
         Raises:
             ShaderError: A built-in input of the wrong type or location, a
                 named one of a type or location Kiln can't bind, too many
-                of them, or several declared on one line.
+                of them, an array input, or several declared on one line.
         """
         found, named = {}, []
+        array = _IN_ARRAY.search(bare)
+        if array:
+            raise self._refuse(
+                _line_of(bare, array.start()),
+                f"`{array[0].strip()}`: a vertex input can't be an array in Kiln (it would take "
+                "several locations); declare one input per element, or pack values into vec4s",
+            )
         for m in _IN.finditer(bare):
             line = _line_of(bare, m.start())
             layout, gltype, declared = m.group(2), m.group(3), m.group(4)

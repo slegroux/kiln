@@ -238,6 +238,7 @@ class Vbo:
         self._counts = dict.fromkeys(_ATTRIBUTES, 0)
         self._formats = {}  # "@" + name -> zengl format, for the named attributes
         self._checked = None  # the (program, layout) a raw draw last checked
+        self._noun = "Vbo"  # how raw-draw errors name it: a Mesh drawn raw sets "Mesh"
         # An upper bound on the largest index; exact unless an update replaced some.
         self._index_max = -1
         self._index_max_exact = True
@@ -307,12 +308,12 @@ class Vbo:
         formats = self._formats
         try:
             arrays = self._mesh_arrays(mesh)
-        except (TypeError, ValueError):
-            self._formats = formats
+            self._set_usage(usage)
+            self.mode = mesh.mode
+            self._fill(arrays, replace_all=True)
+        except BaseException:
+            self._formats = formats  # _mesh_arrays replaced them
             raise
-        self._set_usage(usage)
-        self.mode = mesh.mode
-        self._fill(arrays, replace_all=True)
 
     def set_vertex_data(self, vertices: ArrayLike, usage: BufferUsage | None = None) -> None:
         """Replaces the vertex positions. Equivalent to ofVbo::setVertexData.
@@ -837,7 +838,8 @@ class Vbo:
             raise ValueError(f"Vbo has {counts['normals']} normals for {n} vertices")
         for key, layout in self._formats.items():
             if counts[key] != n and not _per_instance(layout):
-                raise ValueError(f"Vbo has {counts[key]} {key[1:]} values for {n} vertices")
+                what = f"{counts[key]} {key[1:]} values for {n} vertices"
+                raise ValueError(f"{self._noun} has {what}")
         shader = r.current_shader
         raw = shader is not None and shader._raw
         instances = self._instances(call, instances, raw)
@@ -867,22 +869,23 @@ class Vbo:
             if location < RAW_FIRST_NAMED_LOCATION:
                 continue
             gltype, layout = types[name], self._formats.get(_NAMED + name)
+            noun = self._noun
             if layout is None:
                 built_in = ", ".join(RAW_ATTRIBUTES)
                 raise ValueError(
-                    f"the raw shader reads `in {gltype} {name};` but the Vbo has no {name}: give "
-                    f"it one with set_attribute({name!r}, values) (Kiln's own inputs are "
+                    f"the raw shader reads `in {gltype} {name};` but the {noun} has no {name}: "
+                    f"give it one with set_attribute({name!r}, values) (Kiln's own inputs are "
                     f"{built_in})"
                 )
             kind, components = RAW_INPUT_TYPES[gltype]
             if layout[1] != kind:
                 raise ValueError(
-                    f"`in {gltype} {name};` needs {_KIND_WORDS[kind]}, but the Vbo's {name} holds "
-                    f"{_KIND_WORDS[layout[1]]} (as float32, int32 or uint32 arrays)"
+                    f"`in {gltype} {name};` needs {_KIND_WORDS[kind]}, but the {noun}'s {name} "
+                    f"holds {_KIND_WORDS[layout[1]]} (as float32, int32 or uint32 arrays)"
                 )
             if int(layout[0]) != components:
                 raise ValueError(
-                    f"`in {gltype} {name};` is a {gltype}, but the Vbo's {name} has "
+                    f"`in {gltype} {name};` is a {gltype}, but the {noun}'s {name} has "
                     f"{layout[0]} components"
                 )
         for key in self._formats:
@@ -890,7 +893,7 @@ class Vbo:
             if name not in program.active_attributes and ("attribute", name) not in shader._warned:
                 shader._warned.add(("attribute", name))
                 r._warn_at_draw(
-                    f"The raw shader doesn't read the attribute {name!r} of this Vbo (or Mesh): "
+                    f"The raw shader doesn't read the attribute {name!r} of this {self._noun}: "
                     f"it declares no `in ... {name};` that it uses, so the values are ignored. "
                     "(Warned once.)"
                 )

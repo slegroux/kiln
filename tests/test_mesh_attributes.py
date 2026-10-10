@@ -291,6 +291,7 @@ def test_a_declared_attribute_the_vbo_lacks_or_mistypes_raises_at_the_draw():
 
     render(draw, setup)
     assert "in vec3 tint" in errors[0] and "set_attribute" in errors[0]
+    assert "the Vbo has no tint" in errors[0]
     assert "drift" in errors[1] and "vec2" in errors[1] and "3 components" in errors[1]
     assert "id" in errors[2] and "int" in errors[2] and "float" in errors[2]
     assert "15 age values for 16 vertices" in errors[3]
@@ -363,6 +364,31 @@ def test_normals_and_attributes_update_in_place_and_can_be_replaced():
     assert errors
 
 
+@gpu
+def test_attribute_errors_name_the_mesh_when_a_mesh_is_drawn():
+    _, xyz, attributes = point_grid(4)
+    errors = []
+
+    def setup(app):
+        app.shader = kiln.Shader(vertex=POINTS_VERT, fragment=POINTS_FRAG)
+        points = kiln.PrimitiveMode.POINTS
+        partial = {k: v for k, v in attributes.items() if k != "tint"}
+        app.missing = kiln.Mesh(vertices=xyz, attributes=partial, mode=points)
+        wrong = {**attributes, "drift": attributes["tint"]}
+        app.wrong = kiln.Mesh(vertices=xyz, attributes=wrong, mode=points)
+
+    def draw(app):
+        with app.shader:
+            for mesh in (app.missing, app.wrong):
+                with pytest.raises(ValueError) as caught:
+                    mesh.draw()
+                errors.append(str(caught.value))
+
+    render(draw, setup)
+    assert "the Mesh has no tint" in errors[0] and "Vbo" not in errors[0]
+    assert "the Mesh's drift has 3 components" in errors[1]
+
+
 # --- Locations (no GL) ---------------------------------------------------------------------
 
 
@@ -402,6 +428,9 @@ def test_named_inputs_take_locations_from_4_in_declaration_order():
             "location 4 is taken",
         ),
         ("\n".join(f"in float a{i};" for i in range(13)), "at most 12"),
+        ("in float w[2];", r"line 2: .*w\[2\].*array"),
+        ("in vec2[3] w;", r"line 2: .*array"),
+        ("layout(location = 5) in highp float w [4];", r"line 2: .*array"),
     ],
 )
 def test_named_inputs_that_cant_be_bound_raise_on_their_line(declaration, message):
@@ -457,6 +486,14 @@ def test_bad_attributes_are_refused_before_anything_changes(name, data, error, m
     assert mesh.get_attribute_names() == []
     with pytest.raises(error, match=message):
         kiln.Vbo(attributes={name: data})
+
+
+def test_vbo_set_mesh_keeps_its_attribute_formats_when_it_fails():
+    vbo = kiln.Vbo()
+    mesh = kiln.Mesh(vertices=[(0, 0), (1, 0)], attributes={"age": [1.0, 2.0]})
+    with pytest.raises(RuntimeError, match="running App"):
+        vbo.set_mesh(mesh)  # no App: it fails after reading the mesh's attributes
+    assert vbo._formats == {}
 
 
 def test_normals_need_three_components():
@@ -572,4 +609,94 @@ def test_unreadable_mesh_files_warn_and_leave_the_mesh_as_it_was(tmp_path):
     ):
         with pytest.warns(RuntimeWarning, match=message):
             assert mesh.load(path) is False
+    assert mesh.get_vertices().tolist() == [[1, 2, 0]]
+
+
+def load_text(tmp_path, name, text):
+    path = tmp_path / name
+    path.write_bytes(text if isinstance(text, bytes) else text.encode())
+    mesh = kiln.Mesh()
+    assert mesh.load(path) is True
+    return mesh
+
+
+def test_obj_without_faces_is_a_point_cloud(tmp_path):
+    mesh = load_text(tmp_path, "cloud.obj", "v 0 0 0\nv 1 0 0\nv 0 1 2\nvn 0 0 1\n")
+    assert mesh.get_vertices().tolist() == [[0, 0, 0], [1, 0, 0], [0, 1, 2]]
+    assert not mesh.has_indices()
+
+
+def test_obj_corners_without_uv_read_zeros_unflipped(tmp_path):
+    mesh = load_text(tmp_path, "uv.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.25 0.25\nf 1/1 2 3\n")
+    assert mesh.get_tex_coords().tolist() == [[0.25, 0.75], [0, 0], [0, 0]]
+
+
+def test_obj_inline_comments_are_ignored(tmp_path):
+    text = "v 0 0 0 # origin\nv 1 0 0#x\nv 0 1 0\nvt 0 1 # top\nf 1/1 2/1 3/1 # a triangle\n"
+    mesh = load_text(tmp_path, "comments.obj", text)
+    assert mesh.get_vertices().tolist() == [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    assert mesh.get_indices().tolist() == [0, 1, 2]
+
+
+@pytest.mark.parametrize("kind", ["float", "float32", "double", "float64"])
+def test_ply_float_colours_are_0_to_1(tmp_path, kind):
+    header = (
+        "ply\nformat binary_little_endian 1.0\nelement vertex 1\n"
+        "property float x\nproperty float y\nproperty float z\n"
+        f"property {kind} red\nproperty {kind} green\nproperty {kind} blue\nend_header\n"
+    )
+    code = "d" if kind in ("double", "float64") else "f"
+    body = struct.pack("<3f", 1, 2, 3) + struct.pack(f"<3{code}", 1.0, 0.5, 0.0)
+    mesh = load_text(tmp_path, "colours.ply", header.encode() + body)
+    assert np.allclose(mesh.get_colors(), [(255, 127.5, 0, 255)])
+
+
+TRUNCATED_PLY_HEADER = (
+    "ply\nformat {format} 1.0\nelement vertex 3\nproperty float x\nproperty float y\n"
+    "property float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("two_coordinates.obj", "v 0 0\nv 1 0\nv 0 1\nf 1 2 3\n"),
+        ("short_vn.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvn 0 1\nf 1//1 2//1 3//1\n"),
+        ("bare_vt.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt\nf 1/1 2/1 3/1\n"),
+        (
+            "ascii_faces.ply",
+            TRUNCATED_PLY_HEADER.format(format="ascii") + "0 0 0\n1 0 0\n0 1 0\n3 0 1",
+        ),
+        (
+            "ascii_vertices.ply",
+            TRUNCATED_PLY_HEADER.format(format="ascii") + "0 0 0\n1 0",
+        ),
+        (
+            "binary_faces.ply",
+            TRUNCATED_PLY_HEADER.format(format="binary_little_endian").encode()
+            + struct.pack("<9f", 0, 0, 0, 1, 0, 0, 0, 1, 0)
+            + struct.pack("<Bi", 3, 0),
+        ),
+        (
+            "binary_vertices.ply",
+            TRUNCATED_PLY_HEADER.format(format="binary_little_endian").encode()
+            + struct.pack("<5f", 0, 0, 0, 1, 0),
+        ),
+        ("no_count.ply", "ply\nformat ascii 1.0\nelement vertex\nend_header\n"),
+        ("short_property.ply", "ply\nformat ascii 1.0\nelement vertex 1\nproperty x\nend_header\n"),
+        (
+            "unknown_type.ply",
+            "ply\nformat ascii 1.0\nelement vertex 1\nproperty foo x\nend_header\n1\n",
+        ),
+        ("garbage.obj", bytes(range(256)) * 4),
+        ("garbage.ply", bytes(range(256)) * 4),
+        ("garbage_header.ply", b"ply\n" + bytes(range(256)) + b"\nend_header\n" + bytes(64)),
+    ],
+)
+def test_malformed_mesh_files_return_false_with_a_warning(tmp_path, name, content):
+    path = tmp_path / name
+    path.write_bytes(content if isinstance(content, bytes) else content.encode())
+    mesh = kiln.Mesh(vertices=[(1, 2)])
+    with pytest.warns(RuntimeWarning, match="Mesh.load"):
+        assert mesh.load(path) is False
     assert mesh.get_vertices().tolist() == [[1, 2, 0]]

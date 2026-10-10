@@ -6,13 +6,18 @@ Kiln's texture coordinates are, so the file's v is flipped), ``colors`` (n, 4,
 0-255) and ``indices`` (polygons split into triangle fans).
 
 - OBJ: ASCII ``v``, ``vt``, ``vn`` and ``f`` lines (``v``, ``v/vt``,
-  ``v//vn``, ``v/vt/vn``, negative indices). Each distinct corner becomes one
-  vertex, since OBJ indexes positions, uv and normals separately. Corners
-  without uv or a normal get zeros when others have them. Other lines
-  (groups, materials, smoothing) are ignored.
+  ``v//vn``, ``v/vt/vn``, negative indices) and ``#`` comments. Each
+  distinct corner becomes one vertex, since OBJ indexes positions, uv and
+  normals separately. Corners without uv or a normal get zeros (uv (0, 0),
+  not flipped) when others have them. A file without ``f`` lines is a point
+  cloud: its ``v`` rows, without indices. Other lines (groups, materials,
+  smoothing) are ignored.
 - PLY: ``ascii`` and ``binary_little_endian``; the vertex element's x y z, nx
   ny nz, red green blue alpha, and s t (or u v, texture_u texture_v), and the
-  face element's vertex_indices list. Other elements are skipped.
+  face element's vertex_indices list. Other elements are skipped. Integer
+  colours are 0-255, float ones (float or double) 0-1.
+
+Any malformed file raises ValueError (``Mesh.load`` turns it into a warning).
 """
 
 from pathlib import Path
@@ -29,6 +34,8 @@ _PLY_TYPES = {
     **dict.fromkeys(("float", "float32"), "f4"),
     **dict.fromkeys(("double", "float64"), "f8"),
 }
+# How many values each OBJ vertex line needs, and keeps.
+_OBJ_COMPONENTS = {"v": (3, 3), "vt": (1, 2), "vn": (3, 3)}
 _UV_NAMES = (("s", "t"), ("u", "v"), ("texture_u", "texture_v"), ("texture_s", "texture_t"))
 
 
@@ -41,11 +48,16 @@ def read(path) -> dict:
     """
     path = Path(path)
     suffix = path.suffix.lower()
-    if suffix == ".obj":
-        return _read_obj(path.read_text())
-    if suffix == ".ply":
+    if suffix not in (".obj", ".ply"):
+        raise ValueError(
+            f"Kiln reads .obj or .ply meshes, not {suffix or 'files without a suffix'}"
+        )
+    try:
+        if suffix == ".obj":
+            return _read_obj(path.read_text())
         return _read_ply(path.read_bytes())
-    raise ValueError(f"Kiln reads .obj or .ply meshes, not {suffix or 'files without a suffix'}")
+    except (IndexError, KeyError, TypeError) as error:  # a malformed line or header
+        raise ValueError(f"not a valid {suffix} file ({type(error).__name__}: {error})") from error
 
 
 def _fan(corners: list) -> list:
@@ -57,12 +69,15 @@ def _read_obj(text: str) -> dict:
     lists = {"v": [], "vt": [], "vn": []}
     corners, indices = {}, []  # (v, vt, vn) -> vertex index
     for number, line in enumerate(text.splitlines(), 1):
-        words = line.split()
+        words = line.split("#", 1)[0].split()
         if not words:
             continue
         tag = words[0]
         if tag in lists:
-            lists[tag].append(words[1:4] if tag != "vt" else (words[1:3] + ["0"])[:2])
+            least, keep = _OBJ_COMPONENTS[tag]
+            if len(words) - 1 < least:
+                raise ValueError(f"line {number}: {tag} needs at least {least} numbers: {line}")
+            lists[tag].append((words[1:] + ["0"])[:keep])
         elif tag == "f":
             face = []
             for corner in words[1:]:
@@ -73,15 +88,18 @@ def _read_obj(text: str) -> dict:
                 )
                 face.append(corners.setdefault(key, len(corners)))
             indices += _fan(face)
+    positions = np.array(lists["v"], np.float32).reshape(-1, 3)
+    if not corners:  # no faces: a point cloud
+        return {"vertices": positions}
     keys = np.array(list(corners), np.int64).reshape(-1, 3)
-    out = {"vertices": np.array(lists["v"], np.float32).reshape(-1, 3)[keys[:, 0]]}
+    out = {"vertices": positions[keys[:, 0]]}
     for column, kind, name in ((1, "vt", "tex_coords"), (2, "vn", "normals")):
-        used = keys[:, column]
-        if (used >= 0).any():
-            values = np.array(lists[kind], np.float32).reshape(len(lists[kind]), -1)
-            out[name] = np.where((used >= 0)[:, None], values[np.maximum(used, 0)], 0.0)
-    if "tex_coords" in out:
-        out["tex_coords"][:, 1] = 1.0 - out["tex_coords"][:, 1]
+        used = keys[:, column] >= 0
+        if used.any():
+            values = np.array(lists[kind], np.float32)[np.maximum(keys[:, column], 0)]
+            if kind == "vt":
+                values[:, 1] = 1.0 - values[:, 1]  # Kiln's v = 0 is the top
+            out[name] = np.where(used[:, None], values, np.float32(0.0))
     out["indices"] = np.array(indices, np.int64)
     return out
 
@@ -119,25 +137,28 @@ def _read_ply(data: bytes) -> dict:
         if all(item is None for *_, item in props):  # a table of numbers: one numpy read
             if tokens is None:
                 dtype = np.dtype([(p, "<" + _PLY_TYPES[kind]) for p, kind, _ in props])
+                _check_size(len(body), at + dtype.itemsize * count, name)
                 table = np.frombuffer(body, dtype, count, at)
                 at += dtype.itemsize * count
                 found[name] = {p: table[p].astype(np.float64) for p, *_ in props}
             else:
                 n = count * len(props)
+                _check_size(len(tokens), at + n, name)
                 table = np.array(tokens[at : at + n], np.float64).reshape(count, len(props))
                 at += n
                 found[name] = {p: table[:, i] for i, (p, *_) in enumerate(props)}
         else:
-            found[name], at = _ply_lists(tokens, body, at, count, props)
+            found[name], at = _ply_lists(tokens, body, at, count, props, name)
         found[name]["types"] = {p: kind for p, kind, _ in props}
     return _ply_mesh(found)
 
 
-def _ply_lists(tokens, body: bytes, at: int, count: int, props: list):
+def _ply_lists(tokens, body: bytes, at: int, count: int, props: list, name: str):
     """Reads an element with list properties (faces): property -> one array per row."""
     if len(props) == 1 and count:  # all rows the same length (triangles, say): one numpy read
         prop, kind, item = props[0]
         if tokens is None:
+            _check_size(len(body), at + np.dtype(_PLY_TYPES[kind]).itemsize, name)
             k = int(np.frombuffer(body, "<" + _PLY_TYPES[kind], 1, at)[0])
             dtype = np.dtype([("n", "<" + _PLY_TYPES[kind]), ("i", "<" + _PLY_TYPES[item], (k,))])
             if at + dtype.itemsize * count <= len(body):
@@ -145,6 +166,7 @@ def _ply_lists(tokens, body: bytes, at: int, count: int, props: list):
                 if (table["n"] == k).all():
                     return {prop: table["i"].astype(np.int64)}, at + dtype.itemsize * count
         else:
+            _check_size(len(tokens), at + 1, name)
             k, n = int(tokens[at]), count * (int(tokens[at]) + 1)
             table = np.array(tokens[at : at + n], np.float64)
             if len(table) == n and (table.reshape(count, k + 1)[:, 0] == k).all():
@@ -152,18 +174,26 @@ def _ply_lists(tokens, body: bytes, at: int, count: int, props: list):
     rows = {p: [] for p, *_ in props}
     for _ in range(count):
         for p, kind, item in props:
-            n, at = _ply_values(tokens, body, at, _PLY_TYPES[kind], 1)
+            n, at = _ply_values(tokens, body, at, _PLY_TYPES[kind], 1, name)
             if item is not None:
-                n, at = _ply_values(tokens, body, at, _PLY_TYPES[item], int(n[0]))
+                n, at = _ply_values(tokens, body, at, _PLY_TYPES[item], int(n[0]), name)
             rows[p].append(n.astype(np.int64) if item is not None else n[0])
     return rows, at
 
 
-def _ply_values(tokens, body: bytes, at: int, dtype: str, n: int):
+def _ply_values(tokens, body: bytes, at: int, dtype: str, n: int, name: str):
     """Reads n values of a PLY type at ``at``: tokens (ascii) or bytes (binary)."""
     if tokens is not None:
+        _check_size(len(tokens), at + n, name)
         return np.array(tokens[at : at + n], np.float64).astype(dtype), at + n
-    return np.frombuffer(body, "<" + dtype, n, at), at + np.dtype(dtype).itemsize * n
+    end = at + np.dtype(dtype).itemsize * n
+    _check_size(len(body), end, name)
+    return np.frombuffer(body, "<" + dtype, n, at), end
+
+
+def _check_size(have: int, need: int, name: str) -> None:
+    if need > have:
+        raise ValueError(f"the PLY file ends inside its {name} element (it is cut short)")
 
 
 def _ply_mesh(found: dict) -> dict:
@@ -178,11 +208,10 @@ def _ply_mesh(found: dict) -> dict:
     if (normals := columns("nx", "ny", "nz")) is not None:
         out["normals"] = normals.astype(np.float32)
     if (rgb := columns("red", "green", "blue")) is not None:
-        alpha = vertex.get(
-            "alpha", np.full(len(rgb), 1.0 if "f" in vertex["types"]["red"] else 255)
-        )
+        floats = _PLY_TYPES[vertex["types"]["red"]][0] == "f"  # float and double: 0-1
+        alpha = vertex.get("alpha", np.full(len(rgb), 1.0 if floats else 255))
         rgba = np.column_stack((rgb, alpha))
-        out["colors"] = (rgba * 255 if "f" in vertex["types"]["red"] else rgba).astype(np.float32)
+        out["colors"] = (rgba * 255 if floats else rgba).astype(np.float32)
     for u, v in _UV_NAMES:
         if (uv := columns(u, v)) is not None:
             out["tex_coords"] = np.column_stack((uv[:, 0], 1.0 - uv[:, 1])).astype(np.float32)

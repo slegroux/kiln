@@ -503,9 +503,11 @@ class Mesh:
 
         Reads positions, normals, texture coordinates (flipped, so v = 0 is
         the top as in Kiln) and PLY vertex colours; polygons become triangle
-        fans, and the mode TRIANGLES. OBJ is read as ASCII; PLY as ascii or
-        binary_little_endian. As ``Image.load``, a file that can't be read
-        leaves the mesh as it was and returns False, with a warning. Kiln
+        fans, and the mode TRIANGLES. An OBJ without faces loads its points,
+        without indices. OBJ is read as ASCII; PLY as ascii or
+        binary_little_endian. As ``Image.load``, a file that can't be read, or
+        is malformed or cut short, leaves the mesh as it was and returns
+        False, with a warning. Kiln
         draws in 2D, so a model's z is the shader's to use (see the Meshes
         tutorial).
 
@@ -627,6 +629,7 @@ class Mesh:
         from kiln.graphics.vbo import Vbo  # vbo imports mesh
 
         vbo = Vbo(self)
+        vbo._noun = "Mesh"  # its raw-draw errors are about this Mesh
         if not wireframe or self.mode not in _TRIANGLE_MODES:
             vbo.draw()
             return
