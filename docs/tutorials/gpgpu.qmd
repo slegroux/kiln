@@ -88,6 +88,7 @@ uniforms if you declare them. You declare only the ones you use:
 | `in vec2 texcoord;` | Its texture coordinates, 0-1; (0, 0) if it has none. |
 | `in vec3 normal;` | (0, 0, 1) for now. |
 | `uniform mat4 modelViewProjectionMatrix;` | Puts `position` on screen with the current `translate`/`rotate`/`scale`. Also `modelViewMatrix` and `projectionMatrix`, separately. |
+| `uniform mat4 textureMatrix;` | The identity, for ported oF code. |
 | `uniform vec4 globalColor;` | The current `set_color` colour, 0-1. |
 | `uniform vec2 resolution;` | The size of what you draw into, in pixels (as `gl_FragCoord` counts). |
 | `uniform float pixelRatio;` | Pixels per point: 2 on a Retina display, 1 inside an Fbo. |
@@ -95,7 +96,19 @@ uniforms if you declare them. You declare only the ones you use:
 
 Your fragment shader writes a normal, straight-alpha colour, and Kiln blends it with the
 current blend mode, as for everything else it draws. Any other uniform is yours, set from
-Python with `shader["name"] = value`, and textures with `shader["name"] = texture`.
+Python with `shader["name"] = value`, and textures with `shader["name"] = texture`. Set
+`time`, `mouse`, `resolution` or `pixelRatio` yourself the same way and your value wins;
+declare one with another type (`uniform vec3 resolution;`, as Shadertoy does) and it is
+yours alone, never filled.
+
+A texture read in a raw shader comes back *as stored*: an Fbo's colour is premultiplied by
+its alpha, and float data is untouched. That is what a state texture wants. If you instead
+draw an Fbo's colour with your own shader under the default blend mode, un-premultiply it
+first, or translucent pixels come out too dark. Both stages have a helper:
+
+```glsl
+fragColor = kiln_unpremultiply(texture(canvas, uv));
+```
 
 ## Particles live in a texture
 
@@ -205,6 +218,8 @@ Now the particles move, but they are still pixels in an Fbo. To see them, make a
 N points. Its vertices don't matter (zeros will do): what matters is that it has N of them,
 numbered 0 to N - 1 in `gl_VertexID`. A raw vertex shader turns that number into a pixel
 of the state texture, reads the particle, and puts the point where the particle is.
+N needn't fill the texture: pad the texture to whole rows, and the Vbo's N decides which
+texels are particles (the padding texels are never read).
 
 Here are 65,536 sparks in a fountain. The step adds gravity, bounces off the floor and
 sends sparks that leave back to the nozzle; the points glow additively.

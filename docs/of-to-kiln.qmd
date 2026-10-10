@@ -426,9 +426,9 @@ behaviour differences below.
 |---|---|---|
 | `ofShader` | `kiln.Shader` | `Shader(material)` or `Shader(vertex=..., fragment=...)` loads right away. `with shader:` is `begin`/`end`. |
 | `ofShader::setupShaderFromSource` | `kiln.Shader.load_material` | Takes a material (a `shade()` function), not a fragment shader with `main()`. A material that doesn't compile raises and keeps the previous one. |
-| `ofShader::load(vertName, fragName)` | `kiln.Shader.load` | A raw program: a whole vertex and fragment shader, as sources or files (a `Path`, or a one-line string). Draws Vbos and Meshes; shapes, text and images under it raise. |
+| `ofShader::load(vertName, fragName)` | `kiln.Shader.load` | A raw program: a whole vertex and fragment shader, as sources or files (a `Path`, or a one-line string with no `{`, `;` or newline). Draws Vbos and Meshes; shapes, text and images under it raise. |
 | `ofShader::setupShaderFromSource(GL_VERTEX_SHADER, …)` + `(GL_FRAGMENT_SHADER, …)` + `linkProgram` | `kiln.Shader` | One step: `Shader(vertex=source, fragment=source)`. |
-| oF's default attributes and uniforms | `kiln.Shader` | The same names in a raw program: inputs `position` (0), `color` (1), `normal` (2), `texcoord` (3); uniforms `modelViewProjectionMatrix`, `modelViewMatrix`, `projectionMatrix`, `globalColor`. Kiln adds `resolution`, `pixelRatio`, `time` and `mouse`. |
+| oF's default attributes and uniforms | `kiln.Shader` | The same names in a raw program: inputs `position` (0), `color` (1), `normal` (2), `texcoord` (3); uniforms `modelViewProjectionMatrix`, `modelViewMatrix`, `projectionMatrix`, `textureMatrix` (always the identity), `globalColor`. Kiln adds `resolution`, `pixelRatio`, `time` and `mouse`; set one of those yourself and yours wins. |
 | `ofShader::load(fragName)` | `kiln.Shader.load_material_file` | Loads a material from a file. |
 | `ofShader::begin` | `kiln.Shader.begin` | Shaders don't nest: `begin` while another shader is active raises. |
 | `ofShader::end` | `kiln.Shader.end` | |
@@ -714,9 +714,13 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 - **Attributes are bound by name.** `in vec4 position;` (oF's names) is enough: Kiln adds
   the `layout(location = …)`, binds what the Vbo has and gives a constant for what it lacks
   (white colour, (0, 0) texcoord, (0, 0, 1) normal). An unknown input, a wrong type or a
-  built-in uniform declared with another type raises `ShaderError` on your line. Setting a
-  built-in uniform yourself raises `ValueError`. *Why:* oF shaders port unchanged, and
-  typos are loud.
+  oF built-in uniform (the matrices and `globalColor`) declared with another type raises
+  `ShaderError` on your line, and setting one yourself raises `ValueError`. The four Kiln
+  adds (`time`, `mouse`, `resolution`, `pixelRatio`) are looser: once you set one
+  (`shader["time"] = t`), Kiln stops filling it for that shader, and declared with another
+  type (Shadertoy's `uniform vec3 resolution;`) it is simply yours, never filled. *Why:*
+  oF shaders port unchanged and typos are loud, but oF has no `time`, so ports often
+  declare and set their own.
 - **`projectionMatrix` is 2D**: drawing units (points, or an Fbo's pixels) with y down, and
   z dropped. `resolution` is in pixels, like `gl_FragCoord`, which counts from the
   bottom-left. *Why:* a raw program draws into the same coordinates as everything else,
@@ -725,10 +729,20 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   `sampler2D` cover the texture's own pixels as in a material, but an Fbo's texels are not
   divided by their alpha. `Texture.bind` doesn't reach a raw program (it warns once); use
   `set_uniform_texture`. *Why:* a GPGPU state texture holds data, not colour, and must
-  come back bit for bit.
-- **`load` takes sources or files.** A one-line string without `{` or `;` (or a `Path`) is
-  a file, anything else is GLSL. `#version` is 330 core unless you ask for 400 or 410.
-  *Why:* oF code passes file names, Python code often inlines the source.
+  come back bit for bit. To read an Fbo's *colour* back as straight alpha (a translucent
+  Fbo shown under `BlendMode.ALPHA` would otherwise darken, because Kiln premultiplies
+  your output again), un-premultiply the lookup; both stages have the helper:
+
+  ```glsl
+  fragColor = kiln_unpremultiply(texture(canvas, uv));
+  ```
+- **`load` takes sources or files.** A one-line string without `{`, `;` or `\n` (or a
+  `Path`) is a file, anything else is GLSL; an empty string raises `ValueError`, and a
+  string that is neither GLSL with a `main()` nor an existing file raises
+  `FileNotFoundError`. `#version` is 330 core unless you ask for 400 or 410; if an older
+  `#version` (such as 120) fails to compile, the error reminds you to use `in`/`out`
+  instead of `attribute`/`varying`. *Why:* oF code passes file names, Python code often
+  inlines the source.
 
 ### Window and input
 
