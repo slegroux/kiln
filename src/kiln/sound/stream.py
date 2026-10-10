@@ -21,6 +21,21 @@ def _loaded_engine():
     return sys.modules.get("kiln.sound._engine")
 
 
+def _preload_output() -> None:
+    """Starts PortAudio on a thread when an instrument is about to open the device.
+
+    ``Pa_Initialize`` takes 50 to 200 ms (more for Bluetooth devices) and releases
+    the GIL, so it overlaps importing Numba and loading the compiled kernel.
+    """
+    if _offline():
+        return
+    engine = _loaded_engine()
+    if engine is None or engine._pa is None:
+        from kiln.sound import _portaudio
+
+        _portaudio.preload()
+
+
 def _ensure_output() -> None:
     """Opens the default stream when an instrument first needs one.
 

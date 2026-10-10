@@ -191,6 +191,18 @@ def test_missing_portaudio_on_linux_names_libportaudio(monkeypatch):
         _engine._portaudio()  # without sounddevice at all, the extra is what is missing
 
 
+def test_a_portaudio_preload_failure_is_raised_where_the_library_is_needed(monkeypatch):
+    from kiln.sound import _portaudio
+
+    monkeypatch.setattr(_engine, "_pa", None)
+    monkeypatch.setitem(sys.modules, "_sounddevice_data", None)
+    monkeypatch.setattr(ctypes.util, "find_library", lambda name: None)
+    _portaudio.preload()  # on a thread, as an instrument does before importing Numba
+    with pytest.raises(RuntimeError, match="libportaudio"):
+        _engine._portaudio()
+    assert _portaudio._preload is None and not _portaudio._result
+
+
 def test_cache_hygiene_survives_a_changed_numba_internal(monkeypatch):
     def moved():
         raise ImportError("numba.core.caching moved")

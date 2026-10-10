@@ -58,8 +58,8 @@ t0 = time.perf_counter()
 import numpy as np
 import kiln
 from kiln.sound import _shared
+synth = kiln.Synth()  # what a sketch does first; nothing sounds before note_on
 kiln.set_sound_volume(0.0)
-synth = kiln.Synth()
 synth.note_on(220)
 ring = _shared.block[_shared.RING_OFF : _shared.RING_OFF + _shared.RING_LEN]
 while not ring.any():

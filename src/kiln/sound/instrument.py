@@ -19,7 +19,7 @@ from kiln.sound._shared import (
     P_POLYPHONY,
     P_VOLUME,
 )
-from kiln.sound.stream import _ensure_output
+from kiln.sound.stream import _ensure_output, _preload_output
 
 _generations = itertools.count(1)  # P_GEN values: never reused, so stale events are recognised
 _QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a full queue
@@ -92,6 +92,7 @@ class Instrument:
     def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
         if self._KIND is None:
             raise TypeError("Instrument is a base class; create a Synth (or another subclass)")
+        _preload_output()
         _shared.require_sound_extra()
         from kiln.sound._events import push_event
 

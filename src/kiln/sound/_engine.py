@@ -28,8 +28,6 @@ held notes carry on where they were. The audio thread itself is never touched.
 import atexit
 import ctypes
 import ctypes.util
-import importlib.util
-import os
 import threading
 import time
 import warnings
@@ -37,8 +35,11 @@ import warnings
 import numpy as np
 from numba import carray, cfunc, types
 
+from kiln.sound import _portaudio as _portaudio_lib
 from kiln.sound import _shared
 from kiln.sound._kernel import mix
+from kiln.sound._portaudio import StreamParameters as _StreamParameters
+from kiln.sound._portaudio import check as _check
 from kiln.sound._shared import (
     BLOCK_LEN,
     H_BUFFER,
@@ -111,31 +112,6 @@ def _check_compiled() -> None:
         raise RuntimeError(_shared.STALE_MESSAGE)
 
 
-class _DeviceInfo(ctypes.Structure):
-    _fields_ = [
-        ("struct_version", ctypes.c_int),
-        ("name", ctypes.c_char_p),
-        ("host_api", ctypes.c_int),
-        ("max_input_channels", ctypes.c_int),
-        ("max_output_channels", ctypes.c_int),
-        ("default_low_input_latency", ctypes.c_double),
-        ("default_low_output_latency", ctypes.c_double),
-        ("default_high_input_latency", ctypes.c_double),
-        ("default_high_output_latency", ctypes.c_double),
-        ("default_sample_rate", ctypes.c_double),
-    ]
-
-
-class _StreamParameters(ctypes.Structure):
-    _fields_ = [
-        ("device", ctypes.c_int),
-        ("channel_count", ctypes.c_int),
-        ("sample_format", ctypes.c_ulong),
-        ("suggested_latency", ctypes.c_double),
-        ("host_api_specific_stream_info", ctypes.c_void_p),
-    ]
-
-
 _pa = None
 _stream = None  # ctypes.c_void_p while a stream is open
 _stream_block = None  # the exact array PortAudio was handed, kept alive while the stream is open
@@ -150,66 +126,12 @@ _quit = threading.Event()
 
 
 def _portaudio():
-    """Loads and initialises the PortAudio bundled with sounddevice, once."""
+    """The initialised PortAudio library, loaded once (on a thread, if preloaded)."""
     global _pa
-    if _pa is not None:
-        return _pa
-    try:
-        import _sounddevice_data
-    except ImportError as error:
-        if importlib.util.find_spec("sounddevice") is None:
-            raise ImportError(_shared.EXTRA_MESSAGE) from error
-        # sounddevice bundles PortAudio only on macOS and Windows; elsewhere it uses the system's.
-        path = ctypes.util.find_library("portaudio")
-        if path is None:
-            raise RuntimeError(
-                "Kiln's real-time audio needs the PortAudio library (libportaudio), which "
-                "sounddevice does not bundle on Linux: install it (Debian and Ubuntu: "
-                "sudo apt install libportaudio2), or set KILN_AUDIO=offline to render offline"
-            ) from error
-    else:
-        folder = os.path.join(os.path.dirname(_sounddevice_data.__file__), "portaudio-binaries")
-        names = [f for f in os.listdir(folder) if f.endswith(".dylib")]
-        if not names:
-            raise RuntimeError(f"no PortAudio library in {folder}; real-time audio is macOS-only")
-        path = os.path.join(folder, names[0])
-    pa = ctypes.CDLL(path)
-    pa.Pa_GetErrorText.restype = ctypes.c_char_p
-    pa.Pa_GetErrorText.argtypes = [ctypes.c_int]
-    pa.Pa_GetDeviceCount.restype = ctypes.c_int
-    pa.Pa_GetDefaultOutputDevice.restype = ctypes.c_int
-    pa.Pa_GetDefaultInputDevice.restype = ctypes.c_int
-    pa.Pa_GetDeviceInfo.restype = ctypes.POINTER(_DeviceInfo)
-    pa.Pa_GetDeviceInfo.argtypes = [ctypes.c_int]
-    pa.Pa_OpenStream.argtypes = [
-        ctypes.POINTER(ctypes.c_void_p),
-        ctypes.POINTER(_StreamParameters),
-        ctypes.POINTER(_StreamParameters),
-        ctypes.c_double,
-        ctypes.c_ulong,
-        ctypes.c_ulong,
-        ctypes.c_void_p,
-        ctypes.c_void_p,
-    ]
-    for name in (
-        "Pa_StartStream",
-        "Pa_StopStream",
-        "Pa_AbortStream",
-        "Pa_CloseStream",
-        "Pa_GetStreamTime",
-        "Pa_IsStreamActive",
-    ):
-        getattr(pa, name).argtypes = [ctypes.c_void_p]
-    pa.Pa_GetStreamTime.restype = ctypes.c_double
-    _check(pa, pa.Pa_Initialize(), "Pa_Initialize")
-    _pa = pa
-    atexit.register(_terminate)
-    return pa
-
-
-def _check(pa, err: int, what: str) -> None:
-    if err < 0:
-        raise RuntimeError(f"{what} failed: {pa.Pa_GetErrorText(err).decode()} ({err})")
+    if _pa is None:
+        _pa = _portaudio_lib.take()
+        atexit.register(_terminate)
+    return _pa
 
 
 def _find_device(pa, device, output: bool) -> int:
