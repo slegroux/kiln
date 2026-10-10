@@ -345,15 +345,17 @@ def test_fbo_clear_works_without_begin_and_defaults_to_transparent_black():
     assert tuple(app.gray[0, 0]) == (128, 128, 128, 200)
 
 
-def test_clear_alpha_inside_an_fbo_makes_it_opaque():
+def test_clear_alpha_inside_an_fbo_makes_it_opaque_over_black():
+    # The Fbo stores premultiplied colour, so half-transparent red made opaque
+    # is half red: the colour as it showed over black.
     def draw(app):
         with app.fbo:
-            kiln.clear(255, 0, 0, 0)
+            kiln.clear(255, 0, 0, 128)
             kiln.clear_alpha()
         app.read = app.fbo.read_to_pixels()
 
     _, app = render(draw, make_fbo(4, 4))
-    assert (app.read == RED).all()
+    assert (np.abs(app.read.astype(int) - (128, 0, 0, 255)) <= 1).all()
 
 
 # --- Float formats --------------------------------------------------------------
@@ -547,8 +549,7 @@ def test_100_fbo_create_release_cycles_reuse_one_image_and_its_pipelines(mode):
         if mode == "release":
             fbo.release()
         else:
-            del fbo
-            gc.collect()
+            del fbo  # reference counting alone frees it: no cycle with its texture
         if kiln.get_frame_num() in (5, 104):
             counts.append(_counts())
 
@@ -567,3 +568,323 @@ def test_an_fbo_whose_window_closed_is_unallocated_and_releases_quietly():
         warnings.simplefilter("error")
         app.fbo.release()  # nothing to free any more; no GL call, no warning
     assert app.fbo.width == 0
+
+
+# --- Premultiplied colour (review H1) ------------------------------------------------
+
+
+def _scene(target):
+    """A 50%-alpha red rectangle and an anti-aliased blue circle and ring."""
+    with target:
+        kiln.clear(0)
+        kiln.set_color(255, 0, 0, 128)
+        kiln.draw_rectangle(2, 2, 28, 28)
+        kiln.set_color(0, 0, 255)
+        kiln.draw_circle(46.3, 16.2, 10.4)
+        kiln.set_color(0, 160, 0, 200)
+        kiln.no_fill()
+        kiln.set_line_width(1.5)
+        kiln.draw_circle(16.4, 15.8, 9.3)
+        kiln.fill()
+
+
+def test_a_semi_transparent_scene_through_a_transparent_fbo_matches_the_direct_draw():
+    def direct(app):
+        kiln.background(255)
+        kiln.set_color(255, 0, 0, 128)
+        kiln.draw_rectangle(2, 2, 28, 28)
+        kiln.set_color(0, 0, 255)
+        kiln.draw_circle(46.3, 16.2, 10.4)
+        kiln.set_color(0, 160, 0, 200)
+        kiln.no_fill()
+        kiln.set_line_width(1.5)
+        kiln.draw_circle(16.4, 15.8, 9.3)
+        kiln.fill()
+
+    def through_fbo(app):
+        kiln.background(255)
+        _scene(app.fbo)
+        kiln.set_color(255)
+        app.fbo.draw(0, 0)
+
+    expected, _ = render(direct, size=(64, 32))
+    pixels, _ = render(through_fbo, make_fbo(64, 32), size=(64, 32))
+    diff = np.abs(pixels.astype(int) - expected.astype(int))
+    assert tuple(expected[16, 16]) == (255, 127, 127, 255)  # really half transparent
+    assert diff.max() <= 1, np.argwhere(diff > 1)[:5]
+
+
+def test_an_fbo_texture_on_a_mesh_is_composited_like_the_direct_draw():
+    def setup(app):
+        app.fbo = kiln.Fbo(32, 32)
+        app.mesh = kiln.Mesh(
+            vertices=[(0, 0), (32, 0), (32, 32), (0, 32)], indices=[0, 1, 2, 0, 2, 3]
+        )
+        app.mesh.set_tex_coords([(0, 0), (1, 0), (1, 1), (0, 1)])
+
+    def draw(app):
+        kiln.background(255)
+        with app.fbo:
+            kiln.clear(0)
+            kiln.set_color(255, 0, 0, 128)
+            kiln.draw_rectangle(0, 0, 32, 32)
+        kiln.set_color(255)
+        with app.fbo.get_texture():
+            app.mesh.draw()
+
+    pixels, _ = render(draw, setup, size=(32, 32))
+    assert (np.abs(pixels[16, 16].astype(int) - (255, 127, 127, 255)) <= 1).all()
+
+
+def test_read_to_pixels_of_an_rgba8_fbo_is_straight_alpha_and_load_data_round_trips():
+    data = np.zeros((4, 4, 4), np.uint8)
+    data[...] = (255, 64, 0, 128)
+
+    def draw(app):
+        with app.fbo:
+            kiln.clear(0)
+            kiln.set_color(255, 0, 0, 128)
+            kiln.draw_rectangle(0, 0, 4, 4)
+            app.grab = kiln.Image()
+            app.grab.grab_screen(0, 0, 4, 4)
+        app.read = app.fbo.read_to_pixels()
+        app.fbo.get_texture().load_data(data)
+        app.loaded = app.fbo.read_to_pixels()
+
+    _, app = render(draw, make_fbo(4, 4))
+    assert tuple(app.read[1, 1]) == (255, 0, 0, 128)
+    assert tuple(app.grab.get_pixels()[1, 1]) == (255, 0, 0, 128)
+    assert (np.abs(app.loaded.astype(int) - data) <= 1).all()
+
+
+def test_save_screen_inside_an_fbo_writes_straight_alpha(tmp_path):
+    from PIL import Image as PILImage
+
+    path = tmp_path / "fbo.png"
+
+    def draw(app):
+        with app.fbo:
+            kiln.clear(0)
+            kiln.set_color(0, 0, 255, 64)
+            kiln.draw_rectangle(0, 0, 4, 4)
+            kiln.save_screen(path)
+
+    render(draw, make_fbo(4, 4))
+    assert PILImage.open(path).convert("RGBA").getpixel((1, 1)) == (0, 0, 255, 64)
+
+
+@pytest.mark.parametrize("passes", [1, 6])
+def test_a_float_glow_keeps_its_value_through_alpha_composites(passes):
+    def setup(app):
+        fmt = kiln.TextureFormat.RGBA32F
+        app.a, app.b = kiln.Fbo(8, 8, fmt), kiln.Fbo(8, 8, fmt)
+
+    def draw(app):
+        with app.a:
+            kiln.clear(0)
+            kiln.set_color(10 * 255, 10 * 255, 10 * 255, 128)  # a glow of 10 at about 50%
+            kiln.draw_rectangle(0, 0, 8, 8)
+        app.stored = app.a.read_to_pixels()[4, 4].copy()
+        src, dst = app.a, app.b
+        for _ in range(passes):
+            with dst:
+                kiln.clear(0)
+                kiln.set_color(255)
+                src.draw(0, 0)
+            src, dst = dst, src
+        app.after = src.read_to_pixels()[4, 4]
+
+    _, app = render(draw, setup)
+    alpha = 128 / 255
+    assert np.allclose(app.stored, (10 * alpha,) * 3 + (alpha,), atol=1e-4)
+    assert np.allclose(app.after, app.stored, atol=1e-4)
+
+
+def test_disabled_copies_fbo_texels_unchanged_alpha_included():
+    value = (10.0, -10.0, 0.1, 0.25)
+
+    def setup(app):
+        fmt = kiln.TextureFormat.RGBA32F
+        app.a, app.b = kiln.Fbo(4, 4, fmt), kiln.Fbo(4, 4, fmt)
+        app.a.get_texture().load_data(np.full((4, 4, 4), value, np.float32))
+
+    def draw(app):
+        with app.b:
+            kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
+            kiln.set_color(255)
+            app.a.draw(0, 0)
+        app.read = app.b.read_to_pixels()
+
+    _, app = render(draw, setup)
+    assert np.allclose(app.read, value, atol=1e-6)
+
+
+def test_a_texture_given_a_former_fbo_image_is_drawn_as_straight_alpha():
+    pixels = np.zeros((16, 16, 4), np.uint8)
+    pixels[...] = (128, 0, 0, 128)  # read as premultiplied, it would be full red
+
+    def draw(app):
+        kiln.background(255)
+        kiln.set_color(255)
+        if kiln.get_frame_num() == 0:
+            fbo = kiln.Fbo(16, 16)
+            fbo.clear(0, 0, 255)
+            fbo.draw(0, 0)  # builds the TEX pipeline of its image, premultiplied
+            app.slot = fbo._slot
+            fbo.release()
+        else:
+            app.texture = kiln.Texture()
+            app.texture.load_data(pixels)
+            app.texture.draw(0, 0)  # the same image and pipeline, now straight
+
+    out, app = render(draw, frames=2, size=(16, 16))
+    assert app.texture._slot is app.slot
+    assert (np.abs(out[8, 8].astype(int) - (191, 127, 127, 255)) <= 1).all()
+
+
+# --- Lifecycle (review H2, M1, M2, M3) ------------------------------------------------
+
+
+def test_a_dropped_fbo_is_freed_without_the_cyclic_gc_and_its_texture_keeps_it_alive():
+    import weakref
+
+    def draw(app):
+        gc.disable()
+        try:
+            fbo = kiln.Fbo(8, 8)
+            ref = weakref.ref(fbo)
+            texture = fbo.get_texture()
+            del fbo
+            app.alive_with_texture = ref() is not None and texture.is_allocated()
+            del texture
+            app.freed = ref() is None
+        finally:
+            gc.enable()
+
+    _, app = render(draw)
+    assert app.alive_with_texture and app.freed
+
+
+def test_fbo_texture_settings_outlive_the_texture_object():
+    def setup(app):
+        app.fbo = kiln.Fbo(2, 2)
+        app.fbo.get_texture().set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        app.fbo.get_texture().set_anchor_percent(0.5, 0.5)
+        app.fbo.get_texture().load_data(np.array([[RED, GREEN], [BLUE, (255,) * 4]], np.uint8))
+
+    def draw(app):
+        gc.collect()  # no view of the Fbo's texture is left
+        kiln.set_color(255)
+        app.fbo.draw(32, 32, 32, 32)  # centred by the anchor, magnified NEAREST
+
+    pixels, _ = render(draw, setup)
+    assert tuple(pixels[17, 17]) == RED and tuple(pixels[30, 46]) == GREEN
+    assert tuple(pixels[46, 17]) == BLUE
+
+
+@pytest.mark.slow
+def test_500_frames_of_mixed_fbos_dropped_without_release_build_nothing_new():
+    sizes = [(24, 24), (64, 32), (100, 75), (17, 300)]
+    formats = [kiln.TextureFormat.RGBA8, kiln.TextureFormat.RGBA32F]
+    counts = {}
+
+    def setup(app):
+        app.tex = kiln.Texture()
+        app.tex.load_data(np.full((4, 4, 4), 255, np.uint8))
+        app.mesh = kiln.Mesh(vertices=[(0, 0), (10, 0), (5, 10)])
+        app.mesh.set_tex_coords([(0, 0), (1, 0), (0.5, 1)])
+
+    def draw(app):
+        n = kiln.get_frame_num()
+        fbo = kiln.Fbo(*sizes[n % len(sizes)], formats[(n // len(sizes)) % len(formats)])
+        with fbo:
+            kiln.clear(0, 0, 0, 255)
+            kiln.set_color(255)
+            kiln.draw_circle(8, 8, 6)
+            app.tex.draw(2, 2)
+            with app.tex:
+                app.mesh.draw()
+        kiln.set_color(255)
+        fbo.draw(0, 0, 20, 20)
+        with fbo.get_texture():
+            app.mesh.draw()
+        fbo.get_texture().draw_subsection(30, 0, 8, 8, 0, 0)
+        del fbo
+        if n in (2 * len(sizes) * len(formats), 499):
+            r = _state.renderer
+            counts[n] = (r.pipelines.builds, r.textures.created, len(r.ctx.gc()))
+
+    gc.disable()  # reference counting alone must free every Fbo
+    try:
+        render(draw, setup, frames=500)
+    finally:
+        gc.enable()
+    first, last = counts.values()
+    assert first == last
+
+
+@pytest.mark.parametrize("with_fbo_draw", [False, True])
+def test_window_draws_in_update_are_kept_with_the_automatic_background_off(with_fbo_draw):
+    class App(kiln.App):
+        def setup(self):
+            kiln.set_background_auto(False)
+            kiln.background(0)
+            kiln.set_color(0, 0, 255)
+            kiln.draw_rectangle(20, 0, 8, 8)  # a window draw in setup
+            self.fbo = kiln.Fbo(4, 4)
+
+        def update(self):
+            if kiln.get_frame_num() == 1:
+                kiln.set_color(255, 0, 0)
+                kiln.draw_rectangle(0, 0, 8, 8)
+                if with_fbo_draw:
+                    with self.fbo:
+                        kiln.draw_rectangle(0, 0, 2, 2)
+
+        def draw(self):
+            pass
+
+    pixels = render_frames(App(), frames=3, size=(32, 32))
+    assert tuple(pixels[4, 4]) == RED and tuple(pixels[4, 24]) == BLUE
+
+
+def test_an_fbo_left_begun_is_ended_before_the_next_update_and_events():
+    def update(app):
+        if kiln.get_frame_num() == 1:
+            app.target = _state.renderer.current_target
+            app.matrix = _state.renderer.matrix
+            app.color = kiln.get_style().color
+            app.fbo.allocate(8, 8)  # not "being drawn into"
+
+    def draw(app):
+        if kiln.get_frame_num() == 0:
+            kiln.set_color(0, 255, 0)
+            kiln.translate(3, 3)
+            app.fbo.begin()  # never ended
+            kiln.set_color(255, 0, 0)
+
+    with pytest.warns(RuntimeWarning, match="1 unended Fbo.begin"):
+        _, app = render(draw, make_fbo(8, 8), update=update, frames=2)
+    assert app.target is None
+    assert app.matrix[4:] == (3, 3) and tuple(app.color[:3]) == (0, 255, 0)
+
+
+def test_with_block_raising_unwinds_inner_begins_and_keeps_the_original_exception():
+    def setup(app):
+        app.a, app.b = kiln.Fbo(8, 8), kiln.Fbo(8, 8)
+
+    def draw(app):
+        try:
+            with app.a:
+                app.b.begin()
+                raise KeyError("user error")
+        except KeyError as error:
+            app.error = error
+        r = _state.renderer
+        app.state = (len(r.target_stack), r.current_target)
+        kiln.set_color(255)
+        kiln.draw_rectangle(0, 0, 4, 4)  # lands on the window
+
+    pixels, app = render(draw, setup)
+    assert app.error.args == ("user error",) and app.error.__context__ is None
+    assert app.state == (0, None) and pixels[2, 2, 0] >= 250

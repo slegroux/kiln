@@ -106,6 +106,15 @@ _DTYPE = {
 }
 
 
+# oF's sampler defaults: linear filtering, clamped at the edges.
+_DEFAULT_SAMPLER = {
+    "min_filter": "linear",
+    "mag_filter": "linear",
+    "wrap_x": "clamp_to_edge",
+    "wrap_y": "clamp_to_edge",
+}
+
+
 def _rgba(pixels: np.ndarray, format: TextureFormat) -> np.ndarray:
     """Converts (h, w[, 1|2|3|4]) uint8 or float pixels to contiguous RGBA in ``format``'s dtype.
 
@@ -190,6 +199,11 @@ class Texture:
         format: The TextureFormat.
     """
 
+    # The pixels hold straight-alpha colour, as loaded images do. An Fbo's
+    # texture holds premultiplied colour (blending stores colour times alpha),
+    # and the shaders that sample it turn it back (renderer.py, "Textured quads").
+    _premultiplied = False
+
     def __init__(
         self, width: int = 0, height: int = 0, format: TextureFormat = TextureFormat.RGBA8
     ) -> None:
@@ -200,13 +214,7 @@ class Texture:
         self.width = 0
         self.height = 0
         self.format = TextureFormat(format)
-        # oF's defaults: linear filtering, clamped at the edges.
-        self._sampler = {
-            "min_filter": "linear",
-            "mag_filter": "linear",
-            "wrap_x": "clamp_to_edge",
-            "wrap_y": "clamp_to_edge",
-        }
+        self._sampler = dict(_DEFAULT_SAMPLER)
         self._mipmaps = False
         # Texture coordinates of the drawn quad's top-left and bottom-right
         # corners, and of the last texel centre (the pixels' clamp edge).

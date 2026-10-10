@@ -186,6 +186,10 @@ def set_background_auto(auto: bool) -> None:
     trails are made: draw a translucent rectangle each frame instead of
     clearing. ``background`` and ``clear`` still erase when you call them.
 
+    Drawing done in ``setup`` or ``update`` is rendered at the start of the
+    next frame, before ``draw``: with the clear off it stays on screen, and
+    with it on the clear covers it.
+
     Args:
         auto: True to clear every frame.
     """

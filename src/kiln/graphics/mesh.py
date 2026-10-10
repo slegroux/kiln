@@ -440,7 +440,8 @@ class Mesh:
                     (u0, v0), np.float32
                 )
             block[:, 5:7] = tex._uv_max
-        block[:, 7] = 0.0
+        # 1: an Fbo's premultiplied pixels (renderer.py, "Textured mesh batch").
+        block[:, 7] = 1.0 if tex is not None and tex._premultiplied else 0.0
         packed = block.view(np.uint32)
         if colors is None:
             packed[:, 4] = _pack(np.array(r.style._rgba, np.float32)[None])[0]

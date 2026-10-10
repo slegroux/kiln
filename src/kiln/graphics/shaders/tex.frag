@@ -9,7 +9,8 @@
 // quad covers at least half the pixel, as for the other shapes.
 
 uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED
-uniform sampler2D u_texture;   // straight alpha
+uniform int u_premultiplied;   // 1: u_texture holds premultiplied colour (an Fbo's)
+uniform sampler2D u_texture;   // straight alpha, or premultiplied (u_premultiplied)
 
 in vec2 v_uv;
 in vec2 v_offset;
@@ -32,7 +33,14 @@ void main() {
     vec2 uv = v_uv_max.x < 0.0
         ? v_uv
         : clamp(v_uv, 0.5 / vec2(textureSize(u_texture, 0)), v_uv_max);
-    vec4 c = texture(u_texture, uv) * v_color;
+    vec4 texel = texture(u_texture, uv);
+    // An Fbo's pixels are premultiplied (blending stored colour times alpha):
+    // back to straight alpha, so they tint and blend like an image's. DISABLED
+    // copies texels as they are, so data passes read back what they wrote.
+    if (u_premultiplied != 0 && u_blend_disabled == 0) {
+        texel = texel.a > 0.0 ? vec4(texel.rgb / texel.a, texel.a) : vec4(0.0);
+    }
+    vec4 c = texel * v_color;
     if (u_blend_disabled != 0) {
         if (coverage < 0.5) {
             discard;

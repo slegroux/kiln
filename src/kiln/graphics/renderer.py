@@ -118,6 +118,15 @@ every other shape. ``BlendMode.DISABLED`` writes the tinted texel as is
 wherever coverage is at least one half. TEX segments count records, like SDF
 ones, and are keyed by the texture's ``TextureSlot``.
 
+An Fbo's pixels are premultiplied (blending stores colour times alpha), where
+an image's are straight, so a ``TextureSlot`` carries a ``premultiplied``
+flag: ``Fbo.allocate`` sets it, ``TexturePool.acquire`` clears it. The records
+are full, so TEX pipelines take it as the ``u_premultiplied`` uniform, which
+``end_frame`` sets from the segment's slot before each draw (as ``u_base``),
+and ``tex.frag`` turns such a texel back to straight alpha before tinting.
+Under ``BlendMode.DISABLED`` texels are copied as they are, premultiplied or
+not, so a pass that writes data with DISABLED reads it back unchanged.
+
 Textured mesh batch (TMESH)
 ---------------------------
 
@@ -125,7 +134,7 @@ Textured mesh batch (TMESH)
 points, to the same vertex buffer as the MESH batch (a segment counts
 vertices, ``first_vertex`` picks its range), but with a different layout:
 
-    [x y u v rgba8 u_max v_max pad]
+    [x y u v rgba8 u_max v_max premultiplied]
 
 - ``u v``: texture coordinates in the *pooled image's* space (the mesh's
   normalised 0-1 uv already scaled by ``texture._uv``); 0 when untextured.
@@ -135,6 +144,8 @@ vertices, ``first_vertex`` picks its range), but with a different layout:
 - ``u_max v_max``: the last texel centre of the texture's pixels, which
   ``tmesh.frag`` clamps to (``clamp_to_edge`` for the pixels, as ``tex.frag``).
   1 when untextured.
+- ``pad``: 1 when the texture's pixels are premultiplied (an Fbo's), else 0;
+  ``tmesh.frag`` then treats them as ``tex.frag`` does.
 
 Untextured TMESH segments sample a 1x1 white image. The colour interpolates
 across the triangle (the MESH batch's is flat). Edges are not anti-aliased.
@@ -273,6 +284,26 @@ def _size_class(n: int) -> int:
     return size if size <= _MAX_TEXTURE_SIDE else n
 
 
+def unpremultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
+    """Returns (h, w, 4) uint8 premultiplied pixels (an Fbo's) as straight alpha, rounded.
+
+    A pixel with alpha 0 comes back transparent black.
+    """
+    a = pixels[..., 3:].astype(np.uint32)
+    rgb = (pixels[..., :3].astype(np.uint32) * 255 + a // 2) // np.maximum(a, 1)
+    out = pixels.copy()
+    out[..., :3] = np.where(a > 0, np.minimum(rgb, 255), 0)
+    return out
+
+
+def premultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
+    """Returns (h, w, 4) uint8 straight-alpha pixels premultiplied (for an Fbo), rounded."""
+    a = pixels[..., 3:].astype(np.uint32)
+    out = pixels.copy()
+    out[..., :3] = (pixels[..., :3].astype(np.uint32) * a + 127) // 255
+    return out
+
+
 class TextureSlot:
     """A pooled zengl image that Textures store their pixels in. Kiln-specific, no oF equivalent.
 
@@ -287,9 +318,11 @@ class TextureSlot:
         sampler: The zengl sampler settings, a dict.
         levels: Mipmap levels (1 without mipmaps).
         key: The pool key, ``(size, format, sampler items, levels)``.
+        premultiplied: The pixels are premultiplied colour (an Fbo's), not
+            straight alpha (an image's).
     """
 
-    __slots__ = ("_key", "image", "size", "format", "sampler", "levels", "key")
+    __slots__ = ("_key", "image", "size", "format", "sampler", "levels", "key", "premultiplied")
 
     def __init__(self, image, key) -> None:
         self._key = next_owner_key()
@@ -297,6 +330,8 @@ class TextureSlot:
         self.key = key
         self.size, self.format, sampler, self.levels = key
         self.sampler = dict(sampler)
+        # The pixels hold premultiplied colour (an Fbo's); see "Textured quads".
+        self.premultiplied = False
 
 
 class TexturePool:
@@ -376,6 +411,7 @@ class TexturePool:
             slot = free.pop()
             del self._lru[slot]
             self._bytes -= self._nbytes(slot)
+            slot.premultiplied = False  # an Fbo sets it again
             return slot, True
         self.created += 1
         return TextureSlot(self.ctx.image(key[0], format, levels=levels), key), False
@@ -538,6 +574,9 @@ class Renderer2D:
         self.matrix_stack = []
         self.style_stack = []
         self._warned_unbalanced = False
+        self._warned_unended_fbo = False
+        # True while flush() renders mid-frame (end_frame then keeps the target stack).
+        self._flushing = False
         self.warned_underflow = False
         self.instances = array("f")
         self.segments = []
@@ -818,13 +857,15 @@ class Renderer2D:
             "u_pixel_ratio": ratio,
             "u_base": 0,
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
+            # Set again before every draw (end_frame): the slot may change hands.
+            "u_premultiplied": int(slot.premultiplied),
         }
         return self.ctx.pipeline(template=template, **kwargs)
 
     # --- Textured mesh batch ---------------------------------------------------
 
     def _build_tmesh(self, blend, target, slot, shader, template):
-        layout = "2f 2f 4nu1 2f 4x"
+        layout = "2f 2f 4nu1 2f 1f"
         if template is None:
             return self.ctx.pipeline(
                 vertex_shader=self._tmesh_vert,
@@ -832,7 +873,7 @@ class Renderer2D:
                 layout=[{"name": "u_texture", "binding": 0}],
                 resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
                 topology="triangles",
-                vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3),
+                vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3, 4),
                 **self._template_settings(),
             )
         kwargs = self._target_settings(blend, target)
@@ -842,7 +883,7 @@ class Renderer2D:
             "u_size": self._projection(target)[0],
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
-        kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
+        kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3, 4)
         return self.ctx.pipeline(template=template, **kwargs)
 
     # ---------------------------------------------------------------------------
@@ -1011,7 +1052,8 @@ class Renderer2D:
         """Clears the target to ``color``, alpha included, erasing this frame's draws so far.
 
         Like ``set_background`` but leaves the background colour alone.
-        Inside an Fbo it clears the Fbo, in order with the draws around it.
+        Inside an Fbo it clears the Fbo, in order with the draws around it,
+        to the colour premultiplied by its alpha, as the Fbo stores colour.
 
         Args:
             color: The colour as four floats in [0, 1].
@@ -1031,6 +1073,9 @@ class Renderer2D:
         if target is not None:
             self._used.add(target)
             target = target._slot
+            # An Fbo holds premultiplied colour, as blending stores it.
+            r, g, b, a = color
+            color = (r * a, g * a, b * a, a)
         segments.append([CLEAR, tuple(color), 0, 1, target, None, None])
         self.open_batch = None
         self.open_texture = None
@@ -1047,13 +1092,15 @@ class Renderer2D:
 
     def flush(self) -> None:
         """Renders this frame's draws so far into the target, mid-frame."""
-        # Unpopped pushes are normal mid-frame, so don't warn about them.
+        # Unpopped pushes and begun Fbos are normal mid-frame: don't warn or end them.
         warned = self._warned_unbalanced
         self._warned_unbalanced = True
+        self._flushing = True
         try:
             self.end_frame()
         finally:
             self._warned_unbalanced = warned
+            self._flushing = False
 
     def flush_if_used(self, owner) -> None:
         """Renders this frame's draws so far if any of them uses ``owner``.
@@ -1122,13 +1169,50 @@ class Renderer2D:
                 RuntimeWarning,
                 stacklevel=3,
             )
-        _, self.current_target, self.matrix, self.matrix_stack, style = stack.pop()
+        self._pop_targets(1)
+
+    def unwind_target(self, fbo) -> None:
+        """Ends ``fbo`` and every Fbo begun inside it, quietly (``with fbo:`` exiting on an error).
+
+        Does nothing if ``fbo`` is not being drawn into.
+
+        Args:
+            fbo: An Fbo on the target stack.
+        """
+        stack = self.target_stack
+        for i in range(len(stack) - 1, -1, -1):
+            if stack[i][0] is fbo:
+                self._pop_targets(len(stack) - i)
+                return
+
+    def _pop_targets(self, n: int) -> None:
+        """Ends the ``n`` Fbos begun last, restoring the target, matrix and style from before."""
+        stack = self.target_stack
+        entry = stack[-n]
+        del stack[-n:]
+        _, self.current_target, self.matrix, self.matrix_stack, style = entry
         self.open_batch = None
         self.restore_style(style)
 
+    def _end_unended_targets(self) -> None:
+        """Ends the Fbos still begun at the frame's end, so events and update draw to the window."""
+        if not self._warned_unended_fbo:
+            self._warned_unended_fbo = True
+            self._warn_at_draw(
+                f"Frame {_state.frame_num} ended with {len(self.target_stack)} unended "
+                "Fbo.begin calls; Kiln ended them. Every begin needs an end in the same "
+                "frame. (Warned once.)"
+            )
+        self._pop_targets(len(self.target_stack))
+
     def _flush_target_draws(self) -> None:
-        """Renders pending draws if any go to an Fbo (made in setup or update, say)."""
-        if any(seg[4] is not None for seg in self.segments):
+        """Renders the draws made before the frame (in setup or update), so they are kept.
+
+        Window draws included: with the automatic background off they stay on
+        screen, whether or not Fbo draws are pending too; with it on, the
+        frame's clear covers them, as it would in oF.
+        """
+        if self.segments:
             self.flush()
 
     # ---------------------------------------------------------------------------
@@ -1136,11 +1220,12 @@ class Renderer2D:
     def begin_frame(self) -> None:
         """Starts a frame: resets the transform and batches, schedules the automatic clear.
 
-        Draws into Fbos made before the frame (in ``setup`` or ``update``) are
-        rendered first, so they are kept; other pending draws are dropped.
+        Draws made before the frame (in ``setup`` or ``update``), into Fbos or
+        the window, are rendered first, so they are kept (see
+        ``_flush_target_draws``).
         """
         self._flush_target_draws()
-        if self.target_stack:  # an Fbo left begun last frame (end_frame warned)
+        if self.target_stack:  # an Fbo begun in update (end_frame ends those left begun)
             self.target_stack.clear()
             self.current_target = None
         self.textures.drain()
@@ -1166,18 +1251,24 @@ class Renderer2D:
         (``u_base`` and ``instance_count`` for SDF and TEX records,
         ``first_vertex`` and ``vertex_count`` for mesh vertices), with the
         pipeline the cache keeps for the segment's key.
-        Warns once if the frame left a push_matrix or push_style unpopped.
+        Warns once if the frame left a push_matrix or push_style unpopped. At
+        the real end of a frame (not a ``flush``), an Fbo left begun is ended,
+        after the draws, with a warning once, so the next frame's events and
+        ``update`` draw to the window.
         """
-        if (
-            self.matrix_stack or self.style_stack or self.target_stack
-        ) and not self._warned_unbalanced:
+        if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
             self._warned_unbalanced = True
             self._warn_at_draw(
                 f"Frame {_state.frame_num} ended with {len(self.matrix_stack)} unpopped "
-                f"push_matrix, {len(self.style_stack)} unpopped push_style and "
-                f"{len(self.target_stack)} unended Fbo.begin calls; every push needs a pop "
-                "(and every begin an end) in the same frame. (Warned once.)"
+                f"push_matrix and {len(self.style_stack)} unpopped push_style calls; every "
+                "push needs a pop in the same frame. (Warned once.)"
             )
+        self._render_segments()
+        if self.target_stack and not self._flushing:
+            self._end_unended_targets()
+
+    def _render_segments(self) -> None:
+        """The frame's pending clear, then each segment in order (see ``end_frame``)."""
         if self._clear_pending:
             color = self._clear_color
             self.target.clear_value = self.bg_color if color is None else color
@@ -1206,6 +1297,8 @@ class Renderer2D:
             else:
                 base[0] = first
                 pipeline.instance_count = count
+                if batch == TEX:  # the slot's current pixels (see "Textured quads")
+                    pipeline.uniforms["u_premultiplied"].cast("i")[0] = texture.premultiplied
             pipeline.render()
             draws += 1
         self.draw_calls += draws
@@ -1338,7 +1431,9 @@ class Renderer2D:
 
         Returns:
             An (h, w, 4) RGBA array in pixels, top row first: uint8, or float32
-            from a float Fbo.
+            from a float Fbo. From an 8-bit Fbo the colour is straight alpha,
+            as ``Fbo.read_to_pixels`` returns it; from a float Fbo it is the
+            stored, premultiplied value.
 
         Raises:
             ValueError: The rectangle is empty or outside the target.
@@ -1358,7 +1453,10 @@ class Renderer2D:
             raise ValueError(f"the region ({x}, {y}, {w}, {h}) is empty or outside the {where}")
         data = image.read(size=(x1 - x0, y1 - y0), offset=(x0, ph - y1))
         dtype = np.float32 if image.format.endswith("float") else np.uint8
-        return np.frombuffer(data, dtype=dtype).reshape(y1 - y0, x1 - x0, 4)[::-1].copy()
+        pixels = np.frombuffer(data, dtype=dtype).reshape(y1 - y0, x1 - x0, 4)[::-1]
+        if fbo is not None and dtype is np.uint8:
+            return unpremultiply_rgba8(pixels)  # as Fbo.read_to_pixels: straight alpha
+        return pixels.copy()
 
     def read_pixels(self) -> np.ndarray:
         """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.
