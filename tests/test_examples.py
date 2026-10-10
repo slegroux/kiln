@@ -88,7 +88,7 @@ def test_logo_draws_the_ember():
 def test_synth_mouse_plays_pitch_and_cutoff():
     from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
 
-    module = load("05_synth.py")
+    module = load("10_synth.py")
     app = module.SynthExample()
     # Halfway across is two octaves up from 55 Hz; the top edge is the brightest cutoff.
     events = [(0, MouseMove(512, 0)), (1, MousePress(x=512, y=0)), (8, MouseRelease())]

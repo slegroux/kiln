@@ -6,7 +6,7 @@ release to stop it; dragging glides from one pitch to the next.
 
 Needs the sound extra: pip install "kiln-gl[sound]".
 
-Run: uv run python examples/05_synth.py [--frames N]
+Run: uv run python examples/10_synth.py [--frames N]
 """
 
 from _common import run_example
