@@ -208,6 +208,29 @@ material's samplers honour an Fbo texture's premultiplied colour and
 orientation as the built-in shaders do (``kiln_premultiplied_*`` and the
 rect, ``material.glsl``), and sampling the Fbo being drawn into raises.
 
+Raw programs
+------------
+
+A ``Shader`` loaded with ``load(vertex, fragment)`` is a whole program of the
+user's, not a material: Kiln draws Vbos with it (and Meshes, through a Vbo
+made at each draw) and nothing else, so ``open_segment`` refuses any other
+batch while one is active. Its draws go to the ``RAW`` batch, which shares
+``vbo_draws`` with ``VBO``: one record per draw holding the
+``_RAW_DRAW_UNIFORMS`` (the model-view-projection and model-view matrices,
+column-major, and the current colour) and the range. Per segment,
+``end_frame`` writes ``projectionMatrix``, ``resolution`` (the target's
+pixels) and ``pixelRatio``. The pipeline binds the ``RAW_ATTRIBUTES`` the
+compiled program uses at their fixed locations, from the Vbo's buffers or,
+for one it lacks, a constant read per instance from ``_raw_defaults``. Kiln's
+``main`` wraps the user's fragment shader (``kiln_main``) to premultiply its
+straight-alpha output unless ``kiln_blend_disabled``, so every blend mode
+composes as for the built-in drawing and DISABLED writes data unchanged.
+Lookups on the program's samplers are rewritten as for a material, top-left
+first over the texture's own pixels, but read texels as stored
+(``RAW_PRELUDE``). A RAW segment's key is ``(RAW, blend, target,
+VboBinding, ShaderState)``, so pipelines are cached and released like a
+Vbo's.
+
 Segments and blending
 ---------------------
 
@@ -276,6 +299,7 @@ _OPAQUE = 4  # the clear_alpha pass (not a batch: never in a segment)
 TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH's buffer)
 CLEAR = 6  # an ordered clear of a segment's target (Fbo item 3); its blend slot holds the colour
 VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
+RAW = 8  # Vbo draws under a raw program (Shader.load), also records in Renderer2D.vbo_draws
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here when it loads.
@@ -320,9 +344,45 @@ _SHADER_DIR = Path(__file__).parent / "shaders"
 
 # The material hook (see "Materials"): the prelude every fragment shader
 # includes, the built-in shade(), and the first binding of a material's textures.
-MATERIAL_PRELUDE = (_SHADER_DIR / "material.glsl").read_text()
+# The texture lookups on a Shader's own samplers, shared by materials and raw programs.
+SAMPLING = (_SHADER_DIR / "sampling.glsl").read_text()
+MATERIAL_PRELUDE = (_SHADER_DIR / "material.glsl").read_text() + "\n" + SAMPLING
 BUILTIN_SHADE = "\nvec4 shade(Material m) {\n    return m.color;\n}\n"
 MATERIAL_SAMPLER_BINDING = 2
+# Raw programs (see "Raw programs"): the vertex inputs Kiln binds from a Vbo, by
+# GLSL name: (location, GLSL types accepted, the Vbo buffer, its zengl format).
+# Locations from 4 up are kept for custom attributes.
+RAW_ATTRIBUTES = {
+    "position": (0, ("vec2", "vec3", "vec4"), "vertices", "3f"),
+    "color": (1, ("vec3", "vec4"), "colors", "4nu1"),
+    "normal": (2, ("vec3",), None, "3f"),
+    "texcoord": (3, ("vec2",), "tex_coords", "2f"),
+}
+# Where an attribute the Vbo lacks reads its constant default in Renderer2D._raw_defaults:
+# white, (0, 0, 1), (0, 0).
+_RAW_DEFAULTS = b"\xff\xff\xff\xff" + np.array([0, 0, 1, 0, 0], np.float32).tobytes()
+_RAW_DEFAULT_OFFSET = {"color": 0, "normal": 4, "texcoord": 16}
+# The uniforms Kiln sets in a raw program that declares them, and their GLSL types.
+RAW_UNIFORMS = {
+    "modelViewProjectionMatrix": "mat4",
+    "modelViewMatrix": "mat4",
+    "projectionMatrix": "mat4",
+    "globalColor": "vec4",
+    "resolution": "vec2",
+    "pixelRatio": "float",
+    "time": "float",
+    "mouse": "vec2",
+}
+# The ones a raw draw record carries (Renderer2D.push_vbo), in record order.
+_RAW_DRAW_UNIFORMS = ("modelViewProjectionMatrix", "modelViewMatrix", "globalColor")
+# Before a raw stage that declares sampler2Ds: the lookups, reading texels as stored.
+# A vertex shader has no texture(s, uv, bias), so its prelude leaves that one out.
+RAW_PRELUDE = (
+    "vec4 kiln_texel(vec4 t, int premultiplied) {\n"
+    "    return t;  // a raw program reads texels as stored\n"
+    "}\n" + SAMPLING
+)
+RAW_VERTEX_PRELUDE = re.sub(r"vec4 kiln_sample\([^)]*float bias\) \{[^}]*\}\n", "", RAW_PRELUDE)
 # The macros Kiln's shaders define ("kiln_kinds"); a material's code #undefs them.
 SHADER_MACROS = {**{k: int(v) for k, v in _KINDS.items()}, "RECORDS_PER_ROW": RECORDS_PER_ROW}
 
@@ -878,6 +938,7 @@ class Renderer2D:
             TEX: self._sdf_len,
             TMESH: self._mesh_len,
             VBO: self._vbo_len,
+            RAW: self._vbo_len,
             CLEAR: _one,  # a CLEAR segment always counts 1 (first is 0)
         }
         self._includes = {
@@ -911,6 +972,9 @@ class Renderer2D:
         # What a material's unbound sampler2D reads: transparent black.
         self._blank = ctx.image((1, 1), "rgba8unorm", bytes(4))
         self._placeholder_buffer = ctx.buffer(size=FLOATS_PER_MESH_VERTEX * 4)
+        # What a raw program's attribute reads when the Vbo has none (see RAW_ATTRIBUTES).
+        self._raw_defaults = ctx.buffer(_RAW_DEFAULTS)
+        self._warned_raw_bind = False
         # Every pipeline is built on its first use and kept across frames.
         self.pipelines = PipelineCache(ctx)
         self.textures = TexturePool(ctx, self.pipelines)
@@ -920,6 +984,7 @@ class Renderer2D:
         self.pipelines.register(TEX, self._build_tex)
         self.pipelines.register(TMESH, self._build_tmesh)
         self.pipelines.register(VBO, self._build_vbo)
+        self.pipelines.register(RAW, self._build_raw)
         self.pipelines.register(_OPAQUE, self._build_opaque)
         self.resize(size, pixel_size)
         if self.target is None:
@@ -1229,6 +1294,43 @@ class Renderer2D:
         self._material_settings(VBO, shader, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
 
+    # --- Raw programs (Shader.load) ------------------------------------------------
+
+    def _build_raw(self, blend, target, binding, state, template):
+        if template is None:
+            return self._compile(RAW, state, topology="triangles", **self._template_settings())
+        buffers = binding.storage.buffers
+        kwargs = self._target_settings(blend, target)
+        kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == BlendMode.DISABLED)}
+        vertex_buffers = []
+        for name, location in state.program.active_attributes.items():
+            _, _, source, layout = RAW_ATTRIBUTES[name]
+            if source in buffers:
+                vertex_buffers += zengl.bind(buffers[source], layout, location)
+            else:  # a constant, read per instance (one instance)
+                offset = _RAW_DEFAULT_OFFSET[name]
+                vertex_buffers += zengl.bind(
+                    self._raw_defaults, layout, location, offset=offset, instance=True
+                )
+        kwargs["vertex_buffers"] = vertex_buffers
+        kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
+        if binding.indexed:
+            kwargs["index_buffer"] = buffers["indices"]
+        self._material_settings(RAW, state, kwargs, target)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    def _raw_target_values(self, target) -> tuple:
+        """Returns ``(projectionMatrix, resolution, pixelRatio)`` for a raw program in ``target``.
+
+        The projection maps drawing units (window points, or an Fbo's pixels)
+        to clip space with y down, and z to 0 (Kiln draws in 2D).
+        """
+        (w, h), ratio = self._projection(target)
+        pixels = self.pixel_size if target is None else target.size
+        projection = (2.0 / w, 0.0, 0.0, 0.0, 0.0, -2.0 / h, 0.0, 0.0)
+        projection += (0.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 1.0)
+        return array("f", projection), array("f", pixels), array("f", (ratio,))
+
     # ---------------------------------------------------------------------------
 
     # --- Materials (item 4): a Shader's code in the built-in pipelines -------------
@@ -1246,29 +1348,46 @@ class Renderer2D:
         if state is None:
             return self.ctx.pipeline(**kwargs)
         program = state.program
-        kwargs["includes"] = {**self._includes, "kiln_shade": program.include}
-        layout, resources = kwargs.get("layout", []), kwargs.get("resources", [])
-        # Every uniform the pipelines may set, and every texture. Those the
-        # compiler removed (unused) raise KeyError or ValueError: drop them and retry.
-        candidates = dict.fromkeys(
-            (
-                "u_size",
-                "u_pixel_ratio",
-                "u_base",
-                "u_blend_disabled",
-                "u_premultiplied",
-                "u_bottom_up",
-                *_VBO_UNIFORMS,
-                *program.uniform_names,
+        attributes = None
+        if program.raw:
+            # The user's whole program; its vertex inputs bound to placeholders.
+            kwargs["vertex_shader"] = program.vertex_source
+            kwargs["fragment_shader"] = program.fragment_source
+            candidates = dict.fromkeys(program.uniform_names)
+            attributes = dict(program.attributes)
+        else:
+            kwargs["includes"] = {**self._includes, "kiln_shade": program.include}
+            # Every uniform the pipelines may set, and every texture.
+            candidates = dict.fromkeys(
+                (
+                    "u_size",
+                    "u_pixel_ratio",
+                    "u_base",
+                    "u_blend_disabled",
+                    "u_premultiplied",
+                    "u_bottom_up",
+                    *_VBO_UNIFORMS,
+                    *program.uniform_names,
+                )
             )
-        )
+        layout, resources = kwargs.get("layout", []), kwargs.get("resources", [])
         samplers = {name: MATERIAL_SAMPLER_BINDING + i for i, name in enumerate(program.samplers)}
+        # Uniforms, textures and vertex inputs the compiler removed (unused) raise
+        # KeyError or ValueError: drop them and retry.
         while True:
             kwargs["layout"] = layout + [{"name": n, "binding": b} for n, b in samplers.items()]
             kwargs["resources"] = resources + [
                 {"type": "sampler", "binding": b, "image": self._placeholder}
                 for b in samplers.values()
             ]
+            if attributes is not None:
+                kwargs["vertex_buffers"] = [
+                    bound
+                    for name, location in attributes.items()
+                    for bound in zengl.bind(
+                        self._placeholder_buffer, RAW_ATTRIBUTES[name][3], location
+                    )
+                ]
             try:
                 pipeline = self.ctx.pipeline(uniforms=candidates, **kwargs)
                 break
@@ -1279,10 +1398,18 @@ class Renderer2D:
                 del candidates[name.group(1)]
             except ValueError as error:
                 name = re.search(r'Cannot set layout binding for "([^"]+)"', str(error))
-                if name is None or name.group(1) not in samplers:
-                    raise program.error(str(error), MATERIAL_KINDS[kind]) from None
-                del samplers[name.group(1)]
+                if name is not None and name.group(1) in samplers:
+                    del samplers[name.group(1)]
+                    continue
+                unused = re.search(r"Invalid vertex attribute location (\d+)", str(error))
+                if attributes and unused and int(unused.group(1)) in attributes.values():
+                    location = int(unused.group(1))
+                    attributes = {n: loc for n, loc in attributes.items() if loc != location}
+                    continue
+                raise program.error(str(error), MATERIAL_KINDS.get(kind, "")) from None
         program.active[kind] = (frozenset(candidates), frozenset(samplers))
+        if attributes is not None:
+            program.active_attributes = attributes
         return pipeline
 
     def _material_settings(self, kind: int, state, kwargs: dict, target=None) -> None:
@@ -1402,6 +1529,11 @@ class Renderer2D:
                 "second Fbo and swap them each step (ping-pong)"
             )
         shader = self.current_shader
+        if shader is not None and shader._raw != (batch == RAW):
+            raise RuntimeError(
+                "A raw shader (Shader.load) draws Vbos and Meshes only: draw shapes, text and "
+                "images with a material (load_material), or after the raw shader's end()"
+            )
         if target is not None and shader is not None and shader._samples(target._slot):
             raise ValueError(
                 "Can't sample an Fbo's texture in a shader while drawing into that Fbo "
@@ -1741,16 +1873,23 @@ class Renderer2D:
             pipeline, base = get(batch, blend, target, texture, shader)
             if shader is not None:
                 shader.apply(pipeline)  # the segment's uniform values (Materials, item 4)
-            if batch == VBO:
+            if batch == VBO or batch == RAW:
                 uniforms = pipeline.uniforms
-                views = [
-                    (i, uniforms[n].cast("f")) for i, n in enumerate(_VBO_UNIFORMS) if n in uniforms
-                ]
+                names = _VBO_UNIFORMS if batch == VBO else _RAW_DRAW_UNIFORMS
+                views = [(i, uniforms[n].cast("f")) for i, n in enumerate(names) if n in uniforms]
+                if batch == RAW:
+                    values = self._raw_target_values(target)
+                    for name, value in zip(
+                        ("projectionMatrix", "resolution", "pixelRatio"), values, strict=True
+                    ):
+                        if name in uniforms:
+                            uniforms[name].cast("f")[:] = value
+                k = len(names)
                 for draw in self.vbo_draws[first : first + count]:
                     for i, view in views:
                         view[:] = draw[i]
-                    pipeline.first_vertex = draw[5]
-                    pipeline.vertex_count = draw[6]
+                    pipeline.first_vertex = draw[k]
+                    pipeline.vertex_count = draw[k + 1]
                     pipeline.render()
                 draws += count
                 continue
@@ -1860,6 +1999,10 @@ class Renderer2D:
             first: The first vertex (or index).
             count: How many vertices (or indices).
         """
+        shader = self.current_shader
+        if shader is not None and shader._raw:
+            self._push_raw(vbo, texture, mode, indexed, first, count)
+            return
         self.open_segment(VBO, texture, vbo, mode, indexed)
         m00, m01, m10, m11, tx, ty = self.matrix
         if texture is None:
@@ -1889,6 +2032,38 @@ class Renderer2D:
                 array("f", self.style._rgba),
                 array("f", uv),
                 array("f", (*tex, point)),
+                first,
+                count,
+            )
+        )
+
+    def _push_raw(self, vbo, texture, mode: int, indexed: bool, first: int, count: int) -> None:
+        """Appends one draw of ``vbo`` under the current raw program (see "Raw programs")."""
+        if texture is not None and not self._warned_raw_bind:
+            self._warned_raw_bind = True
+            self._warn_at_draw(
+                "A texture bound with Texture.bind() doesn't reach a raw shader (Shader.load); "
+                "give it to the shader with set_uniform_texture() (or shader['name'] = "
+                "texture). (Warned once.)"
+            )
+        self.open_segment(RAW, None, vbo, mode, indexed)
+        m00, m01, m10, m11, tx, ty = self.matrix
+        target = self.current_target
+        w, h = self._projection(None if target is None else target._slot)[0]
+        sx, sy = 2.0 / w, -2.0 / h
+        self.vbo_draws.append(
+            (
+                # Column-major: the projection (y down, z -> 0) times the 2D transform.
+                array(
+                    "f",
+                    (sx * m00, sy * m10, 0.0, 0.0, sx * m01, sy * m11, 0.0, 0.0)
+                    + (0.0, 0.0, 0.0, 0.0, sx * tx - 1.0, sy * ty + 1.0, 0.0, 1.0),
+                ),
+                array(
+                    "f",
+                    (m00, m10, 0.0, 0.0, m01, m11, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 0.0, 1.0),
+                ),
+                array("f", self.style._rgba),
                 first,
                 count,
             )

@@ -462,6 +462,8 @@ class Vbo:
         ``draw`` always reads vertices; its ``drawElements`` reads indices, as
         ``draw_elements`` does here). The current transform, colour, blend
         mode, target, bound texture and shader apply, as for ``Mesh.draw``.
+        Under a raw shader (``Shader.load``) the program draws it, reading
+        the Vbo's data through its attributes (see ``Shader``).
 
         Args:
             mode: How to read the vertices; the Vbo's own ``mode`` if omitted.

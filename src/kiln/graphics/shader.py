@@ -10,6 +10,12 @@ window size and the mouse) into a colour. Kiln compiles it into its own
 shaders for shapes, custom shapes, text and images (see "Materials" in
 renderer.py), and applies the anti-aliased edge after it, so every shape
 keeps its smooth outline under your material.
+
+A Shader can instead hold a **raw program** (``Shader.load(vertex,
+fragment)``, oF's ``ofShader::load``): your whole vertex and fragment shader,
+for drawing Vbos and Meshes. Kiln binds the Vbo's data to named attributes
+and sets a few named uniforms (the tables are in the Shader docstring); see
+"Raw programs" in renderer.py.
 """
 
 import re
@@ -29,6 +35,11 @@ from kiln.graphics.renderer import (
     _SHADER_DIR,
     MATERIAL_KINDS,
     MATERIAL_SAMPLER_BINDING,
+    RAW,
+    RAW_ATTRIBUTES,
+    RAW_PRELUDE,
+    RAW_UNIFORMS,
+    RAW_VERTEX_PRELUDE,
     SDF,
     SHADER_MACROS,
 )
@@ -98,14 +109,15 @@ _USER_SOURCE = 1
 
 
 class ShaderError(RuntimeError):
-    """A material that doesn't compile. Kiln-specific (oF logs shader errors and returns false).
+    """A shader that doesn't compile. Kiln-specific (oF logs shader errors and returns false).
 
-    The message lists each error with the line number in **your** material
-    (counting its first line as 1) and that line's code, followed by the
+    The message lists each error with the line number in **your** material,
+    or in the vertex or fragment shader of a raw program, which it names
+    (counting the first line as 1), and that line's code, followed by the
     driver's own message.
 
     Attributes:
-        lines: The material's line numbers the driver reported, in order.
+        lines: Your line numbers the driver reported, in order.
         log: The driver's raw error log, or "" when Kiln caught the problem.
     """
 
@@ -149,42 +161,37 @@ def _reserved_names() -> list[str]:
     return sorted(names, key=lambda n: (n.startswith("kiln_"), n.lower()))
 
 
-class _Program:
-    """A loaded material: its generated GLSL and the uniforms it declares.
+class _Source:
+    """One piece of a Shader's GLSL as the user wrote it: parsing and error reports.
 
-    Built once per ``load_material`` and shared by the Shader's states.
+    Shared by materials (``_Program``) and the two stages of a raw program
+    (``_RawStage``).
 
     Attributes:
         source: The user's code, as given.
-        include: The text Kiln includes as ``"kiln_shade"``, after ``main()``:
-            ``#undef`` lines for Kiln's macros, then the user's code (comments
-            blanked, lookups rewritten) under ``#line 1 1``.
-        uniforms: Declared non-sampler uniforms, name -> (type, array length).
-        samplers: Declared sampler2D uniforms, in order: sampler i binds to
-            texture unit ``MATERIAL_SAMPLER_BINDING + i``.
-        uniform_names: Every uniform the pipelines may set (user and Kiln's).
-        active: Per batch kind, the (uniforms, sampler2Ds) its compiled program uses.
         name: Where the code came from, for messages.
+        samplers: Its sampler2D uniforms, in order (set by the subclass).
     """
 
-    def __init__(self, source: str, name: str = "Your material") -> None:
+    def __init__(self, source: str, name: str, call: str) -> None:
         if not isinstance(source, str):
-            raise TypeError(
-                f"load_material() needs GLSL source as a str, got {type(source).__name__}"
-            )
+            raise TypeError(f"{call}() needs GLSL source as a str, got {type(source).__name__}")
         self.source = source
         self.name = name
-        self.active = {}
-        bare = _strip_comments(source)
-        if not _SHADE.search(bare):
-            raise ShaderError(
-                f"{name} defines no shade() function. A material is one GLSL function,\n"
-                "    vec4 shade(Material m) { return m.color; }\n"
-                "with any uniforms or helper functions it needs above it."
-            )
-        self._lines = source.splitlines()
-        self.uniforms = {}
         self.samplers = []
+        self._lines = source.splitlines()
+
+    def _parse_uniforms(self, bare: str, what: str):
+        """Returns ``(uniforms, lines, samplers)`` declared in ``bare`` (comment-stripped).
+
+        ``uniforms`` maps a non-sampler uniform's name to ``(type, array
+        length)``, ``lines`` its name to the line it is declared on.
+
+        Raises:
+            ShaderError: A sampler array or a sampler of another type, or a
+                sampler2D outside a uniform declaration, on the user's line.
+        """
+        uniforms, lines, samplers = {}, {}, []
         declarations = []  # (start, end) of each uniform declaration in bare
         for decl in _UNIFORM.finditer(bare):
             declarations.append(decl.span())
@@ -201,54 +208,46 @@ class _Program:
                             f"sampler arrays aren't supported; declare one sampler2D per "
                             f"texture ({uname}0, {uname}1, ...)",
                         )
-                    self.samplers.append(uname)
+                    samplers.append(uname)
                 elif gltype.startswith(("sampler", "isampler", "usampler")):
                     raise ShaderError(
-                        f"{name}: uniform {uname} is a {gltype}; materials take sampler2D textures"
+                        f"{self.name}: uniform {uname} is a {gltype}; {what}s take sampler2D "
+                        "textures"
                     )
                 elif gltype in _TYPES:
-                    self.uniforms[uname] = (gltype, length)
-        if len(self.samplers) > _MAX_TEXTURES:
-            raise ShaderError(
-                f"{name} declares {len(self.samplers)} textures; at most {_MAX_TEXTURES}"
-            )
+                    uniforms[uname] = (gltype, length)
+                    lines[uname] = _line_of(bare, decl.start())
         for m in _SAMPLER2D.finditer(bare):
             if not any(a <= m.start() < b for a, b in declarations):
                 raise self._refuse(
                     _line_of(bare, m.start()),
-                    "a sampler2D can only be a uniform in a material, not a function "
+                    f"a sampler2D can only be a uniform in a {what}, not a function "
                     "parameter or a struct field: Kiln must see which texture each lookup "
                     "reads. Sample the uniform by name, as texture(photo, uv), and pass "
                     "the uv (or the colour) to your function instead.",
                 )
-        # The comment-stripped code is compiled: nothing in a comment can match below.
-        code = _VERSION.sub("// (#version is set by Kiln)", bare)
-        # shade(const in Material m) is valid GLSL, but must match the prelude's
-        # declaration, shade(Material m): blank the qualifiers (no-ops for a copy).
-        code = _SHADE.sub(lambda m: m[0].replace(m[1], " " * len(m[1])), code)
-        code = self._rewrite_sampling(code)
-        if self.samplers:
-            # Declared on the same line as the first sampler, so line numbers stay put.
-            rects = (
-                "uniform vec4 "
-                + ", ".join(f"kiln_rect_{s}" for s in self.samplers)
-                + "; uniform int "
-                + ", ".join(f"kiln_premultiplied_{s}" for s in self.samplers)
-                + ";"
-            )
-            first = re.search(r"\buniform\s+(?:\w+\s+)?sampler2D\b[^;]*;", code)
-            code = code[: first.end()] + " " + rects + code[first.end() :]
-        # The "kiln_shade" include, at the end of each frag: Kiln's macros are
-        # undefined first, so a material may use their names.
-        undefine = "".join(f"#undef {macro}\n" for macro in SHADER_MACROS)
-        self.include = f"\n{undefine}#line 1 {_USER_SOURCE}\n{code}\n"
-        self.uniform_names = (
-            "kiln_time",
-            "kiln_mouse",
-            *self.uniforms,
-            *(f"kiln_rect_{s}" for s in self.samplers),
-            *(f"kiln_premultiplied_{s}" for s in self.samplers),
+        return uniforms, lines, samplers
+
+    def _with_rects(self, code: str) -> str:
+        """Declares ``kiln_rect_s`` and ``kiln_premultiplied_s`` for each sampler s.
+
+        On the same line as the first sampler, so line numbers stay put.
+        """
+        if not self.samplers:
+            return code
+        rects = (
+            "uniform vec4 "
+            + ", ".join(f"kiln_rect_{s}" for s in self.samplers)
+            + "; uniform int "
+            + ", ".join(f"kiln_premultiplied_{s}" for s in self.samplers)
+            + ";"
         )
+        first = re.search(r"\buniform\s+(?:\w+\s+)?sampler2D\b[^;]*;", code)
+        return code[: first.end()] + " " + rects + code[first.end() :]
+
+    def _reserved(self) -> set:
+        """Names of Kiln's that a compile error may be about (see ``_report``)."""
+        return set()
 
     def _refuse(self, line: int, message: str) -> ShaderError:
         """A ShaderError for a problem Kiln finds itself, on the user's ``line``."""
@@ -289,7 +288,7 @@ class _Program:
         supported = "texture(), textureLod(), texelFetch() and textureSize()"
         if argument in self.samplers:
             message = (
-                f"{lookup}() isn't supported on a material's textures; only {supported} "
+                f"{lookup}() isn't supported on a shader's textures; only {supported} "
                 f"are. Kiln may store {argument} inside a larger image, and maps only "
                 f"those to its pixels. Fold the offset or gradient into the uv instead: "
                 f"texture({argument}, uv + vec2(dx, dy) / vec2(textureSize({argument}, 0)))."
@@ -328,13 +327,8 @@ class _Program:
                 return number, text
         return None
 
-    def error(self, log: str, variant: str) -> ShaderError:
-        """Turns a zengl compile or link error into a ShaderError on the user's lines.
-
-        Args:
-            log: zengl's error message (a heading, then the driver's log).
-            variant: Which of Kiln's shaders the material was compiled into.
-        """
+    def _report(self, log: str):
+        """Returns ``(report lines, user line numbers)`` for a driver error ``log``."""
         report, lines = [], []
         unclosed = self._unclosed_brace()
         if unclosed is not None:
@@ -357,7 +351,7 @@ class _Program:
                     if code:
                         report.append(f"    {line:>4} | {code}")
                     if reserved is None:
-                        reserved = set(_reserved_names())
+                        reserved = self._reserved()
                     for clash in re.findall(r"'(\w+)'", message):
                         if clash in reserved or clash.startswith("kiln_"):
                             report.append(f"    ({clash} is one of Kiln's names; rename yours)")
@@ -374,9 +368,332 @@ class _Program:
                 break
         if not report:
             report.append("  " + log.strip().replace("\n", "\n  "))
+        return report, lines
+
+
+class _Program(_Source):
+    """A loaded material: its generated GLSL and the uniforms it declares.
+
+    Built once per ``load_material`` and shared by the Shader's states.
+
+    Attributes:
+        source: The user's code, as given.
+        include: The text Kiln includes as ``"kiln_shade"``, after ``main()``:
+            ``#undef`` lines for Kiln's macros, then the user's code (comments
+            blanked, lookups rewritten) under ``#line 1 1``.
+        uniforms: Declared non-sampler uniforms, name -> (type, array length).
+        samplers: Declared sampler2D uniforms, in order: sampler i binds to
+            texture unit ``MATERIAL_SAMPLER_BINDING + i``.
+        uniform_names: Every uniform the pipelines may set (user and Kiln's).
+        active: Per batch kind, the (uniforms, sampler2Ds) its compiled program uses.
+        name: Where the code came from, for messages.
+        raw: False: a material, not a raw program.
+        kinds: The batch kinds it is compiled into.
+        builtins: The uniforms Kiln sets that the user may not (none for a material).
+        time_name: The uniform ShaderState.apply writes the time into; mouse_name, the mouse.
+    """
+
+    raw = False
+    kinds = tuple(MATERIAL_KINDS)
+    builtins = frozenset()
+    time_name = "kiln_time"
+    mouse_name = "kiln_mouse"
+
+    def __init__(self, source: str, name: str = "Your material") -> None:
+        super().__init__(source, name, "load_material")
+        self.active = {}
+        bare = _strip_comments(source)
+        if not _SHADE.search(bare):
+            raise ShaderError(
+                f"{name} defines no shade() function. A material is one GLSL function,\n"
+                "    vec4 shade(Material m) { return m.color; }\n"
+                "with any uniforms or helper functions it needs above it."
+            )
+        self.uniforms, _, self.samplers = self._parse_uniforms(bare, "material")
+        if len(self.samplers) > _MAX_TEXTURES:
+            raise ShaderError(
+                f"{name} declares {len(self.samplers)} textures; at most {_MAX_TEXTURES}"
+            )
+        # The comment-stripped code is compiled: nothing in a comment can match below.
+        code = _VERSION.sub("// (#version is set by Kiln)", bare)
+        # shade(const in Material m) is valid GLSL, but must match the prelude's
+        # declaration, shade(Material m): blank the qualifiers (no-ops for a copy).
+        code = _SHADE.sub(lambda m: m[0].replace(m[1], " " * len(m[1])), code)
+        code = self._with_rects(self._rewrite_sampling(code))
+        # The "kiln_shade" include, at the end of each frag: Kiln's macros are
+        # undefined first, so a material may use their names.
+        undefine = "".join(f"#undef {macro}\n" for macro in SHADER_MACROS)
+        self.include = f"\n{undefine}#line 1 {_USER_SOURCE}\n{code}\n"
+        self.uniform_names = (
+            "kiln_time",
+            "kiln_mouse",
+            *self.uniforms,
+            *(f"kiln_rect_{s}" for s in self.samplers),
+            *(f"kiln_premultiplied_{s}" for s in self.samplers),
+        )
+
+    def _reserved(self) -> set:
+        return set(_reserved_names())
+
+    def error(self, log: str, variant: str) -> ShaderError:
+        """Turns a zengl compile or link error into a ShaderError on the user's lines.
+
+        Args:
+            log: zengl's error message (a heading, then the driver's log).
+            variant: Which of Kiln's shaders the material was compiled into.
+        """
+        report, lines = self._report(log)
         where = "" if variant == MATERIAL_KINDS[SDF] else f" (when drawing {variant})"
         return ShaderError(
             f"{self.name} doesn't compile{where}:\n"
+            + "\n".join(report)
+            + f"\n\nDriver log:\n{log.strip()}",
+            lines,
+            log,
+        )
+
+
+# Raw programs: a vertex input, a fragment output, the #version line, main().
+_IN = re.compile(
+    r"(?:^|(?<=[;{}]))[ \t]*(layout\s*\(([^)]*)\)\s*)?in\s+(?:(?:lowp|mediump|highp)\s+)?(\w+)\s+"
+    r"(\w+(?:\s*,\s*\w+)*)\s*;",
+    re.M,
+)
+_OUT = re.compile(
+    r"(?:^|(?<=[;{}]))[ \t]*(?:layout\s*\([^)]*\)\s*)?out\s+(?:(?:lowp|mediump|highp)\s+)?"
+    r"(\w+)\s+(\w+)\s*;",
+    re.M,
+)
+_VERSION_NUMBER = re.compile(r"^[ \t]*#[ \t]*version[ \t]+(\d+)", re.M)
+_MAIN = re.compile(r"\bvoid(\s+)main(\s*\(\s*(?:void\s*)?\))")
+# The #versions a raw program may ask for (macOS: GL 4.1 core); others compile as 330.
+_VERSIONS = ("330", "400", "410")
+
+
+class _RawStage(_Source):
+    """The vertex or fragment shader of a raw program, as Kiln compiles it.
+
+    Attributes:
+        stage: ``"vertex"`` or ``"fragment"``.
+        label: How messages name it: the file, or "Your shader's vertex shader".
+        uniforms: Declared non-sampler uniforms, name -> (type, array length).
+        uniform_lines: Declared uniform -> its line.
+        samplers: Declared sampler2D uniforms, in order.
+        attributes: The vertex shader's inputs, name -> location (empty for a fragment shader).
+        code: The user's code as compiled (comments blanked, lookups rewritten,
+            attribute locations filled in), before Kiln's header.
+        version: The ``#version`` number to compile with.
+    """
+
+    def __init__(self, source: str, label: str, stage: str) -> None:
+        super().__init__(source, label, "Shader.load")
+        self.stage = stage
+        self.label = label
+        bare = _strip_comments(source)
+        if not _MAIN.search(bare):
+            raise ShaderError(
+                f"{label} has no main() function: a raw program is a whole vertex and "
+                "fragment shader, each with its own void main()"
+            )
+        self.uniforms, self.uniform_lines, self.samplers = self._parse_uniforms(bare, "shader")
+        version = _VERSION_NUMBER.search(bare)
+        self.version = version[1] if version and version[1] in _VERSIONS else "330"
+        code = _VERSION.sub("// (#version is set by Kiln)", bare)
+        self.attributes = self._attributes(bare) if stage == "vertex" else {}
+        if self.attributes:
+            code = _IN.sub(self._locate, code)
+        self.output = self._output(bare) if stage == "fragment" else None
+        self.code = self._with_rects(self._rewrite_sampling(code))
+
+    def _attributes(self, bare: str) -> dict:
+        """Returns the vertex inputs as name -> location, checked against RAW_ATTRIBUTES.
+
+        Raises:
+            ShaderError: An input Kiln has no data for, of the wrong type, at
+                another location, or declared with others on one line.
+        """
+        found = {}
+        names = ", ".join(RAW_ATTRIBUTES)
+        for m in _IN.finditer(bare):
+            line = _line_of(bare, m.start())
+            layout, gltype, declared = m.group(2), m.group(3), m.group(4)
+            if "," in declared:
+                raise self._refuse(line, "declare one vertex attribute per line")
+            if declared not in RAW_ATTRIBUTES:
+                raise self._refuse(
+                    line,
+                    f"in {gltype} {declared}: {declared} isn't one of the vertex attributes a "
+                    f"Vbo gives a raw shader ({names}); name your input after one of them",
+                )
+            location, types = RAW_ATTRIBUTES[declared][:2]
+            if gltype not in types:
+                kinds = ", ".join(types[:-1]) + " or " + types[-1] if len(types) > 1 else types[0]
+                raise self._refuse(line, f"{declared} is a {kinds} in Kiln, not a {gltype}")
+            if layout is not None:
+                given = re.search(r"\blocation\s*=\s*(\d+)", layout)
+                if given is None or int(given[1]) != location:
+                    raise self._refuse(
+                        line,
+                        f"{declared} is at location {location} in Kiln; leave the layout out "
+                        "(Kiln fills it in) or make it that location",
+                    )
+            found[declared] = location
+        return found
+
+    @staticmethod
+    def _locate(m) -> str:
+        """``in vec4 position;`` -> ``layout(location = 0) in vec4 position;``, on its line."""
+        if m.group(1) is not None:
+            return m.group(0)
+        text = m.group(0)
+        indent = len(text) - len(text.lstrip())
+        location = RAW_ATTRIBUTES[m.group(4)][0]
+        return f"{text[:indent]}layout(location = {location}) {text[indent:]}"
+
+    def _output(self, bare: str) -> str:
+        """Returns the fragment shader's one ``out vec4``'s name.
+
+        Raises:
+            ShaderError: None, more than one, or not a vec4.
+        """
+        outputs = list(_OUT.finditer(bare))
+        if not outputs:
+            raise ShaderError(
+                f"{self.label} has no output: declare the colour it writes, as\n"
+                "    out vec4 fragColor;"
+            )
+        if len(outputs) > 1:
+            raise self._refuse(
+                _line_of(bare, outputs[1].start()),
+                "a raw program draws into one image: declare one output",
+            )
+        gltype, name = outputs[0].groups()
+        if gltype != "vec4":
+            raise self._refuse(
+                _line_of(bare, outputs[0].start()),
+                f"the output is a vec4, the colour (straight alpha, 0-1), not a {gltype}",
+            )
+        return name
+
+    def compiled(self) -> str:
+        """The stage's whole GLSL: Kiln's header, then the user's code under ``#line 1 1``.
+
+        A fragment shader's ``main`` is renamed ``kiln_main`` and called from
+        Kiln's own ``main``, which premultiplies the output by its alpha unless
+        blending is disabled (see "Raw programs" in renderer.py).
+        """
+        header = f"#version {self.version} core\n"
+        if self.samplers:
+            header += RAW_VERTEX_PRELUDE if self.stage == "vertex" else RAW_PRELUDE
+        code = self.code
+        tail = ""
+        if self.stage == "fragment":
+            code = _MAIN.sub(r"void\1kiln_main\2", code, count=1)
+            out = self.output
+            tail = (
+                "\n#line 1 0\n"
+                "uniform int kiln_blend_disabled;\n"
+                "void main() {\n"
+                "    kiln_main();\n"
+                "    if (kiln_blend_disabled == 0) {\n"
+                f"        {out} = vec4({out}.rgb * {out}.a, {out}.a);\n"
+                "    }\n"
+                "}\n"
+            )
+        return f"{header}\n#line 1 {_USER_SOURCE}\n{code}\n{tail}"
+
+
+class _RawProgram:
+    """A loaded raw program (``Shader.load``): a whole vertex and fragment shader.
+
+    Built once per ``load`` and shared by the Shader's states. It has the
+    attributes ShaderState, the renderer and Shader read from a material's
+    ``_Program``.
+
+    Attributes:
+        vertex: The vertex _RawStage.
+        fragment: The fragment _RawStage.
+        name: How messages name the program.
+        uniforms: The user's non-sampler uniforms (both stages), name -> (type, length).
+        builtins: The RAW_UNIFORMS it declares, which Kiln sets.
+        samplers: Its sampler2D uniforms (both stages), in order.
+        attributes: The vertex inputs, name -> location.
+        active_attributes: Those the compiled program uses (set when compiled).
+        vertex_source: The vertex shader as compiled; fragment_source, the fragment one.
+        uniform_names: Every uniform the pipelines may set.
+        active: Per kind (RAW), the (uniforms, sampler2Ds) the compiled program uses.
+        raw: True.
+        kinds: The batch kinds it compiles for: RAW.
+    """
+
+    raw = True
+    kinds = (RAW,)
+    time_name = "time"
+    mouse_name = "mouse"
+
+    def __init__(
+        self, vertex: str, fragment: str, labels: tuple = (None, None), name: str = "Your shader"
+    ) -> None:
+        self.name = name
+        self.active = {}
+        self.vertex = _RawStage(vertex, labels[0] or f"{name}'s vertex shader", "vertex")
+        self.fragment = _RawStage(fragment, labels[1] or f"{name}'s fragment shader", "fragment")
+        self.uniforms, self.samplers, builtins = {}, [], set()
+        for stage in (self.vertex, self.fragment):
+            for uname, declared in stage.uniforms.items():
+                line = stage.uniform_lines[uname]
+                if uname in RAW_UNIFORMS:
+                    want = RAW_UNIFORMS[uname]
+                    if declared != (want, 1):
+                        raise stage._refuse(
+                            line,
+                            f"{uname} is one of Kiln's built-in uniforms, a {want}; declare it "
+                            f"uniform {want} {uname}; or give yours another name",
+                        )
+                    builtins.add(uname)
+                    continue
+                if self.uniforms.setdefault(uname, declared) != declared:
+                    raise stage._refuse(
+                        line, f"uniform {uname} is declared with another type in the vertex shader"
+                    )
+            self.samplers += [s for s in stage.samplers if s not in self.samplers]
+        if len(self.samplers) > _MAX_TEXTURES:
+            raise ShaderError(
+                f"{name} declares {len(self.samplers)} textures; at most {_MAX_TEXTURES}"
+            )
+        self.builtins = frozenset(builtins)
+        self.attributes = self.vertex.attributes
+        self.active_attributes = dict(self.attributes)
+        self.vertex_source = self.vertex.compiled()
+        self.fragment_source = self.fragment.compiled()
+        self.uniform_names = (
+            "kiln_blend_disabled",
+            *sorted(self.builtins),
+            *self.uniforms,
+            *(f"kiln_rect_{s}" for s in self.samplers),
+            *(f"kiln_premultiplied_{s}" for s in self.samplers),
+        )
+
+    def error(self, log: str, variant: str = "") -> ShaderError:
+        """Turns a zengl compile or link error into a ShaderError on the user's lines.
+
+        Args:
+            log: zengl's error message: a heading naming the stage, then the driver's log.
+            variant: Unused (a material's batch kind).
+        """
+        heading = log.lstrip().split("\n", 1)[0]
+        stage = {"Vertex": self.vertex, "Fragment": self.fragment}.get(heading.split(" ")[0])
+        if stage is None:  # a link error: no lines to point at
+            body = log.strip().split("\n", 1)[-1].strip()
+            return ShaderError(
+                f"{self.name} doesn't link (its vertex and fragment shaders don't fit "
+                f"together):\n  {body.replace(chr(10), chr(10) + '  ')}",
+                [],
+                log,
+            )
+        report, lines = stage._report(log)
+        return ShaderError(
+            f"{stage.label} doesn't compile:\n"
             + "\n".join(report)
             + f"\n\nDriver log:\n{log.strip()}",
             lines,
@@ -421,10 +738,11 @@ class ShaderState:
             if view is not None:
                 n = min(len(view), len(data))
                 view[:n] = data[:n]
-        view = uniforms.get("kiln_time")
+        program = self.program
+        view = uniforms.get(program.time_name)
         if view is not None:
             view.cast("f")[0] = _state.frame_start - _state.start_time
-        view = uniforms.get("kiln_mouse")
+        view = uniforms.get(program.mouse_name)
         if view is not None:
             window = _state.window
             if window is not None:
@@ -482,25 +800,98 @@ class Shader:
                 with self.glow:
                     kiln.draw_circle(200, 150, 80)
 
-    A whole-program shader (``ofShader::load`` with a vertex shader) is a
-    separate mode, coming with GPGPU.
+    **Raw programs.** ``Shader(vertex=..., fragment=...)`` (or ``load``) is
+    the other mode, like ``ofShader::load``: a whole vertex and fragment
+    shader, each with its own ``main()``, for drawing ``Vbo``s and ``Mesh``es
+    your own way (GPGPU particles, displacement, instancing). A Shader is one
+    or the other; shapes, text and images drawn under a raw program raise
+    ``RuntimeError`` (use a material for them). Kiln compiles the code at
+    ``#version 330 core`` (or the 400 or 410 you ask for) and binds the Vbo's
+    data to these vertex inputs, by name; declare the ones you use:
+
+        | Input              | Location | From the Vbo (or Mesh)                     |
+        |--------------------|----------|--------------------------------------------|
+        | in vec4 position;  | 0        | vertices: x, y, z (w = 1); vec2/vec3 too   |
+        | in vec4 color;     | 1        | colors, 0-1 straight alpha; white without  |
+        | in vec3 normal;    | 2        | (0, 0, 1): Vbos have no normals yet        |
+        | in vec2 texcoord;  | 3        | tex_coords, 0-1; (0, 0) without            |
+
+    Locations from 4 up are kept for custom attributes. Kiln sets these
+    uniforms when a stage declares them (setting one yourself raises):
+
+        | Uniform                          | Value                                       |
+        |----------------------------------|---------------------------------------------|
+        | mat4 modelViewProjectionMatrix   | position to clip space: the current         |
+        |                                  | transform, then the target's projection     |
+        | mat4 modelViewMatrix             | the current transform (2D, as a mat4)       |
+        | mat4 projectionMatrix            | drawing units to clip space, y down; z -> 0 |
+        | vec4 globalColor                 | the current colour (set_color), 0-1         |
+        | vec2 resolution                  | the target's size in pixels (gl_FragCoord's) |
+        | float pixelRatio                 | pixels per drawing unit (1 in an Fbo)       |
+        | float time                       | seconds since the app started               |
+        | vec2 mouse                       | the mouse, in window points                 |
+
+    The fragment shader writes one ``out vec4``, a straight-alpha colour as
+    in oF; Kiln premultiplies it after your ``main()`` so every blend mode
+    works as for Kiln's own drawing, except under ``BlendMode.DISABLED``,
+    which writes your value unchanged (data passes). Textures bound with
+    ``set_uniform_texture`` read as in a material (uv 0-1 and ``texelFetch``
+    top-left first, over the texture's own pixels) but *as stored*: an Fbo's
+    texels stay premultiplied and float data comes back exactly, so a
+    simulation can keep any value in any channel. ``Texture.bind`` doesn't
+    reach a raw program. ``gl_FragCoord`` counts pixels from the bottom-left;
+    inside an Fbo, ``ivec2(gl_FragCoord.x, resolution.y - gl_FragCoord.y)`` is
+    the texel being written, top-left first. ``gl_VertexID`` numbers a Vbo's
+    vertices, so a Vbo of N points can draw N particles whose positions a
+    vertex shader ``texelFetch``es from an Fbo (see the GPGPU tutorial).
+
+        render = kiln.Shader(vertex=VERTEX, fragment=FRAGMENT)
+        with render:
+            points.draw()
 
     Args:
         material: A material's GLSL source to load right away, like
             ``load_material(material)``.
+        vertex: A raw program's vertex shader (source or file), with ``fragment``;
+            loads it like ``load(vertex, fragment)``.
+        fragment: Its fragment shader.
+
+    Raises:
+        TypeError: Both a material and a raw program, or only half of one.
     """
 
-    def __init__(self, material: str | None = None) -> None:
+    def __init__(
+        self,
+        material: str | None = None,
+        *,
+        vertex: "str | PathLike | None" = None,
+        fragment: "str | PathLike | None" = None,
+    ) -> None:
         self._key = next_owner_key()
         self._program = None
         self._state = None
+        # A raw program (Shader.load) is loaded, not a material.
+        self._raw = False
         # The renderer whose pipeline cache holds this shader's programs, if any.
         self._renderer = None
         self._warned = set()
         # Sampler name -> the oF texture unit given to set_uniform_texture, if any.
         self._units = {}
+        raw = vertex is not None or fragment is not None
+        if material is not None and raw:
+            raise TypeError(
+                "Shader(): a Shader is either a material or a raw program: give a material, "
+                "or vertex= and fragment=, not both"
+            )
         if material is not None:
             self.load_material(material)
+        elif raw:
+            if vertex is None or fragment is None:
+                raise TypeError(
+                    "Shader(): a raw program needs both a vertex and a fragment shader: "
+                    "Shader(vertex=..., fragment=...)"
+                )
+            self.load(vertex, fragment)
 
     # --- Loading ---------------------------------------------------------------
 
@@ -544,12 +935,49 @@ class Shader:
         path = Path(path)
         self._load(_Program(path.read_text(), name=str(path)))
 
-    def _load(self, program: _Program) -> None:
+    def load(self, vertex: "str | PathLike", fragment: "str | PathLike") -> None:
+        """Loads a raw program: a whole vertex and fragment shader. Equivalent to ofShader::load.
+
+        See the class docstring for the attributes and uniforms Kiln
+        provides. Each argument is GLSL source, or a file: a ``Path``, or a
+        one-line ``str`` without ``{`` or ``;`` (as oF's
+        ``load("shader.vert", "shader.frag")``).
+        It replaces whatever the shader had loaded, material or program, and
+        resets its uniforms. With an App running it compiles right away;
+        otherwise at the first ``begin``.
+
+        Args:
+            vertex: The vertex shader.
+            fragment: The fragment shader.
+
+        Raises:
+            ShaderError: The code doesn't compile, or uses an attribute or a
+                built-in uniform Kiln doesn't provide; the message names the
+                stage and your line. The shader keeps what it had loaded.
+            RuntimeError: The shader is active (between ``begin`` and ``end``).
+            OSError: A file can't be read.
+            TypeError: An argument is neither a str nor a path.
+        """
+        sources, labels = [], []
+        for given in (vertex, fragment):
+            if isinstance(given, PathLike) or (
+                isinstance(given, str) and not any(c in given for c in "{;\n")
+            ):
+                path = Path(given)
+                sources.append(path.read_text())
+                labels.append(str(path))
+            else:
+                sources.append(given)
+                labels.append(None)
+        self._load(_RawProgram(*sources, labels=tuple(labels)))
+
+    def _load(self, program) -> None:
         r = self._renderer
         if r is not None and r is _state.renderer and r.current_shader is self:
+            call = "load" if program.raw else "load_material"
             raise RuntimeError(
-                "Shader.load_material(): the shader is active; call end() (or leave its "
-                "with block) before loading another material"
+                f"Shader.{call}(): the shader is active; call end() (or leave its "
+                "with block) before loading another program"
             )
         # The new material compiles under a new key before it replaces the old
         # one, so a material that doesn't compile leaves the working one loaded.
@@ -560,6 +988,7 @@ class Shader:
             _compile_templates(renderer, state)
         self.release()
         self._key, self._program, self._state, self._units = key, program, state, {}
+        self._raw = program.raw
         self._renderer = renderer
 
     def _compile(self, renderer) -> None:
@@ -573,14 +1002,15 @@ class Shader:
         except ShaderError:
             self._renderer = None
             self._program = self._state = None
+            self._raw = False
             raise
         self._renderer = renderer
 
     def is_loaded(self) -> bool:
-        """Returns whether a material is loaded. Equivalent to ofShader::isLoaded.
+        """Returns whether a material or raw program is loaded. Equivalent to ofShader::isLoaded.
 
         Returns:
-            True after a successful ``load_material``, until ``release``.
+            True after a successful ``load_material`` or ``load``, until ``release``.
         """
         return self._program is not None
 
@@ -598,6 +1028,7 @@ class Shader:
             r.release_owner(self)
         self._renderer = None
         self._program = self._state = None
+        self._raw = False
 
     def __del__(self) -> None:
         try:
@@ -629,7 +1060,10 @@ class Shader:
                 "(shaders don't nest)"
             )
         if self._program is None:
-            raise RuntimeError("Shader.begin(): no material loaded; call load_material() first")
+            raise RuntimeError(
+                "Shader.begin(): no material loaded; call load_material() (or load() for a "
+                "raw program) first"
+            )
         if self._renderer is not r:
             self._compile(r)
         r.current_shader = self
@@ -724,19 +1158,24 @@ class Shader:
         program = self._program
         if program is None:
             raise RuntimeError(
-                "Shader.set_uniform(): no material loaded; call load_material() first"
+                "Shader.set_uniform(): no material loaded; call load_material() (or load()) first"
             )
         if name in program.samplers:
             raise TypeError(
                 f"Shader.set_uniform(): {name} is a sampler2D; use set_uniform_texture(), "
                 f"or shader[{name!r}] = texture"
             )
+        if name in program.builtins:
+            raise ValueError(
+                f"Shader.set_uniform(): {name} is set by Kiln for every draw (see Shader's "
+                "built-in uniforms); give your own uniform another name"
+            )
         declared = program.uniforms.get(name)
         if declared is None:
             if name not in self._warned:
                 self._warned.add(name)
                 warnings.warn(
-                    f"Shader.set_uniform(): the material declares no uniform {name!r}; "
+                    f"Shader.set_uniform(): the shader declares no uniform {name!r}; "
                     "ignored. (Warned once.)",
                     RuntimeWarning,
                     stacklevel=2,
@@ -779,11 +1218,12 @@ class Shader:
         program = self._program
         if program is None:
             raise RuntimeError(
-                "Shader.set_uniform_texture(): no material loaded; call load_material() first"
+                "Shader.set_uniform_texture(): no material loaded; call load_material() (or "
+                "load()) first"
             )
         if name not in program.samplers:
             raise TypeError(
-                f"Shader.set_uniform_texture(): the material declares no sampler2D {name!r}"
+                f"Shader.set_uniform_texture(): the shader declares no sampler2D {name!r}"
                 + (f", {name} is a {program.uniforms[name][0]}" if name in program.uniforms else "")
             )
         tex = _as_texture(texture)
@@ -840,16 +1280,17 @@ class Shader:
 
 
 def _compile_templates(renderer, state: ShaderState) -> None:
-    """Compiles ``state``'s material for every kind in MATERIAL_KINDS (cached).
+    """Compiles ``state``'s program for every kind it runs in (cached).
 
-    Compiling every kind up front reports errors where the material is
+    A material compiles for every kind in MATERIAL_KINDS, a raw program for
+    RAW. Compiling every kind up front reports errors where the shader is
     loaded, rather than at the first image drawn with it.
 
     Raises:
         ShaderError: It doesn't compile; nothing of it stays cached.
     """
     try:
-        for kind in MATERIAL_KINDS:
+        for kind in state.program.kinds:
             renderer.pipelines.template(kind, state)
     except ShaderError:
         renderer.pipelines.release_owner(state)

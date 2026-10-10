@@ -344,7 +344,9 @@ class Mesh:
 
         Triangle modes are filled and, if a texture is bound, textured. The
         current transform, colour and blend mode apply (see the class
-        docstring for how colours combine).
+        docstring for how colours combine). Under a raw shader
+        (``Shader.load``) the mesh is drawn as ``Vbo(mesh).draw()`` would draw
+        it: by the program, with lines and points as the GPU draws them.
 
         Raises:
             ValueError: A colour or texture-coordinate count differs from the
@@ -391,6 +393,10 @@ class Mesh:
         r = _state.renderer
         mode = self.mode
         seq = self._order(n)
+        shader = r.current_shader
+        if shader is not None and shader._raw:
+            self._draw_raw(seq, wireframe)
+            return
         colors = self._tinted_colors(n, r.style._rgba)
         if mode in (
             PrimitiveMode.TRIANGLES,
@@ -411,6 +417,23 @@ class Mesh:
         else:
             loop = mode == PrimitiveMode.LINE_LOOP
             self._draw_path(r, seq, loop, colors)
+
+    def _draw_raw(self, seq: np.ndarray, wireframe: bool) -> None:
+        """Draws the mesh under a raw shader: through a Vbo of its data, made at this draw.
+
+        A Mesh is uploaded at every draw anyway; the Vbo's buffers come from
+        the pool and go back to it once the frame is rendered, so this builds
+        no pipelines frame after frame. The wireframe is the triangles'
+        edges as GPU lines.
+        """
+        from kiln.graphics.vbo import Vbo  # vbo imports mesh
+
+        vbo = Vbo(self)
+        if not wireframe or self.mode not in _TRIANGLE_MODES:
+            vbo.draw()
+            return
+        vbo.set_index_data(_edges(_triangles(seq, self.mode)))
+        vbo.draw(PrimitiveMode.LINES)
 
     def _draw_triangles(self, r, tris: np.ndarray, colors) -> None:
         tris = tris.ravel()
@@ -505,6 +528,13 @@ def _pack(colors01: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(np.rint(np.clip(colors01, 0.0, 1.0) * 255.0), np.uint8).view("<u4")[
         :, 0
     ]
+
+
+_TRIANGLE_MODES = (
+    PrimitiveMode.TRIANGLES,
+    PrimitiveMode.TRIANGLE_STRIP,
+    PrimitiveMode.TRIANGLE_FAN,
+)
 
 
 def _triangles(seq: np.ndarray, mode: PrimitiveMode) -> np.ndarray:

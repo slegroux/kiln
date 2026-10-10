@@ -27,7 +27,7 @@ the Texture and is reused by the next texture of a compatible size. So a
 texture created and released every frame reuses the same pipelines.
 
 A Vbo draw bakes in its buffers, primitive mode and indexing as well, so for
-the ``VBO`` kind the ``texture`` part is a tuple ``(storage key, texture slot key
+the ``VBO`` and ``RAW`` kinds the ``texture`` part is a tuple ``(storage key, texture slot key
 or 0, mode, indexed)``, whose first two items are owners (``VboBinding`` in
 renderer.py).
 
