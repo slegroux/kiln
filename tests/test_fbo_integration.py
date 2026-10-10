@@ -403,3 +403,46 @@ def test_ping_pong_with_a_textured_mesh_matches_numpy():
     assert tuple(app.start[0, 0]) == RED and tuple(app.result[0, 0]) == GREEN
     # a was mirrored twice: back to the start, and upright on screen.
     assert tuple(pixels[4, 4]) == RED and tuple(pixels[4, 20]) == GREEN
+
+
+# --- Anti-aliasing in an Fbo does not depend on the window's pixel ratio (item 9, LOW-5) -------
+
+
+def _mesh_shapes_into_fbo(app):
+    """Every MESH-batch route into a 80x60 Fbo under scale(2): outline, fill, Mesh outline."""
+    with app.fbo:
+        kiln.clear(0, 0, 0, 255)
+        kiln.push_matrix()
+        kiln.scale(2, 2)
+        kiln.set_color(255)
+        kiln.set_line_width(4)
+        kiln.no_fill()
+        kiln.begin_shape()
+        for x, y in ((6, 6), (30, 8), (20, 24)):
+            kiln.vertex(x, y)
+        kiln.end_shape(True)
+        kiln.fill()
+        kiln.begin_shape()
+        for x, y in ((24, 3), (38, 5), (34, 14)):
+            kiln.vertex(x, y)
+        kiln.end_shape(True)
+        kiln.no_fill()
+        pts = [(4, 26), (14, 18), (18, 28)]
+        kiln.Mesh(vertices=pts, mode=kiln.PrimitiveMode.LINE_LOOP).draw()
+        kiln.pop_matrix()
+    app.pixels = app.fbo.read_to_pixels()
+
+
+@pytest.mark.parametrize("window_ratio", [2.0, 1.5])
+def test_mesh_shapes_in_an_fbo_look_the_same_in_a_retina_window(window_ratio):
+    def setup(app):
+        app.fbo = kiln.Fbo(80, 60)
+
+    def pixels(ratio):
+        _, app = render(_mesh_shapes_into_fbo, setup, size=(40, 30), pixel_ratio=ratio)
+        return app.pixels.astype(int)
+
+    a, b = pixels(1.0), pixels(window_ratio)
+    assert a[..., :3].max() == 255 and (a[..., 0] > 0).sum() > 500  # something was drawn
+    # The Fbo's pixels set the fringe, not the window's ratio.
+    assert np.abs(a - b).max() <= 1

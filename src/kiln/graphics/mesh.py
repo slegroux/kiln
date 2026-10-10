@@ -717,8 +717,7 @@ class Mesh:
         world[:, 0] = xy[:, 0] * m00 + xy[:, 1] * m01 + tx
         world[:, 1] = xy[:, 0] * m10 + xy[:, 1] * m11 + ty
         world = world[np.isfinite(world).all(axis=1)]
-        fringe = 0.5 * r.size[0] / r.pixel_size[0]
-        block = tessellate.stroke([(world, loop)], s.line_width, fringe, s._rgba)
+        block = tessellate.stroke([(world, loop)], s.line_width, r.fringe(), s._rgba)
         if block is not None:
             if r.open_batch != MESH:
                 r.open_segment(MESH)

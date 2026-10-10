@@ -1242,6 +1242,16 @@ class Renderer2D:
             return self.size, self.pixel_size[0] / self.size[0]
         return target.size, 1.0
 
+    def fringe(self) -> float:
+        """Half a pixel of the current target, in drawing units: the AA fringe's half width.
+
+        The window's pixels are ``1 / pixel ratio`` points; an Fbo's are one unit
+        whatever the window's ratio.
+        """
+        if self.current_target is not None:
+            return 0.5
+        return 0.5 * self.size[0] / self.pixel_size[0]
+
     def _template_settings(self) -> dict:
         """The placeholder settings a template is built with (it is never rendered)."""
         return {"framebuffer": [self._placeholder], "viewport": (0, 0, 1, 1)}
