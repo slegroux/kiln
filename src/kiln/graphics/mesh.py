@@ -503,8 +503,8 @@ class Mesh:
 
         Reads positions, normals, texture coordinates (flipped, so v = 0 is
         the top as in Kiln) and PLY vertex colours; polygons become triangle
-        fans, and the mode TRIANGLES. An OBJ without faces loads its points,
-        without indices. OBJ is read as ASCII; PLY as ascii or
+        fans, and the mode TRIANGLES. A file without faces is a point cloud:
+        its points, without indices, in mode POINTS. OBJ is read as ASCII; PLY as ascii or
         binary_little_endian. As ``Image.load``, a file that can't be read, or
         is malformed or cut short, leaves the mesh as it was and returns
         False, with a warning. Kiln
@@ -525,7 +525,8 @@ class Mesh:
             )
             return False
         self.clear()
-        self.mode = PrimitiveMode.TRIANGLES
+        # Faceless files are point clouds; TRIANGLES would join unrelated points.
+        self.mode = PrimitiveMode.TRIANGLES if "indices" in data else PrimitiveMode.POINTS
         self.set_vertices(data["vertices"])
         for key, setter in (
             ("colors", self.set_colors),

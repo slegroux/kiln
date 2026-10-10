@@ -624,6 +624,17 @@ def test_obj_without_faces_is_a_point_cloud(tmp_path):
     mesh = load_text(tmp_path, "cloud.obj", "v 0 0 0\nv 1 0 0\nv 0 1 2\nvn 0 0 1\n")
     assert mesh.get_vertices().tolist() == [[0, 0, 0], [1, 0, 0], [0, 1, 2]]
     assert not mesh.has_indices()
+    assert mesh.mode == kiln.PrimitiveMode.POINTS  # drawn as points, not as stray triangles
+
+
+def test_ply_without_faces_is_a_point_cloud(tmp_path):
+    header = (
+        "ply\nformat ascii 1.0\nelement vertex 3\n"
+        "property float x\nproperty float y\nproperty float z\nend_header\n"
+    )
+    mesh = load_text(tmp_path, "cloud.ply", header + "0 0 0\n1 0 0\n0 1 2\n")
+    assert len(mesh.get_vertices()) == 3
+    assert mesh.mode == kiln.PrimitiveMode.POINTS
 
 
 def test_obj_corners_without_uv_read_zeros_unflipped(tmp_path):
