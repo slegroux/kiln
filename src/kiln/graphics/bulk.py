@@ -8,6 +8,7 @@ current matrix are read once, exactly as the single-shape functions read them.
 """
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 from kiln import _state
 from kiln.graphics.renderer import (
@@ -98,7 +99,7 @@ def _stroke() -> float:
     return STROKE_FILL if s.fill else s.line_width
 
 
-def draw_circles(xy, radius, color=None) -> None:
+def draw_circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many circles in one call. Kiln-specific, no oF equivalent.
 
     The result is identical to calling ``draw_circle`` for each row, in order,
@@ -127,7 +128,7 @@ def draw_circles(xy, radius, color=None) -> None:
     _state.renderer.append_records(block)
 
 
-def draw_ellipses(xy, size, color=None) -> None:
+def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many ellipses in one call. Kiln-specific, no oF equivalent.
 
     Identical to calling ``draw_ellipse`` for each row, in order. Ellipses are
@@ -156,7 +157,7 @@ def draw_ellipses(xy, size, color=None) -> None:
     _state.renderer.append_records(block)
 
 
-def draw_rectangles(xy, size, color=None) -> None:
+def draw_rectangles(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many rectangles in one call. Kiln-specific, no oF equivalent.
 
     Identical to calling ``draw_rectangle`` for each row, in order. ``xy`` is
@@ -187,7 +188,7 @@ def draw_rectangles(xy, size, color=None) -> None:
     r.append_records(block)
 
 
-def draw_lines(p1, p2, color=None) -> None:
+def draw_lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many line segments in one call. Kiln-specific, no oF equivalent.
 
     Identical to calling ``draw_line`` for each pair, in order: always stroked
