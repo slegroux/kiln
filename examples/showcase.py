@@ -61,6 +61,8 @@ WRAPS = [TextureWrap.CLAMP_TO_EDGE, TextureWrap.REPEAT, TextureWrap.MIRRORED_REP
 FBO_SIZE = (290, 190)
 BACKGROUNDS = [BG, (12, 22, 30), (34, 14, 20), (44, 44, 48)]
 FPS = {ord("1"): 30, ord("2"): 60, ord("3"): 120, ord("0"): 0}
+# Anti-aliased type for the header; a font needs no window, so it can be made here.
+TITLE_FONT = kiln.TrueTypeFont("Inter SemiBold", 15)
 
 # Every form set_color takes, plus set_hex_color, as (label, setter).
 COLOR_FORMS = [
@@ -352,7 +354,14 @@ class Showcase(kiln.App):
     def draw_header(self):
         kiln.set_color(*EMBER)
         kiln.draw_bitmap_string("KILN", 16, 38, 3)
-        text(f"v{kiln.__version__}  every feature, one window", 120, 38, INK)
+        # TrueType text on a pill sized from its ink box (a kiln.Rectangle).
+        title = f"v{kiln.__version__}  ·  every feature, one window"
+        ink = TITLE_FONT.string_bounding_box(title, 128, 36)
+        pill = kiln.Rectangle(ink.x - 10, ink.y - 6, ink.width + 20, ink.height + 12)
+        kiln.set_color(*PANEL)
+        kiln.draw_rect_rounded(pill.x, pill.y, pill.width, pill.height, pill.height / 2)
+        kiln.set_color(*INK)
+        TITLE_FONT.draw_string(title, 128, 36)
         kiln.draw_bitmap_string_highlight(
             "spc pause t trails c clear b bg 1-3/0 fps v vsync f/w full r clock "
             "n filter e wrap s shot q quit",
