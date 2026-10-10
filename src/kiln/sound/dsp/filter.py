@@ -18,7 +18,8 @@ Art of VA Filter Design*, rev. 2.1, chapters 3 to 6):
 
 Both take ``g = prewarp(cutoff, sample_rate)``. The non-linear stages generate
 harmonics, so the analog voice runs them at twice the sample rate and returns
-to the stream rate with ``halfband_down``.
+to the stream rate with ``halfband_down`` (its oscillators run at four times,
+with a second, cheaper half-band from 4x to 2x).
 
 Stateful units take ``(st, o, ...)``: their state lives at ``st[o:]`` (see
 ``kiln.sound.dsp``).
@@ -223,39 +224,46 @@ def halfband_coefficients(n: int, transition: float) -> np.ndarray:
     return np.array(coefs)
 
 
-# Eight coefficients with a 0.04 transition: at 2x 48 kHz the passband is flat
+# 2x to 1x: eight coefficients with a 0.04 transition. At 2x 48 kHz the passband is flat
 # (ripple below 1e-9 dB) to 20.2 kHz and the stopband, from 27.8 kHz, is 99 dB down.
 HALFBAND = halfband_coefficients(8, 0.04)
 HALFBAND_EVEN = HALFBAND[0::2].copy()
 HALFBAND_ODD = HALFBAND[1::2].copy()
-HALFBAND_SLOTS = 8
+# 4x to 2x: six coefficients with a 0.1 transition. At 4x 48 kHz the passband is flat to
+# 28.8 kHz and the stopband, from 67.2 kHz (what would fold below 28.8 kHz), is 104 dB down.
+HALFBAND_4X = halfband_coefficients(6, 0.1)
+HALFBAND_4X_EVEN = HALFBAND_4X[0::2].copy()
+HALFBAND_4X_ODD = HALFBAND_4X[1::2].copy()
 
 
 @njit(**_JIT)
-def halfband_down(st, o, x0, x1):
-    """Decimates by two: two samples at the high rate in, one sample out. Eight slots.
+def halfband_down(st, o, x0, x1, even, odd):
+    """Decimates by two: two samples at the high rate in, one sample out.
 
     The polyphase IIR half-band ``H(z) = (A0(z^2) + z^-1 A1(z^2)) / 2``, with
-    ``A0`` and ``A1`` cascades of first-order allpasses (``HALFBAND``), evaluated
-    at the odd output phase: ``y = (A0(x1) + A1(x0)) / 2``, each branch running at
-    the low rate. Each allpass is ``(a + z^-1) / (1 + a z^-1)`` in transposed form,
-    one slot each.
+    ``A0`` and ``A1`` cascades of first-order allpasses (``even`` and ``odd``,
+    from ``halfband_coefficients``), evaluated at the odd output phase:
+    ``y = (A0(x1) + A1(x0)) / 2``, each branch running at the low rate. Each
+    allpass is ``(a + z^-1) / (1 + a z^-1)`` in transposed form, one slot each.
 
     Args:
-        st, o: State (eight slots).
+        st, o: State: ``len(even) + len(odd)`` slots.
         x0, x1: Two consecutive samples at the high rate, oldest first.
+        even, odd: The coefficient branches: ``HALFBAND_EVEN`` and ``HALFBAND_ODD``
+            (2x to 1x), or ``HALFBAND_4X_EVEN`` and ``HALFBAND_4X_ODD`` (4x to 2x).
     """
     a = x1
-    for i in range(4):
-        c = HALFBAND_EVEN[i]
+    for i in range(len(even)):
+        c = even[i]
         y = c * a + st[o + i]
         st[o + i] = a - c * y
         a = y
     b = x0
-    for i in range(4):
-        c = HALFBAND_ODD[i]
-        y = c * b + st[o + 4 + i]
-        st[o + 4 + i] = b - c * y
+    o += len(even)
+    for i in range(len(odd)):
+        c = odd[i]
+        y = c * b + st[o + i]
+        st[o + i] = b - c * y
         b = y
     return 0.5 * (a + b)
 

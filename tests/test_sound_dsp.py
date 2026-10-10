@@ -26,19 +26,21 @@ SR2 = 2 * SR  # the analog voice's oversampled rate
 
 @njit
 def _osc_decimated(shape, freq, width, n):
-    """``n`` samples at SR of a waveform made at 2x and decimated, as the voice does."""
-    st = np.zeros(8)
+    """``n`` samples at SR of a waveform made at 4x and decimated twice, as the voice does."""
+    st = np.zeros(14)
     out = np.empty(n)
-    dt = freq / SR2
+    dt = freq / (4 * SR)
     t = 0.0
     for i in range(n):
-        x0 = osc.wave(shape, t, dt, width)
-        t += dt
-        t -= math.floor(t)
-        x1 = osc.wave(shape, t, dt, width)
-        t += dt
-        t -= math.floor(t)
-        out[i] = flt.halfband_down(st, 0, x0, x1)
+        y = np.zeros(2)
+        for h in range(2):
+            x = np.zeros(2)
+            for q in range(2):
+                x[q] = osc.wave(shape, t, dt, width)
+                t += dt
+                t -= math.floor(t)
+            y[h] = flt.halfband_down(st, 8, x[0], x[1], flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD)
+        out[i] = flt.halfband_down(st, 0, y[0], y[1], flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
     return out
 
 
@@ -72,7 +74,9 @@ def _decimate(x):
     st = np.zeros(8)
     out = np.empty(len(x) // 2)
     for i in range(len(out)):
-        out[i] = flt.halfband_down(st, 0, x[2 * i], x[2 * i + 1])
+        out[i] = flt.halfband_down(
+            st, 0, x[2 * i], x[2 * i + 1], flt.HALFBAND_EVEN, flt.HALFBAND_ODD
+        )
     return out
 
 

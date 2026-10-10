@@ -16,16 +16,16 @@ kernel:
     | Region        | Shape              | Written by | Holds                                |
     |---------------|--------------------|------------|--------------------------------------|
     | header        | [HEADER_LEN]       | both       | settings, clocks, counters (H_*)     |
-    | voice table   | [MAX_VOICES, 64]   | audio      | one record per sounding voice (V_*)  |
+    | voice table   | [MAX_VOICES, 128]  | audio      | one record per sounding voice (V_*)  |
     | param block   | [MAX_INSTR, 64]    | Python     | one record per instrument (P_*)      |
     | event queue   | [EVENT_CAP, 4]     | Python     | reserved for item 2, unused for now  |
     | analysis ring | [2, RING_LEN]      | audio      | output and input, latest samples     |
     | control log   | [CTRL_LOG_LEN, 4]  | audio      | when the audio thread saw a control  |
     | scratch       | [MAX_FRAMES]       | audio      | the mix bus of the current buffer    |
 
-Voice records (``VOICE_W`` = 64 slots):
+Voice records (``VOICE_W`` = 128 slots):
 
-    [kind active instrument freq velocity gate age | 57 state slots, per kind]
+    [kind active instrument freq velocity gate age | 121 state slots, per kind]
 
 - ``kind``: one of the ``KIND_*`` values below; it selects the DSP in ``_kernel``.
 - ``active``: 1 while the voice sounds. The kernel clears it when the release
@@ -99,7 +99,7 @@ HEADER_LEN = 64
 
 # Voice table.
 MAX_VOICES = 256
-VOICE_W = 64
+VOICE_W = 128
 V_KIND = 0
 V_ACTIVE = 1
 V_INSTR = 2

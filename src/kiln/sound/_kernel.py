@@ -39,21 +39,26 @@ The analog kind
 A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
 
     osc1 --+
-    osc2 --+-> mixer -> drive -> filter (SVF LP/BP/HP or ladder) -> /2 -> DC block -> amp
-    sub ---+     ^                 ^ cutoff: keytrack, filter env, LFO
-    noise -+     2x oversampled ---+--------------------------------+
+    osc2 --+-> mixer -> /2 -> drive -> filter -> VCA -> /2 -> DC block -> out
+    sub ---+                           (SVF LP/BP/HP or ladder; cutoff from
+    noise -+                            keytrack, filter envelope and LFO)
+    |-- 4x --|------------ 2x ------------------|-- stream rate --|
 
 - Oscillators: PolyBLEP saw and pulse (PWM), PolyBLAMP triangle, sine; osc2
   ``detune`` cents above osc1; a square sub-oscillator an octave below osc1;
   white or pink noise. Each oscillator drifts on its own within ``drift`` cents.
-- Everything from the oscillators to the filter runs at twice the sample rate,
-  then ``halfband_down`` returns to the stream rate: the oscillators' residual
-  aliases and the harmonics of the drive and the saturating filters stay
-  above the audio band.
+- The oscillators run at four times the sample rate, the drive, filter and VCA
+  at twice, and two polyphase half-bands (``halfband_down``) bring it back:
+  the oscillators' residual aliases and the harmonics of the saturating
+  stages stay above the audio band.
 - Drive scales the filter input from 0.5 (``drive`` 0, already warm) up by
-  30 dB (``drive`` 1), into the filter's ``tanh`` (the ladder's in-loop
-  saturation; the SVF saturates its input). The output gives back half of
+  30 dB (``drive`` 1), into a ``tanh``: the ladder's in-loop saturation, or for
+  the SVF a waveshaper at its input, run at 4x. The output gives back half of
   that gain in dB, so drive adds harmonics and loudness, but not 30 dB.
+- The VCA multiplies by the amp envelope. It is linear up to ``VCA_KNEE`` and
+  above it bends softly (``tanh``) toward ``VCA_LEVEL``, so a loud resonant
+  peak rounds off in the voice instead of hard-clipping the master, while
+  normal levels stay clean. Velocity and volume scale the result.
 - Envelopes (exponential RC ADSRs) and the LFO run at the stream rate. The
   filter envelope also drives ``pitch_env_amount``.
 - Pitch glides in octaves with time constant ``max(glide, GLIDE_S)``; a note
@@ -70,7 +75,7 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide
 
-State slots, from ``V_STATE`` (54 of the 57):
+State slots, from ``V_STATE`` (60 of the 121):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -82,7 +87,7 @@ State slots, from ``V_STATE`` (54 of the 57):
     | 8..14  | pink-noise filter                                                 |
     | 15..18 | filter: SVF integrators (15, 16) or the ladder's four stages      |
     | 19     | filter type the state belongs to (a change clears 15..18)         |
-    | 20..27 | half-band decimator allpasses                                     |
+    | 20..27 | 2x-to-1x half-band decimator allpasses                            |
     | 28, 29 | DC blocker                                                        |
     | 30..32 | amp envelope level, stage and release target                      |
     | 33..35 | filter envelope level, stage and release target                   |
@@ -91,6 +96,7 @@ State slots, from ``V_STATE`` (54 of the 57):
     |        | pulse_width, osc1/osc2/sub/noise levels, detune,                  |
     |        | filter_env_amount, pitch_env_amount, lfo_to_pitch, lfo_to_cutoff, |
     |        | lfo_to_pwm, keytrack                                              |
+    | 54..59 | 4x-to-2x half-band decimator allpasses                            |
 
 The voice stops (``V_ACTIVE`` 0) when its amp envelope has released to 0.
 """
@@ -204,6 +210,8 @@ S_FENV = 33
 S_LFO = 36
 S_SMOOTH = 38
 S_VOL = S_SMOOTH + 3  # the glided volume
+S_UP = 54  # the 4x-to-2x decimator
+S_END = 60
 # The glided controls, in slot order from S_SMOOTH (S_SMOOTH + 3 is the volume).
 SMOOTHED = (
     A_CUTOFF,
@@ -228,6 +236,8 @@ DRIVE_BASE = 0.5  # filter input gain at drive 0
 DRIVE_DB = 30.0  # extra input gain at drive 1
 LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the cutoff
 DC_HZ = 10.0
+VCA_KNEE = 1.0  # the VCA is linear up to here,
+VCA_LEVEL = 1.8  # and saturates softly toward here
 _cache.clear_stale()  # before anything below compiles or loads from the cache
 
 
@@ -235,6 +245,16 @@ _cache.clear_stale()  # before anything below compiles or loads from the cache
 def _settle(x, target):
     """Snaps glide ``x`` to ``target`` within 1e-9, so a glide to 0 never goes subnormal."""
     return target if abs(target - x) <= 1e-9 * max(1.0, abs(target)) else x
+
+
+@njit(**_JIT)
+def _vca(x):
+    """The VCA's soft ceiling: linear up to ``VCA_KNEE``, then a ``tanh`` knee to ``VCA_LEVEL``."""
+    a = abs(x)
+    if a <= VCA_KNEE:
+        return x
+    room = VCA_LEVEL - VCA_KNEE
+    return math.copysign(VCA_KNEE + room * math.tanh((a - VCA_KNEE) / room), x)
 
 
 @njit(**_JIT)
@@ -251,7 +271,7 @@ def _target(block, p, control):
 @njit(**_JIT)
 def _start_analog(block, v, p):
     s = v + V_STATE
-    for i in range(S_SMOOTH):
+    for i in range(S_END):
         block[s + i] = 0.0
     block[s + S_FREQ] = block[v + V_FREQ]
     osc.seed(block, s + S_RNG, block[H_FRAMES] * 977.0 + v)
@@ -276,6 +296,7 @@ def _render_analog(block, v, n, sr, k_glide):
     c = p + P_CTRL
     s = v + V_STATE
     sr2 = 2.0 * sr
+    sr4 = 4.0 * sr
     gate = block[v + V_GATE]
     velocity = block[v + V_VELOCITY]
     t_logf = math.log2(max(block[v + V_FREQ], 1e-3))
@@ -385,8 +406,8 @@ def _render_analog(block, v, n, sr, k_glide):
             noise = osc.pink(block, s + S_PINK, noise)
 
         pitch = logf + (pea * fenv + lp * mod) / 12.0
-        dt1 = min(2.0 ** (pitch + drift_c * d1) / sr2, 0.45)
-        dt2 = min(2.0 ** (pitch + det / 1200.0 + drift_c * d2) / sr2, 0.45)
+        dt1 = min(2.0 ** (pitch + drift_c * d1) / sr4, 0.45)
+        dt2 = min(2.0 ** (pitch + det / 1200.0 + drift_c * d2) / sr4, 0.45)
         dts = 0.5 * dt1
         width = min(max(pw + lw * mod, 0.02), 0.98)
         fc = cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
@@ -397,32 +418,46 @@ def _render_analog(block, v, n, sr, k_glide):
         y0 = 0.0
         y1 = 0.0
         for h in range(2):
-            x = (
-                l1 * osc.wave(wave1, ph1, dt1, width)
-                + l2 * osc.wave(wave2, ph2, dt2, width)
-                + ls * osc.pulse(phs, dts, 0.5)
-                + ln * noise
-            ) * gain_in
-            ph1 += dt1
-            if ph1 >= 1.0:
-                ph1 -= 1.0
-            ph2 += dt2
-            if ph2 >= 1.0:
-                ph2 -= 1.0
-            phs += dts
-            if phs >= 1.0:
-                phs -= 1.0
+            x0 = 0.0
+            x1 = 0.0
+            for q in range(2):
+                x = (
+                    l1 * osc.wave(wave1, ph1, dt1, width)
+                    + l2 * osc.wave(wave2, ph2, dt2, width)
+                    + ls * osc.pulse(phs, dts, 0.5)
+                    + ln * noise
+                )
+                ph1 += dt1
+                if ph1 >= 1.0:
+                    ph1 -= 1.0
+                ph2 += dt2
+                if ph2 >= 1.0:
+                    ph2 -= 1.0
+                phs += dts
+                if phs >= 1.0:
+                    phs -= 1.0
+                if ftype != LADDER:
+                    x = math.tanh(gain_in * x)  # the SVF's drive: a waveshaper, at 4x
+                if q == 0:
+                    x0 = x
+                else:
+                    x1 = x
+            x = flt.halfband_down(
+                block, s + S_UP, x0, x1, flt.HALFBAND_4X_EVEN, flt.HALFBAND_4X_ODD
+            )
             if ftype == LADDER:
-                y = flt.ladder(block, s + S_FILT, x, g, flt.LADDER_K_MAX * res)
+                # The ladder's drive is its own in-loop saturation.
+                y = flt.ladder(block, s + S_FILT, gain_in * x, g, flt.LADDER_K_MAX * res)
             else:
-                y = flt.svf(block, s + S_FILT, math.tanh(x), g, flt.svf_damping(res), ftype)
+                y = flt.svf(block, s + S_FILT, x, g, flt.svf_damping(res), ftype)
+            y = _vca(y * gain_out * amp)
             if h == 0:
                 y0 = y
             else:
                 y1 = y
-        y = flt.halfband_down(block, s + S_DEC, y0, y1) * gain_out
+        y = flt.halfband_down(block, s + S_DEC, y0, y1, flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
         y = flt.dc_block(block, s + S_DC, y, dc_pole)
-        block[SCRATCH_OFF + j] += y * amp * velocity * vol
+        block[SCRATCH_OFF + j] += y * velocity * vol
 
     block[s_frq] = 2.0**logf
     block[s + S_PH1] = ph1
@@ -451,7 +486,8 @@ def _render_analog(block, v, n, sr, k_glide):
     flt.flush(block, s + S_DRIFT1, 2)
     flt.flush(block, s + S_PINK, 7)
     flt.flush(block, s + S_FILT, 4)
-    flt.flush(block, s + S_DEC, flt.HALFBAND_SLOTS)
+    flt.flush(block, s + S_DEC, len(flt.HALFBAND))
+    flt.flush(block, s + S_UP, len(flt.HALFBAND_4X))
     flt.flush(block, s + S_DC, 2)
     if gate == 0.0 and block[s + S_AMP + 1] == env.IDLE:
         block[v + V_ACTIVE] = 0.0
