@@ -180,6 +180,24 @@ class Image:
             self._upload()
         texture.draw(x, y, w, h)
 
+    def bind(self) -> None:
+        """Makes ``Mesh.draw`` sample this image. Equivalent to ofImage::bind.
+
+        See ``Texture.bind``. ``with image:`` binds and unbinds for you.
+        """
+        self.get_texture().bind()
+
+    def unbind(self) -> None:
+        """Stops texturing meshes with this image. Equivalent to ofImage::unbind."""
+        self._texture.unbind()
+
+    def __enter__(self) -> "Image":
+        self.bind()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.unbind()
+
     def set_anchor_percent(self, x_pct: float, y_pct: float) -> None:
         """Draws from a fraction of the drawn size. Equivalent to ofImage::setAnchorPercent.
 

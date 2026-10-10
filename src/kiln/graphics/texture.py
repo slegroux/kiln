@@ -283,6 +283,39 @@ class Texture:
                 y -= ay
         r.instances.extend((*r.matrix, x, y, x + w, y + h, *self._uv, *s._rgba, *self._uv_max))
 
+    def bind(self) -> None:
+        """Makes ``Mesh.draw`` sample this texture. Equivalent to ofTexture::bind.
+
+        Until ``unbind``, triangle meshes are textured with their texture
+        coordinates, normalised so that (0, 0) is the top-left corner and
+        (1, 1) the bottom-right (oF's default rectangle textures use pixels;
+        its programmable renderer uses normalised, as Kiln does). The vertex
+        colours, or the current colour, tint the texels. ``with texture:``
+        binds and unbinds for you. Binding an unallocated texture warns.
+
+        Raises:
+            RuntimeError: No App is running, or the texture was made in a window
+                that has closed.
+        """
+        r = _state.renderer
+        if self._renderer is not r:
+            self._unusable("bind", r)
+            return
+        r.bound_texture = self
+
+    def unbind(self) -> None:
+        """Stops texturing meshes with this texture. Equivalent to ofTexture::unbind."""
+        r = _state.renderer
+        if r.bound_texture is self:
+            r.bound_texture = None
+
+    def __enter__(self) -> "Texture":
+        self.bind()
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.unbind()
+
     def _unusable(self, call: str, renderer) -> None:
         if renderer is _state.NOT_RUNNING:
             renderer.ctx  # noqa: B018 (raises the "need a running App" RuntimeError)
