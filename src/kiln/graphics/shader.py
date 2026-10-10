@@ -46,6 +46,7 @@ from kiln.graphics.renderer import (
     RAW_VERTEX_PRELUDE,
     SDF,
     SHADER_MACROS,
+    VBO,
 )
 
 if TYPE_CHECKING:
@@ -392,13 +393,17 @@ class _Program(_Source):
         active: Per batch kind, the (uniforms, sampler2Ds) its compiled program uses.
         name: Where the code came from, for messages.
         raw: False: a material, not a raw program.
-        kinds: The batch kinds it is compiled into.
+        kinds: The batch kinds it is compiled into when it loads (all but the
+            Vbos, which compile at the first Vbo draw with the shader).
         builtins: The uniforms Kiln sets that the user may not (none for a material).
         time_name: The uniform ShaderState.apply writes the time into; mouse_name, the mouse.
     """
 
     raw = False
-    kinds = tuple(MATERIAL_KINDS)
+    # The Vbo variant is the costliest to build and the least often used: it
+    # compiles at the first Vbo draw. The same shade() already compiled in
+    # the other kinds, so a broken material still raises at load.
+    kinds = tuple(kind for kind in MATERIAL_KINDS if kind != VBO)
     builtins = frozenset()
     time_name = "kiln_time"
     mouse_name = "kiln_mouse"
@@ -1413,9 +1418,9 @@ class Shader:
 def _compile_templates(renderer, state: ShaderState) -> None:
     """Compiles ``state``'s program for every kind it runs in (cached).
 
-    A material compiles for every kind in MATERIAL_KINDS, a raw program for
-    RAW. Compiling every kind up front reports errors where the shader is
-    loaded, rather than at the first image drawn with it.
+    A material compiles for every kind in MATERIAL_KINDS but VBO (which waits
+    for its first Vbo draw), a raw program for RAW. Compiling up front reports
+    errors where the shader is loaded, rather than at the first image drawn with it.
 
     Raises:
         ShaderError: It doesn't compile; nothing of it stays cached.

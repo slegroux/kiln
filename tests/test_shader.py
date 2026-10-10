@@ -9,7 +9,7 @@ from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
-from kiln.graphics.renderer import MATERIAL_KINDS
+from kiln.graphics.renderer import MATERIAL_KINDS, VBO
 from kiln.testing import MouseMove, render_frames
 
 pytestmark = pytest.mark.gpu
@@ -44,6 +44,10 @@ def render(fn, setup=None, size=(64, 64), frames=1, **kwargs):
     app = Sketch(fn, setup)
     pixels = render_frames(app, frames=frames, size=size, **kwargs)
     return pixels, app
+
+
+# A material compiles into these at load; the Vbo variant waits for its first Vbo draw.
+LOAD_KINDS = len(MATERIAL_KINDS) - 1
 
 
 def with_shader(source, fn):
@@ -658,7 +662,7 @@ def test_pipeline_builds_stay_flat_over_300_frames_of_changing_uniforms():
 
     render(draw, setup, frames=300)
     assert counts[2] == counts[-1]
-    assert counts[-1][2] == len(MATERIAL_KINDS) + 1  # the material per kind; the built-in SDF
+    assert counts[-1][2] == LOAD_KINDS + 1  # the material per kind (no Vbo); the built-in SDF
 
 
 def test_a_shader_released_while_cached_is_cleaned_up():
@@ -688,7 +692,7 @@ def test_a_shader_released_while_cached_is_cleaned_up():
     pixels, app = render(draw, frames=3)
     shader_key = app.shader._key
     # Pipelines: SDF + MESH, then SDF; templates: one per material kind for each shader.
-    kinds = len(MATERIAL_KINDS)
+    kinds = LOAD_KINDS
     assert app.cached[0] == 3 and app.cached[1] == 2 * kinds
     assert app.after_release == (1, kinds)
     assert app.after_gc == (0, 0)
@@ -1023,7 +1027,46 @@ def test_a_failed_reload_keeps_the_working_material():
     pixels, app = render(draw, lambda app: setattr(app, "shader", kiln.Shader(red)), size=(16, 8))
     assert np.array_equal(pixels[4, 4, :3], [255, 0, 0])
     assert np.array_equal(pixels[4, 12, :3], [255, 0, 0])
-    assert app.templates == len(MATERIAL_KINDS)  # the material's; nothing of the broken one
+    assert app.templates == LOAD_KINDS  # the material's; nothing of the broken one
+
+
+# --- The Vbo variant compiles lazily ---------------------------------------------------------
+
+
+def _templates(app, shader):
+    """The batch kinds the renderer has compiled ``shader``'s material for."""
+    return {kind for kind, program in app.renderer.pipelines._templates if program == shader._key}
+
+
+def test_load_material_compiles_every_kind_but_the_vbo_variant_until_a_vbo_is_drawn():
+    red = "vec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }"
+    seen = {}
+
+    def setup(app):
+        app.shader = kiln.Shader(red)
+        app.vbo = kiln.Vbo(vertices=[(2, 2), (14, 2), (2, 14)])
+
+    def draw(app):
+        # Draws are batched: the Vbo draw of frame 0 compiles at its flush.
+        seen["frame 0" if kiln.get_frame_num() == 0 else "after"] = _templates(app, app.shader)
+        with app.shader:
+            app.vbo.draw()
+
+    pixels, _ = render(draw, setup, size=(16, 16), frames=2)
+    assert seen["frame 0"] == set(MATERIAL_KINDS) - {VBO}
+    assert seen["after"] == set(MATERIAL_KINDS)
+    assert np.array_equal(pixels[4, 4, :3], [255, 0, 0])  # the Vbo is drawn with it
+
+
+def test_a_broken_material_still_raises_at_load_and_never_reaches_the_vbo_variant():
+    broken = "vec4 shade(Material m) { return vec4(nope); }"
+
+    def draw(app):
+        with pytest.raises(kiln.ShaderError, match="nope"):
+            kiln.Shader(broken)
+        assert not any(kind == VBO for kind, _ in app.renderer.pipelines._templates)
+
+    render(draw)
 
 
 # --- Materials with meshes, wrap modes, mipmaps and Fbos (item 4 integration) ------------

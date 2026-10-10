@@ -329,7 +329,8 @@ VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
 RAW = 8  # Vbo draws under a raw program (Shader.load), also records in Renderer2D.vbo_draws
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
-# and Shader compiles a material for every kind listed here when it loads.
+# and Shader compiles a material for every kind listed here: all but VBO
+# when it loads, VBO at the first Vbo draw.
 MATERIAL_KINDS = {
     SDF: "shapes",
     MESH: "custom shapes",
