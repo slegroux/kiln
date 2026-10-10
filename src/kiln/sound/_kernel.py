@@ -9,9 +9,11 @@ Per buffer it:
 
 1. counts the buffer against the stream clock (``H_CALLS``, ``H_T0``,
    ``H_TLAST``) and logs a new control sequence number, if any;
-2. applies the notes from the param block (item 1, monophonic: instrument
-   ``i`` plays voice row ``i``; item 2 drains the event queue here instead);
-3. runs every active voice by its ``kind`` into the scratch mix bus;
+2. stops the voices of dropped instruments (``_reap``);
+3. in chunks that end on the sample of the next scheduled event: applies the
+   events due, allocating and stealing voices (``_drain_events``, protocol in
+   ``_shared``), then runs every active voice by its ``kind`` into the scratch
+   mix bus;
 4. clips the bus to +-1, writes it to every output channel times the device
    gain, and copies the bus and the first input channel into the analysis ring.
 
@@ -53,21 +55,33 @@ import math
 
 from numba import njit
 
+from kiln.sound._atomics import fence
 from kiln.sound._shared import (
+    AGE_STEP,
     CTRL_LOG_LEN,
     CTRL_LOG_OFF,
     CTRL_LOG_W,
+    EV_NOTE_OFF,
+    EV_NOTE_ON,
+    EVENT_CAP,
+    EVENT_OFF,
+    EVENT_W,
     GLIDE_S,
     H_CALLS,
     H_CTRL_LOGN,
     H_CTRL_SEEN,
     H_CTRL_SEQ,
+    H_EV_READ,
+    H_EV_WRITE,
     H_FRAMES,
     H_IN_CH,
+    H_NOTES_ON,
     H_OUT_CH,
     H_OUT_GAIN,
     H_RING_POS,
+    H_SCHED_N,
     H_SR,
+    H_STEALS,
     H_T0,
     H_TLAST,
     KIND_SAW,
@@ -76,22 +90,23 @@ from kiln.sound._shared import (
     MAX_VOICES,
     P_ACTIVE,
     P_CTRL,
-    P_FREQ,
-    P_GATE,
+    P_GEN,
     P_KIND,
-    P_NOTE_SEEN,
-    P_NOTE_SEQ,
-    P_VELOCITY,
+    P_POLYPHONY,
     P_VOLUME,
     PARAM_OFF,
     PARAM_W,
     RING_LEN,
     RING_OFF,
+    SCHED_CAP,
+    SCHED_OFF,
+    SCHED_W,
     SCRATCH_OFF,
     V_ACTIVE,
     V_AGE,
     V_FREQ,
     V_GATE,
+    V_GEN,
     V_INSTR,
     V_KIND,
     V_STATE,
@@ -198,35 +213,241 @@ def _start(block, v, p):
 
 
 @njit(**_JIT)
-def _sync_notes(block):
-    """Item 1: copies each instrument's monophonic note into its own voice row."""
-    for i in range(MAX_INSTR):
-        p = PARAM_OFF + i * PARAM_W
-        v = VOICE_OFF + i * VOICE_W
-        if block[p + P_ACTIVE] == 0.0:
-            block[v + V_ACTIVE] = 0.0
+def _reap(block):
+    """Stops the voices of instruments that are gone.
+
+    A voice whose instrument slot now belongs to another instrument (``V_GEN`` is
+    not the slot's ``P_GEN``) stops at once: its state means nothing to the new
+    owner's kind. A voice whose instrument was dropped (``P_ACTIVE`` is 0) is
+    released, and fades out like any note.
+    """
+    for k in range(MAX_VOICES):
+        v = VOICE_OFF + k * VOICE_W
+        if block[v + V_ACTIVE] != 0.0:
+            p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
+            if block[v + V_GEN] != block[p + P_GEN]:
+                block[v + V_ACTIVE] = 0.0
+            elif block[p + P_ACTIVE] == 0.0:
+                block[v + V_GATE] = 0.0
+
+
+@njit(**_JIT)
+def _fresh(block, v):
+    """True while voice ``v``'s note has not rendered a sample yet (see ``AGE_STEP``)."""
+    return block[v + V_AGE] < 0.5
+
+
+@njit(**_JIT)
+def _held(block, slot, gen, newest):
+    """Returns (count, voice) of instrument ``slot``'s held notes; voice is the oldest or newest.
+
+    The voice is -1 when nothing is held.
+    """
+    count = 0
+    found = -1
+    best = 0.0
+    for k in range(MAX_VOICES):
+        v = VOICE_OFF + k * VOICE_W
+        if (
+            block[v + V_ACTIVE] != 0.0
+            and block[v + V_GATE] > 0.0
+            and int(block[v + V_INSTR]) == slot
+            and block[v + V_GEN] == gen
+        ):
+            count += 1
+            age = block[v + V_AGE]
+            if found < 0 or (age < best if newest else age > best):
+                found = v
+                best = age
+    return count, found
+
+
+@njit(**_JIT)
+def _free_voice(block):
+    """Returns a voice row for a new note, or -1 when every candidate has not sounded yet.
+
+    An idle row if there is one; otherwise the table is full and the oldest voice
+    is reused, a released one before a held one.
+    """
+    victim = -1
+    victim_released = False
+    victim_age = 0.0
+    for k in range(MAX_VOICES):
+        v = VOICE_OFF + k * VOICE_W
+        if block[v + V_ACTIVE] == 0.0:
+            return v
+        if _fresh(block, v):
             continue
-        seq = block[p + P_NOTE_SEQ]
-        new_note = seq != block[p + P_NOTE_SEEN]
-        block[p + P_NOTE_SEEN] = seq
-        was_held = block[v + V_GATE] > 0.0
-        gate = block[p + P_GATE]
-        block[v + V_INSTR] = i
-        block[v + V_FREQ] = block[p + P_FREQ]
-        block[v + V_VELOCITY] = block[p + P_VELOCITY]
-        block[v + V_GATE] = gate
-        if gate > 0.0:
-            if block[v + V_ACTIVE] == 0.0:
-                block[v + V_KIND] = block[p + P_KIND]
-                block[v + V_ACTIVE] = 1.0
-                block[v + V_AGE] = 0.0
-                _start(block, v, p)
-            elif new_note and not was_held:
-                # A new note during the release starts at its own pitch (no glide from
-                # the old one) and re-attacks from the current level.
-                block[v + V_AGE] = 0.0
-                if int(block[v + V_KIND]) == KIND_SAW:
-                    block[v + V_STATE + S_FREQ] = block[v + V_FREQ]
+        released = block[v + V_GATE] == 0.0
+        age = block[v + V_AGE]
+        if (
+            victim < 0
+            or (released and not victim_released)
+            or (released == victim_released and age > victim_age)
+        ):
+            victim = v
+            victim_released = released
+            victim_age = age
+    if victim >= 0:
+        block[H_STEALS] += 1.0
+    return victim
+
+
+@njit(**_JIT)
+def _note_on(block, slot, p, freq, velocity, started):
+    """Plays a note on instrument ``slot``. Returns False to wait for the next buffer.
+
+    Polyphony ``n`` holds at most ``n`` notes: a note beyond that releases the
+    instrument's oldest held note (voice stealing). Polyphony 1 is mono legato: a
+    note while one is held retunes that voice, which glides to the new pitch and
+    keeps its envelope and velocity; with nothing held, the note starts fresh.
+    """
+    gen = block[p + P_GEN]
+    poly = max(1, int(block[p + P_POLYPHONY]))
+    age = -started * AGE_STEP
+    keep = 1 if poly == 1 else poly - 1  # held notes that may stay beside this one
+    while True:
+        count, oldest = _held(block, slot, gen, False)
+        if count <= keep:
+            break
+        if _fresh(block, oldest):
+            return False
+        block[oldest + V_GATE] = 0.0
+        block[H_STEALS] += 1.0
+    if poly == 1:
+        count, v = _held(block, slot, gen, True)
+        if v >= 0:
+            if _fresh(block, v):
+                return False
+            block[v + V_FREQ] = freq
+            block[v + V_AGE] = age
+            block[H_NOTES_ON] += 1.0
+            return True
+    v = _free_voice(block)
+    if v < 0:
+        return False
+    block[v + V_KIND] = block[p + P_KIND]
+    block[v + V_ACTIVE] = 1.0
+    block[v + V_INSTR] = slot
+    block[v + V_GEN] = gen
+    block[v + V_FREQ] = freq
+    block[v + V_VELOCITY] = velocity
+    block[v + V_GATE] = 1.0
+    block[v + V_AGE] = age
+    _start(block, v, p)
+    block[H_NOTES_ON] += 1.0
+    return True
+
+
+@njit(**_JIT)
+def _note_off(block, slot, gen, freq):
+    """Releases instrument ``slot``'s held notes at ``freq`` (every one when ``freq`` is 0).
+
+    Returns False, releasing nothing, while one of them has not sounded yet.
+    """
+    for apply in range(2):  # first check that every match has sounded, then release
+        for j in range(MAX_VOICES):
+            v = VOICE_OFF + j * VOICE_W
+            if (
+                block[v + V_ACTIVE] != 0.0
+                and block[v + V_GATE] > 0.0
+                and int(block[v + V_INSTR]) == slot
+                and block[v + V_GEN] == gen
+                and (freq == 0.0 or block[v + V_FREQ] == freq)
+            ):
+                if not apply and _fresh(block, v):
+                    return False
+                if apply:
+                    block[v + V_GATE] = 0.0
+    return True
+
+
+@njit(**_JIT)
+def _apply(block, e, started):
+    """Applies the event record at offset ``e``: 0 means wait, 1 applied, 2 a note started.
+
+    The events of a dropped instrument (its slot's generation moved on, or it is
+    inactive) are applied as nothing.
+    """
+    instrument = block[e]
+    kind = int(block[e + 1])
+    slot = int(instrument % MAX_INSTR)
+    gen = (instrument - slot) / MAX_INSTR
+    p = PARAM_OFF + slot * PARAM_W
+    if block[p + P_GEN] != gen or block[p + P_ACTIVE] == 0.0:
+        return 1
+    if kind == EV_NOTE_ON:
+        return 2 if _note_on(block, slot, p, block[e + 2], block[e + 3], started) else 0
+    if kind == EV_NOTE_OFF:
+        return 1 if _note_off(block, slot, gen, block[e + 2]) else 0
+    return 1
+
+
+@njit(**_JIT)
+def _drain_events(block, clock):
+    """Applies every event due at sample ``clock``, in order. Returns (next due time, blocked).
+
+    First the scheduled events now due, earliest ``(at, seq)`` first; then the
+    queue, where an event for a later sample moves to the schedule and the rest
+    apply at once. ``blocked`` is True when an event must wait for a note that
+    has not sounded yet: nothing more applies until the next buffer. The next due
+    time is the earliest scheduled ``at`` (infinity when none).
+
+    The queue's consumer side (protocol in ``_shared``): read the write index,
+    fence, read the records, fence, publish the read index.
+    """
+    started = 0
+    while True:
+        best = -1
+        n = int(block[H_SCHED_N])
+        for i in range(n):
+            e = SCHED_OFF + i * SCHED_W
+            if block[e + 4] <= clock and (
+                best < 0
+                or block[e + 4] < block[best + 4]
+                or (block[e + 4] == block[best + 4] and block[e + 5] < block[best + 5])
+            ):
+                best = e
+        if best < 0:
+            break
+        result = _apply(block, best, started)
+        if result == 0:
+            return clock, True
+        started += result - 1
+        last = SCHED_OFF + (n - 1) * SCHED_W  # remove: the last row takes its place
+        for k in range(SCHED_W):
+            block[best + k] = block[last + k]
+        block[H_SCHED_N] = n - 1
+
+    blocked = False
+    w = block[H_EV_WRITE]
+    fence()
+    r = block[H_EV_READ]
+    while r < w:
+        e = EVENT_OFF + int(r % EVENT_CAP) * EVENT_W
+        if block[e + 4] > clock:
+            n = int(block[H_SCHED_N])
+            if n == SCHED_CAP:
+                break  # the schedule is full: the event waits in the queue
+            row = SCHED_OFF + n * SCHED_W
+            for k in range(EVENT_W):
+                block[row + k] = block[e + k]
+            block[row + 5] = r
+            block[H_SCHED_N] = n + 1
+        else:
+            result = _apply(block, e, started)
+            if result == 0:
+                blocked = True
+                break
+            started += result - 1
+        r += 1.0
+    fence()
+    block[H_EV_READ] = r
+
+    next_at = math.inf
+    for i in range(int(block[H_SCHED_N])):
+        next_at = min(next_at, block[SCHED_OFF + i * SCHED_W + 4])
+    return next_at, blocked
 
 
 @njit(**_JIT)
@@ -256,16 +477,23 @@ def mix(block, out, inp, frames, now, dac):
         block[e + 3] = block[H_FRAMES]
         block[H_CTRL_LOGN] += 1.0
 
-    _sync_notes(block)
+    _reap(block)
 
     sr = block[H_SR]
     out_ch = int(block[H_OUT_CH])
     in_ch = int(block[H_IN_CH])
     gain = block[H_OUT_GAIN]
     k_glide = 1.0 - math.exp(-1.0 / (GLIDE_S * sr))
+    clock = block[H_FRAMES]
+    blocked = False
     done = 0
     while done < frames:
         n = min(MAX_FRAMES, frames - done)
+        if not blocked:
+            # Events fire on their sample: the chunk ends where the next one is due.
+            next_at, blocked = _drain_events(block, clock + done)
+            if not blocked and next_at < clock + done + n:
+                n = max(1, int(math.ceil(next_at - clock - done)))
         for j in range(n):
             block[SCRATCH_OFF + j] = 0.0
         for k in range(MAX_VOICES):
@@ -286,4 +514,5 @@ def mix(block, out, inp, frames, now, dac):
             block[RING_OFF + RING_LEN + r] = inp[(done + j) * in_ch] if in_ch > 0 else 0.0
         block[H_RING_POS] = pos + n
         done += n
-    block[H_FRAMES] += frames
+    fence()  # everything this buffer wrote is visible before the clock that announces it
+    block[H_FRAMES] = clock + frames

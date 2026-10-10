@@ -10,11 +10,24 @@ module is never imported, so only one copy of PortAudio is ever initialised.
 There is one stream per process. ``open`` replaces any stream already open.
 Importing this module compiles the callback (from Numba's on-disk cache when
 it is warm).
+
+Device loss: PortAudio never says that a device went away (headphones pulled,
+a Bluetooth speaker switched off); the stream just stops calling back. A
+watchdog thread on the Python side checks the kernel's buffer count every
+``WATCH_S``. When a running stream has rendered nothing for ``LOST_S``, or
+PortAudio reports it inactive, the watchdog closes it, re-initialises PortAudio
+(its device list is a snapshot taken at initialisation) and opens the same
+settings again, on the default device if the one asked for is gone. It keeps
+retrying while no device opens. The shared block lives on, so instruments and
+held notes carry on where they were. The audio thread itself is never touched.
 """
 
 import atexit
 import ctypes
 import os
+import threading
+import time
+import warnings
 
 from numba import carray, cfunc, types
 
@@ -28,8 +41,10 @@ from kiln.sound._shared import (
     H_OUT_CH,
     H_SR,
     H_UNDERFLOWS,
-    MAX_FRAMES,
 )
+
+WATCH_S = 0.25  # how often the watchdog looks at the stream
+LOST_S = 1.0  # a running stream that renders nothing for this long has lost its device
 
 _PA_FLOAT32 = 0x1
 _PA_CLIP_OFF = 0x1
@@ -85,7 +100,15 @@ class _StreamParameters(ctypes.Structure):
 
 _pa = None
 _stream = None  # ctypes.c_void_p while a stream is open
+_stream_block = None  # the exact array PortAudio was handed, kept alive while the stream is open
 _running = False
+_settings = None  # the last open_stream arguments, reopened after a device loss
+_wanted = False  # the stream should be running: the watchdog reopens it if it stops by itself
+_device_name = ""
+device_losses = 0  # streams reopened by the watchdog since import
+_lock = threading.RLock()  # the main thread and the watchdog; never the audio thread
+_watchdog = None
+_quit = threading.Event()
 
 
 def _portaudio():
@@ -119,7 +142,14 @@ def _portaudio():
         ctypes.c_void_p,
         ctypes.c_void_p,
     ]
-    for name in ("Pa_StartStream", "Pa_StopStream", "Pa_CloseStream", "Pa_GetStreamTime"):
+    for name in (
+        "Pa_StartStream",
+        "Pa_StopStream",
+        "Pa_AbortStream",
+        "Pa_CloseStream",
+        "Pa_GetStreamTime",
+        "Pa_IsStreamActive",
+    ):
         getattr(pa, name).argtypes = [ctypes.c_void_p]
     pa.Pa_GetStreamTime.restype = ctypes.c_double
     _check(pa, pa.Pa_Initialize(), "Pa_Initialize")
@@ -170,13 +200,20 @@ def open_stream(
     device,
 ) -> None:
     """Opens and starts the stream, replacing any stream already open."""
-    if not 1 <= buffer_size <= MAX_FRAMES:
-        raise ValueError(f"buffer_size must be in 1..{MAX_FRAMES}, got {buffer_size}")
-    if output_channels < 1 or input_channels < 0:
-        raise ValueError("need at least 1 output channel and 0 or more input channels")
-    pa = _portaudio()
-    close()
-    out_params = _params(pa, _find_device(pa, device, True), output_channels, True)
+    _shared.check_settings(buffer_size, output_channels, input_channels)
+    with _lock:
+        pa = _portaudio()
+        close()
+        _open(pa, sample_rate, buffer_size, output_channels, input_channels, device)
+        global _settings, _wanted
+        _settings = (sample_rate, buffer_size, output_channels, input_channels, device)
+        _wanted = True
+        _start_watchdog()
+
+
+def _open(pa, sample_rate, buffer_size, output_channels, input_channels, device) -> None:
+    out_index = _find_device(pa, device, True)
+    out_params = _params(pa, out_index, output_channels, True)
     in_params = None
     if input_channels > 0:
         in_params = _params(pa, _find_device(pa, device, False), input_channels, False)
@@ -185,7 +222,6 @@ def open_stream(
     block[H_BUFFER] = buffer_size
     block[H_OUT_CH] = output_channels
     block[H_IN_CH] = input_channels
-    block[H_CALLS] = 0.0  # the next buffer restarts the stream-clock count
     block[H_UNDERFLOWS] = 0.0
     stream = ctypes.c_void_p()
     err = pa.Pa_OpenStream(
@@ -199,34 +235,112 @@ def open_stream(
         ctypes.c_void_p(block.ctypes.data),
     )
     _check(pa, err, "Pa_OpenStream")
-    global _stream
+    global _stream, _stream_block, _device_name
     _stream = stream
-    start()
+    _stream_block = block
+    _device_name = pa.Pa_GetDeviceInfo(out_index).contents.name.decode(errors="replace")
+    _start()
 
 
-def start() -> None:
-    """Starts (or resumes) the open stream."""
+def _start() -> None:
     global _running
     if _stream is not None and not _running:
+        # The next buffer restarts the stream-clock count, so buffers rendered offline
+        # while the stream was stopped never count as lost or extra.
+        _stream_block[H_CALLS] = 0.0
         _check(_pa, _pa.Pa_StartStream(_stream), "Pa_StartStream")
         _running = True
 
 
+def start() -> None:
+    """Starts (or resumes) the open stream."""
+    global _wanted
+    with _lock:
+        _start()
+        _wanted = _stream is not None
+
+
 def stop() -> None:
     """Stops the stream after the buffers already queued have played; it can start again."""
-    global _running
-    if _stream is not None and _running:
-        _check(_pa, _pa.Pa_StopStream(_stream), "Pa_StopStream")
-        _running = False
+    global _running, _wanted
+    with _lock:
+        _wanted = False
+        if _stream is not None and _running:
+            _check(_pa, _pa.Pa_StopStream(_stream), "Pa_StopStream")
+            _running = False
 
 
 def close() -> None:
     """Stops and closes the stream, if one is open."""
-    global _stream
+    global _stream, _stream_block
+    with _lock:
+        if _stream is not None:
+            stop()
+            _check(_pa, _pa.Pa_CloseStream(_stream), "Pa_CloseStream")
+            _stream = None
+            _stream_block = None
+
+
+def device_name() -> str:
+    """The name of the output device the stream plays on ("" before one opens)."""
+    return _device_name
+
+
+def _start_watchdog() -> None:
+    global _watchdog
+    if _watchdog is None or not _watchdog.is_alive():
+        _quit.clear()
+        _watchdog = threading.Thread(target=_watch, name="kiln-audio-watchdog", daemon=True)
+        _watchdog.start()
+
+
+def _watch() -> None:
+    """Reopens the stream when its device goes away (see the module docstring)."""
+    calls, since = -1.0, time.monotonic()
+    while not _quit.wait(WATCH_S):
+        with _lock:
+            now = time.monotonic()
+            if not _wanted or _settings is None:
+                calls, since = -1.0, now
+                continue
+            if _stream is not None and _running:
+                seen = _stream_block[H_CALLS]
+                if seen != calls:
+                    calls, since = seen, now
+                if now - since < LOST_S and _pa.Pa_IsStreamActive(_stream) == 1:
+                    continue
+            elif now - since < LOST_S:
+                continue  # no device opened last time: retry once per LOST_S
+            _recover()
+            calls, since = -1.0, time.monotonic()
+
+
+def _recover() -> None:
+    """Closes a stream whose device is gone and opens the same settings again."""
+    global _pa, _stream, _stream_block, _running, device_losses
     if _stream is not None:
-        stop()
-        _check(_pa, _pa.Pa_CloseStream(_stream), "Pa_CloseStream")
+        device_losses += 1
+        warnings.warn(
+            f"audio device {_device_name!r} stopped; reopening the stream",
+            RuntimeWarning,
+            stacklevel=1,
+        )
+        _pa.Pa_AbortStream(_stream)  # errors ignored: the device may already be gone
+        _pa.Pa_CloseStream(_stream)
         _stream = None
+        _stream_block = None
+        _running = False
+    # PortAudio's device list is a snapshot from Pa_Initialize: take a fresh one.
+    _pa.Pa_Terminate()
+    _check(_pa, _pa.Pa_Initialize(), "Pa_Initialize")
+    sample_rate, buffer_size, output_channels, input_channels, device = _settings
+    try:
+        _open(_pa, sample_rate, buffer_size, output_channels, input_channels, device)
+    except (RuntimeError, ValueError):
+        try:  # the device asked for is gone: fall back to the default one
+            _open(_pa, sample_rate, buffer_size, output_channels, input_channels, None)
+        except (RuntimeError, ValueError):
+            pass  # no device at all: the watchdog tries again
 
 
 def is_open() -> bool:
@@ -235,8 +349,8 @@ def is_open() -> bool:
 
 
 def is_running() -> bool:
-    """True while the stream is running."""
-    return _running
+    """True while the stream is running, or should be and is being reopened after a device loss."""
+    return _running or (_wanted and _settings is not None)
 
 
 def stream_time() -> float:
@@ -249,7 +363,11 @@ def stream_time() -> float:
 def _terminate() -> None:
     # Runs at exit, before the shared block can be freed under a running callback.
     global _pa
-    if _pa is not None:
-        close()
-        _pa.Pa_Terminate()
-        _pa = None
+    _quit.set()
+    if _watchdog is not None:
+        _watchdog.join(timeout=2 * WATCH_S + 1.0)
+    with _lock:
+        if _pa is not None:
+            close()
+            _pa.Pa_Terminate()
+            _pa = None

@@ -25,7 +25,8 @@ def exp_map(value, lo, hi, out_lo, out_hi):
 
 class SynthExample(kiln.App):
     def setup(self):
-        self.synth = kiln.Synth()
+        # Mono and legato: a note_on while a note is held moves that note, so dragging bends it.
+        self.synth = kiln.Synth(polyphony=1)
         self.playing = False
         kiln.set_frame_rate(60)
 
@@ -67,7 +68,7 @@ class SynthExample(kiln.App):
         self.playing = True
 
     def mouse_dragged(self, x, y, button):
-        # A new note while one is held glides to it: one voice, sliding.
+        # The held note glides to the new pitch: one voice, sliding.
         self.synth.note_on(self.pitch())
 
     def mouse_released(self, x, y, button):
