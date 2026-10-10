@@ -66,6 +66,16 @@ segment sets ``u_base`` to its first record, so no buffer is rewritten between
 draws (GL 4.1 has no base instance, and rewriting a buffer that an earlier draw
 in the same frame still reads stalls the GPU on macOS).
 
+Mesh batch
+----------
+
+Custom shapes (``end_shape``, ``draw_bezier``, ``draw_curve``) are tessellated
+on the CPU into triangles already in window points, 7 floats per vertex:
+``[x y coverage r g b a]``, colour straight alpha. ``coverage`` is 1 inside
+and ramps to 0 across the one-pixel anti-aliasing fringe. ``end_frame``
+uploads the frame's vertices once into one vertex buffer, and each MESH
+segment is one draw of its range with ``first_vertex`` and ``vertex_count``.
+
 Segments and blending
 ---------------------
 
@@ -87,6 +97,7 @@ from array import array
 from pathlib import Path
 
 import numpy as np
+import zengl
 
 from kiln.graphics import bitmap_font
 from kiln.graphics.matrix import IDENTITY
@@ -98,11 +109,9 @@ _INV255 = 1.0 / 255.0
 DEFAULT_BACKGROUND = (60 * _INV255, 60 * _INV255, 60 * _INV255, 1.0)
 
 
-# Batches a segment can belong to. The mesh batch (item 7) becomes MESH = 2: its
-# pre-transformed triangles go into one vertex buffer written once per frame in
-# end_frame, and each of its segments is drawn with first_vertex = first and
-# vertex_count = count. Register its length in Renderer2D._batch_len.
+# Batches a segment can belong to; register each one's length in Renderer2D._batch_len.
 SDF = 1
+MESH = 2  # custom-shape triangles, counted in vertices
 
 # The stroke_w value that marks a filled shape.
 STROKE_FILL = -1.0
@@ -126,6 +135,7 @@ _KINDS = {
 }
 
 FLOATS_PER_INSTANCE = 20
+FLOATS_PER_MESH_VERTEX = 7
 _TEXELS_PER_RECORD = FLOATS_PER_INSTANCE // 4
 # GL 4.1 guarantees textures at least 16384 texels wide; 2048 records use 10240.
 RECORDS_PER_ROW = 2048
@@ -219,6 +229,7 @@ class Renderer2D:
         matrix_stack: Matrices saved by push_matrix and not yet popped.
         style_stack: Styles saved by push_style and not yet popped.
         instances: This frame's SDF instance records.
+        mesh_blocks: This frame's mesh vertex blocks, (m, 7) float32 arrays.
         segments: This frame's draw segments, in order.
         open_batch: The batch of the last segment, or None when the next draw
             must start a new segment.
@@ -241,7 +252,7 @@ class Renderer2D:
         self._clear_pending = True
         self._clear_color = self.bg_color
         # Each batch's current length in its own units, for segment first/count.
-        self._batch_len = {SDF: self._sdf_len}
+        self._batch_len = {SDF: self._sdf_len, MESH: self._mesh_len}
         self._includes = {
             "kiln_kinds": "\n".join(
                 [f"#define {k} {int(v)}" for k, v in _KINDS.items()]
@@ -256,6 +267,13 @@ class Renderer2D:
         # --- end glyph kind ---
         self._sdf_pipelines = {}
         self._alpha_pipeline = None
+        # Mesh batch state.
+        self.mesh_blocks = []
+        self._mesh_count = 0
+        self._mesh_vert = (_SHADER_DIR / "mesh.vert").read_text()
+        self._mesh_frag = (_SHADER_DIR / "mesh.frag").read_text()
+        self._mesh_buffer = ctx.buffer(size=4096 * FLOATS_PER_MESH_VERTEX * 4)
+        self._mesh_pipelines = {}
         self.resize(size, pixel_size)
         if self.target is None:
             raise ValueError(f"Renderer2D needs a non-empty size, got {size} / {pixel_size}")
@@ -283,6 +301,7 @@ class Renderer2D:
             self.target = self.ctx.image(pixel_size, "rgba8unorm")
             self._clear_pending = True
         self._build_pipelines()
+        self._build_mesh_pipelines()
 
     def _build_pipelines(self) -> None:
         for pipeline, _ in self._sdf_pipelines.values():
@@ -372,6 +391,8 @@ class Renderer2D:
 
     def _discard_batches(self) -> None:
         del self.instances[:]
+        self.mesh_blocks.clear()
+        self._mesh_count = 0
         self.segments.clear()
         self.open_batch = None
 
@@ -383,7 +404,7 @@ class Renderer2D:
         toggling a mode back and forth without drawing costs no extra draw.
 
         Args:
-            batch: The batch the next draws append to (``SDF``).
+            batch: The batch the next draws append to (``SDF`` or ``MESH``).
         """
         segments = self.segments
         if segments:
@@ -479,7 +500,8 @@ class Renderer2D:
         """Flushes the frame into the target: the clear, then each segment in order.
 
         Each batch is uploaded once; each segment is then one draw over its
-        range of the batch (``u_base`` and ``instance_count`` for SDF records).
+        range of the batch (``u_base`` and ``instance_count`` for SDF records,
+        ``first_vertex`` and ``vertex_count`` for mesh vertices).
         Warns once if the frame left a push_matrix or push_style unpopped.
         """
         if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
@@ -499,6 +521,7 @@ class Renderer2D:
             return
         self._close_segment()
         self._upload_records()
+        self._upload_mesh()
         for batch, blend, first, count in self.segments:
             if count == 0:
                 continue
@@ -506,6 +529,11 @@ class Renderer2D:
                 pipeline, base = self._sdf_pipelines[blend]
                 base[0] = first
                 pipeline.instance_count = count
+                pipeline.render()
+            elif batch == MESH:
+                pipeline = self._mesh_pipelines[blend]
+                pipeline.first_vertex = first
+                pipeline.vertex_count = count
                 pipeline.render()
         self._discard_batches()
 
@@ -535,6 +563,61 @@ class Renderer2D:
         self.ctx.release(self._records)
         self._records = self.ctx.image((_TEXELS_PER_ROW, height), "rgba32float")
         self._build_pipelines()
+
+    # --- Mesh batch ------------------------------------------------------------
+
+    def push_mesh(self, block: np.ndarray) -> None:
+        """Appends triangle vertices to the mesh batch.
+
+        Call ``open_segment(MESH)`` first when ``open_batch`` is not MESH.
+
+        Args:
+            block: An (m, 7) float32 array of ``[x y coverage r g b a]``
+                vertices in window points, m a multiple of 3.
+        """
+        self.mesh_blocks.append(block)
+        self._mesh_count += len(block)
+
+    def _mesh_len(self) -> int:
+        return self._mesh_count
+
+    def _build_mesh_pipelines(self) -> None:
+        for pipeline in self._mesh_pipelines.values():
+            self.ctx.release(pipeline)
+        base = self.ctx.pipeline(
+            vertex_shader=self._mesh_vert,
+            fragment_shader=self._mesh_frag,
+            uniforms={"u_size": self.size, "u_blend_disabled": 0},
+            blend=_BLEND[BlendMode.ALPHA],
+            framebuffer=[self.target],
+            vertex_buffers=zengl.bind(self._mesh_buffer, "2f 1f 4f", 0, 1, 2),
+            topology="triangles",
+        )
+        self._mesh_pipelines = {BlendMode.ALPHA: base}
+        for mode, blend in _BLEND.items():
+            if mode != BlendMode.ALPHA:
+                self._mesh_pipelines[mode] = self.ctx.pipeline(
+                    template=base,
+                    uniforms={"u_size": self.size, "u_blend_disabled": int(blend is None)},
+                    blend=blend,
+                    framebuffer=[self.target],
+                )
+
+    def _upload_mesh(self) -> None:
+        blocks = self.mesh_blocks
+        if not blocks:
+            return
+        data = blocks[0] if len(blocks) == 1 else np.concatenate(blocks)
+        if data.nbytes > self._mesh_buffer.size:
+            size = self._mesh_buffer.size
+            while size < data.nbytes:
+                size *= 2
+            self.ctx.release(self._mesh_buffer)
+            self._mesh_buffer = self.ctx.buffer(size=size)
+            self._build_mesh_pipelines()
+        self._mesh_buffer.write(data)
+
+    # ---------------------------------------------------------------------------
 
     def present(self, framebuffer_size: tuple[int, int]) -> None:
         """Blits the target to the window's default framebuffer.
