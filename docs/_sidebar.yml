@@ -148,5 +148,10 @@ website:
       - reference/set_poly_mode.qmd
       - reference/PolyWindingMode.qmd
       section: Custom shapes
+    - contents:
+      - reference/Instrument.qmd
+      - reference/Synth.qmd
+      - reference/SoundStream.qmd
+      section: Sound
     id: reference
   - id: dummy-sidebar

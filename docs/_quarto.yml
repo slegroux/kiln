@@ -2,6 +2,8 @@ project:
   type: website
   resources:
     - assets/brand/*.svg
+    - tutorials/media/*.wav
+    - tutorials/media/*.png
   output-dir: _site
 
 metadata-files:
@@ -46,6 +48,8 @@ website:
             href: tutorials/text.qmd
           - text: Performance
             href: tutorials/performance.qmd
+          - text: Sound
+            href: tutorials/sound.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Coming from oF
@@ -246,3 +250,9 @@ quartodoc:
         - draw_curve
         - set_poly_mode
         - PolyWindingMode
+    - title: Sound
+      desc: Instruments played from Python, and the audio stream.
+      contents:
+        - Instrument
+        - Synth
+        - SoundStream

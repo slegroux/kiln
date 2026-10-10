@@ -331,6 +331,21 @@ Kiln name in full; it is generated from the docstrings.
 | `ofIsPow2` | `kiln.is_power_of_two` | |
 | `ofNextPow2` | `kiln.next_pow2` | |
 
+### Sound
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofSoundStream` | `kiln.SoundStream` | Optional: the first instrument opens the default device by itself. |
+| `ofSoundStream::setup(ofSoundStreamSettings)` | `kiln.SoundStream.setup` | `setup(sample_rate=48000, buffer_size=256, output_channels=2, input_channels=0, device=None)`: the settings are arguments, not a settings object. |
+| `ofSoundStream::start` | `kiln.SoundStream.start` | |
+| `ofSoundStream::stop` | `kiln.SoundStream.stop` | |
+| `ofSoundStream::close` | `kiln.SoundStream.close` | |
+| `ofBaseApp::audioOut` | `kiln.Instrument` | No Python audio callback: instruments run compiled on the audio thread. |
+| STK `Instrmnt` | `kiln.Instrument` | The base class of every instrument. |
+| STK `Instrmnt::noteOn` | `kiln.Instrument.note_on` | `note_on(freq, velocity=1.0)`. |
+| STK `Instrmnt::noteOff` | `kiln.Instrument.note_off` | `note_off(freq=None, velocity=0.0)`. |
+| STK `Instrmnt::controlChange` | `kiln.Instrument.control_change` | Controls have names, not MIDI numbers, and are attributes too. |
+
 ### Kiln-only names
 
 These have no oF counterpart.
@@ -353,6 +368,8 @@ These have no oF counterpart.
 | none | `kiln.testing.KeyPress` | Scripted event. |
 | none | `kiln.testing.KeyRelease` | Scripted event. |
 | none | `kiln.testing.Drop` | Scripted event, a file drop. |
+| none | `kiln.Synth` | A subtractive synth: detuned saws, a low-pass `cutoff`, a gate envelope. |
+| none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
 
 ## Behaviour differences
 
@@ -445,6 +462,22 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **`mouse_x` and `mouse_y` are seeded before `setup`** from the real cursor position.
 - **ESC quits** unless you call `set_escape_quits_app(False)`, as in oF.
 
+### Sound
+
+- **No `audioOut` callback.** A Python callback has to take the GIL, and a busy
+  `draw()` holds it for longer than one 5 ms audio buffer, so sound would drop out.
+  Instruments run as compiled code on the audio thread instead, and Python only sets
+  their notes and controls.
+- **No setup needed.** The first instrument opens the default output device.
+  `SoundStream.setup` is for other settings or another device. `KILN_AUDIO=offline`
+  keeps instruments off the device (tests and docs render with
+  `kiln.sound.offline.render`).
+- **Controls glide.** Every control write reaches the sound over about 5 ms, so
+  setting one every frame never clicks.
+- **One note at a time, for now.** `Synth` is monophonic: a `note_on` while a note is
+  held glides to it.
+- Sound is an optional extra: `pip install "kiln-gl[sound]"`.
+
 ### Not yet implemented
 
 Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
@@ -455,7 +488,7 @@ Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
 - `ofShader`
 - `ofMesh`, `ofVbo` and `ofPolyline`
 - 3D drawing, cameras and lights
-- Sound, video, addons and touch events
+- Sound files, sound input, video, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)
 
 ## Checking this page

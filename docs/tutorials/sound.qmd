@@ -1,0 +1,184 @@
+---
+title: "Sound"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import record, record_app, sound_page, wait
+sound_page("sound")
+```
+
+Kiln sketches can make sound. You play an **instrument** from Python, with notes
+and knobs, and Kiln turns that into sound in compiled code on its own thread. Your
+`draw()` can be as busy as it likes: the sound never stutters.
+
+Sound is an optional part of Kiln. Install it once:
+
+```bash
+pip install "kiln-gl[sound]"     # or: uv add "kiln-gl[sound]"
+```
+
+In a sketch, sound plays live through your speakers. On this page every example
+is recorded instead: `with record():` captures what happens inside it, and
+`wait(seconds)` lets that much time go by. Press play under each one to hear it.
+
+## A first beep
+
+A `Synth` is an instrument. `note_on(220)` starts a note at 220 Hz (the A below
+middle C), and `note_off()` lets it go.
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.note_on(220)
+    wait(0.6)
+    synth.note_off()
+    wait(0.3)
+```
+
+That's all it takes. Creating the first instrument starts the sound engine and opens
+your speakers; there is nothing to set up. The instrument keeps sounding for as long
+as you keep it, so in a sketch store it on `self`.
+
+## Pitch
+
+The number you give `note_on` is the pitch in hertz, vibrations per second. Doubling
+it goes up an octave, so 220, 440 and 880 are all the note A. Here is a scale, one
+note after another:
+
+```{python}
+import kiln
+
+scale = [220.0, 247.0, 277.0, 294.0, 330.0, 370.0, 415.0, 440.0]  # A major
+
+with record():
+    synth = kiln.Synth()
+    for freq in scale:
+        synth.note_on(freq)
+        wait(0.18)
+        synth.note_off()
+        wait(0.06)
+```
+
+A `Synth` plays one note at a time. A new `note_on` while a note is still held
+doesn't restart it: the pitch slides to the new note. That is how you bend a note
+with the mouse:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.note_on(110)
+    for step in range(60):
+        synth.note_on(110 * 2 ** (step / 30))   # two octaves up, held all the way
+        wait(1 / 60)
+    wait(0.3)
+    synth.note_off()
+    wait(0.2)
+```
+
+## Cutoff
+
+The synth's raw sound is buzzy and bright. It goes through a low-pass filter, which
+lets the low frequencies through and darkens everything above its `cutoff`. Turn the
+cutoff down and the sound gets darker; turn it up and it opens. Controls are plain
+attributes:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.note_on(110)
+    for step in range(80):
+        synth.cutoff = 150 * 1.05 ** step   # 150 Hz up to about 7 kHz
+        wait(0.025)
+    synth.note_off()
+    wait(0.2)
+```
+
+The picture is a spectrogram: time runs left to right, pitch goes up, and brightness
+is loudness. The bright band at the bottom is the note and its first harmonics; the
+filter opens upward. `synth.control_change("cutoff", 800)` does the same as
+`synth.cutoff = 800`, for when the name is in a variable.
+
+Every control glides to its new value over about 5 ms, so changing it every frame,
+straight from the mouse, never clicks. `volume` is a control too, from 0 to 1.
+
+## Note on, note off
+
+`note_on` opens a gate and `note_off` closes it. The sound fades in over 5 ms and
+fades out over about 30 ms when the gate closes, so notes start and stop cleanly.
+Short gates make a rhythm:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.cutoff = 900
+    for step in range(16):
+        synth.note_on(55 if step % 4 == 0 else 110)
+        wait(0.07)
+        synth.note_off()
+        wait(0.08)
+```
+
+In a sketch, notes usually come from the mouse or the keyboard. Here is a simpler
+version of `examples/05_synth.py`, where left to right is pitch and up and down is
+cutoff:
+
+```python
+class SynthExample(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth()
+
+    def update(self):
+        self.synth.cutoff = kiln.map(self.mouse_y, kiln.get_height(), 0, 200, 8000)
+
+    def mouse_pressed(self, x, y, button):
+        self.synth.note_on(kiln.map(x, 0, kiln.get_width(), 55, 880))
+
+    def mouse_released(self, x, y, button):
+        self.synth.note_off()
+```
+
+## Try this: a wandering tune
+
+A sketch that plays itself: every few frames it picks a note from a pentatonic scale
+(any two of these notes sound good together), and noise slowly moves the filter. The
+sound below is this sketch's first four seconds. Change the scale, the rhythm or the
+noise speed, and listen.
+
+```{python}
+import kiln
+
+SCALE = [220.0, 247.0, 277.0, 330.0, 370.0, 440.0]  # A major pentatonic
+
+
+class Wander(kiln.App):
+    def setup(self):
+        kiln.seed_random(7)
+        self.synth = kiln.Synth()
+
+    def update(self):
+        frame = kiln.get_frame_num()
+        self.synth.cutoff = 300 + 4000 * kiln.noise(frame * 0.015)
+        if frame % 10 == 0:
+            self.synth.note_on(SCALE[int(kiln.random(len(SCALE)))])
+        elif frame % 10 == 7:
+            self.synth.note_off()
+
+    def draw(self):
+        kiln.background(18, 16, 24)
+        kiln.set_color(255, 107, 82)
+        kiln.draw_circle(200, 150, self.synth.cutoff / 40)
+
+
+record_app(Wander(), frames=240)
+```

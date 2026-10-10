@@ -67,3 +67,126 @@ def show_gif(
     # Jupyter has no image/gif output type, so embed the GIF in an HTML <img>.
     data = base64.b64encode(buf.getvalue()).decode()
     display(HTML(f'<img src="data:image/gif;base64,{data}" width="{size[0]}" alt="animation">'))
+
+
+# --- Sound -------------------------------------------------------------------------
+#
+# Sound cells render offline, with the same kernel the audio device runs, and save
+# their sound as files beside the page (never base64):
+#
+#     sound_page("sound")           # once per page: names its files sound-1.wav, ...
+#     with record():                # everything inside is recorded, then shown
+#         synth = kiln.Synth()
+#         synth.note_on(220)
+#         wait(1.0)                 # let a second of sound go by
+#     record_app(MyApp(), frames=240)   # a sketch's sound, 1/60 s per frame
+#
+# Each recording writes media/<page>-<n>.wav and a waveform or spectrogram PNG, and
+# shows an <audio> player and the picture.
+
+import contextlib  # noqa: E402
+import os  # noqa: E402
+import wave  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+# Instruments made on a docs page never open the audio device.
+os.environ.setdefault("KILN_AUDIO", "offline")
+
+_SOUND_MEDIA = Path("media")  # relative to the page: Quarto runs cells in its folder
+_sound = {"page": "sound", "count": 0, "clip": None}
+
+
+def sound_page(slug: str) -> None:
+    """Names this page's sound files ``media/<slug>-<n>.wav``, counting from 1."""
+    _sound["page"] = slug
+    _sound["count"] = 0
+
+
+def wait(seconds: float) -> None:
+    """Lets ``seconds`` of sound go by: renders it offline into the current recording."""
+    from kiln.sound.offline import render
+
+    audio = render(seconds)
+    if _sound["clip"] is not None:
+        _sound["clip"].append(audio)
+
+
+@contextlib.contextmanager
+def record(view: str = "waveform"):
+    """Records the sound made inside the ``with`` block and shows a player and a picture.
+
+    ``view`` is ``"waveform"`` or ``"spectrogram"``.
+    """
+    _sound["clip"] = []
+    try:
+        yield
+    finally:
+        clip, _sound["clip"] = _sound["clip"], None
+    _show_sound(np.concatenate(clip) if clip else np.zeros((0, 1), np.float32), view)
+
+
+def record_app(app, frames: int = 240, fps: int = 60, events=(), view: str = "waveform"):
+    """Runs an App offscreen for ``frames`` frames and shows the sound it made."""
+    with record(view):
+        render_frames(app, frames=frames, events=events, on_frame=lambda _: wait(1 / fps))
+
+
+def _show_sound(audio: np.ndarray, view: str) -> None:
+    from kiln.sound import _shared
+
+    rate = int(_shared.block[_shared.H_SR])
+    mono = audio[:, 0] if audio.ndim == 2 else audio
+    _sound["count"] += 1
+    name = f"{_sound['page']}-{_sound['count']}"
+    _SOUND_MEDIA.mkdir(exist_ok=True)
+    with wave.open(str(_SOUND_MEDIA / f"{name}.wav"), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(rate)
+        f.writeframes((np.clip(mono, -1, 1) * 32767).astype("<i2").tobytes())
+    picture = _spectrogram(mono, rate) if view == "spectrogram" else _waveform(mono)
+    picture.save(_SOUND_MEDIA / f"{name}.png", optimize=True)
+    display(
+        HTML(
+            f'<audio controls preload="none" src="media/{name}.wav"></audio><br>'
+            f'<img src="media/{name}.png" width="{picture.width // 2}" alt="{view} of the sound">'
+        )
+    )
+
+
+_INK = (20, 20, 28)
+_EMBER = (255, 107, 82)
+
+
+def _waveform(x: np.ndarray, width: int = 1200, height: int = 200) -> PILImage.Image:
+    """Min-max envelope per column, -1..1 top to bottom."""
+    image = PILImage.new("RGB", (width, height), _INK)
+    pixels = np.asarray(image).copy()
+    if len(x):
+        cols = np.array_split(x, width)
+        mid = height // 2
+        for i, c in enumerate(cols):
+            if len(c) == 0:
+                continue
+            top = int(mid - c.max() * (mid - 2))
+            bottom = int(mid - c.min() * (mid - 2))
+            pixels[min(top, bottom) : max(top, bottom) + 1, i] = _EMBER
+        pixels[mid, :] = np.maximum(pixels[mid, :], 60)
+    return PILImage.fromarray(pixels)
+
+
+def _spectrogram(x: np.ndarray, rate: int, height: int = 300, top_hz: float = 8000.0):
+    """Log-magnitude STFT up to ``top_hz``, low frequencies at the bottom, 60 dB range."""
+    size, hop = 2048, 256
+    if len(x) < size:
+        x = np.pad(x, (0, size - len(x)))
+    frames = np.lib.stride_tricks.sliding_window_view(x, size)[::hop] * np.hanning(size)
+    spec = np.abs(np.fft.rfft(frames, axis=1)).T
+    spec = spec[: int(top_hz * size / rate)]
+    db = 20 * np.log10(spec / (spec.max() + 1e-12) + 1e-12)
+    level = np.clip((db + 60) / 60, 0, 1)[::-1]
+    rows = np.linspace(0, level.shape[0] - 1, height).astype(int)
+    level = level[rows]
+    rgb = np.array(_INK) + level[..., None] * (np.array(_EMBER) - np.array(_INK))
+    image = PILImage.fromarray(rgb.astype(np.uint8), "RGB")
+    return image.resize((1200, height), PILImage.Resampling.BILINEAR)
