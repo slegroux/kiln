@@ -157,7 +157,7 @@ def _row_boundary_sketch(n, every):
 @pytest.mark.parametrize("delta", [-1, 0, 1])
 @pytest.mark.parametrize("every", [0, RECORDS_PER_ROW - 1])
 def test_every_record_renders_across_texture_rows_and_segments(rows, delta, every):
-    # Each circle lights exactly one pixel; a wrong row wrap or u_base drops or moves some.
+    # Each circle lights exactly one pixel; a wrong row wrap or kiln_base drops or moves some.
     n = RECORDS_PER_ROW * rows + delta
     pixels = render(_row_boundary_sketch(n, every))
     lit = pixels[..., 0] > 100

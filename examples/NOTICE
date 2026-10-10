@@ -4,6 +4,19 @@ The examples 01_graphics.py, 02_polygon.py, 03_blending.py and
 https://github.com/openframeworks/openFrameworks/tree/master/examples),
 which are distributed under the MIT License below.
 
+The examples 05_image_loader.py, 06_fbo_trails.py, 07_shader.py and 08_vbo.py
+take their ideas from openFrameworks examples too (imageLoaderExample with
+imageSubsectionExample, fboTrailsExample, shaderExample and vboExample, same
+repository). 06_fbo_trails.py follows the original's structure, and 07_shader.py
+carries over the original's vertex shader (the noise function and the repulsion
+from the mouse); both are covered by the MIT License below. 05_image_loader.py
+and 08_vbo.py are new code in the spirit of their originals.
+
+The picture used by 05_image_loader.py, 07_shader.py and 08_vbo.py is
+docs/assets/images/haeckel-discomedusae.jpg: Ernst Haeckel, "Discomedusae",
+plate 8 of Kunstformen der Natur (1904). It is in the public domain, via
+Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg).
+
 ---
 
 Copyright (c) 2025 - openFrameworks Community

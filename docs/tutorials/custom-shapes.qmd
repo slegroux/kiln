@@ -6,7 +6,8 @@ title: "Custom shapes"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_video, show, show_video
+compact_video("custom-shapes", frames=60, fps=30)  # videos as light files next to the page
 ```
 
 Circles and rectangles only go so far. With `begin_shape()`, a few `vertex(x, y)`
@@ -264,7 +265,7 @@ class Blob(kiln.App):
             kiln.vertex(200 + r * math.cos(a), 150 + r * math.sin(a))
         kiln.end_shape()
 
-show_gif(Blob(), frames=90, fps=30)
+show_video(Blob(), frames=90, fps=30)
 ```
 
 ## Tips
