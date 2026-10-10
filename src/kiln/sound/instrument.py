@@ -164,18 +164,24 @@ class Instrument:
         """Starts a note. Equivalent to STK's Instrmnt::noteOn.
 
         Args:
-            freq: Pitch in Hz, above 0.
+            freq: Pitch in Hz, above 0. Pitches above half the sample rate (the
+                highest the stream can play) are clamped to it.
             velocity: Loudness, 0 to 1 (clamped).
 
         Raises:
-            ValueError: ``freq`` is not a positive, finite number.
+            ValueError: ``freq`` is not a positive, finite number, or ``velocity``
+                is not finite.
         """
         freq = float(freq)
         if not (math.isfinite(freq) and freq > 0.0):
             raise ValueError(f"freq must be a positive number of Hz, got {freq}")
-        velocity = min(max(float(velocity), 0.0), 1.0)
+        velocity = float(velocity)
+        if not math.isfinite(velocity):
+            raise ValueError(f"velocity must be a finite number, 0 to 1, got {velocity}")
+        velocity = min(max(velocity, 0.0), 1.0)
         block = _shared.block
-        block[_shared.param(self._slot, P_FREQ)] = freq
+        nyquist = 0.5 * block[_shared.H_SR]
+        block[_shared.param(self._slot, P_FREQ)] = min(freq, nyquist)
         block[_shared.param(self._slot, P_VELOCITY)] = velocity
         block[_shared.param(self._slot, P_GATE)] = 1.0
         block[_shared.param(self._slot, P_NOTE_SEQ)] = _shared.publish()
@@ -267,7 +273,7 @@ class Synth(Instrument):
         noise_color: "white" (default, hiss) or "pink" (rumble, -3 dB per octave).
         filter_type: "ladder" (default; 24 dB low-pass), "lp", "bp" or "hp" (12 dB).
         cutoff: Filter cutoff, Hz, 20 to 20000 (default 2000).
-        resonance: Emphasis at the cutoff, 0 to 1 (default 0.15). The ladder
+        resonance: Emphasis at the cutoff, 0 to 1 (default 0). The ladder
             whistles on its own (self-oscillates) above about 0.95.
         keytrack: How much the cutoff follows the note, 0 to 1 (default 0; at 1 a note
             an octave up gets a cutoff an octave up, around middle C).
@@ -308,7 +314,7 @@ class Synth(Instrument):
     noise_color = _Choice(P_CTRL + A_NOISE_COLOR, ("white", "pink"), "white", "Noise color.")
     filter_type = _Choice(P_CTRL + A_FILTER_TYPE, FILTERS, "ladder", "Filter type.")
     cutoff = _Control(P_CTRL + A_CUTOFF, 2000.0, 20.0, 20000.0, "Filter cutoff, Hz.")
-    resonance = _Control(P_CTRL + A_RESONANCE, 0.15, 0.0, 1.0, "Filter resonance.")
+    resonance = _Control(P_CTRL + A_RESONANCE, 0.0, 0.0, 1.0, "Filter resonance.")
     keytrack = _Control(P_CTRL + A_KEYTRACK, 0.0, 0.0, 1.0, "Cutoff follows the note.")
     drive = _Control(P_CTRL + A_DRIVE, 0.2, 0.0, 1.0, "Filter drive.")
     attack = _Control(P_CTRL + A_ATTACK, 0.005, 0.0, 20.0, "Amp attack, seconds.")

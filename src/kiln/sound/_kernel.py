@@ -12,7 +12,7 @@ Per buffer it:
 2. applies the notes from the param block (item 1, monophonic: instrument
    ``i`` plays voice row ``i``; item 2 drains the event queue here instead);
 3. runs every active voice by its ``kind`` into the scratch mix bus;
-4. clips the bus to +-1, writes it to every output channel times the device
+4. clips the bus to +-1 (NaN to 0), writes it to every output channel times the device
    gain, and copies the bus and the first input channel into the analysis ring.
 
 Voice kinds
@@ -99,6 +99,7 @@ import math
 
 from numba import njit
 
+from kiln.sound import _cache
 from kiln.sound._shared import (
     A_ATTACK,
     A_CUTOFF,
@@ -141,6 +142,7 @@ from kiln.sound._shared import (
     H_CTRL_SEQ,
     H_FRAMES,
     H_IN_CH,
+    H_LAYOUT,
     H_OUT_CH,
     H_OUT_GAIN,
     H_RING_POS,
@@ -149,6 +151,7 @@ from kiln.sound._shared import (
     H_TLAST,
     KIND_ANALOG,
     KIND_SAW,
+    LAYOUT_ID,
     MAX_FRAMES,
     MAX_INSTR,
     MAX_VOICES,
@@ -200,6 +203,7 @@ S_AMP = 30
 S_FENV = 33
 S_LFO = 36
 S_SMOOTH = 38
+S_VOL = S_SMOOTH + 3  # the glided volume
 # The glided controls, in slot order from S_SMOOTH (S_SMOOTH + 3 is the volume).
 SMOOTHED = (
     A_CUTOFF,
@@ -224,6 +228,13 @@ DRIVE_BASE = 0.5  # filter input gain at drive 0
 DRIVE_DB = 30.0  # extra input gain at drive 1
 LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the cutoff
 DC_HZ = 10.0
+_cache.clear_stale()  # before anything below compiles or loads from the cache
+
+
+@njit(**_JIT)
+def _settle(x, target):
+    """Snaps glide ``x`` to ``target`` within 1e-9, so a glide to 0 never goes subnormal."""
+    return target if abs(target - x) <= 1e-9 * max(1.0, abs(target)) else x
 
 
 @njit(**_JIT)
@@ -436,8 +447,7 @@ def _render_analog(block, v, n, sr, k_glide):
     # Snap settled glides to their targets and decayed filter state to 0: no denormals.
     for i in range(len(SMOOTHED)):
         t = _target(block, p, SMOOTHED[i])
-        if abs(block[sm + i] - t) < 1e-9 * max(1.0, abs(t)):
-            block[sm + i] = t
+        block[sm + i] = _settle(block[sm + i], t)
     flt.flush(block, s + S_DRIFT1, 2)
     flt.flush(block, s + S_PINK, 7)
     flt.flush(block, s + S_FILT, 4)
@@ -498,7 +508,15 @@ def mix(block, out, inp, frames, now, dac):
         frames: Frames in this buffer.
         now: Stream time of this buffer, seconds (PortAudio's currentTime).
         dac: When this buffer reaches the speaker, seconds (outputBufferDacTime).
+
+    Returns:
+        True; False, with ``out`` silent and the block untouched, when the block's
+        ``H_LAYOUT`` stamp is not the one this kernel was compiled with (a stale cache).
     """
+    if block[H_LAYOUT] != LAYOUT_ID:
+        for j in range(out.shape[0]):
+            out[j] = 0.0
+        return False
     calls = block[H_CALLS]
     if calls == 0.0:
         block[H_T0] = now
@@ -535,7 +553,8 @@ def mix(block, out, inp, frames, now, dac):
                 block[v + V_AGE] += n
         pos = int(block[H_RING_POS])
         for j in range(n):
-            y = min(max(block[SCRATCH_OFF + j], -1.0), 1.0)
+            y = block[SCRATCH_OFF + j]
+            y = min(max(y, -1.0), 1.0) if y == y else 0.0  # NaN -> 0
             o = (done + j) * out_ch
             for c in range(out_ch):
                 out[o + c] = y * gain
@@ -545,3 +564,4 @@ def mix(block, out, inp, frames, now, dac):
         block[H_RING_POS] = pos + n
         done += n
     block[H_FRAMES] += frames
+    return True

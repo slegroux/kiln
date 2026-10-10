@@ -32,6 +32,7 @@ def render(seconds: float) -> np.ndarray:
     Raises:
         ImportError: The "sound" extra is not installed.
         RuntimeError: A device stream is running; it would render at the same time.
+            Or the compiled kernel is stale: it was built for other sources.
     """
     _shared.require_sound_extra()
     engine = sys.modules.get("kiln.sound._engine")
@@ -53,5 +54,6 @@ def render(seconds: float) -> np.ndarray:
     for start in range(0, total, buffer):
         n = min(buffer, total - start)
         now = block[H_FRAMES] / sr
-        mix(block, flat[start * channels : (start + n) * channels], silence, n, now, now)
+        if not mix(block, flat[start * channels : (start + n) * channels], silence, n, now, now):
+            raise RuntimeError(_shared.STALE_MESSAGE)
     return out

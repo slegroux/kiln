@@ -52,12 +52,14 @@ def test_render_returns_frames_by_channels():
 
 def test_note_on_220_renders_220_hz():
     synth = kiln.Synth()
+    synth.osc2_level = 0.0  # osc2 sits 7 cents sharp by default
+    synth.drift = 0.0  # and both wander by up to 3 cents
     synth.note_on(220)
     audio = render(1.0)
     assert np.array_equal(audio[:, 0], audio[:, 1])
     got = pitch(audio[4800:, 0])  # after the attack
-    # The saws are detuned by up to +-0.6%, so +-1% holds whichever one HPS locks on.
-    assert abs(got / 220 - 1) < 0.01, got
+    # The FFT grid is 0.37 Hz, so +-0.1% holds it and a tuning error of 0.4% fails.
+    assert abs(got / 220 - 1) < 0.001, got
 
 
 def test_raising_cutoff_raises_2_to_4_khz_band_energy():
@@ -142,11 +144,23 @@ def test_instrument_is_a_base_class():
         kiln.Instrument()
 
 
-def test_without_the_sound_extra_first_use_names_the_install_line(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numba", None)  # `import numba` now raises ImportError
-    with pytest.raises(ImportError, match=r'pip install "kiln-gl\[sound\]"'):
-        kiln.Synth()
-    with pytest.raises(ImportError, match=r'uv add "kiln-gl\[sound\]"'):
-        render(0.1)
-    with pytest.raises(ImportError, match=r'pip install "kiln-gl\[sound\]"'):
-        kiln.SoundStream().setup()
+def test_without_the_sound_extra_first_use_names_the_install_line():
+    # A fresh interpreter, so `import kiln.sound` itself runs without numba or sounddevice.
+    code = """
+import sys
+for name in ("numba", "sounddevice", "_sounddevice_data"):
+    sys.modules[name] = None  # importing it now raises ImportError
+import kiln
+import kiln.sound
+from kiln.sound.offline import render
+
+for use in (kiln.Synth, lambda: render(0.1), lambda: kiln.SoundStream().setup()):
+    try:
+        use()
+    except ImportError as error:
+        assert 'pip install "kiln-gl[sound]"' in str(error), error
+        assert 'uv add "kiln-gl[sound]"' in str(error), error
+    else:
+        raise AssertionError(f"{use} did not raise ImportError")
+"""
+    subprocess.run([sys.executable, "-c", code], check=True)

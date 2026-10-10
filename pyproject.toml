@@ -49,6 +49,7 @@ docs = [
     "jupyter>=1.1.1",
     "pillow>=12.3.0",
     "quartodoc>=0.11.1",
+    "soundfile>=0.13",
 ]
 
 [build-system]
