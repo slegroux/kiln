@@ -1668,10 +1668,9 @@ def test_a_raw_compile_error_names_the_users_line_and_stage():
 
 
 def test_raw_shaders_explain_unknown_attributes_and_uniforms():
-    with pytest.raises(
-        kiln.ShaderError, match=r"line 2: .*wobble.*position, color, normal, texcoord"
-    ):
-        kiln.Shader(vertex="in vec4 position;\nin vec3 wobble;\nvoid main() {}", fragment=RAW_FRAG)
+    # Other inputs are named attributes (tests/test_mesh_attributes.py); a matrix isn't one.
+    with pytest.raises(kiln.ShaderError, match=r"line 2: in mat3 wobble: .*split a mat3"):
+        kiln.Shader(vertex="in vec4 position;\nin mat3 wobble;\nvoid main() {}", fragment=RAW_FRAG)
     with pytest.raises(kiln.ShaderError, match=r"line 1: position .*vec2, vec3 or vec4"):
         kiln.Shader(vertex="in float position;\nvoid main() {}", fragment=RAW_FRAG)
     with pytest.raises(kiln.ShaderError, match=r"location 0"):

@@ -37,6 +37,9 @@ from kiln.graphics.renderer import (
     MATERIAL_SAMPLER_BINDING,
     RAW,
     RAW_ATTRIBUTES,
+    RAW_FIRST_NAMED_LOCATION,
+    RAW_INPUT_TYPES,
+    RAW_LOCATIONS,
     RAW_PRELUDE,
     RAW_UNIFORMS,
     RAW_USER_UNIFORMS,
@@ -481,6 +484,7 @@ class _RawStage(_Source):
         uniform_lines: Declared uniform -> its line.
         samplers: Declared sampler2D uniforms, in order.
         attributes: The vertex shader's inputs, name -> location (empty for a fragment shader).
+        attribute_types: The inputs' GLSL types, by name.
         code: The user's code as compiled (comments blanked, lookups rewritten,
             attribute locations filled in), before Kiln's header.
         version: The ``#version`` number to compile with.
@@ -502,6 +506,7 @@ class _RawStage(_Source):
         self.version = version[1] if version and version[1] in _VERSIONS else "330"
         self.old_version = bool(version) and int(version[1]) < 330
         code = _VERSION.sub("// (#version is set by Kiln)", bare)
+        self.attribute_types = {}
         self.attributes = self._attributes(bare) if stage == "vertex" else {}
         if self.attributes:
             code = _IN.sub(self._locate, code)
@@ -509,48 +514,84 @@ class _RawStage(_Source):
         self.code = self._with_rects(self._rewrite_sampling(code))
 
     def _attributes(self, bare: str) -> dict:
-        """Returns the vertex inputs as name -> location, checked against RAW_ATTRIBUTES.
+        """Returns the vertex inputs as name -> location, and fills ``attribute_types``.
+
+        The RAW_ATTRIBUTES are at their own locations. Any other input is a
+        named attribute: at its ``layout`` location (4 or above) if it gives
+        one, else at the next free location from 4, in declaration order.
 
         Raises:
-            ShaderError: An input Kiln has no data for, of the wrong type, at
-                another location, or declared with others on one line.
+            ShaderError: A built-in input of the wrong type or location, a
+                named one of a type or location Kiln can't bind, too many
+                of them, or several declared on one line.
         """
-        found = {}
-        names = ", ".join(RAW_ATTRIBUTES)
+        found, named = {}, []
         for m in _IN.finditer(bare):
             line = _line_of(bare, m.start())
             layout, gltype, declared = m.group(2), m.group(3), m.group(4)
             if "," in declared:
                 raise self._refuse(line, "declare one vertex attribute per line")
+            given = re.search(r"\blocation\s*=\s*(\d+)", layout or "")
+            self.attribute_types[declared] = gltype
             if declared not in RAW_ATTRIBUTES:
-                raise self._refuse(
-                    line,
-                    f"in {gltype} {declared}: {declared} isn't one of the vertex attributes a "
-                    f"Vbo gives a raw shader ({names}); name your input after one of them",
-                )
+                named.append((line, gltype, declared, given))
+                continue
             location, types = RAW_ATTRIBUTES[declared][:2]
             if gltype not in types:
                 kinds = ", ".join(types[:-1]) + " or " + types[-1] if len(types) > 1 else types[0]
                 raise self._refuse(line, f"{declared} is a {kinds} in Kiln, not a {gltype}")
-            if layout is not None:
-                given = re.search(r"\blocation\s*=\s*(\d+)", layout)
-                if given is None or int(given[1]) != location:
+            if layout is not None and (given is None or int(given[1]) != location):
+                raise self._refuse(
+                    line,
+                    f"{declared} is at location {location} in Kiln; leave the layout out "
+                    "(Kiln fills it in) or make it that location",
+                )
+            found[declared] = location
+        taken = {}
+        for line, gltype, declared, given in named:
+            if gltype not in RAW_INPUT_TYPES:
+                raise self._refuse(
+                    line,
+                    f"in {gltype} {declared}: a named attribute is a float, vec2, vec3, vec4, "
+                    f"int, ivec2-4, uint or uvec2-4 (one location each); split a {gltype} "
+                    "into vec4s",
+                )
+            if declared.startswith(("gl_", "kiln_")):
+                raise self._refuse(line, f"{declared}: names starting gl_ or kiln_ are reserved")
+            if given is not None:
+                location = int(given[1])
+                if not RAW_FIRST_NAMED_LOCATION <= location < RAW_LOCATIONS:
                     raise self._refuse(
                         line,
-                        f"{declared} is at location {location} in Kiln; leave the layout out "
-                        "(Kiln fills it in) or make it that location",
+                        f"{declared} is a named attribute: give it location "
+                        f"{RAW_FIRST_NAMED_LOCATION} or above (up to {RAW_LOCATIONS - 1}), or "
+                        "leave the layout out",
                     )
-            found[declared] = location
+                if location in taken:
+                    raise self._refuse(line, f"location {location} is taken by {taken[location]}")
+                taken[location] = declared
+                found[declared] = location
+        free = (n for n in range(RAW_FIRST_NAMED_LOCATION, RAW_LOCATIONS) if n not in taken)
+        for line, _, declared, given in named:
+            if given is None:
+                location = next(free, None)
+                if location is None:
+                    raise self._refuse(
+                        line,
+                        f"at most {RAW_LOCATIONS - RAW_FIRST_NAMED_LOCATION} named attributes "
+                        f"(locations {RAW_FIRST_NAMED_LOCATION} to {RAW_LOCATIONS - 1}); pack "
+                        "values into vec4s",
+                    )
+                found[declared] = location
         return found
 
-    @staticmethod
-    def _locate(m) -> str:
+    def _locate(self, m) -> str:
         """``in vec4 position;`` -> ``layout(location = 0) in vec4 position;``, on its line."""
         if m.group(1) is not None:
             return m.group(0)
         text = m.group(0)
         indent = len(text) - len(text.lstrip())
-        location = RAW_ATTRIBUTES[m.group(4)][0]
+        location = self.attributes[m.group(4)]
         return f"{text[:indent]}layout(location = {location}) {text[indent:]}"
 
     def _output(self, bare: str) -> str:
@@ -624,6 +665,9 @@ class _RawProgram:
             declared with another type are the user's, in ``uniforms``.
         samplers: Its sampler2D uniforms (both stages), in order.
         attributes: The vertex inputs, name -> location.
+        attribute_types: Their GLSL types, by name.
+        attribute_formats: The zengl format each one is bound with, by name
+            (a named attribute's from its type; the Vbo's must match).
         active_attributes: Those the compiled program uses (set when compiled).
         vertex_source: The vertex shader as compiled; fragment_source, the fragment one.
         uniform_names: Every uniform the pipelines may set.
@@ -680,6 +724,13 @@ class _RawProgram:
         if "mouse" not in filled:
             self.mouse_name = None
         self.attributes = self.vertex.attributes
+        self.attribute_types = self.vertex.attribute_types
+        self.attribute_formats = {
+            name: RAW_ATTRIBUTES[name][3]
+            if name in RAW_ATTRIBUTES
+            else "{1}{0}".format(*RAW_INPUT_TYPES[self.attribute_types[name]])
+            for name in self.attributes
+        }
         self.active_attributes = dict(self.attributes)
         self.vertex_source = self.vertex.compiled()
         self.fragment_source = self.fragment.compiled()
@@ -838,10 +889,17 @@ class Shader:
         |--------------------|----------|--------------------------------------------|
         | in vec4 position;  | 0        | vertices: x, y, z (w = 1); vec2/vec3 too   |
         | in vec4 color;     | 1        | colors, 0-1 straight alpha; white without  |
-        | in vec3 normal;    | 2        | (0, 0, 1): Vbos have no normals yet        |
+        | in vec3 normal;    | 2        | normals; (0, 0, 1) without                 |
         | in vec2 texcoord;  | 3        | tex_coords, 0-1; (0, 0) without            |
 
-    Locations from 4 up are kept for custom attributes. Under a raw program a
+    Any other input is a *named attribute*: ``in float age;`` reads the
+    Vbo's (or Mesh's) ``set_attribute("age", ...)`` values. Kiln gives named
+    inputs the locations from 4 up, in declaration order (or the ``layout``
+    location 4-15 you write); each is a ``float``, ``vec2``-``vec4``, ``int``,
+    ``ivec2``-``ivec4``, ``uint`` or ``uvec2``-``uvec4``, with data of the same
+    components and number type. Drawing a Vbo that lacks one, or has it in
+    another shape, raises ``ValueError``; a named attribute the shader
+    doesn't read warns once. Under a raw program a
     ``Mesh`` is drawn through a ``Vbo`` Kiln fills at each draw; for a mesh
     drawn many times a frame, build a ``Vbo`` once and draw that. Kiln sets
     these uniforms when a stage declares them:

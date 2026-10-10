@@ -1,13 +1,16 @@
 """Mesh: vertices, colours, texture coordinates and indices drawn in one call, like oF's ofMesh."""
 
+import re
+import warnings
 from collections.abc import Iterable
 from enum import IntEnum
+from os import PathLike
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
-from kiln.graphics import tessellate
+from kiln.graphics import mesh_io, tessellate
 from kiln.graphics.bulk import _block
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.renderer import KIND_CIRCLE, KIND_LINE, MESH, STROKE_FILL, TMESH
@@ -69,6 +72,16 @@ class _Column:
         return self._array
 
 
+# The vertex inputs a raw shader gets from a mesh's own data, and the methods that set them.
+_BUILT_IN_INPUTS = {
+    "position": "set_vertices (Mesh) or set_vertex_data (Vbo)",
+    "color": "set_colors (Mesh) or set_color_data (Vbo)",
+    "normal": "set_normals (Mesh) or set_normal_data (Vbo)",
+    "texcoord": "set_tex_coords (Mesh) or set_tex_coord_data (Vbo)",
+}
+_GLSL_NAME = re.compile(r"[A-Za-z_]\w*\Z")
+
+
 def _as_array(name: str, values, cols: tuple[int, ...], dtype) -> np.ndarray:
     array = np.array(values, dtype)  # always a copy: the mesh owns its data
     if array.ndim != 2 or array.shape[1] not in cols:
@@ -78,7 +91,7 @@ def _as_array(name: str, values, cols: tuple[int, ...], dtype) -> np.ndarray:
 
 
 class Mesh:
-    """Vertices with optional colours, texture coordinates and indices. Equivalent to ofMesh.
+    """Vertices with optional colours, uv, normals, attributes and indices. Equivalent to ofMesh.
 
     Build it incrementally with ``add_vertex`` and friends, or in one call from
     numpy arrays::
@@ -103,12 +116,21 @@ class Mesh:
     bottom-right. A line or point mode with colours uses each segment's first
     vertex colour; strips and loops with colours have no mitred joins.
 
+    Normals and named attributes (``set_attribute("age", ages)``) are for raw
+    shaders (``Shader.load``): under one, the mesh is drawn as ``Vbo(mesh)``
+    and each reaches the vertex input of the same name (``in vec3 normal;``,
+    ``in float age;``). Kiln's own drawing ignores them, and z, since it is 2D.
+    ``load`` reads .obj and .ply files.
+
     Args:
         vertices: Optional (n, 2) or (n, 3) array of positions.
         colors: Optional (n, 3) or (n, 4) array, 0-255.
         tex_coords: Optional (n, 2) array of normalised uv.
         indices: Optional integer array of vertex indices, any shape.
         mode: How the vertices form shapes.
+        normals: Optional (n, 3) array of normals.
+        attributes: Optional named per-vertex attributes, ``{name: array}``
+            (see ``set_attribute``).
 
     Attributes:
         mode: The PrimitiveMode.
@@ -121,12 +143,20 @@ class Mesh:
         tex_coords: ArrayLike | None = None,
         indices: ArrayLike | None = None,
         mode: PrimitiveMode = PrimitiveMode.TRIANGLES,
+        normals: ArrayLike | None = None,
+        attributes: dict | None = None,
     ) -> None:
         self.mode = PrimitiveMode(mode)
         self._vertices = _Column(3, np.float32)
         self._colors = _Column(4, np.float32)
         self._tex_coords = _Column(2, np.float32)
+        self._normals = _Column(3, np.float32)
         self._indices = _Column(1, np.int64)
+        self._attributes = {}  # name -> (n,) or (n, k) array, float32, int32 or uint32
+        if normals is not None:
+            self.set_normals(normals)
+        for name, data in (attributes or {}).items():
+            self.set_attribute(name, data)
         if vertices is not None:
             self.set_vertices(vertices)
         if colors is not None:
@@ -191,6 +221,24 @@ class Mesh:
         """
         self.set_tex_coords(np.concatenate((self.get_tex_coords(), self._tex_from(uv))))
 
+    def add_normal(self, x: float, y: float, z: float) -> None:
+        """Appends a vertex normal. Equivalent to ofMesh::addNormal.
+
+        Args:
+            x: Normal x.
+            y: Normal y.
+            z: Normal z.
+        """
+        self._normals.append(x, y, z)
+
+    def add_normals(self, normals: ArrayLike) -> None:
+        """Appends many vertex normals. Equivalent to ofMesh::addNormals.
+
+        Args:
+            normals: An (n, 3) array.
+        """
+        self.set_normals(np.concatenate((self.get_normals(), self._normals_from(normals))))
+
     def add_index(self, i: int) -> None:
         """Appends a vertex index. Equivalent to ofMesh::addIndex.
 
@@ -233,6 +281,42 @@ class Mesh:
     def _tex_from(uv) -> np.ndarray:
         return _as_array("tex_coords", uv, (2,), np.float32)
 
+    @staticmethod
+    def _normals_from(normals) -> np.ndarray:
+        return _as_array("normals", normals, (3,), np.float32)
+
+    @staticmethod
+    def _attribute_from(name, data) -> np.ndarray:
+        """Checks a named attribute and returns it as float32, int32 or uint32, (n,) or (n, k)."""
+        if not isinstance(name, str) or not _GLSL_NAME.match(name):
+            raise ValueError(
+                f"attribute name {name!r} isn't a GLSL name (letters, digits and _, "
+                "not starting with a digit)"
+            )
+        if name.startswith(("gl_", "kiln_")):
+            raise ValueError(f"attribute name {name!r}: names starting gl_ or kiln_ are reserved")
+        if name in _BUILT_IN_INPUTS:
+            raise ValueError(f"{name} is a built-in vertex input: use {_BUILT_IN_INPUTS[name]}")
+        a = np.asarray(data)
+        if a.dtype.kind == "b":
+            raise TypeError(f"attribute {name} is bool: give numbers (0 and 1)")
+        if a.dtype.kind not in "fiu":
+            raise TypeError(f"attribute {name} needs numbers, not {a.dtype}")
+        if a.ndim not in (1, 2) or (a.ndim == 2 and not 1 <= a.shape[1] <= 4):
+            raise ValueError(
+                f"attribute {name} needs an (n,) or (n, k) array of 1 to 4 components, "
+                f"got shape {a.shape}"
+            )
+        if a.dtype.kind == "f":
+            return np.array(a, np.float32)
+        target = np.int32 if a.dtype.kind == "i" else np.uint32
+        info = np.iinfo(target)
+        if a.size and (a.min() < info.min or a.max() > info.max):
+            raise ValueError(
+                f"attribute {name}'s values don't fit {info.dtype} ({a.min()}..{a.max()})"
+            )
+        return np.array(a, target)
+
     def set_vertices(self, xy: ArrayLike) -> None:
         """Replaces the vertices. Equivalent to ofMesh::addVertices after clearVertices.
 
@@ -265,6 +349,40 @@ class Mesh:
             ValueError: The array has another shape.
         """
         self._tex_coords.set(self._tex_from(uv))
+
+    def set_normals(self, normals: ArrayLike) -> None:
+        """Replaces the vertex normals. Equivalent to ofMesh::addNormals after clearNormals.
+
+        Raw shaders read them as ``in vec3 normal;``; Kiln's 2D drawing ignores them.
+
+        Args:
+            normals: An (n, 3) array, n the vertex count.
+
+        Raises:
+            ValueError: The array has another shape.
+        """
+        self._normals.set(self._normals_from(normals))
+
+    def set_attribute(self, name: str, data: ArrayLike) -> None:
+        """Gives each vertex a named value for raw shaders. Kiln-specific (oF has it on ofVbo).
+
+        A raw shader (``Shader.load``) that declares ``in float age;`` reads
+        the mesh's ``"age"``; Kiln's own drawing ignores attributes. Setting a
+        name again replaces it.
+
+        Args:
+            name: The GLSL input's name: not ``position``, ``color``, ``normal``
+                or ``texcoord`` (the built-in inputs), nor starting ``gl_`` or ``kiln_``.
+            data: An (n,) array (one component: ``float``, ``int`` or ``uint``)
+                or (n, k) with k from 1 to 4 (``vec2``..``vec4`` and their int
+                forms), n the vertex count. Floats are stored as float32,
+                signed integers as int32 and unsigned ones as uint32.
+
+        Raises:
+            ValueError: A bad name or shape, or integers out of 32-bit range.
+            TypeError: The data isn't numbers (or is bool).
+        """
+        self._attributes[name] = self._attribute_from(name, data)
 
     def set_indices(self, indices: ArrayLike) -> None:
         """Replaces the indices. Equivalent to ofMesh::addIndices after clearIndices.
@@ -310,6 +428,32 @@ class Mesh:
         """
         return self._indices.get().reshape(-1)
 
+    def get_normals(self) -> np.ndarray:
+        """Returns the vertex normals. Equivalent to ofMesh::getNormals.
+
+        Returns:
+            An (n, 3) float32 array, the mesh's own data.
+        """
+        return self._normals.get()
+
+    def get_attribute(self, name: str) -> np.ndarray:
+        """Returns a named attribute. Kiln-specific, no oF equivalent.
+
+        Args:
+            name: The attribute's name.
+
+        Returns:
+            The mesh's own (n,) or (n, k) array.
+
+        Raises:
+            KeyError: The mesh has no attribute of that name.
+        """
+        return self._attributes[name]
+
+    def get_attribute_names(self) -> list[str]:
+        """Returns the names of the mesh's attributes, in the order set. Kiln-specific."""
+        return list(self._attributes)
+
     # --- Queries -----------------------------------------------------------------
 
     def get_num_vertices(self) -> int:
@@ -332,10 +476,64 @@ class Mesh:
         """Returns whether the mesh has indices. Equivalent to ofMesh::hasIndices."""
         return len(self._indices) > 0
 
+    def has_normals(self) -> bool:
+        """Returns whether the mesh has normals. Equivalent to ofMesh::hasNormals."""
+        return len(self._normals) > 0
+
+    def has_attribute(self, name: str) -> bool:
+        """Returns whether the mesh has a named attribute. Kiln-specific, no oF equivalent."""
+        return name in self._attributes
+
     def clear(self) -> None:
-        """Removes all vertices, colours, uv and indices. Equivalent to ofMesh::clear."""
-        for column in (self._vertices, self._colors, self._tex_coords, self._indices):
+        """Removes all vertex data, attributes and indices. Equivalent to ofMesh::clear."""
+        for column in (
+            self._vertices,
+            self._colors,
+            self._tex_coords,
+            self._normals,
+            self._indices,
+        ):
             column.clear()
+        self._attributes.clear()
+
+    # --- Files -------------------------------------------------------------------
+
+    def load(self, path: str | PathLike) -> bool:
+        """Replaces the mesh with one read from an .obj or .ply file. Equivalent to ofMesh::load.
+
+        Reads positions, normals, texture coordinates (flipped, so v = 0 is
+        the top as in Kiln) and PLY vertex colours; polygons become triangle
+        fans, and the mode TRIANGLES. OBJ is read as ASCII; PLY as ascii or
+        binary_little_endian. As ``Image.load``, a file that can't be read
+        leaves the mesh as it was and returns False, with a warning. Kiln
+        draws in 2D, so a model's z is the shader's to use (see the Meshes
+        tutorial).
+
+        Args:
+            path: The file to read.
+
+        Returns:
+            True if the file was read.
+        """
+        try:
+            data = mesh_io.read(path)
+        except (OSError, ValueError) as error:
+            warnings.warn(
+                f"Mesh.load(): couldn't read {path!s}: {error}", RuntimeWarning, stacklevel=2
+            )
+            return False
+        self.clear()
+        self.mode = PrimitiveMode.TRIANGLES
+        self.set_vertices(data["vertices"])
+        for key, setter in (
+            ("colors", self.set_colors),
+            ("tex_coords", self.set_tex_coords),
+            ("normals", self.set_normals),
+            ("indices", self.set_indices),
+        ):
+            if key in data:
+                setter(data[key])
+        return True
 
     # --- Drawing -----------------------------------------------------------------
 

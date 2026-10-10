@@ -174,7 +174,8 @@ Consecutive draws with an equal binding share a segment.
 
 Buffers are pooled like textures: a released or collected Vbo gives its
 ``VboStorage`` back to the ``VboPool``, which hands it, with the pipelines
-built for it, to the next Vbo of the same size class and attributes. A storage
+built for it, to the next Vbo of the same size class and attributes (named
+attributes included, by name and format). A storage
 holds buffers sized to a class (about 25% over the data), so a Vbo smaller than
 its storage draws a range of it.
 
@@ -222,7 +223,9 @@ column-major, and the current colour) and the range. Per segment,
 pixels) and ``pixelRatio``, each unless the user set it or declared another type
 (``_RawProgram.filled``), and an identity ``textureMatrix``. The pipeline binds
 the ``RAW_ATTRIBUTES`` the compiled program uses at their fixed locations, from the
-Vbo's buffers or, for one it lacks, a constant read per instance from ``_raw_defaults``. Kiln's
+Vbo's buffers or, for one it lacks, a constant read per instance from ``_raw_defaults``,
+and its other inputs, the *named attributes*, at locations from 4 up in declaration
+order, each from the Vbo buffer ``"@" + name`` (a draw without it raises). Kiln's
 ``main`` wraps the user's fragment shader (``kiln_main``) to premultiply its
 straight-alpha output unless ``kiln_blend_disabled``, so every blend mode
 composes as for the built-in drawing and DISABLED writes data unchanged.
@@ -352,13 +355,22 @@ BUILTIN_SHADE = "\nvec4 shade(Material m) {\n    return m.color;\n}\n"
 MATERIAL_SAMPLER_BINDING = 2
 # Raw programs (see "Raw programs"): the vertex inputs Kiln binds from a Vbo, by
 # GLSL name: (location, GLSL types accepted, the Vbo buffer, its zengl format).
-# Locations from 4 up are kept for custom attributes.
+# Any other input is a named attribute, at a location from 4 up.
 RAW_ATTRIBUTES = {
     "position": (0, ("vec2", "vec3", "vec4"), "vertices", "3f"),
     "color": (1, ("vec3", "vec4"), "colors", "4nu1"),
-    "normal": (2, ("vec3",), None, "3f"),
+    "normal": (2, ("vec3",), "normals", "3f"),
     "texcoord": (3, ("vec2",), "tex_coords", "2f"),
 }
+# Named attributes: the GLSL input types they may have -> (zengl format letter,
+# components), and their locations (macOS has 16 vertex attribute locations).
+RAW_INPUT_TYPES = {
+    **{t: ("f", n) for t, n in (("float", 1), ("vec2", 2), ("vec3", 3), ("vec4", 4))},
+    **{t: ("i", n) for t, n in (("int", 1), ("ivec2", 2), ("ivec3", 3), ("ivec4", 4))},
+    **{t: ("u", n) for t, n in (("uint", 1), ("uvec2", 2), ("uvec3", 3), ("uvec4", 4))},
+}
+RAW_FIRST_NAMED_LOCATION = 4
+RAW_LOCATIONS = 16
 # Where an attribute the Vbo lacks reads its constant default in Renderer2D._raw_defaults:
 # white, (0, 0, 1), (0, 0).
 _RAW_DEFAULTS = b"\xff\xff\xff\xff" + np.array([0, 0, 1, 0, 0], np.float32).tobytes()
@@ -637,20 +649,24 @@ class VboStorage:
     outlive the Vbo and serve the next one.
 
     Attributes:
-        key: The pool key, ``(vertex capacity, index capacity, has colours,
-            has texture coordinates, access)``.
-        buffers: The zengl buffers by attribute: ``"vertices"`` (float32x3),
+        key: The pool key, ``(vertex capacity, index capacity, attributes,
+            access)``; ``attributes`` is a sorted tuple of ``(buffer, zengl
+            format)`` for the buffers besides vertices and indices.
+        buffers: The zengl buffers by name: ``"vertices"`` (float32x3),
             ``"colors"`` (unorm8x4, straight alpha), ``"tex_coords"``
-            (float32x2) and ``"indices"`` (uint32), the last three only if the
-            key has them. Each holds its capacity's elements.
+            (float32x2), ``"normals"`` (float32x3), ``"@" + name`` for a named
+            attribute, and ``"indices"`` (uint32); all but the vertices only if
+            the key has them. Each holds its capacity's elements.
+        formats: The zengl format of each buffer but the indices.
     """
 
-    __slots__ = ("_key", "key", "buffers")
+    __slots__ = ("_key", "key", "buffers", "formats")
 
     def __init__(self, key, buffers) -> None:
         self._key = next_owner_key()
         self.key = key
         self.buffers = buffers
+        self.formats = {"vertices": "3f", **dict(key[2])}
 
 
 class VboBinding:
@@ -683,8 +699,9 @@ class VboBinding:
         return hash(self._key)
 
 
-# The bytes per element of each Vbo buffer.
-_VBO_STRIDE = {"vertices": 12, "colors": 4, "tex_coords": 8, "indices": 4}
+# The bytes per element of each built-in Vbo buffer, and their zengl formats.
+_VBO_STRIDE = {"vertices": 12, "colors": 4, "tex_coords": 8, "normals": 12, "indices": 4}
+_VBO_FORMAT = {"vertices": "3f", "colors": "4nu1", "tex_coords": "2f", "normals": "3f"}
 # The uniforms vbo.vert reads; a Vbo draw record carries their values (Renderer2D.push_vbo).
 _VBO_UNIFORMS = ("u_matrix", "u_xf", "u_color", "u_uv", "u_tex")
 _VBO_TOPOLOGY = (
@@ -730,13 +747,20 @@ class VboPool:
         self._collected = []  # storages of collected Vbos, freed at the next safe point
 
     @staticmethod
-    def key_for(vertices: int, indices: int, colors: bool, tex_coords: bool, access: str) -> tuple:
-        """Returns the pool key for a Vbo of these element counts and attributes."""
+    def key_for(vertices: int, indices: int, attributes: dict, access: str) -> tuple:
+        """Returns the pool key for a Vbo of these element counts and buffers.
+
+        Args:
+            vertices: The vertex count.
+            indices: The index count.
+            attributes: Buffer name -> zengl format, for the buffers besides
+                the vertices and indices.
+            access: The zengl buffer access hint.
+        """
         return (
             _count_class(vertices),
             _count_class(indices) if indices else 0,
-            colors,
-            tex_coords,
+            tuple(sorted(attributes.items())),
             access,
         )
 
@@ -750,13 +774,11 @@ class VboPool:
             self._bytes -= self._nbytes(key)
             return storage
         self.created += 1
-        cap, index_cap, colors, tex_coords, access = key
+        cap, index_cap, attributes, access = key
         make = self.ctx.buffer
         buffers = {"vertices": make(size=cap * 12, access=access)}
-        if colors:
-            buffers["colors"] = make(size=cap * 4, access=access)
-        if tex_coords:
-            buffers["tex_coords"] = make(size=cap * 8, access=access)
+        for name, layout in attributes:
+            buffers[name] = make(size=cap * zengl.calcsize(layout), access=access)
         if index_cap:
             buffers["indices"] = make(size=index_cap * 4, access=access, index=True)
         return VboStorage(key, buffers)
@@ -791,8 +813,8 @@ class VboPool:
 
     @staticmethod
     def _nbytes(key: tuple) -> int:
-        cap, index_cap, colors, tex_coords, _ = key
-        return cap * (12 + 4 * colors + 8 * tex_coords) + index_cap * 4
+        cap, index_cap, attributes, _ = key
+        return cap * (12 + sum(zengl.calcsize(f) for _, f in attributes)) + index_cap * 4
 
 
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
@@ -1315,7 +1337,12 @@ class Renderer2D:
         kwargs = self._target_settings(blend, target)
         kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == BlendMode.DISABLED)}
         vertex_buffers = []
+        formats = binding.storage.formats
         for name, location in state.program.active_attributes.items():
+            if location >= RAW_FIRST_NAMED_LOCATION:  # a named attribute (Vbo._check_raw)
+                source = "@" + name
+                vertex_buffers += zengl.bind(buffers[source], formats[source], location)
+                continue
             _, _, source, layout = RAW_ATTRIBUTES[name]
             if source in buffers:
                 vertex_buffers += zengl.bind(buffers[source], layout, location)
@@ -1397,7 +1424,7 @@ class Renderer2D:
                     bound
                     for name, location in attributes.items()
                     for bound in zengl.bind(
-                        self._placeholder_buffer, RAW_ATTRIBUTES[name][3], location
+                        self._placeholder_buffer, program.attribute_formats[name], location
                     )
                 ]
             try:
