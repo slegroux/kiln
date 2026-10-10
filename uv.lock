@@ -1104,6 +1104,8 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "imageio-ffmpeg" },
+    { name = "ipython" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -1125,6 +1127,8 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "imageio-ffmpeg", specifier = ">=0.6.0" },
+    { name = "ipython", specifier = ">=9.17.1" },
     { name = "pytest" },
     { name = "ruff" },
 ]

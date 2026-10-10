@@ -36,6 +36,9 @@ Issues = "https://github.com/slegroux/kiln/issues"
 
 [dependency-groups]
 dev = [
+    # docs/_render.py, which the docs tests import, needs these two (not the rest of docs).
+    "imageio-ffmpeg>=0.6.0",
+    "ipython>=9.17.1",
     "pytest",
     "ruff",
 ]

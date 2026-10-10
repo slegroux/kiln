@@ -178,6 +178,10 @@ uv sync
 uv run pytest -q
 ```
 
+`uv sync` installs the `dev` group with the package: pytest, ruff, and the two packages the
+docs-helper tests use (`ipython` and `imageio-ffmpeg`). Building the docs site needs the
+`docs` group as well (see [Documentation](#documentation)).
+
 Tests open hidden (and a few visible) windows. They run as a background app, so they never
 take focus from your terminal or editor. To run examples or the benchmark the same way,
 set `KILN_BACKGROUND=1`:
