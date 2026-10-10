@@ -1,33 +1,49 @@
-"""Every Kiln feature in one live window: twelve panels you can poke at.
+"""Every Kiln feature in one live window: sixteen panels you can poke at.
 
 Each panel exercises one part of the API and reacts to the mouse while it is
 over it. The header, the status bar and the pointer layer cover the app,
 window, time and input functions. This is Kiln's own feature map rather than
-a port: when a feature lands, it gets a place here too.
+a port: when a feature lands, it gets a place here too. The last four panels
+are the GPU objects: images and textures, an Fbo, a Shader material, and a
+Mesh against a Vbo.
 
 Mouse   hover a panel to steer it, click for ripples, drag to paint,
         scroll to grow the tree, click the style panel to change style,
         drop a file on the window
 Keys    space pause   t trails   c clear trails   b background colour
         1 / 2 / 3 / 0  30 / 60 / 120 fps / uncapped   v vsync
+        n texture filter   e texture wrap   s save a screenshot
         f fullscreen   w windowed   r reset clock   esc or q quit
 
 Run: uv run python examples/showcase.py [--frames N]
 """
 
 import math
+import tempfile
 from pathlib import Path
 
 import numpy as np
 from _common import run_example
 
 import kiln
-from kiln import BlendMode, Color, Key, MouseButton, PolyWindingMode, RectMode
+from kiln import (
+    BlendMode,
+    BufferUsage,
+    Color,
+    Key,
+    MouseButton,
+    PolyWindingMode,
+    PrimitiveMode,
+    RectMode,
+    TextureFilter,
+    TextureFormat,
+    TextureWrap,
+)
 
 # The design canvas. A bigger or fullscreen window scales it to fit.
-W, H = 1280, 870
+W, H = 1280, 1128
 HEADER, FOOTER, GAP = 48, 40, 8
-COLS, ROWS = 4, 3
+COLS, ROWS = 4, 4
 PW = (W - GAP * (COLS + 1)) / COLS  # 310
 PH = (H - HEADER - FOOTER - GAP * (ROWS + 1)) / ROWS  # 250
 
@@ -38,6 +54,11 @@ DIM = (150, 140, 152)
 EMBER = (255, 107, 82)
 GOLD = (255, 196, 92)
 TEAL = (64, 200, 190)
+PLATE = Path(__file__).resolve().parent.parent / "docs/assets/images/haeckel-discomedusae.jpg"
+SHOT = Path(tempfile.gettempdir()) / "kiln-showcase.png"
+FILTERS = [TextureFilter.NEAREST, TextureFilter.LINEAR]
+WRAPS = [TextureWrap.CLAMP_TO_EDGE, TextureWrap.REPEAT, TextureWrap.MIRRORED_REPEAT]
+FBO_SIZE = (290, 190)
 BACKGROUNDS = [BG, (12, 22, 30), (34, 14, 20), (44, 44, 48)]
 FPS = {ord("1"): 30, ord("2"): 60, ord("3"): 120, ord("0"): 0}
 
@@ -71,6 +92,20 @@ WINDING = [
     ("NEGATIVE", "NEG"),
     ("ABS_GEQ_TWO", ">=2"),
 ]
+
+
+# A material: Kiln calls shade() for every pixel of what is drawn under it.
+MATERIAL = """
+uniform float speed;
+vec4 shade(Material m) {
+    float r = length(m.uv - 0.5) * 2.0;
+    float wave = 0.5 + 0.5 * sin(m.time * speed - m.position.x * 0.04);
+    vec3 c = mix(vec3(1.0, 0.42, 0.32), vec3(0.25, 0.8, 0.75), m.uv.y);
+    return vec4(mix(c, vec3(1.0), (1.0 - r) * wave), m.color.a);
+}
+"""
+# A typo (speeed), to show that a bad source raises ShaderError rather than drawing nothing.
+BROKEN = MATERIAL.replace("m.time * speed", "m.time * speeed")
 
 
 def origin(i):
@@ -159,6 +194,10 @@ class Showcase(kiln.App):
             ("noise & random", self.p_noise),
             ("math helpers", self.p_math),
             ("input & events", self.p_input),
+            ("images & textures", self.p_images),
+            ("offscreen Fbo", self.p_fbo),
+            ("shader material", self.p_shader),
+            ("Mesh & Vbo", self.p_mesh),
         ]
         n = 420
         self.phyllo_colors = np.array(
@@ -166,6 +205,61 @@ class Showcase(kiln.App):
         )
         gx, gy = np.meshgrid(np.arange(14), np.arange(9))
         self.grid = np.column_stack([gx.ravel(), gy.ravel()]).astype(float)
+        self.setup_gpu_objects()
+
+    def setup_gpu_objects(self):
+        """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
+        self.plate = kiln.Image(PLATE)
+        self.filter_index = self.wrap_index = 0
+        self.shot = "s saves a screenshot"
+        self.save_shot = False
+        # An 8 x 8 checker texture; its filter and wrap are the 'n' and 'e' keys.
+        check = np.indices((8, 8)).sum(axis=0) % 2
+        pixels = np.where(check[..., None], (255, 196, 92, 255), (64, 200, 190, 255))
+        self.tile = kiln.Texture(8, 8, TextureFormat.RGBA8)
+        self.tile.load_data(pixels.astype(np.uint8))
+        self.tile.set_texture_min_mag_filter(FILTERS[0])
+
+        # A float Fbo keeps the faint end of a trail that an 8-bit one rounds away.
+        self.fbo = kiln.Fbo(*FBO_SIZE, TextureFormat.RGBA16F)
+        with self.fbo:
+            kiln.clear(0, 0, 0, 255)
+
+        self.material = kiln.Shader(MATERIAL)
+        self.material["speed"] = 4.0
+        try:
+            kiln.Shader(BROKEN)
+        except kiln.ShaderError as error:
+            # The first problem it reports, e.g. "line 5: unknown 'speeed'".
+            report = str(error).splitlines()[1].strip()
+            self.shader_error = report.replace("Use of undeclared identifier", "unknown")
+
+        # A Mesh is sent to the GPU at every draw; a Vbo once. TRIANGLE_FAN: a wheel.
+        a = np.linspace(0.0, math.tau, 13)
+        rim = np.column_stack([np.cos(a), np.sin(a)]) * 52
+        hues = [list(Color.from_hsb(i * 255 / 13, 200, 255)) for i in range(13)]
+        self.fan = kiln.Mesh(
+            vertices=np.vstack([[0, 0], rim]),
+            colors=[[255, 255, 255, 255], *hues],
+            mode=PrimitiveMode.TRIANGLE_FAN,
+        )
+        # A TRIANGLE_STRIP ribbon, kept on the GPU in a STATIC Vbo, drawn eight times.
+        y = np.linspace(0, -52, 10)
+        ribbon = np.column_stack([np.tile([-5.0, 5.0], 10), np.repeat(y, 2)])
+        shade = np.repeat(np.linspace(90, 255, 10), 2)
+        self.ribbon = kiln.Vbo(
+            vertices=ribbon,
+            colors=np.column_stack([shade, shade * 0.6, np.full(20, 80), np.full(20, 255)]),
+            mode=PrimitiveMode.TRIANGLE_STRIP,
+            usage=BufferUsage.STATIC,
+        )
+        # A LINE_STRIP wave whose vertices change every frame, so usage STREAM.
+        self.wave_x = np.linspace(12, PW - 12, 90)
+        self.wave = kiln.Vbo(
+            vertices=np.column_stack([self.wave_x, np.zeros(90)]),
+            mode=PrimitiveMode.LINE_STRIP,
+            usage=BufferUsage.STREAM,
+        )
 
     def update(self):
         dt = min(kiln.get_last_frame_time(), 0.1)
@@ -179,6 +273,7 @@ class Showcase(kiln.App):
                 self.hist *= 0.5
 
         self.refit()
+        self.update_fbo()
 
         for r in self.ripples:
             r[2] += dt
@@ -186,6 +281,26 @@ class Showcase(kiln.App):
         for p in self.trail:
             p[2] += dt
         self.trail = [p for p in self.trail if p[2] < 1.5]
+
+    def update_fbo(self):
+        """Fades the Fbo a little, then draws a comet and a dot at the mouse into it."""
+        px, py = origin(13)
+        mx, my = self.cx - px - 10, self.cy - py - 36
+        inside = self.hover == 13 and 0 <= mx < FBO_SIZE[0] and 0 <= my < FBO_SIZE[1]
+        with self.fbo:
+            kiln.fill()
+            kiln.set_color(0, 0, 0, 22)
+            kiln.draw_rectangle(0, 0, *FBO_SIZE)
+            a = self.t * 2.2
+            kiln.set_color(Color.from_hsb((self.t * 40) % 255, 190, 255))
+            kiln.draw_circle(
+                FBO_SIZE[0] / 2 + 100 * math.cos(a),
+                FBO_SIZE[1] / 2 + 60 * math.sin(a * 1.3),
+                7,
+            )
+            if inside:
+                kiln.set_color(*GOLD)
+                kiln.draw_circle(mx, my, 5)
 
     def draw(self):
         auto = kiln.get_background_auto()
@@ -210,6 +325,10 @@ class Showcase(kiln.App):
         kiln.pop_matrix()
         # The DISABLED blend cell writes translucent pixels; make the frame opaque.
         kiln.clear_alpha()
+        if self.save_shot:
+            self.save_shot = False
+            ok = kiln.save_screen(SHOT)
+            self.shot = f"saved {SHOT.name}" if ok else "save failed"
 
     def exit(self):
         print(f"showcase: {kiln.get_frame_num()} frames in {kiln.get_elapsed_time():.1f} s")
@@ -233,8 +352,9 @@ class Showcase(kiln.App):
         kiln.draw_bitmap_string("KILN", 16, 38, 3)
         text(f"v{kiln.__version__}  every feature, one window", 120, 38, INK)
         kiln.draw_bitmap_string_highlight(
-            "spc pause t trails c clear b bg 1-3/0 fps v vsync f/w full r clock q quit",
-            W - 612,
+            "spc pause t trails c clear b bg 1-3/0 fps v vsync f/w full r clock "
+            "n filter e wrap s shot q quit",
+            W - 8 * 99 - 24,
             34,
             PANEL,
             INK,
@@ -887,6 +1007,91 @@ class Showcase(kiln.App):
 
     # --- events ------------------------------------------------------------
 
+    # --- 13 images & textures ----------------------------------------------
+
+    def p_images(self, mx, my, hover):
+        # The plate as an Image, with a loupe (draw_subsection) that follows the mouse.
+        pw, ph = 100, 143
+        kiln.set_color(255)
+        self.plate.draw(12, 36, pw, ph)
+        u = kiln.clamp(mx - 12, 0, pw) / pw if hover else 0.5 + 0.3 * math.sin(self.t * 0.7)
+        v = kiln.clamp(my - 36, 0, ph) / ph if hover else 0.4
+        look = 40
+        sx = kiln.clamp(u * self.plate.width - look / 2, 0, self.plate.width - look)
+        sy = kiln.clamp(v * self.plate.height - look / 2, 0, self.plate.height - look)
+        self.plate.draw_subsection(124, 36, 100, 100, sx, sy, look, look)
+        kiln.no_fill()
+        kiln.set_color(*EMBER)
+        kiln.draw_rectangle(
+            12 + sx * pw / self.plate.width,
+            36 + sy * ph / self.plate.height,
+            look * pw / self.plate.width,
+            look * ph / self.plate.height,
+        )
+        kiln.fill()
+
+        # An 8 x 8 Texture, tiled by its wrap mode and sampled by its filter.
+        filt, wrap = FILTERS[self.filter_index], WRAPS[self.wrap_index]
+        self.tile.set_texture_min_mag_filter(filt)
+        self.tile.set_texture_wrap(wrap)
+        kiln.set_color(255)
+        self.tile.draw_subsection(236, 36, 62, 62, -4, -4, 16, 16)
+        self.tile.draw(236, 108, 62, 28)
+        text(f"{self.plate.width}x{self.plate.height} px", 12, 196)
+        text("loupe", 124, 152)
+        text(f"{filt.name}", 236, 152, GOLD)
+        text(f"{wrap.name}", 236, 166, TEAL)
+        text(f"{TextureFormat.RGBA8.name}", 236, 180)
+        text(self.shot, 12, 244)
+        text("n filter  e wrap", 12, 228)
+
+    # --- 14 offscreen Fbo --------------------------------------------------
+
+    def p_fbo(self, mx, my, hover):
+        kiln.set_color(255)
+        self.fbo.draw(10, 36)
+        text(f"{TextureFormat.RGBA16F.name} Fbo trails", 12, 244)
+
+    # --- 15 shader material ------------------------------------------------
+
+    def p_shader(self, mx, my, hover):
+        self.material["speed"] = 4.0 + (10 * mx / PW if hover else 0)
+        kiln.set_color(255)
+        with self.material:
+            kiln.draw_circle(62, 100, 44)
+            kiln.draw_rect_rounded(124, 56, 80, 88, 18)
+            kiln.draw_triangle(216, 144, 256, 56, 296, 144)
+        text("one Shader, every pixel", 12, 180)
+        text("a bad source raises ShaderError:", 12, 208)
+        text(self.shader_error, 12, 224, EMBER)
+        text("hover: x speed", 12, 244)
+
+    # --- 16 mesh & vbo -----------------------------------------------------
+
+    def p_mesh(self, mx, my, hover):
+        spin = self.t * (1 + 3 * kiln.clamp(mx / PW, 0, 1) if hover else 1)
+        kiln.set_color(255)
+        kiln.push_matrix()
+        kiln.translate(72, 100)
+        kiln.rotate_deg(spin * 30)
+        self.fan.draw()
+        kiln.pop_matrix()
+        kiln.push_matrix()
+        kiln.translate(215, 100)
+        for i in range(8):
+            kiln.push_matrix()
+            kiln.rotate_deg(i * 45 + spin * 20)
+            self.ribbon.draw()
+            kiln.pop_matrix()
+        kiln.pop_matrix()
+        ys = 200 + 14 * np.sin(self.wave_x * 0.06 + self.t * 3)
+        self.wave.set_vertex_data(np.column_stack([self.wave_x, ys]))
+        kiln.set_color(*GOLD)
+        self.wave.draw()
+        text(f"{self.fan.mode.name}", 12, 168)
+        text(f"{self.ribbon.mode.name}, {self.ribbon.usage.name}", 112, 168)
+        text(f"{self.wave.mode.name}, {self.wave.usage.name}", 12, 244)
+
     def key_pressed_event(self, event: kiln.KeyEvent):
         self.last_key = event
         self.mods = event.modifiers
@@ -916,6 +1121,12 @@ class Showcase(kiln.App):
             kiln.set_fullscreen(False)
         elif key == ord("r"):
             kiln.reset_elapsed_time_counter()
+        elif key == ord("n"):
+            self.filter_index = (self.filter_index + 1) % len(FILTERS)
+        elif key == ord("e"):
+            self.wrap_index = (self.wrap_index + 1) % len(WRAPS)
+        elif key == ord("s"):
+            self.save_shot = True
 
     def key_released(self, key):
         self.last_released = key
