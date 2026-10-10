@@ -26,12 +26,11 @@ from kiln import _state
 from kiln.color import Color
 from kiln.graphics.pipeline_cache import next_owner_key
 from kiln.graphics.renderer import (
-    _KIND_NAMES,
-    MATERIAL_PRELUDE,
+    _SHADER_DIR,
+    MATERIAL_KINDS,
     MATERIAL_SAMPLER_BINDING,
-    MESH,
     SDF,
-    TEX,
+    SHADER_MACROS,
 )
 
 if TYPE_CHECKING:
@@ -67,8 +66,26 @@ _MATRIX_SIDE = {"mat2": 2, "mat3": 3, "mat4": 4}
 
 _COMMENT = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 _UNIFORM = re.compile(r"\buniform\s+(?:(?:lowp|mediump|highp)\s+)?(\w+)\s+([^;]+);")
-_SHADE = re.compile(r"\bvec4\s+shade\s*\(\s*(?:in\s+)?Material\b")
+_SHADE = re.compile(r"\bvec4\s+shade\s*\(\s*((?:(?:const|in|lowp|mediump|highp)\s+)*)Material\b")
 _VERSION = re.compile(r"^[ \t]*#[ \t]*version\b", re.M)
+_SAMPLER2D = re.compile(r"\bsampler2D\b")
+# The lookups a material may call on its own sampler2D uniforms, and what they
+# become: a pooled texture's pixels sit inside a larger image (material.glsl).
+_REWRITES = {
+    "texture": "kiln_sample",
+    "textureLod": "kiln_sample_lod",
+    "texelFetch": "kiln_fetch",
+    "textureSize": "kiln_texture_size",
+}
+# Every GLSL 3.30 texture lookup (and the pre-1.30 texture2D family). Any one
+# left after the rewrite would read the pooled image, not the texture: refused.
+_LOOKUP = re.compile(
+    r"\b(texture|textureProj|textureLod|textureOffset|texelFetch|texelFetchOffset"
+    r"|textureProjOffset|textureLodOffset|textureProjLod|textureProjLodOffset|textureGrad"
+    r"|textureGradOffset|textureProjGrad|textureProjGradOffset|textureGather"
+    r"|textureGatherOffset|textureGatherOffsets|textureSize|textureQueryLod|textureQueryLevels"
+    r"|texture[123]D\w*)\b(\s*\(\s*(\w+))?"
+)
 # Driver log formats: Apple/AMD "ERROR: 1:5: msg", NVIDIA "1(5) : error C1234: msg",
 # Mesa "1:5(12): error: msg". The first number is the #line source string.
 _LOG_LINE = (
@@ -76,9 +93,8 @@ _LOG_LINE = (
     re.compile(r"^(\d+)\((\d+)\) : error \w*: (.*)$"),
     re.compile(r"^(\d+):(\d+)\(\d+\): error: (.*)$"),
 )
-# #line source strings: 1 is the user's material, 2 Kiln's code after it.
+# The #line source string of the user's material; Kiln's own code is 0.
 _USER_SOURCE = 1
-_AFTER_SOURCE = 2
 
 
 class ShaderError(RuntimeError):
@@ -100,8 +116,37 @@ class ShaderError(RuntimeError):
 
 
 def _strip_comments(source: str) -> str:
-    """Blanks out comments, keeping line breaks so line numbers stay put."""
+    """Blanks out comments, keeping every offset, so line numbers stay put."""
     return _COMMENT.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), source)
+
+
+def _line_of(text: str, offset: int) -> int:
+    return text.count("\n", 0, offset) + 1
+
+
+def _reserved_names() -> list[str]:
+    """The names a material can't declare: those of the shaders it is compiled into.
+
+    Read from the shaders themselves: the uniforms, inputs, outputs and
+    functions of every fragment shader that runs materials (it includes
+    "kiln_material") and of the prelude, and the vertex shaders' uniforms
+    (a program shares one set). Kiln's macros are #undef'd for materials,
+    so they are free. Names starting with ``kiln_`` are Kiln's too.
+    """
+    declared = re.compile(
+        r"^(?:layout\s*\([^)]*\)\s*)?(?:flat\s+)?(?:uniform|in|out)\s+\w+\s+(\w+)", re.M
+    )
+    function = re.compile(r"^(?:struct\s+|\w+\s+)(\w+)\s*[({]", re.M)
+    names = set()
+    for path in sorted(_SHADER_DIR.iterdir()):
+        code = _strip_comments(path.read_text())
+        if path.suffix == ".vert":
+            names.update(re.findall(r"^uniform\s+\w+\s+(\w+)", code, re.M))
+        elif path.suffix == ".glsl" or '#include "kiln_material"' in code:
+            names.update(declared.findall(code))
+            names.update(function.findall(code))
+    names.discard("shade")  # the material's own
+    return sorted(names, key=lambda n: (n.startswith("kiln_"), n.lower()))
 
 
 class _Program:
@@ -111,8 +156,9 @@ class _Program:
 
     Attributes:
         source: The user's code, as given.
-        include: The text Kiln includes as ``"kiln_material"``: the prelude,
-            then the user's code under ``#line 1 1``.
+        include: The text Kiln includes as ``"kiln_shade"``, after ``main()``:
+            ``#undef`` lines for Kiln's macros, then the user's code (comments
+            blanked, lookups rewritten) under ``#line 1 1``.
         uniforms: Declared non-sampler uniforms, name -> (type, array length).
         samplers: Declared sampler2D uniforms, in order: sampler i binds to
             texture unit ``MATERIAL_SAMPLER_BINDING + i``.
@@ -136,15 +182,25 @@ class _Program:
                 "    vec4 shade(Material m) { return m.color; }\n"
                 "with any uniforms or helper functions it needs above it."
             )
+        self._lines = source.splitlines()
         self.uniforms = {}
         self.samplers = []
-        for gltype, names in _UNIFORM.findall(bare):
+        declarations = []  # (start, end) of each uniform declaration in bare
+        for decl in _UNIFORM.finditer(bare):
+            declarations.append(decl.span())
+            gltype, names = decl.groups()
             for declared in names.split(","):
                 m = re.fullmatch(r"\s*(\w+)\s*(?:\[\s*(\d+)\s*\])?\s*", declared)
                 if m is None:
                     continue
                 uname, length = m.group(1), int(m.group(2) or 1)
                 if gltype == "sampler2D":
+                    if m.group(2) is not None:
+                        raise self._refuse(
+                            _line_of(bare, decl.start()),
+                            f"sampler arrays aren't supported; declare one sampler2D per "
+                            f"texture ({uname}0, {uname}1, ...)",
+                        )
                     self.samplers.append(uname)
                 elif gltype.startswith(("sampler", "isampler", "usampler")):
                     raise ShaderError(
@@ -156,29 +212,101 @@ class _Program:
             raise ShaderError(
                 f"{name} declares {len(self.samplers)} textures; at most {_MAX_TEXTURES}"
             )
-        code = _VERSION.sub("// (#version is set by Kiln)", source)
-        for sampler in self.samplers:
-            # texture(s, uv) samples the texture's own pixels (see material.glsl).
-            code = re.sub(
-                rf"\btexture\s*\(\s*{sampler}\s*,",
-                f"kiln_sample({sampler}, kiln_rect_{sampler},",
-                code,
-            )
+        for m in _SAMPLER2D.finditer(bare):
+            if not any(a <= m.start() < b for a, b in declarations):
+                raise self._refuse(
+                    _line_of(bare, m.start()),
+                    "a sampler2D can only be a uniform in a material, not a function "
+                    "parameter or a struct field: Kiln must see which texture each lookup "
+                    "reads. Sample the uniform by name, as texture(photo, uv), and pass "
+                    "the uv (or the colour) to your function instead.",
+                )
+        # The comment-stripped code is compiled: nothing in a comment can match below.
+        code = _VERSION.sub("// (#version is set by Kiln)", bare)
+        # shade(const in Material m) is valid GLSL, but must match the prelude's
+        # declaration, shade(Material m): blank the qualifiers (no-ops for a copy).
+        code = _SHADE.sub(lambda m: m[0].replace(m[1], " " * len(m[1])), code)
+        code = self._rewrite_sampling(code)
         if self.samplers:
             # Declared on the same line as the first sampler, so line numbers stay put.
             rects = "uniform vec4 " + ", ".join(f"kiln_rect_{s}" for s in self.samplers) + ";"
             first = re.search(r"\buniform\s+(?:\w+\s+)?sampler2D\b[^;]*;", code)
             code = code[: first.end()] + " " + rects + code[first.end() :]
-        self.include = (
-            f"{MATERIAL_PRELUDE}\n#line 1 {_USER_SOURCE}\n{code}\n#line 1 {_AFTER_SOURCE}\n"
-        )
-        self._lines = source.splitlines()
+        # The "kiln_shade" include, at the end of each frag: Kiln's macros are
+        # undefined first, so a material may use their names.
+        undefine = "".join(f"#undef {macro}\n" for macro in SHADER_MACROS)
+        self.include = f"\n{undefine}#line 1 {_USER_SOURCE}\n{code}\n"
         self.uniform_names = (
             "kiln_time",
             "kiln_mouse",
             *self.uniforms,
             *(f"kiln_rect_{s}" for s in self.samplers),
         )
+
+    def _refuse(self, line: int, message: str) -> ShaderError:
+        """A ShaderError for a problem Kiln finds itself, on the user's ``line``."""
+        code = self._lines[line - 1].rstrip() if 0 < line <= len(self._lines) else ""
+        return ShaderError(f"{self.name}, line {line}: {message}\n    {line:>4} | {code}", [line])
+
+    def _rewrite_sampling(self, code: str) -> str:
+        """Points the texture lookups on the material's samplers at their textures' pixels.
+
+        ``texture``, ``textureLod``, ``texelFetch`` and ``textureSize`` with
+        one of the declared sampler2Ds as first argument become material.glsl's
+        ``kiln_sample``, ``kiln_sample_lod``, ``kiln_fetch`` and
+        ``kiln_texture_size``, on the same line. Any other lookup would read
+        the pooled image around the texture (or can't be traced to a
+        sampler: a ``#define`` wrapper, another sampler), so it raises.
+
+        Raises:
+            ShaderError: An unsupported lookup, on the user's line.
+        """
+        if self.samplers:
+            names = "|".join(sorted(map(re.escape, self.samplers), key=len, reverse=True))
+            call = re.compile(rf"\b({'|'.join(_REWRITES)})(\s*\(\s*)({names})(\s*,)")
+            code = call.sub(
+                lambda m: f"{_REWRITES[m[1]]}{m[2]}{m[3]}, kiln_rect_{m[3]}{m[4]}", code
+            )
+        m = _LOOKUP.search(code)
+        if m is None:
+            return code
+        line, lookup, argument = _line_of(code, m.start()), m.group(1), m.group(3)
+        lines = code.splitlines()
+        directive = line
+        while directive > 1 and lines[directive - 2].rstrip().endswith("\\"):
+            directive -= 1  # a macro's continuation line
+        supported = "texture(), textureLod(), texelFetch() and textureSize()"
+        if argument in self.samplers:
+            message = (
+                f"{lookup}() isn't supported on a material's textures; only {supported} "
+                f"are. Kiln may store {argument} inside a larger image, and maps only "
+                f"those to its pixels. Fold the offset or gradient into the uv instead: "
+                f"texture({argument}, uv + vec2(dx, dy) / vec2(textureSize({argument}, 0)))."
+            )
+        elif lines[directive - 1].lstrip().startswith("#"):
+            message = (
+                f"{lookup} in a #define: Kiln rewrites each lookup on your sampler2D "
+                f"uniforms to find its texture's pixels, which it can't do through a "
+                f"macro. Write the call out in full, as texture(photo, uv)."
+            )
+        else:
+            message = (
+                f"{lookup}() has to name one of your sampler2D uniforms directly, as "
+                f"texture(photo, uv): Kiln rewrites those to find each texture's pixels "
+                f"({supported} are supported)."
+            )
+        raise self._refuse(line, message)
+
+    def _unclosed_brace(self):
+        """Returns the line of the first ``{`` that is never closed, or None."""
+        opened = []
+        for number, text in enumerate(_strip_comments(self.source).splitlines(), 1):
+            for char in text:
+                if char == "{":
+                    opened.append(number)
+                elif char == "}" and opened:
+                    opened.pop()
+        return opened[0] if opened else None
 
     def _previous_code_line(self, line: int):
         """Returns ``(number, code)`` of the last non-blank, non-comment line before ``line``."""
@@ -197,6 +325,13 @@ class _Program:
             variant: Which of Kiln's shaders the material was compiled into.
         """
         report, lines = [], []
+        unclosed = self._unclosed_brace()
+        if unclosed is not None:
+            # The driver reports the end of the file, often in Kiln's code: say what's wrong.
+            lines.append(unclosed)
+            report.append(f"  line {unclosed}: this '{{' is never closed; a '}}' is missing")
+            report.append(f"    {unclosed:>4} | {self._lines[unclosed - 1].rstrip()}")
+        reserved = None
         for raw in log.splitlines():
             text = raw.strip()
             for pattern in _LOG_LINE:
@@ -210,6 +345,12 @@ class _Program:
                     report.append(f"  line {line}: {message}")
                     if code:
                         report.append(f"    {line:>4} | {code}")
+                    if reserved is None:
+                        reserved = set(_reserved_names())
+                    for clash in re.findall(r"'(\w+)'", message):
+                        if clash in reserved or clash.startswith("kiln_"):
+                            report.append(f"    ({clash} is one of Kiln's names; rename yours)")
+                            break
                     previous = self._previous_code_line(line)
                     if "syntax error" in message and previous is not None:
                         # Drivers flag the token after a missing ';', so show the line before.
@@ -217,17 +358,12 @@ class _Program:
                         if not text.endswith((";", "{", "}", ",", "(")):
                             code = self._lines[number - 1].rstrip()
                             report.append(f"    {number:>4} | {code}   <- missing ';' here?")
-                elif source == _AFTER_SOURCE:
-                    report.append(
-                        f"  in Kiln's own code after your material: {message} (a name your "
-                        "material defines may clash with one of Kiln's; see the Shaders tutorial)"
-                    )
-                else:
-                    report.append(f"  in Kiln's material prelude: {message}")
+                elif unclosed is None:
+                    report.append(f"  in Kiln's own code: {message}")
                 break
         if not report:
             report.append("  " + log.strip().replace("\n", "\n  "))
-        where = "" if variant == _KIND_NAMES[SDF] else f" (when drawing {variant})"
+        where = "" if variant == MATERIAL_KINDS[SDF] else f" (when drawing {variant})"
         return ShaderError(
             f"{self.name} doesn't compile{where}:\n"
             + "\n".join(report)
@@ -366,7 +502,9 @@ class Shader:
 
         Raises:
             ShaderError: The code doesn't compile. The message names your
-                lines. The shader is left unloaded.
+                lines. The shader keeps the material it had, so a live-coding
+                reload can fail without breaking the sketch.
+            RuntimeError: The shader is active (between ``begin`` and ``end``).
             TypeError: ``fragment_src`` is not a str.
         """
         self._load(_Program(fragment_src))
@@ -381,35 +519,44 @@ class Shader:
 
         Raises:
             ShaderError: The code doesn't compile; the message names the
-                file and your lines.
+                file and your lines. The shader keeps the material it had.
+            RuntimeError: The shader is active.
             OSError: The file can't be read.
         """
         path = Path(path)
         self._load(_Program(path.read_text(), name=str(path)))
 
     def _load(self, program: _Program) -> None:
+        r = self._renderer
+        if r is not None and r is _state.renderer and r.current_shader is self:
+            raise RuntimeError(
+                "Shader.load_material(): the shader is active; call end() (or leave its "
+                "with block) before loading another material"
+            )
+        # The new material compiles under a new key before it replaces the old
+        # one, so a material that doesn't compile leaves the working one loaded.
+        key = next_owner_key()
+        state = ShaderState(key, program, {}, {})
+        renderer = _state.renderer if _state.window is not None else None
+        if renderer is not None:
+            _compile_templates(renderer, state)
         self.release()
-        self._units = {}
-        self._program = program
-        self._state = ShaderState(self._key, program, {}, {})
-        if _state.window is not None:
-            self._compile(_state.renderer)
+        self._key, self._program, self._state, self._units = key, program, state, {}
+        self._renderer = renderer
 
     def _compile(self, renderer) -> None:
-        """Compiles the material for every kind of drawing in ``renderer`` (cached).
+        """Compiles the loaded material in ``renderer`` (at ``begin``, in a new window).
 
-        Compiling every kind up front reports errors where the material is
-        loaded, rather than at the first image drawn with it.
+        Raises:
+            ShaderError: It doesn't compile; the shader is left unloaded.
         """
-        self._renderer = renderer
         try:
-            for kind in (SDF, MESH, TEX):
-                renderer.pipelines.template(kind, self._state)
+            _compile_templates(renderer, self._state)
         except ShaderError:
-            renderer.pipelines.release_owner(self)
             self._renderer = None
             self._program = self._state = None
             raise
+        self._renderer = renderer
 
     def is_loaded(self) -> bool:
         """Returns whether a material is loaded. Equivalent to ofShader::isLoaded.
@@ -499,6 +646,8 @@ class Shader:
         """
         state = self._state
         if state.textures:
+            for name, texture in state.textures.items():
+                _check_window(texture, name)
             used.update(state.textures.values())
             if any(
                 getattr(state.textures.get(name), "_slot", None) is not slot
@@ -546,7 +695,8 @@ class Shader:
             RuntimeError: No material is loaded.
             TypeError: A sampler2D (use ``set_uniform_texture``), or float
                 values for an integer uniform.
-            ValueError: The number of values doesn't fit the declared type.
+            ValueError: The number of values doesn't fit the declared type, or
+                an integer is out of its type's 32-bit range.
         """
         program = self._program
         if program is None:
@@ -580,7 +730,9 @@ class Shader:
 
         ``texture(name, uv)`` in the material then samples it with uv 0-1
         across its pixels, top-left first (clamped at the edges), whatever
-        Kiln stores around them. Accepts a Texture or anything with
+        Kiln stores around them; ``textureLod``, ``texelFetch`` (texel (0, 0)
+        at the top-left, clamped) and ``textureSize`` see only its pixels too.
+        Other lookups raise ShaderError at load. Accepts a Texture or anything with
         ``get_texture()``, such as an Image (or an Fbo). Kiln gives each
         sampler its own texture unit, so ``unit`` is optional; when given
         (oF code), it only has to differ between samplers. Changing or
@@ -594,6 +746,8 @@ class Shader:
 
         Raises:
             RuntimeError: No material is loaded.
+            RuntimeError: ``texture`` belongs to a window that has closed (drawing
+                with a texture bound before its window closed raises too).
             TypeError: ``name`` isn't a sampler2D, or ``texture`` isn't a texture.
             ValueError: ``unit`` is out of range or another sampler's.
         """
@@ -608,6 +762,7 @@ class Shader:
                 + (f", {name} is a {program.uniforms[name][0]}" if name in program.uniforms else "")
             )
         tex = _as_texture(texture)
+        _check_window(tex, name)
         if unit is not None:
             unit = int(unit)
             if not 0 <= unit < _MAX_TEXTURES:
@@ -649,6 +804,32 @@ class Shader:
                     values = [bool(v) for v in values]
                 return values[0] if len(values) == 1 else tuple(values)
         raise KeyError(name)
+
+
+def _compile_templates(renderer, state: ShaderState) -> None:
+    """Compiles ``state``'s material for every kind in MATERIAL_KINDS (cached).
+
+    Compiling every kind up front reports errors where the material is
+    loaded, rather than at the first image drawn with it.
+
+    Raises:
+        ShaderError: It doesn't compile; nothing of it stays cached.
+    """
+    try:
+        for kind in MATERIAL_KINDS:
+            renderer.pipelines.template(kind, state)
+    except ShaderError:
+        renderer.pipelines.release_owner(state)
+        raise
+
+
+def _check_window(texture, name: str) -> None:
+    """Raises if ``texture`` lives in a window that has closed, as Texture.draw does."""
+    if texture._slot is not None and texture._renderer is not _state.renderer:
+        raise RuntimeError(
+            f"Shader: the texture bound to {name!r} belongs to a window that has closed; "
+            "create textures in App.setup and bind them again"
+        )
 
 
 def _is_texture(value) -> bool:
@@ -708,5 +889,11 @@ def _pack(name: str, declared: tuple, values: tuple) -> bytes:
                 )
         if fmt == "I" and np.any(flat < 0):
             raise ValueError(f"Shader.set_uniform({name!r}): {name} is a {gltype}; negative values")
+        low, high = (-(2**31), 2**31 - 1) if fmt == "i" else (0, 2**32 - 1)
+        if np.any(flat < low) or np.any(flat > high):
+            raise ValueError(
+                f"Shader.set_uniform({name!r}): {name} is a {gltype}, {low} to {high}; "
+                f"got {flat.tolist()}"
+            )
         return flat.astype("<i4" if fmt == "i" else "<u4").tobytes()
     return flat.astype("<f4").tobytes()

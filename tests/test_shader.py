@@ -326,6 +326,15 @@ def test_bad_uniform_values_raise_clear_errors():
             s.set_uniform("f", "red")
         with pytest.raises(ValueError, match="negative"):
             s.set_uniform("u1", -1)
+        # Out of 32 bits: an error, not a silent wrap (2**40 would be stored as 0).
+        with pytest.raises(ValueError, match=r"i1 is a int, -2147483648 to 2147483647"):
+            s.set_uniform("i1", 2**40)
+        with pytest.raises(ValueError, match="2147483647"):
+            s.set_uniform("i2", 1, np.int64(2**31))
+        with pytest.raises(ValueError, match="u1 is a uint, 0 to 4294967295"):
+            s.set_uniform("u1", 2**32)
+        s.set_uniform("u1", 2**32 - 1)
+        s.set_uniform("i1", -(2**31))
         with pytest.raises(KeyError):
             s["never_set"]  # noqa: B018
         with warnings.catch_warnings(record=True) as caught:
@@ -720,3 +729,270 @@ def test_a_texture_dropped_from_the_pool_releases_the_material_pipelines_that_bi
 
     _, app = render(draw, setup, size=(8, 8))
     assert app.left == []
+
+
+# --- Coverage after shade() on every kind ------------------------------------------------
+
+OPAQUE = "vec4 shade(Material m) { return vec4(1.0); }"
+
+
+def _rotated_mesh(app):
+    kiln.push_matrix()
+    kiln.translate(32, 32)
+    kiln.rotate_deg(17)
+    kiln.begin_shape()
+    kiln.vertices([(-20, -20), (20, -20), (20, 20), (-20, 20)])
+    kiln.end_shape()
+    kiln.pop_matrix()
+
+
+def _rotated_texture(app):
+    kiln.push_matrix()
+    kiln.translate(32, 32)
+    kiln.rotate_deg(17)
+    app.white.draw(-20, -20, 40, 40)
+    kiln.pop_matrix()
+
+
+@pytest.mark.parametrize("pixel_ratio", [1, 2])
+@pytest.mark.parametrize("shape", [_rotated_mesh, _rotated_texture], ids=["mesh", "texture"])
+def test_an_opaque_material_keeps_the_anti_aliased_edge_of_meshes_and_images(shape, pixel_ratio):
+    def setup(app, material=None):
+        app.white = kiln.Texture()
+        app.white.load_data(np.full((8, 8, 4), 255, np.uint8))
+        if material:
+            app.shader = kiln.Shader(material)
+
+    def shaded(app):
+        with app.shader:
+            shape(app)
+
+    plain, _ = render(shape, setup, pixel_ratio=pixel_ratio)
+    opaque, _ = render(shaded, lambda app: setup(app, OPAQUE), pixel_ratio=pixel_ratio)
+    edge = (plain[..., 0] > 10) & (plain[..., 0] < 245)
+    assert edge.sum() >= 40, "the rotated edge has intermediate coverage"
+    # Coverage multiplies shade()'s result: vec4(1) gives exactly the built-in ramp.
+    assert np.abs(opaque.astype(int) - plain.astype(int)).max() <= 1
+
+
+# --- Texture lookups in a material ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("texture(photo, vec2(0.9))", (255, 255, 0)),
+        ("texture(photo, vec2(0.9), 0.0)", (255, 255, 0)),  # with a bias
+        ("textureLod(photo, vec2(0.9), 0.0)", (255, 255, 0)),
+        ("textureLod(photo, vec2(0.1, 0.9), 2.0)", (0, 0, 255)),
+        ("texelFetch(photo, ivec2(1, 0), 0)", (0, 255, 0)),
+        ("texelFetch(photo, ivec2(0, 1), 0)", (0, 0, 255)),
+        ("texelFetch(photo, ivec2(5, -3), 0)", (0, 255, 0)),  # clamped to the texture
+        ("vec4(vec2(textureSize(photo, 0)) / 4.0, 0.0, 1.0)", (128, 128, 0)),  # 2x2
+        ("texture(photo, texture(photo, vec2(0.1)).rg * 0.0 + vec2(0.9))", (255, 255, 0)),
+        ("texture (  photo ,vec2(0.9))", (255, 255, 0)),
+        ("SAMPLE(vec2(0.1))", (255, 0, 0)),  # a macro that names the sampler is fine
+    ],
+)
+def test_texture_lookups_on_a_material_sampler_read_its_own_pixels(expression, expected):
+    # QUAD is 2x2, so it sits in the corner of a larger pooled image; every
+    # supported lookup must see only its pixels, in uv order (top-left first).
+    material = (
+        "uniform sampler2D photo;\n"
+        "#define SAMPLE(uv) texture(photo, uv)\n"
+        f"vec4 shade(Material m) {{ return {expression}; }}\n"
+    )
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.texture = kiln.Texture()
+        app.texture.load_data(QUAD)
+        app.shader["photo"] = app.texture
+
+    def draw(app):
+        with app.shader:
+            kiln.draw_rectangle(0, 0, 8, 8)
+
+    pixels, app = render(draw, setup, size=(8, 8))
+    assert app.texture._slot.image.size[0] > 2, "the texture shares a larger image"
+    assert np.abs(pixels[4, 4, :3].astype(int) - expected).max() <= 1
+
+
+def test_an_unbound_sampler_reads_transparent_black():
+    material = """
+    uniform sampler2D photo;
+    vec4 shade(Material m) {
+        vec4 t = texture(photo, m.uv);
+        return vec4(vec3(0.25) + t.rgb, 1.0 - t.a);
+    }
+    """
+
+    def setup(app):
+        # Whatever the renderer's other stand-in images hold (uninitialised GPU
+        # memory reads differently from run to run), an unbound sampler reads 0.
+        _state.renderer._placeholder.write(bytes([60, 60, 60, 255]))
+        app.shader = kiln.Shader(material)
+
+    def draw(app):
+        with app.shader:
+            kiln.draw_rectangle(0, 0, 8, 8)
+
+    pixels, _ = render(draw, setup)
+    assert np.array_equal(pixels[4, 4], [64, 64, 64, 255])
+
+
+def test_a_texture_from_a_closed_window_raises_in_a_material():
+    shader = kiln.Shader(SAMPLE)
+    old = {}
+
+    def first(app):
+        old["texture"] = kiln.Texture()
+        old["texture"].load_data(QUAD)
+        shader["photo"] = old["texture"]
+
+    def draw_with_it(app):
+        with shader:
+            kiln.draw_rectangle(0, 0, 8, 8)
+
+    render(draw_with_it, first, size=(8, 8))
+    errors = []
+
+    def second(app):
+        # A new texture would take the dead one's GL name: it must not be sampled instead.
+        app.live = kiln.Texture()
+        app.live.load_data(np.full((2, 2, 4), (0, 255, 255, 255), np.uint8))
+        with pytest.raises(RuntimeError, match="belongs to a window that has closed"):
+            shader.set_uniform_texture("photo", old["texture"])
+
+    def draw_again(app):
+        try:
+            with shader:
+                kiln.draw_rectangle(0, 0, 8, 8)
+        except RuntimeError as error:
+            errors.append(str(error))
+
+    render(draw_again, second, size=(8, 8))
+    assert errors and "'photo' belongs to a window that has closed" in errors[0]
+
+
+# --- The material's code stays its own -----------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        "#define a 1.0",
+        "#define c 2.0",
+        "#define d 0.0",
+        "#define g vec2(0.0)",
+        "#define x 1.0",
+        "#define p vec2(1.0)",
+        "#define uv vec2(0.0)",
+        "#define coverage 1.0",
+        "#define texel 1.0",
+        "#define threshold 1.0",
+        "#define kind 0",
+        "#define len 1.0",
+        "float KIND_CIRCLE = 1.0;",  # Kiln's own macros are undefined for materials
+        "float RECORDS_PER_ROW = 1.0;",
+        "float side(vec2 a, vec2 b, vec2 c) { return 0.0; }",  # an overload is fine
+    ],
+)
+def test_a_materials_defines_and_names_dont_reach_kilns_code(declaration):
+    material = declaration + "\nvec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }\n"
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.texture = kiln.Texture()
+        app.texture.load_data(QUAD)
+
+    def draw(app):
+        with app.shader:
+            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.draw_line(8, 4.5, 16, 4.5)
+            kiln.begin_shape()
+            kiln.vertices([(16, 0), (24, 0), (24, 8), (16, 8)])
+            kiln.end_shape()
+            app.texture.draw(24, 0, 8, 8)
+
+    pixels, _ = render(draw, setup, size=(32, 8))
+    for x in (4, 12, 20, 28):
+        assert np.array_equal(pixels[4, x, :3], [255, 0, 0]), x
+
+
+def test_a_commented_out_sampler_line_doesnt_hide_the_real_one():
+    for comment in ("// uniform sampler2D old;\n", "/* uniform sampler2D old; */ "):
+        material = comment + SAMPLE
+
+        def setup(app, material=material):
+            app.shader = kiln.Shader(material)
+            app.texture = kiln.Texture()
+            app.texture.load_data(QUAD)
+            app.shader["photo"] = app.texture
+
+        def draw(app):
+            with app.shader:
+                kiln.draw_rectangle(0, 0, 8, 8)
+
+        pixels, _ = render(draw, setup, size=(8, 8))
+        assert np.array_equal(pixels[0, 0, :3], [255, 0, 0]), comment
+
+
+def test_shade_may_take_a_const_material():
+    def draw(app):
+        with app.shader:
+            kiln.draw_rectangle(0, 0, 8, 8)
+
+    for signature in ("const Material m", "const in Material m", "in Material m"):
+        material = f"vec4 shade({signature}) {{ return vec4(0.0, 1.0, 0.0, 1.0); }}"
+        pixels, _ = render(draw, lambda app, s=material: setattr(app, "shader", kiln.Shader(s)))
+        assert np.array_equal(pixels[4, 4, :3], [0, 255, 0]), signature
+
+
+def test_errors_on_kilns_names_and_missing_braces_point_at_the_users_line():
+    errors = {}
+    sources = {
+        "side": "vec2 side(vec2 p) { return p; }\nvec4 shade(Material m) { return m.color; }\n",
+        "out_color": "vec4 out_color;\nvec4 shade(Material m) { return m.color; }\n",
+        "brace": "float f(float x) { return x; }\nvec4 shade(Material m) {\n  return m.color;\n",
+    }
+
+    def setup(app):
+        for name, source in sources.items():
+            with pytest.raises(kiln.ShaderError) as caught:
+                kiln.Shader(source)
+            errors[name] = caught.value
+
+    render(lambda app: None, setup)
+    for name in ("side", "out_color"):
+        assert errors[name].lines == [1]
+        assert f"({name} is one of Kiln's names; rename yours)" in str(errors[name])
+    brace = errors["brace"]
+    assert brace.lines[0] == 2
+    assert "line 2: this '{' is never closed; a '}' is missing" in str(brace)
+    assert "Kiln's own code" not in str(brace)
+
+
+# --- Reloading ---------------------------------------------------------------------------------
+
+
+def test_a_failed_reload_keeps_the_working_material():
+    red = "vec4 shade(Material m) { return vec4(1.0, 0.0, 0.0, 1.0); }"
+    broken = "vec4 shade(Material m) { return vec4(nope); }"
+
+    def draw(app):
+        with pytest.raises(kiln.ShaderError, match="nope"):
+            app.shader.load_material(broken)
+        assert app.shader.is_loaded()
+        with app.shader:
+            kiln.draw_rectangle(0, 0, 8, 8)
+            # Loading while active would silently end the shader: it raises instead.
+            with pytest.raises(RuntimeError, match="the shader is active"):
+                app.shader.load_material(red)
+            kiln.draw_rectangle(8, 0, 8, 8)  # still drawn with the material
+        app.templates = len(app.renderer.pipelines._templates)
+
+    pixels, app = render(draw, lambda app: setattr(app, "shader", kiln.Shader(red)), size=(16, 8))
+    assert np.array_equal(pixels[4, 4, :3], [255, 0, 0])
+    assert np.array_equal(pixels[4, 12, :3], [255, 0, 0])
+    assert app.templates == 3  # the material's, one per kind; nothing of the broken one

@@ -126,9 +126,13 @@ includes ``shaders/material.glsl`` as ``"kiln_material"`` and passes the
 colour it computed (straight alpha) through ``kiln_shade(color, uv)``, which
 fills a ``Material`` and calls ``vec4 shade(Material m)``. Coverage is applied
 to shade()'s result afterwards, premultiplied, with the DISABLED rule, so a
-material keeps every shape's anti-aliased edge. The built-in shade() returns
-``m.color``, which the compiler folds away. A ``Shader`` (shader.py) appends
-its user code to the prelude instead, and its segments carry a
+material keeps every shape's anti-aliased edge. ``shade()`` itself is the
+``"kiln_shade"`` include, at the very end of each frag, after ``main()`` (the
+prelude forward-declares it). The built-in shade() returns ``m.color``, which
+the compiler folds away. A ``Shader`` (shader.py) puts its user code there
+instead, so nothing the user defines (a ``#define`` above all) reaches Kiln's
+code. ``MATERIAL_KINDS`` lists the batches that run materials; every one of
+them must include both. A Shader's segments carry a
 ``ShaderState``, an immutable snapshot of its uniform values and bound
 textures: changing a uniform between draws starts a new segment, as oF's
 immediate-mode ``setUniform`` would. A state's cache key is the shader's
@@ -183,7 +187,10 @@ SDF = 1
 MESH = 2  # custom-shape triangles, counted in vertices
 TEX = 3  # textured quads, records in the SDF instance array
 _OPAQUE = 4  # the clear_alpha pass (not a batch: never in a segment)
-_KIND_NAMES = {SDF: "shapes", MESH: "custom shapes", TEX: "images and textures"}
+# The batches that run materials (see "Materials"), and how ShaderError names
+# them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
+# and Shader compiles a material for every kind listed here when it loads.
+MATERIAL_KINDS = {SDF: "shapes", MESH: "custom shapes", TEX: "images and textures"}
 
 # The stroke_w value that marks a filled shape.
 STROKE_FILL = -1.0
@@ -221,6 +228,8 @@ _SHADER_DIR = Path(__file__).parent / "shaders"
 MATERIAL_PRELUDE = (_SHADER_DIR / "material.glsl").read_text()
 BUILTIN_SHADE = "\nvec4 shade(Material m) {\n    return m.color;\n}\n"
 MATERIAL_SAMPLER_BINDING = 2
+# The macros Kiln's shaders define ("kiln_kinds"); a material's code #undefs them.
+SHADER_MACROS = {**{k: int(v) for k, v in _KINDS.items()}, "RECORDS_PER_ROW": RECORDS_PER_ROW}
 
 # The render target grows in steps of this many pixels per side, and shrinks
 # after this many frames at under half its area (see Renderer2D.resize).
@@ -372,6 +381,7 @@ class TexturePool:
     def _nbytes(slot: TextureSlot) -> int:
         return slot.size[0] * slot.size[1] * _BYTES_PER_PIXEL[slot.format]
 
+
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
 # opaque background. At k = 1 every mode equals openFrameworks' blend settings.
@@ -512,12 +522,10 @@ class Renderer2D:
         # Each batch's current length in its own units, for segment first/count.
         self._batch_len = {SDF: self._sdf_len, MESH: self._mesh_len, TEX: self._sdf_len}
         self._includes = {
-            "kiln_kinds": "\n".join(
-                [f"#define {k} {int(v)}" for k, v in _KINDS.items()]
-                + [f"#define RECORDS_PER_ROW {RECORDS_PER_ROW}"]
-            ),
+            "kiln_kinds": "\n".join(f"#define {k} {v}" for k, v in SHADER_MACROS.items()),
+            "kiln_material": MATERIAL_PRELUDE,
             # The built-in material (see "Materials"); a Shader replaces it.
-            "kiln_material": MATERIAL_PRELUDE + BUILTIN_SHADE,
+            "kiln_shade": BUILTIN_SHADE,
         }
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
         self._sdf_frag = (_SHADER_DIR / "sdf.frag").read_text()
@@ -535,6 +543,8 @@ class Renderer2D:
         self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
         # Permanent stand-ins that the pipeline templates are built against.
         self._placeholder = ctx.image((1, 1), "rgba8unorm")
+        # What a material's unbound sampler2D reads: transparent black.
+        self._blank = ctx.image((1, 1), "rgba8unorm", bytes(4))
         self._placeholder_buffer = ctx.buffer(size=FLOATS_PER_MESH_VERTEX * 4)
         # Every pipeline is built on its first use and kept across frames.
         self.pipelines = PipelineCache(ctx)
@@ -765,7 +775,7 @@ class Renderer2D:
         if state is None:
             return self.ctx.pipeline(**kwargs)
         program = state.program
-        kwargs["includes"] = {**self._includes, "kiln_material": program.include}
+        kwargs["includes"] = {**self._includes, "kiln_shade": program.include}
         layout, resources = kwargs.get("layout", []), kwargs.get("resources", [])
         # Every uniform the pipelines may set, and every texture. Those the
         # compiler removed (unused) raise KeyError or ValueError: drop them and retry.
@@ -790,7 +800,7 @@ class Renderer2D:
             except ValueError as error:
                 name = re.search(r'Cannot set layout binding for "([^"]+)"', str(error))
                 if name is None or name.group(1) not in samplers:
-                    raise program.error(str(error), _KIND_NAMES[kind]) from None
+                    raise program.error(str(error), MATERIAL_KINDS[kind]) from None
                 del samplers[name.group(1)]
         program.active[kind] = (frozenset(candidates), frozenset(samplers))
         return pipeline
@@ -814,7 +824,7 @@ class Renderer2D:
                 continue  # unused by this kind's compiled program
             sampler = {"type": "sampler", "binding": MATERIAL_SAMPLER_BINDING + i}
             if slot is None:
-                sampler["image"] = self._placeholder
+                sampler["image"] = self._blank
             else:
                 sampler.update(image=slot.image, **slot.sampler)
             samplers.append(sampler)

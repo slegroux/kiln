@@ -16,7 +16,7 @@ flat in vec4 v_color;
 
 layout (location = 0) out vec4 out_color;
 
-// --- material hook (item 4): struct Material and shade(), built in or the user's ---
+// --- material hook (item 4): struct Material and kiln_shade(); shade() is at the end ---
 #include "kiln_material"
 // --- end material hook ---
 
@@ -41,3 +41,7 @@ void main() {
     float a = c.a * coverage;
     out_color = vec4(c.rgb * a, a);
 }
+
+// --- material hook (item 4): shade(), built in or the user's. It comes after main(), so
+// nothing in the material (its #defines, say) can change Kiln's code above. ---
+#include "kiln_shade"
