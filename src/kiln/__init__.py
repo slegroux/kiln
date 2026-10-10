@@ -84,7 +84,9 @@ from kiln.graphics import (
     vertex,
     vertices,
 )
+from kiln.graphics.image import Image
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
+from kiln.graphics.texture import Texture, TextureFormat
 from kiln.math import (
     clamp,
     deg_to_rad,
@@ -129,6 +131,7 @@ __all__ = [
     "BlendMode",
     "Color",
     "DragInfo",
+    "Image",
     "Key",
     "KeyEvent",
     "MouseButton",
@@ -136,6 +139,8 @@ __all__ = [
     "PolyWindingMode",
     "RectMode",
     "Style",
+    "Texture",
+    "TextureFormat",
     "background",
     "begin_shape",
     "bezier_vertex",

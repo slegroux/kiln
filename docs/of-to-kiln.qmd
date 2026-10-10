@@ -331,6 +331,30 @@ Kiln name in full; it is generated from the docstrings.
 | `ofIsPow2` | `kiln.is_power_of_two` | |
 | `ofNextPow2` | `kiln.next_pow2` | |
 
+### Images and textures
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofImage` | `kiln.Image` | Keeps its pixels in memory and draws through a `Texture`. Reads any file Pillow reads. |
+| `ofImage::load` | `kiln.Image.load` | Returns False and warns when the file can't be read, as oF does. `kiln.Image(path)` loads too. |
+| `ofImage::draw` | `kiln.Image.draw` | `draw(x, y, w=None, h=None)`. Tinted by `set_color`, and placed by `RectMode` and the anchor, as in oF. |
+| `ofImage::getWidth`, `ofImage::getHeight` | `kiln.Image.width`, `kiln.Image.height` | Properties. |
+| `ofImage::getTexture` | `kiln.Image.get_texture` | |
+| `ofImage::isAllocated` | `kiln.Image.is_allocated` | |
+| `ofImage::setAnchorPercent` | `kiln.Image.set_anchor_percent` | |
+| `ofImage::setAnchorPoint` | `kiln.Image.set_anchor_point` | |
+| `ofImage::resetAnchor` | `kiln.Image.reset_anchor` | |
+| `ofTexture` | `kiln.Texture` | `Texture(width, height, format)` allocates right away. `getWidth` and `getHeight` are the `width` and `height` attributes. |
+| `ofTexture::allocate` | `kiln.Texture.allocate` | |
+| `ofTexture::loadData` | `kiln.Texture.load_data` | Takes a numpy array, (h, w) or (h, w, 1-4), uint8 or float, top row first. |
+| `ofTexture::draw` | `kiln.Texture.draw` | One draw call for any number of consecutive draws of one texture. |
+| `ofTexture::clear` | `kiln.Texture.release` | Also happens when the texture is garbage collected. |
+| `ofTexture::isAllocated` | `kiln.Texture.is_allocated` | |
+| `ofTexture::setAnchorPercent` | `kiln.Texture.set_anchor_percent` | |
+| `ofTexture::setAnchorPoint` | `kiln.Texture.set_anchor_point` | |
+| `ofTexture::resetAnchor` | `kiln.Texture.reset_anchor` | |
+| `GL_RGBA8`, `GL_RGBA16F`, `GL_RGBA32F` | `kiln.TextureFormat` | `RGBA8`, `RGBA16F`, `RGBA32F`, with the GL values. |
+
 ### Kiln-only names
 
 These have no oF counterpart.

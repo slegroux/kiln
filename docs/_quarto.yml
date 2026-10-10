@@ -21,6 +21,8 @@ website:
             href: tutorials/index.qmd
           - text: Shapes
             href: tutorials/shapes.qmd
+          - text: Images
+            href: tutorials/images.qmd
           - text: Color
             href: tutorials/color.qmd
           - text: Transforms
@@ -232,3 +234,9 @@ quartodoc:
         - draw_curve
         - set_poly_mode
         - PolyWindingMode
+    - title: Images and textures
+      desc: Loading, drawing and tinting pictures.
+      contents:
+        - Image
+        - Texture
+        - TextureFormat

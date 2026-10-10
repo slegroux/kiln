@@ -148,5 +148,10 @@ website:
       - reference/set_poly_mode.qmd
       - reference/PolyWindingMode.qmd
       section: Custom shapes
+    - contents:
+      - reference/Image.qmd
+      - reference/Texture.qmd
+      - reference/TextureFormat.qmd
+      section: Images and textures
     id: reference
   - id: dummy-sidebar
