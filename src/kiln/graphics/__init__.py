@@ -13,7 +13,7 @@ import numpy as np
 from kiln import _state
 from kiln.color import Color
 from kiln.graphics import matrix as _m
-from kiln.graphics.bulk import draw_circles, draw_ellipses, draw_lines, draw_rectangles  # noqa: F401
+from kiln.graphics.bulk import draw_circles, draw_ellipses, draw_lines, draw_rectangles
 from kiln.graphics.renderer import (
     KIND_CIRCLE,
     KIND_ELLIPSE,
@@ -921,6 +921,10 @@ __all__ = [
     "draw_bitmap_string",
     "draw_bitmap_string_highlight",
     "draw_circle",
+    "draw_circles",
+    "draw_ellipses",
+    "draw_lines",
+    "draw_rectangles",
     "draw_ellipse",
     "draw_line",
     "draw_rect_rounded",
