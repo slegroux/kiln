@@ -757,8 +757,25 @@ def _rotated_texture(app):
     kiln.pop_matrix()
 
 
+def _rotated_textured_mesh(app):
+    kiln.push_matrix()
+    kiln.translate(32, 32)
+    kiln.rotate_deg(17)
+    with app.white:
+        kiln.Mesh(
+            vertices=[(-20, -20), (20, -20), (20, 20), (-20, 20)],
+            tex_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
+            indices=[0, 1, 2, 0, 2, 3],
+        ).draw()
+    kiln.pop_matrix()
+
+
 @pytest.mark.parametrize("pixel_ratio", [1, 2])
-@pytest.mark.parametrize("shape", [_rotated_mesh, _rotated_texture], ids=["mesh", "texture"])
+@pytest.mark.parametrize(
+    "shape",
+    [_rotated_mesh, _rotated_texture, _rotated_textured_mesh],
+    ids=["mesh", "texture", "textured-mesh"],
+)
 def test_an_opaque_material_keeps_the_anti_aliased_edge_of_meshes_and_images(shape, pixel_ratio):
     def setup(app, material=None):
         app.white = kiln.Texture()
@@ -773,7 +790,9 @@ def test_an_opaque_material_keeps_the_anti_aliased_edge_of_meshes_and_images(sha
     plain, _ = render(shape, setup, pixel_ratio=pixel_ratio)
     opaque, _ = render(shaded, lambda app: setup(app, OPAQUE), pixel_ratio=pixel_ratio)
     edge = (plain[..., 0] > 10) & (plain[..., 0] < 245)
-    assert edge.sum() >= 40, "the rotated edge has intermediate coverage"
+    if shape is not _rotated_textured_mesh:  # Mesh triangles are not anti-aliased
+        assert edge.sum() >= 40, "the rotated edge has intermediate coverage"
+    assert (plain[..., 0] >= 250).sum() >= 1000, "the shape is drawn"
     # Coverage multiplies shade()'s result: vec4(1) gives exactly the built-in ramp.
     assert np.abs(opaque.astype(int) - plain.astype(int)).max() <= 1
 
@@ -917,9 +936,15 @@ def test_a_materials_defines_and_names_dont_reach_kilns_code(declaration):
             kiln.vertices([(16, 0), (24, 0), (24, 8), (16, 8)])
             kiln.end_shape()
             app.texture.draw(24, 0, 8, 8)
+            with app.texture:
+                kiln.Mesh(
+                    vertices=[(32, 0), (40, 0), (40, 8), (32, 8)],
+                    tex_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
+                    indices=[0, 1, 2, 0, 2, 3],
+                ).draw()
 
-    pixels, _ = render(draw, setup, size=(32, 8))
-    for x in (4, 12, 20, 28):
+    pixels, _ = render(draw, setup, size=(40, 8))
+    for x in (4, 12, 20, 28, 36):
         assert np.array_equal(pixels[4, x, :3], [255, 0, 0]), x
 
 
@@ -999,3 +1024,244 @@ def test_a_failed_reload_keeps_the_working_material():
     assert np.array_equal(pixels[4, 4, :3], [255, 0, 0])
     assert np.array_equal(pixels[4, 12, :3], [255, 0, 0])
     assert app.templates == len(MATERIAL_KINDS)  # the material's; nothing of the broken one
+
+
+# --- Materials with meshes, wrap modes, mipmaps and Fbos (item 4 integration) ------------
+
+UV = "vec4 shade(Material m) { return vec4(m.uv, 0.0, 1.0); }"
+
+
+def _quad_mesh(x, y, w, h, uv=((0, 0), (1, 0), (1, 1), (0, 1))):
+    return kiln.Mesh(
+        vertices=[(x, y), (x + w, y), (x + w, y + h), (x, y + h)],
+        tex_coords=uv,
+        indices=[0, 1, 2, 0, 2, 3],
+    )
+
+
+def test_a_material_on_a_textured_mesh_sees_its_texel_tint_and_uv():
+    material = """
+    uniform int mode;
+    vec4 shade(Material m) {
+        return mode == 0 ? vec4(m.uv, 0.0, 1.0) : vec4(m.color.gbr, m.color.a);
+    }
+    """
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.texture = kiln.Texture()
+        app.texture.load_data(QUAD)  # 2x2, inside a larger pooled image
+        app.mesh = _quad_mesh(0, 0, 40, 40)
+        app.small = _quad_mesh(44, 0, 20, 20)
+
+    def draw(app):
+        kiln.set_color(255)
+        with app.shader, app.texture:
+            app.shader["mode"] = 0
+            app.mesh.draw()
+            app.shader["mode"] = 1
+            app.small.draw()
+
+    pixels, _ = render(draw, setup)
+    assert np.allclose(pixels[0, 0, :2] / 255, 0.0125, atol=0.01)
+    assert np.allclose(pixels[39, 39, :2] / 255, 0.9875, atol=0.01)
+    assert np.allclose(pixels[20, 10, :2] / 255, (10.5 / 40, 20.5 / 40), atol=0.01)
+    # mode 1 swizzles the texel: the top-left red (255, 0, 0) becomes (0, 0, 255).
+    assert np.array_equal(pixels[2, 46, :3], [0, 0, 255])
+
+
+def test_a_repeat_texture_tiles_inside_a_material():
+    material = """
+    uniform sampler2D photo;
+    uniform vec2 at;
+    vec4 shade(Material m) { return texture(photo, at); }
+    """
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.texture = kiln.Texture()
+        app.texture.load_data(np.repeat(np.repeat(QUAD, 4, 0), 4, 1))  # 8x8, four colours
+        app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        app.texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
+        app.shader["photo"] = app.texture
+
+    def draw(app):
+        with app.shader:
+            app.shader["at"] = (1.25, 1.25)
+            kiln.draw_rectangle(0, 0, 8, 8)
+            app.shader["at"] = (0.25, 0.25)
+            kiln.draw_rectangle(8, 0, 8, 8)
+            app.shader["at"] = (1.75, 0.25)
+            kiln.draw_rectangle(16, 0, 8, 8)
+
+    pixels, _ = render(draw, setup, size=(24, 8))
+    assert tuple(pixels[4, 4]) == tuple(pixels[4, 12]) == (255, 0, 0, 255)
+    assert tuple(pixels[4, 20]) == (0, 255, 0, 255)  # 1.75 tiles to 0.75: top-right
+
+
+def test_material_uv_runs_top_left_first_on_wrapped_and_fbo_textures():
+    def setup(app):
+        app.shader = kiln.Shader(UV)
+        app.wrapped = kiln.Texture()
+        app.wrapped.set_texture_wrap(kiln.TextureWrap.REPEAT)
+        app.wrapped.load_data(QUAD)
+        app.fbo = kiln.Fbo(2, 2)
+
+    def draw(app):
+        kiln.set_color(255)
+        with app.shader:
+            app.wrapped.draw(0, 0, 40, 40)
+            app.fbo.draw(44, 0, 20, 20)
+            with app.fbo.get_texture():
+                _quad_mesh(0, 44, 20, 20).draw()
+
+    pixels, _ = render(draw, setup)
+    for (y, x), (u, v) in {
+        (0, 0): (0.0125, 0.0125),
+        (39, 39): (0.9875, 0.9875),
+        (1, 45): (0.075, 0.075),
+        (18, 62): (0.925, 0.925),
+        (45, 1): (0.075, 0.075),
+        (62, 18): (0.925, 0.925),
+    }.items():
+        assert np.allclose(pixels[y, x, :2] / 255, (u, v), atol=0.012), (y, x)
+
+
+def test_texture_lod_reads_a_mipmapped_images_level_one():
+    # 4x4: each 2x2 block is one colour, so level 1 is one texel per block.
+    image = np.repeat(np.repeat(QUAD, 2, 0), 2, 1).copy()
+    image[0, 0] = (255, 255, 255, 255)  # level 0's top-left texel differs from its block
+    material = """
+    uniform sampler2D photo;
+    uniform float lod;
+    vec4 shade(Material m) { return textureLod(photo, vec2(0.125), lod); }
+    """
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.texture = kiln.Texture()
+        app.texture.load_data(image)
+        app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST_MIPMAP_NEAREST)
+        app.shader["photo"] = app.texture
+
+    def draw(app):
+        with app.shader:
+            app.shader["lod"] = 0.0
+            kiln.draw_rectangle(0, 0, 8, 8)
+            app.shader["lod"] = 1.0
+            kiln.draw_rectangle(8, 0, 8, 8)
+
+    pixels, _ = render(draw, setup, size=(16, 8))
+    assert tuple(pixels[4, 4, :3]) == (255, 255, 255)  # level 0: the white texel
+    # level 1 averages the top-left 2x2 block: three reds and the white.
+    assert np.abs(pixels[4, 12, :3].astype(int) - (255, 64, 64)).max() <= 2
+
+
+def test_a_material_inside_an_fbo_has_the_fbos_position_and_resolution_at_pixel_ratio_2():
+    material = """
+    uniform int which;
+    vec4 shade(Material m) {
+        return which == 0 ? vec4(m.position / 255.0, 0.0, 1.0)
+                          : vec4(m.resolution / 255.0, 0.0, 1.0);
+    }
+    """
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.fbo = kiln.Fbo(100, 60)
+        app.texture = kiln.Texture()
+        app.texture.load_data(np.full((2, 2, 4), 255, np.uint8))
+
+    def draw(app):
+        with app.fbo, app.shader:
+            app.shader["which"] = 0
+            kiln.draw_rectangle(0, 0, 50, 60)
+            app.texture.draw(50, 0, 25, 30)
+            with app.texture:
+                _quad_mesh(50, 30, 25, 30).draw()
+            app.shader["which"] = 1
+            kiln.begin_shape()
+            kiln.vertices([(75, 0), (100, 0), (100, 60), (75, 60)])
+            kiln.end_shape()
+        app.read = app.fbo.read_to_pixels()
+
+    _, app = render(draw, setup, pixel_ratio=2)
+    read = app.read.astype(int)
+    # One unit per Fbo pixel, the pixel's centre, top-left first: on SDF, TEX and TMESH.
+    for y, x in [(10, 5), (40, 30), (5, 60), (45, 70)]:
+        assert np.abs(read[y, x, :2] - (x + 0.5, y + 0.5)).max() <= 1, (y, x)
+    assert tuple(read[30, 90, :2]) == (100, 60)  # the Fbo's size, not the window's
+
+
+def test_texel_fetch_on_an_fbo_texture_reads_its_top_left_first():
+    material = """
+    uniform sampler2D photo;
+    uniform ivec2 at;
+    vec4 shade(Material m) { return texelFetch(photo, at, 0); }
+    """
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.fbo = kiln.Fbo(2, 2)
+        app.fbo.get_texture().load_data(QUAD)
+        app.shader["photo"] = app.fbo
+
+    def draw(app):
+        with app.shader:
+            for i, at in enumerate([(0, 0), (1, 0), (0, 1), (1, 1)]):
+                app.shader["at"] = at
+                kiln.draw_rectangle(8 * i, 0, 8, 8)
+
+    pixels, _ = render(draw, setup, size=(32, 8))
+    for i, color in enumerate([(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]):
+        assert tuple(pixels[4, 8 * i + 4, :3]) == color, i
+
+
+def test_a_material_samples_an_fbo_texture_as_straight_alpha():
+    material = """
+    uniform sampler2D photo;
+    vec4 shade(Material m) { return texture(photo, m.uv); }
+    """
+
+    def setup(app):
+        app.shader = kiln.Shader(material)
+        app.fbo = kiln.Fbo(8, 8)
+        app.shader["photo"] = app.fbo
+
+    def draw(app):
+        kiln.background(255)
+        with app.fbo:
+            kiln.clear(0)
+            kiln.set_color(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
+            kiln.draw_rectangle(0, 0, 8, 8)
+        kiln.set_color(255)
+        with app.shader:
+            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.enable_blend_mode(kiln.BlendMode.DISABLED)  # data passes read it as stored
+            kiln.draw_rectangle(8, 0, 8, 8)
+
+    pixels, _ = render(draw, setup, size=(16, 8))
+    assert np.abs(pixels[4, 4].astype(int) - (255, 127, 127, 255)).max() <= 1  # as drawn directly
+    assert np.abs(pixels[4, 12].astype(int) - (128, 0, 0, 128)).max() <= 1
+
+
+def test_a_shader_sampling_the_fbo_being_drawn_into_raises():
+    def setup(app):
+        app.shader = kiln.Shader(SAMPLE)
+        app.fbo = kiln.Fbo(8, 8)
+
+    def draw(app):
+        with app.fbo:
+            with pytest.raises(ValueError, match="feedback loop"):
+                app.shader["photo"] = app.fbo
+        app.shader["photo"] = app.fbo  # fine outside it
+        with app.fbo:
+            with app.shader, pytest.raises(ValueError, match="feedback loop"):
+                kiln.draw_rectangle(0, 0, 4, 4)
+        app.other = kiln.Fbo(8, 8)
+        with app.other, app.shader:
+            kiln.draw_rectangle(0, 0, 4, 4)  # another Fbo may sample it
+        app.state = _state.renderer.target_stack
+
+    _, app = render(draw, setup)
+    assert app.state == []

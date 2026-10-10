@@ -240,6 +240,7 @@ class Fbo:
         self.release()  # clears a binding; allocating again keeps it
         slot, _ = pool.acquire(width, height, _ZENGL_FORMAT[format], self._sampler, exact=True)
         slot.premultiplied = True  # blending stores colour times alpha
+        slot.bottom_up = True  # as GL renders
         slot.image.clear_value = (0.0, 0.0, 0.0, 0.0)
         slot.image.clear()
         self._slot, self._renderer = slot, renderer

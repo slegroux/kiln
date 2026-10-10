@@ -9,17 +9,17 @@ layout (location = 0) in vec2 in_pos;
 layout (location = 1) in vec2 in_uv;
 layout (location = 2) in vec4 in_color;   // unorm8x4, straight alpha
 layout (location = 3) in vec2 in_uv_max;  // last texel centre of the texture's pixels
-layout (location = 4) in float in_premultiplied;  // 1 for an Fbo's texture
+layout (location = 4) in float in_flags;  // 1: premultiplied, + 2: bottom-up rows (an Fbo's)
 
 out vec2 v_uv;
 out vec4 v_color;
 flat out vec2 v_uv_max;
-flat out float v_premultiplied;
+flat out float v_flags;
 
 void main() {
     gl_Position = vec4(in_pos.x / u_size.x * 2.0 - 1.0, 1.0 - in_pos.y / u_size.y * 2.0, 0.0, 1.0);
     v_uv = in_uv;
     v_color = in_color;
     v_uv_max = in_uv_max;
-    v_premultiplied = in_premultiplied;
+    v_flags = in_flags;
 }

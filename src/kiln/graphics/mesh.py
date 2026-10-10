@@ -440,8 +440,10 @@ class Mesh:
                     (u0, v0), np.float32
                 )
             block[:, 5:7] = tex._uv_max
-        # 1: an Fbo's premultiplied pixels (renderer.py, "Textured mesh batch").
-        block[:, 7] = 1.0 if tex is not None and tex._premultiplied else 0.0
+        # Flags (renderer.py, "Textured mesh batch"): the pixels are
+        # premultiplied (1) and stored bottom row first (2), as an Fbo's are.
+        slot = None if tex is None else tex._slot
+        block[:, 7] = 0.0 if slot is None else slot.premultiplied + 2.0 * slot.bottom_up
         packed = block.view(np.uint32)
         if colors is None:
             packed[:, 4] = _pack(np.array(r.style._rgba, np.float32)[None])[0]

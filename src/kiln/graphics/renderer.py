@@ -124,6 +124,8 @@ flag: ``Fbo.allocate`` sets it, ``TexturePool.acquire`` clears it. The records
 are full, so TEX pipelines take it as the ``u_premultiplied`` uniform, which
 ``end_frame`` sets from the segment's slot before each draw (as ``u_base``),
 and ``tex.frag`` turns such a texel back to straight alpha before tinting.
+The slot's ``bottom_up`` flag (an Fbo's rows) reaches materials the same way,
+as ``u_bottom_up``, so Material.uv runs top-down on every texture.
 Under ``BlendMode.DISABLED`` texels are copied as they are, premultiplied or
 not, so a pass that writes data with DISABLED reads it back unchanged.
 
@@ -134,7 +136,7 @@ Textured mesh batch (TMESH)
 points, to the same vertex buffer as the MESH batch (a segment counts
 vertices, ``first_vertex`` picks its range), but with a different layout:
 
-    [x y u v rgba8 u_max v_max premultiplied]
+    [x y u v rgba8 u_max v_max flags]
 
 - ``u v``: texture coordinates in the *pooled image's* space (the mesh's
   normalised 0-1 uv already scaled by ``texture._uv``); 0 when untextured.
@@ -144,7 +146,8 @@ vertices, ``first_vertex`` picks its range), but with a different layout:
 - ``u_max v_max``: the last texel centre of the texture's pixels, which
   ``tmesh.frag`` clamps to (``clamp_to_edge`` for the pixels, as ``tex.frag``).
   1 when untextured.
-- ``pad``: 1 when the texture's pixels are premultiplied (an Fbo's), else 0;
+- ``flags``: 1 when the texture's pixels are premultiplied, plus 2 when its
+  rows are stored bottom first (both for an Fbo's, from its ``TextureSlot``);
   ``tmesh.frag`` then treats them as ``tex.frag`` does.
 
 Untextured TMESH segments sample a 1x1 white image. The colour interpolates
@@ -154,8 +157,8 @@ TMESH segments are keyed by the bound texture's ``TextureSlot``.
 Materials (user shaders)
 ------------------------
 
-Every built-in fragment shader (``sdf.frag``, ``mesh.frag``, ``tex.frag``)
-includes ``shaders/material.glsl`` as ``"kiln_material"`` and passes the
+Every built-in fragment shader (``sdf.frag``, ``mesh.frag``, ``tex.frag``,
+``tmesh.frag``) includes ``shaders/material.glsl`` as ``"kiln_material"`` and passes the
 colour it computed (straight alpha) through ``kiln_shade(color, uv)``, which
 fills a ``Material`` and calls ``vec4 shade(Material m)``. Coverage is applied
 to shade()'s result afterwards, premultiplied, with the DISABLED rule, so a
@@ -173,7 +176,13 @@ immediate-mode ``setUniform`` would. A state's cache key is the shader's
 bind textures, since samplers are baked into pipelines; the program, and so
 the template, is the shader's. Material uv per batch: the shape's local
 bounding box (SDF; lines run along and across), the texture's pixels (TEX),
-0 (MESH, which has no texture coordinates yet).
+the mesh's texture coordinates over the bound texture's pixels (TMESH; 0
+untextured), 0 (MESH, which has no texture coordinates). Inside an Fbo a
+material's ``u_size`` and ``u_pixel_ratio`` are the Fbo's (its size in
+pixels, 1), so Material.position and resolution are in its pixels. A
+material's samplers honour an Fbo texture's premultiplied colour and
+orientation as the built-in shaders do (``kiln_premultiplied_*`` and the
+rect, ``material.glsl``), and sampling the Fbo being drawn into raises.
 
 Segments and blending
 ---------------------
@@ -245,7 +254,12 @@ CLEAR = 6  # an ordered clear of a segment's target (Fbo item 3); its blend slot
 # The batches that run materials (see "Materials"), and how ShaderError names
 # them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
 # and Shader compiles a material for every kind listed here when it loads.
-MATERIAL_KINDS = {SDF: "shapes", MESH: "custom shapes", TEX: "images and textures"}
+MATERIAL_KINDS = {
+    SDF: "shapes",
+    MESH: "custom shapes",
+    TEX: "images and textures",
+    TMESH: "textured meshes",
+}
 
 # The stroke_w value that marks a filled shape.
 STROKE_FILL = -1.0
@@ -357,9 +371,21 @@ class TextureSlot:
         key: The pool key, ``(size, format, sampler items, levels)``.
         premultiplied: The pixels are premultiplied colour (an Fbo's), not
             straight alpha (an image's).
+        bottom_up: The rows are stored bottom first (an Fbo's), which
+            Material.uv corrects for.
     """
 
-    __slots__ = ("_key", "image", "size", "format", "sampler", "levels", "key", "premultiplied")
+    __slots__ = (
+        "_key",
+        "image",
+        "size",
+        "format",
+        "sampler",
+        "levels",
+        "key",
+        "premultiplied",
+        "bottom_up",
+    )
 
     def __init__(self, image, key) -> None:
         self._key = next_owner_key()
@@ -367,8 +393,10 @@ class TextureSlot:
         self.key = key
         self.size, self.format, sampler, self.levels = key
         self.sampler = dict(sampler)
-        # The pixels hold premultiplied colour (an Fbo's); see "Textured quads".
+        # The pixels hold premultiplied colour, stored bottom row first (an
+        # Fbo's); see "Textured quads".
         self.premultiplied = False
+        self.bottom_up = False
 
 
 class TexturePool:
@@ -448,7 +476,7 @@ class TexturePool:
             slot = free.pop()
             del self._lru[slot]
             self._bytes -= self._nbytes(slot)
-            slot.premultiplied = False  # an Fbo sets it again
+            slot.premultiplied = slot.bottom_up = False  # an Fbo sets them again
             return slot, True
         self.created += 1
         return TextureSlot(self.ctx.image(key[0], format, levels=levels), key), False
@@ -850,7 +878,7 @@ class Renderer2D:
             "u_base": 0,
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
-        self._material_settings(SDF, shader, kwargs)
+        self._material_settings(SDF, shader, kwargs, target)
         # The template's compiled program is reused (~55 us vs ~370 us per pipeline).
         return self.ctx.pipeline(template=template, **kwargs)
 
@@ -873,7 +901,7 @@ class Renderer2D:
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
-        self._material_settings(MESH, shader, kwargs)
+        self._material_settings(MESH, shader, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
 
     def _build_tex(self, blend, target, slot, shader, template):
@@ -908,7 +936,9 @@ class Renderer2D:
             # Set again before every draw (end_frame): the slot may change hands.
             "u_premultiplied": int(slot.premultiplied),
         }
-        self._material_settings(TEX, shader, kwargs)
+        if shader is not None:  # Material.uv only: the built-in program drops it
+            kwargs["uniforms"]["u_bottom_up"] = int(slot.bottom_up)
+        self._material_settings(TEX, shader, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
 
     # --- Textured mesh batch ---------------------------------------------------
@@ -916,9 +946,12 @@ class Renderer2D:
     def _build_tmesh(self, blend, target, slot, shader, template):
         layout = "2f 2f 4nu1 2f 1f"
         if template is None:
-            return self.ctx.pipeline(
+            return self._compile(
+                TMESH,
+                shader,
                 vertex_shader=self._tmesh_vert,
                 fragment_shader=self._tmesh_frag,
+                includes=self._includes,
                 layout=[{"name": "u_texture", "binding": 0}],
                 resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
                 topology="triangles",
@@ -933,6 +966,7 @@ class Renderer2D:
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3, 4)
+        self._material_settings(TMESH, shader, kwargs, target)
         return self.ctx.pipeline(template=template, **kwargs)
 
     # ---------------------------------------------------------------------------
@@ -963,6 +997,7 @@ class Renderer2D:
                 "u_base",
                 "u_blend_disabled",
                 "u_premultiplied",
+                "u_bottom_up",
                 *program.uniform_names,
             )
         )
@@ -989,18 +1024,19 @@ class Renderer2D:
         program.active[kind] = (frozenset(candidates), frozenset(samplers))
         return pipeline
 
-    def _material_settings(self, kind: int, state, kwargs: dict) -> None:
+    def _material_settings(self, kind: int, state, kwargs: dict, target=None) -> None:
         """Gives a pipeline built from a material's template its textures and uniforms.
 
         A no-op for the built-in material (``state`` None). The uniforms are
         the ones the program uses (see ``_compile``); ShaderState.apply
         writes their values before each of the pipeline's draws.
+        ``u_pixel_ratio`` (Material.position) is ``target``'s: 1 in an Fbo.
         """
         if state is None:
             return
         active, active_samplers = state.program.active[kind]
         given = kwargs["uniforms"]
-        given.setdefault("u_pixel_ratio", self.pixel_size[0] / self.size[0])
+        given.setdefault("u_pixel_ratio", self._projection(target)[1])
         kwargs["uniforms"] = {name: given.get(name) for name in active}
         samplers = []
         for i, (name, slot) in enumerate(zip(state.program.samplers, state.slots, strict=True)):
@@ -1090,14 +1126,20 @@ class Renderer2D:
                 The segment keeps its ``TextureSlot``.
 
         Raises:
-            ValueError: ``texture`` is the texture of the Fbo being drawn into
-                (a feedback loop).
+            ValueError: ``texture``, or a texture the current shader samples,
+                is the texture of the Fbo being drawn into (a feedback loop).
         """
         target = self.current_target
         if target is not None and texture is not None and texture._slot is target._slot:
             raise ValueError(
                 "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into a "
                 "second Fbo and swap them each step (ping-pong)"
+            )
+        shader = self.current_shader
+        if target is not None and shader is not None and shader._samples(target._slot):
+            raise ValueError(
+                "Can't sample an Fbo's texture in a shader while drawing into that Fbo "
+                "(a feedback loop): draw into a second Fbo and swap them each step (ping-pong)"
             )
         segments = self.segments
         if segments:
@@ -1106,7 +1148,6 @@ class Renderer2D:
                 segments.pop()
         self.open_texture = texture
         blend = self.style.blend_mode
-        shader = self.current_shader
         used = self._used
         if texture is not None:
             used.add(texture)
@@ -1441,6 +1482,9 @@ class Renderer2D:
                     view = uniforms.get("u_premultiplied")  # a material may not use it
                     if view is not None:
                         view.cast("i")[0] = texture.premultiplied
+                    view = uniforms.get("u_bottom_up")
+                    if view is not None:
+                        view.cast("i")[0] = texture.bottom_up
             pipeline.render()
             draws += 1
         self.draw_calls += draws

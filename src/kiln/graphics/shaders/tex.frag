@@ -11,6 +11,7 @@
 
 uniform int u_blend_disabled;  // 1 for BlendMode.DISABLED
 uniform int u_premultiplied;   // 1: u_texture holds premultiplied colour (an Fbo's)
+uniform int u_bottom_up;       // 1: its rows are stored bottom first (an Fbo's); for Material.uv
 uniform sampler2D u_texture;   // straight alpha, or premultiplied (u_premultiplied)
 uniform float u_pixel_ratio;   // target pixels per point (Material.position)
 uniform vec2 u_size;           // logical viewport size in points (Material.position)
@@ -49,7 +50,9 @@ void main() {
     texel *= v_color;
     // Material.uv: the texture coordinates over the texture's own pixels,
     // (0, 0) at its top-left texel's corner and (1, 1) at the bottom-right's.
-    vec2 pixels_uv = v_uv / (v_uv_max + half_texel);
+    // An exact image's uv already is that, upside down for an Fbo's.
+    vec2 pixels_uv = v_uv_max.x < 0.0 ? v_uv : v_uv / (v_uv_max + half_texel);
+    pixels_uv.y = u_bottom_up != 0 ? 1.0 - pixels_uv.y : pixels_uv.y;
     if (u_blend_disabled != 0) {
         if (coverage < 0.5) {
             discard;

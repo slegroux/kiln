@@ -229,7 +229,13 @@ class _Program:
         code = self._rewrite_sampling(code)
         if self.samplers:
             # Declared on the same line as the first sampler, so line numbers stay put.
-            rects = "uniform vec4 " + ", ".join(f"kiln_rect_{s}" for s in self.samplers) + ";"
+            rects = (
+                "uniform vec4 "
+                + ", ".join(f"kiln_rect_{s}" for s in self.samplers)
+                + "; uniform int "
+                + ", ".join(f"kiln_premultiplied_{s}" for s in self.samplers)
+                + ";"
+            )
             first = re.search(r"\buniform\s+(?:\w+\s+)?sampler2D\b[^;]*;", code)
             code = code[: first.end()] + " " + rects + code[first.end() :]
         # The "kiln_shade" include, at the end of each frag: Kiln's macros are
@@ -241,6 +247,7 @@ class _Program:
             "kiln_mouse",
             *self.uniforms,
             *(f"kiln_rect_{s}" for s in self.samplers),
+            *(f"kiln_premultiplied_{s}" for s in self.samplers),
         )
 
     def _refuse(self, line: int, message: str) -> ShaderError:
@@ -265,7 +272,11 @@ class _Program:
             names = "|".join(sorted(map(re.escape, self.samplers), key=len, reverse=True))
             call = re.compile(rf"\b({'|'.join(_REWRITES)})(\s*\(\s*)({names})(\s*,)")
             code = call.sub(
-                lambda m: f"{_REWRITES[m[1]]}{m[2]}{m[3]}, kiln_rect_{m[3]}{m[4]}", code
+                lambda m: (
+                    f"{_REWRITES[m[1]]}{m[2]}{m[3]}, kiln_rect_{m[3]}, "
+                    f"kiln_premultiplied_{m[3]}{m[4]}"
+                ),
+                code,
             )
         m = _LOOKUP.search(code)
         if m is None:
@@ -422,6 +433,9 @@ class ShaderState:
             view = uniforms.get(f"kiln_rect_{name}")
             if view is not None:
                 view.cast("f")[:] = array("f", texture._uv)
+            view = uniforms.get(f"kiln_premultiplied_{name}")
+            if view is not None:  # an Fbo's texture: colour times alpha (material.glsl)
+                view.cast("i")[0] = texture._premultiplied
 
 
 class Shader:
@@ -435,14 +449,18 @@ class Shader:
             vec2 uv;          // 0-1 across the shape's bounding box, or an image's pixels
             vec2 position;    // the pixel's position in window points, origin top-left
             float time;       // seconds since the app started, at this frame's start
-            vec2 resolution;  // the window's size in points
+            vec2 resolution;  // the window's size in points (an Fbo's, in its pixels)
             vec2 mouse;       // the mouse, in window points
         };
         vec4 shade(Material m);
 
-    It applies to every shape, custom shape, text and image drawn between
-    ``begin`` and ``end`` (or inside ``with shader:``), and Kiln applies
-    their anti-aliased edges after it, so outlines stay smooth. Declare
+    It applies to every shape, custom shape, text, image and mesh drawn
+    between ``begin`` and ``end`` (or inside ``with shader:``), and Kiln
+    applies their anti-aliased edges after it, so outlines stay smooth.
+    Inside an Fbo, ``position`` and ``resolution`` are in the Fbo's pixels,
+    like everything drawn there; a material may sample other Fbos (upright,
+    in straight alpha, as ``Fbo.draw`` shows them) but not the one being
+    drawn into, which raises ``ValueError``. Declare
     your own uniforms and helper functions above ``shade``; set them with
     ``shader["name"] = value`` or ``set_uniform``. A thousand shapes drawn
     with one shader are still one draw call. Changing a uniform between two
@@ -637,6 +655,11 @@ class Shader:
         if _state.renderer.current_shader is self:
             self.end()
 
+    def _samples(self, slot) -> bool:
+        """Returns whether a texture bound to the shader is stored in ``slot``."""
+        state = self._state
+        return state is not None and any(t._slot is slot for t in state.textures.values())
+
     def _segment_state(self, used: set):
         """Returns the state a new segment draws with (called by Renderer2D.open_segment).
 
@@ -749,7 +772,9 @@ class Shader:
             RuntimeError: ``texture`` belongs to a window that has closed (drawing
                 with a texture bound before its window closed raises too).
             TypeError: ``name`` isn't a sampler2D, or ``texture`` isn't a texture.
-            ValueError: ``unit`` is out of range or another sampler's.
+            ValueError: ``unit`` is out of range or another sampler's, or
+                ``texture`` is the Fbo being drawn into (a feedback loop; drawing
+                into an Fbo with a shader that samples it raises too).
         """
         program = self._program
         if program is None:
@@ -763,6 +788,14 @@ class Shader:
             )
         tex = _as_texture(texture)
         _check_window(tex, name)
+        r = _state.renderer
+        target = None if r is _state.NOT_RUNNING else r.current_target
+        if target is not None and tex._slot is not None and tex._slot is target._slot:
+            raise ValueError(
+                f"Shader.set_uniform_texture(): {name!r} would sample the Fbo being drawn "
+                "into (a feedback loop); draw into a second Fbo and swap them each step "
+                "(ping-pong)"
+            )
         if unit is not None:
             unit = int(unit)
             if not 0 <= unit < _MAX_TEXTURES:
