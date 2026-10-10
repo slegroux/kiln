@@ -73,11 +73,12 @@ show(draw, size=(620, 300))
 | Tutorial | What you'll learn |
 |---|---|
 | [Shapes](shapes.qmd) | Circles, ellipses, rectangles, rounded corners, lines and triangles; fill versus outline. |
-| [Images](images.qmd) | Load pictures and draw them scaled, tinted, see-through and as sprites. |
-| [Pixels and screen](pixels.qmd) | Edit pixels, filter and tile textures, shrink with mipmaps, grab the screen. |
 | [Color](color.qmd) | `kiln.Color`, HSB, hex, named colours and gradients. |
 | [Transforms](transforms.qmd) | Translate, rotate and scale; `push_matrix` and `push_style`; orbits and fractal trees. |
 | [Custom shapes](custom-shapes.qmd) | Polygons, stars, holes, curves and beziers with `begin_shape`. |
+| [Images](images.qmd) | Load pictures and draw them scaled, tinted, see-through and as sprites. |
+| [Pixels and screen](pixels.qmd) | Edit pixels, filter and tile textures, shrink with mipmaps, grab the screen. |
+| [Offscreen drawing](offscreen.qmd) | Draw into an `Fbo` and reuse it: posters, feedback trails, float glow and ping-pong simulations. |
 | [Meshes](meshes.qmd) | Vertices, colours and primitive modes; textured, warped images; generative ribbons and wireframes. |
 | [Blending and trails](blending.qmd) | Additive light, multiply, screen, and fading trails with `set_background_auto(False)`. |
 | [Noise and randomness](noise-and-randomness.qmd) | Random scatter, simplex noise fields and animated flow. |

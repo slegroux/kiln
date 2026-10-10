@@ -30,16 +30,18 @@ website:
             href: tutorials/index.qmd
           - text: Shapes
             href: tutorials/shapes.qmd
-          - text: Images
-            href: tutorials/images.qmd
-          - text: Pixels and screen
-            href: tutorials/pixels.qmd
           - text: Color
             href: tutorials/color.qmd
           - text: Transforms
             href: tutorials/transforms.qmd
           - text: Custom shapes
             href: tutorials/custom-shapes.qmd
+          - text: Images
+            href: tutorials/images.qmd
+          - text: Pixels and screen
+            href: tutorials/pixels.qmd
+          - text: Offscreen drawing
+            href: tutorials/offscreen.qmd
           - text: Meshes
             href: tutorials/meshes.qmd
           - text: Blending and trails
@@ -261,6 +263,10 @@ quartodoc:
         - TextureFilter
         - TextureWrap
         - save_screen
+    - title: Offscreen drawing
+      desc: Drawing into an Fbo and reusing it as a texture.
+      contents:
+        - Fbo
     - title: Meshes
       desc: Vertices, colours and texture coordinates drawn in one call.
       contents:

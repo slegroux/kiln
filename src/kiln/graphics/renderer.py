@@ -158,6 +158,26 @@ Shaders output premultiplied colour, ``(rgb * a * coverage, a * coverage)``, so
 anti-aliasing coverage weights every blend mode (see ``_BLEND``).
 ``BlendMode.DISABLED`` writes the colour unchanged, as glDisable(GL_BLEND)
 does, and thresholds coverage at 0.5 instead of writing partial alpha.
+
+Offscreen targets (Fbo)
+-----------------------
+
+``Fbo.begin`` pushes the Fbo on the renderer's target stack
+(``begin_target``): ``current_target`` becomes the Fbo, the matrix is reset
+to identity and the style saved, and ``end_target`` restores all three. A
+segment's ``target`` is the Fbo's ``TextureSlot``, an exact-size pooled image,
+so the builders draw into that image with its own viewport and a projection
+of its size in pixels (``u_size`` = the Fbo's size, ``u_pixel_ratio`` = 1).
+Fbo pixels are stored bottom row first, as GL renders them, so an Fbo's
+texture is drawn with flipped texture coordinates and read back flipped.
+
+A clear inside an Fbo (``clear``, ``background``) is a ``CLEAR`` segment, an
+ordered pseudo-segment ``[CLEAR, colour, 0, 1, target, None, None]`` that
+``end_frame`` runs as an image clear between draws. A window clear stays the
+frame-start clear (dropping the frame's earlier draws, which it would erase),
+unless draws into an Fbo are pending: then it is ordered too, so they survive.
+Since every segment renders in order after one upload, drawing into an Fbo
+and then drawing its texture to the screen in the same frame just works.
 """
 
 import warnings
@@ -185,6 +205,7 @@ MESH = 2  # custom-shape triangles, counted in vertices
 TEX = 3  # textured quads, records in the SDF instance array
 _OPAQUE = 4  # the clear_alpha pass (not a batch: never in a segment)
 TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH's buffer)
+CLEAR = 6  # an ordered clear of a segment's target (Fbo item 3); its blend slot holds the colour
 
 # The stroke_w value that marks a filled shape.
 STROKE_FILL = -1.0
@@ -234,6 +255,10 @@ _POOL_BYTES = 64 << 20
 _POOL_CHURN_WARNING = 256
 _BYTES_PER_PIXEL = {"rgba8unorm": 4, "rgba32float": 16}
 _MAX_TEXTURE_SIDE = 16384
+
+
+def _one() -> int:
+    return 1
 
 
 def _size_class(n: int) -> int:
@@ -340,7 +365,9 @@ class TexturePool:
             format: The zengl format.
             sampler: The zengl sampler settings.
             levels: Mipmap levels.
-            exact: Whether the image must be exactly this size.
+            exact: Make the image exactly ``width`` x ``height`` rather than a
+                size class (an Fbo renders into its whole image; wrapping and
+                mipmaps need it too).
         """
         self.drain()
         key = self.key_for(width, height, format, sampler, levels, exact)
@@ -493,8 +520,9 @@ class Renderer2D:
             must start a new segment.
         open_texture: The Texture of the last segment (TEX, TMESH), else None.
         bound_texture: The Texture that ``Mesh.draw`` samples (``Texture.bind``), or None.
-        current_target: The owner of the target draws go to; None is the
-            window's target.
+        current_target: The Fbo draws go to; None is the window's target.
+        target_stack: The Fbos begun and not yet ended, outermost first, as
+            ``(fbo, previous target, matrix, matrix stack, style)``.
         current_shader: The user shader draws run; None is the built-in one.
         pipelines: The PipelineCache every segment's pipeline comes from.
         textures: The TexturePool that Textures store their pixels in.
@@ -522,6 +550,8 @@ class Renderer2D:
         self._records_uploaded = 0
         self._mesh_uploaded = 0
         self.current_target = None
+        # --- Fbo targets (item 3): (fbo, previous target, matrix, matrix stack, style) ---
+        self.target_stack = []
         self.current_shader = None
         # --- Textured mesh batch: the Texture that Mesh.draw samples, set by Texture.bind ---
         self.bound_texture = None
@@ -541,6 +571,7 @@ class Renderer2D:
             MESH: self._mesh_len,
             TEX: self._sdf_len,
             TMESH: self._mesh_len,
+            CLEAR: _one,  # a CLEAR segment always counts 1 (first is 0)
         }
         self._includes = {
             "kiln_kinds": "\n".join(
@@ -671,13 +702,28 @@ class Renderer2D:
 
     # --- Pipeline builders (see PipelineCache) -----------------------------------
 
-    def _target_settings(self, blend) -> dict:
-        """The settings every built-in pipeline into the window's target shares."""
-        return {
-            "blend": _BLEND[blend],
-            "framebuffer": [self.target],
-            "viewport": (0, 0, *self.pixel_size),
-        }
+    def _target_settings(self, blend, target=None) -> dict:
+        """The settings every built-in pipeline into ``target`` shares.
+
+        Args:
+            blend: The BlendMode.
+            target: None for the window's target, or an Fbo's TextureSlot.
+        """
+        if target is None:
+            image, viewport = self.target, (0, 0, *self.pixel_size)
+        else:
+            image, viewport = target.image, (0, 0, *target.size)
+        return {"blend": _BLEND[blend], "framebuffer": [image], "viewport": viewport}
+
+    def _projection(self, target=None) -> tuple:
+        """Returns ``(u_size, u_pixel_ratio)`` for ``target``.
+
+        The window projects its size in points (pixels per point: the pixel
+        ratio); an Fbo projects its own size in pixels, one pixel per unit.
+        """
+        if target is None:
+            return self.size, self.pixel_size[0] / self.size[0]
+        return target.size, 1.0
 
     def _template_settings(self) -> dict:
         """The placeholder settings a template is built with (it is never rendered)."""
@@ -710,16 +756,17 @@ class Renderer2D:
                 vertex_count=4,
                 **self._template_settings(),
             )
-        kwargs = self._target_settings(blend)
+        kwargs = self._target_settings(blend, target)
         kwargs["resources"] = [
             self._records_sampler(),
             # glyph kind (item 10): the bitmap font atlas, sampled with texelFetch
             {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
         ]
+        size, ratio = self._projection(target)
         kwargs["uniforms"] = {
-            "u_size": self.size,
+            "u_size": size,
             # Strokes are measured in pixels in sdf.frag: points times this ratio.
-            "u_pixel_ratio": self.pixel_size[0] / self.size[0],
+            "u_pixel_ratio": ratio,
             "u_base": 0,
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
@@ -736,9 +783,9 @@ class Renderer2D:
                 vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3),
                 **self._template_settings(),
             )
-        kwargs = self._target_settings(blend)
+        kwargs = self._target_settings(blend, target)
         kwargs["uniforms"] = {
-            "u_size": self.size,
+            "u_size": self._projection(target)[0],
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
@@ -759,15 +806,16 @@ class Renderer2D:
                 vertex_count=4,
                 **self._template_settings(),
             )
-        kwargs = self._target_settings(blend)
+        kwargs = self._target_settings(blend, target)
         kwargs["resources"] = [
             self._records_sampler(),
             {"type": "sampler", "binding": 1, "image": slot.image, **slot.sampler},
         ]
+        size, ratio = self._projection(target)
         kwargs["uniforms"] = {
-            "u_size": self.size,
+            "u_size": size,
             # The anti-aliased edge is measured in pixels: points times this ratio.
-            "u_pixel_ratio": self.pixel_size[0] / self.size[0],
+            "u_pixel_ratio": ratio,
             "u_base": 0,
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
@@ -818,8 +866,9 @@ class Renderer2D:
                 vertex_count=3,
                 **self._template_settings(),
             )
+        settings = self._target_settings(BlendMode.DISABLED, target)
         return self.ctx.pipeline(
-            template=template, framebuffer=[self.target], viewport=(0, 0, *self.pixel_size)
+            template=template, framebuffer=settings["framebuffer"], viewport=settings["viewport"]
         )
 
     def _sdf_len(self) -> int:
@@ -870,7 +919,17 @@ class Renderer2D:
             batch: The batch the next draws append to (``SDF``, ``MESH`` or ``TEX``).
             texture: The Texture the next TEX draws sample; None for other batches.
                 The segment keeps its ``TextureSlot``.
+
+        Raises:
+            ValueError: ``texture`` is the texture of the Fbo being drawn into
+                (a feedback loop).
         """
+        target = self.current_target
+        if target is not None and texture is not None and texture._slot is target._slot:
+            raise ValueError(
+                "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into a "
+                "second Fbo and swap them each step (ping-pong)"
+            )
         segments = self.segments
         if segments:
             self._close_segment()
@@ -878,13 +937,14 @@ class Renderer2D:
                 segments.pop()
         self.open_texture = texture
         blend = self.style.blend_mode
-        target, shader = self.current_target, self.current_shader
+        shader = self.current_shader
         used = self._used
         if texture is not None:
             used.add(texture)
             texture = texture._slot
         if target is not None:
             used.add(target)
+            target = target._slot  # the Fbo's image owns the pipelines that draw into it
         if shader is not None:
             used.add(shader)
         last = segments[-1] if segments else None
@@ -929,11 +989,14 @@ class Renderer2D:
         """Sets the background colour and clears the target to it.
 
         Like ofBackground, this erases everything drawn so far this frame.
+        Inside an Fbo it clears the Fbo, and the window's background colour
+        is left alone (where ofBackground would change it).
 
         Args:
             color: The colour as four floats in [0, 1].
         """
-        self.bg_color = color
+        if self.current_target is None:
+            self.bg_color = color
         self.clear(color)
 
     def set_background_color(self, color: tuple[float, float, float, float]) -> None:
@@ -948,21 +1011,38 @@ class Renderer2D:
         """Clears the target to ``color``, alpha included, erasing this frame's draws so far.
 
         Like ``set_background`` but leaves the background colour alone.
+        Inside an Fbo it clears the Fbo, in order with the draws around it.
 
         Args:
             color: The colour as four floats in [0, 1].
         """
-        self._clear_color = color
-        self._clear_pending = True
-        self._discard_pending()
+        target = self.current_target
+        if target is None and not any(seg[4] is not None for seg in self.segments):
+            self._clear_color = color
+            self._clear_pending = True
+            self._discard_pending()
+            return
+        # An ordered clear: draws into Fbos made before it must still render.
+        segments = self.segments
+        if segments:
+            self._close_segment()
+            if segments[-1][3] == 0:
+                segments.pop()
+        if target is not None:
+            self._used.add(target)
+            target = target._slot
+        segments.append([CLEAR, tuple(color), 0, 1, target, None, None])
+        self.open_batch = None
+        self.open_texture = None
 
     def clear_alpha(self) -> None:
-        """Makes every pixel of the target opaque, keeping its colour.
+        """Makes every pixel of the target (or the current Fbo) opaque, keeping its colour.
 
         Draws made so far this frame are flushed first, so they are kept.
         """
         self.flush()
-        self.pipelines.get(_OPAQUE, None)[0].render()
+        target = self.current_target
+        self.pipelines.get(_OPAQUE, None, None if target is None else target._slot)[0].render()
         self.draw_calls += 1
 
     def flush(self) -> None:
@@ -1000,8 +1080,69 @@ class Renderer2D:
         self.flush_if_used(owner)
         self.pipelines.release_owner(owner)
 
+    # --- Fbo targets (item 3) -------------------------------------------------------
+
+    def begin_target(self, fbo) -> None:
+        """Redirects drawing into ``fbo`` until ``end_target(fbo)``; calls nest.
+
+        The matrix is reset to identity (with an empty matrix stack) and the
+        style is saved, so ``end_target`` brings back the state from before.
+
+        Args:
+            fbo: An allocated Fbo of this renderer.
+        """
+        self.target_stack.append(
+            (fbo, self.current_target, self.matrix, self.matrix_stack, self.style.copy())
+        )
+        self.current_target = fbo
+        self.matrix = IDENTITY
+        self.matrix_stack = []
+        self.open_batch = None
+
+    def end_target(self, fbo) -> None:
+        """Ends ``begin_target(fbo)``: restores the previous target, matrix and style.
+
+        Args:
+            fbo: The Fbo being drawn into.
+
+        Raises:
+            RuntimeError: ``fbo`` is not the Fbo being drawn into.
+        """
+        stack = self.target_stack
+        if not stack or stack[-1][0] is not fbo:
+            raise RuntimeError(
+                "Fbo.end() without a matching begin(): end the Fbo begun last first"
+                if stack
+                else "Fbo.end() without a matching begin()"
+            )
+        if self.matrix_stack:
+            warnings.warn(
+                f"Fbo.end(): {len(self.matrix_stack)} push_matrix calls made inside the Fbo "
+                "were not popped; they are dropped",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        _, self.current_target, self.matrix, self.matrix_stack, style = stack.pop()
+        self.open_batch = None
+        self.restore_style(style)
+
+    def _flush_target_draws(self) -> None:
+        """Renders pending draws if any go to an Fbo (made in setup or update, say)."""
+        if any(seg[4] is not None for seg in self.segments):
+            self.flush()
+
+    # ---------------------------------------------------------------------------
+
     def begin_frame(self) -> None:
-        """Starts a frame: resets the transform and batches, schedules the automatic clear."""
+        """Starts a frame: resets the transform and batches, schedules the automatic clear.
+
+        Draws into Fbos made before the frame (in ``setup`` or ``update``) are
+        rendered first, so they are kept; other pending draws are dropped.
+        """
+        self._flush_target_draws()
+        if self.target_stack:  # an Fbo left begun last frame (end_frame warned)
+            self.target_stack.clear()
+            self.current_target = None
         self.textures.drain()
         self._shrink_if_oversized()
         self.draw_calls = 0
@@ -1027,12 +1168,15 @@ class Renderer2D:
         pipeline the cache keeps for the segment's key.
         Warns once if the frame left a push_matrix or push_style unpopped.
         """
-        if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
+        if (
+            self.matrix_stack or self.style_stack or self.target_stack
+        ) and not self._warned_unbalanced:
             self._warned_unbalanced = True
             self._warn_at_draw(
                 f"Frame {_state.frame_num} ended with {len(self.matrix_stack)} unpopped "
-                f"push_matrix and {len(self.style_stack)} unpopped push_style calls; every "
-                "push needs a pop in the same frame. (Warned once.)"
+                f"push_matrix, {len(self.style_stack)} unpopped push_style and "
+                f"{len(self.target_stack)} unended Fbo.begin calls; every push needs a pop "
+                "(and every begin an end) in the same frame. (Warned once.)"
             )
         if self._clear_pending:
             color = self._clear_color
@@ -1048,6 +1192,11 @@ class Renderer2D:
         get = self.pipelines.get
         draws = 0
         for batch, blend, first, count, target, texture, shader in self.segments:
+            if batch == CLEAR:  # an ordered clear (Fbo item 3); blend holds the colour
+                image = self.target if target is None else target.image
+                image.clear_value = blend
+                image.clear()
+                continue
             if count == 0:
                 continue
             pipeline, base = get(batch, blend, target, texture, shader)
