@@ -6,6 +6,8 @@ sounds), so they hold whatever the voice's DSP sounds like. The ``audio`` test p
 ring.
 """
 
+import time
+
 import numpy as np
 import pytest
 
@@ -270,3 +272,75 @@ def test_an_empty_pattern_removes_the_instrument():
     render(0.5)
     seq.stop()
     assert count > 0 and len(drum.events) == count
+
+
+@pytest.fixture
+def device(monkeypatch):
+    """The audio device, silent (the ring still sees the mix, before the device gain)."""
+    monkeypatch.delenv("KILN_AUDIO", raising=False)
+    kiln.set_sound_volume(0.0)
+    stream = kiln.SoundStream()
+    stream.setup(sample_rate=SR, buffer_size=BUFFER)
+    yield stream
+    stream.close()
+    kiln.set_sound_volume(1.0)
+
+
+def busy(seconds: float) -> None:
+    """Pure Python that holds the GIL, like an immediate-mode draw()."""
+    end = time.perf_counter() + seconds
+    acc = 0.0
+    while time.perf_counter() < end:
+        for i in range(2000):
+            acc += i * 0.5
+
+
+@pytest.mark.audio
+@pytest.mark.slow
+def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample(device):
+    from kiln import _state
+    from kiln.sound.analysis import _read_ring
+
+    synth = hat()
+    seq = Sequencer(bpm=244)  # 16th notes of 2950.8 samples: the grid is fractional
+    seq.pattern(synth, "x", gate=0.25)
+    step = 60.0 / 244.0 / 4.0 * SR
+    window = np.zeros(_shared.RING_LEN - _shared.MAX_FRAMES)
+    _read_ring(block, 0, window)  # compiled (or loaded) before the clock starts
+    heard: dict[int, float] = {}
+    onsets: list[int] = []
+    last = None
+    gaps = 0
+    seq.start()
+    start = time.perf_counter()
+    frame = 0
+    while len(onsets) < 256 and time.perf_counter() - start < 60.0:
+        for hook in tuple(_state.frame_hooks):  # what kiln's frame loop calls every frame
+            hook()
+        busy(0.012)  # a busy draw(): 12 ms of Python per frame, at 60 fps
+        pos = _read_ring(block, 0, window)
+        first = pos - len(window)
+        if last is not None and last > first:
+            first = last
+        elif last is not None:
+            gaps += 1  # this frame came too late to see every sample (a loaded machine)
+        for t in range(first, pos):
+            heard[t] = window[t - pos + len(window)]
+            if heard[t] != 0.0 and heard.get(t - 1, 1.0) == 0.0:
+                onsets.append(t)  # sound right after silence: a hat starts
+        last = pos
+        frame += 1
+        time.sleep(max(0.0, frame / 60 - (time.perf_counter() - start)))
+    seq.stop()
+    time.sleep(0.2)
+    fps = frame / (time.perf_counter() - start)
+    onsets = np.array(onsets)
+    n = np.round((onsets - onsets[0]) / step)
+    error = onsets - onsets[0] - n * step
+    print(
+        f"\n{len(onsets)} hats at {fps:.1f} fps; onset error vs the grid:"
+        f" {error.min():+.2f} .. {error.max():+.2f} samples; skipped steps {seq._skipped},"
+        f" frames too late to read the ring {gaps}"
+    )
+    assert len(onsets) >= 256
+    assert error.max() - error.min() <= 1.0  # jitter: within one sample
