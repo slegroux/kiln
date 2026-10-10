@@ -486,8 +486,8 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   raw linear FFT bins. It reads the analysis ring on the main thread, so it never touches the audio thread.
 - Sound is an optional extra: `pip install "kiln-gl[sound]"`.
 - **Choices are names.** Controls that pick an option, such as `synth.filter_type`
-  or `synth.osc1_wave`, take and return a name (`"ladder"`, `"saw"`), not a MIDI
-  number: names read better than STK's numbered control changes.
+  or `synth.osc1_wave`, take and return a name (`"ladder"`, `"saw"`) and only a name,
+  not a number: names read better than STK's numbered control changes.
 
 ### Not yet implemented
 

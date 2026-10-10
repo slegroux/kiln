@@ -294,7 +294,8 @@ with record():
 The curves are exponential, like the charging capacitor of an analog envelope:
 quick at first, then easing in.
 
-The filter has its own envelope, `filter_attack`, `filter_decay`, `filter_sustain` and `filter_release`.
+The filter has its own envelope: `filter_attack`, `filter_decay`, `filter_sustain`
+and `filter_release`.
 `filter_env_amount` says how many octaves it opens the cutoff at its peak. A low
 cutoff, some resonance and a short filter decay make the squelchy bass of acid house:
 
