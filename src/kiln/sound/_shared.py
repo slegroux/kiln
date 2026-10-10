@@ -16,7 +16,7 @@ kernel:
     | Region        | Shape              | Written by | Holds                                |
     |---------------|--------------------|------------|--------------------------------------|
     | header        | [HEADER_LEN]       | both       | settings, clocks, counters (H_*)     |
-    | voice table   | [MAX_VOICES, 64]   | audio      | one record per sounding voice (V_*)  |
+    | voice table   | [MAX_VOICES, 128]  | audio      | one record per sounding voice (V_*)  |
     | param block   | [MAX_INSTR, 64]    | Python     | one record per instrument (P_*)      |
     | event queue   | [EVENT_CAP, 5]     | Python     | notes, in order (EV_*), never dropped |
     | analysis ring | [2, RING_LEN]      | audio      | output and input, latest samples     |
@@ -24,9 +24,9 @@ kernel:
     | schedule      | [SCHED_CAP, 6]     | audio      | events waiting for their sample time |
     | scratch       | [MAX_FRAMES]       | audio      | the mix bus of the current buffer    |
 
-Voice records (``VOICE_W`` = 64 slots):
+Voice records (``VOICE_W`` = 128 slots):
 
-    [kind active instrument freq velocity gate age gen | 56 state slots, per kind]
+    [kind active instrument freq velocity gate age gen | 120 state slots, per kind]
 
 - ``kind``: one of the ``KIND_*`` values below; it selects the DSP in ``_kernel``.
 - ``active``: 1 while the voice sounds. The kernel clears it when the release
@@ -140,7 +140,7 @@ HEADER_LEN = 64
 
 # Voice table.
 MAX_VOICES = 256
-VOICE_W = 64
+VOICE_W = 128
 V_KIND = 0
 V_ACTIVE = 1
 V_INSTR = 2
@@ -205,6 +205,39 @@ KIND_ANALOG = 1
 KIND_PLUCK = 2
 KIND_SFX = 3
 KIND_USER = 16
+
+# The analog kind's controls (Synth), at P_CTRL + A_*; the table is in _kernel.
+A_CUTOFF = 0
+A_RESONANCE = 1
+A_FILTER_TYPE = 2
+A_KEYTRACK = 3
+A_DRIVE = 4
+A_OSC1_WAVE = 5
+A_OSC2_WAVE = 6
+A_DETUNE = 7
+A_PULSE_WIDTH = 8
+A_DRIFT = 9
+A_OSC1_LEVEL = 10
+A_OSC2_LEVEL = 11
+A_SUB_LEVEL = 12
+A_NOISE_LEVEL = 13
+A_NOISE_COLOR = 14
+A_ATTACK = 15
+A_DECAY = 16
+A_SUSTAIN = 17
+A_RELEASE = 18
+A_FILTER_ATTACK = 19
+A_FILTER_DECAY = 20
+A_FILTER_SUSTAIN = 21
+A_FILTER_RELEASE = 22
+A_FILTER_ENV_AMOUNT = 23
+A_PITCH_ENV_AMOUNT = 24
+A_LFO_RATE = 25
+A_LFO_SHAPE = 26
+A_LFO_TO_PITCH = 27
+A_LFO_TO_CUTOFF = 28
+A_LFO_TO_PWM = 29
+A_GLIDE = 30
 
 # Control glide time constant, seconds.
 GLIDE_S = 0.005

@@ -52,13 +52,14 @@ def test_render_returns_frames_by_channels():
 
 def test_note_on_220_renders_220_hz():
     synth = kiln.Synth()
+    synth.osc2_level = 0.0  # osc2 sits 7 cents sharp by default
+    synth.drift = 0.0  # and both wander by up to 3 cents
     synth.note_on(220)
     audio = render(1.0)
     assert np.array_equal(audio[:, 0], audio[:, 1])
     got = pitch(audio[4800:, 0])  # after the attack
-    # HPS locks on the lowest of the four detuned saws, 0.6% flat: 218.68 Hz. The FFT grid
-    # is 0.37 Hz, so +-0.1% holds it and a tuning error of 0.4% fails.
-    assert abs(got / (220 * 0.994) - 1) < 0.001, got
+    # The FFT grid is 0.37 Hz, so +-0.1% holds it and a tuning error of 0.4% fails.
+    assert abs(got / 220 - 1) < 0.001, got
 
 
 def test_raising_cutoff_raises_2_to_4_khz_band_energy():
@@ -80,8 +81,8 @@ def test_note_off_falls_below_minus_60_db_within_0_3_s():
     held = rms(render(0.5)[-4800:, 0])
     synth.note_off()
     release = render(0.3)[:, 0]
-    tail = rms(release[-480:])  # the last 10 ms of the 0.3 s
-    assert held > 0.05
+    tail = max(rms(release[-480:]), 1e-12)  # the last 10 ms of the 0.3 s; 0 is fine
+    assert held > 0.02  # a default note at volume 0.5 sits near -18 dBFS peak
     assert 20 * np.log10(tail / held) < -60
 
 
@@ -90,7 +91,7 @@ def test_note_off_for_another_note_keeps_this_one():
     synth.note_on(220)
     render(0.2)
     synth.note_off(330)
-    assert rms(render(0.2)[-4800:, 0]) > 0.05
+    assert rms(render(0.2)[-4800:, 0]) > 0.02
     synth.note_off(220)
     render(0.3)
     assert rms(render(0.1)[:, 0]) < 1e-5
@@ -105,22 +106,22 @@ def test_controls_are_attributes_and_control_change():
     assert synth.cutoff == 1200.0
     synth.cutoff = 1e9
     assert synth.cutoff == 20000.0  # clamped to the range
-    with pytest.raises(ValueError, match="no control 'resonance'"):
-        synth.control_change("resonance", 1.0)
+    with pytest.raises(ValueError, match="no control 'wobble'"):
+        synth.control_change("wobble", 1.0)
     with pytest.raises(ValueError):
         synth.note_on(-5)
 
 
 def test_volume_scales_the_output():
     synth = kiln.Synth()
+    synth.osc2_level = 0.0  # one oscillator, steady: no beating against a detuned second
     synth.note_on(220)
     render(0.1)
-    # The detuned saws beat with a period of 1 / (220 Hz * 0.4%); measure over two of them.
-    beats = 2 / (220 * 0.004)
-    loud = rms(render(beats)[:, 0])
+    window = 0.5  # seconds
+    loud = rms(render(window)[:, 0])
     synth.volume = 0.25
     render(0.1)
-    quiet = rms(render(beats)[:, 0])
+    quiet = rms(render(window)[:, 0])
     assert quiet / loud == pytest.approx(0.5, rel=0.02)
 
 

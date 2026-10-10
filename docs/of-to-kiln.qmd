@@ -487,7 +487,7 @@ These have no oF counterpart.
 | none | `kiln.testing.KeyPress` | Scripted event. |
 | none | `kiln.testing.KeyRelease` | Scripted event. |
 | none | `kiln.testing.Drop` | Scripted event, a file drop. |
-| none | `kiln.Synth` | A subtractive synth: detuned saws, a low-pass `cutoff`, a gate envelope. |
+| none | `kiln.Synth` | A virtual-analog subtractive synth: two drifting oscillators, sub and noise, a resonant ladder or SVF filter with drive, amp and filter envelopes, an LFO and glide. |
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
 | none | `kiln.get_level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
 | none | `kiln.get_waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
@@ -853,6 +853,9 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   intervals) on a 0 to 1 decibel scale with fast attack and slow release, ready to draw; oF returns
   raw linear FFT bins. It reads the analysis ring on the main thread, so it never touches the audio thread.
 - Sound is an optional extra: `pip install "kiln-gl[sound]"`.
+- **Choices are names.** Controls that pick an option, such as `synth.filter_type`
+  or `synth.osc1_wave`, take and return a name (`"ladder"`, `"saw"`) and only a name,
+  not a number: names read better than STK's numbered control changes.
 
 ### Not yet implemented
 

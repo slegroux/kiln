@@ -39,7 +39,8 @@ STEP_S = 0.25  # one sixteenth note: 4 steps a second
 STEPS_PER_CHORD = 16
 GATE_S = 0.18  # a note is held this long within its step, then released
 PEAK_FALL_PER_S = 0.7  # how fast the peak caps fall, in full bar heights a second
-MIC_GAIN = 8.0  # a microphone is quiet next to a synth: the rings swell this much more
+SYNTH_GAIN = 12.0  # the rings swell this much with the synth's level (it peaks near -12 dBFS)
+MIC_GAIN = 8.0  # and this much with a microphone's
 DARK_HZ, BRIGHT_HZ = 200.0, 9000.0
 BACKGROUND = (10, 9, 16)
 
@@ -60,10 +61,10 @@ class AudioReactiveExample(kiln.App):
 
     def setup(self):
         self.bass = kiln.Synth()
-        self.bass.volume = 0.5
+        self.bass.volume = 1.0
         self.bass.cutoff = 300
         self.lead = kiln.Synth()
-        self.lead.volume = 0.3
+        self.lead.volume = 0.6
         self.bands = np.zeros(N_BANDS)
         self.peaks = np.zeros(N_BANDS)
         self.level = 0.0
@@ -168,7 +169,7 @@ class AudioReactiveExample(kiln.App):
 
     def draw_heart(self, cx, cy, size):
         """Rings that ripple outward with the loudness, around a glowing core."""
-        loud = min((MIC_GAIN if self.mic else 3.0) * self.level, 1.0)
+        loud = min((MIC_GAIN if self.mic else SYNTH_GAIN) * self.level, 1.0)
         kiln.no_fill()
         for i in range(6):
             reach = size * (0.35 + 0.22 * i) * (1.0 + 0.9 * loud * (i + 1) / 6)
