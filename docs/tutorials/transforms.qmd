@@ -162,15 +162,19 @@ show_gif(Orbits(), frames=120, fps=40)
 
 ## A tree
 
-A function can push, grow and call itself (and uses `push_style`, explained just below, for the blossoms). Each branch is a column of circles
-drawn upward (negative y), then two smaller branches are tilted left and right.
+A function can push, grow and call itself (and uses `push_style`, explained
+just below, for the blossoms). Each branch is a line drawn upward (negative y),
+a little thinner at every level, with a dot to round off the joint; then two
+smaller branches are tilted left and right.
 
 ```{python}
 import kiln
 
 def branch(length, depth):
-    for i in range(int(length / 3)):
-        kiln.draw_circle(0, -i * 3, 1 + depth * 0.6)
+    width = 1.5 + depth * 1.2
+    kiln.set_line_width(width)
+    kiln.draw_line(0, 0, 0, -length)
+    kiln.draw_circle(0, 0, width / 2)   # round the elbow
     kiln.translate(0, -length)
     if depth == 0:
         kiln.push_style()               # a blossom, without recolouring the branches
@@ -242,13 +246,13 @@ class Spiral(kiln.App):
         kiln.background(12)
         kiln.translate(200, 150)
         kiln.rotate_rad(self.t / 3)
-        kiln.set_color(255, 255, 255, 200)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         for i in range(60):
             kiln.push_matrix()
             kiln.rotate_deg(i * 137.5)              # the golden angle
             kiln.translate(i * 2.2, 0)
-            kiln.set_color(120 + i * 2, 60 + 80 * (0.5 + 0.5 * math.sin(self.t + i * 0.2)), 255 - i * 3)
+            green = 60 + 80 * (0.5 + 0.5 * math.sin(self.t + i * 0.2))
+            kiln.set_color(120 + i * 2, green, 255 - i * 3, 200)
             kiln.draw_circle(0, 0, 3 + 4 * (0.5 + 0.5 * math.sin(self.t * 2 - i * 0.3)))
             kiln.pop_matrix()
 
