@@ -125,6 +125,8 @@ from kiln.utils import (
     set_window_title,
     toggle_fullscreen,
 )
+from kiln.graphics.mesh import Mesh
+from kiln.graphics.mesh import PrimitiveMode
 
 __all__ = [
     "App",
@@ -134,9 +136,11 @@ __all__ = [
     "Image",
     "Key",
     "KeyEvent",
+    "Mesh",
     "MouseButton",
     "MouseEvent",
     "PolyWindingMode",
+    "PrimitiveMode",
     "RectMode",
     "Style",
     "Texture",

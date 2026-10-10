@@ -40,6 +40,8 @@ website:
             href: tutorials/transforms.qmd
           - text: Custom shapes
             href: tutorials/custom-shapes.qmd
+          - text: Meshes
+            href: tutorials/meshes.qmd
           - text: Blending and trails
             href: tutorials/blending.qmd
           - text: Noise and randomness
@@ -259,3 +261,8 @@ quartodoc:
         - TextureFilter
         - TextureWrap
         - save_screen
+    - title: Meshes
+      desc: Vertices, colours and texture coordinates drawn in one call.
+      contents:
+        - Mesh
+        - PrimitiveMode

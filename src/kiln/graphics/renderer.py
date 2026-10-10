@@ -118,6 +118,28 @@ every other shape. ``BlendMode.DISABLED`` writes the tinted texel as is
 wherever coverage is at least one half. TEX segments count records, like SDF
 ones, and are keyed by the texture's ``TextureSlot``.
 
+Textured mesh batch (TMESH)
+---------------------------
+
+``Mesh.draw`` (triangle modes) appends 8-float vertices, already in window
+points, to the same vertex buffer as the MESH batch (a segment counts
+vertices, ``first_vertex`` picks its range), but with a different layout:
+
+    [x y u v rgba8 u_max v_max pad]
+
+- ``u v``: texture coordinates in the *pooled image's* space (the mesh's
+  normalised 0-1 uv already scaled by ``texture._uv``); 0 when untextured.
+- ``rgba8``: the vertex colour as four unsigned bytes packed in one float's
+  bits (read as ``4nu1``, never as a float, so no NaN pattern is a hazard),
+  straight alpha, already multiplied by the current colour.
+- ``u_max v_max``: the last texel centre of the texture's pixels, which
+  ``tmesh.frag`` clamps to (``clamp_to_edge`` for the pixels, as ``tex.frag``).
+  1 when untextured.
+
+Untextured TMESH segments sample a 1x1 white image. The colour interpolates
+across the triangle (the MESH batch's is flat). Edges are not anti-aliased.
+TMESH segments are keyed by the bound texture's ``TextureSlot``.
+
 Segments and blending
 ---------------------
 
@@ -162,6 +184,7 @@ SDF = 1
 MESH = 2  # custom-shape triangles, counted in vertices
 TEX = 3  # textured quads, records in the SDF instance array
 _OPAQUE = 4  # the clear_alpha pass (not a batch: never in a segment)
+TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH's buffer)
 
 # The stroke_w value that marks a filled shape.
 STROKE_FILL = -1.0
@@ -467,7 +490,8 @@ class Renderer2D:
         segments: This frame's draw segments, in order.
         open_batch: The batch of the last segment, or None when the next draw
             must start a new segment.
-        open_texture: The Texture of the last segment (TEX), else None.
+        open_texture: The Texture of the last segment (TEX, TMESH), else None.
+        bound_texture: The Texture that ``Mesh.draw`` samples (``Texture.bind``), or None.
         current_target: The owner of the target draws go to; None is the
             window's target.
         current_shader: The user shader draws run; None is the built-in one.
@@ -498,6 +522,8 @@ class Renderer2D:
         self._mesh_uploaded = 0
         self.current_target = None
         self.current_shader = None
+        # --- Textured mesh batch: the Texture that Mesh.draw samples, set by Texture.bind ---
+        self.bound_texture = None
         self.draw_calls = 0
         self.target = None
         self.size = None
@@ -509,7 +535,12 @@ class Renderer2D:
         # set_background_color in setup still colours the first frame.
         self._clear_color = None
         # Each batch's current length in its own units, for segment first/count.
-        self._batch_len = {SDF: self._sdf_len, MESH: self._mesh_len, TEX: self._sdf_len}
+        self._batch_len = {
+            SDF: self._sdf_len,
+            MESH: self._mesh_len,
+            TEX: self._sdf_len,
+            TMESH: self._mesh_len,
+        }
         self._includes = {
             "kiln_kinds": "\n".join(
                 [f"#define {k} {int(v)}" for k, v in _KINDS.items()]
@@ -528,6 +559,9 @@ class Renderer2D:
         self._mesh_vert = (_SHADER_DIR / "mesh.vert").read_text()
         self._mesh_frag = (_SHADER_DIR / "mesh.frag").read_text()
         self._mesh_buffer = ctx.buffer(size=4096 * FLOATS_PER_MESH_VERTEX * 4)
+        self._tmesh_vert = (_SHADER_DIR / "tmesh.vert").read_text()
+        self._tmesh_frag = (_SHADER_DIR / "tmesh.frag").read_text()
+        self._white = ctx.image((1, 1), "rgba8unorm", b"\xff\xff\xff\xff")
         self._tex_vert = (_SHADER_DIR / "tex.vert").read_text()
         self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
         # Permanent stand-ins that the pipeline templates are built against.
@@ -539,6 +573,7 @@ class Renderer2D:
         self.pipelines.register(SDF, self._build_sdf)
         self.pipelines.register(MESH, self._build_mesh)
         self.pipelines.register(TEX, self._build_tex)
+        self.pipelines.register(TMESH, self._build_tmesh)
         self.pipelines.register(_OPAQUE, self._build_opaque)
         self.resize(size, pixel_size)
         if self.target is None:
@@ -736,6 +771,32 @@ class Renderer2D:
             "u_blend_disabled": int(blend == BlendMode.DISABLED),
         }
         return self.ctx.pipeline(template=template, **kwargs)
+
+    # --- Textured mesh batch ---------------------------------------------------
+
+    def _build_tmesh(self, blend, target, slot, shader, template):
+        layout = "2f 2f 4nu1 2f 4x"
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=self._tmesh_vert,
+                fragment_shader=self._tmesh_frag,
+                layout=[{"name": "u_texture", "binding": 0}],
+                resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
+                topology="triangles",
+                vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3),
+                **self._template_settings(),
+            )
+        kwargs = self._target_settings(blend)
+        sampler = {"image": self._white} if slot is None else {"image": slot.image, **slot.sampler}
+        kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
+        kwargs["uniforms"] = {
+            "u_size": self.size,
+            "u_blend_disabled": int(blend == BlendMode.DISABLED),
+        }
+        kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    # ---------------------------------------------------------------------------
 
     def _build_opaque(self, blend, target, texture, shader, template):
         if template is None:
@@ -987,7 +1048,7 @@ class Renderer2D:
             if count == 0:
                 continue
             pipeline, base = get(batch, blend, target, texture, shader)
-            if batch == MESH:
+            if batch == MESH or batch == TMESH:
                 pipeline.first_vertex = first
                 pipeline.vertex_count = count
             else:
@@ -1084,7 +1145,7 @@ class Renderer2D:
             while size < end:
                 size *= 2
             # Vertices already uploaded this frame have been drawn: none to copy.
-            self.pipelines.release_where(lambda key: key[0] == MESH)
+            self.pipelines.release_where(lambda key: key[0] in (MESH, TMESH))
             self.ctx.release(self._mesh_buffer)
             self._mesh_buffer = self.ctx.buffer(size=size)
         self._mesh_buffer.write(data, offset=self._mesh_uploaded * vertex_bytes)

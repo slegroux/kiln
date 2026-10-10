@@ -1,0 +1,512 @@
+"""Mesh: vertices, colours, texture coordinates and indices drawn in one call, like oF's ofMesh."""
+
+from collections.abc import Iterable
+from enum import IntEnum
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from kiln import _state
+from kiln.graphics import tessellate
+from kiln.graphics.bulk import _block
+from kiln.graphics.matrix import IDENTITY
+from kiln.graphics.renderer import KIND_CIRCLE, KIND_LINE, MESH, STROKE_FILL, TMESH
+
+
+class PrimitiveMode(IntEnum):
+    """How a mesh's vertices form shapes. Equivalent to ofPrimitiveMode.
+
+    Values match openFrameworks' OF_PRIMITIVE_* constants.
+
+    - ``TRIANGLES``: every three vertices are a triangle, the default.
+    - ``TRIANGLE_STRIP``: each vertex after the first two makes a triangle with the previous two.
+    - ``TRIANGLE_FAN``: each vertex after the first two makes a triangle with the first vertex
+      and the previous one.
+    - ``LINES``: every two vertices are a line segment.
+    - ``LINE_STRIP``: a connected polyline through the vertices.
+    - ``LINE_LOOP``: a polyline that closes back to the first vertex.
+    - ``POINTS``: a dot at each vertex.
+    """
+
+    TRIANGLES = 0
+    TRIANGLE_STRIP = 1
+    TRIANGLE_FAN = 2
+    LINES = 3
+    LINE_STRIP = 4
+    LINE_LOOP = 5
+    POINTS = 6
+
+
+class _Column:
+    """One attribute of a mesh: python-list appends and numpy setters over one (n, cols) array."""
+
+    __slots__ = ("_array", "_pending", "cols", "dtype")
+
+    def __init__(self, cols: int, dtype) -> None:
+        self.cols = cols
+        self.dtype = dtype
+        self._array = np.empty((0, cols), dtype)
+        self._pending: list = []
+
+    def __len__(self) -> int:
+        return len(self._array) + len(self._pending) // self.cols
+
+    def append(self, *values: float) -> None:
+        self._pending.extend(values)
+
+    def set(self, array) -> None:
+        self._array = array
+        self._pending = []
+
+    def clear(self) -> None:
+        self.set(np.empty((0, self.cols), self.dtype))
+
+    def get(self) -> np.ndarray:
+        if self._pending:
+            tail = np.array(self._pending, self.dtype).reshape(-1, self.cols)
+            self._array = np.concatenate((self._array, tail))
+            self._pending = []
+        return self._array
+
+
+def _as_array(name: str, values, cols: tuple[int, ...], dtype) -> np.ndarray:
+    array = np.array(values, dtype)  # always a copy: the mesh owns its data
+    if array.ndim != 2 or array.shape[1] not in cols:
+        want = " or ".join(str(c) for c in cols)
+        raise ValueError(f"{name} needs an (n, {want}) array, got shape {array.shape}")
+    return array
+
+
+class Mesh:
+    """Vertices with optional colours, texture coordinates and indices. Equivalent to ofMesh.
+
+    Build it incrementally with ``add_vertex`` and friends, or in one call from
+    numpy arrays::
+
+        mesh = kiln.Mesh(vertices=xy, colors=rgb, indices=tri, mode=kiln.PrimitiveMode.TRIANGLES)
+        mesh.draw()
+
+    Triangle modes are filled, with colours interpolated across each triangle
+    and uv sampling the texture bound with ``Texture.bind`` (or ``with
+    texture:``). Triangles are not anti-aliased (oF relies on MSAA). ``LINES``,
+    ``LINE_STRIP`` and ``LINE_LOOP`` are stroked ``set_line_width`` points wide
+    whatever the transform, and ``POINTS`` are anti-aliased dots as wide as
+    the line width. ``draw_wireframe`` strokes the triangle edges.
+    Vertices are in the current transform's local coordinates, applied when
+    ``draw`` is called. z is stored but ignored in 2D. A mesh is cheap to
+    redraw every frame (10,000 triangles take about a millisecond).
+
+    Colours are 0-255 like ``set_color``, and are multiplied by the current
+    colour when drawn, so ``set_color(255, 128)`` fades a mesh. A mesh with no
+    colours is drawn in the current colour. Texture coordinates are
+    normalised: (0, 0) is the texture's top-left corner and (1, 1) its
+    bottom-right. A line or point mode with colours uses each segment's first
+    vertex colour; strips and loops with colours have no mitred joins.
+
+    Args:
+        vertices: Optional (n, 2) or (n, 3) array of positions.
+        colors: Optional (n, 3) or (n, 4) array, 0-255.
+        tex_coords: Optional (n, 2) array of normalised uv.
+        indices: Optional integer array of vertex indices, any shape.
+        mode: How the vertices form shapes.
+
+    Attributes:
+        mode: The PrimitiveMode.
+    """
+
+    def __init__(
+        self,
+        vertices: ArrayLike | None = None,
+        colors: ArrayLike | None = None,
+        tex_coords: ArrayLike | None = None,
+        indices: ArrayLike | None = None,
+        mode: PrimitiveMode = PrimitiveMode.TRIANGLES,
+    ) -> None:
+        self.mode = PrimitiveMode(mode)
+        self._vertices = _Column(3, np.float32)
+        self._colors = _Column(4, np.float32)
+        self._tex_coords = _Column(2, np.float32)
+        self._indices = _Column(1, np.int64)
+        if vertices is not None:
+            self.set_vertices(vertices)
+        if colors is not None:
+            self.set_colors(colors)
+        if tex_coords is not None:
+            self.set_tex_coords(tex_coords)
+        if indices is not None:
+            self.set_indices(indices)
+
+    # --- Builders ---------------------------------------------------------------
+
+    def add_vertex(self, x: float, y: float, z: float = 0.0) -> None:
+        """Appends a vertex. Equivalent to ofMesh::addVertex.
+
+        Args:
+            x: Position x.
+            y: Position y.
+            z: Position z, stored and ignored in 2D.
+        """
+        self._vertices.append(x, y, z)
+
+    def add_vertices(self, xy: ArrayLike) -> None:
+        """Appends many vertices. Equivalent to ofMesh::addVertices.
+
+        Args:
+            xy: An (n, 2) or (n, 3) array.
+        """
+        self.set_vertices(np.concatenate((self.get_vertices(), self._vertices_from(xy))))
+
+    def add_color(self, color: Iterable[float] | float) -> None:
+        """Appends a vertex colour. Equivalent to ofMesh::addColor.
+
+        Args:
+            color: A ``kiln.Color`` or an (r, g, b[, a]) sequence, 0-255; a
+                single number is a gray.
+        """
+        c = tuple(color) if hasattr(color, "__iter__") else (color, color, color)
+        self._colors.append(c[0], c[1], c[2], c[3] if len(c) > 3 else 255.0)
+
+    def add_colors(self, colors: ArrayLike) -> None:
+        """Appends many vertex colours. Equivalent to ofMesh::addColors.
+
+        Args:
+            colors: An (n, 3) or (n, 4) array, 0-255.
+        """
+        self.set_colors(np.concatenate((self.get_colors(), self._colors_from(colors))))
+
+    def add_tex_coord(self, u: float, v: float) -> None:
+        """Appends a texture coordinate. Equivalent to ofMesh::addTexCoord.
+
+        Args:
+            u: Horizontal, 0 at the left edge and 1 at the right.
+            v: Vertical, 0 at the top edge and 1 at the bottom.
+        """
+        self._tex_coords.append(u, v)
+
+    def add_tex_coords(self, uv: ArrayLike) -> None:
+        """Appends many texture coordinates. Equivalent to ofMesh::addTexCoords.
+
+        Args:
+            uv: An (n, 2) array.
+        """
+        self.set_tex_coords(np.concatenate((self.get_tex_coords(), self._tex_from(uv))))
+
+    def add_index(self, i: int) -> None:
+        """Appends a vertex index. Equivalent to ofMesh::addIndex.
+
+        Args:
+            i: The index of a vertex.
+        """
+        self._indices.append(i)
+
+    def add_indices(self, indices: Iterable[int]) -> None:
+        """Appends many vertex indices. Equivalent to ofMesh::addIndices.
+
+        Args:
+            indices: Vertex indices.
+        """
+        self.set_indices(np.concatenate((self.get_indices(), np.ravel(indices).astype(np.int64))))
+
+    # --- numpy setters and getters ---------------------------------------------
+
+    @staticmethod
+    def _vertices_from(xy) -> np.ndarray:
+        a = _as_array("vertices", xy, (2, 3), np.float32)
+        return a if a.shape[1] == 3 else np.pad(a, ((0, 0), (0, 1)))
+
+    @staticmethod
+    def _colors_from(colors) -> np.ndarray:
+        a = _as_array("colors", colors, (3, 4), np.float32)
+        return a if a.shape[1] == 4 else np.pad(a, ((0, 0), (0, 1)), constant_values=255.0)
+
+    @staticmethod
+    def _tex_from(uv) -> np.ndarray:
+        return _as_array("tex_coords", uv, (2,), np.float32)
+
+    def set_vertices(self, xy: ArrayLike) -> None:
+        """Replaces the vertices. Equivalent to ofMesh::addVertices after clearVertices.
+
+        Args:
+            xy: An (n, 2) or (n, 3) array of positions; z is stored, ignored in 2D.
+
+        Raises:
+            ValueError: The array has another shape.
+        """
+        self._vertices.set(self._vertices_from(xy))
+
+    def set_colors(self, colors: ArrayLike) -> None:
+        """Replaces the vertex colours. Equivalent to ofMesh::addColors after clearColors.
+
+        Args:
+            colors: An (n, 3) or (n, 4) array, 0-255 (alpha 255 when omitted).
+
+        Raises:
+            ValueError: The array has another shape.
+        """
+        self._colors.set(self._colors_from(colors))
+
+    def set_tex_coords(self, uv: ArrayLike) -> None:
+        """Replaces the texture coordinates. Equivalent to ofMesh::addTexCoords after a clear.
+
+        Args:
+            uv: An (n, 2) array of normalised uv.
+
+        Raises:
+            ValueError: The array has another shape.
+        """
+        self._tex_coords.set(self._tex_from(uv))
+
+    def set_indices(self, indices: ArrayLike) -> None:
+        """Replaces the indices. Equivalent to ofMesh::addIndices after clearIndices.
+
+        Args:
+            indices: An integer array of vertex indices, any shape (it is flattened).
+        """
+        self._indices.set(np.array(indices, np.int64).reshape(-1, 1))
+
+    def get_vertices(self) -> np.ndarray:
+        """Returns the vertices. Equivalent to ofMesh::getVertices.
+
+        Returns:
+            An (n, 3) float32 array, the mesh's own data: edit it in place to
+            move vertices.
+        """
+        return self._vertices.get()
+
+    def get_colors(self) -> np.ndarray:
+        """Returns the vertex colours. Equivalent to ofMesh::getColors.
+
+        Returns:
+            An (n, 4) float32 array, 0-255.
+        """
+        return self._colors.get()
+
+    def get_tex_coords(self) -> np.ndarray:
+        """Returns the texture coordinates. Equivalent to ofMesh::getTexCoords.
+
+        Returns:
+            An (n, 2) float32 array of normalised uv.
+        """
+        return self._tex_coords.get()
+
+    def get_indices(self) -> np.ndarray:
+        """Returns the indices. Equivalent to ofMesh::getIndices.
+
+        Returns:
+            A flat int64 array.
+        """
+        return self._indices.get().reshape(-1)
+
+    # --- Queries -----------------------------------------------------------------
+
+    def get_num_vertices(self) -> int:
+        """Returns how many vertices there are. Equivalent to ofMesh::getNumVertices."""
+        return len(self._vertices)
+
+    def get_num_indices(self) -> int:
+        """Returns how many indices there are. Equivalent to ofMesh::getNumIndices."""
+        return len(self._indices)
+
+    def has_colors(self) -> bool:
+        """Returns whether the mesh has vertex colours. Equivalent to ofMesh::hasColors."""
+        return len(self._colors) > 0
+
+    def has_tex_coords(self) -> bool:
+        """Returns whether the mesh has texture coordinates. Equivalent to ofMesh::hasTexCoords."""
+        return len(self._tex_coords) > 0
+
+    def has_indices(self) -> bool:
+        """Returns whether the mesh has indices. Equivalent to ofMesh::hasIndices."""
+        return len(self._indices) > 0
+
+    def clear(self) -> None:
+        """Removes all vertices, colours, uv and indices. Equivalent to ofMesh::clear."""
+        for column in (self._vertices, self._colors, self._tex_coords, self._indices):
+            column.clear()
+
+    # --- Drawing -----------------------------------------------------------------
+
+    def draw(self) -> None:
+        """Draws the mesh in its ``mode``. Equivalent to ofMesh::draw.
+
+        Triangle modes are filled and, if a texture is bound, textured. The
+        current transform, colour and blend mode apply (see the class
+        docstring for how colours combine).
+
+        Raises:
+            ValueError: A colour or texture-coordinate count differs from the
+                vertex count, or an index is out of range.
+        """
+        self._draw(wireframe=False)
+
+    def draw_wireframe(self) -> None:
+        """Strokes the edges of the mesh's triangles. Equivalent to ofMesh::drawWireframe.
+
+        Each edge is drawn once, ``set_line_width`` points wide whatever the
+        transform. Line and point modes draw as ``draw`` does.
+
+        Raises:
+            ValueError: As for ``draw``.
+        """
+        self._draw(wireframe=True)
+
+    def _order(self, n: int) -> np.ndarray:
+        """Returns the vertex index sequence the mode reads (indices if any)."""
+        if self.has_indices():
+            seq = self.get_indices()
+            if len(seq) and (seq.min() < 0 or seq.max() >= n):
+                raise ValueError(
+                    f"Mesh index out of range: indices span {seq.min()}..{seq.max()} "
+                    f"but there are {n} vertices"
+                )
+            return seq
+        return np.arange(n)
+
+    def _tinted_colors(self, n: int, rgba) -> np.ndarray | None:
+        """Returns the (n, 4) colours (0-1, times the current colour), or None without colours."""
+        if not self.has_colors():
+            return None
+        colors = self.get_colors()
+        if len(colors) != n:
+            raise ValueError(f"Mesh has {len(colors)} colors for {n} vertices")
+        return colors * (np.float32(1 / 255) * np.array(rgba, np.float32))
+
+    def _draw(self, wireframe: bool) -> None:
+        n = self.get_num_vertices()
+        if n == 0:
+            return
+        r = _state.renderer
+        mode = self.mode
+        seq = self._order(n)
+        colors = self._tinted_colors(n, r.style._rgba)
+        if mode in (
+            PrimitiveMode.TRIANGLES,
+            PrimitiveMode.TRIANGLE_STRIP,
+            PrimitiveMode.TRIANGLE_FAN,
+        ):
+            tris = _triangles(seq, mode)
+            if wireframe:
+                self._draw_edges(r, _edges(tris), colors)
+            elif len(tris):
+                self._draw_triangles(r, tris, colors)
+            return
+        if mode == PrimitiveMode.POINTS:
+            self._draw_points(r, seq, colors)
+        elif mode == PrimitiveMode.LINES:
+            k = len(seq) // 2 * 2
+            self._draw_edges(r, np.stack((seq[0:k:2], seq[1:k:2]), 1), colors)
+        else:
+            loop = mode == PrimitiveMode.LINE_LOOP
+            self._draw_path(r, seq, loop, colors)
+
+    def _draw_triangles(self, r, tris: np.ndarray, colors) -> None:
+        tris = tris.ravel()
+        n = self.get_num_vertices()
+        tex = r.bound_texture
+        if tex is not None and (tex._slot is None or tex._renderer is not r):
+            tex = None
+        block = np.empty((len(tris), 8), np.float32)
+        xy = self.get_vertices()
+        m00, m01, m10, m11, tx, ty = r.matrix
+        x, y = xy[tris, 0], xy[tris, 1]
+        block[:, 0] = x * m00 + y * m01 + tx
+        block[:, 1] = x * m10 + y * m11 + ty
+        if tex is None:
+            block[:, 2:4] = 0.0
+            block[:, 5:7] = 1.0
+        else:
+            uv = self.get_tex_coords()
+            if len(uv) == 0:
+                block[:, 2:4] = 0.0
+            elif len(uv) != n:
+                raise ValueError(f"Mesh has {len(uv)} tex_coords for {n} vertices")
+            else:
+                u0, v0, u1, v1 = tex._uv
+                block[:, 2:4] = uv[tris] * np.array((u1 - u0, v1 - v0), np.float32)
+            block[:, 5:7] = tex._uv_max
+        block[:, 7] = 0.0
+        packed = block.view(np.uint32)
+        if colors is None:
+            packed[:, 4] = _pack(np.array(r.style._rgba, np.float32)[None])[0]
+        else:
+            packed[:, 4] = _pack(colors)[tris]
+        if r.open_batch != TMESH or r.open_texture is not tex:
+            r.open_segment(TMESH, tex)
+        r.push_mesh(block)
+
+    def _draw_edges(self, r, edges: np.ndarray, colors) -> None:
+        """Strokes (k, 2) vertex-index pairs as constant-width line records."""
+        if len(edges) == 0:
+            return
+        xy = self.get_vertices()
+        col = np.array(r.style._rgba, np.float32)[None] if colors is None else colors[edges[:, 0]]
+        block = _block(len(edges), KIND_LINE, r.style.line_width, col)
+        block[:, 6:8] = xy[edges[:, 0], :2]
+        block[:, 8:10] = xy[edges[:, 1], :2]
+        r.append_records(block)
+
+    def _draw_points(self, r, seq: np.ndarray, colors) -> None:
+        xy = self.get_vertices()[seq, :2]
+        col = np.array(r.style._rgba, np.float32)[None] if colors is None else colors[seq]
+        radius = 0.5 * r.style.line_width
+        block = _block(len(seq), KIND_CIRCLE, STROKE_FILL, col)
+        # Dots keep their size under any transform: only the centres are transformed.
+        m00, m01, m10, m11, tx, ty = r.matrix
+        block[:, 0:6] = IDENTITY
+        block[:, 6] = xy[:, 0] * m00 + xy[:, 1] * m01 + tx
+        block[:, 7] = xy[:, 0] * m10 + xy[:, 1] * m11 + ty
+        block[:, 8] = radius
+        r.append_records(block)
+
+    def _draw_path(self, r, seq: np.ndarray, loop: bool, colors) -> None:
+        if len(seq) < 2:
+            return
+        if colors is not None:  # per-segment colours: plain segments, no joins
+            ends = np.roll(seq, -1) if loop else seq[1:]
+            starts = seq if loop else seq[:-1]
+            self._draw_edges(r, np.stack((starts, ends), 1), colors)
+            return
+        s = r.style
+        m00, m01, m10, m11, tx, ty = r.matrix
+        xy = self.get_vertices()[seq, :2].astype(np.float64)
+        world = np.empty_like(xy)
+        world[:, 0] = xy[:, 0] * m00 + xy[:, 1] * m01 + tx
+        world[:, 1] = xy[:, 0] * m10 + xy[:, 1] * m11 + ty
+        world = world[np.isfinite(world).all(axis=1)]
+        fringe = 0.5 * r.size[0] / r.pixel_size[0]
+        block = tessellate.stroke([(world, loop)], s.line_width, fringe, s._rgba)
+        if block is not None:
+            if r.open_batch != MESH:
+                r.open_segment(MESH)
+            r.push_mesh(block)
+
+
+def _pack(colors01: np.ndarray) -> np.ndarray:
+    """Packs (n, 4) colours in 0-1 into n uint32s of four bytes (r, g, b, a), clamped."""
+    return np.ascontiguousarray(np.rint(np.clip(colors01, 0.0, 1.0) * 255.0), np.uint8).view("<u4")[
+        :, 0
+    ]
+
+
+def _triangles(seq: np.ndarray, mode: PrimitiveMode) -> np.ndarray:
+    """Returns the (t, 3) vertex indices of the triangles ``mode`` makes of ``seq``."""
+    if mode == PrimitiveMode.TRIANGLES:
+        return seq[: len(seq) // 3 * 3].reshape(-1, 3)
+    t = len(seq) - 2
+    if t <= 0:
+        return np.empty((0, 3), seq.dtype)
+    i = np.arange(t)
+    if mode == PrimitiveMode.TRIANGLE_STRIP:
+        return np.stack((seq[i], seq[i + 1], seq[i + 2]), 1)
+    return np.stack((np.full(t, seq[0]), seq[i + 1], seq[i + 2]), 1)
+
+
+def _edges(tris: np.ndarray) -> np.ndarray:
+    """Returns the distinct (a, b) edges of (t, 3) triangles, each once."""
+    if len(tris) == 0:
+        return np.empty((0, 2), tris.dtype)
+    pairs = np.concatenate((tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]))
+    pairs.sort(axis=1)
+    base = int(pairs.max()) + 1
+    keys = np.unique(pairs[:, 0] * base + pairs[:, 1])
+    return np.stack((keys // base, keys % base), 1)
