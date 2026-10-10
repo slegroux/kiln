@@ -163,7 +163,9 @@ def test_the_final_clip_turns_nan_into_silence():
     state[voice_of(synth) + V_VELOCITY] = math.nan
     out = np.ones(512, dtype=np.float32)
     assert mix(state, out, np.zeros(0, dtype=np.float32), 256, 0.0, 0.0)
-    assert not out.any()  # silence, not NaN
+    # Silence, not NaN, once the limiter's lookahead has let out the last good samples.
+    latency = round(kiln.master.limiter.lookahead * 48000)
+    assert np.all(np.isfinite(out)) and not out[2 * latency :].any()
     ring = state[RING_OFF : RING_OFF + RING_LEN]
     assert np.all(np.isfinite(ring))
 

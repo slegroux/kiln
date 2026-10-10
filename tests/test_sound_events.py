@@ -26,6 +26,9 @@ BUFFER = 256
 SR = 48000
 block = _shared.block
 voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, VOICE_W)
+# The master limiter's lookahead delays the output by this many samples; the first ones of
+# a render are the end of the one before.
+LATENCY = round(kiln.master.limiter.lookahead * SR)
 
 
 def one_buffer() -> np.ndarray:
@@ -219,7 +222,7 @@ def test_timed_events_start_on_their_exact_sample():
     start = sample_time(block)
     for synth, offset in zip(synths, offsets, strict=True):
         synth._note_on_at(start + offset, 220.0, 1.0)
-    audio = render(1200 / SR)[:, 0]
+    audio = render(1200 / SR)[LATENCY:, 0]
     assert [onset(synth) for synth in synths] == [[start + offset] for offset in offsets]
     assert audio[0] != 0.0 and np.flatnonzero(audio)[0] == 0
 
@@ -227,7 +230,7 @@ def test_timed_events_start_on_their_exact_sample():
 def test_the_first_timed_note_is_heard_on_its_sample():
     synth = kiln.Synth()
     synth._note_on_at(sample_time(block) + 100, 220.0, 1.0)
-    audio = render(600 / SR)[:, 0]
+    audio = render(600 / SR)[LATENCY:, 0]
     assert np.flatnonzero(audio)[0] == 100
 
 
@@ -324,7 +327,7 @@ def test_a_timed_event_already_past_fires_at_the_next_buffer():
     render(0.01)
     synth._note_on_at(1.0, 220.0, 1.0)  # long past
     audio = one_buffer()
-    assert audio[0] != 0.0
+    assert audio[LATENCY] != 0.0
     synth._note_off_at(sample_time(block) + 50, 220.0)
     one_buffer()
     assert held(synth) == []
