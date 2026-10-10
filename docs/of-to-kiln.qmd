@@ -491,7 +491,7 @@ These have no oF counterpart.
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
 | none | `kiln.get_level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
 | none | `kiln.get_waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
-| none | `kiln.Instrument.polyphony` | How many notes an instrument holds at once; 1 is mono legato. |
+| none | `kiln.Instrument.polyphony` | How many notes an instrument holds at once, 1 to 16 (clamped); 1 is mono legato. |
 
 ## Behaviour differences
 
@@ -847,6 +847,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   rather than a separate pitch-bend control, so pitch always comes from `note_on`.
 - **Notes are never dropped.** They are queued in order, and a note that starts and
   stops within one frame still sounds for one audio buffer.
+- **A fixed voice budget.** At most 16 voices sound per instrument and 24 synth
+  voices' worth in all (a drum hit costs a fraction of one); past that the quietest
+  release tail, else the oldest held note, fades out over 5 ms, and a burst of new
+  notes waits a buffer for room. Fixed rather than CPU-adaptive, so a sketch sounds the
+  same offline, live and on another machine.
 - **The stream reopens itself.** If the output device goes away, Kiln reopens the
   stream within about a second, on the default device if the chosen one is gone.
 - **Analysis is bands, not bins.** `get_spectrum(n_bands)` returns log-spaced bands (equal musical

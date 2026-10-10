@@ -136,6 +136,8 @@ H_CTRL_LOGN = 15  # entries written to the control log, ever
 H_NOTES_ON = 24  # notes started (a voice, or a legato retune), counted in the kernel
 H_STEALS = 25  # held notes released, or voices reused, to make room for a new note
 H_SCHED_N = 26  # rows in use in the schedule (audio thread)
+H_BUDGET_FADES = 40  # voices the sounding-voice budget faded out (_kernel._budget, _admit)
+H_ADMIT_WAITS = 41  # new notes that waited a buffer for the budget's admission limit
 HEADER_LEN = 64
 
 # Voice table.
@@ -175,6 +177,11 @@ EV_NOTE_ON = 1
 EV_NOTE_OFF = 2
 AGE_STEP = 1e-4  # orders the notes started in one buffer (at most 4096 * 1e-4 < 0.5 sample)
 DEFAULT_POLYPHONY = 8
+# The sounding-voice budget (_kernel._budget): at most SOUNDING_PER_INSTRUMENT voices
+# sound per instrument (polyphony is clamped to it), and at most SOUNDING_MAX analog
+# voices' worth in all (a drum hit costs a fraction of one: _kernel.KIND_COST).
+SOUNDING_PER_INSTRUMENT = 16
+SOUNDING_MAX = 24
 
 # Schedule: timed events, until their sample comes.
 SCHED_CAP = 1024
@@ -204,6 +211,14 @@ KIND_SAW = 0
 KIND_ANALOG = 1
 KIND_PLUCK = 2
 KIND_SFX = 3
+KIND_KICK = 4  # the drums (item 12), KIND_KICK to KIND_CYMBAL; dsp.drums renders them
+KIND_SNARE = 5
+KIND_CLAP = 6
+KIND_HIHAT = 7
+KIND_TOM = 8
+KIND_RIMSHOT = 9
+KIND_COWBELL = 10
+KIND_CYMBAL = 11
 KIND_USER = 16
 
 # The analog kind's controls (Synth), at P_CTRL + A_*; the table is in _kernel.
