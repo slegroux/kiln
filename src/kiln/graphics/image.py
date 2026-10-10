@@ -17,8 +17,8 @@ def _gray_to_8_bits(picture: _PILImage.Image) -> np.ndarray:
     """Scales a 16-bit, 32-bit integer or float gray image to (h, w, 1) uint8.
 
     Pillow's own conversion to 8 bits clips (60000 becomes 255), which turns
-    most 16-bit images white. As FreeImage does for oF, 16-bit values keep
-    their top 8 bits (``>> 8``). 32-bit integers in the 16-bit range are
+    most 16-bit images white. 16-bit values keep their top 8 bits (``>> 8``),
+    whatever the image holds. 32-bit integers in the 16-bit range are
     treated the same way, floats in 0-1 are scaled by 255 (Kiln's float
     convention), and anything else is stretched from its minimum to its
     maximum.
@@ -62,6 +62,42 @@ def _pixels_from_pil(picture: _PILImage.Image) -> np.ndarray:
     return pixels.reshape(picture.height, picture.width, _KEPT_MODES[mode]).copy()
 
 
+def _save_pixels(path, pixels: np.ndarray, who: str) -> bool:
+    """Writes (h, w, c) uint8 or float pixels to ``path``; False and a warning on failure."""
+    if pixels.dtype != np.uint8:
+        pixels = np.clip(np.rint(pixels * 255.0), 0, 255).astype(np.uint8)
+    if str(path).lower().endswith((".jpg", ".jpeg")) and pixels.shape[2] in (2, 4):
+        pixels = pixels[..., : pixels.shape[2] - 1]  # JPEG has no alpha
+    picture = _PILImage.fromarray(pixels[..., 0] if pixels.shape[2] == 1 else pixels)
+    try:
+        picture.save(path)
+    except (OSError, ValueError, KeyError) as error:
+        warnings.warn(f"{who}: couldn't write {path!s}: {error}", RuntimeWarning, stacklevel=3)
+        return False
+    return True
+
+
+def save_screen(path: str | PathLike) -> bool:
+    """Saves the frame drawn so far to an image file. Equivalent to ofSaveScreen.
+
+    Draws made so far this frame are rendered first. The file has the
+    framebuffer's pixels, so at a pixel ratio of 2 it is twice the window's
+    size in points. The format comes from the extension.
+
+    Args:
+        path: The file to write, e.g. ``"frame.png"``.
+
+    Returns:
+        True if it was written; False, with a warning, if it couldn't be.
+
+    Raises:
+        RuntimeError: No App is running.
+    """
+    r = _state.renderer
+    r.flush()
+    return _save_pixels(path, r.read_pixels(), "save_screen()")
+
+
 class Image:
     """A picture loaded from a file, kept in memory and drawn as a Texture. Equivalent to ofImage.
 
@@ -70,7 +106,8 @@ class Image:
     texture is uploaded on the first draw in a window (and again in a new
     window). Drawing is tinted by the current colour, as in oF. At a pixel
     ratio of 1, an image drawn at its own size on whole-number coordinates is
-    pixel exact. On a 2x (Retina) display, one image pixel per point means
+    pixel exact. Edit pixels with ``get_pixels`` and ``update``, or replace them
+    with ``set_from_pixels``. On a 2x (Retina) display, one image pixel per point means
     each pixel is magnified to 2x2 screen pixels with linear filtering, so
     draw it at half its size to keep it pixel for pixel (see ``Texture``).
     EXIF orientation is ignored, as in oF: a phone photo loads the way its
@@ -89,7 +126,7 @@ class Image:
     """
 
     def __init__(self, path: str | PathLike | None = None) -> None:
-        # (h, w, c) uint8 with c = 1 (gray), 3 (RGB) or 4 (RGBA), or None.
+        # (h, w, c) uint8 or float32 with c = 1 (gray), 2, 3 (RGB) or 4 (RGBA), or None.
         self._pixels = None
         self._texture = Texture(format=TextureFormat.RGBA8)
         if path is not None:
@@ -121,8 +158,127 @@ class Image:
 
     def _upload(self) -> None:
         """Sends the pixels to the texture, in the open window."""
-        if self._pixels is not None:
-            self._texture.load_data(self._pixels)
+        pixels = self._pixels
+        if pixels is not None:
+            texture = self._texture
+            wanted = TextureFormat.RGBA8 if pixels.dtype == np.uint8 else TextureFormat.RGBA32F
+            if texture.format != wanted:
+                texture.release()
+                texture.format = wanted
+            texture.load_data(pixels)
+
+    def get_pixels(self) -> np.ndarray:
+        """Returns the image's pixels for reading or editing. Equivalent to ofImage::getPixels.
+
+        The array is the image's own, so edit it in place and call ``update``
+        to show the change.
+
+        Returns:
+            An (h, w, c) array, top row first, with c = 1 (gray), 3 (RGB) or
+            4 (RGBA) for loaded files; uint8 (0-255) or float32 (0-1) as it
+            was set. Empty (0, 0, 4) before the image is loaded.
+        """
+        if self._pixels is None:
+            return np.zeros((0, 0, 4), np.uint8)
+        return self._pixels
+
+    def set_from_pixels(self, pixels: np.ndarray) -> None:
+        """Replaces the pixels with a copy of an array. Equivalent to ofImage::setFromPixels.
+
+        The image is uploaded right away when a window is open, so the next
+        ``draw`` shows the new pixels, even in the same frame.
+
+        Args:
+            pixels: An (h, w) or (h, w, c) array with c = 1 (gray), 2 (gray,
+                alpha), 3 (RGB) or 4 (RGBA), top row first. uint8 values are
+                0-255; float values are 0-1 and make a float image (stored in
+                a ``RGBA32F`` texture, so values may exceed 1).
+
+        Raises:
+            ValueError: The array has another shape.
+            TypeError: The array is neither uint8 nor floating point.
+        """
+        pixels = np.asarray(pixels)
+        if pixels.ndim == 2:
+            pixels = pixels[:, :, None]
+        if pixels.ndim != 3 or pixels.shape[2] not in (1, 2, 3, 4) or 0 in pixels.shape:
+            raise ValueError(
+                f"set_from_pixels() needs (h, w) or (h, w, 1|2|3|4) pixels, got {pixels.shape}"
+            )
+        if pixels.dtype != np.uint8:
+            if not np.issubdtype(pixels.dtype, np.floating):
+                raise TypeError(f"set_from_pixels() needs uint8 or float, got {pixels.dtype}")
+            pixels = pixels.astype(np.float32)
+        self._pixels = np.array(pixels, order="C", copy=True)
+        if _state.window is not None:
+            self._upload()
+
+    @staticmethod
+    def from_pixels(pixels: np.ndarray) -> "Image":
+        """Makes an image from a numpy array. Kiln-specific, no oF equivalent.
+
+        oF builds one with ``allocate`` and ``setFromPixels``.
+
+        Args:
+            pixels: As for ``set_from_pixels``.
+
+        Returns:
+            The new Image.
+        """
+        image = Image()
+        image.set_from_pixels(pixels)
+        return image
+
+    def update(self) -> None:
+        """Sends the pixels to the GPU again. Equivalent to ofImage::update.
+
+        Call it after editing the array from ``get_pixels``. Draws made earlier
+        in the frame keep the old pixels. Without an open window it does
+        nothing: the first draw uploads.
+        """
+        if _state.window is not None:
+            self._upload()
+
+    def save(self, path: str | PathLike) -> bool:
+        """Writes the image to a file. Equivalent to ofImage::save.
+
+        The format comes from the extension (PNG, JPEG, BMP, TIFF, ...). Float
+        pixels are saved as 8 bits (0-1 becomes 0-255). JPEG has no alpha, so
+        it is dropped.
+
+        Args:
+            path: The file to write.
+
+        Returns:
+            True if it was written; False, with a warning, for an empty image
+            or a file Pillow can't write.
+        """
+        if self._pixels is None:
+            warnings.warn("Image.save(): the image is not loaded", RuntimeWarning, stacklevel=2)
+            return False
+        return _save_pixels(path, self._pixels, "Image.save()")
+
+    def grab_screen(self, x: float, y: float, w: float, h: float) -> None:
+        """Copies a rectangle of the screen into the image. Equivalent to ofImage::grabScreen.
+
+        Draws made so far this frame are rendered first, so the grab includes
+        them. Unlike oF, ``x``, ``y``, ``w`` and ``h`` are in points, the same
+        units as drawing, with the origin at the window's top-left, while the
+        image has the rectangle's pixels: ``w * pixel_ratio`` wide. Drawing it
+        back at ``(x, y, w, h)`` therefore covers what was grabbed, at any pixel
+        ratio. The rectangle is clipped to the window.
+
+        Args:
+            x: Left edge in points.
+            y: Top edge in points.
+            w: Width in points.
+            h: Height in points.
+
+        Raises:
+            ValueError: The rectangle is empty or outside the window.
+            RuntimeError: No App is running.
+        """
+        self.set_from_pixels(_state.renderer.read_region(x, y, w, h))
 
     @property
     def width(self) -> int:
@@ -179,6 +335,43 @@ class Image:
                 return
             self._upload()
         texture.draw(x, y, w, h)
+
+    def draw_subsection(
+        self,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+        sx: float,
+        sy: float,
+        sw: float | None = None,
+        sh: float | None = None,
+    ) -> None:
+        """Draws part of the image. Equivalent to ofImage::drawSubsection.
+
+        See ``Texture.draw_subsection``; (sx, sy, sw, sh) are in image pixels.
+
+        Args:
+            x: Left (or centre) x.
+            y: Top (or centre) y.
+            w: Drawn width.
+            h: Drawn height.
+            sx: Left edge of the section, in image pixels.
+            sy: Top edge of the section.
+            sw: Section width; defaults to ``w``.
+            sh: Section height; defaults to ``h``.
+        """
+        texture = self._texture
+        if texture._renderer is not _state.renderer:
+            if self._pixels is None:
+                warnings.warn(
+                    "Image.draw_subsection(): the image is not loaded; call load() first",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return
+            self._upload()
+        texture.draw_subsection(x, y, w, h, sx, sy, sw, sh)
 
     def set_anchor_percent(self, x_pct: float, y_pct: float) -> None:
         """Draws from a fraction of the drawn size. Equivalent to ofImage::setAnchorPercent.

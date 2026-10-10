@@ -84,9 +84,9 @@ from kiln.graphics import (
     vertex,
     vertices,
 )
-from kiln.graphics.image import Image
+from kiln.graphics.image import Image, save_screen
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
-from kiln.graphics.texture import Texture, TextureFormat
+from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
 from kiln.math import (
     clamp,
     deg_to_rad,
@@ -140,7 +140,9 @@ __all__ = [
     "RectMode",
     "Style",
     "Texture",
+    "TextureFilter",
     "TextureFormat",
+    "TextureWrap",
     "background",
     "begin_shape",
     "bezier_vertex",
@@ -218,6 +220,7 @@ __all__ = [
     "rotate_z_deg",
     "rotate_z_rad",
     "run",
+    "save_screen",
     "scale",
     "seed_random",
     "set_background_auto",

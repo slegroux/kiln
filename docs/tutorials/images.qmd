@@ -66,8 +66,8 @@ image pixel per screen pixel, and every engraved line stays crisp.
 `draw(x, y)` without a size draws one image pixel per **point**. On a regular screen that's
 pixel for pixel. On a Retina screen each image pixel is stretched over 2 × 2 screen pixels
 and smoothed (linear filtering, as in oF), so it looks a little soft. Draw at half size, as
-here, when you want it sharp. Crisp, blocky magnification (nearest filtering) arrives in
-part 2.
+here, when you want it sharp. Crisp, blocky magnification (nearest filtering) is in
+[Pixels and screen](pixels.qmd).
 
 ## Scale and transform
 

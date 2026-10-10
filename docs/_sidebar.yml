@@ -152,6 +152,9 @@ website:
       - reference/Image.qmd
       - reference/Texture.qmd
       - reference/TextureFormat.qmd
+      - reference/TextureFilter.qmd
+      - reference/TextureWrap.qmd
+      - reference/save_screen.qmd
       section: Images and textures
     id: reference
   - id: dummy-sidebar
