@@ -1,6 +1,7 @@
 """Notes through the event queue: never dropped, polyphony, stealing, legato (offline)."""
 
 import sys
+import time
 
 import numpy as np
 import pytest
@@ -13,6 +14,7 @@ from kiln.sound._shared import (
     H_EV_WRITE,
     H_NOTES_ON,
     V_ACTIVE,
+    V_AGE,
     V_FREQ,
     V_GATE,
     V_GEN,
@@ -153,16 +155,16 @@ def test_polyphony_is_validated_and_settable():
         synth.note_on(220, velocity=float("nan"))
 
 
-def test_a_reused_slot_never_plays_the_old_instrument():
+def test_a_reused_slot_never_plays_the_old_instrument(monkeypatch):
     old = kiln.Synth()
     old.note_on(220.0)
     one_buffer()
     old_gen, slot = old._gen, old._slot
     old.note_on(330.0)  # queued, never rendered: stale once the slot changes hands
     del old
+    monkeypatch.setattr(_shared, "_free_slots", [slot])  # the only free slot: it must be reused
     new = kiln.Synth()
-    while new._slot != slot:  # the free list is first in, first out: cycle to the same slot
-        new = kiln.Synth()
+    assert new._slot == slot
     started = block[H_NOTES_ON]
     one_buffer()
     assert block[H_NOTES_ON] == started  # the old instrument's queued note was dropped
@@ -179,7 +181,7 @@ def test_a_full_queue_with_nothing_playing_it_raises():
     with pytest.raises(RuntimeError, match="no audio stream"):
         synth.note_on(220.0)
     del synth
-    render(0.01)  # drains the dropped instrument's events
+    render(0.1)  # drains the dropped instrument's events, EVENT_BUDGET per buffer
     assert block[H_EV_READ] == block[H_EV_WRITE]
 
 
@@ -199,28 +201,119 @@ def test_setup_under_offline_records_settings_without_a_device():
     assert render(0.01).shape == (480, 2)
 
 
-def onsets_at(offsets: list[int], length: int = 1200) -> np.ndarray:
-    """Renders ``length`` samples from silence with a note stamped at each offset."""
+def onset(synth) -> list[float]:
+    """When ``synth``'s sounding voices started, on the sample clock, from the kernel's ages.
+
+    A voice's age counts the samples it has rendered, so this holds whatever the voice's
+    DSP sounds like (no comparison of rendered audio).
+    """
+    mine = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == synth._gen)
+    return sorted(np.round(block[_shared.H_FRAMES] - voices[mine, V_AGE]).tolist())
+
+
+def test_timed_events_start_on_their_exact_sample():
+    # One render of 1200 samples (five 256-frame buffers), notes on chosen samples:
+    # buffer starts, buffer ends, and in between.
+    offsets = [0, 1, 100, 255, 256, 357, 512, 1000]
     synths = [kiln.Synth() for _ in offsets]
     start = sample_time(block)
     for synth, offset in zip(synths, offsets, strict=True):
         synth._note_on_at(start + offset, 220.0, 1.0)
-    audio = render(length / SR)[:, 0]
+    audio = render(1200 / SR)[:, 0]
+    assert [onset(synth) for synth in synths] == [[start + offset] for offset in offsets]
+    assert audio[0] != 0.0 and np.flatnonzero(audio)[0] == 0
+
+
+def test_the_first_timed_note_is_heard_on_its_sample():
+    synth = kiln.Synth()
+    synth._note_on_at(sample_time(block) + 100, 220.0, 1.0)
+    audio = render(600 / SR)[:, 0]
+    assert np.flatnonzero(audio)[0] == 100
+
+
+def test_events_on_the_same_sample_keep_the_order_they_were_pushed_in():
+    synth = kiln.Synth(polyphony=1)
+    synth.note_on(220.0)
+    one_buffer()
+    at = sample_time(block) + 40
+    synth._note_off_at(at, 220.0)  # release, then a fresh note on the same sample
+    synth._note_on_at(at, 330.0, 1.0)
+    one_buffer()
+    assert held(synth) == [330.0]
+    assert onset(synth)[-1] == at  # a new voice (not a legato retune of 220)
+
+
+def test_a_waiting_instrument_does_not_delay_the_others():
+    # A's note_on and note_off on one sample: its note_off waits for the next buffer,
+    # because the note has not sounded yet. B's later note must still start on its sample.
+    a, b = kiln.Synth(), kiln.Synth()
+    start = sample_time(block)
+    a._note_on_at(start + 10, 220.0, 1.0)
+    a._note_off_at(start + 10, 220.0)
+    b._note_on_at(start + 60, 330.0, 1.0)
+    one_buffer()
+    assert onset(b) == [start + 60]
+    assert held(a) == [220.0]  # A's release waits for the next buffer ...
+    one_buffer()
+    assert held(a) == []  # ... and happens on its first sample
+    assert held(b) == [330.0]
+
+
+def test_a_waiting_instruments_later_events_follow_it_in_order():
+    synth = kiln.Synth()
+    start = sample_time(block)
+    synth._note_on_at(start + 10, 220.0, 1.0)
+    synth._note_off_at(start + 10, 220.0)  # waits: 220 has not sounded
+    synth._note_on_at(start + 20, 330.0, 1.0)  # follows the release, not before it
+    synth._note_off_at(start + 300, 330.0)  # next buffer, in its own time
+    one_buffer()
+    assert held(synth) == [220.0]
+    one_buffer()
+    assert held(synth) == []  # 220 released, then 330 started at 256 and released at 300
+    assert sounding(synth) == 2
+
+
+@pytest.mark.perf
+def test_the_drain_stays_cheap_in_the_worst_case():
+    """4000 note_offs that match nothing, with all 256 voices sounding: under 10% of a buffer."""
+    from kiln.sound._kernel import EVENT_BUDGET, _drain_events
+
+    synths = [kiln.Synth(polyphony=32) for _ in range(8)]
     for synth in synths:
-        synth.note_off()
-    render(1.0)  # back to silence, and the synths' notes are released
-    return audio
+        synth.volume = 0.0
+        for k in range(32):
+            synth.note_on(100.0 + k)
+    render(0.05)
+    assert int(voices[:, V_ACTIVE].sum()) == 256
+    times = []
+    for _ in range(5):
+        for _ in range(4000):
+            synths[0].note_off(5000.0)
+        clock = sample_time(block)
+        t = time.perf_counter()
+        _drain_events(block, clock, clock + BUFFER, 0, 0, EVENT_BUDGET)
+        times.append(time.perf_counter() - t)
+        render(0.5)  # drains the rest
+    assert block[H_EV_READ] == block[H_EV_WRITE]
+    assert min(times) < 0.1 * BUFFER / SR, times
 
 
-def test_timed_events_start_on_their_exact_sample():
-    # One render of 1200 samples (five buffers): notes at samples 100, 357 and 1000.
-    one = onsets_at([100])
-    two = onsets_at([100, 357])
-    three = onsets_at([100, 357, 1000])
-    assert np.flatnonzero(one)[0] == 100
-    assert np.flatnonzero(two != one)[0] == 357
-    assert np.flatnonzero(three != two)[0] == 1000
-    assert np.array_equal(three[:1000], two[:1000])
+def test_timed_events_are_validated():
+    synth = kiln.Synth()
+    for at in (float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="at"):
+            synth._note_on_at(at, 220.0, 1.0)
+    with pytest.raises(ValueError, match="ahead"):
+        synth._note_on_at(sample_time(block) + 11 * SR, 220.0, 1.0)
+
+
+def test_note_off_matches_within_a_quarter_semitone():
+    synth = kiln.Synth()
+    synth.note_on(440.0)
+    one_buffer()
+    synth.note_off(440.0 * 2 ** (0.2 / 12))  # the same note, computed another way
+    one_buffer()
+    assert held(synth) == []
 
 
 def test_a_timed_event_already_past_fires_at_the_next_buffer():
@@ -232,3 +325,33 @@ def test_a_timed_event_already_past_fires_at_the_next_buffer():
     synth._note_off_at(sample_time(block) + 50, 220.0)
     one_buffer()
     assert held(synth) == []
+
+
+def test_a_new_instrument_prefers_a_slot_whose_notes_have_faded(monkeypatch):
+    fading = kiln.Synth()
+    fading.note_on(220.0)
+    one_buffer()
+    slot = fading._slot
+    del fading
+    one_buffer()  # released, still fading out
+    quiet = next(s for s in range(_shared.MAX_INSTR) if s != slot and s in _shared._free_slots)
+    monkeypatch.setattr(_shared, "_free_slots", [slot, quiet])
+    synth = kiln.Synth()
+    assert synth._slot == quiet
+    other = kiln.Synth()  # every free slot sounds: the longest-free one
+    assert other._slot == slot
+
+
+def test_stream_settings_are_checked_offline():
+    with pytest.raises(ValueError, match="sample_rate"):
+        kiln.SoundStream().setup(sample_rate=0)
+
+
+def test_a_bad_polyphony_is_refused_before_portaudio_starts(monkeypatch):
+    from kiln.sound import instrument
+
+    started = []
+    monkeypatch.setattr(instrument, "_preload_output", lambda: started.append(True))
+    with pytest.raises(ValueError, match="polyphony"):
+        kiln.Synth(polyphony=0)
+    assert not started

@@ -23,6 +23,7 @@ from kiln.sound.stream import _ensure_output, _preload_output
 
 _generations = itertools.count(1)  # P_GEN values: never reused, so stale events are recognised
 _QUEUE_WAIT_S = 1.0  # how long a push waits for the audio thread to drain a full queue
+MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be scheduled
 
 
 class _Control:
@@ -92,24 +93,29 @@ class Instrument:
     def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
         if self._KIND is None:
             raise TypeError("Instrument is a base class; create a Synth (or another subclass)")
+        self._slot = None
+        polyphony = _check_polyphony(polyphony)
         _preload_output()
         _shared.require_sound_extra()
+        from kiln.sound._atomics import publish
         from kiln.sound._events import push_event
 
         self._push_event = push_event
-        self._slot = None
-        polyphony = _check_polyphony(polyphony)
         slot = _shared.alloc_slot()
         block = _shared.block
         start = _shared.param(slot, 0)
-        block[start : start + _shared.PARAM_W] = 0.0
+        # The new generation first: from then on the audio thread treats the slot's old
+        # voices and queued events as another instrument's. The record is only announced
+        # (P_ACTIVE, after a fence) once it is complete.
+        self._gen = next(_generations)
+        block[start + P_GEN] = self._gen
+        block[start : start + P_GEN] = 0.0
+        block[start + P_GEN + 1 : start + _shared.PARAM_W] = 0.0
         block[start + P_KIND] = self._KIND
         for control in self._controls().values():
             block[start + control.index] = control.default
         block[start + P_POLYPHONY] = polyphony
-        self._gen = next(_generations)
-        block[start + P_GEN] = self._gen
-        block[start + P_ACTIVE] = 1.0
+        publish(block, start + P_ACTIVE, 1.0)
         _shared.publish()
         self._slot = slot
         _ensure_output()
@@ -165,8 +171,10 @@ class Instrument:
 
         Args:
             freq: Release the held notes at this pitch (the value given to
-                ``note_on``); None releases every held note. A pitch that is not
-                held does nothing.
+                ``note_on``, matched within a quarter semitone); None releases every
+                held note. A pitch that is not held does nothing. With
+                ``polyphony=1`` only the latest pitch is held: there is no note stack,
+                so releasing it is silence even if an earlier key is still down.
             velocity: Release velocity, accepted for STK parity and unused for now.
         """
         self._note_off_at(0.0, freq, velocity)
@@ -183,8 +191,16 @@ class Instrument:
         self._push(EV_NOTE_OFF, freq, float(velocity), float(at))
 
     def _push(self, kind: int, a: float, b: float, at: float) -> None:
-        """Queues an event for the audio thread, waiting while the queue is full."""
+        """Queues an event for the audio thread, waiting while the queue is full.
+
+        ``at`` is a sample of the stream clock (``_events.sample_time``), 0 for "now", at
+        most ``MAX_AHEAD_S`` ahead: the schedule holds ``SCHED_CAP`` future events.
+        """
         block = _shared.block
+        if not math.isfinite(at):
+            raise ValueError(f"at must be a finite sample time, got {at}")
+        if at - block[_shared.H_FRAMES] > MAX_AHEAD_S * block[_shared.H_SR]:
+            raise ValueError(f"at is more than {MAX_AHEAD_S:g} s ahead of the stream clock")
         instrument = float(self._slot + MAX_INSTR * self._gen)
         deadline = None
         while not self._push_event(block, instrument, float(kind), a, b, at):

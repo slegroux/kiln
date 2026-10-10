@@ -4,8 +4,12 @@ Three measurements, all on the default output device at gain 0 (silent):
 
 1. Start time: a fresh Python process, from ``import kiln`` to the first non-zero
    sample the audio thread renders. Cold is an empty Numba cache (a temporary
-   ``NUMBA_CACHE_DIR``, so the project's cache is untouched); warm is the median
-   of seven runs on that filled cache.
+   ``NUMBA_CACHE_DIR``, so the project's cache is untouched). Warm is the
+   *minimum* of seven runs on that filled cache: load only ever adds time, so the
+   minimum is the closest to Kiln's own cost. Each warm run must load everything
+   from the cache (``NUMBA_DEBUG_CACHE`` reports no compilation). The device's own
+   share (``Pa_Initialize``, and opening the stream to its first buffer) is
+   reported apart: a Bluetooth device alone can take a second or two.
 2. Lost buffers: a real Kiln window draws 10k ``draw_circle`` per frame at a
    60 fps target for ``--seconds`` while a Synth plays notes and its cutoff moves
    every frame. Buffers rendered by the kernel are counted against the stream
@@ -16,7 +20,9 @@ Three measurements, all on the default output device at gain 0 (silent):
    few tens of ppm off the host clock that stream time follows (a steady ramp,
    about 0.7 buffer a minute measured on a USB interface). So the gate counts
    steps: the medians of half-second windows, minus the run's typical drift per
-   window, rising by more than half a buffer.
+   window, rising by more than half a buffer. It also checks the end points: the
+   whole run's deficit minus its drift must stay under half a buffer, which covers
+   the edges the windows miss (the first half-window and the last partial one).
 3. Control -> audio latency: for every control or note write, the stream time
    just before it against the stream time of the first buffer that saw it (the
    kernel's control log).
@@ -24,15 +30,16 @@ Three measurements, all on the default output device at gain 0 (silent):
     KILN_BACKGROUND=1 .venv/bin/python bench/bench_sound.py [--seconds S] [--json F] [--check]
 
 --check exits 1 if a plan gate fails: 0 lost buffers, control -> audio p99 at most
-11 ms, warm start at most 0.5 s. Run it on a quiet machine: the header prints the
-load average, and the result records whether draw() held 60 fps.
+11 ms, warm start at most 0.5 s. When the only failure is the warm start and the
+load average is above ``LOAD_INCONCLUSIVE``, it exits 2 instead: inconclusive, run
+it again on a quieter machine. The header prints the load average, and the result
+records whether draw() held 60 fps.
 """
 
 import argparse
 import collections
 import json
 import os
-import statistics
 import subprocess
 import sys
 import tempfile
@@ -46,7 +53,8 @@ from kiln.window import GlfwWindow
 GATE_LOST = 0.0
 GATE_P99_MS = 11.0
 GATE_WARM_S = 0.5
-WARM_RUNS = 7  # start time is noisy on a busy machine: the median of several fresh processes
+WARM_RUNS = 7  # fresh processes; the gate takes the fastest
+LOAD_INCONCLUSIVE = 6.0  # above this load average a slow warm start proves nothing
 SIZE = (800, 600)
 BUFFER = 256
 CIRCLES = 10_000
@@ -54,7 +62,7 @@ FPS = 60
 LOAD_WARN = 2.0
 
 START_CODE = """
-import time
+import json, time
 t0 = time.perf_counter()
 import numpy as np
 import kiln
@@ -65,16 +73,43 @@ synth.note_on(220)
 ring = _shared.block[_shared.RING_OFF : _shared.RING_OFF + _shared.RING_LEN]
 while not ring.any():
     time.sleep(0.0005)
-print(time.perf_counter() - t0)
+total = time.perf_counter() - t0
+# The device's share of it, measured again after the timing above: reopening the stream.
+t = time.perf_counter()
+kiln.SoundStream().setup()
+while _shared.block[_shared.H_CALLS] < 1:
+    time.sleep(0.0005)
+print(json.dumps({"total": total, "open": time.perf_counter() - t}))
+"""
+
+INIT_CODE = """
+import time
+from kiln.sound import _portaudio
+t = time.perf_counter()
+_portaudio.load()
+print(time.perf_counter() - t)
 """
 
 
-def start_time(cache_dir: str) -> float:
-    """Seconds from ``import kiln`` to the first sound, in a fresh process."""
-    env = dict(os.environ, NUMBA_CACHE_DIR=cache_dir)
+def start_time(cache_dir: str) -> dict:
+    """Seconds from ``import kiln`` to the first sound, in a fresh process, and its parts.
+
+    ``compiled`` is True when Numba compiled anything instead of loading it from the cache.
+    """
+    env = dict(os.environ, NUMBA_CACHE_DIR=cache_dir, NUMBA_DEBUG_CACHE="1")
     env.pop("KILN_AUDIO", None)
     out = subprocess.run(
         [sys.executable, "-c", START_CODE], env=env, check=True, capture_output=True, text=True
+    )
+    result = json.loads(out.stdout.strip().splitlines()[-1])
+    result["compiled"] = "data saved to" in out.stdout
+    return result
+
+
+def init_time() -> float:
+    """Seconds ``Pa_Initialize`` takes in a fresh process (the device list is built then)."""
+    out = subprocess.run(
+        [sys.executable, "-c", INIT_CODE], check=True, capture_output=True, text=True
     )
     return float(out.stdout.split()[-1])
 
@@ -173,6 +208,8 @@ def run_load(seconds: float) -> dict:
     steps = jumps - drift
     lost = float(np.round(steps[steps > 0.5]).sum())
     drift_ppm = drift / (window / FPS) * BUFFER / block[_shared.H_SR] * 1e6
+    # End to end, net of the drift: catches a step at either edge, where windows can't.
+    residual = float(deficit[-1] - deficit[0] - drift / window * (len(deficit) - 1))
     latency = np.array(app.latency_ms)
     return {
         "device": device,
@@ -182,6 +219,7 @@ def run_load(seconds: float) -> dict:
         "expected_buffers": float(expected),
         "lost_buffers_raw": expected - calls,
         "lost_buffers": lost,
+        "end_to_end_residual": residual,
         "clock_drift_ppm": float(drift_ppm),
         "deficit": [float(d) for d in app.deficit],
         "fps": (len(app.frame_starts) - 1) / (app.frame_starts[-1] - app.frame_starts[0]),
@@ -211,11 +249,31 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="kiln-numba-") as cache_dir:
         cold = start_time(cache_dir)
-        warm = statistics.median(start_time(cache_dir) for _ in range(WARM_RUNS))
-    print(f"\nstart (import kiln -> first sound): cold {cold:.2f} s, warm {warm:.2f} s")
+        runs = [start_time(cache_dir) for _ in range(WARM_RUNS)]
+    warm = min(run["total"] for run in runs)
+    cache_hit = not any(run["compiled"] for run in runs)
+    init = min(init_time() for _ in range(3))
+    opening = min(run["open"] for run in runs)
+    print(
+        f"\nstart (import kiln -> first sound): cold {cold['total']:.2f} s, warm {warm:.2f} s"
+        f" (fastest of {WARM_RUNS}; all {sorted(round(r['total'], 2) for r in runs)}),"
+        f" cache {'hit' if cache_hit else 'MISS'}"
+    )
+    print(
+        f"  the device's share: Pa_Initialize {init * 1e3:.0f} ms, open to first buffer"
+        f" {opening * 1e3:.0f} ms"
+    )
 
     r = run_load(args.seconds)
-    r.update(cold_start_s=cold, warm_start_s=warm, load_average=load)
+    r.update(
+        cold_start_s=cold["total"],
+        warm_start_s=warm,
+        warm_runs_s=[run["total"] for run in runs],
+        warm_cache_hit=cache_hit,
+        device_init_s=init,
+        device_open_s=opening,
+        load_average=load,
+    )
     print(f"device: {r['device']} (device losses during the run: {r['device_losses']})")
     print(
         f"draw: {CIRCLES} draw_circle per frame, {r['fps']:.1f} fps (target {FPS}),"
@@ -224,7 +282,8 @@ def main():
     print(
         f"buffers: {r['buffers']:.0f} rendered, {r['expected_buffers']:.1f} expected from the"
         f" stream clock over {r['seconds']:.1f} s ({r['lost_buffers_raw']:.2f} short);"
-        f" lost {r['lost_buffers']:.0f}, device clock drift {r['clock_drift_ppm']:.0f} ppm"
+        f" lost {r['lost_buffers']:.0f} (end to end net of drift {r['end_to_end_residual']:+.2f}),"
+        f" device clock drift {r['clock_drift_ppm']:.0f} ppm"
     )
     print(
         f"control -> audio: {r['writes']} writes, median {r['latency_median_ms']:.2f} ms,"
@@ -233,20 +292,28 @@ def main():
     )
 
     gates = {
-        f"lost buffers = {GATE_LOST:.0f}": bool(abs(r["lost_buffers"]) < 0.5),
+        f"lost buffers = {GATE_LOST:.0f}": bool(
+            r["lost_buffers"] == 0 and abs(r["end_to_end_residual"]) < 0.5
+        ),
         f"control -> audio p99 <= {GATE_P99_MS} ms": bool(r["latency_p99_ms"] <= GATE_P99_MS),
+        "warm start loads every kernel from the cache": cache_hit,
         f"warm start <= {GATE_WARM_S} s": bool(warm <= GATE_WARM_S),
     }
+    failed = [name for name, ok in gates.items() if not ok]
+    inconclusive = failed == [f"warm start <= {GATE_WARM_S} s"] and load[0] > LOAD_INCONCLUSIVE
     print()
     for name, ok in gates.items():
-        print(f"{'PASS' if ok else 'FAIL'}  {name}")
+        verdict = "PASS" if ok else ("INCONCLUSIVE" if inconclusive else "FAIL")
+        print(f"{verdict}  {name}")
+    if inconclusive:
+        print(f"load average {load[0]:.1f} > {LOAD_INCONCLUSIVE}: run again on a quieter machine")
     if r["fps"] < FPS - 1:
         print(f"note: draw() did not hold {FPS} fps; the machine is too loaded for a clean run")
     if args.json:
         with open(args.json, "w") as f:
-            json.dump({**r, "gates": gates}, f, indent=2)
-    if args.check and not all(gates.values()):
-        sys.exit(1)
+            json.dump({**r, "gates": gates, "inconclusive": inconclusive}, f, indent=2)
+    if args.check and failed:
+        sys.exit(2 if inconclusive else 1)
 
 
 if __name__ == "__main__":

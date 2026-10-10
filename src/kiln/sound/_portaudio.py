@@ -16,6 +16,7 @@ from kiln.sound import _shared
 
 _preload = None  # the thread started by preload(), until take() collects it
 _result: list = []  # what the thread produced: [library] or [exception]
+_lock = threading.Lock()  # one preload at a time: PortAudio's initialisation is not thread-safe
 
 
 class DeviceInfo(ctypes.Structure):
@@ -88,6 +89,7 @@ def load():
         ctypes.c_void_p,
     ]
     for name in (
+        "Pa_IsStreamStopped",
         "Pa_StartStream",
         "Pa_StopStream",
         "Pa_AbortStream",
@@ -104,9 +106,12 @@ def load():
 def preload() -> None:
     """Starts loading and initialising PortAudio on a thread; ``take`` collects it."""
     global _preload
-    if _preload is None:
-        _preload = threading.Thread(target=_load_into_result, name="kiln-portaudio", daemon=True)
-        _preload.start()
+    with _lock:
+        if _preload is None:
+            _preload = threading.Thread(
+                target=_load_into_result, name="kiln-portaudio", daemon=True
+            )
+            _preload.start()
 
 
 def _load_into_result() -> None:
@@ -119,10 +124,11 @@ def _load_into_result() -> None:
 def take():
     """Returns the initialised library: the preloaded one, or one loaded now."""
     global _preload
-    if _preload is None:
+    with _lock:
+        thread, _preload = _preload, None
+    if thread is None:
         return load()
-    _preload.join()
-    _preload = None
+    thread.join()
     result = _result.pop()
     if isinstance(result, Exception):
         raise result

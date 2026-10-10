@@ -3,6 +3,7 @@
 import gc
 import os
 import sys
+import warnings
 
 import pytest
 
@@ -21,7 +22,8 @@ def _sound_falls_silent():
     A dropped instrument's notes fade out over their release instead of stopping, and an
     App held in a reference cycle frees its instruments only when the garbage collector
     runs. So after a test that leaves voices sounding, collect, then render offline until
-    every voice has finished (unless a device stream is the one rendering).
+    every voice has finished (unless a device stream is the one rendering). A note still
+    *held* then is a leaked instrument, and fails the test; tails longer than 2 s warn.
     """
     yield
     shared = sys.modules.get("kiln.sound._shared")
@@ -36,7 +38,15 @@ def _sound_falls_silent():
     gc.collect()
     from kiln.sound.offline import render
 
-    for _ in range(20):  # 2 s of sound at most
-        render(0.1)
+    render(0.01)  # the kernel releases the dropped instruments' notes
+    held = (voices[:, shared.V_ACTIVE] != 0.0) & (voices[:, shared.V_GATE] > 0.0)
+    if held.any():
+        pytest.fail(
+            f"{int(held.sum())} note(s) still held after the test: an instrument outlived it"
+        )
+    for _ in range(20):  # 2 s of release tails at most
         if not voices[:, shared.V_ACTIVE].any():
-            break
+            return
+        render(0.1)
+    if voices[:, shared.V_ACTIVE].any():
+        warnings.warn("release tails still sounding 2 s after the test", stacklevel=1)

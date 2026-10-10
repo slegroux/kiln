@@ -161,7 +161,7 @@ class SoundStream:
         _shared.require_sound_extra()
         settings = (int(sample_rate), int(buffer_size), int(output_channels), int(input_channels))
         if _offline():
-            _shared.check_settings(*settings[1:])
+            _shared.check_settings(*settings)
             block = _shared.block
             block[_shared.H_SR], block[_shared.H_BUFFER] = settings[0], settings[1]
             block[_shared.H_OUT_CH], block[_shared.H_IN_CH] = settings[2], settings[3]

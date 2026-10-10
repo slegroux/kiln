@@ -75,15 +75,19 @@ Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
   ``H_EV_WRITE``, fences, reads the records, fences, then bumps ``H_EV_READ``.
   A full queue makes Python wait for the audio thread, never drop.
 
-The kernel drains the queue at the start of every buffer and allocates voices
-(``_kernel._drain_events``). An event that would release, steal or retune a note
-that has not sounded for one buffer yet waits for the next buffer, so every
-note is heard, even a ``note_on`` and ``note_off`` in the same ``update()``.
+The kernel drains the queue at every buffer and at every event sample inside it,
+and allocates voices (``_kernel._drain_events``). An event that would release,
+steal or retune a note that has not sounded yet waits for the next buffer's first
+sample, so every note is heard, even a ``note_on`` and ``note_off`` in the same
+``update()``. Only that instrument waits: its later events in the buffer follow
+the waiting one, in order, and every other instrument keeps its own samples. At
+most ``_kernel.EVENT_BUDGET`` events are handled per buffer; the rest stay queued.
 
 Schedule records (``SCHED_W`` = 6 slots), owned by the audio thread: an event
 record plus ``seq``, its position in the queue, which orders events due on the
-same sample. ``H_SCHED_N`` rows are in use, unordered. When the schedule is
-full, timed events wait in the queue.
+same sample (waiting events get negative ``seq`` numbers, in the order they were
+deferred, so they go first). ``H_SCHED_N`` rows are in use, unordered. When the
+schedule is full, timed events wait in the queue.
 
 ``H_FRAMES`` is the sample clock: frames rendered, ever. The kernel publishes it
 after a fence at the end of each buffer; ``_events.sample_time`` reads it.
@@ -263,8 +267,12 @@ def require_sound_extra() -> None:
         raise ImportError(EXTRA_MESSAGE) from error
 
 
-def check_settings(buffer_size: int, output_channels: int, input_channels: int) -> None:
+def check_settings(
+    sample_rate: int, buffer_size: int, output_channels: int, input_channels: int
+) -> None:
     """Raises ValueError for stream settings the kernel cannot run."""
+    if not sample_rate > 0:
+        raise ValueError(f"sample_rate must be above 0, got {sample_rate}")
     if not 1 <= buffer_size <= MAX_FRAMES:
         raise ValueError(f"buffer_size must be in 1..{MAX_FRAMES}, got {buffer_size}")
     if output_channels < 1 or input_channels < 0:
@@ -287,9 +295,18 @@ def publish() -> float:
 
 
 def alloc_slot() -> int:
-    """Takes a free param-block row. Raises RuntimeError when all are in use."""
+    """Takes a free param-block row. Raises RuntimeError when all are in use.
+
+    The longest-free row whose voices have all finished, so a dropped instrument's notes
+    fade out undisturbed; if every free row still sounds, the longest-free one.
+    """
     if not _free_slots:
         raise RuntimeError(f"too many instruments: Kiln plays at most {MAX_INSTR} at once")
+    voices = block[VOICE_OFF:PARAM_OFF].reshape(MAX_VOICES, VOICE_W)
+    sounding = set(voices[voices[:, V_ACTIVE] != 0.0, V_INSTR].astype(int).tolist())
+    for i, slot in enumerate(_free_slots):
+        if slot not in sounding:
+            return _free_slots.pop(i)
     return _free_slots.pop(0)
 
 
