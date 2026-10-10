@@ -179,5 +179,9 @@ website:
       - reference/Shader.qmd
       - reference/ShaderError.qmd
       section: Shader
+    - contents:
+      - reference/Gui.qmd
+      - reference/Parameter.qmd
+      section: GUI
     id: reference
   - id: dummy-sidebar

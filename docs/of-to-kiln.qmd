@@ -464,6 +464,29 @@ behaviour differences below.
 | `ofShader::unload` | `kiln.Shader.release` | |
 | none | `kiln.ShaderError` | Raised when a material or raw program doesn't compile, with your line numbers (and the stage). |
 
+### GUI
+
+Kiln's panel takes the place of the ofxGui addon. A slider returns its `Parameter`;
+read `param.value` where you need it. See the behaviour differences below.
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofxPanel` | `kiln.Gui` | `Gui(title="Controls", x=16, y=16, width=260)`, made in `setup`. Draws itself after `draw`: there is no `gui.draw()`. |
+| `ofxPanel::setup` | `kiln.Gui` | The constructor sets the panel up. ofxPanel's settings file and its save and load buttons don't exist yet. |
+| `ofxPanel::add(ofxFloatSlider)`, `ofxPanel::add(ofxIntSlider)` | `kiln.Gui.slider` | `slider(name, value, min, max)` adds the row and returns its `Parameter`; all-int arguments make an int slider. |
+| `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
+| `ofxPanel::getHeight` | `kiln.Gui.height` | Read only, in points. |
+| `ofxPanel::setPosition`, `ofxPanel::getPosition` | `kiln.Gui.x`, `kiln.Gui.y` | Attributes, in window points. Dragging the header moves the panel. |
+| none (hiding a panel means not drawing it) | `kiln.Gui.visible` | Tab toggles it on every panel. |
+| none | `kiln.Gui.accent` | The theme's one accent colour, ember orange by default. |
+| `ofParameter<float>`, `ofParameter<int>` | `kiln.Parameter` | `Parameter(name, value, min=None, max=None)`; its kind (int or float) is fixed by its arguments. |
+| `ofParameter::get`, `ofParameter::set` | `kiln.Parameter.value` | An attribute. Setting it clamps to `[min, max]`. |
+| `ofParameter::getName` | `kiln.Parameter.name` | |
+| `ofParameter::getMin`, `ofParameter::getMax` | `kiln.Parameter.min`, `kiln.Parameter.max` | |
+| none | `kiln.Parameter.default` | The starting value. |
+| `ofParameter::addListener` | `kiln.Parameter.on_change` | `on_change(fn)`: `fn(value)` runs after each change. |
+| none | `kiln.Parameter.reset` | Back to the default, as a double-click on its slider does. |
+
 ### Kiln-only names
 
 These have no oF counterpart.
@@ -872,6 +895,27 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 - **`exit()` finishes the frame.** `kiln.exit` lets the current `draw` complete, then `App.exit` runs.
 - **`mouse_x` and `mouse_y` are seeded before `setup`** from the real cursor position.
 - **ESC quits** unless you call `set_escape_quits_app(False)`, as in oF.
+
+### GUI
+
+- **A `Gui` draws itself.** Every panel is drawn after `App.draw`, on top of the frame,
+  with no `gui.draw()` call; `gui.visible = False` hides it. It draws on the window in
+  window points with its own style, whatever transform, style, stroke colour, blend mode,
+  shader or Fbo the sketch left set, and puts the sketch's state back afterwards. *Why:* a
+  forgotten or misplaced `draw()` is the commonest ofxGui bug, and a panel drawn inside a
+  transform or an Fbo is never what you want.
+- **The panel keeps its own clicks.** A press on a visible panel, and the drags and the
+  release that follow it, never reach `mouse_pressed`, `mouse_dragged` or
+  `mouse_released`; a press anywhere else does. Mouse moves always reach the App. In oF,
+  ofxPanel sees the events too but so does `ofApp`, and every sketch has to check
+  `gui.getShape().inside(x, y)` itself. *Why:* clicking a slider shouldn't also paint the
+  canvas.
+- **Tab shows and hides every panel**, built in, and the App still gets the key.
+  *Why:* the panel is for tuning; a performance or a screenshot wants it gone in one key.
+- **`Parameter.value` clamps** to `[min, max]` whoever sets it, where `ofParameter::set`
+  stores any value. *Why:* a value set from code (or later OSC) stays one its slider can show.
+- **Sliders:** click jumps to the pointer, drag follows it, Shift drags a tenth as far,
+  and a double-click resets to the default. ofxSlider has no fine drag or reset.
 
 ### Not yet implemented
 

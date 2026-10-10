@@ -94,6 +94,7 @@ from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
 from kiln.graphics.truetype import Rectangle, TrueTypeFont
 from kiln.graphics.vbo import BufferUsage, Vbo
+from kiln.gui import Gui, Parameter
 from kiln.math import (
     clamp,
     deg_to_rad,
@@ -140,12 +141,14 @@ __all__ = [
     "Color",
     "DragInfo",
     "Fbo",
+    "Gui",
     "Image",
     "Key",
     "KeyEvent",
     "Mesh",
     "MouseButton",
     "MouseEvent",
+    "Parameter",
     "PolyWindingMode",
     "PrimitiveMode",
     "RectMode",

@@ -212,6 +212,7 @@ def test_vbo_matches_mesh():
         "06_fbo_trails.py",
         "07_shader.py",
         "08_vbo.py",
+        "09_gui.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -226,6 +227,23 @@ def test_example_runs_120_frames_and_exits(filename):
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
+    module = load("09_gui.py")
+    app = module.GuiExample()
+    # The panel's slider row spans x 26..266 at y 64..88 (Gui() at 16, 16, 260 wide).
+    events = [
+        (1, MousePress(x=26 + 120, y=76)),  # the middle: (10 + 300) / 2
+        (2, MouseRelease()),
+        (3, MousePress(x=700, y=500)),  # outside the panel: the sketch's
+        (4, MouseRelease()),
+    ]
+    pixels = render_frames(app, frames=6, size=SIZE, events=events)
+    assert not_blank(pixels)
+    assert app.radius.value == pytest.approx(155.0)
+    assert app.centre == (700, 500)
+    assert pixels[500, 700, :3].tolist() == list(module.EMBER)
 
 
 def test_logo_draws_the_ember():
@@ -250,9 +268,11 @@ def test_showcase_reacts_to_input():
         (5, MouseRelease()),
         (6, Drop(["/tmp/photo.png"])),
         (7, KeyPress(ord("t"))),  # trails on: background auto off
+        (8, KeyPress(kiln.Key.TAB)),  # the control panel
     ]
     size = (module.W, module.H)
     pixels = render_frames(app, frames=10, size=size, events=events)
+    assert app.gui.visible
     assert not_blank(pixels)
     assert app.depth == 10
     assert app.bg_index == 1

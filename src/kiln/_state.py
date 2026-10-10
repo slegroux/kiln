@@ -26,6 +26,8 @@ renderer = NOT_RUNNING
 window = None
 # The App being run, or None.
 app = None
+# The kiln.Gui panels of the running window, in creation order (the last is on top).
+guis = []
 
 # Timing, read by kiln.utils. perf_counter timestamps, in seconds.
 start_time = time.perf_counter()
@@ -91,11 +93,12 @@ def finish_frame() -> None:
 
 
 def reset() -> None:
-    """Forgets the current window, renderer and app."""
+    """Forgets the current window, renderer, app and Gui panels."""
     global renderer, window, app, target_fps, next_deadline, escape_quits
     renderer = NOT_RUNNING
     window = None
     app = None
+    guis.clear()
     target_fps = 0.0
     next_deadline = 0.0
     escape_quits = True

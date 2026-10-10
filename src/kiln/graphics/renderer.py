@@ -2038,6 +2038,38 @@ class Renderer2D:
         if self.segments:
             self.flush()
 
+    # --- Overlay (kiln.Gui) ---------------------------------------------------------
+
+    def begin_overlay(self) -> None:
+        """Starts drawing on top of the frame: the window, identity matrix, a fresh style.
+
+        Whatever the sketch left set (an Fbo begun, a shader begun, a transform,
+        a stroke colour, a blend mode) is put aside until ``end_overlay``, so
+        the overlay always draws in window points onto the window, alpha
+        blended, with the default style.
+        """
+        self._overlay_saved = (
+            self.current_target,
+            self.current_shader,
+            self.matrix,
+            self.matrix_stack,
+            self.style,
+        )
+        self.current_target = None
+        self.current_shader = None
+        self.matrix = IDENTITY
+        self.matrix_stack = []
+        self.restore_style(Style())
+        self.open_batch = None
+
+    def end_overlay(self) -> None:
+        """Ends ``begin_overlay``: brings back the sketch's target, shader, matrix and style."""
+        target, shader, self.matrix, self.matrix_stack, style = self._overlay_saved
+        self.current_target = target
+        self.current_shader = shader
+        self.restore_style(style)
+        self.open_batch = None
+
     # ---------------------------------------------------------------------------
 
     def begin_frame(self) -> None:

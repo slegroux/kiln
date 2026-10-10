@@ -207,6 +207,8 @@ class GlfwWindow:
             # The modifiers held, as oF bits, from the latest key or button event.
             self.modifiers = 0
             self._key_for_glfw: dict[int, int] = {}
+            # The kiln.Gui panel that took the current press, until every button is up.
+            self._captured = None
             self.renderer = Renderer2D(self.ctx, self.size, self._target_size())
         except BaseException:
             if self._handle is not None:
@@ -267,7 +269,8 @@ class GlfwWindow:
         generic code (``Key.SHIFT``...) while either side is down, as in oF,
         so ``get_key_pressed(Key.SHIFT)`` works. Unlike oF, the App gets one
         callback, with the side-specific code, not a second one with the
-        generic code.
+        generic code. When the sketch has Gui panels, Tab shows or hides them
+        all first; the App still gets the key.
         """
         keys = self.keys_down
         generic = MODIFIER_KEYS.get(code)
@@ -282,6 +285,11 @@ class GlfwWindow:
             ):
                 keys.discard(generic)
         self.modifiers = event.modifiers
+        guis = _state.guis
+        if pressed and code == Key.TAB and guis:
+            show = not any(gui.visible for gui in guis)
+            for gui in guis:
+                gui.visible = show
         if self.app is not None:
             if pressed:
                 self.app.key_pressed_event(event)
@@ -295,6 +303,10 @@ class GlfwWindow:
         if app is None:
             return
         app.mouse_x, app.mouse_y = x, y
+        if self._captured is not None:
+            # A drag that started on a Gui panel is the panel's.
+            self._captured._drag(x, y, self.modifiers)
+            return
         if self.buttons_down:
             event = MouseEvent(x, y, self.buttons_down[-1], modifiers=self.modifiers)
             app.mouse_dragged_event(event)
@@ -310,13 +322,38 @@ class GlfwWindow:
         event = MouseEvent(x, y, button, modifiers=self.modifiers)
         if action == glfw.PRESS:
             self.buttons_down.append(button)
+            if self._gui_press(x, y, button):
+                return
             if self.app is not None:
                 self.app.mouse_pressed_event(event)
         else:
             if button in self.buttons_down:
                 self.buttons_down.remove(button)
+            if self._captured is not None:
+                if not self.buttons_down:
+                    self._captured._release()
+                    self._captured = None
+                return
             if self.app is not None:
                 self.app.mouse_released_event(event)
+
+    def _gui_press(self, x: float, y: float, button: int) -> bool:
+        """Offers a press to the Gui panels, topmost first; True if one took it.
+
+        A panel that takes a press holds the pointer until every button is up:
+        the presses, drags and releases in between are its own. Only a first
+        press (no other button held) can start that, so a drag the App began
+        stays the App's.
+        """
+        if self._captured is not None:
+            return True
+        if len(self.buttons_down) != 1:
+            return False
+        for gui in reversed(_state.guis):
+            if gui._press(x, y, button, self.modifiers):
+                self._captured = gui
+                return True
+        return False
 
     def _on_scroll(self, handle, dx: float, dy: float) -> None:
         if self.app is not None:
@@ -446,6 +483,7 @@ class GlfwWindow:
             self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
             self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
             app.mouse_x, app.mouse_y = self.mouse_x, self.mouse_y
+            self._captured = None
             app.setup()
             _state.restart_frame_clock()
             count = 0
@@ -479,6 +517,8 @@ class GlfwWindow:
                 ctx.new_frame()
                 renderer.begin_frame()
                 app.draw()
+                if _state.guis:
+                    self._draw_guis()
                 renderer.end_frame()
                 if on_frame is not None:
                     on_frame(renderer.read_pixels())
@@ -489,6 +529,16 @@ class GlfwWindow:
                 count += 1
         finally:
             app.exit()
+
+    def _draw_guis(self) -> None:
+        """Draws the Gui panels on top of the frame, in the renderer's overlay."""
+        renderer = self.renderer
+        renderer.begin_overlay()
+        try:
+            for gui in _state.guis:
+                gui._draw()
+        finally:
+            renderer.end_overlay()
 
     def close(self) -> None:
         """Releases GL resources and destroys the window.

@@ -299,3 +299,8 @@ quartodoc:
       contents:
         - Shader
         - ShaderError
+    - title: GUI
+      desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
+      contents:
+        - Gui
+        - Parameter

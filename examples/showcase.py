@@ -14,6 +14,7 @@ Keys    space pause   t trails   c clear trails   b background colour
         1 / 2 / 3 / 0  30 / 60 / 120 fps / uncapped   v vsync
         n texture filter   e texture wrap   s save a screenshot
         f fullscreen   w windowed   r reset clock   esc or q quit
+        tab shows the control panel (a kiln.Gui): its slider sets the animation speed
 
 Run: uv run python examples/showcase.py [--frames N]
 """
@@ -208,6 +209,10 @@ class Showcase(kiln.App):
         gx, gy = np.meshgrid(np.arange(14), np.arange(9))
         self.grid = np.column_stack([gx.ravel(), gy.ravel()]).astype(float)
         self.setup_gpu_objects()
+        # A control panel, drawn by Kiln on top of everything; Tab shows it.
+        self.gui = kiln.Gui("Showcase", x=W - 276, y=HEADER + GAP)
+        self.gui.visible = False
+        self.speed: kiln.Parameter = self.gui.slider("animation speed", 1.0, 0.0, 3.0)
 
     def setup_gpu_objects(self):
         """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
@@ -268,7 +273,7 @@ class Showcase(kiln.App):
     def update(self):
         dt = min(kiln.get_last_frame_time(), 0.1)
         if not self.paused:
-            self.t += dt
+            self.t += dt * self.speed.value
             for _ in range(60):
                 b = round(kiln.random_gaussian(15, 5))
                 if 0 <= b < len(self.hist):
