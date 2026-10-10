@@ -769,12 +769,17 @@ def draw_bitmap_string(text: object, x: float, y: float, scale: float = 1.0) -> 
 
     The text is drawn in the current colour and follows the current matrix, as
     in oF's default ``OF_BITMAPMODE_SIMPLE`` (rotating the matrix rotates the
-    text; ``scale`` and the matrix scale multiply). (x, y) follows oF: y is the
-    baseline of the first line, so capital letters sit just above it and
-    descenders hang a little below. As in oF, (x, y) is truncated to whole
-    points and the glyphs are sampled without smoothing, so they are crisp at
-    ``scale`` 1, 2, 3... on an untransformed matrix. A glyph is 8 points wide
-    and lines are 13.6 points apart (both times ``scale``).
+    text; ``scale`` and the matrix scale multiply). y is the baseline of the
+    first line: each glyph's 8x8 cell is the 8 rows just above it (y - 8 to
+    y - 1), so capitals end at y - 2 and nothing, not even a descender, goes
+    below y. The font is font8x8, not oF's 8x13 bitmap font, so the glyph
+    shapes differ and text ported from oF (whose glyphs span y - 11 to y + 2)
+    sits about 3 points higher; the advance, line height, tabs and the
+    highlight box are oF's. As in oF, (x, y) is truncated to whole points and
+    the glyphs are sampled without smoothing, so they are crisp at ``scale``
+    1, 2, 3... on an untransformed matrix, and jagged when rotated or scaled
+    by a fraction. A glyph is 8 points wide and lines are 13.6 points apart
+    (both times ``scale``).
 
     ``"\\n"`` starts a new line at the original x. ``"\\t"`` moves to the next
     multiple of 8 columns. Other control characters (below 32) are skipped, and
@@ -786,7 +791,12 @@ def draw_bitmap_string(text: object, x: float, y: float, scale: float = 1.0) -> 
         x: Left edge of the first column.
         y: Baseline of the first line.
         scale: Kiln-specific size multiplier (2 and 3 give crisp big pixels).
+
+    Raises:
+        ValueError: ``scale`` is not a positive finite number.
     """
+    if not 0.0 < scale < math.inf:
+        raise ValueError(f"scale must be a positive finite number, got {scale!r}")
     if text.__class__ is not str:
         text = str(text)
     r = _state.renderer
@@ -844,7 +854,12 @@ def draw_bitmap_string_highlight(
         background: Box colour (``kiln.Color`` or (r, g, b[, a]), 0-255).
         foreground: Text colour.
         scale: Kiln-specific size multiplier.
+
+    Raises:
+        ValueError: ``scale`` is not a positive finite number.
     """
+    if not 0.0 < scale < math.inf:
+        raise ValueError(f"scale must be a positive finite number, got {scale!r}")
     if text.__class__ is not str:
         text = str(text)
     lines = text.split("\n")

@@ -88,7 +88,9 @@ show(Sketch(), frames=3)
 
 The Kiln-only `scale` keyword makes the pixels 2, 3 or more times bigger and
 keeps them sharp. Text also follows the transform, so it can move and turn like
-any shape.
+any shape, but it is only crisp at whole-number positions and scales on an
+unrotated grid: turned or fractionally scaled, the font's big pixels get jagged
+edges (you will see it on the circle below).
 
 ```{python}
 import kiln
@@ -110,7 +112,7 @@ Put each letter at the end of a rotated arm: rotate, move out, draw one
 character. Remember that letters are drawn from their baseline.
 
 ```{python}
-import kiln, math
+import kiln
 
 def draw():
     kiln.background(20)
