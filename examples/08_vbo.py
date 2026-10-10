@@ -38,6 +38,7 @@ SKIP = 2  # the mesh has a vertex every SKIP image pixels
 RELIEF = 110  # how tall the tallest part is, in image pixels
 ZOOM = 0.3  # image pixels to window points
 GRID = 5  # GRID x GRID copies
+HUD_Y, HUD_LINES = 20, 4  # the text block's first baseline, and its number of lines
 PITCH = math.radians(58)  # how far the grid leans back
 
 VERTEX = """
@@ -160,7 +161,7 @@ class VboExample(kiln.App):
             f"Current mode: {'Vbo' if use_vbo else 'Mesh'}\n"
             f"{GRID * GRID} copies of {self.mesh.get_num_vertices()} vertices",
             10,
-            20,
+            HUD_Y,
         )
 
 

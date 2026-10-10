@@ -116,6 +116,32 @@ def test_fbo_trails_fade_keys_and_mouse():
     assert left.max() > 150 and right.max() > 150
 
 
+@pytest.mark.parametrize("key, fade", [("1", 1), ("2", 5), ("3", 15)])
+def test_fbo_trails_number_keys_set_the_fade_amount(key, fade):
+    module = load("06_fbo_trails.py")
+    app = module.FboTrailsExample()
+    render_frames(app, frames=3, size=(1030, 680), events=[(0, KeyPress(ord(key)))])
+    assert app.fade == fade  # held to the end
+
+
+def test_fbo_trails_c_clears_the_fbos_every_frame():
+    module = load("06_fbo_trails.py")
+    # The mouse draws a circle at (100, 106) of each Fbo, then moves on to (400, 106).
+    events = [(0, MouseMove(100, 150)), (1, MouseMove(400, 150))]
+
+    def render(held):
+        app = module.FboTrailsExample()
+        keys = [(0, KeyPress(ord("c")))] if held else []
+        return render_frames(app, frames=4, size=(1030, 680), events=events + keys)
+
+    trails, cleared = render(False), render(True)
+    old = (module.TOP + 106, module.GAP + 100)  # the first circle, in the 8-bit Fbo on screen
+    assert trails[old][:3].max() > 40  # faded, but still there
+    assert cleared[old][:3].max() == 0  # wiped by the clear
+    now = (module.TOP + 106, module.GAP + 400)
+    assert cleared[now][:3].max() > 150  # the circle at the mouse is drawn after the clear
+
+
 def test_shader_prints_lines_and_toggles():
     module = load("07_shader.py")
     app = module.ShaderExample()
@@ -132,6 +158,25 @@ def test_shader_prints_lines_and_toggles():
     assert np.abs(flat[300:340, 512, :3].astype(int).sum(axis=1) - column).max() > 60
 
 
+def test_shader_pushes_the_picture_away_from_the_mouse():
+    module = load("07_shader.py")
+
+    def render(mouse):
+        app = module.ShaderExample()
+        # Pin the clock, so the noise in the vertex shader is the same in both renders.
+        with mock.patch.object(kiln, "get_elapsed_time", lambda: 1.0):
+            return render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(*mouse))])
+
+    near, away = render((400, 400)), render((2, 760))
+    assert not_blank(near)
+    # Around the cursor the lines are pushed aside; 330 points from it, nothing moves
+    # (the push reaches 300 points out, and vertices move up to 90 further).
+    around = np.s_[330:470, 330:470]
+    assert np.abs(near[around].astype(int) - away[around]).max() > 60
+    far = np.s_[300:500, 730:760]
+    assert np.array_equal(near[far], away[far])
+
+
 def test_vbo_matches_mesh():
     module = load("08_vbo.py")
 
@@ -142,9 +187,10 @@ def test_vbo_matches_mesh():
 
     mesh, vbo = render(False), render(True)
     assert not_blank(mesh)
-    # Below the text, the Mesh and the Vbo pictures are the same.
-    assert np.abs(mesh[100:].astype(int) - vbo[100:]).max() <= 2
-    assert (mesh[:100] != vbo[:100]).any()  # "Current mode" differs
+    # Below the text block, the Mesh and the Vbo pictures are the same.
+    hud = module.HUD_Y + int(13.6 * module.HUD_LINES)  # 13.6: the bitmap font's line height
+    assert np.abs(mesh[hud:].astype(int) - vbo[hud:]).max() <= 2
+    assert (mesh[:hud] != vbo[:hud]).any()  # "Current mode" differs
 
 
 @pytest.mark.slow
