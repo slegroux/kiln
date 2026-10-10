@@ -214,3 +214,82 @@ def _spectrogram(x: np.ndarray, rate: int, height: int = 300, top_hz: float = 80
     rgb = np.array(_INK) + level[..., None] * (np.array(_EMBER) - np.array(_INK))
     image = PILImage.fromarray(rgb.astype(np.uint8), "RGB")
     return image.resize((1200, height), PILImage.Resampling.BILINEAR)
+
+
+# --- Sound and picture together ----------------------------------------------------
+#
+#     record_visual(MyApp(), frames=240)   # the animation and the sound it makes
+#
+# Renders the sketch once, 1/60 s of sound per frame, and saves one video,
+# media/<page>-<n>.mp4 (every other frame, with the sound), a file beside the page.
+
+
+def record_visual(
+    app,
+    frames: int = 240,
+    size: tuple[int, int] = (480, 270),
+    fps: int = 60,
+    video_fps: int = 30,
+    events=(),
+):
+    """Runs an App offscreen and shows one video: its animation with the sound it made.
+
+    Writes ``media/<page>-<n>.mp4`` (H.264 and AAC at 64 kbps, through imageio-ffmpeg's
+    bundled ffmpeg), a file beside the page.
+    """
+    import subprocess
+    import tempfile
+
+    import imageio_ffmpeg
+
+    from kiln.sound import _shared
+
+    pixels: list[np.ndarray] = []
+
+    def on_frame(frame):
+        pixels.append(frame)
+        wait(1 / fps)
+
+    _sound["clip"] = []
+    try:
+        render_frames(app, frames=frames, size=size, events=events, on_frame=on_frame)
+    finally:
+        clip, _sound["clip"] = _sound["clip"], None
+    _sound["count"] += 1
+    name = f"{_sound['page']}-{_sound['count']}.mp4"
+    _SOUND_MEDIA.mkdir(exist_ok=True)
+    rate = int(_shared.block[_shared.H_SR])
+    audio = np.clip(np.concatenate(clip)[:, 0], -1, 1)
+    rgb = [np.ascontiguousarray(f[..., :3]) for f in pixels[:: fps // video_fps]]
+    with tempfile.TemporaryDirectory() as tmp:
+        wav = Path(tmp) / "sound.wav"
+        soundfile.write(wav, audio, rate, subtype="PCM_16")
+        command = [
+            imageio_ffmpeg.get_ffmpeg_exe(), "-y", "-loglevel", "error",
+            "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{size[0]}x{size[1]}",
+            "-r", str(video_fps), "-i", "-", "-i", str(wav),
+            "-c:v", "libx264", "-preset", "slow", "-crf", "30", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "64k", "-ac", "1",
+            "-movflags", "+faststart", "-shortest", str(_SOUND_MEDIA / name),
+        ]  # fmt: skip
+        subprocess.run(command, input=b"".join(f.tobytes() for f in rgb), check=True)
+    display(
+        HTML(
+            f'<video controls preload="metadata" loop width="{size[0]}" src="media/{name}">'
+            "</video>"
+        )
+    )
+
+
+def save_frame(
+    app, name: str, frames: int = 1, size: tuple[int, int] = (960, 540), events=()
+) -> None:
+    """Runs an App (sound included) and shows its last frame as media/<name>.png, a file."""
+    pixels = render_frames(
+        _as_app(app), frames=frames, size=size, events=events, on_frame=lambda _: wait(1 / 60)
+    )
+    _SOUND_MEDIA.mkdir(exist_ok=True)
+    picture = PILImage.fromarray(pixels, "RGBA").convert("RGB")
+    picture = picture.quantize(128, method=PILImage.Quantize.FASTOCTREE)
+    picture.save(_SOUND_MEDIA / f"{name}.png", optimize=True)
+    display(HTML(f'<img src="media/{name}.png" width="{size[0] // 2 + 200}" alt="{name}">'))

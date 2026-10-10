@@ -20,7 +20,6 @@ from kiln.sound._shared import (
     H_CALLS,
     H_CTRL_LOGN,
     H_CTRL_SEQ,
-    H_OUT_GAIN,
     H_RING_POS,
     H_SR,
     H_T0,
@@ -38,13 +37,12 @@ DURATION_S = 10.0
 
 @pytest.fixture
 def stream():
-    block = _shared.block
-    block[H_OUT_GAIN] = 0.0  # silent: the user may be working nearby
+    kiln.set_sound_volume(0.0)  # silent: the user may be working nearby
     stream = kiln.SoundStream()
     stream.setup(sample_rate=48000, buffer_size=BUFFER)
     yield stream
     stream.close()
-    block[H_OUT_GAIN] = 1.0
+    kiln.set_sound_volume(1.0)
 
 
 def busy(seconds: float) -> float:
