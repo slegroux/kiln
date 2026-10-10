@@ -372,6 +372,7 @@ class Image:
                 return
             self._upload()
         texture.draw_subsection(x, y, w, h, sx, sy, sw, sh)
+
     def bind(self) -> None:
         """Makes ``Mesh.draw`` sample this image. Equivalent to ofImage::bind.
 

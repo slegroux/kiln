@@ -260,8 +260,10 @@ class Texture:
         sampler = self._sampler
         # Wrapping and mipmaps need an image of exactly the texture's size: hardware
         # wrapping repeats the image, and mipmaps would average in the spare area.
-        exact = self._mipmaps or sampler["wrap_x"] != "clamp_to_edge" or (
-            sampler["wrap_y"] != "clamp_to_edge"
+        exact = (
+            self._mipmaps
+            or sampler["wrap_x"] != "clamp_to_edge"
+            or (sampler["wrap_y"] != "clamp_to_edge")
         )
         levels = max(width, height).bit_length() if self._mipmaps else 1
         slot = self._slot
@@ -547,6 +549,7 @@ class Texture:
         slot_w, slot_h = self._slot.size
         uv = ((sx) / slot_w, sy / slot_h, (sx + sw) / slot_w, (sy + sh) / slot_h)
         r.instances.extend((*r.matrix, x, y, x + w, y + h, *uv, *s._rgba, *self._uv_max))
+
     def bind(self) -> None:
         """Makes ``Mesh.draw`` sample this texture. Equivalent to ofTexture::bind.
 

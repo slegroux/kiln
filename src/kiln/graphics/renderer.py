@@ -394,6 +394,7 @@ class TexturePool:
         n = slot.size[0] * slot.size[1] * _BYTES_PER_PIXEL[slot.format]
         return n * 4 // 3 if slot.levels > 1 else n
 
+
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
 # opaque background. At k = 1 every mode equals openFrameworks' blend settings.

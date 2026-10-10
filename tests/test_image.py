@@ -881,7 +881,15 @@ def test_the_pool_drops_its_oldest_images_beyond_its_budget_and_warns_once(monke
 
 def test_size_classes_round_up_by_at_most_a_quarter():
     assert [_size_class(n) for n in (1, 16, 17, 20, 21, 390, 560, 1920, 4000)] == [
-        16, 16, 20, 20, 24, 448, 640, 2048, 4096,
+        16,
+        16,
+        20,
+        20,
+        24,
+        448,
+        640,
+        2048,
+        4096,
     ]
     for n in range(17, 5000):
         assert n <= _size_class(n) < 1.25 * n + 4

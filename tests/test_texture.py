@@ -385,9 +385,7 @@ def test_mipmaps_shrink_the_plate_closer_to_a_box_filter_than_plain_linear():
             if mip:
                 app.texture.enable_mipmaps()
 
-        pixels, app = render(
-            lambda app: app.texture.draw(0, 0, 97, 140), setup, size=(97, 140)
-        )
+        pixels, app = render(lambda app: app.texture.draw(0, 0, 97, 140), setup, size=(97, 140))
         return pixels[..., :3].astype(float), app
 
     plain, _ = shrink(False)

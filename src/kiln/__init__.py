@@ -85,6 +85,7 @@ from kiln.graphics import (
     vertices,
 )
 from kiln.graphics.image import Image, save_screen
+from kiln.graphics.mesh import Mesh, PrimitiveMode
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
 from kiln.math import (
@@ -125,8 +126,6 @@ from kiln.utils import (
     set_window_title,
     toggle_fullscreen,
 )
-from kiln.graphics.mesh import Mesh
-from kiln.graphics.mesh import PrimitiveMode
 
 __all__ = [
     "App",
