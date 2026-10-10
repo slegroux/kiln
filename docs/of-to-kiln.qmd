@@ -932,11 +932,13 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 
 ### Not yet implemented
 
-Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
+Kiln 0.1 draws in 2D and puts the GPU in reach (images, Fbos, shaders, meshes, Vbos,
+instancing). These openFrameworks features do not exist yet:
 
-- `ofPolyline`
+- `ofPolyline` (custom shapes take its curves and beziers, but there is no polyline object)
 - 3D drawing, cameras and lights
-- Sound, video, addons and touch events
+- Video playback and camera capture (`ofVideoPlayer`, `ofVideoGrabber`)
+- Sound, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)
 
 ## Checking this page

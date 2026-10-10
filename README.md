@@ -24,6 +24,11 @@
 
 <p align="center"><em>Shape ideas in code. Fire them into art.</em></p>
 
+<p align="center">
+  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, sixteen panels, every API name" src="docs/media/showcase.jpg" width="720"></a><br>
+  <em>One live window exercising every name in the API: <code>uv run python examples/showcase.py</code></em>
+</p>
+
 Kiln is a fast creative-coding framework for Python. You subclass `kiln.App`, fill in
 `setup`, `update` and `draw`, and call functions like `draw_circle` and `set_color`. If
 you know [openFrameworks](https://openframeworks.cc), you already know the API, renamed to
@@ -45,8 +50,9 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 ## What's in it
 
 - **Shapes and style.** Circles, ellipses, rectangles, rounded rectangles, lines, triangles,
-  and custom shapes with holes, curves and beziers (`begin_shape`); transforms, a style
-  stack, blend modes, bitmap text; mouse, keyboard and file-drop events; simplex noise and
+  and custom shapes with holes, curves and beziers (`begin_shape`); a fill and a stroke in
+  two colours (`set_stroke_color`, `no_stroke`); transforms, a style stack, blend modes,
+  bitmap text; mouse, keyboard and file-drop events; simplex noise and
   colour (HSB, hex).
 - **Images and textures.** `kiln.Image` and `kiln.Texture` load PNG, JPEG and the rest,
   and draw them scaled, tinted, cropped (`draw_subsection`) and as thousands of sprites in
@@ -67,9 +73,10 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
   copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
 - **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
   particles in a curl-noise flow.
-- **Examples.** Eight sketches ported from or inspired by the openFrameworks examples, from graphics and
-  polygons to an image loader, Fbo trails, a vertex shader and a Vbo
-  (`examples/`, rendered in the [gallery](docs/gallery.qmd)).
+- **Examples.** A live showcase of the whole API, two original scenes (*Abyss*, after
+  Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), a stress scene, and
+  eight sketches ported from or inspired by the openFrameworks examples (`examples/`,
+  rendered in the [gallery](docs/gallery.qmd)).
 
 ## Install
 
@@ -145,7 +152,8 @@ The site has:
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
   blending and trails, noise and randomness, interaction, text, GUI sliders, and performance. Every
   code cell is executed and its render shown; animations are short looping videos.
-- **Gallery**: the eight examples below, rendered.
+- **Gallery**: the showcase, the Abyss and Pilgrim scenes and the eight openFrameworks
+  ports, rendered. The stress scene is in the Performance tutorial.
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
 - **Reference**: the API, generated from the docstrings.
@@ -157,7 +165,16 @@ are internals and may change without notice.
 
 ## Examples
 
-Eight sketches, ported from or inspired by the openFrameworks examples, live in `examples/`:
+Twelve examples live in `examples/` (and `logo.py`, which draws the logo). First, Kiln's own:
+
+```bash
+uv run python examples/showcase.py          # every API name in one window: sixteen panels
+uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and plankton, after Haeckel
+uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
+uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
+```
+
+Then eight sketches, ported from or inspired by the openFrameworks examples:
 
 ```bash
 uv run python examples/01_graphics.py       # shapes, transparency, lines

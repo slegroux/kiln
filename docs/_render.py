@@ -111,13 +111,15 @@ def show(
     events=(),
     pixel_ratio: float = 1.0,
     with_gui: bool = False,
+    jpeg_quality: int | None = None,
 ) -> None:
     """Renders an App (or a plain draw function) and displays the last frame as a PNG.
 
     ``events`` scripts input, as in ``kiln.testing.render_frames``. ``pixel_ratio=2`` renders
     at Retina density and displays at ``size``, for pages where detail matters (images).
     ``with_gui=True`` shows the ``kiln.Gui`` panels too (``render_frames`` leaves them out).
-    The clock is pinned at 60 fps (see ``pinned_clock``).
+    ``jpeg_quality`` shows a JPEG of that quality instead, for busy full-window frames
+    where a PNG would weigh megabytes. The clock is pinned at 60 fps (see ``pinned_clock``).
     """
     with pinned_clock(STILL_FPS):
         pixels = render_frames(
@@ -128,7 +130,14 @@ def show(
             pixel_ratio=pixel_ratio,
             with_gui=with_gui,
         )
-    display(Image(data=_png(pixels), format="png", width=size[0]))
+    if jpeg_quality is None:
+        display(Image(data=_png(pixels), format="png", width=size[0]))
+        return
+    buf = io.BytesIO()
+    PILImage.fromarray(pixels, "RGBA").convert("RGB").save(
+        buf, format="JPEG", quality=jpeg_quality, optimize=True
+    )
+    display(Image(data=buf.getvalue(), format="jpeg", width=size[0]))
 
 
 def compact_video(page: str, frames: int = 30, fps: int = 15) -> None:
