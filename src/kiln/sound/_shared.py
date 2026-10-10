@@ -179,7 +179,7 @@ AGE_STEP = 1e-4  # orders the notes started in one buffer (at most 4096 * 1e-4 <
 DEFAULT_POLYPHONY = 8
 # The sounding-voice budget (_kernel._budget): at most SOUNDING_PER_INSTRUMENT voices
 # sound per instrument (polyphony is clamped to it), and at most SOUNDING_MAX analog
-# voices' worth in all (a drum hit costs a fraction of one: _kernel.KIND_COST).
+# voices' worth in all (a drum hit costs a fraction of one: dsp.drums.COST).
 SOUNDING_PER_INSTRUMENT = 16
 SOUNDING_MAX = 24
 
@@ -253,6 +253,18 @@ A_LFO_TO_PITCH = 27
 A_LFO_TO_CUTOFF = 28
 A_LFO_TO_PWM = 29
 A_GLIDE = 30
+
+# The drum kinds' controls (kiln.sound.drums), at P_CTRL + D_*. Each drum class
+# exposes the ones it uses; the kernel reads them all at each hit.
+D_TUNE = 0
+D_DECAY = 1
+D_TONE = 2
+D_SNAPPY = 3
+D_CLICK = 4
+D_DRIVE = 5
+D_DROP = 6
+D_DROP_TIME = 7
+D_CHOKE = 8  # choke group: a hit fades the other instruments' hits in its group (0: none)
 
 # Control glide time constant, seconds.
 GLIDE_S = 0.005

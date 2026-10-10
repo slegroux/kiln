@@ -32,6 +32,8 @@ in parallel never collide:
     | analog     | 1     | item 3 | the classic analog voice (``Synth``), below          |
     | pluck      | 2     | item 5 | Karplus-Strong (reserved)                            |
     | sfx        | 3     | item 5 | sfxr (reserved)                                      |
+    | drums      | 4..11 | item 12| kick, snare, clap, hihat, tom, rimshot, cowbell,     |
+    |            |       |        | cymbal: one-shots from ``dsp.drums``, below          |
     | user       | 16+   | item 4 | ``@kiln.voice`` kinds (reserved)                     |
 
 Implementing a kind means a ``_start_<kind>`` (initial state when a voice
@@ -84,6 +86,20 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   glides there in octaves with time constant ``max(glide, GLIDE_S)``.
 - Continuous controls glide per voice over ``GLIDE_S``; waveforms, the filter
   type and the envelope and LFO settings apply at the next buffer.
+
+The drum kinds
+--------------
+
+Each drum kind is one of ``dsp.drums``' models (``kind - KIND_KICK``), with its
+state from ``V_STATE`` (``drums.SLOTS`` slots) and its controls at ``P_CTRL + D_*``,
+read once at the hit. A drum voice starts with its gate at 0: it is a one-shot that
+``note_off`` cannot find, and it stops on its own below ``SILENT``. Its instrument's
+``polyphony`` is how many hits ring at once (1 by default, as on an 808): one more
+fades the oldest out over ``CHOKE_S``, as does a hit on another instrument in the same
+choke group (``D_CHOKE``: the closed hi-hat chokes the open one). Drums take a
+cheaper path than the analog voice (the stream rate; only the square-wave banks run at
+twice it), and the budget counts each drum voice at its measured share of an analog
+voice (``drums.COST``, 0.05 to 0.5), so a whole kit costs about 1.4 voices.
 
 Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges):
 
@@ -172,6 +188,14 @@ from kiln.sound._shared import (
     CTRL_LOG_LEN,
     CTRL_LOG_OFF,
     CTRL_LOG_W,
+    D_CHOKE,
+    D_CLICK,
+    D_DECAY,
+    D_DRIVE,
+    D_DROP,
+    D_DROP_TIME,
+    D_SNAPPY,
+    D_TONE,
     EV_NOTE_OFF,
     EV_NOTE_ON,
     EVENT_CAP,
@@ -199,6 +223,8 @@ from kiln.sound._shared import (
     H_T0,
     H_TLAST,
     KIND_ANALOG,
+    KIND_CYMBAL,
+    KIND_KICK,
     LAYOUT_ID,
     MAX_FRAMES,
     MAX_INSTR,
@@ -231,7 +257,7 @@ from kiln.sound._shared import (
     VOICE_OFF,
     VOICE_W,
 )
-from kiln.sound.dsp import env, lfo, osc
+from kiln.sound.dsp import drums, env, lfo, osc
 from kiln.sound.dsp import filter as flt
 
 # Events handled per buffer at most: a burst beyond it spills into the next buffers
@@ -319,6 +345,8 @@ ADMIT_SLACK = 8
 # A released voice stops once it is this quiet, at full scale (-90 dBFS): the last
 # quarter of an exponential release is inaudible, but would still cost a voice.
 SILENT = 10.0 ** (-90.0 / 20.0)
+CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
+assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 _cache.clear_stale()  # before anything below compiles or loads from the cache
 
@@ -618,20 +646,53 @@ def _render_analog(block, v, n, sr, k_glide):
 
 
 @njit(**_JIT)
+def _is_drum(kind):
+    return KIND_KICK <= kind <= KIND_CYMBAL
+
+
+@njit(**_JIT)
+def _start_drum(block, v, p):
+    c = p + P_CTRL
+    seed = block[H_FRAMES] * 977.0 + v + block[H_NOTES_ON] * 7919.0
+    drums.start(
+        block,
+        v + V_STATE,
+        int(block[v + V_KIND]) - KIND_KICK,
+        block[H_SR],
+        seed,
+        block[v + V_FREQ],
+        block[v + V_VELOCITY],
+        block[c + D_DECAY],
+        block[c + D_TONE],
+        block[c + D_SNAPPY],
+        block[c + D_CLICK],
+        block[c + D_DRIVE],
+        block[c + D_DROP],
+        block[c + D_DROP_TIME],
+        block[p + P_VOLUME],
+    )
+
+
+@njit(**_JIT)
 def _start(block, v, p):
     """Initialises voice ``v``'s state for its kind (a voice starting from silence)."""
     kind = int(block[v + V_KIND])
     if kind == KIND_ANALOG:
         _start_analog(block, v, p)
+    elif _is_drum(kind):
+        _start_drum(block, v, p)
 
 
 @njit(**_JIT)
 def _fade(block, v):
     """Fades voice ``v`` out over ``FADE_S`` (the voice budget's way to stop it)."""
     block[v + V_GATE] = 0.0
-    if int(block[v + V_KIND]) == KIND_ANALOG:
+    kind = int(block[v + V_KIND])
+    if kind == KIND_ANALOG:
         if block[v + V_STATE + S_FADE] == 0.0:
             block[v + V_STATE + S_FADE] = 1.0
+    elif _is_drum(kind):
+        drums.fade(block, v + V_STATE, FADE_S * block[H_SR])
     else:
         block[v + V_ACTIVE] = 0.0  # a kind without a fade stops
     block[H_BUDGET_FADES] += 1.0
@@ -639,13 +700,16 @@ def _fade(block, v):
 
 @njit(**_JIT)
 def _fading(block, v):
-    return int(block[v + V_KIND]) == KIND_ANALOG and block[v + V_STATE + S_FADE] != 0.0
+    kind = int(block[v + V_KIND])
+    if kind == KIND_ANALOG:
+        return block[v + V_STATE + S_FADE] != 0.0
+    return _is_drum(kind) and drums.fading(block, v + V_STATE)
 
 
 @njit(**_JIT)
 def _cost(kind):
     """What a voice of ``kind`` costs against the budget, in analog voices."""
-    return 1.0
+    return drums.COST[kind - KIND_KICK] if _is_drum(kind) else 1.0
 
 
 @njit(**_JIT)
@@ -654,6 +718,8 @@ def _loudness(block, v):
     if int(block[v + V_KIND]) == KIND_ANALOG:
         s = v + V_STATE
         return block[s + S_AMP] * block[s + S_VEL]
+    if _is_drum(int(block[v + V_KIND])):
+        return drums.loudness(block, v + V_STATE)
     return block[v + V_VELOCITY]
 
 
@@ -823,6 +889,54 @@ def _free_voice(block):
 
 
 @njit(**_JIT)
+def _choke(block, slot, p, gen, poly):
+    """Makes way for a drum hit on instrument ``slot``. False: wait for the next buffer.
+
+    Fades out, over ``CHOKE_S``, the hits of other instruments in its choke group and
+    its own oldest hits beyond ``poly``. Waits instead while one of them has not sounded.
+    """
+    group = block[p + P_CTRL + D_CHOKE]
+    samples = CHOKE_S * block[H_SR]
+    for apply in range(2):  # first check that every voice to choke has sounded
+        for k in range(MAX_VOICES):
+            v = VOICE_OFF + k * VOICE_W
+            if block[v + V_ACTIVE] == 0.0 or not _is_drum(int(block[v + V_KIND])):
+                continue
+            instr = int(block[v + V_INSTR])
+            q = PARAM_OFF + instr * PARAM_W
+            if (
+                group > 0.0
+                and instr != slot
+                and block[q + P_CTRL + D_CHOKE] == group
+                and block[v + V_GEN] == block[q + P_GEN]
+                and not _fading(block, v)
+            ):
+                if not apply and _fresh(block, v):
+                    return False
+                if apply:
+                    drums.fade(block, v + V_STATE, samples)
+    while True:
+        own = 0
+        oldest = -1
+        for k in range(MAX_VOICES):
+            v = VOICE_OFF + k * VOICE_W
+            if (
+                block[v + V_ACTIVE] != 0.0
+                and int(block[v + V_INSTR]) == slot
+                and block[v + V_GEN] == gen
+                and not _fading(block, v)
+            ):
+                own += 1
+                if oldest < 0 or block[v + V_AGE] > block[oldest + V_AGE]:
+                    oldest = v
+        if own < poly:
+            return True
+        if _fresh(block, oldest):
+            return False
+        drums.fade(block, oldest + V_STATE, samples)
+
+
+@njit(**_JIT)
 def _note_on(block, slot, p, freq, velocity, started):
     """Plays a note on instrument ``slot``. Returns False to wait for the next buffer.
 
@@ -834,8 +948,12 @@ def _note_on(block, slot, p, freq, velocity, started):
     gen = block[p + P_GEN]
     poly = max(1, int(block[p + P_POLYPHONY]))
     age = -started * AGE_STEP
+    kind = int(block[p + P_KIND])
+    drum = _is_drum(kind)
+    if drum and not _choke(block, slot, p, gen, poly):
+        return False
     keep = 1 if poly == 1 else poly - 1  # held notes that may stay beside this one
-    while True:
+    while not drum:
         count, oldest = _held(block, slot, gen, False)
         if count <= keep:
             break
@@ -843,7 +961,7 @@ def _note_on(block, slot, p, freq, velocity, started):
             return False
         block[oldest + V_GATE] = 0.0
         block[H_STEALS] += 1.0
-    if poly == 1:
+    if poly == 1 and not drum:
         count, v = _held(block, slot, gen, True)
         if v >= 0:
             if _fresh(block, v):
@@ -852,7 +970,7 @@ def _note_on(block, slot, p, freq, velocity, started):
             block[v + V_AGE] = age
             block[H_NOTES_ON] += 1.0
             return True
-    if not _admit(block, slot, int(block[p + P_KIND])):
+    if not _admit(block, slot, kind):
         return False
     v = _free_voice(block)
     if v < 0:
@@ -863,7 +981,7 @@ def _note_on(block, slot, p, freq, velocity, started):
     block[v + V_GEN] = gen
     block[v + V_FREQ] = freq
     block[v + V_VELOCITY] = velocity
-    block[v + V_GATE] = 1.0
+    block[v + V_GATE] = 0.0 if drum else 1.0  # a drum hit is a one-shot: nothing to release
     block[v + V_AGE] = age
     _start(block, v, p)
     block[H_NOTES_ON] += 1.0
@@ -1078,6 +1196,13 @@ def mix(block, out, inp, frames, now, dac):
                 kind = int(block[v + V_KIND])
                 if kind == KIND_ANALOG:
                     _render_analog(block, v, n, sr, k_glide)
+                elif _is_drum(kind):
+                    p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
+                    level = drums.render(
+                        block, v + V_STATE, SCRATCH_OFF, n, block[p + P_VOLUME], k_glide
+                    )
+                    if level < SILENT:
+                        block[v + V_ACTIVE] = 0.0
                 block[v + V_AGE] += n
         pos = int(block[H_RING_POS])
         for j in range(n):
