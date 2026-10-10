@@ -186,7 +186,8 @@ def clear(
     """Clears the screen to a colour, alpha included. Equivalent to ofClear.
 
     Unlike ``background``, the background colour is unchanged. Like oF,
-    ``clear(gray)`` clears to a *transparent* gray (alpha 0), while
+    ``clear(gray)`` clears to a *transparent* gray (alpha 0) unless an alpha
+    is given (``clear(gray, alpha)`` or ``clear(gray, a=alpha)``), while
     ``clear(r, g, b)`` and ``clear(color)`` use alpha 255 unless given.
     Channel values are not clamped.
 
@@ -195,14 +196,15 @@ def clear(
             an iterable (r, g, b[, a]).
         g: Green, or the alpha of ``clear(gray, alpha)``.
         b: Blue.
-        a: Alpha of ``clear(r, g, b, a)``; 255 when omitted.
+        a: Alpha of ``clear(r, g, b, a)`` (255 when omitted) or of
+            ``clear(gray, a=alpha)`` (0 when omitted).
     """
     if b is not None:
         rgba = _rgba(r, g, b, 255 if a is None else a)
     elif hasattr(r, "__iter__") or g is not None:
         rgba = _rgba(r, g, b, 255)
     else:
-        rgba = _rgba(r, 0, None, 0)
+        rgba = _rgba(r, None, None, 0 if a is None else a)
     _state.renderer.clear(rgba)
 
 

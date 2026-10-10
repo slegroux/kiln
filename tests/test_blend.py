@@ -333,3 +333,40 @@ def test_clear_alpha_makes_pixels_opaque_and_keeps_earlier_draws():
     assert px(pixels)[:3] == (200, 0, 0)
     assert px(pixels, 3, 3)[:3] == (20, 40, 60)
     assert px(pixels, 100, 100)[:3] == (0, 255, 0)
+
+
+def test_background_color_set_in_setup_colours_the_first_frame_with_auto_off():
+    class App(kiln.App):
+        def setup(self):
+            kiln.set_background_auto(False)
+            kiln.set_background_color(200, 0, 0)
+
+    pixels = render_frames(App(), frames=1, size=(64, 64))
+    assert px(pixels, 5, 5) == (200, 0, 0, 255)
+
+
+def test_resize_clear_uses_the_background_colour_not_the_last_clear():
+    renderer = {}
+
+    class App(kiln.App):
+        def setup(self):
+            kiln.set_background_auto(False)
+            kiln.set_background_color(0, 0, 200)
+            renderer["r"] = _state.renderer
+
+        def draw(self):
+            if kiln.get_frame_num() == 0:
+                kiln.clear(40)  # transparent gray
+            elif kiln.get_frame_num() == 1:
+                r = renderer["r"]
+                r.resize(r.size, (r.target.size[0] + 2, r.target.size[1]))
+
+    pixels = render_frames(App(), frames=2, size=(64, 64))
+    assert px(pixels, 5, 5) == (0, 0, 200, 255)
+
+
+def test_clear_gray_honours_an_alpha_keyword():
+    def draw():
+        kiln.clear(40, a=100)
+
+    assert px(render(draw)) == (40, 40, 40, 100)

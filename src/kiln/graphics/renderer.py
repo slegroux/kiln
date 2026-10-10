@@ -244,7 +244,10 @@ class Renderer2D:
         self.target = None
         self.size = None
         self._clear_pending = True
-        self._clear_color = self.bg_color
+        # The pending clear's colour. None (the start-up and resize clears) means
+        # bg_color as it is at end_frame, so with the automatic background off a
+        # set_background_color in setup still colours the first frame.
+        self._clear_color = None
         # Each batch's current length in its own units, for segment first/count.
         self._batch_len = {SDF: self._sdf_len}
         self._includes = {
@@ -287,6 +290,7 @@ class Renderer2D:
                 self.ctx.release(self.target)
             self.target = self.ctx.image(pixel_size, "rgba8unorm")
             self._clear_pending = True
+            self._clear_color = None
         self._build_pipelines()
 
     def _build_pipelines(self) -> None:
@@ -485,6 +489,8 @@ class Renderer2D:
         self.style_stack.clear()
         self._discard_batches()
         if self.background_auto:
+            # As in oF, the frame's colour is fixed now; a later
+            # set_background_color applies from the next frame.
             self._clear_color = self.bg_color
             self._clear_pending = True
 
@@ -505,9 +511,11 @@ class Renderer2D:
                 stacklevel=2,
             )
         if self._clear_pending:
-            self.target.clear_value = self._clear_color
+            color = self._clear_color
+            self.target.clear_value = self.bg_color if color is None else color
             self.target.clear()
             self._clear_pending = False
+            self._clear_color = None
         if not self.segments:
             return
         self._close_segment()
