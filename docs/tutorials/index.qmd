@@ -1,0 +1,83 @@
+---
+title: "Tutorials"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show
+```
+
+Each tutorial teaches one idea with short sketches you can copy and run. The code
+on every page is executed when the site is built, and every image is a real render
+from Kiln. New to Kiln? Start with [Getting started](../getting-started.qmd).
+
+Here is a taste of what the tutorials cover, all in one sketch:
+
+```{python}
+import math
+
+import kiln
+
+
+def draw():
+    kiln.background(14, 14, 22)
+
+    # Noise and colour: a field of circles tinted by hue.
+    for i in range(24):
+        for j in range(10):
+            n = kiln.noise(i * 0.15, j * 0.15)
+            kiln.set_color(kiln.Color.from_hsb(150 + 80 * n, 160, 255, 150))
+            kiln.draw_circle(20 + i * 25, 20 + j * 25, 3 + 9 * n)
+
+    # Blending: additive light.
+    kiln.enable_blend_mode(kiln.BlendMode.ADD)
+    for k, (r, g, b) in enumerate(((255, 60, 40), (40, 200, 90), (60, 90, 255))):
+        kiln.set_color(r, g, b, 200)
+        kiln.draw_circle(470 + 34 * k, 120 + 18 * (k % 2), 60)
+    kiln.enable_alpha_blending()
+
+    # Transforms: a ring of rotated rounded rectangles.
+    kiln.push_matrix()
+    kiln.translate(150, 150)
+    for k in range(12):
+        kiln.rotate_deg(30)
+        kiln.set_color(kiln.Color.from_hsb(k * 21, 200, 255))
+        kiln.draw_rect_rounded(40, -6, 50, 12, 6)
+    kiln.pop_matrix()
+
+    # Custom shapes: a star with a round hole.
+    kiln.set_color(255, 210, 120)
+    kiln.begin_shape()
+    for k in range(10):
+        a = math.radians(k * 36 - 90)
+        r = 70 if k % 2 == 0 else 30
+        kiln.vertex(330 + r * math.cos(a), 160 + r * math.sin(a))
+    kiln.next_contour(close=True)
+    for k in range(16):
+        a = math.radians(k * 22.5)
+        kiln.vertex(330 + 12 * math.cos(a), 160 + 12 * math.sin(a))
+    kiln.end_shape(close=True)
+
+    # Text.
+    kiln.set_color(255, 255, 255)
+    kiln.draw_bitmap_string("made with kiln", 20, 288, scale=2)
+
+
+show(draw, size=(620, 300))
+```
+
+## The tutorials
+
+| Tutorial | What you'll learn |
+|---|---|
+| [Shapes](shapes.qmd) | Circles, ellipses, rectangles, rounded corners, lines and triangles; fill versus outline. |
+| [Color](color.qmd) | `kiln.Color`, HSB, hex, named colours and gradients. |
+| [Transforms](transforms.qmd) | Translate, rotate and scale; `push_matrix` and `push_style`; orbits and fractal trees. |
+| [Custom shapes](custom-shapes.qmd) | Polygons, stars, holes, curves and beziers with `begin_shape`. |
+| [Blending and trails](blending.qmd) | Additive light, multiply, screen, and fading trails with `set_background_auto(False)`. |
+| [Noise and randomness](noise-and-randomness.qmd) | Random scatter, simplex noise fields and animated flow. |
+| [Interaction](interaction.qmd) | Mouse, keyboard, scrolling and dropped files, shown with scripted input. |
+| [Text](text.qmd) | Bitmap strings, highlights, an FPS counter and text on a circle. |
+| [Performance](performance.qmd) | Why Kiln is fast, and the bulk numpy API for hundreds of thousands of shapes. |

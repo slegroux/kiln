@@ -1,0 +1,221 @@
+"""Bulk drawing: many shapes per call from numpy arrays, no per-shape Python loop.
+
+Each function checks its arguments once, builds the whole (n, 20) float32 block
+of SDF records with numpy (the layout is in ``renderer.py``) and appends it to
+the current segment with one call, so n shapes cost a few vectorised operations
+instead of n Python calls. Fill, stroke, colour, rect mode, blend mode and the
+current matrix are read once, exactly as the single-shape functions read them.
+"""
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from kiln import _state
+from kiln.graphics.renderer import (
+    FLOATS_PER_INSTANCE,
+    KIND_CIRCLE,
+    KIND_ELLIPSE,
+    KIND_LINE,
+    KIND_RECT,
+    STROKE_FILL,
+)
+from kiln.graphics.style import RectMode
+
+_INV255 = 1.0 / 255.0
+
+# Column slots of the record (see the table in renderer.py).
+_MATRIX = slice(0, 6)
+_G = slice(6, 14)
+_COLOR = slice(14, 18)
+_KIND = 18
+_STROKE = 19
+
+
+def _points(name: str, value, n: int | None = None) -> np.ndarray:
+    a = np.asarray(value, dtype=np.float64)
+    if a.ndim != 2 or a.shape[1] != 2 or (n is not None and a.shape[0] != n):
+        want = f"({n}, 2)" if n is not None else "(n, 2)"
+        raise ValueError(f"{name} must have shape {want}, got {a.shape}")
+    return a
+
+
+def _per_shape(name: str, value, n: int, allow_pairs: bool) -> np.ndarray:
+    """Returns ``value`` as (n, 2) (pairs) or (n, 1) columns.
+
+    A scalar or a (1, 1) array is one value for every shape, (n,) or (n, 1) one
+    value per shape; with ``allow_pairs``, (1, 2) is one (w, h) for every shape
+    and (n, 2) one (w, h) per shape. A 1-D pair (2,) is refused when pairs are
+    allowed: with two shapes it could mean either.
+    """
+    if value is None:
+        raise ValueError(f"{name} must be a number or an array, got None")
+    a = np.asarray(value, dtype=np.float64)
+    if a.ndim == 0:
+        return np.full((n, 1), a)
+    if allow_pairs and a.shape == (2,):
+        raise ValueError(
+            f"{name} of shape (2,) is ambiguous: pass [[w, h]] (shape (1, 2)) for one "
+            f"(w, h) for every shape, or shape ({n}, 1) for one size per shape"
+        )
+    if a.ndim == 1 and a.shape[0] == n:
+        return a[:, None]
+    if a.ndim == 2 and a.shape[0] in (n, 1) and a.shape[1] in ((1, 2) if allow_pairs else (1,)):
+        return np.broadcast_to(a, (n, a.shape[1]))
+    shapes = (
+        "a number, (n,), (n, 1), (1, 2) or (n, 2)" if allow_pairs else "a number, (n,) or (n, 1)"
+    )
+    raise ValueError(f"{name} must be {shapes} with n={n}, got shape {a.shape}")
+
+
+def _colors(color, n: int, default: tuple) -> np.ndarray:
+    """Returns the colours as (1 or n, 4) floats in [0, 1]."""
+    if color is None:
+        return np.asarray(default, dtype=np.float64)[None, :]
+    a = np.asarray(tuple(color) if not isinstance(color, np.ndarray) else color, dtype=np.float64)
+    if a.ndim == 1 and a.shape[0] in (3, 4):
+        a = a[None, :]
+    elif not (a.ndim == 2 and a.shape[1] in (3, 4) and a.shape[0] in (n, 1)):
+        raise ValueError(
+            f"color must be None, a colour, or an array of shape ({n}, 3) or ({n}, 4), "
+            f"got shape {a.shape}"
+        )
+    if a.shape[1] == 3:
+        a = np.concatenate([a, np.full((a.shape[0], 1), 255.0)], axis=1)
+    return a * _INV255
+
+
+def _block(n: int, kind: float, stroke: float, color: np.ndarray) -> np.ndarray:
+    # One template row broadcast into the block is ~2x faster than zero-filling
+    # and then writing each constant column with a strided store.
+    row = np.zeros(FLOATS_PER_INSTANCE, dtype=np.float32)
+    row[_MATRIX] = _state.renderer.matrix
+    row[_KIND] = kind
+    row[_STROKE] = stroke
+    if len(color) == 1:
+        row[_COLOR] = color[0]
+    block = np.empty((n, FLOATS_PER_INSTANCE), dtype=np.float32)
+    block[:] = row
+    if len(color) != 1:
+        block[:, _COLOR] = color
+    return block
+
+
+def _stroke() -> float:
+    s = _state.renderer.style
+    return STROKE_FILL if s.fill else s.line_width
+
+
+def draw_circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) -> None:
+    """Draws many circles in one call. Kiln-specific, no oF equivalent.
+
+    The result is identical to calling ``draw_circle`` for each row, in order,
+    but is built with numpy and is far faster beyond a few thousand shapes.
+    Fill, line width, blend mode and the current matrix apply as for
+    ``draw_circle``.
+
+    Args:
+        xy: Centres, an array of shape (n, 2).
+        radius: One radius for all circles, or an array of shape (n,) or
+            (n, 1) with one radius per circle.
+        color: None for the current colour, one colour (a ``kiln.Color`` or
+            tuple of 0-255 channels), or an array of shape (n, 3) or (n, 4)
+            with one colour per circle, 0-255 like ``set_color``.
+
+    Raises:
+        ValueError: If an argument has the wrong shape or is None.
+    """
+    xy = _points("xy", xy)
+    n = len(xy)
+    rad = _per_shape("radius", radius, n, allow_pairs=False)
+    col = _colors(color, n, _state.renderer.style._rgba)
+    block = _block(n, KIND_CIRCLE, _stroke(), col)
+    block[:, 6:8] = xy
+    block[:, 8] = rad[:, 0]
+    _state.renderer.append_records(block)
+
+
+def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
+    """Draws many ellipses in one call. Kiln-specific, no oF equivalent.
+
+    Identical to calling ``draw_ellipse`` for each row, in order. Ellipses are
+    always centred on their point, whatever the rect mode.
+
+    Args:
+        xy: Centres, an array of shape (n, 2).
+        size: Full width and height: one number for circles, an array of shape
+            (n,) or (n, 1) for one diameter per shape, (n, 2) for (w, h) per
+            shape, or ``[[w, h]]`` (shape (1, 2)) for one (w, h) for every shape.
+            A bare pair ``(w, h)`` raises ValueError, because with two shapes
+            it could also mean one diameter each.
+        color: None for the current colour, one colour, or an array of shape
+            (n, 3) or (n, 4), 0-255.
+
+    Raises:
+        ValueError: If an argument has the wrong shape or is None.
+    """
+    xy = _points("xy", xy)
+    n = len(xy)
+    half = _per_shape("size", size, n, allow_pairs=True) * 0.5
+    col = _colors(color, n, _state.renderer.style._rgba)
+    block = _block(n, KIND_ELLIPSE, _stroke(), col)
+    block[:, 6:8] = xy
+    block[:, 8:10] = half  # a single column broadcasts to rx and ry
+    _state.renderer.append_records(block)
+
+
+def draw_rectangles(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
+    """Draws many rectangles in one call. Kiln-specific, no oF equivalent.
+
+    Identical to calling ``draw_rectangle`` for each row, in order. ``xy`` is
+    each top-left corner, or each centre after ``set_rect_mode(RectMode.CENTER)``.
+
+    Args:
+        xy: Corners or centres, an array of shape (n, 2).
+        size: Width and height: one number for squares, an array of shape (n,)
+            or (n, 1) for one side per square, (n, 2) for (w, h) per rectangle,
+            or ``[[w, h]]`` (shape (1, 2)) for one (w, h) for every rectangle.
+            A bare pair ``(w, h)`` raises ValueError, because with two shapes
+            it could also mean one side each.
+        color: None for the current colour, one colour, or an array of shape
+            (n, 3) or (n, 4), 0-255.
+
+    Raises:
+        ValueError: If an argument has the wrong shape or is None.
+    """
+    xy = _points("xy", xy)
+    n = len(xy)
+    wh = _per_shape("size", size, n, allow_pairs=True)
+    half = wh * 0.5
+    r = _state.renderer
+    col = _colors(color, n, r.style._rgba)
+    block = _block(n, KIND_RECT, _stroke(), col)
+    block[:, 6:8] = xy if r.style.rect_mode == RectMode.CENTER else xy + half
+    block[:, 8:10] = half
+    r.append_records(block)
+
+
+def draw_lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
+    """Draws many line segments in one call. Kiln-specific, no oF equivalent.
+
+    Identical to calling ``draw_line`` for each pair, in order: always stroked
+    with the line width, with flat ends. To draw an array of segments of shape
+    (n, 2, 2), pass ``segments[:, 0]`` and ``segments[:, 1]``.
+
+    Args:
+        p1: Start points, an array of shape (n, 2).
+        p2: End points, an array of shape (n, 2).
+        color: None for the current colour, one colour, or an array of shape
+            (n, 3) or (n, 4), 0-255.
+
+    Raises:
+        ValueError: If an argument has the wrong shape or is None.
+    """
+    p1 = _points("p1", p1)
+    n = len(p1)
+    p2 = _points("p2", p2, n)
+    r = _state.renderer
+    col = _colors(color, n, r.style._rgba)
+    block = _block(n, KIND_LINE, r.style.line_width, col)
+    block[:, 6:8] = p1
+    block[:, 8:10] = p2
+    r.append_records(block)

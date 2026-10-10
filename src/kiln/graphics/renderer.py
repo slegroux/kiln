@@ -1,0 +1,775 @@
+"""Renderer2D: the offscreen target and the per-frame draw batches.
+
+All GL work in Kiln lives in this module, so a different backend is a one-file
+swap. Drawing functions never call GL; they append to CPU batches that
+``end_frame`` flushes in a handful of draws.
+
+SDF instance records
+--------------------
+
+The SDF instance batch is an ``array('f')`` of 20-float records, one per shape:
+
+    [m00 m01 m10 m11 tx ty | g0 g1 g2 g3 g4 g5 g6 g7 | r g b a | kind stroke_w]
+
+- ``m00 m01 m10 m11 tx ty``: the 2x3 matrix that maps shape-local coordinates
+  to window points, ``world = (m00 x + m01 y + tx, m10 x + m11 y + ty)``.
+- ``g0..g7``: the shape's geometry in local coordinates, per kind (table below).
+- ``r g b a``: the colour, straight (not premultiplied) alpha, in [0, 1]
+  (the style's private ``_rgba``; the public ``Style.color`` is 0-255).
+- ``kind``: one of the ``KIND_*`` values; it selects the bounding quad in
+  ``sdf.vert`` and the signed distance function in ``sdf.frag``.
+- ``stroke_w``: ``-1`` fills the shape (``STROKE_FILL``); a value ``>= 0``
+  strokes its outline that many points wide, centred on the outline, whatever
+  the matrix's scale (as in oF). Width 0 draws nothing.
+
+Geometry slots per kind (the single source of truth; unused slots are 0):
+
+    | Kind         | g0 | g1 | g2   | g3    | g4   | g5   | g6   | g7   |
+    |--------------|----|----|------|-------|------|------|------|------|
+    | circle       | cx | cy | r    |       |      |      |      |      |
+    | ellipse      | cx | cy | rx   | ry    |      |      |      |      |
+    | rect         | cx | cy | hw   | hh    |      |      |      |      |
+    | rounded rect | cx | cy | hw   | hh    | r_tl | r_tr | r_br | r_bl |
+    | line         | x1 | y1 | x2   | y2    |      |      |      |      |
+    | triangle     | x1 | y1 | x2   | y2    | x3   | y3   |      |      |
+    | glyph        | x  | y  | code | scale |      |      |      |      |
+
+``(cx, cy)`` is a centre and ``hw``/``hh`` are half extents, so ``RectMode`` is
+resolved in Python. A rounded rect with one radius repeats it in all four
+corner slots (top-left, top-right, bottom-right, bottom-left, in window
+orientation before any transform). A triangle keeps its three vertices in
+local space: the matrix stays in the record, so transforms, stroke width and
+AA match every other kind. A line is always stroked (its SDF is unsigned), so
+its record carries the line width in ``stroke_w`` even under ``fill()``.
+
+Every kind's ``KIND_*`` value is pre-assigned in ``_KINDS`` below (circle 0,
+ellipse 1, rect 2, rounded rect 3, line 4, triangle 5, glyph 6), so slices that
+add kinds in parallel never collide. Implementing a kind means a ``case`` in
+``sdf.vert`` (its oriented bounding quad) and a ``case`` in ``sdf.frag`` (its
+signed distance). ``KIND_*`` are floats in the record and ints in the shaders'
+``#define``.
+
+The distance must be a true Euclidean distance near the outline
+(``|grad d|`` close to 1), not just correct at its zero set: the stroke band
+and the AA ramp are measured in ``d`` units, so a scaled approximation such as
+``(length(p / r) - 1) * min(rx, ry)`` for an ellipse makes the stroke width
+vary along the outline. Use an exact SDF (e.g. iq's ellipse, box, rounded box,
+segment and triangle) or normalise ``d`` by its gradient.
+
+Strokes stay ``stroke_w`` points wide on screen under any matrix (rotation,
+non-uniform scale, shear): ``sdf.frag`` divides ``d`` by its screen-space
+gradient to measure it in pixels, and ``sdf.vert`` grows each quad side by
+half the stroke on screen. A line is the exception that proves the rule: its
+ends go through the matrix in ``sdf.vert`` and it is built in window points.
+
+Records reach the GPU through a texture, not a vertex buffer: ``end_frame``
+uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
+(20 floats) per record and ``RECORDS_PER_ROW`` records per row, and
+``sdf.vert`` reads record ``gl_InstanceID + u_base`` with ``texelFetch``. Each
+segment sets ``u_base`` to its first record, so no buffer is rewritten between
+draws (GL 4.1 has no base instance, and rewriting a buffer that an earlier draw
+in the same frame still reads stalls the GPU on macOS).
+
+Mesh batch
+----------
+
+Custom shapes (``end_shape``, ``draw_bezier``, ``draw_curve``) are tessellated
+on the CPU into triangles already in window points, 8 floats per vertex:
+``[x y coverage stroke_px r g b a]``, colour straight alpha. ``coverage`` is 1
+inside and ramps to 0 across the one-pixel anti-aliasing fringe.
+``stroke_px`` is the stroke width in pixels, or -1 for fills: with
+``BlendMode.DISABLED``, mesh.frag thresholds a stroke thinner than a pixel at
+half its width, as sdf.frag does, so it doesn't vanish. ``end_frame``
+uploads the frame's vertices once into one vertex buffer, and each MESH
+segment is one draw of its range with ``first_vertex`` and ``vertex_count``.
+
+Segments and blending
+---------------------
+
+Draw order across batches and blend modes is kept by the segment list: each
+segment is ``[batch, blend_mode, first, count]``, where ``first`` and ``count``
+are measured in that batch's own units (records for SDF). A new segment starts
+whenever the batch or the blend mode changes. ``set_blend_mode`` and
+``restore_style`` are the only ways to change the blend mode, and both close
+the open segment when the mode changes.
+
+Shaders output premultiplied colour, ``(rgb * a * coverage, a * coverage)``, so
+anti-aliasing coverage weights every blend mode (see ``_BLEND``).
+``BlendMode.DISABLED`` writes the colour unchanged, as glDisable(GL_BLEND)
+does, and thresholds coverage at 0.5 instead of writing partial alpha.
+"""
+
+import warnings
+from array import array
+from pathlib import Path
+
+import numpy as np
+import zengl
+
+from kiln import _state
+from kiln.graphics import bitmap_font
+from kiln.graphics.matrix import IDENTITY
+from kiln.graphics.style import BlendMode, Style
+
+_INV255 = 1.0 / 255.0
+
+# openFrameworks' default background, ofColor(60).
+DEFAULT_BACKGROUND = (60 * _INV255, 60 * _INV255, 60 * _INV255, 1.0)
+
+
+# Batches a segment can belong to; register each one's length in Renderer2D._batch_len.
+SDF = 1
+MESH = 2  # custom-shape triangles, counted in vertices
+
+# The stroke_w value that marks a filled shape.
+STROKE_FILL = -1.0
+
+# SDF shape kinds; the shaders get the same values through the "kiln_kinds" include.
+KIND_CIRCLE = 0.0
+KIND_ELLIPSE = 1.0
+KIND_RECT = 2.0
+KIND_RECT_ROUNDED = 3.0
+KIND_LINE = 4.0
+KIND_TRIANGLE = 5.0
+KIND_GLYPH = 6.0
+_KINDS = {
+    "KIND_CIRCLE": KIND_CIRCLE,
+    "KIND_ELLIPSE": KIND_ELLIPSE,
+    "KIND_RECT": KIND_RECT,
+    "KIND_RECT_ROUNDED": KIND_RECT_ROUNDED,
+    "KIND_LINE": KIND_LINE,
+    "KIND_TRIANGLE": KIND_TRIANGLE,
+    "KIND_GLYPH": KIND_GLYPH,
+}
+
+FLOATS_PER_INSTANCE = 20
+FLOATS_PER_MESH_VERTEX = 8
+_TEXELS_PER_RECORD = FLOATS_PER_INSTANCE // 4
+# GL 4.1 guarantees textures at least 16384 texels wide; 2048 records use 10240.
+RECORDS_PER_ROW = 2048
+_TEXELS_PER_ROW = RECORDS_PER_ROW * _TEXELS_PER_RECORD
+_FLOATS_PER_ROW = RECORDS_PER_ROW * FLOATS_PER_INSTANCE
+
+_SHADER_DIR = Path(__file__).parent / "shaders"
+
+# The render target grows in steps of this many pixels per side, and shrinks
+# after this many frames at under half its area (see Renderer2D.resize).
+_TARGET_STEP = 256
+_SHRINK_AFTER_FRAMES = 120
+
+
+def _round_up(n: int) -> int:
+    return min(-(-n // _TARGET_STEP) * _TARGET_STEP, 16384)
+
+# Blend state per mode, for premultiplied shader output (k = a * coverage).
+# The alpha channel always composes "over", so the target stays opaque over an
+# opaque background. At k = 1 every mode equals openFrameworks' blend settings.
+_ALPHA_OVER = {"src_alpha": "one", "dst_alpha": "one_minus_src_alpha", "op_alpha": "add"}
+_BLEND = {
+    BlendMode.DISABLED: None,
+    # src * k + dst * (1 - k)
+    BlendMode.ALPHA: {
+        "enable": True,
+        "src_color": "one",
+        "dst_color": "one_minus_src_alpha",
+        "op_color": "add",
+        **_ALPHA_OVER,
+    },
+    # dst + src * k
+    BlendMode.ADD: {
+        "enable": True,
+        "src_color": "one",
+        "dst_color": "one",
+        "op_color": "add",
+        **_ALPHA_OVER,
+    },
+    # dst - src * k
+    BlendMode.SUBTRACT: {
+        "enable": True,
+        "src_color": "one",
+        "dst_color": "one",
+        "op_color": "reverse_subtract",
+        **_ALPHA_OVER,
+    },
+    # dst * (1 - k + k * src): no bright halo at AA edges
+    BlendMode.MULTIPLY: {
+        "enable": True,
+        "src_color": "dst_color",
+        "dst_color": "one_minus_src_alpha",
+        "op_color": "add",
+        **_ALPHA_OVER,
+    },
+    # dst + src * k * (1 - dst)
+    BlendMode.SCREEN: {
+        "enable": True,
+        "src_color": "one_minus_dst_color",
+        "dst_color": "one",
+        "op_color": "add",
+        **_ALPHA_OVER,
+    },
+}
+
+
+_FULLSCREEN_VERT = """#version 330 core
+void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+_OPAQUE_ALPHA_FRAG = """#version 330 core
+layout (location = 0) out vec4 out_color;
+void main() {
+    out_color = vec4(0.0, 0.0, 0.0, 1.0);
+}
+"""
+
+
+class Renderer2D:
+    """Batches 2D drawing and renders it into a persistent offscreen image.
+
+    Equivalent to ofGLProgrammableRenderer. The target is an ``rgba8unorm``
+    image at least as large as the framebuffer; each frame draws into its
+    ``pixel_size`` corner, which is blitted to the screen. Nothing clears it
+    except the background, so turning the automatic background off keeps
+    previous frames.
+
+    Args:
+        ctx: The zengl context.
+        size: Logical size (window points), used for the projection.
+        pixel_size: Target size in pixels.
+
+    Attributes:
+        bg_color: Background colour as four floats in [0, 1].
+        size: The frame's size in points (the projection).
+        pixel_size: The frame's size in pixels, the drawn corner of ``target``.
+        target: The render target image, possibly larger than ``pixel_size``.
+        background_auto: Clear to ``bg_color`` at the start of every frame.
+        style: The current style. Change its blend mode only through
+            ``set_blend_mode`` or ``restore_style``, and its colour only
+            together with its ``_rgba`` (``set_color`` does both).
+        matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
+        matrix_stack: Matrices saved by push_matrix and not yet popped.
+        style_stack: Styles saved by push_style and not yet popped.
+        warned_underflow: A pop without a matching push has been warned about.
+        instances: This frame's SDF instance records.
+        mesh_blocks: This frame's mesh vertex blocks, (m, 8) float32 arrays.
+        segments: This frame's draw segments, in order.
+        open_batch: The batch of the last segment, or None when the next draw
+            must start a new segment.
+    """
+
+    def __init__(self, ctx, size: tuple[int, int], pixel_size: tuple[int, int]) -> None:
+        self.ctx = ctx
+        self.bg_color = DEFAULT_BACKGROUND
+        self.background_auto = True
+        self.style = Style()
+        self.matrix = IDENTITY
+        self.matrix_stack = []
+        self.style_stack = []
+        self._warned_unbalanced = False
+        self.warned_underflow = False
+        self.instances = array("f")
+        self.segments = []
+        self.open_batch = None
+        self.target = None
+        self.size = None
+        self.pixel_size = None
+        self._oversized_frames = 0
+        self._clear_pending = True
+        # The pending clear's colour. None (the start-up and resize clears) means
+        # bg_color as it is at end_frame, so with the automatic background off a
+        # set_background_color in setup still colours the first frame.
+        self._clear_color = None
+        # Each batch's current length in its own units, for segment first/count.
+        self._batch_len = {SDF: self._sdf_len, MESH: self._mesh_len}
+        self._includes = {
+            "kiln_kinds": "\n".join(
+                [f"#define {k} {int(v)}" for k, v in _KINDS.items()]
+                + [f"#define RECORDS_PER_ROW {RECORDS_PER_ROW}"]
+            )
+        }
+        self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
+        self._sdf_frag = (_SHADER_DIR / "sdf.frag").read_text()
+        self._records = ctx.image((_TEXELS_PER_ROW, 1), "rgba32float")
+        # --- glyph kind (item 10): the bitmap font atlas, created once ---
+        self._glyph_atlas = ctx.image(bitmap_font.ATLAS_SIZE, "r8unorm", bitmap_font.atlas_pixels())
+        # --- end glyph kind ---
+        self._sdf_pipelines = {}
+        self._alpha_pipeline = None
+        # Mesh batch state.
+        self.mesh_blocks = []
+        self._mesh_count = 0
+        self._mesh_vert = (_SHADER_DIR / "mesh.vert").read_text()
+        self._mesh_frag = (_SHADER_DIR / "mesh.frag").read_text()
+        self._mesh_buffer = ctx.buffer(size=4096 * FLOATS_PER_MESH_VERTEX * 4)
+        self._mesh_pipelines = {}
+        self.resize(size, pixel_size)
+        if self.target is None:
+            raise ValueError(f"Renderer2D needs a non-empty size, got {size} / {pixel_size}")
+
+    def resize(self, size: tuple[int, int], pixel_size: tuple[int, int]) -> None:
+        """Matches the target and projection to a new window and framebuffer size.
+
+        A zero width or height (a minimised window) is ignored, so the target
+        and its contents survive until the window is restored. A new pixel
+        size clears the target, as a new framebuffer would.
+
+        The target image only grows: a frame draws into its bottom-left
+        ``pixel_size`` corner through each pipeline's viewport, and
+        ``present`` and ``read_pixels`` crop to it. So resizing within the
+        image's size just updates uniforms and viewports. The image and the
+        pipelines are rebuilt only when the frame outgrows it, growing each
+        side to a multiple of ``_TARGET_STEP`` pixels so a window dragged
+        larger rebuilds every few hundred pixels rather than on every event.
+        An image left more than twice the size it needs (after leaving
+        fullscreen, say) shrinks at the start of a frame once it has stayed
+        that way for ``_SHRINK_AFTER_FRAMES`` frames, so sizes that jump
+        back and forth don't rebuild either. zengl keeps about 36 KB of
+        memory per rebuild of the pipelines, which rebuilding on every resize
+        event turned into a leak.
+
+        Args:
+            size: Window size in points.
+            pixel_size: Framebuffer size in pixels.
+        """
+        size = (int(size[0]), int(size[1]))
+        pixel_size = (int(pixel_size[0]), int(pixel_size[1]))
+        if min(*size, *pixel_size) <= 0:
+            return
+        if self.target is not None and self.pixel_size == pixel_size and self.size == size:
+            return
+        self.size = size
+        if self.pixel_size != pixel_size:
+            self.pixel_size = pixel_size
+            self._clear_pending = True
+            self._clear_color = None
+        w, h = pixel_size
+        if self.target is None:
+            self._new_target(pixel_size)
+            return
+        cw, ch = self.target.size
+        if w <= cw and h <= ch:
+            self._update_viewports()
+        else:
+            # Grow each side to a whole step, never narrowing a side.
+            self._new_target((max(_round_up(w), cw), max(_round_up(h), ch)))
+
+    def _new_target(self, size: tuple[int, int]) -> None:
+        """Replaces the target with a ``size`` image, keeping the frame drawn so far."""
+        old = self.target
+        self.target = self.ctx.image(size, "rgba8unorm")
+        if old is not None:
+            if not self._clear_pending:
+                w, h = self.pixel_size
+                old.blit(self.target, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
+            self.ctx.release(old)
+        self._oversized_frames = 0
+        self._build_pipelines()
+        self._build_mesh_pipelines()
+
+    def _shrink_if_oversized(self) -> None:
+        """Shrinks the target once it has been over twice the needed size for a while."""
+        w, h = _round_up(self.pixel_size[0]), _round_up(self.pixel_size[1])
+        cw, ch = self.target.size
+        if cw * ch <= 2 * w * h:
+            self._oversized_frames = 0
+            return
+        self._oversized_frames += 1
+        if self._oversized_frames >= _SHRINK_AFTER_FRAMES:
+            self._new_target((w, h))
+
+    def _update_viewports(self) -> None:
+        """Points every pipeline at the current size, without rebuilding any."""
+        viewport = (0, 0, *self.pixel_size)
+        ratio = self.pixel_size[0] / self.size[0]
+        for pipeline, _ in self._sdf_pipelines.values():
+            pipeline.viewport = viewport
+            pipeline.uniforms["u_size"].cast("f")[:] = array("f", self.size)
+            pipeline.uniforms["u_pixel_ratio"].cast("f")[0] = ratio
+        for pipeline in self._mesh_pipelines.values():
+            pipeline.viewport = viewport
+            pipeline.uniforms["u_size"].cast("f")[:] = array("f", self.size)
+        self._alpha_pipeline.viewport = viewport
+
+    def _build_pipelines(self) -> None:
+        for pipeline, _ in self._sdf_pipelines.values():
+            self.ctx.release(pipeline)
+        # Strokes are measured in pixels in sdf.frag: points times this ratio.
+        pixel_ratio = self.pixel_size[0] / self.size[0]
+        viewport = (0, 0, *self.pixel_size)
+        resources = [
+            {
+                "type": "sampler",
+                "binding": 0,
+                "image": self._records,
+                "min_filter": "nearest",
+                "mag_filter": "nearest",
+            },
+            # glyph kind (item 10): the bitmap font atlas, sampled with texelFetch
+            {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
+        ]
+        base = self.ctx.pipeline(
+            vertex_shader=self._sdf_vert,
+            fragment_shader=self._sdf_frag,
+            includes=self._includes,
+            layout=[
+                {"name": "u_records", "binding": 0},
+                {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
+            ],
+            resources=resources,
+            uniforms={
+                "u_size": self.size,
+                "u_pixel_ratio": pixel_ratio,
+                "u_base": 0,
+                "u_blend_disabled": 0,
+            },
+            blend=_BLEND[BlendMode.ALPHA],
+            framebuffer=[self.target],
+            viewport=viewport,
+            topology="triangle_strip",
+            vertex_count=4,
+        )
+        pipelines = {BlendMode.ALPHA: base}
+        for mode, blend in _BLEND.items():
+            if mode != BlendMode.ALPHA:
+                # A template reuses the compiled program (~55 us vs ~370 us per pipeline).
+                pipelines[mode] = self.ctx.pipeline(
+                    template=base,
+                    resources=resources,
+                    uniforms={
+                        "u_size": self.size,
+                        "u_pixel_ratio": pixel_ratio,
+                        "u_base": 0,
+                        "u_blend_disabled": int(blend is None),
+                    },
+                    blend=blend,
+                    framebuffer=[self.target],
+                    viewport=viewport,
+                )
+        # Each pipeline with a writable int view of its own u_base uniform.
+        self._sdf_pipelines = {
+            mode: (pipeline, pipeline.uniforms["u_base"].cast("i"))
+            for mode, pipeline in pipelines.items()
+        }
+        if self._alpha_pipeline is not None:
+            self.ctx.release(self._alpha_pipeline)
+        self._alpha_pipeline = self.ctx.pipeline(
+            vertex_shader=_FULLSCREEN_VERT,
+            fragment_shader=_OPAQUE_ALPHA_FRAG,
+            # rgb = dst, alpha = 1: the fragment's alpha replaces the target's.
+            blend={
+                "enable": True,
+                "src_color": "zero",
+                "dst_color": "one",
+                "op_color": "add",
+                "src_alpha": "one",
+                "dst_alpha": "zero",
+                "op_alpha": "add",
+            },
+            framebuffer=[self.target],
+            viewport=viewport,
+            topology="triangles",
+            vertex_count=3,
+        )
+
+    def _sdf_len(self) -> int:
+        return len(self.instances) // FLOATS_PER_INSTANCE
+
+    def append_records(self, block: np.ndarray) -> None:
+        """Appends a block of SDF records to the current segment, in order.
+
+        Args:
+            block: A C-contiguous float32 array of shape (n, 20) laid out as in
+                the module docstring.
+        """
+        if len(block) == 0:
+            return
+        if self.open_batch != SDF:
+            self.open_segment(SDF)
+        # The memoryview shares the block's memory, so this is the only copy.
+        self.instances.frombytes(memoryview(block).cast("B"))
+
+    def _discard_batches(self) -> None:
+        del self.instances[:]
+        self.mesh_blocks.clear()
+        self._mesh_count = 0
+        self.segments.clear()
+        self.open_batch = None
+
+    def open_segment(self, batch: int) -> None:
+        """Starts a draw segment for ``batch`` in the current blend mode.
+
+        A segment that received no draws is dropped, and when the segment
+        before it has the same batch and blend mode it is reopened instead, so
+        toggling a mode back and forth without drawing costs no extra draw.
+
+        Args:
+            batch: The batch the next draws append to (``SDF`` or ``MESH``).
+        """
+        segments = self.segments
+        if segments:
+            self._close_segment()
+            if segments[-1][3] == 0:
+                segments.pop()
+        blend = self.style.blend_mode
+        if not (segments and segments[-1][0] == batch and segments[-1][1] == blend):
+            segments.append([batch, blend, self._batch_len[batch](), 0])
+        self.open_batch = batch
+
+    def _close_segment(self) -> None:
+        if self.segments:
+            seg = self.segments[-1]
+            seg[3] = self._batch_len[seg[0]]() - seg[2]
+
+    def set_blend_mode(self, mode: BlendMode) -> None:
+        """Sets the blend mode for subsequent draws, starting a new segment if it changes.
+
+        Args:
+            mode: The new blend mode.
+        """
+        if mode != self.style.blend_mode:
+            self.style.blend_mode = mode
+            self.open_batch = None
+
+    def restore_style(self, style: Style) -> None:
+        """Makes ``style`` current, starting a new segment if the blend mode changes.
+
+        Args:
+            style: The style to restore, typically one saved by push_style. Its
+                ``_rgba`` must match its ``color`` (``set_style`` makes sure).
+        """
+        if style.blend_mode != self.style.blend_mode:
+            self.open_batch = None
+        self.style = style
+
+    def set_background(self, color: tuple[float, float, float, float]) -> None:
+        """Sets the background colour and clears the target to it.
+
+        Like ofBackground, this erases everything drawn so far this frame.
+
+        Args:
+            color: The colour as four floats in [0, 1].
+        """
+        self.bg_color = color
+        self.clear(color)
+
+    def set_background_color(self, color: tuple[float, float, float, float]) -> None:
+        """Sets the colour the automatic clear uses, without clearing now.
+
+        Args:
+            color: The colour as four floats in [0, 1].
+        """
+        self.bg_color = color
+
+    def clear(self, color: tuple[float, float, float, float]) -> None:
+        """Clears the target to ``color``, alpha included, erasing this frame's draws so far.
+
+        Like ``set_background`` but leaves the background colour alone.
+
+        Args:
+            color: The colour as four floats in [0, 1].
+        """
+        self._clear_color = color
+        self._clear_pending = True
+        self._discard_batches()
+
+    def clear_alpha(self) -> None:
+        """Makes every pixel of the target opaque, keeping its colour.
+
+        Draws made so far this frame are flushed first, so they are kept.
+        """
+        # Mid-frame flush: unpopped pushes are normal here, so don't warn about them.
+        warned = self._warned_unbalanced
+        self._warned_unbalanced = True
+        try:
+            self.end_frame()
+        finally:
+            self._warned_unbalanced = warned
+        self._alpha_pipeline.render()
+
+    def begin_frame(self) -> None:
+        """Starts a frame: resets the transform and batches, schedules the automatic clear."""
+        self._shrink_if_oversized()
+        self.matrix = IDENTITY
+        self.matrix_stack.clear()
+        self.style_stack.clear()
+        self._discard_batches()
+        if self.background_auto:
+            # As in oF, the frame's colour is fixed now; a later
+            # set_background_color applies from the next frame.
+            self._clear_color = self.bg_color
+            self._clear_pending = True
+
+    def end_frame(self) -> None:
+        """Flushes the frame into the target: the clear, then each segment in order.
+
+        Each batch is uploaded once; each segment is then one draw over its
+        range of the batch (``u_base`` and ``instance_count`` for SDF records,
+        ``first_vertex`` and ``vertex_count`` for mesh vertices).
+        Warns once if the frame left a push_matrix or push_style unpopped.
+        """
+        if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
+            self._warned_unbalanced = True
+            self._warn_at_draw(
+                f"Frame {_state.frame_num} ended with {len(self.matrix_stack)} unpopped "
+                f"push_matrix and {len(self.style_stack)} unpopped push_style calls; every "
+                "push needs a pop in the same frame. (Warned once.)"
+            )
+        if self._clear_pending:
+            color = self._clear_color
+            self.target.clear_value = self.bg_color if color is None else color
+            self.target.clear()
+            self._clear_pending = False
+            self._clear_color = None
+        if not self.segments:
+            return
+        self._close_segment()
+        self._upload_records()
+        self._upload_mesh()
+        for batch, blend, first, count in self.segments:
+            if count == 0:
+                continue
+            if batch == SDF:
+                pipeline, base = self._sdf_pipelines[blend]
+                base[0] = first
+                pipeline.instance_count = count
+                pipeline.render()
+            elif batch == MESH:
+                pipeline = self._mesh_pipelines[blend]
+                pipeline.first_vertex = first
+                pipeline.vertex_count = count
+                pipeline.render()
+        self._discard_batches()
+
+    @staticmethod
+    def _warn_at_draw(message: str) -> None:
+        """Warns with the running App's ``draw`` as the location, not Kiln's frame loop."""
+        code = getattr(getattr(type(_state.app), "draw", None), "__code__", None)
+        if code is None:
+            warnings.warn(message, RuntimeWarning, stacklevel=3)
+        else:
+            warnings.warn_explicit(
+                message, RuntimeWarning, code.co_filename, code.co_firstlineno, module="kiln"
+            )
+
+    def _upload_records(self) -> None:
+        count = self._sdf_len()
+        if count == 0:
+            return
+        rows, rest = divmod(count, RECORDS_PER_ROW)
+        self._reserve_rows(rows + (rest > 0))
+        with memoryview(self.instances) as view:
+            if rows:
+                with view[: rows * _FLOATS_PER_ROW] as chunk:
+                    self._records.write(chunk, size=(_TEXELS_PER_ROW, rows), offset=(0, 0))
+            if rest:
+                start = rows * _FLOATS_PER_ROW
+                with view[start : start + rest * FLOATS_PER_INSTANCE] as chunk:
+                    self._records.write(
+                        chunk, size=(rest * _TEXELS_PER_RECORD, 1), offset=(0, rows)
+                    )
+
+    def _reserve_rows(self, rows: int) -> None:
+        height = self._records.size[1]
+        if rows <= height:
+            return
+        while height < rows:
+            height *= 2
+        self.ctx.release(self._records)
+        self._records = self.ctx.image((_TEXELS_PER_ROW, height), "rgba32float")
+        self._build_pipelines()
+
+    # --- Mesh batch ------------------------------------------------------------
+
+    def push_mesh(self, block: np.ndarray) -> None:
+        """Appends triangle vertices to the mesh batch.
+
+        Call ``open_segment(MESH)`` first when ``open_batch`` is not MESH.
+
+        Args:
+            block: An (m, 8) array of ``[x y coverage stroke_px r g b a]``
+                vertices in window points, m a multiple of 3 (see "Mesh
+                batch" above). Other dtypes and layouts are converted to
+                contiguous float32.
+
+        Raises:
+            ValueError: If block is not (m, 8) with m a multiple of 3.
+        """
+        block = np.ascontiguousarray(block, np.float32)
+        if block.ndim != 2 or block.shape[1] != FLOATS_PER_MESH_VERTEX or len(block) % 3:
+            raise ValueError(
+                f"push_mesh() needs an (m, {FLOATS_PER_MESH_VERTEX}) block of triangle vertices "
+                f"with m a multiple of 3, got {block.shape}"
+            )
+        self.mesh_blocks.append(block)
+        self._mesh_count += len(block)
+
+    def _mesh_len(self) -> int:
+        return self._mesh_count
+
+    def _build_mesh_pipelines(self) -> None:
+        for pipeline in self._mesh_pipelines.values():
+            self.ctx.release(pipeline)
+        viewport = (0, 0, *self.pixel_size)
+        base = self.ctx.pipeline(
+            vertex_shader=self._mesh_vert,
+            fragment_shader=self._mesh_frag,
+            uniforms={"u_size": self.size, "u_blend_disabled": 0},
+            blend=_BLEND[BlendMode.ALPHA],
+            framebuffer=[self.target],
+            viewport=viewport,
+            vertex_buffers=zengl.bind(self._mesh_buffer, "2f 1f 1f 4f", 0, 1, 2, 3),
+            topology="triangles",
+        )
+        self._mesh_pipelines = {BlendMode.ALPHA: base}
+        for mode, blend in _BLEND.items():
+            if mode != BlendMode.ALPHA:
+                self._mesh_pipelines[mode] = self.ctx.pipeline(
+                    template=base,
+                    uniforms={"u_size": self.size, "u_blend_disabled": int(blend is None)},
+                    blend=blend,
+                    framebuffer=[self.target],
+                    viewport=viewport,
+                )
+
+    def _upload_mesh(self) -> None:
+        blocks = self.mesh_blocks
+        if not blocks:
+            return
+        data = blocks[0] if len(blocks) == 1 else np.concatenate(blocks)
+        if data.nbytes > self._mesh_buffer.size:
+            size = self._mesh_buffer.size
+            while size < data.nbytes:
+                size *= 2
+            self.ctx.release(self._mesh_buffer)
+            self._mesh_buffer = self.ctx.buffer(size=size)
+            self._build_mesh_pipelines()
+        self._mesh_buffer.write(data)
+
+    # ---------------------------------------------------------------------------
+
+    def present(self, framebuffer_size: tuple[int, int]) -> None:
+        """Blits the frame (the target's ``pixel_size`` corner) to the window's framebuffer.
+
+        Args:
+            framebuffer_size: The window's framebuffer size in pixels.
+        """
+        framebuffer_size = tuple(framebuffer_size)
+        if framebuffer_size == self.pixel_size == self.target.size:
+            self.target.blit()
+        else:
+            self.target.blit(
+                size=framebuffer_size,
+                crop=(0, 0, *self.pixel_size),
+                filter=framebuffer_size != self.pixel_size,
+            )
+
+    def read_pixels(self) -> np.ndarray:
+        """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.
+
+        Returns:
+            An (h, w, 4) uint8 RGBA array of ``pixel_size``, top row first.
+        """
+        w, h = self.pixel_size
+        data = self.target.read(size=(w, h), offset=(0, 0))
+        return np.frombuffer(data, dtype=np.uint8).reshape(h, w, 4)[::-1].copy()

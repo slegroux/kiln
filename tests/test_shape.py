@@ -1,0 +1,1069 @@
+"""Custom shapes through the mesh batch: fills, holes, winding rules, strokes, curves, AA."""
+
+import math
+import statistics
+import time
+import warnings
+
+import numpy as np
+import pytest
+
+import kiln
+from kiln import _state
+from kiln.graphics import tessellate
+from kiln.graphics.renderer import MESH, SDF
+from kiln.graphics.style import BlendMode, PolyWindingMode
+from kiln.graphics.tessellate import MITER_LIMIT
+from kiln.testing import render_frames
+
+RED = (255, 0, 0)
+BLUE = (0, 0, 255)
+
+
+class Sketch(kiln.App):
+    """Runs ``fn`` inside draw on a black background."""
+
+    def __init__(self, fn):
+        self.fn = fn
+
+    def draw(self):
+        kiln.background(0)
+        self.fn()
+
+
+def render(fn, size=(128, 128), **kwargs):
+    return render_frames(Sketch(fn), frames=1, size=size, **kwargs)
+
+
+def rgb(pixels, x, y):
+    return tuple(int(c) for c in pixels[y, x, :3])
+
+
+def shape(points, close=True):
+    kiln.begin_shape()
+    for x, y in points:
+        kiln.vertex(x, y)
+    kiln.end_shape(close)
+
+
+L_SHAPE = [(20, 20), (50, 20), (50, 80), (100, 80), (100, 110), (20, 110)]
+
+
+def star_points(cx, cy, r, step=2):
+    """A five-pointed star; step=2 traces the self-crossing pentagram."""
+    return [
+        (
+            cx + r * math.cos(-math.pi / 2 + i * step * math.tau / 5),
+            cy + r * math.sin(-math.pi / 2 + i * step * math.tau / 5),
+        )
+        for i in range(5)
+    ]
+
+
+def test_concave_l_shape_probes_inside_and_outside():
+    def draw():
+        kiln.set_color(*RED)
+        shape(L_SHAPE)
+
+    pixels = render(draw)
+    for x, y in [(30, 30), (35, 100), (90, 95), (21, 60), (99, 109)]:
+        assert pixels[y, x, 0] >= 250, (x, y)
+    # The notch of the L, and points just outside each edge.
+    for x, y in [(80, 40), (60, 70), (52, 50), (18, 60), (60, 112)]:
+        assert rgb(pixels, x, y) == (0, 0, 0), (x, y)
+
+
+@pytest.mark.parametrize("hole_reversed", [False, True])
+def test_hole_contour_stays_empty(hole_reversed):
+    hole = [(44, 44), (84, 44), (84, 84), (44, 84)]
+    if hole_reversed:
+        hole = hole[::-1]
+
+    def draw():
+        kiln.set_color(*RED)
+        kiln.begin_shape()
+        kiln.vertices([(24, 24), (104, 24), (104, 104), (24, 104)])
+        kiln.next_contour(True)
+        kiln.vertices(hole)
+        kiln.end_shape(True)
+
+    pixels = render(draw)
+    assert rgb(pixels, 64, 64) == (0, 0, 0)
+    assert rgb(pixels, 46, 64) == (0, 0, 0)
+    for x, y in [(30, 64), (64, 30), (98, 64), (64, 98)]:
+        assert pixels[y, x, 0] >= 250, (x, y)
+
+
+def test_circle_drawn_after_the_shape_covers_it():
+    seen = []
+
+    def draw():
+        kiln.set_color(*BLUE)
+        kiln.draw_circle(30, 64, 12)
+        kiln.set_color(*RED)
+        shape([(20, 40), (108, 40), (108, 88), (20, 88)])  # covers the first circle
+        kiln.set_color(*BLUE)
+        kiln.draw_circle(90, 64, 12)  # on top of the shape
+        seen.append([tuple(s[:2]) for s in _state.renderer.segments])
+
+    pixels = render(draw)
+    assert seen == [[(SDF, BlendMode.ALPHA), (MESH, BlendMode.ALPHA), (SDF, BlendMode.ALPHA)]]
+    assert rgb(pixels, 30, 64) == RED
+    assert rgb(pixels, 90, 64) == BLUE
+    assert rgb(pixels, 60, 64) == RED
+
+
+def bezier_point(t, p0, p1, p2, p3):
+    s = 1 - t
+    return tuple(
+        s**3 * a + 3 * s * s * t * b + 3 * s * t * t * c + t**3 * d
+        for a, b, c, d in zip(p0, p1, p2, p3, strict=True)
+    )
+
+
+def test_bezier_passes_through_its_end_points_and_follows_the_curve():
+    p = [(10, 110), (30, 10), (100, 10), (118, 110)]
+
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(3)
+        kiln.draw_bezier(*p[0], *p[1], *p[2], *p[3])
+
+    pixels = render(draw)
+    for t in (0.02, 0.25, 0.5, 0.75, 0.98):
+        x, y = bezier_point(t, *p)
+        assert pixels[round(y - 0.5), round(x - 0.5), 0] >= 200, t
+    # The control points themselves are off the curve.
+    assert rgb(pixels, 30, 12) == (0, 0, 0)
+    assert rgb(pixels, 100, 12) == (0, 0, 0)
+
+
+def test_curve_passes_through_its_inner_points_only():
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(3)
+        kiln.draw_curve(5, 120, 20, 64, 108, 64, 123, 5)
+
+    pixels = render(draw)
+    assert pixels[64, 21, 0] >= 200
+    assert pixels[64, 107, 0] >= 200
+    # The curve stops at (20, 64) and (108, 64): the control points stay dark.
+    assert rgb(pixels, 6, 118) == (0, 0, 0)
+    assert rgb(pixels, 122, 7) == (0, 0, 0)
+
+
+def test_curve_vertices_pass_through_all_but_the_first_and_last():
+    pts = [(10, 10), (20, 100), (60, 30), (100, 100), (118, 10)]
+
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(3)
+        kiln.begin_shape()
+        for x, y in pts:
+            kiln.curve_vertex(x, y)
+        kiln.end_shape()
+
+    pixels = render(draw)
+    ys, xs = np.nonzero(pixels[..., 0] >= 200)
+
+    def nearest(x, y):
+        return np.hypot(xs + 0.5 - x, ys + 0.5 - y).min()
+
+    for x, y in pts[1:-1]:
+        assert nearest(x, y) < 1.5, (x, y)
+    for x, y in (pts[0], pts[-1]):
+        assert nearest(x, y) > 10, (x, y)
+
+
+def test_curve_resolution_changes_the_vertex_count():
+    counts = []
+
+    def draw():
+        kiln.no_fill()
+        for res in (4, 40):
+            kiln.set_curve_resolution(res)
+            before = _state.renderer._mesh_len()
+            kiln.draw_bezier(10, 110, 30, 10, 100, 10, 118, 110)
+            counts.append(_state.renderer._mesh_len() - before)
+
+    render(draw)
+    assert counts[1] > 5 * counts[0] > 0
+
+
+def test_curve_resolution_is_part_of_the_style():
+    def draw():
+        assert kiln.get_style().curve_resolution == 20  # oF's default
+        kiln.push_style()
+        kiln.set_curve_resolution(3)
+        kiln.set_poly_mode(PolyWindingMode.NONZERO)
+        kiln.pop_style()
+        style = kiln.get_style()
+        assert (style.curve_resolution, style.poly_mode) == (20, PolyWindingMode.ODD)
+
+    render(draw)
+
+
+def column_widths(pixels, x):
+    """Lengths of the runs of lit pixels (red >= 128) down column x."""
+    lit = pixels[:, x, 0] >= 128
+    edges = np.flatnonzero(np.diff(lit.astype(np.int8)))
+    return list(np.diff(edges)[::2]) if lit[0] == 0 else []
+
+
+@pytest.mark.parametrize("factor", [1, 3])
+def test_stroke_width_is_constant_under_scale(factor):
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(4)
+        kiln.set_color(*RED)
+        kiln.scale(factor)
+        s = 1 / factor
+        shape([(20 * s, 30 * s), (108 * s, 30 * s), (108 * s, 100 * s), (20 * s, 100 * s)])
+
+    pixels = render(draw)
+    assert column_widths(pixels, 64) == [4, 4]
+    # The full width is covered, centred on the edge.
+    assert pixels[28, 64, 0] >= 250 and pixels[31, 64, 0] >= 250
+    assert pixels[27, 64, 0] == 0 and pixels[32, 64, 0] == 0
+
+
+def test_open_and_closed_outlines():
+    square = [(20, 20), (108, 20), (108, 108), (20, 108)]
+
+    def draw(close):
+        def fn():
+            kiln.no_fill()
+            kiln.set_line_width(3)
+            shape(square, close)
+
+        return fn
+
+    open_px = render(draw(False))
+    closed_px = render(draw(True))
+    assert open_px[64, 20, 0] == 0  # the closing edge (20, 108) -> (20, 20)
+    assert closed_px[64, 20, 0] >= 250
+    assert open_px[64, 108, 0] >= 250 and closed_px[64, 108, 0] >= 250
+
+
+SQUARE_A = [(20, 20), (70, 20), (70, 70), (20, 70)]
+SQUARE_B = [(45, 45), (100, 45), (100, 100), (45, 100)]
+
+
+def two_squares(mode, close=True):
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        kiln.set_color(255, 0, 0)
+        kiln.set_poly_mode(mode)
+        kiln.begin_shape()
+        kiln.vertices(SQUARE_A)
+        kiln.next_contour(True)
+        kiln.vertices(SQUARE_B)
+        kiln.end_shape(close)
+
+    return render(draw)
+
+
+# Points on square A's edges inside B, on B's edges inside A, and on the union's outline.
+INSIDE_EDGES = [(70, 58), (58, 70), (45, 58), (58, 45)]
+UNION_EDGES = [(20, 40), (40, 20), (100, 80), (80, 100)]
+
+
+def test_nonzero_outline_of_overlapping_squares_is_their_union():
+    pixels = two_squares(PolyWindingMode.NONZERO)
+    for x, y in UNION_EDGES:
+        assert rgb(pixels, x, y)[0] >= 250, (x, y)
+    for x, y in INSIDE_EDGES:
+        assert rgb(pixels, x, y) == (0, 0, 0), (x, y)
+    # One loop, with no interior edges: the union's eight corners.
+    paths = tessellate.outline(
+        [(np.array(SQUARE_A, float), True), (np.array(SQUARE_B, float), True)],
+        PolyWindingMode.NONZERO,
+    )
+    assert len(paths) == 1 and paths[0][1] and len(paths[0][0]) == 8
+
+
+def test_abs_geq_two_outline_is_the_intersection():
+    pixels = two_squares(PolyWindingMode.ABS_GEQ_TWO)
+    for x, y in INSIDE_EDGES:
+        assert rgb(pixels, x, y)[0] >= 250, (x, y)
+    for x, y in UNION_EDGES:
+        assert rgb(pixels, x, y) == (0, 0, 0), (x, y)
+
+
+def test_odd_outline_strokes_every_contour_as_drawn():
+    pixels = two_squares(PolyWindingMode.ODD)
+    for x, y in INSIDE_EDGES + UNION_EDGES:
+        assert rgb(pixels, x, y)[0] >= 250, (x, y)
+
+
+def test_outlines_that_bound_the_fill_whole_keep_their_open_ends():
+    def draw(mode):
+        def fn():
+            kiln.no_fill()
+            kiln.set_line_width(2)
+            kiln.set_color(255, 0, 0)
+            kiln.set_poly_mode(mode)
+            shape(L_SHAPE, close=False)
+
+        return fn
+
+    odd = render(draw(PolyWindingMode.ODD))
+    nonzero = render(draw(PolyWindingMode.NONZERO))
+    assert np.array_equal(odd, nonzero)
+    assert rgb(nonzero, 20, 60) == (0, 0, 0)  # the open closing edge is not drawn
+    # A simple contour has winding 1, which ABS_GEQ_TWO and NEGATIVE don't fill.
+    for mode in (PolyWindingMode.ABS_GEQ_TWO, PolyWindingMode.NEGATIVE):
+        assert render(draw(mode))[..., :3].max() == 0
+
+
+def test_winding_outline_of_a_long_self_crossing_contour():
+    # More than SMALL points, crossing itself: the NONZERO outline drops the
+    # pentagram's inner pentagon, which the ODD outline keeps.
+    points = star_points(64, 64, 50)
+    dense = []
+    for (x0, y0), (x1, y1) in zip(points, points[1:] + points[:1], strict=True):
+        dense += [(x0 + (x1 - x0) * t / 4, y0 + (y1 - y0) * t / 4) for t in range(4)]
+    assert len(dense) > tessellate.SMALL
+
+    def draw(mode):
+        def fn():
+            kiln.no_fill()
+            kiln.set_line_width(2)
+            kiln.set_color(255, 0, 0)
+            kiln.set_poly_mode(mode)
+            shape(dense)
+
+        return fn
+
+    odd = render(draw(PolyWindingMode.ODD))
+    nonzero = render(draw(PolyWindingMode.NONZERO))
+    # The inner pentagon's top edge crosses the vertical through the centre here.
+    inner_y = round(64 - 50 * math.sin(math.radians(18)) * 1.0)
+    column = slice(inner_y - 3, inner_y + 4)
+    assert odd[column, 64, 0].max() >= 250
+    assert nonzero[column, 64, 0].max() == 0
+
+
+def test_sharp_corner_bevels_instead_of_spiking():
+    # A 10-degree V: its miter would reach 5 / sin(5 deg) = 57 points past the corner.
+    half = math.radians(5)
+    tip = (64, 20)
+    arm = 90
+
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(10)
+        a = (tip[0] - arm * math.sin(half), tip[1] + arm * math.cos(half))
+        b = (tip[0] + arm * math.sin(half), tip[1] + arm * math.cos(half))
+        shape([a, tip, b], close=False)
+
+    pixels = render(draw, size=(128, 160))
+    column = pixels[:, 64, 0]
+    top = int(np.flatnonzero(column >= 128)[0])
+    # Bevelled: the stroke stops about half a width above the tip, far inside the limit.
+    assert tip[1] - 5 - 1 <= top <= tip[1]
+    assert tip[1] - top < MITER_LIMIT * 5
+
+
+def test_right_angle_corner_is_mitred():
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(10)
+        shape([(30, 100), (30, 30), (100, 30)], close=False)
+
+    pixels = render(draw)
+    # A miter fills the outer corner square; a bevel or round join would cut it.
+    assert pixels[26, 26, 0] >= 250
+    assert pixels[24, 24, 0] == 0
+
+
+def test_random_strokes_cover_their_band_and_never_spike():
+    """Random open and closed polylines, 6 points wide.
+
+    No pixel is lit farther than the miter limit from the path, and every
+    pixel well inside the band is fully covered away from the corners
+    (bevels cut corners by design). Sharp inner corners once left slivers.
+    """
+    rng = np.random.default_rng(3)
+    size = 128
+    width = 6.0
+    trials = [
+        (rng.uniform(15, size - 15, (int(rng.integers(2, 12)), 2)), bool(rng.integers(0, 2)))
+        for _ in range(30)
+    ]
+
+    class Trials(kiln.App):
+        frame = 0
+
+        def draw(self):
+            points, closed = trials[self.frame]
+            self.frame += 1
+            kiln.background(0)
+            kiln.no_fill()
+            kiln.set_line_width(width)
+            kiln.begin_shape()
+            kiln.vertices(points)
+            kiln.end_shape(closed)
+
+    frames = []
+    render_frames(Trials(), frames=len(trials), size=(size, size), on_frame=frames.append)
+    yy, xx = np.mgrid[0:size, 0:size]
+    q = np.column_stack((xx.ravel() + 0.5, yy.ravel() + 0.5))
+    for (points, closed), pixels in zip(trials, frames, strict=True):
+        a = points if closed else points[:-1]
+        b = np.roll(points, -1, axis=0) if closed else points[1:]
+        d = _edge_distance(q, a, b)
+        red = pixels[..., 0].ravel()
+        assert d[red > 0].max() <= MITER_LIMIT * width / 2 + 1.0
+        corner = np.sqrt(((q[:, None] - points) ** 2).sum(-1)).min(1)
+        core = (d < width / 2 - 1) & (corner > width)
+        assert (red[core] >= 250).all()
+
+
+def test_fringe_aa_gives_intermediate_edge_values_like_the_sdf_triangle():
+    tri = [(10, 118), (118, 100), (40, 8)]
+
+    def mesh():
+        kiln.set_color(255, 255, 255)
+        shape(tri)
+
+    def sdf():
+        kiln.set_color(255, 255, 255)
+        kiln.draw_triangle(*tri[0], *tri[1], *tri[2])
+
+    m = render(mesh)[..., 0].astype(int)
+    s = render(sdf)[..., 0].astype(int)
+    edge = (m > 0) & (m < 255)
+    assert edge.sum() > 150  # every slanted edge has partial pixels
+    assert len(np.unique(m[edge])) > 30  # a ramp, not a binary edge
+    diff = np.abs(m - s)
+    assert diff.mean() < 1.0
+    assert np.percentile(diff, 99.9) < 40
+
+
+def test_polygon_matches_draw_rectangle_on_a_retina_target():
+    def mesh():
+        kiln.set_color(255, 255, 255)
+        shape([(20.25, 30.5), (100.75, 30.5), (100.75, 90.25), (20.25, 90.25)])
+
+    def sdf():
+        kiln.set_color(255, 255, 255)
+        kiln.draw_rectangle(20.25, 30.5, 80.5, 59.75)
+
+    m = render(mesh, pixel_ratio=2)[..., 0].astype(int)
+    s = render(sdf, pixel_ratio=2)[..., 0].astype(int)
+    assert m.shape == (256, 256)
+    diff = np.abs(m - s)
+    # Corner pixels differ by up to ~15: there the SDF's screen-space gradient
+    # straddles the corner, while the mesh gives the exact box coverage.
+    for x, y in [(40, 61), (201, 61), (201, 180), (40, 180)]:
+        diff[y - 2 : y + 3, x - 2 : x + 3] = 0
+    assert diff.max() <= 3
+    assert (m[:, 40] == 128).sum() > 100  # the left edge, x = 20.25 pt = 40.5 px, is half covered
+
+
+def test_odd_and_nonzero_on_a_self_crossing_star():
+    def draw(mode):
+        def fn():
+            kiln.set_poly_mode(mode)
+            kiln.set_color(*RED)
+            shape(star_points(64, 68, 60))
+
+        return fn
+
+    odd = render(draw(PolyWindingMode.ODD))
+    nonzero = render(draw(PolyWindingMode.NONZERO))
+    tips = [(64, 16), (64 - 45, 52), (64 + 45, 52)]
+    for px in (odd, nonzero):
+        for x, y in tips:
+            assert px[y, x, 0] >= 250, (x, y)
+        assert rgb(px, 5, 5) == (0, 0, 0)
+    assert rgb(odd, 64, 68) == (0, 0, 0)  # winding 2: empty under ODD
+    assert nonzero[68, 64, 0] >= 250  # filled under NONZERO
+
+
+A = [(10, 30), (80, 30), (80, 100), (10, 100)]  # two overlapping squares
+B = [(48, 10), (118, 10), (118, 80), (48, 80)]
+
+
+@pytest.mark.parametrize(
+    ("mode", "b_reversed", "only_a", "overlap"),
+    [
+        (PolyWindingMode.ODD, False, True, False),
+        (PolyWindingMode.NONZERO, False, True, True),
+        (PolyWindingMode.NONZERO, True, True, False),
+        (PolyWindingMode.POSITIVE, True, True, False),
+        (PolyWindingMode.NEGATIVE, True, False, False),
+        (PolyWindingMode.ABS_GEQ_TWO, False, False, True),
+    ],
+)
+def test_winding_rules_on_overlapping_contours(mode, b_reversed, only_a, overlap):
+    def draw():
+        kiln.set_poly_mode(mode)
+        kiln.set_color(*RED)
+        kiln.begin_shape()
+        kiln.vertices(A)
+        kiln.next_contour()
+        kiln.vertices(B[::-1] if b_reversed else B)
+        kiln.end_shape()
+
+    pixels = render(draw)
+    lit = lambda x, y: pixels[y, x, 0] >= 250  # noqa: E731
+    dark = lambda x, y: pixels[y, x, 0] == 0  # noqa: E731
+    assert (lit if only_a else dark)(25, 90)
+    assert (lit if overlap else dark)(64, 55)
+    # B was drawn last against A's direction, so it alone is the negative region.
+    if mode is PolyWindingMode.NEGATIVE:
+        assert lit(100, 25)
+    assert dark(5, 5)
+
+
+def _edge_distance(q, a, b):
+    ab = b - a
+    t = np.clip(((q[:, None] - a) * ab).sum(-1) / np.maximum((ab * ab).sum(-1), 1e-12), 0, 1)
+    return np.sqrt(((q[:, None] - (a + t[..., None] * ab)) ** 2).sum(-1)).min(1)
+
+
+def _winding_numbers(q, contours):
+    """Brute-force winding numbers of points q, normalised like oF's tessellator."""
+    w = np.zeros(len(q), int)
+    total = 0.0
+    for c in contours:
+        a = c
+        b = np.roll(c, -1, axis=0)
+        total += 0.5 * np.sum(a[:, 0] * b[:, 1] - b[:, 0] * a[:, 1])
+        for (ax, ay), (bx, by) in zip(a, b, strict=True):
+            side = (bx - ax) * (q[:, 1] - ay) - (q[:, 0] - ax) * (by - ay)
+            w += ((ay <= q[:, 1]) & (by > q[:, 1]) & (side > 0)).astype(int)
+            w -= ((ay > q[:, 1]) & (by <= q[:, 1]) & (side < 0)).astype(int)
+    return w if total >= 0 else -w
+
+
+RULES = {
+    PolyWindingMode.ODD: lambda w: w % 2 == 1,
+    PolyWindingMode.NONZERO: lambda w: w != 0,
+    PolyWindingMode.POSITIVE: lambda w: w > 0,
+    PolyWindingMode.NEGATIVE: lambda w: w < 0,
+    PolyWindingMode.ABS_GEQ_TWO: lambda w: np.abs(w) >= 2,
+}
+
+
+def test_random_self_crossing_fills_match_the_winding_rule():
+    """Random scribbles (1-3 contours, 4-30 points) under every rule, checked per pixel.
+
+    Away from edges, every pixel must be lit exactly when the brute-force
+    winding rule says so. Thin slivers exercise the exact-outline fallback.
+    """
+    rng = np.random.default_rng(7)
+    size = 96
+    trials = []
+    for i in range(30):
+        contours = [
+            rng.uniform(4, size - 4, (int(rng.integers(4, 31)), 2))
+            for _ in range(int(rng.integers(1, 4)))
+        ]
+        trials.append((list(PolyWindingMode)[i % 5], contours))
+
+    class Trials(kiln.App):
+        frame = 0
+
+        def draw(self):
+            mode, contours = trials[self.frame]
+            self.frame += 1
+            kiln.background(0)
+            kiln.set_poly_mode(mode)
+            kiln.begin_shape()
+            for k, c in enumerate(contours):
+                if k:
+                    kiln.next_contour()
+                kiln.vertices(c)
+            kiln.end_shape()
+
+    frames = []
+    render_frames(Trials(), frames=len(trials), size=(size, size), on_frame=frames.append)
+    yy, xx = np.mgrid[0:size, 0:size]
+    q = np.column_stack((xx.ravel() + 0.5, yy.ravel() + 0.5))
+    for (mode, contours), pixels in zip(trials, frames, strict=True):
+        a = np.concatenate(contours)
+        b = np.concatenate([np.roll(c, -1, axis=0) for c in contours])
+        far = _edge_distance(q, a, b) > 1.0
+        want = RULES[mode](_winding_numbers(q, contours))
+        got = pixels[..., 0].ravel() >= 128
+        assert not (got != want)[far].any(), mode
+
+
+def _reference_winding(contours, size):
+    """Winding numbers of a size x size target's pixel centres, by vertical ray casting.
+
+    Independent of tessellate's horizontal half-open rule: the ray runs down
+    the column of each centre, on doubled coordinates. For integer vertices
+    the centres are then odd and the vertices even, so no centre ever shares
+    an x or a y with a vertex, and every product is an exact integer in
+    float64. Normalised like oF's tessellator, with a total area of exactly
+    zero counting as positive.
+    """
+    yy, xx = np.mgrid[0:size, 0:size]
+    qx = 2.0 * xx.ravel() + 1.0
+    qy = 2.0 * yy.ravel() + 1.0
+    w = np.zeros(len(qx), int)
+    total = 0.0
+    for c in contours:
+        a = 2.0 * np.asarray(c, float)
+        b = np.roll(a, -1, axis=0)
+        total += float((a[:, 0] * b[:, 1] - b[:, 0] * a[:, 1]).sum())
+        for (ax, ay), (bx, by) in zip(a.tolist(), b.tolist(), strict=True):
+            if ax == bx:
+                continue
+            spans = (min(ax, bx) <= qx) & (qx < max(ax, bx))
+            # (edge y at qx - qy) * (bx - ax), so the crossing lies below the centre when
+            # this has the sign of bx - ax.
+            num = (ay - qy) * (bx - ax) + (by - ay) * (qx - ax)
+            below = spans & (num * (bx - ax) > 0)
+            w += np.where(below, 1 if bx < ax else -1, 0)
+    return w if total >= 0 else -w
+
+
+def _fill_trials(trials, size):
+    """Renders (mode, contours) fills, one per frame; returns the frames."""
+
+    class Trials(kiln.App):
+        frame = 0
+
+        def draw(self):
+            mode, contours = trials[self.frame]
+            self.frame += 1
+            kiln.background(0)
+            kiln.set_poly_mode(mode)
+            kiln.begin_shape()
+            for k, c in enumerate(contours):
+                if k:
+                    kiln.next_contour()
+                kiln.vertices(c)
+            kiln.end_shape()
+
+    frames = []
+    render_frames(Trials(), frames=len(trials), size=(size, size), on_frame=frames.append)
+    return frames
+
+
+def _wrong_pixels(mode, contours, pixels):
+    """Pixels more than 1 px from every edge whose fill disagrees with the reference winding."""
+    size = pixels.shape[0]
+    yy, xx = np.mgrid[0:size, 0:size]
+    q = np.column_stack((xx.ravel() + 0.5, yy.ravel() + 0.5))
+    a = np.concatenate([np.asarray(c, float) for c in contours])
+    b = np.concatenate([np.roll(np.asarray(c, float), -1, axis=0) for c in contours])
+    far = _edge_distance(q, a, b) > 1.0
+    want = RULES[mode](_reference_winding(contours, size))
+    got = pixels[..., 0].ravel() >= 128
+    return int(((got != want) & far).sum()), int((want & far).sum())
+
+
+def _lemniscate(n):
+    t = np.linspace(0, math.tau, n, endpoint=False)
+    d = 1 + np.sin(t) ** 2
+    return [np.column_stack((64 + 55 * np.cos(t) / d, 64 + 55 * np.sin(t) * np.cos(t) / d))]
+
+
+SQUARE = [(20, 20), (108, 20), (108, 108), (20, 108)]
+# Shapes whose edges touch without properly crossing (review of item 7).
+TOUCHING = {
+    "notch_hole_touching_top_edge": [SQUARE, [(40, 20), (80, 20), (80, 60), (40, 60)]],
+    "grid_2x2_cells_sharing_edges": [
+        [(20, 20), (64, 20), (64, 64), (20, 64)],
+        [(64, 20), (108, 20), (108, 64), (64, 64)],
+        [(20, 64), (64, 64), (64, 108), (20, 108)],
+        SQUARE,
+    ],
+    "inner_square_sharing_a_corner": [SQUARE, [(20, 20), (60, 20), (60, 60), (20, 60)]],
+    "rectangles_sharing_part_of_an_edge": [
+        [(20, 20), (80, 20), (80, 80), (20, 80)],
+        [(20, 50), (100, 50), (100, 110), (20, 110)],
+    ],
+    "figure_8_touching_at_a_vertex": [
+        [(64, 64), (120, 100), (120, 28), (64, 64), (20, 84), (20, 44)]
+    ],
+    "triangle_traced_twice": [[(114, 64), (39, 20), (39, 107), (114, 64), (39, 20), (39, 107)]],
+    "t_junction": [
+        [(20, 40), (108, 40), (108, 100), (20, 100)],
+        [(64, 40), (90, 10), (110, 70), (64, 120), (40, 10)],
+    ],
+    "symmetric_figure_8": [[(20, 20), (108, 108), (108, 20), (20, 108)]],
+    "lemniscate_40": _lemniscate(40),  # the centre is sampled exactly twice
+    "lemniscate_100": _lemniscate(100),
+}
+M = PolyWindingMode
+TOUCHING_CASES = [
+    ("notch_hole_touching_top_edge", M.ODD),
+    ("notch_hole_touching_top_edge", M.ABS_GEQ_TWO),
+    ("grid_2x2_cells_sharing_edges", M.ODD),
+    ("grid_2x2_cells_sharing_edges", M.ABS_GEQ_TWO),
+    ("inner_square_sharing_a_corner", M.ODD),
+    ("rectangles_sharing_part_of_an_edge", M.ODD),
+    ("rectangles_sharing_part_of_an_edge", M.ABS_GEQ_TWO),
+    ("figure_8_touching_at_a_vertex", M.ODD),
+    ("figure_8_touching_at_a_vertex", M.NONZERO),
+    ("figure_8_touching_at_a_vertex", M.NEGATIVE),
+    ("triangle_traced_twice", M.ODD),
+    ("triangle_traced_twice", M.NONZERO),
+    ("triangle_traced_twice", M.ABS_GEQ_TWO),
+    ("t_junction", M.ODD),
+    ("t_junction", M.NONZERO),
+    # Areas cancel exactly: the lobe drawn counter-clockwise counts as positive.
+    ("symmetric_figure_8", M.POSITIVE),
+    ("symmetric_figure_8", M.NEGATIVE),
+    ("lemniscate_40", M.ODD),
+    ("lemniscate_40", M.NONZERO),
+    ("lemniscate_100", M.ODD),
+    ("lemniscate_100", M.NONZERO),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "mode"), TOUCHING_CASES, ids=[f"{n}-{m.name}" for n, m in TOUCHING_CASES]
+)
+def test_touching_contours_match_the_winding_rule(name, mode):
+    contours = TOUCHING[name]
+    (pixels,) = _fill_trials([(mode, contours)], 128)
+    wrong, lit = _wrong_pixels(mode, contours, pixels)
+    assert wrong == 0, f"{wrong} wrong of {lit} lit"
+
+
+def test_random_lattice_fills_match_an_exact_winding_reference():
+    """Random contours on a 15-point lattice, under every rule, against exact ray casting.
+
+    Lattice vertices make edges touch all the time: vertices on edges, shared
+    vertices, shared stretches. The reference shares no code or crossing rule
+    with the tessellator.
+    """
+    rng = np.random.default_rng(11)
+    trials = []
+    for i in range(40):
+        contours = [
+            rng.integers(1, 8, (int(rng.integers(3, 9)), 2)) * 15 + 4
+            for _ in range(int(rng.integers(1, 4)))
+        ]
+        trials.append((list(PolyWindingMode)[i % 5], contours))
+    frames = _fill_trials(trials, 128)
+    for (mode, contours), pixels in zip(trials, frames, strict=True):
+        wrong, lit = _wrong_pixels(mode, contours, pixels)
+        assert wrong == 0, (mode, [c.tolist() for c in contours], wrong, lit)
+
+
+def test_squares_sharing_an_edge_leave_no_seam():
+    def draw(angle):
+        def fn():
+            kiln.set_color(255, 255, 255)
+            kiln.translate(64.5, 64)
+            kiln.rotate_z_deg(angle)
+            kiln.begin_shape()
+            kiln.vertices([(-44, -34), (0, -34), (0, 34), (-44, 34)])
+            kiln.next_contour()
+            kiln.vertices([(0, -34), (44, -34), (44, 34), (0, 34)])
+            kiln.end_shape()
+
+        return fn
+
+    straight = render(draw(0))
+    # The shared edge, x = 64.5, runs through the centres of column 64.
+    assert straight[40:90, 62:67, 0].min() >= 250
+    rotated = render(draw(30))
+    assert rotated[54:75, 54:75, 0].min() >= 250
+
+
+def test_a_duplicated_contour_fills_once_under_nonzero():
+    def draw(copies):
+        def fn():
+            kiln.set_poly_mode(PolyWindingMode.NONZERO)
+            kiln.set_color(255, 0, 0, 128)
+            kiln.begin_shape()
+            for k in range(copies):
+                if k:
+                    kiln.next_contour()
+                kiln.vertices([(20, 20), (100, 20), (100, 100), (20, 100)])
+            kiln.end_shape()
+
+        return fn
+
+    once = render(draw(1))[60, 60]
+    twice = render(draw(2))[60, 60]
+    assert abs(int(twice[0]) - 128) <= 2
+    assert tuple(twice) == tuple(once)
+
+
+def test_sub_pixel_sliver_keeps_its_brightness_as_it_moves():
+    """A 0.3-point sliver at 10 sub-pixel offsets: each column sums to ~0.3 * 255."""
+    offsets = np.arange(10) / 10
+
+    class Sliver(kiln.App):
+        frame = 0
+
+        def draw(self):
+            kiln.background(0)
+            kiln.set_color(255, 255, 255)
+            y = 64 + offsets[self.frame]
+            self.frame += 1
+            shape([(10, y), (118, y), (118, y + 0.3), (10, y + 0.3)])
+
+    frames = []
+    render_frames(Sliver(), frames=len(offsets), size=(128, 128), on_frame=frames.append)
+    ideal = 0.3 * 255
+    for pixels in frames:
+        assert abs(int(pixels[55:75, 60, 0].astype(int).sum()) - ideal) <= 0.15 * ideal
+
+
+def test_thin_mesh_stroke_keeps_its_brightness_as_it_moves():
+    """A 0.4-point line at 10 sub-pixel offsets: each column sums to ~0.4 * 255."""
+    offsets = np.arange(10) / 10
+
+    class Line(kiln.App):
+        frame = 0
+
+        def draw(self):
+            kiln.background(0)
+            kiln.set_color(255, 255, 255)
+            kiln.no_fill()
+            kiln.set_line_width(0.4)
+            y = 64 + offsets[self.frame]
+            self.frame += 1
+            shape([(10, y), (118, y)], close=False)
+
+    frames = []
+    render_frames(Line(), frames=len(offsets), size=(128, 128), on_frame=frames.append)
+    ideal = 0.4 * 255
+    for pixels in frames:
+        assert abs(int(pixels[55:75, 60, 0].astype(int).sum()) - ideal) <= 0.15 * ideal
+
+
+def test_zero_area_fills_draw_nothing():
+    def draw():
+        kiln.set_color(255, 255, 255)
+        shape([(10, 10), (60, 60), (110, 110)])
+        shape([(10, 120), (60, 120.0001), (110, 120)])
+        kiln.begin_shape()  # a zero-area contour with a contact goes the general way
+        kiln.vertices([(10, 40), (60, 40), (110, 40), (60, 40)])
+        kiln.next_contour()
+        kiln.vertices([(10, 80), (110, 80)])
+        kiln.end_shape()
+        seen.append(_state.renderer._mesh_len())
+
+    seen = []
+    assert not render(draw)[..., 0].any()
+    assert seen == [0]  # not even invisible triangles
+
+
+def test_thin_mesh_stroke_draws_with_blending_disabled():
+    def draw():
+        kiln.disable_blend_mode()
+        kiln.no_fill()
+        kiln.set_line_width(0.4)
+        kiln.set_color(255, 255, 255)
+        shape([(10, 40.3), (118, 40.3)], close=False)
+
+    pixels = render(draw)
+    assert (pixels[..., 0] == 255).sum() >= 100
+    assert set(np.unique(pixels[..., 0])) == {0, 255}
+
+
+def test_push_mesh_converts_and_validates_blocks():
+    seen = []
+
+    def draw():
+        r = _state.renderer
+        block = np.zeros((3, 8))  # float64, converted to float32
+        block[:, :2] = [(10, 10), (120, 10), (10, 120)]
+        block[:, 2] = 1.0
+        block[:, 3] = -1.0
+        block[:, 4:] = (1.0, 0.0, 0.0, 1.0)
+        r.open_segment(MESH)
+        r.push_mesh(block)
+        seen.append(r.mesh_blocks[-1].dtype)
+        for bad in (np.zeros((3, 7)), np.zeros((4, 8)), np.zeros(24)):
+            with pytest.raises(ValueError):
+                r.push_mesh(bad)
+
+    pixels = render(draw)
+    assert seen == [np.float32]
+    assert pixels[20, 20, 0] >= 250
+
+
+@pytest.mark.parametrize("points", [5, 30])
+def test_non_finite_vertices_are_dropped_without_warnings(points):
+    ring = [
+        (64 + 40 * math.cos(i * math.tau / points), 64 + 40 * math.sin(i * math.tau / points))
+        for i in range(points)
+    ]
+    bad = ring[:1] + [(math.nan, 5.0), (math.inf, 3.0), (2.0, -math.inf)] + ring[1:]
+
+    def draw(points):
+        def fn():
+            kiln.set_color(255, 255, 255)
+            shape(points)
+            kiln.no_fill()
+            kiln.set_color(255, 0, 0)
+            shape(points)
+
+        return fn
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pixels = render(draw(bad))
+    assert np.array_equal(pixels, render(draw(ring)))
+    assert pixels[64, 64, 0] >= 250
+
+
+def _star_shaped(rng, n):
+    """A random simple polygon: n points at jittered angles around a centre."""
+    a = (np.arange(n) + rng.uniform(-0.2, 0.2, n)) * math.tau / n
+    r = rng.uniform(15, 40, n)
+    p = np.column_stack((60 + r * np.cos(a), 60 + r * np.sin(a)))
+    return p[::-1].copy() if rng.integers(2) else p
+
+
+def test_small_fill_fast_path_matches_the_general_path():
+    rng = np.random.default_rng(5)
+    color = (1.0, 0.5, 0.25, 0.8)
+    for n in range(3, tessellate.SMALL + 1):
+        for _ in range(20):
+            p = _star_shaped(rng, n)
+            fringe = float(rng.choice([0.5, 0.25]))
+            fast = tessellate._fill_small(p.tolist(), fringe, color)
+            assert fast is not None  # the fast path really ran
+            general = tessellate._fill_groups(
+                [p if tessellate._area(p) > 0 else p[::-1]], fringe, color
+            )
+            assert fast.shape == general.shape
+            assert np.allclose(fast, general, atol=1e-4)
+
+
+def test_small_stroke_fast_path_matches_the_general_path():
+    rng = np.random.default_rng(6)
+    color = (1.0, 0.5, 0.25, 0.8)
+    for n in range(2, tessellate.SMALL + 1):
+        for _ in range(20):
+            p = rng.uniform(10, 110, (n, 2))
+            if rng.integers(4) == 0:
+                p[1] = p[0]  # a repeated point
+            closed = bool(rng.integers(2))
+            width = float(rng.choice([0.4, 1.0, 3.0, 8.0]))
+            fringe = float(rng.choice([0.5, 0.25]))
+            fast = tessellate._stroke_small(p.tolist(), closed, width, fringe, color)
+            general = tessellate._stroke_paths([(p, closed)], width, fringe, color)
+            if general is None:  # two equal points
+                assert fast is None
+                continue
+            assert fast.shape == general.shape
+            assert np.allclose(fast, general, atol=1e-4)
+
+
+def test_disabled_blending_writes_crisp_shapes():
+    def draw():
+        kiln.disable_blend_mode()
+        kiln.set_color(0, 255, 0, 128)
+        shape([(10, 118), (118, 100), (40, 8)])
+
+    pixels = render(draw)
+    g = pixels[..., 1]
+    assert set(np.unique(g)) == {0, 255}
+    assert tuple(pixels[80, 60]) == (0, 255, 0, 128)
+
+
+def test_vertices_takes_arrays_and_iterables():
+    pts = [(20, 20), (108, 40), (60, 108)]
+
+    def draw(points):
+        def fn():
+            kiln.begin_shape()
+            kiln.vertices(points)
+            kiln.end_shape()
+
+        return fn
+
+    a = render(draw(pts))
+    b = render(draw(np.array([(x, y, 5.0) for x, y in pts])))
+    assert np.array_equal(a, b)
+    assert a[60, 60, 0] >= 250
+    with pytest.raises(ValueError):
+        render(draw(np.zeros((3, 4))))
+
+
+def test_shape_uses_the_transform_current_at_end_shape():
+    def draw():
+        kiln.begin_shape()
+        kiln.vertices([(0, 0), (20, 0), (20, 20), (0, 20)])
+        kiln.translate(80, 80)
+        kiln.end_shape()
+
+    pixels = render(draw)
+    assert pixels[90, 90, 0] >= 250
+    assert pixels[10, 10, 0] == 0
+
+
+def test_bezier_vertex_needs_a_previous_point():
+    def draw():
+        kiln.begin_shape()
+        kiln.bezier_vertex(10, 10, 20, 20, 30, 30)  # ignored, as in oF
+        kiln.vertex(20, 20)
+        kiln.bezier_vertex(120, 20, 120, 120, 20, 120)
+        kiln.end_shape()
+
+    pixels = render(draw)
+    assert pixels[70, 60, 0] >= 250
+    assert pixels[10, 10, 0] == 0
+
+
+def test_degenerate_shapes_draw_nothing():
+    def draw():
+        kiln.begin_shape()
+        kiln.end_shape()
+        shape([(10, 10)])
+        shape([(10, 10), (50, 50)])
+        shape([(10, 10), (10, 10), (10, 10)])
+        kiln.no_fill()
+        shape([(10, 10)])
+        kiln.set_line_width(0)
+        shape([(10, 10), (50, 50)])
+        seen.append(len(_state.renderer.segments))
+
+    seen = []
+    pixels = render(draw)
+    assert seen == [0]
+    assert not pixels[..., 0].any()
+
+
+def test_many_mesh_segments_flush_within_budget():
+    """500 segments alternating SDF circles and custom shapes flush and render in < 8 ms.
+
+    Measures end_frame plus a 1-pixel readback, which waits for the GPU. Each
+    mesh segment is one draw over its range of the frame's single vertex upload.
+    """
+    flush_ms = []
+
+    class ManySegments(kiln.App):
+        def setup(self):
+            renderer = _state.renderer
+            end_frame = renderer.end_frame
+
+            def timed_end_frame():
+                start = time.perf_counter()
+                end_frame()
+                renderer.target.read(size=(1, 1))
+                flush_ms.append((time.perf_counter() - start) * 1e3)
+
+            renderer.end_frame = timed_end_frame
+
+        def draw(self):
+            kiln.background(0)
+            kiln.set_color(255, 100, 50, 180)
+            for i in range(250):
+                x = (i * 7) % 256
+                y = (i * 3) % 256
+                kiln.draw_circle(x, y, 4)
+                shape([(x, y), (x + 8, y), (x + 8, y + 6), (x + 4, y + 9), (x, y + 6)])
+            assert len(_state.renderer.segments) == 500
+
+    render_frames(ManySegments(), frames=12, size=(256, 256))
+    median = statistics.median(flush_ms[2:])
+    print(f"500-segment SDF/mesh flush: median {median:.2f} ms")
+    assert median < 8.0

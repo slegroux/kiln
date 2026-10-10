@@ -1,0 +1,210 @@
+---
+title: "Getting started"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, ".")
+from _render import show, show_gif
+```
+
+A Kiln sketch is a class. You subclass `kiln.App`, override the methods you need,
+and hand an instance to `kiln.run`.
+
+## The lifecycle
+
+```python
+import kiln
+
+class Sketch(kiln.App):
+    def setup(self):      # once, after the window opens
+        self.x = 0
+
+    def update(self):     # every frame, before draw
+        self.x += 2
+
+    def draw(self):       # every frame
+        kiln.background(20)
+        kiln.draw_circle(self.x % 400, 150, 30)
+
+    def exit(self):       # once, when the window closes
+        print("bye")
+
+kiln.run(Sketch(), 400, 300)
+```
+
+`kiln.run(app, width, height)` opens a real window and keeps going until you
+close it or press ESC. The order is always `setup`, then `update` and `draw`
+repeating, then `exit`.
+
+In these docs there is no window. Instead we use `show()`, a small helper that
+runs your sketch offscreen and displays the rendered frame right here. It accepts
+a full `App`, or just a draw function to keep examples short. Everything below
+is real output from Kiln.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.draw_circle(200, 150, 60)
+
+show(draw)
+```
+
+## Motion
+
+`update` runs before every `draw`, so state you change there animates. `show_gif`
+renders a run of frames as an animation.
+
+```{python}
+import kiln
+
+class Orbit(kiln.App):
+    def setup(self):
+        self.t = 0.0
+
+    def update(self):
+        self.t += 0.1
+
+    def draw(self):
+        import math
+        kiln.background(20)
+        kiln.set_color(255, 107, 82)
+        for i in range(6):
+            a = self.t + i * math.tau / 6
+            kiln.draw_circle(200 + 90 * math.cos(a), 150 + 90 * math.sin(a), 18)
+
+show_gif(Orbit(), frames=60, fps=30)
+```
+
+## Coordinates
+
+The origin is the **top-left** corner, x grows to the right and **y grows
+downward**, as in openFrameworks. Units are logical points, so a sketch looks
+the same on a Retina screen.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255)
+    kiln.draw_circle(0, 0, 40)       # top-left corner
+    kiln.draw_circle(400, 300, 40)   # bottom-right corner
+    kiln.set_color(255, 107, 82)
+    kiln.draw_circle(100, 220, 20)   # lower on screen means larger y
+
+show(draw)
+```
+
+## Background
+
+`background` sets the colour and clears the frame to it. Pass a gray level, a
+gray with alpha, or red, green, blue (0 to 255).
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(30, 60, 120)
+    kiln.set_color(255, 220, 120)
+    kiln.draw_circle(200, 150, 50)
+
+show(draw)
+```
+
+## Colour
+
+`set_color` sets the colour of everything drawn after it. It takes a gray, a gray
+with alpha, red-green-blue, red-green-blue-alpha, or a tuple.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255)                      # gray
+    kiln.draw_circle(60, 80, 36)
+    kiln.set_color(255, 128)                 # gray + alpha
+    kiln.draw_circle(150, 80, 36)
+    kiln.set_color(230, 70, 50)              # r, g, b
+    kiln.draw_circle(240, 80, 36)
+    kiln.set_color(70, 160, 230, 120)        # r, g, b, alpha
+    kiln.draw_circle(330, 80, 36)
+    kiln.set_color((120, 220, 140))          # a tuple
+    kiln.draw_circle(60, 200, 36)
+    kiln.set_color((120, 220, 140), 90)      # a tuple plus alpha
+    kiln.draw_circle(150, 200, 36)
+
+show(draw)
+```
+
+Alpha lets shapes blend with what is underneath, so overlapping translucent
+circles mix their colours:
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255, 60, 60, 150)
+    kiln.draw_circle(160, 130, 70)
+    kiln.set_color(60, 255, 60, 150)
+    kiln.draw_circle(240, 130, 70)
+    kiln.set_color(60, 60, 255, 150)
+    kiln.draw_circle(200, 190, 70)
+
+show(draw)
+```
+
+## Fill and outline
+
+Shapes are filled by default. `no_fill` switches to outlines and `fill` switches
+back. `set_line_width` sets how thick the outline is, in points.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255)
+
+    kiln.fill()
+    kiln.draw_circle(100, 150, 60)
+
+    kiln.no_fill()
+    kiln.set_line_width(1)
+    kiln.draw_circle(250, 150, 60)
+
+    kiln.set_line_width(8)
+    kiln.draw_circle(250, 150, 35)
+
+show(draw)
+```
+
+## Draw order
+
+Shapes are drawn in the order you call them, so later shapes cover earlier
+ones, like layers of paint. Swap the two calls and the overlap swaps too.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(230, 70, 50)
+    kiln.draw_circle(160, 150, 70)
+    kiln.set_color(70, 160, 230)
+    kiln.draw_circle(240, 150, 70)   # drawn second, so it sits on top
+
+show(draw)
+```
+
+## What's next
+
+You now have the lifecycle, a coordinate system, colour, fill and outline. More
+shapes, transforms, blending and interaction arrive in the
+[Tutorials](tutorials/index.qmd), and every function is listed in the
+[Reference](reference/index.qmd).

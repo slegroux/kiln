@@ -1,0 +1,234 @@
+project:
+  type: website
+  output-dir: _site
+
+metadata-files:
+  - _sidebar.yml
+
+website:
+  title: "Kiln, by Sisyphe"
+  bread-crumbs: false
+  navbar:
+    background: primary
+    left:
+      - text: Home
+        href: index.qmd
+      - text: Getting started
+        href: getting-started.qmd
+      - text: Tutorials
+        menu:
+          - text: Overview
+            href: tutorials/index.qmd
+          - text: Shapes
+            href: tutorials/shapes.qmd
+          - text: Color
+            href: tutorials/color.qmd
+          - text: Transforms
+            href: tutorials/transforms.qmd
+          - text: Custom shapes
+            href: tutorials/custom-shapes.qmd
+          - text: Blending and trails
+            href: tutorials/blending.qmd
+          - text: Noise and randomness
+            href: tutorials/noise-and-randomness.qmd
+          - text: Interaction
+            href: tutorials/interaction.qmd
+          - text: Text
+            href: tutorials/text.qmd
+          - text: Performance
+            href: tutorials/performance.qmd
+      - text: Gallery
+        href: gallery.qmd
+      - text: Coming from oF
+        href: of-to-kiln.qmd
+      - text: Reference
+        href: reference/index.qmd
+  page-footer: "Kiln, by Sisyphe"
+
+format:
+  html:
+    theme:
+      light: [flatly, brand-light.scss]
+      dark: [darkly, brand-dark.scss]
+    code-copy: true
+    code-overflow: wrap
+    toc: true
+
+execute:
+  freeze: auto
+
+jupyter: python3
+
+quartodoc:
+  package: kiln
+  parser: google
+  style: pkgdown
+  dir: reference
+  sidebar: _sidebar.yml
+  title: Reference
+  sections:
+    - title: App
+      desc: The sketch lifecycle and the window.
+      contents:
+        - App
+        - run
+    - title: Drawing
+      desc: Immediate-mode 2D drawing and style.
+      contents:
+        - background
+        - set_color
+        - fill
+        - no_fill
+        - set_line_width
+        - enable_blend_mode
+        - disable_blend_mode
+        - enable_alpha_blending
+        - disable_alpha_blending
+        - set_background_auto
+        - get_background_auto
+        - set_background_color
+        - get_background_color
+        - clear
+        - clear_alpha
+        - draw_circle
+        - draw_ellipse
+        - draw_rectangle
+        - draw_rect_rounded
+        - draw_rect_rounded_corners
+        - draw_line
+        - draw_triangle
+        - draw_circles
+        - draw_ellipses
+        - draw_rectangles
+        - draw_lines
+        - set_rect_mode
+        - get_rect_mode
+        - set_circle_resolution
+        - set_curve_resolution
+    - title: Text
+      desc: Bitmap text in the built-in 8x8 font.
+      contents:
+        - draw_bitmap_string
+        - draw_bitmap_string_highlight
+    - title: Transforms
+      desc: Moving, turning and scaling the coordinate system.
+      contents:
+        - push_matrix
+        - pop_matrix
+        - translate
+        - rotate_deg
+        - rotate_rad
+        - rotate_z_deg
+        - rotate_z_rad
+        - scale
+        - load_identity_matrix
+        - get_current_matrix
+        - mult_matrix
+        - load_matrix
+    - title: Style stack
+      contents:
+        - push_style
+        - pop_style
+        - get_style
+        - set_style
+    - title: Events
+      desc: Keys, mouse and files, and the polling functions.
+      contents:
+        - Key
+        - MouseButton
+        - KeyEvent
+        - MouseEvent
+        - DragInfo
+        - get_mouse_x
+        - get_mouse_y
+        - get_previous_mouse_x
+        - get_previous_mouse_y
+        - get_mouse_pressed
+        - get_key_pressed
+        - set_escape_quits_app
+    - title: Style types
+      contents:
+        - BlendMode
+        - RectMode
+        - Style
+    - title: Testing
+      contents:
+        - name: testing.render_frames
+          package: kiln
+        - name: testing.MouseMove
+          package: kiln
+        - name: testing.MousePress
+          package: kiln
+        - name: testing.MouseRelease
+          package: kiln
+        - name: testing.Scroll
+          package: kiln
+        - name: testing.MouseEnter
+          package: kiln
+        - name: testing.MouseExit
+          package: kiln
+        - name: testing.KeyPress
+          package: kiln
+        - name: testing.KeyRelease
+          package: kiln
+        - name: testing.Drop
+          package: kiln
+    - title: Color
+      desc: The Color class.
+      contents:
+        - Color
+        - set_hex_color
+    - title: Math
+      desc: Random numbers, simplex noise and number helpers.
+      contents:
+        - random
+        - random_uniform
+        - random_gaussian
+        - seed_random
+        - noise
+        - signed_noise
+        - map
+        - clamp
+        - lerp
+        - dist
+        - dist_squared
+        - deg_to_rad
+        - rad_to_deg
+        - wrap
+        - normalize
+        - in_range
+        - sign
+        - is_power_of_two
+        - next_pow2
+    - title: Time and window
+      desc: Elapsed time, frame rate and the window.
+      contents:
+        - get_elapsed_time
+        - get_elapsed_time_millis
+        - reset_elapsed_time_counter
+        - get_frame_num
+        - get_frame_rate
+        - set_frame_rate
+        - get_last_frame_time
+        - get_width
+        - get_height
+        - get_window_size
+        - set_window_title
+        - set_fullscreen
+        - toggle_fullscreen
+        - set_vertical_sync
+        - exit
+    - title: Custom shapes
+      desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
+      contents:
+        - begin_shape
+        - end_shape
+        - vertex
+        - vertices
+        - curve_vertex
+        - bezier_vertex
+        - next_contour
+        - draw_bezier
+        - draw_curve
+        - set_poly_mode
+        - PolyWindingMode

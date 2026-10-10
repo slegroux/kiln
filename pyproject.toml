@@ -1,0 +1,67 @@
+[project]
+name = "kiln-gl"
+dynamic = ["version"]
+description = "A creative-coding framework for Python, in the spirit of openFrameworks. macOS (Apple Silicon) only for now."
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{ name = "Sisyphe" }]
+keywords = ["creative coding", "openframeworks", "graphics", "opengl", "generative art"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Artistic Software",
+    "Topic :: Multimedia :: Graphics",
+]
+dependencies = [
+    "zengl>=2.7.3,<3",
+    "glfw>=2.10,<3",
+    "numpy>=2.0",
+    "mapbox-earcut>=2.1,<3",
+]
+
+[project.urls]
+Homepage = "https://github.com/slegroux/kiln"
+Source = "https://github.com/slegroux/kiln"
+Issues = "https://github.com/slegroux/kiln/issues"
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+docs = [
+    "ipython>=9.17.1",
+    "jupyter>=1.1.1",
+    "pillow>=12.3.0",
+    "quartodoc>=0.11.1",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "src/kiln/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kiln"]
+
+[tool.hatch.build.targets.sdist]
+exclude = ["docs/_freeze", "docs/_site", "docs/.quarto", "docs/reference", "bench", ".omc"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'"]

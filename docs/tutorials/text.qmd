@@ -1,0 +1,154 @@
+---
+title: "Text"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import show
+```
+
+Kiln ships a tiny pixel font so you can label a sketch without loading anything.
+Every character is an 8 by 8 grid of dots, drawn in the current colour.
+
+## Hello, world
+
+`draw_bitmap_string(text, x, y)` puts the text at (x, y), where y is the baseline
+of the first line: capital letters sit just above it. Anything that is not a
+string is shown with `str()`, so numbers just work.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255, 220, 120)
+    kiln.draw_bitmap_string("Hello, Kiln!", 40, 60)
+    kiln.set_color(255)
+    kiln.draw_bitmap_string(3.14159, 40, 90)
+
+show(draw)
+```
+
+## Several lines
+
+A newline starts the next line under the first, and a tab jumps to the next
+multiple of 8 characters, so columns line up.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(120, 220, 255)
+    kiln.draw_bitmap_string("name\tsize\nsun\t big\nmoon\t small", 40, 80)
+
+show(draw)
+```
+
+## A label that stays readable
+
+`draw_bitmap_string_highlight` puts the text on a box, white on black unless you
+pick other colours. It is the quickest way to label something on a busy picture.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(30)
+    kiln.set_color(255, 107, 82)
+    kiln.draw_circle(200, 150, 90)
+    kiln.draw_bitmap_string_highlight("a big red circle", 100, 150)
+    kiln.draw_bitmap_string_highlight(
+        "tinted label", 100, 220, kiln.Color(40, 90, 200), kiln.Color(255, 240, 150)
+    )
+
+show(draw)
+```
+
+## An FPS counter
+
+The classic corner readout, using `get_frame_rate()`:
+
+```{python}
+import kiln
+
+class Sketch(kiln.App):
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 107, 82)
+        kiln.draw_circle(kiln.get_width() / 2, kiln.get_height() / 2, 60)
+        kiln.draw_bitmap_string_highlight(f"fps: {kiln.get_frame_rate():.0f}", 10, 20)
+
+show(Sketch(), frames=3)
+```
+
+## Big pixels
+
+The Kiln-only `scale` keyword makes the pixels 2, 3 or more times bigger and
+keeps them sharp. Text also follows the transform, so it can move and turn like
+any shape, but it is only crisp at whole-number positions and scales on an
+unrotated grid: turned or fractionally scaled, the font's big pixels get jagged
+edges (you will see it on the circle below).
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(255)
+    kiln.draw_bitmap_string("small", 20, 40)
+    kiln.draw_bitmap_string("twice", 20, 90, scale=2)
+    kiln.set_color(255, 220, 120)
+    kiln.draw_bitmap_string("3x", 20, 160, scale=3)
+
+show(draw)
+```
+
+## Text on a circle
+
+Put each letter at the end of a rotated arm: rotate, move out, draw one
+character. Remember that letters are drawn from their baseline.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(20)
+    kiln.set_color(120, 220, 255)
+    text = "around and around and around "
+    kiln.translate(200, 150)
+    kiln.rotate_deg(-90)
+    for ch in text:
+        kiln.push_matrix()
+        kiln.translate(100, 0)
+        kiln.rotate_deg(90)
+        kiln.draw_bitmap_string(ch, -4, 4)
+        kiln.pop_matrix()
+        kiln.rotate_deg(360 / len(text))
+
+show(draw)
+```
+
+## Try this: a poster
+
+Big letters, a tilted block of small ones, and one highlighted caption.
+
+```{python}
+import kiln
+
+def draw():
+    kiln.background(245, 235, 215)
+    kiln.set_color(230, 80, 60)
+    kiln.draw_bitmap_string("KILN", 30, 110, scale=8)
+    kiln.set_color(30, 30, 50)
+    kiln.push_matrix()
+    kiln.translate(40, 150)
+    kiln.rotate_deg(-8)
+    kiln.draw_bitmap_string("pixels, fire,\nand a little code.", 0, 0, scale=2)
+    kiln.pop_matrix()
+    kiln.draw_bitmap_string_highlight("made with kiln", 230, 275, kiln.Color(30, 30, 50), kiln.Color(245, 235, 215))
+
+show(draw)
+```

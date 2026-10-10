@@ -1,0 +1,449 @@
+"""GLFW window: OpenGL context, frame loop and window callbacks."""
+
+import atexit
+
+import glfw
+import zengl
+
+from kiln import _state
+from kiln.events import (
+    MODIFIER_KEYS,
+    DragInfo,
+    Key,
+    KeyEvent,
+    MouseButton,
+    MouseEvent,
+    glfw_to_key,
+    glfw_to_modifiers,
+)
+from kiln.graphics.renderer import Renderer2D
+
+# GLFW is initialised once per process, by the first GlfwWindow, and terminated
+# at interpreter exit. Re-initialising it after glfw.terminate() can hang on
+# macOS: glfwInit runs [NSApp run] until the app-launched event arrives, and on
+# a re-init that event sometimes never comes (seen as a test run blocked in
+# _glfwInitCocoa at 0% CPU after ~100 windows).
+_glfw_ready = False
+
+# How long the loop sleeps between event checks while the window is minimised.
+_MINIMISED_WAIT = 0.05
+
+_NO_GL_HINT = (
+    "Kiln needs an OpenGL 4.1 core context, which on macOS needs a logged-in "
+    "GUI session (an ssh session or a locked screen without one cannot open a "
+    "window, hidden or not)."
+)
+
+
+def _acquire_glfw() -> None:
+    global _glfw_ready
+    if _glfw_ready:
+        return
+    if not glfw.init():
+        raise RuntimeError(f"glfw.init() failed. {_NO_GL_HINT}")
+    _glfw_ready = True
+    atexit.register(glfw.terminate)
+
+
+# GLFW numbers right as 1 and middle as 2; oF numbers them the other way round.
+_GLFW_BUTTONS = {
+    glfw.MOUSE_BUTTON_LEFT: MouseButton.LEFT,
+    glfw.MOUSE_BUTTON_MIDDLE: MouseButton.MIDDLE,
+    glfw.MOUSE_BUTTON_RIGHT: MouseButton.RIGHT,
+}
+
+
+_GLFW_BUTTON_OF = {of: glfw_button for glfw_button, of in _GLFW_BUTTONS.items()}
+
+# The GLFW modifier bit behind each of oF's generic modifier codes.
+_OF_TO_GLFW_MODS = (
+    (Key.SHIFT, glfw.MOD_SHIFT),
+    (Key.CONTROL, glfw.MOD_CONTROL),
+    (Key.ALT, glfw.MOD_ALT),
+    (Key.SUPER, glfw.MOD_SUPER),
+)
+
+
+class GlfwWindow:
+    """An OpenGL 4.1 core window driving an App. Equivalent to ofAppGLFWWindow.
+
+    Logical coordinates are window points; the renderer draws at framebuffer
+    pixels, so a Retina display gets twice the resolution with the same
+    coordinates.
+
+    Kiln renders one window at a time: zengl keeps one live context per
+    process, so opening a window marks the zengl context of any window opened
+    before it as lost, and that older window can no longer run a loop. GLFW
+    is initialised once per process and terminated at exit, so closing a
+    window never terminates GLFW under another one that is still open.
+
+    Args:
+        width: Window width in points.
+        height: Window height in points.
+        title: Window title.
+        visible: Show the window. Hidden windows are used for tests.
+        fullscreen: Open fullscreen on the primary monitor.
+        vsync: Synchronise buffer swaps with the display refresh.
+        pixel_ratio: Render at ``pixel_ratio`` pixels per point regardless of the
+            display. None follows the framebuffer (Retina-aware).
+
+    Raises:
+        RuntimeError: GLFW or an OpenGL 4.1 core context is unavailable.
+
+    Attributes:
+        escape_quits: When True, ESC closes the window. Equivalent to ofSetEscapeQuitsApp.
+        renderer: The window's Renderer2D.
+        ctx: The window's zengl context.
+    """
+
+    def __init__(
+        self,
+        width: int,
+        height: int,
+        *,
+        title: str = "kiln",
+        visible: bool = True,
+        fullscreen: bool = False,
+        vsync: bool = True,
+        pixel_ratio: float | None = None,
+    ) -> None:
+        self._handle = None
+        _acquire_glfw()
+        try:
+            glfw.default_window_hints()
+            glfw.window_hint(glfw.CONTEXT_VERSION_MAJOR, 4)
+            glfw.window_hint(glfw.CONTEXT_VERSION_MINOR, 1)
+            glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
+            glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, True)
+            glfw.window_hint(glfw.VISIBLE, visible)
+            if pixel_ratio is not None:
+                # A fixed ratio makes the framebuffer independent of the display.
+                glfw.window_hint(glfw.COCOA_RETINA_FRAMEBUFFER, False)
+            monitor = None
+            if fullscreen:
+                monitor = glfw.get_primary_monitor()
+                width, height = glfw.get_video_mode(monitor).size
+            self._handle = glfw.create_window(width, height, title, monitor, None)
+            if not self._handle:
+                self._handle = None
+                raise RuntimeError(f"glfw.create_window() failed. {_NO_GL_HINT}")
+            glfw.make_context_current(self._handle)
+            glfw.swap_interval(1 if vsync else 0)
+            # zengl.init() loads GL for the current GL context and creates a
+            # fresh zengl Context for this window; the previous window's zengl
+            # Context, if any, is marked lost.
+            zengl.init()
+            self.ctx = zengl.context()
+            self.escape_quits = _state.escape_quits
+            self._pixel_ratio = pixel_ratio
+            # Set by the size callbacks; the loop applies the latest size once,
+            # at the start of the next frame, however many events came in.
+            self._resized = False
+            self.app = None
+            self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
+            self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
+            # Held mouse buttons in press order; held keys as Kiln key codes.
+            self.buttons_down: list[int] = []
+            self.keys_down: set[int] = set()
+            # The modifiers held, as oF bits, from the latest key or button event.
+            self.modifiers = 0
+            self._key_for_glfw: dict[int, int] = {}
+            self.renderer = Renderer2D(self.ctx, self.size, self._target_size())
+        except BaseException:
+            if self._handle is not None:
+                glfw.destroy_window(self._handle)
+                self._handle = None
+            raise
+        glfw.set_input_mode(self._handle, glfw.LOCK_KEY_MODS, True)
+        glfw.set_key_callback(self._handle, self._on_key)
+        glfw.set_cursor_pos_callback(self._handle, self._on_cursor_pos)
+        glfw.set_mouse_button_callback(self._handle, self._on_mouse_button)
+        glfw.set_scroll_callback(self._handle, self._on_scroll)
+        glfw.set_cursor_enter_callback(self._handle, self._on_cursor_enter)
+        glfw.set_drop_callback(self._handle, self._on_drop)
+        glfw.set_window_size_callback(self._handle, self._on_window_size)
+        glfw.set_framebuffer_size_callback(self._handle, self._on_resize)
+        _state.window = self
+        _state.renderer = self.renderer
+
+    @property
+    def size(self) -> tuple[int, int]:
+        """The window size in points."""
+        return glfw.get_window_size(self._handle)
+
+    @property
+    def framebuffer_size(self) -> tuple[int, int]:
+        """The window's framebuffer size in pixels."""
+        return glfw.get_framebuffer_size(self._handle)
+
+    def _target_size(self) -> tuple[int, int]:
+        if self._pixel_ratio is None:
+            return self.framebuffer_size
+        w, h = self.size
+        return round(w * self._pixel_ratio), round(h * self._pixel_ratio)
+
+    def _on_key(self, handle, key: int, scancode: int, action: int, mods: int) -> None:
+        if action == glfw.REPEAT:
+            return
+        pressed = action == glfw.PRESS
+        if pressed:
+            code = glfw_to_key(key, scancode, mods)
+            if code is None:
+                return
+            self._key_for_glfw[key] = code
+        else:
+            # Release the code the press produced, whatever shift is doing now.
+            code = self._key_for_glfw.pop(key, None)
+            if code is None:
+                return
+        if pressed and key == glfw.KEY_ESCAPE and self.escape_quits:
+            glfw.set_window_should_close(handle, True)
+        modifiers = glfw_to_modifiers(mods)
+        self.dispatch_key(code, pressed, KeyEvent(code, key, scancode, modifiers))
+
+    def dispatch_key(self, code: int, pressed: bool, event: KeyEvent) -> None:
+        """Updates held keys and modifiers, then calls the App's key callback.
+
+        A side-specific modifier key (``Key.LEFT_SHIFT``...) also holds its
+        generic code (``Key.SHIFT``...) while either side is down, as in oF,
+        so ``get_key_pressed(Key.SHIFT)`` works. Unlike oF, the App gets one
+        callback, with the side-specific code, not a second one with the
+        generic code.
+        """
+        keys = self.keys_down
+        generic = MODIFIER_KEYS.get(code)
+        if pressed:
+            keys.add(code)
+            if generic is not None:
+                keys.add(generic)
+        else:
+            keys.discard(code)
+            if generic is not None and not any(
+                MODIFIER_KEYS[k] == generic for k in keys if k in MODIFIER_KEYS
+            ):
+                keys.discard(generic)
+        self.modifiers = event.modifiers
+        if self.app is not None:
+            if pressed:
+                self.app.key_pressed_event(event)
+            else:
+                self.app.key_released_event(event)
+
+    def _on_cursor_pos(self, handle, x: float, y: float) -> None:
+        self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
+        self.mouse_x, self.mouse_y = x, y
+        app = self.app
+        if app is None:
+            return
+        app.mouse_x, app.mouse_y = x, y
+        if self.buttons_down:
+            event = MouseEvent(x, y, self.buttons_down[-1], modifiers=self.modifiers)
+            app.mouse_dragged_event(event)
+        else:
+            app.mouse_moved_event(MouseEvent(x, y, modifiers=self.modifiers))
+
+    def _on_mouse_button(self, handle, button: int, action: int, mods: int) -> None:
+        button = _GLFW_BUTTONS.get(button)
+        if button is None:
+            return
+        x, y = self.mouse_x, self.mouse_y
+        self.modifiers = glfw_to_modifiers(mods)
+        event = MouseEvent(x, y, button, modifiers=self.modifiers)
+        if action == glfw.PRESS:
+            self.buttons_down.append(button)
+            if self.app is not None:
+                self.app.mouse_pressed_event(event)
+        else:
+            if button in self.buttons_down:
+                self.buttons_down.remove(button)
+            if self.app is not None:
+                self.app.mouse_released_event(event)
+
+    def _on_scroll(self, handle, dx: float, dy: float) -> None:
+        if self.app is not None:
+            event = MouseEvent(self.mouse_x, self.mouse_y, -1, dx, dy, self.modifiers)
+            self.app.mouse_scrolled_event(event)
+
+    def _on_cursor_enter(self, handle, entered: int) -> None:
+        if self.app is None:
+            return
+        if entered:
+            self.app.mouse_entered(self.mouse_x, self.mouse_y)
+        else:
+            self.app.mouse_exited(self.mouse_x, self.mouse_y)
+
+    def _on_drop(self, handle, paths: list[str]) -> None:
+        if self.app is not None:
+            self.app.drag_event(DragInfo(list(paths), (self.mouse_x, self.mouse_y)))
+
+    def _on_window_size(self, handle, width: int, height: int) -> None:
+        self._resized = True
+
+    def _on_resize(self, handle, width: int, height: int) -> None:
+        self._resized = True
+
+    # Simulated input: the same path as the GLFW callbacks, minus the GLFW types.
+    # kiln.testing.render_frames(events=...) drives these.
+
+    def simulate_mouse_move(self, x: float, y: float) -> None:
+        self._on_cursor_pos(self._handle, x, y)
+
+    def _held_glfw_mods(self) -> int:
+        # The GLFW bits of the modifiers held, from the simulated key state.
+        held = 0
+        for of_bit, glfw_bit in _OF_TO_GLFW_MODS:
+            if of_bit in self.keys_down:
+                held |= glfw_bit
+        return held
+
+    def simulate_mouse_press(self, button: int = MouseButton.LEFT) -> None:
+        mods = self._held_glfw_mods()
+        self._on_mouse_button(self._handle, _GLFW_BUTTON_OF[button], glfw.PRESS, mods)
+
+    def simulate_mouse_release(self, button: int = MouseButton.LEFT) -> None:
+        mods = self._held_glfw_mods()
+        self._on_mouse_button(self._handle, _GLFW_BUTTON_OF[button], glfw.RELEASE, mods)
+
+    def simulate_scroll(self, scroll_x: float, scroll_y: float) -> None:
+        self._on_scroll(self._handle, scroll_x, scroll_y)
+
+    def simulate_mouse_enter(self) -> None:
+        self._on_cursor_enter(self._handle, 1)
+
+    def simulate_mouse_exit(self) -> None:
+        self._on_cursor_enter(self._handle, 0)
+
+    def _simulated_key_event(self, key: int, pressed: bool) -> KeyEvent:
+        # Modifiers as GLFW reports them: held after this event, so a modifier
+        # key's own bit is set on its press and cleared on its release.
+        held = {MODIFIER_KEYS[k] for k in self.keys_down if k in MODIFIER_KEYS and k != key}
+        if pressed and key in MODIFIER_KEYS:
+            held.add(MODIFIER_KEYS[key])
+        modifiers = 0
+        for bit in held:
+            modifiers |= bit
+        return KeyEvent(key, modifiers=modifiers)
+
+    def simulate_key_press(self, key: int) -> None:
+        if key == Key.ESC and self.escape_quits:
+            glfw.set_window_should_close(self._handle, True)
+        key = int(key)
+        self.dispatch_key(key, True, self._simulated_key_event(key, True))
+
+    def simulate_key_release(self, key: int) -> None:
+        key = int(key)
+        self.dispatch_key(key, False, self._simulated_key_event(key, False))
+
+    def simulate_drop(self, files: list[str]) -> None:
+        self._on_drop(self._handle, files)
+
+    def should_close(self) -> bool:
+        """Returns True once the window has been asked to close."""
+        return glfw.window_should_close(self._handle)
+
+    def set_should_close(self) -> None:
+        """Asks the frame loop to stop after the current frame."""
+        glfw.set_window_should_close(self._handle, True)
+
+    def loop(self, app, frames: int | None = None, on_frame=None, events=None) -> None:
+        """Runs ``app``: setup, then update and draw each frame, then exit.
+
+        ``app.exit()`` runs however the loop ends: the window closing, the
+        frame count being reached, an exception or Ctrl-C. While the window is
+        minimised (iconified, or with a zero-sized framebuffer) the loop waits
+        for events in short sleeps: no update or draw runs and no frame is
+        counted, and the frame clock restarts when the window comes back.
+
+        As in oF, the default frame rate is unlimited and vsync (on by
+        default) is the only throttle; ``set_frame_rate`` sets a target.
+
+        Args:
+            app: The App to drive.
+            frames: Stop after this many frames. None runs until the window closes.
+            on_frame: Called after each frame is drawn with that frame's pixels,
+                an (h, w, 4) uint8 array, top row first. None skips the readback.
+            events: Simulated input, a dict of frame number to a list of
+                ``(name, args)`` fired before that frame's update. See
+                ``kiln.testing.render_frames``.
+
+        Raises:
+            RuntimeError: A newer window replaced this window's zengl context.
+        """
+        if self.ctx.lost:
+            raise RuntimeError(
+                "This window's zengl context was replaced by a window opened after it; "
+                "Kiln renders one window at a time."
+            )
+        glfw.make_context_current(self._handle)
+        _state.window = self
+        _state.renderer = self.renderer
+        _state.app = app
+        self.app = app
+        renderer = self.renderer
+        ctx = self.ctx
+        try:
+            _state.start_run()
+            # Seed the mouse from the real cursor, so it is right before any move event.
+            self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
+            self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
+            app.mouse_x, app.mouse_y = self.mouse_x, self.mouse_y
+            app.setup()
+            _state.restart_frame_clock()
+            count = 0
+            minimised = False
+            while frames is None or count < frames:
+                glfw.poll_events()
+                if glfw.window_should_close(self._handle):
+                    break
+                framebuffer_size = self.framebuffer_size
+                # GLFW on macOS keeps the framebuffer size of a minimised
+                # window, so the iconified attribute is the test that works there.
+                if min(framebuffer_size) <= 0 or glfw.get_window_attrib(
+                    self._handle, glfw.ICONIFIED
+                ):
+                    glfw.wait_events_timeout(_MINIMISED_WAIT)
+                    minimised = True
+                    continue
+                if minimised:
+                    minimised = False
+                    _state.restart_frame_clock()
+                if self._resized:
+                    self._resized = False
+                    before = renderer.size
+                    renderer.resize(self.size, self._target_size())  # a no-op if nothing changed
+                    if renderer.size != before:
+                        app.window_resized(*renderer.size)
+                if events:
+                    for name, args in events.get(count, ()):
+                        getattr(self, "simulate_" + name)(*args)
+                app.update()
+                ctx.new_frame()
+                renderer.begin_frame()
+                app.draw()
+                renderer.end_frame()
+                if on_frame is not None:
+                    on_frame(renderer.read_pixels())
+                renderer.present(framebuffer_size)
+                ctx.end_frame()
+                glfw.swap_buffers(self._handle)
+                _state.finish_frame()
+                count += 1
+        finally:
+            app.exit()
+
+    def close(self) -> None:
+        """Releases GL resources and destroys the window.
+
+        Every zengl object is released while its GL context still exists, so
+        no zengl object outlives the context it was created in. A context
+        already marked lost by a newer window is skipped: destroying the window
+        destroys its GL context and everything in it.
+        """
+        if self._handle is None:
+            return
+        if not self.ctx.lost:
+            self.ctx.release("all")
+        glfw.destroy_window(self._handle)
+        self._handle = None
+        if _state.window is self:
+            _state.reset()
