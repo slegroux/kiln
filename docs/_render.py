@@ -39,7 +39,11 @@ def _png(pixels: np.ndarray) -> bytes:
 
 
 def show(
-    app_or_draw_fn, frames: int = 1, size: tuple[int, int] = (400, 300), events=(), pixel_ratio: float = 1.0
+    app_or_draw_fn,
+    frames: int = 1,
+    size: tuple[int, int] = (400, 300),
+    events=(),
+    pixel_ratio: float = 1.0,
 ) -> None:
     """Renders an App (or a plain draw function) and displays the last frame as a PNG.
 

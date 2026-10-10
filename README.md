@@ -58,6 +58,7 @@ Kiln needs Python 3.11 or newer on macOS (Apple Silicon). It is not on PyPI yet.
 ```python
 import kiln
 
+
 class Sketch(kiln.App):
     def setup(self):
         kiln.background(18, 16, 28)
@@ -67,6 +68,7 @@ class Sketch(kiln.App):
         for i in range(12):
             kiln.set_color(255, 140 + i * 8, 60, 200)
             kiln.draw_circle(self.mouse_x + i * 20, self.mouse_y, 12 + i * 3)
+
 
 kiln.run(Sketch(), 800, 600)
 ```
