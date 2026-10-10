@@ -98,6 +98,14 @@ def main() -> int:
         if name not in documented:
             problems.append(f"public but not in a quartodoc section of _quarto.yml: {name}")
     for name in sorted(documented - set(public)):
+        # A method of a public class (``Vbo.draw_instanced``) may have a section of its own.
+        head = name.split(".")[0]
+        if "." in name and head in public:
+            try:
+                resolve(name)
+                continue
+            except AttributeError:
+                pass
         problems.append(f"in a quartodoc section but not public: {name}")
 
     if problems:

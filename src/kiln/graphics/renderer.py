@@ -65,10 +65,14 @@ ends go through the matrix in ``sdf.vert`` and it is built in window points.
 Records reach the GPU through a texture, not a vertex buffer: ``end_frame``
 uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
 (20 floats) per record and ``RECORDS_PER_ROW`` records per row, and
-``sdf.vert`` reads record ``gl_InstanceID + u_base`` with ``texelFetch``. Each
-segment sets ``u_base`` to its first record, so no buffer is rewritten between
+``sdf.vert`` reads record ``gl_InstanceID + kiln_base`` with ``texelFetch``. Each
+segment sets ``kiln_base`` to its first record, so no buffer is rewritten between
 draws (GL 4.1 has no base instance, and rewriting a buffer that an earlier draw
-in the same frame still reads stalls the GPU on macOS).
+in the same frame still reads stalls the GPU on macOS). A mid-frame flush
+(``load_data`` or ``release`` of a drawn texture, ``clear_alpha``) uploads only
+the records added since the last upload, at their own rows: the frame keeps
+an upload watermark, reset by ``begin_frame``, so records and mesh vertices
+already drawn are never overwritten within a frame.
 
 Mesh batch
 ----------
@@ -80,25 +84,221 @@ inside and ramps to 0 across the one-pixel anti-aliasing fringe.
 ``stroke_px`` is the stroke width in pixels, or -1 for fills: with
 ``BlendMode.DISABLED``, mesh.frag thresholds a stroke thinner than a pixel at
 half its width, as sdf.frag does, so it doesn't vanish. ``end_frame``
-uploads the frame's vertices once into one vertex buffer, and each MESH
-segment is one draw of its range with ``first_vertex`` and ``vertex_count``.
+uploads the frame's vertices once into one vertex buffer (a mid-frame flush
+appends at the watermark, as for records), and each MESH segment is one draw
+of its range with ``first_vertex`` and ``vertex_count``.
+
+Textured quads (TEX)
+--------------------
+
+``Texture.draw`` (and ``Image.draw``) appends one 20-float record per quad to
+the same instance array as the SDF shapes, so it is uploaded with them, once
+per frame:
+
+    [m00 m01 m10 m11 tx ty | x0 y0 x1 y1 u0 v0 u1 v1 | r g b a | u_max v_max]
+
+- ``x0 y0 x1 y1``: the quad's top-left and bottom-right corners in local
+  coordinates (``RectMode`` and the texture's anchor are resolved in Python).
+- ``u0 v0 u1 v1``: the texture coordinates at those corners. Pixel rows are
+  uploaded top row first, so ``v = 0`` is the image's top row.
+- ``r g b a``: the tint, the current colour as for every shape (oF tints
+  images with ``ofSetColor``), straight alpha in [0, 1].
+- ``u_max v_max``: the last texel centre of the texture's pixels, in texture
+  coordinates. A texture's pixels sit in the top-left corner of a pooled
+  image that may be larger (see ``TexturePool``), so ``tex.frag`` clamps
+  sampling to ``[half a texel, (u_max, v_max)]``: that is exactly
+  ``clamp_to_edge`` for the pixels, whatever the pooled image's size.
+
+``tex.vert`` builds the quad from the record (``kiln_base`` + ``gl_InstanceID``,
+as ``sdf.vert`` does), grown by one pixel on screen, and ``tex.frag`` outputs
+``texel * tint`` times the quad's analytic edge coverage, premultiplied: a
+quad drawn on whole pixels covers its pixels exactly (coverage 1 inside, 0
+in the grown fringe), and a rotated or fractional edge is anti-aliased like
+every other shape. ``BlendMode.DISABLED`` writes the tinted texel as is
+wherever coverage is at least one half. TEX segments count records, like SDF
+ones, and are keyed by the texture's ``TextureSlot``.
+
+An Fbo's pixels are premultiplied (blending stores colour times alpha), where
+an image's are straight, so a ``TextureSlot`` carries a ``premultiplied``
+flag: ``Fbo.allocate`` sets it, ``TexturePool.acquire`` clears it. The records
+are full, so TEX pipelines take it as the ``kiln_premultiplied`` uniform, which
+``end_frame`` sets from the segment's slot before each draw (as ``kiln_base``),
+and ``tex.frag`` turns such a texel back to straight alpha before tinting.
+The slot's ``bottom_up`` flag (an Fbo's rows) reaches materials the same way,
+as ``kiln_bottom_up``, so Material.uv runs top-down on every texture.
+Under ``BlendMode.DISABLED`` texels are copied as they are, premultiplied or
+not, so a pass that writes data with DISABLED reads it back unchanged.
+
+Textured mesh batch (TMESH)
+---------------------------
+
+``Mesh.draw`` (triangle modes) appends 8-float vertices, already in window
+points, to the same vertex buffer as the MESH batch (a segment counts
+vertices, ``first_vertex`` picks its range), but with a different layout:
+
+    [x y u v rgba8 u_max v_max flags]
+
+- ``u v``: texture coordinates in the *pooled image's* space (the mesh's
+  normalised 0-1 uv already scaled by ``texture._uv``); 0 when untextured.
+- ``rgba8``: the vertex colour as four unsigned bytes packed in one float's
+  bits (read as ``4nu1``, never as a float, so no NaN pattern is a hazard),
+  straight alpha, already multiplied by the current colour.
+- ``u_max v_max``: the last texel centre of the texture's pixels, which
+  ``tmesh.frag`` clamps to (``clamp_to_edge`` for the pixels, as ``tex.frag``).
+  1 when untextured.
+- ``flags``: 1 when the texture's pixels are premultiplied, plus 2 when its
+  rows are stored bottom first (both for an Fbo's, from its ``TextureSlot``);
+  ``tmesh.frag`` then treats them as ``tex.frag`` does.
+
+Untextured TMESH segments sample a 1x1 white image. The colour interpolates
+across the triangle (the MESH batch's is flat). Edges are not anti-aliased.
+TMESH segments are keyed by the bound texture's ``TextureSlot``.
+
+Vbo batch
+---------
+
+``Vbo.draw`` appends one *draw record*, not vertices: the vertices already live
+in the Vbo's GPU buffers (a ``VboStorage``, below), uploaded when the Vbo was
+filled. A VBO segment counts draw records in ``Renderer2D.vbo_draws``, and each
+record holds that draw's uniforms: the matrix, the current colour, the bound
+texture's mapping, the point size and the range (``first`` and ``count``, in
+vertices, or indices for an indexed draw). ``end_frame`` writes a record's
+uniforms into the segment's pipeline and renders its range, so one draw call
+per ``Vbo.draw``, with no vertex data touched. ``vbo.vert`` places the
+vertices (local positions, times the matrix) and hands them to ``tmesh.frag``,
+so a Vbo is shaded like a textured Mesh: colour times the current colour,
+the bound texture, materials, any target. The pipeline bakes in the Vbo's
+buffers, the primitive mode, indexed or not, and the texture, so a segment is
+keyed by a ``VboBinding`` of those (a pipeline-cache owner key tuple).
+Consecutive draws with an equal binding share a segment.
+
+Buffers are pooled like textures: a released or collected Vbo gives its
+``VboStorage`` back to the ``VboPool``, which hands it, with the pipelines
+built for it, to the next Vbo of the same size class and attributes (named
+attributes included, by name and format). A storage
+holds buffers sized to a class (about 25% over the data), so a Vbo smaller than
+its storage draws a range of it.
+
+Rewrites without stalls (the watermark rule): a buffer an earlier draw of the
+same frame reads is never written again in that frame, because on macOS that
+write waits for the GPU (about 0.1 ms each). A whole rewrite of a buffer
+(``set_*``, or an ``update_*`` of all of it) goes instead to another
+*generation* of that buffer: ``VboPool.rewrite_target`` picks the lowest
+generation no draw of this frame has read, making one the first time it is
+needed, and the storage's ``current`` generations join the ``VboBinding``, so
+earlier draws keep theirs and later ones read the new data, with no mid-frame
+render. Each frame starts again from generation 0, so a sketch that rewrites
+a buffer k times a frame uses k + 1 of them, and their pipelines, frame after
+frame, building nothing new. A frame here runs from the end of the last real
+``end_frame`` (``frame_serial`` advances there, not during a ``flush``), so
+draws made in ``update`` and in ``draw`` count as one frame: a rewrite in
+``draw`` never writes the generation ``update``'s draws, rendered at the frame
+start, are reading. A partial update of a buffer read this frame
+still renders the frame so far first (``flush_if_used``), as before.
+
+Materials (user shaders)
+------------------------
+
+Every built-in fragment shader (``sdf.frag``, ``mesh.frag``, ``tex.frag``,
+``tmesh.frag``) includes ``shaders/material.glsl`` as ``"kiln_material"`` and passes the
+colour it computed (straight alpha) through ``kiln_shade(color, uv)``, which
+fills a ``Material`` and calls ``vec4 shade(Material m)``. Coverage is applied
+to shade()'s result afterwards, premultiplied, with the DISABLED rule, so a
+material keeps every shape's anti-aliased edge. ``shade()`` itself is the
+``"kiln_shade"`` include, at the very end of each frag, after ``main()`` (the
+prelude forward-declares it). The built-in shade() returns ``m.color``, which
+the compiler folds away. A ``Shader`` (shader.py) puts its user code there
+instead, so nothing the user defines (a ``#define`` above all) reaches Kiln's
+code. ``MATERIAL_KINDS`` lists the batches that run materials; every one of
+them must include both. A Shader's segments carry a
+``ShaderState``, an immutable snapshot of its uniform values and bound
+textures: changing a uniform between draws starts a new segment, as oF's
+immediate-mode ``setUniform`` would. A state's cache key is the shader's
+``_key``, or ``(shader key, bound TextureSlot keys...)`` when its uniforms
+bind textures, since samplers are baked into pipelines; the program, and so
+the template, is the shader's. Material uv per batch: the shape's local
+bounding box (SDF; lines run along and across), the texture's pixels (TEX),
+the mesh's texture coordinates over the bound texture's pixels (TMESH; 0
+untextured), 0 (MESH, which has no texture coordinates). Inside an Fbo a
+material's ``kiln_size`` and ``kiln_pixel_ratio`` are the Fbo's (its size in
+pixels, 1), so Material.position and resolution are in its pixels. A
+material's samplers honour an Fbo texture's premultiplied colour and
+orientation as the built-in shaders do (``kiln_premultiplied_*`` and the
+rect, ``material.glsl``), and sampling the Fbo being drawn into raises.
+
+Raw programs
+------------
+
+A ``Shader`` loaded with ``load(vertex, fragment)`` is a whole program of the
+user's, not a material: Kiln draws Vbos with it (and Meshes, through a Vbo
+made at each draw) and nothing else, so ``open_segment`` refuses any other
+batch while one is active. Its draws go to the ``RAW`` batch, which shares
+``vbo_draws`` with ``VBO``: one record per draw holding the
+``_RAW_DRAW_UNIFORMS`` (the model-view-projection and model-view matrices,
+column-major, and the current colour) and the range. Per segment,
+``end_frame`` writes ``projectionMatrix``, ``resolution`` (the target's
+pixels) and ``pixelRatio``, each unless the user set it or declared another type
+(``_RawProgram.filled``), and an identity ``textureMatrix``. The pipeline binds
+the ``RAW_ATTRIBUTES`` the compiled program uses at their fixed locations, from the
+Vbo's buffers or, for one it lacks, a constant read per instance from ``_raw_defaults``,
+and its other inputs, the *named attributes*, at locations from 4 up in declaration
+order, each from the Vbo buffer ``"@" + name`` (a draw without it raises), per vertex
+or, for a per-instance attribute (format ending ``" /i"``), per instance. A raw record
+ends with the draw's instance count, which ``end_frame`` sets as the pipeline's
+``instance_count``, so an instanced draw is one draw call. The constants are a
+grow-only buffer of one element per instance (``_raw_defaults_for``): zengl can step
+an attribute only per vertex or per instance, so instance i of an instanced draw
+reads element i. Kiln's
+``main`` wraps the user's fragment shader (``kiln_main``) to premultiply its
+straight-alpha output unless ``kiln_blend_disabled``, so every blend mode
+composes as for the built-in drawing and DISABLED writes data unchanged.
+Lookups on the program's samplers are rewritten as for a material, top-left
+first over the texture's own pixels, but read texels as stored
+(``RAW_PRELUDE``). A RAW segment's key is ``(RAW, blend, target,
+VboBinding, ShaderState)``, so pipelines are cached and released like a
+Vbo's.
 
 Segments and blending
 ---------------------
 
 Draw order across batches and blend modes is kept by the segment list: each
-segment is ``[batch, blend_mode, first, count]``, where ``first`` and ``count``
-are measured in that batch's own units (records for SDF). A new segment starts
-whenever the batch or the blend mode changes. ``set_blend_mode`` and
-``restore_style`` are the only ways to change the blend mode, and both close
-the open segment when the mode changes.
+segment is ``[batch, blend_mode, first, count, target, texture, shader]``,
+where ``first`` and ``count`` are measured in that batch's own units (records
+for SDF and TEX, vertices for MESH). ``target`` (None: the window's target),
+``texture`` (TEX only) and ``shader`` (None: built in) complete the key that
+picks the segment's pipeline from the ``PipelineCache``. A new segment starts
+whenever any part of the key changes, so consecutive draws of one texture
+share one segment and one draw call, and draws of alternating textures take
+one each. ``set_blend_mode`` and ``restore_style`` are the only ways to change
+the blend mode, and both close the open segment when the mode changes.
 
 Shaders output premultiplied colour, ``(rgb * a * coverage, a * coverage)``, so
 anti-aliasing coverage weights every blend mode (see ``_BLEND``).
 ``BlendMode.DISABLED`` writes the colour unchanged, as glDisable(GL_BLEND)
 does, and thresholds coverage at 0.5 instead of writing partial alpha.
+
+Offscreen targets (Fbo)
+-----------------------
+
+``Fbo.begin`` pushes the Fbo on the renderer's target stack
+(``begin_target``): ``current_target`` becomes the Fbo, the matrix is reset
+to identity and the style saved, and ``end_target`` restores all three. A
+segment's ``target`` is the Fbo's ``TextureSlot``, an exact-size pooled image,
+so the builders draw into that image with its own viewport and a projection
+of its size in pixels (``kiln_size`` = the Fbo's size, ``kiln_pixel_ratio`` = 1).
+Fbo pixels are stored bottom row first, as GL renders them, so an Fbo's
+texture is drawn with flipped texture coordinates and read back flipped.
+
+A clear inside an Fbo (``clear``, ``background``) is a ``CLEAR`` segment, an
+ordered pseudo-segment ``[CLEAR, colour, 0, 1, target, None, None]`` that
+``end_frame`` runs as an image clear between draws. A window clear stays the
+frame-start clear (dropping the frame's earlier draws, which it would erase),
+unless draws into an Fbo are pending: then it is ordered too, so they survive.
+Since every segment renders in order after one upload, drawing into an Fbo
+and then drawing its texture to the screen in the same frame just works.
 """
 
+import re
 import warnings
 from array import array
 from pathlib import Path
@@ -109,6 +309,7 @@ import zengl
 from kiln import _state
 from kiln.graphics import bitmap_font
 from kiln.graphics.matrix import IDENTITY
+from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
 from kiln.graphics.style import BlendMode, Style
 
 _INV255 = 1.0 / 255.0
@@ -120,6 +321,23 @@ DEFAULT_BACKGROUND = (60 * _INV255, 60 * _INV255, 60 * _INV255, 1.0)
 # Batches a segment can belong to; register each one's length in Renderer2D._batch_len.
 SDF = 1
 MESH = 2  # custom-shape triangles, counted in vertices
+TEX = 3  # textured quads, records in the SDF instance array
+_OPAQUE = 4  # the clear_alpha pass (not a batch: never in a segment)
+TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH's buffer)
+CLEAR = 6  # an ordered clear of a segment's target (Fbo item 3); its blend slot holds the colour
+VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
+RAW = 8  # Vbo draws under a raw program (Shader.load), also records in Renderer2D.vbo_draws
+# The batches that run materials (see "Materials"), and how ShaderError names
+# them. Each one's fragment shader includes "kiln_material" and "kiln_shade",
+# and Shader compiles a material for every kind listed here: all but VBO
+# when it loads, VBO at the first Vbo draw.
+MATERIAL_KINDS = {
+    SDF: "shapes",
+    MESH: "custom shapes",
+    TEX: "images and textures",
+    TMESH: "textured meshes",
+    VBO: "Vbos",
+}
 
 # The stroke_w value that marks a filled shape.
 STROKE_FILL = -1.0
@@ -152,6 +370,70 @@ _FLOATS_PER_ROW = RECORDS_PER_ROW * FLOATS_PER_INSTANCE
 
 _SHADER_DIR = Path(__file__).parent / "shaders"
 
+# The material hook (see "Materials"): the prelude every fragment shader
+# includes, the built-in shade(), and the first binding of a material's textures.
+# The texture lookups on a Shader's own samplers, shared by materials and raw programs.
+SAMPLING = (_SHADER_DIR / "sampling.glsl").read_text()
+MATERIAL_PRELUDE = (_SHADER_DIR / "material.glsl").read_text() + "\n" + SAMPLING
+BUILTIN_SHADE = "\nvec4 shade(Material m) {\n    return m.color;\n}\n"
+MATERIAL_SAMPLER_BINDING = 2
+# Raw programs (see "Raw programs"): the vertex inputs Kiln binds from a Vbo, by
+# GLSL name: (location, GLSL types accepted, the Vbo buffer, its zengl format).
+# Any other input is a named attribute, at a location from 4 up.
+RAW_ATTRIBUTES = {
+    "position": (0, ("vec2", "vec3", "vec4"), "vertices", "3f"),
+    "color": (1, ("vec3", "vec4"), "colors", "4nu1"),
+    "normal": (2, ("vec3",), "normals", "3f"),
+    "texcoord": (3, ("vec2",), "tex_coords", "2f"),
+}
+# Named attributes: the GLSL input types they may have -> (zengl format letter,
+# components), and their locations (macOS has 16 vertex attribute locations).
+RAW_INPUT_TYPES = {
+    **{t: ("f", n) for t, n in (("float", 1), ("vec2", 2), ("vec3", 3), ("vec4", 4))},
+    **{t: ("i", n) for t, n in (("int", 1), ("ivec2", 2), ("ivec3", 3), ("ivec4", 4))},
+    **{t: ("u", n) for t, n in (("uint", 1), ("uvec2", 2), ("uvec3", 3), ("uvec4", 4))},
+}
+RAW_FIRST_NAMED_LOCATION = 4
+RAW_LOCATIONS = 16
+# What a built-in input the Vbo lacks reads, per instance, from Renderer2D._raw_defaults:
+# one array each of white colours, (0, 0, 1) normals and (0, 0) texcoords, one element
+# per instance (grow-only, see Renderer2D._raw_defaults_for). Bytes per element:
+_RAW_DEFAULT_SIZE = {"color": 4, "normal": 12, "texcoord": 8}
+# The uniforms Kiln sets in a raw program that declares them, and their GLSL types.
+RAW_UNIFORMS = {
+    "modelViewProjectionMatrix": "mat4",
+    "modelViewMatrix": "mat4",
+    "projectionMatrix": "mat4",
+    "textureMatrix": "mat4",
+    "globalColor": "vec4",
+    "resolution": "vec2",
+    "pixelRatio": "float",
+    "time": "float",
+    "mouse": "vec2",
+}
+# The Kiln-only ones (not in oF): a user-set value, or another declared type, wins.
+RAW_USER_UNIFORMS = frozenset(("resolution", "pixelRatio", "time", "mouse"))
+_IDENTITY_4 = array("f", (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
+# The ones a raw draw record carries (Renderer2D.push_vbo), in record order.
+_RAW_DRAW_UNIFORMS = ("modelViewProjectionMatrix", "modelViewMatrix", "globalColor")
+# Before a raw stage that declares sampler2Ds: the lookups, reading texels as stored.
+# A vertex shader has no texture(s, uv, bias), so its prelude leaves that one out.
+RAW_PRELUDE = (
+    "vec4 kiln_texel(vec4 t, int premultiplied) {\n"
+    "    return t;  // a raw program reads texels as stored\n"
+    "}\n"
+    "vec4 kiln_unpremultiply(vec4 t) {  // straight alpha, from an Fbo's premultiplied texel\n"
+    "    return t.a > 0.0 ? vec4(t.rgb / t.a, t.a) : vec4(0.0);\n"
+    "}\n" + SAMPLING
+)
+RAW_VERTEX_PRELUDE = re.sub(r"vec4 kiln_sample\([^)]*float bias\) \{[^}]*\}\n", "", RAW_PRELUDE)
+if RAW_VERTEX_PRELUDE == RAW_PRELUDE or any(
+    name not in RAW_VERTEX_PRELUDE for name in ("kiln_texel", "kiln_unpremultiply", "kiln_fetch")
+):
+    raise ImportError("RAW_VERTEX_PRELUDE: sampling.glsl changed; update the biased-lookup regex")
+# The macros Kiln's shaders define ("kiln_kinds"); a material's code #undefs them.
+SHADER_MACROS = {**{k: int(v) for k, v in _KINDS.items()}, "RECORDS_PER_ROW": RECORDS_PER_ROW}
+
 # The render target grows in steps of this many pixels per side, and shrinks
 # after this many frames at under half its area (see Renderer2D.resize).
 _TARGET_STEP = 256
@@ -160,6 +442,530 @@ _SHRINK_AFTER_FRAMES = 120
 
 def _round_up(n: int) -> int:
     return min(-(-n // _TARGET_STEP) * _TARGET_STEP, 16384)
+
+
+# Texture pool: free images kept for reuse, up to this many bytes (the most
+# recently freed image is always kept), and a one-time warning after this many
+# images have been dropped to stay under it.
+_POOL_BYTES = 64 << 20
+_POOL_CHURN_WARNING = 256
+# Free images of an exact size (Fbos, and wrapping or mipmapped Textures) only
+# serve that same size again: at most this many are kept, oldest dropped first,
+# and a one-time warning follows this many dropped of different sizes within
+# _EXACT_CHURN_FRAMES frames.
+_POOL_EXACT_FREE = 32
+_EXACT_CHURN_SIZES = 32
+_EXACT_CHURN_FRAMES = 300
+_BYTES_PER_PIXEL = {"rgba8unorm": 4, "rgba32float": 16}
+_MAX_TEXTURE_SIDE = 16384
+
+
+def _one() -> int:
+    return 1
+
+
+def _size_class(n: int) -> int:
+    """Rounds a texture side up to its pool size class: 16, or 4 steps per octave above.
+
+    17-20 -> 20, 390 -> 448, 560 -> 640, 1920 -> 2048: at most 25% more per side.
+    """
+    if n <= 16:
+        return 16
+    step = (1 << ((n - 1).bit_length() - 1)) // 4
+    size = -(-n // step) * step
+    return size if size <= _MAX_TEXTURE_SIDE else n
+
+
+def _count_class(n: int) -> int:
+    """Rounds an element count up to its buffer size class: 16, or 4 steps per octave above."""
+    if n <= 16:
+        return 16
+    step = (1 << ((n - 1).bit_length() - 1)) // 4
+    return -(-n // step) * step
+
+
+def unpremultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
+    """Returns (h, w, 4) uint8 premultiplied pixels (an Fbo's) as straight alpha, rounded.
+
+    A pixel with alpha 0 comes back transparent black.
+    """
+    a = pixels[..., 3:].astype(np.uint32)
+    rgb = (pixels[..., :3].astype(np.uint32) * 255 + a // 2) // np.maximum(a, 1)
+    out = pixels.copy()
+    out[..., :3] = np.where(a > 0, np.minimum(rgb, 255), 0)
+    return out
+
+
+def premultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
+    """Returns (h, w, 4) uint8 straight-alpha pixels premultiplied (for an Fbo), rounded."""
+    a = pixels[..., 3:].astype(np.uint32)
+    out = pixels.copy()
+    out[..., :3] = (pixels[..., :3].astype(np.uint32) * a + 127) // 255
+    return out
+
+
+class TextureSlot:
+    """A pooled zengl image that Textures store their pixels in. Kiln-specific, no oF equivalent.
+
+    A slot belongs to one Texture at a time, which uses its top-left corner.
+    It owns the TEX pipelines that sample it (it has a pipeline-cache
+    ``_key``), so those pipelines outlive the Texture and serve the next one.
+
+    Attributes:
+        image: The zengl image.
+        size: The image's (width, height), a size class per side.
+        format: The zengl format, ``"rgba8unorm"`` or ``"rgba32float"``.
+        sampler: The zengl sampler settings, a dict.
+        levels: Mipmap levels (1 without mipmaps).
+        key: The pool key, ``(size, format, sampler items, levels)``.
+        premultiplied: The pixels are premultiplied colour (an Fbo's), not
+            straight alpha (an image's).
+        bottom_up: The rows are stored bottom first (an Fbo's), which
+            Material.uv corrects for.
+        exact: The image was made for an exact size (an Fbo's, or a wrapping
+            or mipmapped Texture's), not a size class.
+    """
+
+    __slots__ = (
+        "_key",
+        "exact",
+        "image",
+        "size",
+        "format",
+        "sampler",
+        "levels",
+        "key",
+        "premultiplied",
+        "bottom_up",
+    )
+
+    def __init__(self, image, key, exact: bool = False) -> None:
+        self._key = next_owner_key()
+        self.exact = exact
+        self.image = image
+        self.key = key
+        self.size, self.format, sampler, self.levels = key
+        self.sampler = dict(sampler)
+        # The pixels hold premultiplied colour, stored bottom row first (an
+        # Fbo's); see "Textured quads".
+        self.premultiplied = False
+        self.bottom_up = False
+
+
+class TexturePool:
+    """Reuses the zengl images of released Textures. Kiln-specific, no oF equivalent.
+
+    zengl keeps about 2 KB of memory per pipeline it builds, even after
+    release, so a texture created and released every frame must not build a
+    pipeline every frame. Instead, released (and garbage-collected) textures
+    give their ``TextureSlot`` back here, keyed by size class, format and
+    sampler settings, and the next texture of a compatible size takes it, with
+    the pipelines already built for it. Free slots are kept up to
+    ``_POOL_BYTES``, oldest dropped first. The cap is soft: the most recently
+    released image is always kept, however big. Evicting it instead would make
+    a big texture created and released every frame build a new image and
+    pipeline each frame, which leaks (about 2 KB of pipeline memory, plus the
+    image's churn) and costs far more than holding one image until the next
+    release.
+
+    A free image of an exact size (an Fbo's, or a wrapping or mipmapped
+    Texture's) serves only that size again, so at most ``_POOL_EXACT_FREE`` of
+    them are kept, oldest dropped first: Fbos of a new size every frame keep a
+    bounded number of images and pipelines, though each new size still builds
+    its own. Dropping ``_EXACT_CHURN_SIZES`` of different sizes within
+    ``_EXACT_CHURN_FRAMES`` frames warns once.
+
+    Args:
+        ctx: The zengl context.
+        pipelines: The renderer's PipelineCache, to drop a slot's pipelines.
+
+    Attributes:
+        created: How many images the pool has created, for tests.
+        dropped: How many free images it has released to stay in budget.
+    """
+
+    def __init__(self, ctx, pipelines) -> None:
+        self.ctx = ctx
+        self.pipelines = pipelines
+        self.created = 0
+        self.dropped = 0
+        self._free = {}  # key -> [slot, ...], most recent last
+        self._lru = {}  # slot -> None, oldest first (dicts keep insertion order)
+        self._exact = {}  # the free slots with slot.exact, the same way
+        self._bytes = 0
+        self._bytes_dropped = 0  # to stay under _POOL_BYTES, for its warning
+        self._exact_drops = {}  # exact size -> frame it was last dropped
+        self._exact_warned = False
+        # Slots of textures collected by the GC, freed at the next safe point
+        # (finalisers make no GL calls and touch no dict).
+        self._collected = []
+
+    @staticmethod
+    def key_for(
+        width: int, height: int, format: str, sampler: dict, levels: int = 1, exact: bool = False
+    ) -> tuple:
+        """Returns the pool key of a ``width`` x ``height`` texture.
+
+        ``exact`` asks for an image of exactly that size (for wrapping and
+        mipmaps), not a size class.
+        """
+        size = (width, height) if exact else (_size_class(width), _size_class(height))
+        return size, format, tuple(sorted(sampler.items())), levels
+
+    def acquire(
+        self,
+        width: int,
+        height: int,
+        format: str,
+        sampler: dict,
+        levels: int = 1,
+        exact: bool = False,
+    ):
+        """Returns ``(slot, reused)``: a free slot that fits, or a new one.
+
+        Args:
+            width: The texture's width in pixels.
+            height: The texture's height in pixels.
+            format: The zengl format.
+            sampler: The zengl sampler settings.
+            levels: Mipmap levels.
+            exact: Make the image exactly ``width`` x ``height`` rather than a
+                size class (an Fbo renders into its whole image; wrapping and
+                mipmaps need it too).
+        """
+        self.drain()
+        key = self.key_for(width, height, format, sampler, levels, exact)
+        free = self._free.get(key)
+        if free:
+            slot = free.pop()
+            del self._lru[slot]
+            self._exact.pop(slot, None)
+            self._bytes -= self._nbytes(slot)
+            slot.premultiplied = slot.bottom_up = False  # an Fbo sets them again
+            return slot, True
+        self.created += 1
+        return TextureSlot(self.ctx.image(key[0], format, levels=levels), key, exact), False
+
+    def release(self, slot: TextureSlot) -> None:
+        """Takes back a slot no Texture uses any more."""
+        self._free.setdefault(slot.key, []).append(slot)
+        self._lru[slot] = None
+        if slot.exact:
+            self._exact[slot] = None
+            if len(self._exact) > _POOL_EXACT_FREE:
+                self._drop(next(iter(self._exact)))
+        self._bytes += self._nbytes(slot)
+        while self._bytes > _POOL_BYTES and len(self._lru) > 1:
+            self._drop(next(iter(self._lru)))
+            self._bytes_dropped += 1
+            if self._bytes_dropped == _POOL_CHURN_WARNING:
+                warnings.warn(
+                    f"Kiln has freed {self._bytes_dropped} pooled textures to stay under "
+                    f"{_POOL_BYTES >> 20} MB: textures are being created faster than they can "
+                    "be reused, and each new one costs a pipeline build. Keep a Texture and "
+                    "load_data() into it instead. (Warned once.)",
+                    RuntimeWarning,
+                    stacklevel=4,
+                )
+
+    def _drop(self, slot: TextureSlot) -> None:
+        """Releases a free slot's image and pipelines; warns once on exact-size churn."""
+        del self._lru[slot]
+        free = self._free[slot.key]
+        free.remove(slot)
+        if not free:
+            del self._free[slot.key]
+        self._bytes -= self._nbytes(slot)
+        self.pipelines.release_owner(slot)
+        self.ctx.release(slot.image)
+        self.dropped += 1
+        if self._exact.pop(slot, False) is None and not self._exact_warned:
+            now = _state.frame_num
+            drops = self._exact_drops
+            drops[slot.size] = now
+            if len(drops) >= _EXACT_CHURN_SIZES:
+                for size, frame in list(drops.items()):
+                    if frame < now - _EXACT_CHURN_FRAMES:
+                        del drops[size]
+            if len(drops) >= _EXACT_CHURN_SIZES:
+                self._exact_warned = True
+                warnings.warn(
+                    f"Kiln has freed pooled images of {len(drops)} different exact sizes in "
+                    f"{_EXACT_CHURN_FRAMES} frames. An Fbo (or a Texture that repeats, mirrors "
+                    "or has mipmaps) gets an image of exactly its size, and every new size "
+                    "costs a new image and pipelines: give it a fixed size and keep it, rather "
+                    "than one sized to each frame's content. (Warned once.)",
+                    RuntimeWarning,
+                    stacklevel=5,
+                )
+
+    def release_later(self, slot: TextureSlot) -> None:
+        """Takes back the slot of a garbage-collected Texture, at the next ``drain``."""
+        self._collected.append(slot)
+
+    def drain(self) -> None:
+        """Takes back the slots of collected textures (from ``begin_frame`` and ``acquire``)."""
+        collected = self._collected
+        while collected:
+            self.release(collected.pop())
+
+    @staticmethod
+    def _nbytes(slot: TextureSlot) -> int:
+        n = slot.size[0] * slot.size[1] * _BYTES_PER_PIXEL[slot.format]
+        return n * 4 // 3 if slot.levels > 1 else n
+
+
+class VboStorage:
+    """The pooled GPU buffers of a Vbo. Kiln-specific, no oF equivalent.
+
+    Like a ``TextureSlot`` it belongs to one Vbo at a time and owns the
+    pipelines that draw it (it has a pipeline-cache ``_key``), so they
+    outlive the Vbo and serve the next one.
+
+    Attributes:
+        key: The pool key, ``(vertex capacity, index capacity, attributes,
+            access)``; ``attributes`` is a sorted tuple of ``(buffer, zengl
+            format)`` for the buffers besides vertices and indices.
+        buffers: The zengl buffers by name: ``"vertices"`` (float32x3),
+            ``"colors"`` (unorm8x4, straight alpha), ``"tex_coords"``
+            (float32x2), ``"normals"`` (float32x3), ``"@" + name`` for a named
+            attribute, and ``"indices"`` (uint32); all but the vertices only if
+            the key has them. Each holds its capacity's elements.
+        formats: The zengl format of each buffer but the indices; a per-instance
+            one ends ``" /i"``.
+        generations: Per buffer rewritten mid-frame, every generation of it
+            (see "Vbo batch"); ``buffers`` holds the current one.
+        current: The buffers whose current generation isn't 0, name -> index.
+        read_serial: The frame serial of the last draw of this storage.
+        read_gens: The ``VboBinding.gens`` that frame's draws read.
+    """
+
+    __slots__ = (
+        "_key",
+        "key",
+        "buffers",
+        "formats",
+        "generations",
+        "current",
+        "read_serial",
+        "read_gens",
+    )
+
+    def __init__(self, key, buffers) -> None:
+        self._key = next_owner_key()
+        self.key = key
+        self.buffers = buffers
+        self.formats = {"vertices": "3f", **dict(key[3])}
+        self.generations = {}
+        self.current = {}
+        self.read_serial = -1
+        self.read_gens = set()
+
+
+class VboBinding:
+    """What a Vbo segment's pipeline bakes in. Kiln-specific, no oF equivalent.
+
+    Its ``_key`` is the pipeline-cache key part ``(storage key, texture slot
+    key or 0, mode, indexed, gens)``; the first two are owners, so releasing
+    either releases the pipelines.
+
+    Attributes:
+        storage: The VboStorage drawn.
+        slot: The TextureSlot sampled, or None.
+        mode: The PrimitiveMode value, which picks the topology.
+        indexed: Drawn with the storage's index buffer.
+        gens: The storage's ``current`` generations when drawn, as sorted
+            ``(buffer, generation)`` pairs; ``()`` when all are 0.
+    """
+
+    __slots__ = ("storage", "slot", "mode", "indexed", "gens", "_key")
+
+    def __init__(self, storage, slot, mode: int, indexed: bool) -> None:
+        self.storage = storage
+        self.slot = slot
+        self.mode = mode
+        self.indexed = indexed
+        self.gens = tuple(sorted(storage.current.items())) if storage.current else ()
+        self._key = (storage._key, 0 if slot is None else slot._key, mode, indexed, self.gens)
+
+    def buffer(self, name: str):
+        """The zengl buffer ``name`` of the generation this draw reads."""
+        generations = self.storage.generations.get(name)
+        if generations is None:
+            return self.storage.buffers[name]
+        return generations[dict(self.gens).get(name, 0)]
+
+    def __eq__(self, other) -> bool:
+        return type(other) is VboBinding and other._key == self._key
+
+    def __hash__(self) -> int:
+        return hash(self._key)
+
+
+# The bytes per element of each built-in Vbo buffer, and their zengl formats.
+_VBO_STRIDE = {"vertices": 12, "colors": 4, "tex_coords": 8, "normals": 12, "indices": 4}
+_VBO_FORMAT = {"vertices": "3f", "colors": "4nu1", "tex_coords": "2f", "normals": "3f"}
+# The uniforms vbo.vert reads; a Vbo draw record carries their values (Renderer2D.push_vbo).
+_VBO_UNIFORMS = ("kiln_matrix", "kiln_xf", "kiln_color", "kiln_uv", "kiln_tex")
+_VBO_TOPOLOGY = (
+    "triangles",
+    "triangle_strip",
+    "triangle_fan",
+    "lines",
+    "line_strip",
+    "line_loop",
+    "points",
+)
+# Free Vbo storages kept for reuse, up to this many bytes (the most recently freed is always kept).
+_VBO_POOL_BYTES = 128 << 20
+# At most this many generations of one buffer per frame (see "Vbo batch"); a rewrite
+# beyond them renders the frame so far first instead.
+_MAX_GENERATIONS = 16
+
+
+class VboPool:
+    """Reuses the GPU buffers of released Vbos. Kiln-specific, no oF equivalent.
+
+    The same idea as ``TexturePool``: zengl keeps memory for every pipeline it
+    builds, and a pipeline bakes in its buffers, so a Vbo created and dropped
+    every frame must not build pipelines every frame. A released or
+    garbage-collected Vbo gives its ``VboStorage`` back here, keyed by size
+    class and attributes, and the next compatible Vbo takes it with the
+    pipelines already built.
+
+    Args:
+        ctx: The zengl context.
+        pipelines: The renderer's PipelineCache, to drop an evicted storage's pipelines.
+
+    Attributes:
+        created: How many storages the pool has created, for tests.
+        dropped: How many free storages it has released to stay in budget.
+    """
+
+    def __init__(self, ctx, pipelines) -> None:
+        self.ctx = ctx
+        self.pipelines = pipelines
+        self.created = 0
+        self.dropped = 0
+        self._free = {}  # key -> [storage, ...], most recent last
+        self._lru = {}  # storage -> None, oldest first
+        self._bytes = 0
+        self._collected = []  # storages of collected Vbos, freed at the next safe point
+
+    @staticmethod
+    def key_for(
+        vertices: int, indices: int, instances: int, attributes: dict, access: str
+    ) -> tuple:
+        """Returns the pool key for a Vbo of these element counts and buffers.
+
+        Args:
+            vertices: The vertex count.
+            indices: The index count.
+            instances: The largest per-instance attribute's count (0: none).
+            attributes: Buffer name -> zengl format, for the buffers besides
+                the vertices and indices (per-instance formats end ``" /i"``).
+            access: The zengl buffer access hint.
+        """
+        return (
+            _count_class(vertices),
+            _count_class(indices) if indices else 0,
+            _count_class(instances) if instances else 0,
+            tuple(sorted(attributes.items())),
+            access,
+        )
+
+    def acquire(self, key: tuple) -> VboStorage:
+        """Returns a free storage with this key, or a new one (``created`` counts those)."""
+        self.drain()
+        free = self._free.get(key)
+        if free:
+            storage = free.pop()
+            del self._lru[storage]
+            self._bytes -= self._nbytes(storage)
+            return storage
+        self.created += 1
+        cap, index_cap, instance_cap, attributes, access = key
+        make = self.ctx.buffer
+        buffers = {"vertices": make(size=cap * 12, access=access)}
+        for name, layout in attributes:
+            n = instance_cap if layout.endswith("/i") else cap
+            buffers[name] = make(size=n * zengl.calcsize(layout), access=access)
+        if index_cap:
+            buffers["indices"] = make(size=index_cap * 4, access=access, index=True)
+        return VboStorage(key, buffers)
+
+    def release(self, storage: VboStorage) -> None:
+        """Takes back a storage no Vbo uses any more, at generation 0."""
+        for name in storage.current:
+            storage.buffers[name] = storage.generations[name][0]
+        storage.current.clear()
+        storage.read_serial = -1
+        storage.read_gens = set()
+        self._free.setdefault(storage.key, []).append(storage)
+        self._lru[storage] = None
+        self._bytes += self._nbytes(storage)
+        while self._bytes > _VBO_POOL_BYTES and len(self._lru) > 1:
+            oldest = next(iter(self._lru))
+            del self._lru[oldest]
+            free = self._free[oldest.key]
+            free.remove(oldest)
+            if not free:
+                del self._free[oldest.key]
+            self._bytes -= self._nbytes(oldest)
+            self.pipelines.release_owner(oldest)
+            for name, buffer in oldest.buffers.items():
+                for generation in oldest.generations.get(name, (buffer,)):
+                    self.ctx.release(generation)
+            self.dropped += 1
+
+    def rewrite_target(self, storage: VboStorage, name: str, serial: int):
+        """Returns the buffer a whole rewrite of ``name`` writes into (see "Vbo batch").
+
+        It is the lowest generation of the buffer that no draw of frame
+        ``serial`` has read, made on first use, and becomes the current one.
+        Returns None when ``_MAX_GENERATIONS`` are all read this frame.
+        """
+        read = set()
+        if storage.read_serial == serial:
+            read = {dict(gens).get(name, 0) for gens in storage.read_gens}
+        generation = 0
+        while generation in read:
+            generation += 1
+        if generation >= _MAX_GENERATIONS:
+            return None
+        generations = storage.generations.get(name)
+        if generations is None:
+            if generation == 0:
+                return storage.buffers[name]  # the usual case: no draw read it this frame
+            # buffers[name] is generation 0 until a first switch.
+            generations = storage.generations[name] = [storage.buffers[name]]
+        while len(generations) <= generation:
+            size = generations[0].size
+            index = name == "indices"
+            generations.append(self.ctx.buffer(size=size, access=storage.key[-1], index=index))
+        storage.buffers[name] = generations[generation]
+        if generation:
+            storage.current[name] = generation
+        else:
+            storage.current.pop(name, None)
+        return generations[generation]
+
+    def release_later(self, storage: VboStorage) -> None:
+        """Takes back the storage of a garbage-collected Vbo, at the next ``drain``."""
+        self._collected.append(storage)
+
+    def drain(self) -> None:
+        """Takes back the storages of collected Vbos (from ``begin_frame`` and ``acquire``)."""
+        collected = self._collected
+        while collected:
+            self.release(collected.pop())
+
+    @staticmethod
+    def _nbytes(storage: VboStorage) -> int:
+        buffers = storage.buffers
+        extra = sum(b.size for gens in storage.generations.values() for b in gens[1:])
+        return sum(b.size for b in buffers.values()) + extra
+
 
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
@@ -251,11 +1057,23 @@ class Renderer2D:
         matrix_stack: Matrices saved by push_matrix and not yet popped.
         style_stack: Styles saved by push_style and not yet popped.
         warned_underflow: A pop without a matching push has been warned about.
-        instances: This frame's SDF instance records.
-        mesh_blocks: This frame's mesh vertex blocks, (m, 8) float32 arrays.
+        instances: This frame's SDF and TEX instance records.
+        mesh_blocks: This frame's mesh vertex blocks not uploaded yet, (m, 8)
+            float32 arrays.
         segments: This frame's draw segments, in order.
         open_batch: The batch of the last segment, or None when the next draw
             must start a new segment.
+        open_texture: The Texture of the last segment (TEX, TMESH), else None.
+        bound_texture: The Texture that ``Mesh.draw`` samples (``Texture.bind``), or None.
+        current_target: The Fbo draws go to; None is the window's target.
+        target_stack: The Fbos begun and not yet ended, outermost first, as
+            ``(fbo, previous target, matrix, matrix stack, style)``.
+        current_shader: The user shader draws run; None is the built-in one.
+        pipelines: The PipelineCache every segment's pipeline comes from.
+        textures: The TexturePool that Textures store their pixels in.
+        vbos: The VboPool that Vbos keep their buffers in.
+        vbo_draws: This frame's Vbo draw records not rendered yet.
+        draw_calls: Draws issued so far this frame (after the frame: in it).
     """
 
     def __init__(self, ctx, size: tuple[int, int], pixel_size: tuple[int, int]) -> None:
@@ -267,10 +1085,27 @@ class Renderer2D:
         self.matrix_stack = []
         self.style_stack = []
         self._warned_unbalanced = False
+        self._warned_unended_fbo = False
+        # True while flush() renders mid-frame (end_frame then keeps the target stack).
+        self._flushing = False
         self.warned_underflow = False
         self.instances = array("f")
         self.segments = []
         self.open_batch = None
+        self.open_texture = None
+        # The owners (Textures, later Fbos and Shaders) the pending segments use;
+        # it also keeps a drawn Texture alive until its draws are rendered.
+        self._used = set()
+        # Records and mesh vertices already uploaded this frame (the watermark).
+        self._records_uploaded = 0
+        self._mesh_uploaded = 0
+        self.current_target = None
+        # --- Fbo targets (item 3): (fbo, previous target, matrix, matrix stack, style) ---
+        self.target_stack = []
+        self.current_shader = None
+        # --- Textured mesh batch: the Texture that Mesh.draw samples, set by Texture.bind ---
+        self.bound_texture = None
+        self.draw_calls = 0
         self.target = None
         self.size = None
         self.pixel_size = None
@@ -281,12 +1116,20 @@ class Renderer2D:
         # set_background_color in setup still colours the first frame.
         self._clear_color = None
         # Each batch's current length in its own units, for segment first/count.
-        self._batch_len = {SDF: self._sdf_len, MESH: self._mesh_len}
+        self._batch_len = {
+            SDF: self._sdf_len,
+            MESH: self._mesh_len,
+            TEX: self._sdf_len,
+            TMESH: self._mesh_len,
+            VBO: self._vbo_len,
+            RAW: self._vbo_len,
+            CLEAR: _one,  # a CLEAR segment always counts 1 (first is 0)
+        }
         self._includes = {
-            "kiln_kinds": "\n".join(
-                [f"#define {k} {int(v)}" for k, v in _KINDS.items()]
-                + [f"#define RECORDS_PER_ROW {RECORDS_PER_ROW}"]
-            )
+            "kiln_kinds": "\n".join(f"#define {k} {v}" for k, v in SHADER_MACROS.items()),
+            "kiln_material": MATERIAL_PRELUDE,
+            # The built-in material (see "Materials"); a Shader replaces it.
+            "kiln_shade": BUILTIN_SHADE,
         }
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
         self._sdf_frag = (_SHADER_DIR / "sdf.frag").read_text()
@@ -294,15 +1137,43 @@ class Renderer2D:
         # --- glyph kind (item 10): the bitmap font atlas, created once ---
         self._glyph_atlas = ctx.image(bitmap_font.ATLAS_SIZE, "r8unorm", bitmap_font.atlas_pixels())
         # --- end glyph kind ---
-        self._sdf_pipelines = {}
-        self._alpha_pipeline = None
         # Mesh batch state.
         self.mesh_blocks = []
         self._mesh_count = 0
         self._mesh_vert = (_SHADER_DIR / "mesh.vert").read_text()
         self._mesh_frag = (_SHADER_DIR / "mesh.frag").read_text()
         self._mesh_buffer = ctx.buffer(size=4096 * FLOATS_PER_MESH_VERTEX * 4)
-        self._mesh_pipelines = {}
+        self._tmesh_vert = (_SHADER_DIR / "tmesh.vert").read_text()
+        self._tmesh_frag = (_SHADER_DIR / "tmesh.frag").read_text()
+        self._white = ctx.image((1, 1), "rgba8unorm", b"\xff\xff\xff\xff")
+        # Vbo draws: one record per Vbo.draw, rendered in order (see "Vbo batch").
+        self.vbo_draws = []
+        self._vbo_vert = (_SHADER_DIR / "vbo.vert").read_text()
+        self._tex_vert = (_SHADER_DIR / "tex.vert").read_text()
+        self._tex_frag = (_SHADER_DIR / "tex.frag").read_text()
+        # Permanent stand-ins that the pipeline templates are built against.
+        self._placeholder = ctx.image((1, 1), "rgba8unorm")
+        # What a material's unbound sampler2D reads: transparent black.
+        self._blank = ctx.image((1, 1), "rgba8unorm", bytes(4))
+        self._placeholder_buffer = ctx.buffer(size=FLOATS_PER_MESH_VERTEX * 4)
+        # What a raw program's built-in input reads when the Vbo has none, per instance.
+        self._raw_defaults_capacity = 1
+        self._raw_defaults = ctx.buffer(self._raw_defaults_data(1))
+        # Counts frames, for the Vbo generations' "read this frame". It advances at the
+        # real end of a frame (end_frame), so the next frame's update and draw share one.
+        self.frame_serial = 0
+        self._warned_raw_bind = False
+        # Every pipeline is built on its first use and kept across frames.
+        self.pipelines = PipelineCache(ctx)
+        self.textures = TexturePool(ctx, self.pipelines)
+        self.vbos = VboPool(ctx, self.pipelines)
+        self.pipelines.register(SDF, self._build_sdf)
+        self.pipelines.register(MESH, self._build_mesh)
+        self.pipelines.register(TEX, self._build_tex)
+        self.pipelines.register(TMESH, self._build_tmesh)
+        self.pipelines.register(VBO, self._build_vbo)
+        self.pipelines.register(RAW, self._build_raw)
+        self.pipelines.register(_OPAQUE, self._build_opaque)
         self.resize(size, pixel_size)
         if self.target is None:
             raise ValueError(f"Renderer2D needs a non-empty size, got {size} / {pixel_size}")
@@ -317,8 +1188,9 @@ class Renderer2D:
         The target image only grows: a frame draws into its bottom-left
         ``pixel_size`` corner through each pipeline's viewport, and
         ``present`` and ``read_pixels`` crop to it. So resizing within the
-        image's size just updates uniforms and viewports. The image and the
-        pipelines are rebuilt only when the frame outgrows it, growing each
+        image's size just updates uniforms and viewports. The image is
+        replaced, and the cached pipelines that draw into it dropped (each
+        rebuilds on its next use), only when the frame outgrows it, growing each
         side to a multiple of ``_TARGET_STEP`` pixels so a window dragged
         larger rebuilds every few hundred pixels rather than on every event.
         An image left more than twice the size it needs (after leaving
@@ -358,14 +1230,17 @@ class Renderer2D:
         """Replaces the target with a ``size`` image, keeping the frame drawn so far."""
         old = self.target
         self.target = self.ctx.image(size, "rgba8unorm")
-        if old is not None:
-            if not self._clear_pending:
-                w, h = self.pixel_size
-                old.blit(self.target, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
-            self.ctx.release(old)
+        if old is not None and not self._clear_pending:
+            w, h = self.pixel_size
+            old.blit(self.target, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
         self._oversized_frames = 0
-        self._build_pipelines()
-        self._build_mesh_pipelines()
+        self._release_target_pipelines()
+        if old is not None:
+            self.ctx.release(old)
+
+    def _release_target_pipelines(self) -> None:
+        """Drops the cached pipelines that draw into the window's target, for a new target."""
+        self.pipelines.release_where(lambda key: key[2] is None)
 
     def _shrink_if_oversized(self) -> None:
         """Shrinks the target once it has been over twice the needed size for a while."""
@@ -382,94 +1257,450 @@ class Renderer2D:
         """Points every pipeline at the current size, without rebuilding any."""
         viewport = (0, 0, *self.pixel_size)
         ratio = self.pixel_size[0] / self.size[0]
-        for pipeline, _ in self._sdf_pipelines.values():
+        for key, pipeline in self.pipelines.items():
+            if key[2] is not None:
+                continue  # an offscreen target keeps its own size
             pipeline.viewport = viewport
-            pipeline.uniforms["u_size"].cast("f")[:] = array("f", self.size)
-            pipeline.uniforms["u_pixel_ratio"].cast("f")[0] = ratio
-        for pipeline in self._mesh_pipelines.values():
-            pipeline.viewport = viewport
-            pipeline.uniforms["u_size"].cast("f")[:] = array("f", self.size)
-        self._alpha_pipeline.viewport = viewport
+            uniforms = pipeline.uniforms or {}
+            if "kiln_size" in uniforms:
+                uniforms["kiln_size"].cast("f")[:] = array("f", self.size)
+            if "kiln_pixel_ratio" in uniforms:
+                uniforms["kiln_pixel_ratio"].cast("f")[0] = ratio
 
-    def _build_pipelines(self) -> None:
-        for pipeline, _ in self._sdf_pipelines.values():
-            self.ctx.release(pipeline)
-        # Strokes are measured in pixels in sdf.frag: points times this ratio.
-        pixel_ratio = self.pixel_size[0] / self.size[0]
-        viewport = (0, 0, *self.pixel_size)
-        resources = [
-            {
-                "type": "sampler",
-                "binding": 0,
-                "image": self._records,
-                "min_filter": "nearest",
-                "mag_filter": "nearest",
-            },
+    # --- Pipeline builders (see PipelineCache) -----------------------------------
+
+    def _target_settings(self, blend, target=None) -> dict:
+        """The settings every built-in pipeline into ``target`` shares.
+
+        Args:
+            blend: The BlendMode.
+            target: None for the window's target, or an Fbo's TextureSlot.
+        """
+        if target is None:
+            image, viewport = self.target, (0, 0, *self.pixel_size)
+        else:
+            image, viewport = target.image, (0, 0, *target.size)
+        return {"blend": _BLEND[blend], "framebuffer": [image], "viewport": viewport}
+
+    def _projection(self, target=None) -> tuple:
+        """Returns ``(kiln_size, kiln_pixel_ratio)`` for ``target``.
+
+        The window projects its size in points (pixels per point: the pixel
+        ratio); an Fbo projects its own size in pixels, one pixel per unit.
+        """
+        if target is None:
+            return self.size, self.pixel_size[0] / self.size[0]
+        return target.size, 1.0
+
+    def fringe(self) -> float:
+        """Half a pixel of the current target, in drawing units: the AA fringe's half width.
+
+        The window's pixels are ``1 / pixel ratio`` points; an Fbo's are one unit
+        whatever the window's ratio.
+        """
+        if self.current_target is not None:
+            return 0.5
+        return 0.5 * self.size[0] / self.pixel_size[0]
+
+    def _template_settings(self) -> dict:
+        """The placeholder settings a template is built with (it is never rendered)."""
+        return {"framebuffer": [self._placeholder], "viewport": (0, 0, 1, 1)}
+
+    def _records_sampler(self, image=None) -> dict:
+        return {
+            "type": "sampler",
+            "binding": 0,
+            "image": self._records if image is None else image,
+            "min_filter": "nearest",
+            "mag_filter": "nearest",
+        }
+
+    def _build_sdf(self, blend, target, texture, shader, template):
+        if template is None:
+            return self._compile(
+                SDF,
+                shader,
+                vertex_shader=self._sdf_vert,
+                fragment_shader=self._sdf_frag,
+                includes=self._includes,
+                layout=[
+                    {"name": "kiln_records", "binding": 0},
+                    {"name": "kiln_atlas", "binding": 1},  # glyph kind (item 10)
+                ],
+                resources=[
+                    self._records_sampler(self._placeholder),
+                    {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
+                ],
+                topology="triangle_strip",
+                vertex_count=4,
+                **self._template_settings(),
+            )
+        kwargs = self._target_settings(blend, target)
+        kwargs["resources"] = [
+            self._records_sampler(),
             # glyph kind (item 10): the bitmap font atlas, sampled with texelFetch
             {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
         ]
-        base = self.ctx.pipeline(
-            vertex_shader=self._sdf_vert,
-            fragment_shader=self._sdf_frag,
-            includes=self._includes,
-            layout=[
-                {"name": "u_records", "binding": 0},
-                {"name": "u_atlas", "binding": 1},  # glyph kind (item 10)
-            ],
-            resources=resources,
-            uniforms={
-                "u_size": self.size,
-                "u_pixel_ratio": pixel_ratio,
-                "u_base": 0,
-                "u_blend_disabled": 0,
-            },
-            blend=_BLEND[BlendMode.ALPHA],
-            framebuffer=[self.target],
-            viewport=viewport,
-            topology="triangle_strip",
-            vertex_count=4,
-        )
-        pipelines = {BlendMode.ALPHA: base}
-        for mode, blend in _BLEND.items():
-            if mode != BlendMode.ALPHA:
-                # A template reuses the compiled program (~55 us vs ~370 us per pipeline).
-                pipelines[mode] = self.ctx.pipeline(
-                    template=base,
-                    resources=resources,
-                    uniforms={
-                        "u_size": self.size,
-                        "u_pixel_ratio": pixel_ratio,
-                        "u_base": 0,
-                        "u_blend_disabled": int(blend is None),
-                    },
-                    blend=blend,
-                    framebuffer=[self.target],
-                    viewport=viewport,
-                )
-        # Each pipeline with a writable int view of its own u_base uniform.
-        self._sdf_pipelines = {
-            mode: (pipeline, pipeline.uniforms["u_base"].cast("i"))
-            for mode, pipeline in pipelines.items()
+        size, ratio = self._projection(target)
+        kwargs["uniforms"] = {
+            "kiln_size": size,
+            # Strokes are measured in pixels in sdf.frag: points times this ratio.
+            "kiln_pixel_ratio": ratio,
+            "kiln_base": 0,
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
         }
-        if self._alpha_pipeline is not None:
-            self.ctx.release(self._alpha_pipeline)
-        self._alpha_pipeline = self.ctx.pipeline(
-            vertex_shader=_FULLSCREEN_VERT,
-            fragment_shader=_OPAQUE_ALPHA_FRAG,
-            # rgb = dst, alpha = 1: the fragment's alpha replaces the target's.
-            blend={
-                "enable": True,
-                "src_color": "zero",
-                "dst_color": "one",
-                "op_color": "add",
-                "src_alpha": "one",
-                "dst_alpha": "zero",
-                "op_alpha": "add",
-            },
-            framebuffer=[self.target],
-            viewport=viewport,
-            topology="triangles",
-            vertex_count=3,
+        self._material_settings(SDF, shader, kwargs, target)
+        # The template's compiled program is reused (~55 us vs ~370 us per pipeline).
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    def _build_mesh(self, blend, target, texture, shader, template):
+        layout = "2f 1f 1f 4f"
+        if template is None:
+            return self._compile(
+                MESH,
+                shader,
+                vertex_shader=self._mesh_vert,
+                fragment_shader=self._mesh_frag,
+                includes=self._includes,
+                topology="triangles",
+                vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3),
+                **self._template_settings(),
+            )
+        kwargs = self._target_settings(blend, target)
+        kwargs["uniforms"] = {
+            "kiln_size": self._projection(target)[0],
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+        }
+        kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
+        self._material_settings(MESH, shader, kwargs, target)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    def _build_tex(self, blend, target, slot, shader, template):
+        if template is None:
+            return self._compile(
+                TEX,
+                shader,
+                vertex_shader=self._tex_vert,
+                fragment_shader=self._tex_frag,
+                includes=self._includes,
+                layout=[
+                    {"name": "kiln_records", "binding": 0},
+                    {"name": "kiln_texture", "binding": 1},
+                ],
+                resources=[
+                    self._records_sampler(self._placeholder),
+                    {"type": "sampler", "binding": 1, "image": self._placeholder},
+                ],
+                topology="triangle_strip",
+                vertex_count=4,
+                **self._template_settings(),
+            )
+        kwargs = self._target_settings(blend, target)
+        kwargs["resources"] = [
+            self._records_sampler(),
+            {"type": "sampler", "binding": 1, "image": slot.image, **slot.sampler},
+        ]
+        size, ratio = self._projection(target)
+        kwargs["uniforms"] = {
+            "kiln_size": size,
+            # The anti-aliased edge is measured in pixels: points times this ratio.
+            "kiln_pixel_ratio": ratio,
+            "kiln_base": 0,
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            # Set again before every draw (end_frame): the slot may change hands.
+            "kiln_premultiplied": int(slot.premultiplied),
+        }
+        if shader is not None:  # Material.uv only: the built-in program drops it
+            kwargs["uniforms"]["kiln_bottom_up"] = int(slot.bottom_up)
+        self._material_settings(TEX, shader, kwargs, target)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    # --- Textured mesh batch ---------------------------------------------------
+
+    def _build_tmesh(self, blend, target, slot, shader, template):
+        layout = "2f 2f 4nu1 2f 1f"
+        if template is None:
+            return self._compile(
+                TMESH,
+                shader,
+                vertex_shader=self._tmesh_vert,
+                fragment_shader=self._tmesh_frag,
+                includes=self._includes,
+                layout=[{"name": "kiln_texture", "binding": 0}],
+                resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
+                topology="triangles",
+                vertex_buffers=zengl.bind(self._placeholder_buffer, layout, 0, 1, 2, 3, 4),
+                **self._template_settings(),
+            )
+        kwargs = self._target_settings(blend, target)
+        sampler = {"image": self._white} if slot is None else {"image": slot.image, **slot.sampler}
+        kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
+        kwargs["uniforms"] = {
+            "kiln_size": self._projection(target)[0],
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+        }
+        kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3, 4)
+        self._material_settings(TMESH, shader, kwargs, target)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    # --- Vbo batch ---------------------------------------------------------------
+
+    def _build_vbo(self, blend, target, binding, shader, template):
+        if template is None:
+            return self._compile(
+                VBO,
+                shader,
+                vertex_shader=self._vbo_vert,
+                fragment_shader=self._tmesh_frag,
+                includes=self._includes,
+                layout=[{"name": "kiln_texture", "binding": 0}],
+                resources=[{"type": "sampler", "binding": 0, "image": self._placeholder}],
+                topology="triangles",
+                vertex_buffers=[
+                    *zengl.bind(self._placeholder_buffer, "3f", 0),
+                    *zengl.bind(self._placeholder_buffer, "4nu1", 1),
+                    *zengl.bind(self._placeholder_buffer, "2f", 2),
+                ],
+                **self._template_settings(),
+            )
+        storage, slot = binding.storage, binding.slot
+        buffers, buffer = storage.buffers, binding.buffer
+        kwargs = self._target_settings(blend, target)
+        sampler = {"image": self._white} if slot is None else {"image": slot.image, **slot.sampler}
+        kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
+        kwargs["uniforms"] = {
+            "kiln_size": self._projection(target)[0],
+            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_matrix": (1.0, 0.0, 0.0, 1.0),
+            "kiln_xf": (0.0, 0.0, 0.0, 0.0),
+            "kiln_color": (1.0, 1.0, 1.0, 1.0),
+            "kiln_uv": (1.0, 1.0, 0.0, 0.0),
+            "kiln_tex": (1.0, 1.0, 0.0, 1.0),
+        }
+        vertex_buffers = zengl.bind(buffer("vertices"), "3f", 0)
+        # An attribute the Vbo lacks reads one default value, through a buffer stepped per
+        # instance (vbo.vert ignores it, but every attribute the program uses must be bound;
+        # Kiln's own Vbo drawing is never instanced).
+        if "colors" in buffers:
+            vertex_buffers += zengl.bind(buffer("colors"), "4nu1", 1)
+        else:
+            vertex_buffers += zengl.bind(self._placeholder_buffer, "4nu1", 1, instance=True)
+        if "tex_coords" in buffers:
+            vertex_buffers += zengl.bind(buffer("tex_coords"), "2f", 2)
+        else:
+            vertex_buffers += zengl.bind(self._placeholder_buffer, "2f", 2, instance=True)
+        kwargs["vertex_buffers"] = vertex_buffers
+        kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
+        if binding.indexed:
+            kwargs["index_buffer"] = buffer("indices")
+        self._material_settings(VBO, shader, kwargs, target)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    # --- Raw programs (Shader.load) ------------------------------------------------
+
+    def _build_raw(self, blend, target, binding, state, template):
+        if template is None:
+            return self._compile(RAW, state, topology="triangles", **self._template_settings())
+        buffers, buffer = binding.storage.buffers, binding.buffer
+        kwargs = self._target_settings(blend, target)
+        kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == BlendMode.DISABLED)}
+        vertex_buffers = []
+        formats = binding.storage.formats
+        for name, location in state.program.active_attributes.items():
+            if location >= RAW_FIRST_NAMED_LOCATION:  # a named attribute (Vbo._check_raw)
+                source = "@" + name
+                vertex_buffers += zengl.bind(buffer(source), formats[source], location)
+                continue
+            _, _, source, layout = RAW_ATTRIBUTES[name]
+            if source in buffers:
+                vertex_buffers += zengl.bind(buffer(source), layout, location)
+            else:  # a constant, one element per instance
+                offset = self._raw_default_offset(name)
+                vertex_buffers += zengl.bind(
+                    self._raw_defaults, layout, location, offset=offset, instance=True
+                )
+        kwargs["vertex_buffers"] = vertex_buffers
+        kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
+        if binding.indexed:
+            kwargs["index_buffer"] = buffer("indices")
+        self._material_settings(RAW, state, kwargs, target)
+        return self.ctx.pipeline(template=template, **kwargs)
+
+    @staticmethod
+    def _raw_defaults_data(capacity: int) -> bytes:
+        """``capacity`` white colours, then as many (0, 0, 1) normals and (0, 0) texcoords."""
+        normals = np.tile(np.array([0.0, 0.0, 1.0], np.float32), capacity).tobytes()
+        return b"\xff" * (4 * capacity) + normals + bytes(8 * capacity)
+
+    def _raw_default_offset(self, name: str) -> int:
+        """Where the constants of the built-in input ``name`` start in ``_raw_defaults``."""
+        capacity = self._raw_defaults_capacity
+        return {"color": 0, "normal": 4 * capacity, "texcoord": 16 * capacity}[name]
+
+    def _raw_defaults_for(self, instances: int, storage, program) -> None:
+        """Grows ``_raw_defaults`` to ``instances`` elements if this draw reads them.
+
+        The constants are one element per instance (zengl steps an attribute
+        per vertex or per instance, never not at all), so an instanced draw
+        of a Vbo lacking a built-in input its program uses needs ``instances``
+        copies. The buffer only grows, by size class; the RAW pipelines,
+        which bake in its offsets, are released to be built again.
+        """
+        if instances <= self._raw_defaults_capacity:
+            return
+        if all(
+            location >= RAW_FIRST_NAMED_LOCATION or RAW_ATTRIBUTES[name][2] in storage.buffers
+            for name, location in program.active_attributes.items()
+        ):
+            return
+        self.pipelines.release_where(lambda key: key[0] == RAW)
+        self.ctx.release(self._raw_defaults)
+        self._raw_defaults_capacity = capacity = _count_class(instances)
+        self._raw_defaults = self.ctx.buffer(self._raw_defaults_data(capacity))
+
+    def _raw_target_values(self, target) -> tuple:
+        """Returns ``(projectionMatrix, resolution, pixelRatio)`` for a raw program in ``target``.
+
+        The projection maps drawing units (window points, or an Fbo's pixels)
+        to clip space with y down, and z to 0 (Kiln draws in 2D).
+        """
+        (w, h), ratio = self._projection(target)
+        pixels = self.pixel_size if target is None else target.size
+        projection = (2.0 / w, 0.0, 0.0, 0.0, 0.0, -2.0 / h, 0.0, 0.0)
+        projection += (0.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 1.0)
+        return array("f", projection), array("f", pixels), array("f", (ratio,))
+
+    # ---------------------------------------------------------------------------
+
+    # --- Materials (item 4): a Shader's code in the built-in pipelines -------------
+
+    def _compile(self, kind: int, state, **kwargs):
+        """Builds ``kind``'s template from source: built in, or with ``state``'s material.
+
+        For a material, the user's ``shade()`` replaces the built-in one, its
+        sampler2D uniforms get the bindings after the built-in ones (stand-ins
+        until a texture is bound), and the uniforms the compiled program
+        actually uses are found once and kept on the program for the
+        pipelines built from this template. A compile error raises
+        ShaderError, with the user's line numbers.
+        """
+        if state is None:
+            return self.ctx.pipeline(**kwargs)
+        program = state.program
+        attributes = None
+        if program.raw:
+            # The user's whole program; its vertex inputs bound to placeholders.
+            kwargs["vertex_shader"] = program.vertex_source
+            kwargs["fragment_shader"] = program.fragment_source
+            candidates = dict.fromkeys(program.uniform_names)
+            attributes = dict(program.attributes)
+        else:
+            kwargs["includes"] = {**self._includes, "kiln_shade": program.include}
+            # Every uniform the pipelines may set, and every texture.
+            candidates = dict.fromkeys(
+                (
+                    "kiln_size",
+                    "kiln_pixel_ratio",
+                    "kiln_base",
+                    "kiln_blend_disabled",
+                    "kiln_premultiplied",
+                    "kiln_bottom_up",
+                    *(_VBO_UNIFORMS if kind == VBO else ()),
+                    *program.uniform_names,
+                )
+            )
+        layout, resources = kwargs.get("layout", []), kwargs.get("resources", [])
+        samplers = {name: MATERIAL_SAMPLER_BINDING + i for i, name in enumerate(program.samplers)}
+        # Uniforms, textures and vertex inputs the compiler removed (unused) raise
+        # KeyError or ValueError: drop them and retry.
+        while True:
+            kwargs["layout"] = layout + [{"name": n, "binding": b} for n, b in samplers.items()]
+            kwargs["resources"] = resources + [
+                {"type": "sampler", "binding": b, "image": self._placeholder}
+                for b in samplers.values()
+            ]
+            if attributes is not None:
+                kwargs["vertex_buffers"] = [
+                    bound
+                    for name, location in attributes.items()
+                    for bound in zengl.bind(
+                        self._placeholder_buffer, program.attribute_formats[name], location
+                    )
+                ]
+            try:
+                pipeline = self.ctx.pipeline(uniforms=candidates, **kwargs)
+                break
+            except KeyError as error:
+                name = re.search(r'Uniform "([^"]+)" does not exist', str(error))
+                if name is None or name.group(1) not in candidates:
+                    raise
+                del candidates[name.group(1)]
+            except ValueError as error:
+                name = re.search(r'Cannot set layout binding for "([^"]+)"', str(error))
+                if name is not None and name.group(1) in samplers:
+                    del samplers[name.group(1)]
+                    continue
+                unused = re.search(r"Invalid vertex attribute location (\d+)", str(error))
+                if attributes and unused and int(unused.group(1)) in attributes.values():
+                    location = int(unused.group(1))
+                    attributes = {n: loc for n, loc in attributes.items() if loc != location}
+                    continue
+                raise program.error(str(error), MATERIAL_KINDS.get(kind, "")) from None
+        program.active[kind] = (frozenset(candidates), frozenset(samplers))
+        if attributes is not None:
+            program.active_attributes = attributes
+        return pipeline
+
+    def _material_settings(self, kind: int, state, kwargs: dict, target=None) -> None:
+        """Gives a pipeline built from a material's template its textures and uniforms.
+
+        A no-op for the built-in material (``state`` None). The uniforms are
+        the ones the program uses (see ``_compile``); ShaderState.apply
+        writes their values before each of the pipeline's draws.
+        ``kiln_pixel_ratio`` (Material.position) is ``target``'s: 1 in an Fbo.
+        """
+        if state is None:
+            return
+        active, active_samplers = state.program.active[kind]
+        given = kwargs["uniforms"]
+        given.setdefault("kiln_pixel_ratio", self._projection(target)[1])
+        kwargs["uniforms"] = {name: given.get(name) for name in active}
+        samplers = []
+        for i, (name, slot) in enumerate(zip(state.program.samplers, state.slots, strict=True)):
+            if name not in active_samplers:
+                continue  # unused by this kind's compiled program
+            sampler = {"type": "sampler", "binding": MATERIAL_SAMPLER_BINDING + i}
+            if slot is None:
+                sampler["image"] = self._blank
+            else:
+                sampler.update(image=slot.image, **slot.sampler)
+            samplers.append(sampler)
+        kwargs["resources"] = kwargs.get("resources", []) + samplers
+
+    # --- end materials -------------------------------------------------------------
+
+    def _build_opaque(self, blend, target, texture, shader, template):
+        if template is None:
+            return self.ctx.pipeline(
+                vertex_shader=_FULLSCREEN_VERT,
+                fragment_shader=_OPAQUE_ALPHA_FRAG,
+                # rgb = dst, alpha = 1: the fragment's alpha replaces the target's.
+                blend={
+                    "enable": True,
+                    "src_color": "zero",
+                    "dst_color": "one",
+                    "op_color": "add",
+                    "src_alpha": "one",
+                    "dst_alpha": "zero",
+                    "op_alpha": "add",
+                },
+                topology="triangles",
+                vertex_count=3,
+                **self._template_settings(),
+            )
+        settings = self._target_settings(BlendMode.DISABLED, target)
+        return self.ctx.pipeline(
+            template=template, framebuffer=settings["framebuffer"], viewport=settings["viewport"]
         )
 
     def _sdf_len(self) -> int:
@@ -490,30 +1721,101 @@ class Renderer2D:
         self.instances.frombytes(memoryview(block).cast("B"))
 
     def _discard_batches(self) -> None:
+        """Empties the frame's batches and resets the upload watermark (a new frame)."""
         del self.instances[:]
-        self.mesh_blocks.clear()
-        self._mesh_count = 0
-        self.segments.clear()
-        self.open_batch = None
+        self._records_uploaded = 0
+        self._mesh_count = self._mesh_uploaded = 0
+        self._discard_pending()
 
-    def open_segment(self, batch: int) -> None:
-        """Starts a draw segment for ``batch`` in the current blend mode.
+    def _discard_pending(self) -> None:
+        """Drops the draws not rendered yet, keeping the records already uploaded."""
+        del self.instances[self._records_uploaded * FLOATS_PER_INSTANCE :]
+        self.mesh_blocks.clear()
+        self._mesh_count = self._mesh_uploaded
+        self._segments_done()
+
+    def _segments_done(self) -> None:
+        self.segments.clear()
+        self.vbo_draws.clear()
+        self._used.clear()
+        self.open_batch = None
+        self.open_texture = None
+
+    def open_segment(
+        self, batch: int, texture=None, vbo=None, mode: int = 0, indexed: bool = False
+    ) -> None:
+        """Starts a draw segment for ``batch`` with the current blend mode, target and shader.
 
         A segment that received no draws is dropped, and when the segment
-        before it has the same batch and blend mode it is reopened instead, so
-        toggling a mode back and forth without drawing costs no extra draw.
+        before it has the same key it is reopened instead, so toggling a mode
+        back and forth without drawing costs no extra draw.
 
         Args:
-            batch: The batch the next draws append to (``SDF`` or ``MESH``).
+            batch: The batch the next draws append to (``SDF``, ``MESH`` or ``TEX``).
+            texture: The Texture the next TEX, TMESH or VBO draws sample, or
+                None. The segment keeps its ``TextureSlot``.
+            vbo: The Vbo the next VBO draws read (with ``mode``, a PrimitiveMode
+                value, and ``indexed``); None for other batches.
+
+        Raises:
+            ValueError: ``texture``, or a texture the current shader samples,
+                is the texture of the Fbo being drawn into (a feedback loop).
         """
+        target = self.current_target
+        if target is not None and texture is not None and texture._slot is target._slot:
+            raise ValueError(
+                "Can't draw an Fbo's texture into the same Fbo (a feedback loop): draw into a "
+                "second Fbo and swap them each step (ping-pong)"
+            )
+        shader = self.current_shader
+        if shader is not None and shader._raw != (batch == RAW):
+            raise RuntimeError(
+                "A raw shader (Shader.load) draws Vbos and Meshes only: draw shapes, text and "
+                "images with a material (load_material), or after the raw shader's end()"
+            )
+        if target is not None and shader is not None and shader._samples(target._slot):
+            raise ValueError(
+                "Can't sample an Fbo's texture in a shader while drawing into that Fbo "
+                "(a feedback loop): draw into a second Fbo and swap them each step (ping-pong)"
+            )
         segments = self.segments
         if segments:
             self._close_segment()
             if segments[-1][3] == 0:
                 segments.pop()
+        self.open_texture = texture
         blend = self.style.blend_mode
-        if not (segments and segments[-1][0] == batch and segments[-1][1] == blend):
-            segments.append([batch, blend, self._batch_len[batch](), 0])
+        used = self._used
+        if texture is not None:
+            used.add(texture)
+            texture = texture._slot
+        if vbo is not None:
+            used.add(vbo)
+            storage = vbo._storage
+            texture = VboBinding(storage, texture, mode, indexed)
+            # What this frame's draws read (the generations, see "Vbo batch").
+            if storage.read_serial != self.frame_serial:
+                storage.read_serial = self.frame_serial
+                storage.read_gens = {texture.gens}
+            else:
+                storage.read_gens.add(texture.gens)
+        if target is not None:
+            used.add(target)
+            target = target._slot  # the Fbo's image owns the pipelines that draw into it
+        if shader is not None:
+            used.add(shader)
+            # The snapshot of its uniforms and textures (Materials, item 4).
+            shader = shader._segment_state(used)
+        last = segments[-1] if segments else None
+        if not (
+            last
+            and last[0] == batch
+            and last[1] == blend
+            and last[4] is target
+            and last[5] == texture
+            and last[6] is shader
+        ):
+            segments.append([batch, blend, self._batch_len[batch](), 0, target, texture, shader])
         self.open_batch = batch
 
     def _close_segment(self) -> None:
@@ -546,11 +1848,14 @@ class Renderer2D:
         """Sets the background colour and clears the target to it.
 
         Like ofBackground, this erases everything drawn so far this frame.
+        Inside an Fbo it clears the Fbo, and the window's background colour
+        is left alone (where ofBackground would change it).
 
         Args:
             color: The colour as four floats in [0, 1].
         """
-        self.bg_color = color
+        if self.current_target is None:
+            self.bg_color = color
         self.clear(color)
 
     def set_background_color(self, color: tuple[float, float, float, float]) -> None:
@@ -565,34 +1870,199 @@ class Renderer2D:
         """Clears the target to ``color``, alpha included, erasing this frame's draws so far.
 
         Like ``set_background`` but leaves the background colour alone.
+        Inside an Fbo it clears the Fbo, in order with the draws around it,
+        to the colour premultiplied by its alpha, as the Fbo stores colour.
 
         Args:
             color: The colour as four floats in [0, 1].
         """
-        self._clear_color = color
-        self._clear_pending = True
-        self._discard_batches()
+        target = self.current_target
+        if target is None and not any(seg[4] is not None for seg in self.segments):
+            self._clear_color = color
+            self._clear_pending = True
+            self._discard_pending()
+            return
+        # An ordered clear: draws into Fbos made before it must still render.
+        segments = self.segments
+        if segments:
+            self._close_segment()
+            if segments[-1][3] == 0:
+                segments.pop()
+        if target is not None:
+            self._used.add(target)
+            target = target._slot
+            # An Fbo holds premultiplied colour, as blending stores it.
+            r, g, b, a = color
+            color = (r * a, g * a, b * a, a)
+        segments.append([CLEAR, tuple(color), 0, 1, target, None, None])
+        self.open_batch = None
+        self.open_texture = None
 
     def clear_alpha(self) -> None:
-        """Makes every pixel of the target opaque, keeping its colour.
+        """Makes every pixel of the target (or the current Fbo) opaque, keeping its colour.
 
         Draws made so far this frame are flushed first, so they are kept.
         """
-        # Mid-frame flush: unpopped pushes are normal here, so don't warn about them.
+        self.flush()
+        target = self.current_target
+        self.pipelines.get(_OPAQUE, None, None if target is None else target._slot)[0].render()
+        self.draw_calls += 1
+
+    def flush(self) -> None:
+        """Renders this frame's draws so far into the target, mid-frame."""
+        # Unpopped pushes and begun Fbos are normal mid-frame: don't warn or end them.
         warned = self._warned_unbalanced
         self._warned_unbalanced = True
+        self._flushing = True
         try:
             self.end_frame()
         finally:
             self._warned_unbalanced = warned
-        self._alpha_pipeline.render()
+            self._flushing = False
+
+    def flush_if_used(self, owner) -> None:
+        """Renders this frame's draws so far if any of them uses ``owner``.
+
+        Call it before changing or freeing a Texture (later an Fbo or Shader),
+        so draws already made keep what they drew, as in oF's immediate mode.
+        It is a set lookup, so calling it often is cheap.
+
+        Args:
+            owner: A Texture (or, later, an Fbo or Shader).
+        """
+        if owner in self._used:
+            self.flush()
+
+    def release_owner(self, owner) -> None:
+        """Releases the cached pipelines of a Texture (later an Fbo or Shader) being released.
+
+        Draws of ``owner`` already made this frame are rendered first, so
+        releasing it right after drawing it keeps the drawing, as in oF.
+
+        Args:
+            owner: The object being released, with a ``_key``.
+        """
+        self.flush_if_used(owner)
+        self.pipelines.release_owner(owner)
+
+    # --- Fbo targets (item 3) -------------------------------------------------------
+
+    def begin_target(self, fbo) -> None:
+        """Redirects drawing into ``fbo`` until ``end_target(fbo)``; calls nest.
+
+        The matrix is reset to identity (with an empty matrix stack) and the
+        style is saved, so ``end_target`` brings back the state from before.
+
+        Args:
+            fbo: An allocated Fbo of this renderer.
+        """
+        self.target_stack.append(
+            (fbo, self.current_target, self.matrix, self.matrix_stack, self.style.copy())
+        )
+        self.current_target = fbo
+        self.matrix = IDENTITY
+        self.matrix_stack = []
+        self.open_batch = None
+
+    def end_target(self, fbo) -> None:
+        """Ends ``begin_target(fbo)``: restores the previous target, matrix and style.
+
+        Args:
+            fbo: The Fbo being drawn into.
+
+        Raises:
+            RuntimeError: ``fbo`` is not the Fbo being drawn into.
+        """
+        stack = self.target_stack
+        if not stack or stack[-1][0] is not fbo:
+            raise RuntimeError(
+                "Fbo.end() must end the Fbo begun last: end the Fbos in the reverse order "
+                "of their begin()"
+                if stack
+                else "Fbo.end() without a matching begin()"
+            )
+        if self.matrix_stack:
+            warnings.warn(
+                f"Fbo.end(): {len(self.matrix_stack)} push_matrix calls made inside the Fbo "
+                "were not popped; they are dropped",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+        self._pop_targets(1)
+
+    def unwind_target(self, fbo) -> None:
+        """Ends ``fbo`` and every Fbo begun inside it, quietly (``with fbo:`` exiting on an error).
+
+        Does nothing if ``fbo`` is not being drawn into.
+
+        Args:
+            fbo: An Fbo on the target stack.
+        """
+        stack = self.target_stack
+        for i in range(len(stack) - 1, -1, -1):
+            if stack[i][0] is fbo:
+                self._pop_targets(len(stack) - i)
+                return
+
+    def _pop_targets(self, n: int) -> None:
+        """Ends the ``n`` Fbos begun last, restoring the target, matrix and style from before."""
+        stack = self.target_stack
+        entry = stack[-n]
+        del stack[-n:]
+        _, self.current_target, self.matrix, self.matrix_stack, style = entry
+        self.open_batch = None
+        self.restore_style(style)
+
+    def _end_unended_targets(self) -> None:
+        """Ends the Fbos still begun at the frame's end, so events and update draw to the window."""
+        if not self._warned_unended_fbo:
+            self._warned_unended_fbo = True
+            self._warn_at_draw(
+                f"Frame {_state.frame_num} ended with {len(self.target_stack)} unended "
+                "Fbo.begin calls; Kiln ended them. Every begin needs an end in the same "
+                "frame. (Warned once.)"
+            )
+        self._pop_targets(len(self.target_stack))
+
+    def _flush_target_draws(self) -> None:
+        """Renders the draws made before the frame (in setup or update), so they are kept.
+
+        Window draws included: with the automatic background off they stay on
+        screen, whether or not Fbo draws are pending too; with it on, the
+        frame's clear covers them, as it would in oF.
+        """
+        if self.segments:
+            self.flush()
+
+    # ---------------------------------------------------------------------------
 
     def begin_frame(self) -> None:
-        """Starts a frame: resets the transform and batches, schedules the automatic clear."""
+        """Starts a frame: resets the transform and batches, schedules the automatic clear.
+
+        Draws made before the frame (in ``setup`` or ``update``), into Fbos or
+        the window, are rendered first, so they are kept (see
+        ``_flush_target_draws``).
+        """
+        self._flush_target_draws()
+        if self.target_stack:  # an Fbo begun in update (end_frame ends those left begun)
+            self.target_stack.clear()
+            self.current_target = None
+        self.textures.drain()
+        self.vbos.drain()
+        self.pipelines.drain()
+        if self.current_shader is not None:
+            self._warn_at_draw(
+                "A frame ended between Shader.begin() and Shader.end(); "
+                "the shader was ended for you."
+            )
+            self.current_shader = None
         self._shrink_if_oversized()
+        self.draw_calls = 0
         self.matrix = IDENTITY
         self.matrix_stack.clear()
         self.style_stack.clear()
+        # A texture binding lasts to the end of the frame, like the transform.
+        self.bound_texture = None
         self._discard_batches()
         if self.background_auto:
             # As in oF, the frame's colour is fixed now; a later
@@ -603,10 +2073,15 @@ class Renderer2D:
     def end_frame(self) -> None:
         """Flushes the frame into the target: the clear, then each segment in order.
 
-        Each batch is uploaded once; each segment is then one draw over its
-        range of the batch (``u_base`` and ``instance_count`` for SDF records,
-        ``first_vertex`` and ``vertex_count`` for mesh vertices).
-        Warns once if the frame left a push_matrix or push_style unpopped.
+        Each batch is uploaded once (from the watermark, after a mid-frame
+        flush); each segment is then one draw over its range of the batch
+        (``kiln_base`` and ``instance_count`` for SDF and TEX records,
+        ``first_vertex`` and ``vertex_count`` for mesh vertices), with the
+        pipeline the cache keeps for the segment's key.
+        Warns once if the frame left a push_matrix or push_style unpopped. At
+        the real end of a frame (not a ``flush``), an Fbo left begun is ended,
+        after the draws, with a warning once, so the next frame's events and
+        ``update`` draw to the window.
         """
         if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
             self._warned_unbalanced = True
@@ -615,6 +2090,15 @@ class Renderer2D:
                 f"push_matrix and {len(self.style_stack)} unpopped push_style calls; every "
                 "push needs a pop in the same frame. (Warned once.)"
             )
+        self._render_segments()
+        if not self._flushing:
+            # The next frame's draws, from its update on, read generations afresh.
+            self.frame_serial += 1
+            if self.target_stack:
+                self._end_unended_targets()
+
+    def _render_segments(self) -> None:
+        """The frame's pending clear, then each segment in order (see ``end_frame``)."""
         if self._clear_pending:
             color = self._clear_color
             self.target.clear_value = self.bg_color if color is None else color
@@ -626,20 +2110,61 @@ class Renderer2D:
         self._close_segment()
         self._upload_records()
         self._upload_mesh()
-        for batch, blend, first, count in self.segments:
+        get = self.pipelines.get
+        draws = 0
+        for batch, blend, first, count, target, texture, shader in self.segments:
+            if batch == CLEAR:  # an ordered clear (Fbo item 3); blend holds the colour
+                image = self.target if target is None else target.image
+                image.clear_value = blend
+                image.clear()
+                continue
             if count == 0:
                 continue
-            if batch == SDF:
-                pipeline, base = self._sdf_pipelines[blend]
-                base[0] = first
-                pipeline.instance_count = count
-                pipeline.render()
-            elif batch == MESH:
-                pipeline = self._mesh_pipelines[blend]
+            pipeline, base = get(batch, blend, target, texture, shader)
+            if shader is not None:
+                shader.apply(pipeline)  # the segment's uniform values (Materials, item 4)
+            if batch == VBO or batch == RAW:
+                uniforms = pipeline.uniforms
+                names = _VBO_UNIFORMS if batch == VBO else _RAW_DRAW_UNIFORMS
+                views = [(i, uniforms[n].cast("f")) for i, n in enumerate(names) if n in uniforms]
+                if batch == RAW:
+                    values = self._raw_target_values(target)
+                    for name, value in zip(
+                        ("projectionMatrix", "resolution", "pixelRatio"), values, strict=True
+                    ):
+                        if name in shader.program.filled and name not in shader.values:
+                            uniforms[name].cast("f")[:] = value
+                    if "textureMatrix" in uniforms:
+                        uniforms["textureMatrix"].cast("f")[:] = _IDENTITY_4
+                k = len(names)
+                for draw in self.vbo_draws[first : first + count]:
+                    for i, view in views:
+                        view[:] = draw[i]
+                    pipeline.first_vertex = draw[k]
+                    pipeline.vertex_count = draw[k + 1]
+                    if batch == RAW:
+                        pipeline.instance_count = draw[k + 2]
+                    pipeline.render()
+                draws += count
+                continue
+            if batch == MESH or batch == TMESH:
                 pipeline.first_vertex = first
                 pipeline.vertex_count = count
-                pipeline.render()
-        self._discard_batches()
+            else:
+                base[0] = first
+                pipeline.instance_count = count
+                if batch == TEX:  # the slot's current pixels (see "Textured quads")
+                    uniforms = pipeline.uniforms
+                    view = uniforms.get("kiln_premultiplied")  # a material may not use it
+                    if view is not None:
+                        view.cast("i")[0] = texture.premultiplied
+                    view = uniforms.get("kiln_bottom_up")
+                    if view is not None:
+                        view.cast("i")[0] = texture.bottom_up
+            pipeline.render()
+            draws += 1
+        self.draw_calls += draws
+        self._segments_done()
 
     @staticmethod
     def _warn_at_draw(message: str) -> None:
@@ -653,21 +2178,26 @@ class Renderer2D:
             )
 
     def _upload_records(self) -> None:
-        count = self._sdf_len()
-        if count == 0:
+        """Uploads the records added since the watermark, at their own rows."""
+        start, end = self._records_uploaded, self._sdf_len()
+        if end <= start:
             return
-        rows, rest = divmod(count, RECORDS_PER_ROW)
-        self._reserve_rows(rows + (rest > 0))
+        self._reserve_rows(-(-end // RECORDS_PER_ROW))
+        write = self._records.write
         with memoryview(self.instances) as view:
-            if rows:
-                with view[: rows * _FLOATS_PER_ROW] as chunk:
-                    self._records.write(chunk, size=(_TEXELS_PER_ROW, rows), offset=(0, 0))
-            if rest:
-                start = rows * _FLOATS_PER_ROW
-                with view[start : start + rest * FLOATS_PER_INSTANCE] as chunk:
-                    self._records.write(
-                        chunk, size=(rest * _TEXELS_PER_RECORD, 1), offset=(0, rows)
-                    )
+            i = start
+            while i < end:
+                row, col = divmod(i, RECORDS_PER_ROW)
+                if col == 0 and end - i >= RECORDS_PER_ROW:  # whole rows in one write
+                    rows = (end - i) // RECORDS_PER_ROW
+                    n, size = rows * RECORDS_PER_ROW, (_TEXELS_PER_ROW, rows)
+                else:  # the rest of one row
+                    n = min(end - i, RECORDS_PER_ROW - col)
+                    size = (n * _TEXELS_PER_RECORD, 1)
+                with view[i * FLOATS_PER_INSTANCE : (i + n) * FLOATS_PER_INSTANCE] as chunk:
+                    write(chunk, size=size, offset=(col * _TEXELS_PER_RECORD, row))
+                i += n
+        self._records_uploaded = end
 
     def _reserve_rows(self, rows: int) -> None:
         height = self._records.size[1]
@@ -675,9 +2205,11 @@ class Renderer2D:
             return
         while height < rows:
             height *= 2
+        # The SDF and TEX pipelines sample the records image. Records already
+        # uploaded this frame have been drawn, so the new image needs none of them.
+        self.pipelines.release_where(lambda key: key[0] in (SDF, TEX))
         self.ctx.release(self._records)
         self._records = self.ctx.image((_TEXELS_PER_ROW, height), "rgba32float")
-        self._build_pipelines()
 
     # --- Mesh batch ------------------------------------------------------------
 
@@ -707,44 +2239,124 @@ class Renderer2D:
     def _mesh_len(self) -> int:
         return self._mesh_count
 
-    def _build_mesh_pipelines(self) -> None:
-        for pipeline in self._mesh_pipelines.values():
-            self.ctx.release(pipeline)
-        viewport = (0, 0, *self.pixel_size)
-        base = self.ctx.pipeline(
-            vertex_shader=self._mesh_vert,
-            fragment_shader=self._mesh_frag,
-            uniforms={"u_size": self.size, "u_blend_disabled": 0},
-            blend=_BLEND[BlendMode.ALPHA],
-            framebuffer=[self.target],
-            viewport=viewport,
-            vertex_buffers=zengl.bind(self._mesh_buffer, "2f 1f 1f 4f", 0, 1, 2, 3),
-            topology="triangles",
+    def _vbo_len(self) -> int:
+        return len(self.vbo_draws)
+
+    def push_vbo(
+        self,
+        vbo,
+        texture,
+        mode: int,
+        indexed: bool,
+        first: int,
+        count: int,
+        instances: int = 1,
+    ) -> None:
+        """Appends one draw of ``vbo``'s buffers, with the current matrix, colour and texture.
+
+        Args:
+            vbo: The Vbo, with its buffers filled.
+            texture: The Texture to sample (already checked usable), or None.
+            mode: The PrimitiveMode value.
+            indexed: Draw ``count`` indices from ``first`` rather than vertices.
+            first: The first vertex (or index).
+            count: How many vertices (or indices).
+            instances: How many instances, under a raw program (Kiln's own
+                Vbo drawing draws one).
+        """
+        shader = self.current_shader
+        if shader is not None and shader._raw:
+            self._push_raw(vbo, texture, mode, indexed, first, count, instances)
+            return
+        self.open_segment(VBO, texture, vbo, mode, indexed)
+        m00, m01, m10, m11, tx, ty = self.matrix
+        if texture is None:
+            uv = (0.0, 0.0, 0.0, 0.0)
+            tex = (1.0, 1.0, 0.0)
+        else:
+            u0, v0, u1, v1 = texture._uv
+            slot = texture._slot
+            uv = (u1 - u0, v1 - v0, u0, v0)
+            tex = (*texture._uv_max, slot.premultiplied + 2.0 * slot.bottom_up)
+        target = self.current_target
+        point = (
+            self.style.line_width * self._projection(None if target is None else target._slot)[1]
         )
-        self._mesh_pipelines = {BlendMode.ALPHA: base}
-        for mode, blend in _BLEND.items():
-            if mode != BlendMode.ALPHA:
-                self._mesh_pipelines[mode] = self.ctx.pipeline(
-                    template=base,
-                    uniforms={"u_size": self.size, "u_blend_disabled": int(blend is None)},
-                    blend=blend,
-                    framebuffer=[self.target],
-                    viewport=viewport,
-                )
+        self.vbo_draws.append(
+            (
+                array("f", (m00, m01, m10, m11)),
+                array(
+                    "f",
+                    (
+                        tx,
+                        ty,
+                        float(vbo.has_colors()),
+                        float(texture is not None and vbo.has_tex_coords()),
+                    ),
+                ),
+                array("f", self.style._rgba),
+                array("f", uv),
+                array("f", (*tex, point)),
+                first,
+                count,
+            )
+        )
+
+    def _push_raw(
+        self, vbo, texture, mode: int, indexed: bool, first: int, count: int, instances: int
+    ) -> None:
+        """Appends one draw of ``vbo`` under the current raw program (see "Raw programs")."""
+        if texture is not None and not self._warned_raw_bind:
+            self._warned_raw_bind = True
+            self._warn_at_draw(
+                "A texture bound with Texture.bind() doesn't reach a raw shader (Shader.load); "
+                "give it to the shader with set_uniform_texture() (or shader['name'] = "
+                "texture). (Warned once.)"
+            )
+        self._raw_defaults_for(instances, vbo._storage, self.current_shader._program)
+        self.open_segment(RAW, None, vbo, mode, indexed)
+        m00, m01, m10, m11, tx, ty = self.matrix
+        target = self.current_target
+        w, h = self._projection(None if target is None else target._slot)[0]
+        sx, sy = 2.0 / w, -2.0 / h
+        self.vbo_draws.append(
+            (
+                # Column-major: the projection (y down, z -> 0) times the 2D transform.
+                array(
+                    "f",
+                    (sx * m00, sy * m10, 0.0, 0.0, sx * m01, sy * m11, 0.0, 0.0)
+                    + (0.0, 0.0, 0.0, 0.0, sx * tx - 1.0, sy * ty + 1.0, 0.0, 1.0),
+                ),
+                array(
+                    "f",
+                    (m00, m10, 0.0, 0.0, m01, m11, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 0.0, 1.0),
+                ),
+                array("f", self.style._rgba),
+                first,
+                count,
+                instances,
+            )
+        )
 
     def _upload_mesh(self) -> None:
+        """Uploads the vertices added since the watermark, at their own offset."""
         blocks = self.mesh_blocks
         if not blocks:
             return
         data = blocks[0] if len(blocks) == 1 else np.concatenate(blocks)
-        if data.nbytes > self._mesh_buffer.size:
+        vertex_bytes = FLOATS_PER_MESH_VERTEX * 4
+        end = self._mesh_count * vertex_bytes
+        if end > self._mesh_buffer.size:
             size = self._mesh_buffer.size
-            while size < data.nbytes:
+            while size < end:
                 size *= 2
+            # Vertices already uploaded this frame have been drawn: none to copy.
+            self.pipelines.release_where(lambda key: key[0] in (MESH, TMESH))
             self.ctx.release(self._mesh_buffer)
             self._mesh_buffer = self.ctx.buffer(size=size)
-            self._build_mesh_pipelines()
-        self._mesh_buffer.write(data)
+        self._mesh_buffer.write(data, offset=self._mesh_uploaded * vertex_bytes)
+        self._mesh_uploaded = self._mesh_count
+        blocks.clear()
 
     # ---------------------------------------------------------------------------
 
@@ -763,6 +2375,49 @@ class Renderer2D:
                 crop=(0, 0, *self.pixel_size),
                 filter=framebuffer_size != self.pixel_size,
             )
+
+    def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
+        """Returns a rectangle of the current target drawn so far: the window, or the Fbo begun.
+
+        Draws made so far are rendered first. The rectangle is in drawing
+        units: window points, or the Fbo's pixels inside ``Fbo.begin``. It is
+        clipped to the target and rounded to whole pixels, so from the window
+        the result has about ``w * pixel_ratio`` by ``h * pixel_ratio`` pixels.
+
+        Args:
+            x: Left edge.
+            y: Top edge.
+            w: Width.
+            h: Height.
+
+        Returns:
+            An (h, w, 4) RGBA array in pixels, top row first: uint8, or float32
+            from a float Fbo. From an 8-bit Fbo the colour is straight alpha,
+            as ``Fbo.read_to_pixels`` returns it; from a float Fbo it is the
+            stored, premultiplied value.
+
+        Raises:
+            ValueError: The rectangle is empty or outside the target.
+        """
+        self.flush()
+        fbo = self.current_target
+        if fbo is None:
+            image, (pw, ph), where = self.target, self.pixel_size, "window"
+            kx, ky = pw / self.size[0], ph / self.size[1]
+        else:
+            # An Fbo: one unit is one pixel, and the rows are stored bottom first too.
+            image, pw, ph, where = fbo._slot.image, fbo.width, fbo.height, "Fbo"
+            kx = ky = 1.0
+        x0, y0 = max(round(x * kx), 0), max(round(y * ky), 0)
+        x1, y1 = min(round((x + w) * kx), pw), min(round((y + h) * ky), ph)
+        if x1 <= x0 or y1 <= y0:
+            raise ValueError(f"the region ({x}, {y}, {w}, {h}) is empty or outside the {where}")
+        data = image.read(size=(x1 - x0, y1 - y0), offset=(x0, ph - y1))
+        dtype = np.float32 if image.format.endswith("float") else np.uint8
+        pixels = np.frombuffer(data, dtype=dtype).reshape(y1 - y0, x1 - x0, 4)[::-1]
+        if fbo is not None and dtype is np.uint8:
+            return unpremultiply_rgba8(pixels)  # as Fbo.read_to_pixels: straight alpha
+        return pixels.copy()
 
     def read_pixels(self) -> np.ndarray:
         """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.

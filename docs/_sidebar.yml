@@ -148,5 +148,32 @@ website:
       - reference/set_poly_mode.qmd
       - reference/PolyWindingMode.qmd
       section: Custom shapes
+    - contents:
+      - reference/Image.qmd
+      - reference/Texture.qmd
+      - reference/TextureFormat.qmd
+      - reference/TextureFilter.qmd
+      - reference/TextureWrap.qmd
+      - reference/save_screen.qmd
+      section: Images and textures
+    - contents:
+      - reference/Fbo.qmd
+      section: Fbo
+    - contents:
+      - reference/Mesh.qmd
+      - reference/PrimitiveMode.qmd
+      - reference/Vbo.qmd
+      - reference/BufferUsage.qmd
+      section: Mesh and Vbo
+    - contents:
+      - reference/Vbo.set_attribute.qmd
+      - reference/Vbo.draw_instanced.qmd
+      - reference/Vbo.draw_elements_instanced.qmd
+      - reference/Vbo.get_num_instances.qmd
+      section: Instancing
+    - contents:
+      - reference/Shader.qmd
+      - reference/ShaderError.qmd
+      section: Shader
     id: reference
   - id: dummy-sidebar

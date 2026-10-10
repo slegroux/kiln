@@ -2,6 +2,8 @@ project:
   type: website
   resources:
     - assets/brand/*.svg
+    - media/*.jpg
+    - tutorials/media/*.jpg
   output-dir: _site
 
 metadata-files:
@@ -36,6 +38,20 @@ website:
             href: tutorials/transforms.qmd
           - text: Custom shapes
             href: tutorials/custom-shapes.qmd
+          - text: Images
+            href: tutorials/images.qmd
+          - text: Pixels and screen
+            href: tutorials/pixels.qmd
+          - text: Offscreen drawing
+            href: tutorials/offscreen.qmd
+          - text: Meshes
+            href: tutorials/meshes.qmd
+          - text: Shaders
+            href: tutorials/shaders.qmd
+          - text: GPGPU particles
+            href: tutorials/gpgpu.qmd
+          - text: Instancing
+            href: tutorials/instancing.qmd
           - text: Blending and trails
             href: tutorials/blending.qmd
           - text: Noise and randomness
@@ -67,6 +83,7 @@ format:
     code-copy: true
     code-overflow: wrap
     toc: true
+    include-after-body: assets/lazy-video.html
 
 execute:
   freeze: auto
@@ -246,3 +263,35 @@ quartodoc:
         - draw_curve
         - set_poly_mode
         - PolyWindingMode
+    - title: Images and textures
+      desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
+      contents:
+        - Image
+        - Texture
+        - TextureFormat
+        - TextureFilter
+        - TextureWrap
+        - save_screen
+    - title: Fbo
+      desc: Drawing offscreen into an Fbo and reusing it as a texture.
+      contents:
+        - Fbo
+    - title: Mesh and Vbo
+      desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU.
+      contents:
+        - Mesh
+        - PrimitiveMode
+        - Vbo
+        - BufferUsage
+    - title: Instancing
+      desc: One shape drawn many times in one call, each copy with its own attributes.
+      contents:
+        - Vbo.set_attribute
+        - Vbo.draw_instanced
+        - Vbo.draw_elements_instanced
+        - Vbo.get_num_instances
+    - title: Shader
+      desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
+      contents:
+        - Shader
+        - ShaderError
