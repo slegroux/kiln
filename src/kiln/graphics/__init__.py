@@ -77,7 +77,9 @@ def background(
 
     Like oF, it erases everything drawn so far this frame, and the colour is
     reused for the automatic clear at the start of every frame. Channel values
-    are not clamped; the 8-bit target clamps them to 0-255.
+    are not clamped; the 8-bit target clamps them to 0-255. Inside an Fbo
+    (``fbo.begin()`` or ``with fbo:``) it clears the Fbo instead, in order
+    with the draws around it, and leaves the window's background colour alone.
 
     Args:
         r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted, or
@@ -211,7 +213,8 @@ def clear(
     ``clear(gray)`` clears to a *transparent* gray (alpha 0) unless an alpha
     is given (``clear(gray, alpha)`` or ``clear(gray, a=alpha)``), while
     ``clear(r, g, b)`` and ``clear(color)`` use alpha 255 unless given.
-    Channel values are not clamped.
+    Channel values are not clamped. Inside an Fbo it clears the Fbo, in
+    order with the draws around it.
 
     Args:
         r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted, or
@@ -234,7 +237,7 @@ def clear_alpha() -> None:
     """Makes the whole screen opaque, keeping its colours. Equivalent to ofClearAlpha.
 
     Useful after drawing with ``BlendMode.DISABLED`` or ``clear(gray)``, which
-    leave alpha below 255.
+    leave alpha below 255. Inside an Fbo it makes the Fbo opaque.
     """
     _state.renderer.clear_alpha()
 

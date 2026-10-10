@@ -84,6 +84,7 @@ from kiln.graphics import (
     vertex,
     vertices,
 )
+from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.texture import Texture, TextureFormat
@@ -131,6 +132,7 @@ __all__ = [
     "BlendMode",
     "Color",
     "DragInfo",
+    "Fbo",
     "Image",
     "Key",
     "KeyEvent",
