@@ -616,3 +616,51 @@ def test_the_limiter_settings_clamp():
             limiter.ceiling = float("nan")
     finally:
         limiter.ceiling, limiter.release = -1.0, 0.1
+
+
+# --- on the device --------------------------------------------------------------------
+
+
+@pytest.mark.audio
+@pytest.mark.slow
+def test_no_lost_buffers_with_a_reverb_and_a_delay_on_the_master(monkeypatch, master):
+    """10 s on the device, silent, with a chord, a reverb and a ping-pong delay on the master,
+    under 12 ms of busy Python per 60 fps frame; buffers counted against the stream clock."""
+    import time
+
+    from kiln.sound._shared import H_CALLS, H_SR, H_T0, H_TLAST
+
+    monkeypatch.delenv("KILN_AUDIO", raising=False)
+    kiln.set_sound_volume(0.0)
+    try:
+        kiln.SoundStream().setup(sample_rate=48000, buffer_size=256)
+        master.fx = [kiln.Reverb(size=0.9, decay=4.0), kiln.Delay(ping_pong=True)]
+        synths = [kiln.Synth() for _ in range(3)]
+        for synth, f in zip(synths, (220.0, 277.18, 329.63), strict=True):
+            synth.fx = [kiln.Chorus()]
+            synth.note_on(f)
+        time.sleep(0.2)
+        block = _shared.block
+        start = time.perf_counter()
+        frame = 0
+        while (t := time.perf_counter() - start) < 10.0:
+            end = time.perf_counter() + 0.012
+            while time.perf_counter() < end:
+                sum(i * 0.5 for i in range(2000))
+            master.fx[0].mix = 0.2 + 0.1 * np.sin(t)  # an effect parameter, every frame
+            frame += 1
+            time.sleep(max(0.0, frame / 60 - (time.perf_counter() - start)))
+        time.sleep(0.05)
+        calls = block[H_CALLS]
+        span = block[H_TLAST] - block[H_T0]
+        expected = span * block[H_SR] / 256 + 1
+        print(
+            f"\nwith Reverb + Delay on the master and 3 Chorus synths: {calls:.0f} buffers"
+            f" rendered, {expected:.1f} expected ({span:.2f} s), lost {expected - calls:.1f}"
+        )
+        assert span > 10.0 and abs(expected - calls) < 1.0
+        for synth in synths:
+            synth.note_off()
+    finally:
+        kiln.SoundStream().close()
+        kiln.set_sound_volume(1.0)
