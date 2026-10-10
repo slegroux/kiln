@@ -300,6 +300,117 @@ def test_textured_mesh_matches_image_draw_at_one_to_one(tmp_path):
     assert np.abs(a - b).max() <= 2
 
 
+def quadrants():
+    """A 4x4 texture: red, green on top; blue, yellow below."""
+    pixels = np.zeros((4, 4, 4), np.uint8)
+    pixels[..., 3] = 255
+    pixels[:2, :2] = (255, 0, 0, 255)
+    pixels[:2, 2:] = (0, 255, 0, 255)
+    pixels[2:, :2] = (0, 0, 255, 255)
+    pixels[2:, 2:] = (255, 255, 0, 255)
+    return pixels
+
+
+def quadrant_texture(app, wrap=None, mipmaps=False):
+    app.texture = kiln.Texture()
+    app.texture.set_texture_min_mag_filter("nearest")
+    if wrap:
+        app.texture.set_texture_wrap(wrap)
+    if mipmaps:
+        app.texture.enable_mipmaps()
+        app.texture.set_texture_min_mag_filter("nearest")
+    app.texture.load_data(quadrants())
+
+
+def uv_quad(x0, x1, u_max, y0=0, y1=64):
+    return kiln.Mesh(
+        vertices=[(x0, y0), (x1, y0), (x1, y1), (x0, y1)],
+        tex_coords=[(0, 0), (u_max, 0), (u_max, u_max), (0, u_max)],
+        indices=[0, 1, 2, 0, 2, 3],
+    )
+
+
+def sample(px, x, y):
+    return tuple(int(v) for v in px[y, x, :3])
+
+
+RED, GREEN, BLUE, YELLOW = (255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)
+
+
+def draw_bound_quad(u_max):
+    def draw(app):
+        with app.texture:
+            uv_quad(0, 64, u_max).draw()
+
+    return draw
+
+
+def test_repeat_on_a_mesh_tiles_the_texture():
+    px = render(draw_bound_quad(2), lambda a: quadrant_texture(a, "repeat"))
+    assert [sample(px, x, y) for y in (8, 24, 40, 56) for x in (8, 24, 40, 56)] == [
+        RED, GREEN, RED, GREEN,
+        BLUE, YELLOW, BLUE, YELLOW,
+        RED, GREEN, RED, GREEN,
+        BLUE, YELLOW, BLUE, YELLOW,
+    ]  # fmt: skip
+
+
+def test_mirrored_repeat_on_a_mesh_flips_the_second_tile():
+    px = render(draw_bound_quad(2), lambda a: quadrant_texture(a, "mirrored_repeat"))
+    assert [sample(px, x, y) for y in (8, 24, 40, 56) for x in (8, 24, 40, 56)] == [
+        RED, GREEN, GREEN, RED,
+        BLUE, YELLOW, YELLOW, BLUE,
+        BLUE, YELLOW, YELLOW, BLUE,
+        RED, GREEN, GREEN, RED,
+    ]  # fmt: skip
+
+
+def test_a_mipmapped_texture_on_a_mesh_equals_the_plain_one():
+    plain = render(draw_bound_quad(1), quadrant_texture).astype(int)
+    mipped = render(draw_bound_quad(1), lambda a: quadrant_texture(a, mipmaps=True)).astype(int)
+    assert sample(plain, 8, 8) == RED and sample(plain, 56, 56) == YELLOW
+    assert np.abs(plain - mipped).max() <= 1
+
+
+def test_a_pooled_texture_on_a_mesh_does_not_bleed_past_its_edge():
+    def setup(app):
+        # Leave green in a pooled slot, then reuse it for a smaller red texture.
+        big = kiln.Texture()
+        big.load_data(np.tile(np.array([0, 255, 0, 255], np.uint8), (16, 16, 1)))
+        big.release()
+        app.texture = kiln.Texture()
+        app.texture.load_data(np.tile(np.array([255, 0, 0, 255], np.uint8), (5, 5, 1)))
+
+    def draw(app):
+        with app.texture:
+            kiln.Mesh(
+                vertices=[(0, 0), (64, 0), (64, 64), (0, 64)],
+                tex_coords=[(-0.5, -0.5), (1.5, -0.5), (1.5, 1.5), (-0.5, 1.5)],
+                indices=[0, 1, 2, 0, 2, 3],
+            ).draw()
+
+    px = render(draw, setup).astype(int)
+    assert px[..., 1].max() == 0 and px[..., 0].min() == 255
+
+
+def test_a_sampler_change_between_two_mesh_draws_gives_both_halves_right():
+    def draw(app):
+        with app.texture:
+            uv_quad(0, 32, 1).draw()
+            app.texture.set_texture_wrap("repeat")
+            uv_quad(32, 64, 2).draw()
+
+    px = render(draw, quadrant_texture)
+    assert [sample(px, x, y) for y in (8, 56) for x in (8, 24)] == [RED, GREEN, BLUE, YELLOW]
+    # Right half: the texture tiled twice over 32 px, so each quadrant is 8 px.
+    assert [sample(px, x, y) for y in (4, 12, 20, 28) for x in (36, 44, 52, 60)] == [
+        RED, GREEN, RED, GREEN,
+        BLUE, YELLOW, BLUE, YELLOW,
+        RED, GREEN, RED, GREEN,
+        BLUE, YELLOW, BLUE, YELLOW,
+    ]  # fmt: skip
+
+
 # --- Lines and points ----------------------------------------------------------------
 
 

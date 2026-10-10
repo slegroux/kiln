@@ -15,8 +15,13 @@ layout (location = 0) out vec4 out_color;
 
 void main() {
     // The texture's pixels may sit in the corner of a larger pooled image:
-    // clamping to their edge texel centres is clamp_to_edge for them.
-    vec2 uv = clamp(v_uv, 0.5 / vec2(textureSize(u_texture, 0)), v_uv_max);
+    // clamping to their edge texel centres is clamp_to_edge for them. A
+    // negative v_uv_max marks an image of exactly the texture's size (wrapping
+    // or mipmapped), where the sampler does the clamping or wrapping itself.
+    // A select, not a branch, so the mip derivatives stay valid.
+    vec2 uv = v_uv_max.x < 0.0
+        ? v_uv
+        : clamp(v_uv, 0.5 / vec2(textureSize(u_texture, 0)), v_uv_max);
     vec4 c = texture(u_texture, uv) * v_color;
     if (u_blend_disabled != 0) {
         out_color = c;
