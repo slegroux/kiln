@@ -13,13 +13,30 @@ TOTAL_MB = 25  # those plus the executed pages' output in docs/_freeze
 PAGE_MB = 4  # one page's media and freeze output
 
 
-def _committed() -> list[Path]:
-    """The tracked files under docs/ that are media or freeze output."""
-    out = subprocess.run(
-        ["git", "ls-files", "-z", "docs"], cwd=ROOT, capture_output=True, check=True
-    ).stdout.decode()
-    paths = [Path(p) for p in out.split("\0") if p]
-    return [p for p in paths if "media" in p.parts[:-1] or p.parts[1] == "_freeze"]
+_UNTRACKED = {"_site", ".quarto", "reference"}  # docs/ build output, git-ignored
+
+
+def _tracked() -> tuple[list[Path], bool]:
+    """The files under docs/, and whether git listed them.
+
+    Outside a git checkout (an unpacked sdist or a ``git archive`` extract)
+    this walks docs/ instead, skipping the git-ignored build output.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "ls-files", "-z", "docs"], cwd=ROOT, capture_output=True, check=True
+        ).stdout.decode()
+    except (OSError, subprocess.CalledProcessError):
+        files = (ROOT / "docs").rglob("*") if (ROOT / "docs").is_dir() else ()
+        paths = [f.relative_to(ROOT) for f in files if f.is_file()]
+        return [p for p in paths if len(p.parts) > 2 and p.parts[1] not in _UNTRACKED], False
+    return [Path(p) for p in out.split("\0") if p], True
+
+
+def _committed() -> tuple[list[Path], bool]:
+    """The tracked docs media and freeze output, and whether git listed them."""
+    paths, from_git = _tracked()
+    return [p for p in paths if "media" in p.parts[:-1] or p.parts[1] == "_freeze"], from_git
 
 
 def _page(path: Path) -> str:
@@ -37,10 +54,11 @@ def _mb(n: int) -> float:
 
 
 def test_committed_docs_media_and_freeze_output_stay_within_budget():
-    files = _committed()
+    files, from_git = _committed()
     sizes = {p: (ROOT / p).stat().st_size for p in files if (ROOT / p).exists()}
     media = sum(n for p, n in sizes.items() if "media" in p.parts[:-1])
-    assert media > 0 and sum(n for p, n in sizes.items() if p.parts[1] == "_freeze") > 0
+    if from_git:  # a checkout has both; an sdist ships neither media nor freeze output
+        assert media > 0 and sum(n for p, n in sizes.items() if p.parts[1] == "_freeze") > 0
     assert _mb(media) < MEDIA_MB, f"docs media: {_mb(media):.1f} MB"
     assert _mb(sum(sizes.values())) < TOTAL_MB, (
         f"docs media and freeze: {_mb(sum(sizes.values())):.1f} MB"
