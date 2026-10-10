@@ -103,7 +103,7 @@ def test_the_layout_stamp_is_exact_in_float64():
 
 
 def test_cache_hygiene_deletes_compiled_code_from_other_sources(tmp_path, monkeypatch):
-    monkeypatch.setattr(_cache, "_cache_folder", lambda: tmp_path)
+    monkeypatch.setattr(_cache, "_cache_folders", lambda: [tmp_path])
     old = [tmp_path / "_kernel.mix-1.py313.nbi", tmp_path / "_kernel.mix-1.py313.1.nbc"]
     for path in old:
         path.write_bytes(b"old")
@@ -183,5 +183,5 @@ def test_cache_hygiene_survives_a_changed_numba_internal(monkeypatch):
     def moved():
         raise ImportError("numba.core.caching moved")
 
-    monkeypatch.setattr(_cache, "_cache_folder", moved)
+    monkeypatch.setattr(_cache, "_cache_folders", moved)
     _cache.clear_stale()  # must not raise: the block's stamp is the guarantee
