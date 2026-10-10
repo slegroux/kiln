@@ -190,8 +190,8 @@ In the spectrogram each waveform is a stack of harmonics: one strong line for th
 the triangle, every harmonic for the saw, the odd ones for the square pulse. Kiln draws these waveforms band-limited, so even high notes stay clean
 instead of growing the whistling "aliases" of cheap digital oscillators.
 
-`pulse_width` changes the pulse from square (0.5) to thin and nasal (0.1). The
-`sub` oscillator adds a square an octave below, and `noise` adds hiss
+`pulse_width` changes the pulse from square (0.5) to thin and nasal (0.1).
+`sub_level` adds a square sub-oscillator an octave below, and `noise_level` adds hiss
 (`noise_color = "pink"` for a softer rumble).
 
 ### Two oscillators
@@ -294,7 +294,7 @@ with record():
 The curves are exponential, like the charging capacitor of an analog envelope:
 quick at first, then easing in.
 
-The filter has its own envelope, `f_attack`, `f_decay`, `f_sustain` and `f_release`.
+The filter has its own envelope, `filter_attack`, `filter_decay`, `filter_sustain` and `filter_release`.
 `filter_env_amount` says how many octaves it opens the cutoff at its peak. A low
 cutoff, some resonance and a short filter decay make the squelchy bass of acid house:
 
@@ -306,7 +306,7 @@ with record(view="spectrogram"):
     synth.cutoff = 150
     synth.resonance = 0.75
     synth.filter_env_amount = 5          # opens 5 octaves at the peak
-    synth.f_decay, synth.f_sustain = 0.18, 0.0
+    synth.filter_decay, synth.filter_sustain = 0.18, 0.0
     synth.release = 0.05
     for step in range(16):
         synth.note_on([55, 55, 110, 82.4][step % 4])

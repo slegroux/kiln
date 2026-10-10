@@ -81,7 +81,7 @@ def test_note_off_falls_below_minus_60_db_within_0_3_s():
     held = rms(render(0.5)[-4800:, 0])
     synth.note_off()
     release = render(0.3)[:, 0]
-    tail = rms(release[-480:])  # the last 10 ms of the 0.3 s
+    tail = max(rms(release[-480:]), 1e-12)  # the last 10 ms of the 0.3 s; 0 is fine
     assert held > 0.05
     assert 20 * np.log10(tail / held) < -60
 

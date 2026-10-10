@@ -391,7 +391,7 @@ def test_ladder_self_oscillates_at_the_cutoff_as_a_bounded_sine(fc):
 
 def test_synth_ladder_self_oscillates_at_the_cutoff(synth):
     synth.osc1_level = 0.0
-    synth.noise = 0.002  # analog noise floor to start it
+    synth.noise_level = 0.002  # analog noise floor to start it
     synth.resonance = 1.0
     synth.cutoff = 1000.0
     synth.note_on(220)
@@ -422,7 +422,7 @@ def test_raising_drive_raises_the_third_harmonic(synth, filter_type):
 @pytest.mark.slow
 def test_output_finite_at_maximum_resonance_and_drive(synth):
     synth.osc1_level = 0.0
-    synth.noise = 1.0
+    synth.noise_level = 1.0
     synth.resonance = 1.0
     synth.drive = 1.0
     synth.note_on(110)
@@ -510,11 +510,11 @@ def test_release_from_the_middle_of_the_attack_starts_where_it_is():
 def test_filter_envelope_moves_the_cutoff_by_its_amount(synth):
     # The self-oscillating ladder sings at its cutoff, so its pitch shows the cutoff.
     synth.osc1_level = 0.0
-    synth.noise = 0.002
+    synth.noise_level = 0.002
     synth.resonance = 1.0
     synth.cutoff = 500.0
-    synth.f_attack = 0.0
-    synth.f_sustain = 1.0
+    synth.filter_attack = 0.0
+    synth.filter_sustain = 1.0
     synth.note_on(220)
     render(1.0)
     base = peak_hz(mono(render(1.0)), SR)
@@ -563,8 +563,8 @@ def test_pitch_envelope_bends_by_its_amount(synth):
     synth.osc1_wave = "sine"
     synth.filter_type = "lp"
     synth.cutoff = 20000
-    synth.f_attack = 0.0
-    synth.f_sustain = 1.0
+    synth.filter_attack = 0.0
+    synth.filter_sustain = 1.0
     synth.pitch_env_amount = 12.0
     synth.note_on(220)
     render(0.1)
@@ -594,10 +594,12 @@ def test_choices_read_back_as_names(synth):
     assert synth.filter_type == "bp"
     synth.control_change("osc1_wave", "pulse")
     assert synth.osc1_wave == "pulse"
-    synth.lfo_shape = 4
+    synth.lfo_shape = "sample_hold"
     assert synth.lfo_shape == "sample_hold"
     with pytest.raises(ValueError, match="ladder"):
         synth.filter_type = "moog"
+    with pytest.raises(ValueError, match="sample_hold"):
+        synth.lfo_shape = 4  # names only: one way to choose
 
 
 def test_every_waveform_and_filter_renders(synth):
@@ -615,7 +617,7 @@ def test_every_waveform_and_filter_renders(synth):
 
 def test_sub_oscillator_is_an_octave_below(synth):
     synth.osc1_level = 0.0
-    synth.sub = 1.0
+    synth.sub_level = 1.0
     synth.filter_type = "lp"
     synth.cutoff = 400.0
     synth.note_on(220)

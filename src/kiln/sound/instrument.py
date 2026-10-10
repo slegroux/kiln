@@ -10,11 +10,11 @@ from kiln.sound._shared import (
     A_DETUNE,
     A_DRIFT,
     A_DRIVE,
-    A_F_ATTACK,
-    A_F_DECAY,
-    A_F_RELEASE,
-    A_F_SUSTAIN,
+    A_FILTER_ATTACK,
+    A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
+    A_FILTER_RELEASE,
+    A_FILTER_SUSTAIN,
     A_FILTER_TYPE,
     A_GLIDE,
     A_KEYTRACK,
@@ -23,8 +23,8 @@ from kiln.sound._shared import (
     A_LFO_TO_CUTOFF,
     A_LFO_TO_PITCH,
     A_LFO_TO_PWM,
-    A_NOISE,
     A_NOISE_COLOR,
+    A_NOISE_LEVEL,
     A_OSC1_LEVEL,
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
@@ -33,7 +33,7 @@ from kiln.sound._shared import (
     A_PULSE_WIDTH,
     A_RELEASE,
     A_RESONANCE,
-    A_SUB,
+    A_SUB_LEVEL,
     A_SUSTAIN,
     KIND_ANALOG,
     P_ACTIVE,
@@ -95,12 +95,10 @@ class _Choice(_Control):
         return self.choices[int(super().__get__(instrument, owner))]
 
     def number(self, value) -> float:
-        """The option's index, from its name (or the index itself)."""
-        if isinstance(value, str):
-            if value not in self.choices:
-                raise ValueError(f"{self.name} is one of {', '.join(self.choices)}; got {value!r}")
-            return float(self.choices.index(value))
-        return float(round(super().number(value)))
+        """The option's index in the kernel's numbering, from its name (names only)."""
+        if not isinstance(value, str) or value not in self.choices:
+            raise ValueError(f"{self.name} is one of {', '.join(self.choices)}; got {value!r}")
+        return float(self.choices.index(value))
 
 
 class Instrument:
@@ -268,8 +266,8 @@ class Synth(Instrument):
         drift: How far each oscillator wanders off pitch, cents, 0 to 50 (default 3).
         osc1_level: Oscillator 1 in the mixer, 0 to 1 (default 1).
         osc2_level: Oscillator 2 in the mixer, 0 to 1 (default 0.7).
-        sub: Square sub-oscillator one octave below oscillator 1, 0 to 1 (default 0).
-        noise: Noise in the mixer, 0 to 1 (default 0).
+        sub_level: Square sub-oscillator one octave below oscillator 1, 0 to 1 (default 0).
+        noise_level: Noise in the mixer, 0 to 1 (default 0).
         noise_color: "white" (default, hiss) or "pink" (rumble, -3 dB per octave).
         filter_type: "ladder" (default; 24 dB low-pass), "lp", "bp" or "hp" (12 dB).
         cutoff: Filter cutoff, Hz, 20 to 20000 (default 2000).
@@ -282,10 +280,10 @@ class Synth(Instrument):
         decay: Amp envelope decay to the sustain level, seconds, 0 to 20 (default 0.3).
         sustain: Amp level while the note is held, 0 to 1 (default 1).
         release: Amp envelope release after ``note_off``, seconds, 0 to 20 (default 0.15).
-        f_attack: Filter envelope attack, seconds, 0 to 20 (default 0.005).
-        f_decay: Filter envelope decay, seconds, 0 to 20 (default 0.4).
-        f_sustain: Filter envelope sustain level, 0 to 1 (default 0.3).
-        f_release: Filter envelope release, seconds, 0 to 20 (default 0.2).
+        filter_attack: Filter envelope attack, seconds, 0 to 20 (default 0.005).
+        filter_decay: Filter envelope decay, seconds, 0 to 20 (default 0.4).
+        filter_sustain: Filter envelope sustain level, 0 to 1 (default 0.3).
+        filter_release: Filter envelope release, seconds, 0 to 20 (default 0.2).
         filter_env_amount: How far the filter envelope moves the cutoff at its peak,
             octaves, -8 to 8 (default 0).
         pitch_env_amount: How far the filter envelope bends the pitch at its peak,
@@ -309,8 +307,8 @@ class Synth(Instrument):
     drift = _Control(P_CTRL + A_DRIFT, 3.0, 0.0, 50.0, "Oscillator drift, cents.")
     osc1_level = _Control(P_CTRL + A_OSC1_LEVEL, 1.0, 0.0, 1.0, "Oscillator 1 level.")
     osc2_level = _Control(P_CTRL + A_OSC2_LEVEL, 0.7, 0.0, 1.0, "Oscillator 2 level.")
-    sub = _Control(P_CTRL + A_SUB, 0.0, 0.0, 1.0, "Sub-oscillator level.")
-    noise = _Control(P_CTRL + A_NOISE, 0.0, 0.0, 1.0, "Noise level.")
+    sub_level = _Control(P_CTRL + A_SUB_LEVEL, 0.0, 0.0, 1.0, "Sub-oscillator level.")
+    noise_level = _Control(P_CTRL + A_NOISE_LEVEL, 0.0, 0.0, 1.0, "Noise level.")
     noise_color = _Choice(P_CTRL + A_NOISE_COLOR, ("white", "pink"), "white", "Noise color.")
     filter_type = _Choice(P_CTRL + A_FILTER_TYPE, FILTERS, "ladder", "Filter type.")
     cutoff = _Control(P_CTRL + A_CUTOFF, 2000.0, 20.0, 20000.0, "Filter cutoff, Hz.")
@@ -321,10 +319,10 @@ class Synth(Instrument):
     decay = _Control(P_CTRL + A_DECAY, 0.3, 0.0, 20.0, "Amp decay, seconds.")
     sustain = _Control(P_CTRL + A_SUSTAIN, 1.0, 0.0, 1.0, "Amp sustain level.")
     release = _Control(P_CTRL + A_RELEASE, 0.15, 0.0, 20.0, "Amp release, seconds.")
-    f_attack = _Control(P_CTRL + A_F_ATTACK, 0.005, 0.0, 20.0, "Filter attack, seconds.")
-    f_decay = _Control(P_CTRL + A_F_DECAY, 0.4, 0.0, 20.0, "Filter decay, seconds.")
-    f_sustain = _Control(P_CTRL + A_F_SUSTAIN, 0.3, 0.0, 1.0, "Filter sustain level.")
-    f_release = _Control(P_CTRL + A_F_RELEASE, 0.2, 0.0, 20.0, "Filter release, seconds.")
+    filter_attack = _Control(P_CTRL + A_FILTER_ATTACK, 0.005, 0.0, 20.0, "Filter attack, seconds.")
+    filter_decay = _Control(P_CTRL + A_FILTER_DECAY, 0.4, 0.0, 20.0, "Filter decay, seconds.")
+    filter_sustain = _Control(P_CTRL + A_FILTER_SUSTAIN, 0.3, 0.0, 1.0, "Filter sustain level.")
+    filter_release = _Control(P_CTRL + A_FILTER_RELEASE, 0.2, 0.0, 20.0, "Filter release, seconds.")
     filter_env_amount = _Control(
         P_CTRL + A_FILTER_ENV_AMOUNT, 0.0, -8.0, 8.0, "Filter envelope to cutoff, octaves."
     )

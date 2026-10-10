@@ -72,8 +72,9 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
 
     0 cutoff, 1 resonance, 2 filter_type, 3 keytrack, 4 drive, 5 osc1_wave,
     6 osc2_wave, 7 detune, 8 pulse_width, 9 drift, 10 osc1_level, 11 osc2_level,
-    12 sub, 13 noise, 14 noise_color, 15 attack, 16 decay, 17 sustain, 18 release,
-    19 f_attack, 20 f_decay, 21 f_sustain, 22 f_release, 23 filter_env_amount,
+    12 sub_level, 13 noise_level, 14 noise_color, 15 attack, 16 decay, 17 sustain, 18 release,
+    19 filter_attack, 20 filter_decay, 21 filter_sustain, 22 filter_release,
+    23 filter_env_amount,
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide
 
@@ -116,11 +117,11 @@ from kiln.sound._shared import (
     A_DETUNE,
     A_DRIFT,
     A_DRIVE,
-    A_F_ATTACK,
-    A_F_DECAY,
-    A_F_RELEASE,
-    A_F_SUSTAIN,
+    A_FILTER_ATTACK,
+    A_FILTER_DECAY,
     A_FILTER_ENV_AMOUNT,
+    A_FILTER_RELEASE,
+    A_FILTER_SUSTAIN,
     A_FILTER_TYPE,
     A_GLIDE,
     A_KEYTRACK,
@@ -129,8 +130,8 @@ from kiln.sound._shared import (
     A_LFO_TO_CUTOFF,
     A_LFO_TO_PITCH,
     A_LFO_TO_PWM,
-    A_NOISE,
     A_NOISE_COLOR,
+    A_NOISE_LEVEL,
     A_OSC1_LEVEL,
     A_OSC1_WAVE,
     A_OSC2_LEVEL,
@@ -139,7 +140,7 @@ from kiln.sound._shared import (
     A_PULSE_WIDTH,
     A_RELEASE,
     A_RESONANCE,
-    A_SUB,
+    A_SUB_LEVEL,
     A_SUSTAIN,
     CTRL_LOG_LEN,
     CTRL_LOG_OFF,
@@ -224,8 +225,8 @@ SMOOTHED = (
     A_PULSE_WIDTH,
     A_OSC1_LEVEL,
     A_OSC2_LEVEL,
-    A_SUB,
-    A_NOISE,
+    A_SUB_LEVEL,
+    A_NOISE_LEVEL,
     A_DETUNE,
     A_FILTER_ENV_AMOUNT,
     A_PITCH_ENV_AMOUNT,
@@ -314,10 +315,10 @@ def _render_analog(block, v, n, sr, k_glide):
     d_c = env.rc_coef(block[c + A_DECAY], sr, env.DECAY_RATIO)
     sus = block[c + A_SUSTAIN]
     r_c = env.rc_coef(block[c + A_RELEASE], sr, env.RELEASE_RATIO)
-    fa_c = env.rc_coef(block[c + A_F_ATTACK], sr, env.ATTACK_RATIO)
-    fd_c = env.rc_coef(block[c + A_F_DECAY], sr, env.DECAY_RATIO)
-    fsus = block[c + A_F_SUSTAIN]
-    fr_c = env.rc_coef(block[c + A_F_RELEASE], sr, env.RELEASE_RATIO)
+    fa_c = env.rc_coef(block[c + A_FILTER_ATTACK], sr, env.ATTACK_RATIO)
+    fd_c = env.rc_coef(block[c + A_FILTER_DECAY], sr, env.DECAY_RATIO)
+    fsus = block[c + A_FILTER_SUSTAIN]
+    fr_c = env.rc_coef(block[c + A_FILTER_RELEASE], sr, env.RELEASE_RATIO)
     lfo_inc = block[c + A_LFO_RATE] / sr
     lfo_shape = int(block[c + A_LFO_SHAPE])
     drift_c = block[c + A_DRIFT] / 1200.0
@@ -352,8 +353,8 @@ def _render_analog(block, v, n, sr, k_glide):
     t_pw = block[c + A_PULSE_WIDTH]
     t_l1 = block[c + A_OSC1_LEVEL]
     t_l2 = block[c + A_OSC2_LEVEL]
-    t_ls = block[c + A_SUB]
-    t_ln = block[c + A_NOISE]
+    t_ls = block[c + A_SUB_LEVEL]
+    t_ln = block[c + A_NOISE_LEVEL]
     t_det = block[c + A_DETUNE]
     t_fea = block[c + A_FILTER_ENV_AMOUNT]
     t_pea = block[c + A_PITCH_ENV_AMOUNT]
