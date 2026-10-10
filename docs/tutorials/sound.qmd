@@ -113,8 +113,8 @@ straight from the mouse, never clicks. `volume` is a control too, from 0 to 1.
 ## Note on, note off
 
 `note_on` opens a gate and `note_off` closes it. The sound fades in over 5 ms and,
-when the gate closes, fades out in about a fifth of a second, so notes start and stop
-cleanly.
+when the gate closes, fades out in 0.15 seconds, so notes start and stop cleanly
+(both are settings; see Envelopes below).
 Short gates make a rhythm:
 
 ```{python}
@@ -147,6 +147,234 @@ class SynthExample(kiln.App):
 
     def mouse_released(self, x, y, button):
         self.synth.note_off()
+```
+
+## Shaping the sound
+
+```{python}
+#| echo: false
+import _render
+
+_before_shaping = dict(_render._sound)  # this part's sounds get their own file names
+sound_page("sound-shaping")
+```
+
+A `Synth` is built like the analog synthesizers of the 1970s and 80s. Two
+**oscillators** make a raw tone, a **filter** carves it, and an **amplifier** shapes
+each note's loudness. **Envelopes** and an **LFO** move those settings while a note
+plays. Every part is a control, set the same way as `cutoff`.
+
+### Waveforms
+
+Each oscillator has a waveform. A sine is pure; a triangle is soft and flute-like; a
+saw is bright and buzzy; a pulse is hollow and reedy. Here they are one after another,
+with the second oscillator off and the filter wide open:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.osc2_level = 0        # just oscillator 1
+    synth.cutoff = 20000        # the filter wide open
+    for wave in ["sine", "triangle", "saw", "pulse"]:
+        synth.osc1_wave = wave
+        synth.note_on(220)
+        wait(0.6)
+        synth.note_off()
+        wait(0.2)
+```
+
+In the spectrogram each waveform is a stack of harmonics: one strong line for the sine
+(the faint ones above it are the filter's analog warmth), a few fading odd ones for
+the triangle, every harmonic for the saw, the odd ones for the square pulse. Kiln draws these waveforms band-limited, so even high notes stay clean
+instead of growing the whistling "aliases" of cheap digital oscillators.
+
+`pulse_width` changes the pulse from square (0.5) to thin and nasal (0.1). The
+`sub` oscillator adds a square an octave below, and `noise` adds hiss
+(`noise_color = "pink"` for a softer rumble).
+
+### Two oscillators
+
+Two oscillators a few cents apart drift in and out of phase, and that slow beating
+is the classic thick analog sound. `detune` sets how far oscillator 2 sits above
+oscillator 1, in cents (hundredths of a semitone); 700 cents is a fifth. Here is one
+oscillator, then two 12 cents apart, then a fifth:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.cutoff = 1500
+    for detune, level in [(0, 0.0), (12, 0.8), (700, 0.6)]:
+        synth.detune = detune
+        synth.osc2_level = level
+        synth.note_on(110)
+        wait(1.2)
+        synth.note_off()
+        wait(0.2)
+```
+
+You can see the beating in the middle note: its loudness swells and dips. Real analog
+oscillators never hold perfectly still either, and neither do Kiln's: each one
+wanders slowly by up to `drift` cents (3 by default), so no two notes are exactly
+alike.
+
+### Filter and resonance
+
+`resonance` boosts the frequencies right at the cutoff. Sweep the cutoff with the
+resonance up and you hear the classic "wow" as the peak rides through the harmonics:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.resonance = 0.85
+    synth.note_on(55)
+    for step in range(120):
+        synth.cutoff = 80 * 1.04 ** step     # 80 Hz up to about 8 kHz
+        wait(0.025)
+    synth.note_off()
+    wait(0.2)
+```
+
+The bright curve climbing through the picture is the resonant peak. At a
+`resonance` near 1 the filter starts to sing on its own, a pure whistle at the
+cutoff, even with no oscillators at all.
+
+`filter_type` chooses the filter. The default `"ladder"` is modelled on the Moog
+ladder filter: a steep 24 dB per octave low-pass with a round, fat resonance. `"lp"`,
+`"bp"` and `"hp"` are a gentler 12 dB state-variable filter, which keeps the lows
+(low-pass), only a band around the cutoff (band-pass), or only the highs
+(high-pass):
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.cutoff = 1000
+    synth.resonance = 0.5
+    for filter_type in ["ladder", "lp", "bp", "hp"]:
+        synth.filter_type = filter_type
+        synth.note_on(110)
+        wait(0.7)
+        synth.note_off()
+        wait(0.2)
+```
+
+`keytrack` makes the cutoff follow the note, so high notes are as bright as low ones.
+
+### Envelopes
+
+An envelope is a shape that plays once per note: **attack** (how fast it rises),
+**decay** (how fast it falls to the sustain level), **sustain** (the level while you
+hold the note) and **release** (how fast it fades after `note_off`). The times are in
+seconds. The amp envelope shapes loudness. A pluck has a fast attack and no sustain; a
+pad swells in slowly and lingers:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.attack, synth.decay, synth.sustain, synth.release = 0.002, 0.3, 0.0, 0.1
+    synth.note_on(220)
+    wait(0.8)
+    synth.note_off()
+    synth.attack, synth.decay, synth.sustain, synth.release = 0.5, 0.5, 0.7, 0.8
+    synth.note_on(220)
+    wait(1.2)
+    synth.note_off()
+    wait(1.0)
+```
+
+The curves are exponential, like the charging capacitor of an analog envelope:
+quick at first, then easing in.
+
+The filter has its own envelope, `f_attack`, `f_decay`, `f_sustain` and `f_release`.
+`filter_env_amount` says how many octaves it opens the cutoff at its peak. A low
+cutoff, some resonance and a short filter decay make the squelchy bass of acid house:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.cutoff = 150
+    synth.resonance = 0.75
+    synth.filter_env_amount = 5          # opens 5 octaves at the peak
+    synth.f_decay, synth.f_sustain = 0.18, 0.0
+    synth.release = 0.05
+    for step in range(16):
+        synth.note_on([55, 55, 110, 82.4][step % 4])
+        wait(0.11)
+        synth.note_off()
+        wait(0.04)
+```
+
+Each note's harmonics flare up and close again. `pitch_env_amount` lets the same
+envelope bend the pitch, in semitones, for zaps and drum-like blips.
+
+### LFO
+
+An LFO (low-frequency oscillator) is a slow wave that wobbles something else.
+`lfo_rate` is its speed in Hz and `lfo_shape` its wave (`"sine"`, `"triangle"`,
+`"saw"`, `"square"` or `"sample_hold"`, random steps). Point it at the pitch for
+vibrato, at the cutoff for a wah, or at the pulse width for a shimmering chorus:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.osc2_level = 0
+    synth.note_on(330)
+    synth.lfo_rate, synth.lfo_to_pitch = 6, 0.3          # vibrato: 0.3 semitones
+    wait(1.5)
+    synth.lfo_to_pitch = 0
+    synth.lfo_rate, synth.lfo_to_cutoff = 3, 2           # wah: 2 octaves
+    synth.resonance = 0.6
+    wait(1.5)
+    synth.lfo_to_cutoff, synth.resonance = 0, 0
+    synth.osc1_wave, synth.cutoff = "pulse", 6000
+    synth.lfo_rate, synth.lfo_to_pwm = 0.7, 0.4          # pulse-width modulation
+    wait(2.0)
+    synth.note_off()
+    wait(0.3)
+```
+
+### Drive
+
+`drive` pushes the sound harder into the filter, from warm (0) to fuzzy (1). Like an
+overdriven analog circuit, it rounds the peaks off and adds new harmonics. The
+filter's resonance gets tamed a little along the way, as on a real ladder:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    synth = kiln.Synth()
+    synth.osc1_wave = "sine"
+    synth.osc2_level = 0
+    synth.cutoff = 8000
+    synth.note_on(110)
+    for step in range(100):
+        synth.drive = step / 99             # 0 to 1 over 2.5 seconds
+        wait(0.025)
+    synth.note_off()
+    wait(0.2)
+```
+
+The sine starts almost pure, and harmonic after harmonic lights up above it as the
+drive rises. `glide` is the last knob: give it a time in seconds and each new note
+slides from the last one, like a Minimoog's portamento.
+
+```{python}
+#| echo: false
+_render._sound.update(page=_before_shaping["page"], count=_before_shaping["count"])
 ```
 
 ## Try this: a wandering tune
