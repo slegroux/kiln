@@ -12,6 +12,8 @@ website:
       - reference/fill.qmd
       - reference/no_fill.qmd
       - reference/set_line_width.qmd
+      - reference/set_stroke_color.qmd
+      - reference/no_stroke.qmd
       - reference/enable_blend_mode.qmd
       - reference/disable_blend_mode.qmd
       - reference/enable_alpha_blending.qmd
