@@ -6,6 +6,8 @@ import pytest
 import kiln
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 
 class _Outline(kiln.App):
     def __init__(self, use_mesh):

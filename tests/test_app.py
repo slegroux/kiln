@@ -12,6 +12,8 @@ from kiln import window as kiln_window
 from kiln.testing import render_frames
 from kiln.window import GlfwWindow
 
+pytestmark = pytest.mark.gpu
+
 
 class RecordingApp(kiln.App):
     def __init__(self, bg=(30, 120, 200)):

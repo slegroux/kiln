@@ -12,6 +12,8 @@ from kiln import _state
 from kiln.graphics import renderer as renderer_module
 from kiln.window import GlfwWindow
 
+pytestmark = pytest.mark.gpu
+
 
 class Disc(kiln.App):
     """A red disc at the centre of whatever size the frame has."""

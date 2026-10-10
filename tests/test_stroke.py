@@ -7,6 +7,8 @@ import kiln
 from kiln import _state
 from kiln.testing import render_frames
 
+pytestmark = pytest.mark.gpu
+
 RED = (255, 0, 0)
 
 

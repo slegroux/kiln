@@ -1,5 +1,7 @@
 project:
   type: website
+  resources:
+    - assets/brand/*.svg
   output-dir: _site
 
 metadata-files:
@@ -8,7 +10,14 @@ metadata-files:
 website:
   title: "Kiln, by Sisyphe"
   bread-crumbs: false
+  open-graph:
+    image: assets/logo/social-card.png
+  twitter-card:
+    image: assets/logo/social-card.png
+  favicon: assets/logo/favicon.svg
   navbar:
+    logo: assets/logo/kiln-mark-navbar.svg
+    logo-alt: "Kiln"
     background: primary
     left:
       - text: Home
@@ -45,7 +54,12 @@ website:
         href: of-to-kiln.qmd
       - text: Reference
         href: reference/index.qmd
-  page-footer: "Kiln, by Sisyphe"
+    right:
+      - text: Sisyphe
+        href: https://slegroux.github.io/sisyphe/
+  page-footer:
+    center: 'Kiln, by <a href="https://slegroux.github.io/sisyphe/" class="sisyphe-credit">Sisyphe</a>'
+
 
 format:
   html:

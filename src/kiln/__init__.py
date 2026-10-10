@@ -1,7 +1,7 @@
-"""Kiln: an openFrameworks-style creative-coding framework for Python.
+"""Kiln: shape ideas in code, fire them into art. Creative coding for Python.
 
-The module is the namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and
-``ofBaseApp`` is ``kiln.App``.
+The API follows openFrameworks, renamed to Python style, and the module is the
+namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and ``ofBaseApp`` is ``kiln.App``.
 """
 
 # The package version, read by hatch for the distribution's metadata.
