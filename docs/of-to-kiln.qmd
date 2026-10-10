@@ -364,12 +364,12 @@ behaviour differences below.
 | oF | Kiln | Notes |
 |---|---|---|
 | `ofShader` | `kiln.Shader` | `Shader(material)` loads right away. `with shader:` is `begin`/`end`. |
-| `ofShader::setupShaderFromSource` | `kiln.Shader.load_material` | Takes a material (a `shade()` function), not a fragment shader with `main()`. |
+| `ofShader::setupShaderFromSource` | `kiln.Shader.load_material` | Takes a material (a `shade()` function), not a fragment shader with `main()`. A material that doesn't compile raises and keeps the previous one. |
 | `ofShader::load` | `kiln.Shader.load_material_file` | Loads a material from a file. Whole programs with a vertex shader are coming. |
 | `ofShader::begin` | `kiln.Shader.begin` | Shaders don't nest: `begin` while another shader is active raises. |
 | `ofShader::end` | `kiln.Shader.end` | |
 | `ofShader::setUniform1f` … `setUniform4f`, `setUniform1i` … `setUniform4i`, `setUniform1fv`, `setUniformMatrix3f`, `setUniformMatrix4f` | `kiln.Shader.set_uniform` | One method for every type, checked against the declaration. `shader["name"] = value` does the same. |
-| `ofShader::setUniformTexture` | `kiln.Shader.set_uniform_texture` | Takes a `Texture`, `Image` or `Fbo`; the unit is optional. |
+| `ofShader::setUniformTexture` | `kiln.Shader.set_uniform_texture` | Takes a `Texture`, `Image` or `Fbo`; the unit is optional. Sample it with `texture`, `textureLod`, `texelFetch` or `textureSize` on the uniform's name; other lookups raise. |
 | `ofShader::isLoaded` | `kiln.Shader.is_loaded` | |
 | `ofShader::unload` | `kiln.Shader.release` | |
 | none | `kiln.ShaderError` | Raised when a material doesn't compile, with your line numbers. |
@@ -491,11 +491,23 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   texture, Image or Fbo, clamped at the edges. oF's default (ARB) textures take pixel
   coordinates. The `unit` of `set_uniform_texture` is optional. *Why:* one convention for
   every texture, and units are bookkeeping Kiln can do.
+- **Only `texture`, `textureLod`, `texelFetch` and `textureSize`, called on a sampler's
+  own name, can read a material's texture.** `texelFetch` counts texels from the top-left
+  and clamps to the texture. `textureOffset`, `textureGrad`, `textureGather` and
+  `textureProj`, a `sampler2D` function parameter, or a lookup inside a `#define` raise a
+  `ShaderError` on your line. *Why:* Kiln may keep a small texture inside a larger image
+  and rewrites those four calls to see only its pixels; anything it can't rewrite would
+  read the wrong pixels silently.
+- **A material's `#define`s and names stay in the material.** Kiln puts your code after
+  its own, so `#define a 1.0` can't break it. *Why:* short macros are idiomatic in
+  Shadertoy code.
 - **`with shader:`** begins and ends the shader, even if the drawing raises.
 - **Shaders don't nest.** `begin` while another shader is active raises, where oF
   silently switches programs. A frame that ends inside `begin` warns and ends it.
 - **Compile errors raise `ShaderError`** with the line numbers of *your* material and its
-  code, where oF logs the driver's message and returns false.
+  code, where oF logs the driver's message and returns false. A `load_material` that fails
+  keeps the shader's working material, and loading while the shader is active raises.
+  *Why:* a live-coding reload with a typo shouldn't blank the sketch.
 - **Uniform changes apply per draw**, as in oF: draws before a change keep the old value.
   Each change between draws costs one more draw call.
 

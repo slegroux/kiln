@@ -6,7 +6,8 @@ title: "Shaders"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import show, show_gif
+from _render import compact_gifs, show, show_gif
+compact_gifs("shaders")
 ```
 
 Everything Kiln draws gets its colour from a tiny program on the GPU. A `kiln.Shader` lets
@@ -71,7 +72,8 @@ box. Returning `m.color.a` as the alpha keeps `set_color`'s transparency working
 at the edges: they are as smooth as the plain white circle's.
 
 Drawing a thousand shapes with one material is still a single draw call, so materials are
-as fast as plain shapes.
+as fast as plain shapes. Create your shaders once, in `setup`: compiling one takes a few
+milliseconds, so a new `Shader` every frame would slow your sketch down.
 
 ## Uniforms and time
 
@@ -97,7 +99,7 @@ vec4 shade(Material m) {
 
 class Pulse(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(30)  # real time, so m.time matches the animation
+        kiln.set_frame_rate(15)  # real time, so m.time matches the animation
         self.pulse = kiln.Shader(PULSE)
         self.pulse["glow"] = kiln.Color(40, 140, 255)
         self.pulse["speed"] = 4.0
@@ -109,7 +111,7 @@ class Pulse(kiln.App):
                 for j in range(6):
                     kiln.draw_circle(25 + i * 34, 45 + j * 42, 15)
 
-show_gif(Pulse(), frames=60, size=(420, 290))
+show_gif(Pulse(), size=(420, 290))
 ```
 
 Changing a uniform between two draws gives each draw its own value, just like oF: draws
@@ -162,14 +164,14 @@ vec4 shade(Material m) {
 
 class Ripples(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(30)
+        kiln.set_frame_rate(15)
         self.ripples = kiln.Shader(RIPPLES)
 
     def draw(self):
         with self.ripples:
             kiln.draw_rectangle(0, 0, kiln.get_width(), kiln.get_height())
 
-show_gif(Ripples(), frames=60, size=(400, 260))
+show_gif(Ripples(), size=(400, 260), width=320)
 ```
 
 The material doesn't have to fill a rectangle. Draw the same pattern into circles and
@@ -232,13 +234,13 @@ show(Duotone(), size=(625, 300), pixel_ratio=2)
 A material can also read any texture you give it. Declare a `uniform sampler2D`, hand it
 an `Image` (or a `Texture`) with `shader["name"] = image`, and sample it with
 `texture(name, uv)`, where uv runs from (0, 0) at the image's top-left to (1, 1) at its
-bottom-right. Sampling the plate's neighbouring pixels finds its edges, and those can
-glow like a creature of the deep:
+bottom-right. `textureSize(name, 0)` gives the image's size in pixels, so one pixel's step
+in uv is `1.0 / vec2(textureSize(name, 0))`. Sampling the plate's neighbouring pixels finds
+its edges, and those can glow like a creature of the deep:
 
 ```{python}
 EDGE_GLOW = """
 uniform sampler2D plate;
-uniform vec2 texel;                  // one pixel of the plate, in uv
 uniform vec3 glow;
 
 float light(vec2 uv) {
@@ -246,6 +248,7 @@ float light(vec2 uv) {
 }
 
 vec4 shade(Material m) {
+    vec2 texel = 1.0 / vec2(textureSize(plate, 0));   // one pixel of the plate, in uv
     vec2 dx = vec2(texel.x, 0.0), dy = vec2(0.0, texel.y);
     float gx = light(m.uv + dx) - light(m.uv - dx);
     float gy = light(m.uv + dy) - light(m.uv - dy);
@@ -260,7 +263,6 @@ class EdgeGlow(kiln.App):
         self.plate = kiln.Image(plate_path)
         self.glow = kiln.Shader(EDGE_GLOW)
         self.glow["plate"] = self.plate
-        self.glow["texel"] = (1 / self.plate.width, 1 / self.plate.height)
         self.glow["glow"] = (0.3, 0.9, 1.0)
 
     def draw(self):
@@ -270,6 +272,16 @@ class EdgeGlow(kiln.App):
 
 show(EdgeGlow(), size=(390, 560))
 ```
+
+Kiln may keep a small texture inside a larger image on the GPU, so it rewrites the
+lookups that name your sampler to see only that texture's pixels: `texture(plate, uv)`,
+`textureLod(plate, uv, lod)`, `texelFetch(plate, ivec2(x, y), 0)` (texel (0, 0) is the
+top-left, and pixels outside the image read its edge) and `textureSize(plate, 0)`. Any
+other lookup, such as `textureOffset` or `textureGrad`, a `sampler2D` passed to one of
+your functions, or a lookup hidden in a `#define`, would read the wrong pixels, so Kiln
+raises a `ShaderError` on that line instead. Sample by the uniform's name and pass the uv,
+or the colour, to your helper functions. A sampler you haven't given a texture reads
+transparent black.
 
 Text is drawn with shapes, so materials colour it too. Each letter is its own little
 shape, so for one gradient across a whole line, use `m.position` rather than `m.uv`:
@@ -349,10 +361,26 @@ render_frames(Semicolon());
 A material compiles as soon as you create it inside a running app (in `setup`, say), so
 errors show up there, not in the middle of drawing. You can keep a material in its own
 file and load it with `shader.load_material_file("glow.glsl")`; errors then name the file.
+Loading a new material into a shader that works keeps the working one if the new one
+doesn't compile, so a live-coding reload with a typo doesn't blank your sketch. (Load it
+outside `with shader:`; loading while the shader is active raises.)
 
-A few names belong to Kiln's own shaders, so don't declare them in a material: anything
-starting with `kiln_`, and `u_size`, `u_pixel_ratio`, `u_base`, `u_blend_disabled`,
-`u_texture`, `u_atlas` and `u_records`. Your own `u_time`, `u_color` and so on are fine.
+Your material is compiled *after* Kiln's own code, so your `#define`s only change your
+code: `#define a 1.0` or `#define S smoothstep` is fine. A few names belong to the shaders
+your material joins, though, so don't declare these yourself (Kiln says so if you do):
+
+```{python}
+#| echo: false
+#| output: asis
+from kiln.graphics.shader import _reserved_names
+
+names = _reserved_names()
+print(", ".join(f"`{n}`" for n in names if not n.startswith("kiln_"))
+      + ", and anything starting with `kiln_`.")
+```
+
+Your own `u_time`, `u_color` and so on are fine, and so is a function of your own with the
+same name as one of Kiln's but different parameters.
 
 ## Try this: a glowing reef
 
@@ -382,13 +410,12 @@ vec4 shade(Material m) {
 
 class Reef(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(30)
+        kiln.set_frame_rate(15)
         self.water = kiln.Shader(WATER)
         self.bubble = kiln.Shader(BUBBLE)
         self.plate = kiln.Image(plate_path)
         self.glow = kiln.Shader(EDGE_GLOW)
         self.glow["plate"] = self.plate
-        self.glow["texel"] = (1 / self.plate.width, 1 / self.plate.height)
         self.glow["glow"] = (1.0, 0.55, 0.8)
 
     def draw(self):
@@ -397,7 +424,7 @@ class Reef(kiln.App):
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         with self.glow:
             self.plate.draw(130, 10, 195, 280)
-        t = kiln.get_frame_num() / 30
+        t = kiln.get_frame_num() / 15
         with self.bubble:
             for i in range(40):
                 x = kiln.noise(i * 0.37, t * 0.15) * kiln.get_width()
@@ -405,8 +432,8 @@ class Reef(kiln.App):
                 kiln.draw_circle(x, y, 4 + i % 4 * 3)
         kiln.enable_alpha_blending()
 
-show_gif(Reef(), frames=60, size=(450, 300),
-         events=[(f, MouseMove(60 + f * 6, 150)) for f in range(0, 60, 3)])
+show_gif(Reef(), size=(450, 300),
+         events=[(f, MouseMove(60 + f * 12, 150)) for f in range(0, 30, 2)])
 ```
 
 *Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public
