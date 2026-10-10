@@ -3,6 +3,7 @@
 import math
 import statistics
 import time
+import warnings
 
 import numpy as np
 import pytest
@@ -491,6 +492,266 @@ def test_random_self_crossing_fills_match_the_winding_rule():
         assert not (got != want)[far].any(), mode
 
 
+def _reference_winding(contours, size):
+    """Winding numbers of a size x size target's pixel centres, by vertical ray casting.
+
+    Independent of tessellate's horizontal half-open rule: the ray runs down
+    the column of each centre, on doubled coordinates. For integer vertices
+    the centres are then odd and the vertices even, so no centre ever shares
+    an x or a y with a vertex, and every product is an exact integer in
+    float64. Normalised like oF's tessellator, with a total area of exactly
+    zero counting as positive.
+    """
+    yy, xx = np.mgrid[0:size, 0:size]
+    qx = 2.0 * xx.ravel() + 1.0
+    qy = 2.0 * yy.ravel() + 1.0
+    w = np.zeros(len(qx), int)
+    total = 0.0
+    for c in contours:
+        a = 2.0 * np.asarray(c, float)
+        b = np.roll(a, -1, axis=0)
+        total += float((a[:, 0] * b[:, 1] - b[:, 0] * a[:, 1]).sum())
+        for (ax, ay), (bx, by) in zip(a.tolist(), b.tolist(), strict=True):
+            if ax == bx:
+                continue
+            spans = (min(ax, bx) <= qx) & (qx < max(ax, bx))
+            # (edge y at qx - qy) * (bx - ax), so the crossing lies below the centre when
+            # this has the sign of bx - ax.
+            num = (ay - qy) * (bx - ax) + (by - ay) * (qx - ax)
+            below = spans & (num * (bx - ax) > 0)
+            w += np.where(below, 1 if bx < ax else -1, 0)
+    return w if total >= 0 else -w
+
+
+def _fill_trials(trials, size):
+    """Renders (mode, contours) fills, one per frame; returns the frames."""
+
+    class Trials(kiln.App):
+        frame = 0
+
+        def draw(self):
+            mode, contours = trials[self.frame]
+            self.frame += 1
+            kiln.background(0)
+            kiln.set_poly_mode(mode)
+            kiln.begin_shape()
+            for k, c in enumerate(contours):
+                if k:
+                    kiln.next_contour()
+                kiln.vertices(c)
+            kiln.end_shape()
+
+    frames = []
+    render_frames(Trials(), frames=len(trials), size=(size, size), on_frame=frames.append)
+    return frames
+
+
+def _wrong_pixels(mode, contours, pixels):
+    """Pixels more than 1 px from every edge whose fill disagrees with the reference winding."""
+    size = pixels.shape[0]
+    yy, xx = np.mgrid[0:size, 0:size]
+    q = np.column_stack((xx.ravel() + 0.5, yy.ravel() + 0.5))
+    a = np.concatenate([np.asarray(c, float) for c in contours])
+    b = np.concatenate([np.roll(np.asarray(c, float), -1, axis=0) for c in contours])
+    far = _edge_distance(q, a, b) > 1.0
+    want = RULES[mode](_reference_winding(contours, size))
+    got = pixels[..., 0].ravel() >= 128
+    return int(((got != want) & far).sum()), int((want & far).sum())
+
+
+def _lemniscate(n):
+    t = np.linspace(0, math.tau, n, endpoint=False)
+    d = 1 + np.sin(t) ** 2
+    return [np.column_stack((64 + 55 * np.cos(t) / d, 64 + 55 * np.sin(t) * np.cos(t) / d))]
+
+
+SQUARE = [(20, 20), (108, 20), (108, 108), (20, 108)]
+# Shapes whose edges touch without properly crossing (review of item 7).
+TOUCHING = {
+    "notch_hole_touching_top_edge": [SQUARE, [(40, 20), (80, 20), (80, 60), (40, 60)]],
+    "grid_2x2_cells_sharing_edges": [
+        [(20, 20), (64, 20), (64, 64), (20, 64)],
+        [(64, 20), (108, 20), (108, 64), (64, 64)],
+        [(20, 64), (64, 64), (64, 108), (20, 108)],
+        SQUARE,
+    ],
+    "inner_square_sharing_a_corner": [SQUARE, [(20, 20), (60, 20), (60, 60), (20, 60)]],
+    "rectangles_sharing_part_of_an_edge": [
+        [(20, 20), (80, 20), (80, 80), (20, 80)],
+        [(20, 50), (100, 50), (100, 110), (20, 110)],
+    ],
+    "figure_8_touching_at_a_vertex": [
+        [(64, 64), (120, 100), (120, 28), (64, 64), (20, 84), (20, 44)]
+    ],
+    "triangle_traced_twice": [[(114, 64), (39, 20), (39, 107), (114, 64), (39, 20), (39, 107)]],
+    "t_junction": [
+        [(20, 40), (108, 40), (108, 100), (20, 100)],
+        [(64, 40), (90, 10), (110, 70), (64, 120), (40, 10)],
+    ],
+    "symmetric_figure_8": [[(20, 20), (108, 108), (108, 20), (20, 108)]],
+    "lemniscate_40": _lemniscate(40),  # the centre is sampled exactly twice
+    "lemniscate_100": _lemniscate(100),
+}
+M = PolyWindingMode
+TOUCHING_CASES = [
+    ("notch_hole_touching_top_edge", M.ODD),
+    ("notch_hole_touching_top_edge", M.ABS_GEQ_TWO),
+    ("grid_2x2_cells_sharing_edges", M.ODD),
+    ("grid_2x2_cells_sharing_edges", M.ABS_GEQ_TWO),
+    ("inner_square_sharing_a_corner", M.ODD),
+    ("rectangles_sharing_part_of_an_edge", M.ODD),
+    ("rectangles_sharing_part_of_an_edge", M.ABS_GEQ_TWO),
+    ("figure_8_touching_at_a_vertex", M.ODD),
+    ("figure_8_touching_at_a_vertex", M.NONZERO),
+    ("figure_8_touching_at_a_vertex", M.NEGATIVE),
+    ("triangle_traced_twice", M.ODD),
+    ("triangle_traced_twice", M.NONZERO),
+    ("triangle_traced_twice", M.ABS_GEQ_TWO),
+    ("t_junction", M.ODD),
+    ("t_junction", M.NONZERO),
+    # Areas cancel exactly: the lobe drawn counter-clockwise counts as positive.
+    ("symmetric_figure_8", M.POSITIVE),
+    ("symmetric_figure_8", M.NEGATIVE),
+    ("lemniscate_40", M.ODD),
+    ("lemniscate_40", M.NONZERO),
+    ("lemniscate_100", M.ODD),
+    ("lemniscate_100", M.NONZERO),
+]
+
+
+@pytest.mark.parametrize(
+    ("name", "mode"), TOUCHING_CASES, ids=[f"{n}-{m.name}" for n, m in TOUCHING_CASES]
+)
+def test_touching_contours_match_the_winding_rule(name, mode):
+    contours = TOUCHING[name]
+    (pixels,) = _fill_trials([(mode, contours)], 128)
+    wrong, lit = _wrong_pixels(mode, contours, pixels)
+    assert wrong == 0, f"{wrong} wrong of {lit} lit"
+
+
+def test_random_lattice_fills_match_an_exact_winding_reference():
+    """Random contours on a 15-point lattice, under every rule, against exact ray casting.
+
+    Lattice vertices make edges touch all the time: vertices on edges, shared
+    vertices, shared stretches. The reference shares no code or crossing rule
+    with the tessellator.
+    """
+    rng = np.random.default_rng(11)
+    trials = []
+    for i in range(40):
+        contours = [
+            rng.integers(1, 8, (int(rng.integers(3, 9)), 2)) * 15 + 4
+            for _ in range(int(rng.integers(1, 4)))
+        ]
+        trials.append((list(PolyWindingMode)[i % 5], contours))
+    frames = _fill_trials(trials, 128)
+    for (mode, contours), pixels in zip(trials, frames, strict=True):
+        wrong, lit = _wrong_pixels(mode, contours, pixels)
+        assert wrong == 0, (mode, [c.tolist() for c in contours], wrong, lit)
+
+
+def test_squares_sharing_an_edge_leave_no_seam():
+    def draw(angle):
+        def fn():
+            kiln.set_color(255, 255, 255)
+            kiln.translate(64.5, 64)
+            kiln.rotate_z_deg(angle)
+            kiln.begin_shape()
+            kiln.vertices([(-44, -34), (0, -34), (0, 34), (-44, 34)])
+            kiln.next_contour()
+            kiln.vertices([(0, -34), (44, -34), (44, 34), (0, 34)])
+            kiln.end_shape()
+
+        return fn
+
+    straight = render(draw(0))
+    # The shared edge, x = 64.5, runs through the centres of column 64.
+    assert straight[40:90, 62:67, 0].min() >= 250
+    rotated = render(draw(30))
+    assert rotated[54:75, 54:75, 0].min() >= 250
+
+
+def test_a_duplicated_contour_fills_once_under_nonzero():
+    def draw(copies):
+        def fn():
+            kiln.set_poly_mode(PolyWindingMode.NONZERO)
+            kiln.set_color(255, 0, 0, 128)
+            kiln.begin_shape()
+            for k in range(copies):
+                if k:
+                    kiln.next_contour()
+                kiln.vertices([(20, 20), (100, 20), (100, 100), (20, 100)])
+            kiln.end_shape()
+
+        return fn
+
+    once = render(draw(1))[60, 60]
+    twice = render(draw(2))[60, 60]
+    assert abs(int(twice[0]) - 128) <= 2
+    assert tuple(twice) == tuple(once)
+
+
+def test_sub_pixel_sliver_keeps_its_brightness_as_it_moves():
+    """A 0.3-point sliver at 10 sub-pixel offsets: each column sums to ~0.3 * 255."""
+    offsets = np.arange(10) / 10
+
+    class Sliver(kiln.App):
+        frame = 0
+
+        def draw(self):
+            kiln.background(0)
+            kiln.set_color(255, 255, 255)
+            y = 64 + offsets[self.frame]
+            self.frame += 1
+            shape([(10, y), (118, y), (118, y + 0.3), (10, y + 0.3)])
+
+    frames = []
+    render_frames(Sliver(), frames=len(offsets), size=(128, 128), on_frame=frames.append)
+    ideal = 0.3 * 255
+    for pixels in frames:
+        assert abs(int(pixels[55:75, 60, 0].astype(int).sum()) - ideal) <= 0.15 * ideal
+
+
+def test_thin_mesh_stroke_keeps_its_brightness_as_it_moves():
+    """A 0.4-point line at 10 sub-pixel offsets: each column sums to ~0.4 * 255."""
+    offsets = np.arange(10) / 10
+
+    class Line(kiln.App):
+        frame = 0
+
+        def draw(self):
+            kiln.background(0)
+            kiln.set_color(255, 255, 255)
+            kiln.no_fill()
+            kiln.set_line_width(0.4)
+            y = 64 + offsets[self.frame]
+            self.frame += 1
+            shape([(10, y), (118, y)], close=False)
+
+    frames = []
+    render_frames(Line(), frames=len(offsets), size=(128, 128), on_frame=frames.append)
+    ideal = 0.4 * 255
+    for pixels in frames:
+        assert abs(int(pixels[55:75, 60, 0].astype(int).sum()) - ideal) <= 0.15 * ideal
+
+
+def test_zero_area_fills_draw_nothing():
+    def draw():
+        kiln.set_color(255, 255, 255)
+        shape([(10, 10), (60, 60), (110, 110)])
+        shape([(10, 120), (60, 120.0001), (110, 120)])
+        kiln.begin_shape()  # a zero-area contour with a contact goes the general way
+        kiln.vertices([(10, 40), (60, 40), (110, 40), (60, 40)])
+        kiln.next_contour()
+        kiln.vertices([(10, 80), (110, 80)])
+        kiln.end_shape()
+        seen.append(_state.renderer._mesh_len())
+
+    seen = []
+    assert not render(draw)[..., 0].any()
+    assert seen == [0]  # not even invisible triangles
+
+
 def test_thin_mesh_stroke_draws_with_blending_disabled():
     def draw():
         kiln.disable_blend_mode()
@@ -524,6 +785,31 @@ def test_push_mesh_converts_and_validates_blocks():
     pixels = render(draw)
     assert seen == [np.float32]
     assert pixels[20, 20, 0] >= 250
+
+
+@pytest.mark.parametrize("points", [5, 30])
+def test_non_finite_vertices_are_dropped_without_warnings(points):
+    ring = [
+        (64 + 40 * math.cos(i * math.tau / points), 64 + 40 * math.sin(i * math.tau / points))
+        for i in range(points)
+    ]
+    bad = ring[:1] + [(math.nan, 5.0), (math.inf, 3.0), (2.0, -math.inf)] + ring[1:]
+
+    def draw(points):
+        def fn():
+            kiln.set_color(255, 255, 255)
+            shape(points)
+            kiln.no_fill()
+            kiln.set_color(255, 0, 0)
+            shape(points)
+
+        return fn
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        pixels = render(draw(bad))
+    assert np.array_equal(pixels, render(draw(ring)))
+    assert pixels[64, 64, 0] >= 250
 
 
 def test_disabled_blending_writes_crisp_shapes():
