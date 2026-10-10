@@ -1,9 +1,17 @@
-"""kiln.Gui: the panel, the slider, input capture and the overlay pass (kiln-gui item 2).
+"""kiln.Gui: the panel, the slider, the gui layer's input rules and the overlay (kiln-gui item 2).
 
-``test_a_sketch_with_no_gui_is_identical_to_main`` compares the pixels, the draw
-records and the event log of a sketch with scripted input against the ones saved
-at ``main`` 83db8cf, the commit before kiln.Gui (``data/gui_no_gui_baseline.npz``,
-written by running this file as a script on that commit).
+The no-Gui path is checked two ways. ``test_gui_hooks_are_inert_without_a_gui`` runs a
+sketch with scripted input twice in one process, with the gui layer's hooks present and
+with them stubbed out, and requires the same event log, draw records and pixels: it
+holds whatever main does to the renderer. ``test_a_sketch_with_no_gui_matches_main``
+compares the same capture with the one saved at ``main`` 83db8cf, the commit before
+kiln.Gui (``data/gui_no_gui_baseline.npz``, written by running this file as a script
+on that commit). It is the only check that this branch's renderer changes, which both
+arms of the A/B share, left a sketch with no Gui untouched; a legitimate renderer
+change on ``main`` breaks it, and then the file is rewritten from ``main``.
+
+Tests that depend on time take the ``pinned_clock`` fixture (``conftest.py``): every
+frame lasts exactly 1/60 s, so fades and double-clicks don't depend on the machine's load.
 """
 
 import sys
@@ -12,16 +20,20 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
-from kiln.graphics.renderer import IDENTITY, SDF, TEX
+from kiln.graphics.renderer import IDENTITY, SDF, TEX, Renderer2D
+from kiln.gui import theme
+from kiln.gui.layer import GuiLayer
 from kiln.testing import (
     KeyPress,
     KeyRelease,
     MouseMove,
     MousePress,
     MouseRelease,
+    Scroll,
     render_frames,
 )
 
@@ -35,6 +47,7 @@ BG = (20, 24, 32)
 # first row is at x 26..266, y 64..88.
 ROW_X0, ROW_X1, ROW_Y = 26, 266, 76
 HEADER_Y = 35
+AWAY = MouseMove(390, 290)  # a pointer far from every panel
 
 
 # --- the no-Gui scene: input-driven drawing with the API of main ------------------------
@@ -137,13 +150,31 @@ def write_baseline():
 
 
 @pytest.mark.parametrize("ratio", [1, 2])
-def test_a_sketch_with_no_gui_is_identical_to_main(ratio):
+def test_a_sketch_with_no_gui_matches_main(ratio):
     base = np.load(BASELINE)
     pixels, records, log = capture_no_gui(ratio)
     assert log.tolist() == base[f"log_{ratio}"].tolist()
     assert np.array_equal(records, base[f"records_{ratio}"])
     # Same machine, same GPU, same draws: the pixels match exactly.
     assert np.array_equal(pixels, base[f"pixels_{ratio}"])
+
+
+@pytest.mark.parametrize("ratio", [1, 2])
+def test_gui_hooks_are_inert_without_a_gui(ratio, monkeypatch):
+    overlays = []
+    original = Renderer2D.begin_overlay
+    with monkeypatch.context() as m:
+        m.setattr(Renderer2D, "begin_overlay", lambda r: (overlays.append(r), original(r))[1])
+        present = capture_no_gui(ratio)
+    with monkeypatch.context() as m:
+        for hook in ("press", "move", "release", "scroll", "key"):
+            m.setattr(GuiLayer, hook, lambda self, *args: False)
+        m.setattr(GuiLayer, "draw", lambda self: None)
+        absent = capture_no_gui(ratio)
+    assert overlays == []  # no overlay, so no presentation image and no copy
+    assert present[2].tolist() == absent[2].tolist()
+    assert np.array_equal(present[1], absent[1])
+    assert np.array_equal(present[0], absent[0])
 
 
 # --- sketches with a panel --------------------------------------------------------------
@@ -158,6 +189,9 @@ class Sketch(NoGuiSketch):
         self.amount = self.gui.slider("amount", 0.5, 0.0, 1.0)
         self.values = []
         self.amount.on_change(self.values.append)
+
+    def mouse_scrolled(self, x, y, scroll_x, scroll_y):
+        self.log.append(f"scrolled {x:g} {y:g} {scroll_y:g}")
 
 
 def run(app, events, frames=None, **kwargs):
@@ -233,6 +267,30 @@ def test_a_drag_the_app_began_stays_the_apps_over_the_panel():
     ]
 
 
+def test_a_scroll_over_a_panel_is_the_panels():
+    app = Sketch()
+    events = [
+        (0, MouseMove(ROW_X0 + 10, ROW_Y)),
+        (1, Scroll(0, 1)),  # over the slider
+        (2, MouseMove(100, HEADER_Y)),
+        (3, Scroll(0, 2)),  # over the header
+        (4, MouseMove(300, 250)),
+        (5, Scroll(0, 3)),  # outside: the App's
+        (6, MousePress(x=ROW_X0 + 10, y=ROW_Y)),
+        (7, MouseMove(300, 250)),
+        (8, Scroll(0, 4)),  # outside, but the panel holds the pointer
+        (9, MouseRelease()),
+        (10, KeyPress(kiln.Key.TAB)),
+        (11, MouseMove(ROW_X0 + 10, ROW_Y)),
+        (12, Scroll(0, 5)),  # where the hidden panel was
+    ]
+    run(app, events)
+    assert [e for e in app.log if e.startswith("scrolled")] == [
+        "scrolled 300 250 3",
+        f"scrolled {ROW_X0 + 10} {ROW_Y} 5",
+    ]
+
+
 def panel_pixels(pixels):
     """The panel's body, left of the row (no Fbo or rectangle of the sketch there)."""
     return pixels[60:90, 18:24, :3].astype(int)
@@ -254,13 +312,14 @@ def test_tab_hides_and_shows_every_panel_and_still_reaches_key_pressed():
     app = TwoPanels()
     frames = []
     events = [
+        (0, AWAY),
         (2, KeyPress(kiln.Key.TAB)),
         (3, KeyRelease(kiln.Key.TAB)),
         (4, MousePress(x=ROW_X0 + 10, y=ROW_Y)),  # hidden panel: the press is the App's
         (5, MouseRelease()),
         (6, KeyPress(kiln.Key.TAB)),
     ]
-    run(app, events, frames=8, on_frame=frames.append)
+    run(app, events, frames=8, on_frame=frames.append, with_gui=True)
     assert seen[1] == (True, False)
     assert seen[2] == (False, False)
     assert seen[6] == (True, True)
@@ -273,31 +332,66 @@ def test_tab_hides_and_shows_every_panel_and_still_reaches_key_pressed():
     assert np.abs(panel_pixels(frames[6]) - background).max() > 3  # back
 
 
-def test_a_double_click_resets_to_the_default():
+@pytest.mark.parametrize(
+    "modifier",
+    [kiln.Key.LEFT_SHIFT, kiln.Key.LEFT_CONTROL, kiln.Key.LEFT_ALT, kiln.Key.LEFT_SUPER],
+)
+def test_tab_with_a_modifier_is_an_ordinary_key(modifier):
+    app = Sketch()
+    events = [
+        (0, KeyPress(modifier)),
+        (1, KeyPress(kiln.Key.TAB)),
+        (2, KeyRelease(kiln.Key.TAB)),
+        (3, KeyRelease(modifier)),
+    ]
+    run(app, events)
+    assert app.gui.visible
+    assert f"key {int(kiln.Key.TAB)}" in app.log  # the App still gets it
+
+
+def test_esc_still_quits_with_a_panel_and_a_consuming_layer_keeps_it(monkeypatch):
+    def frames_run(app):
+        count = []
+        app.update = lambda: count.append(kiln.get_frame_num())
+        run(app, [(2, KeyPress(kiln.Key.ESC))], frames=6)
+        return len(count), [e for e in app.log if e.startswith("key")]
+
+    assert frames_run(Sketch()) == (3, ["key 27"])  # quits after frame 2, App saw the key
+    # The layer sees keys before the Esc check: one it consumes neither quits nor reaches the App.
+    monkeypatch.setattr(GuiLayer, "key", lambda self, code, pressed, mods: code == kiln.Key.ESC)
+    assert frames_run(Sketch()) == (6, [])
+
+
+def test_a_double_click_resets_to_the_default(pinned_clock):
     app = Sketch()
     x = ROW_X0 + 200
     events = [
         (0, MousePress(x=x, y=ROW_Y)),
         (1, MouseRelease()),
-        (2, MousePress(x=x + 1, y=ROW_Y)),  # within the slop and the time: a double-click
-        (3, MouseMove(x + 30, ROW_Y)),  # no drag after a reset
-        (4, MouseRelease()),
+        (17, MousePress(x=x + 1, y=ROW_Y)),  # 17/60 s later, within the slop: a double-click
+        (18, MouseMove(x + 30, ROW_Y)),  # no drag after a reset
+        (19, MouseRelease()),
     ]
     run(app, events)
     assert app.values == [pytest.approx(200 / 240), 0.5]
     assert app.amount.value == 0.5
 
 
-def test_two_clicks_apart_are_two_jumps_not_a_double_click():
+def test_two_clicks_apart_are_two_jumps_not_a_double_click(pinned_clock):
     app = Sketch()
+    x = ROW_X0 + 200
     events = [
-        (0, MousePress(x=ROW_X0 + 200, y=ROW_Y)),
+        (0, MousePress(x=x, y=ROW_Y)),
         (1, MouseRelease()),
-        (2, MousePress(x=ROW_X0 + 60, y=ROW_Y)),
+        (2, MousePress(x=ROW_X0 + 60, y=ROW_Y)),  # soon, but too far: a jump
         (3, MouseRelease()),
+        (4, MousePress(x=x, y=ROW_Y)),
+        (5, MouseRelease()),
+        (24, MousePress(x=x + 1, y=ROW_Y)),  # 20/60 s after the last click: too late, a jump
+        (25, MouseRelease()),
     ]
     run(app, events)
-    assert app.amount.value == pytest.approx(60 / 240)
+    assert app.values == pytest.approx([200 / 240, 60 / 240, 200 / 240, 201 / 240])
 
 
 def drag_by(dx, shift):
@@ -334,6 +428,52 @@ def test_letting_go_of_shift_mid_drag_does_not_jump():
     assert app.amount.value == pytest.approx(0.5 + 10 / 240 + 24 / 240)
 
 
+@pytest.mark.parametrize("how", ["tab", "code"])
+def test_hiding_a_panel_mid_drag_ends_the_drag(how):
+    class Hide(Sketch):
+        def update(self):
+            if how == "code" and kiln.get_frame_num() == 1:
+                self.gui.visible = False
+
+    app = Hide()
+    events = [(0, MousePress(x=ROW_X0 + 60, y=ROW_Y))]
+    if how == "tab":
+        events.append((1, KeyPress(kiln.Key.TAB)))
+    events += [
+        (2, MouseMove(ROW_X1, ROW_Y)),  # would drag to 1.0
+        (3, MouseMove(300, 250)),
+        (4, MouseRelease()),  # still the panel's: its press was
+        (5, MousePress(x=300, y=250)),
+        (6, MouseRelease()),
+    ]
+    run(app, events)
+    assert app.amount.value == pytest.approx(60 / 240)
+    assert not app.gui._rows[0].dragging
+    assert presses(app) == ["pressed 300 250 0", "released 300 250 0"]
+
+
+def test_a_gesture_follows_its_own_button():
+    app = Sketch()
+    events = [
+        (0, MousePress(x=ROW_X0 + 60, y=ROW_Y)),
+        (1, MousePress(kiln.MouseButton.RIGHT)),  # ignored: the panel holds the pointer
+        (2, MouseRelease()),  # LEFT up: the drag ends here
+        (3, MouseMove(ROW_X1, ROW_Y)),  # RIGHT still held: no drag, nothing for the App
+        (4, MouseRelease(kiln.MouseButton.RIGHT)),
+        # A right press takes the panel without a gesture: a left press under it does nothing.
+        (5, MousePress(kiln.MouseButton.RIGHT, x=ROW_X0 + 200, y=ROW_Y)),
+        (6, MousePress()),
+        (7, MouseMove(ROW_X1, ROW_Y)),
+        (8, MouseRelease()),
+        (9, MouseRelease(kiln.MouseButton.RIGHT)),
+        (10, MousePress(x=300, y=250)),  # every button was up: the App's again
+        (11, MouseRelease()),
+    ]
+    run(app, events)
+    assert app.values == [pytest.approx(60 / 240)]
+    assert presses(app) == ["pressed 300 250 0", "released 300 250 0"]
+
+
 def test_the_header_moves_the_panel_and_keeps_it_in_the_window():
     app = Sketch()
     events = [
@@ -350,13 +490,31 @@ def test_the_header_moves_the_panel_and_keeps_it_in_the_window():
     assert (app.gui.x, app.gui.y) == (SIZE[0] - 260, 0)
 
 
+def test_a_panel_comes_back_on_screen_after_the_window_shrinks():
+    class Shrink(Sketch):
+        def setup(self):
+            super().setup()
+            self.gui.x, self.gui.y = 130, 200
+
+        def update(self):
+            if kiln.get_frame_num() == 2:
+                _state.renderer.resize((300, 220), (300, 220))
+
+    app = Shrink()
+    render_frames(app, frames=2, size=SIZE)
+    assert (app.gui.x, app.gui.y) == (130, 200)
+    app = Shrink()
+    render_frames(app, frames=4, size=SIZE)
+    assert (app.gui.x, app.gui.y) == (300 - 260, 220 - 38)
+
+
 def test_the_chevron_collapses_the_panel():
     app = Sketch()
     chevron = (16 + 260 - 20, HEADER_Y)
     events = [(0, MousePress(x=chevron[0], y=chevron[1])), (1, MouseRelease())]
     events += [(2, MousePress(x=ROW_X0 + 10, y=ROW_Y)), (3, MouseRelease())]
     frames = []
-    run(app, events, frames=5, on_frame=frames.append)
+    run(app, events, frames=5, on_frame=frames.append, with_gui=True)
     assert app.gui.collapsed
     assert app.gui.height == 38
     # The row is gone: a press there is the App's, and the value is untouched.
@@ -366,30 +524,251 @@ def test_the_chevron_collapses_the_panel():
     assert np.abs(frames[-1][76:90, 200:210, :3].astype(int) - np.array(BG)).max() == 0
 
 
-def test_hover_feedback_eases_in_by_the_frame_clock():
+def test_hover_feedback_eases_in_by_the_frame_clock(pinned_clock):
     seen = []
 
     class Watch(Sketch):
-        def setup(self):
-            super().setup()
-            kiln.set_frame_rate(100)  # 10 ms frames: the 80 ms fade takes about 8
-
         def update(self):
             seen.append(self.gui._rows[0].hover)
 
-    run(Watch(), [(0, MouseMove(ROW_X0 + 100, ROW_Y))], frames=20)
-    fading = [v for v in seen if 0.0 < v < 1.0]
-    assert seen[0] == 0.0
-    assert seen == sorted(seen)
-    assert len(fading) >= 4  # it fades over several frames, it doesn't jump
-    assert seen[-1] == 1.0
+    run(Watch(), [(0, MouseMove(ROW_X0 + 100, ROW_Y))], frames=9)
+    # Frame 0 lasts 0 s on the clock, then every frame 1/60 s: 80 ms take 4.8 frames.
+    step = (1 / pinned_clock) / theme.FADE
+    assert seen == pytest.approx([0, 0, step, 2 * step, 3 * step, 4 * step, 1, 1, 1])
 
 
-# --- drawing: overlay, segments, the user's state ----------------------------------------
+# --- several panels ---------------------------------------------------------------------
 
 
-def test_the_panel_is_drawn_on_top_and_restores_the_sketchs_state():
-    after = {}
+class TwoPanels(Sketch):
+    """Panel A (the default) and panel B on top of it, overlapping A's row."""
+
+    def setup(self):
+        super().setup()
+        self.b = kiln.Gui("B", x=100, y=40)
+        self.b_amount = self.b.slider("b", 0.5, 0.0, 1.0)
+
+
+def test_a_click_raises_a_panel_and_the_top_one_takes_the_press():
+    app = TwoPanels()
+    overlap = (150, ROW_Y)  # A's row, under B's header
+    events = [
+        (0, MousePress(x=overlap[0], y=overlap[1])),  # B is on top: its header
+        (1, MouseRelease()),
+        (2, MousePress(x=30, y=HEADER_Y)),  # A's header, clear of B: raises A
+        (3, MouseRelease()),
+        (4, MousePress(x=overlap[0], y=overlap[1])),  # now A's slider
+        (5, MouseRelease()),
+    ]
+    run(app, events)
+    assert app.values == [pytest.approx((150 - ROW_X0) / 240)]
+    assert app.b_amount.value == 0.5
+    assert _state.window is None  # the layer went with its window
+    assert presses(app) == []
+
+
+def test_hover_shows_on_the_topmost_panel_only(pinned_clock):
+    app = TwoPanels()
+    run(app, [(0, MouseMove(150, ROW_Y))], frames=10)  # A's row under B's header
+    assert app.gui._rows[0].hover == 0.0
+    app = TwoPanels()
+    run(app, [(0, MouseMove(60, ROW_Y))], frames=10)  # A's row, clear of B
+    assert app.gui._rows[0].hover == 1.0
+
+
+def test_remove_takes_a_panel_off_the_window():
+    out = {}
+
+    class Remove(Sketch):
+        def update(self):
+            if kiln.get_frame_num() == 2:
+                self.gui.remove()
+                self.gui.remove()  # again: nothing
+
+        def draw(self):
+            super().draw()
+            panels = _state.window.gui_layer.panels
+            out[kiln.get_frame_num()] = (len(panels), _state.renderer._screen)
+
+    app = Remove()
+    frames = []
+    events = [(0, AWAY), (3, MousePress(x=ROW_X0 + 10, y=ROW_Y)), (4, MouseRelease())]
+    run(app, events, on_frame=frames.append, with_gui=True)
+    assert out[1][0] == 1 and out[1][1] is not None
+    assert out[3] == (0, None)  # the last panel took the presentation image with it
+    assert np.abs(panel_pixels(frames[2]) - np.array(BG)).max() == 0
+    assert presses(app)[0] == f"pressed {ROW_X0 + 10} {ROW_Y} 0"
+    app.amount.value = 0.25  # its Parameters keep working
+    assert app.values[-1] == 0.25
+
+
+def test_panels_belong_to_their_window():
+    seen = []
+
+    class Look(kiln.App):
+        def setup(self):
+            seen.append(list(_state.window.gui_layer.panels))
+
+    render_frames(Sketch(), size=SIZE)
+    render_frames(Look(), size=SIZE)
+    assert seen == [[]]
+    assert _state.window is None
+
+
+# --- the overlay: never in the sketch's canvas -------------------------------------------
+
+
+class Painting(kiln.App):
+    """Paints stripes once, in frame 0, and keeps them: the automatic background is off."""
+
+    gui = None
+
+    def __init__(self, panel=True):
+        self.panel = panel
+
+    def setup(self):
+        kiln.set_background_auto(False)
+        if self.panel:
+            self.gui = kiln.Gui()
+            self.amount = self.gui.slider("amount", 0.5, 0.0, 1.0)
+
+    def draw(self):
+        if kiln.get_frame_num() == 0:
+            kiln.background(*BG)
+            for i in range(0, SIZE[0], 10):
+                kiln.set_color(60 + i % 160, 200 - i % 120, 90)
+                kiln.draw_rectangle(i, 0, 5, SIZE[1])
+
+
+def paint(app, events, frames=12, **kwargs):
+    shown = []
+    art = render_frames(
+        app, frames=frames, size=SIZE, events=[(0, AWAY), *events], on_frame=shown.append, **kwargs
+    )
+    return art, shown
+
+
+@pytest.mark.parametrize("ratio", [1, 2])
+def test_hiding_the_panel_leaves_persistent_art_intact(ratio):
+    art, _ = paint(Painting(panel=False), [], pixel_ratio=ratio)
+    kept, shown = paint(Painting(), [(4, KeyPress(kiln.Key.TAB))], pixel_ratio=ratio, with_gui=True)
+    assert np.abs(shown[3].astype(int) - art).max() > 30  # the panel was shown...
+    for frame in shown[4:]:
+        assert np.array_equal(frame, art)  # ...and once hidden, the art is all there
+    assert np.array_equal(kept, art)
+
+
+def test_moving_the_panel_leaves_no_trail():
+    art, _ = paint(Painting(panel=False), [])
+    events = [
+        (2, MousePress(x=100, y=HEADER_Y)),
+        (3, MouseMove(200, HEADER_Y + 150)),
+        (4, MouseRelease()),
+        (5, AWAY),
+    ]
+    _, shown = paint(Painting(), events, with_gui=True)
+    old = (slice(10, 110), slice(10, 190))  # the panel's first place, clear of its second
+    assert np.abs(shown[1][old].astype(int) - art[old]).max() > 30
+    assert np.array_equal(shown[-1][old], art[old])
+
+
+def test_the_panel_stays_translucent_over_persistent_art():
+    _, shown = paint(Painting(), [], frames=40, with_gui=True)
+    body = (slice(20, 96), slice(16, 276))
+    # Frame after frame over the same art, the same panel: it never compounds to opaque...
+    assert np.array_equal(shown[2][body], shown[39][body])
+    # ...and the stripes still show through it.
+    stripes = shown[39][60, 18:24, :3].astype(int)  # 5 pt of colour, 5 of background
+    assert np.ptp(stripes.sum(axis=1)) > 20
+
+
+def test_a_sketch_with_no_visible_panel_makes_no_presentation_image():
+    out = {}
+
+    class Hidden(Sketch):
+        def setup(self):
+            super().setup()
+            self.gui.visible = False
+
+        def draw(self):
+            super().draw()
+            out[kiln.get_frame_num()] = _state.renderer._screen
+
+    render_frames(Hidden(), frames=3, size=SIZE)
+    assert set(out.values()) == {None}
+
+    class Shown(Sketch):
+        def draw(self):
+            super().draw()
+            out[kiln.get_frame_num()] = _state.renderer._screen
+
+    out.clear()
+    render_frames(Shown(), frames=4, size=SIZE)
+    assert out[0] is None and out[1] is not None
+    assert out[1] is out[2] is out[3]  # made once, then reused
+
+
+# --- screenshots: the art, without panels ------------------------------------------------
+
+
+def test_screenshots_are_the_art_without_panels(tmp_path):
+    grabs = {}
+
+    class Shoot(Sketch):
+        def draw(self):
+            super().draw()
+            if kiln.get_frame_num() == 3:
+                kiln.save_screen(tmp_path / "draw.png")
+                image = kiln.Image()
+                image.grab_screen(0, 0, *SIZE)
+                grabs["draw"] = image.get_pixels()
+
+        def key_pressed(self, key):
+            super().key_pressed(key)
+            # Before update: reads the last frame, drawn and shown with the panel.
+            kiln.save_screen(tmp_path / "key.png")
+            image = kiln.Image()
+            image.grab_screen(0, 0, *SIZE)
+            grabs["key"] = image.get_pixels()
+
+    events = [(0, AWAY), (5, KeyPress(ord("s")))]
+    app = Shoot()
+    shown = []
+    art = render_frames(app, frames=6, size=SIZE, events=events, on_frame=shown.append)
+    with_panel = render_frames(Shoot(), frames=6, size=SIZE, events=events, with_gui=True)
+    assert np.abs(with_panel.astype(int) - art).max() > 30  # with_gui keeps the panel
+    for name in ("draw", "key"):
+        saved = np.asarray(PILImage.open(tmp_path / f"{name}.png").convert("RGBA"))
+        assert np.array_equal(panel_pixels(saved), panel_pixels(art)), name
+        assert np.array_equal(panel_pixels(grabs[name]), panel_pixels(art)), name
+    assert np.array_equal(panel_pixels(shown[-1]), panel_pixels(art))
+
+
+# --- drawing: segments, the user's state ------------------------------------------------
+
+
+def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeypatch):
+    seen = {}
+    original = GuiLayer.draw
+
+    def spy(layer):
+        r = layer.window.renderer
+        seen["before"] = (r.current_target, r.matrix, r.style)
+        real_draw = Renderer2D.end_overlay
+
+        def end_overlay(r):
+            style = r.style
+            seen["overlay"] = (r.current_target, r.matrix, style.stroke_color, style.blend_mode)
+            seen["into"] = {seg[4] for seg in r.segments}
+            seen["screen"] = r._screen
+            real_draw(r)
+
+        monkeypatch.setattr(Renderer2D, "end_overlay", end_overlay)
+        original(layer)
+        monkeypatch.setattr(Renderer2D, "end_overlay", real_draw)
+        seen["after"] = (r.current_target, r.matrix, r.style)
+
+    monkeypatch.setattr(GuiLayer, "draw", spy)
 
     class Messy(kiln.App):
         def setup(self):
@@ -405,15 +784,7 @@ def test_the_panel_is_drawn_on_top_and_restores_the_sketchs_state():
             kiln.set_color(0, 255, 0)
             kiln.enable_blend_mode(kiln.BlendMode.ADD)
             kiln.set_line_width(7)
-            self.fbo.begin()  # left begun: the panel still draws on the window
-            r = _state.renderer
-            self.style = r.style
-            self.matrix = r.matrix
-            r.begin_overlay()
-            style = r.style
-            after["overlay"] = (r.current_target, r.matrix, style.stroke_color, style.blend_mode)
-            r.end_overlay()
-            after["restored"] = (r.current_target, r.matrix, r.style)
+            self.fbo.begin()  # left begun: the frame's end ends it; the panel draws on screen
 
     class Clean(kiln.App):
         def setup(self):
@@ -423,19 +794,29 @@ def test_the_panel_is_drawn_on_top_and_restores_the_sketchs_state():
         def draw(self):
             kiln.background(*BG)
 
-    app = Messy()
+    events = [(0, AWAY)]
     with warnings.catch_warnings(record=True):
         warnings.simplefilter("always")  # the Fbo left begun warns once
-        pixels = render_frames(app, frames=2, size=SIZE)
-    assert after["overlay"] == (None, IDENTITY, None, kiln.BlendMode.ALPHA)
-    assert after["restored"] == (app.fbo, app.matrix, app.style)
-    assert after["restored"][2] is app.style
-    # On the window, unmoved, unscaled, unstroked, alpha blended: as in a clean sketch.
-    assert np.array_equal(pixels, render_frames(Clean(), frames=2, size=SIZE))
+        pixels = render_frames(Messy(), frames=2, size=SIZE, events=events, with_gui=True)
+    assert seen["overlay"] == (None, IDENTITY, None, kiln.BlendMode.ALPHA)
+    assert seen["into"] == {seen["screen"]}  # every overlay draw goes to the presentation image
+    assert seen["after"][0] is seen["before"][0] and seen["after"][1] == seen["before"][1]
+    assert seen["after"][2] is seen["before"][2]
+    clean = render_frames(Clean(), frames=2, size=SIZE, events=events, with_gui=True)
+    assert np.array_equal(pixels, clean)
 
 
 @pytest.mark.parametrize("last", ["circle", "custom shape"])
-def test_a_six_slider_panel_adds_at_most_two_draws(last):
+def test_a_six_slider_panel_is_two_draws_within_the_budget(last, monkeypatch):
+    kinds = []
+    original = Renderer2D.end_overlay
+
+    def end_overlay(r):
+        kinds.append([seg[0] for seg in r.segments])
+        original(r)
+
+    monkeypatch.setattr(Renderer2D, "end_overlay", end_overlay)
+
     class Count(kiln.App):
         def __init__(self, with_gui):
             self.with_gui = with_gui
@@ -467,37 +848,36 @@ def test_a_six_slider_panel_adds_at_most_two_draws(last):
             on_frame=lambda _, draws=draws: draws.append(_state.renderer.draw_calls),
         )
         calls[with_gui] = draws[-1]
-    # After a circle the panel's shapes continue the sketch's SDF segment, so only its
-    # text is a new draw; after a custom shape (a mesh) its shapes are one more.
-    assert calls[True] - calls[False] == (1 if last == "circle" else 2)
+    # The panel draws into its own image: one SDF segment of shapes, then one TEX segment of
+    # text, whatever the sketch drew last. The budget counts popups closed (theme.py).
+    assert kinds[-1] == [SDF, TEX]
+    assert calls[True] - calls[False] == 2 <= theme.SEGMENT_BUDGET
 
 
-def test_the_text_pass_is_one_tex_segment_after_the_shapes():
-    kinds = []
+def value_right_edge(frame):
+    """The rightmost column of the row's white text (the value), in points at 1x."""
+    row = frame[ROW_Y - 6 : ROW_Y + 6, ROW_X0 : ROW_X1 + 1, :3]
+    ink = np.where((row.min(axis=2) > 110).any(axis=0))[0]
+    return ROW_X0 + ink.max() + 1
 
-    class Peek(kiln.App):
+
+def test_the_value_text_stays_right_aligned_when_its_width_changes():
+    class Grow(kiln.App):
         def setup(self):
             self.gui = kiln.Gui()
-            self.gui.slider("a", 0.2, 0.0, 1.0)
-            self.gui.slider("b", 3, 0, 10)
+            self.n = self.gui.slider("n", 1.0, 0.0, 1000.0)  # shows "1.0"
 
-        def draw(self):
-            kiln.background(*BG)
+        def update(self):
+            if kiln.get_frame_num() == 3:
+                self.n.value = 500.0  # "500.0": wider
 
-    class Spy(Peek):
-        def draw(self):
-            super().draw()
-            r = _state.renderer
-            before = len(r.segments)
-            r.begin_overlay()
-            for gui in _state.guis:
-                gui._draw()
-            kinds.append([seg[0] for seg in r.segments[before:]])
-            r.end_overlay()
-
-    render_frames(Spy(), frames=2, size=SIZE, pixel_ratio=2)
-    # The panel drawn by hand: one SDF segment of shapes, then one TEX segment of text.
-    assert kinds[-1] == [SDF, TEX]
+    shown = []
+    render_frames(
+        Grow(), frames=5, size=SIZE, events=[(0, AWAY)], on_frame=shown.append, with_gui=True
+    )
+    right = ROW_X1 - theme.TEXT_INSET
+    assert abs(value_right_edge(shown[2]) - right) <= 1
+    assert abs(value_right_edge(shown[4]) - right) <= 1
 
 
 # --- the API ------------------------------------------------------------------------------
@@ -570,6 +950,20 @@ def test_parameter_value_reset_and_listeners():
         p.value = "3"
 
 
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), -float("inf")])
+def test_parameter_rejects_nan_and_infinities(bad):
+    for args in ((bad,), (0.5, bad, 1.0), (0.5, 0.0, bad)):
+        with pytest.raises(ValueError, match="finite"):
+            kiln.Parameter("x", *args)
+    p, n = kiln.Parameter("p", 0.5, 0.0, 1.0), kiln.Parameter("n", 5, 0, 10)
+    heard = []
+    p.on_change(heard.append)
+    for param in (p, n):
+        with pytest.raises(ValueError, match="finite"):
+            param.value = bad
+    assert (p.value, n.value, heard) == (0.5, 5, [])
+
+
 def test_accent_takes_a_color_or_channels():
     out = {}
 
@@ -583,11 +977,6 @@ def test_accent_takes_a_color_or_channels():
 
     render_frames(Accent(), size=SIZE)
     assert out == {"color": (10.0, 200.0, 30.0), "tuple": (1.0, 2.0, 3.0)}
-
-
-def test_panels_are_forgotten_when_the_window_closes():
-    render_frames(Sketch(), size=SIZE)
-    assert _state.guis == []
 
 
 if __name__ == "__main__":

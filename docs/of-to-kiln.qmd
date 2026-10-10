@@ -379,8 +379,8 @@ Kiln name in full; it is generated from the docstrings.
 | (`allocate` + `setFromPixels`) | `kiln.Image.from_pixels` | Static constructor from a numpy array. |
 | `ofImage::update` | `kiln.Image.update` | Uploads the pixels again. |
 | `ofImage::save` | `kiln.Image.save` | Returns True or False (with a warning). Format from the extension; float pixels are written as 8 bits; JPEG drops alpha. |
-| `ofImage::grabScreen` | `kiln.Image.grab_screen` | Coordinates in points (see Behaviour differences). Flushes pending draws first. Inside an Fbo, grabs from the Fbo. |
-| `ofSaveScreen` | `kiln.save_screen` | Writes the frame so far, in framebuffer pixels. Inside an Fbo, writes the Fbo. |
+| `ofImage::grabScreen` | `kiln.Image.grab_screen` | Coordinates in points (see Behaviour differences). Flushes pending draws first. Inside an Fbo, grabs from the Fbo. Never includes `Gui` panels. |
+| `ofSaveScreen` | `kiln.save_screen` | Writes the frame so far, in framebuffer pixels. Inside an Fbo, writes the Fbo. Never includes `Gui` panels. |
 | `ofImage::drawSubsection` | `kiln.Image.draw_subsection` | Source rectangle in image pixels; with `TextureWrap.REPEAT` it tiles. |
 | `ofTexture::drawSubsection` | `kiln.Texture.draw_subsection` | |
 | `ofTexture::readToPixels` | `kiln.Texture.read_to_pixels` | Returns an (h, w, 4) numpy array of the texture's own pixels. |
@@ -478,6 +478,7 @@ read `param.value` where you need it. See the behaviour differences below.
 | `ofxPanel::getHeight` | `kiln.Gui.height` | Read only, in points. |
 | `ofxPanel::setPosition`, `ofxPanel::getPosition` | `kiln.Gui.x`, `kiln.Gui.y` | Attributes, in window points. Dragging the header moves the panel. |
 | none (hiding a panel means not drawing it) | `kiln.Gui.visible` | Tab toggles it on every panel. |
+| `~ofxPanel` (the panel's destructor) | `kiln.Gui.remove` | Takes the panel off the window; its `Parameter`s keep working. |
 | none | `kiln.Gui.accent` | The theme's one accent colour, ember orange by default. |
 | `ofParameter<float>`, `ofParameter<int>` | `kiln.Parameter` | `Parameter(name, value, min=None, max=None)`; its kind (int or float) is fixed by its arguments. |
 | `ofParameter::get`, `ofParameter::set` | `kiln.Parameter.value` | An attribute. Setting it clamps to `[min, max]`. |
@@ -499,7 +500,7 @@ These have no oF counterpart.
 | none | `kiln.draw_lines` | Bulk. |
 | none | `kiln.random_gaussian` | A normally distributed random number. |
 | none | `kiln.run(frames=)` | Stop after a given number of frames, for scripts and smoke tests. |
-| none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. |
+| none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. `with_gui=True` keeps the `Gui` panels in the frames. |
 | none | `kiln.testing.MouseMove` | Scripted event for `render_frames(events=...)`. |
 | none | `kiln.testing.MousePress` | Scripted event. |
 | none | `kiln.testing.MouseRelease` | Scripted event. |
@@ -904,14 +905,26 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   shader or Fbo the sketch left set, and puts the sketch's state back afterwards. *Why:* a
   forgotten or misplaced `draw()` is the commonest ofxGui bug, and a panel drawn inside a
   transform or an Fbo is never what you want.
-- **The panel keeps its own clicks.** A press on a visible panel, and the drags and the
-  release that follow it, never reach `mouse_pressed`, `mouse_dragged` or
-  `mouse_released`; a press anywhere else does. Mouse moves always reach the App. In oF,
-  ofxPanel sees the events too but so does `ofApp`, and every sketch has to check
-  `gui.getShape().inside(x, y)` itself. *Why:* clicking a slider shouldn't also paint the
-  canvas.
-- **Tab shows and hides every panel**, built in, and the App still gets the key.
-  *Why:* the panel is for tuning; a performance or a screenshot wants it gone in one key.
+- **The panel keeps the whole gesture.** As in ofxGui (whose panel listens to the mouse before
+  `ofApp` and returns `true` for a press on it, which stops the event), a press on a visible
+  panel never reaches `mouse_pressed`, and neither does a scroll over it. Kiln goes further:
+  the drags and the release that follow a press on the panel are the panel's too, even
+  off the panel, where ofxGui lets a release outside the panel through to `ofApp`. Only a
+  first press (no other button held) can land on a panel, so a drag the sketch began stays
+  the sketch's. Mouse moves always reach `mouse_moved`. *Why:* clicking or dragging a
+  slider shouldn't also paint the canvas.
+- **Several panels:** the topmost panel under the pointer gets the press and the hover, and
+  a click raises a panel above the others.
+- **Tab on its own shows and hides every panel**, built in, and the App still gets the key.
+  Tab with Shift, Control, Alt or Super is an ordinary key. *Why:* the panel is for tuning;
+  a performance wants it gone in one key, and modified Tabs stay free for the sketch.
+- **The panels are not part of the picture.** They are drawn on a copy of the frame, never
+  into the sketch's canvas, so a sketch that keeps its frames (`set_background_auto(False)`,
+  trails) keeps its art under them, and hiding or moving a panel leaves no trace.
+  `save_screen`, `Image.grab_screen` and `kiln.testing.render_frames` return the sketch
+  without the panels, wherever they are called; `render_frames(..., with_gui=True)` keeps
+  them, for pictures of a panel. In oF, `ofSaveScreen` grabs whatever was drawn, panel
+  included if the sketch drew it first. *Why:* the panel is a tool, not art.
 - **`Parameter.value` clamps** to `[min, max]` whoever sets it, where `ofParameter::set`
   stores any value. *Why:* a value set from code (or later OSC) stays one its slider can show.
 - **Sliders:** click jumps to the pointer, drag follows it, Shift drags a tenth as far,

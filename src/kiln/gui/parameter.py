@@ -1,5 +1,6 @@
 """Parameter: a named value with a range and a default, the model behind every Gui control."""
 
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -22,7 +23,8 @@ class Parameter:
 
     Raises:
         TypeError: ``value``, ``min`` or ``max`` is not a number (bools are not numbers here).
-        ValueError: ``min`` is greater than ``max``, or ``value`` is outside them.
+        ValueError: ``value``, ``min`` or ``max`` is NaN or infinite, ``min`` is greater
+            than ``max``, or ``value`` is outside them.
     """
 
     def __init__(
@@ -33,6 +35,8 @@ class Parameter:
                 isinstance(number, bool) or not isinstance(number, int | float)
             ):
                 raise TypeError(f"Parameter {name!r}: {what} must be a number, got {number!r}")
+            if number is not None and not math.isfinite(number):
+                raise ValueError(f"Parameter {name!r}: {what} must be finite, got {number!r}")
         bounds = [b for b in (min, max) if b is not None]
         self._kind = int if all(isinstance(n, int) for n in [value, *bounds]) else float
         if min is not None and max is not None and min > max:
@@ -72,7 +76,8 @@ class Parameter:
 
         Setting it converts to the Parameter's kind (``int`` or ``float``; an
         int Parameter rounds), clamps to ``[min, max]``, and calls every
-        ``on_change`` listener if the value changed.
+        ``on_change`` listener if the value changed. It raises TypeError for a
+        non-number and ValueError for NaN or an infinity.
         """
         return self._value
 
@@ -80,6 +85,8 @@ class Parameter:
     def value(self, value: float) -> None:
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise TypeError(f"Parameter {self._name!r}: value must be a number, got {value!r}")
+        if not math.isfinite(value):
+            raise ValueError(f"Parameter {self._name!r}: value must be finite, got {value!r}")
         value = self._kind(round(value)) if self._kind is int else float(value)
         if self._min is not None and value < self._min:
             value = self._min

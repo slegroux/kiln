@@ -7,7 +7,6 @@ two: ``draw_shapes`` and ``draw_text``.
 """
 
 import math
-import time
 
 from kiln import _state
 from kiln.graphics import draw_rect_rounded, set_color
@@ -16,7 +15,10 @@ from kiln.gui.parameter import Parameter
 
 
 def ease(current: float, target: float) -> float:
-    """Moves ``current`` toward ``target`` (0 or 1) by one frame of a ``theme.FADE`` fade."""
+    """Moves ``current`` toward ``target`` (0 or 1) by one frame of a ``theme.FADE`` fade.
+
+    Timed by Kiln's frame clock (the last frame's duration), never the wall clock.
+    """
     step = min(_state.last_frame_time, 0.1) / theme.FADE
     if current < target:
         return min(target, current + step)
@@ -68,11 +70,20 @@ class Slider:
     """A full-row slider: the name on the left, the value on the right, an edge marker.
 
     At rest the part up to the value has a neutral fill ending in a thin accent
-    marker; while dragged it fills with the accent and the marker turns white.
-    The marker fades out wherever it would pass under the name or the value.
+    marker, which fades out wherever it would pass under the name or the value.
+    While dragged it fills with the accent and the marker turns white and stays
+    visible everywhere, the text drawn over it.
 
     Click jumps to the pointer, drag follows it, Shift drags ``theme.FINE`` as
-    far, and a double-click resets the value to its default.
+    far, and a double-click resets the value to its default. A double-click is
+    timed by Kiln's frame clock (the frame start), so scripted input is
+    deterministic.
+
+    Widget protocol (what a panel calls): ``height`` and ``rect``; input
+    ``press(x, y, shift)``, ``drag(x, y, shift)``, ``release(x, y)`` (the
+    gesture's button went up there) and ``cancel()`` (the gesture ends without a
+    release: the panel was hidden); drawing ``draw_shapes(fonts, accent, hot)``
+    then ``draw_text(fonts)``.
     """
 
     height = theme.ROW
@@ -105,7 +116,7 @@ class Slider:
     # --- input ----------------------------------------------------------------------------
 
     def press(self, x: float, y: float, shift: bool) -> None:
-        now = time.perf_counter()
+        now = _state.frame_start
         t, cx, cy = self._last_click
         slop = theme.DOUBLE_CLICK_SLOP
         if now - t < theme.DOUBLE_CLICK and abs(x - cx) <= slop and abs(y - cy) <= slop:
@@ -131,7 +142,10 @@ class Slider:
         self._set_fraction(af + (x - ax) / self.rect[2] * scale)
         self._last_x = x
 
-    def release(self) -> None:
+    def release(self, x: float, y: float) -> None:
+        self.dragging = False
+
+    def cancel(self) -> None:
         self.dragging = False
 
     # --- drawing --------------------------------------------------------------------------
@@ -166,14 +180,14 @@ class Slider:
         rounded(x, y, fill, h, r, (255, 255, 255, lerp(theme.TRACK_ALPHA, hover) * (1 - pressed)))
         rounded(x, y, fill, h, r, (*accent, 255 * pressed))
         edge = x + fill
-        clear = self._text_clearance(fonts, edge - theme.MARKER_WIDTH, edge)
+        mw, mh, my = theme.MARKER_WIDTH, h - 2 * theme.MARKER_INSET, y + theme.MARKER_INSET
+        clear = self._text_clearance(fonts, edge - mw, edge)
         if clear > 0:
-            mh = h - 2 * theme.MARKER_INSET
-            my = y + theme.MARKER_INSET
-            mw = theme.MARKER_WIDTH
             rounded(edge - mw, my, mw, mh, mw / 2, (*accent, 255 * (1 - pressed) * clear))
+        if pressed > 0:
+            # While dragging the white marker shows everywhere: the text is drawn over it.
             dw = theme.MARKER_WIDTH_DRAG
-            white = (*theme.DRAG_MARKER[:3], theme.DRAG_MARKER[3] * pressed * clear)
+            white = (*theme.DRAG_MARKER[:3], theme.DRAG_MARKER[3] * pressed)
             rounded(edge - mw, my, dw, mh, dw / 2, white)
 
     def draw_text(self, fonts: Fonts) -> None:

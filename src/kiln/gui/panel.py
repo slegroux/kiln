@@ -17,16 +17,6 @@ from kiln.gui import theme
 from kiln.gui.parameter import Parameter
 from kiln.gui.widgets import Fonts, Slider, ease, lerp, rounded
 
-_fonts: Fonts | None = None
-
-
-def _get_fonts() -> Fonts:
-    """The panels' fonts, made on first use (a font needs no window)."""
-    global _fonts
-    if _fonts is None:
-        _fonts = Fonts()
-    return _fonts
-
 
 class Gui:
     """A panel of controls drawn by Kiln on top of the sketch. Equivalent to ofxPanel.
@@ -43,18 +33,26 @@ class Gui:
 
     Unlike ofxPanel, there is no ``draw`` call: every panel is drawn after
     ``App.draw``, on top, on the window (even if an Fbo was left begun), with
-    its own transform and style, which are put back afterwards. A sketch with
-    no Gui renders exactly as before.
+    its own transform and style, which are put back afterwards. The panels are
+    drawn on a copy of the frame, never into the sketch's canvas, so a sketch
+    that keeps its frames (``set_background_auto(False)``, trails) keeps its art
+    under them. A sketch with no Gui renders exactly as before.
+
+    The panels are a tool, not part of the art: ``save_screen``,
+    ``Image.grab_screen`` and ``kiln.testing.render_frames`` return the sketch
+    without them (``render_frames(..., with_gui=True)`` keeps them, for docs).
 
     Input reaches the panels before the App. A press on a visible panel is
     theirs, along with the drags and the release that follow it, so
     ``mouse_pressed``, ``mouse_dragged`` and ``mouse_released`` never see it;
-    a press elsewhere goes to the App as usual. Mouse moves always reach the
-    App. Tab shows or hides every panel, and still reaches ``key_pressed``.
+    a press elsewhere goes to the App as usual. A scroll over a panel is the
+    panel's too. Mouse moves always reach ``mouse_moved``. A click raises the
+    panel above the others. Tab on its own shows or hides every panel, and
+    still reaches ``key_pressed``.
 
-    Drag the header to move the panel (it stays inside the window) and click
-    the chevron to collapse it. Sliders: click to jump, drag to adjust, hold
-    Shift to drag a tenth as far, double-click to reset.
+    Drag the header to move the panel (it stays inside the window, even after a
+    resize) and click the chevron to collapse it. Sliders: click to jump, drag
+    to adjust, hold Shift to drag a tenth as far, double-click to reset.
 
     Args:
         title: The header's text.
@@ -70,7 +68,6 @@ class Gui:
         x: The panel's left edge, in window points. Dragging the header changes it.
         y: The panel's top edge, in window points.
         width: The panel's width, in points.
-        visible: Whether the panel is drawn and takes input. Tab toggles it.
         collapsed: Whether only the header shows. The chevron toggles it.
     """
 
@@ -78,7 +75,6 @@ class Gui:
     x: float = 16.0
     y: float = 16.0
     width: float = 260.0
-    visible: bool = True
     collapsed: bool = False
 
     def __init__(
@@ -93,14 +89,37 @@ class Gui:
         self.x = float(x)
         self.y = float(y)
         self.width = float(width)
-        self.visible = True
+        self._visible = True
         self.collapsed = False
         self.accent = theme.ACCENT
         self._rows: list[Slider] = []
         self._grab: tuple[float, float] | None = None  # pointer offset while the header is dragged
         self._active: Slider | None = None  # the control pressed, until the release
         self._chevron = 0.0  # eased hover of the chevron
-        _state.guis.append(self)
+        self._layer = _state.window.gui_layer
+        self._layer.add(self)
+
+    @property
+    def visible(self) -> bool:
+        """Whether the panel is drawn and takes input. Kiln-specific (ofxGui has no hide).
+
+        Tab toggles it on every panel. Hiding a panel mid-drag ends the drag.
+        """
+        return self._visible
+
+    @visible.setter
+    def visible(self, value: bool) -> None:
+        self._visible = bool(value)
+        if not self._visible:
+            self._cancel()
+
+    def remove(self) -> None:
+        """Takes the panel off the window: it is no longer drawn and takes no input.
+
+        Equivalent to destroying an ofxPanel (~ofxPanel). Its Parameters
+        keep working. Removing it again does nothing.
+        """
+        self._layer.remove(self)
 
     @property
     def accent(self) -> tuple[float, float, float]:
@@ -147,7 +166,7 @@ class Gui:
     def height(self) -> float:
         """The panel's height in points: the header, plus the rows unless collapsed.
 
-        Kiln-specific (ofxPanel::getHeight).
+        Equivalent to ofxPanel::getHeight.
         """
         if self.collapsed or not self._rows:
             return theme.HEADER
@@ -155,6 +174,10 @@ class Gui:
         return theme.HEADER + 2 * theme.PAD + rows
 
     def _layout(self) -> None:
+        # Keep the header in the window, after a resize too.
+        width, height = _state.renderer.size
+        self.x = max(0.0, min(self.x, width - self.width))
+        self.y = max(0.0, min(self.y, height - theme.HEADER))
         y = self.y + theme.HEADER + theme.PAD
         x, w = self.x + theme.PAD, self.width - 2 * theme.PAD
         for row in self._rows:
@@ -186,24 +209,21 @@ class Gui:
 
     # --- input (called by the window, before the App) -----------------------------------------
 
-    def _press(self, x: float, y: float, button: int, modifiers: int) -> bool:
-        """Takes a press if it lands on the panel. Returns True when it was taken."""
-        if not self._contains(x, y):
-            return False
+    def _press(self, x: float, y: float, button: int, modifiers: int) -> None:
+        """A press on the panel (the layer hit-tested it). Only LEFT works the controls."""
         if button != MouseButton.LEFT:
-            return True  # the panel's, but only the left button works its controls
+            return
         if y < self.y + theme.HEADER:
             if self._on_chevron(x, y):
                 self.collapsed = not self.collapsed
             else:
                 self._grab = (x - self.x, y - self.y)
-            return True
+            return
         self._layout()
         row = self._row_at(x, y)
         if row is not None:
             row.press(x, y, bool(modifiers & Key.SHIFT))
             self._active = row
-        return True
 
     def _drag(self, x: float, y: float, modifiers: int) -> None:
         if self._grab is not None:
@@ -214,26 +234,31 @@ class Gui:
         elif self._active is not None:
             self._active.drag(x, y, bool(modifiers & Key.SHIFT))
 
-    def _release(self) -> None:
+    def _release(self, x: float, y: float) -> None:
+        """The gesture's button went up at (x, y)."""
         if self._active is not None:
-            self._active.release()
+            self._active.release(x, y)
+        self._grab = self._active = None
+
+    def _cancel(self) -> None:
+        """Ends the gesture without a release (the panel was hidden or removed)."""
+        if self._active is not None:
+            self._active.cancel()
         self._grab = self._active = None
 
     # --- drawing (called by the window, after App.draw, inside the overlay) ----------------------
 
-    def _draw(self) -> None:
-        if not self.visible:
+    def _draw(self, fonts: Fonts, hot: bool) -> None:
+        """Draws the panel; ``hot``: it is the one the pointer is on (or held by), for hover."""
+        if not self._visible:
             return
-        fonts = _get_fonts()
         self._layout()
-        window = _state.window
+        window = self._layer.window
         mx, my = window.mouse_x, window.mouse_y
-        # Hover shows only when the pointer is free or this panel holds it.
-        free = not window.buttons_down or self._grab is not None or self._active is not None
-        hovered = self._row_at(mx, my) if free and self._grab is None else None
+        hovered = self._row_at(mx, my) if hot and self._grab is None else None
         if self._active is not None:
             hovered = self._active
-        self._chevron = ease(self._chevron, 1.0 if free and self._on_chevron(mx, my) else 0.0)
+        self._chevron = ease(self._chevron, 1.0 if hot and self._on_chevron(mx, my) else 0.0)
 
         # Pass 1: every shape (one SDF segment).
         x, y, w, h = self.x, self.y, self.width, self.height

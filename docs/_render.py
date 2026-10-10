@@ -110,11 +110,13 @@ def show(
     size: tuple[int, int] = (400, 300),
     events=(),
     pixel_ratio: float = 1.0,
+    with_gui: bool = False,
 ) -> None:
     """Renders an App (or a plain draw function) and displays the last frame as a PNG.
 
     ``events`` scripts input, as in ``kiln.testing.render_frames``. ``pixel_ratio=2`` renders
     at Retina density and displays at ``size``, for pages where detail matters (images).
+    ``with_gui=True`` shows the ``kiln.Gui`` panels too (``render_frames`` leaves them out).
     The clock is pinned at 60 fps (see ``pinned_clock``).
     """
     with pinned_clock(STILL_FPS):
@@ -124,6 +126,7 @@ def show(
             size=size,
             events=events,
             pixel_ratio=pixel_ratio,
+            with_gui=with_gui,
         )
     display(Image(data=_png(pixels), format="png", width=size[0]))
 
@@ -169,12 +172,14 @@ def show_video(
     fps: int | None = None,
     events=(),
     width: int | None = None,
+    with_gui: bool = False,
 ) -> None:
     """Renders ``frames`` frames of an App and displays them as a looping MP4.
 
     ``frames`` and ``fps`` default to 60 at 30 fps, or to ``compact_video``'s settings.
     The clock is pinned to the playback speed: frame n starts at n / fps seconds (see
     ``pinned_clock``). ``width`` scales the video down to that many pixels across.
+    ``with_gui=True`` includes the ``kiln.Gui`` panels, as in ``show``.
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame (the
     middle one), written to ``media/`` next to the page when the page called
     ``compact_video``, and embedded in the page otherwise or if the file can't be written.
@@ -184,7 +189,12 @@ def show_video(
     pixels: list[np.ndarray] = []
     with pinned_clock(fps):
         render_frames(
-            _as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append, events=events
+            _as_app(app_or_draw_fn),
+            frames=frames,
+            size=size,
+            on_frame=pixels.append,
+            events=events,
+            with_gui=with_gui,
         )
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels]
     if width is not None and width < images[0].width:

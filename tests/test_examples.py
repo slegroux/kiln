@@ -283,6 +283,39 @@ def test_showcase_reacts_to_input():
     assert (pixels[..., 3] == 255).all()
 
 
+@pytest.mark.slow
+def test_the_showcase_panel_never_burns_into_its_trails(pinned_clock):
+    from kiln.gui.layer import GuiLayer
+
+    module = load("showcase.py")
+    events = [
+        (0, MouseMove(5, 5)),
+        (1, KeyPress(ord("t"))),  # trails on: the canvas keeps every frame
+        (3, KeyPress(kiln.Key.TAB)),  # the panel, over the trails
+        (10, KeyPress(kiln.Key.TAB)),  # and gone
+    ]
+
+    def frames(draw_panel):
+        shown = []
+        with mock.patch.object(GuiLayer, "draw", GuiLayer.draw if draw_panel else lambda _: None):
+            art = render_frames(
+                module.Showcase(),
+                frames=14,
+                size=(module.W, module.H),
+                events=events,
+                on_frame=shown.append,
+                with_gui=True,
+            )
+        return art, shown
+
+    (art, shown), (bare_art, bare) = frames(True), frames(False)
+    panel = (slice(40, 160), slice(module.W - 290, module.W))  # the panel and its shadow
+    assert np.abs(shown[6][panel].astype(int) - bare[6][panel]).max() > 50
+    for frame, frame_bare in zip(shown[10:], bare[10:], strict=True):
+        assert np.array_equal(frame[panel], frame_bare[panel])
+    assert np.array_equal(art[panel], bare_art[panel])
+
+
 def test_stress_layers_and_keys():
     module = load("stress.py")
     app = module.Supernova()

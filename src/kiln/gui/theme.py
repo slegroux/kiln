@@ -24,8 +24,8 @@ GRIP_X, GRIP_Y = 14, 15  # the grip dots' first dot, from the panel corner
 MARKER_WIDTH = 3  # the slider's edge marker at rest
 MARKER_WIDTH_DRAG = 2  # ... and while dragged
 MARKER_INSET = 5  # row top and bottom to the marker
-FILL_MIN = 8  # the slider fill's width at its minimum, so the marker shows
-MARKER_CLEARANCE = 2  # the marker fades out over this distance from the row's text
+FILL_MIN = 6  # the slider fill's width at its minimum: the marker shows, 4 pt clear of the label
+MARKER_CLEARANCE = 4  # the resting marker fades out over this distance from the row's text
 
 # --- colours --------------------------------------------------------------------------------
 PANEL_FILL = (20, 20, 25, 226)
@@ -52,3 +52,9 @@ FADE = 0.08  # seconds for hover and press feedback to fade in or out (frame clo
 DOUBLE_CLICK = 0.3  # seconds between the clicks of a double-click
 DOUBLE_CLICK_SLOP = 4  # points the second click may land from the first
 FINE = 0.1  # how far a Shift drag moves, against a plain drag
+
+# --- draw-call budget ------------------------------------------------------------------------
+# Extra segments (draw calls) a panel may add to the frame, measured with every popup closed
+# (items 2, 7). An open popup, which is transient, may add up to POPUP_SEGMENTS more (item 10).
+SEGMENT_BUDGET = 4
+POPUP_SEGMENTS = 2
