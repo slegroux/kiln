@@ -31,6 +31,10 @@ voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, VOICE_W)
 LATENCY = round(kiln.master.limiter.lookahead * SR)
 
 
+# Real-time capacity is a macOS arm64 target; CI runs on Linux.
+MACOS_ONLY = pytest.mark.skipif(sys.platform != "darwin", reason="real-time capacity targets macOS")
+
+
 def one_buffer() -> np.ndarray:
     return render(BUFFER / SR)[:, 0]
 
@@ -151,9 +155,11 @@ def test_polyphony_is_validated_and_settable():
     assert synth.polyphony == 4
     synth.polyphony = 1
     assert synth.polyphony == 1
-    for bad in (0, 257, 2.5):
+    for bad in (0, -1, 2.5):
         with pytest.raises(ValueError, match="polyphony"):
             synth.polyphony = bad
+    synth.polyphony = 257  # past the per-instrument voice budget: clamped to it
+    assert synth.polyphony == _shared.SOUNDING_PER_INSTRUMENT == 16
     with pytest.raises(ValueError, match="velocity"):
         synth.note_on(220, velocity=float("nan"))
 
@@ -276,32 +282,278 @@ def test_a_waiting_instruments_later_events_follow_it_in_order():
     assert sounding(synth) == 2
 
 
+def drain_all() -> None:
+    while block[H_EV_READ] < block[H_EV_WRITE] or block[_shared.H_SCHED_N] > 0:
+        one_buffer()
+
+
+@pytest.mark.parametrize("timed_first", [True, False])
+def test_300_immediate_events_never_delay_a_timed_note(timed_first):
+    # More events than one buffer's budget: before, the budget charged the timed note
+    # twice and then stopped all draining, so B slipped a buffer (N1).
+    a, b = kiln.Synth(), kiln.Synth()
+    start = sample_time(block)
+    if timed_first:
+        b._note_on_at(start + 100, 330.0, 1.0)
+    for _ in range(300):
+        a.note_off(5000.0)  # matches nothing: pure event load
+    if not timed_first:
+        b._note_on_at(start + 100, 330.0, 1.0)
+    one_buffer()
+    assert onset(b) == [start + 100]
+    drain_all()
+
+
+def test_a_flood_from_one_instrument_never_delays_anothers_timed_note():
+    # 4000 events from A queued ahead of B's note, 10 samples ahead: the queue is read
+    # past A's backlog, so B's note reaches the schedule and starts on its sample.
+    a, b = kiln.Synth(), kiln.Synth()
+    for _ in range(4000):
+        a.note_off(5000.0)
+    start = sample_time(block)
+    b._note_on_at(start + 10, 330.0, 1.0)
+    one_buffer()
+    assert onset(b) == [start + 10]
+    drain_all()  # A's backlog still drains, EVENT_BUDGET per buffer
+
+
+def test_the_event_budgets_spill_the_rest_into_the_next_buffers():
+    from kiln.sound._kernel import EVENT_BUDGET, SCHED_BUDGET
+
+    a = kiln.Synth()
+    read = block[H_EV_READ]
+    for _ in range(EVENT_BUDGET + 100):
+        a.note_off(5000.0)
+    one_buffer()
+    assert block[H_EV_READ] - read == EVENT_BUDGET  # applied this buffer; 100 wait, in order
+    one_buffer()
+    assert block[H_EV_READ] == block[H_EV_WRITE]
+
+    at = sample_time(block) + 10
+    for _ in range(SCHED_BUDGET + 44):
+        a._note_off_at(at, 5000.0)
+    one_buffer()
+    assert block[_shared.H_SCHED_N] == 44  # timed: SCHED_BUDGET fired, the rest wait
+    one_buffer()
+    assert block[_shared.H_SCHED_N] == 0
+
+
+def test_a_spent_queue_budget_never_holds_back_another_instruments_timed_notes():
+    # A's backlog spends the queue budget; B's timed notes in the same buffer still fire
+    # and still split the buffer on their own samples.
+    from kiln.sound._kernel import EVENT_BUDGET
+
+    a, b = kiln.Synth(), kiln.Synth()
+    start = sample_time(block)
+    for _ in range(EVENT_BUDGET * 2):
+        a.note_off(5000.0)
+    b._note_on_at(start + 50, 220.0, 1.0)
+    b._note_on_at(start + 150, 330.0, 1.0)
+    one_buffer()
+    assert onset(b) == [start + 50, start + 150]
+    drain_all()
+
+
+def test_a_chain_of_same_sample_note_pairs_takes_one_buffer_per_pair():
+    # A note_on and its note_off on one sample: the release waits for the note to sound,
+    # one buffer, and every later pair of the instrument queues behind it in order (N2).
+    synth, other = kiln.Synth(), kiln.Synth()
+    start = sample_time(block)
+    pitches = [220.0, 247.0, 277.0, 294.0]
+    for freq in pitches:
+        synth._note_on_at(start + 10, freq, 1.0)
+        synth._note_off_at(start + 10, freq)
+    other._note_on_at(start + 300, 440.0, 1.0)  # another instrument keeps its own time
+    for k, freq in enumerate(pitches):
+        one_buffer()
+        assert held(synth) == [freq], k
+    one_buffer()
+    assert held(synth) == []
+    assert onset(synth) == [start + 10] + [start + BUFFER * k for k in (1, 2, 3)]
+    assert onset(other) == [start + 300]
+
+
+def test_waiting_events_of_a_dropped_instrument_never_reach_its_slots_next_owner(
+    monkeypatch,
+):
+    old = kiln.Synth()
+    start = sample_time(block)
+    old._note_on_at(start + 10, 220.0, 1.0)
+    old._note_off_at(start + 10, 220.0)  # waits for the next buffer ...
+    old._note_on_at(start + 20, 330.0, 1.0)  # ... and so does this, behind it
+    one_buffer()
+    old_gen, slot = old._gen, old._slot
+    del old  # dropped with events still waiting in the schedule
+    monkeypatch.setattr(_shared, "_free_slots", [slot])
+    new = kiln.Synth()
+    assert new._slot == slot
+    at = sample_time(block) + 30
+    new._note_on_at(at, 440.0, 1.0)
+    started = block[H_NOTES_ON]
+    one_buffer()
+    assert block[H_NOTES_ON] - started == 1  # only the new owner's note
+    assert onset(new) == [at] and held(new) == [440.0]
+    old_voices = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == old_gen)
+    assert not old_voices.any()
+    assert block[_shared.H_SCHED_N] == 0
+
+
+@pytest.mark.slow
 @pytest.mark.perf
 def test_the_drain_stays_cheap_in_the_worst_case():
-    """4000 note_offs that match nothing, with all 256 voices sounding: under 10% of a buffer."""
-    from kiln.sound._kernel import EVENT_BUDGET, _drain_events
+    """4000 note_offs that match nothing, with all 256 voices sounding: under 10% of a buffer.
 
-    synths = [kiln.Synth(polyphony=32) for _ in range(8)]
-    for synth in synths:
+    Timed in CPU time of this thread (``time.thread_time``), the fastest of 15 runs, so
+    the time the machine spends on other work does not count: it gates the algorithm.
+    """
+    from kiln.sound._kernel import EVENT_BUDGET, SCHED_BUDGET, _drain_events, _start
+
+    synths = [kiln.Synth(polyphony=16) for _ in range(16)]
+    # Fill all 256 rows by hand: the voice budget would never let notes get there, and
+    # this measures the drain over a full table (every scan walks all of it).
+    for k in range(256):
+        synth = synths[k // 16]
         synth.volume = 0.0
-        for k in range(32):
-            synth.note_on(100.0 + k)
-    # Allocate all 256 voices with the drain itself: a render would let the sounding-voice
-    # budget fade most of them, and this measures the drain over a full table.
-    clock = sample_time(block)
-    _drain_events(block, clock, clock + BUFFER, 0, 0, EVENT_BUDGET)
+        v = _shared.VOICE_OFF + k * VOICE_W
+        p = _shared.param(synth._slot, 0)
+        block[v : v + VOICE_W] = 0.0
+        block[v + _shared.V_KIND] = block[p + _shared.P_KIND]
+        block[v + V_ACTIVE] = 1.0
+        block[v + _shared.V_INSTR] = synth._slot
+        block[v + V_GEN] = synth._gen
+        block[v + V_FREQ] = 100.0 + k
+        block[v + _shared.V_VELOCITY] = 1.0
+        block[v + V_GATE] = 1.0
+        block[v + V_AGE] = 1.0
+        _start(block, v, p)
     assert int(voices[:, V_ACTIVE].sum()) == 256
     times = []
-    for _ in range(5):
+    for _ in range(15):
         for _ in range(4000):
             synths[0].note_off(5000.0)
         clock = sample_time(block)
-        t = time.perf_counter()
-        _drain_events(block, clock, clock + BUFFER, 0, 0, EVENT_BUDGET)
-        times.append(time.perf_counter() - t)
-        render(0.5)  # drains the rest
-    assert block[H_EV_READ] == block[H_EV_WRITE]
+        t = time.thread_time()
+        _drain_events(block, clock, 0, -1.0, EVENT_BUDGET, SCHED_BUDGET)
+        times.append(time.thread_time() - t)
+        while block[H_EV_READ] < block[H_EV_WRITE]:  # the rest, as the next buffers would
+            _drain_events(block, clock, 0, -1.0, EVENT_BUDGET, SCHED_BUDGET)
     assert min(times) < 0.1 * BUFFER / SR, times
+
+
+def kernel_cpu(buffers: int) -> np.ndarray:
+    """CPU time of this thread for each of ``buffers`` kernel buffers, seconds.
+
+    ``time.thread_time`` leaves out the time the machine spends on other work.
+    """
+    from kiln.sound._kernel import mix
+
+    out = np.zeros(BUFFER * 2, np.float32)
+    silence = np.zeros(0, np.float32)
+    times = []
+    for _ in range(buffers):
+        now = block[_shared.H_FRAMES] / SR
+        t = time.thread_time()
+        mix(block, out, silence, BUFFER, now, now)
+        times.append(time.thread_time() - t)
+    return np.array(times)
+
+
+def hold(count: int, per_synth: int = 4) -> list:
+    """``count`` held notes, ``per_synth`` to an instrument (default Synths, quiet)."""
+    synths = []
+    for k in range(count):
+        if k % per_synth == 0:
+            synths.append(kiln.Synth(polyphony=per_synth))
+            synths[-1].volume = 0.02
+        synths[-1].note_on(110.0 * 2 ** (k / 12))
+    return synths
+
+
+@MACOS_ONLY
+@pytest.mark.slow
+@pytest.mark.perf
+def test_a_demo_load_of_12_voices_leaves_the_audio_thread_half_its_time():
+    """About a demo's worth of voices (kick, hats, bass, a 4-note chord): 12 sounding.
+
+    The fastest buffer of 60, in CPU time, is at most half a buffer. On a quiet machine a
+    failure is a real defect (the voice is too costly); overloaded, it is inconclusive.
+    """
+    from _overload import inconclusive_if_overloaded, load
+
+    synths = hold(12)
+    kernel_cpu(8)  # every voice past its first buffer
+    assert int(voices[:, V_ACTIVE].sum()) == 12
+    times = kernel_cpu(60)
+    fastest, share = float(times.min()), float(times.min()) / (BUFFER / SR)
+    average, cores = load()
+    print(
+        f"\n12 voices: kernel CPU per buffer fastest {fastest * 1e3:.2f} ms ({share:.0%}),"
+        f" median {np.median(times) * 1e3:.2f} ms; load {average:.1f} on {cores} cores"
+    )
+    for synth in synths:
+        synth.note_off()
+    if share > 0.5:
+        inconclusive_if_overloaded(f"12 voices took {share:.0%} of a buffer")
+    assert share <= 0.5
+
+
+@MACOS_ONLY
+@pytest.mark.slow
+@pytest.mark.perf
+def test_the_voice_budget_fits_half_the_audio_threads_time():
+    """``SOUNDING_MAX`` voices at the measured cost of one take at most half a buffer.
+
+    One voice's cost is the slope of the kernel's fastest buffer over 0, 8 and 16 held
+    voices, so the gate ties the measurement to the constant that would have to change.
+    """
+    from _overload import inconclusive_if_overloaded, load
+
+    from kiln.sound._kernel import SOUNDING_MAX
+
+    counts, costs = [], []
+    for count in (0, 8, 16):
+        synths = hold(count, per_synth=8)
+        kernel_cpu(8)
+        assert int(voices[:, V_ACTIVE].sum()) == count
+        counts.append(count)
+        costs.append(float(kernel_cpu(40).min()))
+        for synth in synths:
+            synth.note_off()
+        del synths
+        render(0.6)  # released and silent: the next count starts from none
+    per_voice = float(np.polyfit(counts, costs, 1)[0])
+    budget = SOUNDING_MAX * per_voice / (BUFFER / SR)
+    average, cores = load()
+    print(
+        f"\none voice: {per_voice * 1e3:.3f} ms of CPU per buffer; SOUNDING_MAX = {SOUNDING_MAX}"
+        f" voices take {budget:.0%} of a buffer; load {average:.1f} on {cores} cores"
+    )
+    if budget > 0.5:
+        inconclusive_if_overloaded(f"SOUNDING_MAX voices took {budget:.0%} of a buffer")
+    assert budget <= 0.5
+
+
+def test_a_waiting_instruments_later_events_never_split_the_buffer():
+    # A's release waits for its note to sound; its later timed note can't fire this buffer
+    # either, so it must not end a render chunk (one-sample chunks that do nothing).
+    from kiln.sound._kernel import EVENT_BUDGET, SCHED_BUDGET, _drain_events
+
+    a = kiln.Synth()
+    start = sample_time(block)
+    a._note_on_at(start + 10, 220.0, 1.0)
+    a._note_off_at(start + 10, 220.0)
+    a._note_on_at(start + 50, 330.0, 1.0)
+    next_at, waiting, scan, budget, sched = _drain_events(
+        block, start, 0, -1.0, EVENT_BUDGET, SCHED_BUDGET
+    )
+    assert next_at == start + 10
+    next_at, waiting, scan, budget, sched = _drain_events(
+        block, start + 10, waiting, scan, budget, sched
+    )
+    assert waiting != 0  # the release waits for the next buffer ...
+    assert next_at == float("inf")  # ... and so does +50: no chunk ends there
+    drain_all()
+    a.note_off()
 
 
 def test_timed_events_are_validated():

@@ -42,7 +42,6 @@ from kiln.sound._shared import (
     EV_NOTE_ON,
     KIND_ANALOG,
     MAX_INSTR,
-    MAX_VOICES,
     P_ACTIVE,
     P_CTRL,
     P_GEN,
@@ -50,6 +49,7 @@ from kiln.sound._shared import (
     P_PAN,
     P_POLYPHONY,
     P_VOLUME,
+    SOUNDING_PER_INSTRUMENT,
 )
 from kiln.sound.stream import _ensure_output, _preload_output
 
@@ -140,15 +140,25 @@ class Instrument:
     call ``note_on`` with each new pitch while the mouse is down. After a
     ``note_off``, the next note starts fresh.
 
+    A voice budget keeps the sound from overrunning the audio thread: at most
+    16 voices sound per instrument (held notes and fading release tails
+    together; ``polyphony`` is clamped to 16) and at most 24 synth voices' worth
+    across all instruments (a drum hit costs a fraction of one). Past that, the
+    quietest release tail, else the oldest held note, fades out within 5 ms
+    (less than one voice over, as drums make it, is let be), and a burst of new
+    synth notes beyond the total waits one buffer (about 5 ms) for room; drum
+    hits never wait. A release tail stops once it falls below -90 dBFS.
+
     Args:
-        polyphony: How many notes it holds at once, 1 to 256. 1 is mono legato.
+        polyphony: How many notes it holds at once, 1 to 16 (more is clamped to
+            16). 1 is mono legato.
 
     Attributes:
         volume: Output level, 0 to 1 (default 0.5).
         pan: Stereo position, -1 (left) to 1 (right), default 0 (centre). Equal
             power: a sound panned to one side is as loud as in the centre.
-        polyphony: How many notes it holds at once; changing it applies from the
-            next note.
+        polyphony: How many notes it holds at once, 1 to 16; changing it applies
+            from the next note.
         fx: This instrument's effects, in order (a list of ``Effect``; empty by
             default). Assign a new list to change them; it swaps in whole, without
             a glitch. ``kiln.master.fx`` processes every instrument.
@@ -193,7 +203,7 @@ class Instrument:
 
     @property
     def polyphony(self) -> int:
-        """How many notes the instrument holds at once, 1 to 256; 1 is mono legato."""
+        """How many notes the instrument holds at once, 1 to 16 (clamped); 1 is mono legato."""
         return int(_shared.block[_shared.param(self._slot, P_POLYPHONY)])
 
     @polyphony.setter
@@ -440,7 +450,8 @@ class Synth(Instrument):
 
 
 def _check_polyphony(value) -> int:
+    """A whole number of at least 1, clamped to the per-instrument voice budget."""
     polyphony = int(value)
-    if polyphony != value or not 1 <= polyphony <= MAX_VOICES:
-        raise ValueError(f"polyphony must be a whole number from 1 to {MAX_VOICES}, got {value}")
-    return polyphony
+    if polyphony != value or polyphony < 1:
+        raise ValueError(f"polyphony must be a whole number, 1 or more, got {value}")
+    return min(polyphony, SOUNDING_PER_INSTRUMENT)

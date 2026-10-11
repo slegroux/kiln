@@ -79,27 +79,39 @@ Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
 - ``at``: the sample (on the ``H_FRAMES`` clock) the event fires on. 0, or a
   time already past, fires at the start of the next buffer. A later time fires
   on exactly that sample: the kernel moves the event to the schedule and splits
-  the buffer there. Due scheduled events fire before the queue's immediate ones,
-  in ``(at, order pushed)`` order.
+  the buffer there.
 - ``H_EV_WRITE`` and ``H_EV_READ`` count events ever written and read; event
   ``t`` sits in row ``t % EVENT_CAP``. Python writes the record, fences, then
   bumps ``H_EV_WRITE`` (``_events.push_event``); the kernel reads
   ``H_EV_WRITE``, fences, reads the records, fences, then bumps ``H_EV_READ``.
   A full queue makes Python wait for the audio thread, never drop.
+- Rows between ``H_EV_READ`` and ``H_EV_WRITE`` belong to the kernel, which may
+  mark them: type 0 when handled, a negated type once seen due (with ``at``
+  then set to the sample it was first due on). ``H_EV_READ`` only passes rows
+  marked handled, so the kernel can read past events that must wait.
 
-The kernel drains the queue at every buffer and at every event sample inside it,
-and allocates voices (``_kernel._drain_events``). An event that would release,
-steal or retune a note that has not sounded yet waits for the next buffer's first
-sample, so every note is heard, even a ``note_on`` and ``note_off`` in the same
-``update()``. Only that instrument waits: its later events in the buffer follow
-the waiting one, in order, and every other instrument keeps its own samples. At
-most ``_kernel.EVENT_BUDGET`` events are handled per buffer; the rest stay queued.
+Every event has a key, ``(at, seq)`` with ``seq`` its index in the queue, and
+due events apply in key order, from the schedule and the queue alike. The
+kernel drains at every buffer and at every event sample inside it, and
+allocates voices (``_kernel._drain_events``):
+
+- A future event moves to the schedule, however many events wait ahead of it
+  in the queue, so one instrument's backlog never delays another's timed notes.
+- An event that would release, steal or retune a note that has not sounded yet
+  waits for the next buffer, so every note is heard, even a ``note_on`` and
+  ``note_off`` in the same ``update()``. Only that instrument waits: its later
+  due events wait behind it, in order, and every other instrument keeps its own
+  samples. A chain of same-sample ``note_on``/``note_off`` pairs on one
+  instrument therefore plays one pair per buffer.
+- At most ``_kernel.EVENT_BUDGET`` queue events and ``_kernel.SCHED_BUDGET``
+  scheduled events apply per buffer; the rest wait for the next buffers, in
+  order. Moving an event to the schedule costs nothing. A spent queue budget
+  holds back queue events and the later events of their instruments; every
+  other instrument's timed events keep their samples.
 
 Schedule records (``SCHED_W`` = 6 slots), owned by the audio thread: an event
-record plus ``seq``, its position in the queue, which orders events due on the
-same sample (waiting events get negative ``seq`` numbers, in the order they were
-deferred, so they go first). ``H_SCHED_N`` rows are in use, unordered. When the
-schedule is full, timed events wait in the queue.
+record plus ``seq``. ``H_SCHED_N`` rows are in use, unordered. When the
+schedule is full, the queue stops at the next future event until rows free up.
 
 ``H_FRAMES`` is the sample clock: frames rendered, ever. The kernel publishes it
 after a fence at the end of each buffer; ``_events.sample_time`` reads it.
@@ -186,6 +198,8 @@ H_CTRL_LOGN = 15  # entries written to the control log, ever
 H_NOTES_ON = 24  # notes started (a voice, or a legato retune), counted in the kernel
 H_STEALS = 25  # held notes released, or voices reused, to make room for a new note
 H_SCHED_N = 26  # rows in use in the schedule (audio thread)
+H_BUDGET_FADES = 40  # voices the sounding-voice budget faded out (_kernel._budget, _admit)
+H_ADMIT_WAITS = 41  # new notes that waited a buffer for the budget's admission limit
 HEADER_LEN = 64
 
 # Voice table.
@@ -225,6 +239,11 @@ EV_NOTE_ON = 1
 EV_NOTE_OFF = 2
 AGE_STEP = 1e-4  # orders the notes started in one buffer (at most 4096 * 1e-4 < 0.5 sample)
 DEFAULT_POLYPHONY = 8
+# The sounding-voice budget (_kernel._budget): at most SOUNDING_PER_INSTRUMENT voices
+# sound per instrument (polyphony is clamped to it), and at most SOUNDING_MAX analog
+# voices' worth in all (a drum hit costs a fraction of one: dsp.drums.COST).
+SOUNDING_PER_INSTRUMENT = 16
+SOUNDING_MAX = 24
 
 # Schedule: timed events, until their sample comes.
 SCHED_CAP = 1024
@@ -339,6 +358,14 @@ KIND_SAW = 0
 KIND_ANALOG = 1
 KIND_PLUCK = 2
 KIND_SFX = 3
+KIND_KICK = 4  # the drums (item 12), KIND_KICK to KIND_CYMBAL; dsp.drums renders them
+KIND_SNARE = 5
+KIND_CLAP = 6
+KIND_HIHAT = 7
+KIND_TOM = 8
+KIND_RIMSHOT = 9
+KIND_COWBELL = 10
+KIND_CYMBAL = 11
 KIND_USER = 16
 
 # The analog kind's controls (Synth), at P_CTRL + A_*; the table is in _kernel.
@@ -373,6 +400,18 @@ A_LFO_TO_PITCH = 27
 A_LFO_TO_CUTOFF = 28
 A_LFO_TO_PWM = 29
 A_GLIDE = 30
+
+# The drum kinds' controls (kiln.sound.drums), at P_CTRL + D_*. Each drum class
+# exposes the ones it uses; the kernel reads them all at each hit.
+D_TUNE = 0
+D_DECAY = 1
+D_TONE = 2
+D_SNAPPY = 3
+D_CLICK = 4
+D_DRIVE = 5
+D_DROP = 6
+D_DROP_TIME = 7
+D_CHOKE = 8  # choke group: a hit fades the other instruments' hits in its group (0: none)
 
 # Control glide time constant, seconds.
 GLIDE_S = 0.005

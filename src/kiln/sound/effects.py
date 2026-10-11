@@ -15,6 +15,7 @@ the effects' slot numbers into a chain the audio thread swaps in whole.
 import itertools
 import math
 
+from kiln import _state
 from kiln.sound import _shared
 from kiln.sound._shared import (
     BC_BITS,
@@ -458,7 +459,7 @@ class Master:
     Attributes:
         fx: The effects every instrument goes through, in order (a list; empty by
             default). Assign a new list to change them; it swaps in whole, without
-            a glitch.
+            a glitch. When a sketch's window closes, the list is emptied.
         limiter: The always-on output ``Limiter``.
     """
 
@@ -474,6 +475,14 @@ class Master:
     @fx.setter
     def fx(self, effects) -> None:
         self._fx = _set_chain(MASTER, effects, self._fx)
+        if self._fx and _clear_master not in _state.reset_hooks:
+            _state.reset_hooks.append(_clear_master)  # a sketch's effects end with it
+
+
+def _clear_master() -> None:
+    """Empties ``kiln.master.fx`` when a run ends, as the Sequencer stops there."""
+    if master._fx:
+        master.fx = []
 
 
 master = Master()

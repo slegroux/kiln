@@ -26,6 +26,13 @@ def _sound_falls_silent():
     *held* then is a leaked instrument, and fails the test; tails longer than 2 s warn.
     """
     yield
+    sequencer = sys.modules.get("kiln.sound.sequencer")
+    if sequencer is not None:  # a test that failed mid-sequence leaves nothing ticking
+        from kiln import _state
+
+        sequencer._stop_all()
+        if sequencer._tick_all in _state.frame_hooks:
+            _state.frame_hooks.remove(sequencer._tick_all)
     shared = sys.modules.get("kiln.sound._shared")
     if shared is None:
         return

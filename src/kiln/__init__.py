@@ -138,17 +138,22 @@ __all__ = [
     "BlendMode",
     "BufferUsage",
     "Chorus",
+    "Clap",
     "Color",
+    "Cowbell",
+    "Cymbal",
     "Delay",
     "DragInfo",
     "Drive",
     "Effect",
     "Fbo",
     "Flanger",
+    "HiHat",
     "Image",
     "Instrument",
     "Key",
     "KeyEvent",
+    "Kick",
     "Limiter",
     "Master",
     "Mesh",
@@ -159,8 +164,11 @@ __all__ = [
     "PrimitiveMode",
     "RectMode",
     "Reverb",
+    "Rimshot",
+    "Sequencer",
     "Shader",
     "ShaderError",
+    "Snare",
     "SoundStream",
     "Style",
     "Synth",
@@ -168,6 +176,7 @@ __all__ = [
     "TextureFilter",
     "TextureFormat",
     "TextureWrap",
+    "Tom",
     "Vbo",
     "background",
     "begin_shape",
@@ -282,7 +291,20 @@ __all__ = [
 # Sound loads on first use: `import kiln` imports neither Numba nor PortAudio.
 # (The TYPE_CHECKING import is for type checkers and the API reference only.)
 if TYPE_CHECKING:
-    from kiln.sound import Instrument, SoundStream, Synth
+    from kiln.sound import (
+        Clap,
+        Cowbell,
+        Cymbal,
+        HiHat,
+        Instrument,
+        Kick,
+        Rimshot,
+        Sequencer,
+        Snare,
+        SoundStream,
+        Synth,
+        Tom,
+    )
     from kiln.sound.analysis import get_level, get_spectrum, get_waveform
     from kiln.sound.effects import (
         Bitcrush,
@@ -299,7 +321,20 @@ if TYPE_CHECKING:
     )
     from kiln.sound.stream import get_sound_volume, set_sound_volume
 
-_SOUND_NAMES = ("Instrument", "SoundStream", "Synth")
+_SOUND_NAMES = (
+    "Clap",
+    "Cowbell",
+    "Cymbal",
+    "HiHat",
+    "Instrument",
+    "Kick",
+    "Rimshot",
+    "Sequencer",
+    "Snare",
+    "SoundStream",
+    "Synth",
+    "Tom",
+)
 _EFFECT_NAMES = (
     "Bitcrush",
     "Chorus",

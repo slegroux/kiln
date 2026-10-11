@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import kiln
 
 STAMP = "from kiln.sound._shared import LAYOUT_ID; print(repr(LAYOUT_ID))"
@@ -22,6 +24,7 @@ def _stamp(root: Path) -> str:
     return out.stdout.strip()
 
 
+@pytest.mark.slow
 def test_layout_id_changes_with_a_kernel_only_edit(tmp_path):
     src = Path(kiln.__file__).parent
     a, b = tmp_path / "a", tmp_path / "b"
@@ -55,6 +58,7 @@ def _lfo_steps(root: Path) -> str:
     return out.stdout.strip()
 
 
+@pytest.mark.slow
 def test_an_osc_only_edit_reaches_the_lfo_that_inlines_it(tmp_path):
     # lfo.lfo inlines osc.white, and Numba keys lfo's cache on lfo.py alone: the
     # sound package's cache hygiene must clear dsp/'s cache folder too.

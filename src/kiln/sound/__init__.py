@@ -6,6 +6,7 @@ this package loads neither Numba nor PortAudio; the first instrument, the first
 """
 
 from kiln.sound import offline
+from kiln.sound.drums import Clap, Cowbell, Cymbal, HiHat, Kick, Rimshot, Snare, Tom
 from kiln.sound.effects import (
     Bitcrush,
     Chorus,
@@ -20,22 +21,32 @@ from kiln.sound.effects import (
     master,
 )
 from kiln.sound.instrument import Instrument, Synth
+from kiln.sound.sequencer import Sequencer
 from kiln.sound.stream import SoundStream
 
 __all__ = [
     "Bitcrush",
     "Chorus",
+    "Clap",
+    "Cowbell",
+    "Cymbal",
     "Delay",
     "Drive",
     "Effect",
     "Flanger",
+    "HiHat",
     "Instrument",
+    "Kick",
     "Limiter",
     "Master",
     "Phaser",
     "Reverb",
+    "Rimshot",
+    "Sequencer",
+    "Snare",
     "SoundStream",
     "Synth",
+    "Tom",
     "master",
     "offline",
 ]

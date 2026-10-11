@@ -181,7 +181,18 @@ website:
       - reference/SoundStream.qmd
       - reference/set_sound_volume.qmd
       - reference/get_sound_volume.qmd
+      - reference/Sequencer.qmd
       section: Sound
+    - contents:
+      - reference/Kick.qmd
+      - reference/Snare.qmd
+      - reference/Clap.qmd
+      - reference/HiHat.qmd
+      - reference/Tom.qmd
+      - reference/Rimshot.qmd
+      - reference/Cowbell.qmd
+      - reference/Cymbal.qmd
+      section: Drums
     - contents:
       - reference/get_spectrum.qmd
       - reference/get_level.qmd

@@ -124,6 +124,38 @@ def svf(st, o, x, g, damping, mode):
 
 
 @njit(**_JIT)
+def svf_linear(st, o, x, g, damping, mode):
+    """One sample of the linear TPT state-variable filter: ``svf`` without its limiter. Two slots.
+
+    The same zero-delay solve (Zavalishin, ch. 4) and the same state, for low-Q bands
+    that never approach self-oscillation (the drums' band-passes and high-passes):
+    half the cost of ``svf``, which spends a ``tanh`` per sample on its limiter.
+
+    Args:
+        st, o: State (two slots: the band-pass and low-pass integrators).
+        x: Input sample.
+        g: ``prewarp(cutoff, sr)``.
+        damping: ``R``; ``Q = 1 / (2 R)``.
+        mode: ``LOWPASS``, ``BANDPASS`` or ``HIGHPASS``.
+    """
+    s1 = st[o]
+    s2 = st[o + 1]
+    r2 = 2.0 * damping
+    hp = (x - (r2 + g) * s1 - s2) / (1.0 + g * (r2 + g))
+    v1 = g * hp
+    bp = v1 + s1
+    v2 = g * bp
+    lp = v2 + s2
+    st[o] = bp + v1
+    st[o + 1] = lp + v2
+    if mode == LOWPASS:
+        return lp
+    if mode == BANDPASS:
+        return bp
+    return hp
+
+
+@njit(**_JIT)
 def ladder(st, o, x, g, k):
     """One sample of the four-pole ladder low-pass with in-loop saturation. Four slots.
 

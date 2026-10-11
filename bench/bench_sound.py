@@ -26,13 +26,19 @@ Three measurements, all on the default output device at gain 0 (silent):
 3. Control -> audio latency: for every control or note write, the stream time
    just before it against the stream time of the first buffer that saw it (the
    kernel's control log).
+4. Kernel headroom, offline in a fresh process (no device): the kernel's CPU time per
+   buffer (``time.thread_time``) at the worst cases the voice budget allows, tracked
+   here rather than in the tests: ``SOUNDING_MAX`` (24) held voices, fastest of 60
+   buffers, and a burst of 10 note_ons and 10 note_offs every buffer (1,000 buffers,
+   median). Each must stay within half a buffer.
 
     KILN_BACKGROUND=1 .venv/bin/python bench/bench_sound.py [--seconds S] [--json F] [--check]
 
 --check exits 1 if a plan gate fails: 0 lost buffers, control -> audio p99 at most
-11 ms, warm start at most 0.5 s. When the only failure is the warm start and the
-load average is above ``LOAD_INCONCLUSIVE``, it exits 2 instead: inconclusive, run
-it again on a quieter machine. The header prints the load average, and the result
+11 ms, warm start at most 0.5 s, kernel headroom. When the only failures are the
+timing-sensitive ones (warm start, kernel headroom) and the load average is above
+``LOAD_INCONCLUSIVE``, it exits 2 instead: inconclusive, run it again on a quieter
+machine. The header prints the load average, and the result
 records whether draw() held 60 fps.
 """
 
@@ -81,6 +87,63 @@ while _shared.block[_shared.H_CALLS] < 1:
     time.sleep(0.0005)
 print(json.dumps({"total": total, "open": time.perf_counter() - t}))
 """
+
+HEADROOM_CODE = """
+import json, os, time
+os.environ["KILN_AUDIO"] = "offline"
+import numpy as np
+import kiln
+from kiln.sound import _shared
+from kiln.sound._kernel import SOUNDING_MAX, mix
+block = _shared.block
+out, silence = np.zeros(512, np.float32), np.zeros(0, np.float32)
+
+def cpu(n):
+    times = []
+    for _ in range(n):
+        now = block[_shared.H_FRAMES] / 48000
+        t = time.thread_time()
+        mix(block, out, silence, 256, now, now)
+        times.append(time.thread_time() - t)
+    return np.array(times)
+
+synths = []
+for k in range(SOUNDING_MAX):
+    if k % 8 == 0:
+        synths.append(kiln.Synth(polyphony=8))
+        synths[-1].volume = 0.01
+    synths[-1].note_on(110.0 * 2 ** (k / 12))
+cpu(8)
+held = cpu(60)
+for synth in synths:
+    synth.note_off()
+del synths
+kiln.sound.offline.render(1.0)
+synth = kiln.Synth(polyphony=16)
+synth.volume = 0.01
+scale = [110.0 * 2 ** (k / 12) for k in range(24)]
+previous, burst = [], []
+for b in range(1000):
+    for freq in previous:
+        synth.note_off(freq)
+    previous = [scale[(b + k) % 24] for k in range(10)]
+    for freq in previous:
+        synth.note_on(freq)
+    burst.append(cpu(1)[0])
+print(json.dumps({"voices": SOUNDING_MAX, "held_fastest": float(held.min()),
+                  "held_median": float(np.median(held)), "burst_median": float(np.median(burst)),
+                  "burst_p99": float(np.percentile(burst, 99))}))
+"""
+
+
+def kernel_headroom() -> dict:
+    """The kernel's CPU time per buffer at the voice budget's worst cases, offline."""
+    env = dict(os.environ, KILN_AUDIO="offline")
+    out = subprocess.run(
+        [sys.executable, "-c", HEADROOM_CODE], env=env, check=True, capture_output=True, text=True
+    )
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
 
 INIT_CODE = """
 import time
@@ -264,6 +327,16 @@ def main():
         f" {opening * 1e3:.0f} ms"
     )
 
+    head = kernel_headroom()
+    buffer_s = BUFFER / 48000
+    print(
+        f"kernel CPU per {BUFFER}-frame buffer ({buffer_s * 1e3:.2f} ms), offline:"
+        f" {head['voices']} held voices fastest {head['held_fastest'] * 1e3:.2f} ms"
+        f" ({head['held_fastest'] / buffer_s:.0%}), median {head['held_median'] * 1e3:.2f} ms;"
+        f" 10 notes per buffer median {head['burst_median'] * 1e3:.2f} ms"
+        f" ({head['burst_median'] / buffer_s:.0%}), p99 {head['burst_p99'] * 1e3:.2f} ms"
+    )
+
     r = run_load(args.seconds)
     r.update(
         cold_start_s=cold["total"],
@@ -273,6 +346,7 @@ def main():
         device_init_s=init,
         device_open_s=opening,
         load_average=load,
+        kernel_headroom=head,
     )
     print(f"device: {r['device']} (device losses during the run: {r['device_losses']})")
     print(
@@ -298,9 +372,16 @@ def main():
         f"control -> audio p99 <= {GATE_P99_MS} ms": bool(r["latency_p99_ms"] <= GATE_P99_MS),
         "warm start loads every kernel from the cache": cache_hit,
         f"warm start <= {GATE_WARM_S} s": bool(warm <= GATE_WARM_S),
+        f"kernel: {head['voices']} voices, fastest buffer <= 50%": bool(
+            head["held_fastest"] <= 0.5 * buffer_s
+        ),
+        "kernel: 10 notes per buffer, median buffer <= 50%": bool(
+            head["burst_median"] <= 0.5 * buffer_s
+        ),
     }
     failed = [name for name, ok in gates.items() if not ok]
-    inconclusive = failed == [f"warm start <= {GATE_WARM_S} s"] and load[0] > LOAD_INCONCLUSIVE
+    timing = {f"warm start <= {GATE_WARM_S} s", *(name for name in gates if "kernel" in name)}
+    inconclusive = bool(failed) and set(failed) <= timing and load[0] > LOAD_INCONCLUSIVE
     print()
     for name, ok in gates.items():
         verdict = "PASS" if ok else ("INCONCLUSIVE" if inconclusive else "FAIL")
