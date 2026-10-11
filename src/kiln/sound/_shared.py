@@ -25,7 +25,8 @@ kernel:
     | scratch       | [MAX_FRAMES]       | audio      | the voice being rendered (mono)      |
     | effect params | [FX_SLOTS, 24]     | Python     | one record per Effect (FXP_*)        |
     | effect state  | [FX_SLOTS, 128]    | audio      | glided params, filters (FXS_*)       |
-    | chains        | [MAX_INSTR+1, 20]  | Python     | each bus's effects, double-buffered  |
+    | chains        | [MAX_INSTR+1, 35]  | Python     | each bus's effects, a seqlock        |
+    | chain copy    | [CHAIN_SLOTS]      | audio      | the chain being run, read whole      |
     | bus state     | [MAX_INSTR+1, 4]   | audio      | used, owner, glided pan (B_*)        |
     | buses         | [MAX_INSTR+4, MAX_FRAMES] | audio | instruments (mono), work L/R, master L/R |
     | limiter       | [LIM_W]            | both       | settings (Python), state (audio)     |
@@ -143,11 +144,19 @@ Effect param records (``FXP_W`` = 24 slots), written by Python (``effects``):
 Effect state records (``FXS_W`` = 128 slots), audio: ``[gen seen | glided params
 from FXS_CUR | this chunk's end values from FXS_END | private state from FXS_PRIV]``.
 
-Chain rows (``CHAIN_W`` = 20 slots), one per instrument slot plus the master's
-(row ``MASTER``), written by Python: ``[selector | count, MAX_CHAIN effect slots |
-count, MAX_CHAIN effect slots]``. Python fills the half the selector does not
-point to, then publishes the selector after a fence: the kernel reads one whole
-chain, old or new, never a mix of the two. So assigning ``fx`` is real-time safe.
+Chain rows (``CHAIN_W`` = 35 slots), one per instrument slot plus the master's
+(row ``MASTER``), written by Python: ``[version | count, CHAIN_SLOTS effect slots |
+count, CHAIN_SLOTS effect slots]``, a seqlock. The version only grows; half
+``version & 1`` is the published chain. Python fills the other half, then publishes
+``version + 1`` after a fence. The kernel (``_kernel._chain``) reads the version,
+fences, copies the count and the slots into its chain scratch row, fences, and
+reads the version again: a different version means Python wrote twice meanwhile
+(into the half being copied), so it copies again, at most ``CHAIN_RETRIES`` times
+(then the bus runs dry for one chunk). An empty or invalid entry is -1, skipped.
+A chain holds the instrument's fx list plus the effects still fading out of it:
+Python merges the old list and the new one in order, and each effect's presence
+(``FXP_PRESENCE``) fades it in or out over ``FX_FADE_S``, so changing effects never
+clicks.
 
 Bus state rows (``BUS_W`` = 4), audio: ``[used, gen seen, glided pan]``.
 
@@ -327,9 +336,10 @@ FX_MEMORY = {
     FX_BITCRUSH: 0,
 }
 FX_MEM_LEN = 2**22  # 32 MB: about 16 delays, or 40 reverbs
-MAX_CHAIN = 8
-CHAIN_W = 20
-assert CHAIN_W >= 1 + 2 * (1 + MAX_CHAIN), "a chain row holds a selector and two halves"
+MAX_CHAIN = 8  # effects in one fx list
+CHAIN_SLOTS = 16  # entries in a chain row: an fx list plus the effects still fading out of it
+CHAIN_W = 1 + 2 * (1 + CHAIN_SLOTS)  # [version | count, slots | count, slots]
+CHAIN_RETRIES = 4  # the kernel's attempts at a consistent read of a chain
 CHAIN_ROWS = MAX_INSTR + 1
 MASTER = MAX_INSTR  # the master bus's chain row
 BUS_W = 4
@@ -372,7 +382,8 @@ SCRATCH_OFF = SCHED_OFF + SCHED_CAP * SCHED_W
 FXP_OFF = SCRATCH_OFF + MAX_FRAMES
 FXS_OFF = FXP_OFF + FX_SLOTS * FXP_W
 CHAIN_OFF = FXS_OFF + FX_SLOTS * FXS_W
-BUS_OFF = CHAIN_OFF + CHAIN_ROWS * CHAIN_W
+CHAIN_COPY_OFF = CHAIN_OFF + CHAIN_ROWS * CHAIN_W  # [CHAIN_SLOTS]: the kernel's copy of a chain
+BUS_OFF = CHAIN_COPY_OFF + CHAIN_SLOTS
 BUSES_OFF = BUS_OFF + CHAIN_ROWS * BUS_W  # MAX_INSTR mono instrument buses
 WORK_L = BUSES_OFF + MAX_INSTR * MAX_FRAMES
 WORK_R = WORK_L + MAX_FRAMES

@@ -56,7 +56,8 @@ the effect alone.
 
 Effects run in list order: `synth.fx = [kiln.Drive(), kiln.Delay()]` drives the
 sound, then echoes it. Assign a new list whenever you like, even while notes play:
-it swaps in whole, without a glitch. `synth.fx = []` takes them all off.
+effects that leave fade out and new ones fade in, over 20 ms, so it never clicks.
+`synth.fx = []` takes them all off.
 
 ## Ping-pong
 

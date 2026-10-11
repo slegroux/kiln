@@ -160,8 +160,9 @@ class Instrument:
         polyphony: How many notes it holds at once, 1 to 16; changing it applies
             from the next note.
         fx: This instrument's effects, in order (a list of ``Effect``; empty by
-            default). Assign a new list to change them; it swaps in whole, without
-            a glitch. ``kiln.master.fx`` processes every instrument.
+            default). Assign a new list to change them: effects that leave fade out
+            and new ones fade in, over 20 ms, so it never clicks.
+            ``kiln.master.fx`` processes every instrument.
     """
 
     _KIND: int | None = None

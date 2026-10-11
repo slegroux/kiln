@@ -196,7 +196,10 @@ from kiln.sound._shared import (
     BUS_OFF,
     BUS_W,
     BUSES_OFF,
+    CHAIN_COPY_OFF,
     CHAIN_OFF,
+    CHAIN_RETRIES,
+    CHAIN_SLOTS,
     CHAIN_W,
     CTRL_LOG_LEN,
     CTRL_LOG_OFF,
@@ -253,7 +256,6 @@ from kiln.sound._shared import (
     MASTER,
     MASTER_L,
     MASTER_R,
-    MAX_CHAIN,
     MAX_FRAMES,
     MAX_INSTR,
     MAX_VOICES,
@@ -1268,12 +1270,23 @@ def _pan(pan):
 
 @njit(**_JIT)
 def _chain(block, row):
-    """(count, offset of the first effect slot index) of chain ``row``'s published half."""
+    """Copies chain ``row`` into the chain scratch row, whole; returns its length.
+
+    The read side of the seqlock (protocol in ``_shared``): version, fence, copy,
+    fence, the same version again, or retry. 0 when Python kept swapping it.
+    """
     c = CHAIN_OFF + row * CHAIN_W
-    half = 1 if block[c] != 0.0 else 0
-    fence()  # the selector was published after the half it points to
-    base = c + 1 + half * (1 + MAX_CHAIN)
-    return min(max(int(block[base]), 0), MAX_CHAIN), base + 1
+    for _ in range(CHAIN_RETRIES):
+        version = block[c]
+        fence()  # the half was written before the version that publishes it
+        base = c + 1 + (int(version) & 1) * (1 + CHAIN_SLOTS)
+        count = min(max(int(block[base]), 0), CHAIN_SLOTS)
+        for i in range(count):
+            block[CHAIN_COPY_OFF + i] = block[base + 1 + i]
+        fence()  # the copy is done before the version is checked again
+        if block[c] == version:
+            return count
+    return 0
 
 
 @njit(**_JIT)
@@ -1282,9 +1295,9 @@ def _run_chain(block, row, left, right, n, sr):
 
     Each effect is called through the function table (``_fntable``), by its type.
     """
-    count, first = _chain(block, row)
+    count = _chain(block, row)
     for i in range(count):
-        e = int(block[first + i])
+        e = int(block[CHAIN_COPY_OFF + i])
         if e < 0 or e >= FX_SLOTS:
             continue
         p = FXP_OFF + e * FXP_W
@@ -1310,8 +1323,9 @@ def _buses(block, n, sr):
     for slot in range(MAX_INSTR):
         b = BUS_OFF + slot * BUS_W
         used = block[b + B_USED] != 0.0
-        count, first = _chain(block, slot)
-        if not used and count == 0:
+        c = CHAIN_OFF + slot * CHAIN_W
+        count = int(block[c + 1 + (int(block[c]) & 1) * (1 + CHAIN_SLOTS)])  # a hint
+        if not used and count <= 0:
             continue
         bus = BUSES_OFF + slot * MAX_FRAMES
         if not used:
@@ -1332,7 +1346,7 @@ def _buses(block, n, sr):
         l1, r1 = _pan(end)
         dl = (l1 - l0) / n
         dr = (r1 - r0) / n
-        if count == 0:
+        if count <= 0:
             for j in range(n):
                 y = block[bus + j]
                 block[MASTER_L + j] += y * (l0 + dl * (j + 1.0))

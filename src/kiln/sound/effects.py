@@ -24,6 +24,7 @@ from kiln.sound._shared import (
     CH_DEPTH,
     CH_MIX,
     CH_RATE,
+    CHAIN_SLOTS,
     DL_FEEDBACK,
     DL_MIX,
     DL_PING_PONG,
@@ -39,6 +40,7 @@ from kiln.sound._shared import (
     FX_CHORUS,
     FX_DELAY,
     FX_DRIVE,
+    FX_FADE_S,
     FX_FLANGER,
     FX_MEMORY,
     FX_NONE,
@@ -135,7 +137,8 @@ class Effect:
         if self._TYPE is None:
             raise TypeError("Effect is a base class; create a Delay, Reverb, ...")
         self._slot = None
-        self._owner = None
+        self._owner = None  # the chain row it is in (also while fading out of it)
+        self._fading_since = None  # H_FRAMES when it left its fx list, while it fades
         _shared.require_sound_extra()
         from kiln.sound import _fntable
         from kiln.sound._atomics import publish
@@ -346,50 +349,123 @@ class Bitcrush(Effect):
         self._set(bits=bits, rate=rate, mix=mix)
 
 
+# Each row's chain as the kernel sees it: the fx list plus the effects fading out of it.
+_rows: dict[int, list] = {}
+
+
 def _set_chain(row: int, effects, current: list) -> list:
     """Publishes ``effects`` as chain ``row`` and returns the new list (the owner keeps it).
 
-    Fills the half of the double-buffered row that the audio thread is not reading,
-    then flips the selector after a fence: the kernel sees the old chain or the new
-    one, whole.
+    The old chain and the new list are merged in order: an effect that leaves stays in
+    the chain, fading out over ``FX_FADE_S``, and one that arrives fades in, so the
+    change is smooth (``current``, the old list, is only for the call's symmetry). An
+    effect fading out of another list is taken from it at once. The chain is written
+    through the seqlock (``_shared``), so the kernel always reads a whole chain.
     """
     effects = list(effects)
     for effect in effects:
         if not isinstance(effect, Effect):
             raise TypeError(f"fx takes Effect objects (Delay, Reverb, ...), got {effect!r}")
-        if effect._owner is not None and effect._owner != row:
+        if effect._owner is not None and effect._owner != row and effect._fading_since is None:
             raise ValueError("this effect is already in another fx list; create another one")
     if len({id(e) for e in effects}) != len(effects):
         raise ValueError("an effect can only appear once in an fx list")
     if len(effects) > MAX_CHAIN:
         raise ValueError(f"an fx list holds at most {MAX_CHAIN} effects")
-    if not effects and not current:
-        return []
+    for effect in effects:
+        if effect._owner is not None and effect._owner != row:  # fading out elsewhere
+            other = effect._owner
+            _write(other, [e for e in _rows.get(other, []) if e is not effect])
+    chain = _merge([e for e in _rows.get(row, []) if not _faded(e)], effects)
+    while len(chain) > CHAIN_SLOTS:  # too many still fading: the oldest go at once
+        chain.remove(min((e for e in chain if e._fading_since is not None),
+                         key=lambda e: e._fading_since))  # fmt: skip
+    now = _shared.block[_shared.H_FRAMES]
+    for effect in chain:
+        playing = any(effect is e for e in effects)
+        if playing:
+            effect._fading_since = None
+        elif effect._fading_since is None:
+            effect._fading_since = now
+        _shared.block[effect._record + FXP_PRESENCE] = 1.0 if playing else 0.0
+    _write(row, chain)
+    return effects
+
+
+def _faded(effect) -> bool:
+    """True once an effect that left its list has finished fading out."""
+    if effect._fading_since is None:
+        return False
+    block = _shared.block
+    done = FX_FADE_S * block[_shared.H_SR] + 2 * block[_shared.H_BUFFER]
+    return block[_shared.H_FRAMES] - effect._fading_since >= done
+
+
+def _merge(old: list, new: list) -> list:
+    """``new`` with the effects of ``old`` that it drops kept in place (an ordered merge).
+
+    The effects common to both keep their order where they can (the longest common
+    subsequence); one that moved is taken at its new place, an instant change.
+    """
+    n, m = len(old), len(new)
+    common = [[0] * (m + 1) for _ in range(n + 1)]
+    for i in reversed(range(n)):
+        for j in reversed(range(m)):
+            if old[i] is new[j]:
+                common[i][j] = common[i + 1][j + 1] + 1
+            else:
+                common[i][j] = max(common[i + 1][j], common[i][j + 1])
+    merged, i, j = [], 0, 0
+    while i < n or j < m:
+        if i < n and j < m and old[i] is new[j]:
+            merged.append(new[j])
+            i, j = i + 1, j + 1
+        elif j == m or (i < n and common[i + 1][j] >= common[i][j + 1]):
+            if not any(old[i] is e for e in new):
+                merged.append(old[i])  # leaving: it fades out where it was
+            i += 1
+        else:
+            merged.append(new[j])
+            j += 1
+    return merged
+
+
+def _write(row: int, chain: list) -> None:
+    """Publishes ``chain`` as row ``row`` through the seqlock: the free half, then the version."""
     from kiln.sound._atomics import publish
 
     block = _shared.block
     c = _shared.chain(row)
-    half = 0 if block[c] != 0.0 else 1  # the half the audio thread is not reading
-    base = c + 1 + half * (1 + MAX_CHAIN)
-    block[base + 1 : base + 1 + MAX_CHAIN] = 0.0
-    for i, effect in enumerate(effects):
+    version = block[c]
+    base = c + 1 + ((int(version) + 1) & 1) * (1 + CHAIN_SLOTS)
+    block[base + 1 : base + 1 + CHAIN_SLOTS] = -1.0
+    for i, effect in enumerate(chain):
         block[base + 1 + i] = effect._slot
-    block[base] = len(effects)
-    publish(block, c, float(half))
-    for effect in current:
-        effect._owner = None
-    for effect in effects:
+    block[base] = len(chain)
+    publish(block, c, version + 1.0)
+    for effect in _rows.get(row, []):
+        if not any(effect is e for e in chain):
+            effect._owner = None
+            effect._fading_since = None
+    for effect in chain:
         effect._owner = row
+    if chain:
+        _rows[row] = chain
+    else:
+        _rows.pop(row, None)
     _shared.publish()
-    return effects
 
 
 def _clear_chain(row: int) -> None:
-    """Empties chain ``row`` (its instrument is gone); safe at any time, no Numba needed."""
-    c = _shared.chain(row)
+    """Empties chain ``row`` at once (its instrument is new, or gone). Safe in ``__del__``."""
     block = _shared.block
+    c = _shared.chain(row)
     block[c + 1] = 0.0
-    block[c + 2 + MAX_CHAIN] = 0.0
+    block[c + 2 + CHAIN_SLOTS] = 0.0
+    block[c] += 2.0  # the same half, a new version: a reader mid-copy starts over
+    for effect in _rows.pop(row, []):
+        effect._owner = None
+        effect._fading_since = None
 
 
 class Limiter:
@@ -467,8 +543,9 @@ class Master:
 
     Attributes:
         fx: The effects every instrument goes through, in order (a list; empty by
-            default). Assign a new list to change them; it swaps in whole, without
-            a glitch. When a sketch's window closes, the list is emptied.
+            default). Assign a new list to change them: effects that leave fade out
+            and new ones fade in, over 20 ms, so it never clicks. When a sketch's
+            window closes, the list is emptied.
         limiter: The always-on output ``Limiter``.
     """
 

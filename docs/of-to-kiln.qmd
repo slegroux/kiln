@@ -895,8 +895,9 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   not a number: names read better than STK's numbered control changes.
 - **Effects are objects in lists.** oF leaves effects to addons; in Kiln an effect is
   an object with gliding attributes, put in `synth.fx` (that instrument only) or
-  `kiln.master.fx` (everything). Assigning a list swaps the whole chain in at once,
-  so changing effects while playing never glitches.
+  `kiln.master.fx` (everything). Assigning a new list crossfades: effects that
+  leave fade out and new ones fade in over 20 ms, so changing effects while playing
+  never clicks.
 - **Stereo, and an always-on limiter.** Instruments are panned with equal power
   (`pan`, unity in the centre). The output goes through a lookahead brickwall limiter
   at -1 dBFS instead of clipping, which delays the sound by its lookahead (2 ms).

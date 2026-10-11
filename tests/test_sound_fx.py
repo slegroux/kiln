@@ -490,6 +490,8 @@ def test_a_new_effect_starts_silent_even_in_reused_memory(master):
     render(0.3)
     memory = old._memory
     synth.fx = []
+    render(0.1)  # it fades out of the chain ...
+    synth.fx = []  # ... and the next assignment lets it go
     del old
     gc.collect()
     new = kiln.Delay(time=0.3, feedback=0.95, mix=1.0)
@@ -498,6 +500,120 @@ def test_a_new_effect_starts_silent_even_in_reused_memory(master):
     out = render(0.5)
     # The first samples are the old echo, cut off and still in the limiter's lookahead.
     assert np.abs(out[latency() :]).max() == 0.0  # no echo of the old delay's notes
+
+
+def steps_around_a_swap(chain_before, chain_after) -> tuple[float, float]:
+    """(largest sample step in the 40 ms after an fx change, the note's own 99th percentile
+    step: the larger of the 100 ms before the change and the 50 ms after the fade).
+
+    The reviewer's click metric, on a sine note: a click is a step far above the
+    signal's own steps.
+    """
+    synth = kiln.Synth()
+    synth.osc1_wave, synth.osc2_level, synth.volume = "sine", 0.0, 0.5
+    synth.note_on(220)
+    synth.fx = chain_before
+    before = render(0.5)[:, 0].astype(np.float64)
+    synth.fx = chain_after
+    after = render(0.1)[:, 0].astype(np.float64)
+    synth.note_off()
+    synth.fx = []
+    steps = np.abs(np.diff(np.concatenate([before, after])))
+    edge = len(before)
+    typical = max(
+        np.percentile(steps[edge - 4800 : edge - 10], 99), np.percentile(steps[-2400:], 99)
+    )
+    return float(steps[edge - 1 : edge + latency() + SR // 25].max()), float(typical)
+
+
+def test_changing_effects_while_playing_never_clicks():
+    print()
+    cases = (
+        ("remove Drive", [kiln.Drive(drive=1.0, mix=1.0)], []),
+        ("remove Reverb", [kiln.Reverb(mix=0.5, decay=3.0)], []),
+        ("remove Delay", [kiln.Delay(time=0.1, feedback=0.6, mix=0.5)], []),
+        ("add Bitcrush", [], [kiln.Bitcrush(bits=3, rate=6000)]),
+        ("swap Drive for Phaser", [kiln.Drive(drive=1.0)], [kiln.Phaser(mix=0.5)]),
+    )
+    for name, before, after in cases:
+        largest, typical = steps_around_a_swap(before, after)
+        print(f"{name}: largest step {largest:.4f}, the note's 99th percentile {typical:.4f}")
+        assert largest <= 1.5 * typical
+
+
+def test_an_effect_fades_out_of_its_chain_and_then_passes_the_sound_untouched(master):
+    synth = kiln.Synth()
+    synth.note_on(220)
+    render(0.05)
+    saved = _shared.block.copy()
+    dry = render(0.3)
+    _shared.block[:] = saved
+    synth.fx = [kiln.Drive(drive=1.0)]
+    render(0.0)  # (nothing rendered yet: the drive is in, fading in)
+    _shared.block[:] = saved  # the chain is gone again with the restore, so set it again
+    drive = kiln.Drive(drive=1.0)
+    synth.fx = [drive]
+    wet = render(0.3)
+    assert not np.array_equal(wet, dry)
+    synth.fx = []  # fades out over 20 ms, then the drive is skipped
+    render(0.05)
+    assert drive._owner == synth._slot and drive._fading_since is not None
+    later = render(0.2)
+    _shared.block[:] = saved
+    reference = render(0.55)[-len(later) :]  # the same stretch, never processed
+    assert np.array_equal(later, reference)
+    synth.note_off()
+
+
+def test_the_chain_seqlock_is_never_read_torn():
+    """A reader thread copies a chain with the kernel's own ``_chain`` (no GIL) while
+    Python swaps it between two lists as fast as it can: every copy is one of the two."""
+    import threading
+    import time
+
+    from numba import njit
+
+    from kiln.sound._kernel import _chain
+    from kiln.sound.effects import _write
+
+    @njit(nogil=True)
+    def reader(block, row, a, b, counts, stop):
+        while stop[0] == 0.0:
+            n = _chain(block, row)
+            copy = block[_shared.CHAIN_COPY_OFF : _shared.CHAIN_COPY_OFF + n]
+            if n == 0:
+                counts[2] += 1
+            elif (n == len(a) and np.all(copy == a)) or (n == len(b) and np.all(copy == b)):
+                counts[0] += 1
+            else:
+                counts[1] += 1  # torn
+
+    row = _shared.MAX_INSTR - 1
+    first = [kiln.Drive(), kiln.Chorus(), kiln.Phaser()]
+    second = [kiln.Bitcrush()]
+    a = np.array([e._slot for e in first], np.float64)
+    b = np.array([e._slot for e in second], np.float64)
+    counts = np.zeros(3, np.int64)
+    stop = np.zeros(1)
+    _write(row, first)
+    stop[0] = 1.0
+    reader(_shared.block, row, a, b, counts, stop)  # compiled here, not in the thread
+    stop[0] = 0.0
+    thread = threading.Thread(target=reader, args=(_shared.block, row, a, b, counts, stop))
+    thread.start()
+    swaps = 0
+    end = time.perf_counter() + 1.5
+    try:
+        while time.perf_counter() < end:
+            _write(row, second if swaps % 2 else first)
+            swaps += 1
+    finally:
+        stop[0] = 1.0
+        thread.join()
+        _write(row, [])
+    print(f"\nchain seqlock: {swaps} swaps; reads whole {counts[0]}, torn {counts[1]},"
+          f" given up {counts[2]}")  # fmt: skip
+    assert counts[1] == 0 and counts[0] > 1000
 
 
 def test_fx_lists_swap_whole_and_check_their_effects(master):
