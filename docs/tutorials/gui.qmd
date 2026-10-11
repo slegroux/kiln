@@ -501,6 +501,66 @@ class Rose(kiln.App):
 show(Rose(), size=(640, 460), pixel_ratio=2, with_gui=True)
 ```
 
+## Choices
+
+`gui.choice(name, options, value=None)` picks one option among several. Its `Parameter`
+holds the chosen option itself, a string, so `if self.shape == "rings":` reads it and
+`self.shape.value = "dots"` sets it. It starts on `value`, or on the first option.
+
+You make every choice the same way, and the row picks its form:
+
+- **Up to four options that each fit their segment** show whole, as a segmented
+  control. Click one, and the highlight slides over to it.
+- **More options, or longer ones,** make a dropdown. The box shows the chosen option,
+  and a click opens the list of all of them above every panel, with the one under the
+  pointer lit. Click an option to choose it. A click anywhere else, or Esc, closes the
+  list and changes nothing (that click doesn't reach your sketch either).
+
+```{python}
+import math
+import kiln
+
+PALETTES = {
+    "Ember": [(255, 122, 69), (255, 190, 90), (230, 70, 90)],
+    "Ocean": [(64, 156, 255), (60, 220, 200), (150, 110, 255)],
+    "Moss": [(150, 210, 90), (60, 170, 120), (230, 220, 120)],
+    "Mono": [(235, 235, 240), (150, 150, 160), (90, 90, 100)],
+    "Dusk": [(255, 140, 180), (170, 120, 255), (255, 200, 150)],
+}
+
+class Marks(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Marks")
+        self.shape = self.gui.choice("draw as", ["dots", "dashes", "rings"])
+        self.palette = self.gui.choice("palette", list(PALETTES))
+
+    def draw(self):
+        kiln.background(18, 16, 24)
+        colours = PALETTES[self.palette.value]  # a dict key needs the string itself
+        for i in range(90):
+            a, r = i * 0.5, 6 + i * 1.25
+            x, y = 385 + r * math.cos(a), 150 + r * math.sin(a)
+            kiln.set_color(*colours[i % 3])
+            if self.shape == "dots":
+                kiln.draw_circle(x, y, 4)
+            elif self.shape == "dashes":
+                kiln.set_line_width(3)
+                kiln.draw_line(x, y, x + 9 * math.cos(a + 1.6), y + 9 * math.sin(a + 1.6))
+            else:
+                kiln.no_fill()
+                kiln.set_line_width(1.5)
+                kiln.draw_circle(x, y, 5)
+                kiln.fill()
+
+# Click "dashes" (frame 2), then open the palette (frame 5) and rest on "Moss".
+events = [(2, MousePress(x=183, y=76)), (3, MouseRelease()),
+          (5, MousePress(x=200, y=104)), (6, MouseRelease()), (8, MouseMove(200, 184))]
+show(Marks(), frames=30, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
+The list is open in the picture, so the art still shows the chosen palette, Ember. Click
+"Moss" and the spiral turns green.
+
 ## Coming next
 
 The panel will grow. Planned, not built yet, and with no dates: a colour picker,

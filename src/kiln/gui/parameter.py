@@ -319,7 +319,7 @@ class Parameter:
 
     @property
     def kind(self) -> str:
-        """The kind's name: ``"float"``, ``"int"``, ``"bool"`` or ``"str"``."""
+        """The kind's name: ``"float"``, ``"int"``, ``"bool"``, ``"str"`` or ``"choice"``."""
         return self._kind.name
 
     @property
@@ -474,3 +474,19 @@ class _SequenceParameter(Parameter):
 
     def __iter__(self):
         return iter(self._value)
+
+
+def choice_kind(options: tuple[str, ...]) -> Kind:
+    """The kind of a ``Gui.choice`` Parameter: its value is one of ``options``.
+
+    Made per Parameter, since each choice has its own options; no bounds, and
+    the ``STR`` protocol (``str()``, ``format()``, ``==`` against an option).
+    """
+
+    def coerce(value: Any, lo: Any, hi: Any) -> str:
+        if value not in options:
+            listed = ", ".join(repr(option) for option in options)
+            raise ValueError(f"must be one of {listed}, got {value!r}")
+        return options[options.index(value)]
+
+    return Kind("choice", STR, coerce)

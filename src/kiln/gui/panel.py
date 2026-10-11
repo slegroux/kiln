@@ -7,12 +7,14 @@ from kiln import _state
 from kiln.events import Key, MouseButton
 from kiln.graphics import draw_circle, draw_rectangle, fill, no_fill, set_color, set_line_width
 from kiln.gui import theme
-from kiln.gui.parameter import Parameter
+from kiln.gui.parameter import Parameter, choice_kind
 from kiln.gui.widgets import (
     Button,
+    Dropdown,
     Folder,
     Fonts,
     Label,
+    Segmented,
     Slider,
     Toggle,
     Widget,
@@ -264,6 +266,53 @@ class Gui:
         """
         param = Parameter(name, str(value))
         self._add(Label(param, tip))
+        return param
+
+    def choice(
+        self, name: str, options: Iterable[str], value: str | None = None, *, tip: str | None = None
+    ) -> Parameter:
+        """Adds a choice of one option among several and returns its Parameter.
+
+        The row picks its own form. Up to four options that each fit their
+        share of the row show whole, as a segmented control: click one to choose
+        it, and the highlight slides over. More options, or longer ones, make a
+        dropdown: the box shows the chosen option, and a click opens the list
+        of all of them above every panel, where a click chooses one. A click
+        anywhere else, or Esc, closes the list and changes nothing.
+
+        The Parameter's value is the chosen option itself, a str: compare it
+        (``if shape == "dots":``) or set it (``shape.value = "rings"``) to
+        another option. Setting anything that is not an option raises ValueError.
+
+        Args:
+            name: The name shown on the row.
+            options: The options, as distinct strings, in the order shown.
+            value: The option chosen at the start, also the one ``reset``
+                restores; None (the default) is the first.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter holding the chosen option.
+
+        Raises:
+            ValueError: ``options`` is empty or has a duplicate, ``value`` is not
+                one of them, or the panel already has a control at this path.
+            TypeError: An option is not a str.
+        """
+        options = tuple(options)
+        if not options:
+            raise ValueError(f"choice {name!r}: needs at least one option")
+        for option in options:
+            if not isinstance(option, str):
+                raise TypeError(f"choice {name!r}: options must be str, got {option!r}")
+        if len(set(options)) != len(options):
+            raise ValueError(f"choice {name!r}: options must be distinct, got {options!r}")
+        start = options[0] if value is None else value
+        param = Parameter(name, start, kind=choice_kind(options))
+        if Segmented.fits(name, options, self._layer.fonts, self.width - 2 * theme.PAD):
+            self._add(Segmented(param, options, tip))
+        else:
+            self._add(Dropdown(param, options, tip))
         return param
 
     @contextmanager

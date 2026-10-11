@@ -479,6 +479,7 @@ differences below.
 | `ofxToggle` | `kiln.Gui.toggle` | `toggle(name, value=False, *, tip=None)` returns a bool `Parameter` (`if toggle:` reads it). A pill switch whose knob eases across. |
 | `ofxButton` | `kiln.Gui.button` | `button(name, on_click, *, tip=None)`; `on_click()` runs once, on release inside the button (ofxButton sets a bool you poll or listens to). Returns nothing. |
 | `ofxLabel` | `kiln.Gui.label` | `label(name, value="", *, tip=None)` returns a text `Parameter`; set its `value` (any value, shown as text) from the sketch, every frame if you like. |
+| `ofxDropdown` (addon), a group of exclusive `ofxToggle`s (radio buttons) | `kiln.Gui.choice` | `choice(name, options, value=None, *, tip=None)` returns a `Parameter` whose value is the chosen option, a str. Up to four short options show as a segmented control, otherwise a dropdown whose list opens above every panel. |
 | `ofxGuiGroup` | `kiln.Gui.folder` | `with gui.folder(name, collapsed=False, *, tip=None):` groups the controls made inside it under a caption that folds them, and folders nest. |
 | `ofxPanel` (several panels) | `kiln.Gui` | Make as many as you like; each takes the clicks and the hover where it is on top, and a click raises it. |
 | `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
@@ -494,7 +495,7 @@ differences below.
 | `ofParameter::getMin`, `ofParameter::getMax` | `kiln.Parameter.min`, `kiln.Parameter.max` | |
 | none | `kiln.Parameter.default` | The starting value. |
 | none | `kiln.Parameter.path` | The name with its folders, `"Flow/speed"`; unique in its `Gui` (a duplicate raises `ValueError`), so presets key by it. |
-| none | `kiln.Parameter.kind` | `"float"`, `"int"`, `"bool"` or `"str"`. |
+| none | `kiln.Parameter.kind` | `"float"`, `"int"`, `"bool"`, `"str"` or `"choice"`. |
 | `ofParameter::addListener` | `kiln.Parameter.on_change` | `on_change(fn)`: `fn(value)` runs after each change. |
 | none | `kiln.Parameter.reset` | Back to the default, as a double-click on its slider does. |
 
@@ -953,6 +954,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   every button forgives a slip.
 - **Folders are a `with` block**, not a nested `ofxGuiGroup` object you add controls to.
   *Why:* the code reads like the panel, and a folder can't be forgotten open.
+- **One `choice()`, two forms.** `gui.choice(name, options)` shows up to four options that
+  fit their segments as a segmented control, and anything else as a dropdown; you don't
+  pick the widget. Its `Parameter` holds the option itself, not an index. A press off an
+  open list, or Esc, closes it and goes nowhere else. *Why:* one call per idea, and the
+  value reads like what the user clicked.
 - **Cursors and tooltips.** Over a control the cursor is a pointing hand (clickable) or a
   horizontal-resize arrow (slider); it changes only when the pointer enters or leaves a
   control, so a cursor your sketch sets is left alone. `tip="..."` on any control shows a
