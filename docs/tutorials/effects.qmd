@@ -1,0 +1,306 @@
+---
+title: "Effects"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import record, sound_page, wait
+sound_page("effects")
+```
+
+Effects turn a plain synth into a sound with a place and a character: echoes that
+bounce from left to right, a plate reverb's shimmering tail, the wide chorus of a
+1980s Juno, a flanger's whoosh, a phaser's swirl, warm or fuzzy drive, lo-fi crunch.
+
+| Effect | What it does | Its knobs (and `mix`) |
+|---|---|---|
+| `kiln.Delay` | echoes, stereo or ping-pong | `time`, `feedback`, `tone`, `ping_pong` |
+| `kiln.Reverb` | a plate reverb (Dattorro's) | `size`, `decay`, `damping` |
+| `kiln.Chorus` | the Roland Juno-60's chorus | `rate`, `depth` |
+| `kiln.Flanger` | a very short, sweeping delay | `rate`, `depth`, `feedback` |
+| `kiln.Phaser` | notches that sweep the spectrum | `rate`, `depth`, `feedback` |
+| `kiln.Drive` | saturation, warm to fuzzy | `drive` |
+| `kiln.Bitcrush` | fewer bits, a lower sample rate | `bits`, `rate` |
+
+You need the sound extra (`pip install "kiln-gl[sound]"`). As on the
+[Sound](sound.qmd) page, the examples are recorded with `with record():` and
+`wait(seconds)`, and each recording is raised to a comfortable listening level.
+Most are mono; the ones where left and right matter are stereo, with the left
+channel drawn above the right.
+
+## Effects in a list
+
+Give an instrument a list of effects with `fx`. Here a short pluck goes through a
+delay that echoes a dotted eighth note later, at 122 beats per minute:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.sustain, synth.decay = 0.0, 0.15         # a short pluck
+    synth.fx = [kiln.Delay(time=60 / 122 * 0.75, feedback=0.45, mix=0.4)]
+    for freq in (220, 262, 330, 392):
+        synth.note_on(freq)
+        wait(0.25)
+        synth.note_off()
+    wait(1.4)                                      # the echoes ring on
+```
+
+Times are in seconds, so a tempo is one line of arithmetic: `60 / bpm` is a beat,
+`* 0.75` makes it a dotted eighth. `feedback` is how much of each echo comes back
+(each one is that much quieter), and `mix` goes from 0, the dry sound alone, to 1,
+the effect alone.
+
+Effects run in list order: `synth.fx = [kiln.Drive(), kiln.Delay()]` drives the
+sound, then echoes it. Assign a new list whenever you like, even while notes play:
+it swaps in whole, without a glitch. `synth.fx = []` takes them all off.
+
+## Ping-pong
+
+With `ping_pong=True` the echoes bounce between the speakers: left, right, left.
+`tone` darkens each repeat, as tape and analog delays do (1 keeps them bright):
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    synth = kiln.Synth()
+    synth.volume, synth.sustain, synth.decay = 1.0, 0.0, 0.2
+    synth.fx = [kiln.Delay(time=0.25, feedback=0.6, tone=0.4, ping_pong=True, mix=0.5)]
+    synth.note_on(330)
+    wait(0.1)
+    synth.note_off()
+    wait(1.6)
+```
+
+## Reverb
+
+`kiln.Reverb` is a plate, the studio classic: Jon Dattorro's design from 1997, a
+web of short delays that smears each note into a dense, smooth tail. `decay` is how
+many seconds the tail takes to die away (60 dB down), `size` how big the plate
+sounds, and `damping` how fast its highs fade:
+
+```{python}
+import kiln
+
+with record():
+    synth = kiln.Synth()
+    synth.sustain, synth.decay, synth.release = 0.0, 0.2, 0.1
+    synth.fx = [kiln.Reverb(size=0.8, decay=2.5, damping=0.3, mix=0.35)]
+    for chord in ((220, 262, 330), (175, 220, 262)):
+        for freq in chord:
+            synth.note_on(freq)
+        wait(0.3)
+        synth.note_off()
+        wait(0.2)
+    wait(2.0)
+```
+
+## Chorus
+
+The Roland Juno-60's chorus is the sound of 1980s pads: a delay of a few
+milliseconds that a slow triangle wave sweeps, read in opposite directions for the
+left and the right, so the sound shimmers and spreads wide. `rate` 0.513 Hz is the
+Juno's mode I, 0.863 Hz its mode II:
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    pad = kiln.Synth()
+    pad.attack, pad.release, pad.cutoff = 0.3, 0.5, 1500.0
+    pad.fx = [kiln.Chorus(rate=0.513, depth=1.0, mix=0.5)]
+    for freq in (220, 277, 330):
+        pad.note_on(freq)
+    wait(2.0)
+    pad.note_off()
+    wait(0.5)
+```
+
+## Flanger and phaser
+
+Both sweep notches through the spectrum. A flanger mixes the sound with a copy
+delayed by 0.3 to 4 ms, so the notches are evenly spaced, like a comb, and
+`feedback` makes them ring: the jet plane. A phaser runs the sound through four
+all-pass filters, so it has just two notches, spread wider: the swirl. In the
+pictures (spectrograms: time across, pitch up), watch the notches move. First the
+flanger, on a buzzy drone:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    drone = kiln.Synth()
+    drone.cutoff, drone.noise_level = 8000.0, 0.3
+    drone.fx = [kiln.Flanger(rate=0.5, depth=0.8, feedback=0.6, mix=0.5)]
+    drone.note_on(110)
+    wait(2.2)
+    drone.note_off()
+    wait(0.2)
+```
+
+Then the phaser, slower:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    drone = kiln.Synth()
+    drone.cutoff, drone.noise_level = 8000.0, 0.3
+    drone.fx = [kiln.Phaser(rate=0.4, depth=0.8, feedback=0.5, mix=0.5)]
+    drone.note_on(110)
+    wait(2.2)
+    drone.note_off()
+    wait(0.2)
+```
+
+## Drive
+
+`kiln.Drive` pushes the sound into a soft curve, the way an overdriven amplifier
+does: a little `drive` warms it up, a lot makes it fuzzy, and either way it adds
+harmonics. Like every effect knob, `drive` glides when you change it, so you can
+turn it while the sound plays. Here a bass line gets dirtier note by note:
+
+```{python}
+import kiln
+
+with record(view="spectrogram"):
+    bass = kiln.Synth()
+    bass.cutoff, bass.sustain, bass.decay = 1200.0, 0.4, 0.2
+    drive = kiln.Drive(drive=0.0)
+    bass.fx = [drive]
+    for step in range(8):
+        drive.drive = step / 7                     # 0 to 1, one step a note
+        bass.note_on(55 if step % 2 == 0 else 110)
+        wait(0.2)
+        bass.note_off()
+        wait(0.05)
+    wait(0.2)
+```
+
+Kiln runs the drive at four times the sample rate with an anti-aliasing trick
+(antiderivative anti-aliasing), so even at full drive the new harmonics stay
+musical instead of folding back as harsh, out-of-tune grit.
+
+## Bitcrush
+
+`kiln.Bitcrush` sounds like an old sampler or a game console: `bits` rounds every
+sample to fewer levels (4 bits is 16 levels), and `rate` holds each one for longer
+(no filter, so it aliases: that is the sound). Here the bits go from 8 down to 3:
+
+```{python}
+import kiln
+
+with record():
+    lead = kiln.Synth()
+    lead.osc1_wave, lead.osc2_level = "triangle", 0.0
+    crush = kiln.Bitcrush(bits=8, rate=8000)
+    lead.fx = [crush]
+    for bits, freq in zip((8, 6, 4, 3), (440, 523, 659, 784)):
+        crush.bits = bits
+        lead.note_on(freq)
+        wait(0.35)
+        lead.note_off()
+        wait(0.1)
+```
+
+## The master bus, and panning
+
+`synth.fx` processes only that synth. `kiln.master.fx` processes everything you
+hear, after the instruments are mixed: one reverb for the whole sketch puts every
+instrument in the same room. Each instrument's `pan` places it from left (-1) to
+right (1), with equal power, so a sound is as loud at the side as in the centre:
+
+```{python}
+import kiln
+
+with record(stereo=True):
+    bass, lead = kiln.Synth(), kiln.Synth()
+    bass.pan, bass.cutoff = -0.6, 500.0
+    lead.pan, lead.sustain, lead.decay = 0.6, 0.0, 0.15
+    kiln.master.fx = [kiln.Reverb(decay=1.5, mix=0.25)]
+    bass.note_on(110)
+    for freq in (440, 523, 659, 523):
+        lead.note_on(freq)
+        wait(0.25)
+        lead.note_off()
+    bass.note_off()
+    wait(1.0)
+    kiln.master.fx = []                            # (the next example is dry)
+```
+
+When a sketch's window closes, `kiln.master.fx` empties, like the sequencers stop,
+so nothing a sketch started outlives it.
+
+## The limiter
+
+After the master effects, every sound goes through Kiln's **limiter**, which is
+always on. It watches the sound 2 ms ahead (its `lookahead`) and, just before a peak
+that would go over the `ceiling` (-1 dBFS: just under full scale), turns the
+volume down smoothly, just enough, and lets it back up over its `release`. So
+however many instruments you stack, nothing clips, and below the ceiling the sound
+passes through untouched, only 2 ms late. Here are eight synths, each holding a
+four-note chord at full volume, which would clip badly without it:
+
+```{python}
+import numpy as np
+
+import kiln
+from kiln.sound.offline import render
+
+synths = []
+for k in range(8):
+    synth = kiln.Synth()
+    synth.volume = 1.0
+    for freq in (220, 262, 330, 392):
+        synth.note_on(freq * 2 ** (k / 12))
+    synths.append(synth)
+audio = render(0.5)
+peak = 20 * np.log10(np.abs(audio).max())
+print(f"peak {peak:.2f} dBFS, the limiter turned it down by {-kiln.master.limiter.reduction:.1f} dB")
+for synth in synths:
+    synth.note_off()
+render(0.3)
+```
+
+Its settings are on `kiln.master.limiter`: `ceiling` in dBFS, `release` and
+`lookahead` in seconds (at most 5 ms; it is also the latency it adds).
+
+## Try this
+
+Play the effects with the mouse: across the screen, the delay's feedback; up and
+down, how much reverb.
+
+```{python}
+#| eval: false
+import kiln
+
+class Echoes(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth()
+        self.synth.sustain, self.synth.decay = 0.0, 0.15
+        self.delay = kiln.Delay(time=60 / 122 * 0.75, ping_pong=True, mix=0.4)
+        self.reverb = kiln.Reverb(decay=3.0, mix=0.0)
+        self.synth.fx = [self.delay, self.reverb]
+
+    def update(self):
+        self.delay.feedback = kiln.get_mouse_x() / kiln.get_width() * 0.9
+        self.reverb.mix = 1 - kiln.get_mouse_y() / kiln.get_height()
+
+    def mouse_pressed(self, x, y, button):
+        self.synth.note_on(220 * 2 ** (int(x / kiln.get_width() * 12) / 12))
+
+    def mouse_released(self, x, y, button):
+        self.synth.note_off()
+
+    def draw(self):
+        kiln.background(20)
+
+kiln.run(Echoes())
+```
+
+Then try a `Bitcrush` before the delay, so each echo is crunchy, or a `Chorus` on a
+pad with a long `Reverb` on the master.
