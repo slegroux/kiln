@@ -347,6 +347,14 @@ def test_a_population_without_ids_must_keep_its_size():
         tree.tick()
 
 
+def test_a_population_that_reorders_its_agents_is_refused():
+    pop = Pop(3, id=np.array([0, 1, 2]))
+    tree = agents.Tree(pop, act("a", S))
+    pop.id = np.array([1, 0, 2])
+    with pytest.raises(RuntimeError, match="changed order"):
+        tree.tick()
+
+
 # Random trees, scripted leaves, and py_trees as the reference.
 
 TICKS = 24
