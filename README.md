@@ -73,8 +73,9 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
   copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
 - **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
   particles in a curl-noise flow.
-- **Examples.** A live showcase of the whole API, two original scenes (*Abyss*, after
-  Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), a stress scene, and
+- **Examples.** A live showcase of the whole API, four original scenes (*Abyss*, after
+  Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two agent scenes,
+  *Embers in a draught* and *Shoal*), a stress scene, and
   nine sketches ported from or inspired by the openFrameworks examples (`examples/`,
   rendered in the [gallery](docs/gallery.qmd)).
 
@@ -162,10 +163,11 @@ The site has:
 - **Getting started**: the sketch lifecycle and `run()`.
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
-  blending and trails, noise and randomness, interaction, text, GUI sliders, and performance. Every
-  code cell is executed and its render shown; animations are short looping videos.
-- **Gallery**: the showcase, the Abyss and Pilgrim scenes and the nine openFrameworks
-  ports, rendered. The stress scene is in the Performance tutorial.
+  blending and trails, noise and randomness, interaction, text, GUI sliders, agents and
+  behaviour trees, and performance. Every code cell is executed and its render shown;
+  animations are short looping videos.
+- **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught and Shoal scenes and the
+  nine openFrameworks ports, rendered. The stress scene is in the Performance tutorial.
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
 - **Reference**: the API, generated from the docstrings.
@@ -177,12 +179,14 @@ are internals and may change without notice.
 
 ## Examples
 
-Twelve examples live in `examples/` (and `logo.py`, which draws the logo). First, Kiln's own:
+Fourteen examples live in `examples/` (and `logo.py`, which draws the logo). First, Kiln's own:
 
 ```bash
 uv run python examples/showcase.py          # every API name in one window: sixteen panels
 uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and plankton, after Haeckel
 uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
+uv run python examples/16_flocking.py       # two thousand sparks flock and run from the mouse, with a behaviour tree
+uv run python examples/17_predators.py      # a shoal and its hunters: one population, one tree
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
 ```
 
