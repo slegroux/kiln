@@ -112,6 +112,7 @@ show(Probe(), size=(560, 160), with_gui=True)
 | f-strings, `str()` | Show the value: `f"r = {radius:.1f}"` gives `r = 80.0`. |
 | numpy | Reads the value: `np.sin(angle)`, `points * scale`, `np.linspace(0, radius, 8)` give plain float arrays. |
 | `range(count)` | Works for an int slider (it is an index). A float slider raises `TypeError`. |
+| `max(p, 0.2)`, `min(...)`, `json.dumps(p)` | `max` and `min` can hand back the Parameter itself, which stays live, and JSON does not know it. Use `float(p)` or `p.value` to keep a number or dump one. |
 | `.default` | The value it started with. |
 | `.min`, `.max` | The ends of the range. |
 | `reset()` | Goes back to `.default`. A double-click on the slider does the same. |
@@ -780,6 +781,13 @@ show(Clicks(), frames=10, size=(480, 300), pixel_ratio=2, events=events, with_gu
 
 Two clicks, one counted: the click on the slider stayed with the panel.
 
+**Polling agrees.** `kiln.get_mouse_pressed()` is False while a panel holds the pointer
+(dragging a slider, say), so `if kiln.get_mouse_pressed(): paint(...)` does not paint under
+the panel. `kiln.get_key_pressed(k)` is False for a key a focused text field or an open
+dropdown took, so typing a "c" in a field does not trip `if kiln.get_key_pressed(ord("c"))`.
+A click or key the panel did not take reads as usual, and a sketch with no `Gui` is
+unchanged. (`get_mouse_x()` and `get_mouse_y()` stay truthful.)
+
 **There is no `gui.draw()`.** Kiln draws every panel after your `draw()` finishes, on
 top of everything, with its own colours and transform. You do not need to be careful
 about your own `set_color`, `translate` or an unfinished `Fbo`.
@@ -841,13 +849,22 @@ print("panel corner, with the panel:", window[40, 40, :3])
 
 ## What a panel costs
 
-Not much. A panel with forty controls of every kind (sliders, toggles, buttons, colour,
-XY, range, knobs, choices, text, a graph and a meter) adds about **0.7 ms** of CPU to a
-frame on a laptop, and two draw calls: one for every shape, one for every string. Most of
-that is the strings; the copy of the frame the panel is drawn on is under 0.1 ms. A hidden
-panel (press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and its
-`graph` and `meter` functions are not called. The `bench/bench_2d.py --check` gate holds
-the cost under 1 ms.
+Not much, and it depends on the size of the window in pixels. A panel with forty controls
+of every kind (sliders, toggles, buttons, colour, XY, range, knobs, choices, text, a graph
+and a meter) adds two draw calls: one for every shape, one for every string. The CPU it adds
+to a frame is mostly the copy of the frame that the panel is drawn on, and that copy grows
+with the pixels:
+
+| Window | Panel's cost per frame |
+|---|---|
+| 1280 x 800 px | about 0.07 to 0.11 ms |
+| 2560 x 1600 px | about 0.3 to 1.9 ms |
+| full screen, 3456 x 2234 px (a Retina laptop) | about 2 to 3 ms |
+
+So for a full-screen performance on a big display, hide the panel with Tab. A hidden panel
+(press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and its `graph`
+and `meter` functions are not called. The `bench/bench_2d.py --check` gate holds the panel
+under 1 ms in its small benchmark window, on an idle machine.
 
 ## Try this
 

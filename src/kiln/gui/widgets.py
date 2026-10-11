@@ -130,8 +130,9 @@ class Widget:
 
     Every widget takes an optional ``tip``, the tooltip the layer shows after
     ``theme.TIP_DELAY`` of hover (one per row). ``cursor`` is the cursor shown over
-    it: ``"hand"`` for a click, ``"resize"`` for a horizontal drag, None for the
-    arrow. ``gui`` is the Gui it is on and ``folder`` the Folder it sits in (None at
+    it: ``"hand"`` for a click, ``"resize"`` for a horizontal drag, ``"vresize"`` for a
+    vertical one, ``"crosshair"``, ``"ibeam"``, or None for the arrow.
+    ``gui`` is the Gui it is on and ``folder`` the Folder it sits in (None at
     the top level), both set when the panel adds it; ``hidden`` is true while
     that folder, or any outside it, is collapsed: a hidden widget is not laid out,
     drawn or hit-tested, and its ``rect`` is stale.

@@ -146,12 +146,19 @@ def register(kind: Kind) -> Kind:
     return kind
 
 
+def _bool_from_json(data: Any) -> bool:
+    """A preset's flag: a JSON bool, or 0 or 1 (``"false"`` is rejected; ``bool()`` says True)."""
+    if isinstance(data, bool | np.bool_) or (isinstance(data, int) and data in (0, 1)):
+        return bool(data)
+    raise TypeError(f"must be true or false, got {data!r}")
+
+
 register(
     Kind(
         "bool",
         BOOL,
         lambda value, lo, hi: bool(value),
-        from_json=bool,
+        from_json=_bool_from_json,
         infer=lambda value, lo, hi: isinstance(value, bool | np.bool_),
     )
 )
@@ -298,7 +305,7 @@ def _unary(op: Callable[[Any], Any], *protocols: str) -> Callable[["Parameter"],
 
 
 class Parameter:
-    """A named value with a range, a default and change listeners. Equivalent to ofParameter.
+    """A named value with a range, a default and change listeners.
 
     ``Gui.slider`` (and every other ``Gui`` control) makes one and returns it; read
     it wherever the sketch needs it. It has one of eight kinds: ``float``, ``int``,
@@ -319,7 +326,10 @@ class Parameter:
     plain number (or bool), never a Parameter. An int Parameter also works as an
     index, so ``range(count)`` works; a float one raises TypeError there. numpy
     reads the value too (``np.sin(p)``, ``arr * p``, ``np.linspace(0, p, 5)``).
-    It is not a ``float`` subclass. To set it, assign ``.value``: ``p += 1``
+    It is not a ``float`` subclass, so ``json.dumps(p)`` fails: dump ``p.value``.
+    Builtins that return one of their arguments (``max``, ``min``, ``sorted``,
+    ``kiln.clamp``) can hand back the Parameter itself, which stays live: store
+    ``float(p)`` or ``p.value`` to keep a number. To set it, assign ``.value``: ``p += 1``
     only rebinds the name ``p`` to a plain number.
 
     Every kind formats and prints as its value (``f"{p:.2f}"``, ``str(p)``) and
@@ -379,7 +389,7 @@ class Parameter:
 
     @property
     def name(self) -> str:
-        """The name shown next to the control. Equivalent to ofParameter::getName."""
+        """The name shown next to the control."""
         return self._name
 
     @property
@@ -395,22 +405,22 @@ class Parameter:
 
     @property
     def default(self) -> Any:
-        """The value it started with, which ``reset`` goes back to. Kiln-specific."""
+        """The value it started with, which ``reset`` goes back to."""
         return self._default
 
     @property
     def min(self) -> float | None:
-        """The smallest value, or None. Equivalent to ofParameter::getMin."""
+        """The smallest value, or None."""
         return self._min
 
     @property
     def max(self) -> float | None:
-        """The largest value, or None. Equivalent to ofParameter::getMax."""
+        """The largest value, or None."""
         return self._max
 
     @property
     def value(self) -> Any:
-        """The current value. Equivalent to ofParameter::get and ofParameter::set.
+        """The current value.
 
         Setting it converts to the Parameter's kind (an int Parameter rounds;
         numpy numbers and another Parameter's value are fine), clamps to
@@ -433,7 +443,7 @@ class Parameter:
             listener(value)
 
     def on_change(self, fn: Callable[[Any], None]) -> None:
-        """Calls ``fn(value)`` whenever the value changes. Equivalent to ofParameter::addListener.
+        """Calls ``fn(value)`` whenever the value changes.
 
         Listeners run in the order they were added, right after the change,
         whatever changed the value. Setting the value it already has calls nobody.
@@ -444,10 +454,7 @@ class Parameter:
         self._listeners.append(fn)
 
     def reset(self) -> None:
-        """Sets the value back to the default (as a double-click on its control does).
-
-        Kiln-specific, no oF equivalent.
-        """
+        """Sets the value back to the default (as a double-click on its control does)."""
         self.value = self._default
 
     def _to_json(self) -> Any:
@@ -492,6 +499,9 @@ class Parameter:
     __abs__ = _unary(abs, NUMBER)
     __float__ = _unary(float, NUMBER, BOOL)
     __int__ = _unary(int, NUMBER, BOOL)
+    __trunc__ = _unary(math.trunc, NUMBER)
+    __floor__ = _unary(math.floor, NUMBER)
+    __ceil__ = _unary(math.ceil, NUMBER)
     __hash__ = object.__hash__  # by identity, whatever __eq__ says
 
     # --- every kind: equality, truth, text and numpy read the value ---

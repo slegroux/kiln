@@ -227,3 +227,13 @@ def test_lists_of_parameters_are_searched_by_identity_in_kiln():
     a, b = Parameter("a", 3.0), Parameter("b", 3.0)
     assert [a, b].index(b) == 0
     assert next(i for i, p in enumerate([a, b]) if p is b) == 1
+
+
+def test_trunc_floor_and_ceil_read_the_value():
+    import math
+
+    p = Parameter("x", 2.5, 0.0, 5.0)
+    assert (math.trunc(p), math.floor(p), math.ceil(p)) == (2, 2, 3)
+    assert math.floor(Parameter("y", -2.5, -5.0, 5.0)) == -3
+    with pytest.raises(TypeError):
+        math.floor(Parameter("s", "text"))

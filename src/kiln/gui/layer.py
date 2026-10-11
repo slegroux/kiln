@@ -1,6 +1,6 @@
 """GuiLayer: a window's Gui panels, and the input and drawing rules they share.
 
-Kiln-specific, no oF equivalent. The window owns one layer and offers it every
+The window owns one layer and offers it every
 input event before anything else sees it, through five hooks that each return
 True when the layer consumed the event:
 
@@ -29,8 +29,9 @@ and draws the panels after the frame with ``draw()``. The rules:
   swallowed (no panel, and not the App, gets them) until every one is up.
 - **Scroll.** A scroll over a visible panel, or while a panel holds the pointer,
   is the panel's; over a row, the row's ``scroll`` hears of it first.
-- **Cursor.** A pointing hand over a clickable control and a horizontal-resize
-  arrow over a slider (GLFW standard cursors), and the arrow elsewhere: whatever
+- **Cursor.** A pointing hand over a clickable control, a horizontal-resize
+  arrow over a slider, a vertical-resize arrow over a knob and a crosshair over an
+  XY pad (GLFW standard cursors), and the arrow elsewhere: whatever
   the control's ``cursor_at`` says. It is checked every frame (a panel can move
   under a still pointer) but set only when that choice changes, so a cursor the
   sketch sets itself stays until the pointer enters a control. While a panel
@@ -82,7 +83,7 @@ _TAB_MODIFIERS = Key.SHIFT | Key.CONTROL | Key.ALT | Key.SUPER
 class GuiLayer:
     """The Gui panels of one window, fed input before the App and drawn after it.
 
-    Kiln-specific, no oF equivalent. Made by the window; see the module docstring
+    Made by the window; see the module docstring
     for its hooks and rules.
 
     Args:
@@ -112,6 +113,16 @@ class GuiLayer:
         self.tip_shown: str | None = None  # the tooltip drawn last frame
         self.tip_rect: tuple[float, float, float, float] | None = None  # ... and where
         self._tip_text, self._tip_width = "", 0.0  # the last tip measured
+
+    @property
+    def holds_pointer(self) -> bool:
+        """True while a panel holds the pointer's gesture (or swallows its buttons until up)."""
+        return self._captured is not None or self._orphan
+
+    @property
+    def keys_taken(self) -> set[int]:
+        """The keys a focused field or an open popup took, held until their release."""
+        return self._keys_taken
 
     @property
     def popup(self) -> Popup | None:
@@ -213,7 +224,8 @@ class GuiLayer:
     # --- cursor -----------------------------------------------------------------------------
 
     def _set_cursor(self, kind: str | None) -> None:
-        """Shows the ``kind`` cursor ("hand", "resize", "ibeam"; None: the arrow) if it changed."""
+        """Shows the ``kind`` cursor ("hand", "resize", "vresize", "crosshair", "ibeam"; None:
+        the arrow) if it changed."""
         if kind == self._cursor:
             return
         self._cursor = kind
@@ -366,7 +378,8 @@ class GuiLayer:
         """Offers a key press to the open popup, then to the focus, then Esc to open pickers.
 
         An open popup takes every key but Tab (Esc closes it). Esc with a colour picker open
-        closes the pickers and goes no further; with nothing open it is the App's (it quits).
+        closes the pickers and goes no further, so it never quits, even with ``escape_quits``
+        True; with nothing open it is the App's.
         """
         popup = self._popup
         if popup is not None:

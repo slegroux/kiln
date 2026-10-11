@@ -1,6 +1,6 @@
 """The one look of kiln.Gui: colours, sizes, type and motion.
 
-Kiln-specific, no oF equivalent. One theme, dark and translucent, with one
+One theme, dark and translucent, with one
 accent colour that each panel can change (``Gui.accent``). Sizes are in points,
 so a panel is the same size at 1x and 2x and its text is rasterized at the
 window's pixel ratio. Colours are 0-255 (r, g, b, a) tuples.
@@ -127,8 +127,8 @@ CARET_BLINK = 0.5  # seconds the caret shows, then hides (frame clock)
 # --- draw-call budget ------------------------------------------------------------------------
 # Both numbers are PER PANEL, not per frame: each panel with an open colour picker adds its
 # own segments, so two panels with an open picker cost more than one.
-# Extra segments (draw calls) a panel may add to the frame, measured with every popup closed
-# (items 2, 7). An open popup or a showing tooltip, which are transient (a tooltip never shows
-# with a popup open), may add up to POPUP_SEGMENTS more (item 10).
+# Extra segments (draw calls) a panel may add to the frame, measured with every popup closed.
+# An open popup or a showing tooltip, which are transient (a tooltip never shows
+# with a popup open), may add up to POPUP_SEGMENTS more.
 SEGMENT_BUDGET = 4
 POPUP_SEGMENTS = 2

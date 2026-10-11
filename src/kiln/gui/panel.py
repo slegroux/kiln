@@ -38,7 +38,7 @@ from kiln.gui.widgets import (
 
 
 class Gui:
-    """A panel of controls drawn by Kiln on top of the sketch. Equivalent to ofxPanel.
+    """A panel of controls drawn by Kiln on top of the sketch.
 
     Make it in ``setup`` and add controls; each control returns the
     ``Parameter`` it edits, so the sketch reads it like a number (``param.value`` sets it)::
@@ -50,7 +50,7 @@ class Gui:
         def draw(self):
             kiln.draw_circle(320, 240, self.radius)
 
-    Unlike ofxPanel, there is no ``draw`` call: every panel is drawn after
+    There is no ``draw`` call: every panel is drawn after
     ``App.draw``, on top, on the window (even if an Fbo was left begun), with
     its own transform and style, which are put back afterwards. The panels are
     drawn on a copy of the frame, never into the sketch's canvas, so a sketch
@@ -68,6 +68,8 @@ class Gui:
     panel's too (the control under the pointer may use it). Mouse moves always
     reach ``mouse_moved``. A click raises the panel above the others. Tab on
     its own shows or hides every panel, and still reaches ``key_pressed``.
+    Polling agrees: ``get_mouse_pressed`` is False while a panel holds the pointer, and
+    ``get_key_pressed`` leaves out keys a focused text field or an open popup took.
 
     Drag the header to move the panel (it stays inside the window, even after a
     resize) and click the chevron to collapse it. Sliders: click to jump, drag
@@ -80,8 +82,9 @@ class Gui:
     control whose path is taken raises ValueError, so the same name may appear
     in different folders but not twice in one.
 
-    Hovering a control shows a pointing hand (clickable) or a horizontal-resize
-    arrow (slider), and after about 0.6 s its ``tip`` if it has one. The cursor
+    Hovering a control shows a pointing hand (clickable), a horizontal-resize
+    arrow (slider), a vertical-resize arrow (knob) or a crosshair (XY pad), and after about
+    0.6 s its ``tip`` if it has one. The cursor
     changes only when the pointer enters or leaves a control, so a sketch that sets
     its own cursor is not fought every frame.
 
@@ -106,7 +109,6 @@ class Gui:
     x: float = 16.0
     y: float = 16.0
     width: float = 260.0
-    collapsed: bool = False
 
     def __init__(
         self, title: str = "Controls", x: float = 16, y: float = 16, width: float = 260
@@ -121,7 +123,7 @@ class Gui:
         self.y = float(y)
         self.width = float(width)
         self._visible = True
-        self.collapsed = False
+        self._collapsed = False
         self.accent = theme.ACCENT
         self._rows: list[Widget] = []
         self._params: dict[str, Parameter] = {}  # every control's Parameters, by path
@@ -133,8 +135,23 @@ class Gui:
         self._layer.add(self)
 
     @property
+    def collapsed(self) -> bool:
+        """Whether only the header shows. The chevron toggles it.
+
+        Collapsing a panel from code ends its drag, drops the focus from a field
+        in it and closes its popup, as hiding does.
+        """
+        return self._collapsed
+
+    @collapsed.setter
+    def collapsed(self, value: bool) -> None:
+        self._collapsed = bool(value)
+        if self._collapsed:
+            self._layer.release_panel(self)
+
+    @property
     def visible(self) -> bool:
-        """Whether the panel is drawn and takes input. Kiln-specific (ofxGui has no hide).
+        """Whether the panel is drawn and takes input.
 
         Tab toggles it on every panel. Hiding a panel mid-drag ends the drag.
         """
@@ -149,14 +166,13 @@ class Gui:
     def remove(self) -> None:
         """Takes the panel off the window: it is no longer drawn and takes no input.
 
-        Equivalent to destroying an ofxPanel (~ofxPanel). Its Parameters
-        keep working. Removing it again does nothing.
+        Its Parameters keep working. Removing it again does nothing.
         """
         self._layer.remove(self)
 
     @property
     def accent(self) -> tuple[float, float, float]:
-        """The accent colour, (r, g, b) in 0-255. Kiln-specific (ofxGui has no theme).
+        """The accent colour, (r, g, b) in 0-255.
 
         Set it to a ``kiln.Color`` or any (r, g, b[, a]) of 0-255 channels; alpha
         is ignored. Ember orange (#FF7A45) by default.
@@ -178,7 +194,7 @@ class Gui:
         format: str | None = None,
         tip: str | None = None,
     ) -> Parameter:
-        """Adds a slider row and returns its Parameter. Equivalent to ofxPanel::add(ofxSlider).
+        """Adds a slider row and returns its Parameter.
 
         The slider is an int slider when ``value``, ``min`` and ``max`` are all
         ints (it only ever yields ints), and a float slider otherwise.
@@ -283,7 +299,7 @@ class Gui:
     def color(
         self, name: str, value: "Color | Iterable[float]", *, tip: str | None = None
     ) -> Parameter:
-        """Adds a colour picker and returns its Parameter. Equivalent to ofxColorSlider.
+        """Adds a colour picker and returns its Parameter.
 
         The row shows the colour as a swatch and ``#RRGGBB``. Clicking it opens
         an HSV square, a hue bar and an alpha bar under it; clicking again
@@ -320,7 +336,7 @@ class Gui:
         *,
         tip: str | None = None,
     ) -> Parameter:
-        """Adds an XY pad and returns its Parameter. Equivalent to ofxVec2Slider.
+        """Adds an XY pad and returns its Parameter.
 
         A square pad with a handle and a crosshair. Click to jump, drag to move,
         hold Shift to drag a tenth as far, double-click to reset. The pad's top
@@ -362,7 +378,7 @@ class Gui:
     ) -> Parameter:
         """Adds a range slider, two handles on one track, and returns its Parameter.
 
-        Equivalent to ofxFloatSlider twice over; oF has no range slider. A press
+        A press
         grabs the nearer handle, the handles never cross, Shift drags a tenth as
         far and a double-click resets both. The Parameter holds a (low, high)
         tuple of floats: ``lo, hi = cut`` unpacks it. Setting it with the low end
@@ -373,7 +389,7 @@ class Gui:
             value: The starting (low, high), also the default a double-click restores.
             min: The value at the left end.
             max: The value at the right end.
-            format: A ``str.format`` pattern for each end of the shown "low-high",
+            format: A ``str.format`` pattern for each end of the shown "low to high",
                 such as ``'{:.0f}Hz'``. None shows about three significant digits.
             tip: A tooltip shown after about 0.6 s of hover.
 
@@ -413,8 +429,7 @@ class Gui:
     ) -> list[Parameter]:
         """Adds a row of rotary knobs and returns their Parameters, one per knob.
 
-        Each knob is a ``(name, value, min, max)`` tuple. Equivalent to a row of
-        ofxFloatSlider. Each knob sweeps an arc with a pointer
+        Each knob is a ``(name, value, min, max)`` tuple. Each knob sweeps an arc with a pointer
         and its name below. Drag vertically: 150 points up moves a knob across its whole
         range, Shift drags a tenth as far, a double-click resets that knob, and the
         scroll wheel over a knob nudges it. While a knob is held its name shows its
@@ -558,7 +573,7 @@ class Gui:
     ) -> None:
         """Adds a live graph: a line of ``fn()`` over the last two seconds or so.
 
-        Kiln-specific; the closest oF idea is ofxValuePlotter. The panel calls
+        The panel calls
         ``fn()`` once per frame it draws, keeps the last ``theme.GRAPH_HISTORY``
         values (two seconds at 60 fps) and draws them as one line from ``min``
         (the bottom) to ``max`` (the top); a value outside them is clamped on
@@ -589,7 +604,7 @@ class Gui:
     def meter(self, name: str, fn: Callable[[], float], *, tip: str | None = None) -> None:
         """Adds a level meter: a row of segments lit up to ``fn()``, a number in [0, 1].
 
-        Kiln-specific, no oF equivalent. The panel calls ``fn()`` once per frame
+        The panel calls ``fn()`` once per frame
         it draws; a value outside [0, 1] is clamped. A thin marker holds the
         highest recent level for about ``theme.METER_HOLD`` seconds, then falls
         back, timed by the frame clock. Read-only, like ``graph``.
@@ -607,9 +622,9 @@ class Gui:
         self._add(Meter(name, fn, tip))
 
     def save(self, path: str | Path) -> None:
-        """Writes every control's value to a JSON file, keyed by path. Kiln-specific.
+        """Writes every control's value to a JSON file, keyed by path.
 
-        Equivalent to ofxPanel::saveToFile, which writes XML. The file is one
+        The file is one
         object, ``{"radius": 80.0, "Flow/speed": 0.4}``: each control's
         ``Parameter.path`` and its value in a form JSON holds (a colour, a pair
         and a choice have theirs). Read-only rows (labels, graphs, meters) are
@@ -625,9 +640,9 @@ class Gui:
         os.replace(temp, path)  # all or nothing: a crash never leaves half a preset
 
     def load(self, path: str | Path) -> None:
-        """Sets the controls from a file ``save`` wrote. Kiln-specific.
+        """Sets the controls from a file ``save`` wrote.
 
-        Equivalent to ofxPanel::loadFromFile, which reads XML. Each value goes
+        Each value goes
         through its Parameter's setter, so it is converted and clamped to the
         Parameter's range, and ``on_change`` listeners run. A control missing
         from the file keeps its value. A key with no control here, or a value
@@ -691,10 +706,7 @@ class Gui:
 
     @property
     def height(self) -> float:
-        """The panel's height in points: the header, plus the rows unless collapsed.
-
-        Equivalent to ofxPanel::getHeight.
-        """
+        """The panel's height in points: the header, plus the rows unless collapsed."""
         shown = self._shown()
         if self.collapsed or not shown:
             return theme.HEADER
@@ -731,7 +743,7 @@ class Gui:
         )
 
     def _cursor_at(self, x: float, y: float) -> str | None:
-        """The cursor to show with the pointer at (x, y): "hand", "resize" or None (the arrow)."""
+        """The cursor to show with the pointer at (x, y): a kind (see ``GuiLayer``) or None."""
         if not self._contains(x, y):
             return None
         if y < self.y + theme.HEADER:

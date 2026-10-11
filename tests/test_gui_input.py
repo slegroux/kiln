@@ -4,11 +4,11 @@ The no-Gui path is checked two ways. ``test_gui_hooks_are_inert_without_a_gui`` 
 sketch with scripted input twice in one process, with the gui layer's hooks present and
 with them stubbed out, and requires the same event log, draw records and pixels: it
 holds whatever main does to the renderer. ``test_a_sketch_with_no_gui_matches_main``
-compares the same capture with the one saved at ``main`` 83db8cf, the commit before
-kiln.Gui (``data/gui_no_gui_baseline.npz``, written by running this file as a script
-on that commit). It is the only check that this branch's renderer changes, which both
-arms of the A/B share, left a sketch with no Gui untouched; a legitimate renderer
-change on ``main`` breaks it, and then the file is rewritten from ``main``.
+compares the same capture with a stored one (``data/gui_no_gui_baseline.npz``): the
+draw records and the event log exactly, the pixels within 2 levels (they come from one
+machine's GPU, as in ``test_fill_and_stroke.py``). It checks that the renderer changes
+both arms of the A/B share left a sketch with no Gui untouched. Regenerate it only for
+a renderer change that is meant to alter such a sketch: see ``write_baseline``.
 
 Tests that depend on time take the ``pinned_clock`` fixture (``conftest.py``): every
 frame lasts exactly 1/60 s, so fades and double-clicks don't depend on the machine's load.
@@ -140,7 +140,15 @@ def capture_no_gui(ratio):
 
 
 def write_baseline():
-    """Writes the baseline file. Run only on main before kiln.Gui (83db8cf)."""
+    """Writes the no-Gui baseline: the scripted sketch's records, event log and pixels.
+
+    Run it only when a renderer change is meant to alter a sketch that uses no Gui, and
+    from the checkout just before that change, so the file keeps recording the old
+    behaviour: ``git worktree add ../base <the parent of that change>``, then
+    ``KILN_BACKGROUND=1 uv run python tests/test_gui_input.py --write-baseline`` there,
+    and copy ``tests/data/gui_no_gui_baseline.npz`` back. Never from a tree that has
+    the change you want it to guard against.
+    """
     data = {}
     for ratio in (1, 2):
         pixels, records, log = capture_no_gui(ratio)
@@ -155,8 +163,10 @@ def test_a_sketch_with_no_gui_matches_main(ratio):
     pixels, records, log = capture_no_gui(ratio)
     assert log.tolist() == base[f"log_{ratio}"].tolist()
     assert np.array_equal(records, base[f"records_{ratio}"])
-    # Same machine, same GPU, same draws: the pixels match exactly.
-    assert np.array_equal(pixels, base[f"pixels_{ratio}"])
+    # The records and the log, exact, are the portable guarantee; pixels depend on the GPU.
+    assert pixels.shape == base[f"pixels_{ratio}"].shape
+    diff = np.abs(pixels.astype(np.int16) - base[f"pixels_{ratio}"].astype(np.int16))
+    assert diff.max() <= 2
 
 
 @pytest.mark.parametrize("ratio", [1, 2])

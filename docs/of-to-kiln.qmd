@@ -475,7 +475,7 @@ colour to `set_color`. Set it through `param.value`. See the behaviour differenc
 |---|---|---|
 | `ofxPanel` | `kiln.Gui` | `Gui(title="Controls", x=16, y=16, width=260)`, made in `setup`. Draws itself after `draw`: there is no `gui.draw()`. |
 | `ofxPanel::setup` | `kiln.Gui` | The constructor sets the panel up. ofxPanel's save and load buttons don't exist; see `Gui.save` and `Gui.load`. |
-| `ofxPanel::add(ofxFloatSlider)`, `ofxPanel::add(ofxIntSlider)` | `kiln.Gui.slider` | `slider(name, value, min, max, *, format=None)` adds the row and returns its `Parameter`; all-int arguments make an int slider. `format` is a `str.format` pattern such as `'{:.2f}'` for the shown value. |
+| `ofxPanel::add(ofxFloatSlider)`, `ofxPanel::add(ofxIntSlider)` | `kiln.Gui.slider` | `slider(name, value, min, max, *, format=None, tip=None)` adds the row and returns its `Parameter`; all-int arguments make an int slider. `format` is a `str.format` pattern such as `'{:.2f}'` for the shown value. |
 | `ofxToggle` | `kiln.Gui.toggle` | `toggle(name, value=False, *, tip=None)` returns a bool `Parameter` (`if toggle:` reads it). A pill switch whose knob eases across. |
 | `ofxButton` | `kiln.Gui.button` | `button(name, on_click, *, tip=None)`; `on_click()` runs once, on release inside the button (ofxButton sets a bool you poll or listens to). Returns nothing. |
 | `ofxLabel` | `kiln.Gui.label` | `label(name, value="", *, tip=None)` returns a text `Parameter`; set its `value` (any value, shown as text) from the sketch, every frame if you like. |
@@ -498,7 +498,7 @@ colour to `set_color`. Set it through `param.value`. See the behaviour differenc
 | none | `kiln.Gui.accent` | The theme's one accent colour, ember orange by default. |
 | `ofParameter<float>`, `ofParameter<int>`, `ofParameter<bool>`, `ofParameter<string>` | `kiln.Parameter` | `Parameter(name, value, min=None, max=None)`; its kind is fixed by its arguments (int, float, bool, str or colour) or, for xy, range and choice, by the `Gui` control that makes it; a bool, str or colour has no bounds. |
 | `ofParameter::get`, `ofParameter::set` | `kiln.Parameter.value` | An attribute. Setting it clamps to `[min, max]`. |
-| `ofParameter`'s implicit conversion to its value (`operator const T&`) | the `Parameter` itself | Arithmetic, comparisons, `float()`, `int()`, `round()`, `abs()`, `bool()` and (int Parameters) `range()` work on it directly and give plain numbers. f-strings (`f"{p:.2f}"`), `str()` and numpy (`np.sin(p)`, `arr * p`) read the value. A bool, str, colour, pair or choice Parameter does no arithmetic; a pair or colour unpacks and indexes. |
+| `ofParameter`'s implicit conversion to its value (`operator const T&`) | the `Parameter` itself | Arithmetic, comparisons, `float()`, `int()`, `round()`, `abs()`, `math.floor()`, `math.ceil()`, `bool()` and (int Parameters) `range()` work on it directly and give plain numbers. Builtins that return one of their arguments (`max`, `min`, `sorted`, `kiln.clamp`) can hand back the Parameter itself, and `json.dumps` does not know it: use `float(p)` or `p.value` to keep a number. f-strings (`f"{p:.2f}"`), `str()` and numpy (`np.sin(p)`, `arr * p`) read the value. A bool, str, colour, pair or choice Parameter does no arithmetic; a pair or colour unpacks and indexes. |
 | `ofParameter::getName` | `kiln.Parameter.name` | |
 | `ofParameter::getMin`, `ofParameter::getMax` | `kiln.Parameter.min`, `kiln.Parameter.max` | |
 | none | `kiln.Parameter.default` | The starting value. |
@@ -930,8 +930,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   the drags and the release that follow a press on the panel are the panel's too, even
   off the panel, where ofxGui lets a release outside the panel through to `ofApp`. Only a
   first press (no other button held) can land on a panel, so a drag the sketch began stays
-  the sketch's. Mouse moves always reach `mouse_moved`. *Why:* clicking or dragging a
-  slider shouldn't also paint the canvas.
+  the sketch's. Mouse moves always reach `mouse_moved`. Polling agrees: `get_mouse_pressed`
+  is False while a panel holds the pointer, and `get_key_pressed` is False for a key a focused
+  text field or an open popup took (`get_mouse_x`/`get_mouse_y` stay truthful). *Why:* clicking
+  or dragging a slider shouldn't also paint the canvas, and typing in a field shouldn't trip
+  a key check.
 - **Several panels:** the topmost panel under the pointer gets the press and the hover, and
   a click raises a panel above the others.
 - **Tab on its own shows and hides every panel**, built in, and the App still gets the key.
@@ -962,7 +965,7 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   every button forgives a slip.
 - **Folders are a `with` block**, not a nested `ofxGuiGroup` object you add controls to.
   *Why:* the code reads like the panel, and a folder can't be forgotten open.
-- **Presets are JSON keyed by name, not XML.** `gui.save(path)` / `gui.load(path)` write and read
+- **Presets are JSON keyed by path, not XML.** `gui.save(path)` / `gui.load(path)` write and read
   `{"Flow/speed": 0.4}`, one entry per control. A key with no control warns and is skipped, and a
   control the file lacks keeps its value, so presets survive a panel that grew. *Why:* JSON reads
   and diffs well, and the key is a name, not a position.

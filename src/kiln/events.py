@@ -287,11 +287,13 @@ def get_mouse_pressed(button: int | None = None) -> bool:
         button: A MouseButton, or None for any button.
 
     Returns:
-        True if that button (or any button) is down.
+        True if that button (or any button) is down and no Gui panel holds the gesture.
     """
     window = _state.window
     if window is None:
         return False
+    if window.gui_layer.holds_pointer:
+        return False  # a panel has the gesture: the sketch does not
     return bool(window.buttons_down) if button is None else button in window.buttons_down
 
 
@@ -302,12 +304,14 @@ def get_key_pressed(key: int | None = None) -> bool:
         key: A Key member or character code such as ``ord("a")``, or None for any key.
 
     Returns:
-        True if that key (or any key) is down.
+        True if that key (or any key) is down, leaving out keys a Gui text field or open
+        popup took.
     """
     window = _state.window
     if window is None:
         return False
-    return bool(window.keys_down) if key is None else key in window.keys_down
+    keys = window.keys_down - window.gui_layer.keys_taken
+    return bool(keys) if key is None else key in keys
 
 
 def set_escape_quits_app(quits: bool) -> None:

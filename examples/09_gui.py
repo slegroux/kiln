@@ -1,15 +1,13 @@
-"""A panel of controls that shape a circle: the openFrameworks guiExample with Kiln's Gui.
+"""A panel of controls that shape a circle: a radius, a colour, a shape and a few switches.
 
 Inspired by the openFrameworks guiExample, MIT:
 https://github.com/openframeworks/openFrameworks/tree/master/examples/gui/guiExample
 Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
-The original builds an ofxPanel of a radius slider, a colour slider, a circle-resolution slider,
-a "two circles" toggle, a button and a screen-size label. This port keeps all of them and uses
-Kiln's own controls where oF used its own: a colour picker (an HSV square) for the colour, and a
-folder for the rings. Kiln draws a circle as a distance field, so it has no segment count;
-"resolution" here is the number of sides of the polygon the circle is drawn as, which is what
-the slider shows in oF too: three sides is a triangle, ninety is a circle.
+The panel has a radius slider, a colour picker (an HSV square), a resolution slider, a "two
+circles" toggle, a button and a screen-size label, and a folder for the rings. Kiln draws a
+circle as a distance field, so it has no segment count; "resolution" here is the number of sides
+of the polygon the circle is drawn as: three sides is a triangle, ninety is a circle.
 
 ``kiln.Gui`` draws itself on top of the sketch after ``draw``, so there is no ``gui.draw()``, and
 it keeps its own clicks: a click on the panel works a control, a click anywhere else moves the

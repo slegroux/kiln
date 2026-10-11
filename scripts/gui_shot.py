@@ -1,4 +1,6 @@
-"""Renders the Gui panel at 2x in its key states to docs/media/gui-*.png: a reusable look check.
+"""Renders the Gui panel at 2x in its key states to gui-*.png: a look check.
+
+The default folder, .omc/gui-shots, is git-ignored: these are for looking at, not docs media.
 
 Run: KILN_BACKGROUND=1 uv run --no-sync python scripts/gui_shot.py [out_dir]
 
@@ -112,4 +114,4 @@ def main(out: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs" / "media")
+    main(Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / ".omc" / "gui-shots")

@@ -1,4 +1,4 @@
-"""TrueTypeFont: anti-aliased text from a TrueType or OpenType font, like oF's ofTrueTypeFont.
+"""TrueTypeFont: anti-aliased text from a TrueType or OpenType font.
 
 Pillow's FreeType rasterizer draws each glyph once per pixel ratio, as a
 coverage mask. Every font's glyphs, whatever the file, size or weight, go
@@ -46,7 +46,7 @@ BUNDLED_FONTS = {
 # labels and readouts (no-break space, degree, middle dot, times, en and em
 # dashes, bullet, ellipsis, minus). Anything else draws as "?".
 CHARSET = "".join(chr(c) for c in range(32, 127)) + "\u00a0°·×–—•…−"
-_TAB_SPACES = 4  # a tab advances by 4 spaces, as oF's TAB_WIDTH
+_TAB_SPACES = 4  # a tab advances by 4 spaces
 _PAD = 1  # transparent texels around each glyph, so filtering never bleeds a neighbour
 # Ink boxes and vertical metrics are read at this many times the size, for
 # 1/16-point precision (Pillow reports them in whole pixels).
@@ -75,10 +75,10 @@ _NO_LIGATURES = ["-liga", "-calt"] if _pil_features.check_feature("raqm") else N
 
 
 class Rectangle(NamedTuple):
-    """An axis-aligned rectangle: top-left corner and size. Equivalent to ofRectangle.
+    """An axis-aligned rectangle: top-left corner and size.
 
-    A plain named tuple, so ``x, y, w, h = rect`` works; oF's methods
-    (``inside``, ``intersects``, ...) are not there yet.
+    A plain named tuple, so ``x, y, w, h = rect`` works; it has no methods
+    (``inside``, ``intersects``, ...) yet.
 
     Attributes:
         x: Left edge.
@@ -396,13 +396,13 @@ class _Glyphs:
 
 
 class TrueTypeFont:
-    """A TrueType or OpenType font at one size, for anti-aliased text. Equivalent to ofTrueTypeFont.
+    """A TrueType or OpenType font at one size, for anti-aliased text.
 
     ``TrueTypeFont("Inter", 14)`` loads the bundled Inter at 14 points; the
     names ``"Inter"``, ``"Inter Medium"`` and ``"Inter SemiBold"`` are bundled,
     and any other string is a path to a ``.ttf`` or ``.otf`` file. Loading
     reads the font's metrics only, so a font can be made anywhere, even before
-    the App runs (oF loads in ``setup``); its glyphs are rasterized the first
+    the App runs; its glyphs are rasterized the first
     time it draws in a window, at that window's pixel ratio, and again if the
     ratio changes (a window moved to a Retina screen, or drawing into an Fbo,
     whose pixels are points).
@@ -427,14 +427,13 @@ class TrueTypeFont:
 
     Attributes:
         path: The font file.
-        size: The size in points (read-only; equivalent to ofTrueTypeFont::getSize).
+        size: The size in points (read-only).
         line_height: The distance between baselines in points, at first the
             font's ascent plus descent; set it to space lines differently
-            (equivalent to ofTrueTypeFont::getLineHeight and setLineHeight).
+            (settable).
         ascender_height: How far the font rises above the baseline, in points
-            (read-only; equivalent to ofTrueTypeFont::getAscenderHeight).
-        descender_height: How far it goes below, negative as in oF (read-only;
-            equivalent to ofTrueTypeFont::getDescenderHeight).
+            (read-only).
+        descender_height: How far it goes below, negative (read-only).
 
     Raises:
         FileNotFoundError: ``font`` is neither a bundled name nor a file.
@@ -477,31 +476,24 @@ class TrueTypeFont:
 
     @property
     def size(self) -> float:
-        """The size in points (the em size). Equivalent to ofTrueTypeFont::getSize."""
+        """The size in points (the em size)."""
         return self._size
 
     @property
     def ascender_height(self) -> float:
-        """How far the font rises above the baseline, in points.
-
-        Equivalent to ofTrueTypeFont::getAscenderHeight.
-        """
+        """How far the font rises above the baseline, in points."""
         return self._ascender
 
     @property
     def descender_height(self) -> float:
-        """How far the font goes below the baseline, in points: negative, as in oF.
-
-        Equivalent to ofTrueTypeFont::getDescenderHeight.
-        """
+        """How far the font goes below the baseline, in points: negative."""
         return self._descender
 
     @property
     def line_height(self) -> float:
         """The distance between baselines, in points; set it to space lines differently.
 
-        Equivalent to ofTrueTypeFont::getLineHeight and setLineHeight. It
-        starts as the font's ascent plus descent.
+        It starts as the font's ascent plus descent.
 
         Raises:
             ValueError: Set to a value that is not a positive finite number.
@@ -550,7 +542,7 @@ class TrueTypeFont:
         yield glyphs, pen
 
     def string_width(self, text: object) -> float:
-        """Returns how far ``text`` advances, in points. Equivalent to ofTrueTypeFont::stringWidth.
+        """Returns how far ``text`` advances, in points.
 
         The sum of the glyph advances and kerning, which is where the next
         character would go (Pillow's ``getlength``), not the ink's width;
@@ -568,8 +560,6 @@ class TrueTypeFont:
 
     def string_bounding_box(self, text: object, x: float, y: float) -> Rectangle:
         """Returns the box around the ink of ``text`` drawn at (x, y).
-
-        Equivalent to ofTrueTypeFont::getStringBoundingBox.
 
         The box hugs the glyph outlines (to 1/16 point), as if drawn with
         ``draw_string(text, x, y)`` on an untransformed matrix: y is the
@@ -698,12 +688,12 @@ class TrueTypeFont:
         return run
 
     def draw_string(self, text: object, x: float, y: float) -> None:
-        """Draws text in the current colour. Equivalent to ofTrueTypeFont::drawString.
+        """Draws text in the current colour.
 
         (x, y) is the pen position on the baseline of the first line, and the
         current matrix applies, as for every shape. ``"\\n"`` starts a new
-        line ``line_height`` below, at x; ``"\\t"`` advances by four spaces,
-        as in oF. Other control characters are skipped, and characters
+        line ``line_height`` below, at x; ``"\\t"`` advances by four spaces.
+        Other control characters are skipped, and characters
         the font doesn't hold draw as ``?``. Anything that is not a ``str`` is
         converted with ``str()``.
 
