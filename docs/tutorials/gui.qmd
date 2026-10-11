@@ -561,6 +561,49 @@ show(Marks(), frames=30, size=(480, 300), pixel_ratio=2, events=events, with_gui
 The list is open in the picture, so the art still shows the chosen palette, Ember. Click
 "Moss" and the spiral turns green.
 
+## Text fields
+
+`gui.text(name, value="")` is a one-line text box. Its `Parameter` holds a string:
+`self.caption.value` reads it (so does `f"{self.caption}"`), and
+`self.caption.value = "..."` sets it.
+
+Click the box to type. The value changes as you type, so the sketch follows every key.
+
+- Letters, digits, punctuation and space type at the caret, which blinks.
+- Backspace and Delete delete, and Left, Right, Home and End move the caret. A held key
+  repeats.
+- Return, Esc or Tab finishes, and so does a click anywhere else.
+
+While you type, the keys are the box's: your sketch's `key_pressed` hears none of them,
+Esc doesn't quit and Tab doesn't hide the panels. Once you finish, every key is the
+sketch's again. The pointer is an I-beam over the box.
+
+```{python}
+import kiln
+
+class Caption(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Poster")
+        self.caption = self.gui.text("caption", "kiln")
+        self.font = kiln.TrueTypeFont("Inter SemiBold", 60)
+
+    def draw(self):
+        kiln.background(18, 16, 24)
+        text = self.caption.value
+        x = 360 - self.font.string_width(text) / 2
+        for i in range(6, 0, -1):  # a long shadow, fading out
+            kiln.set_color(255, 122, 69, 40 + 30 * (6 - i))
+            self.font.draw_string(text, x + i * 2, 200 + i * 2)
+        kiln.set_color(255, 240, 230)
+        self.font.draw_string(text, x, 200)
+
+# Click after "kiln" (frame 2), type " 2" and rest: the caret blinks after the 2.
+typing = [(5, KeyPress(ord(" "))), (6, KeyRelease(ord(" "))),
+          (8, KeyPress(ord("2"))), (9, KeyRelease(ord("2")))]
+events = [(2, MousePress(x=250, y=76)), (3, MouseRelease())] + typing
+show(Caption(), frames=20, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
 ## Coming next
 
 The panel will grow. Planned, not built yet, and with no dates: a colour picker,

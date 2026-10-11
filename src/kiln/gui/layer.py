@@ -10,6 +10,8 @@ True when the layer consumed the event:
 - ``scroll(x, y, scroll_x, scroll_y)``.
 - ``key(event, pressed)``: before the window's Esc-quits check, so a
   focused control can keep Esc and Tab for itself.
+- ``repeat(event)``: a held key repeated (never consumed: the App never sees
+  repeats, with or without a Gui).
 - ``leave()``: the pointer left the window (never consumed).
 
 and draws the panels after the frame with ``draw()``. The rules:
@@ -43,8 +45,9 @@ and draws the panels after the frame with ``draw()``. The rules:
   a press that goes nowhere else; Esc closes it too.
 - **Focus.** ``focus`` is the widget that gets key presses first (a text field
   being edited), or None. A key it takes never reaches Tab, Esc-quits or the App,
-  and neither does that key's release. A press anywhere but on it, or hiding its
-  panel, ends the focus (its ``blur`` is called).
+  and neither does that key's release; while it is held, its repeats go to the
+  focus too (a held Backspace keeps deleting). A press anywhere but on it, or
+  hiding its panel, ends the focus (its ``blur`` is called).
 - **Tab** alone (no Shift, Control, Alt or Super) shows or hides every panel: if
   any is visible it hides them all, otherwise it shows them all. The App still
   gets the key.
@@ -61,7 +64,7 @@ from kiln.events import Key, KeyEvent, MouseButton
 from kiln.gui import theme
 from kiln.gui.widgets import Fonts, Popup, rounded
 
-_CURSORS = {"hand": glfw.HAND_CURSOR, "resize": glfw.HRESIZE_CURSOR}
+_CURSORS = {"hand": glfw.HAND_CURSOR, "resize": glfw.HRESIZE_CURSOR, "ibeam": glfw.IBEAM_CURSOR}
 
 # A modifier held with Tab makes it an ordinary key: no panel toggling.
 _TAB_MODIFIERS = Key.SHIFT | Key.CONTROL | Key.ALT | Key.SUPER
@@ -201,7 +204,7 @@ class GuiLayer:
     # --- cursor -----------------------------------------------------------------------------
 
     def _set_cursor(self, kind: str | None) -> None:
-        """Shows the ``kind`` cursor ("hand", "resize" or None for the arrow) if it changed."""
+        """Shows the ``kind`` cursor ("hand", "resize", "ibeam"; None: the arrow) if it changed."""
         if kind == self._cursor:
             return
         self._cursor = kind
@@ -366,6 +369,13 @@ class GuiLayer:
             self.focus = None
             return False
         return focus.key(event)
+
+    def repeat(self, event: KeyEvent) -> None:
+        """A held key repeated: the focus hears it if it took the key's press, nobody else does."""
+        focus = self._focus
+        if event.key in self._keys_taken and focus is not None:
+            if not focus.hidden and focus.gui.visible:
+                focus.key(event)
 
     def leave(self) -> None:
         """The pointer left the window: hover and the tooltip go until it moves again."""

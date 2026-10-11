@@ -16,6 +16,7 @@ from kiln.gui.widgets import (
     Label,
     Segmented,
     Slider,
+    TextField,
     Toggle,
     Widget,
     chevron,
@@ -313,6 +314,31 @@ class Gui:
             self._add(Segmented(param, options, tip))
         else:
             self._add(Dropdown(param, options, tip))
+        return param
+
+    def text(self, name: str, value: str = "", *, tip: str | None = None) -> Parameter:
+        """Adds a one-line text field and returns its Parameter, a str.
+
+        Click the field to type: the caret goes to the nearest character and
+        blinks. Printable ASCII types at the caret, Backspace and Delete delete,
+        Left, Right, Home and End move the caret, and a held key repeats. The
+        Parameter changes as you type. Return, Esc, Tab or a click anywhere else
+        ends the editing.
+
+        While the field is being edited it takes every key: none reaches the
+        App's key handlers, Esc does not quit and Tab does not hide the panels.
+        A key's release goes where its press went.
+
+        Args:
+            name: The name shown on the row.
+            value: The starting text, which a ``reset`` restores.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter holding the text.
+        """
+        param = Parameter(name, str(value))
+        self._add(TextField(param, tip))
         return param
 
     @contextmanager

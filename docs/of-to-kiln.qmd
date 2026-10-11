@@ -480,6 +480,7 @@ differences below.
 | `ofxButton` | `kiln.Gui.button` | `button(name, on_click, *, tip=None)`; `on_click()` runs once, on release inside the button (ofxButton sets a bool you poll or listens to). Returns nothing. |
 | `ofxLabel` | `kiln.Gui.label` | `label(name, value="", *, tip=None)` returns a text `Parameter`; set its `value` (any value, shown as text) from the sketch, every frame if you like. |
 | `ofxDropdown` (addon), a group of exclusive `ofxToggle`s (radio buttons) | `kiln.Gui.choice` | `choice(name, options, value=None, *, tip=None)` returns a `Parameter` whose value is the chosen option, a str. Up to four short options show as a segmented control, otherwise a dropdown whose list opens above every panel. |
+| `ofxInputField` (`ofxTextField`) | `kiln.Gui.text` | `text(name, value="", *, tip=None)` returns a str `Parameter` that changes as you type. Click to edit; Return, Esc, Tab or a click elsewhere ends it. |
 | `ofxGuiGroup` | `kiln.Gui.folder` | `with gui.folder(name, collapsed=False, *, tip=None):` groups the controls made inside it under a caption that folds them, and folders nest. |
 | `ofxPanel` (several panels) | `kiln.Gui` | Make as many as you like; each takes the clicks and the hover where it is on top, and a click raises it. |
 | `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
@@ -959,6 +960,13 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   pick the widget. Its `Parameter` holds the option itself, not an index. A press off an
   open list, or Esc, closes it and goes nowhere else. *Why:* one call per idea, and the
   value reads like what the user clicked.
+- **A text field being edited has the keyboard.** While you type in `gui.text`, no key
+  reaches `key_pressed` or `key_released` (a key's release goes where its press went),
+  Esc doesn't quit and Tab doesn't hide the panels; Return, Esc, Tab or a click elsewhere
+  ends the editing. A held key repeats in the field, but the sketch's key handlers never
+  get repeats, with or without a `Gui`. The value changes as you type, where
+  ofxInputField commits on Return. *Why:* typing a caption must not also fire the
+  sketch's shortcuts or quit it, and a live value lets the art follow every key.
 - **Cursors and tooltips.** Over a control the cursor is a pointing hand (clickable) or a
   horizontal-resize arrow (slider); it changes only when the pointer enters or leaves a
   control, so a cursor your sketch sets is left alone. `tip="..."` on any control shows a

@@ -9,9 +9,22 @@ two: ``draw_shapes`` and ``draw_text``.
 import math
 
 from kiln import _state
-from kiln.graphics import draw_circle, draw_line, draw_rect_rounded, set_color, set_line_width
+from kiln.events import Key
+from kiln.graphics import (
+    draw_circle,
+    draw_line,
+    draw_rect_rounded,
+    draw_rectangle,
+    fill,
+    no_fill,
+    set_color,
+    set_line_width,
+)
 from kiln.gui import theme
 from kiln.gui.parameter import Parameter
+
+# A key typed with one of these held is a shortcut, not text.
+_COMMAND_MODIFIERS = Key.CONTROL | Key.ALT | Key.SUPER
 
 
 def ease(current: float, target: float, duration: float = theme.FADE) -> float:
@@ -775,3 +788,119 @@ class OptionList(Popup):
         for i, text in enumerate(self._texts):
             cy = ly + theme.LIST_PAD + (i + 0.5) * theme.LIST_ITEM
             fonts.draw(fonts.value, text, x, cy, (255, 255, 255, chose if i == chosen else rest))
+
+
+class TextField(_Field):
+    """A single-line text box: click it to type, Return, Esc or Tab to finish.
+
+    A press focuses it (``gui._layer.focus``) and puts the caret at the nearest
+    character. While focused it takes every key, so none reaches the App, Esc
+    does not quit and Tab does not hide the panels: printable ASCII types at the
+    caret, Backspace and Delete delete, Left, Right, Home and End move the
+    caret, and Return, Esc or Tab end the editing. A held key repeats. The
+    Parameter changes as you type. The caret blinks on the frame clock and
+    shows steadily for a moment after every key. Text wider than the box
+    scrolls to keep the caret in view.
+    """
+
+    cursor = "ibeam"
+
+    def __init__(self, param: Parameter, tip: str | None = None) -> None:
+        super().__init__(param, tip)
+        self.caret = len(param.value)  # the caret's index in the text
+        self._since = 0.0  # frame clock of the last key or press: the blink starts there
+        self._start = 0  # the first character shown
+        self._key = None  # what the shown text was worked out from
+        self._shown = ("", 0.0)  # the text shown, and the caret's x from the text's left
+
+    @property
+    def focused(self) -> bool:
+        return self.gui is not None and self.gui._layer.focus is self
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        layer = self.gui._layer
+        font, text = layer.fonts.value, self.param.value
+        start = min(self._start, len(text)) if self.focused else 0  # where the shown text starts
+        layer.focus = self
+        left = self._field()[0] + theme.FIELD_TEXT_X
+        best, best_gap = start, math.inf
+        for i in range(start, len(text) + 1):
+            gap = abs(left + font.string_width(text[start:i]) - x)
+            if gap < best_gap:
+                best, best_gap = i, gap
+        self.caret = best
+        self._since = _state.frame_start
+
+    def key(self, event) -> bool:
+        code, text = event.key, self.param.value
+        caret = min(self.caret, len(text))
+        if code in (Key.RETURN, Key.ESC, Key.TAB):
+            self.gui._layer.focus = None
+        elif code == Key.BACKSPACE and caret > 0:
+            text, caret = text[: caret - 1] + text[caret:], caret - 1
+        elif code == Key.DEL:
+            text = text[:caret] + text[caret + 1 :]
+        elif code == Key.LEFT:
+            caret = max(0, caret - 1)
+        elif code == Key.RIGHT:
+            caret = min(len(text), caret + 1)
+        elif code == Key.HOME:
+            caret = 0
+        elif code == Key.END:
+            caret = len(text)
+        elif 32 <= code <= 126 and not event.modifiers & _COMMAND_MODIFIERS:
+            text, caret = text[:caret] + chr(code) + text[caret:], caret + 1
+        self.caret = caret
+        self.param.value = text
+        self._since = _state.frame_start
+        return True  # every key, typed or not: nothing reaches the App while editing
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        focused = self.focused
+        self.hover = ease(self.hover, 1.0 if hot or focused else 0.0)
+        fx, y, fw, h = self._field()
+        if focused:
+            self._box(theme.FIELD_FOCUS_ALPHA)
+            no_fill()
+            set_line_width(theme.FIELD_OUTLINE)
+            inset = theme.FIELD_OUTLINE / 2
+            rounded(
+                fx + inset,
+                y + inset,
+                fw - 2 * inset,
+                h - 2 * inset,
+                theme.ROW_RADIUS,
+                (*accent, 255),
+            )
+            fill()
+        else:
+            self._box(lerp(theme.FIELD_ALPHA, self.hover))
+        text = self.param.value
+        caret = min(self.caret, len(text)) if focused else 0
+        room = fw - 2 * theme.FIELD_TEXT_X
+        key = (text, caret, room)
+        if key != self._key:
+            self._key = key
+            self._shown = self._window(fonts.value, text, caret, room)
+        if focused and int((_state.frame_start - self._since) / theme.CARET_BLINK) % 2 == 0:
+            cw, cy = theme.CARET
+            set_color(theme.CARET_INK)
+            draw_rectangle(fx + theme.FIELD_TEXT_X + self._shown[1], y + cy, cw, h - 2 * cy)
+
+    def _window(self, font, text: str, caret: int, room: float) -> tuple[str, float]:
+        """The part of ``text`` that fits ``room`` with the caret in it, and the caret's x."""
+        start = min(self._start, caret)
+        while start < caret and font.string_width(text[start:caret]) > room:
+            start += 1
+        while start > 0 and font.string_width(text[start - 1 :]) <= room:
+            start -= 1  # room to spare on the right: show more on the left
+        end = len(text)
+        while end > caret and font.string_width(text[start:end]) > room:
+            end -= 1
+        self._start = start
+        return text[start:end], font.string_width(text[start:caret])
+
+    def draw_text(self, fonts: Fonts) -> None:
+        super().draw_text(fonts)
+        fx, y, _, h = self._field()
+        fonts.draw(fonts.value, self._shown[0], fx + theme.FIELD_TEXT_X, y + h / 2, theme.LABEL_INK)
