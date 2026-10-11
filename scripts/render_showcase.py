@@ -1,13 +1,16 @@
-"""Renders the docs' showcase picture: ``docs/media/showcase.jpg``.
+"""Renders the docs' showcase picture, ``docs/media/showcase.jpg``, and its panel crops.
 
 The whole of examples/showcase.py at pixel ratio 2, on a pinned clock, with its
 Gui panels, after a scripted visit: a click on the style panel, a key press, a
 scroll, a drag that paints the pointer trail, a sweep that narrows the text
 panel's column, drags on the GUI panel's petals and spin sliders, then the mouse
 circling the Fbo panel. Run it from the repository root after the showcase
-changes, and commit the JPEG:
+changes, and commit the JPEGs:
 
     uv run python scripts/render_showcase.py
+
+From the same render it crops every panel a tutorial shows (``docs/_showcase.py``)
+into ``docs/media/showcase-NN.jpg``, the picture at the top of that tutorial.
 """
 
 import math
@@ -25,6 +28,7 @@ sys.path[:0] = [str(ROOT / "docs"), str(ROOT / "examples")]
 
 import showcase  # noqa: E402
 from _render import STILL_FPS, pinned_clock  # noqa: E402
+from _showcase import crop_name, used_panels  # noqa: E402
 
 import kiln  # noqa: E402
 from kiln.gui import theme  # noqa: E402
@@ -40,6 +44,8 @@ from kiln.testing import (  # noqa: E402
 )
 
 OUT = ROOT / "docs/media/showcase.jpg"
+CROP_WIDTH = 400  # a panel crop's width in pixels: shown about 310 to 400 wide
+CROP_QUALITY = 75
 
 
 def script() -> tuple[list, int]:
@@ -104,6 +110,18 @@ def main() -> None:
     print(
         f"{OUT.relative_to(ROOT)}: {image.width}x{image.height}, {OUT.stat().st_size / 1024:.0f} KB"
     )
+    for old in OUT.parent.glob("showcase-*.jpg"):  # a panel no tutorial shows any more
+        old.unlink()
+    scale = image.width / showcase.W  # the render's pixel ratio
+    size = (CROP_WIDTH, round(CROP_WIDTH * showcase.PH / showcase.PW))
+    for n in used_panels():
+        x, y = showcase.origin(n - 1)
+        box = [round(v * scale) for v in (x, y, x + showcase.PW, y + showcase.PH)]
+        crop = image.crop(box).resize(size, Image.Resampling.LANCZOS)
+        path = OUT.parent / crop_name(n)
+        crop.save(path, quality=CROP_QUALITY, optimize=True)
+        kb = path.stat().st_size / 1024
+        print(f"{path.relative_to(ROOT)}: {crop.width}x{crop.height}, {kb:.0f} KB")
 
 
 if __name__ == "__main__":

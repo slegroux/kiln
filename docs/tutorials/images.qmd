@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("images", fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("images")
+```
+
 Shapes take you a long way, but sometimes you want a photo, a hand-drawn texture or a
 sprite. `kiln.Image` loads a picture from a file and draws it anywhere, at any size, in any
 colour. It works like oF's `ofImage`.

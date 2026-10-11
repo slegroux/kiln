@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("offscreen", fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("offscreen")
+```
+
 Everything so far has been drawn straight onto the window. A `kiln.Fbo` (a *framebuffer
 object*, oF's `ofFbo`) is a canvas of its own, off screen. Draw into it with the usual
 functions, then show it, as many times as you like, at any size, tinted or turned like an

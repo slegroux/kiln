@@ -28,6 +28,13 @@ def example(filename):
 compact_video("performance", fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("performance")
+```
+
 Kiln can draw hundreds of thousands of shapes in a frame. This page explains why,
 then shows how to ask for that speed.
 

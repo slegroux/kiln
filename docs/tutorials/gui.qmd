@@ -10,6 +10,13 @@ from _render import show
 from kiln.testing import KeyPress, KeyRelease, MousePress, MouseMove, MouseRelease
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("gui")
+```
+
 A slider is the fastest way to find out what a number should be. `kiln.Gui` is a small
 panel of controls that Kiln draws on top of your sketch. You make it in `setup`, add a
 slider, and read its value in `draw`. That is all there is to it.

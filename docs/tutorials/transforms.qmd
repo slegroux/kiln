@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("transforms", frames=60, fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("transforms")
+```
+
 Instead of computing where every shape goes, move the *coordinate system* and
 draw as if nothing happened. `translate`, `rotate_deg` and `scale` change what
 (0, 0) means, which way x points and how big a unit is. Everything you draw after

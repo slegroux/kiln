@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("shaders")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("shaders")
+```
+
 Everything Kiln draws gets its colour from a tiny program on the GPU. A `kiln.Shader` lets
 you write that program yourself, in GLSL, so a circle can glow, a rectangle can fill with
 a flowing pattern and a photograph can turn into a two-tone print. It is Kiln's take on

@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("meshes", fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("meshes")
+```
+
 A circle is one number and a rectangle is four, but sometimes you want to say exactly where
 every corner goes. A `kiln.Mesh` is a list of points, optionally with a colour and a picture
 coordinate on each, that Kiln turns into triangles, lines or dots in one call. It works like

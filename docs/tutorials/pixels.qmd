@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("pixels", fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("pixels")
+```
+
 [Images](images.qmd) loaded a picture and drew it. Here you reach inside: change its pixels
 from numpy, choose how it is sampled when it gets bigger or smaller, tile it, and grab what
 you have drawn so far back into an image. All of it works on the same picture, a Ming

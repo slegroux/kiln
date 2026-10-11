@@ -9,6 +9,13 @@ sys.path.insert(0, "..")
 from _render import show
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("shapes")
+```
+
 Everything Kiln draws is a shape: you say where, you say how big, and it appears.
 Each shape is smooth at any size and any zoom, so there is no "resolution" to tune.
 
