@@ -142,7 +142,8 @@ def separate(pop, radius: float) -> np.ndarray:
     out = np.zeros((n, pop.pos.shape[1]))
     scale = (radius - d) / np.where(d > 0, d, np.inf)
     for c in range(out.shape[1]):
-        push = (pop.pos[i, c] - pop.pos[j, c]) * scale
+        column = np.ascontiguousarray(pop.pos[:, c])  # gathers from a contiguous copy run faster
+        push = (column[i] - column[j]) * scale
         out[:, c] = np.bincount(i, push, n) - np.bincount(j, push, n)
     return out
 
@@ -154,7 +155,8 @@ def _neighbour_mean(pop, values: np.ndarray, radius: float):
     count = np.bincount(i, minlength=n) + np.bincount(j, minlength=n)
     mean = np.zeros((n, values.shape[1]))
     for c in range(values.shape[1]):
-        mean[:, c] = np.bincount(i, values[j, c], n) + np.bincount(j, values[i, c], n)
+        column = np.ascontiguousarray(values[:, c])  # gathers from a contiguous copy run faster
+        mean[:, c] = np.bincount(i, column[j], n) + np.bincount(j, column[i], n)
     has = count > 0
     mean[has] /= count[has, None]
     return mean, has

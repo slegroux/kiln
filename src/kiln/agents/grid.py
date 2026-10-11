@@ -97,10 +97,9 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
     a = np.repeat(np.repeat(here, len(rows) + 1), counts)
     b = np.repeat(starts - (np.cumsum(counts) - counts), counts) + np.arange(total)
 
-    sorted_pos = pos[order]
     d2 = np.zeros(total)
     for c in range(pos.shape[1]):
-        column = sorted_pos[:, c]
+        column = pos[order, c]  # contiguous, so the gathers below run faster
         d2 += (column[a] - column[b]) ** 2
     near = np.flatnonzero(d2 < float(radius) ** 2)
     i, j = order[a[near]], order[b[near]]
