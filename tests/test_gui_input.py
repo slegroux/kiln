@@ -945,7 +945,7 @@ def test_parameter_value_reset_and_listeners():
     with pytest.raises(ValueError):
         kiln.Parameter("x", 1, 2, 0)
     with pytest.raises(TypeError):
-        kiln.Parameter("x", True)
+        kiln.Parameter("x", True, 0, 1)  # a bool or str Parameter has no bounds
     with pytest.raises(TypeError):
         p.value = "3"
 

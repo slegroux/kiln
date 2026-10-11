@@ -2,8 +2,10 @@
 
 Run: KILN_BACKGROUND=1 uv run --no-sync python scripts/gui_shot.py [out_dir]
 
-Writes gui-idle, gui-hover, gui-drag, gui-collapsed and gui-trails, each cropped to the
-panel and a margin. Look at them after any change to ``kiln/gui/theme.py`` or ``widgets.py``.
+Writes gui-idle, gui-hover, gui-drag, gui-collapsed and gui-trails (the sliders), then
+gui-widgets, gui-folded and gui-tooltip (a toggle, a button, a label and a folder), each
+cropped to the panel and a margin. Look at them after any change to ``kiln/gui/theme.py``
+or ``widgets.py``.
 """
 
 import math
@@ -48,6 +50,27 @@ class Sketch(kiln.App):
         kiln.draw_circle(150 + 100 * math.cos(-t), 140 + 20 * math.sin(t), 5)
 
 
+class Widgets(Sketch):
+    """A panel with one of each basic widget, the toggle on and the folder open."""
+
+    folded = False
+
+    def setup(self):
+        self.gui = kiln.Gui("Controls", x=20, y=20, width=260)
+        self.gui.slider("radius", 0.7, 0.0, 1.0, tip="the circle's size")
+        self.gui.toggle("halo", True)
+        self.gui.toggle("trails", False)
+        self.gui.button("Randomize", lambda: None)
+        self.gui.label("frame rate", "60")
+        with self.gui.folder("Rings", collapsed=self.folded):
+            self.gui.slider("count", 6, 1, 12)
+            self.gui.toggle("wobble", True)
+
+
+class Folded(Widgets):
+    folded = True
+
+
 class Collapsed(Sketch):
     def setup(self):
         super().setup()
@@ -58,10 +81,10 @@ class Trails(Sketch):
     trails = True
 
 
-def shot(app, name, out, events=(), frames=20):
+def shot(app, name, out, events=(), frames=20, size=SIZE):
     with pinned_clock(60):
         pixels = render_frames(
-            app, frames=frames, size=SIZE, pixel_ratio=2, events=events, with_gui=True
+            app, frames=frames, size=size, pixel_ratio=2, events=events, with_gui=True
         )
     (out / f"{name}.png").write_bytes(_png(pixels))
 
@@ -76,6 +99,14 @@ def main(out: Path) -> None:
     shot(Sketch(), "gui-drag", out, drag)
     shot(Collapsed(), "gui-collapsed", out)
     shot(Trails(), "gui-trails", out, frames=120)
+    tall = (300, 330)  # the widget panels are taller
+    button_y = 20 + 38 + 10 + 3 * 28 + 13  # the button row's centre
+    shot(Widgets(), "gui-widgets", out, [(1, MouseMove(100, ROW_Y + 28 * 3 - 4))], size=tall)
+    pressed = [(1, MousePress(x=100, y=button_y))]
+    shot(Widgets(), "gui-button", out, pressed, size=tall)
+    shot(Folded(), "gui-folded", out, size=tall)
+    tip = [(1, MouseMove(100, ROW_Y - 12 + 8))]  # on the slider row, which has a tip
+    shot(Widgets(), "gui-tooltip", out, tip, frames=60, size=tall)
     for png in sorted(out.glob("gui-*.png")):
         print(f"{png} {png.stat().st_size // 1024} KB")
 

@@ -522,6 +522,7 @@ class GlfwWindow:
         """
         if self._handle is None:
             return
+        self.gui_layer.close()
         if not self.ctx.lost:
             self.ctx.release("all")
         glfw.destroy_window(self._handle)

@@ -1,21 +1,26 @@
 """Gui: a control panel that Kiln draws on top of the sketch and feeds with input first."""
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 
 from kiln import _state
 from kiln.events import Key, MouseButton
-from kiln.graphics import (
-    draw_circle,
-    draw_line,
-    draw_rectangle,
-    fill,
-    no_fill,
-    set_color,
-    set_line_width,
-)
+from kiln.graphics import draw_circle, draw_rectangle, fill, no_fill, set_color, set_line_width
 from kiln.gui import theme
 from kiln.gui.parameter import Parameter
-from kiln.gui.widgets import Fonts, Slider, ease, lerp, rounded
+from kiln.gui.widgets import (
+    Button,
+    Folder,
+    Fonts,
+    Label,
+    Slider,
+    Toggle,
+    Widget,
+    chevron,
+    ease,
+    lerp,
+    rounded,
+)
 
 
 class Gui:
@@ -52,7 +57,14 @@ class Gui:
 
     Drag the header to move the panel (it stays inside the window, even after a
     resize) and click the chevron to collapse it. Sliders: click to jump, drag
-    to adjust, hold Shift to drag a tenth as far, double-click to reset.
+    to adjust, hold Shift to drag a tenth as far, double-click to reset. Toggles
+    flip on a click, buttons call back when released on them, and a folder's
+    caption folds the controls made inside its ``with`` block.
+
+    Hovering a control shows a pointing hand (clickable) or a horizontal-resize
+    arrow (slider), and after about 0.6 s its ``tip`` if it has one. The cursor
+    changes only when the pointer enters or leaves a control, so a sketch that sets
+    its own cursor is not fought every frame.
 
     Args:
         title: The header's text.
@@ -92,9 +104,10 @@ class Gui:
         self._visible = True
         self.collapsed = False
         self.accent = theme.ACCENT
-        self._rows: list[Slider] = []
+        self._rows: list[Widget] = []
+        self._folders: list[Folder] = []  # the folders open around the control being added
         self._grab: tuple[float, float] | None = None  # pointer offset while the header is dragged
-        self._active: Slider | None = None  # the control pressed, until the release
+        self._active: Widget | None = None  # the control pressed, until the release
         self._chevron = 0.0  # eased hover of the chevron
         self._layer = _state.window.gui_layer
         self._layer.add(self)
@@ -111,7 +124,7 @@ class Gui:
     def visible(self, value: bool) -> None:
         self._visible = bool(value)
         if not self._visible:
-            self._cancel()
+            self._layer.release_panel(self)
 
     def remove(self) -> None:
         """Takes the panel off the window: it is no longer drawn and takes no input.
@@ -136,7 +149,14 @@ class Gui:
         self._accent = (float(r), float(g), float(b))
 
     def slider(
-        self, name: str, value: float, min: float, max: float, *, format: str | None = None
+        self,
+        name: str,
+        value: float,
+        min: float,
+        max: float,
+        *,
+        format: str | None = None,
+        tip: str | None = None,
     ) -> Parameter:
         """Adds a slider row and returns its Parameter. Equivalent to ofxPanel::add(ofxSlider).
 
@@ -156,6 +176,7 @@ class Gui:
             format: A ``str.format`` pattern for the displayed value, such as
                 ``'{:.2f}'``, ``'{:.0%}'`` or ``'{:,} px'``. It applies to int
                 and float sliders alike. None (the default) is the automatic rule.
+            tip: A tooltip shown after about 0.6 s of hover.
 
         Returns:
             The Parameter the slider edits.
@@ -175,8 +196,91 @@ class Gui:
                 format.format(param.value)
             except (ValueError, IndexError, KeyError) as error:
                 raise ValueError(f"slider {name!r}: bad format {format!r}: {error}") from error
-        self._rows.append(Slider(param, format))
+        self._add(Slider(param, format, tip))
         return param
+
+    def toggle(self, name: str, value: bool = False, *, tip: str | None = None) -> Parameter:
+        """Adds a pill switch and returns its Parameter.
+
+        A click flips it, and its knob eases across over about 0.12 s. The
+        Parameter is a bool: ``bool(param)`` or ``if param:`` reads it, and
+        ``param.value = True`` sets it.
+
+        Args:
+            name: The name shown on the row.
+            value: The starting state, which a ``reset`` restores.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the toggle edits.
+        """
+        param = Parameter(name, bool(value))
+        self._add(Toggle(param, tip))
+        return param
+
+    def button(self, name: str, on_click: Callable[[], None], *, tip: str | None = None) -> None:
+        """Adds a button that calls ``on_click()`` once per click.
+
+        The click counts on release, when the pointer is still on the button;
+        releasing elsewhere cancels it. The button shows in the accent colour
+        while it is pressed.
+
+        Args:
+            name: The text on the button.
+            on_click: Called with no arguments.
+            tip: A tooltip shown after about 0.6 s of hover.
+        """
+        self._add(Button(name, on_click, tip))
+
+    def label(self, name: str, value: str = "", *, tip: str | None = None) -> Parameter:
+        """Adds a read-only row, a name and a value, and returns its Parameter.
+
+        Set ``param.value`` from the sketch (every frame is fine) to change the
+        text; anything you set is shown as text, so a number works. Clicks on it
+        do nothing.
+
+        Args:
+            name: The name shown on the left.
+            value: The starting text, shown on the right.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter holding the text.
+        """
+        param = Parameter(name, str(value))
+        self._add(Label(param, tip))
+        return param
+
+    @contextmanager
+    def folder(
+        self, name: str, collapsed: bool = False, *, tip: str | None = None
+    ) -> Iterator[None]:
+        """Groups the controls made inside a ``with`` block under a foldable caption.
+
+        Clicking the caption folds the group, and
+        the panel's height follows. Folders nest::
+
+            with self.gui.folder("Flow"):
+                self.scale = self.gui.slider("scale", 0.5, 0.0, 1.0)
+
+        Args:
+            name: The caption, shown in capitals.
+            collapsed: Whether the group starts folded.
+            tip: A tooltip shown after about 0.6 s of hover on the caption.
+        """
+        self._add(Folder(name, collapsed, tip), push=True)
+        try:
+            yield
+        finally:
+            self._folders.pop()
+
+    def _add(self, widget: Widget, push: bool = False) -> None:
+        """Appends a row, inside the folder being built if there is one."""
+        if self._folders:
+            widget.folder = self._folders[-1]
+        self._rows.append(widget)
+        if push:
+            self._folders.append(widget)
 
     # --- layout -----------------------------------------------------------------------------
 
@@ -186,19 +290,24 @@ class Gui:
 
         Equivalent to ofxPanel::getHeight.
         """
-        if self.collapsed or not self._rows:
+        shown = self._shown()
+        if self.collapsed or not shown:
             return theme.HEADER
-        rows = sum(row.height for row in self._rows) + theme.GAP * (len(self._rows) - 1)
+        rows = sum(row.height for row in shown) + theme.GAP * (len(shown) - 1)
         return theme.HEADER + 2 * theme.PAD + rows
+
+    def _shown(self) -> list[Widget]:
+        """The rows not hidden inside a folded folder, top to bottom."""
+        return [row for row in self._rows if not row.hidden]
 
     def _layout(self) -> None:
         # Keep the header in the window, after a resize too.
-        width, height = _state.renderer.size
+        width, height = self._layer.window.renderer.size
         self.x = max(0.0, min(self.x, width - self.width))
         self.y = max(0.0, min(self.y, height - theme.HEADER))
         y = self.y + theme.HEADER + theme.PAD
         x, w = self.x + theme.PAD, self.width - 2 * theme.PAD
-        for row in self._rows:
+        for row in self._shown():
             row.rect = (x, y, w, row.height)
             y += row.height + theme.GAP
 
@@ -216,12 +325,23 @@ class Gui:
             and x > self.x + self.width - theme.CHEVRON_ZONE
         )
 
-    def _row_at(self, x: float, y: float) -> Slider | None:
+    def _cursor_at(self, x: float, y: float) -> str | None:
+        """The cursor to show with the pointer at (x, y): "hand", "resize" or None (the arrow)."""
+        if not self._contains(x, y):
+            return None
+        if y < self.y + theme.HEADER:
+            return "hand" if self._on_chevron(x, y) else None
+        if self.collapsed:
+            return None
+        self._layout()
+        row = self._row_at(x, y)
+        return None if row is None else row.cursor
+
+    def _row_at(self, x: float, y: float) -> Widget | None:
         if self.collapsed:
             return None
         for row in self._rows:
-            rx, ry, rw, rh = row.rect
-            if rx <= x <= rx + rw and ry <= y <= ry + rh:
+            if not row.hidden and row.contains(x, y):
                 return row
         return None
 
@@ -245,7 +365,7 @@ class Gui:
 
     def _drag(self, x: float, y: float, modifiers: int) -> None:
         if self._grab is not None:
-            width, height = _state.renderer.size
+            width, height = self._layer.window.renderer.size
             gx, gy = self._grab
             self.x = max(0.0, min(x - gx, width - self.width))
             self.y = max(0.0, min(y - gy, height - theme.HEADER))
@@ -299,11 +419,17 @@ class Gui:
         for i in range(3):
             for j in range(2):
                 draw_circle(x + theme.GRIP_X + j * 4, y + theme.GRIP_Y + i * 4, 1.1)
-        self._draw_chevron(x + w - theme.CHEVRON_INSET, y + theme.HEADER / 2)
-        if not self.collapsed and self._rows:
+        chevron(
+            x + w - theme.CHEVRON_INSET,
+            y + theme.HEADER / 2,
+            not self.collapsed,
+            lerp(theme.CHEVRON_ALPHA, self._chevron),
+        )
+        shown = self._shown()
+        if not self.collapsed and shown:
             set_color(theme.DIVIDER)
             draw_rectangle(x + 1, y + theme.HEADER - 1, w - 2, 1)
-            for row in self._rows:
+            for row in shown:
                 row.draw_shapes(fonts, self._accent, row is hovered)
 
         # Pass 2: every string (one text segment: all fonts share one atlas).
@@ -311,15 +437,5 @@ class Gui:
             fonts.title, self.title, x + theme.TITLE_X, y + theme.HEADER / 2, theme.TITLE_INK
         )
         if not self.collapsed:
-            for row in self._rows:
+            for row in shown:
                 row.draw_text(fonts)
-
-    def _draw_chevron(self, cx: float, cy: float) -> None:
-        set_color(255, 255, 255, lerp(theme.CHEVRON_ALPHA, self._chevron))
-        set_line_width(1.5)
-        if self.collapsed:  # pointing right
-            draw_line(cx - 2, cy - 4, cx + 2, cy)
-            draw_line(cx + 2, cy, cx - 2, cy + 4)
-        else:  # pointing down
-            draw_line(cx - 4, cy - 2, cx, cy + 2)
-            draw_line(cx, cy + 2, cx + 4, cy - 2)

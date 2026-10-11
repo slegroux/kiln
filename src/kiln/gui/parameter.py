@@ -11,7 +11,7 @@ def _number(other: Any) -> Any:
     """``other`` as a plain number (a Parameter gives its value), or NotImplemented."""
     if isinstance(other, Parameter):
         return other._value
-    return other if isinstance(other, numbers.Real) else NotImplemented
+    return other if isinstance(other, numbers.Real | str) else NotImplemented
 
 
 def _binary(op: Callable[[Any, Any], Any], reflected: bool = False) -> Callable[[Any, Any], Any]:
@@ -46,6 +46,9 @@ class Parameter:
     a float one raises TypeError there. It is not a ``float`` subclass. To set it,
     assign ``.value``: ``p += 1`` only rebinds the name ``p`` to a plain number.
 
+    A ``bool`` value makes a toggle's Parameter (``bool(p)`` is the state; no bounds),
+    and a ``str`` value a label's (setting it converts anything to text; no bounds).
+
     ``==`` compares values (``p == 3.0``), but ``hash`` stays by identity, so a
     Parameter can still be a dict key or set member, and two equal Parameters are
     different keys.
@@ -57,7 +60,8 @@ class Parameter:
         max: The largest value, or None for no upper bound.
 
     Raises:
-        TypeError: ``value``, ``min`` or ``max`` is not a number (bools are not numbers here).
+        TypeError: ``value``, ``min`` or ``max`` is not a number (a bool or str ``value``
+            is also fine, with no bounds).
         ValueError: ``value``, ``min`` or ``max`` is NaN or infinite, ``min`` is greater
             than ``max``, or ``value`` is outside them.
     """
@@ -65,6 +69,14 @@ class Parameter:
     def __init__(
         self, name: str, value: float, min: float | None = None, max: float | None = None
     ) -> None:
+        if isinstance(value, bool | str):
+            if min is not None or max is not None:
+                raise TypeError(f"Parameter {name!r}: a {type(value).__name__} has no min or max")
+            self._kind = type(value)
+            self._name, self._min, self._max = name, None, None
+            self._default = self._value = value
+            self._listeners: list[Callable[[Any], None]] = []
+            return
         for what, number in (("value", value), ("min", min), ("max", max)):
             if (number is not None or what == "value") and (
                 isinstance(number, bool) or not isinstance(number, int | float)
@@ -83,7 +95,7 @@ class Parameter:
         self._max = None if max is None else self._kind(max)
         self._default = self._kind(value)
         self._value = self._default
-        self._listeners: list[Callable[[Any], None]] = []
+        self._listeners = []
 
     @property
     def name(self) -> str:
@@ -112,12 +124,20 @@ class Parameter:
         Setting it converts to the Parameter's kind (``int`` or ``float``; an
         int Parameter rounds), clamps to ``[min, max]``, and calls every
         ``on_change`` listener if the value changed. It raises TypeError for a
-        non-number and ValueError for NaN or an infinity.
+        non-number and ValueError for NaN or an infinity. A bool Parameter takes
+        ``bool(value)`` and a str one ``str(value)``.
         """
         return self._value
 
     @value.setter
     def value(self, value: float) -> None:
+        if self._kind is bool or self._kind is str:
+            value = self._kind(value)
+            if value != self._value:
+                self._value = value
+                for listener in list(self._listeners):
+                    listener(value)
+            return
         if isinstance(value, bool) or not isinstance(value, int | float):
             raise TypeError(f"Parameter {self._name!r}: value must be a number, got {value!r}")
         if not math.isfinite(value):
@@ -188,7 +208,9 @@ class Parameter:
 
     def __index__(self) -> int:
         if self._kind is not int:
-            raise TypeError(f"Parameter {self._name!r} is a float, not usable as an index")
+            raise TypeError(
+                f"Parameter {self._name!r} is a {self._kind.__name__}, not usable as an index"
+            )
         return self._value
 
     def __repr__(self) -> str:

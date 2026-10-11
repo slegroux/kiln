@@ -9,17 +9,17 @@ two: ``draw_shapes`` and ``draw_text``.
 import math
 
 from kiln import _state
-from kiln.graphics import draw_rect_rounded, set_color
+from kiln.graphics import draw_circle, draw_line, draw_rect_rounded, set_color, set_line_width
 from kiln.gui import theme
 from kiln.gui.parameter import Parameter
 
 
-def ease(current: float, target: float) -> float:
-    """Moves ``current`` toward ``target`` (0 or 1) by one frame of a ``theme.FADE`` fade.
+def ease(current: float, target: float, duration: float = theme.FADE) -> float:
+    """Moves ``current`` toward ``target`` (0 or 1) by one frame of a ``duration`` fade.
 
     Timed by Kiln's frame clock (the last frame's duration), never the wall clock.
     """
-    step = min(_state.last_frame_time, 0.1) / theme.FADE
+    step = min(_state.last_frame_time, 0.1) / duration
     if current < target:
         return min(target, current + step)
     return max(target, current - step)
@@ -32,12 +32,24 @@ def rounded(x: float, y: float, w: float, h: float, r: float, rgba) -> None:
         draw_rect_rounded(x, y, w, h, r)
 
 
+def chevron(cx: float, cy: float, down: bool, alpha: float) -> None:
+    """A thin chevron centred on (cx, cy), pointing down when ``down``, else right."""
+    set_color(255, 255, 255, alpha)
+    set_line_width(1.5)
+    if down:
+        draw_line(cx - 4, cy - 2, cx, cy + 2)
+        draw_line(cx, cy + 2, cx + 4, cy - 2)
+    else:
+        draw_line(cx - 2, cy - 4, cx + 2, cy)
+        draw_line(cx + 2, cy, cx - 2, cy + 4)
+
+
 def lerp(pair: tuple[float, float], t: float) -> float:
     return pair[0] + (pair[1] - pair[0]) * t
 
 
 class Fonts:
-    """The panel's three fonts, made once and shared by every panel, with their cap heights."""
+    """The panel's four fonts, made once and shared by every panel, with their cap heights."""
 
     def __init__(self) -> None:
         from kiln.graphics.truetype import TrueTypeFont
@@ -45,10 +57,11 @@ class Fonts:
         self.title = TrueTypeFont(*theme.TITLE_FONT)
         self.label = TrueTypeFont(*theme.LABEL_FONT)
         self.value = TrueTypeFont(*theme.VALUE_FONT)
+        self.caption = TrueTypeFont(*theme.CAPTION_FONT)
         # Half the cap height: a baseline at row centre + this centres capitals in the row.
         self.half_cap = {
             font: -font.string_bounding_box("H", 0, 0).y / 2
-            for font in (self.title, self.label, self.value)
+            for font in (self.title, self.label, self.value, self.caption)
         }
 
     def draw(self, font, text: str, x: float, cy: float, rgba) -> None:
@@ -68,7 +81,67 @@ def _format(value: float, lo: float, hi: float, integer: bool, fmt: str | None =
     return f"{value:.{decimals}f}"
 
 
-class Slider:
+class Widget:
+    """What every control is: a row the panel lays out, hit-tests, draws and feeds input.
+
+    Widget protocol (what a panel calls): ``height`` and ``rect`` (set by the
+    panel's layout); input ``press(x, y, shift)``, ``drag(x, y, shift)``,
+    ``release(x, y)`` (the gesture's button went up there) and ``cancel()`` (the
+    gesture ends without a release: the panel was hidden); drawing
+    ``draw_shapes(fonts, accent, hot)`` then ``draw_text(fonts)``. ``hot`` is true
+    while the pointer is on the widget. A widget that is read-only or has nothing
+    to do with a press needs no input methods.
+
+    Every widget takes an optional ``tip``, the tooltip the layer shows after
+    ``theme.TIP_DELAY`` of hover. ``cursor`` is the cursor shown over it: ``"hand"``
+    for a click, ``"resize"`` for a horizontal drag, None for the arrow. ``folder``
+    is the Folder it sits in (None at the top level), and ``hidden`` is true while
+    that folder, or any outside it, is collapsed: a hidden widget is not laid out,
+    drawn or hit-tested.
+    """
+
+    height = theme.ROW
+    cursor: str | None = None
+
+    def __init__(self, tip: str | None = None) -> None:
+        self.tip = tip or None
+        self.rect = (0.0, 0.0, 0.0, 0.0)
+        self.hover = 0.0  # eased 0..1
+        self.folder: Folder | None = None
+
+    @property
+    def hidden(self) -> bool:
+        folder = self.folder
+        while folder is not None:
+            if folder.collapsed:
+                return True
+            folder = folder.folder
+        return False
+
+    def contains(self, x: float, y: float) -> bool:
+        rx, ry, rw, rh = self.rect
+        return rx <= x <= rx + rw and ry <= y <= ry + rh
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        pass
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        pass
+
+    def release(self, x: float, y: float) -> None:
+        pass
+
+    def cancel(self) -> None:
+        pass
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        pass
+
+    def draw_text(self, fonts: Fonts) -> None:
+        pass
+
+
+class Slider(Widget):
     """A full-row slider: the name on the left, the value on the right, an edge marker.
 
     At rest the part up to the value has a neutral fill ending in a thin accent
@@ -81,22 +154,15 @@ class Slider:
     far, and a double-click resets the value to its default. A double-click is
     timed by Kiln's frame clock (the frame start), so scripted input is
     deterministic.
-
-    Widget protocol (what a panel calls): ``height`` and ``rect``; input
-    ``press(x, y, shift)``, ``drag(x, y, shift)``, ``release(x, y)`` (the
-    gesture's button went up there) and ``cancel()`` (the gesture ends without a
-    release: the panel was hidden); drawing ``draw_shapes(fonts, accent, hot)``
-    then ``draw_text(fonts)``.
     """
 
-    height = theme.ROW
+    cursor = "resize"
 
-    def __init__(self, param: Parameter, fmt: str | None = None) -> None:
+    def __init__(self, param: Parameter, fmt: str | None = None, tip: str | None = None) -> None:
+        super().__init__(tip)
         self.param = param
         self.fmt = fmt
         self.integer = isinstance(param.default, int)
-        self.rect = (0.0, 0.0, 0.0, 0.0)
-        self.hover = 0.0  # eased 0..1
         self.pressed = 0.0  # eased 0..1
         self.dragging = False
         # While dragging: value = anchor fraction + (x - anchor x) / width * scale.
@@ -202,3 +268,147 @@ class Slider:
         fonts.draw(fonts.label, self.param.name, x + inset, cy, theme.LABEL_INK)
         value_x = x + w - inset - self._value_width
         fonts.draw(fonts.value, self._value_text, value_x, cy, theme.VALUE_INK)
+
+
+class Toggle(Widget):
+    """A pill switch: the name on the left, the pill on the right.
+
+    A press flips the Parameter (a bool). The knob travels over
+    ``theme.TOGGLE_FADE``, timed by the frame clock, and the pill fills with the
+    accent as it goes.
+    """
+
+    cursor = "hand"
+
+    def __init__(self, param: Parameter, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+        self.knob = float(param.value)  # eased 0 (off) .. 1 (on)
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        self.param.value = not self.param.value
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        self.hover = ease(self.hover, 1.0 if hot else 0.0)
+        self.knob = k = ease(self.knob, float(self.param.value), theme.TOGGLE_FADE)
+        x, y, w, h = self.rect
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover)))
+        pw, ph = theme.PILL
+        px, py = x + w - pw - theme.PILL_INSET, y + (h - ph) / 2
+        rounded(px, py, pw, ph, ph / 2, (255, 255, 255, theme.PILL_OFF_ALPHA * (1 - k)))
+        rounded(px, py, pw, ph, ph / 2, (*accent, theme.PILL_ON_ALPHA * k))
+        edge = (ph - 2 * theme.KNOB_RADIUS) / 2 + theme.KNOB_RADIUS
+        set_color(255, 255, 255, lerp(theme.KNOB_ALPHA, k))
+        draw_circle(px + edge + (pw - 2 * edge) * k, py + ph / 2, theme.KNOB_RADIUS)
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, h = self.rect
+        fonts.draw(fonts.label, self.param.name, x + theme.TEXT_INSET, y + h / 2, theme.LABEL_INK)
+
+
+class Button(Widget):
+    """A full-row button that calls ``on_click`` once when released inside it.
+
+    The fill turns the accent colour while it is pressed; moving off it and
+    releasing there cancels the click.
+    """
+
+    height = theme.BUTTON
+    cursor = "hand"
+
+    def __init__(self, name: str, on_click, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.name = name
+        self.on_click = on_click
+        self.down = False  # pressed, and not yet released or cancelled
+        self.pressed = 0.0  # eased 0..1: down with the pointer on the button
+        self._inside = False
+        self._name_width: float | None = None
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        self.down = self._inside = True
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        self._inside = self.contains(x, y)
+
+    def release(self, x: float, y: float) -> None:
+        fire = self.down and self.contains(x, y)
+        self.down = self._inside = False
+        if fire:
+            self.on_click()
+
+    def cancel(self) -> None:
+        self.down = self._inside = False
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        if self._name_width is None:
+            self._name_width = fonts.title.string_width(self.name)
+        self.hover = ease(self.hover, 1.0 if hot else 0.0)
+        self.pressed = ease(self.pressed, 1.0 if self.down and self._inside else 0.0)
+        x, y, w, h = self.rect
+        r = theme.BUTTON_RADIUS
+        rounded(x, y, w, h, r, (255, 255, 255, lerp(theme.BUTTON_ALPHA, self.hover)))
+        rounded(x, y, w, h, r, (*accent, theme.BUTTON_PRESSED * self.pressed))
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, w, h = self.rect
+        fonts.draw(
+            fonts.title, self.name, x + (w - self._name_width) / 2, y + h / 2, theme.BUTTON_INK
+        )
+
+
+class Label(Widget):
+    """A read-only row: the name on the left, the value on the right, both dim.
+
+    The value is its Parameter's text, and may change every frame; the width the
+    right alignment needs is measured again only when the text changes.
+    """
+
+    height = theme.LABEL_ROW
+
+    def __init__(self, param: Parameter, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+        self._text = ""
+        self._width = 0.0
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        text = self.param.value
+        if text != self._text:
+            self._text = text
+            self._width = fonts.value.string_width(text)
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, w, h = self.rect
+        cy = y + h / 2
+        inset = theme.TEXT_INSET
+        fonts.draw(fonts.value, self.param.name, x + inset, cy, theme.READOUT_NAME_INK)
+        fonts.draw(
+            fonts.value, self._text, x + w - inset - self._width, cy, theme.READOUT_VALUE_INK
+        )
+
+
+class Folder(Widget):
+    """A caption row with a chevron; a press folds or unfolds the widgets made inside it."""
+
+    height = theme.FOLDER
+    cursor = "hand"
+
+    def __init__(self, name: str, collapsed: bool = False, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.name = name.upper()
+        self.collapsed = collapsed
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        self.collapsed = not self.collapsed
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        self.hover = ease(self.hover, 1.0 if hot else 0.0)
+        x, y, _, h = self.rect
+        alpha = lerp(theme.FOLDER_CHEVRON_ALPHA, self.hover)
+        chevron(x + theme.FOLDER_CHEVRON_X, y + h / 2, not self.collapsed, alpha)
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, h = self.rect
+        ink = (255, 255, 255, lerp(theme.CAPTION_ALPHA, self.hover))
+        fonts.draw(fonts.caption, self.name, x + theme.FOLDER_TEXT_X, y + h / 2, ink)
