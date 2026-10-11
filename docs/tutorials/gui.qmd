@@ -566,6 +566,40 @@ class Remembered(Tuned):
 show(Remembered(), size=(480, 300), pixel_ratio=2, with_gui=True)
 ```
 
+## Monitors
+
+Two read-only rows watch a number for you. `gui.graph(name, fn, min, max)` calls `fn()`
+once per frame and draws the last two seconds or so as a line, with the current value
+beside it. `gui.meter(name, fn)` lights up segments to a level between 0 and 1, and a
+thin marker holds the recent peak for a moment before it falls. Values outside the
+range are clamped on the monitor. Neither takes input, so a click on one never reaches
+your sketch.
+
+```{python}
+import math
+import kiln
+
+class Watch(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Monitors", width=280)
+        self.gui.graph("wave", lambda: math.sin(self.t * 3), -1, 1)
+        self.gui.meter("level", lambda: abs(math.sin(self.t * 1.7)) ** 2)
+        self.t = 0.0
+
+    def update(self):
+        self.t = kiln.get_elapsed_time()
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(380, 150, 30 + 25 * math.sin(self.t * 3))
+
+show(Watch(), frames=150, size=(480, 240), pixel_ratio=2, with_gui=True)
+```
+
+The monitors read your own variables, so any number you can compute can go on a graph:
+the frame rate (`kiln.get_frame_rate`), a particle count, the loudness of a sound.
+
 ## Coming next
 
 The panel will grow. Planned, not built yet, and with no dates: a colour picker,

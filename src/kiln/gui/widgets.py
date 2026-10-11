@@ -7,11 +7,15 @@ two: ``draw_shapes`` and ``draw_text``.
 """
 
 import math
+from collections import deque
+
+import numpy as np
 
 from kiln import _state
 from kiln.graphics import (
     draw_circle,
     draw_line,
+    draw_lines,
     draw_rect_rounded,
     set_color,
     set_line_width,
@@ -518,3 +522,114 @@ class Folder(Widget):
         x, y, _, h = self.rect
         ink = (255, 255, 255, lerp(theme.CAPTION_ALPHA, self.hover))
         fonts.draw(fonts.caption, self.caption, x + theme.FOLDER_TEXT_X, y + h / 2, ink)
+
+
+class Graph(Widget):
+    """A read-only monitor: the name and current value on the left, a line of recent values.
+
+    Calls ``fn()`` once per frame it is drawn and keeps the last
+    ``theme.GRAPH_HISTORY`` values, clamped to [lo, hi]. The line is one
+    ``draw_lines`` call, whatever its length. It takes no input.
+    """
+
+    height = theme.GRAPH_ROW
+    saved = False
+
+    def __init__(self, name: str, fn, lo: float, hi: float, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.name, self.fn, self.lo, self.hi = name, fn, lo, hi
+        self.history: deque[float] = deque(maxlen=theme.GRAPH_HISTORY)
+        self.current = 0.0  # fn() as last read, unclamped
+        self._text = ""
+        self._drawn: int | None = None  # the frame it last read fn()
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        if self._drawn != _state.frame_num:  # a second draw in one frame must not double-read
+            self._drawn = _state.frame_num
+            self.current = value = float(self.fn())
+            self.history.append(min(self.hi, max(self.lo, value)) if value == value else self.lo)
+            self._text = _format(self.current, self.lo, self.hi, False)
+        x, y, w, h = self.rect
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
+        gx = x + theme.MONITOR_X
+        gy, gw, gh = y + theme.GRAPH_INSET, w - theme.MONITOR_X - theme.GRAPH_INSET, h
+        gh -= 2 * theme.GRAPH_INSET
+        rounded(gx, gy, gw, gh, theme.ROW_RADIUS, (255, 255, 255, theme.MONITOR_WELL_ALPHA))
+        n = len(self.history)
+        if n < 2:
+            return
+        values = np.fromiter(self.history, float, n)
+        fraction = (values - self.lo) / (self.hi - self.lo)
+        pad = theme.GRAPH_PAD
+        # The newest value sits at the right edge; the line grows in from there.
+        spacing = (gw - 2 * pad) / (theme.GRAPH_HISTORY - 1)
+        px = gx + gw - pad - np.arange(n - 1, -1, -1) * spacing
+        py = gy + gh - pad - fraction * (gh - 2 * pad)
+        points = np.column_stack([px, py])
+        set_line_width(theme.GRAPH_LINE)
+        draw_lines(points[:-1], points[1:], (*accent, 255))
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, h = self.rect
+        fonts.draw(fonts.label, self.name, x + theme.TEXT_INSET, y + h / 2 - 8, theme.LABEL_INK)
+        fonts.draw(fonts.value, self._text, x + theme.TEXT_INSET, y + h / 2 + 9, theme.VALUE_INK)
+
+
+class Meter(Widget):
+    """A read-only monitor: the name on the left, a row of segments lit up to the level.
+
+    The level is ``fn()`` clamped to [0, 1], read once per frame it is drawn.
+    A peak marker jumps to a higher level, stays ``theme.METER_HOLD`` seconds,
+    then falls at ``theme.METER_FALL`` per second, on the frame clock.
+    """
+
+    saved = False
+
+    def __init__(self, name: str, fn, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.name, self.fn = name, fn
+        self.level = 0.0
+        self.peak = 0.0
+        self._hold = 0.0  # seconds of hold left on the peak
+        self._drawn: int | None = None
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        if self._drawn != _state.frame_num:
+            self._drawn = _state.frame_num
+            value = float(self.fn())
+            self.level = min(1.0, max(0.0, value)) if value == value else 0.0
+            dt = min(_state.last_frame_time, 0.1)
+            if self.level >= self.peak:
+                self.peak, self._hold = self.level, theme.METER_HOLD
+            elif self._hold > 0:
+                self._hold -= dt
+            else:
+                self.peak = max(self.level, self.peak - theme.METER_FALL * dt)
+        x, y, w, h = self.rect
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
+        mx, n = x + theme.MONITOR_X, theme.METER_SEGMENTS
+        mw = w - theme.MONITOR_X - theme.GRAPH_INSET
+        step = mw / n
+        for i in range(n):
+            t = (i + 0.5) / n
+            ink = theme.METER_COLORS[0 if t < 0.6 else 1 if t < 0.85 else 2]
+            rounded(
+                mx + i * step + 1,
+                y + theme.METER_INSET,
+                step - 2,
+                h - 2 * theme.METER_INSET,
+                1.5,
+                (*ink, theme.METER_LIT if t <= self.level else theme.METER_UNLIT),
+            )
+        rounded(
+            mx + self.peak * (mw - 2),
+            y + theme.METER_INSET - 2,
+            2,
+            h - 2 * theme.METER_INSET + 4,
+            1,
+            theme.METER_PEAK,
+        )
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, h = self.rect
+        fonts.draw(fonts.label, self.name, x + theme.TEXT_INSET, y + h / 2, theme.LABEL_INK)

@@ -27,6 +27,8 @@ class Preset(kiln.App):
         self.on = self.gui.toggle("on", True)
         self.gui.button("go", lambda: None)
         self.fps = self.gui.label("fps", "60")
+        self.gui.graph("load", lambda: 0.5, 0, 1)
+        self.gui.meter("level", lambda: 0.5)
         with self.gui.folder("Flow"):
             self.speed = self.gui.slider("speed", 0.5, 0.0, 1.0)
             with self.gui.folder("Deep"):

@@ -216,6 +216,7 @@ class Showcase(kiln.App):
         self.speed: kiln.Parameter = self.gui.slider("animation speed", 1.0, 0.0, 3.0)
         self.gui.button("reset clock", kiln.reset_elapsed_time_counter, tip="the r key")
         self.fps: kiln.Parameter = self.gui.label("frame rate")
+        self.gui.graph("fps", kiln.get_frame_rate, 0, 120, tip="the last two seconds")
 
     def setup_gpu_objects(self):
         """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""

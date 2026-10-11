@@ -15,7 +15,9 @@ from kiln.gui.widgets import (
     Button,
     Folder,
     Fonts,
+    Graph,
     Label,
+    Meter,
     Slider,
     Toggle,
     Widget,
@@ -291,6 +293,65 @@ class Gui:
             yield
         finally:
             self._folders.pop()
+
+    def graph(
+        self,
+        name: str,
+        fn: Callable[[], float],
+        min: float,
+        max: float,
+        *,
+        tip: str | None = None,
+    ) -> None:
+        """Adds a live graph: a line of ``fn()`` over the last two seconds or so.
+
+        Kiln-specific; the closest oF idea is ofxValuePlotter. The panel calls
+        ``fn()`` once per frame it draws, keeps the last ``theme.GRAPH_HISTORY``
+        values (two seconds at 60 fps) and draws them as one line from ``min``
+        (the bottom) to ``max`` (the top); a value outside them is clamped on
+        the graph. The row also shows the current value as text. It is
+        read-only: it takes no input, and a click on it never reaches the App.
+
+        Args:
+            name: The name shown on the row.
+            fn: Called with no arguments, returns a number.
+            min: The value at the graph's bottom.
+            max: The value at its top.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            ValueError: ``min`` is not less than ``max``.
+            TypeError: ``fn`` is not callable, or a bound is not a number.
+        """
+        if not callable(fn):
+            raise TypeError(f"graph {name!r}: fn must be callable, got {fn!r}")
+        try:
+            ok = min < max
+        except TypeError:
+            raise TypeError(f"graph {name!r}: min and max must be numbers") from None
+        if not ok:
+            raise ValueError(f"graph {name!r}: min {min} must be less than max {max}")
+        self._add(Graph(name, fn, float(min), float(max), tip))
+
+    def meter(self, name: str, fn: Callable[[], float], *, tip: str | None = None) -> None:
+        """Adds a level meter: a row of segments lit up to ``fn()``, a number in [0, 1].
+
+        Kiln-specific, no oF equivalent. The panel calls ``fn()`` once per frame
+        it draws; a value outside [0, 1] is clamped. A thin marker holds the
+        highest recent level for about ``theme.METER_HOLD`` seconds, then falls
+        back, timed by the frame clock. Read-only, like ``graph``.
+
+        Args:
+            name: The name shown on the row.
+            fn: Called with no arguments, returns a number in [0, 1].
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            TypeError: ``fn`` is not callable.
+        """
+        if not callable(fn):
+            raise TypeError(f"meter {name!r}: fn must be callable, got {fn!r}")
+        self._add(Meter(name, fn, tip))
 
     def save(self, path: str | Path) -> None:
         """Writes every control's value to a JSON file, keyed by path. Kiln-specific.
