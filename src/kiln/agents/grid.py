@@ -55,8 +55,10 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
     # Cells one radius wide, padded by one cell on every side so that stepping to a cell
     # next to a real cell never wraps onto another one. A world so sparse that it would
     # have more cells than about four per agent gets wider cells: they find the same
-    # pairs after checking a few more, and keep the table of cells small.
-    size = float(radius)
+    # pairs after checking a few more, and keep the table of cells small. Cells are a
+    # hair wider than the radius, so that rounding can't put two points less than a
+    # radius apart into cells two apart.
+    size = float(radius) * (1 + 1e-6)
     while np.prod(np.floor(span / size) + 3) > 4 * n + 64:
         size *= 2.0
     extent = np.floor(span / size).astype(np.int64) + 3

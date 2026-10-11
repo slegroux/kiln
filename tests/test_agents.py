@@ -401,6 +401,30 @@ def test_senses_work_on_a_line_too():
     np.testing.assert_array_equal(senses.nearest_dist, nearest_dist)
 
 
+def test_the_grid_finds_pairs_a_hair_inside_the_radius():
+    # Points on a lattice of the radius, at every scale: a pair just under r apart can
+    # round into cells two apart, so cells exactly r wide would miss it.
+    rng = np.random.default_rng(0)
+    missed = 0
+    for case in range(300):
+        dim = int(rng.integers(1, 4))
+        n = int(rng.integers(2, 300))
+        scale = 10 ** rng.uniform(-3, 6)
+        radius = float(scale * 10 ** rng.uniform(-3, 0.5))
+        pos = rng.uniform(-scale, scale, (n, dim))
+        if case % 3 == 0:
+            pos = np.round(pos / radius) * radius
+        if case % 5 == 0:
+            pos[: n // 2] = pos[0]
+        d2 = sum((pos[:, None, c] - pos[None, :, c]) ** 2 for c in range(dim))
+        bi, bj = np.nonzero(np.triu(d2 < radius**2, 1))
+        i, j, _ = grid.pairs(pos, radius)
+        found = set(zip(i.tolist(), j.tolist(), strict=True))
+        missed += len(set(zip(bi.tolist(), bj.tolist(), strict=True)) - found)
+        assert len(found) == len(i)
+    assert missed == 0
+
+
 def test_senses_edge_cases_are_all_exercised():
     # The random cases above include crowds in one cell, lone agents and ties.
     crowded = lonely = tied = 0
