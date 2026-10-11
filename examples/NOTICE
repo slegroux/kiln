@@ -59,3 +59,19 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+===
+
+The examples remix_crystalline.py, remix_glaze_flow.py and remix_harmonograph.py
+in this directory are inspired by examples from the book Generative Design
+(P_2_2_4_01, M_1_5_02, and M_2_3_01 with M_2_3_02), as ported to Rust in
+nannou's generative_design examples
+(https://github.com/nannou-org/nannou/tree/master/generative_design).
+nannou is copyright (c) the nannou contributors and is licensed MIT OR
+Apache-2.0, at your option (the license field of its Cargo.toml).
+
+The Generative Design originals are credited as inspiration only. Each sketch
+takes the idea of its original (circles that grow by attaching to their
+nearest neighbour, agents that draw trails on a noise field, and damped
+oscillation figures) and is new code: no code from nannou or from Generative
+Design is translated or copied, so neither license's text is reproduced here.
