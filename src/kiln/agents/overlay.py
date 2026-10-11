@@ -31,6 +31,7 @@ HEADER = 30  # the title row, including its divider
 ROW = 21  # one node
 INDENT = 16  # each level of depth
 ELBOW = 5  # the elbow's vertical line, from the level's left edge
+NAME_MAX = 260  # the panel's edge to the end of the longest name; longer names end in "…"
 GAP = 18  # the least room between the longest name and the bar
 BAR = (40, 4)  # a node's bar: width, height
 BAR_GAP = 12  # the bar to the counts
@@ -72,6 +73,15 @@ def _fonts() -> _Type:
     return _type
 
 
+def _fit(font, name: str, room: float) -> str:
+    """``name``, cut short with an ellipsis if it is wider than ``room`` points."""
+    if font.string_width(name) <= room:
+        return name
+    while name and font.string_width(name + "\u2026") > room:
+        name = name[:-1]
+    return name + "\u2026"
+
+
 def _count(n: int) -> str:
     return f"{n:,}" if n else "·"
 
@@ -84,7 +94,8 @@ def draw(tree, x: float, y: float) -> None:
     is_leaf = tree._kind
     cx = [PAD + INDENT * depth + (1 if depth else 0) for depth, _ in nodes]
     names = [type_.leaf if is_leaf[i] == 0 else type_.composite for i in range(len(nodes))]
-    longest = max(cx[i] + names[i].string_width(name) for i, (_, name) in enumerate(nodes))
+    shown = [_fit(names[i], name, NAME_MAX - cx[i]) for i, (_, name) in enumerate(nodes)]
+    longest = max(cx[i] + names[i].string_width(text) for i, text in enumerate(shown))
     bar_x = longest + GAP
     first = bar_x + BAR[0] + BAR_GAP  # left edge of the first count column
     width = first + COLUMN * 3 + PAD - 8
@@ -151,10 +162,10 @@ def draw(tree, x: float, y: float) -> None:
         set_color(*ink, 200)
         right = first + COLUMN * (c + 1) - 8
         type_.draw(type_.head, head, right - type_.head.string_width(head), HEADER / 2 - 3)
-    for i, (_, name) in enumerate(nodes):
+    for i, text in enumerate(shown):
         cy = HEADER + ROW * i + ROW / 2
-        set_color(255, 255, 255, 235 if is_leaf[i] else 245)
-        type_.draw(names[i], name, cx[i], cy)
+        set_color(255, 255, 255, 235 if is_leaf[i] == 0 else 245)
+        type_.draw(names[i], text, cx[i], cy)
         for c, (status, ink) in enumerate(zip(COLUMNS, INK, strict=True)):
             n = int(counts[i, status])
             text = _count(n)

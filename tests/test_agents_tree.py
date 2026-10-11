@@ -778,3 +778,93 @@ def test_overlay_is_wider_for_longer_names():
     short = changed(render(Scene(tree("go"))))[:, 1].max()
     long = changed(render(Scene(tree("wander_toward_the_far_goal"))))[:, 1].max()
     assert long > short + 60
+
+
+@pytest.mark.gpu
+def test_overlay_cuts_long_names_short():
+    def tree(name):
+        def fn(pop, idx):
+            return Status.RUNNING
+
+        fn.__name__ = name
+        return agents.Tree(agents.Population(5), agents.leaf(fn))
+
+    long = tree("wander_toward_the_far_away_goal_and_then_some_" * 3)
+    assert max(len(name) for _, name in long.nodes) > 100  # the tree keeps the whole name
+    pixels = render_frames(Scene(long), frames=2, size=(1000, 200))
+    cols = changed(pixels)[:, 1]
+    # The name column ends at NAME_MAX, then the bar and three counts, and the shadow.
+    assert cols.max() < 40 + overlay.NAME_MAX + 260
+    # A name that fits is left alone: a short one gives a narrower panel than a cut one.
+    short = changed(render_frames(Scene(tree("go")), frames=2, size=(1000, 200)))[:, 1].max()
+    assert short < cols.max() - 100
+
+
+@pytest.mark.gpu
+def test_overlay_counts_draw_their_digits():
+    def render_count(n):
+        return render(Scene(overlay_tree(Status.RUNNING, n)))
+
+    ten, eleven = render_count(10), render_count(11)
+    rows, cols = np.argwhere((ten != eleven).any(axis=2)).T
+    assert len(rows) > 20  # "10" and "11" are different pictures
+    # The only difference is the RUNNING count of the one node, in the panel's right half.
+    top = 30 + overlay.HEADER
+    assert top <= rows.min() and rows.max() < top + overlay.ROW
+    box = changed(ten)[:, 1]
+    assert cols.min() > (box.min() + box.max()) / 2
+    # What changed is ink in the RUNNING colour: the digits.
+    digits = eleven[top : top + overlay.ROW, cols.min() : cols.max() + 1]
+    assert near(digits, overlay.INK[1], 60) > 20
+
+
+class Distorted(kiln.App):
+    """Draws the overlay under a rotated, scaled caller matrix, or inside an Fbo."""
+
+    def __init__(self, tree, fbo):
+        self.tree = tree
+        self.fbo = fbo
+
+    def setup(self):
+        self.canvas = kiln.Fbo(*WINDOW) if self.fbo else None
+
+    @staticmethod
+    def state():
+        return (kiln.get_style(), _state.renderer.matrix, len(_state.renderer.style_stack))
+
+    def draw(self):
+        kiln.background(*GROUND)
+        self.tree.tick()
+        kiln.push_matrix()
+        kiln.translate(300, 100)
+        kiln.rotate_deg(12)
+        kiln.scale(1.25, 1.25)
+        kiln.set_color(10, 200, 30, 128)
+        kiln.enable_blend_mode(kiln.BlendMode.MULTIPLY)
+        before = self.state()
+        if self.canvas is None:
+            self.tree.draw(0, 0)
+            self.same = before == self.state()
+        else:
+            with self.canvas:
+                kiln.background(*GROUND)
+                inside = self.state()
+                self.tree.draw(40, 30)
+                self.same = inside == self.state()
+            kiln.enable_alpha_blending()
+            kiln.set_color(255)
+            self.canvas.draw(0, 0)
+        kiln.pop_matrix()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("fbo", [False, True])
+def test_overlay_under_a_rotated_scaled_matrix_and_inside_an_fbo(fbo):
+    app = Distorted(overlay_tree(Status.RUNNING), fbo)
+    pixels = render(app)
+    assert app.same  # the caller's style and matrix come back as they were
+    assert near(pixels, overlay.INK[1], 30) > 100  # the panel and its bar drew
+    if not fbo:
+        # Rotated by 12 degrees, a panel 500 wide stands over 100 points taller than upright.
+        rows, _ = changed(pixels).T
+        assert rows.max() - rows.min() > 150
