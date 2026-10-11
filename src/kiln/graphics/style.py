@@ -95,6 +95,11 @@ class Style:
             draw segments in order.
         poly_mode: The winding rule that fills custom shapes.
         curve_resolution: Points per curve_vertex stretch and per bezier (>= 1).
+        stroke_color: The outline colour as four numbers in 0-255, like
+            ``set_stroke_color``, or None (``no_stroke``, the default). When
+            set, shapes are outlined in it, on top of their fill under
+            ``fill``; when None, outlines are drawn in ``color`` and only
+            under ``no_fill``, as in oF.
     """
 
     color: tuple[float, float, float, float] = (255, 255, 255, 255)
@@ -104,10 +109,15 @@ class Style:
     blend_mode: BlendMode = BlendMode.ALPHA
     poly_mode: PolyWindingMode = PolyWindingMode.ODD
     curve_resolution: int = 20
+    stroke_color: tuple[float, float, float, float] | None = None
     # ``color`` as four floats in [0, 1], the form the draw records hold, kept
     # by set_color and set_style so the hot path never converts from 0-255.
     _rgba: tuple[float, float, float, float] = field(
         default=(1.0, 1.0, 1.0, 1.0), init=False, repr=False, compare=False
+    )
+    # ``stroke_color`` the same way, or None, kept by set_stroke_color and set_style.
+    _stroke_rgba: tuple[float, float, float, float] | None = field(
+        default=None, init=False, repr=False, compare=False
     )
 
     def copy(self) -> "Style":
@@ -129,6 +139,8 @@ class Style:
             self.blend_mode,
             self.poly_mode,
             self.curve_resolution,
+            self.stroke_color,
         )
         style._rgba = self._rgba
+        style._stroke_rgba = self._stroke_rgba
         return style

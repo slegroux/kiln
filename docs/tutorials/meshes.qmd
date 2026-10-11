@@ -246,8 +246,9 @@ swap them each step, as in the [ping-pong](offscreen.qmd#ping-pong-as-computatio
 ## VBOs: a hundred thousand vertices, drawn again and again
 
 A `Mesh` hands all its vertices to the GPU every time you `draw()` it, which is fine for a
-few thousand triangles and slow for a few hundred thousand. A `kiln.Vbo` (oF's `ofVbo`) keeps
-its vertices **on the GPU**: you give it the data once, and from then on `draw()` sends
+few thousand triangles and slow for a few hundred thousand. A `kiln.Vbo` keeps its vertices
+**on the GPU**, in a *vertex buffer object* (VBO), OpenGL's standard way of storing geometry
+in GPU memory since OpenGL 1.5: you give it the data once, and from then on `draw()` sends
 nothing but a command. The transform, colour, blend mode, texture and shader still apply at
 each draw, so one Vbo can be drawn as often as you like in as many ways as you like.
 

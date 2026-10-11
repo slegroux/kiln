@@ -31,6 +31,30 @@ def draw():
 show(draw)
 ```
 
+## Fill and stroke colours
+
+A shape can have two colours: `set_color` fills it and `set_stroke_color`
+outlines it. Each takes any colour form, alpha included, so a see-through fill
+can keep a crisp, solid edge. `no_stroke()` drops the outline again.
+
+```{python}
+import math
+import kiln
+from kiln import Color
+
+def draw():
+    kiln.background(Color(24, 26, 38))
+    kiln.set_line_width(4)
+    for i, hue in enumerate((250, 85, 160)):
+        a = i / 3 * math.tau - math.pi / 2
+        kiln.set_color(Color.from_hsb(hue, 210, 255, 90))      # translucent fill
+        kiln.set_stroke_color(Color.from_hsb(hue, 120, 255))    # solid outline
+        kiln.draw_circle(200 + 48 * math.cos(a), 160 + 48 * math.sin(a), 82)
+    kiln.no_stroke()
+
+show(draw, pixel_ratio=2)
+```
+
 ## Named colours
 
 The usual suspects are class attributes: `Color.WHITE`, `Color.RED`,

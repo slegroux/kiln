@@ -63,6 +63,7 @@ from kiln.graphics import (
     mult_matrix,
     next_contour,
     no_fill,
+    no_stroke,
     pop_matrix,
     pop_style,
     push_matrix,
@@ -81,6 +82,7 @@ from kiln.graphics import (
     set_line_width,
     set_poly_mode,
     set_rect_mode,
+    set_stroke_color,
     set_style,
     translate,
     vertex,
@@ -92,7 +94,9 @@ from kiln.graphics.mesh import Mesh, PrimitiveMode
 from kiln.graphics.shader import Shader, ShaderError
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
+from kiln.graphics.truetype import Rectangle, TrueTypeFont
 from kiln.graphics.vbo import BufferUsage, Vbo
+from kiln.gui import Gui, Parameter
 from kiln.math import (
     clamp,
     deg_to_rad,
@@ -148,6 +152,7 @@ __all__ = [
     "Effect",
     "Fbo",
     "Flanger",
+    "Gui",
     "HiHat",
     "Image",
     "Instrument",
@@ -159,10 +164,12 @@ __all__ = [
     "Mesh",
     "MouseButton",
     "MouseEvent",
+    "Parameter",
     "Phaser",
     "PolyWindingMode",
     "PrimitiveMode",
     "RectMode",
+    "Rectangle",
     "Reverb",
     "Rimshot",
     "Sequencer",
@@ -177,6 +184,7 @@ __all__ = [
     "TextureFormat",
     "TextureWrap",
     "Tom",
+    "TrueTypeFont",
     "Vbo",
     "background",
     "begin_shape",
@@ -244,6 +252,7 @@ __all__ = [
     "next_contour",
     "next_pow2",
     "no_fill",
+    "no_stroke",
     "noise",
     "normalize",
     "pop_matrix",
@@ -276,6 +285,7 @@ __all__ = [
     "set_poly_mode",
     "set_rect_mode",
     "set_sound_volume",
+    "set_stroke_color",
     "set_style",
     "set_vertical_sync",
     "set_window_title",

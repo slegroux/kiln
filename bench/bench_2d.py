@@ -9,9 +9,17 @@ buffer swap); "build" is the time spent inside the drawing calls.
 
 --check exits 1 if a plan gate fails: 10k draw_circle, 200k draw_circles, 10k
 same-texture sprites and 4,096 instances with all 12 floats of each rewritten
-every frame must each take at most 16.7 ms per frame (median). The Fbo,
-material, Vbo and two-texture scenarios are reported but not gated. Run it on a
-quiet machine: the header warns when the load average is above 2.
+every frame must each take at most 16.7 ms per frame (median), and the same 10k
+draw_circle filled and stroked (set_stroke_color) at most twice as long as
+filled only. The 200k bulk circles with a stroke are reported next to the
+unstroked ones with their ratio, not gated. The Fbo, material, Vbo and
+two-texture scenarios are reported but not gated. The "gui panel, 40 widgets" scenario
+draws a few hundred circles under one Gui panel of 40 controls (every kind); it gates the
+CPU the panel adds per frame (the time in the GUI layer's draw, which includes the
+presentation-image copy, reported separately) at most GUI_GATE_MS (1.0 ms) and its
+extra draw segments at most 4. The CPU figure is the minimum of GUI_RUNS (3) medians, each a
+separate run of the scenario, which filters out a busy moment. --check is meant for an idle
+machine: the header warns when the load average is above 2, and then no gate is trustworthy.
 """
 
 import argparse
@@ -28,15 +36,32 @@ import kiln
 from kiln.window import GlfwWindow
 
 GATE_MS = 16.7
+# A scenario with ``relative_to`` passes when its median frame is at most this
+# many times the named scenario's.
+RATIO_GATE = 2.0
 SIZE = (800, 600)
 LOAD_WARN = 2.0
+# The most CPU a 40-widget panel may add to a frame (median), and the most extra draw
+# segments with its popups closed.
+GUI_GATE_MS = 1.0
+GUI_GATE_SEGMENTS = 4
+GUI_RUNS = 3  # the panel scenario runs this many times; its gate takes the lowest median
 
 
 class Scenario:
-    """A named drawing workload. ``prepare`` builds the data once, outside the timing."""
+    """A named drawing workload. ``prepare`` builds the data once, outside the timing.
 
-    def __init__(self, name, prepare, gate=False):
+    ``gate`` gates its median frame at GATE_MS; ``relative_to`` (a scenario
+    name) gates it at RATIO_GATE times that scenario's instead, or, with
+    ``report_only``, just reports the ratio.
+    """
+
+    def __init__(
+        self, name, prepare, gate=False, relative_to=None, report_only=False, measure_gui=False
+    ):
         self.name, self.prepare, self.gate = name, prepare, gate
+        self.relative_to, self.report_only = relative_to, report_only
+        self.measure_gui = measure_gui  # time the Gui layer's draw and count its segments
 
 
 def circles_loop(n):
@@ -51,6 +76,23 @@ def circles_loop(n):
                 kiln.draw_circle(x, y, r)
 
         return draw
+
+    return prepare
+
+
+def stroked_circles_loop(n):
+    """``circles_loop``'s circles, filled and outlined in a stroke colour."""
+    filled = circles_loop(n)
+
+    def prepare():
+        draw = filled()
+
+        def stroked():
+            kiln.set_stroke_color(40, 20, 10)
+            draw()
+            kiln.no_stroke()
+
+        return stroked
 
     return prepare
 
@@ -114,6 +156,23 @@ def circles_bulk(n):
             kiln.draw_circles(xy, radius, (255, 160, 60))
 
         return draw
+
+    return prepare
+
+
+def stroked_circles_bulk(n):
+    """``circles_bulk``'s circles, filled and outlined in a stroke colour."""
+    filled = circles_bulk(n)
+
+    def prepare():
+        draw = filled()
+
+        def stroked():
+            kiln.set_stroke_color(40, 20, 10)
+            draw()
+            kiln.no_stroke()
+
+        return stroked
 
     return prepare
 
@@ -318,14 +377,89 @@ def static_vbo(vertices):
     return prepare
 
 
+def build_panel(gui, picker_open=False):
+    """Fills ``gui`` with 40 controls of every kind (folders, monitors and a knobs row count)."""
+    gui.slider("speed", 0.5, 0.0, 1.0)
+    gui.slider("size", 40.0, 1.0, 200.0)
+    gui.slider("gain", 1.0, 0.0, 4.0)
+    gui.slider("count", 12, 1, 64)  # int sliders
+    gui.slider("seed", 3, 0, 99)
+    gui.slider("steps", 8, 1, 32)
+    gui.toggle("paused", False)
+    gui.toggle("trails", True)
+    gui.toggle("mirror", False)
+    gui.button("reset", lambda: None)
+    gui.button("save", lambda: None)
+    gui.button("randomize", lambda: None)
+    gui.label("fps", "60")
+    gui.label("note", "hello")
+    gui.color("fill", (255, 122, 69))
+    gui.color("stroke", (40, 20, 10, 200))
+    gui.xy("offset", (0.0, 0.0))
+    gui.range("band", (0.2, 0.8), 0.0, 1.0)
+    gui.range("window", (10.0, 90.0), 0.0, 100.0)
+    gui.choice("shape", ("dots", "dashes", "rings"))  # segmented
+    gui.choice("mode", ("a", "b", "c", "d"))
+    gui.choice("palette", ("Ember", "Ocean", "Moss", "Mono", "Sunset"))  # dropdowns
+    gui.choice("blend", ("alpha", "add", "multiply", "screen", "none"))
+    gui.text("title", "Kiln")
+    gui.text("caption", "a panel")
+    gui.knobs(("a", 0.5, 0.0, 1.0), ("b", 0.5, 0.0, 1.0), ("c", 3, 0, 9), ("d", 0.25, 0.0, 1.0))
+    t = [0.0]
+
+    def wave():
+        t[0] += 0.05
+        return math.sin(t[0])
+
+    gui.graph("wave", wave, -1.0, 1.0)
+    gui.graph("saw", lambda: (time.perf_counter() * 3) % 1.0, 0.0, 1.0)
+    gui.meter("level", lambda: 0.5 + 0.4 * math.sin(time.perf_counter() * 5))
+    gui.meter("peak", lambda: 0.3)
+    with gui.folder("Flow"):
+        gui.slider("flow speed", 0.5, 0.0, 1.0)
+        gui.toggle("flow on", True)
+    with gui.folder("Look"):
+        gui.slider("hue", 0.5, 0.0, 1.0)
+    with gui.folder("Misc"):
+        gui.label("version", "1.0")
+
+
+def gui_panel(with_panel):
+    """A few hundred circles, with (or without) one Gui panel of 40 widgets over them."""
+    art = circles_loop(300)
+
+    def prepare():
+        draw_art = art()
+        state = {}
+
+        def draw():
+            if with_panel and not state:  # a Gui needs the running window
+                state["gui"] = kiln.Gui("Controls", 16, 16, 260)
+                build_panel(state["gui"])
+            draw_art()
+
+        return draw
+
+    return prepare
+
+
 SCENARIOS = [
     Scenario("10k draw_circle", circles_loop(10_000), gate=True),
+    Scenario(
+        "10k draw_circle + stroke", stroked_circles_loop(10_000), relative_to="10k draw_circle"
+    ),
     Scenario("10k draw_rectangle", rectangles_loop(10_000)),
     Scenario("1k begin_shape polygons (5 vertices)", polygons_loop(1_000)),
     Scenario("2k bitmap glyphs", glyphs(2_000)),
     Scenario("10k draw_circles (bulk)", circles_bulk(10_000)),
     Scenario("100k draw_circles (bulk)", circles_bulk(100_000)),
     Scenario("200k draw_circles (bulk)", circles_bulk(200_000), gate=True),
+    Scenario(
+        "200k draw_circles (bulk) + stroke",
+        stroked_circles_bulk(200_000),
+        relative_to="200k draw_circles (bulk)",
+        report_only=True,
+    ),
     Scenario("500 alternating SDF/mesh segments", segments(500)),
     Scenario("10k same-texture sprites", sprites(10_000, 1), gate=True),
     Scenario("1k sprites alternating 2 textures", sprites(1_000, 2)),
@@ -333,7 +467,38 @@ SCENARIOS = [
     Scenario("full-screen material (3-octave loop)", full_screen_material()),
     Scenario("1M-vertex static Vbo", static_vbo(999_999)),
     Scenario("4,096 instances x 12 floats, per frame", instanced_swarm(4096), gate=True),
+    Scenario("gui sketch, no panel (300 circles)", gui_panel(False)),
+    Scenario("gui panel, 40 widgets", gui_panel(True), measure_gui=True),
 ]
+
+
+def time_gui_layer(window):
+    """Wraps the window's GUI layer to time its draw and the overlay's copy, count its segments.
+
+    Returns three lists the loop fills, one entry per frame the layer drew: the whole
+    ``draw`` in seconds, the presentation-image copy (``begin_overlay``) in seconds, and the
+    overlay's segment count.
+    """
+    layer, renderer = window.gui_layer, window.renderer
+    total, copy, segs = [], [], []
+    draw, begin, end = layer.draw, renderer.begin_overlay, renderer.end_overlay
+
+    def timed_draw():
+        t = time.perf_counter()
+        draw()
+        total.append(time.perf_counter() - t)
+
+    def timed_begin():
+        t = time.perf_counter()
+        begin()
+        copy.append(time.perf_counter() - t)
+
+    def counted_end():
+        segs.append(len(renderer.segments))
+        end()
+
+    layer.draw, renderer.begin_overlay, renderer.end_overlay = timed_draw, timed_begin, counted_end
+    return total, copy, segs
 
 
 class Timed(kiln.App):
@@ -353,6 +518,7 @@ def run_scenario(scenario, frames, warmup):
     """Returns the median and p90 full-frame ms, and the median record-build ms."""
     app = Timed(scenario.prepare())
     window = GlfwWindow(*SIZE, title=f"bench: {scenario.name}", vsync=False)
+    gui = time_gui_layer(window) if scenario.measure_gui else None
     try:
         window.loop(app, frames=warmup + frames + 1)
     finally:
@@ -360,7 +526,7 @@ def run_scenario(scenario, frames, warmup):
     # Frame k's time is the gap between draw starts k and k+1.
     full = np.diff(app.starts)[warmup:] * 1e3
     build = np.array(app.builds[warmup : warmup + frames]) * 1e3
-    return {
+    result = {
         "name": scenario.name,
         "frame_median_ms": float(np.median(full)),
         "frame_p90_ms": float(np.percentile(full, 90)),
@@ -368,6 +534,30 @@ def run_scenario(scenario, frames, warmup):
         "gate": scenario.gate,
         "pass": bool(np.median(full) <= GATE_MS) if scenario.gate else None,
     }
+    if gui is not None:
+        total, copy, segs = gui
+        # The layer first draws on frame 0; skip the warm-up (font atlas builds) frames.
+        added = np.array(total[warmup : warmup + frames]) * 1e3
+        result["gui_ms_median"] = float(np.median(added))
+        result["gui_copy_ms_median"] = float(np.median(np.array(copy[warmup:]) * 1e3))
+        result["gui_segments"] = int(max(segs[warmup:]))
+        result["gate"] = True
+        result["pass"] = bool(
+            result["gui_ms_median"] <= GUI_GATE_MS and result["gui_segments"] <= GUI_GATE_SEGMENTS
+        )
+    return result
+
+
+def run_gui_scenario(scenario, frames, warmup):
+    """Runs the panel scenario GUI_RUNS times; the result of the run with the lowest median."""
+    runs = [run_scenario(scenario, frames, warmup) for _ in range(GUI_RUNS)]
+    best = min(runs, key=lambda r: r["gui_ms_median"])
+    best["gui_ms_runs"] = [r["gui_ms_median"] for r in runs]
+    best["gui_segments"] = max(r["gui_segments"] for r in runs)
+    best["pass"] = bool(
+        best["gui_ms_median"] <= GUI_GATE_MS and best["gui_segments"] <= GUI_GATE_SEGMENTS
+    )
+    return best
 
 
 def main():
@@ -376,7 +566,7 @@ def main():
     parser.add_argument("--warmup", type=int, default=20, help="untimed frames per scenario")
     parser.add_argument("--json", metavar="FILE", help="also write the results here")
     parser.add_argument(
-        "--check", action="store_true", help=f"exit 1 if a gate exceeds {GATE_MS} ms"
+        "--check", action="store_true", help="exit 1 if a gate fails (see the module docstring)"
     )
     args = parser.parse_args()
 
@@ -389,22 +579,55 @@ def main():
         )
     print(f"{args.frames} timed frames after {args.warmup} warm-up frames each\n")
 
-    results = []
     header = f"{'scenario':<40} {'frame med':>10} {'frame p90':>10} {'build med':>10}  gate"
     print(header)
     print("-" * len(header))
+    results, by_name, notes = [], {}, []
     for scenario in SCENARIOS:
-        r = run_scenario(scenario, args.frames, args.warmup)
+        run = run_gui_scenario if scenario.measure_gui else run_scenario
+        r = run(scenario, args.frames, args.warmup)
         results.append(r)
+        by_name[r["name"]] = r
+        if scenario.relative_to is not None:  # its reference always comes first
+            reference = by_name[scenario.relative_to]
+            r["ratio"] = r["frame_median_ms"] / reference["frame_median_ms"]
+            build = r["build_median_ms"] / reference["build_median_ms"]
+            if scenario.report_only:
+                verdict = "reported, not gated"
+            else:
+                r["gate"] = True
+                r["pass"] = bool(r["ratio"] <= RATIO_GATE)
+                verdict = f"gate <= {RATIO_GATE}x: {'PASS' if r['pass'] else 'FAIL'}"
+            notes.append(
+                f"{r['name']}: frame {r['ratio']:.2f}x {scenario.relative_to} ({verdict}); "
+                f"build {build:.2f}x"
+            )
         gate = "" if r["pass"] is None else ("PASS" if r["pass"] else "FAIL")
+        if "gui_ms_median" in r:
+            base = by_name["gui sketch, no panel (300 circles)"]["frame_median_ms"]
+            notes.append(
+                f"{r['name']}: the panel adds {r['gui_ms_median']:.3f} ms CPU per frame "
+                f"(lowest of {GUI_RUNS} medians: "
+                f"{', '.join(f'{m:.3f}' for m in r['gui_ms_runs'])}) "
+                f"(gate <= {GUI_GATE_MS} ms), of which the presentation-image copy is "
+                f"{r['gui_copy_ms_median']:.3f} ms; {r['gui_segments']} extra segments "
+                f"(gate <= {GUI_GATE_SEGMENTS}); full frame {r['frame_median_ms'] - base:+.2f} ms "
+                f"against the same sketch without it"
+            )
+            gate = f"{r['gui_ms_median']:.2f}ms {gate}"
+        if "ratio" in r:
+            gate = f"{r['ratio']:.2f}x {gate}".strip()
         print(
             f"{r['name']:<40} {r['frame_median_ms']:>8.2f}ms {r['frame_p90_ms']:>8.2f}ms"
             f" {r['build_median_ms']:>8.2f}ms  {gate}"
         )
+    print()
+    for note in notes:
+        print(note)
 
     failed = [r["name"] for r in results if r["pass"] is False]
     print(
-        f"\ngate (<= {GATE_MS} ms median frame): "
+        f"\ngate (<= {GATE_MS} ms median frame, the ratio above, or the GUI panel's): "
         + ("FAIL: " + ", ".join(failed) if failed else "PASS")
     )
     if args.json:

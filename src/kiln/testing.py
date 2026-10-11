@@ -168,6 +168,7 @@ def render_frames(
     pixel_ratio: float = 1.0,
     on_frame: Callable[[np.ndarray], None] | None = None,
     events: Sequence[tuple] = (),
+    with_gui: bool = False,
 ) -> np.ndarray:
     """Runs ``app`` for ``frames`` frames in a hidden window and returns the last frame.
 
@@ -178,6 +179,11 @@ def render_frames(
 
         frames = []
         render_frames(MyApp(), frames=60, on_frame=frames.append)
+
+    The frames are the sketch's art: ``kiln.Gui`` panels are a tool, not part
+    of it, so they are left out, as ``save_screen`` leaves them out. Pass
+    ``with_gui=True`` to get the frames as shown on screen, panels included
+    (for pictures of a panel, as in the GUI tutorial).
 
     Args:
         app: The App to run.
@@ -200,6 +206,8 @@ def render_frames(
             position; ``"scroll", scroll_x, scroll_y``; ``"mouse_enter"``;
             ``"mouse_exit"``; ``"key_press", key`` and ``"key_release", key``
             with a Key or a character code; ``"drop", [paths]``.
+        with_gui: Include the Gui panels in the returned frame and in the
+            frames given to ``on_frame``, as they were shown.
 
     Returns:
         The final frame as an (h, w, 4) uint8 RGBA array, top row first, where
@@ -225,8 +233,8 @@ def render_frames(
         size[0], size[1], title="kiln-test", visible=False, vsync=False, pixel_ratio=pixel_ratio
     )
     try:
-        window.loop(app, frames=frames, on_frame=on_frame, events=schedule)
-        return window.renderer.read_pixels()
+        window.loop(app, frames=frames, on_frame=on_frame, events=schedule, with_gui=with_gui)
+        return window.renderer.read_pixels(overlay=with_gui)
     finally:
         window.close()
 

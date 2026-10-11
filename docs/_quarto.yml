@@ -64,6 +64,8 @@ website:
             href: tutorials/interaction.qmd
           - text: Text
             href: tutorials/text.qmd
+          - text: "GUI: controls and panels"
+            href: tutorials/gui.qmd
           - text: Performance
             href: tutorials/performance.qmd
           - text: Sound
@@ -78,6 +80,8 @@ website:
             href: tutorials/effects.qmd
       - text: Gallery
         href: gallery.qmd
+      - text: Remixes
+        href: remixes.qmd
       - text: Coming from oF
         href: of-to-kiln.qmd
       - text: Reference
@@ -125,6 +129,8 @@ quartodoc:
         - fill
         - no_fill
         - set_line_width
+        - set_stroke_color
+        - no_stroke
         - enable_blend_mode
         - disable_blend_mode
         - enable_alpha_blending
@@ -151,8 +157,10 @@ quartodoc:
         - set_circle_resolution
         - set_curve_resolution
     - title: Text
-      desc: Bitmap text in the built-in 8x8 font.
+      desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
       contents:
+        - TrueTypeFont
+        - Rectangle
         - draw_bitmap_string
         - draw_bitmap_string_highlight
     - title: Transforms
@@ -357,3 +365,10 @@ quartodoc:
           contents:
             - Master
             - master
+
+
+    - title: GUI
+      desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
+      contents:
+        - Gui
+        - Parameter
