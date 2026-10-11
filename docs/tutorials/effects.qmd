@@ -54,6 +54,10 @@ Times are in seconds, so a tempo is one line of arithmetic: `60 / bpm` is a beat
 (each one is that much quieter), and `mix` goes from 0, the dry sound alone, to 1,
 the effect alone.
 
+The first effect of each kind is compiled the first time you create one: a few
+seconds, once (it is cached after that). In a sketch, create your effects in
+`setup()`, not in `draw()` or when a key is pressed.
+
 Effects run in list order: `synth.fx = [kiln.Drive(), kiln.Delay()]` drives the
 sound, then echoes it. Assign a new list whenever you like, even while notes play:
 effects that leave fade out and new ones fade in, over 20 ms, so it never clicks.
@@ -243,7 +247,9 @@ always on. It watches the sound 2 ms ahead (its `lookahead`) and, just before a 
 that would go over the `ceiling` (-1 dBFS: just under full scale), turns the
 volume down smoothly, just enough. It holds that gain through the rest of the note
 and lets it back up over its `release`, so a loud chord is turned down evenly,
-not distorted. However many instruments you stack, nothing clips, and below the
+not distorted. It recovers fast, in about a tenth of a second, so a mix with heavy
+kicks gets a gentle pump on the beat: the sound dips with each kick and comes
+straight back, which is part of the sound. However many instruments you stack, nothing clips, and below the
 ceiling the sound passes through untouched, only 2 ms late.
 
 Here a kick, a clap, a driven bass and two four-note pads all play at full volume,

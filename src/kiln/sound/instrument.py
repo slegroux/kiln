@@ -333,7 +333,7 @@ class Instrument:
 
     def __del__(self) -> None:
         slot = getattr(self, "_slot", None)
-        if slot is not None:
+        if slot is not None and _shared is not None:  # None at interpreter exit
             self._slot = None
             effects._clear_chain(slot)
             for effect in self._fx:

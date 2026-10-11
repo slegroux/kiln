@@ -46,6 +46,10 @@ def call(typingctx, address, st, a, b, left, right, n, sr):
     double sr)``. ``address`` must be a function of exactly that signature (an entry of
     the function table); 0 must be checked by the caller.
     """
+    if not (isinstance(st, types.Array) and st.dtype == types.float64 and st.ndim == 1):
+        return None  # typing fails: the table's functions take the float64 block
+    if st.layout != "C":
+        return None
     i64 = types.int64
     sig = types.void(i64, st, i64, i64, i64, i64, i64, types.float64)
 

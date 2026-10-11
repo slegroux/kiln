@@ -167,6 +167,18 @@ class Effect:
         publish(block, record + FXP_TYPE, float(self._TYPE))
         publish(block, record + FXP_GEN, float(next(_generations)))
 
+    def _restart(self) -> None:
+        """Clears the memory and publishes a new generation: the next use starts silent.
+
+        Only while the effect is faded out (the kernel skips it): Python clears the
+        memory, then the new generation makes the audio thread reset the state.
+        """
+        from kiln.sound._atomics import publish
+
+        block = _shared.block
+        block[self._memory : self._memory + self._memory_len] = 0.0
+        publish(block, self._record + FXP_GEN, float(next(_generations)))
+
     def _set(self, **values) -> None:
         for name, value in values.items():
             setattr(self, name, value)
@@ -367,7 +379,10 @@ def _set_chain(row: int, effects, current: list) -> list:
     The old chain and the new list are merged in order: an effect that leaves stays in
     the chain, fading out over ``FX_FADE_S``, and one that arrives fades in, so the
     change is smooth (``current``, the old list, is only for the call's symmetry). An
-    effect fading out of another list is taken from it at once. The chain is written
+    effect fading out of another list is taken from it at once; if the audio thread is
+    in the middle of a buffer it may still run it there once more, so in that one
+    buffer it runs in both lists (a moved effect's sound can stutter once). An effect
+    back in a list after it faded out starts silent, with its memory cleared. The chain is written
     through the seqlock (``_shared``), so the kernel always reads a whole chain.
     """
     effects = list(effects)
@@ -391,6 +406,8 @@ def _set_chain(row: int, effects, current: list) -> list:
     now = _shared.block[_shared.H_FRAMES]
     for effect in chain:
         playing = any(effect is e for e in effects)
+        if playing and effect._fading_since is not None and _faded(effect):
+            effect._restart()  # back after fading out: start silent, not on its frozen tail
         if playing:
             effect._fading_since = None
         elif effect._fading_since is None:
@@ -409,16 +426,21 @@ def _drop_fading() -> None:
     import sys
     import time
 
-    for row, chain in list(_rows.items()):
-        kept = [e for e in chain if e._fading_since is None]
-        if len(kept) != len(chain):
-            _write(row, kept)
+    _cut_fading()  # in a function: no reference to the dropped effects survives it
     engine = sys.modules.get("kiln.sound._engine")
     if engine is not None and engine.is_running():
         block = _shared.block
         wait = (_shared.RECLAIM_BUFFERS + 1) * block[_shared.H_BUFFER] / block[_shared.H_SR]
         time.sleep(wait)
     _shared.reclaim_effects()
+
+
+def _cut_fading() -> None:
+    """Rewrites every chain without its fading effects (they are then referenced nowhere)."""
+    for row in list(_rows):
+        chain = _rows[row]
+        if any(e._fading_since is not None for e in chain):
+            _write(row, [e for e in chain if e._fading_since is None])
 
 
 def _faded(effect) -> bool:
@@ -466,6 +488,9 @@ def _write(row: int, chain: list) -> None:
     block = _shared.block
     c = _shared.chain(row)
     version = block[c]
+    # A fence first (republishing the same version), so the writes below cannot become
+    # visible before an earlier publication of this row.
+    publish(block, c, version)
     base = c + 1 + ((int(version) + 1) & 1) * (1 + CHAIN_SLOTS)
     block[base + 1 : base + 1 + CHAIN_SLOTS] = -1.0
     for i, effect in enumerate(chain):
@@ -595,9 +620,23 @@ class Master:
 
 
 def _clear_master() -> None:
-    """Empties ``kiln.master.fx`` when a run ends, as the Sequencer stops there."""
+    """Empties ``kiln.master.fx`` when a run ends, as the Sequencer stops there.
+
+    The effects fade out (a stream may still be playing), then the master row lets
+    them go, so they don't outlive the sketch until the next assignment.
+    """
+    import sys
+    import time
+
     if master._fx:
         master.fx = []
+    if MASTER not in _rows:
+        return
+    engine = sys.modules.get("kiln.sound._engine")
+    if engine is not None and engine.is_running():
+        block = _shared.block
+        time.sleep(FX_FADE_S + 2 * block[_shared.H_BUFFER] / block[_shared.H_SR])
+    _clear_chain(MASTER)
 
 
 master = Master()

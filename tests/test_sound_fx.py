@@ -681,6 +681,74 @@ def test_effects_fading_out_of_a_list_give_their_memory_up_when_it_runs_short(ma
     assert len(second) == count + 2
 
 
+@pytest.mark.parametrize("master_last", [True, False])
+def test_with_a_stream_running_fading_effects_still_give_their_memory_up(
+    master, monkeypatch, master_last
+):
+    """The re-review's probe: 8 master Delays fading out, then more Delays than the free
+    memory holds, while a stream runs (faked: the engine says it runs, and each sleep
+    lets the sample clock move on, as the audio thread would)."""
+    import sys
+    import time
+    import types
+
+    gc.collect()
+    count = _shared.FX_MEM_LEN // _shared.FX_MEMORY[_shared.FX_DELAY] // 2
+    first = [kiln.Delay() for _ in range(count)]
+    master.fx = first[: _shared.MAX_CHAIN]
+    render(0.01)
+    master.fx = []  # fading out
+    keep = None
+    if not master_last:
+        keep = kiln.Synth()
+        keep.fx = [kiln.Drive()]  # a row after the master's
+    del first
+    gc.collect()
+    engine = sys.modules.get("kiln.sound._engine")
+    if engine is None:
+        engine = types.ModuleType("kiln.sound._engine")
+        monkeypatch.setitem(sys.modules, "kiln.sound._engine", engine)
+    monkeypatch.setattr(engine, "is_running", lambda: True, raising=False)
+    real_sleep = time.sleep
+
+    def sleep(seconds):
+        _shared.block[_shared.H_FRAMES] += seconds * _shared.block[_shared.H_SR]
+        real_sleep(seconds)
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    second = [kiln.Delay() for _ in range(count + 2)]
+    monkeypatch.undo()
+    assert len(second) == count + 2
+    del keep
+
+
+def test_an_effect_back_in_its_list_after_fading_out_starts_silent(master):
+    synth = kiln.Synth()
+    synth.release = 0.01
+    echo = kiln.Delay(time=0.5, feedback=0.9, mix=1.0)
+    synth.fx = [echo]
+    synth.note_on(440)
+    render(0.2)
+    synth.note_off()
+    render(0.05)  # the echo line is full of the note
+    synth.fx = []
+    render(0.1)  # faded out: frozen, its tail still in the line
+    synth.fx = [echo]
+    out = render(1.0)
+    assert np.abs(out[latency() :]).max() == 0.0  # no replay of the frozen tail
+
+
+def test_the_master_lets_its_effects_go_when_a_run_ends(master):
+    from kiln import _state
+    from kiln.sound import effects
+
+    reverb = kiln.Reverb()
+    master.fx = [reverb]
+    _state.reset()  # what closing a sketch's window does
+    assert master.fx == [] and _shared.MASTER not in effects._rows
+    assert reverb._owner is None
+
+
 # --- the master limiter ---------------------------------------------------------------
 
 
