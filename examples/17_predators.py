@@ -159,11 +159,11 @@ class Predators(kiln.App):
             full=np.zeros(n),  # seconds left of being too full to hunt
             age=np.full(n, 9.0),  # seconds since birth, for the newborn glimmer
         )
-        # The embers start at the edges of the water, away from the shoal.
+        # The embers start in a ring round the shoal.
         ring = np.linspace(0, 2 * np.pi, N_PREDATORS, endpoint=False)
         self.pop.pos[N_PREY:] = centre + np.column_stack([np.cos(ring), np.sin(ring)]) * (
-            W * 0.42,
-            H * 0.4,
+            W * 0.32,
+            H * 0.3,
         )
         self.tree = agents.Tree(self.pop, BRAIN)
         self.bursts = []  # (x, y, time) where a minnow was eaten
