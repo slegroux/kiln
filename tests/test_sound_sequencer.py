@@ -20,7 +20,7 @@ from kiln.sound import _kernel, _shared, sequencer
 from kiln.sound._events import sample_time
 from kiln.sound._shared import H_FRAMES, V_ACTIVE, V_AGE, V_GATE, V_GEN, VOICE_W
 from kiln.sound.offline import render
-from kiln.sound.sequencer import LOOKAHEAD_S, Sequencer, _freq
+from kiln.sound.sequencer import LOOKAHEAD_S, Sequencer, note_to_freq
 
 SR = 48000
 BUFFER = 256
@@ -267,7 +267,7 @@ def test_chord_notes_start_on_the_same_sample_and_release_together():
     assert [e[1] for e in ons] == [origin] * 3 + [origin + 3 * step] * 2
     assert len({e[1] for e in offs[:3]}) == 1  # released together
     assert offs[0][1] == origin + 1.5 * step  # the tie holds the chord one more step
-    assert {e[2] for e in ons[:3]} == {round(_freq(n), 3) for n in ("A3", "C4", "E4")}
+    assert {e[2] for e in ons[:3]} == {round(note_to_freq(n), 3) for n in ("A3", "C4", "E4")}
     assert {e[2] for e in offs[:3]} == {e[2] for e in ons[:3]}
     render(0.1)
 
@@ -357,7 +357,11 @@ def test_patterns_notes_ties_and_gates():
     render(0.85)  # schedules steps 0 to 7 (0.1 s ahead), not step 8
     seq.stop()
     step = 0.125 * SR
-    a1, a2, c2 = round(_freq("A1"), 3), round(_freq(45), 3), round(_freq("C2"), 3)
+    a1, a2, c2 = (
+        round(note_to_freq("A1"), 3),
+        round(note_to_freq(45), 3),
+        round(note_to_freq("C2"), 3),
+    )
     assert (a1, a2) == (55.0, 110.0)
     assert drum.events == [  # one-shots: hits, no note_off
         ("on", origin, 261.626, 0.8),
@@ -390,12 +394,12 @@ def test_stop_releases_a_tied_note_where_the_music_ends():
 
 
 def test_note_names_and_numbers():
-    assert _freq("A4") == 440.0 and _freq(69) == 440.0
-    assert abs(_freq("C4") - 261.6256) < 1e-3 and _freq("c#4") == _freq("Db4")
-    assert abs(_freq("A-1") - 440.0 / 32) < 1e-9
+    assert note_to_freq("A4") == 440.0 and note_to_freq(69) == 440.0
+    assert abs(note_to_freq("C4") - 261.6256) < 1e-3 and note_to_freq("c#4") == note_to_freq("Db4")
+    assert abs(note_to_freq("A-1") - 440.0 / 32) < 1e-9
     for bad in ("H2", "A", "", True, float("nan"), [60]):
         with pytest.raises(ValueError):
-            _freq(bad)
+            note_to_freq(bad)
 
 
 def test_settings_and_steps_are_validated():

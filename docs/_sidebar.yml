@@ -186,6 +186,7 @@ website:
       - reference/set_sound_volume.qmd
       - reference/get_sound_volume.qmd
       - reference/Sequencer.qmd
+      - reference/sound.note_to_freq.qmd
       section: Sound
     - contents:
       - reference/Kick.qmd
@@ -213,6 +214,10 @@ website:
       - reference/Bitcrush.qmd
       - reference/Instrument.fx.qmd
       - reference/Instrument.pan.qmd
+      - reference/Instrument.bind.qmd
+      - reference/Instrument.unbind.qmd
+      - reference/Effect.bind.qmd
+      - reference/Effect.unbind.qmd
       - reference/Limiter.qmd
       - reference/master-bus.qmd
       section: Effects

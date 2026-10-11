@@ -326,6 +326,7 @@ quartodoc:
         - set_sound_volume
         - get_sound_volume
         - Sequencer
+        - sound.note_to_freq
     - title: Drums
       desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
       contents:
@@ -356,6 +357,10 @@ quartodoc:
         - Bitcrush
         - Instrument.fx
         - Instrument.pan
+        - Instrument.bind
+        - Instrument.unbind
+        - Effect.bind
+        - Effect.unbind
         - Limiter
         - kind: page
           path: master-bus
