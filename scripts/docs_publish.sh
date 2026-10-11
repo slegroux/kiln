@@ -17,7 +17,12 @@
 # reference pages whose content changed are re-rendered. Site-wide inputs
 # (_quarto.yml, _sidebar.yml, the brand .scss, assets/) touch every page's chrome,
 # so a change to one of them, or no rendered site yet, falls back to a full render.
-# Pages with code cells are frozen: a page re-executes only when its own .qmd changed.
+# Pages with code cells are frozen: a page's code runs again only when its .qmd changed
+# (its frozen hash no longer matches); otherwise the frozen output is reused.
+# So a change to kiln itself or to docs/_render.py re-renders nothing on its own: delete
+# _freeze/<page> (or all of _freeze) to re-execute those pages. More than 30
+# stale pages (max_pages), a deleted or renamed page, or a site-wide input also fall back to a full
+# render; --full forces one.
 #
 # The folder is $KILN_DOCS_DIR (default ~/.local/share/kiln-docs) and the
 # server listens on 127.0.0.1:$KILN_DOCS_PORT (default 4040). The server
@@ -32,6 +37,7 @@ root=${0:A:h:h}
 docs="$root/docs"
 site="$docs/_site"
 stamp="$site/.render-stamp"
+max_pages=30
 dest=${KILN_DOCS_DIR:-$HOME/.local/share/kiln-docs}
 port=${KILN_DOCS_PORT:-4040}
 url="http://localhost:$port"
@@ -44,15 +50,22 @@ usage() {
 mode=publish
 dry_run=0
 pages=()
+set_mode() {
+  [[ $mode == publish || $mode == $1 ]] || usage  # one of --render, --full, --page
+  mode=$1
+}
 while (( $# )); do
   case $1 in
-    --render) mode=render ;;
-    --full) mode=full ;;
+    --render) set_mode render ;;
+    --full) set_mode full ;;
     --dry-run) dry_run=1 ;;
     --page)
       (( $# >= 2 )) || usage
-      mode=page
-      pages+=(${2#docs/})
+      set_mode page
+      # Accept docs/x.qmd, ./docs/x.qmd, an absolute path or a docs-relative path.
+      p=$2
+      [[ $p == /* || -f $p ]] && p=${p:A}
+      pages+=(${${p#$docs/}#docs/})
       shift
       ;;
     *) usage ;;
@@ -61,18 +74,19 @@ while (( $# )); do
 done
 (( dry_run )) && [[ $mode != render ]] && usage
 
+# The stamp takes the time the render *started*, so a site-wide edit made while a
+# long render runs is still newer than the stamp next time.
 full_render() {
+  local started
+  started=$(mktemp)
   (cd "$docs" && uv run quartodoc build && KILN_BACKGROUND=1 uv run quarto render)
-  touch "$stamp"
+  touch -r "$started" "$stamp"
+  rm -f "$started"
 }
 
-render_pages() {
-  local page
-  for page in "$@"; do
-    print "rendering $page"
-    (cd "$docs" && KILN_BACKGROUND=1 uv run quarto render "$page")
-  done
-  # A single-page render doesn't copy the project's media; keep _site's copy current.
+# Copies the media and assets into _site, so hand-edited media publish even when
+# no page re-renders (a single-page render doesn't copy them either).
+sync_media() {
   local dir
   for dir in media tutorials/media assets; do
     [[ -d $docs/$dir ]] && rsync -a "$docs/$dir/" "$site/$dir/"
@@ -80,23 +94,48 @@ render_pages() {
   return 0
 }
 
+# Quarto runs a page's code on every single-file render (freezing only covers whole-
+# project renders). A frozen output whose hash (the md5 of the .qmd) matches the source
+# is still valid, so those pages render with --use-freezer and don't execute.
+render_pages() {
+  local page frozen flags
+  for page in "$@"; do
+    frozen="$docs/_freeze/${page%.qmd}/execute-results/html.json"
+    flags=()
+    if [[ -f $frozen ]] && grep -q "\"hash\": \"$(md5 -q "$docs/$page")\"" "$frozen"; then
+      flags=(--use-freezer)
+      print "rendering $page (frozen output)"
+    elif [[ -f $frozen ]]; then
+      print "rendering $page (source changed: running its code)"
+    else
+      print "rendering $page"
+    fi
+    (cd "$docs" && KILN_BACKGROUND=1 uv run quarto render "$page" "${flags[@]}")
+  done
+}
+
 # Runs quartodoc, then gives every file it rewrote with the same content its old
 # timestamp back, so the staleness check below sees only real changes.
 quartodoc_keep_unchanged() {
   local before
   before=$(mktemp -d)
-  [[ -d $docs/reference ]] && cp -Rp "$docs/reference" "$before/"
-  local f
-  for f in _sidebar.yml objects.json; do
-    [[ -f $docs/$f ]] && cp -p "$docs/$f" "$before/$f"
-  done
-  (cd "$docs" && uv run quartodoc build)
-  local new old
-  for new in "$docs"/reference/*(N.) "$docs/_sidebar.yml" "$docs/objects.json"; do
-    old="$before/${new#$docs/}"
-    [[ -f $old ]] && cmp -s "$new" "$old" && touch -r "$old" "$new"
-  done
-  rm -rf "$before"
+  {
+    [[ -d $docs/reference ]] && cp -Rp "$docs/reference" "$before/"
+    local f
+    for f in _sidebar.yml objects.json; do
+      [[ -f $docs/$f ]] && cp -p "$docs/$f" "$before/$f"
+    done
+    (cd "$docs" && uv run quartodoc build)
+    local new old
+    for new in "$docs"/reference/*(N.) "$docs/_sidebar.yml" "$docs/objects.json"; do
+      old="$before/${new#$docs/}"
+      if [[ -f $old ]] && cmp -s "$new" "$old"; then
+        touch -r "$old" "$new"
+      fi
+    done
+  } always {
+    rm -rf "$before"
+  }
 }
 
 # Prints each page whose .qmd or frozen output is newer than its HTML.
@@ -104,7 +143,7 @@ stale_pages() {
   local qmd rel base html frozen
   for qmd in "$docs"/**/*.qmd(N.); do
     rel=${qmd#$docs/}
-    [[ $rel == _site/* || $rel == _freeze/* || $rel == .quarto/* ]] && continue
+    [[ $rel == _site/* || $rel == _freeze/* || $rel == .quarto/* || ${rel:t} == _* ]] && continue
     base=${rel%.qmd}
     html="$site/$base.html"
     frozen="$docs/_freeze/$base/execute-results/html.json"
@@ -114,14 +153,29 @@ stale_pages() {
   done
 }
 
-# True when a site-wide input changed since the last render (or there is none).
-site_wide_changed() {
-  [[ -f $stamp && -f $site/index.html ]] || return 0
+# Prints why a full render is needed (nothing when it isn't): no site yet, a site-wide
+# input newer than the last render, or a page in _site whose source is gone.
+full_render_reason() {
+  if [[ ! -f $stamp || ! -f $site/index.html ]]; then
+    print "no rendered site yet"
+    return
+  fi
   local f
   for f in "$docs/_quarto.yml" "$docs/_sidebar.yml" "$docs"/*.scss(N.) "$docs"/assets/**/*(N.); do
-    [[ $f -nt $stamp ]] && return 0
+    if [[ $f -nt $stamp ]]; then
+      print "${f#$docs/} changed"
+      return
+    fi
   done
-  return 1
+  local html base
+  for html in "$site"/**/*.html(N.); do
+    base=${${html#$site/}%.html}
+    [[ $base == site_libs/* || -f $docs/$base.html ]] && continue  # copied, not rendered
+    if [[ ! -f $docs/$base.qmd ]]; then
+      print "$base.qmd was deleted or renamed"
+      return
+    fi
+  done
 }
 
 case $mode in
@@ -136,37 +190,49 @@ case $mode in
     render_pages "${pages[@]}"
     ;;
   render)
+    reason=$(full_render_reason)
     if (( dry_run )); then
-      if site_wide_changed; then
-        print "full render (no rendered site yet, or a site-wide input changed)"
-      else
-        print "would re-render (reference pages not yet rebuilt by quartodoc are not listed):"
-        stale_pages | sed 's/^/  /'
-      fi
-      exit 0
-    fi
-    if site_wide_changed; then
-      print "Site-wide input changed (or no site yet): full render."
-      full_render
-    else
-      quartodoc_keep_unchanged
-      if site_wide_changed; then
-        print "The reference sidebar changed: full render."
-        (cd "$docs" && KILN_BACKGROUND=1 uv run quarto render)
-        touch "$stamp"
+      if [[ -n $reason ]]; then
+        print "would do a full render: $reason"
       else
         stale=("${(@f)$(stale_pages)}")
         stale=(${stale:#})
-        if (( ${#stale} )); then
-          print "Re-rendering ${#stale} changed page(s)."
-          render_pages "${stale[@]}"
+        if (( ${#stale} > max_pages )); then
+          print "would do a full render: ${#stale} pages changed (more than $max_pages)"
+        elif (( ${#stale} )); then
+          print "would re-render (reference pages quartodoc would rewrite are not listed yet):"
+          print -l -- "  "${^stale}
         else
-          print "Nothing changed since the last render."
+          print "nothing to re-render (reference pages are checked when quartodoc runs)"
         fi
+      fi
+      exit 0
+    fi
+    if [[ -n $reason ]]; then
+      print "Full render: $reason (use --full to force one)."
+      full_render
+    else
+      quartodoc_keep_unchanged
+      reason=$(full_render_reason)
+      stale=("${(@f)$(stale_pages)}")
+      stale=(${stale:#})
+      if [[ -n $reason ]]; then
+        print "Full render: $reason."
+        full_render
+      elif (( ${#stale} > max_pages )); then
+        print "Full render: ${#stale} pages changed (more than $max_pages)."
+        full_render
+      elif (( ${#stale} )); then
+        print "Re-rendering ${#stale} changed page(s)."
+        render_pages "${stale[@]}"
+      else
+        print "Nothing changed since the last render."
       fi
     fi
     ;;
 esac
+
+[[ -d $site ]] && sync_media
 
 if [[ ! -f $site/index.html ]]; then
   print -u2 "No rendered docs in $site; run with --render, or render first."
