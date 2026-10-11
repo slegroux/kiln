@@ -87,6 +87,7 @@ website:
       section: Style types
     - contents:
       - reference/testing.render_frames.qmd
+      - reference/testing.drain_calls.qmd
       - reference/testing.MouseMove.qmd
       - reference/testing.MousePress.qmd
       - reference/testing.MouseRelease.qmd
