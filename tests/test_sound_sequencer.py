@@ -249,8 +249,9 @@ def test_the_beat_clock_follows_the_music():
     origin = sample_time(block)
     seq.start()
     render(2.0)
-    beats = (sample_time(block) - origin) / SR * 150 / 60
-    assert abs(seq.beat - beats) < 1e-9  # offline, the clock is the sample clock
+    heard = sample_time(block) - origin - _shared.limiter_latency()  # the limiter's lookahead
+    beats = heard / SR * 150 / 60
+    assert abs(seq.beat - beats) < 1e-9  # offline, the clock is the sample clock, as heard
     assert seq.bar == int(beats // 4) and abs(seq.phase - beats % 1) < 1e-9
     seq.bpm = 75  # a slower tempo from the next step: the clock keeps counting beats
     render(2.0)
@@ -346,8 +347,9 @@ def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample
     time.sleep(0.2)
     fps = frame / (time.perf_counter() - start)
     # Ring sample t is sample t of the stream clock (both count every frame rendered), so
-    # each onset is compared with the grid the sequencer scheduled, from its first step.
-    origin = seq._map[0][0]
+    # each onset is compared with the grid the sequencer scheduled, from its first step;
+    # the ring holds the output, which the master limiter's lookahead delays.
+    origin = seq._map[0][0] + _shared.limiter_latency()
     onsets = np.array([t for t in onsets if t >= origin - 1])
     n = np.round((onsets - origin) / step)
     error = onsets - origin - n * step

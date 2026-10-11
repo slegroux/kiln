@@ -39,9 +39,13 @@ def active(instrument=None) -> int:
 
 
 def hit(drum, seconds: float, velocity: float = 1.0) -> np.ndarray:
-    """One hit of ``drum`` from the start of a buffer, ``seconds`` long, as float64."""
+    """One hit of ``drum`` from the start of a buffer, ``seconds`` long, as float64.
+
+    The master limiter's lookahead delays the output; the hit is taken from its first sample.
+    """
+    latency = round(kiln.master.limiter.lookahead * SR)
     drum.hit(velocity)
-    return render(seconds)[:, 0].astype(np.float64)
+    return render(seconds + latency / SR)[latency:, 0].astype(np.float64)
 
 
 def analytic(x: np.ndarray) -> np.ndarray:

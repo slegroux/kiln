@@ -26,6 +26,9 @@ BUFFER = 256
 SR = 48000
 block = _shared.block
 voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, VOICE_W)
+# The master limiter's lookahead delays the output by this many samples; the first ones of
+# a render are the end of the one before.
+LATENCY = round(kiln.master.limiter.lookahead * SR)
 
 
 # Real-time capacity is a macOS arm64 target; CI runs on Linux.
@@ -225,7 +228,7 @@ def test_timed_events_start_on_their_exact_sample():
     start = sample_time(block)
     for synth, offset in zip(synths, offsets, strict=True):
         synth._note_on_at(start + offset, 220.0, 1.0)
-    audio = render(1200 / SR)[:, 0]
+    audio = render(1200 / SR)[LATENCY:, 0]
     assert [onset(synth) for synth in synths] == [[start + offset] for offset in offsets]
     assert audio[0] != 0.0 and np.flatnonzero(audio)[0] == 0
 
@@ -233,7 +236,7 @@ def test_timed_events_start_on_their_exact_sample():
 def test_the_first_timed_note_is_heard_on_its_sample():
     synth = kiln.Synth()
     synth._note_on_at(sample_time(block) + 100, 220.0, 1.0)
-    audio = render(600 / SR)[:, 0]
+    audio = render(600 / SR)[LATENCY:, 0]
     assert np.flatnonzero(audio)[0] == 100
 
 
@@ -437,20 +440,22 @@ def test_the_drain_stays_cheap_in_the_worst_case():
     assert min(times) < 0.1 * BUFFER / SR, times
 
 
-def kernel_cpu(buffers: int) -> np.ndarray:
+def kernel_cpu(buffers: int, state: np.ndarray | None = None) -> np.ndarray:
     """CPU time of this thread for each of ``buffers`` kernel buffers, seconds.
 
     ``time.thread_time`` leaves out the time the machine spends on other work.
+    ``state`` is the block to render (default: the shared one; a copy leaves it alone).
     """
     from kiln.sound._kernel import mix
 
+    state = block if state is None else state
     out = np.zeros(BUFFER * 2, np.float32)
     silence = np.zeros(0, np.float32)
     times = []
     for _ in range(buffers):
-        now = block[_shared.H_FRAMES] / SR
+        now = state[_shared.H_FRAMES] / SR
         t = time.thread_time()
-        mix(block, out, silence, BUFFER, now, now)
+        mix(state, out, silence, BUFFER, now, now)
         times.append(time.thread_time() - t)
     return np.array(times)
 
@@ -472,26 +477,24 @@ def hold(count: int, per_synth: int = 4) -> list:
 def test_a_demo_load_of_12_voices_leaves_the_audio_thread_half_its_time():
     """About a demo's worth of voices (kick, hats, bass, a 4-note chord): 12 sounding.
 
-    The fastest buffer of 60, in CPU time, is at most half a buffer. On a quiet machine a
-    failure is a real defect (the voice is too costly); overloaded, it is inconclusive.
+    The fastest buffer, in CPU time, is at most half a buffer: the lowest of 5 rounds of
+    12 buffers made on a fast core (``_overload.capacity_gate``), re-measured up to 3
+    times. On a quiet machine a failure is a real defect (the voice is too costly).
     """
-    from _overload import inconclusive_if_overloaded, load
+    from _overload import capacity_gate, load
 
     synths = hold(12)
     kernel_cpu(8)  # every voice past its first buffer
     assert int(voices[:, V_ACTIVE].sum()) == 12
-    times = kernel_cpu(60)
-    fastest, share = float(times.min()), float(times.min()) / (BUFFER / SR)
+    buffer = BUFFER / SR
+    fastest = capacity_gate(lambda: float(kernel_cpu(12).min()), 0.5 * buffer, "12 voices")
     average, cores = load()
     print(
-        f"\n12 voices: kernel CPU per buffer fastest {fastest * 1e3:.2f} ms ({share:.0%}),"
-        f" median {np.median(times) * 1e3:.2f} ms; load {average:.1f} on {cores} cores"
+        f"\n12 voices: kernel CPU per buffer fastest {fastest * 1e3:.2f} ms"
+        f" ({fastest / buffer:.0%}); load {average:.1f} on {cores} cores"
     )
     for synth in synths:
         synth.note_off()
-    if share > 0.5:
-        inconclusive_if_overloaded(f"12 voices took {share:.0%} of a buffer")
-    assert share <= 0.5
 
 
 @MACOS_ONLY
@@ -502,32 +505,39 @@ def test_the_voice_budget_fits_half_the_audio_threads_time():
 
     One voice's cost is the slope of the kernel's fastest buffer over 0, 8 and 16 held
     voices, so the gate ties the measurement to the constant that would have to change.
+    The three counts are measured in the same round, interleaved, on copies of one block
+    (16 voices sounding, with 8 or all of them switched off), and rounds made on a slow
+    core are left out (``_overload.capacity_gate``).
     """
-    from _overload import inconclusive_if_overloaded, load
+    from _overload import capacity_gate, load
 
     from kiln.sound._kernel import SOUNDING_MAX
 
-    counts, costs = [], []
+    synths = hold(16, per_synth=8)
+    kernel_cpu(8)
+    assert int(voices[:, V_ACTIVE].sum()) == 16
+    states = []
     for count in (0, 8, 16):
-        synths = hold(count, per_synth=8)
-        kernel_cpu(8)
-        assert int(voices[:, V_ACTIVE].sum()) == count
-        counts.append(count)
-        costs.append(float(kernel_cpu(40).min()))
-        for synth in synths:
-            synth.note_off()
-        del synths
-        render(0.6)  # released and silent: the next count starts from none
-    per_voice = float(np.polyfit(counts, costs, 1)[0])
-    budget = SOUNDING_MAX * per_voice / (BUFFER / SR)
+        state = block.copy()
+        rows = state[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, VOICE_W)
+        active = np.flatnonzero(rows[:, V_ACTIVE] != 0.0)
+        rows[active[count:], V_ACTIVE] = 0.0
+        states.append(state)
+
+    def per_voice() -> float:
+        costs = [float(kernel_cpu(4, state).min()) for state in states]
+        return float(np.polyfit((0, 8, 16), costs, 1)[0])
+
+    limit = 0.5 * (BUFFER / SR) / SOUNDING_MAX
+    cost = capacity_gate(per_voice, limit, "one voice's cost per buffer")
     average, cores = load()
     print(
-        f"\none voice: {per_voice * 1e3:.3f} ms of CPU per buffer; SOUNDING_MAX = {SOUNDING_MAX}"
-        f" voices take {budget:.0%} of a buffer; load {average:.1f} on {cores} cores"
+        f"\none voice: {cost * 1e3:.3f} ms of CPU per buffer; SOUNDING_MAX = {SOUNDING_MAX}"
+        f" voices take {SOUNDING_MAX * cost / (BUFFER / SR):.0%} of a buffer; load"
+        f" {average:.1f} on {cores} cores"
     )
-    if budget > 0.5:
-        inconclusive_if_overloaded(f"SOUNDING_MAX voices took {budget:.0%} of a buffer")
-    assert budget <= 0.5
+    for synth in synths:
+        synth.note_off()
 
 
 def test_a_waiting_instruments_later_events_never_split_the_buffer():
@@ -576,7 +586,7 @@ def test_a_timed_event_already_past_fires_at_the_next_buffer():
     render(0.01)
     synth._note_on_at(1.0, 220.0, 1.0)  # long past
     audio = one_buffer()
-    assert audio[0] != 0.0
+    assert audio[LATENCY] != 0.0
     synth._note_off_at(sample_time(block) + 50, 220.0)
     one_buffer()
     assert held(synth) == []

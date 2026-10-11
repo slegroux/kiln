@@ -22,7 +22,21 @@ kernel:
     | analysis ring | [2, RING_LEN]      | audio      | output and input, latest samples     |
     | control log   | [CTRL_LOG_LEN, 4]  | audio      | when the audio thread saw a control  |
     | schedule      | [SCHED_CAP, 6]     | audio      | events waiting for their sample time |
-    | scratch       | [MAX_FRAMES]       | audio      | the mix bus of the current buffer    |
+    | scratch       | [MAX_FRAMES]       | audio      | the voice being rendered (mono)      |
+    | effect params | [FX_SLOTS, 24]     | Python     | one record per Effect (FXP_*)        |
+    | effect state  | [FX_SLOTS, 128]    | audio      | glided params, filters (FXS_*)       |
+    | chains        | [MAX_INSTR+1, 35]  | Python     | each bus's effects, a seqlock        |
+    | chain copy    | [CHAIN_SLOTS]      | audio      | the chain being run, read whole      |
+    | bus state     | [MAX_INSTR+1, 4]   | audio      | used, owner, glided pan (B_*)        |
+    | buses         | [MAX_INSTR+4, MAX_FRAMES] | audio | instruments (mono), work L/R, master L/R |
+    | limiter       | [LIM_W]            | both       | settings (Python), state (audio)     |
+    | limiter memory| [5, LIM_LEN]       | audio      | lookahead delay L/R, min deque, box  |
+    | functions     | [FN_SLOTS]         | Python     | addresses the kernel calls (FN_*)    |
+    | effect memory | [FX_MEM_LEN]       | audio      | delay lines and reverb tanks         |
+
+Owner: the regions from "effect params" on are item 11's (effects, the stereo
+buses and the master limiter: ``dsp.fx``, ``effects`` and the bus section of
+``_kernel.mix``). "Written by" says which thread writes each.
 
 Voice records (``VOICE_W`` = 128 slots):
 
@@ -104,7 +118,71 @@ schedule is full, the queue stops at the next future event until rows free up.
 ``H_FRAMES`` is the sample clock: frames rendered, ever. The kernel publishes it
 after a fence at the end of each buffer; ``_events.sample_time`` reads it.
 
-The analysis ring keeps the mix (clipped, before the device gain) in row 0 and
+Buses and effects
+-----------------
+
+Each voice renders into scratch and is added to its instrument's mono bus
+(``_kernel``). Per chunk, each instrument bus is panned to stereo (equal power,
+unity at the centre: ``sqrt(2) cos`` and ``sqrt(2) sin`` of ``(pan + 1) pi / 4``),
+run through its effect chain in the work buses and added to the master bus. The
+master runs its own chain, then the always-on lookahead limiter
+(``dsp.fx.limiter``), then goes to the output.
+
+Effect param records (``FXP_W`` = 24 slots), written by Python (``effects``):
+
+    [type gen memory memory_len | 4..7 unused | FX_PARAMS targets from FXP_PARAM]
+
+- ``type``: one of ``FX_*``; ``FX_NONE`` marks a free slot, which is skipped.
+- ``gen``: a number Python never reuses, published last (after a fence). On a
+  new ``gen`` the audio thread clears the effect's state and memory and starts
+  its glides at the targets, so a reused slot never sounds like the old effect.
+- ``memory``, ``memory_len``: the effect's lines in the effect memory region, from
+  Python's first-fit allocator (``alloc_effect``).
+- the targets: what the attributes write; per type, the ``DL_*``, ``RV_*``, ...
+  index tables below.
+
+Effect state records (``FXS_W`` = 128 slots), audio: ``[gen seen | glided params
+from FXS_CUR | this chunk's end values from FXS_END | private state from FXS_PRIV]``.
+
+Chain rows (``CHAIN_W`` = 35 slots), one per instrument slot plus the master's
+(row ``MASTER``), written by Python: ``[version | count, CHAIN_SLOTS effect slots |
+count, CHAIN_SLOTS effect slots]``, a seqlock. The version only grows; half
+``version & 1`` is the published chain. Python fills the other half, then publishes
+``version + 1`` after a fence. The kernel (``_kernel._chain``) reads the version,
+fences, copies the count and the slots into its chain scratch row, fences, and
+reads the version again: a different version means Python wrote twice meanwhile
+(into the half being copied), so it copies again, at most ``CHAIN_RETRIES`` times
+(then the bus runs dry for one chunk). An empty or invalid entry is -1, skipped.
+A chain holds the instrument's fx list plus the effects still fading out of it:
+Python merges the old list and the new one in order, and each effect's presence
+(``FXP_PRESENCE``) fades it in or out over ``FX_FADE_S``, so changing effects never
+clicks.
+
+Bus state rows (``BUS_W`` = 4), audio: ``[used, gen seen, glided pan]``.
+
+Limiter record (``LIM_W`` = 16): ceiling (dBFS), release and lookahead (seconds)
+are written by Python; the rest (``LIM_C`` on) is the audio thread's.
+
+The function table (``FN_SLOTS`` float64 slots, each the address of a compiled C
+function, exact in float64) is written by Python once, when ``_fntable`` is imported,
+before any buffer is rendered. ``mix`` calls through it with ``_fntable.call``
+(``inttoptr`` and a call), so each function compiles and caches in its own module
+instead of inside ``mix`` (the effects kept ``mix``'s cold compile 10 s longer). The
+address is read at run time, never baked into ``mix``, so ``mix`` caches too. Every
+entry has one C signature, ``void(double* block, int64 length, int64 a, int64 b,
+int64 left, int64 right, int64 n, double sample_rate)``:
+
+- ``FN_LIMITER`` (0): ``fxc.limiter`` with ``(block, ., LIM_OFF, LIM_MEM_OFF, master L, R, ...)``;
+  0 in the table falls back to a hard clip at the ceiling.
+- ``FX_*`` (1 to 7): each effect (``fxc.<name>``), ``(block, ., param record, state record,
+  bus L, R, ...)``, installed when the first effect of its type is created.
+- ``FN_USER`` + j (16 to 31): reserved for item 4's ``@kiln.voice`` kinds
+  (``KIND_USER + j``), so a new voice is compiled on its own and swapped in by writing
+  its address, with no recompile of ``mix``. Its arguments are for item 4 to define
+  within the same C signature (for example the voice row and the scratch offset).
+
+The analysis ring keeps the output (after the limiter, before the device gain;
+the mid ``(L + R) / 2``) in row 0 and
 the first input channel in row 1. ``H_RING_POS`` counts every sample ever
 written; sample ``t`` sits at column ``t % RING_LEN``, and the counter is
 written after the samples.
@@ -209,6 +287,92 @@ CTRL_LOG_W = 4
 # The largest buffer the kernel mixes in one pass; longer buffers are mixed in chunks.
 MAX_FRAMES = 4096
 
+# Effects (item 11): slots, chains, buses, the master limiter, effect memory.
+FX_SLOTS = 64  # effects alive at once
+FX_PARAMS = 16
+FXP_W = 24
+FXP_TYPE = 0
+FXP_GEN = 1
+FXP_MEM = 2
+FXP_MEM_LEN = 3
+FXP_PRESENCE = 4  # 1 while the effect is in a chain, 0 to fade it out (Python's target)
+FXP_PARAM = 8
+FXS_W = 128
+FXS_GEN = 0
+FXS_CUR = 1
+FXS_END = FXS_CUR + FX_PARAMS
+FXS_PRIV = FXS_END + FX_PARAMS
+FXS_PRESENCE = FXS_W - 1  # the presence ramp (0 to 1, linear over FX_FADE_S), audio-owned
+FX_FADE_S = 0.02  # an effect fades in or out over this long when its chain changes
+FX_NONE = 0
+FX_DELAY = 1
+FX_REVERB = 2
+FX_CHORUS = 3
+FX_FLANGER = 4
+FX_PHASER = 5
+FX_DRIVE = 6
+FX_BITCRUSH = 7
+# Param indices, per type (from FXP_PARAM; FXS_CUR and FXS_END use the same order).
+DL_TIME, DL_FEEDBACK, DL_TONE, DL_PING_PONG, DL_MIX = 0, 1, 2, 3, 4
+RV_SIZE, RV_DECAY, RV_DAMPING, RV_MIX = 0, 1, 2, 3
+CH_RATE, CH_DEPTH, CH_MIX = 0, 1, 2
+FL_RATE, FL_DEPTH, FL_FEEDBACK, FL_MIX = 0, 1, 2, 3
+PH_RATE, PH_DEPTH, PH_FEEDBACK, PH_MIX = 0, 1, 2, 3
+DR_DRIVE, DR_MIX = 0, 1
+BC_BITS, BC_RATE, BC_MIX = 0, 1, 2
+# Effect memory per type, in float64 slots.
+DELAY_LINE = 2**17  # per channel: 2.7 s at 48 kHz
+REVERB_LINES = (512, 512, 2048, 1024, 4096, 16384, 8192, 16384, 4096, 16384, 16384, 16384)
+REVERB_MEMORY = sum(REVERB_LINES)  # Dattorro's plate up to 96 kHz
+CHORUS_LINE = 2048
+FLANGER_LINE = 2048
+FX_MEMORY = {
+    FX_DELAY: 2 * DELAY_LINE,
+    FX_REVERB: REVERB_MEMORY,
+    FX_CHORUS: CHORUS_LINE,
+    FX_FLANGER: 2 * FLANGER_LINE,
+    FX_PHASER: 0,
+    FX_DRIVE: 0,
+    FX_BITCRUSH: 0,
+}
+FX_MEM_LEN = 2**22  # 32 MB: about 16 delays, or 40 reverbs
+MAX_CHAIN = 8  # effects in one fx list
+CHAIN_SLOTS = 16  # entries in a chain row: an fx list plus the effects still fading out of it
+CHAIN_W = 1 + 2 * (1 + CHAIN_SLOTS)  # [version | count, slots | count, slots]
+CHAIN_RETRIES = 4  # the kernel's attempts at a consistent read of a chain
+CHAIN_ROWS = MAX_INSTR + 1
+MASTER = MAX_INSTR  # the master bus's chain row
+BUS_W = 4
+B_USED = 0
+B_GEN = 1
+B_PAN = 2
+# The master limiter: settings written by Python, then the audio thread's state.
+LIM_W = 16
+LIM_CEILING = 0  # dBFS
+LIM_RELEASE = 1  # seconds
+LIM_LOOKAHEAD = 2  # seconds (also the latency it adds)
+LIM_C = 4  # glided ceiling, linear
+LIM_N = 5  # lookahead in samples + 1 (0: not started)
+LIM_T = 6  # samples processed
+LIM_HEAD = 7  # sliding-minimum deque
+LIM_TAIL = 8
+LIM_GAIN = 9  # release-smoothed gain
+LIM_REDUCTION = 10  # the lowest gain since Python last read it (metering)
+LIM_AVERAGE = 11  # the slow average gain the release returns to (program-dependent)
+LIM_OVER = 12  # samples the lookahead and hold window has needed reduction, in a row
+LIM_LEN = 8192  # lookahead plus hold, up to 192 kHz
+LIM_MAX_S = 0.005
+LIMITER_CEILING_DB = -1.0
+LIMITER_RELEASE_S = 0.1
+LIMITER_LOOKAHEAD_S = 0.002
+
+# The function table: addresses of compiled functions the kernel calls through a pointer
+# (``_fntable``), so they compile and cache on their own instead of inside ``mix``.
+FN_SLOTS = 32
+FN_LIMITER = 0  # the master limiter
+# 1 .. 7: the effects, at their FX_* type
+FN_USER = 16  # 16 .. 31: reserved for item 4's user voices (KIND_USER + j at FN_USER + j)
+
 VOICE_OFF = HEADER_LEN
 PARAM_OFF = VOICE_OFF + MAX_VOICES * VOICE_W
 EVENT_OFF = PARAM_OFF + MAX_INSTR * PARAM_W
@@ -216,7 +380,21 @@ RING_OFF = EVENT_OFF + EVENT_CAP * EVENT_W
 CTRL_LOG_OFF = RING_OFF + 2 * RING_LEN
 SCHED_OFF = CTRL_LOG_OFF + CTRL_LOG_LEN * CTRL_LOG_W
 SCRATCH_OFF = SCHED_OFF + SCHED_CAP * SCHED_W
-BLOCK_LEN = SCRATCH_OFF + MAX_FRAMES
+FXP_OFF = SCRATCH_OFF + MAX_FRAMES
+FXS_OFF = FXP_OFF + FX_SLOTS * FXP_W
+CHAIN_OFF = FXS_OFF + FX_SLOTS * FXS_W
+CHAIN_COPY_OFF = CHAIN_OFF + CHAIN_ROWS * CHAIN_W  # [CHAIN_SLOTS]: the kernel's copy of a chain
+BUS_OFF = CHAIN_COPY_OFF + CHAIN_SLOTS
+BUSES_OFF = BUS_OFF + CHAIN_ROWS * BUS_W  # MAX_INSTR mono instrument buses
+WORK_L = BUSES_OFF + MAX_INSTR * MAX_FRAMES
+WORK_R = WORK_L + MAX_FRAMES
+MASTER_L = WORK_R + MAX_FRAMES
+MASTER_R = MASTER_L + MAX_FRAMES
+LIM_OFF = MASTER_R + MAX_FRAMES
+LIM_MEM_OFF = LIM_OFF + LIM_W
+FN_OFF = LIM_MEM_OFF + 5 * LIM_LEN
+FX_MEM_OFF = FN_OFF + FN_SLOTS
+BLOCK_LEN = FX_MEM_OFF + FX_MEM_LEN
 
 # Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
 KIND_SAW = 0
@@ -316,14 +494,26 @@ STALE_MESSAGE = (
     "(or the same files under NUMBA_CACHE_DIR, if you set it)"
 )
 
-block = np.zeros(BLOCK_LEN, dtype=np.float64)
+# Every page is touched now, at import, so the audio thread never takes a page fault on
+# first use (36 MB; effect memory is the bulk of it).
+block = np.empty(BLOCK_LEN, dtype=np.float64)
+block.fill(0.0)
 block[H_SR] = DEFAULT_SAMPLE_RATE
 block[H_BUFFER] = DEFAULT_BUFFER_SIZE
 block[H_OUT_CH] = DEFAULT_OUTPUT_CHANNELS
 block[H_OUT_GAIN] = 1.0
 block[H_LAYOUT] = LAYOUT_ID
+block[LIM_OFF + LIM_CEILING] = LIMITER_CEILING_DB
+block[LIM_OFF + LIM_RELEASE] = LIMITER_RELEASE_S
+block[LIM_OFF + LIM_LOOKAHEAD] = LIMITER_LOOKAHEAD_S
+block[LIM_OFF + LIM_REDUCTION] = 1.0
 
 _free_slots = list(range(MAX_INSTR))  # first in, first out: a slot is reused as late as possible
+_free_effects = list(range(FX_SLOTS))
+_free_memory = [(0, FX_MEM_LEN)]  # (offset, length) in the effect memory, sorted, merged
+# Effects dropped but not yet reusable: (slot, offset, memory, H_FRAMES when dropped).
+_pending_effects: list = []
+RECLAIM_BUFFERS = 2  # a dropped effect's slot and memory wait this many buffers
 
 EXTRA_MESSAGE = (
     'Kiln sound needs the optional "sound" extra: pip install "kiln-gl[sound]" '
@@ -387,3 +577,78 @@ def free_slot(slot: int) -> None:
     block[param(slot, P_ACTIVE)] = 0.0
     publish()
     _free_slots.append(slot)
+
+
+def limiter_latency() -> int:
+    """Samples the master limiter delays the output by: its lookahead (``dsp.fx.limiter``)."""
+    lookahead = min(max(float(block[LIM_OFF + LIM_LOOKAHEAD]), 0.0), LIM_MAX_S)
+    return min(int(round(lookahead * block[H_SR])), LIM_LEN - 2)
+
+
+def chain(row: int) -> int:
+    """Returns the block offset of chain row ``row`` (an instrument slot, or ``MASTER``)."""
+    return CHAIN_OFF + row * CHAIN_W
+
+
+def alloc_effect(memory: int) -> tuple[int, int]:
+    """Takes a free effect slot and ``memory`` slots of effect memory (first fit).
+
+    Dropped effects come back first (``reclaim_effects``). Returns:
+        (slot, block offset of the memory).
+
+    Raises:
+        RuntimeError: Every effect slot, or the effect memory, is in use.
+    """
+    reclaim_effects()
+    if not _free_effects:
+        raise RuntimeError(f"too many effects: Kiln runs at most {FX_SLOTS} at once")
+    for i, (offset, length) in enumerate(_free_memory):
+        if length >= memory:
+            if length == memory:
+                del _free_memory[i]
+            else:
+                _free_memory[i] = (offset + memory, length - memory)
+            return _free_effects.pop(0), FX_MEM_OFF + offset
+    raise RuntimeError("out of effect memory: drop some effects (delays and reverbs take the most)")
+
+
+def release_effect(slot: int, offset: int, memory: int) -> None:
+    """Queues a dropped effect's slot and memory for reuse. Safe in ``__del__``.
+
+    It only appends to a list: the garbage collector may call it in the middle of
+    an allocation. The audio thread may still be in the buffer that used the effect,
+    so ``reclaim_effects`` frees it ``RECLAIM_BUFFERS`` buffers later.
+    """
+    _pending_effects.append((slot, offset, memory, block[H_FRAMES]))
+
+
+def reclaim_effects() -> None:
+    """Frees the dropped effects the audio thread is done with (all, when no stream runs)."""
+    import sys
+
+    engine = sys.modules.get("kiln.sound._engine")
+    running = engine is not None and engine.is_running()
+    wait = RECLAIM_BUFFERS * block[H_BUFFER]
+    for _ in range(len(_pending_effects)):  # appends during the loop wait for the next call
+        slot, offset, memory, dropped = _pending_effects[0]
+        if running and block[H_FRAMES] - dropped < wait:
+            break
+        _pending_effects.pop(0)
+        _free_effect(slot, offset, memory)
+
+
+def _free_effect(slot: int, offset: int, memory: int) -> None:
+    """Marks effect ``slot`` free (the kernel skips it) and gives its memory back."""
+    block[FXP_OFF + slot * FXP_W + FXP_TYPE] = FX_NONE
+    _free_effects.append(slot)
+    if memory:
+        _free_memory.append((offset - FX_MEM_OFF, memory))
+        _free_memory.sort()
+        merged = [_free_memory[0]]
+        for start, length in _free_memory[1:]:
+            last_start, last_length = merged[-1]
+            if last_start + last_length == start:
+                merged[-1] = (last_start, last_length + length)
+            else:
+                merged.append((start, length))
+        _free_memory[:] = merged

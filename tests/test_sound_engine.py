@@ -154,7 +154,7 @@ def test_freq_above_nyquist_is_clamped_to_it():
     assert _shared.block[voice + V_GATE] == 0.0
 
 
-def test_the_final_clip_turns_nan_into_silence():
+def test_a_nan_voice_turns_into_silence():
     synth = kiln.Synth()
     synth.note_on(220)
     render(0.05)
@@ -163,7 +163,9 @@ def test_the_final_clip_turns_nan_into_silence():
     state[voice_of(synth) + V_VELOCITY] = math.nan
     out = np.ones(512, dtype=np.float32)
     assert mix(state, out, np.zeros(0, dtype=np.float32), 256, 0.0, 0.0)
-    assert not out.any()  # silence, not NaN
+    # Silence, not NaN, once the limiter's lookahead has let out the last good samples.
+    latency = round(kiln.master.limiter.lookahead * 48000)
+    assert np.all(np.isfinite(out)) and not out[2 * latency :].any()
     ring = state[RING_OFF : RING_OFF + RING_LEN]
     assert np.all(np.isfinite(ring))
 

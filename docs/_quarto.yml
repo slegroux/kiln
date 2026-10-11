@@ -74,6 +74,8 @@ website:
             href: tutorials/sequencer.qmd
           - text: Drums
             href: tutorials/drums.qmd
+          - text: Effects
+            href: tutorials/effects.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Coming from oF
@@ -333,3 +335,25 @@ quartodoc:
         - get_spectrum
         - get_level
         - get_waveform
+    - title: Effects
+      desc: Effects for one instrument or the master bus, and the master limiter.
+      contents:
+        - Effect
+        - Delay
+        - Reverb
+        - Chorus
+        - Flanger
+        - Phaser
+        - Drive
+        - Bitcrush
+        - Instrument.fx
+        - Instrument.pan
+        - Limiter
+        - kind: page
+          path: master-bus
+          summary:
+            name: kiln.master
+            desc: The master bus (one page, since `master` and `Master` would share a file name on macOS).
+          contents:
+            - Master
+            - master

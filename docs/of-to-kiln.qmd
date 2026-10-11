@@ -506,6 +506,19 @@ These have no oF counterpart.
 | none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another. |
 | none | `kiln.Sequencer.start` | Plays from step 0; `stop()` stops scheduling. |
 | none | `kiln.Sequencer.beat` | Beats since `start()`, as heard (output latency taken off); `bar` and `phase` too, for visuals. |
+| none | `kiln.Instrument.pan` | Stereo position, -1 to 1, equal power; it glides like every control. |
+| none | `kiln.Instrument.fx` | The instrument's effects, a list processed in order; `kiln.master.fx` processes everything. |
+| none | `kiln.Effect` | The base class of the effects; every effect has `mix`, and its attributes glide. |
+| none | `kiln.Delay` | Stereo or ping-pong echo, with feedback and tone (STK's DelayL and Echo). |
+| none | `kiln.Reverb` | Dattorro's plate reverb: size, decay (RT60), damping. |
+| none | `kiln.Chorus` | The Juno-60's bucket-brigade chorus. |
+| none | `kiln.Flanger` | A short swept delay with feedback. |
+| none | `kiln.Phaser` | Four swept all-passes with feedback. |
+| none | `kiln.Drive` | Oversampled, anti-aliased `tanh` saturation. |
+| none | `kiln.Bitcrush` | Fewer bits and a lower sample rate. |
+| none | `kiln.master` | The master bus: `kiln.master.fx` and `kiln.master.limiter`. |
+| none | `kiln.Master` | The class of `kiln.master`. |
+| none | `kiln.Limiter` | The always-on lookahead brickwall limiter on the output (`kiln.master.limiter`). |
 
 ## Behaviour differences
 
@@ -880,6 +893,14 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 - **Choices are names.** Controls that pick an option, such as `synth.filter_type`
   or `synth.osc1_wave`, take and return a name (`"ladder"`, `"saw"`) and only a name,
   not a number: names read better than STK's numbered control changes.
+- **Effects are objects in lists.** oF leaves effects to addons; in Kiln an effect is
+  an object with gliding attributes, put in `synth.fx` (that instrument only) or
+  `kiln.master.fx` (everything). Assigning a new list crossfades: effects that
+  leave fade out and new ones fade in over 20 ms, so changing effects while playing
+  never clicks.
+- **Stereo, and an always-on limiter.** Instruments are panned with equal power
+  (`pan`, unity in the centre). The output goes through a lookahead brickwall limiter
+  at -1 dBFS instead of clipping, which delays the sound by its lookahead (2 ms).
 
 ### Not yet implemented
 

@@ -273,17 +273,18 @@ def wait(seconds: float) -> None:
 
 
 @contextmanager
-def record(view: str = "waveform"):
+def record(view: str = "waveform", stereo: bool = False):
     """Records the sound made inside the ``with`` block and shows a player and a picture.
 
-    ``view`` is ``"waveform"`` or ``"spectrogram"``.
+    ``view`` is ``"waveform"`` or ``"spectrogram"``. ``stereo`` keeps left and right (for
+    clips where the stereo is the point; the waveform then shows both, left on top).
     """
     _sound["clip"] = []
     try:
         yield
     finally:
         clip, _sound["clip"] = _sound["clip"], None
-    _show_sound(np.concatenate(clip) if clip else np.zeros((0, 1), np.float32), view)
+    _show_sound(np.concatenate(clip) if clip else np.zeros((0, 1), np.float32), view, stereo)
 
 
 def record_app(app, frames: int = 240, fps: int = 60, events=(), view: str = "waveform"):
@@ -292,17 +293,29 @@ def record_app(app, frames: int = 240, fps: int = 60, events=(), view: str = "wa
         render_frames(app, frames=frames, events=events, on_frame=lambda _: wait(1 / fps))
 
 
-def _show_sound(audio: np.ndarray, view: str) -> None:
+def _show_sound(audio: np.ndarray, view: str, stereo: bool = False) -> None:
     from kiln.sound import _shared
 
     rate = int(_shared.block[_shared.H_SR])
     mono = audio[:, 0] if audio.ndim == 2 else audio
-    mono = mono * _listening_gain(mono)
+    pair = audio[:, :2] if stereo and audio.ndim == 2 and audio.shape[1] >= 2 else None
+    gain = _listening_gain(mono if pair is None else pair.reshape(-1))
+    mono = mono * gain
     _sound["count"] += 1
     name = f"{_sound['page']}-{_sound['count']}"
     _SOUND_MEDIA.mkdir(exist_ok=True)
-    audio_file = _write_audio(_SOUND_MEDIA / name, np.clip(mono, -1, 1), rate)
-    picture = _spectrogram(mono, rate) if view == "spectrogram" else _waveform(mono)
+    sound = mono if pair is None else pair * gain
+    audio_file = _write_audio(_SOUND_MEDIA / name, np.clip(sound, -1, 1), rate)
+    if view == "spectrogram":
+        picture = _spectrogram(mono if pair is None else pair.mean(axis=1) * gain, rate)
+    elif pair is None:
+        picture = _waveform(mono)
+    else:  # left above right
+        top = _waveform(pair[:, 0] * gain, height=120)
+        bottom = _waveform(pair[:, 1] * gain, height=120)
+        picture = PILImage.new("RGB", (top.width, top.height + bottom.height))
+        picture.paste(top, (0, 0))
+        picture.paste(bottom, (0, top.height))
     # A two-colour gradient needs few colours; octree keeps the PNG about 5x smaller.
     picture = picture.quantize(64, method=PILImage.Quantize.FASTOCTREE)
     picture.save(_SOUND_MEDIA / f"{name}.png", optimize=True)
@@ -329,7 +342,7 @@ def _listening_gain(mono: np.ndarray) -> float:
 
 
 def _write_audio(stem: Path, mono: np.ndarray, rate: int, kbps: int = AUDIO_KBPS) -> str:
-    """Writes ``stem.mp3`` (mono, ``kbps`` constant), or ``stem.flac`` without MP3 support.
+    """Writes ``stem.mp3`` (mono, or stereo from (n, 2); ``kbps`` constant), else ``stem.flac``.
 
     Returns the file's name.
     """
