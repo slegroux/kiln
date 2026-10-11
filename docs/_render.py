@@ -178,12 +178,15 @@ def show_video(
     fps: int | None = None,
     events=(),
     width: int | None = None,
+    skip: int = 0,
 ) -> None:
     """Renders ``frames`` frames of an App and displays them as a looping MP4.
 
     ``frames`` and ``fps`` default to 60 at 30 fps, or to ``compact_video``'s settings.
     The clock is pinned to the playback speed: frame n starts at n / fps seconds (see
     ``pinned_clock``). ``width`` scales the video down to that many pixels across.
+    ``skip`` runs that many frames first and leaves them out, so the video can start once
+    a piece has built up; ``events`` count frames from the start of that run.
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame (the
     middle one), written to ``media/`` next to the page when the page called
     ``compact_video``, and embedded in the page otherwise or if the file can't be written.
@@ -191,9 +194,17 @@ def show_video(
     frames = _video["frames"] if frames is None else frames
     fps = _video["fps"] if fps is None else fps
     pixels: list[np.ndarray] = []
+
+    def keep(frame: np.ndarray) -> None:
+        nonlocal skip
+        if skip > 0:
+            skip -= 1
+        else:
+            pixels.append(frame)
+
     with pinned_clock(fps):
         render_frames(
-            _as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append, events=events
+            _as_app(app_or_draw_fn), frames=skip + frames, size=size, on_frame=keep, events=events
         )
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels]
     if width is not None and width < images[0].width:
