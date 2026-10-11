@@ -1,0 +1,317 @@
+---
+title: "Coming from p5.js"
+subtitle: "Why you might move a sketch to Python, and how to bring your p5.js habits to Kiln"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, ".")
+from _render import show
+```
+
+If you have written a p5.js sketch, most of a Kiln sketch will look familiar: a `setup`, a
+`draw`, a canvas you draw shapes, images and text on, mouse and keyboard, noise and random.
+The names are different, the language is Python, and a few defaults differ in ways that change
+a drawing without an error. This page says what you gain and give up, ports one sketch line
+by line, lists the pitfalls, and ends with a table of the names you use most.
+
+## Why Python?
+
+**What you gain**
+
+- **numpy next to every draw call.** The bulk calls (`kiln.draw_circles`,
+  `kiln.draw_rectangles`, `kiln.draw_lines`, `kiln.draw_ellipses`) take whole numpy arrays,
+  `kiln.noise` takes arrays too, and an image's pixels are a numpy array you edit in place.
+  A sketch of ten thousand particles is a few array expressions, not a loop of objects.
+- **The Python ecosystem in the same file.** numpy, PyTorch or MLX, the LLM SDKs, pandas and
+  the rest of the data tools import into the sketch directly, where a browser sketch reaches
+  for ml5.js or TensorFlow.js.
+- **Desktop GPU work.** Kiln runs on OpenGL 4.1: GLSL materials and raw programs, float Fbos,
+  per-instance attributes and GPGPU simulations (see [Shaders](tutorials/shaders.qmd),
+  [Instancing](tutorials/instancing.qmd) and [GPGPU particles](tutorials/gpgpu.qmd)).
+- **One language from sketch to notebook to production.** `kiln.testing.render_frames` runs
+  a sketch in a hidden window and returns its frames as numpy arrays, so the same class
+  renders in a notebook, a test or a batch job. The executed examples in these docs are
+  rendered that way.
+- **Live controls built in.** `kiln.Gui` draws panels of sliders, toggles, colour pickers and
+  more on top of the sketch, with presets saved as JSON.
+
+**What you give up**
+
+- **The browser.** There is no URL to share, nothing runs on a phone, and a sketch can't be
+  embedded in a web page. You share a script, a video or a still.
+- **Other platforms, for now.** Kiln runs on macOS on Apple Silicon only.
+- **The zero-install editor.** You install Python, [uv](https://docs.astral.sh/uv/) and Kiln
+  (see [Getting started](getting-started.qmd)) instead of opening an editor in a tab.
+- **The DOM and the web APIs.** No HTML elements, no `createCapture` camera or video, no
+  `fetch`. `kiln.Gui` covers the sliders and buttons; for the rest, Python's own libraries
+  take the place of the web APIs.
+- **3D and sound, for now.** Kiln draws in 2D: there is no WEBGL-style 3D scene, camera or
+  lighting yet, and nothing like p5.sound yet (sound is being worked on).
+- **A large community.** p5.js has years of examples, courses and forum answers. Kiln is new.
+
+Kiln makes no claim to be faster than p5.js here: nobody has measured the two side by side.
+The [Performance](tutorials/performance.qmd) page has Kiln's own numbers.
+
+## One sketch, side by side
+
+Twelve tiles ride a noise curve above a row of circles: the larger a circle, the higher its
+tile. The p5.js version first:
+
+```js
+function setup() {
+  createCanvas(600, 300);
+  colorMode(HSB, 360, 100, 100);
+  stroke(0, 0, 100);
+  strokeWeight(2);
+}
+
+function draw() {
+  background(230, 40, 15);
+  for (let i = 0; i < 12; i++) {
+    const x = 50 * i + 25;
+    const n = noise(i * 0.3, frameCount * 0.01);
+    fill(20 + 30 * n, 80, 95);
+    push();
+    translate(x, 120 - 200 * (n - 0.5));
+    rotate(n * TWO_PI);
+    rect(-12, -12, 24, 24);
+    pop();
+    circle(x, 250, 40 * n);
+  }
+}
+```
+
+The same sketch in Kiln, in the same order:
+
+```{python}
+import math
+import kiln
+
+def hsb(h, s, b):
+    """p5.js's HSB ranges (360, 100, 100) to Kiln's 0-255."""
+    return kiln.Color.from_hsb(h * 255 / 360, s * 2.55, b * 2.55)
+
+class Tiles(kiln.App):
+    def setup(self):
+        kiln.set_stroke_color(255)
+        kiln.set_line_width(2)
+
+    def draw(self):
+        kiln.background(hsb(230, 40, 15))
+        for i in range(12):
+            x = 50 * i + 25
+            n = kiln.noise(i * 0.3, kiln.get_frame_num() * 0.01)
+            kiln.set_color(hsb(20 + 30 * n, 80, 95))
+            kiln.push_matrix()
+            kiln.translate(x, 120 - 200 * (n - 0.5))
+            kiln.rotate_rad(n * math.tau)
+            kiln.draw_rectangle(-12, -12, 24, 24)
+            kiln.pop_matrix()
+            kiln.draw_circle(x, 250, 20 * n)  # a radius: half of p5.js's 40 * n
+
+# kiln.run(Tiles(), 600, 300) opens a window. Here we render frame 60 instead.
+show(Tiles(), frames=60, size=(600, 300))
+```
+
+What changed, apart from spelling:
+
+- The sketch is a class. State lives on `self`, and `kiln.run(Tiles(), 600, 300)`, outside the
+  class, takes the place of `createCanvas`.
+- `circle` takes a diameter and `kiln.draw_circle` a radius, hence `20 * n`.
+- Kiln has no `colorMode`: colours are RGB, 0-255. `kiln.Color.from_hsb` takes hue,
+  saturation and brightness in 0-255 too, so `hsb()` converts p5.js's ranges.
+- `fill(c)` is `kiln.set_color(c)`, and `stroke(c)` is `kiln.set_stroke_color(c)`.
+- `push` and `pop` are `kiln.push_matrix` and `kiln.pop_matrix`; the style has its own pair.
+- `noise` is a different function (simplex noise), so the tiles sit at different heights
+  than in p5.js, and `frameCount` is one ahead of `kiln.get_frame_num`.
+
+## Pitfalls
+
+Each of these changes a drawing without raising an error.
+
+- **`circle` and `ellipse` take diameters, `kiln.draw_circle` a radius.** Halve the size.
+  `kiln.draw_ellipse(x, y, w, h)` takes the full width and height, as `ellipse` does.
+- **`rectMode` and `ellipseMode`.** `kiln.set_rect_mode` has `kiln.RectMode.CORNER` (the
+  default) and `kiln.RectMode.CENTER`; there is no `CORNERS` or `RADIUS`. Circles and
+  ellipses are always centred, and there is no `ellipseMode`. Images follow the rect mode,
+  which also stands in for `imageMode`.
+- **`colorMode(HSB)` ranges.** p5.js's HSB defaults to hue 0-360 and saturation and
+  brightness 0-100. Kiln has no colour mode: `kiln.set_color` and `kiln.background` take RGB in
+  0-255, and `kiln.Color.from_hsb` takes all three HSB channels in 0-255 (hue 85 is green).
+  Alpha is 0-255 everywhere, never 0-1.
+- **Global `setup` and `draw` become methods of a `kiln.App` subclass.** Variables shared
+  between them become attributes (`self.angle`), and `kiln.run(app, width, height)` starts
+  the sketch. `App.update` runs before each `draw`, for the state changes.
+- **The background is cleared every frame.** p5.js keeps the canvas between frames unless
+  you call `background`; Kiln starts every frame from the background colour, which the last
+  `kiln.background` call set (dark gray before any). For trails and drawings that accumulate,
+  call `kiln.set_background_auto(False)` in `setup`.
+- **`mouseX`, `frameCount`, `keyIsDown`.** The mouse is `self.mouse_x` and `self.mouse_y`
+  inside the class, or `kiln.get_mouse_x()` anywhere. `kiln.get_frame_num()` is 0 in the
+  first `draw`, where `frameCount` is 1. `keyIsDown(LEFT_ARROW)` is
+  `kiln.get_key_pressed(kiln.Key.LEFT)`. In `App.key_pressed(key)` the key is a number: test
+  `key == ord("a")`, not `key === 'a'`. `deltaTime` is in milliseconds,
+  `kiln.get_last_frame_time()` in seconds.
+- **No `preload` and no `await`.** `kiln.Image("photo.jpg")`, `kiln.TrueTypeFont` and
+  `kiln.Mesh.load` read the file before the next line runs. Load in `setup`, or anywhere: there
+  is no callback to wait for.
+- **WEBGL mode's centred origin.** Kiln's origin is always the top-left corner, with y down,
+  as in p5.js's default 2D mode. A sketch written for WEBGL around (0, 0) needs
+  `kiln.translate(kiln.get_width() / 2, kiln.get_height() / 2)` first.
+- **`rotate` is in radians.** It is `kiln.rotate_rad`; under `angleMode(DEGREES)` use
+  `kiln.rotate_deg`. Positive angles turn clockwise on screen in both.
+- **`pixelDensity` and the `pixels` array.** Kiln measures everything in points and renders
+  a Retina display at twice the resolution by itself; there is nothing to set.
+  `kiln.Image.get_pixels()` returns an (h, w, 4) numpy array, indexed `pixels[y, x]`, not a
+  flat list indexed `4 * (y * width + x)`. Edit it in place and call `kiln.Image.update`.
+  For the canvas itself, `kiln.Image.grab_screen` copies a rectangle of it into an image, with
+  `w * pixel_ratio` pixels across.
+- **`push` and `pop` save the transform and the style together.** Kiln splits them:
+  `kiln.push_matrix` and `kiln.pop_matrix` for the transform, `kiln.push_style` and
+  `kiln.pop_style` for the colours, line width and modes.
+- **Fill and stroke.** `fill(c)` sets a colour; `kiln.fill()` takes no colour and only turns
+  filling back on after `kiln.no_fill()`. The fill colour is `kiln.set_color(c)`. The defaults
+  differ: p5.js fills white and strokes 1-pixel black; Kiln fills white with no stroke until
+  `kiln.set_stroke_color` sets one. With `noFill()` and `noStroke()` p5.js draws nothing,
+  where `kiln.no_fill()` with `kiln.no_stroke()` outlines in the `kiln.set_color` colour.
+  `kiln.set_line_width` is in points on screen and does not grow under `kiln.scale`, where
+  `strokeWeight` scales with the shape.
+
+## Vocabulary
+
+Each table maps a p5.js name to its Kiln name. The Processing column is filled only where
+Processing's name differs; a few p5.js names (the DOM controls, `deltaTime`, `keyIsDown`) have
+no Processing counterpart. `scripts/check_p5_map.py` checks that every Kiln name here exists,
+and the [API reference](reference/index.qmd) documents each one in full.
+
+### Sketch and time
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `setup` | | `App.setup` | A method of your `kiln.App` subclass. |
+| `draw` | | `App.draw` | `App.update` runs before it, every frame. |
+| `createCanvas` | `size` | `kiln.run` | `kiln.run(Sketch(), width, height)`, outside the class. |
+| `width`, `height` | | `kiln.get_width`, `kiln.get_height` | Functions, in points. |
+| `frameRate` | | `kiln.set_frame_rate` | `kiln.get_frame_rate()` reads it. |
+| `frameCount` | | `kiln.get_frame_num` | 0 in the first `draw`. |
+| `deltaTime`, `millis` | | `kiln.get_last_frame_time`, `kiln.get_elapsed_time_millis` | The first in seconds, not milliseconds. |
+| `saveCanvas` | `save` | `kiln.save_screen` | Takes a file name with its extension. |
+
+### Shapes
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `background`, `clear` | | `kiln.background`, `kiln.clear` | `background` also sets the colour every frame is cleared to. |
+| `circle` | | `kiln.draw_circle` | A radius, not a diameter. |
+| `ellipse` | | `kiln.draw_ellipse` | Full width and height; always centred. |
+| `rect`, `square` | | `kiln.draw_rectangle` | `rect`'s fifth argument (a corner radius) is `kiln.draw_rect_rounded`; four radii are `kiln.draw_rect_rounded_corners`. |
+| `line`, `triangle` | | `kiln.draw_line`, `kiln.draw_triangle` | `kiln.draw_lines` draws many lines from an array. |
+| `point` | | `kiln.draw_circle` | A circle of radius 0.5 or so; `kiln.draw_circles` for many. |
+| `bezier`, `curve` | | `kiln.draw_bezier`, `kiln.draw_curve` | Same argument order. Filled under `kiln.fill()`: call `kiln.no_fill()` for a curve line. |
+| `beginShape`, `vertex`, `endShape` | | `kiln.begin_shape`, `kiln.vertex`, `kiln.end_shape` | `endShape(CLOSE)` is `kiln.end_shape(close=True)`. A `quad` is a shape of four vertices. |
+| `bezierVertex`, `curveVertex` | | `kiln.bezier_vertex`, `kiln.curve_vertex` | |
+| `beginContour`, `endContour` | | `kiln.next_contour` | One call between contours. A contour inside another is a hole under the default winding rule, whichever way it turns. |
+
+### Colour and style
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `fill(c)` | | `kiln.set_color` | Sets the fill colour (and the tint of images and text). |
+| `fill` (after `noFill`) | | `kiln.fill` | Takes no colour: it turns filling back on. |
+| `noFill` | | `kiln.no_fill` | Outlines in the stroke colour, or in the `kiln.set_color` colour when there is none. |
+| `stroke`, `noStroke` | | `kiln.set_stroke_color`, `kiln.no_stroke` | No stroke is the default. |
+| `strokeWeight` | | `kiln.set_line_width` | In points on screen, whatever the transform. |
+| `rectMode` | | `kiln.set_rect_mode` | `kiln.RectMode.CORNER` or `kiln.RectMode.CENTER`. |
+| `color` | | `kiln.Color` | RGBA, 0-255. |
+| `colorMode(HSB)` | | `kiln.Color.from_hsb` | Every channel in 0-255. |
+| `lerpColor` | | `kiln.Color.get_lerped` | `a.get_lerped(b, amount)`. |
+| `blendMode` | | `kiln.enable_blend_mode` | `kiln.BlendMode.ADD`, `SUBTRACT`, `MULTIPLY`, `SCREEN`, `ALPHA` (p5.js's `BLEND`) or `DISABLED`. |
+
+### Transforms
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `push`, `pop` | | `kiln.push_matrix`, `kiln.pop_matrix`, `kiln.push_style`, `kiln.pop_style` | Two pairs: the transform, and the style. |
+| `translate` | | `kiln.translate` | |
+| `rotate` | | `kiln.rotate_rad` | `kiln.rotate_deg` takes degrees. |
+| `scale` | | `kiln.scale` | Line widths don't scale. |
+| `resetMatrix` | | `kiln.load_identity_matrix` | |
+
+### Input
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `mouseX`, `mouseY` | | `App.mouse_x`, `App.mouse_y` | `self.mouse_x` in the class; `kiln.get_mouse_x()` anywhere. |
+| `pmouseX`, `pmouseY` | | `kiln.get_previous_mouse_x`, `kiln.get_previous_mouse_y` | |
+| `mouseIsPressed` | `mousePressed` (the variable) | `kiln.get_mouse_pressed` | |
+| `mousePressed`, `mouseReleased`, `mouseMoved`, `mouseDragged` | | `App.mouse_pressed`, `App.mouse_released`, `App.mouse_moved`, `App.mouse_dragged` | Receive x and y; press, release and drag also the button, a `kiln.MouseButton`. |
+| `mouseWheel` | | `App.mouse_scrolled` | Receives x, y and the horizontal and vertical scroll. |
+| `keyPressed`, `keyReleased` | | `App.key_pressed`, `App.key_released` | Receive the key as a number: `key == ord("a")`. |
+| `keyIsDown` | | `kiln.get_key_pressed` | `kiln.get_key_pressed(ord("a"))`, or a `kiln.Key` such as `kiln.Key.LEFT` for `LEFT_ARROW`. |
+
+### Maths
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `random(min, max)` | | `kiln.random` | Numbers only. |
+| `random(array)` | | `random.choice` | Python's `random` module. |
+| `randomSeed` | | `kiln.seed_random` | Seeds `kiln.random`, not `kiln.noise`. |
+| `randomGaussian` | | `kiln.random_gaussian` | |
+| `noise` | | `kiln.noise` | Simplex noise in [0, 1], 1D to 4D, on numbers or numpy arrays. No `noiseSeed` or `noiseDetail`. |
+| `map` | | `kiln.map` | Same arguments, `clamp` included. |
+| `constrain` | | `kiln.clamp` | |
+| `lerp`, `dist` | | `kiln.lerp`, `kiln.dist` | `kiln.lerp` also takes numpy arrays. |
+| `sin`, `cos`, `PI`, `TWO_PI` | | `math.sin`, `math.cos`, `math.pi`, `math.tau` | Python's `math`, or numpy's for arrays. |
+| `createVector`, `p5.Vector` | `PVector` | `np.array` | A numpy array; `np.linalg.norm` is `mag`. Arrays of many vectors work in one expression. |
+
+### Images and pixels
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `loadImage`, `p5.Image` | `PImage` | `kiln.Image` | `kiln.Image(path)` loads before it returns. |
+| `image` | | `kiln.Image.draw` | `img.draw(x, y, w, h)`, tinted by the `kiln.set_color` colour. |
+| `tint` | | `kiln.set_color` | `kiln.set_color(255)` draws images untinted. |
+| `imageMode` | | `kiln.set_rect_mode` | Or `kiln.Image.set_anchor_percent`. |
+| `pixels`, `updatePixels` (on an image) | | `kiln.Image.get_pixels`, `kiln.Image.update` | An (h, w, 4) array, `pixels[y, x]`. `kiln.Image.from_pixels` makes an image from one. |
+| `loadPixels` (on the canvas) | | `kiln.Image.grab_screen` | Copies a rectangle of the screen into an image. |
+
+### Offscreen drawing, shaders and geometry
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `createGraphics`, `createFramebuffer` | `PGraphics` | `kiln.Fbo` | `with fbo:` draws into it with the usual calls; `fbo.draw(x, y)` shows it. Float formats too. |
+| `createShader`, `loadShader` | `PShader` | `kiln.Shader` | A material (one `shade()` function that colours shapes, text and images) or a raw vertex and fragment program. |
+| `shader`, `setUniform` | | `kiln.Shader.begin`, `kiln.Shader.set_uniform` | `with shader:` is `begin` and `end`. |
+| `buildGeometry`, `p5.Geometry` | `PShape` | `kiln.Mesh` | `kiln.Vbo` keeps the geometry on the GPU. |
+| `loadModel` | `loadShape` | `kiln.Mesh.load` | `.obj` and `.ply`; no SVG or STL. |
+
+### Text and controls
+
+| p5.js | Processing | Kiln | Notes |
+|---|---|---|---|
+| `text` | | `kiln.TrueTypeFont.draw_string` | y is the baseline. `kiln.draw_bitmap_string` draws an 8x8 pixel font instead. |
+| `loadFont`, `textFont`, `textSize` | `PFont` | `kiln.TrueTypeFont` | `kiln.TrueTypeFont("Inter", 24)`: one font object per size. Inter is bundled. |
+| `textWidth` | | `kiln.TrueTypeFont.string_width` | |
+| `createSlider` | | `kiln.Gui.slider` | Returns a `kiln.Parameter`, which reads like the number it holds. |
+| `createButton` | | `kiln.Gui.button` | Takes the function to call on a click. |
+| `createCheckbox`, `createSelect`, `createInput`, `createColorPicker` | | `kiln.Gui.toggle`, `kiln.Gui.choice`, `kiln.Gui.text`, `kiln.Gui.color` | In that order. |
+
+## Processing and py5
+
+If you come from Processing, the table above is yours too: Processing and p5.js share most
+names, and the Processing column gives the ones that differ. `size` becomes the
+`kiln.run` call, a `PGraphics` (with `beginDraw` and `endDraw`) is a `kiln.Fbo` used as
+`with fbo:`, `PVector` is a numpy array, and `PShape` is a `kiln.Mesh`. py5 brings Processing
+itself to Python, in snake_case (`frame_count`, `rect_mode`), through the Java virtual machine.
+Kiln is a separate framework with its own renderer, so py5 code doesn't run unchanged, but the
+names translate the same way: find the Processing name in the table and read across.
+
+## Checking this page
+
+```bash
+uv run python scripts/check_p5_map.py
+```
+
+prints `0 unknown names` when every Kiln name on this page exists in `kiln`.

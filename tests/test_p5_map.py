@@ -68,3 +68,8 @@ def test_checker_reports_a_misspelled_name_in_the_prose(tmp_path, capsys, monkey
     text = TABLE.replace("`kiln.RectMode.CENTER`", "`kiln.RectMode.CENTRE`")
     assert _check(text, tmp_path, monkeypatch) == 1
     assert "cited but not in kiln: kiln.RectMode.CENTRE" in capsys.readouterr().out
+
+
+def test_the_p5js_page_cites_only_real_kiln_names(capsys):
+    assert _load().main() == 0
+    assert "0 unknown names" in capsys.readouterr().out

@@ -74,8 +74,8 @@ The [Gallery](gallery.qmd) shows the examples running: the showcase above, two o
 scenes (*Abyss*, after Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), and
 nine ports of openFrameworks examples; nine [remixes](remixes.qmd) of well-loved sketches,
 read through the kiln, have a page of their own. The [Performance](tutorials/performance.qmd) page
-has a stress scene that drives all of it as hard as it goes, and
-[Coming from oF](of-to-kiln.qmd) maps every openFrameworks name to its Kiln name.
+has a stress scene that drives all of it as hard as it goes. Coming from
+[openFrameworks](of-to-kiln.qmd) or [p5.js](p5js-to-kiln.qmd)? A page for each maps its names to Kiln's.
 
 ## Install
 

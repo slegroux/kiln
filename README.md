@@ -18,7 +18,7 @@
   <a href="docs/getting-started.qmd">Getting started</a> ·
   <a href="docs/tutorials/">Tutorials</a> ·
   <a href="docs/gallery.qmd">Gallery</a> ·
-  <a href="docs/of-to-kiln.qmd">Coming from openFrameworks</a> ·
+  Coming from <a href="docs/of-to-kiln.qmd">openFrameworks</a> or <a href="docs/p5js-to-kiln.qmd">p5.js</a> ·
   <a href="examples/">Examples</a>
 </p>
 
