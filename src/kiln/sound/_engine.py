@@ -290,12 +290,31 @@ def _start_watchdog() -> None:
 
 
 def _watch() -> None:
-    """Reopens the stream when its device goes away (see the module docstring)."""
-    while not _quit.wait(WATCH_S):
+    """Reopens the stream when its device goes away (see the module docstring).
+
+    The watchdog outlives any error. ``_tick`` reports a failed reopen itself; an error
+    in its monitoring (a PortAudio call that raises) is warned about once per run of
+    failures, and the watchdog looks again after a back-off: ``LOST_S`` doubling up to
+    ``MAX_BACKOFF_S``, back to every ``WATCH_S`` once a look succeeds.
+    """
+    delay = WATCH_S
+    failing = False
+    while not _quit.wait(delay):
         try:
             _tick(time.monotonic())
-        except Exception:  # the watchdog must outlive anything; _tick reports its failures
-            pass
+        except Exception as error:
+            if not failing:
+                failing = True
+                warnings.warn(
+                    f"the audio watchdog could not check the stream ({error!r});"
+                    " it will keep trying, less often",
+                    RuntimeWarning,
+                    stacklevel=1,
+                )
+            delay = min(max(2.0 * delay, LOST_S), MAX_BACKOFF_S)
+            continue
+        failing = False
+        delay = WATCH_S
 
 
 def _watch_reset(now: float) -> None:
@@ -390,12 +409,20 @@ def is_running() -> bool:
     return _running or (_wanted and _settings is not None)
 
 
-def stream_time() -> float:
-    """The stream clock, in seconds, on the same clock as the callback's times."""
-    with _lock:  # never during a reopen, which closes the stream under it
+def stream_time(wait: bool = True) -> float | None:
+    """The stream clock, in seconds, on the same clock as the callback's times.
+
+    Never read during a reopen, which closes the stream under it. With ``wait=False``
+    it returns None instead of waiting for a reopen to finish (up to about 2 s).
+    """
+    if not _lock.acquire(blocking=wait):
+        return None
+    try:
         if _stream is None:
             raise RuntimeError("no stream is open")
         return _pa.Pa_GetStreamTime(_stream)
+    finally:
+        _lock.release()
 
 
 def _terminate() -> None:

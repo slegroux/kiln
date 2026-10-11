@@ -151,8 +151,7 @@ import math
 
 from numba import njit
 
-from kiln.sound import _cache
-from kiln.sound._atomics import fence
+from kiln.sound._atomics import fence  # first: importing it clears a stale Numba cache
 from kiln.sound._shared import (
     A_ATTACK,
     A_CUTOFF,
@@ -261,10 +260,11 @@ from kiln.sound._shared import (
 from kiln.sound.dsp import drums, env, lfo, osc
 from kiln.sound.dsp import filter as flt
 
-# Events handled per buffer at most: a burst beyond it spills into the next buffers
-# instead of overrunning this one (about 0.2 ms of drain work in the worst case).
+# Events applied per buffer at most, from the queue and from the schedule: a burst beyond
+# them spills into the next buffers instead of overrunning this one (a fraction of a
+# millisecond of drain work in the worst case). Moving an event to the schedule is free.
 EVENT_BUDGET = 256
-DEFER_SEQ = 2.0**52  # deferred events get seq numbers below every queue index
+SCHED_BUDGET = 256
 NOTE_MATCH = 2.0 ** (0.25 / 12.0) - 1.0  # note_off(freq) matches within a quarter semitone
 
 
@@ -353,7 +353,6 @@ SILENT = 10.0 ** (-90.0 / 20.0)
 CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
 assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
-_cache.clear_stale()  # before anything below compiles or loads from the cache
 
 
 @njit(**_JIT)
@@ -1040,10 +1039,10 @@ def _apply(block, e, started):
     """Applies the event record at offset ``e``: 0 means wait, 1 applied, 2 a note started.
 
     The events of a dropped instrument (its slot's generation moved on, or it is
-    inactive) are applied as nothing.
+    inactive) are applied as nothing. A queue row already seen has its type negated.
     """
     instrument = block[e]
-    kind = int(block[e + 1])
+    kind = int(abs(block[e + 1]))
     slot = int(instrument % MAX_INSTR)
     gen = (instrument - slot) / MAX_INSTR
     p = PARAM_OFF + slot * PARAM_W
@@ -1057,101 +1056,147 @@ def _apply(block, e, started):
 
 
 @njit(**_JIT)
-def _defer(block, row, end, defers):
-    """Moves schedule ``row`` to the next buffer's first sample (``end``), behind earlier deferrals.
-
-    Deferred events take negative ``seq`` numbers in the order they were deferred, so on
-    that sample they keep their order and fire before events scheduled there normally.
-    """
-    block[row + 4] = end
-    block[row + 5] = defers - DEFER_SEQ
-    return defers + 1
+def _due(block, clock, waiting):
+    """The schedule row due first at ``clock``, by ``(at, seq)``, of an instrument not
+    waiting; -1 when there is none."""
+    best = -1
+    for i in range(int(block[H_SCHED_N])):
+        e = SCHED_OFF + i * SCHED_W
+        at = block[e + 4]
+        if at > clock or (waiting >> int(block[e] % MAX_INSTR)) & 1:
+            continue
+        if (
+            best < 0
+            or at < block[best + 4]
+            or (at == block[best + 4] and block[e + 5] < block[best + 5])
+        ):
+            best = e
+    return best
 
 
 @njit(**_JIT)
-def _drain_events(block, clock, end, waiting, defers, budget):
-    """Applies the events due at sample ``clock``, in order.
+def _drain_events(block, clock, waiting, scan, budget, sched_budget):
+    """Applies the events due at sample ``clock``, in order; returns where the chunk may end.
 
-    First the scheduled events now due, earliest ``(at, seq)`` first; then the queue,
-    where an event for a later sample moves to the schedule and the rest apply at once.
+    Every event has a key ``(at, seq)``: its sample, and its index in the queue. A queue
+    event is due when its ``at`` is not after ``clock``; the first time the kernel sees it
+    due, its ``at`` becomes ``clock`` (and its type is negated, "seen"). Due events from
+    the schedule and the queue apply merged in key order, so an instrument's events keep
+    the order they were due in, whichever store holds them.
 
-    An event that must wait for a note that has not sounded yet (``_apply`` returns 0)
-    moves to the schedule at ``end``, the next buffer's first sample, and its instrument's
-    bit is set in ``waiting``: that instrument's later events in this buffer follow it
-    there, in order. Every other instrument keeps playing on its own samples.
+    A future queue event moves to the schedule for free (until the schedule is full;
+    then the queue stops there for this chunk). The queue is scanned past events that
+    cannot apply yet, which stay where they are, so one instrument's backlog never hides
+    another's timed events. Applied and moved rows are marked done (type 0); the read
+    index advances over the done rows at the head of the queue.
 
-    ``budget`` caps the events handled in one buffer (``EVENT_BUDGET``); past it, and when
-    a waiting event finds the schedule full, the rest stay queued for the next buffer
-    (``blocked``). The queue's consumer side (protocol in ``_shared``): read the write
-    index, fence, read the records, fence, publish the read index.
+    An event waits for the next buffer, and its instrument's bit is set in ``waiting``
+    (every later due event of that instrument then waits too, keeping its order), when:
+
+    - it would release, steal or retune a note that has not sounded yet (``_apply``
+      returns 0);
+    - or its store's budget for this buffer is spent: ``budget`` queue events and
+      ``sched_budget`` scheduled ones (``EVENT_BUDGET``, ``SCHED_BUDGET``). Moving an
+      event to the schedule costs nothing. A spent queue budget holds back queue events,
+      and the later events of their instruments (they keep their order); every other
+      instrument's timed events fire, and split the buffer, on time.
+
+    Args:
+        block: The shared float64 block.
+        clock: The sample the next chunk starts on.
+        waiting: One bit per instrument slot that waits for the next buffer.
+        scan: Where the previous drain in this buffer stopped scanning the queue (-1 at the
+            buffer's start); every row before it is done or waits.
+        budget: Queue events that may still apply in this buffer.
+        sched_budget: Scheduled events that may still apply in this buffer.
 
     Returns:
-        (next due time or infinity, waiting, defers, budget, blocked)
+        (the next future scheduled sample or infinity, waiting, scan, budget, sched_budget)
     """
     started = 0
-    while budget > 0:
-        best = -1
-        n = int(block[H_SCHED_N])
-        for i in range(n):
-            e = SCHED_OFF + i * SCHED_W
-            if block[e + 4] <= clock and (
-                best < 0
-                or block[e + 4] < block[best + 4]
-                or (block[e + 4] == block[best + 4] and block[e + 5] < block[best + 5])
-            ):
-                best = e
-        if best < 0:
-            break
-        budget -= 1
-        slot = int(block[best] % MAX_INSTR)
-        if (waiting >> slot) & 1:
-            defers = _defer(block, best, end, defers)
-            continue
-        result = _apply(block, best, started)
-        if result == 0:
-            waiting |= 1 << slot
-            defers = _defer(block, best, end, defers)
-            continue
-        started += result - 1
-        last = SCHED_OFF + (n - 1) * SCHED_W  # remove: the last row takes its place
-        for k in range(SCHED_W):
-            block[best + k] = block[last + k]
-        block[H_SCHED_N] = n - 1
-
-    blocked = budget <= 0
     w = block[H_EV_WRITE]
     fence()
     r = block[H_EV_READ]
-    while r < w and not blocked:
-        e = EVENT_OFF + int(r % EVENT_CAP) * EVENT_W
-        slot = int(block[e] % MAX_INSTR)
-        result = 1
-        if block[e + 4] <= clock and not (waiting >> slot) & 1:
-            result = _apply(block, e, started)
-            started += max(result - 1, 0)
-        if block[e + 4] > clock or (waiting >> slot) & 1 or result == 0:
-            n = int(block[H_SCHED_N])
-            if n == SCHED_CAP:
-                blocked = True  # the schedule is full: the event waits in the queue
-                break
-            row = SCHED_OFF + n * SCHED_W
-            for k in range(EVENT_W):
-                block[row + k] = block[e + k]
-            block[row + 5] = r
-            block[H_SCHED_N] = n + 1
-            if block[row + 4] <= clock:  # due now, but its instrument waits
+    i = max(scan, r)
+    best = _due(block, clock, waiting)
+    queue_open = True
+    while True:
+        q = -1  # the next queue row that may apply now
+        while queue_open and i < w:
+            e = EVENT_OFF + int(i % EVENT_CAP) * EVENT_W
+            kind = block[e + 1]
+            if kind == 0.0:
+                i += 1.0
+                continue
+            if kind > 0.0 and block[e + 4] > clock:  # a future event: to the schedule
+                n = int(block[H_SCHED_N])
+                if n == SCHED_CAP:
+                    queue_open = False  # it waits in the queue, and so does the rest
+                    break
+                row = SCHED_OFF + n * SCHED_W
+                for k in range(EVENT_W):
+                    block[row + k] = block[e + k]
+                block[row + 5] = i
+                block[H_SCHED_N] = n + 1
+                block[e + 1] = 0.0
+                i += 1.0
+                continue
+            if kind > 0.0:  # seen due for the first time: its key is now
+                block[e + 4] = clock
+                block[e + 1] = -kind
+            if (waiting >> int(block[e] % MAX_INSTR)) & 1:
+                i += 1.0  # it stays queued, behind its instrument's waiting event
+                continue
+            q = e
+            break
+        if q < 0 and best < 0:
+            break
+        if q >= 0 and (
+            best < 0
+            or block[q + 4] < block[best + 4]
+            or (block[q + 4] == block[best + 4] and i < block[best + 5])
+        ):
+            slot = int(block[q] % MAX_INSTR)
+            result = 0
+            if budget > 0:
+                budget -= 1
+                result = _apply(block, q, started)
+            if result == 0:
                 waiting |= 1 << slot
-                defers = _defer(block, row, end, defers)
+                if best >= 0 and int(block[best] % MAX_INSTR) == slot:
+                    best = _due(block, clock, waiting)
+            else:
+                started += result - 1
+                block[q + 1] = 0.0
+            i += 1.0
+        else:
+            slot = int(block[best] % MAX_INSTR)
+            result = 0
+            if sched_budget > 0:
+                sched_budget -= 1
+                result = _apply(block, best, started)
+            if result == 0:
+                waiting |= 1 << slot
+            else:
+                started += result - 1
+                n = int(block[H_SCHED_N])
+                last = SCHED_OFF + (n - 1) * SCHED_W  # remove: the last row takes its place
+                for k in range(SCHED_W):
+                    block[best + k] = block[last + k]
+                block[H_SCHED_N] = n - 1
+            best = _due(block, clock, waiting)
+
+    while r < i and block[EVENT_OFF + int(r % EVENT_CAP) * EVENT_W + 1] == 0.0:
         r += 1.0
-        budget -= 1
-        blocked = budget <= 0
-    fence()
+    fence()  # done reading (and marking) the rows before handing them back
     block[H_EV_READ] = r
 
-    next_at = math.inf
-    for i in range(int(block[H_SCHED_N])):
-        next_at = min(next_at, block[SCHED_OFF + i * SCHED_W + 4])
-    return next_at, waiting, defers, budget, blocked
+    next_at = math.inf  # where the chunk ends: a later event that can fire in this buffer
+    for k in range(int(block[H_SCHED_N])):
+        e = SCHED_OFF + k * SCHED_W
+        if block[e + 4] > clock and not (waiting >> int(block[e] % MAX_INSTR)) & 1:
+            next_at = min(next_at, block[e + 4])
+    return next_at, waiting, i, budget, sched_budget
 
 
 @njit(**_JIT)
@@ -1198,19 +1243,18 @@ def mix(block, out, inp, frames, now, dac):
     k_glide = 1.0 - math.exp(-1.0 / (GLIDE_S * sr))
     clock = block[H_FRAMES]
     waiting = 0  # instruments whose events wait for the next buffer (one bit per slot)
-    defers = 0
+    scan = -1.0
     budget = EVENT_BUDGET
-    blocked = False
+    sched_budget = SCHED_BUDGET
     done = 0
     while done < frames:
         n = min(MAX_FRAMES, frames - done)
-        if not blocked:
-            # Events fire on their sample: the chunk ends where the next one is due.
-            next_at, waiting, defers, budget, blocked = _drain_events(
-                block, clock + done, clock + frames, waiting, defers, budget
-            )
-            if not blocked and next_at < clock + done + n:
-                n = max(1, int(math.ceil(next_at - clock - done)))
+        # Events fire on their sample: the chunk ends where the next one is due.
+        next_at, waiting, scan, budget, sched_budget = _drain_events(
+            block, clock + done, waiting, scan, budget, sched_budget
+        )
+        if next_at < clock + done + n:
+            n = max(1, int(math.ceil(next_at - clock - done)))
         _budget(block)
         for j in range(n):
             block[SCRATCH_OFF + j] = 0.0

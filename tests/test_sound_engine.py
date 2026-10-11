@@ -209,3 +209,36 @@ def test_cache_hygiene_survives_a_changed_numba_internal(monkeypatch):
 
     monkeypatch.setattr(_cache, "_cache_folders", moved)
     _cache.clear_stale()  # must not raise: the block's stamp is the guarantee
+
+
+CLEAR_FIRST = """
+import sys
+from numba.core.dispatcher import Dispatcher
+from kiln.sound import _cache
+
+calls = []
+
+def spy():
+    # The compiled functions that existed (could load from the cache) when it ran.
+    defined = [f"{name}.{attr}" for name, module in list(sys.modules.items())
+               if name.startswith("kiln.sound") and module is not None
+               for attr, value in list(vars(module).items()) if isinstance(value, Dispatcher)]
+    calls.append(defined)
+
+_cache.clear_stale = spy
+import kiln.sound._kernel, kiln.sound._events, kiln.sound.analysis  # noqa: E401
+assert calls == [[]], calls  # once, before any compiled function existed
+print("ok")
+"""
+
+
+@pytest.mark.slow
+def test_importing_atomics_clears_a_stale_cache_once_before_anything_compiles():
+    # _atomics is the lowest compiling module: it runs the cleanup on import, before any
+    # module with compiled code loads, and no later module runs it again (N5, N6).
+    import subprocess
+
+    done = subprocess.run(
+        [sys.executable, "-c", CLEAR_FIRST], capture_output=True, text=True, timeout=300
+    )
+    assert done.returncode == 0 and done.stdout.strip() == "ok", done.stderr

@@ -70,6 +70,8 @@ website:
             href: tutorials/sound.qmd
           - text: Audio-reactive visuals
             href: tutorials/audio-reactive.qmd
+          - text: Sequencer
+            href: tutorials/sequencer.qmd
           - text: Drums
             href: tutorials/drums.qmd
       - text: Gallery
@@ -313,6 +315,7 @@ quartodoc:
         - SoundStream
         - set_sound_volume
         - get_sound_volume
+        - Sequencer
     - title: Drums
       desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
       contents:

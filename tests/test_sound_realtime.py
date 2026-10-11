@@ -140,8 +140,75 @@ def test_10000_note_ons_in_bursts_of_10_per_buffer_all_sound_on_the_device(strea
     lost = span * block[H_SR] / BUFFER + 1 - block[H_CALLS]
     notes = block[H_NOTES_ON] - notes_before
     print(f"\n{notes:.0f} of 10000 notes started in the kernel; lost buffers {lost:.1f}")
+    # The event path's contract: no note lost. 10 notes a buffer (1,875 a second) is far
+    # beyond music, so lost buffers are reported, not gated; the kernel's CPU headroom is
+    # gated offline (test_sound_events) and lost buffers under a realistic burst below.
     assert notes == 10_000
     assert block[H_EV_READ] == block[H_EV_WRITE]
+
+
+def test_a_dense_sequencer_groove_on_the_device_starts_every_note(stream, monkeypatch):
+    """4 instruments in 16ths at 140 BPM with 4-note chords on the beats, for 30 s.
+
+    Every note the sequencer schedules starts (counted in the kernel). Lost buffers are
+    gated only when the machine is not overloaded (1-minute load below the core count);
+    otherwise the result is reported as inconclusive.
+    """
+    import os
+
+    from _overload import inconclusive_if_overloaded
+
+    from kiln import _state
+
+    monkeypatch.setattr(_state, "app", object())  # as in a sketch: start() has no warning
+    block = _shared.block
+
+    def voice(decay, release=0.03, polyphony=4):
+        synth = kiln.Synth(polyphony=polyphony)
+        synth.decay, synth.sustain, synth.release, synth.volume = decay, 0.0, release, 0.1
+        return synth
+
+    kick, hat, bass = voice(0.2), voice(0.03), voice(0.1, polyphony=1)
+    chord = [voice(0.3, release=0.05, polyphony=2) for _ in range(4)]
+    pushed = []
+    for synth in (kick, hat, bass, *chord):
+        play = synth._note_on_at
+
+        def counted(at, freq, velocity, play=play):
+            pushed.append(at)
+            play(at, freq, velocity)
+
+        synth._note_on_at = counted
+    seq = kiln.Sequencer(bpm=140)
+    seq.pattern(kick, "x...x...x...x...")
+    seq.pattern(hat, "xxxxxxxxxxxxxxxX")
+    seq.notes(bass, ["A1", "A1", "A2", "A1", "C2", "A1", "G1", "A1"] * 2)
+    for synth, note in zip(chord, ("A3", "C4", "E4", "G4"), strict=True):
+        seq.pattern(synth, "x...x...x...x...", note=note)
+    wait_for_buffers(1)
+    notes_before = block[H_NOTES_ON]
+    seq.start()
+    start = time.perf_counter()
+    frame = 0
+    while time.perf_counter() - start < 30.0:
+        for hook in tuple(_state.frame_hooks):  # what kiln's frame loop calls every frame
+            hook()
+        busy(BUSY_S)
+        frame += 1
+        time.sleep(max(0.0, frame / FPS - (time.perf_counter() - start)))
+    seq.stop()
+    time.sleep(0.4)
+    span = block[H_TLAST] - block[H_T0]
+    lost = span * block[H_SR] / BUFFER + 1 - block[H_CALLS]
+    notes = block[H_NOTES_ON] - notes_before
+    load, cores = os.getloadavg()[0], os.cpu_count()
+    print(
+        f"\n{notes:.0f} of {len(pushed)} scheduled notes started; skipped steps {seq._skipped};"
+        f" lost buffers {lost:.1f} at load {load:.1f} on {cores} cores"
+    )
+    assert len(pushed) >= 900 and notes == len(pushed)  # 280 steps: 910 notes in 30 s
+    if abs(lost) >= 1.0:
+        inconclusive_if_overloaded(f"lost buffers {lost:.1f}")
     assert abs(lost) < 1.0
 
 
