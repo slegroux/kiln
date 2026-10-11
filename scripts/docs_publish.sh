@@ -22,7 +22,8 @@
 # So a change to kiln itself or to docs/_render.py re-renders nothing on its own: delete
 # _freeze/<page> (or all of _freeze) to re-execute those pages. More than 30
 # stale pages (max_pages), a deleted or renamed page, or a site-wide input also fall back to a full
-# render; --full forces one.
+# render; --full forces one. After any render, frozen figures that no page references
+# any more are deleted (Quarto leaves them behind); commit those deletions too.
 #
 # The folder is $KILN_DOCS_DIR (default ~/.local/share/kiln-docs) and the
 # server listens on 127.0.0.1:$KILN_DOCS_PORT (default 4040). The server
@@ -82,6 +83,29 @@ full_render() {
   (cd "$docs" && uv run quartodoc build && KILN_BACKGROUND=1 uv run quarto render)
   touch -r "$started" "$stamp"
   rm -f "$started"
+  prune_orphans
+}
+
+# Deletes frozen figures no page output references any more. A page that re-executes
+# writes its figures afresh (cell-N-output-1.png, numbered by cell), but Quarto never
+# removes the ones it stopped writing, so they pile up in _freeze, get committed and
+# count against the docs budget (tests/test_docs_budget.py). Pruned files show up as
+# deletions in git status; commit them with the render.
+prune_orphans() {
+  local results dir f n=0
+  for results in "$docs"/_freeze/**/execute-results/html.json(N.); do
+    dir=${results:h:h}/figure-html
+    [[ -d $dir ]] || continue
+    for f in "$dir"/*(N.); do
+      if ! grep -qF "${f:t}" "$results"; then
+        rm -f -- "$f"
+        n=$(( n + 1 ))
+        print "pruned ${f#$docs/} (no longer referenced)"
+      fi
+    done
+  done
+  (( n )) && print "Pruned $n orphaned figure(s); commit the deletions with the render."
+  return 0
 }
 
 # Copies the media and assets into _site, so hand-edited media publish even when
@@ -112,6 +136,7 @@ render_pages() {
     fi
     (cd "$docs" && KILN_BACKGROUND=1 uv run quarto render "$page" "${flags[@]}")
   done
+  prune_orphans
 }
 
 # Runs quartodoc, then gives every file it rewrote with the same content its old
