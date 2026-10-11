@@ -21,14 +21,16 @@ from kiln.graphics import (
     draw_lines,
     draw_rect_rounded,
     draw_rectangle,
+    draw_rectangles,
     fill,
     no_fill,
     set_color,
     set_line_width,
 )
 from kiln.graphics.mesh import Mesh
+from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_RECT_ROUNDED, STROKE_FILL
 from kiln.gui import theme
-from kiln.gui.parameter import Parameter
+from kiln.gui.parameter import GridParameter, Parameter
 
 # A key typed with one of these held is a shortcut, not text.
 _COMMAND_MODIFIERS = Key.CONTROL | Key.ALT | Key.SUPER
@@ -1673,3 +1675,151 @@ class TextField(_Field):
         super().draw_text(fonts)
         fx, y, _, h = self._field()
         fonts.draw(fonts.value, self._shown[0], fx + theme.FIELD_TEXT_X, y + h / 2, theme.LABEL_INK)
+
+
+class StepGrid(Widget):
+    """A grid of steps: a row per track with its name on the left, a cell per step.
+
+    A cell is off, a hit or an accent. A click toggles off and hit (a hit or an accent goes
+    off), Shift-click sets an accent (an accent goes off), and a drag paints the value the
+    press set over the cells it crosses, along or across rows. A double-click on a track's name
+    clears the row. A bar line marks every four steps, and the Parameter's ``playhead``
+    lights a column. All the cells are one bulk draw.
+    """
+
+    cursor = None
+
+    def __init__(self, param: GridParameter, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+        self.height = theme.STEPS_PITCH * len(param.tracks) + 2 * theme.STEPS_PAD
+        self.painting: int | None = None  # the value the press set, while the button is down
+        self._last = (0.0, 0.0)
+        self._last_click = (-math.inf, 0.0, 0.0)
+        self._names: dict[str, str] = {}
+
+    # --- geometry ---------------------------------------------------------------------------
+
+    def _cells(self) -> tuple[float, float, float]:
+        """The cells' left edge, their top edge and one step's width."""
+        x, y, w, _ = self.rect
+        steps = self.param.steps
+        return (
+            x + theme.STEPS_LABEL_W,
+            y + theme.STEPS_PAD,
+            (w - theme.STEPS_LABEL_W - theme.GRAPH_INSET) / steps,
+        )
+
+    def _cell_at(self, x: float, y: float) -> tuple[int, int] | None:
+        """The (track, step) under (x, y), or None off the cells."""
+        left, top, pitch = self._cells()
+        row, col = math.floor((y - top) / theme.STEPS_PITCH), math.floor((x - left) / pitch)
+        if 0 <= row < len(self.param.tracks) and 0 <= col < self.param.steps:
+            return row, col
+        return None
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        return "hand" if self._cell_at(x, y) is not None else None
+
+    # --- input ------------------------------------------------------------------------------
+
+    def _paint(self, cells) -> None:
+        """Sets ``cells`` to the painted value, in one change."""
+        grid = [list(row) for row in self.param.value]
+        for row, col in cells:
+            grid[row][col] = self.painting
+        self.param.value = grid
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        cell = self._cell_at(x, y)
+        if cell is None:
+            left, top, _ = self._cells()
+            row = math.floor((y - top) / theme.STEPS_PITCH)
+            if x < left and 0 <= row < len(self.param.tracks) and is_double_click(self, x, y):
+                self.param.set_pattern(row, "." * self.param.steps)
+            return
+        row, col = cell
+        current = self.param.value[row][col]
+        self.painting = (0 if current == 2 else 2) if shift else (0 if current else 1)
+        self._last = (x, y)
+        self._paint([cell])
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        if self.painting is None:
+            return
+        left, top, pitch = self._cells()
+        (x0, y0), self._last = self._last, (x, y)
+        n = max(1, math.ceil(max(abs(x - x0) / pitch, abs(y - y0) / theme.STEPS_PITCH) * 2))
+        crossed = []
+        for i in range(1, n + 1):
+            cell = self._cell_at(x0 + (x - x0) * i / n, y0 + (y - y0) * i / n)
+            if cell is not None and cell not in crossed:
+                crossed.append(cell)
+        if crossed:
+            self._paint(crossed)
+
+    def release(self, x: float, y: float) -> None:
+        self.painting = None
+
+    def cancel(self) -> None:
+        self.painting = None
+
+    # --- drawing ----------------------------------------------------------------------------
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        x, y, w, h = self.rect
+        p = self.param
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
+        left, top, pitch = self._cells()
+        rows, steps = len(p.tracks), p.steps
+        side = min(pitch, theme.STEPS_PITCH) - 2
+        # Bar lines every four steps, between the cells.
+        bars = np.arange(4, steps, 4)
+        if len(bars):
+            set_color(255, 255, 255, theme.STEPS_BAR)
+            lines = np.stack([left + bars * pitch - 0.5, np.full(len(bars), top + 1)], 1)
+            draw_rectangles(lines, [[1, rows * theme.STEPS_PITCH - 2]])
+        # Every cell in one block of rounded-rectangle records.
+        grid = np.asarray(p.value, dtype=np.intp).reshape(-1)
+        light = tuple(min(255, c + 90) for c in accent)
+        palette = np.array(
+            [
+                (255, 255, 255, theme.STEPS_OFF),
+                (*accent, theme.STEPS_HIT),
+                (*light, 255),
+            ],
+            dtype=np.float32,
+        )
+        n = rows * steps
+        block = np.zeros((n, FLOATS_PER_INSTANCE), dtype=np.float32)
+        block[:, 0:6] = _state.renderer.matrix
+        r, c = np.divmod(np.arange(n), steps)
+        block[:, 6] = left + (c + 0.5) * pitch
+        block[:, 7] = top + (r + 0.5) * theme.STEPS_PITCH
+        block[:, 8:10] = side / 2
+        block[:, 10:14] = theme.STEPS_CELL_RADIUS
+        block[:, 14:18] = palette[grid] / 255
+        block[:, 18] = KIND_RECT_ROUNDED
+        block[:, 19] = STROKE_FILL
+        _state.renderer.append_records(block)
+        if p.playhead is not None and 0 <= p.playhead < steps:
+            set_color(255, 255, 255, theme.STEPS_PLAYHEAD)
+            draw_rect_rounded(
+                left + p.playhead * pitch,
+                top,
+                pitch,
+                rows * theme.STEPS_PITCH,
+                theme.STEPS_CELL_RADIUS,
+            )
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, _ = self.rect
+        _, top, _ = self._cells()
+        room = theme.STEPS_LABEL_W - theme.TEXT_INSET - 4
+        for i, name in enumerate(self.param.tracks):
+            if name not in self._names:
+                self._names[name] = _fit(fonts.label, name, room)
+            cy = top + (i + 0.5) * theme.STEPS_PITCH
+            fonts.draw(
+                fonts.label, self._names[name], x + theme.TEXT_INSET, cy, theme.READOUT_VALUE_INK
+            )

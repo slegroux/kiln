@@ -124,6 +124,16 @@ CARET = (1.5, 5)  # the caret's width, and its inset from the row's top and bott
 CARET_INK = (255, 255, 255, 230)
 CARET_BLINK = 0.5  # seconds the caret shows, then hides (frame clock)
 
+# --- step grid ---------------------------------------------------------------------------------
+STEPS_PITCH = 14  # a track's row height
+STEPS_PAD = 4  # the well's edge to the first and last track
+STEPS_LABEL_W = 60  # row edge to the cells; the track names sit in it
+STEPS_CELL_RADIUS = 2.5
+STEPS_OFF = 24  # a rest's white alpha
+STEPS_HIT = 190  # a hit's accent alpha
+STEPS_BAR = 30  # the bar line's white alpha, every four steps
+STEPS_PLAYHEAD = 46  # the playhead column's white alpha
+
 # --- draw-call budget ------------------------------------------------------------------------
 # Both numbers are PER PANEL, not per frame: each panel with an open colour picker adds its
 # own segments, so two panels with an open picker cost more than one.
