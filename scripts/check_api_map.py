@@ -98,9 +98,10 @@ def main() -> int:
         if name not in documented:
             problems.append(f"public but not in a quartodoc section of _quarto.yml: {name}")
     for name in sorted(documented - set(public)):
-        # A method of a public class (``Vbo.draw_instanced``) may have a section of its own.
+        # A method of a public class (``Vbo.draw_instanced``) may have a section of its own,
+        # and so may a name in the ``kiln.sound`` module (``sound.note_to_freq``).
         head = name.split(".")[0]
-        if "." in name and head in public:
+        if "." in name and (head in public or head == "sound"):
             try:
                 resolve(name)
                 continue

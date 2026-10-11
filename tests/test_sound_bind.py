@@ -245,3 +245,13 @@ def test_pattern_ignores_spaces_and_bars():
     b.pattern(synth, "x...x...X..xx...")
     steps = lambda seq: [t.steps for t in seq._tracks.values()]  # noqa: E731
     assert steps(a) == steps(b) and len(steps(a)[0]) == 16
+
+
+def test_a_choice_with_options_the_control_lacks_raises_naming_them(unsubscribing):
+    synth = kiln.Synth()
+    wide = kiln.gui.Parameter(
+        "wide", "saw", kind=kiln.gui.parameter.choice_kind(("saw", "wobble", "wibble"))
+    )
+    with pytest.raises(ValueError, match="'wobble', 'wibble'"):
+        synth.bind("osc1_wave", wide)
+    assert wide._listeners == []

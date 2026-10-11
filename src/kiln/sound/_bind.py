@@ -6,6 +6,14 @@ import weakref
 _ACCEPTS = {"choice": ("choice",), "switch": ("bool",), "number": ("float", "int")}
 
 
+def _options(param) -> tuple:
+    """The options of a ``choice`` Parameter (kept in its kind's closure), or ()."""
+    for cell in getattr(param._kind.coerce, "__closure__", None) or ():
+        if isinstance(cell.cell_contents, tuple):
+            return cell.cell_contents
+    return ()
+
+
 def _nothing() -> None:
     pass
 
@@ -24,6 +32,9 @@ class Bindable:
         drives a numeric control, clamped to the control's range. Binding a control
         again replaces its earlier binding.
 
+        Bind once, for example in ``setup()``, not every frame: until the Parameter can
+        drop a listener, each ``bind`` call leaves an inert one on it.
+
         The binding lasts as long as the Parameter and this object do: when this
         object goes away the Parameter is let go. ``unbind`` ends it sooner.
         Hiding a panel does not: its Parameters keep working.
@@ -33,8 +44,9 @@ class Bindable:
             param: A ``Parameter`` from ``Gui.slider``, ``Gui.choice`` and the like.
 
         Raises:
-            ValueError: ``name`` is not a control, or the Parameter's current value
-                is not one this control takes (an option it doesn't have).
+            ValueError: ``name`` is not a control, or a ``choice`` Parameter offers an
+                option the control doesn't have (checked for every option, so a later
+                move or preset load can't fail).
             TypeError: The Parameter's kind doesn't fit the control (an ``xy`` pad
                 on a numeric control, a slider on a waveform choice).
         """
@@ -45,6 +57,13 @@ class Bindable:
                 f"{type(self).__name__}.{name} takes a {' or '.join(_ACCEPTS[form])} Parameter,"
                 f" got {kind or type(param).__name__!r}"
             )
+        if form == "choice":
+            lacking = [o for o in _options(param) if o not in self._bound_options(name)]
+            if lacking:
+                raise ValueError(
+                    f"{type(self).__name__}.{name} has no option {', '.join(map(repr, lacking))}"
+                    f" (it has {', '.join(self._bound_options(name))})"
+                )
         bindings = self.__dict__.setdefault("_bindings", {})
         self._bound_write(name, param.value)  # a bad starting value raises before anything changes
         self.unbind(name)

@@ -344,6 +344,9 @@ class Instrument(Bindable):
         """``"choice"`` or ``"number"``: what kind of Parameter ``name`` can follow."""
         return "choice" if isinstance(self._control(name), _Choice) else "number"
 
+    def _bound_options(self, name: str) -> tuple:
+        return self._control(name).choices
+
     def _bound_write(self, name: str, value) -> None:
         self.control_change(name, value)
 
