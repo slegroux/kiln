@@ -1,5 +1,5 @@
 ---
-title: "GUI: sliders and panels"
+title: "GUI: controls and panels"
 ---
 
 ```{python}
@@ -14,8 +14,8 @@ A slider is the fastest way to find out what a number should be. `kiln.Gui` is a
 panel of controls that Kiln draws on top of your sketch. You make it in `setup`, add a
 slider, and read its value in `draw`. That is all there is to it.
 
-Today the panel has one kind of control, the **slider**. [Coming next](#coming-next)
-lists the rest.
+The panel has **sliders**, **toggles**, **buttons**, **labels** and **folders**, and you
+can have several panels at once. [Coming next](#coming-next) lists the rest.
 
 ## A first slider
 
@@ -146,6 +146,10 @@ Everything is by mouse:
 | Drag a slider | The value follows the mouse. |
 | Hold **Shift** while dragging | Fine control: the value moves a tenth as far. |
 | Double-click a slider | It resets to its default. |
+| Click a toggle | It flips. |
+| Click a button | It does its thing (on release, with the pointer still on it). |
+| Click a folder's caption | Folds the controls under it, and back. |
+| Rest on a control | Its tip appears, if it has one. |
 | Drag the header | Moves the panel (it stays inside the window). |
 | Click the chevron | Folds the panel to its header, and back. |
 | Press **Tab** | Hides every panel, or shows them all again. |
@@ -229,6 +233,144 @@ show(Hide(), frames=10, size=(480, 300), events=tab, with_gui=True)
 
 The sketch is untouched; only the panel is gone. Tab still reaches your
 `key_pressed`, so you can use it too.
+
+## Toggles, buttons and labels
+
+`gui.toggle(name, value=False)` is an on/off switch. It returns a `Parameter` that is a
+bool: `if halo:` reads it and `halo.value = True` sets it. Click it and the knob slides
+across.
+
+```{python}
+import kiln
+
+class Halo(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.halo = self.gui.toggle("halo", False)
+
+    def draw(self):
+        kiln.background(20)
+        if self.halo:
+            for i in range(10, 0, -1):
+                kiln.set_color(255, 122, 69, 8)
+                kiln.draw_circle(360, 170, 50 + i * 8)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(360, 170, 50)
+
+# The toggle's row is the first one: y = 76. Frame 3 clicks it; it is on from then.
+click = [(3, MousePress(x=100, y=76)), (4, MouseRelease())]
+show(Halo(), frames=30, size=(480, 300), pixel_ratio=2, events=click, with_gui=True)
+```
+
+`gui.button(name, on_click)` calls `on_click()` once per click, when the mouse is
+released on the button. Press and slide off, and nothing happens. The button lights up in
+the accent colour while it is pressed.
+
+```{python}
+import kiln
+
+COLOURS = [(255, 122, 69), (90, 190, 255), (150, 230, 120)]
+
+class Next(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Colour")
+        self.index = 0
+        self.gui.button("next colour", self.next_colour)
+
+    def next_colour(self):
+        self.index = (self.index + 1) % len(COLOURS)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(*COLOURS[self.index])
+        kiln.draw_circle(360, 170, 70)
+
+# Two clicks on the button (the first row, y = 76): orange, blue, then green.
+clicks = [(3, MousePress(x=100, y=76)), (4, MouseRelease()),
+          (8, MousePress(x=100, y=76)), (9, MouseRelease())]
+show(Next(), frames=20, size=(480, 300), pixel_ratio=2, events=clicks, with_gui=True)
+```
+
+`gui.label(name, value="")` is a read-only row, handy for a frame rate or a count. It
+returns a `Parameter` holding text: set `label.value` from `update` (a number is fine; it
+is shown as text) and the row keeps itself right-aligned.
+
+```{python}
+import kiln
+
+class Counter(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Stats")
+        self.frame = self.gui.label("frame")
+
+    def update(self):
+        self.frame.value = kiln.get_frame_num()
+
+    def draw(self):
+        kiln.background(20)
+
+show(Counter(), frames=30, size=(300, 140), pixel_ratio=2, with_gui=True)
+```
+
+## Folders
+
+Group controls with a `with` block. The caption row has a chevron; click it to fold the
+group, and the panel gets shorter. Pass `collapsed=True` to start folded. Folders nest.
+
+```{python}
+import kiln
+
+class Grouped(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Flow")
+        self.speed = self.gui.slider("speed", 1.0, 0.0, 3.0)
+        with self.gui.folder("Look"):
+            self.size = self.gui.slider("size", 40, 5, 120)
+            self.soft = self.gui.toggle("soft", True)
+        with self.gui.folder("Advanced", collapsed=True):
+            self.seed = self.gui.slider("seed", 7, 0, 99)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69, 255 if not self.soft else 160)
+        kiln.draw_circle(380, 170, self.size)
+
+show(Grouped(), size=(480, 300), pixel_ratio=2, with_gui=True)
+```
+
+A folded folder's controls take no clicks, and a closed folder costs no height.
+
+## Several panels, and hover everywhere
+
+Folders, toggles and buttons work in every panel. The topmost panel under the pointer
+gets the click and the hover, and a click raises a panel above the others. See
+[Several panels](#several-panels) above.
+
+## Tooltips and cursors
+
+Every control takes an optional `tip="..."`. Rest the pointer on it for about 0.6
+seconds and the tip appears beside the pointer, kept on screen. It hides while you drag.
+The cursor turns into a pointing hand over anything clickable and a horizontal arrow over
+a slider, and back to the arrow elsewhere.
+
+```{python}
+import kiln
+
+class Tips(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Tips")
+        self.radius = self.gui.slider("radius", 50.0, 10.0, 120.0, tip="How big the circle is")
+        self.halo = self.gui.toggle("halo", True, tip="Soft rings around it")
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(380, 170, self.radius)
+
+# Park the pointer on the slider and wait: the frames are timed, so frame 60 is 1 s.
+show(Tips(), frames=60, size=(480, 300), pixel_ratio=2, events=[(1, MouseMove(100, 76))],
+     with_gui=True)
+```
 
 ## The panel and your sketch
 
@@ -361,5 +503,5 @@ show(Rose(), size=(640, 460), pixel_ratio=2, with_gui=True)
 ## Coming next
 
 The panel will grow. Planned, not built yet, and with no dates: a colour picker,
-toggles, buttons, folders, choices, an XY pad, a range slider, knobs, monitors, a text
-field and presets. Until then, sliders go a long way.
+choices, an XY pad, a range slider, knobs, monitors, a text field and presets.
+Until then, sliders, toggles, buttons, labels and folders go a long way.

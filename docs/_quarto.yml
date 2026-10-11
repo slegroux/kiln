@@ -60,7 +60,7 @@ website:
             href: tutorials/interaction.qmd
           - text: Text
             href: tutorials/text.qmd
-          - text: "GUI: sliders and panels"
+          - text: "GUI: controls and panels"
             href: tutorials/gui.qmd
           - text: Performance
             href: tutorials/performance.qmd

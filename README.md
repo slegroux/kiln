@@ -111,10 +111,10 @@ kiln.run(Sketch(), 800, 600)
 
 A window opens and a row of circles follows the mouse. ESC closes it.
 
-## Sliders
+## Controls
 
-`kiln.Gui` is a panel Kiln draws on top of your sketch. Make it in `setup`, add sliders, read
-their `.value` in `draw`:
+`kiln.Gui` is a panel Kiln draws on top of your sketch. Make it in `setup`, add sliders, toggles,
+buttons, labels and folders, read their `.value` in `draw`:
 
 ```python
 class Sketch(kiln.App):

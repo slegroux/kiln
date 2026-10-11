@@ -476,13 +476,18 @@ differences below.
 | `ofxPanel` | `kiln.Gui` | `Gui(title="Controls", x=16, y=16, width=260)`, made in `setup`. Draws itself after `draw`: there is no `gui.draw()`. |
 | `ofxPanel::setup` | `kiln.Gui` | The constructor sets the panel up. ofxPanel's settings file and its save and load buttons don't exist yet. |
 | `ofxPanel::add(ofxFloatSlider)`, `ofxPanel::add(ofxIntSlider)` | `kiln.Gui.slider` | `slider(name, value, min, max, *, format=None)` adds the row and returns its `Parameter`; all-int arguments make an int slider. `format` is a `str.format` pattern such as `'{:.2f}'` for the shown value. |
+| `ofxToggle` | `kiln.Gui.toggle` | `toggle(name, value=False, *, tip=None)` returns a bool `Parameter` (`if toggle:` reads it). A pill switch whose knob eases across. |
+| `ofxButton` | `kiln.Gui.button` | `button(name, on_click, *, tip=None)`; `on_click()` runs once, on release inside the button (ofxButton sets a bool you poll or listens to). Returns nothing. |
+| `ofxLabel` | `kiln.Gui.label` | `label(name, value="", *, tip=None)` returns a text `Parameter`; set its `value` (any value, shown as text) from the sketch, every frame if you like. |
+| `ofxGuiGroup` | `kiln.Gui.folder` | `with gui.folder(name, collapsed=False, *, tip=None):` groups the controls made inside it under a caption that folds them, and folders nest. |
+| `ofxPanel` (several panels) | `kiln.Gui` | Make as many as you like; each takes the clicks and the hover where it is on top, and a click raises it. |
 | `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
 | `ofxPanel::getHeight` | `kiln.Gui.height` | Read only, in points. |
 | `ofxPanel::setPosition`, `ofxPanel::getPosition` | `kiln.Gui.x`, `kiln.Gui.y` | Attributes, in window points. Dragging the header moves the panel. |
 | none (hiding a panel means not drawing it) | `kiln.Gui.visible` | Tab toggles it on every panel. |
 | `~ofxPanel` (the panel's destructor) | `kiln.Gui.remove` | Takes the panel off the window; its `Parameter`s keep working. |
 | none | `kiln.Gui.accent` | The theme's one accent colour, ember orange by default. |
-| `ofParameter<float>`, `ofParameter<int>` | `kiln.Parameter` | `Parameter(name, value, min=None, max=None)`; its kind (int or float) is fixed by its arguments. |
+| `ofParameter<float>`, `ofParameter<int>`, `ofParameter<bool>`, `ofParameter<string>` | `kiln.Parameter` | `Parameter(name, value, min=None, max=None)`; its kind (int, float, bool or str) is fixed by its arguments; a bool or str has no bounds. |
 | `ofParameter::get`, `ofParameter::set` | `kiln.Parameter.value` | An attribute. Setting it clamps to `[min, max]`. |
 | `ofParameter`'s implicit conversion to its value (`operator const T&`) | the `Parameter` itself | Arithmetic, comparisons, `float()`, `int()`, `round()`, `abs()`, `bool()` and (int Parameters) `range()` work on it directly and give plain numbers. |
 | `ofParameter::getName` | `kiln.Parameter.name` | |
@@ -940,6 +945,16 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 - **Sliders:** the shown value has decimals from the range (about three significant
   digits of it), and `format='{:.2f}'` overrides it. Click jumps to the pointer, drag follows it, Shift drags a tenth as far,
   and a double-click resets to the default. ofxSlider has no fine drag or reset.
+- **Buttons click on release.** `gui.button(name, on_click)` calls `on_click()` when the
+  mouse is released on the button, and not if it was dragged off first. ofxButton is a bool
+  you read after the click. *Why:* a callback needs no polling, and release-inside is how
+  every button forgives a slip.
+- **Folders are a `with` block**, not a nested `ofxGuiGroup` object you add controls to.
+  *Why:* the code reads like the panel, and a folder can't be forgotten open.
+- **Cursors and tooltips.** Over a control the cursor is a pointing hand (clickable) or a
+  horizontal-resize arrow (slider); it changes only when the pointer enters or leaves a
+  control, so a cursor your sketch sets is left alone. `tip="..."` on any control shows a
+  tooltip after about 0.6 s of hover, hidden while dragging. ofxGui has neither.
 
 ### Not yet implemented
 
