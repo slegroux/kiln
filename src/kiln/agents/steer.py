@@ -26,7 +26,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
-from kiln.agents.senses import neighbour_pairs
+from kiln.agents.senses import current, neighbour_pairs
 
 
 def _per_agent(value: ArrayLike) -> np.ndarray:
@@ -152,14 +152,17 @@ def _neighbour_mean(pop, values: np.ndarray, radius: float):
     """The mean of ``values`` over each agent's neighbours, and who has any."""
     i, j, _ = neighbour_pairs(pop, radius)
     n = len(pop)
-    count = np.bincount(i, minlength=n) + np.bincount(j, minlength=n)
+    senses = current(pop, radius)
+    if senses is not None and senses.radius == radius:
+        count = senses.count  # worked out once per sense, for align and cohere both
+    else:
+        count = np.bincount(i, minlength=n) + np.bincount(j, minlength=n)
     mean = np.zeros((n, values.shape[1]))
     for c in range(values.shape[1]):
         column = np.ascontiguousarray(values[:, c])  # gathers from a contiguous copy run faster
         mean[:, c] = np.bincount(i, column[j], n) + np.bincount(j, column[i], n)
-    has = count > 0
-    mean[has] /= count[has, None]
-    return mean, has
+    mean /= np.maximum(count, 1)[:, None]  # sums of zero stay zero
+    return mean, count > 0
 
 
 def align(pop, radius: float) -> np.ndarray:

@@ -104,19 +104,29 @@ class Senses:
         return f"<Senses of {self._n} agents within {self.radius:g}: {len(self._i)} pairs>"
 
 
-def neighbour_pairs(pop, radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The pairs closer than ``radius``, reusing ``pop.senses`` when it covers them.
+def current(pop, radius: float) -> Senses | None:
+    """``pop.senses`` if it holds every pair closer than ``radius`` now, else None.
 
-    The last ``sense`` serves any radius up to its own while no agent was spawned or
-    killed since; a larger radius, or no ``sense`` at all, searches afresh at the current
-    positions.
+    It does while no agent was spawned or killed since the last ``sense``, for any
+    radius up to the sensed one.
     """
     if not radius > 0:
         raise ValueError(f"the radius must be above 0, got {radius!r}")
     senses = pop.senses
     if senses is not None and senses._version == pop._version and radius <= senses.radius:
-        if radius == senses.radius:
-            return senses._i, senses._j, senses._d
-        near = np.flatnonzero(senses._d < radius)
-        return senses._i[near], senses._j[near], senses._d[near]
-    return grid.pairs(pop.pos, radius)
+        return senses
+    return None
+
+
+def neighbour_pairs(pop, radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The pairs closer than ``radius``, from ``pop.senses`` when it holds them.
+
+    Without such senses, it searches afresh at the current positions.
+    """
+    senses = current(pop, radius)
+    if senses is None:
+        return grid.pairs(pop.pos, radius)
+    if radius == senses.radius:
+        return senses._i, senses._j, senses._d
+    near = np.flatnonzero(senses._d < radius)
+    return senses._i[near], senses._j[near], senses._d[near]

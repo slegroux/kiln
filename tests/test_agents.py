@@ -388,6 +388,19 @@ def test_senses_match_brute_force_on_200_random_populations():
             np.testing.assert_array_equal(dist, of[k][1], err_msg=f"seed {seed} {k}")
 
 
+def test_senses_work_on_a_line_too():
+    rng = np.random.default_rng(9)
+    pos = rng.uniform(0, 30, (80, 1))
+    pop = agents.Population(80, dim=1, pos=pos)
+    pairs, count, (nearest, nearest_dist), _ = brute_senses(pos, pop.kind, 1.0, pop.kinds)
+    senses = pop.sense(1.0)
+    i, j, _ = grid.pairs(pos, 1.0)
+    assert set(zip(i.tolist(), j.tolist(), strict=True)) == pairs
+    np.testing.assert_array_equal(senses.count, count)
+    np.testing.assert_array_equal(senses.nearest, nearest)
+    np.testing.assert_array_equal(senses.nearest_dist, nearest_dist)
+
+
 def test_senses_edge_cases_are_all_exercised():
     # The random cases above include crowds in one cell, lone agents and ties.
     crowded = lonely = tied = 0
