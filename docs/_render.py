@@ -111,13 +111,15 @@ def show(
     events=(),
     pixel_ratio: float = 1.0,
     jpeg_quality: int | None = None,
+    width: int | None = None,
 ) -> None:
     """Renders an App (or a plain draw function) and displays the last frame as a PNG.
 
     ``events`` scripts input, as in ``kiln.testing.render_frames``. ``pixel_ratio=2`` renders
     at Retina density and displays at ``size``, for pages where detail matters (images).
     ``jpeg_quality`` shows a JPEG of that quality instead, for busy full-window frames
-    where a PNG would weigh megabytes. The clock is pinned at 60 fps (see ``pinned_clock``).
+    where a PNG would weigh megabytes; ``width`` then scales it down to that many pixels
+    across. The clock is pinned at 60 fps (see ``pinned_clock``).
     """
     with pinned_clock(STILL_FPS):
         pixels = render_frames(
@@ -130,11 +132,13 @@ def show(
     if jpeg_quality is None:
         display(Image(data=_png(pixels), format="png", width=size[0]))
         return
+    image = PILImage.fromarray(pixels, "RGBA").convert("RGB")
+    if width is not None and width < image.width:
+        height = round(image.height * width / image.width)
+        image = image.resize((width, height), PILImage.Resampling.LANCZOS)
     buf = io.BytesIO()
-    PILImage.fromarray(pixels, "RGBA").convert("RGB").save(
-        buf, format="JPEG", quality=jpeg_quality, optimize=True
-    )
-    display(Image(data=buf.getvalue(), format="jpeg", width=size[0]))
+    image.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
+    display(Image(data=buf.getvalue(), format="jpeg", width=width or size[0]))
 
 
 def compact_video(page: str, frames: int = 30, fps: int = 15) -> None:
@@ -178,15 +182,12 @@ def show_video(
     fps: int | None = None,
     events=(),
     width: int | None = None,
-    skip: int = 0,
 ) -> None:
     """Renders ``frames`` frames of an App and displays them as a looping MP4.
 
     ``frames`` and ``fps`` default to 60 at 30 fps, or to ``compact_video``'s settings.
     The clock is pinned to the playback speed: frame n starts at n / fps seconds (see
     ``pinned_clock``). ``width`` scales the video down to that many pixels across.
-    ``skip`` runs that many frames first and leaves them out, so the video can start once
-    a piece has built up; ``events`` count frames from the start of that run.
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame (the
     middle one), written to ``media/`` next to the page when the page called
     ``compact_video``, and embedded in the page otherwise or if the file can't be written.
@@ -194,17 +195,9 @@ def show_video(
     frames = _video["frames"] if frames is None else frames
     fps = _video["fps"] if fps is None else fps
     pixels: list[np.ndarray] = []
-
-    def keep(frame: np.ndarray) -> None:
-        nonlocal skip
-        if skip > 0:
-            skip -= 1
-        else:
-            pixels.append(frame)
-
     with pinned_clock(fps):
         render_frames(
-            _as_app(app_or_draw_fn), frames=skip + frames, size=size, on_frame=keep, events=events
+            _as_app(app_or_draw_fn), frames=frames, size=size, on_frame=pixels.append, events=events
         )
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels]
     if width is not None and width < images[0].width:
