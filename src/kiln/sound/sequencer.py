@@ -179,7 +179,7 @@ class Sequencer:
         """Steps in a beat, as given to the constructor."""
         return self._steps_per_beat
 
-    def pattern(self, instrument, steps: str, note="C4", gate: float = DEFAULT_GATE) -> None:
+    def pattern(self, instrument, steps: str, note=None, gate: float = DEFAULT_GATE) -> None:
         """Gives ``instrument`` a rhythm: one character per step.
 
         Kiln-specific, no oF equivalent. ``x`` is a hit, ``X`` an accented (louder)
@@ -192,13 +192,19 @@ class Sequencer:
         Args:
             instrument: The instrument to play (a ``Synth``, a drum, ...).
             steps: The rhythm, such as ``"x...x...X..x...."``.
-            note: The pitch of every hit: a name ("A1", "C#4") or a MIDI number.
+            note: The pitch of every hit: a name ("A1", "C#4") or a MIDI number. By
+                default a drum plays at its ``tune`` (as ``hit()`` does), anything
+                else at C4.
             gate: How much of a step a hit is held, above 0 to 1 (default 0.5).
 
         Raises:
             ValueError: An unknown character in ``steps``, or a bad note or gate.
         """
-        freq = _freq(note)
+        if note is None:
+            tune = getattr(instrument, "tune", None) if hasattr(instrument, "hit") else None
+            freq = float(tune) if tune is not None else _freq("C4")
+        else:
+            freq = _freq(note)
         tokens = []
         for char in steps:
             if char in " |":

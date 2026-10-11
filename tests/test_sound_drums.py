@@ -552,3 +552,25 @@ def test_drums_on_24_held_notes_fade_none_of_them():
         for s in pad:
             s.note_off()
         render(0.3)
+
+
+def test_a_sequencer_plays_a_drum_at_its_tune_on_the_step():
+    """``Sequencer.pattern`` plays a drum at its ``tune`` (like ``hit``), sends it no
+    ``note_off``, and starts it on the step's sample."""
+    from kiln.sound._shared import H_EV_WRITE
+
+    tom = kiln.Tom()
+    tom.tune, tom.drop, tom.click, tom.tone = 150.0, 1.0, 0.0, 0.0
+    seq = kiln.Sequencer(bpm=120)
+    seq.pattern(tom, "x...")
+    written = block[H_EV_WRITE]
+    seq.start()
+    x = render(0.4)[:, 0].astype(np.float64)  # the first beat; the next is at 0.5 s
+    seq.stop()
+    events = block[H_EV_WRITE] - written
+    power = np.abs(np.fft.rfft(x * np.hanning(len(x)))) ** 2
+    pitch = float(np.fft.rfftfreq(len(x), 1 / SR)[np.argmax(power)])
+    report("sequenced tom: pitch (Hz), events in its first beat", (pitch, events))
+    assert pitch == pytest.approx(150.0, rel=0.02)
+    assert events == 1  # one hit, no note_off
+    render(1.0)

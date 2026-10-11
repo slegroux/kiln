@@ -248,28 +248,29 @@ def test_drums_example_plays_its_pattern_and_lights_the_picture():
 
     module = load("14_drums.py")
     app = module.DrumsExample()
-    # A click on the snare row's first cell turns a hit on there.
+    # A click on the snare row's ninth cell turns a hit on there, before it comes round.
     row = [name for name, *_ in module.TRACKS].index("snare")
-    x = module.GRID_X + module.CELL / 2
+    x = module.GRID_X + 8 * (module.CELL + module.GAP) + module.CELL / 2
     y = module.GRID_Y + row * (module.CELL + module.GAP) + module.CELL / 2
     events = [(0, MouseMove(x, y)), (1, MousePress(x=x, y=y)), (2, MouseRelease())]
     audio = []
-    kicks = []
+    pumps = []
 
     def on_frame(_pixels):
-        audio.append(render(1 / 60)[:, 0])
-        kicks.append(app.kick)
+        audio.append(render(1 / 60)[:, 0])  # the Sequencer schedules as offline renders
+        pumps.append(app.pump)
 
-    frames = 120  # 2 s at 60 fps: 16 steps a bar at 122 BPM is 1.97 s
-    pixels = render_frames(app, frames=frames, size=(1024, 600), events=events, on_frame=on_frame)
+    frames = 120  # 2 s at 60 fps: a bar of 16 steps at 122 BPM is 1.97 s
+    pixels = render_frames(app, frames=frames, size=(1024, 768), events=events, on_frame=on_frame)
+    app.seq.stop()
     assert not_blank(pixels)
-    assert app.grid[row][0] == 1
-    steps = app.next_step
-    assert steps == int(app.clock / app.step_s) + 1  # every step so far, none skipped
-    assert steps >= 16
-    for track in (0, 1):  # kick and clap: one hit per step of their pattern played
-        assert app.hits[track] == sum(1 for k in range(steps) if app.grid[track][k % 16])
-    assert app.hits[row] >= 1
+    assert app.grid[row][8] == 1
+    heard = app.heard + 1  # steps heard, from 0
+    assert heard == int(app.seq.beat * 4) + 1 and heard >= 16
+    for track in range(len(module.TRACKS)):  # every row: one hit per step of its pattern heard
+        assert app.hits[track] == sum(1 for k in range(heard) if app.grid[track][k % 16])
+    assert app.hits[row] >= 2  # the clicked step and the pattern's own
     sound = np.concatenate(audio)
     assert np.sqrt(np.mean(sound**2)) > 0.01
-    assert max(kicks) > 0.8  # the ring pumped
+    assert max(pumps) > 0.8  # the sun pumped with the kick
+    render(3.0)  # the cymbal rings for over 2 s
