@@ -91,7 +91,7 @@ AUTOMATION = {
         ("arp", "volume", 0.9, 0.9, 0, 1 / 64),
         ("pad", "volume", 0.16, 0.16, 0, 1 / 64),
     ],
-    "outro": [("arp", "cutoff", 4200.0, 300.0, 0, 4)],
+    "outro": [("arp", "cutoff", 4200.0, 300.0, 0, 2)],
 }
 
 
@@ -383,6 +383,15 @@ def render_track(arrangement=ARRANGEMENT, parts=PARTS, tail: float = TAIL_S) -> 
     return audio
 
 
+def mastered(audio: np.ndarray, peak_db: float = -1.0) -> np.ndarray:
+    """The track made loud for a file: raised so its loudest sample is at ``peak_db`` dBFS.
+
+    Live, the limiter holds the mix at ``CEILING_DB`` (-14.5 dBFS), where the kicks pump
+    it; a file gets the rest of the way to full scale as one fixed gain.
+    """
+    return audio * (10.0 ** (peak_db / 20.0) / float(np.abs(audio).max()))
+
+
 def save_audio(path: str, audio: np.ndarray, kbps: int = 128) -> None:
     """Writes ``audio`` (48 kHz, stereo) to ``path``: MP3 (needs soundfile) or WAV."""
     if path.lower().endswith(".wav"):
@@ -465,31 +474,37 @@ class MelodicTechno(kiln.App):
         self.draw_core(cx, cy, size * 0.12, pulse, section)
         self.draw_timeline(width, height)
         name = track.chord or "-"
-        kiln.draw_bitmap_string(
+        kiln.draw_bitmap_string_highlight(
             f"melodic techno   122 BPM   A minor\n"
-            f"{section}  bar {int(beat // 4) + 1}/{track.bars}  beat {int(beat) % 4 + 1}"
-            f"   pad {name}   arp filter {track.instruments['arp'].cutoff:4.0f} Hz",
+            f"{section:9s}  bar {int(beat // 4) + 1:2d}/{track.bars}  beat {int(beat) % 4 + 1}"
+            f"   pad {name:2s}   arp filter {track.instruments['arp'].cutoff:4.0f} Hz",
             16,
             24,
+            kiln.Color(*BACKGROUND),
+            kiln.Color(230, 230, 240),
         )
 
     def draw_core(self, cx, cy, radius, pulse, section):
         """The kick: a glowing core that thumps on every kick and fades through the beat."""
         r, g, b = SECTION_COLORS[section]
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        for scale, alpha in ((2.2, 30), (1.5, 60), (1.0, 140), (0.55, 220)):
-            kiln.set_color(r, g, b, int(alpha * (0.35 + 0.65 * pulse)))
-            kiln.draw_circle(cx, cy, radius * scale * (0.8 + 0.45 * pulse))
-        kiln.set_color(255, 230, 200, int(120 + 135 * pulse))
-        kiln.draw_circle(cx, cy, radius * 0.25 * (1.0 + pulse))
+        # A soft glow: many faint discs added up, brightest in the middle.
+        reach = radius * (0.75 + 0.5 * pulse)
+        for i in range(14):
+            t = 1.0 - i / 14
+            kiln.set_color(r, g, b, int((6 + 16 * pulse) * (1.2 - t)))
+            kiln.draw_circle(cx, cy, reach * t)
+        kiln.set_color(255, 225, 190, int(90 + 165 * pulse))
+        kiln.draw_circle(cx, cy, radius * 0.18 * (1.0 + 0.8 * pulse))
         kiln.enable_alpha_blending()
 
     def draw_rays(self, cx, cy, inner, reach, pulse):
         """The spectrum as rays around the core, lows at the top, mirrored left and right."""
         n = N_BANDS
         angles = math.pi * (np.arange(n) + 0.5) / n
-        lengths = inner * 1.05 + reach * self.bands * (1.0 + 0.3 * pulse)
-        alpha = 60 + 180 * self.bands
+        level = np.clip((self.bands - 0.3) / 0.7, 0.0, 1.0)  # the quiet floor left out
+        lengths = inner + reach * level * (1.0 + 0.3 * pulse)
+        alpha = 40 + 215 * level
         segments = []
         for side in (1.0, -1.0):
             dx, dy = side * np.sin(angles), -np.cos(angles)
@@ -564,10 +579,9 @@ class MelodicTechno(kiln.App):
 if __name__ == "__main__":
     if "--render" in sys.argv:
         path = sys.argv[sys.argv.index("--render") + 1]
-        audio = render_track()
+        audio = mastered(render_track())
         save_audio(path, audio)
-        peak = 20 * math.log10(float(np.abs(audio).max()) + 1e-12)
-        print(f"{path}: {len(audio) / SR:.1f} s, peak {peak:.1f} dBFS")
+        print(f"{path}: {len(audio) / SR:.1f} s")
     else:
         from _common import run_example
 
