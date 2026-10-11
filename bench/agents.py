@@ -1,6 +1,12 @@
-"""Benchmark kiln.agents: the behaviour-tree tick.
+"""Benchmark kiln.agents: a boids step and the behaviour-tree tick.
 
     uv run python bench/agents.py [--ticks 300] [--check]
+
+"boids step" runs one simulation step of 10,000 boids on a 1920 x 1080 torus: sense at
+20 units, separate (10 units), align and cohere, then step. The boids start scattered
+and begin to flock during the warm-up, so their neighbour count (printed) grows. It
+reports the median and the fastest step; --check exits 1 if the median is above
+BOIDS_GATE_MS.
 
 "tree tick" ticks a 12-node tree (four branches: recharge with memory, flee, take off
 with memory, perform) for 5,000 agents whose leaves move them, drain and charge their
@@ -21,8 +27,12 @@ import numpy as np
 from kiln import agents
 from kiln.agents import Status
 
+BOIDS_GATE_MS = 5.0
+BOIDS = 10_000
+WORLD = np.array([1920.0, 1080.0])
 TREE_GATE_MS = 2.0
 TREE_AGENTS = 5_000
+WARMUP = 30
 LOAD_WARN = 2.0
 
 
@@ -93,6 +103,29 @@ def perform(pop, idx):
     return Status.RUNNING
 
 
+def bench_boids(steps):
+    rng = np.random.default_rng(0)
+    pop = agents.Population(
+        BOIDS, pos=rng.uniform(0, WORLD, (BOIDS, 2)), vel=rng.normal(0, 40, (BOIDS, 2))
+    )
+    dt = 1 / 60
+    times = []
+    for i in range(steps + WARMUP):
+        t0 = time.perf_counter()
+        pop.sense(20.0)
+        force = (
+            1.5 * agents.separate(pop, 10.0)
+            + agents.align(pop, 20.0)
+            + 0.5 * agents.cohere(pop, 20.0)
+        )
+        pop.vel += force * dt
+        pop.step(dt, max_speed=120.0)
+        pop.pos %= WORLD  # a torus keeps the density steady
+        if i >= WARMUP:
+            times.append((time.perf_counter() - t0) * 1000.0)
+    return statistics.median(times), min(times), float(pop.senses.count.mean())
+
+
 def bench_tree(ticks):
     rng = np.random.default_rng(0)
     pop = Swarm(TREE_AGENTS, rng)
@@ -105,11 +138,11 @@ def bench_tree(ticks):
     tree = agents.Tree(pop, root)
     assert len(tree.nodes) == 12
     times = []
-    for i in range(ticks + 30):
+    for i in range(ticks + WARMUP):
         pop.threat = np.array([np.cos(i * 0.05), np.sin(i * 0.05)]) * 60.0
         t0 = time.perf_counter()
         tree.tick()
-        if i >= 30:  # warm-up
+        if i >= WARMUP:
             times.append((time.perf_counter() - t0) * 1000.0)
     branches = (tree.counts[[1, 5, 8, 11]].sum(axis=1)).tolist()
     return statistics.median(times), min(times), branches
@@ -126,6 +159,14 @@ def main():
     if load[0] > LOAD_WARN:
         print(f"warning: load above {LOAD_WARN}; timings run high")
 
+    median, fastest, neighbours = bench_boids(args.ticks)
+    boids_ok = median <= BOIDS_GATE_MS
+    print(
+        f"boids step, {BOIDS} boids: median {median:.3f} ms, fastest {fastest:.3f} ms "
+        f"(gate {BOIDS_GATE_MS} ms: {'pass' if boids_ok else 'FAIL'})"
+    )
+    print(f"  neighbours per boid within 20 units on the last step: {neighbours:.1f}")
+
     median, fastest, branches = bench_tree(args.ticks)
     ok = median <= TREE_GATE_MS
     print(
@@ -133,7 +174,7 @@ def main():
         f"fastest {fastest:.3f} ms (gate {TREE_GATE_MS} ms: {'pass' if ok else 'FAIL'})"
     )
     print(f"  agents reaching recharge, flee, take off, perform on the last tick: {branches}")
-    if args.check and not ok:
+    if args.check and not (ok and boids_ok):
         sys.exit(1)
 
 
