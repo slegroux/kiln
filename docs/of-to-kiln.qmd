@@ -466,14 +466,16 @@ behaviour differences below.
 
 ### GUI
 
-Kiln's panel takes the place of the ofxGui addon. A slider returns its `Parameter`;
-read `param.value` where you need it. See the behaviour differences below.
+Kiln's panel takes the place of the ofxGui addon. A slider returns its `Parameter`,
+which reads like a number: pass it to `draw_circle` or add it to a `float`, as
+`ofParameter` converts implicitly in C++. Set it through `param.value`. See the behaviour
+differences below.
 
 | oF | Kiln | Notes |
 |---|---|---|
 | `ofxPanel` | `kiln.Gui` | `Gui(title="Controls", x=16, y=16, width=260)`, made in `setup`. Draws itself after `draw`: there is no `gui.draw()`. |
 | `ofxPanel::setup` | `kiln.Gui` | The constructor sets the panel up. ofxPanel's settings file and its save and load buttons don't exist yet. |
-| `ofxPanel::add(ofxFloatSlider)`, `ofxPanel::add(ofxIntSlider)` | `kiln.Gui.slider` | `slider(name, value, min, max)` adds the row and returns its `Parameter`; all-int arguments make an int slider. |
+| `ofxPanel::add(ofxFloatSlider)`, `ofxPanel::add(ofxIntSlider)` | `kiln.Gui.slider` | `slider(name, value, min, max, *, format=None)` adds the row and returns its `Parameter`; all-int arguments make an int slider. `format` is a `str.format` pattern such as `'{:.2f}'` for the shown value. |
 | `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
 | `ofxPanel::getHeight` | `kiln.Gui.height` | Read only, in points. |
 | `ofxPanel::setPosition`, `ofxPanel::getPosition` | `kiln.Gui.x`, `kiln.Gui.y` | Attributes, in window points. Dragging the header moves the panel. |
@@ -482,6 +484,7 @@ read `param.value` where you need it. See the behaviour differences below.
 | none | `kiln.Gui.accent` | The theme's one accent colour, ember orange by default. |
 | `ofParameter<float>`, `ofParameter<int>` | `kiln.Parameter` | `Parameter(name, value, min=None, max=None)`; its kind (int or float) is fixed by its arguments. |
 | `ofParameter::get`, `ofParameter::set` | `kiln.Parameter.value` | An attribute. Setting it clamps to `[min, max]`. |
+| `ofParameter`'s implicit conversion to its value (`operator const T&`) | the `Parameter` itself | Arithmetic, comparisons, `float()`, `int()`, `round()`, `abs()`, `bool()` and (int Parameters) `range()` work on it directly and give plain numbers. |
 | `ofParameter::getName` | `kiln.Parameter.name` | |
 | `ofParameter::getMin`, `ofParameter::getMax` | `kiln.Parameter.min`, `kiln.Parameter.max` | |
 | none | `kiln.Parameter.default` | The starting value. |
@@ -927,7 +930,15 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   included if the sketch drew it first. *Why:* the panel is a tool, not art.
 - **`Parameter.value` clamps** to `[min, max]` whoever sets it, where `ofParameter::set`
   stores any value. *Why:* a value set from code (or later OSC) stays one its slider can show.
-- **Sliders:** click jumps to the pointer, drag follows it, Shift drags a tenth as far,
+- **`Parameter` is number-like, with `.value` to set.** `radius * 2`, `radius > 10`,
+  `range(count)` and `kiln.draw_circle(x, y, radius)` all work, and the result is a plain
+  number, never a `Parameter`; `range()` needs an int `Parameter`. Assigning is different:
+  `radius += 1` rebinds the name to a number (that is Python), so write `radius.value += 1`.
+  `==` compares values (`radius == 3.0`), but `hash` stays by identity, so a `Parameter`
+  still works as a dict key. It is not a `float` subclass. *Why:* it matches how
+  `ofParameter` converts to its value in C++, without a `.value` in every expression.
+- **Sliders:** the shown value has decimals from the range (about three significant
+  digits of it), and `format='{:.2f}'` overrides it. Click jumps to the pointer, drag follows it, Shift drags a tenth as far,
   and a double-click resets to the default. ofxSlider has no fine drag or reset.
 
 ### Not yet implemented

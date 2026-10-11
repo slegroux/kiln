@@ -57,7 +57,9 @@ class Fonts:
         font.draw_string(text, round(x), round(cy + self.half_cap[font]))
 
 
-def _format(value: float, lo: float, hi: float, integer: bool) -> str:
+def _format(value: float, lo: float, hi: float, integer: bool, fmt: str | None = None) -> str:
+    if fmt is not None:
+        return fmt.format(value)
     if integer:
         return f"{value:,}"
     # Two decimals of the range, at least one: 0-5 shows 1.60, 0.001-0.02 shows 0.0060,
@@ -71,8 +73,9 @@ class Slider:
 
     At rest the part up to the value has a neutral fill ending in a thin accent
     marker, which fades out wherever it would pass under the name or the value.
-    While dragged it fills with the accent and the marker turns white and stays
-    visible everywhere, the text drawn over it.
+    While dragged it fills with the accent and the marker turns white, fading out
+    the same way, so no marker is ever drawn behind the text: the fill's edge shows
+    the value there.
 
     Click jumps to the pointer, drag follows it, Shift drags ``theme.FINE`` as
     far, and a double-click resets the value to its default. A double-click is
@@ -88,8 +91,9 @@ class Slider:
 
     height = theme.ROW
 
-    def __init__(self, param: Parameter) -> None:
+    def __init__(self, param: Parameter, fmt: str | None = None) -> None:
         self.param = param
+        self.fmt = fmt
         self.integer = isinstance(param.default, int)
         self.rect = (0.0, 0.0, 0.0, 0.0)
         self.hover = 0.0  # eased 0..1
@@ -166,7 +170,7 @@ class Slider:
         p = self.param
         if self._name_width is None:
             self._name_width = fonts.label.string_width(p.name)
-        text = _format(p.value, p.min, p.max, self.integer)
+        text = _format(p.value, p.min, p.max, self.integer, self.fmt)
         if text != self._value_text:
             self._value_text = text
             self._value_width = fonts.value.string_width(text)
@@ -185,9 +189,10 @@ class Slider:
         if clear > 0:
             rounded(edge - mw, my, mw, mh, mw / 2, (*accent, 255 * (1 - pressed) * clear))
         if pressed > 0:
-            # While dragging the white marker shows everywhere: the text is drawn over it.
+            # The white marker hides where it would overlap the name or the value.
             dw = theme.MARKER_WIDTH_DRAG
-            white = (*theme.DRAG_MARKER[:3], theme.DRAG_MARKER[3] * pressed)
+            clear = self._text_clearance(fonts, edge - mw, edge - mw + dw)
+            white = (*theme.DRAG_MARKER[:3], theme.DRAG_MARKER[3] * pressed * clear)
             rounded(edge - mw, my, dw, mh, dw / 2, white)
 
     def draw_text(self, fonts: Fonts) -> None:

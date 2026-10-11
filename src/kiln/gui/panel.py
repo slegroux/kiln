@@ -22,14 +22,14 @@ class Gui:
     """A panel of controls drawn by Kiln on top of the sketch. Equivalent to ofxPanel.
 
     Make it in ``setup`` and add controls; each control returns the
-    ``Parameter`` it edits, so the sketch reads ``param.value``::
+    ``Parameter`` it edits, so the sketch reads it like a number (``param.value`` sets it)::
 
         def setup(self):
             self.gui = kiln.Gui("Circle")
             self.radius = self.gui.slider("radius", 80.0, 10.0, 200.0)
 
         def draw(self):
-            kiln.draw_circle(320, 240, self.radius.value)
+            kiln.draw_circle(320, 240, self.radius)
 
     Unlike ofxPanel, there is no ``draw`` call: every panel is drawn after
     ``App.draw``, on top, on the window (even if an Fbo was left begun), with
@@ -135,29 +135,47 @@ class Gui:
         r, g, b, *_ = color
         self._accent = (float(r), float(g), float(b))
 
-    def slider(self, name: str, value: float, min: float, max: float) -> Parameter:
+    def slider(
+        self, name: str, value: float, min: float, max: float, *, format: str | None = None
+    ) -> Parameter:
         """Adds a slider row and returns its Parameter. Equivalent to ofxPanel::add(ofxSlider).
 
         The slider is an int slider when ``value``, ``min`` and ``max`` are all
         ints (it only ever yields ints), and a float slider otherwise.
+
+        The value shown on the row is automatic: an int slider shows whole
+        numbers with thousands separators, and a float slider shows about three
+        significant digits of its range (0 to 5 shows ``1.60``, 10 to 300 shows
+        ``140.0``). Pass ``format`` to choose the text yourself.
 
         Args:
             name: The name shown on the row.
             value: The starting value, also the default a double-click restores.
             min: The value at the left end.
             max: The value at the right end.
+            format: A ``str.format`` pattern for the displayed value, such as
+                ``'{:.2f}'``, ``'{:.0%}'`` or ``'{:,} px'``. It applies to int
+                and float sliders alike. None (the default) is the automatic rule.
 
         Returns:
             The Parameter the slider edits.
 
         Raises:
-            ValueError: ``min`` is not less than ``max``, or ``value`` is outside them.
-            TypeError: A bound or the value is not a number.
+            ValueError: ``min`` is not less than ``max``, ``value`` is outside them,
+                or ``format`` is not a ``str.format`` pattern for one number.
+            TypeError: A bound or the value is not a number, or ``format`` is not a str.
         """
         param = Parameter(name, value, min, max)
         if not param.min < param.max:
             raise ValueError(f"slider {name!r}: min {min} must be less than max {max}")
-        self._rows.append(Slider(param))
+        if format is not None:
+            if not isinstance(format, str):
+                raise TypeError(f"slider {name!r}: format must be a str, got {format!r}")
+            try:
+                format.format(param.value)
+            except (ValueError, IndexError, KeyError) as error:
+                raise ValueError(f"slider {name!r}: bad format {format!r}: {error}") from error
+        self._rows.append(Slider(param, format))
         return param
 
     # --- layout -----------------------------------------------------------------------------

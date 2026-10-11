@@ -1,8 +1,31 @@
 """Parameter: a named value with a range and a default, the model behind every Gui control."""
 
 import math
+import numbers
+import operator
 from collections.abc import Callable
 from typing import Any
+
+
+def _number(other: Any) -> Any:
+    """``other`` as a plain number (a Parameter gives its value), or NotImplemented."""
+    if isinstance(other, Parameter):
+        return other._value
+    return other if isinstance(other, numbers.Real) else NotImplemented
+
+
+def _binary(op: Callable[[Any, Any], Any], reflected: bool = False) -> Callable[[Any, Any], Any]:
+    def method(self: "Parameter", other: Any) -> Any:
+        other = _number(other)
+        if other is NotImplemented:
+            return NotImplemented
+        return op(other, self._value) if reflected else op(self._value, other)
+
+    return method
+
+
+def _unary(op: Callable[[Any], Any]) -> Callable[["Parameter"], Any]:
+    return lambda self: op(self._value)
 
 
 class Parameter:
@@ -14,6 +37,18 @@ class Parameter:
     converts to that kind and clamps to ``[min, max]``, so a Parameter never
     holds a value its control can't show, whoever set it (the panel, the
     sketch, or later a preset or an OSC message).
+
+    A Parameter reads like the number it holds, so ``kiln.draw_circle(x, y, radius)``
+    works without ``.value``. Arithmetic with numbers (on either side), unary
+    ``-``/``+``/``abs``, ``round``, comparisons, ``float()``, ``int()`` and
+    ``bool()`` all use the current value and give a plain number (or bool), never
+    a Parameter. An int Parameter also works as an index, so ``range(count)`` works;
+    a float one raises TypeError there. It is not a ``float`` subclass. To set it,
+    assign ``.value``: ``p += 1`` only rebinds the name ``p`` to a plain number.
+
+    ``==`` compares values (``p == 3.0``), but ``hash`` stays by identity, so a
+    Parameter can still be a dict key or set member, and two equal Parameters are
+    different keys.
 
     Args:
         name: The name shown next to the control.
@@ -115,6 +150,46 @@ class Parameter:
         Kiln-specific, no oF equivalent.
         """
         self.value = self._default
+
+    # --- number-like: every operation reads the current value and returns a plain number ---
+
+    __add__ = _binary(operator.add)
+    __radd__ = _binary(operator.add, True)
+    __sub__ = _binary(operator.sub)
+    __rsub__ = _binary(operator.sub, True)
+    __mul__ = _binary(operator.mul)
+    __rmul__ = _binary(operator.mul, True)
+    __truediv__ = _binary(operator.truediv)
+    __rtruediv__ = _binary(operator.truediv, True)
+    __floordiv__ = _binary(operator.floordiv)
+    __rfloordiv__ = _binary(operator.floordiv, True)
+    __mod__ = _binary(operator.mod)
+    __rmod__ = _binary(operator.mod, True)
+    __pow__ = _binary(operator.pow)
+    __rpow__ = _binary(operator.pow, True)
+    __divmod__ = _binary(divmod)
+    __rdivmod__ = _binary(divmod, True)
+    __eq__ = _binary(operator.eq)
+    __ne__ = _binary(operator.ne)
+    __lt__ = _binary(operator.lt)
+    __le__ = _binary(operator.le)
+    __gt__ = _binary(operator.gt)
+    __ge__ = _binary(operator.ge)
+    __neg__ = _unary(operator.neg)
+    __pos__ = _unary(operator.pos)
+    __abs__ = _unary(abs)
+    __float__ = _unary(float)
+    __int__ = _unary(int)
+    __bool__ = _unary(bool)
+    __hash__ = object.__hash__  # by identity, whatever __eq__ says
+
+    def __round__(self, ndigits: int | None = None) -> Any:
+        return round(self._value, ndigits)
+
+    def __index__(self) -> int:
+        if self._kind is not int:
+            raise TypeError(f"Parameter {self._name!r} is a float, not usable as an index")
+        return self._value
 
     def __repr__(self) -> str:
         return f"Parameter({self._name!r}, {self._value!r}, min={self._min!r}, max={self._max!r})"
