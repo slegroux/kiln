@@ -57,10 +57,10 @@ PARTS = ("kick", "hat", "open_hat", "clap", "ride", "bass", "arp", "pad", "riser
 # i - VI - III - VII in A minor, two bars each: (bass root, arpeggio tones, pad voicing),
 # as MIDI notes (A4 = 69).
 CHORDS = [
-    ("Am", 33, [57, 60, 64, 69], [45, 52, 55, 60]),  # A1 | A3 C4 E4 A4 | A2 E3 G3 C4
-    ("F", 29, [53, 57, 60, 65], [41, 48, 52, 57]),  # F1 | F3 A3 C4 F4 | F2 C3 E3 A3
-    ("C", 36, [55, 60, 64, 67], [43, 48, 52, 59]),  # C2 | G3 C4 E4 G4 | G2 C3 E3 B3
-    ("G", 31, [55, 59, 62, 67], [43, 50, 53, 59]),  # G1 | G3 B3 D4 G4 | G2 D3 F3 B3
+    ("Am", 33, [57, 60, 64, 69], [57, 60, 64, 67]),  # A1 | A3 C4 E4 A4 | A3 C4 E4 G4
+    ("F", 29, [53, 57, 60, 65], [53, 57, 60, 64]),  # F1 | F3 A3 C4 F4 | F3 A3 C4 E4
+    ("C", 36, [55, 60, 64, 67], [55, 60, 64, 71]),  # C2 | G3 C4 E4 G4 | G3 C4 E4 B4
+    ("G", 31, [55, 59, 62, 67], [55, 59, 62, 65]),  # G1 | G3 B3 D4 G4 | G3 B3 D4 F4
 ]
 # The arpeggio cycles six chord tones against a 16-step bar, so it lands differently on
 # every beat (the hypnotic part); steps 6 and 14 of each bar jump an octave.
@@ -81,13 +81,13 @@ AUTOMATION = {
     ],
     "breakdown": [
         ("arp", "cutoff", 1100.0, 2400.0, 0, 4),
-        ("pad", "volume", 0.55, 0.55, 0, 1 / 64),
+        ("pad", "volume", 0.25, 0.25, 0, 1 / 64),
         ("riser", "cutoff", 300.0, 9000.0, 2, 2),
         ("riser", "volume", 0.0, 0.5, 2, 2),
     ],
     "drop": [
         ("arp", "cutoff", 2400.0, 4200.0, 0, 12),
-        ("pad", "volume", 0.4, 0.4, 0, 1 / 64),
+        ("pad", "volume", 0.16, 0.16, 0, 1 / 64),
     ],
     "outro": [("arp", "cutoff", 4200.0, 300.0, 0, 4)],
 }
@@ -131,16 +131,17 @@ def make_instruments() -> dict:
         kiln.Delay(time=3 * STEP_S, feedback=0.45, tone=0.5, ping_pong=True, mix=0.3),
         kiln.Reverb(size=0.7, decay=2.5, damping=0.5, mix=0.15),
     ]
-    arp.volume = 0.8
+    arp.volume = 0.9
 
-    # Dark pads: four voices, slow in and slow out, a slow wobble in the filter, a plate.
+    # Dark pads: four voices, sevenths kept above the bass's octaves, slow in and slow
+    # out, a slow wobble in the filter, a plate. They sit under the arpeggio.
     pad = kiln.Synth(polyphony=4)
     pad.osc1_wave, pad.osc2_wave, pad.detune = "saw", "saw", 9.0
     pad.filter_type, pad.cutoff, pad.resonance = "ladder", 700.0, 0.2
     pad.lfo_rate, pad.lfo_to_cutoff = 0.15, 0.4
     pad.attack, pad.decay, pad.sustain, pad.release = 1.0, 1.0, 0.8, 2.5
     pad.fx = [kiln.Reverb(size=0.85, decay=4.0, damping=0.5, mix=0.35)]
-    pad.volume = 0.45
+    pad.volume = 0.25
 
     # The riser: noise through a resonant band-pass that sweeps up (a ramp).
     riser = kiln.Synth(polyphony=1)
