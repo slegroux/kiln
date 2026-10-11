@@ -62,6 +62,8 @@ website:
             href: tutorials/text.qmd
           - text: "GUI: controls and panels"
             href: tutorials/gui.qmd
+          - text: "Agents: a flock that decides"
+            href: tutorials/agents.qmd
           - text: Performance
             href: tutorials/performance.qmd
       - text: Gallery
