@@ -114,7 +114,7 @@ A window opens and a row of circles follows the mouse. ESC closes it.
 ## Controls
 
 `kiln.Gui` is a panel Kiln draws on top of your sketch. Make it in `setup`, add sliders, toggles,
-buttons, labels and folders, read their `.value` in `draw`:
+buttons, labels and folders, and use them in `draw` like the values they hold:
 
 ```python
 class Sketch(kiln.App):
@@ -123,7 +123,7 @@ class Sketch(kiln.App):
         self.radius = self.gui.slider("radius", 70.0, 10.0, 200.0)
 
     def draw(self):
-        kiln.draw_circle(320, 240, self.radius.value)
+        kiln.draw_circle(320, 240, self.radius)
 ```
 
 Click or drag a slider, Shift for fine control, double-click to reset, Tab to hide the panel.

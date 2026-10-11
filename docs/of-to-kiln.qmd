@@ -489,10 +489,12 @@ differences below.
 | none | `kiln.Gui.accent` | The theme's one accent colour, ember orange by default. |
 | `ofParameter<float>`, `ofParameter<int>`, `ofParameter<bool>`, `ofParameter<string>` | `kiln.Parameter` | `Parameter(name, value, min=None, max=None)`; its kind (int, float, bool or str) is fixed by its arguments; a bool or str has no bounds. |
 | `ofParameter::get`, `ofParameter::set` | `kiln.Parameter.value` | An attribute. Setting it clamps to `[min, max]`. |
-| `ofParameter`'s implicit conversion to its value (`operator const T&`) | the `Parameter` itself | Arithmetic, comparisons, `float()`, `int()`, `round()`, `abs()`, `bool()` and (int Parameters) `range()` work on it directly and give plain numbers. |
+| `ofParameter`'s implicit conversion to its value (`operator const T&`) | the `Parameter` itself | Arithmetic, comparisons, `float()`, `int()`, `round()`, `abs()`, `bool()` and (int Parameters) `range()` work on it directly and give plain numbers. f-strings (`f"{p:.2f}"`), `str()` and numpy (`np.sin(p)`, `arr * p`) read the value. A bool or str Parameter does no arithmetic. |
 | `ofParameter::getName` | `kiln.Parameter.name` | |
 | `ofParameter::getMin`, `ofParameter::getMax` | `kiln.Parameter.min`, `kiln.Parameter.max` | |
 | none | `kiln.Parameter.default` | The starting value. |
+| none | `kiln.Parameter.path` | The name with its folders, `"Flow/speed"`; unique in its `Gui` (a duplicate raises `ValueError`), so presets key by it. |
+| none | `kiln.Parameter.kind` | `"float"`, `"int"`, `"bool"` or `"str"`. |
 | `ofParameter::addListener` | `kiln.Parameter.on_change` | `on_change(fn)`: `fn(value)` runs after each change. |
 | none | `kiln.Parameter.reset` | Back to the default, as a double-click on its slider does. |
 

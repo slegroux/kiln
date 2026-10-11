@@ -82,11 +82,14 @@ show(Probe(), size=(560, 160), with_gui=True)
 |---|---|
 | `.value` | The current number. Set it to change it; it is clamped to `[min, max]`. |
 | arithmetic, comparisons, `float()`, `int()`, `round()`, `abs()` | Use the current value and give a plain number: `radius * 2`, `radius > 50`. |
+| f-strings, `str()` | Show the value: `f"r = {radius:.1f}"` gives `r = 80.0`. |
+| numpy | Reads the value: `np.sin(angle)`, `points * scale`, `np.linspace(0, radius, 8)` give plain float arrays. |
 | `range(count)` | Works for an int slider (it is an index). A float slider raises `TypeError`. |
 | `.default` | The value it started with. |
 | `.min`, `.max` | The ends of the range. |
 | `reset()` | Goes back to `.default`. A double-click on the slider does the same. |
 | `on_change(fn)` | Calls `fn(value)` every time the value changes, whoever changed it. Setting the value it already has calls nobody. |
+| `.path` | The name with its folders, such as `"Look/size"` (see [Folders](#folders)). |
 
 Setting is the one place you still write `.value`: `radius.value = 50`. Plain `radius += 1`
 only rebinds your variable to a number, as it does in any Python. (`radius == 50`
@@ -340,11 +343,9 @@ show(Grouped(), size=(480, 300), pixel_ratio=2, with_gui=True)
 
 A folded folder's controls take no clicks, and a closed folder costs no height.
 
-## Several panels, and hover everywhere
-
-Folders, toggles and buttons work in every panel. The topmost panel under the pointer
-gets the click and the hover, and a click raises a panel above the others. See
-[Several panels](#several-panels) above.
+Each control's `Parameter` knows its `path`, its folders and its name: `self.size.path` is
+`"Look/size"`. Two controls in one panel can share a name in different folders, but not
+in the same one: a second `"size"` in "Look" raises `ValueError` as you make it.
 
 ## Tooltips and cursors
 
