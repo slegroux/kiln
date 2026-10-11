@@ -839,6 +839,16 @@ print("panel corner, art only:      ", art[40, 40, :3])
 print("panel corner, with the panel:", window[40, 40, :3])
 ```
 
+## What a panel costs
+
+Not much. A panel with forty controls of every kind (sliders, toggles, buttons, colour,
+XY, range, knobs, choices, text, a graph and a meter) adds about **0.7 ms** of CPU to a
+frame on a laptop, and two draw calls: one for every shape, one for every string. Most of
+that is the strings; the copy of the frame the panel is drawn on is under 0.1 ms. A hidden
+panel (press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and its
+`graph` and `meter` functions are not called. The `bench/bench_2d.py --check` gate holds
+the cost under 1 ms.
+
 ## Try this
 
 A rose that you tune, with a control of nearly every kind: knobs for the petals, the swing
