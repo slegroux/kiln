@@ -13,7 +13,7 @@ Per buffer it:
 3. in chunks that end on the sample of the next scheduled event: applies the
    events due, allocating and stealing voices (``_drain_events``, protocol in
    ``_shared``), keeps the sounding voices within budget (``_budget`` and
-   ``_admit``: ``SOUNDING_PER_INSTRUMENT`` each, ``SOUNDING_MAX`` analog voices'
+   ``_note_on``: ``SOUNDING_PER_INSTRUMENT`` each, ``SOUNDING_MAX`` analog voices'
    worth in all; the quietest released voice, else the oldest held one, fades out, and new
    voices past ``SOUNDING_MAX + ADMIT_SLACK`` wait a buffer), then runs every
    active voice by its ``kind`` into the scratch mix bus;
@@ -97,8 +97,8 @@ read once at the hit. A drum voice starts with its gate at 0: it is a one-shot t
 ``polyphony`` is how many hits ring at once (1 by default, as on an 808): one more
 fades the oldest out over ``CHOKE_S``, as does a hit on another instrument in the same
 choke group (``D_CHOKE``: the closed hi-hat chokes the open one). Drums take a
-cheaper path than the analog voice (the stream rate; only the square-wave banks run at
-twice it), and the budget counts each drum voice at its measured share of an analog
+cheaper path than the analog voice (the stream rate; only the square-wave banks run
+faster, at four times it), and the budget counts each drum voice at its measured share of an analog
 voice (``drums.COST``, 0.05 to 0.5), so a whole kit costs about 1.4 voices.
 
 Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges):
@@ -665,6 +665,7 @@ def _start_drum(block, v, p):
         int(block[v + V_KIND]) - KIND_KICK,
         block[H_SR],
         seed,
+        block[H_FRAMES],
         block[v + V_FREQ],
         block[v + V_VELOCITY],
         block[c + D_DECAY],
@@ -723,21 +724,27 @@ def _cost(kind):
 
 @njit(**_JIT)
 def _loudness(block, v):
-    """How loud voice ``v`` is now, 0 to 1, for choosing the quietest."""
-    if int(block[v + V_KIND]) == KIND_ANALOG:
+    """How loud voice ``v`` is now at the output (full scale 1), on one scale for every kind."""
+    kind = int(block[v + V_KIND])
+    if kind == KIND_ANALOG:
         s = v + V_STATE
-        return block[s + S_AMP] * block[s + S_VEL]
-    if _is_drum(int(block[v + V_KIND])):
+        return block[s + S_AMP] * block[s + S_VEL] * block[s + S_VOL] * VOICE_GAIN
+    if _is_drum(kind):
         return drums.loudness(block, v + V_STATE)
     return block[v + V_VELOCITY]
 
 
 @njit(**_JIT)
-def _victim(block, slot):
-    """The voice to fade: of instrument ``slot`` (all when -1), the quietest released one,
-    else the oldest held one; -1 when there is none (fresh voices are never taken)."""
+def _victim(block, slot, need):
+    """The voice to fade: of instrument ``slot`` (all when -1), a released one, else the
+    oldest held one; -1 when there is none (fresh and fading voices are never taken).
+
+    Among released voices, one whose cost frees at least ``need`` (in analog voices)
+    comes first, so a cheap drum tail is not cut to make room for a synth voice; then
+    the quietest at the output.
+    """
     best = -1
-    best_released = False
+    best_rank = 0
     best_key = 0.0
     for k in range(MAX_VOICES):
         v = VOICE_OFF + k * VOICE_W
@@ -745,15 +752,15 @@ def _victim(block, slot):
             continue
         if slot >= 0 and int(block[v + V_INSTR]) != slot:
             continue
-        released = block[v + V_GATE] == 0.0
-        key = _loudness(block, v) if released else -block[v + V_AGE]
-        if (
-            best < 0
-            or (released and not best_released)
-            or (released == best_released and key < best_key)
-        ):
+        if block[v + V_GATE] == 0.0:
+            rank = 2 if _cost(int(block[v + V_KIND])) >= need else 1
+            key = _loudness(block, v)
+        else:
+            rank = 0
+            key = -block[v + V_AGE]
+        if best < 0 or rank > best_rank or (rank == best_rank and key < best_key):
             best = v
-            best_released = released
+            best_rank = rank
             best_key = key
     return best
 
@@ -771,49 +778,20 @@ def _sounding_cost(block):
 
 @njit(**_JIT)
 def _budget(block):
-    """Keeps the sounding voices within ``SOUNDING_MAX`` (in analog voices' cost).
+    """Keeps the sounding voices within ``SOUNDING_MAX`` analog voices' cost.
 
-    One pass over the table, then one ``_victim`` scan per voice faded. The
-    per-instrument cap is kept when a voice starts (``_admit``): it is the only way an
-    instrument gains voices.
+    Less than one voice of overflow is let be: drum hits cost fractions of a voice, and
+    a kick on top of 24 held notes should not cost a held note. One pass over the
+    table, then one ``_victim`` scan per voice faded. The per-instrument cap is kept
+    when a voice starts (``_note_on``): it is the only way an instrument gains voices.
     """
     total = _sounding_cost(block)
-    while total > SOUNDING_MAX:
-        v = _victim(block, -1)
+    while total >= SOUNDING_MAX + 1.0:
+        v = _victim(block, -1, total - SOUNDING_MAX - 1.0)
         if v < 0:
             break  # only fresh voices are over: they become victims next buffer
         total -= _cost(int(block[v + V_KIND]))
         _fade(block, v)
-
-
-@njit(**_JIT)
-def _admit(block, slot, kind):
-    """Makes room for a new voice of ``kind`` on instrument ``slot``. False: wait a buffer.
-
-    The instrument keeps at most ``SOUNDING_PER_INSTRUMENT`` voices: past that its
-    quietest released voice (else its oldest held one) fades out. In all, the voices
-    sounding, fresh ones included, may reach ``SOUNDING_MAX + ADMIT_SLACK`` before the
-    budget fades the excess; past that the note waits for the next buffer, when the
-    budget has made room, so a burst of new notes never overruns a buffer.
-    """
-    own = 0
-    total = 0.0
-    for k in range(MAX_VOICES):
-        v = VOICE_OFF + k * VOICE_W
-        if block[v + V_ACTIVE] != 0.0 and not _fading(block, v):
-            total += _cost(int(block[v + V_KIND]))
-            if int(block[v + V_INSTR]) == slot:
-                own += 1
-    if own >= SOUNDING_PER_INSTRUMENT:
-        v = _victim(block, slot)
-        if v < 0:
-            return False  # all of them are fresh
-        total -= _cost(int(block[v + V_KIND]))
-        _fade(block, v)
-    if total + _cost(kind) > SOUNDING_MAX + ADMIT_SLACK:
-        block[H_ADMIT_WAITS] += 1.0
-        return False
-    return True
 
 
 @njit(**_JIT)
@@ -899,14 +877,15 @@ def _free_voice(block):
 
 @njit(**_JIT)
 def _choke(block, slot, p, gen, poly):
-    """Makes way for a drum hit on instrument ``slot``. False: wait for the next buffer.
+    """Makes way for a drum hit on instrument ``slot``: never waits.
 
     Fades out, over ``CHOKE_S``, the hits of other instruments in its choke group and
-    its own oldest hits beyond ``poly``. Waits instead while one of them has not sounded.
+    its own oldest hits beyond ``poly``, even one that started on this very sample: it
+    is heard as the start of the new hit, which then lands on time.
     """
     group = block[p + P_CTRL + D_CHOKE]
     samples = CHOKE_S * block[H_SR]
-    for apply in range(2):  # first check that every voice to choke has sounded
+    if group > 0.0:
         for k in range(MAX_VOICES):
             v = VOICE_OFF + k * VOICE_W
             if block[v + V_ACTIVE] == 0.0 or not _is_drum(int(block[v + V_KIND])):
@@ -914,16 +893,12 @@ def _choke(block, slot, p, gen, poly):
             instr = int(block[v + V_INSTR])
             q = PARAM_OFF + instr * PARAM_W
             if (
-                group > 0.0
-                and instr != slot
+                instr != slot
                 and block[q + P_CTRL + D_CHOKE] == group
                 and block[v + V_GEN] == block[q + P_GEN]
                 and not _fading(block, v)
             ):
-                if not apply and _fresh(block, v):
-                    return False
-                if apply:
-                    drums.fade(block, v + V_STATE, samples)
+                drums.fade(block, v + V_STATE, samples)
     while True:
         own = 0
         oldest = -1
@@ -939,9 +914,7 @@ def _choke(block, slot, p, gen, poly):
                 if oldest < 0 or block[v + V_AGE] > block[oldest + V_AGE]:
                     oldest = v
         if own < poly:
-            return True
-        if _fresh(block, oldest):
-            return False
+            return
         drums.fade(block, oldest + V_STATE, samples)
 
 
@@ -953,37 +926,79 @@ def _note_on(block, slot, p, freq, velocity, started):
     instrument's oldest held note (voice stealing). Polyphony 1 is mono legato: a
     note while one is held retunes that voice, which glides to the new pitch and
     keeps its envelope and velocity; with nothing held, the note starts fresh.
+
+    Check, then act: every reason to wait is found before anything changes, so a note
+    that waits has released, faded or choked nothing. A note waits while a note it
+    would release has not sounded, while its instrument's ``SOUNDING_PER_INSTRUMENT``
+    voices are all fresh, or while the voices sounding (fresh ones included) would pass
+    ``SOUNDING_MAX + ADMIT_SLACK``. A drum hit never waits: it costs a fraction of a
+    voice, and it must land on its sample (see ``_choke``).
     """
     gen = block[p + P_GEN]
     poly = max(1, int(block[p + P_POLYPHONY]))
     age = -started * AGE_STEP
     kind = int(block[p + P_KIND])
     drum = _is_drum(kind)
-    if drum and not _choke(block, slot, p, gen, poly):
-        return False
-    keep = 1 if poly == 1 else poly - 1  # held notes that may stay beside this one
-    while not drum:
-        count, oldest = _held(block, slot, gen, False)
-        if count <= keep:
-            break
-        if _fresh(block, oldest):
-            return False
-        block[oldest + V_GATE] = 0.0
-        block[H_STEALS] += 1.0
-    if poly == 1 and not drum:
-        count, v = _held(block, slot, gen, True)
-        if v >= 0:
-            if _fresh(block, v):
+    # 1. Check: one pass, changing nothing.
+    total = 0.0  # cost of the voices sounding and not fading, fresh ones included
+    own = 0  # this instrument's voices sounding and not fading
+    own_ready = 0  # ... of which have sounded
+    held = 0  # this instrument's held notes
+    held_ready = 0  # ... of which have sounded
+    newest = -1  # its newest held note
+    for k in range(MAX_VOICES):
+        v = VOICE_OFF + k * VOICE_W
+        if block[v + V_ACTIVE] == 0.0 or _fading(block, v):
+            continue
+        total += _cost(int(block[v + V_KIND]))
+        if int(block[v + V_INSTR]) != slot:
+            continue
+        own += 1
+        ready = not _fresh(block, v)
+        if ready:
+            own_ready += 1
+        if block[v + V_GATE] > 0.0 and block[v + V_GEN] == gen:
+            held += 1
+            if ready:
+                held_ready += 1
+            if newest < 0 or block[v + V_AGE] < block[newest + V_AGE]:
+                newest = v
+    steal = 0
+    make_room = False
+    if not drum:
+        if poly == 1 and newest >= 0:  # legato: retune the held note, no new voice
+            if _fresh(block, newest):
                 return False
-            block[v + V_FREQ] = freq
-            block[v + V_AGE] = age
+            block[newest + V_FREQ] = freq
+            block[newest + V_AGE] = age
             block[H_NOTES_ON] += 1.0
             return True
-    if not _admit(block, slot, kind):
-        return False
+        keep = poly - 1  # held notes that may stay beside this one
+        steal = max(held - keep, 0)
+        if held_ready < steal:
+            return False  # a note to release has not sounded yet
+        make_room = own >= SOUNDING_PER_INSTRUMENT
+        if make_room and own_ready == 0:
+            return False  # all of its voices are fresh
+        freed = _cost(kind) if make_room else 0.0
+        if total - freed + _cost(kind) > SOUNDING_MAX + ADMIT_SLACK:
+            block[H_ADMIT_WAITS] += 1.0
+            return False
     v = _free_voice(block)
     if v < 0:
-        return False
+        return False  # the whole table is fresh notes
+    # 2. Act.
+    if drum:
+        _choke(block, slot, p, gen, poly)
+    else:
+        for _ in range(steal):
+            count, oldest = _held(block, slot, gen, False)
+            block[oldest + V_GATE] = 0.0
+            block[H_STEALS] += 1.0
+        if make_room:
+            victim = _victim(block, slot, 0.0)
+            if victim >= 0:
+                _fade(block, victim)
     block[v + V_KIND] = block[p + P_KIND]
     block[v + V_ACTIVE] = 1.0
     block[v + V_INSTR] = slot

@@ -143,9 +143,10 @@ class Instrument:
     16 voices sound per instrument (held notes and fading release tails
     together; ``polyphony`` is clamped to 16) and at most 24 synth voices' worth
     across all instruments (a drum hit costs a fraction of one). Past that, the
-    quietest release tail, else the oldest held note, fades out within 5 ms, and
-    a burst of new notes beyond the total waits one buffer (about 5 ms) for room.
-    A release tail stops once it falls below -90 dBFS.
+    quietest release tail, else the oldest held note, fades out within 5 ms
+    (less than one voice over, as drums make it, is let be), and a burst of new
+    synth notes beyond the total waits one buffer (about 5 ms) for room; drum
+    hits never wait. A release tail stops once it falls below -90 dBFS.
 
     Args:
         polyphony: How many notes it holds at once, 1 to 16 (more is clamped to

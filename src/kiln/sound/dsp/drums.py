@@ -26,11 +26,11 @@ the stream rate (only the square-wave banks run faster, for their aliases):
 - **Clap retriggers**: the 808 hand clap is band-passed noise whose envelope
   restarts three times about 10 ms apart, then rings out (Reid, part 36).
 
-Every hit varies a little, as an analog drum does: its pitch by about 5 cents
-(not the metallic bank's), its decay by 3% and its level by 0.2 dB, and each gets
-its own noise. Velocity
-is the drum machine's accent: a harder hit is louder *and* brighter (more click,
-a higher band, more drive).
+Every hit varies a little, as an analog drum does: its pitch by about 5 cents,
+its decay by 3% and its level by 0.2 dB, and each gets its own noise. The metallic
+bank's pitch stays put, but its six oscillators run free between hits, as on the
+808, so no two hats or cymbals start alike. Velocity is the drum machine's accent:
+a harder hit is louder *and* brighter (more click, a higher band, more drive).
 
 A drum voice is a one-shot: it ignores ``note_off`` and stops on its own once it
 is inaudible. Its state, from ``o``, is a common header (``RNG`` .. ``MODEL``)
@@ -174,6 +174,7 @@ def start(
     model,
     sr,
     seed,
+    clock,
     freq,
     velocity,
     decay,
@@ -192,6 +193,8 @@ def start(
         model: ``KICK`` .. ``CYMBAL``.
         sr: Sample rate, Hz.
         seed: Any integer; a new one per hit.
+        clock: The stream's sample clock at the hit (``H_FRAMES``): the metallic
+            oscillators run free, so their phases at a hit follow from it.
         freq: The drum's pitch, Hz (its ``tune``, or the pitch given to ``note_on``).
         velocity: 0 to 1: level and accent.
         decay, tone, snappy, click, drive, drop, drop_time: The drum's controls, as
@@ -221,7 +224,7 @@ def start(
     elif model == CLAP:
         _start_clap(st, o, x, sr, f * accent, dec, tone)
     elif model == HIHAT or model == CYMBAL:
-        _start_metal(st, o, x, sr, f, dec, tone, accent, model == CYMBAL)
+        _start_metal(st, x, sr, clock, f, dec, tone, accent, model == CYMBAL)
     elif model == RIMSHOT:
         _start_rimshot(st, x, sr, f, v, dec, tone, drive)
     elif model == COWBELL:
@@ -243,8 +246,8 @@ def fading(st, o):
 
 @njit(**_JIT)
 def loudness(st, o):
-    """How loud the hit is now, 0 to 1 (its envelope times its gain)."""
-    return st[o + LEVEL] * st[o + GAIN]
+    """How loud the hit is now at the output: envelope, gain and volume (full scale 1)."""
+    return st[o + LEVEL] * st[o + GAIN] * st[o + VOL]
 
 
 @njit(**_JIT)
@@ -275,8 +278,9 @@ def render(st, o, bus, n, vol_target, k):
         k: The control glide coefficient.
 
     Returns:
-        The hit's amplitude bound, full scale: 0 once a fade-out has ended. The voice
-        stops when this falls below -90 dBFS.
+        The hit's amplitude now, full scale (its parts' envelopes summed: within a few
+        dB of its peak level), 0 once a fade-out has ended. The voice stops when this
+        falls below -90 dBFS.
     """
     model = int(st[o + MODEL])
     x = o + X
@@ -386,7 +390,7 @@ def _render_ping_drum(st, o, x, bus, n, vol_target, k):
     st[x + K_ENV] = env
     st[x + K_CLICK] = cl
     st[x + K_NOISE] = ne
-    st[o + LEVEL] = max(env, ne * na)
+    st[o + LEVEL] = env + ne * na
     flt.flush(st, x + K_Z, 2)
     flt.flush(st, x + K_CLICK_LP, 1)
 
@@ -451,7 +455,7 @@ def _render_snare(st, o, x, bus, n, vol_target, k):
     st[x + S_ENV1] = e1
     st[x + S_ENV2] = e2
     st[x + S_NOISE] = ne
-    st[o + LEVEL] = max(e1, max(a2 * e2, na * ne))
+    st[o + LEVEL] = e1 + a2 * e2 + na * ne
     flt.flush(st, x + S_Z1, 4)
     flt.flush(st, x + S_HP, 2)
 
@@ -509,7 +513,7 @@ def _render_clap(st, o, x, bus, n, vol_target, k):
 # Hi-hat and cymbal: the six-square bank at 4x, decimated to 2x, band-passed and enveloped,
 # decimated again, high-passed.
 M_PH = 0  # phases (6)
-M_DT = 6  # phase increments at 2x (6)
+M_DT = 6  # phase increments at 4x (6)
 M_BP = 12  # SVF (2): the hat's band, the cymbal's low band
 M_BP2 = 14  # SVF (2): the cymbal's high band
 M_DEC = 16  # half-band 2x to 1x (8)
@@ -527,13 +531,15 @@ M_DEC4 = 35  # half-band 4x to 2x (6), after the bank
 
 
 @njit(**_JIT)
-def _start_metal(st, o, x, sr, f, decay, tone, accent, cymbal):
+def _start_metal(st, x, sr, clock, f, decay, tone, accent, cymbal):
     sr2 = 2.0 * sr
     for i in range(6):
-        # Fixed starting phases, so the high harmonics the band-pass keeps add up the
-        # same way each hit: random ones swing a short hat's level by 3 dB.
-        st[x + M_PH + i] = (0.618034 * i) % 1.0
-        st[x + M_DT + i] = min(f * METAL[i], 0.2 * sr2) / (2.0 * sr2)  # at 4x
+        fi = min(f * METAL[i], 0.2 * sr2)
+        # Free-running oscillators, as on the 808: each one's phase at the hit is where
+        # it has got to on the stream clock, so no two hits start the bank alike.
+        t = fi * clock / sr + 0.618034 * i
+        st[x + M_PH + i] = t - math.floor(t)
+        st[x + M_DT + i] = fi / (2.0 * sr2)  # at 4x
     st[x + M_ENV] = 1.0
     st[x + M_ENV2] = 1.0
     st[x + M_DAMP] = 0.5  # Q 1
@@ -585,7 +591,7 @@ def _render_metal(st, o, x, bus, n, vol_target, k, cymbal):
         st[bus + j] += _out(st, o, y, vol_target, k)
     st[x + M_ENV] = env
     st[x + M_ENV2] = env2
-    st[o + LEVEL] = max(env * (1.0 - mix), env2 * mix) if cymbal else env
+    st[o + LEVEL] = env * (1.0 - mix) + env2 * mix if cymbal else env
     flt.flush(st, x + M_BP, 4)
     flt.flush(st, x + M_DEC, 8)
     flt.flush(st, x + M_HP, 2)

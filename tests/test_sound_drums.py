@@ -101,9 +101,11 @@ def test_the_kicks_pitch_falls_from_tune_times_drop_to_tune_within_drop_time():
 
 
 def test_the_kicks_minus_60_db_decay_is_its_decay():
+    """The body's decay: no click, which would lift the peak -60 dB is measured from."""
     for decay in (0.3, 0.5, 1.5):
         kick = kiln.Kick()
         kick.decay = decay
+        kick.click = 0.0
         x = hit(kick, decay + 0.5)
         envelope = smooth(np.abs(analytic(x)), 240)  # 5 ms
         peak = int(np.argmax(envelope))
@@ -171,7 +173,7 @@ def _alias_db(cymbal: bool, tune: float) -> float:
     model = drums.CYMBAL if cymbal else drums.HIHAT
     n = SR
     st = np.zeros(drums.SLOTS + n)
-    drums.start(st, 0, model, float(SR), 12345, tune, 1.0, 1.0, 0.5, 0, 0, 0, 0, 0, 1.0)
+    drums.start(st, 0, model, float(SR), 12345, 0.0, tune, 1.0, 1.0, 0.5, 0, 0, 0, 0, 0, 1.0)
     x0 = drums.X
     st[x0 + drums.M_D] = 1.0
     st[x0 + drums.M_D2] = 1.0
@@ -240,22 +242,32 @@ def test_an_accent_is_louder_and_brighter(cls):
     assert level > 3.0 and bright > 1.03
 
 
-@pytest.mark.parametrize("cls", (kiln.Kick, kiln.HiHat, kiln.Snare), ids=lambda c: c.__name__)
-def test_100_hits_vary_but_stay_within_1_db(cls):
-    drum = cls()
-    hits = [hit(drum, 0.25 if cls is kiln.HiHat else 0.6) for _ in range(100)]
+@pytest.mark.parametrize(
+    "make",
+    (kiln.Kick, kiln.Snare, lambda: kiln.HiHat(open=True), kiln.Cymbal, kiln.HiHat),
+    ids=("Kick", "Snare", "OpenHiHat", "Cymbal", "ClosedHiHat"),
+)
+def test_100_hits_vary_but_stay_within_1_db(make):
+    """Not bit-identical, and within +-1 dB (RMS).
+
+    The closed hat is the exception, by design: its six oscillators run free between
+    hits, as on the 808, and over its 70 ms the phases they meet each other at swing
+    its level by up to about 1.7 dB (standard deviation about 0.55 dB). It is held to
+    +-2 dB.
+    """
+    drum = make()
+    closed = isinstance(drum, kiln.HiHat) and not drum.open
+    hits = [hit(drum, 0.25 if isinstance(drum, kiln.HiHat) else 0.6) for _ in range(100)]
     levels = np.array([rms_db(x) for x in hits])
     spread = levels - np.median(levels)
     identical = sum(np.array_equal(hits[0], x) for x in hits[1:])
     report(
-        f"{cls.__name__}: 100 hits, level spread (dB), identical to the first",
-        (
-            (spread.min(), spread.max()),
-            identical,
-        ),
+        f"{type(drum).__name__} open={getattr(drum, 'open', None)}: 100 hits, level spread"
+        " (dB), standard deviation, identical to the first",
+        ((spread.min(), spread.max()), spread.std(), identical),
     )
     assert identical == 0
-    assert np.all(np.abs(spread) <= 1.0)
+    assert np.all(np.abs(spread) <= (2.0 if closed else 1.0))
 
 
 def test_drums_are_one_shots_that_note_off_cannot_stop():
@@ -392,3 +404,128 @@ def test_a_drum_voice_costs_no_more_than_its_budget_weight():
     measured = {cls.__name__: round(float(c), 3) for cls, c in zip(DRUMS, costs, strict=True)}
     report("drum voice cost, in analog voices; budget weight", (measured, weights))
     assert np.all(costs <= np.array(drums.COST))
+
+
+def test_a_closed_hat_lands_on_its_sample_in_a_saturated_budget():
+    """With new synth notes waiting for room, a closed hat still starts on its sample and
+    chokes the open hat there, including an open hat struck on that same sample."""
+    from kiln.sound._events import sample_time
+
+    for _ in range(100):  # silence first: an earlier test's long tail would sound here
+        if not active():
+            break
+        render(0.1)
+    pad = kiln.Synth(polyphony=16), kiln.Synth(polyphony=16)
+    burst = [kiln.Synth(polyphony=4) for _ in range(6)]
+    opened, closed = kiln.HiHat(open=True), kiln.HiHat()
+    opened.volume = 0.0  # what is heard is the closed hat alone
+    closed.volume = 1.0
+    try:
+        for s in pad + tuple(burst):
+            s.volume = 0.0
+        for same_sample in (False, True):
+            for i, s in enumerate(pad):  # 24 held notes (the last round's budget took some)
+                s.note_off()
+                for k in range(12):
+                    s.note_on(100.0 + 10 * k + 200 * i)
+            render(0.05)
+            if not same_sample:
+                opened.hit()
+                render(0.05)
+            waits = block[H_ADMIT_WAITS]
+            for i, s in enumerate(burst):  # 24 new notes: some must wait
+                for k in range(4):
+                    s.note_on(500.0 + 10 * k + 50 * i)
+            at = sample_time(block) + 100
+            if same_sample:
+                opened._note_on_at(at, opened.tune, 1.0)
+            closed._note_on_at(at, closed.tune, 1.0)
+            x = render(BUFFER / SR)[:, 0]
+            # The hat's voice started on sample 100: it has rendered the buffer's last 156
+            # samples (a sum of six squares can be exactly 0 for a few samples, so the
+            # first non-zero output sample is not the onset).
+            mine = (voices[:, V_ACTIVE] != 0) & (voices[:, V_GEN] == closed._gen)
+            age = float(voices[mine, _shared.V_AGE][0]) if mine.any() else -1.0
+            report(
+                f"saturated, open hat on the same sample {same_sample}: hat age, waits",
+                (age, block[H_ADMIT_WAITS] - waits),
+            )
+            assert block[H_ADMIT_WAITS] > waits  # the budget really was full
+            assert age == pytest.approx(BUFFER - 100, abs=0.5)
+            assert not np.any(x[:100]) and np.any(x[100:])
+            render(0.01)
+            assert active(opened) == 0  # choked at 100, gone 3 ms later
+            for s in burst:
+                s.note_off()
+            render(0.3)
+    finally:
+        for s in pad + tuple(burst):
+            s.note_off()
+        render(0.3)
+
+
+def test_a_waiting_note_releases_nothing_until_it_starts():
+    """A Synth(polyphony=4) holding 4 notes: its 5th note waits for room, and its oldest
+    note stays held until the 5th really starts."""
+    pad = [kiln.Synth(polyphony=16), kiln.Synth(polyphony=16)]
+    synth = kiln.Synth(polyphony=4)
+    burst = [kiln.Synth(polyphony=4) for _ in range(2)]
+    try:
+        for s in pad + [synth] + burst:
+            s.volume = 0.0
+        for i, s in enumerate(pad):
+            for k in range(10):
+                s.note_on(100.0 + 10 * k + 200 * i)
+        render(0.05)
+        for k in range(4):  # the newest 4 of 24: the budget fades the pad first
+            synth.note_on(600.0 + 20 * k)
+        render(0.05)
+        for i, s in enumerate(burst):  # 8 fresh: the budget is full
+            for k in range(4):
+                s.note_on(900.0 + 10 * k + 50 * i)
+        waits = block[H_ADMIT_WAITS]
+        synth.note_on(700.0)
+        render(BUFFER / SR)
+        mine = (voices[:, V_ACTIVE] != 0) & (voices[:, V_GEN] == synth._gen)
+        held = sorted(voices[mine & (voices[:, _shared.V_GATE] > 0), _shared.V_FREQ].tolist())
+        report("while the 5th note waits: held", held)
+        assert block[H_ADMIT_WAITS] > waits
+        assert held == [600.0, 620.0, 640.0, 660.0]  # nothing released early
+        for _ in range(4):
+            render(BUFFER / SR)
+        mine = (voices[:, V_ACTIVE] != 0) & (voices[:, V_GEN] == synth._gen)
+        held = sorted(voices[mine & (voices[:, _shared.V_GATE] > 0), _shared.V_FREQ].tolist())
+        report("once it starts: held", held)
+        assert held == [620.0, 640.0, 660.0, 700.0]
+    finally:
+        for s in pad + [synth] + burst:
+            s.note_off()
+        render(0.3)
+
+
+def test_drums_on_24_held_notes_fade_none_of_them():
+    pad = [kiln.Synth(polyphony=16), kiln.Synth(polyphony=16)]
+    try:
+        for i, s in enumerate(pad):
+            s.volume = 0.0
+            for k in range(12):
+                s.note_on(100.0 + 10 * k + 200 * i)
+        render(0.05)
+        fades = block[H_BUDGET_FADES]
+        kick, hat = kiln.Kick(), kiln.HiHat()
+        kick.hit()
+        hat.hit()
+        render(0.1)
+        held = int(((voices[:, V_ACTIVE] != 0) & (voices[:, _shared.V_GATE] > 0)).sum())
+        report(
+            "24 held notes plus a kick and a hat: fades, held",
+            (
+                block[H_BUDGET_FADES] - fades,
+                held,
+            ),
+        )
+        assert block[H_BUDGET_FADES] == fades and held == 24
+    finally:
+        for s in pad:
+            s.note_off()
+        render(0.3)
