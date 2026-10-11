@@ -160,7 +160,7 @@ def test_numpy_scalars_and_parameters_are_values():
 
 
 def test_each_built_in_kind_comes_from_the_table():
-    assert list(KINDS) == ["bool", "int", "float", "str"]
+    assert list(KINDS)[:4] == ["bool", "int", "float", "str"]  # kinds added later follow
     kinds = [Parameter(*args).kind for args in [("a", 1, 0, 2), ("b", 1, 0, 2.0), ("c", True)]]
     assert kinds + [Parameter("d", "x").kind] == ["int", "float", "bool", "str"]
     with pytest.raises(TypeError, match="number, bool or str"):

@@ -65,6 +65,8 @@ from typing import Any
 
 import numpy as np
 
+from kiln.color import Color
+
 NUMBER, BOOL, STR, TUPLE = "number", "bool", "str", "tuple"
 
 
@@ -180,6 +182,30 @@ register(
         STR,
         lambda value, lo, hi: str(value),
         infer=lambda value, lo, hi: isinstance(value, str),
+    )
+)
+
+
+def _coerce_color(value: Any, lo: Any, hi: Any) -> Color:
+    """A fresh Color from a Color or (r, g, b[, a]), each channel clamped to 0-255."""
+    try:
+        channels = tuple(value)
+    except TypeError:
+        raise TypeError(f"must be a Color or (r, g, b[, a]), got {value!r}") from None
+    if len(channels) not in (3, 4):
+        raise ValueError(f"needs 3 or 4 channels (r, g, b[, a]), got {len(channels)}")
+    r, g, b, *alpha = (min(255.0, max(0.0, float(_real(c)))) for c in channels)
+    return Color(r, g, b, alpha[0] if alpha else 255.0)
+
+
+register(
+    Kind(
+        "color",
+        TUPLE,
+        _coerce_color,
+        to_json=list,
+        from_json=lambda data: data,
+        infer=lambda value, lo, hi: isinstance(value, Color),
     )
 )
 

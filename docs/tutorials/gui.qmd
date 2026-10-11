@@ -501,6 +501,39 @@ class Rose(kiln.App):
 show(Rose(), size=(640, 460), pixel_ratio=2, with_gui=True)
 ```
 
+## Colour
+
+`gui.color(name, value)` is a colour picker. The row shows a swatch and the colour as
+`#RRGGBB`. Click it and an HSV square opens under it, with a hue bar and an alpha bar:
+the square's corners are white, black and the pure hue, and the bars set the hue and the
+see-through. Click the row again to close it; the panel grows and shrinks to fit.
+
+It returns a `Parameter` that holds a `kiln.Color`, so you can hand it straight to
+`set_color` or `background`. To change it from code, assign a new colour (a `kiln.Color`
+or a tuple of 0-255 channels).
+
+```{python}
+import kiln
+
+class Paint(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Paint")
+        self.ink = self.gui.color("ink", kiln.Color(255, 122, 69))
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(self.ink)
+        kiln.draw_circle(360, 170, 70)
+
+# Frame 2 opens the picker (the first row, y = 76); frame 6 picks a deep blue in its square.
+events = [(2, MousePress(x=100, y=76)), (3, MouseRelease()),
+          (6, MousePress(x=26 + 215, y=92 + 20)), (7, MouseRelease())]
+show(Paint(), frames=12, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
+The picker remembers the hue you chose even when you drag the colour to white or black,
+so you can come back to it. Pick a colour in the square and it keeps its hue and alpha.
+
 ## Coming next
 
 The panel will grow. Planned, not built yet, and with no dates: a colour picker,

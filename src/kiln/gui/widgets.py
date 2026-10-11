@@ -6,10 +6,24 @@ TrueTypeFont shares one glyph atlas). A control therefore splits its drawing in
 two: ``draw_shapes`` and ``draw_text``.
 """
 
+import colorsys
 import math
 
+import numpy as np
+
 from kiln import _state
-from kiln.graphics import draw_circle, draw_line, draw_rect_rounded, set_color, set_line_width
+from kiln.color import Color
+from kiln.graphics import (
+    draw_circle,
+    draw_line,
+    draw_rect_rounded,
+    draw_rectangle,
+    fill,
+    no_fill,
+    set_color,
+    set_line_width,
+)
+from kiln.graphics.mesh import Mesh
 from kiln.gui import theme
 from kiln.gui.parameter import Parameter
 
@@ -103,6 +117,10 @@ class Widget:
       and Tab come here first, so a focused widget can keep them.
     - ``blur()``: the focus went elsewhere (a press off the widget, the panel hidden).
     - ``parameters()``: the Parameters the widget edits (presets save them by path).
+    - ``draw_gradients()`` then ``draw_marks(accent)``: two more passes, after every
+      widget's ``draw_shapes`` and before any text, for what a gradient mesh needs
+      under it and above it (a colour picker's field, then its handles). A panel
+      with no such widget draws no segment for them.
 
     Every widget takes an optional ``tip``, the tooltip the layer shows after
     ``theme.TIP_DELAY`` of hover (one per row). ``cursor`` is the cursor shown over
@@ -165,6 +183,12 @@ class Widget:
         pass
 
     def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        pass
+
+    def draw_gradients(self) -> None:
+        pass
+
+    def draw_marks(self, accent: tuple) -> None:
         pass
 
     def draw_text(self, fonts: Fonts) -> None:
@@ -510,3 +534,231 @@ class Folder(Widget):
         x, y, _, h = self.rect
         ink = (255, 255, 255, lerp(theme.CAPTION_ALPHA, self.hover))
         fonts.draw(fonts.caption, self.caption, x + theme.FOLDER_TEXT_X, y + h / 2, ink)
+
+
+class ColorPicker(Widget):
+    """A swatch row that opens into an HSV square, a hue bar and an alpha bar.
+
+    The row shows the name, the colour as ``#RRGGBB`` and a swatch; a press on it
+    opens or closes the picker below it (the row grows, and the panel with it).
+    In the square, saturation grows to the right and value upwards, so its corners
+    are white, the pure hue, and black; the bars set the hue and the alpha. A drag
+    that starts on a part stays on it, and clamps at its edges. The Parameter holds
+    a ``kiln.Color``; the picker remembers its own hue, so a grey or a black does
+    not forget it, and follows the Parameter when the sketch sets it.
+
+    The gradients are one small mesh of per-vertex colours (18 triangles), drawn
+    between the shapes and the handles: with the picker open the panel costs
+    two more segments, and none when it is closed.
+    """
+
+    cursor = "hand"
+    SQUARE = 96  # the square's height
+    BAR = 10  # a bar's height
+    SPACE = 8  # between the square and the bars
+    EDGE = 4  # the row to the square, and the last bar to the row's end
+    HUE_STOPS = (
+        (255, 0, 0),
+        (255, 255, 0),
+        (0, 255, 0),
+        (0, 255, 255),
+        (0, 0, 255),
+        (255, 0, 255),
+        (255, 0, 0),
+    )
+
+    def __init__(self, param: Parameter, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+        self.open = False
+        self.part: str | None = None  # "square", "hue" or "alpha" while one is dragged
+        self.h = self.s = self.v = 0.0
+        self.a = 1.0
+        self._seen: Color | None = (
+            None  # the colour this picker last read from or wrote to the Parameter
+        )
+        self._mesh = Mesh()
+        self._mesh_key = None
+        self._hex = ""
+        self._hex_width = 0.0
+        self._name_width: float | None = None
+        self._sync()
+
+    @property
+    def height(self) -> float:
+        if not self.open:
+            return theme.ROW
+        return theme.ROW + 2 * self.EDGE + self.SQUARE + 2 * self.SPACE + 2 * self.BAR
+
+    # --- colour <-> the Parameter -----------------------------------------------------------
+
+    def _sync(self) -> None:
+        """Takes the Parameter's colour when something else set it; greys keep their hue."""
+        value = self.param.value
+        if self._seen is not None and value == self._seen:
+            return
+        self._seen = Color(*value)
+        r, g, b, a = value
+        h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        if v > 0:
+            self.s = s
+            if s > 0:
+                self.h = h
+        self.v, self.a = v, a / 255
+
+    def _write(self) -> None:
+        r, g, b = colorsys.hsv_to_rgb(self.h, self.s, self.v)
+        self.param.value = Color(r * 255, g * 255, b * 255, self.a * 255)
+        self._seen = Color(*self.param.value)
+
+    def _parts(self) -> tuple[tuple, tuple, tuple]:
+        """The square, the hue bar and the alpha bar as (x, y, w, h)."""
+        x, y, w, _ = self.rect
+        square = (x, y + theme.ROW + self.EDGE, w, self.SQUARE)
+        hue = (x, square[1] + self.SQUARE + self.SPACE, w, self.BAR)
+        alpha = (x, hue[1] + self.BAR + self.SPACE, w, self.BAR)
+        return square, hue, alpha
+
+    def _part_at(self, y: float) -> str | None:
+        """The part a press at ``y`` belongs to (a few points of slop around each)."""
+        found = None
+        for name, (_, py, _, ph) in zip(("square", "hue", "alpha"), self._parts(), strict=True):
+            if py - self.EDGE <= y <= py + ph + self.EDGE:
+                found = name
+        return found
+
+    # --- input ------------------------------------------------------------------------------
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        if y < self.rect[1] + theme.ROW:
+            self.open = not self.open
+            self.part = None
+            return
+        self.part = self._part_at(y) if self.open else None
+        self.drag(x, y, shift)
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        if self.part is None:
+            return
+        self._sync()
+        square, hue, alpha = self._parts()
+        if self.part == "square":
+            self.s = min(1.0, max(0.0, (x - square[0]) / square[2]))
+            self.v = 1 - min(1.0, max(0.0, (y - square[1]) / square[3]))
+        elif self.part == "hue":
+            self.h = min(0.999, max(0.0, (x - hue[0]) / hue[2]))
+        else:
+            self.a = min(1.0, max(0.0, (x - alpha[0]) / alpha[2]))
+        self._write()
+
+    def release(self, x: float, y: float) -> None:
+        self.part = None
+
+    def cancel(self) -> None:
+        self.part = None
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        if not self.open or y < self.rect[1] + theme.ROW:
+            return "hand"
+        return "hand" if self._part_at(y) in (None, "square") else "resize"
+
+    # --- drawing ----------------------------------------------------------------------------
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        self._sync()
+        if self._name_width is None:
+            self._name_width = fonts.label.string_width(self.param.name)
+        r, g, b, _ = self.param.value
+        text = f"#{round(r):02X}{round(g):02X}{round(b):02X}"
+        if text != self._hex:
+            self._hex = text
+            self._hex_width = fonts.value.string_width(text)
+        self.hover = ease(self.hover, 1.0 if hot or self.part else 0.0)
+        x, y, w, _ = self.rect
+        rounded(
+            x, y, w, theme.ROW, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover))
+        )
+        sx, sy = x + w - 28, y + (theme.ROW - 14) / 2
+        r, g, b, a = self.param.value
+        rounded(sx, sy, 20, 14, 4, (r, g, b, a))
+        no_fill()
+        set_line_width(1)
+        rounded(sx, sy, 20, 14, 4, (255, 255, 255, 60))
+        fill()
+        if self.open:
+            _, _, alpha = self._parts()
+            # A checkerboard under the alpha bar, so a see-through colour shows as such.
+            set_color(40, 40, 40)
+            draw_rectangle(*alpha)
+            set_color(70, 70, 70)
+            cells = int(alpha[2] // 5)
+            for i in range(cells):
+                draw_rectangle(alpha[0] + i * 5, alpha[1] + (i % 2) * 5, 5, 5)
+
+    def draw_gradients(self) -> None:
+        if not self.open:
+            return
+        key = (self.rect, round(self.h, 4), tuple(self.param.value[:3]))
+        if key != self._mesh_key:
+            self._mesh_key = key
+            self._build_mesh()
+        set_color(255, 255, 255)
+        self._mesh.draw()
+
+    def _build_mesh(self) -> None:
+        """Quads in window points, 255-scale colours: the field, then the hue and alpha bars."""
+        (sx, sy, sw, sh), (hx, hy, hw, hh), (ax, ay, aw, ah) = self._parts()
+        quads = []  # (x0, y0, x1, y1, top-left, top-right, bottom-right, bottom-left)
+        hue = tuple(c * 255 for c in colorsys.hsv_to_rgb(self.h, 1, 1))
+        white, clear, black = (255, 255, 255, 255), (0, 0, 0, 0), (0, 0, 0, 255)
+        pure = (*hue, 255)
+        # White to the pure hue across, then black fading in downwards: v * (white to hue) exactly.
+        quads.append((sx, sy, sx + sw, sy + sh, white, pure, pure, white))
+        quads.append((sx, sy, sx + sw, sy + sh, clear, clear, black, black))
+        stops = self.HUE_STOPS
+        for i in range(6):
+            x0, x1 = hx + hw * i / 6, hx + hw * (i + 1) / 6
+            left, right = (*stops[i], 255), (*stops[i + 1], 255)
+            quads.append((x0, hy, x1, hy + hh, left, right, right, left))
+        r, g, b = self.param.value[:3]
+        quads.append(
+            (ax, ay, ax + aw, ay + ah, (r, g, b, 0), (r, g, b, 255), (r, g, b, 255), (r, g, b, 0))
+        )
+        vertices, colors = [], []
+        for x0, y0, x1, y1, tl, tr, br, bl in quads:
+            for point, color in (
+                ((x0, y0), tl),
+                ((x1, y0), tr),
+                ((x1, y1), br),
+                ((x0, y0), tl),
+                ((x1, y1), br),
+                ((x0, y1), bl),
+            ):
+                vertices.append(point)
+                colors.append(color)
+        self._mesh.set_vertices(np.array(vertices, np.float32))
+        self._mesh.set_colors(np.array(colors, np.float32))
+
+    def draw_marks(self, accent: tuple) -> None:
+        if not self.open:
+            return
+        square, hue, alpha = self._parts()
+        kx, ky = square[0] + self.s * square[2], square[1] + (1 - self.v) * square[3]
+        no_fill()
+        set_line_width(2.5)
+        set_color(0, 0, 0, 90)
+        draw_circle(kx, ky, 7.5)
+        set_line_width(2)
+        set_color(255, 255, 255, 250)
+        draw_circle(kx, ky, 6.5)
+        fill()
+        for (_, by, _, _), (bx0, _, bw, _), t in ((hue, hue, self.h), (alpha, alpha, self.a)):
+            bx = bx0 + t * bw
+            rounded(bx - 3.5, by - 3.5, 7, self.BAR + 7, 3, (0, 0, 0, 90))
+            rounded(bx - 2.5, by - 2.5, 5, self.BAR + 5, 2.5, (255, 255, 255, 250))
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, w, _ = self.rect
+        cy = y + theme.ROW / 2
+        fonts.draw(fonts.label, self.param.name, x + theme.TEXT_INSET, cy, theme.LABEL_INK)
+        fonts.draw(fonts.value, self._hex, x + w - 36 - self._hex_width, cy, theme.VALUE_INK)

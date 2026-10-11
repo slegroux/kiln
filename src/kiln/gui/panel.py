@@ -4,12 +4,14 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 
 from kiln import _state
+from kiln.color import Color
 from kiln.events import Key, MouseButton
 from kiln.graphics import draw_circle, draw_rectangle, fill, no_fill, set_color, set_line_width
 from kiln.gui import theme
 from kiln.gui.parameter import Parameter
 from kiln.gui.widgets import (
     Button,
+    ColorPicker,
     Folder,
     Fonts,
     Label,
@@ -266,6 +268,37 @@ class Gui:
         self._add(Label(param, tip))
         return param
 
+    def color(
+        self, name: str, value: "Color | Iterable[float]", *, tip: str | None = None
+    ) -> Parameter:
+        """Adds a colour picker and returns its Parameter. Equivalent to ofxColorSlider.
+
+        The row shows the colour as a swatch and ``#RRGGBB``. Clicking it opens
+        an HSV square, a hue bar and an alpha bar under it; clicking again
+        closes them. The Parameter holds a ``kiln.Color``, so it goes straight into
+        ``set_color(param)`` and ``background(param)``. Assign a colour
+        (``param.value = kiln.Color(...)`` or a tuple of 0-255 channels) to change
+        it; the picker follows. Don't change the Color in place: the Parameter
+        will not notice.
+
+        Args:
+            name: The name shown on the row.
+            value: The starting colour, a ``kiln.Color`` or (r, g, b[, a]) of
+                0-255 channels, also the default ``reset`` restores.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the picker edits.
+
+        Raises:
+            TypeError: ``value`` is not a colour.
+            ValueError: ``value`` has other than 3 or 4 channels, or the panel
+                already has a control at this path.
+        """
+        param = Parameter(name, value, kind="color")
+        self._add(ColorPicker(param, tip))
+        return param
+
     @contextmanager
     def folder(
         self, name: str, collapsed: bool = False, *, tip: str | None = None
@@ -478,6 +511,10 @@ class Gui:
             draw_rectangle(x + 1, y + theme.HEADER - 1, w - 2, 1)
             for row in shown:
                 row.draw_shapes(fonts, self._accent, row is hovered)
+            for row in shown:
+                row.draw_gradients()
+            for row in shown:
+                row.draw_marks(self._accent)
 
         # Pass 2: every string (one text segment: all fonts share one atlas).
         fonts.draw(
