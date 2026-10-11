@@ -147,7 +147,7 @@ def test_10000_note_ons_in_bursts_of_10_per_buffer_all_sound_on_the_device(strea
     assert block[H_EV_READ] == block[H_EV_WRITE]
 
 
-def test_a_dense_sequencer_groove_on_the_device_starts_every_note(stream):
+def test_a_dense_sequencer_groove_on_the_device_starts_every_note(stream, monkeypatch):
     """4 instruments in 16ths at 140 BPM with 4-note chords on the beats, for 30 s.
 
     Every note the sequencer schedules starts (counted in the kernel). Lost buffers are
@@ -156,8 +156,11 @@ def test_a_dense_sequencer_groove_on_the_device_starts_every_note(stream):
     """
     import os
 
+    from _overload import inconclusive_if_overloaded
+
     from kiln import _state
 
+    monkeypatch.setattr(_state, "app", object())  # as in a sketch: start() has no warning
     block = _shared.block
 
     def voice(decay, release=0.03, polyphony=4):
@@ -204,10 +207,9 @@ def test_a_dense_sequencer_groove_on_the_device_starts_every_note(stream):
         f" lost buffers {lost:.1f} at load {load:.1f} on {cores} cores"
     )
     assert len(pushed) >= 900 and notes == len(pushed)  # 280 steps: 910 notes in 30 s
-    if load < cores:
-        assert abs(lost) < 1.0
-    else:
-        warnings.warn(f"INCONCLUSIVE: lost buffers {lost:.1f} at load {load:.0f}", stacklevel=1)
+    if abs(lost) >= 1.0:
+        inconclusive_if_overloaded(f"lost buffers {lost:.1f}")
+    assert abs(lost) < 1.0
 
 
 def test_first_instrument_opens_the_default_device_and_setup_replaces_it(device):

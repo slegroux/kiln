@@ -111,7 +111,7 @@ class Sequencer:
     **A Sequencer plays inside a kiln sketch, or with ``offline.render``.** In a plain
     script, the REPL or a notebook nothing asks it for the next steps: on an audio
     device it plays 0.1 s and stops, and ``start()`` warns. A started sequencer plays
-    until ``stop()``, even if you keep no reference to it.
+    until ``stop()`` or the end of the sketch's run, even if you keep no reference to it.
 
     If the main thread stalls for longer than that, the steps whose time has already
     passed are skipped, not played late in a burst; the sequencer carries on in time
@@ -315,6 +315,8 @@ class Sequencer:
         _running.add(self)
         if _tick_all not in _state.frame_hooks:
             _state.frame_hooks.append(_tick_all)
+        if _stop_all not in _state.reset_hooks:
+            _state.reset_hooks.append(_stop_all)
         self._tick(now)
 
     def stop(self) -> None:
@@ -322,12 +324,15 @@ class Sequencer:
 
         The steps already scheduled (up to ``LOOKAHEAD_S``, 0.1 s) still play, and a note
         held across a tie is released where the next step would have started. ``beat``
-        stops there too. ``start()`` plays again from the beginning.
+        stops there too. ``start()`` plays again from the beginning. Every sequencer
+        still playing stops when the sketch's run ends.
         """
         if not self._running:
             return
         self._running = False
         _running.discard(self)
+        if not _running:
+            _clock["heard"] = None
         self._stopped_at = self._grid
         for track in self._tracks.values():
             if track.open is not None:
@@ -462,6 +467,13 @@ class Sequencer:
             instrument._note_off_at(*end)
 
 
+def _stop_all() -> None:
+    """Stops every sequencer still playing, releasing its notes: a run has ended."""
+    for sequencer in list(_running):
+        sequencer.stop()
+    _clock["heard"] = None
+
+
 def _load_event_path() -> None:
     """Compiles (or loads from the cache) the event functions now, not at the first step.
 
@@ -515,6 +527,8 @@ def _tick_all() -> None:
     Live, it also reads the clock the visuals use (``beat``) once, so every read in a
     frame agrees.
     """
+    if not _running:
+        return
     from kiln.sound._events import sample_time
 
     now = sample_time(_shared.block)
@@ -527,5 +541,5 @@ def _tick_all() -> None:
             _clock["heard"] = heard
     for sequencer in list(_running):
         sequencer._tick(now)
-    if live and _running:
+    if live:
         _shared.publish()  # a fresh control-log entry: a fresh DAC time for ``beat``

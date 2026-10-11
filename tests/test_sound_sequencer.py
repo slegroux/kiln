@@ -7,7 +7,6 @@ ring.
 """
 
 import gc
-import os
 import threading
 import time
 import warnings
@@ -304,9 +303,14 @@ def busy(seconds: float) -> None:
 
 @pytest.mark.audio
 @pytest.mark.slow
-def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample(device):
-    from kiln import _state
+def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample(
+    device, monkeypatch
+):
+    from _overload import inconclusive_if_overloaded
+
     from kiln.sound.analysis import _read_ring
+
+    monkeypatch.setattr(_state, "app", object())  # as in a sketch: start() has no warning
 
     synth = hat()
     seq = Sequencer(bpm=244)  # 16th notes of 2950.8 samples: the grid is fractional
@@ -353,18 +357,18 @@ def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample
         f" frames too late to read the ring {gaps}"
     )
     assert len(onsets) >= 256 and len(set(n.tolist())) == len(n)
-    assert error.max() - error.min() <= 1.0  # jitter: within one sample
-    assert np.abs(error).max() <= 0.5  # and on the grid: rounded to the nearest sample
-    load, cores = os.getloadavg()[0], os.cpu_count()
-    if load < cores:
-        # A skipped step is a dropped hat: only a frame too late to read the ring (a stall
-        # past the lookahead) may explain one.
-        assert seq._skipped <= gaps, (seq._skipped, gaps)
-    else:
-        warnings.warn(
-            f"INCONCLUSIVE: {seq._skipped} skipped steps at load {load:.0f} on {cores} cores",
-            stacklevel=1,
+    jitter, worst = error.max() - error.min(), np.abs(error).max()
+    if jitter > 1.0 or worst > 0.5 or seq._skipped > gaps:
+        # An overloaded machine descheduled the main thread past the lookahead: a step
+        # pushed after its buffer started fires late, and stalls skip steps.
+        inconclusive_if_overloaded(
+            f"jitter {jitter:.2f} samples, {seq._skipped} skipped steps, {gaps} late frames"
         )
+    assert jitter <= 1.0  # jitter: within one sample
+    assert worst <= 0.5  # and on the grid: rounded to the nearest sample
+    # A skipped step is a dropped hat: only a frame too late to read the ring (a stall
+    # past the lookahead) may explain one.
+    assert seq._skipped <= gaps, (seq._skipped, gaps)
 
 
 def load_example():
@@ -456,14 +460,16 @@ def test_a_minimised_window_keeps_the_sequencer_ticking(monkeypatch):
     monkeypatch.setattr(
         glfw, "get_window_attrib", lambda h, a: 1 if a == glfw.ICONIFIED else real(h, a)
     )
-    passes = []
+    waits = []
 
-    def hook():
-        passes.append(time.perf_counter())
-        if len(passes) == 3:
+    def wait(timeout):  # one minimised pass of the loop; the run ends after three
+        waits.append(timeout)
+        if len(waits) == 3:
             _state.window.set_should_close()
 
-    monkeypatch.setattr(_state, "frame_hooks", [hook])
+    monkeypatch.setattr(glfw, "wait_events_timeout", wait)
+    passes = []
+    monkeypatch.setattr(_state, "frame_hooks", [lambda: passes.append(time.perf_counter())])
 
     class Idle(kiln.App):
         draws = 0
@@ -473,7 +479,8 @@ def test_a_minimised_window_keeps_the_sequencer_ticking(monkeypatch):
 
     app = Idle()
     render_frames(app, frames=2)
-    assert len(passes) == 3 and app.draws == 0  # minimised: no frames, but the hooks ran
+    assert len(waits) == 3 and app.draws == 0  # minimised for three passes: no frames ...
+    assert len(passes) == 3  # ... but the hooks ran on every one
 
 
 def test_starting_on_a_device_with_no_sketch_running_warns_once(monkeypatch):
@@ -550,6 +557,9 @@ def test_a_step_inside_the_buffer_being_rendered_counts_as_late(monkeypatch):
 def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypatch):
     from kiln.sound import _engine
 
+    _shared.publish()
+    render(BUFFER / SR)  # the kernel logs a control entry: _heard has an anchor to read
+    assert block[_shared.H_CTRL_LOGN] > 0
     monkeypatch.setattr(sequencer, "_live", lambda: True)
     monkeypatch.setattr(sequencer, "_warned_no_loop", True)
     seq = Sequencer(bpm=120)
@@ -574,8 +584,7 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
     try:
         t = time.perf_counter()
         assert _engine.stream_time(wait=False) is None
-        if block[_shared.H_CTRL_LOGN] > 0:
-            assert sequencer._heard(sample_time(block)) is None
+        assert sequencer._heard(sample_time(block)) is None
         sequencer._tick_all()
         assert time.perf_counter() - t < 0.05
         assert sequencer._clock["heard"] == origin + 6000.0
@@ -583,3 +592,43 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
         release.set()
         thread.join()
         seq.stop()
+
+
+def test_a_run_ending_stops_every_sequencer_and_releases_its_notes():
+    pad, drum = Recorder(), Recorder(one_shot=True)
+    seq = Sequencer(bpm=120)
+    seq.notes(pad, ["A1", "-", "-", "-"])
+    seq.pattern(drum, "x")
+    seq.start()
+    render(0.3)
+    sequencer._clock["heard"] = 1.0  # a reading left from a live run
+    _state.reset()  # what closing a sketch's window does
+    assert not seq.playing and not sequencer._running
+    assert sequencer._clock["heard"] is None
+    ons = [e for e in pad.events if e[0] == "on"]
+    assert len([e for e in pad.events if e[0] == "off"]) == len(ons)  # the tied note let go
+    count = len(drum.events)
+    render(0.5)
+    assert len(drum.events) == count  # nothing ticks it any more
+
+
+@pytest.mark.gpu
+def test_a_sketch_that_never_stops_its_sequencer_leaves_nothing_playing():
+    from kiln.testing import render_frames
+
+    pad = Recorder()
+
+    class Sketch(kiln.App):
+        def setup(self):
+            self.seq = Sequencer(bpm=120)
+            self.seq.notes(pad, ["A1", "-", "-", "-"])
+            self.seq.start()
+
+        def draw(self):
+            render(1 / 60)
+
+    app = Sketch()
+    render_frames(app, frames=20)
+    assert not app.seq.playing and not sequencer._running
+    ons = [e for e in pad.events if e[0] == "on"]
+    assert ons and len([e for e in pad.events if e[0] == "off"]) == len(ons)

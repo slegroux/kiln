@@ -44,6 +44,9 @@ escape_quits = True
 # main thread, and on every pass of the loop while the window is minimised (the sound
 # Sequencer schedules its next notes here).
 frame_hooks: list = []
+# Called with no arguments when a run ends (``reset``, as the window closes): the sound
+# Sequencer stops there, so nothing a sketch started outlives it.
+reset_hooks: list = []
 
 
 def start_run() -> None:
@@ -97,6 +100,8 @@ def finish_frame() -> None:
 def reset() -> None:
     """Forgets the current window, renderer and app."""
     global renderer, window, app, target_fps, next_deadline, escape_quits
+    for hook in tuple(reset_hooks):
+        hook()
     renderer = NOT_RUNNING
     window = None
     app = None

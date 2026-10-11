@@ -168,8 +168,8 @@ frame loop asks the sequencer once a frame for every step due in the next
 late by up to a tenth of a second and nothing moves. When rendering offline, as on
 this page, it is asked before every buffer instead. In a plain script, the REPL or a
 notebook, nothing asks it: it would play a tenth of a second and stop, so `start()`
-warns. Once started, it plays until `stop()`, even if you keep no reference to it, and
-it keeps time while the window is minimised.
+warns. Once started, it plays until `stop()` or until the sketch ends, even if you keep
+no reference to it, and it keeps time while the window is minimised.
 
 If the main thread stalls for longer than that (a slow load, a long computation in
 `update()`), the steps whose time has passed are **skipped**, not played late in a
