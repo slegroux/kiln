@@ -152,9 +152,11 @@ def test_polyphony_is_validated_and_settable():
     assert synth.polyphony == 4
     synth.polyphony = 1
     assert synth.polyphony == 1
-    for bad in (0, 257, 2.5):
+    for bad in (0, -1, 2.5):
         with pytest.raises(ValueError, match="polyphony"):
             synth.polyphony = bad
+    synth.polyphony = 257  # past the per-instrument voice budget: clamped to it
+    assert synth.polyphony == _shared.SOUNDING_PER_INSTRUMENT == 16
     with pytest.raises(ValueError, match="velocity"):
         synth.note_on(220, velocity=float("nan"))
 
@@ -401,17 +403,26 @@ def test_the_drain_stays_cheap_in_the_worst_case():
     Timed in CPU time of this thread (``time.thread_time``), the fastest of 15 runs, so
     the time the machine spends on other work does not count: it gates the algorithm.
     """
-    from kiln.sound._kernel import EVENT_BUDGET, SCHED_BUDGET, _drain_events
+    from kiln.sound._kernel import EVENT_BUDGET, SCHED_BUDGET, _drain_events, _start
 
-    synths = [kiln.Synth(polyphony=32) for _ in range(8)]
-    for synth in synths:
+    synths = [kiln.Synth(polyphony=16) for _ in range(16)]
+    # Fill all 256 rows by hand: the voice budget would never let notes get there, and
+    # this measures the drain over a full table (every scan walks all of it).
+    for k in range(256):
+        synth = synths[k // 16]
         synth.volume = 0.0
-        for k in range(32):
-            synth.note_on(100.0 + k)
-    # Allocate all 256 voices with the drain itself: a render would let the sounding-voice
-    # budget fade most of them, and this measures the drain over a full table.
-    clock = sample_time(block)
-    _drain_events(block, clock, 0, -1.0, EVENT_BUDGET, SCHED_BUDGET)
+        v = _shared.VOICE_OFF + k * VOICE_W
+        p = _shared.param(synth._slot, 0)
+        block[v : v + VOICE_W] = 0.0
+        block[v + _shared.V_KIND] = block[p + _shared.P_KIND]
+        block[v + V_ACTIVE] = 1.0
+        block[v + _shared.V_INSTR] = synth._slot
+        block[v + V_GEN] = synth._gen
+        block[v + V_FREQ] = 100.0 + k
+        block[v + _shared.V_VELOCITY] = 1.0
+        block[v + V_GATE] = 1.0
+        block[v + V_AGE] = 1.0
+        _start(block, v, p)
     assert int(voices[:, V_ACTIVE].sum()) == 256
     times = []
     for _ in range(15):

@@ -12,10 +12,11 @@ Per buffer it:
 2. stops the voices of dropped instruments (``_reap``);
 3. in chunks that end on the sample of the next scheduled event: applies the
    events due, allocating and stealing voices (``_drain_events``, protocol in
-   ``_shared``), keeps the sounding voices within budget (``_budget``:
-   ``SOUNDING_MAX`` in all, ``SOUNDING_PER_INSTRUMENT`` each; the quietest
-   released voice fades out over ``FADE_S``), then runs every active voice by
-   its ``kind`` into the scratch mix bus;
+   ``_shared``), keeps the sounding voices within budget (``_budget`` and
+   ``_note_on``: ``SOUNDING_PER_INSTRUMENT`` each, ``SOUNDING_MAX`` analog voices'
+   worth in all; the quietest released voice, else the oldest held one, fades out, and new
+   voices past ``SOUNDING_MAX + ADMIT_SLACK`` wait a buffer), then runs every
+   active voice by its ``kind`` into the scratch mix bus;
 4. clips the bus to +-1 (NaN to 0), writes it to every output channel times the device
    gain, and copies the bus and the first input channel into the analysis ring.
 
@@ -31,6 +32,8 @@ in parallel never collide:
     | analog     | 1     | item 3 | the classic analog voice (``Synth``), below          |
     | pluck      | 2     | item 5 | Karplus-Strong (reserved)                            |
     | sfx        | 3     | item 5 | sfxr (reserved)                                      |
+    | drums      | 4..11 | item 12| kick, snare, clap, hihat, tom, rimshot, cowbell,     |
+    |            |       |        | cymbal: one-shots from ``dsp.drums``, below          |
     | user       | 16+   | item 4 | ``@kiln.voice`` kinds (reserved)                     |
 
 Implementing a kind means a ``_start_<kind>`` (initial state when a voice
@@ -84,6 +87,20 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
 - Continuous controls glide per voice over ``GLIDE_S``; waveforms, the filter
   type and the envelope and LFO settings apply at the next buffer.
 
+The drum kinds
+--------------
+
+Each drum kind is one of ``dsp.drums``' models (``kind - KIND_KICK``), with its
+state from ``V_STATE`` (``drums.SLOTS`` slots) and its controls at ``P_CTRL + D_*``,
+read once at the hit. A drum voice starts with its gate at 0: it is a one-shot that
+``note_off`` cannot find, and it stops on its own below ``SILENT``. Its instrument's
+``polyphony`` is how many hits ring at once (1 by default, as on an 808): one more
+fades the oldest out over ``CHOKE_S``, as does a hit on another instrument in the same
+choke group (``D_CHOKE``: the closed hi-hat chokes the open one). Drums take a
+cheaper path than the analog voice (the stream rate; only the square-wave banks run
+faster, at four times it), and the budget counts each drum voice at its measured share of an analog
+voice (``drums.COST``, 0.05 to 0.5), so a whole kit costs about 1.4 voices.
+
 Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges):
 
     0 cutoff, 1 resonance, 2 filter_type, 3 keytrack, 4 drive, 5 osc1_wave,
@@ -94,7 +111,7 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide
 
-State slots, from ``V_STATE`` (86 of the 120):
+State slots, from ``V_STATE`` (87 of the 120):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -123,9 +140,11 @@ State slots, from ``V_STATE`` (86 of the 120):
     |        | lfo_to_pwm, keytrack                                              |
     | 74..83 | this buffer's coefficients: glide, the six ADSR rates, drift, DC  |
     | 84     | the ``H_CALLS`` they were computed in                             |
-    | 85     | 1 when the voice budget fades this voice out (``FADE_S``)         |
+    | 85     | 0, or 1 + samples into the voice budget's fade-out                |
+    | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
 
-The voice stops (``V_ACTIVE`` 0) when its amp envelope has released to 0.
+The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
+full scale), or when the budget's fade has ended.
 """
 
 import math
@@ -169,12 +188,22 @@ from kiln.sound._shared import (
     CTRL_LOG_LEN,
     CTRL_LOG_OFF,
     CTRL_LOG_W,
+    D_CHOKE,
+    D_CLICK,
+    D_DECAY,
+    D_DRIVE,
+    D_DROP,
+    D_DROP_TIME,
+    D_SNAPPY,
+    D_TONE,
     EV_NOTE_OFF,
     EV_NOTE_ON,
     EVENT_CAP,
     EVENT_OFF,
     EVENT_W,
     GLIDE_S,
+    H_ADMIT_WAITS,
+    H_BUDGET_FADES,
     H_CALLS,
     H_CTRL_LOGN,
     H_CTRL_SEEN,
@@ -194,6 +223,8 @@ from kiln.sound._shared import (
     H_T0,
     H_TLAST,
     KIND_ANALOG,
+    KIND_CYMBAL,
+    KIND_KICK,
     LAYOUT_ID,
     MAX_FRAMES,
     MAX_INSTR,
@@ -212,6 +243,8 @@ from kiln.sound._shared import (
     SCHED_OFF,
     SCHED_W,
     SCRATCH_OFF,
+    SOUNDING_MAX,
+    SOUNDING_PER_INSTRUMENT,
     V_ACTIVE,
     V_AGE,
     V_FREQ,
@@ -224,7 +257,7 @@ from kiln.sound._shared import (
     VOICE_OFF,
     VOICE_W,
 )
-from kiln.sound.dsp import env, lfo, osc
+from kiln.sound.dsp import drums, env, lfo, osc
 from kiln.sound.dsp import filter as flt
 
 # Events applied per buffer at most, from the queue and from the schedule: a burst beyond
@@ -264,8 +297,9 @@ S_SMOOTH = 58
 S_VOL = S_SMOOTH + 3  # the glided volume
 S_COEF = 74  # coefficients computed once per buffer (10 slots)
 S_COEF_CALL = 84  # the H_CALLS they were computed in
-S_FADE = 85  # 1 once the voice budget has asked this voice to fade out
-S_END = 86
+S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
+S_FADE_N = 86  # that fade's length, samples
+S_END = 87
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -299,15 +333,25 @@ VCA_KNEE = 0.5  # the VCA is linear up to here (after VOICE_GAIN),
 VCA_LEVEL = 0.9  # and bends softly toward here
 LOG2_C4 = math.log2(261.6255653005986)  # keytracking pivot: middle C keeps the cutoff
 DC_HZ = 10.0
-# Sounding-voice budget. One analog voice costs about 1/60 of an M3 Pro core (measured
-# 56-74 voices per core on a quiet machine, fewer under load), so 24 voices take about
-# 40% of the audio thread's time, leaving room for the voices that are fading out, the
-# rest of the mix, a busy machine and slower ones. Beyond the budget the quietest
-# released voice (else the oldest held one) fades out over FADE_S, and stops rendering
-# once silent.
-SOUNDING_MAX = 24
-SOUNDING_PER_INSTRUMENT = 16
-FADE_S = 0.002
+# Sounding-voice budget (SOUNDING_MAX, SOUNDING_PER_INSTRUMENT in _shared). One analog
+# voice costs about 1/60 of an M3 Pro core (measured 56-74 voices per core on a quiet
+# machine, fewer under load), so 24 voices take about 40% of the audio thread's time,
+# leaving room for the voices that are fading out, the rest of the mix, a busy machine
+# and slower ones. Beyond the budget the quietest released voice fades out over
+# FADE_RELEASED_S (a tail already decaying: the short fade keeps fading voices cheap
+# when a fast run of notes steals one every note), else the oldest held one over
+# FADE_S; both raised cosines, which keep even a loud held note's fade free of
+# clicks. A new voice is admitted while the voices sounding, fresh ones
+# included, stay within SOUNDING_MAX + ADMIT_SLACK; past that it waits one buffer, so a
+# burst of notes across many instruments cannot overrun a buffer.
+FADE_S = 0.005
+FADE_RELEASED_S = 0.002
+ADMIT_SLACK = 8
+# A released voice stops once it is this quiet, at full scale (-90 dBFS): the last
+# quarter of an exponential release is inaudible, but would still cost a voice.
+SILENT = 10.0 ** (-90.0 / 20.0)
+CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
+assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 
 
@@ -394,8 +438,9 @@ def _render_analog(block, v, n, sr, k_glide):
     a_c = block[cf + 1]
     d_c = block[cf + 2]
     r_c = block[cf + 3]
-    if block[s + S_FADE] != 0.0:  # the voice budget took this voice: fade out fast
-        r_c = env.rc_coef(FADE_S, sr, env.RELEASE_RATIO)
+    fade = block[s + S_FADE]  # 0, or 1 + samples into the budget's fade-out
+    fade_n = block[s + S_FADE_N]
+    stopped = False
     fa_c = block[cf + 4]
     fd_c = block[cf + 5]
     fr_c = block[cf + 6]
@@ -483,8 +528,17 @@ def _render_analog(block, v, n, sr, k_glide):
         logf += k_port * (t_logf - logf)
 
         amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c)
-        if amp == 0.0 and gate == 0.0 and block[s + S_AMP + 1] == env.IDLE:
-            break  # released to silence: the rest of the buffer adds nothing
+        if gate == 0.0 and amp * vel * vol * VOICE_GAIN < SILENT:
+            stopped = True  # released to inaudible: the rest adds nothing
+            break
+        fade_gain = 1.0
+        if fade != 0.0:
+            x = (fade - 1.0) / fade_n
+            if x >= 1.0:
+                stopped = True
+                break
+            fade_gain = 0.5 + 0.5 * math.cos(math.pi * x)  # raised cosine: no click
+            fade += 1.0
         fenv = env.adsr(block, s + S_FENV, fa_c, fd_c, fsus, fr_c)
         mod = lfo.lfo(block, s + S_LFO, lfo_inc, lfo_shape, s + S_RNG)
         d1 = osc.drift(block, s + S_DRIFT1, osc.white(block, s + S_RNG), drift_a, drift_scale)
@@ -555,9 +609,10 @@ def _render_analog(block, v, n, sr, k_glide):
         width0 = width
         y = flt.halfband_down(block, s + S_DEC, y0, y2, flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
         y = flt.dc_block(block, s + S_DC, y, dc_pole)
-        block[SCRATCH_OFF + j] += y * vel * vol
+        block[SCRATCH_OFF + j] += y * vel * vol * fade_gain
 
     block[s_frq] = 2.0**logf
+    block[s + S_FADE] = fade
     block[s + S_PH1] = ph1
     block[s + S_PH2] = ph2
     block[s + S_PHSUB] = phs
@@ -590,8 +645,37 @@ def _render_analog(block, v, n, sr, k_glide):
     flt.flush(block, s + S_DC, 2)
     flt.flush(block, s + S_AMP, 1)
     flt.flush(block, s + S_FENV, 1)
-    if gate == 0.0 and block[s + S_AMP + 1] == env.IDLE:
+    if stopped or (gate == 0.0 and block[s + S_AMP + 1] == env.IDLE):
         block[v + V_ACTIVE] = 0.0
+
+
+@njit(**_JIT)
+def _is_drum(kind):
+    return KIND_KICK <= kind <= KIND_CYMBAL
+
+
+@njit(**_JIT)
+def _start_drum(block, v, p):
+    c = p + P_CTRL
+    seed = block[H_FRAMES] * 977.0 + v + block[H_NOTES_ON] * 7919.0
+    drums.start(
+        block,
+        v + V_STATE,
+        int(block[v + V_KIND]) - KIND_KICK,
+        block[H_SR],
+        seed,
+        block[H_FRAMES],
+        block[v + V_FREQ],
+        block[v + V_VELOCITY],
+        block[c + D_DECAY],
+        block[c + D_TONE],
+        block[c + D_SNAPPY],
+        block[c + D_CLICK],
+        block[c + D_DRIVE],
+        block[c + D_DROP],
+        block[c + D_DROP_TIME],
+        block[p + P_VOLUME],
+    )
 
 
 @njit(**_JIT)
@@ -600,36 +684,66 @@ def _start(block, v, p):
     kind = int(block[v + V_KIND])
     if kind == KIND_ANALOG:
         _start_analog(block, v, p)
+    elif _is_drum(kind):
+        _start_drum(block, v, p)
 
 
 @njit(**_JIT)
 def _fade(block, v):
-    """Asks voice ``v`` to fade out over ``FADE_S`` (the voice budget's way to stop it)."""
+    """Fades voice ``v`` out (the voice budget's way to stop it): over ``FADE_S`` while
+    it is held, ``FADE_RELEASED_S`` once released."""
+    seconds = FADE_S if block[v + V_GATE] > 0.0 else FADE_RELEASED_S
+    samples = max(seconds * block[H_SR], 1.0)
     block[v + V_GATE] = 0.0
-    if int(block[v + V_KIND]) == KIND_ANALOG:
-        block[v + V_STATE + S_FADE] = 1.0
+    kind = int(block[v + V_KIND])
+    if kind == KIND_ANALOG:
+        if block[v + V_STATE + S_FADE] == 0.0:
+            block[v + V_STATE + S_FADE] = 1.0
+            block[v + V_STATE + S_FADE_N] = samples
+    elif _is_drum(kind):
+        drums.fade(block, v + V_STATE, samples)
+    else:
+        block[v + V_ACTIVE] = 0.0  # a kind without a fade stops
+    block[H_BUDGET_FADES] += 1.0
 
 
 @njit(**_JIT)
 def _fading(block, v):
-    return int(block[v + V_KIND]) == KIND_ANALOG and block[v + V_STATE + S_FADE] != 0.0
+    kind = int(block[v + V_KIND])
+    if kind == KIND_ANALOG:
+        return block[v + V_STATE + S_FADE] != 0.0
+    return _is_drum(kind) and drums.fading(block, v + V_STATE)
+
+
+@njit(**_JIT)
+def _cost(kind):
+    """What a voice of ``kind`` costs against the budget, in analog voices."""
+    return drums.COST[kind - KIND_KICK] if _is_drum(kind) else 1.0
 
 
 @njit(**_JIT)
 def _loudness(block, v):
-    """How loud voice ``v`` is now, 0 to 1, for choosing the quietest."""
-    if int(block[v + V_KIND]) == KIND_ANALOG:
+    """How loud voice ``v`` is now at the output (full scale 1), on one scale for every kind."""
+    kind = int(block[v + V_KIND])
+    if kind == KIND_ANALOG:
         s = v + V_STATE
-        return block[s + S_AMP] * block[s + S_VEL]
+        return block[s + S_AMP] * block[s + S_VEL] * block[s + S_VOL] * VOICE_GAIN
+    if _is_drum(kind):
+        return drums.loudness(block, v + V_STATE)
     return block[v + V_VELOCITY]
 
 
 @njit(**_JIT)
-def _victim(block, slot):
-    """The voice to fade: of instrument ``slot`` (all when -1), the quietest released one,
-    else the oldest held one; -1 when there is none (fresh voices are never taken)."""
+def _victim(block, slot, need):
+    """The voice to fade: of instrument ``slot`` (all when -1), a released one, else the
+    oldest held one; -1 when there is none (fresh and fading voices are never taken).
+
+    Among released voices, one whose cost frees at least ``need`` (in analog voices)
+    comes first, so a cheap drum tail is not cut to make room for a synth voice; then
+    the quietest at the output.
+    """
     best = -1
-    best_released = False
+    best_rank = 0
     best_key = 0.0
     for k in range(MAX_VOICES):
         v = VOICE_OFF + k * VOICE_W
@@ -637,52 +751,46 @@ def _victim(block, slot):
             continue
         if slot >= 0 and int(block[v + V_INSTR]) != slot:
             continue
-        released = block[v + V_GATE] == 0.0
-        key = _loudness(block, v) if released else -block[v + V_AGE]
-        if (
-            best < 0
-            or (released and not best_released)
-            or (released == best_released and key < best_key)
-        ):
+        if block[v + V_GATE] == 0.0:
+            rank = 2 if _cost(int(block[v + V_KIND])) >= need else 1
+            key = _loudness(block, v)
+        else:
+            rank = 0
+            key = -block[v + V_AGE]
+        if best < 0 or rank > best_rank or (rank == best_rank and key < best_key):
             best = v
-            best_released = released
+            best_rank = rank
             best_key = key
     return best
 
 
 @njit(**_JIT)
-def _budget(block):
-    """Keeps at most SOUNDING_PER_INSTRUMENT voices per instrument and SOUNDING_MAX in all."""
-    total = 0
+def _sounding_cost(block):
+    """The budget cost of every active voice that is not fading out, fresh ones included."""
+    total = 0.0
     for k in range(MAX_VOICES):
         v = VOICE_OFF + k * VOICE_W
         if block[v + V_ACTIVE] != 0.0 and not _fading(block, v):
-            total += 1
-    if total <= min(SOUNDING_MAX, SOUNDING_PER_INSTRUMENT):
-        return
-    for slot in range(MAX_INSTR):
-        count = 0
-        for k in range(MAX_VOICES):
-            v = VOICE_OFF + k * VOICE_W
-            if (
-                block[v + V_ACTIVE] != 0.0
-                and int(block[v + V_INSTR]) == slot
-                and not _fading(block, v)
-            ):
-                count += 1
-        while count > SOUNDING_PER_INSTRUMENT:
-            v = _victim(block, slot)
-            if v < 0:
-                break
-            _fade(block, v)
-            count -= 1
-            total -= 1
-    while total > SOUNDING_MAX:
-        v = _victim(block, -1)
+            total += _cost(int(block[v + V_KIND]))
+    return total
+
+
+@njit(**_JIT)
+def _budget(block):
+    """Keeps the sounding voices within ``SOUNDING_MAX`` analog voices' cost.
+
+    Less than one voice of overflow is let be: drum hits cost fractions of a voice, and
+    a kick on top of 24 held notes should not cost a held note. One pass over the
+    table, then one ``_victim`` scan per voice faded. The per-instrument cap is kept
+    when a voice starts (``_note_on``): it is the only way an instrument gains voices.
+    """
+    total = _sounding_cost(block)
+    while total >= SOUNDING_MAX + 1.0:
+        v = _victim(block, -1, total - SOUNDING_MAX - 1.0)
         if v < 0:
-            break
+            break  # only fresh voices are over: they become victims next buffer
+        total -= _cost(int(block[v + V_KIND]))
         _fade(block, v)
-        total -= 1
 
 
 @njit(**_JIT)
@@ -767,6 +875,49 @@ def _free_voice(block):
 
 
 @njit(**_JIT)
+def _choke(block, slot, p, gen, poly):
+    """Makes way for a drum hit on instrument ``slot``: never waits.
+
+    Fades out, over ``CHOKE_S``, the hits of other instruments in its choke group and
+    its own oldest hits beyond ``poly``, even one that started on this very sample: it
+    is heard as the start of the new hit, which then lands on time.
+    """
+    group = block[p + P_CTRL + D_CHOKE]
+    samples = CHOKE_S * block[H_SR]
+    if group > 0.0:
+        for k in range(MAX_VOICES):
+            v = VOICE_OFF + k * VOICE_W
+            if block[v + V_ACTIVE] == 0.0 or not _is_drum(int(block[v + V_KIND])):
+                continue
+            instr = int(block[v + V_INSTR])
+            q = PARAM_OFF + instr * PARAM_W
+            if (
+                instr != slot
+                and block[q + P_CTRL + D_CHOKE] == group
+                and block[v + V_GEN] == block[q + P_GEN]
+                and not _fading(block, v)
+            ):
+                drums.fade(block, v + V_STATE, samples)
+    while True:
+        own = 0
+        oldest = -1
+        for k in range(MAX_VOICES):
+            v = VOICE_OFF + k * VOICE_W
+            if (
+                block[v + V_ACTIVE] != 0.0
+                and int(block[v + V_INSTR]) == slot
+                and block[v + V_GEN] == gen
+                and not _fading(block, v)
+            ):
+                own += 1
+                if oldest < 0 or block[v + V_AGE] > block[oldest + V_AGE]:
+                    oldest = v
+        if own < poly:
+            return
+        drums.fade(block, oldest + V_STATE, samples)
+
+
+@njit(**_JIT)
 def _note_on(block, slot, p, freq, velocity, started):
     """Plays a note on instrument ``slot``. Returns False to wait for the next buffer.
 
@@ -774,38 +925,86 @@ def _note_on(block, slot, p, freq, velocity, started):
     instrument's oldest held note (voice stealing). Polyphony 1 is mono legato: a
     note while one is held retunes that voice, which glides to the new pitch and
     keeps its envelope and velocity; with nothing held, the note starts fresh.
+
+    Check, then act: every reason to wait is found before anything changes, so a note
+    that waits has released, faded or choked nothing. A note waits while a note it
+    would release has not sounded, while its instrument's ``SOUNDING_PER_INSTRUMENT``
+    voices are all fresh, or while the voices sounding (fresh ones included) would pass
+    ``SOUNDING_MAX + ADMIT_SLACK``. A drum hit never waits: it costs a fraction of a
+    voice, and it must land on its sample (see ``_choke``).
     """
     gen = block[p + P_GEN]
     poly = max(1, int(block[p + P_POLYPHONY]))
     age = -started * AGE_STEP
-    keep = 1 if poly == 1 else poly - 1  # held notes that may stay beside this one
-    while True:
-        count, oldest = _held(block, slot, gen, False)
-        if count <= keep:
-            break
-        if _fresh(block, oldest):
-            return False
-        block[oldest + V_GATE] = 0.0
-        block[H_STEALS] += 1.0
-    if poly == 1:
-        count, v = _held(block, slot, gen, True)
-        if v >= 0:
-            if _fresh(block, v):
+    kind = int(block[p + P_KIND])
+    drum = _is_drum(kind)
+    # 1. Check: one pass, changing nothing.
+    total = 0.0  # cost of the voices sounding and not fading, fresh ones included
+    own = 0  # this instrument's voices sounding and not fading
+    own_ready = 0  # ... of which have sounded
+    held = 0  # this instrument's held notes
+    held_ready = 0  # ... of which have sounded
+    newest = -1  # its newest held note
+    for k in range(MAX_VOICES):
+        v = VOICE_OFF + k * VOICE_W
+        if block[v + V_ACTIVE] == 0.0 or _fading(block, v):
+            continue
+        total += _cost(int(block[v + V_KIND]))
+        if int(block[v + V_INSTR]) != slot:
+            continue
+        own += 1
+        ready = not _fresh(block, v)
+        if ready:
+            own_ready += 1
+        if block[v + V_GATE] > 0.0 and block[v + V_GEN] == gen:
+            held += 1
+            if ready:
+                held_ready += 1
+            if newest < 0 or block[v + V_AGE] < block[newest + V_AGE]:
+                newest = v
+    steal = 0
+    make_room = False
+    if not drum:
+        if poly == 1 and newest >= 0:  # legato: retune the held note, no new voice
+            if _fresh(block, newest):
                 return False
-            block[v + V_FREQ] = freq
-            block[v + V_AGE] = age
+            block[newest + V_FREQ] = freq
+            block[newest + V_AGE] = age
             block[H_NOTES_ON] += 1.0
             return True
+        keep = poly - 1  # held notes that may stay beside this one
+        steal = max(held - keep, 0)
+        if held_ready < steal:
+            return False  # a note to release has not sounded yet
+        make_room = own >= SOUNDING_PER_INSTRUMENT
+        if make_room and own_ready == 0:
+            return False  # all of its voices are fresh
+        freed = _cost(kind) if make_room else 0.0
+        if total - freed + _cost(kind) > SOUNDING_MAX + ADMIT_SLACK:
+            block[H_ADMIT_WAITS] += 1.0
+            return False
     v = _free_voice(block)
     if v < 0:
-        return False
+        return False  # the whole table is fresh notes
+    # 2. Act.
+    if drum:
+        _choke(block, slot, p, gen, poly)
+    else:
+        for _ in range(steal):
+            count, oldest = _held(block, slot, gen, False)
+            block[oldest + V_GATE] = 0.0
+            block[H_STEALS] += 1.0
+        if make_room:
+            victim = _victim(block, slot, 0.0)
+            if victim >= 0:
+                _fade(block, victim)
     block[v + V_KIND] = block[p + P_KIND]
     block[v + V_ACTIVE] = 1.0
     block[v + V_INSTR] = slot
     block[v + V_GEN] = gen
     block[v + V_FREQ] = freq
     block[v + V_VELOCITY] = velocity
-    block[v + V_GATE] = 1.0
+    block[v + V_GATE] = 0.0 if drum else 1.0  # a drum hit is a one-shot: nothing to release
     block[v + V_AGE] = age
     _start(block, v, p)
     block[H_NOTES_ON] += 1.0
@@ -1065,6 +1264,13 @@ def mix(block, out, inp, frames, now, dac):
                 kind = int(block[v + V_KIND])
                 if kind == KIND_ANALOG:
                     _render_analog(block, v, n, sr, k_glide)
+                elif _is_drum(kind):
+                    p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
+                    level = drums.render(
+                        block, v + V_STATE, SCRATCH_OFF, n, block[p + P_VOLUME], k_glide
+                    )
+                    if level < SILENT:
+                        block[v + V_ACTIVE] = 0.0
                 block[v + V_AGE] += n
         pos = int(block[H_RING_POS])
         for j in range(n):

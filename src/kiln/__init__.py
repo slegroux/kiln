@@ -136,22 +136,29 @@ __all__ = [
     "App",
     "BlendMode",
     "BufferUsage",
+    "Clap",
     "Color",
+    "Cowbell",
+    "Cymbal",
     "DragInfo",
     "Fbo",
+    "HiHat",
     "Image",
     "Instrument",
     "Key",
     "KeyEvent",
+    "Kick",
     "Mesh",
     "MouseButton",
     "MouseEvent",
     "PolyWindingMode",
     "PrimitiveMode",
     "RectMode",
+    "Rimshot",
     "Sequencer",
     "Shader",
     "ShaderError",
+    "Snare",
     "SoundStream",
     "Style",
     "Synth",
@@ -159,6 +166,7 @@ __all__ = [
     "TextureFilter",
     "TextureFormat",
     "TextureWrap",
+    "Tom",
     "Vbo",
     "background",
     "begin_shape",
@@ -272,11 +280,37 @@ __all__ = [
 # Sound loads on first use: `import kiln` imports neither Numba nor PortAudio.
 # (The TYPE_CHECKING import is for type checkers and the API reference only.)
 if TYPE_CHECKING:
-    from kiln.sound import Instrument, Sequencer, SoundStream, Synth
+    from kiln.sound import (
+        Clap,
+        Cowbell,
+        Cymbal,
+        HiHat,
+        Instrument,
+        Kick,
+        Rimshot,
+        Sequencer,
+        Snare,
+        SoundStream,
+        Synth,
+        Tom,
+    )
     from kiln.sound.analysis import get_level, get_spectrum, get_waveform
     from kiln.sound.stream import get_sound_volume, set_sound_volume
 
-_SOUND_NAMES = ("Instrument", "Sequencer", "SoundStream", "Synth")
+_SOUND_NAMES = (
+    "Clap",
+    "Cowbell",
+    "Cymbal",
+    "HiHat",
+    "Instrument",
+    "Kick",
+    "Rimshot",
+    "Sequencer",
+    "Snare",
+    "SoundStream",
+    "Synth",
+    "Tom",
+)
 _FUNCTION_MODULES = {
     "get_level": "kiln.sound.analysis",
     "get_spectrum": "kiln.sound.analysis",

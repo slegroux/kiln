@@ -195,7 +195,8 @@ def test_vbo_matches_mesh():
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "filename", ["05_image_loader.py", "06_fbo_trails.py", "07_shader.py", "08_vbo.py"]
+    "filename",
+    ["05_image_loader.py", "06_fbo_trails.py", "07_shader.py", "08_vbo.py", "14_drums.py"],
 )
 def test_example_runs_120_frames_and_exits(filename):
     result = subprocess.run(
@@ -240,3 +241,36 @@ def test_synth_mouse_plays_pitch_and_cutoff():
     assert np.sqrt(np.mean(held**2)) > 0.02  # a default note at volume 0.5 peaks near -20 dBFS
     render(0.3)
     assert np.abs(render(0.1)[:, 0]).max() < 1e-4
+
+
+def test_drums_example_plays_its_pattern_and_lights_the_picture():
+    from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
+
+    module = load("14_drums.py")
+    app = module.DrumsExample()
+    # A click on the snare row's ninth cell turns a hit on there, before it comes round.
+    row = [name for name, *_ in module.TRACKS].index("snare")
+    x = module.GRID_X + 8 * (module.CELL + module.GAP) + module.CELL / 2
+    y = module.GRID_Y + row * (module.CELL + module.GAP) + module.CELL / 2
+    events = [(0, MouseMove(x, y)), (1, MousePress(x=x, y=y)), (2, MouseRelease())]
+    audio = []
+    pumps = []
+
+    def on_frame(_pixels):
+        audio.append(render(1 / 60)[:, 0])  # the Sequencer schedules as offline renders
+        pumps.append(app.pump)
+
+    frames = 120  # 2 s at 60 fps: a bar of 16 steps at 122 BPM is 1.97 s
+    pixels = render_frames(app, frames=frames, size=(1024, 768), events=events, on_frame=on_frame)
+    app.seq.stop()
+    assert not_blank(pixels)
+    assert app.grid[row][8] == 1
+    heard = app.heard + 1  # steps heard, from 0
+    assert heard == int(app.seq.beat * 4) + 1 and heard >= 16
+    for track in range(len(module.TRACKS)):  # every row: one hit per step of its pattern heard
+        assert app.hits[track] == sum(1 for k in range(heard) if app.grid[track][k % 16])
+    assert app.hits[row] >= 2  # the clicked step and the pattern's own
+    sound = np.concatenate(audio)
+    assert np.sqrt(np.mean(sound**2)) > 0.01
+    assert max(pumps) > 0.8  # the sun pumped with the kick
+    render(3.0)  # the cymbal rings for over 2 s

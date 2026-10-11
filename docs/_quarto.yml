@@ -72,6 +72,8 @@ website:
             href: tutorials/audio-reactive.qmd
           - text: Sequencer
             href: tutorials/sequencer.qmd
+          - text: Drums
+            href: tutorials/drums.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Coming from oF
@@ -314,6 +316,17 @@ quartodoc:
         - set_sound_volume
         - get_sound_volume
         - Sequencer
+    - title: Drums
+      desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
+      contents:
+        - Kick
+        - Snare
+        - Clap
+        - HiHat
+        - Tom
+        - Rimshot
+        - Cowbell
+        - Cymbal
     - title: Analysis
       desc: Reading the sound back, to drive visuals.
       contents:

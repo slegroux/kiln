@@ -491,7 +491,15 @@ These have no oF counterpart.
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
 | none | `kiln.get_level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
 | none | `kiln.get_waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
-| none | `kiln.Instrument.polyphony` | How many notes an instrument holds at once; 1 is mono legato. |
+| none | `kiln.Kick` | A synthesised bass drum (TR-808/909): `hit(velocity)`; tune, decay, drop, drop_time, click, tone, drive. |
+| none | `kiln.Snare` | A snare: two struck resonators and noise for the wires; tune, decay, tone, snappy. |
+| none | `kiln.Clap` | A hand clap: band-passed noise struck four times; tune, decay, tone. |
+| none | `kiln.HiHat` | A hi-hat, `HiHat(open=False)`: the 808's six metallic squares; a closed hat chokes an open one. |
+| none | `kiln.Tom` | A tom, tuned: `note_on(freq)` plays it at a pitch; tune, decay, drop, drop_time, tone, click. |
+| none | `kiln.Rimshot` | A rimshot: two short resonators, a click and drive. |
+| none | `kiln.Cowbell` | The 808 cowbell: two squares, band-passed. |
+| none | `kiln.Cymbal` | A cymbal: the metallic bank in two bands. |
+| none | `kiln.Instrument.polyphony` | How many notes an instrument holds at once, 1 to 16 (clamped); 1 is mono legato. |
 | none | `kiln.Sequencer` | A step sequencer: patterns and notes on the beat, to the sample (lookahead scheduling), with swing and a tempo. |
 | none | `kiln.Sequencer.pattern` | One instrument's rhythm, one character a step: `x` hit, `X` accent, `.` rest. |
 | none | `kiln.Sequencer.notes` | One instrument's line of notes ("A1", MIDI numbers, `None` rest, `"-"` tie). |
@@ -853,6 +861,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   rather than a separate pitch-bend control, so pitch always comes from `note_on`.
 - **Notes are never dropped.** They are queued in order, and a note that starts and
   stops within one frame still sounds for one audio buffer.
+- **A fixed voice budget.** At most 16 voices sound per instrument and 24 synth
+  voices' worth in all (a drum hit costs a fraction of one); past that the quietest
+  release tail, else the oldest held note, fades out within 5 ms, and a burst of new
+  notes waits a buffer for room. Fixed rather than CPU-adaptive, so a sketch sounds the
+  same offline, live and on another machine.
 - **The stream reopens itself.** If the output device goes away, Kiln reopens the
   stream within about a second, on the default device if the chosen one is gone.
 - **Analysis is bands, not bins.** `get_spectrum(n_bands)` returns log-spaced bands (equal musical
