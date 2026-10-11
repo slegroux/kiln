@@ -63,23 +63,19 @@ from kiln.sound._shared import (
     FL_MIX,
     FL_RATE,
     FLANGER_LINE,
-    FX_BITCRUSH,
-    FX_CHORUS,
-    FX_DELAY,
-    FX_DRIVE,
-    FX_FLANGER,
-    FX_NONE,
+    FX_FADE_S,
+    FX_MEMORY,
     FX_PARAMS,
-    FX_PHASER,
-    FX_REVERB,
     FXP_GEN,
     FXP_MEM,
     FXP_MEM_LEN,
     FXP_PARAM,
+    FXP_PRESENCE,
     FXP_TYPE,
     FXS_CUR,
     FXS_END,
     FXS_GEN,
+    FXS_PRESENCE,
     FXS_PRIV,
     FXS_W,
     LIM_AVERAGE,
@@ -110,6 +106,8 @@ from kiln.sound.dsp import filter as flt
 _JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
 
 FX_GLIDE_S = 0.02  # effect parameters glide with this time constant
+# The memory each type needs, by type number (a tuple: the kernel indexes it at run time).
+FX_MEMORY_OF = tuple(FX_MEMORY.get(k, 0) for k in range(8))
 LIMITER_GLIDE_S = 0.005  # the limiter's ceiling
 # The limiter holds its lowest gain this long after the lookahead window before it
 # releases: longer than half a period down to 25 Hz, so the gain stays still across the
@@ -141,50 +139,71 @@ def _glide(a, target, k):
 
 
 @njit(**_JIT)
-def process(st, p, s, bl, br, n, sr):
-    """Runs the effect with param record ``p`` and state record ``s`` on ``n`` samples, in place.
+def begin(st, length, p, s, n, sr, kind):
+    """Gets the effect at param record ``p`` and state record ``s`` ready for a chunk.
 
-    Args:
-        st: The float64 array holding everything (the shared block, or a test's array).
-        p: Offset of the param record (``FXP_*``), written by Python.
-        s: Offset of the state record (``FXS_*``).
-        bl, br: Offsets of the left and right bus samples.
-        n: Samples in this chunk.
-        sr: Sample rate, Hz.
+    Returns False when it must not run: a free or other-typed slot, generation 0 (a
+    record being written), memory outside ``st`` or too small for the type, or an
+    effect faded out of its chain (then the bus passes through untouched).
+
+    On a new generation it resets the state record (Python cleared the memory when it
+    allocated it) and starts the glides at their targets, and the presence ramp at 0,
+    so a new effect fades in over ``FX_FADE_S``. Then it glides every parameter toward
+    its target over ``FX_GLIDE_S`` (``FXS_END`` holds this chunk's end values) and
+    moves the presence ramp toward ``FXP_PRESENCE``.
     """
-    kind = int(st[p + FXP_TYPE])
-    if kind == FX_NONE:
-        return
+    if int(st[p + FXP_TYPE]) != kind:
+        return False
     gen = st[p + FXP_GEN]
+    if gen == 0.0:
+        return False
+    fence()  # the record was published before its gen: read it after
+    mem = int(st[p + FXP_MEM])
+    if mem < 0 or mem + FX_MEMORY_OF[kind] > length or st[p + FXP_MEM_LEN] < FX_MEMORY_OF[kind]:
+        return False
     if st[s + FXS_GEN] != gen:
-        fence()  # the record was published before its gen: read it after
-        mem = int(st[p + FXP_MEM])
-        for i in range(int(st[p + FXP_MEM_LEN])):
-            st[mem + i] = 0.0
         for i in range(1, FXS_W):
             st[s + i] = 0.0
         for i in range(FX_PARAMS):
             st[s + FXS_CUR + i] = st[p + FXP_PARAM + i]
         st[s + FXS_GEN] = gen
+    presence = st[s + FXS_PRESENCE]
+    target = 1.0 if st[p + FXP_PRESENCE] > 0.5 else 0.0
+    if presence == 0.0 and target == 0.0:
+        return False
     k = math.exp(-n / (FX_GLIDE_S * sr))
     for i in range(FX_PARAMS):
         st[s + FXS_END + i] = _glide(st[s + FXS_CUR + i], st[p + FXP_PARAM + i], k)
-    if kind == FX_DELAY:
-        delay(st, p, s, bl, br, n, sr)
-    elif kind == FX_REVERB:
-        reverb(st, p, s, bl, br, n, sr)
-    elif kind == FX_CHORUS:
-        chorus(st, p, s, bl, br, n, sr)
-    elif kind == FX_FLANGER:
-        flanger(st, p, s, bl, br, n, sr)
-    elif kind == FX_PHASER:
-        phaser(st, p, s, bl, br, n, sr)
-    elif kind == FX_DRIVE:
-        drive(st, p, s, bl, br, n, sr)
-    elif kind == FX_BITCRUSH:
-        bitcrush(st, p, s, bl, br, n, sr)
+    return True
+
+
+@njit(**_JIT)
+def finish(st, s, p, n, sr):
+    """Ends the chunk: the glides and the presence ramp move on to their end values."""
     for i in range(FX_PARAMS):
         st[s + FXS_CUR + i] = st[s + FXS_END + i]
+    st[s + FXS_PRESENCE] = _presence_end(st, s, p, n, sr)
+
+
+@njit(**_JIT)
+def _presence_end(st, s, p, n, sr):
+    """Where the presence ramp stands after ``n`` samples (linear, ``FX_FADE_S`` end to end)."""
+    presence = st[s + FXS_PRESENCE]
+    step = n / (FX_FADE_S * sr)
+    if st[p + FXP_PRESENCE] > 0.5:
+        return min(1.0, presence + step)
+    return max(0.0, presence - step)
+
+
+@njit(**_JIT)
+def _mix_ramp(st, s, p, i, n, sr):
+    """(start, step) of the mix, parameter ``i``, times the presence ramp, over the chunk.
+
+    A faded-in effect at ``mix`` 0 contributes exactly nothing: the bus is unchanged.
+    """
+    a = st[s + FXS_CUR + i] * st[s + FXS_PRESENCE]
+    b = st[s + FXS_END + i] * _presence_end(st, s, p, n, sr)
+    return a, (b - a) / n
 
 
 @njit(**_JIT)
@@ -227,7 +246,7 @@ def delay(st, p, s, bl, br, n, sr):
     t0, dt = _ramp(st, s, DL_TIME, n)
     f0, df = _ramp(st, s, DL_FEEDBACK, n)
     pp0, dpp = _ramp(st, s, DL_PING_PONG, n)
-    m0, dm = _ramp(st, s, DL_MIX, n)
+    m0, dm = _mix_ramp(st, s, p, DL_MIX, n, sr)
     tone = min(max(st[s + FXS_END + DL_TONE], 0.0), 1.0)
     cutoff = DELAY_TONE_LOW * (0.45 * sr / DELAY_TONE_LOW) ** tone
     pole = math.exp(-2.0 * math.pi * cutoff / sr) * min(1.0, 20.0 * (1.0 - tone))
@@ -331,7 +350,7 @@ def reverb(st, p, s, bl, br, n, sr):
     rt60 = max(st[s + FXS_END + RV_DECAY], 0.01)
     damp = 0.85 * min(max(st[s + FXS_END + RV_DAMPING], 0.0), 1.0)
     g = 10.0 ** (-3.0 * DECAY_SEGMENT * scale / sr / rt60)
-    m0, dm = _ramp(st, s, RV_MIX, n)
+    m0, dm = _mix_ramp(st, s, p, RV_MIX, n, sr)
     lengths = _reverb_lengths(scale)
     exc = EXCURSION * scale
     phase_inc = MOD_HZ / sr
@@ -437,7 +456,7 @@ def chorus(st, p, s, bl, br, n, sr):
     phase = st[ps + 1]
     r0, dr = _ramp(st, s, CH_RATE, n)
     d0, dd = _ramp(st, s, CH_DEPTH, n)
-    m0, dm = _ramp(st, s, CH_MIX, n)
+    m0, dm = _mix_ramp(st, s, p, CH_MIX, n, sr)
     g = flt.prewarp(min(BBD_HZ, 0.45 * sr), sr)
     damping = flt.svf_damping(0.0)
     longest = CHORUS_LINE - 3.0
@@ -491,7 +510,7 @@ def flanger(st, p, s, bl, br, n, sr):
     r0, dr = _ramp(st, s, FL_RATE, n)
     d0, dd = _ramp(st, s, FL_DEPTH, n)
     f0, df = _ramp(st, s, FL_FEEDBACK, n)
-    m0, dm = _ramp(st, s, FL_MIX, n)
+    m0, dm = _mix_ramp(st, s, p, FL_MIX, n, sr)
     longest = FLANGER_LINE - 3.0
     for j in range(n):
         x = j + 1.0
@@ -550,7 +569,7 @@ def phaser(st, p, s, bl, br, n, sr):
     r0, dr = _ramp(st, s, PH_RATE, n)
     d0, dd = _ramp(st, s, PH_DEPTH, n)
     f0, df = _ramp(st, s, PH_FEEDBACK, n)
-    m0, dm = _ramp(st, s, PH_MIX, n)
+    m0, dm = _mix_ramp(st, s, p, PH_MIX, n, sr)
     for j in range(n):
         x = j + 1.0
         depth = d0 + dd * x
@@ -632,7 +651,7 @@ def drive(st, p, s, bl, br, n, sr):
     """
     ps = s + FXS_PRIV
     g0, dg = _ramp(st, s, DR_DRIVE, n)
-    m0, dm = _ramp(st, s, DR_MIX, n)
+    m0, dm = _mix_ramp(st, s, p, DR_MIX, n, sr)
     db = math.log(10.0) * DRIVE_DB / 20.0
     for j in range(n):
         x = j + 1.0
@@ -671,7 +690,7 @@ def bitcrush(st, p, s, bl, br, n, sr):
     phase = st[ps]
     b0, db = _ramp(st, s, BC_BITS, n)
     r0, dr = _ramp(st, s, BC_RATE, n)
-    m0, dm = _ramp(st, s, BC_MIX, n)
+    m0, dm = _mix_ramp(st, s, p, BC_MIX, n, sr)
     for j in range(n):
         x = j + 1.0
         il = st[bl + j]

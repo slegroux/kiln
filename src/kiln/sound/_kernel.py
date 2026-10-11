@@ -156,6 +156,7 @@ import math
 from numba import njit
 
 from kiln.sound._atomics import fence  # first: importing it clears a stale Numba cache
+from kiln.sound._fntable import call
 from kiln.sound._shared import (
     A_ATTACK,
     A_CUTOFF,
@@ -213,8 +214,12 @@ from kiln.sound._shared import (
     EVENT_CAP,
     EVENT_OFF,
     EVENT_W,
+    FN_LIMITER,
+    FN_OFF,
+    FN_USER,
     FX_SLOTS,
     FXP_OFF,
+    FXP_TYPE,
     FXP_W,
     FXS_OFF,
     FXS_W,
@@ -283,7 +288,7 @@ from kiln.sound._shared import (
     WORK_L,
     WORK_R,
 )
-from kiln.sound.dsp import drums, env, fx, lfo, osc
+from kiln.sound.dsp import drums, env, lfo, osc
 from kiln.sound.dsp import filter as flt
 
 # Events applied per buffer at most, from the queue and from the schedule: a burst beyond
@@ -1273,11 +1278,22 @@ def _chain(block, row):
 
 @njit(**_JIT)
 def _run_chain(block, row, left, right, n, sr):
-    """Runs chain ``row``'s effects in order on the stereo bus at ``left``/``right``."""
+    """Runs chain ``row``'s effects in order on the stereo bus at ``left``/``right``.
+
+    Each effect is called through the function table (``_fntable``), by its type.
+    """
     count, first = _chain(block, row)
     for i in range(count):
-        e = min(max(int(block[first + i]), 0), FX_SLOTS - 1)
-        fx.process(block, FXP_OFF + e * FXP_W, FXS_OFF + e * FXS_W, left, right, n, sr)
+        e = int(block[first + i])
+        if e < 0 or e >= FX_SLOTS:
+            continue
+        p = FXP_OFF + e * FXP_W
+        kind = int(block[p + FXP_TYPE])
+        if kind < 1 or kind >= FN_USER:
+            continue
+        address = int(block[FN_OFF + kind])
+        if address != 0:
+            call(address, block, p, FXS_OFF + e * FXS_W, left, right, n, sr)
 
 
 @njit(**_JIT)
@@ -1340,7 +1356,14 @@ def _output(block, out, inp, done, n, frames, out_ch, in_ch, gain, sr):
     Left and right go to the first two channels (any others are silent; a mono
     device gets the mid). The ring keeps the mid and the first input channel.
     """
-    fx.limiter(block, LIM_OFF, LIM_MEM_OFF, MASTER_L, MASTER_R, n, sr)
+    address = int(block[FN_OFF + FN_LIMITER])
+    if address != 0:
+        call(address, block, LIM_OFF, LIM_MEM_OFF, MASTER_L, MASTER_R, n, sr)
+    else:  # no limiter loaded (never in practice): never let a sample past full scale
+        for j in range(n):
+            for b in (MASTER_L, MASTER_R):
+                y = block[b + j]
+                block[b + j] = min(max(y, -1.0), 1.0) if y == y else 0.0
     pos = int(block[H_RING_POS])
     has_input = in_ch > 0 and inp.shape[0] >= frames * in_ch
     for j in range(n):

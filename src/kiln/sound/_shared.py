@@ -30,6 +30,7 @@ kernel:
     | buses         | [MAX_INSTR+4, MAX_FRAMES] | audio | instruments (mono), work L/R, master L/R |
     | limiter       | [LIM_W]            | both       | settings (Python), state (audio)     |
     | limiter memory| [5, LIM_LEN]       | audio      | lookahead delay L/R, min deque, box  |
+    | functions     | [FN_SLOTS]         | Python     | addresses the kernel calls (FN_*)    |
     | effect memory | [FX_MEM_LEN]       | audio      | delay lines and reverb tanks         |
 
 Owner: the regions from "effect params" on are item 11's (effects, the stereo
@@ -153,6 +154,24 @@ Bus state rows (``BUS_W`` = 4), audio: ``[used, gen seen, glided pan]``.
 Limiter record (``LIM_W`` = 16): ceiling (dBFS), release and lookahead (seconds)
 are written by Python; the rest (``LIM_C`` on) is the audio thread's.
 
+The function table (``FN_SLOTS`` float64 slots, each the address of a compiled C
+function, exact in float64) is written by Python once, when ``_fntable`` is imported,
+before any buffer is rendered. ``mix`` calls through it with ``_fntable.call``
+(``inttoptr`` and a call), so each function compiles and caches in its own module
+instead of inside ``mix`` (the effects kept ``mix``'s cold compile 10 s longer). The
+address is read at run time, never baked into ``mix``, so ``mix`` caches too. Every
+entry has one C signature, ``void(double* block, int64 length, int64 a, int64 b,
+int64 left, int64 right, int64 n, double sample_rate)``:
+
+- ``FN_LIMITER`` (0): ``fxc.limiter`` with ``(block, ., LIM_OFF, LIM_MEM_OFF, master L, R, ...)``;
+  0 in the table falls back to a hard clip at the ceiling.
+- ``FX_*`` (1 to 7): each effect (``fxc.<name>``), ``(block, ., param record, state record,
+  bus L, R, ...)``, installed when the first effect of its type is created.
+- ``FN_USER`` + j (16 to 31): reserved for item 4's ``@kiln.voice`` kinds
+  (``KIND_USER + j``), so a new voice is compiled on its own and swapped in by writing
+  its address, with no recompile of ``mix``. Its arguments are for item 4 to define
+  within the same C signature (for example the voice row and the scratch offset).
+
 The analysis ring keeps the output (after the limiter, before the device gain;
 the mid ``(L + R) / 2``) in row 0 and
 the first input channel in row 1. ``H_RING_POS`` counts every sample ever
@@ -267,12 +286,15 @@ FXP_TYPE = 0
 FXP_GEN = 1
 FXP_MEM = 2
 FXP_MEM_LEN = 3
+FXP_PRESENCE = 4  # 1 while the effect is in a chain, 0 to fade it out (Python's target)
 FXP_PARAM = 8
 FXS_W = 128
 FXS_GEN = 0
 FXS_CUR = 1
 FXS_END = FXS_CUR + FX_PARAMS
 FXS_PRIV = FXS_END + FX_PARAMS
+FXS_PRESENCE = FXS_W - 1  # the presence ramp (0 to 1, linear over FX_FADE_S), audio-owned
+FX_FADE_S = 0.02  # an effect fades in or out over this long when its chain changes
 FX_NONE = 0
 FX_DELAY = 1
 FX_REVERB = 2
@@ -333,6 +355,13 @@ LIMITER_CEILING_DB = -1.0
 LIMITER_RELEASE_S = 0.1
 LIMITER_LOOKAHEAD_S = 0.002
 
+# The function table: addresses of compiled functions the kernel calls through a pointer
+# (``_fntable``), so they compile and cache on their own instead of inside ``mix``.
+FN_SLOTS = 32
+FN_LIMITER = 0  # the master limiter
+# 1 .. 7: the effects, at their FX_* type
+FN_USER = 16  # 16 .. 31: reserved for item 4's user voices (KIND_USER + j at FN_USER + j)
+
 VOICE_OFF = HEADER_LEN
 PARAM_OFF = VOICE_OFF + MAX_VOICES * VOICE_W
 EVENT_OFF = PARAM_OFF + MAX_INSTR * PARAM_W
@@ -351,7 +380,8 @@ MASTER_L = WORK_R + MAX_FRAMES
 MASTER_R = MASTER_L + MAX_FRAMES
 LIM_OFF = MASTER_R + MAX_FRAMES
 LIM_MEM_OFF = LIM_OFF + LIM_W
-FX_MEM_OFF = LIM_MEM_OFF + 5 * LIM_LEN
+FN_OFF = LIM_MEM_OFF + 5 * LIM_LEN
+FX_MEM_OFF = FN_OFF + FN_SLOTS
 BLOCK_LEN = FX_MEM_OFF + FX_MEM_LEN
 
 # Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
@@ -452,7 +482,10 @@ STALE_MESSAGE = (
     "(or the same files under NUMBA_CACHE_DIR, if you set it)"
 )
 
-block = np.zeros(BLOCK_LEN, dtype=np.float64)
+# Every page is touched now, at import, so the audio thread never takes a page fault on
+# first use (36 MB; effect memory is the bulk of it).
+block = np.empty(BLOCK_LEN, dtype=np.float64)
+block.fill(0.0)
 block[H_SR] = DEFAULT_SAMPLE_RATE
 block[H_BUFFER] = DEFAULT_BUFFER_SIZE
 block[H_OUT_CH] = DEFAULT_OUTPUT_CHANNELS
@@ -466,6 +499,9 @@ block[LIM_OFF + LIM_REDUCTION] = 1.0
 _free_slots = list(range(MAX_INSTR))  # first in, first out: a slot is reused as late as possible
 _free_effects = list(range(FX_SLOTS))
 _free_memory = [(0, FX_MEM_LEN)]  # (offset, length) in the effect memory, sorted, merged
+# Effects dropped but not yet reusable: (slot, offset, memory, H_FRAMES when dropped).
+_pending_effects: list = []
+RECLAIM_BUFFERS = 2  # a dropped effect's slot and memory wait this many buffers
 
 EXTRA_MESSAGE = (
     'Kiln sound needs the optional "sound" extra: pip install "kiln-gl[sound]" '
@@ -539,12 +575,13 @@ def chain(row: int) -> int:
 def alloc_effect(memory: int) -> tuple[int, int]:
     """Takes a free effect slot and ``memory`` slots of effect memory (first fit).
 
-    Returns:
+    Dropped effects come back first (``reclaim_effects``). Returns:
         (slot, block offset of the memory).
 
     Raises:
         RuntimeError: Every effect slot, or the effect memory, is in use.
     """
+    reclaim_effects()
     if not _free_effects:
         raise RuntimeError(f"too many effects: Kiln runs at most {FX_SLOTS} at once")
     for i, (offset, length) in enumerate(_free_memory):
@@ -557,7 +594,32 @@ def alloc_effect(memory: int) -> tuple[int, int]:
     raise RuntimeError("out of effect memory: drop some effects (delays and reverbs take the most)")
 
 
-def free_effect(slot: int, offset: int, memory: int) -> None:
+def release_effect(slot: int, offset: int, memory: int) -> None:
+    """Queues a dropped effect's slot and memory for reuse. Safe in ``__del__``.
+
+    It only appends to a list: the garbage collector may call it in the middle of
+    an allocation. The audio thread may still be in the buffer that used the effect,
+    so ``reclaim_effects`` frees it ``RECLAIM_BUFFERS`` buffers later.
+    """
+    _pending_effects.append((slot, offset, memory, block[H_FRAMES]))
+
+
+def reclaim_effects() -> None:
+    """Frees the dropped effects the audio thread is done with (all, when no stream runs)."""
+    import sys
+
+    engine = sys.modules.get("kiln.sound._engine")
+    running = engine is not None and engine.is_running()
+    wait = RECLAIM_BUFFERS * block[H_BUFFER]
+    for _ in range(len(_pending_effects)):  # appends during the loop wait for the next call
+        slot, offset, memory, dropped = _pending_effects[0]
+        if running and block[H_FRAMES] - dropped < wait:
+            break
+        _pending_effects.pop(0)
+        _free_effect(slot, offset, memory)
+
+
+def _free_effect(slot: int, offset: int, memory: int) -> None:
     """Marks effect ``slot`` free (the kernel skips it) and gives its memory back."""
     block[FXP_OFF + slot * FXP_W + FXP_TYPE] = FX_NONE
     _free_effects.append(slot)

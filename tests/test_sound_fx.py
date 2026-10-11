@@ -1,11 +1,12 @@
 """Effects, stereo buses and the master limiter, measured offline (item 11's gates).
 
-Two levels: the effect processors themselves (``dsp.fx.process`` and ``dsp.fx.limiter``
+Two levels: the compiled effects and limiter (``kiln.sound.fxc``, called as the kernel calls them
 on a small array, fed impulses, sines and noise), and the whole kernel through
 ``offline.render`` (instruments, ``fx`` lists, ``kiln.master``). Run with ``-s`` to
 see the measured values.
 """
 
+import ctypes
 import gc
 import inspect
 import sys
@@ -14,7 +15,7 @@ import numpy as np
 import pytest
 
 import kiln
-from kiln.sound import _shared
+from kiln.sound import _fntable, _shared
 from kiln.sound.dsp import fx
 from kiln.sound.offline import render
 
@@ -46,8 +47,13 @@ def params_of(cls, **values) -> dict[int, float]:
     return out
 
 
+def c_pointer(st: np.ndarray):
+    return st.ctypes.data_as(ctypes.POINTER(ctypes.c_double))
+
+
 def run_effect(cls, left, right=None, sr=48000.0, chunk=256, **values) -> np.ndarray:
-    """Runs effect ``cls`` on a stereo signal with the kernel's processor; returns (n, 2)."""
+    """Runs effect ``cls`` on a stereo signal through the compiled function the kernel
+    calls (``kiln.sound.fxc``, by its type); returns (n, 2)."""
     right = left if right is None else right
     memory = _shared.FX_MEMORY[cls._TYPE]
     p, s = 0, _shared.FXP_W
@@ -59,6 +65,8 @@ def run_effect(cls, left, right=None, sr=48000.0, chunk=256, **values) -> np.nda
     st[p + _shared.FXP_GEN] = 1.0
     st[p + _shared.FXP_MEM] = mem
     st[p + _shared.FXP_MEM_LEN] = memory
+    st[p + _shared.FXP_PRESENCE] = 1.0
+    function = _fntable.function(cls._TYPE).ctypes
     for index, value in params_of(cls, **values).items():
         st[p + _shared.FXP_PARAM + index] = value
     out = np.zeros((len(left), 2))
@@ -66,7 +74,7 @@ def run_effect(cls, left, right=None, sr=48000.0, chunk=256, **values) -> np.nda
         k = min(chunk, len(left) - a)
         st[bl : bl + k] = left[a : a + k]
         st[br : br + k] = right[a : a + k]
-        fx.process(st, p, s, bl, br, k, sr)
+        function(c_pointer(st), len(st), p, s, bl, br, k, sr)
         out[a : a + k, 0] = st[bl : bl + k]
         out[a : a + k, 1] = st[br : br + k]
     return out
@@ -85,11 +93,12 @@ def run_limiter(left, right=None, chunk=256, ceiling=-1.0, release=0.1, lookahea
     st[s + _shared.LIM_LOOKAHEAD] = lookahead
     out = np.zeros((len(left), 2))
     lowest = 1.0
+    limit = _fntable.function(_shared.FN_LIMITER).ctypes
     for a in range(0, len(left), chunk):
         k = min(chunk, len(left) - a)
         st[bl : bl + k] = left[a : a + k]
         st[br : br + k] = right[a : a + k]
-        fx.limiter(st, s, mem, bl, br, k, float(SR))
+        limit(c_pointer(st), len(st), s, mem, bl, br, k, float(SR))
         lowest = min(lowest, st[s + _shared.LIM_REDUCTION])
         out[a : a + k, 0] = st[bl : bl + k]
         out[a : a + k, 1] = st[br : br + k]
@@ -363,16 +372,16 @@ def test_drive_adds_odd_harmonics_without_aliases(f0, sr):
 def test_bitcrush_at_4_bits_has_16_levels():
     t = np.arange(SR) / SR
     out = run_effect(kiln.Bitcrush, np.sin(2.0 * np.pi * 3.0 * t), bits=4, rate=48000, mix=1.0)
-    levels = np.unique(out[:, 0])
+    levels = np.unique(out[SR // 20 :, 0])  # after the 20 ms fade-in
     print(f"\nbitcrush 4 bits: {len(levels)} levels, {levels.min()} to {levels.max()}")
     assert len(levels) == 16
 
 
 def test_bitcrush_holds_at_its_rate():
     noise = np.random.default_rng(2).uniform(-1, 1, SR)
-    out = run_effect(kiln.Bitcrush, noise, bits=16, rate=12000, mix=1.0)[:, 0]
-    changes = np.count_nonzero(np.diff(out))
-    assert abs(changes - 12000) <= 2
+    out = run_effect(kiln.Bitcrush, noise, bits=16, rate=12000, mix=1.0)[SR // 20 :, 0]
+    changes = np.count_nonzero(np.diff(out))  # after the 20 ms fade-in: 0.95 s
+    assert abs(changes - 0.95 * 12000) <= 2
 
 
 # --- every effect ---------------------------------------------------------------------

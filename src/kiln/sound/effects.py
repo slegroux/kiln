@@ -41,6 +41,7 @@ from kiln.sound._shared import (
     FX_DRIVE,
     FX_FLANGER,
     FX_MEMORY,
+    FX_NONE,
     FX_PHASER,
     FX_REVERB,
     FXP_GEN,
@@ -48,6 +49,7 @@ from kiln.sound._shared import (
     FXP_MEM_LEN,
     FXP_OFF,
     FXP_PARAM,
+    FXP_PRESENCE,
     FXP_TYPE,
     FXP_W,
     LIM_CEILING,
@@ -135,19 +137,28 @@ class Effect:
         self._slot = None
         self._owner = None
         _shared.require_sound_extra()
+        from kiln.sound import _fntable
         from kiln.sound._atomics import publish
+
+        _fntable.install(self._TYPE)  # this type's compiled function, before it can play
 
         memory = FX_MEMORY[self._TYPE]
         slot, offset = _shared.alloc_effect(memory)
         self._slot, self._memory, self._memory_len = slot, offset, memory
-        self._record = FXP_OFF + slot * FXP_W
+        record = self._record = FXP_OFF + slot * FXP_W
         block = _shared.block
-        block[self._record : self._record + FXP_W] = 0.0
-        block[self._record + FXP_TYPE] = self._TYPE
-        block[self._record + FXP_MEM] = offset
-        block[self._record + FXP_MEM_LEN] = memory
-        # The audio thread clears the state and memory when it meets the new generation.
-        publish(block, self._record + FXP_GEN, float(next(_generations)))
+        # Free and invalid first (the kernel skips generation 0), then the record and
+        # the cleared memory, then the type, and the new generation last, after a fence:
+        # the audio thread resets its state when it meets that generation.
+        block[record + FXP_TYPE] = FX_NONE
+        publish(block, record + FXP_GEN, 0.0)
+        block[record + FXP_MEM] = offset
+        block[record + FXP_MEM_LEN] = memory
+        block[record + FXP_PRESENCE] = 1.0
+        block[record + FXP_PARAM : record + FXP_W] = 0.0
+        block[offset : offset + memory] = 0.0
+        publish(block, record + FXP_TYPE, float(self._TYPE))
+        publish(block, record + FXP_GEN, float(next(_generations)))
 
     def _set(self, **values) -> None:
         for name, value in values.items():
@@ -157,7 +168,7 @@ class Effect:
         slot = getattr(self, "_slot", None)
         if slot is not None:
             self._slot = None
-            _shared.free_effect(slot, self._memory, self._memory_len)
+            _shared.release_effect(slot, self._memory, self._memory_len)
 
 
 class Delay(Effect):

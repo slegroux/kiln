@@ -1,0 +1,83 @@
+"""The kernel's function table: compiled functions ``mix`` calls through a pointer.
+
+Each effect and the limiter is a Numba ``@cfunc`` compiled and cached in its own
+module (``kiln.sound.fxc``). Its address goes into the block's function table
+(``_shared``, ``FN_*``) on the main thread: the limiter's when this module is imported,
+before any buffer is rendered, and an effect's when the first effect of its type is
+created. ``mix`` calls it with ``call``: an ``inttoptr`` and an indirect call.
+Because the address is read from the block at run time, nothing about it is baked
+into ``mix``, so ``mix`` still caches, and the effects no longer sit inside ``mix``'s
+compiled module (they made its cold compile 10 s longer). Calling a cfunc object, or a
+ctypes pointer, from ``mix`` would bake the address in as a constant instead.
+
+The same table is ready for item 4: a ``@kiln.voice`` compiled as a cfunc can be
+registered at ``FN_USER + j`` and called the same way, with no recompile of ``mix``.
+"""
+
+import importlib
+
+from llvmlite import ir
+from numba import types
+from numba.extending import intrinsic
+
+from kiln.sound import _shared
+
+# (The stale-cache check runs when kiln.sound._atomics is imported: every fxc module
+# imports dsp.fx, which imports it, before anything compiles.)
+
+# The module of each entry, under kiln.sound.fxc.
+MODULES = {
+    _shared.FN_LIMITER: "limiter",
+    _shared.FX_DELAY: "delay",
+    _shared.FX_REVERB: "reverb",
+    _shared.FX_CHORUS: "chorus",
+    _shared.FX_FLANGER: "flanger",
+    _shared.FX_PHASER: "phaser",
+    _shared.FX_DRIVE: "drive",
+    _shared.FX_BITCRUSH: "bitcrush",
+}
+
+
+@intrinsic
+def call(typingctx, address, st, a, b, left, right, n, sr):
+    """Calls the C function at ``address`` with the table's signature, from ``@njit`` code.
+
+    ``void(double* st, int64 len(st), int64 a, int64 b, int64 left, int64 right, int64 n,
+    double sr)``. ``address`` must be a function of exactly that signature (an entry of
+    the function table); 0 must be checked by the caller.
+    """
+    i64 = types.int64
+    sig = types.void(i64, st, i64, i64, i64, i64, i64, types.float64)
+
+    def codegen(context, builder, signature, args):
+        addr, array, *rest = args
+        ary = context.make_array(signature.args[1])(context, builder, array)
+        i64t = ir.IntType(64)
+        fnty = ir.FunctionType(
+            ir.VoidType(),
+            [ir.DoubleType().as_pointer(), i64t, i64t, i64t, i64t, i64t, i64t, ir.DoubleType()],
+        )
+        fn = builder.inttoptr(addr, fnty.as_pointer())
+        length = builder.extract_value(ary.shape, 0)
+        builder.call(fn, [ary.data, length, *rest])
+        return context.get_dummy_value()
+
+    return sig, codegen
+
+
+def function(entry: int):
+    """The compiled function of table ``entry`` (compiled or loaded from the cache now)."""
+    return importlib.import_module(f"kiln.sound.fxc.{MODULES[entry]}").function
+
+
+def install(entry: int, block=None) -> None:
+    """Writes table ``entry``'s function address into ``block`` (the shared block).
+
+    An effect's entry is installed when the first effect of its type is created, so
+    the kernel only calls functions that exist; the limiter's when this module loads.
+    """
+    block = _shared.block if block is None else block
+    block[_shared.FN_OFF + entry] = float(function(entry).address)
+
+
+install(_shared.FN_LIMITER)
