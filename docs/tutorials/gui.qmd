@@ -468,37 +468,107 @@ print("panel corner, art only:      ", art[40, 40, :3])
 print("panel corner, with the panel:", window[40, 40, :3])
 ```
 
-## Try this
+## Colour
 
-A rose that you tune. Three sliders shape it: how many petals, how far they swing
-out, and how much they twist. Drag them in a real window (`kiln.run(Rose(), 640, 480)`)
-and the picture breathes. The still below has the sliders set to something lovely.
+`gui.color(name, value)` is a colour picker. The row shows a swatch and the colour as
+`#RRGGBB`. Click it and an HSV square opens under it, with a hue bar and an alpha bar:
+the square's corners are white, black and the pure hue, and the bars set the hue and the
+see-through. Click the row again to close it; the panel grows and shrinks to fit.
+
+It returns a `Parameter` that holds a `kiln.Color`, so you can hand it straight to
+`set_color` or `background`. To change it from code, assign a new colour (a `kiln.Color`
+or a tuple of 0-255 channels).
+
+```{python}
+import kiln
+
+class Paint(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Paint")
+        self.ink = self.gui.color("ink", kiln.Color(255, 122, 69))
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(self.ink)
+        kiln.draw_circle(360, 170, 70)
+
+# Frame 2 opens the picker (the first row, y = 76); frame 6 picks a deep blue in its square.
+events = [(2, MousePress(x=100, y=76)), (3, MouseRelease()),
+          (6, MousePress(x=26 + 215, y=92 + 20)), (7, MouseRelease())]
+show(Paint(), frames=12, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
+The picker remembers the hue you chose even when you drag the colour to white or black,
+so you can come back to it. Pick a colour in the square and it keeps its hue and alpha.
+
+## XY pads and ranges
+
+Two controls for two numbers. `gui.xy(name, value=(0, 0), min=-1, max=1)` is a square
+pad: click to jump the handle there, drag to move it, hold Shift to drag a tenth as far,
+and double-click to put it back. It returns a `Parameter` holding an `(x, y)` tuple, so
+`x, y = pad` unpacks it. The pad's top left is `(min, min)` and its bottom right is
+`(max, max)`: `y` grows downward, like the window's.
+
+`gui.range(name, value, min, max)` is a slider with two handles, for a span: a low and a
+high end. A press grabs the nearer handle, and the handles never cross. It holds a
+`(low, high)` tuple. Setting it from code with the low end above the high end raises
+`ValueError`.
+
+```{python}
+import kiln
+
+class Aim(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Aim")
+        self.pos = self.gui.xy("position", (0.0, 0.0))
+        self.size = self.gui.range("size", (10.0, 30.0), 5.0, 60.0, format="{:.0f}")
+
+    def draw(self):
+        kiln.background(20)
+        x, y = self.pos
+        low, high = self.size
+        kiln.set_color(255, 122, 69, 90)
+        kiln.draw_circle(370 + x * 50, 150 + y * 50, high)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(370 + x * 50, 150 + y * 50, low)
+
+# Frame 2 drops the handle on the pad's upper right (the pad spans x 100..266, y 64..174);
+# frame 6 pulls the high end of the range out to about 48 (the range's row is at y 186).
+events = [(2, MousePress(x=230, y=90)), (3, MouseRelease()),
+          (6, MousePress(x=146, y=198)), (7, MouseMove(180, 198)), (8, MouseRelease())]
+show(Aim(), frames=14, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
+## Knobs
+
+`gui.knobs(...)` is a row of rotary controls, the kind you find on a synth. Give it one
+`(name, value, min, max)` tuple per knob and it returns their `Parameter`s, in order.
+Drag a knob up to turn it up: 150 points of drag is the whole range, Shift drags a tenth
+as far for fine tuning, a double-click puts that knob back, and the scroll wheel nudges
+the knob under the pointer. While you hold a knob, its name shows its value. Like a
+slider, a knob whose value and bounds are all ints only yields ints.
 
 ```{python}
 import math
 import kiln
 
-class Rose(kiln.App):
+class Bloom(kiln.App):
     def setup(self):
-        self.gui = kiln.Gui("Rose", x=16, y=16, width=220)
-        self.petals = self.gui.slider("petals", 6, 2, 16)
-        self.swing = self.gui.slider("swing", 0.45, 0.0, 0.9)
-        self.twist = self.gui.slider("twist", 1.4, 0.0, 3.0)
+        self.gui = kiln.Gui("Bloom")
+        self.hue, self.size, self.spread = self.gui.knobs(
+            ("hue", 0.08, 0.0, 1.0), ("size", 14, 4, 30), ("spread", 40.0, 0.0, 120.0))
 
     def draw(self):
-        kiln.background(14, 12, 22)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        n, swing, twist = self.petals, self.swing, self.twist
-        for layer in range(1, 25):
-            f = layer / 24                       # 0 at the centre, 1 at the rim
-            kiln.set_color(255 - 120 * f, 110 + 20 * f, 70 + 150 * f, 9)
-            for i in range(160):
-                a = i / 160 * math.tau
-                r = 120 * f * (1 + swing * math.cos(n * a + twist * f * 3))
-                kiln.draw_circle(400 + r * math.cos(a), 235 + r * math.sin(a), 5 + 9 * f)
-        kiln.enable_alpha_blending()
+        kiln.background(20)
+        kiln.set_color(kiln.Color.from_hsb(self.hue * 255, 200, 255, 200))
+        for i in range(12):
+            a = i / 12 * math.tau
+            kiln.draw_circle(380 + self.spread * math.cos(a), 150 + self.spread * math.sin(a), self.size)
 
-show(Rose(), size=(640, 460), pixel_ratio=2, with_gui=True)
+# The knobs sit at x 66, 146 and 226 (y 90). Frames 2-5 pull "hue" up, frames 8-10 pull "spread" up.
+events = [(2, MousePress(x=66, y=90)), (3, MouseMove(66, 70)), (4, MouseMove(66, 50)), (5, MouseRelease()),
+          (8, MousePress(x=226, y=90)), (9, MouseMove(226, 60)), (10, MouseRelease())]
+show(Bloom(), frames=16, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
 ## Presets
@@ -599,6 +669,39 @@ show(Watch(), frames=150, size=(480, 240), pixel_ratio=2, with_gui=True)
 
 The monitors read your own variables, so any number you can compute can go on a graph:
 the frame rate (`kiln.get_frame_rate`), a particle count, the loudness of a sound.
+
+## Try this
+
+A rose that you tune. Three sliders shape it: how many petals, how far they swing
+out, and how much they twist. Drag them in a real window (`kiln.run(Rose(), 640, 480)`)
+and the picture breathes. The still below has the sliders set to something lovely.
+
+```{python}
+import math
+import kiln
+
+class Rose(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Rose", x=16, y=16, width=220)
+        self.petals = self.gui.slider("petals", 6, 2, 16)
+        self.swing = self.gui.slider("swing", 0.45, 0.0, 0.9)
+        self.twist = self.gui.slider("twist", 1.4, 0.0, 3.0)
+
+    def draw(self):
+        kiln.background(14, 12, 22)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        n, swing, twist = self.petals, self.swing, self.twist
+        for layer in range(1, 25):
+            f = layer / 24                       # 0 at the centre, 1 at the rim
+            kiln.set_color(255 - 120 * f, 110 + 20 * f, 70 + 150 * f, 9)
+            for i in range(160):
+                a = i / 160 * math.tau
+                r = 120 * f * (1 + swing * math.cos(n * a + twist * f * 3))
+                kiln.draw_circle(400 + r * math.cos(a), 235 + r * math.sin(a), 5 + 9 * f)
+        kiln.enable_alpha_blending()
+
+show(Rose(), size=(640, 460), pixel_ratio=2, with_gui=True)
+```
 
 ## Coming next
 

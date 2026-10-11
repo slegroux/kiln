@@ -65,6 +65,8 @@ from typing import Any
 
 import numpy as np
 
+from kiln.color import Color
+
 NUMBER, BOOL, STR, TUPLE = "number", "bool", "str", "tuple"
 
 
@@ -182,6 +184,59 @@ register(
         infer=lambda value, lo, hi: isinstance(value, str),
     )
 )
+
+
+def _coerce_color(value: Any, lo: Any, hi: Any) -> Color:
+    """A fresh Color from a Color or (r, g, b[, a]), each channel clamped to 0-255."""
+    try:
+        channels = tuple(value)
+    except TypeError:
+        raise TypeError(f"must be a Color or (r, g, b[, a]), got {value!r}") from None
+    if len(channels) not in (3, 4):
+        raise ValueError(f"needs 3 or 4 channels (r, g, b[, a]), got {len(channels)}")
+    r, g, b, *alpha = (min(255.0, max(0.0, float(_real(c)))) for c in channels)
+    return Color(r, g, b, alpha[0] if alpha else 255.0)
+
+
+register(
+    Kind(
+        "color",
+        TUPLE,
+        _coerce_color,
+        to_json=list,
+        from_json=lambda data: data,
+        infer=lambda value, lo, hi: isinstance(value, Color),
+    )
+)
+
+
+def _pair(value: Any) -> tuple[Any, Any]:
+    """``value`` as two real numbers (a, b), or TypeError/ValueError."""
+    try:
+        a, b = value
+    except TypeError:
+        raise TypeError(f"must be a pair of numbers, got {value!r}") from None
+    except ValueError:
+        raise ValueError(f"must be a pair of numbers, got {value!r}") from None
+    return _real(a), _real(b)
+
+
+def _coerce_xy(value: Any, lo: Any, hi: Any) -> tuple[float, float]:
+    x, y = _pair(value)
+    return (_clamp(float(x), lo, hi), _clamp(float(y), lo, hi))
+
+
+def _coerce_range(value: Any, lo: Any, hi: Any) -> tuple[float, float]:
+    a, b = _pair(value)
+    if a > b:
+        raise ValueError(f"must have its low end first, got ({a}, {b})")
+    return (_clamp(float(a), lo, hi), _clamp(float(b), lo, hi))
+
+
+# xy: a point in [min, max] on both axes; range: (low, high) in [min, max], low <= high.
+# Both are chosen by name (Gui.xy, Gui.range), never inferred from a value.
+register(Kind("xy", TUPLE, _coerce_xy, bound=_bound_float, to_json=list, from_json=tuple))
+register(Kind("range", TUPLE, _coerce_range, bound=_bound_float, to_json=list, from_json=tuple))
 
 
 def _checked(name: str, what: str, fn: Callable[..., Any], *args: Any) -> Any:

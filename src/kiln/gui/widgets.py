@@ -6,20 +6,26 @@ TrueTypeFont shares one glyph atlas). A control therefore splits its drawing in
 two: ``draw_shapes`` and ``draw_text``.
 """
 
+import colorsys
 import math
 from collections import deque
 
 import numpy as np
 
 from kiln import _state
+from kiln.color import Color
 from kiln.graphics import (
     draw_circle,
     draw_line,
     draw_lines,
     draw_rect_rounded,
+    draw_rectangle,
+    fill,
+    no_fill,
     set_color,
     set_line_width,
 )
+from kiln.graphics.mesh import Mesh
 from kiln.gui import theme
 from kiln.gui.parameter import Parameter
 
@@ -113,6 +119,10 @@ class Widget:
       and Tab come here first, so a focused widget can keep them.
     - ``blur()``: the focus went elsewhere (a press off the widget, the panel hidden).
     - ``parameters()``: the Parameters the widget edits (presets save them by path).
+    - ``draw_gradients()`` then ``draw_marks(accent)``: two more passes, after every
+      widget's ``draw_shapes`` and before any text, for what a gradient mesh needs
+      under it and above it (a colour picker's field, then its handles). A panel
+      with no such widget draws no segment for them.
 
     Every widget takes an optional ``tip``, the tooltip the layer shows after
     ``theme.TIP_DELAY`` of hover (one per row). ``cursor`` is the cursor shown over
@@ -176,6 +186,12 @@ class Widget:
         pass
 
     def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        pass
+
+    def draw_gradients(self) -> None:
+        pass
+
+    def draw_marks(self, accent: tuple) -> None:
         pass
 
     def draw_text(self, fonts: Fonts) -> None:
@@ -633,3 +649,622 @@ class Meter(Widget):
     def draw_text(self, fonts: Fonts) -> None:
         x, y, _, h = self.rect
         fonts.draw(fonts.label, self.name, x + theme.TEXT_INSET, y + h / 2, theme.LABEL_INK)
+
+
+class ColorPicker(Widget):
+    """A swatch row that opens into an HSV square, a hue bar and an alpha bar.
+
+    The row shows the name, the colour as ``#RRGGBB`` and a swatch; a press on it
+    opens or closes the picker below it (the row grows, and the panel with it).
+    In the square, saturation grows to the right and value upwards, so its corners
+    are white, the pure hue, and black; the bars set the hue and the alpha. A drag
+    that starts on a part stays on it, and clamps at its edges. The Parameter holds
+    a ``kiln.Color``; the picker remembers its own hue, so a grey or a black does
+    not forget it, and follows the Parameter when the sketch sets it.
+
+    The gradients are one small mesh of per-vertex colours (18 triangles), drawn
+    between the shapes and the handles: with the picker open the panel costs
+    two more segments, and none when it is closed.
+    """
+
+    cursor = "hand"
+    SQUARE = 96  # the square's height
+    BAR = 10  # a bar's height
+    SPACE = 8  # between the square and the bars
+    EDGE = 4  # the row to the square, and the last bar to the row's end
+    HUE_STOPS = (
+        (255, 0, 0),
+        (255, 255, 0),
+        (0, 255, 0),
+        (0, 255, 255),
+        (0, 0, 255),
+        (255, 0, 255),
+        (255, 0, 0),
+    )
+
+    def __init__(self, param: Parameter, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+        self.open = False
+        self.part: str | None = None  # "square", "hue" or "alpha" while one is dragged
+        self.h = self.s = self.v = 0.0
+        self.a = 1.0
+        self._seen: Color | None = (
+            None  # the colour this picker last read from or wrote to the Parameter
+        )
+        self._mesh = Mesh()
+        self._mesh_key = None
+        self._hex = ""
+        self._hex_width = 0.0
+        self._name_width: float | None = None
+        self._sync()
+
+    @property
+    def height(self) -> float:
+        if not self.open:
+            return theme.ROW
+        return theme.ROW + 2 * self.EDGE + self.SQUARE + 2 * self.SPACE + 2 * self.BAR
+
+    # --- colour <-> the Parameter -----------------------------------------------------------
+
+    def _sync(self) -> None:
+        """Takes the Parameter's colour when something else set it; greys keep their hue."""
+        value = self.param.value
+        if self._seen is not None and value == self._seen:
+            return
+        self._seen = Color(*value)
+        r, g, b, a = value
+        h, s, v = colorsys.rgb_to_hsv(r / 255, g / 255, b / 255)
+        if v > 0:
+            self.s = s
+            if s > 0:
+                self.h = h
+        self.v, self.a = v, a / 255
+
+    def _write(self) -> None:
+        r, g, b = colorsys.hsv_to_rgb(self.h, self.s, self.v)
+        self.param.value = Color(r * 255, g * 255, b * 255, self.a * 255)
+        self._seen = Color(*self.param.value)
+
+    def _parts(self) -> tuple[tuple, tuple, tuple]:
+        """The square, the hue bar and the alpha bar as (x, y, w, h)."""
+        x, y, w, _ = self.rect
+        square = (x, y + theme.ROW + self.EDGE, w, self.SQUARE)
+        hue = (x, square[1] + self.SQUARE + self.SPACE, w, self.BAR)
+        alpha = (x, hue[1] + self.BAR + self.SPACE, w, self.BAR)
+        return square, hue, alpha
+
+    def _part_at(self, y: float) -> str | None:
+        """The part a press at ``y`` belongs to (a few points of slop around each)."""
+        found = None
+        for name, (_, py, _, ph) in zip(("square", "hue", "alpha"), self._parts(), strict=True):
+            if py - self.EDGE <= y <= py + ph + self.EDGE:
+                found = name
+        return found
+
+    # --- input ------------------------------------------------------------------------------
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        if y < self.rect[1] + theme.ROW:
+            self.open = not self.open
+            self.part = None
+            return
+        self.part = self._part_at(y) if self.open else None
+        self.drag(x, y, shift)
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        if self.part is None:
+            return
+        self._sync()
+        square, hue, alpha = self._parts()
+        if self.part == "square":
+            self.s = min(1.0, max(0.0, (x - square[0]) / square[2]))
+            self.v = 1 - min(1.0, max(0.0, (y - square[1]) / square[3]))
+        elif self.part == "hue":
+            self.h = min(0.999, max(0.0, (x - hue[0]) / hue[2]))
+        else:
+            self.a = min(1.0, max(0.0, (x - alpha[0]) / alpha[2]))
+        self._write()
+
+    def release(self, x: float, y: float) -> None:
+        self.part = None
+
+    def cancel(self) -> None:
+        self.part = None
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        if not self.open or y < self.rect[1] + theme.ROW:
+            return "hand"
+        return "hand" if self._part_at(y) in (None, "square") else "resize"
+
+    # --- drawing ----------------------------------------------------------------------------
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        self._sync()
+        if self._name_width is None:
+            self._name_width = fonts.label.string_width(self.param.name)
+        r, g, b, _ = self.param.value
+        text = f"#{round(r):02X}{round(g):02X}{round(b):02X}"
+        if text != self._hex:
+            self._hex = text
+            self._hex_width = fonts.value.string_width(text)
+        self.hover = ease(self.hover, 1.0 if hot or self.part else 0.0)
+        x, y, w, _ = self.rect
+        rounded(
+            x, y, w, theme.ROW, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover))
+        )
+        sx, sy = x + w - 28, y + (theme.ROW - 14) / 2
+        r, g, b, a = self.param.value
+        rounded(sx, sy, 20, 14, 4, (r, g, b, a))
+        no_fill()
+        set_line_width(1)
+        rounded(sx, sy, 20, 14, 4, (255, 255, 255, 60))
+        fill()
+        if self.open:
+            _, _, alpha = self._parts()
+            # A checkerboard under the alpha bar, so a see-through colour shows as such.
+            set_color(40, 40, 40)
+            draw_rectangle(*alpha)
+            set_color(70, 70, 70)
+            cells = int(alpha[2] // 5)
+            for i in range(cells):
+                draw_rectangle(alpha[0] + i * 5, alpha[1] + (i % 2) * 5, 5, 5)
+
+    def draw_gradients(self) -> None:
+        if not self.open:
+            return
+        key = (self.rect, round(self.h, 4), tuple(self.param.value[:3]))
+        if key != self._mesh_key:
+            self._mesh_key = key
+            self._build_mesh()
+        set_color(255, 255, 255)
+        self._mesh.draw()
+
+    def _build_mesh(self) -> None:
+        """Quads in window points, 255-scale colours: the field, then the hue and alpha bars."""
+        (sx, sy, sw, sh), (hx, hy, hw, hh), (ax, ay, aw, ah) = self._parts()
+        quads = []  # (x0, y0, x1, y1, top-left, top-right, bottom-right, bottom-left)
+        hue = tuple(c * 255 for c in colorsys.hsv_to_rgb(self.h, 1, 1))
+        white, clear, black = (255, 255, 255, 255), (0, 0, 0, 0), (0, 0, 0, 255)
+        pure = (*hue, 255)
+        # White to the pure hue across, then black fading in downwards: v * (white to hue) exactly.
+        quads.append((sx, sy, sx + sw, sy + sh, white, pure, pure, white))
+        quads.append((sx, sy, sx + sw, sy + sh, clear, clear, black, black))
+        stops = self.HUE_STOPS
+        for i in range(6):
+            x0, x1 = hx + hw * i / 6, hx + hw * (i + 1) / 6
+            left, right = (*stops[i], 255), (*stops[i + 1], 255)
+            quads.append((x0, hy, x1, hy + hh, left, right, right, left))
+        r, g, b = self.param.value[:3]
+        quads.append(
+            (ax, ay, ax + aw, ay + ah, (r, g, b, 0), (r, g, b, 255), (r, g, b, 255), (r, g, b, 0))
+        )
+        vertices, colors = [], []
+        for x0, y0, x1, y1, tl, tr, br, bl in quads:
+            for point, color in (
+                ((x0, y0), tl),
+                ((x1, y0), tr),
+                ((x1, y1), br),
+                ((x0, y0), tl),
+                ((x1, y1), br),
+                ((x0, y1), bl),
+            ):
+                vertices.append(point)
+                colors.append(color)
+        self._mesh.set_vertices(np.array(vertices, np.float32))
+        self._mesh.set_colors(np.array(colors, np.float32))
+
+    def draw_marks(self, accent: tuple) -> None:
+        if not self.open:
+            return
+        square, hue, alpha = self._parts()
+        kx, ky = square[0] + self.s * square[2], square[1] + (1 - self.v) * square[3]
+        no_fill()
+        set_line_width(2.5)
+        set_color(0, 0, 0, 90)
+        draw_circle(kx, ky, 7.5)
+        set_line_width(2)
+        set_color(255, 255, 255, 250)
+        draw_circle(kx, ky, 6.5)
+        fill()
+        for (_, by, _, _), (bx0, _, bw, _), t in ((hue, hue, self.h), (alpha, alpha, self.a)):
+            bx = bx0 + t * bw
+            rounded(bx - 3.5, by - 3.5, 7, self.BAR + 7, 3, (0, 0, 0, 90))
+            rounded(bx - 2.5, by - 2.5, 5, self.BAR + 5, 2.5, (255, 255, 255, 250))
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, w, _ = self.rect
+        cy = y + theme.ROW / 2
+        fonts.draw(fonts.label, self.param.name, x + theme.TEXT_INSET, cy, theme.LABEL_INK)
+        fonts.draw(fonts.value, self._hex, x + w - 36 - self._hex_width, cy, theme.VALUE_INK)
+
+
+def _decimals(lo: float, hi: float) -> int:
+    """The decimals a number in [lo, hi] shows: two of the range, at least one (as a slider's)."""
+    return max(1, min(6, 2 - math.floor(math.log10(hi - lo))))
+
+
+def is_double_click(widget: Widget, x: float, y: float) -> bool:
+    """True when this press (x, y) is the second of a double-click on ``widget``.
+
+    Timed by the frame clock, like the slider's; a third click starts afresh. The
+    widget keeps its last click in ``_last_click`` (``(time, x, y)``).
+    """
+    now = _state.frame_start
+    t, cx, cy = widget._last_click
+    slop = theme.DOUBLE_CLICK_SLOP
+    if now - t < theme.DOUBLE_CLICK and abs(x - cx) <= slop and abs(y - cy) <= slop:
+        widget._last_click = (-math.inf, 0.0, 0.0)
+        return True
+    widget._last_click = (now, x, y)
+    return False
+
+
+class XYPad(Widget):
+    """A square pad for a pair of numbers: the name and the two values on the left.
+
+    The handle sits where the value is, with a crosshair through the pad's centre.
+    Click jumps the handle to the pointer, drag follows it (and clamps at the pad's
+    edges), Shift drags ``theme.FINE`` as far, and a double-click resets both
+    numbers. ``y`` grows downward, as window coordinates do: the pad's top left is
+    (min, min) and its bottom right (max, max).
+    """
+
+    height = 110
+    LABEL_W = 74  # row edge to the pad
+    INSET = 8  # the pad's edge to the handle's extreme position
+
+    def __init__(self, param: Parameter, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+        self.dragging = False
+        self._anchor = (0.0, 0.0, 0.0, 0.0, False)  # (pointer x, y, fraction x, y, shift)
+        self._last = (0.0, 0.0)
+        self._last_click = (-math.inf, 0.0, 0.0)
+        self._text = ("", "")
+
+    def _pad(self) -> tuple[float, float, float, float]:
+        x, y, w, h = self.rect
+        return x + self.LABEL_W, y, w - self.LABEL_W, h
+
+    def _span(self) -> tuple[float, float, float, float]:
+        """The area the handle travels: the pad less the inset, as (x, y, w, h)."""
+        px, py, pw, ph = self._pad()
+        i = self.INSET
+        return px + i, py + i, pw - 2 * i, ph - 2 * i
+
+    def fractions(self) -> tuple[float, float]:
+        p = self.param
+        span = p.max - p.min
+        return tuple(min(1.0, max(0.0, (v - p.min) / span)) for v in p.value)
+
+    def _set_fractions(self, fx: float, fy: float) -> None:
+        p = self.param
+        span = p.max - p.min
+        self.param.value = tuple(p.min + min(1.0, max(0.0, f)) * span for f in (fx, fy))
+
+    def contains_pad(self, x: float, y: float) -> bool:
+        px, py, pw, ph = self._pad()
+        return px <= x <= px + pw and py <= y <= py + ph
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        return "hand" if self.contains_pad(x, y) else None
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        if not self.contains_pad(x, y):
+            return
+        if is_double_click(self, x, y):
+            self.param.reset()
+            return
+        sx, sy, sw, sh = self._span()
+        self._set_fractions((x - sx) / sw, (y - sy) / sh)
+        self._anchor = (x, y, *self.fractions(), shift)
+        self._last = (x, y)
+        self.dragging = True
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        if not self.dragging:
+            return
+        ax, ay, fx, fy, ashift = self._anchor
+        if shift != ashift:
+            # Shift pressed or let go mid-drag: carry on from the last position, at the new speed.
+            ax, ay = self._last
+            fx, fy = self.fractions()
+            self._anchor = (ax, ay, fx, fy, shift)
+        scale = theme.FINE if shift else 1.0
+        _, _, sw, sh = self._span()
+        self._set_fractions(fx + (x - ax) / sw * scale, fy + (y - ay) / sh * scale)
+        self._last = (x, y)
+
+    def release(self, x: float, y: float) -> None:
+        self.dragging = False
+
+    def cancel(self) -> None:
+        self.dragging = False
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        p = self.param
+        decimals = _decimals(p.min, p.max)
+        self._text = tuple(f"{v:+.{decimals}f}" for v in p.value)
+        self.hover = ease(self.hover, 1.0 if hot or self.dragging else 0.0)
+        px, py, pw, ph = self._pad()
+        rounded(
+            px, py, pw, ph, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover))
+        )
+        set_color(255, 255, 255, 22)
+        draw_rectangle(px + pw / 2, py + 6, 1, ph - 12)
+        draw_rectangle(px + 6, py + ph / 2, pw - 12, 1)
+        sx, sy, sw, sh = self._span()
+        fx, fy = self.fractions()
+        kx, ky = sx + fx * sw, sy + fy * sh
+        set_color(*accent, 60)
+        draw_circle(kx, ky, 12)
+        set_color(*accent, 255)
+        draw_circle(kx, ky, 6)
+        set_color(255, 255, 255, 255)
+        draw_circle(kx, ky, 2.5)
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, _ = self.rect
+        inset = theme.TEXT_INSET
+        fonts.draw(fonts.label, self.param.name, x + inset, y + 14, theme.LABEL_INK)
+        for i, text in enumerate(self._text):
+            fonts.draw(fonts.value, text, x + inset, y + 36 + i * 15, theme.READOUT_VALUE_INK)
+
+
+class RangeSlider(Widget):
+    """A track with two handles for a (low, high) pair: the name left, "low-high" right.
+
+    A press grabs the nearer handle (when both are at one point, the one on the side
+    of the press) and moves it to the pointer; a drag follows, and the handles never
+    cross. Shift drags ``theme.FINE`` as far, and a double-click resets both.
+    """
+
+    cursor = "resize"
+    LABEL_W = 74  # row edge to the track
+    VALUE_W = 64  # the track's end to the row's, for the values
+    GRAB = 8  # how near a handle the pointer is "on" it, for the cursor
+
+    def __init__(self, param: Parameter, fmt: str | None = None, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+        self.fmt = fmt
+        self.which: int | None = None  # 0 (low) or 1 (high) while a handle is held
+        self._anchor = (0.0, 0.0, False)  # (pointer x, the handle's value, shift)
+        self._last_x = 0.0
+        self._last_click = (-math.inf, 0.0, 0.0)
+        self._text = ""
+        self._text_width = 0.0
+
+    def _track(self) -> tuple[float, float]:
+        x, _, w, _ = self.rect
+        return x + self.LABEL_W, w - self.LABEL_W - self.VALUE_W
+
+    def _x_of(self, value: float) -> float:
+        tx, tw = self._track()
+        return tx + (value - self.param.min) / (self.param.max - self.param.min) * tw
+
+    def _value_at(self, x: float) -> float:
+        p = self.param
+        tx, tw = self._track()
+        return p.min + min(1.0, max(0.0, (x - tx) / tw)) * (p.max - p.min)
+
+    def _nearest(self, x: float) -> int:
+        lo, hi = self.param.value
+        flo, fhi = self._x_of(lo), self._x_of(hi)
+        if flo == fhi:
+            return 0 if x < flo else 1
+        return 0 if abs(x - flo) <= abs(x - fhi) else 1
+
+    def _move(self, which: int, value: float) -> None:
+        lo, hi = self.param.value
+        self.param.value = (min(value, hi), hi) if which == 0 else (lo, max(value, lo))
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        near = any(abs(x - self._x_of(v)) <= self.GRAB for v in self.param.value)
+        return "hand" if near else "resize"
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        if is_double_click(self, x, y):
+            self.param.reset()
+            return
+        self.which = self._nearest(x)
+        self._move(self.which, self._value_at(x))
+        self._anchor = (x, self.param.value[self.which], shift)
+        self._last_x = x
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        if self.which is None:
+            return
+        ax, av, ashift = self._anchor
+        if shift != ashift:
+            ax, av = self._last_x, self.param.value[self.which]
+            self._anchor = (ax, av, shift)
+        scale = theme.FINE if shift else 1.0
+        p = self.param
+        tw = self._track()[1]
+        v = av + (x - ax) / tw * (p.max - p.min) * scale
+        self._move(self.which, min(p.max, max(p.min, v)))
+        self._last_x = x
+
+    def release(self, x: float, y: float) -> None:
+        self.which = None
+
+    def cancel(self) -> None:
+        self.which = None
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        p = self.param
+        lo, hi = p.value
+        dec = _decimals(p.min, p.max)
+        text = (
+            f"{self.fmt.format(lo)}-{self.fmt.format(hi)}"
+            if self.fmt
+            else f"{lo:.{dec}f}-{hi:.{dec}f}"
+        )
+        if text != self._text:
+            self._text = text
+            self._text_width = fonts.value.string_width(text)
+        self.hover = ease(self.hover, 1.0 if hot or self.which is not None else 0.0)
+        x, y, w, h = self.rect
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover)))
+        tx, tw = self._track()
+        cy = y + h / 2
+        rounded(tx, cy - 2, tw, 4, 2, (255, 255, 255, 40))
+        flo, fhi = self._x_of(lo), self._x_of(hi)
+        rounded(flo, cy - 2, fhi - flo, 4, 2, (*accent, 255))
+        for i, fx in enumerate((flo, fhi)):
+            set_color(0, 0, 0, 90)
+            draw_circle(fx, cy + 1, 7)
+            set_color(255, 255, 255, 250)
+            draw_circle(fx, cy, 6 if self.which != i else 7)
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, w, h = self.rect
+        cy = y + h / 2
+        inset = theme.TEXT_INSET
+        fonts.draw(fonts.label, self.param.name, x + inset, cy, theme.LABEL_INK)
+        fonts.draw(fonts.value, self._text, x + w - inset - self._text_width, cy, theme.VALUE_INK)
+
+
+class Knobs(Widget):
+    """A row of rotary controls, one per Parameter: an arc, a pointer and a name below.
+
+    Each knob sweeps 270 degrees from bottom left to bottom right. Drag vertically:
+    ``DRAG`` points up moves a knob across its whole range (down moves it back),
+    Shift drags ``theme.FINE`` as far, and a double-click resets the knob. The
+    scroll wheel over a knob nudges it by ``SCROLL`` of its range per notch. A press
+    takes the knob nearest across the row; the others are left alone. While a knob
+    is held its name shows its value.
+    """
+
+    height = 70
+    DRAG = 150  # points of vertical drag for the whole range
+    SCROLL = 0.02  # of the range per scroll unit
+    FACE = 17  # the knob's face radius
+    ARC = 19  # the arc's radius
+    CENTRE_Y = 26  # row top to the knobs' centres
+    STEPS = 24  # segments in a full arc
+    START, SWEEP = math.radians(135), math.radians(270)
+
+    def __init__(self, params: list[Parameter], tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.params = params
+        self.which: int | None = None  # the knob held
+        self._f = 0.0  # its fraction, kept here so an int knob doesn't round small drags away
+        self.hovers = [0.0] * len(params)
+        self._last_y = 0.0
+        self._last_click = (-math.inf, 0.0, 0.0)
+        self._widths: dict[str, float] = {}
+        self._texts = [""] * len(params)
+
+    def parameters(self) -> tuple[Parameter, ...]:
+        return tuple(self.params)
+
+    # --- geometry and values ----------------------------------------------------------------
+
+    def _centre(self, i: int) -> tuple[float, float]:
+        x, y, w, _ = self.rect
+        column = w / len(self.params)
+        return x + column * (i + 0.5), y + self.CENTRE_Y
+
+    def _nearest(self, x: float) -> int:
+        return min(range(len(self.params)), key=lambda i: abs(self._centre(i)[0] - x))
+
+    def fraction(self, i: int) -> float:
+        p = self.params[i]
+        return min(1.0, max(0.0, (p.value - p.min) / (p.max - p.min)))
+
+    def _set_fraction(self, i: int, f: float) -> float:
+        p = self.params[i]
+        f = min(1.0, max(0.0, f))
+        p.value = p.min + f * (p.max - p.min)
+        return f
+
+    def _on_knob(self, x: float, y: float) -> int | None:
+        for i in range(len(self.params)):
+            cx, cy = self._centre(i)
+            if math.hypot(x - cx, y - cy) <= self.ARC + 5:
+                return i
+        return None
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        return None if self._on_knob(x, y) is None else "hand"
+
+    # --- input ------------------------------------------------------------------------------
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        self.which = self._nearest(x)
+        if is_double_click(self, x, y):
+            self.params[self.which].reset()
+            self.which = None
+            return
+        self._last_y = y
+        self._f = self.fraction(self.which)
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        if self.which is None:
+            return
+        scale = theme.FINE if shift else 1.0
+        self._f = self._set_fraction(self.which, self._f + (self._last_y - y) / self.DRAG * scale)
+        self._last_y = y
+
+    def release(self, x: float, y: float) -> None:
+        self.which = None
+
+    def cancel(self) -> None:
+        self.which = None
+
+    def scroll(self, x: float, y: float, dx: float, dy: float) -> bool:
+        i = self._nearest(x)
+        p = self.params[i]
+        step = dy * self.SCROLL * (p.max - p.min)
+        if isinstance(p.default, int):  # a notch moves a whole step at least
+            step = math.copysign(max(1, abs(round(step))), dy) if dy else 0
+        p.value = p.value + step
+        return True
+
+    # --- drawing ----------------------------------------------------------------------------
+
+    def _arc(self, cx: float, cy: float, f: float) -> tuple[np.ndarray, np.ndarray]:
+        """Segment ends of the arc from the start to fraction ``f`` of the sweep."""
+        n = max(1, math.ceil(f * self.STEPS))
+        t = self.START + self.SWEEP * np.minimum(f, np.arange(n + 1) / self.STEPS)
+        pts = np.stack([cx + np.cos(t) * self.ARC, cy + np.sin(t) * self.ARC], 1)
+        return pts[:-1], pts[1:]
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        under = self._nearest(self.gui._layer.window.mouse_x) if hot else None
+        for i, p in enumerate(self.params):
+            target = 1.0 if under == i or self.which == i else 0.0
+            self.hovers[i] = hover = ease(self.hovers[i], target)
+            cx, cy = self._centre(i)
+            f = self.fraction(i)
+            set_color(255, 255, 255, lerp((16, 26), hover))
+            draw_circle(cx, cy, self.FACE)
+            set_line_width(2.5)
+            starts, ends = self._arc(cx, cy, 1.0)
+            draw_lines(starts, ends, (255, 255, 255, 40))
+            if f > 0.005:
+                starts, ends = self._arc(cx, cy, f)
+                draw_lines(starts, ends, (*accent, 255))
+            angle = self.START + self.SWEEP * f
+            set_line_width(2)
+            set_color(255, 255, 255, 230)
+            c, s = math.cos(angle), math.sin(angle)
+            draw_line(cx + c * 6, cy + s * 6, cx + c * 13, cy + s * 13)
+            decimals = _decimals(p.min, p.max)
+            held = self.which == i
+            self._texts[i] = (
+                (f"{p.value:,}" if isinstance(p.default, int) else f"{p.value:.{decimals}f}")
+                if held
+                else p.name
+            )
+            if self._texts[i] not in self._widths:
+                self._widths[self._texts[i]] = fonts.value.string_width(self._texts[i])
+
+    def draw_text(self, fonts: Fonts) -> None:
+        for i, text in enumerate(self._texts):
+            cx, cy = self._centre(i)
+            ink = theme.VALUE_INK if self.which == i else theme.READOUT_VALUE_INK
+            fonts.draw(fonts.value, text, cx - self._widths[text] / 2, cy + 32, ink)

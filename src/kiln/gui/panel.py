@@ -7,20 +7,25 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from kiln import _state
+from kiln.color import Color
 from kiln.events import Key, MouseButton
 from kiln.graphics import draw_circle, draw_rectangle, fill, no_fill, set_color, set_line_width
 from kiln.gui import theme
 from kiln.gui.parameter import Parameter
 from kiln.gui.widgets import (
     Button,
+    ColorPicker,
     Folder,
     Fonts,
     Graph,
+    Knobs,
     Label,
     Meter,
+    RangeSlider,
     Slider,
     Toggle,
     Widget,
+    XYPad,
     chevron,
     ease,
     lerp,
@@ -270,6 +275,174 @@ class Gui:
         param = Parameter(name, str(value))
         self._add(Label(param, tip))
         return param
+
+    def color(
+        self, name: str, value: "Color | Iterable[float]", *, tip: str | None = None
+    ) -> Parameter:
+        """Adds a colour picker and returns its Parameter. Equivalent to ofxColorSlider.
+
+        The row shows the colour as a swatch and ``#RRGGBB``. Clicking it opens
+        an HSV square, a hue bar and an alpha bar under it; clicking again
+        closes them. The Parameter holds a ``kiln.Color``, so it goes straight into
+        ``set_color(param)`` and ``background(param)``. Assign a colour
+        (``param.value = kiln.Color(...)`` or a tuple of 0-255 channels) to change
+        it; the picker follows. Don't change the Color in place: the Parameter
+        will not notice.
+
+        Args:
+            name: The name shown on the row.
+            value: The starting colour, a ``kiln.Color`` or (r, g, b[, a]) of
+                0-255 channels, also the default ``reset`` restores.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the picker edits.
+
+        Raises:
+            TypeError: ``value`` is not a colour.
+            ValueError: ``value`` has other than 3 or 4 channels, or the panel
+                already has a control at this path.
+        """
+        param = Parameter(name, value, kind="color")
+        self._add(ColorPicker(param, tip))
+        return param
+
+    def xy(
+        self,
+        name: str,
+        value: tuple[float, float] = (0.0, 0.0),
+        min: float = -1.0,
+        max: float = 1.0,
+        *,
+        tip: str | None = None,
+    ) -> Parameter:
+        """Adds an XY pad and returns its Parameter. Equivalent to ofxVec2Slider.
+
+        A square pad with a handle and a crosshair. Click to jump, drag to move,
+        hold Shift to drag a tenth as far, double-click to reset. The pad's top
+        left is (min, min) and its bottom right (max, max), so ``y`` grows
+        downward like window coordinates. The Parameter holds an (x, y) tuple of
+        floats, both clamped to [min, max]: ``x, y = pad`` unpacks it and
+        ``pad.value = (0.5, -0.5)`` sets it.
+
+        Args:
+            name: The name shown beside the pad.
+            value: The starting (x, y), also the default a double-click restores.
+            min: The smallest x and y.
+            max: The largest x and y.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the pad edits.
+
+        Raises:
+            ValueError: ``min`` is not less than ``max``, ``value`` is outside them,
+                or the panel already has a control at this path.
+            TypeError: ``value`` is not a pair of numbers.
+        """
+        param = Parameter(name, value, min, max, kind="xy")
+        if not param.min < param.max:
+            raise ValueError(f"xy {name!r}: min {min} must be less than max {max}")
+        self._add(XYPad(param, tip))
+        return param
+
+    def range(
+        self,
+        name: str,
+        value: tuple[float, float],
+        min: float,
+        max: float,
+        *,
+        format: str | None = None,
+        tip: str | None = None,
+    ) -> Parameter:
+        """Adds a range slider, two handles on one track, and returns its Parameter.
+
+        Equivalent to ofxFloatSlider twice over; oF has no range slider. A press
+        grabs the nearer handle, the handles never cross, Shift drags a tenth as
+        far and a double-click resets both. The Parameter holds a (low, high)
+        tuple of floats: ``lo, hi = cut`` unpacks it. Setting it with the low end
+        above the high one raises ValueError.
+
+        Args:
+            name: The name shown on the left.
+            value: The starting (low, high), also the default a double-click restores.
+            min: The value at the left end.
+            max: The value at the right end.
+            format: A ``str.format`` pattern for each end of the shown "low-high",
+                such as ``'{:.0f}Hz'``. None shows about three significant digits.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the slider edits.
+
+        Raises:
+            ValueError: ``min`` is not less than ``max``, ``value`` is outside them
+                or has its low end above its high end, ``format`` is not a
+                ``str.format`` pattern for one number, or the panel already has a
+                control at this path.
+            TypeError: ``value`` is not a pair of numbers.
+        """
+        param = Parameter(name, value, min, max, kind="range")
+        if not param.min < param.max:
+            raise ValueError(f"range {name!r}: min {min} must be less than max {max}")
+        if format is not None:
+            if not isinstance(format, str):
+                raise TypeError(f"range {name!r}: format must be a str, got {format!r}")
+            for sample in (*param.value, param.min, param.max):
+                try:
+                    format.format(sample)
+                except (
+                    ValueError,
+                    IndexError,
+                    KeyError,
+                    AttributeError,
+                    TypeError,
+                    OverflowError,
+                ) as error:
+                    raise ValueError(f"range {name!r}: bad format {format!r}: {error}") from error
+        self._add(RangeSlider(param, format, tip))
+        return param
+
+    def knobs(
+        self, *knobs: tuple[str, float, float, float], tip: str | None = None
+    ) -> list[Parameter]:
+        """Adds a row of rotary knobs and returns their Parameters, one per knob.
+
+        Each knob is a ``(name, value, min, max)`` tuple. Equivalent to a row of
+        ofxFloatSlider. Each knob sweeps an arc with a pointer
+        and its name below. Drag vertically: 150 points up moves a knob across its whole
+        range, Shift drags a tenth as far, a double-click resets that knob, and the
+        scroll wheel over a knob nudges it. While a knob is held its name shows its
+        value. As for ``slider``, a knob whose value, min and max are all ints only
+        yields ints.
+
+        Args:
+            *knobs: One ``(name, value, min, max)`` tuple per knob, left to right.
+            tip: A tooltip for the row, shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameters the knobs edit, in order.
+
+        Raises:
+            ValueError: No knobs, a ``min`` that is not less than its ``max``, a value
+                outside them, or a name already used at this path in the panel.
+            TypeError: A knob is not a ``(name, value, min, max)`` tuple, or has a
+                value that is not a number.
+        """
+        if not knobs:
+            raise ValueError("knobs() needs at least one (name, value, min, max)")
+        params = []
+        for knob in knobs:
+            if not isinstance(knob, tuple) or len(knob) != 4:
+                raise TypeError(f"each knob is a (name, value, min, max) tuple, got {knob!r}")
+            name, value, low, high = knob
+            param = Parameter(name, value, low, high)
+            if not param.min < param.max:
+                raise ValueError(f"knob {name!r}: min {low} must be less than max {high}")
+            params.append(param)
+        self._add(Knobs(params, tip))
+        return params
 
     @contextmanager
     def folder(
@@ -594,6 +767,10 @@ class Gui:
             draw_rectangle(x + 1, y + theme.HEADER - 1, w - 2, 1)
             for row in shown:
                 row.draw_shapes(fonts, self._accent, row is hovered)
+            for row in shown:
+                row.draw_gradients()
+            for row in shown:
+                row.draw_marks(self._accent)
 
         # Pass 2: every string (one text segment: all fonts share one atlas).
         fonts.draw(
