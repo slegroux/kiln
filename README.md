@@ -47,6 +47,33 @@ of identical-style shapes, the bulk functions (`draw_circles`, `draw_rectangles`
 The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 [glfw](https://pypi.org/project/glfw/).
 
+## Why Kiln
+
+**The creative-coding framework your agents can see.** A coding agent can write a Kiln
+sketch, run it, look at what it drew and fix it, without you in the loop. Three things make
+that work, and they help you as much as the agent:
+
+- **A sketch renders to an array.** `kiln.testing.render_frames` runs any `App` in a hidden
+  window, with scripted mouse and keyboard input, and returns the last frame as a numpy array
+  (every frame through `on_frame`). An agent, a test or a notebook on a Mac with a display
+  session gets pixels back:
+
+  ```python
+  from kiln.testing import MouseMove, render_frames
+
+  frame = render_frames(Sketch(), frames=30, size=(800, 600), events=[(10, MouseMove(400, 300))])
+  frame.shape  # (600, 800, 4): RGBA pixels to save, diff, or show to a model
+  ```
+
+  Every example takes `--frames N` to run N frames and exit. A shader that fails to compile
+  raises an error that names the lines of your own GLSL.
+- **Arrays in, arrays out.** The bulk draw calls take numpy arrays and an image's pixels are
+  an array you edit in place, so anything in Python that produces arrays, from PyTorch or
+  MLX to a data frame, can feed a sketch from the same file.
+- **One obvious way.** One name per concept, a public API of two namespaces (`kiln` and
+  `kiln.testing`), names a model already knows, and docs whose every code cell is executed,
+  so the examples an agent learns from are known to run.
+
 ## What's in it
 
 - **Shapes and style.** Circles, ellipses, rectangles, rounded rectangles, lines, triangles,
