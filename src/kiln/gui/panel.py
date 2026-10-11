@@ -1,9 +1,10 @@
 """Gui: a control panel that Kiln draws on top of the sketch and feeds with input first."""
 
 import json
+import numbers
 import os
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -24,8 +25,10 @@ from kiln.gui.widgets import (
     Label,
     Meter,
     RangeSlider,
+    Scope,
     Segmented,
     Slider,
+    Spectrum,
     TextField,
     Toggle,
     Widget,
@@ -619,6 +622,78 @@ class Gui:
         if not callable(fn):
             raise TypeError(f"meter {name!r}: fn must be callable, got {fn!r}")
         self._add(Meter(name, fn, tip))
+
+    def spectrum(
+        self,
+        name: str,
+        fn: Callable[[], Sequence[float]],
+        *,
+        bands: int | None = None,
+        log: bool = True,
+        tip: str | None = None,
+    ) -> None:
+        """Adds a spectrum: one bar per band of ``fn()``, with peak caps that hold, then fall.
+
+        The panel calls ``fn()`` once per frame it draws. It returns
+        magnitudes in [0, 1], one per frequency band from low to high (a list
+        or a numpy array); a value outside is clamped and NaN or infinity reads
+        as 0. With sound, pass ``lambda: kiln.sound.get_spectrum(64)``.
+
+        The bars are as many as ``bands``, or as many as ``fn()`` returns when
+        it is None. When that differs from the array's length, each bar shows
+        the largest value of its group of input bands. With ``log=True`` the
+        groups grow on a log scale, so the bass, on the left, spreads over more
+        bars and the treble is squeezed into one, as audio spectra are read;
+        ``log=False`` makes every group the same size. The caps stay
+        ``theme.SPECTRUM_HOLD`` seconds, then fall at ``theme.SPECTRUM_FALL``
+        per second, timed by the frame clock. The bars are one
+        ``draw_rectangles`` call and the caps another. Read-only: a click on it
+        never reaches the App.
+
+        Args:
+            name: The name shown on the row.
+            fn: Called with no arguments, returns magnitudes in [0, 1].
+            bands: How many bars to draw, or None for one per value of ``fn()``.
+            log: True to group the input on a log scale, False for even groups.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            TypeError: ``fn`` is not callable, or ``bands`` is not an int.
+            ValueError: ``bands`` is less than 1.
+        """
+        if not callable(fn):
+            raise TypeError(f"spectrum {name!r}: fn must be callable, got {fn!r}")
+        if bands is not None:
+            if isinstance(bands, bool) or not isinstance(bands, numbers.Integral):
+                raise TypeError(f"spectrum {name!r}: bands must be an int, got {bands!r}")
+            if bands < 1:
+                raise ValueError(f"spectrum {name!r}: bands must be at least 1, got {bands}")
+            bands = int(bands)
+        self._add(Spectrum(name, fn, bands, bool(log), tip))
+
+    def scope(
+        self, name: str, fn: Callable[[], Sequence[float]], *, tip: str | None = None
+    ) -> None:
+        """Adds a scope: the waveform of ``fn()`` as one line across the row.
+
+        The panel calls ``fn()`` once per frame it draws. It returns samples in
+        [-1, 1] (a list or a numpy array); a value outside is clamped and NaN or
+        infinity reads as 0. The first sample is at the left and the last at the
+        right, over a faint centre line, and an empty array draws the centre
+        line alone. The wave is one ``draw_lines`` call however many samples it
+        has. Read-only: a click on it never reaches the App.
+
+        Args:
+            name: The name shown on the row.
+            fn: Called with no arguments, returns samples in [-1, 1].
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            TypeError: ``fn`` is not callable.
+        """
+        if not callable(fn):
+            raise TypeError(f"scope {name!r}: fn must be callable, got {fn!r}")
+        self._add(Scope(name, fn, tip))
 
     def save(self, path: str | Path) -> None:
         """Writes every control's value to a JSON file, keyed by path.

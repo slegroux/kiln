@@ -21,6 +21,7 @@ from kiln.graphics import (
     draw_lines,
     draw_rect_rounded,
     draw_rectangle,
+    draw_rectangles,
     fill,
     no_fill,
     set_color,
@@ -650,6 +651,145 @@ class Meter(Widget):
             1,
             theme.METER_PEAK,
         )
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, h = self.rect
+        fonts.draw(fonts.label, self.name, x + theme.TEXT_INSET, y + h / 2, theme.LABEL_INK)
+
+
+def _clean(values, lo: float, hi: float) -> np.ndarray:
+    """``values`` as a float vector with NaN and infinity read as 0, clamped to [lo, hi]."""
+    array = np.nan_to_num(np.asarray(values, float).ravel(), nan=0.0, posinf=0.0, neginf=0.0)
+    return np.clip(array, lo, hi)
+
+
+class Spectrum(Widget):
+    """A read-only display: the name on the left, one bar per band of ``fn()``, peak caps above.
+
+    ``fn()`` returns magnitudes in [0, 1], read once per frame the row is drawn
+    (see ``Gui.spectrum``). The bars are one ``draw_rectangles`` call and the
+    caps one more. A cap jumps to a higher bar, stays ``theme.SPECTRUM_HOLD``
+    seconds, then falls at ``theme.SPECTRUM_FALL`` per second, on the frame clock.
+    """
+
+    height = theme.DISPLAY_ROW
+    saved = False
+
+    def __init__(self, name: str, fn, bands: int | None, log: bool, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.name, self.fn, self.bands, self.log = name, fn, bands, log
+        self.levels = np.zeros(0)  # the bars as last read, in [0, 1]
+        self.peaks = np.zeros(0)
+        self._hold = np.zeros(0)  # seconds of hold left on each cap
+        self._drawn: int | None = None
+        self._edges: tuple | None = None  # (input length, bars) -> the groups, cached
+
+    def _group(self, values: np.ndarray) -> np.ndarray:
+        """Resamples ``values`` to the bar count: the largest value of each bar's group."""
+        n, bars = len(values), self.bands or len(values)
+        if self._edges is None or self._edges[0] != (n, bars):
+            t = np.linspace(0.0, 1.0, bars + 1)
+            edges = np.geomspace(1.0, n + 1.0, bars + 1) - 1.0 if self.log else t * n
+            start = np.minimum(np.floor(edges[:-1]).astype(int), n - 1)
+            stop = np.minimum(np.maximum(np.ceil(edges[1:]).astype(int), start + 1), n)
+            self._edges = ((n, bars), np.column_stack([start, stop]).ravel())
+        padded = np.append(values, 0.0)  # reduceat needs an index n for the last group's end
+        return np.maximum.reduceat(padded, self._edges[1])[::2]
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        if self._drawn != _state.frame_num:
+            self._drawn = _state.frame_num
+            values = _clean(self.fn(), 0.0, 1.0)
+            self.levels = self._group(values) if len(values) else values
+            if len(self.peaks) != len(self.levels):
+                self.peaks, self._hold = (
+                    self.levels.copy(),
+                    np.full(len(self.levels), theme.SPECTRUM_HOLD),
+                )
+            else:
+                dt = min(_state.last_frame_time, 0.1)
+                rising = self.levels >= self.peaks
+                falling = ~rising & (self._hold <= 0)
+                self._hold = np.where(rising, theme.SPECTRUM_HOLD, self._hold - dt * ~rising)
+                self.peaks = np.where(
+                    rising,
+                    self.levels,
+                    np.where(
+                        falling,
+                        np.maximum(self.levels, self.peaks - theme.SPECTRUM_FALL * dt),
+                        self.peaks,
+                    ),
+                )
+        x, y, w, h = self.rect
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
+        gx, gy = x + theme.MONITOR_X, y + theme.GRAPH_INSET
+        gw, gh = w - theme.MONITOR_X - theme.GRAPH_INSET, h - 2 * theme.GRAPH_INSET
+        rounded(gx, gy, gw, gh, theme.ROW_RADIUS, (255, 255, 255, theme.MONITOR_WELL_ALPHA))
+        n = len(self.levels)
+        if n == 0:
+            return
+        pad = theme.GRAPH_PAD
+        inner_w, inner_h = gw - 2 * pad, gh - 2 * pad
+        step = inner_w / n
+        left = gx + pad + np.arange(n) * step
+        bottom = gy + gh - pad
+        bar_w = max(step - theme.SPECTRUM_GAP, 1.0)
+        heights = self.levels * inner_h
+        draw_rectangles(
+            np.column_stack([left, bottom - heights]),
+            np.column_stack([np.full(n, bar_w), heights]),
+            (*accent, 235),
+        )
+        caps = np.maximum(self.peaks * inner_h, 0.0)
+        draw_rectangles(
+            np.column_stack([left, bottom - caps - theme.SPECTRUM_PEAK]),
+            np.column_stack([np.full(n, bar_w), np.full(n, float(theme.SPECTRUM_PEAK))]),
+            theme.METER_PEAK,
+        )
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, h = self.rect
+        fonts.draw(fonts.label, self.name, x + theme.TEXT_INSET, y + h / 2, theme.LABEL_INK)
+
+
+class Scope(Widget):
+    """A read-only display: the name on the left, the waveform of ``fn()`` in a well.
+
+    ``fn()`` returns samples in [-1, 1], read once per frame the row is drawn.
+    The line is one ``draw_lines`` call whatever its length, spread across the
+    well's width over a faint centre line.
+    """
+
+    height = theme.DISPLAY_ROW
+    saved = False
+
+    def __init__(self, name: str, fn, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.name, self.fn = name, fn
+        self.samples = np.zeros(0)  # fn() as last read, clamped to [-1, 1]
+        self._drawn: int | None = None
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        if self._drawn != _state.frame_num:
+            self._drawn = _state.frame_num
+            self.samples = _clean(self.fn(), -1.0, 1.0)
+        x, y, w, h = self.rect
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
+        gx, gy = x + theme.MONITOR_X, y + theme.GRAPH_INSET
+        gw, gh = w - theme.MONITOR_X - theme.GRAPH_INSET, h - 2 * theme.GRAPH_INSET
+        rounded(gx, gy, gw, gh, theme.ROW_RADIUS, (255, 255, 255, theme.MONITOR_WELL_ALPHA))
+        pad = theme.GRAPH_PAD
+        mid = gy + gh / 2
+        set_color(255, 255, 255, 40)
+        draw_rectangle(gx + pad, mid - 0.5, gw - 2 * pad, 1)
+        n = len(self.samples)
+        if n < 2:
+            return
+        px = gx + pad + np.linspace(0.0, gw - 2 * pad, n)
+        py = mid - self.samples * (gh / 2 - pad)
+        points = np.column_stack([px, py])
+        set_line_width(theme.SCOPE_LINE)
+        draw_lines(points[:-1], points[1:], (*accent, 255))
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, _, h = self.rect

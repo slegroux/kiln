@@ -38,6 +38,7 @@ It ends with [a sketch that uses most of them](#try-this).
 | `gui.choice(name, options, value=None)` | a `Parameter` holding the chosen string | `if shape == "rings":` |
 | `gui.text(name, value="")` | a text `Parameter` | `str(caption)` |
 | `gui.graph(name, fn, min, max)`, `gui.meter(name, fn)` | nothing; read `fn()` every frame | |
+| `gui.spectrum(name, fn)`, `gui.scope(name, fn)` | nothing; read an array from `fn()` every frame | |
 | `with gui.folder(name):` | nothing; groups the controls made inside | |
 
 Anything that holds a tuple or a colour is used as a plain value: unpack it, or pass it
@@ -865,6 +866,52 @@ So for a full-screen performance on a big display, hide the panel with Tab. A hi
 (press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and its `graph`
 and `meter` functions are not called. The `bench/bench_2d.py --check` gate holds the panel
 under 1 ms in its small benchmark window, on an idle machine.
+
+## Spectrum and scope
+
+Two more read-only rows show you an array instead of a number. `gui.spectrum(name, fn)`
+draws one bar for each value of `fn()`, which returns magnitudes between 0 and 1, from low
+to high. A thin cap on every bar holds the recent peak for a moment, then falls.
+`gui.scope(name, fn)` draws `fn()`, samples between -1 and 1, as a wave across the row.
+Values outside the range are clamped, and NaN or infinity reads as 0.
+
+Neither needs any sound: they take a function that returns an array. Here the arrays are
+made of sines. With `kiln.sound`, pass `lambda: kiln.sound.get_spectrum(64)` to the
+spectrum, and the output samples to the scope.
+
+```{python}
+import numpy as np
+import kiln
+
+class Sines(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Display", width=300)
+        self.gui.spectrum("bands", self.bands, tip="32 bars, bass on the left")
+        self.gui.scope("wave", self.wave)
+        self.t = 0.0
+
+    def update(self):
+        self.t = kiln.get_elapsed_time()
+
+    def bands(self):
+        k = np.arange(32)
+        sweep = np.exp(-((k - 4 - 8 * (1 + np.sin(self.t * 2))) ** 2) / 8)
+        return 0.9 * np.exp(-k / 14) * (0.4 + sweep)
+
+    def wave(self):
+        x = np.linspace(0, 1, 256)
+        return 0.7 * np.sin(2 * np.pi * (3 * x + self.t)) * np.sin(np.pi * x)
+
+    def draw(self):
+        kiln.background(20)
+
+show(Sines(), frames=60, size=(340, 240), pixel_ratio=2, with_gui=True)
+```
+
+Give `bands=` to draw a different number of bars than `fn()` returns; each bar shows the
+largest value of its group. With `log=True`, the default, the groups grow on a log scale,
+so the bass spreads over several bars and the treble shares one, the way audio spectra
+are read. `log=False` makes every group the same size.
 
 ## Try this
 
