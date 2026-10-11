@@ -146,7 +146,11 @@ class Effect:
         _fntable.install(self._TYPE)  # this type's compiled function, before it can play
 
         memory = FX_MEMORY[self._TYPE]
-        slot, offset = _shared.alloc_effect(memory)
+        try:
+            slot, offset = _shared.alloc_effect(memory)
+        except RuntimeError:  # effects still fading out of their lists hold memory: cut them
+            _drop_fading()
+            slot, offset = _shared.alloc_effect(memory)
         self._slot, self._memory, self._memory_len = slot, offset, memory
         record = self._record = FXP_OFF + slot * FXP_W
         block = _shared.block
@@ -394,6 +398,27 @@ def _set_chain(row: int, effects, current: list) -> list:
         _shared.block[effect._record + FXP_PRESENCE] = 1.0 if playing else 0.0
     _write(row, chain)
     return effects
+
+
+def _drop_fading() -> None:
+    """Takes every effect still fading out of its list out at once (memory is short).
+
+    The fade is cut, so it may click; it frees their slots and memory, after the
+    audio thread is done with them (up to ``RECLAIM_BUFFERS`` buffers, waited for here).
+    """
+    import sys
+    import time
+
+    for row, chain in list(_rows.items()):
+        kept = [e for e in chain if e._fading_since is None]
+        if len(kept) != len(chain):
+            _write(row, kept)
+    engine = sys.modules.get("kiln.sound._engine")
+    if engine is not None and engine.is_running():
+        block = _shared.block
+        wait = (_shared.RECLAIM_BUFFERS + 1) * block[_shared.H_BUFFER] / block[_shared.H_SR]
+        time.sleep(wait)
+    _shared.reclaim_effects()
 
 
 def _faded(effect) -> bool:

@@ -669,6 +669,18 @@ def test_running_out_of_effect_memory_raises_and_memory_comes_back():
     kiln.Delay()  # no stream: dropped effects come back at once
 
 
+def test_effects_fading_out_of_a_list_give_their_memory_up_when_it_runs_short(master):
+    gc.collect()
+    count = _shared.FX_MEM_LEN // _shared.FX_MEMORY[_shared.FX_DELAY] // 2
+    first = [kiln.Delay() for _ in range(count)]
+    master.fx = first[: _shared.MAX_CHAIN]
+    render(0.01)
+    master.fx = []  # they start fading out (and stay in the chain while they do) ...
+    del first
+    second = [kiln.Delay() for _ in range(count + 2)]  # ... until memory runs short
+    assert len(second) == count + 2
+
+
 # --- the master limiter ---------------------------------------------------------------
 
 
