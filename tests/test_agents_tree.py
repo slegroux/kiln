@@ -4,8 +4,10 @@ import numpy as np
 import py_trees
 import pytest
 
-from kiln import agents
-from kiln.agents import Selector, Sequence, Status
+import kiln
+from kiln import _state, agents
+from kiln.agents import Selector, Sequence, Status, overlay
+from kiln.testing import render_frames
 
 F, S, R = Status.FAILURE, Status.SUCCESS, Status.RUNNING
 
@@ -610,3 +612,169 @@ def test_a_kill_and_a_spawn_in_one_step_keep_every_agent_its_own_state(seed):
         e for e in old.log if e[1] in kept and e[0] >= at
     )
     assert by_agent_tick(e for e in pop.log if e[1] == n) == by_agent_tick(new.log)
+
+
+# --- the overlay: Tree.draw -------------------------------------------------------------------
+
+GROUND = (30, 30, 30)  # a mid grey, so the panel's shadow shows as a change too
+WINDOW = (700, 360)
+
+
+class Scene(kiln.App):
+    """Ticks a tree, then draws it at (40, 30) after a probe rectangle the caller sets up."""
+
+    def __init__(self, tree=None, probe=False):
+        self.tree = tree
+        self.probe = probe
+        self.after = None
+
+    def draw(self):
+        kiln.background(*GROUND)
+        if self.tree is not None:
+            self.tree.tick()
+            kiln.set_color(10, 200, 30, 128)
+            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.translate(0, 0)
+            before = (kiln.get_style(), _state.renderer.matrix, len(_state.renderer.style_stack))
+            self.tree.draw(40, 30)
+            self.after = (
+                kiln.get_style(),
+                _state.renderer.matrix,
+                len(_state.renderer.style_stack),
+            )
+            self.before = before
+        if self.probe:
+            # Drawn after the overlay with whatever colour and blend it left behind.
+            kiln.set_color(10, 200, 30, 128)
+            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.draw_rectangle(560, 250, 60, 60)
+
+
+def overlay_leaf(status):
+    """A leaf that gives every agent ``status``."""
+
+    @agents.leaf
+    def act(pop, idx):
+        return status
+
+    return act
+
+
+def overlay_tree(status, n=40):
+    return agents.Tree(agents.Population(n), overlay_leaf(status))
+
+
+def render(app):
+    return render_frames(app, frames=2, size=WINDOW)
+
+
+def changed(pixels):
+    """The pixels that are not the ground, as an (n, 2) array of (row, column)."""
+    return np.argwhere((pixels[..., :3] != GROUND).any(axis=2))
+
+
+def near(pixels, rgb, tolerance=40):
+    """How many pixels are within ``tolerance`` of ``rgb`` in every channel."""
+    return int((np.abs(pixels[..., :3].astype(int) - rgb) <= tolerance).all(axis=2).sum())
+
+
+@pytest.mark.gpu
+def test_overlay_draws_inside_its_box():
+    pop = agents.Population(40)
+    root = agents.Selector(
+        agents.Sequence(overlay_leaf(Status.FAILURE), overlay_leaf(Status.SUCCESS)),
+        overlay_leaf(Status.RUNNING),
+    )
+    tree = agents.Tree(pop, root)
+    pixels = render(Scene(tree))
+    rows, cols = changed(pixels).T
+    n = len(tree.nodes)
+    height = overlay.HEADER + overlay.ROW * n + overlay.PAD - 4
+    # The panel and its shadow (up to 10 points out, 8 down) and nothing else.
+    assert rows.min() >= 30 - 10 and cols.min() >= 40 - 10
+    assert rows.max() <= 30 + height + 10 + 8
+    assert cols.max() < 40 + 460  # a compact panel, not the window's width
+    # Its body is really there: the dark panel fill covers the middle of the box.
+    assert pixels[30 + height // 2, 40 + 8, :3].tolist() != list(GROUND)
+    assert 30 + height + 18 < WINDOW[1]  # the box fits the window, so the test means something
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize(
+    ("status", "ink", "others"),
+    [
+        (Status.RUNNING, overlay.INK[1], (overlay.INK[0], overlay.INK[2])),
+        (Status.SUCCESS, overlay.INK[0], (overlay.INK[1], overlay.INK[2])),
+        (Status.FAILURE, overlay.INK[2], (overlay.INK[0], overlay.INK[1])),
+    ],
+)
+def test_overlay_shows_the_colour_of_what_the_agents_returned(status, ink, others):
+    # Below the header, whose column names are in all three inks.
+    pixels = render(Scene(overlay_tree(status)))[30 + overlay.HEADER :]
+    # A bar of the status's colour, 40 points wide and 4 tall, and a count in the same ink.
+    assert near(pixels, ink) > 100
+    for other in others:
+        assert near(pixels, other) < 20  # at most the antialiased edge of some text
+
+
+@pytest.mark.gpu
+def test_overlay_bar_follows_the_shares_of_the_agents():
+    @agents.leaf
+    def half(pop, idx):
+        return np.where(idx < 10, Status.SUCCESS, Status.RUNNING)  # 10 succeed, 30 run
+
+    tree = agents.Tree(agents.Population(40), half)
+    pixels = render(Scene(tree))
+    # The one node's bar is a 40-point strip; find its row by the RUNNING colour.
+    running = np.argwhere((np.abs(pixels[..., :3].astype(int) - overlay.INK[1]) <= 24).all(axis=2))
+    row = np.bincount(running[:, 0]).argmax()
+    strip = pixels[row, :, :3].astype(int)
+    green = np.flatnonzero((np.abs(strip - overlay.INK[0]) <= 24).all(axis=1))
+    orange = np.flatnonzero((np.abs(strip - overlay.INK[1]) <= 24).all(axis=1))
+    bar_green = green[green < orange.min() + 4]  # the bar's green, not a count's digits
+    assert 8 <= len(bar_green) <= 12  # a quarter of 40 points
+    assert orange[(orange >= bar_green.max()) & (orange <= bar_green.max() + 31)].size >= 28
+
+
+@pytest.mark.gpu
+def test_overlay_counts_are_live():
+    pop = agents.Population(40)
+    tree = agents.Tree(pop, overlay_leaf(Status.RUNNING))
+    before = render(Scene(tree))
+    pop.kill(np.arange(30))  # ten agents left: the count, "40" to "10", changes
+    after = render(Scene(tree))
+    assert (before != after).any()
+    assert tree.counts[0].tolist() == [0, 0, 10]
+
+
+@pytest.mark.gpu
+def test_overlay_leaves_the_callers_style_matrix_and_blending_alone():
+    tree = overlay_tree(Status.RUNNING)
+    app = Scene(tree, probe=True)
+    with_overlay = render(app)
+    assert app.after == app.before  # colour, blend mode, line width, matrix, stack depth
+    plain = render(Scene(None, probe=True))
+    # The probe rectangle, drawn after the overlay, looks as it does without the overlay.
+    np.testing.assert_array_equal(with_overlay[250:310, 560:620], plain[250:310, 560:620])
+
+
+@pytest.mark.gpu
+def test_overlay_of_an_empty_population_and_a_lone_leaf_draws():
+    empty = agents.Tree(agents.Population(0), overlay_leaf(Status.SUCCESS))
+    pixels = render(Scene(empty))
+    assert len(changed(pixels)) > 1000
+    assert near(pixels, overlay.INK[0]) == 0  # nothing to count, no colour
+
+
+@pytest.mark.gpu
+def test_overlay_is_wider_for_longer_names():
+    def tree(name):
+        def fn(pop, idx):
+            return Status.RUNNING
+
+        fn.__name__ = name
+        return agents.Tree(agents.Population(5), agents.leaf(fn))
+
+    short = changed(render(Scene(tree("go"))))[:, 1].max()
+    long = changed(render(Scene(tree("wander_toward_the_far_goal"))))[:, 1].max()
+    assert long > short + 60

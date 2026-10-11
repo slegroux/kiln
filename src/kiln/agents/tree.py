@@ -347,6 +347,26 @@ class Tree:
         view.flags.writeable = False
         return view
 
+    def draw(self, x: float, y: float) -> None:
+        """Draws the tree on screen: each node with how many agents it returned what for.
+
+        A panel in the look of ``kiln.Gui``, with its top left corner at ``(x, y)``. It has
+        one row per node, indented by depth, with the node's name, a bar and the counts of
+        the agents it returned SUCCESS, RUNNING and FAILURE for at the last tick (a dot
+        for none). Call it from ``draw``, after the scene. It leaves the colour, blend
+        mode, line width and transform as they were.
+
+        Args:
+            x: Left edge of the panel, in the current coordinates.
+            y: Top edge of the panel.
+
+        Raises:
+            RuntimeError: If no App is running.
+        """
+        from kiln.agents import overlay
+
+        overlay.draw(self, x, y)
+
     def tick(self) -> np.ndarray:
         """Ticks the tree once for every agent.
 
