@@ -2,12 +2,14 @@
 
 Every spark follows the three rules of Craig Reynolds' boids (1987): keep clear of the
 sparks closest to you, fly the way your neighbours fly, and stay with them. Nothing
-leads; the flocks, their turns and their splits come from those rules alone.
+leads: the flocks, their turns and their splits come from those rules and the air.
 
 The sparks are one ``agents.Population``. Each simulation step senses the neighbours
 once (``pop.sense``), turns them into the three forces (``separate``, ``align``,
-``cohere``), adds a little ``wander``, a pull toward cruising speed and soft walls, and
-moves every spark (``pop.step``). The steps run at a fixed 60 a second through
+``cohere``), adds a little ``wander``, a pull toward cruising speed, a slow swirl of air
+that the sparks lean into and an oval arena that turns them back from the edges, and
+moves every spark (``pop.step``). The air bends the flocks into ribbons; cohesion is kept
+weak so they stream rather than ball up. The steps run at a fixed 60 a second through
 ``kiln.fixed_steps``, so the flight is the same at any frame rate. A spark glows hotter
 the more neighbours crowd it, from dull red at the edge of a flock to yellow heat in its
 heart, and leaves a short fading trail.
@@ -26,11 +28,15 @@ from kiln import BlendMode, TextureFormat, agents
 
 W, H = 1280, 800
 N = 2000
-SIGHT = 40.0  # how far a spark sees its neighbours, in points
+SIGHT = 32.0  # how far a spark sees its neighbours, in points
 SPACE = 18.0  # the personal space it keeps
+# How hard each rule steers: keep apart, fly together, stay together, meander.
+SEPARATE, ALIGN, COHERE, WANDER = 3.0, 1.2, 0.12, 120.0
 CRUISE = 130.0  # the speed sparks settle at, points per second
 MAX_SPEED = 200.0
-MARGIN = 160.0  # the soft walls start this far inside the window
+ARENA = 0.8  # sparks past this much of the way to the window's edge turn back
+HOME = 3.0  # how hard they turn back, at the edge
+DRAUGHT = 0.6  # how hard the sparks lean into the draught that swirls over the floor
 CROWD = 24  # neighbours at which a spark glows its hottest
 FADE = 40  # how much of the trails fades each frame, 0-255
 STREAK = 0.05  # seconds of flight drawn behind each spark
@@ -47,7 +53,7 @@ class Flocking(kiln.App):
         heading = self.rng.uniform(0, 2 * np.pi, N)
         self.pop = agents.Population(
             N,
-            pos=self.rng.uniform((MARGIN, MARGIN), (W - MARGIN, H - MARGIN), (N, 2)),
+            pos=self.rng.uniform((0.2 * W, 0.2 * H), (0.8 * W, 0.8 * H), (N, 2)),
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * CRUISE,
         )
         self.glow = np.zeros(N)  # each spark's heat, eased toward its crowding
@@ -59,19 +65,25 @@ class Flocking(kiln.App):
         pop = self.pop
         pop.sense(SIGHT)
         force = (
-            3.0 * agents.separate(pop, SPACE)
-            + 1.2 * agents.align(pop, SIGHT)
-            + 0.35 * agents.cohere(pop, SIGHT)
-            + agents.wander(pop, 120.0, self.rng)
+            SEPARATE * agents.separate(pop, SPACE)
+            + ALIGN * agents.align(pop, SIGHT)
+            + COHERE * agents.cohere(pop, SIGHT)
+            + agents.wander(pop, WANDER, self.rng)
         )
         # Ease every spark toward cruising speed, along its own heading.
         speed = np.linalg.norm(pop.vel, axis=1, keepdims=True)
         force += (pop.vel * (CRUISE / np.maximum(speed, 1e-9)) - pop.vel) * 0.8
-        # Soft walls: the deeper into the margin, the harder the push back; and a faint
-        # pull toward the middle, so flocks roam the floor instead of riding the walls.
-        size = np.array([W, H])
-        inside = np.clip(MARGIN - pop.pos, 0, None) - np.clip(pop.pos - (size - MARGIN), 0, None)
-        force += inside * 6.0 + (size / 2 - pop.pos) * 0.04
+        # An oval arena: sparks near its rim steer back toward the middle, harder the
+        # further out, so a flock sweeps round in an arc instead of pressing on a wall.
+        centre = np.array([W, H]) / 2
+        out = np.linalg.norm((pop.pos - centre) / centre, axis=1)
+        turn = np.clip((out - ARENA) / (1 - ARENA), 0, 1) ** 2 * HOME
+        force += turn[:, None] * agents.seek(pop, centre, CRUISE)
+        # The draught: a slowly changing swirl of air that every spark leans into a little.
+        t = self.steps * dt
+        angle = kiln.noise(pop.pos[:, 0] * 0.0025, pop.pos[:, 1] * 0.0025, t * 0.05) * 4 * np.pi
+        air = np.column_stack([np.cos(angle), np.sin(angle)]) * CRUISE
+        force += DRAUGHT * (air - pop.vel)
         pop.vel += force * dt
         pop.step(dt, MAX_SPEED)
         crowd = np.clip(pop.senses.count / CROWD, 0, 1)
