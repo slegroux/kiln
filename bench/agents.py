@@ -4,8 +4,9 @@
 
 "boids step" runs one simulation step of 10,000 boids in a 1920 x 1080 world whose
 positions wrap around (the neighbour search doesn't wrap, so boids don't see across the
-edges): sense at 20 units, separate (10 units), align and cohere, then step. The boids start scattered
-and begin to flock during the warm-up, so their neighbour count (printed) grows. It
+edges): sense at 20 units, separate (10 units), align and cohere, then step. The boids
+start scattered and begin to flock during the warm-up, so their neighbour count
+(printed) grows. It
 reports the median and the fastest step; --check exits 1 if the median is above
 BOIDS_GATE_MS.
 
