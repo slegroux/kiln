@@ -123,8 +123,11 @@ scripts/docs_publish.sh --render
 
 then open <http://localhost:4040>. The script renders this checkout's docs and copies
 them to one fixed folder served at that address, so renders from any checkout or
-worktree show up at the same URL: refresh the tab. Without `--render` it publishes what
-was last rendered (`cd docs && uv run quartodoc build && uv run quarto render`), and
+worktree show up at the same URL: refresh the tab. `--render` only re-renders the pages
+that changed since the last render (seconds, not minutes); the first run, or a change to
+a site-wide file such as `_quarto.yml`, renders everything. `--full` forces a full render,
+`--page tutorials/gui.qmd` renders just that page, and `--render --dry-run` lists what
+would re-render. Without a flag it publishes what was last rendered, and
 <http://localhost:4040/published.txt> says which branch and commit you're looking at.
 The site has:
 
