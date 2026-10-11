@@ -12,6 +12,11 @@ carries over the original's vertex shader (the noise function and the repulsion
 from the mouse); both are covered by the MIT License below. 05_image_loader.py
 and 08_vbo.py are new code in the spirit of their originals.
 
+The examples remix_sparks.py, remix_strata.py and remix_throwing.py rework
+openFrameworks examples too (gpuParticleSystemExample, noise1dOctaveExample and
+polylineBlobsExample, same repository), and are covered by the MIT License
+below.
+
 The picture used by 05_image_loader.py, 07_shader.py and 08_vbo.py is
 docs/assets/images/haeckel-discomedusae.jpg: Ernst Haeckel, "Discomedusae",
 plate 8 of Kunstformen der Natur (1904). It is in the public domain, via
@@ -26,3 +31,48 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+===
+
+The examples remix_ember_tree.py, remix_cooling_glass.py and remix_plate.py
+in this directory are inspired by three examples on the p5.js website, and
+credit them for the idea only:
+
+- remix_ember_tree.py: Recursive Tree
+  (https://p5js.org/examples/Repetition-Recursive-Tree/), based on Dan
+  Shiffman's Recursive Tree example for Processing, revised by Darren
+  Kessner, and attributed collectively to the p5.js contributors since 2024.
+- remix_cooling_glass.py: Game of Life
+  (https://p5js.org/examples/Math-And-Physics-Game-Of-Life/), inspired by Dan
+  Shiffman's The Nature of Code, revised by Caleb Foss, and attributed
+  collectively to the p5.js contributors since 2024.
+- remix_plate.py: Kaleidoscope
+  (https://p5js.org/examples/Repetition-Kaleidoscope/), revised by Kasey
+  Lichtlyter.
+
+The p5.js website's Examples pages are licensed under CC BY-NC-SA 4.0
+(https://creativecommons.org/licenses/by-nc-sa/4.0/), unlike the rest of the
+site, which is MIT. Each sketch takes only the idea of its example (a tree
+that branches by recursion, Conway's Game of Life, a mirrored kaleidoscope
+drawing) and is new code: no code or text from the examples is used.
+
+===
+
+The examples remix_crystalline.py, remix_glaze_flow.py and remix_harmonograph.py
+in this directory are inspired by examples from the book Generative Design
+(P_2_2_4_01, M_1_5_02, and M_2_3_01 with M_2_3_02), as ported to Rust in
+nannou's generative_design examples
+(https://github.com/nannou-org/nannou/tree/master/generative_design).
+The Generative Design originals (Generative Gestaltung – Creative Coding
+im Web, Hermann Schmidt, Mainz, 2018) are by Benedikt Groß, Hartmut Bohnacker, Julia Laub and Claudius
+Lazzeroni, with contributions by Joey Lee and Niels Poldervaart, and are
+licensed under the Apache License, Version 2.0, as the header of each of
+nannou's ports states. nannou is copyright (c) the nannou contributors and is
+licensed MIT OR Apache-2.0, at your option (the license field of its
+Cargo.toml).
+
+The Generative Design originals are credited as inspiration only. Each sketch
+takes the idea of its original (circles that grow by attaching to their
+nearest neighbour, agents that draw trails on a noise field, and damped
+oscillation figures) and is new code: no code from nannou or from Generative
+Design is translated or copied, so neither license's text is reproduced here.

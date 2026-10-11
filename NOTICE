@@ -11,6 +11,12 @@ Third-party material distributed with Kiln:
 - examples/: sketches ported from the openFrameworks examples, used under
   the MIT License. See examples/NOTICE for the openFrameworks copyright and
   licence text.
+- examples/remix_ember_tree.py, remix_cooling_glass.py, remix_plate.py: inspired
+  by p5.js website examples (CC BY-NC-SA 4.0), for the idea only; no code or
+  text from them is used. See examples/NOTICE for the credits.
+- examples/remix_crystalline.py, remix_glaze_flow.py, remix_harmonograph.py:
+  inspired by Generative Design (Apache-2.0) via nannou's ports, for the idea
+  only; no code from either is used. See examples/NOTICE for the credits.
 - src/kiln/graphics/bitmap_font.py: the font8x8 bitmap font by Daniel Hepper,
   public domain.
 - docs/assets/images/: plates by Ernst Haeckel, "Kunstformen der Natur" (1904),
