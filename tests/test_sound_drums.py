@@ -1,5 +1,6 @@
 """Drum synths: item 12's gates, measured offline."""
 
+import sys
 import time
 
 import numpy as np
@@ -396,6 +397,8 @@ def test_a_beat_and_a_chord_together_do_not_clip():
         render(0.3)
 
 
+# The budget weights are measured on the macOS arm64 target; other CPUs cost drums differently.
+@pytest.mark.skipif(sys.platform != "darwin", reason="budget weights are macOS arm64 measurements")
 @pytest.mark.perf
 @pytest.mark.slow
 def test_a_drum_voice_costs_no_more_than_its_budget_weight():
