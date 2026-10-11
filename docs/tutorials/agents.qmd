@@ -131,7 +131,7 @@ hunters and whatever listens to them from outside share one model.
 
 ## A population is arrays
 
-A `Population` holds the agents. `pos` and `vel` are always there. Give it fields with
+A [`Population`](../reference/agents.Population.qmd) holds the agents. `pos` and `vel` are always there. Give it fields with
 keyword arguments, and any field is an array with one row per agent.
 
 ```{python}
@@ -166,8 +166,9 @@ print("rows of ids 0, 1 and 299:", pop.index_of([0, 1, 299]))  # -1 if the agent
 
 ## Senses: look once per step
 
-`pop.sense(radius)` finds every agent's neighbours within `radius`, using a grid, so it
-costs a few milliseconds for ten thousand agents. Call it once at the top of each step.
+`pop.sense(radius)` finds every agent's neighbours within `radius` ([`Senses`](../reference/agents.Senses.qmd)), using a grid. Ten thousand agents spread over a 1280 by 800 window cost about 7 ms at a
+radius of 40 and about 2 ms at 20, and fewer agents or a smaller radius cost much less.
+The cost grows with how many neighbours each agent has. Call it once at the top of each step.
 Then `pop.senses` holds the answers as arrays.
 
 ```{python}
@@ -266,11 +267,12 @@ leads. The world wraps around the edges, but neighbours are found in plain space
 agents on opposite edges do not see each other.
 
 The other forces are `seek`, `arrive`, `flee` and `wander`. Each takes the population and
-returns forces, and all of them take a speed limit per agent if you want one.
+returns forces. `seek`, `arrive` and `flee` take a speed, one for all agents or one per
+agent; `wander` takes a strength and a random generator.
 
 ## The tree: decide for every agent
 
-A force says how to move. A **behaviour tree** says what to do now. It is built from two
+A force says how to move. A **behaviour tree** ([`Tree`](../reference/agents.Tree.qmd)) says what to do now. It is built from two
 kinds of composite node and from leaves you write.
 
 - A `Sequence` runs its children in order and stops at the first that fails or is
@@ -393,7 +395,9 @@ print("at distance:     ", distance.round(1))
 Each agent gets the nearest agent of one kind, its index and its distance, or `-1` and
 `inf` if none is in range. A prey uses it to flee and a predator to chase, both from the same
 `sense`. A predator also finds the other predators, but never itself. The tree sends each
-kind down its own branch with `agents.is_kind`:
+kind down its own branch with `agents.is_kind`. This is the tree of the example below (its
+leaves, such as `hunt` and `flee`, are defined in
+[`examples/17_predators.py`](https://github.com/slegroux/kiln/blob/main/examples/17_predators.py)):
 
 ```python
 brain = agents.Selector(
@@ -458,7 +462,8 @@ def goal_is_fresh(pop, idx):
 `examples/17_predators.py` puts it all together: 800 minnows and 7 embers in one
 population with one tree. The minnows school and bolt, the embers hunt, eat and rest, the
 shoal breeds, and a click calls the embers to a spot. In the video a click lands at
-second 2: the embers that see no prey go to it, and give up when the goal goes stale. The
+second 2 and the embers that see no prey head for it. After 6 seconds without a new click
+they give the goal up and go back to prowling; the clip is too short to show that. The
 panel is `tree.draw`.
 
 ```{python}
@@ -471,6 +476,8 @@ Run it with `uv run python examples/17_predators.py`. Press `t` to hide the tree
 pause, and click to call the embers.
 
 ## Try this
+
+Every name on this page is in the [reference](../reference/index.qmd), under Agents and Behaviour trees.
 
 - Add a third kind, `"grass"`, that prey eat and that regrows, with its own branch.
 - Give the flock a `goal` intent field and write it from a thread that listens to the mouse.
