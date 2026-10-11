@@ -101,7 +101,7 @@ def test_a_mention_in_an_example_fails():
 
 
 def test_a_second_pointer_line_or_one_without_the_link_fails():
-    link = "Coming from [openFrameworks](of-to-kiln.qmd) or [p5.js](p5js-to-kiln.qmd)?\n"
+    link = "Coming from [p5.js](p5js-to-kiln.qmd)?\n"
     assert _violations({"docs/index.qmd": link}) == []
     assert len(_violations({"docs/index.qmd": link + "Processing users, too.\n"})) == 2
     assert _violations({"README.md": "Coming from p5.js?\n"}) == ["README.md:1: Coming from p5.js?"]
