@@ -210,6 +210,35 @@ register(
 )
 
 
+def _pair(value: Any) -> tuple[Any, Any]:
+    """``value`` as two real numbers (a, b), or TypeError/ValueError."""
+    try:
+        a, b = value
+    except TypeError:
+        raise TypeError(f"must be a pair of numbers, got {value!r}") from None
+    except ValueError:
+        raise ValueError(f"must be a pair of numbers, got {value!r}") from None
+    return _real(a), _real(b)
+
+
+def _coerce_xy(value: Any, lo: Any, hi: Any) -> tuple[float, float]:
+    x, y = _pair(value)
+    return (_clamp(float(x), lo, hi), _clamp(float(y), lo, hi))
+
+
+def _coerce_range(value: Any, lo: Any, hi: Any) -> tuple[float, float]:
+    a, b = _pair(value)
+    if a > b:
+        raise ValueError(f"must have its low end first, got ({a}, {b})")
+    return (_clamp(float(a), lo, hi), _clamp(float(b), lo, hi))
+
+
+# xy: a point in [min, max] on both axes; range: (low, high) in [min, max], low <= high.
+# Both are chosen by name (Gui.xy, Gui.range), never inferred from a value.
+register(Kind("xy", TUPLE, _coerce_xy, bound=_bound_float, to_json=list, from_json=tuple))
+register(Kind("range", TUPLE, _coerce_range, bound=_bound_float, to_json=list, from_json=tuple))
+
+
 def _checked(name: str, what: str, fn: Callable[..., Any], *args: Any) -> Any:
     """``fn(*args)``, its TypeError or ValueError reworded to name the Parameter."""
     try:

@@ -15,9 +15,11 @@ from kiln.gui.widgets import (
     Folder,
     Fonts,
     Label,
+    RangeSlider,
     Slider,
     Toggle,
     Widget,
+    XYPad,
     chevron,
     ease,
     lerp,
@@ -297,6 +299,103 @@ class Gui:
         """
         param = Parameter(name, value, kind="color")
         self._add(ColorPicker(param, tip))
+        return param
+
+    def xy(
+        self,
+        name: str,
+        value: tuple[float, float] = (0.0, 0.0),
+        min: float = -1.0,
+        max: float = 1.0,
+        *,
+        tip: str | None = None,
+    ) -> Parameter:
+        """Adds an XY pad and returns its Parameter. Equivalent to ofxVec2Slider.
+
+        A square pad with a handle and a crosshair. Click to jump, drag to move,
+        hold Shift to drag a tenth as far, double-click to reset. The pad's top
+        left is (min, min) and its bottom right (max, max), so ``y`` grows
+        downward like window coordinates. The Parameter holds an (x, y) tuple of
+        floats, both clamped to [min, max]: ``x, y = pad`` unpacks it and
+        ``pad.value = (0.5, -0.5)`` sets it.
+
+        Args:
+            name: The name shown beside the pad.
+            value: The starting (x, y), also the default a double-click restores.
+            min: The smallest x and y.
+            max: The largest x and y.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the pad edits.
+
+        Raises:
+            ValueError: ``min`` is not less than ``max``, ``value`` is outside them,
+                or the panel already has a control at this path.
+            TypeError: ``value`` is not a pair of numbers.
+        """
+        param = Parameter(name, value, min, max, kind="xy")
+        if not param.min < param.max:
+            raise ValueError(f"xy {name!r}: min {min} must be less than max {max}")
+        self._add(XYPad(param, tip))
+        return param
+
+    def range(
+        self,
+        name: str,
+        value: tuple[float, float],
+        min: float,
+        max: float,
+        *,
+        format: str | None = None,
+        tip: str | None = None,
+    ) -> Parameter:
+        """Adds a range slider, two handles on one track, and returns its Parameter.
+
+        Equivalent to ofxFloatSlider twice over; oF has no range slider. A press
+        grabs the nearer handle, the handles never cross, Shift drags a tenth as
+        far and a double-click resets both. The Parameter holds a (low, high)
+        tuple of floats: ``lo, hi = cut`` unpacks it. Setting it with the low end
+        above the high one raises ValueError.
+
+        Args:
+            name: The name shown on the left.
+            value: The starting (low, high), also the default a double-click restores.
+            min: The value at the left end.
+            max: The value at the right end.
+            format: A ``str.format`` pattern for each end of the shown "low-high",
+                such as ``'{:.0f}Hz'``. None shows about three significant digits.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the slider edits.
+
+        Raises:
+            ValueError: ``min`` is not less than ``max``, ``value`` is outside them
+                or has its low end above its high end, ``format`` is not a
+                ``str.format`` pattern for one number, or the panel already has a
+                control at this path.
+            TypeError: ``value`` is not a pair of numbers.
+        """
+        param = Parameter(name, value, min, max, kind="range")
+        if not param.min < param.max:
+            raise ValueError(f"range {name!r}: min {min} must be less than max {max}")
+        if format is not None:
+            if not isinstance(format, str):
+                raise TypeError(f"range {name!r}: format must be a str, got {format!r}")
+            for sample in (*param.value, param.min, param.max):
+                try:
+                    format.format(sample)
+                except (
+                    ValueError,
+                    IndexError,
+                    KeyError,
+                    AttributeError,
+                    TypeError,
+                    OverflowError,
+                ) as error:
+                    raise ValueError(f"range {name!r}: bad format {format!r}: {error}") from error
+        self._add(RangeSlider(param, format, tip))
         return param
 
     @contextmanager

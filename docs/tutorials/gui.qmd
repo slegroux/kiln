@@ -534,6 +534,44 @@ show(Paint(), frames=12, size=(480, 300), pixel_ratio=2, events=events, with_gui
 The picker remembers the hue you chose even when you drag the colour to white or black,
 so you can come back to it. Pick a colour in the square and it keeps its hue and alpha.
 
+## XY pads and ranges
+
+Two controls for two numbers. `gui.xy(name, value=(0, 0), min=-1, max=1)` is a square
+pad: click to jump the handle there, drag to move it, hold Shift to drag a tenth as far,
+and double-click to put it back. It returns a `Parameter` holding an `(x, y)` tuple, so
+`x, y = pad` unpacks it. The pad's top left is `(min, min)` and its bottom right is
+`(max, max)`: `y` grows downward, like the window's.
+
+`gui.range(name, value, min, max)` is a slider with two handles, for a span: a low and a
+high end. A press grabs the nearer handle, and the handles never cross. It holds a
+`(low, high)` tuple. Setting it from code with the low end above the high end raises
+`ValueError`.
+
+```{python}
+import kiln
+
+class Aim(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Aim")
+        self.pos = self.gui.xy("position", (0.0, 0.0))
+        self.size = self.gui.range("size", (10.0, 30.0), 5.0, 60.0, format="{:.0f}")
+
+    def draw(self):
+        kiln.background(20)
+        x, y = self.pos
+        low, high = self.size
+        kiln.set_color(255, 122, 69, 90)
+        kiln.draw_circle(370 + x * 50, 150 + y * 50, high)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(370 + x * 50, 150 + y * 50, low)
+
+# Frame 2 drops the handle on the pad's upper right (the pad spans x 100..266, y 64..174);
+# frame 6 pulls the high end of the range out to about 48 (the range's row is at y 186).
+events = [(2, MousePress(x=230, y=90)), (3, MouseRelease()),
+          (6, MousePress(x=146, y=198)), (7, MouseMove(180, 198)), (8, MouseRelease())]
+show(Aim(), frames=14, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
 ## Coming next
 
 The panel will grow. Planned, not built yet, and with no dates: a colour picker,

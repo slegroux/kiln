@@ -480,6 +480,8 @@ differences below.
 | `ofxButton` | `kiln.Gui.button` | `button(name, on_click, *, tip=None)`; `on_click()` runs once, on release inside the button (ofxButton sets a bool you poll or listens to). Returns nothing. |
 | `ofxLabel` | `kiln.Gui.label` | `label(name, value="", *, tip=None)` returns a text `Parameter`; set its `value` (any value, shown as text) from the sketch, every frame if you like. |
 | `ofxColorSlider`, `ofxColorPicker` | `kiln.Gui.color` | `color(name, value, *, tip=None)` returns a colour `Parameter` holding a `kiln.Color`; the row opens an HSV square, a hue bar and an alpha bar. |
+| `ofxVec2Slider` (`ofxSlider<glm::vec2>`) | `kiln.Gui.xy` | `xy(name, value=(0.0, 0.0), min=-1.0, max=1.0, *, tip=None)` returns an `(x, y)` tuple `Parameter`; a square pad with a crosshair, where ofxVec2Slider is two bars. `y` grows downward. |
+| none (ofxGui has no range slider; ofxRangeSlider is a third-party addon) | `kiln.Gui.range` | `range(name, value, min, max, *, format=None, tip=None)` returns a `(low, high)` tuple `Parameter`; two handles, the nearer one grabs, they never cross. |
 | `ofxGuiGroup` | `kiln.Gui.folder` | `with gui.folder(name, collapsed=False, *, tip=None):` groups the controls made inside it under a caption that folds them, and folders nest. |
 | `ofxPanel` (several panels) | `kiln.Gui` | Make as many as you like; each takes the clicks and the hover where it is on top, and a click raises it. |
 | `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
@@ -495,7 +497,7 @@ differences below.
 | `ofParameter::getMin`, `ofParameter::getMax` | `kiln.Parameter.min`, `kiln.Parameter.max` | |
 | none | `kiln.Parameter.default` | The starting value. |
 | none | `kiln.Parameter.path` | The name with its folders, `"Flow/speed"`; unique in its `Gui` (a duplicate raises `ValueError`), so presets key by it. |
-| none | `kiln.Parameter.kind` | `"float"`, `"int"`, `"bool"`, `"str"` or `"color"`. |
+| none | `kiln.Parameter.kind` | `"float"`, `"int"`, `"bool"`, `"str"`, `"color"`, `"xy"` or `"range"`. |
 | `ofParameter::addListener` | `kiln.Parameter.on_change` | `on_change(fn)`: `fn(value)` runs after each change. |
 | none | `kiln.Parameter.reset` | Back to the default, as a double-click on its slider does. |
 
@@ -958,6 +960,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   HSV square, a hue bar and an alpha bar under it, and the panel grows. ofxColorPicker is a
   separate sub-panel of three sliders. *Why:* a square is how people choose a colour, and
   nothing floats off the panel. The value is a `kiln.Color` (0-255 channels, alpha last).
+- **XY pads hold a tuple and a range keeps its order.** `gui.xy` returns one `Parameter` with an
+  `(x, y)` value, where ofxVec2Slider is a `glm::vec2` of two bars; the pad's `y` grows downward
+  (window coordinates). A `gui.range` value is `(low, high)` and setting it with `low > high` raises
+  `ValueError` rather than swapping the ends quietly. *Why:* one control per value, and a mistake
+  that would otherwise be hidden is reported.
 - **Cursors and tooltips.** Over a control the cursor is a pointing hand (clickable) or a
   horizontal-resize arrow (slider); it changes only when the pointer enters or leaves a
   control, so a cursor your sketch sets is left alone. `tip="..."` on any control shows a
