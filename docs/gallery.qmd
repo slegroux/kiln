@@ -33,7 +33,8 @@ compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
 Kiln's examples live in `examples/`: a showcase of the whole API, two original scenes,
-a stress scene, and nine sketches that began as openFrameworks examples. Every one runs with
+a stress scene, nine sketches that began as openFrameworks examples, and nine remixes
+(on [their own page](remixes.qmd)). Every one runs with
 
 ```
 uv run python examples/<name>.py
@@ -170,6 +171,12 @@ Run it with `uv run python examples/pilgrim.py`. Source:
 Another example, [`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py),
 drives every part of Kiln as hard as it goes and times each layer. It belongs with the
 numbers, in the [Performance tutorial](tutorials/performance.qmd#a-stress-scene).
+
+## Remixes
+
+Nine well-loved examples from openFrameworks, p5.js and Generative Design, read again
+through the kiln: fire, clay, glaze, glass and ash, with one shared palette and a
+pyrometric heat ramp. They have [their own page](remixes.qmd), with a picture of each.
 
 ## openFrameworks ports
 

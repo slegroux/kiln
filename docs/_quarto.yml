@@ -66,6 +66,8 @@ website:
             href: tutorials/performance.qmd
       - text: Gallery
         href: gallery.qmd
+      - text: Remixes
+        href: remixes.qmd
       - text: Coming from oF
         href: of-to-kiln.qmd
       - text: Reference
