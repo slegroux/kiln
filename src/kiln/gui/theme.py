@@ -98,6 +98,32 @@ DOUBLE_CLICK = 0.3  # seconds between the clicks of a double-click
 DOUBLE_CLICK_SLOP = 4  # points the second click may land from the first
 FINE = 0.1  # how far a Shift drag moves, against a plain drag
 
+# --- choices and text fields --------------------------------------------------------------------
+FIELD_X = 74  # row edge to a choice's or text field's box (further right after a long name)
+FIELD_GAP = 12  # the least room between the name and the box
+FIELD_ALPHA = (14, 22)  # the box's fill, at rest and hovered
+FIELD_TEXT_X = 8  # the box's left edge to its text
+SEGMENTS_MAX = 4  # a choice with more options is always a dropdown
+SEGMENT_TEXT_PAD = 6  # the least room each side of a segment's text
+SEGMENT_INSET = 2  # the box to the sliding highlight
+SEGMENT_FILL = 235  # the highlight's accent alpha
+SEGMENT_INK = (150, 200, 250)  # option text alpha: at rest, hovered, chosen
+SEGMENT_SLIDE = 0.15  # seconds for the highlight to slide to a new option (frame clock)
+LIST_ITEM = 24  # a dropdown list's option row
+LIST_PAD = 4  # the list's edge to its options
+LIST_GAP = 4  # the box to the list
+LIST_RADIUS = 8
+LIST_FILL = (30, 30, 36, 255)  # opaque: nothing beneath shows through
+LIST_SHADOW = ((6, 5, 30), (2, 2, 50))  # (grow, drop, alpha), outermost first
+LIST_HOVER = 200  # the hovered option's accent alpha
+LIST_CHOSEN = (255, 255, 255, 14)  # the chosen option's fill, when not hovered
+LIST_INK = (200, 250)  # option text alpha: the others, the chosen one
+FIELD_FOCUS_ALPHA = 30  # a text field's fill while it is being edited
+FIELD_OUTLINE = 1.5  # ... and its accent outline
+CARET = (1.5, 5)  # the caret's width, and its inset from the row's top and bottom
+CARET_INK = (255, 255, 255, 230)
+CARET_BLINK = 0.5  # seconds the caret shows, then hides (frame clock)
+
 # --- draw-call budget ------------------------------------------------------------------------
 # Extra segments (draw calls) a panel may add to the frame, measured with every popup closed
 # (items 2, 7). An open popup or a showing tooltip, which are transient (a tooltip never shows

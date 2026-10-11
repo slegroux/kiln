@@ -247,6 +247,10 @@ class GlfwWindow:
 
     def _on_key(self, handle, key: int, scancode: int, action: int, mods: int) -> None:
         if action == glfw.REPEAT:
+            # Only a focused Gui field hears repeats (a held Backspace); the App never does.
+            code = self._key_for_glfw.get(key)
+            if code is not None:
+                self.gui_layer.repeat(KeyEvent(code, key, scancode, glfw_to_modifiers(mods)))
             return
         pressed = action == glfw.PRESS
         if pressed:
