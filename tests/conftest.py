@@ -37,11 +37,17 @@ def _sound_falls_silent():
     shared = sys.modules.get("kiln.sound._shared")
     if shared is None:
         return
+    engine = sys.modules.get("kiln.sound._engine")
+    running = engine is not None and engine.is_running()
+    if not running:
+        # The analysis ring's counter and the sample clock count the same frames, and a
+        # device test reads ring samples as clock samples. Some tests move the clock (or
+        # the counter) alone; put them back together so the next test starts level.
+        shared.block[shared.H_RING_POS] = shared.block[shared.H_FRAMES]
     voices = shared.block[shared.VOICE_OFF : shared.PARAM_OFF].reshape(-1, shared.VOICE_W)
     if not voices[:, shared.V_ACTIVE].any():
         return
-    engine = sys.modules.get("kiln.sound._engine")
-    if engine is not None and engine.is_running():
+    if running:
         return
     gc.collect()
     from kiln.sound.offline import render
