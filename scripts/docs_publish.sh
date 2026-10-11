@@ -75,12 +75,16 @@ while (( $# )); do
 done
 (( dry_run )) && [[ $mode != render ]] && usage
 
-# The stamp takes the time the render *started*, so a site-wide edit made while a
-# long render runs is still newer than the stamp next time.
+# The stamp takes the time the page render *started*, so a site-wide edit made while a
+# long render runs is still newer than the stamp next time. quartodoc runs first and
+# keeps the timestamps of files it rewrites unchanged; the start time is taken after it,
+# because it rewrites _sidebar.yml, a site-wide input, and would otherwise make every
+# later --render a full one.
 full_render() {
   local started
+  quartodoc_keep_unchanged
   started=$(mktemp)
-  (cd "$docs" && uv run quartodoc build && KILN_BACKGROUND=1 uv run quarto render)
+  (cd "$docs" && KILN_BACKGROUND=1 uv run quarto render)
   touch -r "$started" "$stamp"
   rm -f "$started"
   prune_orphans
