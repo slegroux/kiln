@@ -348,6 +348,12 @@ quartodoc:
         - Bitcrush
         - Instrument.fx
         - Instrument.pan
-        - Master
-        - master
         - Limiter
+        - kind: page
+          path: master-bus
+          summary:
+            name: kiln.master
+            desc: The master bus (one page, since `master` and `Master` would share a file name on macOS).
+          contents:
+            - Master
+            - master
