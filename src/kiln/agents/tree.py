@@ -52,6 +52,13 @@ _NO_CHILD = -1  # a composite's running child for an agent it is not RUNNING for
 _MAX_CHILDREN = 127  # running children are stored as int8
 
 
+def _indices(n: int) -> np.ndarray:
+    """All agent indices, read-only, so a root leaf cannot change the tree's copy."""
+    idx = np.arange(n)
+    idx.flags.writeable = False
+    return idx
+
+
 class Status(enum.IntEnum):
     """The result of ticking a node for one agent.
 
@@ -76,6 +83,7 @@ class _Leaf(_Node):
         halt: Callable[[Any, np.ndarray], None] | None,
         is_condition: bool,
         name: str | None = None,
+        kind: str | None = None,
     ):
         if not callable(fn):
             raise TypeError(f"a leaf needs a function, not {fn!r}")
@@ -84,6 +92,7 @@ class _Leaf(_Node):
         self.fn = fn
         self.halt = halt
         self.is_condition = is_condition
+        self.kind = kind  # the kind an is_kind condition tests, checked by Tree
         self.name = name or getattr(fn, "__name__", "leaf")
 
     def __repr__(self) -> str:
@@ -162,12 +171,28 @@ def leaf(
             arrived = np.linalg.norm(pop.pos[idx] - pop.home[idx], axis=1) < 1
             return np.where(arrived, agents.Status.SUCCESS, agents.Status.RUNNING)
 
-    Use it bare, or with a ``halt`` hook, ``@agents.leaf(halt=stop_motors)``. The hook
-    is called as ``halt(pop, idx)`` with the agents that were RUNNING this leaf when a
-    higher-priority branch took them away, so the leaf can undo what it started.
+    Use it bare, or with a ``halt`` hook. The hook is called as ``halt(pop, idx)`` with
+    the agents that were RUNNING this leaf when a higher-priority branch took them away,
+    so the leaf can undo what it started::
+
+        def stop_charging(pop, idx):
+            pop.charging[idx] = False
+
+        @agents.leaf(halt=stop_charging)
+        def charge(pop, idx):
+            pop.charging[idx] = True
+            pop.battery[idx] += 0.01
+            return np.where(pop.battery[idx] >= 1, agents.Status.SUCCESS, agents.Status.RUNNING)
+
+    The hook runs after the branch that took over has ticked those agents, so it should
+    reset the leaf's own bookkeeping (``pop.charging`` above), never fields that other
+    leaves write (such as ``pop.vel``): it would overwrite what the new branch just did.
+    A leaf placed at two positions in a tree can be called for an agent at one position
+    and halted for the same agent at the other within one tick.
 
     Args:
-        fn: The leaf function.
+        fn: The leaf function. It must return Status values (ints 0 to 2); a test that
+            returns booleans is a ``condition``.
         halt: Optional function called with the agents whose run of this leaf was cut off.
 
     Returns:
@@ -181,8 +206,9 @@ def leaf(
 def condition(fn: Callable[[Any, np.ndarray], Any]):
     """Makes a tree leaf from a test on many agents at once.
 
-    The function is called as ``fn(pop, idx)`` and returns one boolean per agent in
-    ``idx``: True gives SUCCESS and False gives FAILURE. A condition is never RUNNING::
+    The function is called as ``fn(pop, idx)`` and returns one boolean (or 0 or 1) per
+    agent in ``idx``: True gives SUCCESS and False gives FAILURE. A condition is never
+    RUNNING, and any other value raises ValueError at the tick::
 
         @agents.condition
         def battery_low(pop, idx):
@@ -209,19 +235,17 @@ def is_kind(name: str):
         )
 
     Args:
-        name: One of the population's kinds.
+        name: One of the population's kinds. ``Tree`` checks it against ``pop.kinds``
+            when it is built.
 
     Returns:
         A condition node.
     """
 
     def fn(pop, idx):
-        kinds = list(pop.kinds)
-        if name not in kinds:
-            raise ValueError(f"is_kind({name!r}): the population's kinds are {kinds}")
-        return pop.kind[idx] == kinds.index(name)
+        return pop.kind[idx] == list(pop.kinds).index(name)
 
-    return _Leaf(fn, None, is_condition=True, name=f"is_kind({name!r})")
+    return _Leaf(fn, None, is_condition=True, name=f"is_kind({name!r})", kind=name)
 
 
 class Tree:
@@ -231,6 +255,13 @@ class Tree:
     it), so agents in different branches, or at different steps of the same
     ``Sequence``, tick together. The same nodes may appear more than once in a tree, and
     in several trees.
+
+    Agents removed through ``remap`` are dropped without calling any ``halt`` hook, so a
+    leaf that holds per-agent resources must release them when its agents die.
+
+    If a leaf raises during ``tick``, the tick stops part-way and the tree's per-agent
+    state (running children and ``counts``) is undefined: build a new ``Tree`` before
+    ticking again.
 
     Args:
         pop: The agents. The tree reads ``len(pop)`` for their number and hands ``pop``
@@ -243,6 +274,7 @@ class Tree:
 
     Raises:
         TypeError: If ``root`` is not a tree node.
+        ValueError: If an ``is_kind`` names a kind the population does not have.
     """
 
     def __init__(self, pop, root: _Node):
@@ -261,7 +293,7 @@ class Tree:
         self._compile(root, 0)
         self._n = len(pop)
         self._cur = np.full((len(self._kind), self._n), _NO_CHILD, np.int8)
-        self._all = np.arange(self._n)
+        self._all = _indices(self._n)
         self._counts = np.zeros((len(self._kind), 3), np.int64)
 
     def _compile(self, node: _Node, depth: int) -> int:
@@ -273,6 +305,11 @@ class Tree:
             self._memory.append(False)
             self._children.append(())
             self._leaf.append(node)
+            if node.kind is not None and node.kind not in list(self.pop.kinds):
+                raise ValueError(
+                    f"{node.name}: {node.kind!r} is not one of the population's kinds "
+                    f"{list(self.pop.kinds)}"
+                )
             return k
         self._kind.append(node._kind)
         self._memory.append(node.memory)
@@ -310,7 +347,7 @@ class Tree:
         Raises:
             RuntimeError: If ``len(pop)`` changed without ``remap`` or ``grow``.
             ValueError: If a leaf returns the wrong number of statuses or a value that
-                is not a ``Status``.
+                is not a ``Status``, or a condition returns anything but booleans.
         """
         if len(self.pop) != self._n:
             raise RuntimeError(
@@ -339,7 +376,7 @@ class Tree:
             raise ValueError(f"keep must be a boolean mask of shape ({self._n},)")
         self._cur = np.ascontiguousarray(self._cur[:, keep])
         self._n = self._cur.shape[1]
-        self._all = np.arange(self._n)
+        self._all = _indices(self._n)
 
     def grow(self, k: int) -> None:
         """Adds ``k`` agents at the end, starting the tree afresh.
@@ -355,7 +392,7 @@ class Tree:
         fresh = np.full((len(self._kind), k), _NO_CHILD, np.int8)
         self._cur = np.concatenate([self._cur, fresh], axis=1)
         self._n += k
-        self._all = np.arange(self._n)
+        self._all = _indices(self._n)
 
     def _tick(self, k: int, idx: np.ndarray) -> np.ndarray:
         """Ticks node ``k`` for the agents ``idx`` and returns their statuses."""
@@ -376,9 +413,19 @@ class Tree:
                 "return one status per agent in idx"
             )
         if node.is_condition:
-            return out.astype(bool, copy=False).astype(np.int8)
-        if out.dtype.kind not in "iub" or out.min() < Status.FAILURE or out.max() > Status.RUNNING:
-            raise ValueError(f"leaf {node.name} returned values that are not Status members")
+            if out.dtype.kind != "b" and (
+                out.dtype.kind not in "iu" or out.min() < 0 or out.max() > 1
+            ):
+                raise ValueError(
+                    f"condition {node.name} must return booleans (or 0 and 1), not {out.dtype} "
+                    "values; a condition is never RUNNING"
+                )
+            return out.astype(np.int8)
+        if out.dtype.kind not in "iu" or out.min() < Status.FAILURE or out.max() > Status.RUNNING:
+            hint = "; for a test, use @agents.condition" if out.dtype.kind == "b" else ""
+            raise ValueError(
+                f"leaf {node.name} must return Status values (0, 1 or 2), not {out.dtype}{hint}"
+            )
         return out.astype(np.int8, copy=False)
 
     def _tick_composite(self, k: int, idx: np.ndarray) -> np.ndarray:

@@ -238,8 +238,13 @@ def test_is_kind_compares_the_kind_column_with_the_kinds():
     tree = agents.Tree(pop, agents.is_kind("predator"))
     assert tree.tick().tolist() == [F, S, S, F]
     assert tree.nodes == ((0, "is_kind('predator')"),)
-    with pytest.raises(ValueError, match="kinds"):
-        agents.Tree(pop, agents.is_kind("plant")).tick()
+
+
+def test_an_unknown_kind_raises_when_the_tree_is_built():
+    pop = Pop(2, kind=np.array([0, 0]), kinds=("prey", "predator"))
+    unreachable = Selector(act("a", S), agents.is_kind("plant"))
+    with pytest.raises(ValueError, match="plant.*kinds"):
+        agents.Tree(pop, unreachable)
 
 
 def test_a_leaf_may_return_one_status_for_all_its_agents():
@@ -251,10 +256,53 @@ def test_a_leaf_must_return_one_status_per_agent():
     pop = Pop(3)
     with pytest.raises(ValueError, match="one status per agent"):
         agents.Tree(pop, agents.leaf(lambda pop, idx: np.zeros(2, int))).tick()
-    with pytest.raises(ValueError, match="not Status"):
+    with pytest.raises(ValueError, match="must return Status values"):
         agents.Tree(pop, agents.leaf(lambda pop, idx: np.full(len(idx), 3))).tick()
-    with pytest.raises(ValueError, match="not Status"):
+    with pytest.raises(ValueError, match="must return Status values"):
         agents.Tree(pop, agents.leaf(lambda pop, idx: np.full(len(idx), 0.5))).tick()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [np.array([True, False, True]), np.array([1, 0, 1]), np.array([1, 0, 1], np.uint8), True],
+)
+def test_a_condition_accepts_booleans_or_zeros_and_ones(value):
+    tree = agents.Tree(Pop(3), agents.condition(lambda pop, idx: value))
+    assert tree.tick().tolist() == np.broadcast_to(np.asarray(value, int), (3,)).tolist()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, np.array([0.5, 0.0, 1.0]), np.array([1, 0, 2]), Status.RUNNING, np.array([0, -1, 1])],
+)
+def test_a_condition_rejects_anything_but_booleans(value):
+    tree = agents.Tree(Pop(3), agents.condition(lambda pop, idx: value))
+    with pytest.raises(ValueError, match="condition .* booleans"):
+        tree.tick()
+
+
+def test_a_plain_leaf_rejects_booleans_and_points_to_condition():
+    tree = agents.Tree(Pop(3), agents.leaf(lambda pop, idx: np.ones(len(idx), bool)))
+    with pytest.raises(ValueError, match="@agents.condition"):
+        tree.tick()
+
+
+def test_a_root_leaf_cannot_change_the_trees_indices():
+    def scribble(pop, idx):
+        idx[0] = 2
+        return S
+
+    tree = agents.Tree(Pop(3), agents.leaf(scribble))
+    with pytest.raises(ValueError, match="read-only"):
+        tree.tick()
+    tree.remap(np.array([True, True, False]))
+    tree.pop.n = 2
+    with pytest.raises(ValueError, match="read-only"):
+        tree.tick()
+    tree.grow(1)
+    tree.pop.n = 3
+    with pytest.raises(ValueError, match="read-only"):
+        tree.tick()
 
 
 def test_nodes_must_be_tree_nodes():
