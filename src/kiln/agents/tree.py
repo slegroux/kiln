@@ -36,7 +36,12 @@ Where Kiln deliberately differs from py_trees:
   and a leaf knows it finished from the status it just returned.
 * There is no INVALID status and no ``initialise`` hook: Kiln keeps only what changes the
   next tick, which is each composite's running child per agent.
-* ``Tree.remap`` drops the agents that died without halting them; their arrays are gone.
+* Agents removed by ``Population.kill`` are dropped without halting them; their arrays
+  are gone.
+
+A tree follows its population's stable ids (``pop.id``): at each tick it compares them
+with the ids it saw last, keeps the survivors' state in their new places and starts
+newcomers from scratch, so ``kill`` and ``spawn`` need no call into the tree.
 """
 
 from __future__ import annotations
@@ -256,16 +261,20 @@ class Tree:
     ``Sequence``, tick together. The same nodes may appear more than once in a tree, and
     in several trees.
 
-    Agents removed through ``remap`` are dropped without calling any ``halt`` hook, so a
-    leaf that holds per-agent resources must release them when its agents die.
+    The tree follows the population's stable ids (``pop.id``) from tick to tick: agents
+    killed since the last tick are dropped, the survivors keep their state although their
+    indices moved, and spawned agents start at the top of the tree. Killed agents get no
+    ``halt`` hook call, so a leaf that holds per-agent resources must release them when
+    its agents die.
 
     If a leaf raises during ``tick``, the tick stops part-way and the tree's per-agent
     state (running children and ``counts``) is undefined: build a new ``Tree`` before
     ticking again.
 
     Args:
-        pop: The agents. The tree reads ``len(pop)`` for their number and hands ``pop``
-            to every leaf.
+        pop: The agents, an ``agents.Population``. The tree reads ``len(pop)`` and
+            ``pop.id`` and hands ``pop`` to every leaf. Any object with ``len()`` will do
+            for a population that never changes size.
         root: The root node.
 
     Attributes:
@@ -295,6 +304,10 @@ class Tree:
         self._cur = np.full((len(self._kind), self._n), _NO_CHILD, np.int8)
         self._all = _indices(self._n)
         self._counts = np.zeros((len(self._kind), 3), np.int64)
+        # The population's ids as last seen: the array itself, for a quick identity check
+        # (Population replaces its read-only id array whenever it changes), and a copy.
+        self._seen = getattr(pop, "id", None)
+        self._ids = None if self._seen is None else np.array(self._seen)
 
     def _compile(self, node: _Node, depth: int) -> int:
         """Numbers the nodes in pre-order and returns this node's number."""
@@ -345,50 +358,52 @@ class Tree:
             The root's status per agent, an int8 array of ``len(pop)`` (``Status`` values).
 
         Raises:
-            RuntimeError: If ``len(pop)`` changed without ``remap`` or ``grow``.
+            RuntimeError: If a population without ids (``pop.id``) changed size, or a
+                population reordered its agents.
             ValueError: If a leaf returns the wrong number of statuses or a value that
                 is not a ``Status``, or a condition returns anything but booleans.
         """
-        if len(self.pop) != self._n:
+        if self._ids is not None:
+            ids = self.pop.id
+            if ids is not self._seen:
+                self._follow(ids)
+        elif len(self.pop) != self._n:
             raise RuntimeError(
-                f"the population has {len(self.pop)} agents but the tree has {self._n}: "
-                "call tree.remap(keep) after removing agents and tree.grow(k) after adding them"
+                f"the population has {len(self.pop)} agents but the tree has {self._n}: a "
+                "population can change size under a tree only if it has stable ids, as "
+                "agents.Population does"
             )
         self._counts[:] = 0
         if self._n == 0:
             return np.empty(0, np.int8)
         return self._tick(0, self._all)
 
-    def remap(self, keep: np.ndarray) -> None:
-        """Keeps the tree state of the surviving agents, after agents were removed.
+    def _follow(self, ids: np.ndarray) -> None:
+        """Catches up with the population's ids: drops the dead, starts the newcomers."""
+        ids = np.asarray(ids)
+        if not np.array_equal(ids, self._ids):
+            keep = np.isin(self._ids, ids)
+            survivors = self._ids[keep]
+            if not np.array_equal(ids[: len(survivors)], survivors):
+                raise RuntimeError(
+                    "the population's agents changed order; a tree follows agents through "
+                    "kill (which keeps the survivors in order) and spawn (which appends)"
+                )
+            if len(survivors) < self._n:
+                self._remap(keep)
+            if len(ids) > self._n:
+                self._grow(len(ids) - self._n)
+            self._ids = ids.copy()
+        self._seen = self.pop.id
 
-        Call it when the population drops agents and closes the gaps, keeping the
-        survivors in order. Removed agents are not halted.
-
-        Args:
-            keep: A boolean mask over the agents before removal, True for survivors.
-
-        Raises:
-            ValueError: If ``keep`` is not a boolean mask of the old number of agents.
-        """
-        keep = np.asarray(keep)
-        if keep.dtype != bool or keep.shape != (self._n,):
-            raise ValueError(f"keep must be a boolean mask of shape ({self._n},)")
+    def _remap(self, keep: np.ndarray) -> None:
+        """Keeps the state of the agents where ``keep`` is True, closing the gaps."""
         self._cur = np.ascontiguousarray(self._cur[:, keep])
         self._n = self._cur.shape[1]
         self._all = _indices(self._n)
 
-    def grow(self, k: int) -> None:
-        """Adds ``k`` agents at the end, starting the tree afresh.
-
-        Args:
-            k: How many agents were appended to the population.
-
-        Raises:
-            ValueError: If ``k`` is negative.
-        """
-        if k < 0:
-            raise ValueError("grow(k) needs k >= 0")
+    def _grow(self, k: int) -> None:
+        """Adds ``k`` agents at the end, each starting at the top of the tree."""
         fresh = np.full((len(self._kind), k), _NO_CHILD, np.int8)
         self._cur = np.concatenate([self._cur, fresh], axis=1)
         self._n += k

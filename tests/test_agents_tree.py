@@ -292,15 +292,14 @@ def test_a_root_leaf_cannot_change_the_trees_indices():
         idx[0] = 2
         return S
 
-    tree = agents.Tree(Pop(3), agents.leaf(scribble))
+    pop = agents.Population(3)
+    tree = agents.Tree(pop, agents.leaf(scribble))
     with pytest.raises(ValueError, match="read-only"):
         tree.tick()
-    tree.remap(np.array([True, True, False]))
-    tree.pop.n = 2
+    pop.kill([2])
     with pytest.raises(ValueError, match="read-only"):
         tree.tick()
-    tree.grow(1)
-    tree.pop.n = 3
+    pop.spawn(1)
     with pytest.raises(ValueError, match="read-only"):
         tree.tick()
 
@@ -340,18 +339,12 @@ def test_a_node_may_appear_twice_with_separate_state():
     assert names(pop.calls) == ["go", "work"]
 
 
-def test_a_changed_population_size_needs_remap_or_grow():
+def test_a_population_without_ids_must_keep_its_size():
     pop = Pop(3)
     tree = agents.Tree(pop, act("a", S))
     pop.n = 2
-    with pytest.raises(RuntimeError, match="remap"):
+    with pytest.raises(RuntimeError, match="agents.Population"):
         tree.tick()
-    with pytest.raises(ValueError, match="mask"):
-        tree.remap(np.array([0, 1, 2]))
-    tree.remap(np.array([True, False, True]))
-    assert tree.tick().tolist() == [S, S]
-    with pytest.raises(ValueError):
-        tree.grow(-1)
 
 
 # Random trees, scripted leaves, and py_trees as the reference.
@@ -390,6 +383,16 @@ class Agents(Pop):
 
     def __len__(self):
         return len(self.uid)
+
+
+def population(script, uids, t=0):
+    """A real ``agents.Population`` that the ``kiln_tree`` leaves can run, like ``Agents``.
+
+    Its ``uid`` field is each agent's column of the script, carried through kill and spawn.
+    """
+    pop = agents.Population(len(uids), uid=np.asarray(uids))
+    pop.script, pop.t, pop.log = script, t, []
+    return pop
 
 
 def kiln_tree(spec):
@@ -502,7 +505,7 @@ def run_ticks(tree, pop, ticks):
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_remap_after_killing_half_matches_a_population_of_the_survivors(seed):
+def test_killing_half_matches_a_population_of_the_survivors(seed):
     rng = np.random.default_rng(1000 + seed)
     n, kill_at = 40, 9
     conditions = []
@@ -510,11 +513,10 @@ def test_remap_after_killing_half_matches_a_population_of_the_survivors(seed):
     script = random_scripts(rng, conditions, n)
     keep = rng.random(n) < 0.5
 
-    pop = Agents(script, np.arange(n))
+    pop = population(script, np.arange(n))
     tree = agents.Tree(pop, kiln_tree(spec))
     before = run_ticks(tree, pop, range(kill_at))
-    pop.uid = pop.uid[keep]
-    tree.remap(keep)
+    pop.kill(~keep)  # the tree sees it at its next tick
     after = run_ticks(tree, pop, range(kill_at, TICKS))
 
     survivors = Agents(script, np.flatnonzero(keep))
@@ -526,9 +528,9 @@ def test_remap_after_killing_half_matches_a_population_of_the_survivors(seed):
     assert by_agent_tick(e for e in pop.log if e[1] in kept) == by_agent_tick(survivors.log)
 
 
-def test_remap_carries_running_state():
-    # Over the seeds above, some survivors are mid-run when half the agents die; if remap
-    # mixed agents up, the survivors' resumed children would differ from the fresh run.
+def test_killing_half_cuts_into_running_agents():
+    # Over the seeds above, some survivors are mid-run when half the agents die; if the
+    # tree mixed agents up, the survivors' resumed children would differ from the fresh run.
     running = 0
     for seed in range(40):
         rng = np.random.default_rng(1000 + seed)
@@ -544,18 +546,17 @@ def test_remap_carries_running_state():
 
 
 @pytest.mark.parametrize("seed", range(40))
-def test_grow_starts_new_agents_fresh(seed):
+def test_spawned_agents_start_fresh(seed):
     rng = np.random.default_rng(2000 + seed)
     n, k, grow_at = 20, 15, 7
     conditions = []
     spec = random_spec(rng, conditions)
     script = random_scripts(rng, conditions, n + k)
 
-    pop = Agents(script, np.arange(n))
+    pop = population(script, np.arange(n))
     tree = agents.Tree(pop, kiln_tree(spec))
     before = run_ticks(tree, pop, range(grow_at))
-    pop.uid = np.arange(n + k)
-    tree.grow(k)
+    pop.spawn(k, uid=np.arange(n, n + k))
     after = run_ticks(tree, pop, range(grow_at, TICKS))
 
     old = Agents(script, np.arange(n))
@@ -565,3 +566,39 @@ def test_grow_starts_new_agents_fresh(seed):
     np.testing.assert_array_equal(before, expected_old[:grow_at])
     np.testing.assert_array_equal(after[:, :n], expected_old[grow_at:])
     np.testing.assert_array_equal(after[:, n:], expected_new)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_a_kill_and_a_spawn_in_one_step_keep_every_agent_its_own_state(seed):
+    # Killing one agent and spawning one leaves len(pop) unchanged. The tree must still
+    # follow the ids: survivors keep their running children, though they moved down one
+    # index, and the newcomer starts fresh instead of inheriting a dead agent's state.
+    rng = np.random.default_rng(3000 + seed)
+    n, at = 12, 9
+    conditions = []
+    spec = random_spec(rng, conditions)
+    script = random_scripts(rng, conditions, n + 1)
+
+    pop = population(script, np.arange(n))
+    tree = agents.Tree(pop, kiln_tree(spec))
+    before = run_ticks(tree, pop, range(at))
+    running = np.flatnonzero(before[-1] == R)
+    victim = int(running[0]) if running.size else 0  # a running agent, if any
+    pop.kill([victim])
+    pop.spawn(1, uid=n)
+    assert len(pop) == n
+    pop.log = []
+    after = run_ticks(tree, pop, range(at, TICKS))
+
+    survivors = np.delete(np.arange(n), victim)
+    old = population(script, np.arange(n))
+    expected_old = run_ticks(agents.Tree(old, kiln_tree(spec)), old, range(TICKS))
+    new = population(script, [n], t=at)
+    expected_new = run_ticks(agents.Tree(new, kiln_tree(spec)), new, range(at, TICKS))
+    np.testing.assert_array_equal(after[:, : n - 1], expected_old[at:, survivors])
+    np.testing.assert_array_equal(after[:, n - 1], expected_new[:, 0])
+    kept = set(survivors.tolist())
+    assert by_agent_tick(e for e in pop.log if e[1] in kept) == by_agent_tick(
+        e for e in old.log if e[1] in kept and e[0] >= at
+    )
+    assert by_agent_tick(e for e in pop.log if e[1] == n) == by_agent_tick(new.log)
