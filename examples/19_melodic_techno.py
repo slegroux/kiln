@@ -8,9 +8,9 @@ opens over the whole track; dark pads on Am, F, C and G; noise risers. The secti
 
 Everything that plays on the grid is in the `kiln.Sequencer`: each part gets one long
 line of steps, the whole track, built section by section, so the arrangement is just
-the patterns. The slow moves (the arpeggio's filter, the risers) are `ramp`s, and the
-pad chords are played by `Track.conduct`, called once per frame, which reads
-where the music is from the sequencer's clock.
+the patterns. The pads get one long line of `chords`, and the slow moves (the
+arpeggio's filter, the risers, the levels of each section) are `ramp`s placed on their
+bars with `at_bar`, so every change lands on its sample.
 
 Every frame the sketch draws:
 
@@ -46,9 +46,10 @@ SR = 48000
 STEPS_PER_BAR = 16
 STEP_S = 60.0 / BPM / 4  # a 16th note: 123 ms
 TAIL_S = 1.5  # after the last bar, the reverb and delay ring out
-# The master limiter's ceiling, set where the kicks reach it: each kick turns the whole
-# mix down a few dB and it comes straight back (release 0.1 s), the pump of the genre.
-CEILING_DB = -14.5
+# The mix is raised this much into the master limiter (at its -1 dBFS ceiling), so the
+# kicks reach it: each one turns the whole mix down a few dB and it comes straight back
+# (release 0.1 s), the pump of the genre.
+GAIN_DB = 13.5
 
 # The track: (section, bars). 32 bars at 122 BPM is 62.9 s.
 ARRANGEMENT = [("intro", 4), ("build", 8), ("breakdown", 4), ("drop", 12), ("outro", 4)]
@@ -63,7 +64,8 @@ CHORDS = [
     ("G", 31, [55, 59, 62, 67], [55, 59, 62, 65]),  # G1 | G3 B3 D4 G4 | G3 B3 D4 F4
 ]
 # The arpeggio cycles six chord tones against a 16-step bar, so it lands differently on
-# every beat (the hypnotic part); steps 6 and 14 of each bar jump an octave.
+# every beat (the hypnotic part); the 7th and 15th 16ths of each bar (indices 6 and 14)
+# jump an octave.
 ARP_FIGURE = [0, 2, 3, 1, 3, 2]
 ARP_JUMPS = (6, 14)
 
@@ -72,7 +74,8 @@ OFF = "..x...x...x...x."
 REST = "." * STEPS_PER_BAR
 
 # Slow moves, per section: (part, control, start, end, first bar, bars), bars counted
-# from the section's start. The arpeggio's filter opens across build, breakdown and drop.
+# from the section's start; bars None holds a level to the section's end. The
+# arpeggio's filter opens across build, breakdown and drop.
 AUTOMATION = {
     "build": [
         ("arp", "cutoff", 250.0, 1100.0, 0, 8),
@@ -81,15 +84,15 @@ AUTOMATION = {
     ],
     "breakdown": [
         ("arp", "cutoff", 1100.0, 2400.0, 0, 4),
-        ("arp", "volume", 0.7, 0.7, 0, 1 / 64),  # the breakdown: everything a step back
-        ("pad", "volume", 0.17, 0.17, 0, 1 / 64),
+        ("arp", "volume", 0.7, 0.7, 0, None),  # the breakdown: everything a step back
+        ("pad", "volume", 0.17, 0.17, 0, None),
         ("riser", "cutoff", 300.0, 9000.0, 2, 2),
         ("riser", "volume", 0.0, 0.28, 2, 2),
     ],
     "drop": [
         ("arp", "cutoff", 2400.0, 4200.0, 0, 12),
-        ("arp", "volume", 0.9, 0.9, 0, 1 / 64),
-        ("pad", "volume", 0.16, 0.16, 0, 1 / 64),
+        ("arp", "volume", 0.9, 0.9, 0, None),
+        ("pad", "volume", 0.16, 0.16, 0, None),
     ],
     "outro": [("arp", "cutoff", 4200.0, 300.0, 0, 2)],
 }
@@ -136,8 +139,9 @@ def make_instruments() -> dict:
     arp.volume = 0.9
 
     # Dark pads: four voices, sevenths kept above the bass's octaves, slow in and slow
-    # out, a slow wobble in the filter, a plate. They sit under the arpeggio.
-    pad = kiln.Synth(polyphony=4)
+    # out, a slow wobble in the filter, a plate. They sit under the arpeggio. Eight
+    # voices: a chord's release rings on while the next one starts.
+    pad = kiln.Synth(polyphony=8)
     pad.osc1_wave, pad.osc2_wave, pad.detune = "saw", "saw", 9.0
     pad.filter_type, pad.cutoff, pad.resonance = "ladder", 700.0, 0.2
     pad.lfo_rate, pad.lfo_to_cutoff = 0.15, 0.4
@@ -218,8 +222,18 @@ def pad_plays(section: str, bar: int) -> bool:
     return section in ("breakdown", "drop") or section == "outro" and bar < 2
 
 
+def pad_bar(section: str, bar: int) -> list:
+    """One bar of the pad's chords: a chord every two bars, held ("-") through them."""
+    if not pad_plays(section, bar):
+        return [None] * STEPS_PER_BAR
+    hold = ["-"] * (STEPS_PER_BAR - 1)
+    return [CHORDS[bar // 2 % len(CHORDS)][3]] + hold if bar % 2 == 0 else ["-"] + hold
+
+
 class Track:
-    """The song: its instruments, a Sequencer holding every part, and a conductor.
+    """The song: its instruments and a Sequencer holding every part and every move.
+
+    Creating it raises ``kiln.master.gain`` to ``GAIN_DB``; ``close()`` gives it back.
 
     Args:
         arrangement: The sections to play, as (name, bars).
@@ -235,8 +249,8 @@ class Track:
         self.bars = sum(bars for _, bars in self.arrangement)
         self.beats = 4 * self.bars
         self.instruments = make_instruments()
-        self.ceiling = kiln.master.limiter.ceiling  # given back by close()
-        kiln.master.limiter.ceiling = CEILING_DB
+        self.gain = kiln.master.gain  # given back by close()
+        kiln.master.gain = GAIN_DB
         self.seq = kiln.Sequencer(bpm=BPM)
         self.sections = []  # (name, first bar, bars)
         lines = {part: [] for part in PARTS}
@@ -249,43 +263,34 @@ class Track:
                     lines[part].append(drum_bar(part, name, bar))
                 for part in ("bass", "arp", "riser"):
                     lines[part].extend(synth_bar(part, name, bar, step))
+                lines["pad"].extend(pad_bar(name, bar))
             first += bars
+        silent = [None] * (self.bars * STEPS_PER_BAR)
         for part in ("kick", "hat", "open_hat", "clap", "ride"):
             lines[part] = "".join(lines[part]) if part in self.parts else ""
             self.seq.pattern(self.instruments[part], lines[part])
         for part in ("bass", "arp", "riser"):
             if part not in self.parts:
-                lines[part] = [None] * (self.bars * STEPS_PER_BAR)
+                lines[part] = silent
             self.seq.notes(self.instruments[part], lines[part])
+        if "pad" not in self.parts:
+            lines["pad"] = silent
+        # Held to the next chord's first sample (gate 1): the release rings over it.
+        self.seq.chords(self.instruments["pad"], lines["pad"], gate=1.0)
         self.lines = lines  # what each part plays on every step, for the visuals
-        self.cues = self._cues()
-        self.next_cue = 0
-        self.last_beat = 0.0
-        self.chord = None  # the pad chord sounding, as its name
+        self.passes = 0  # times through the arrangement whose moves are scheduled
 
-    def _cues(self) -> list:
-        """What the conductor does, and when: (beat, kind, args), in order.
-
-        A ramp is handed to the sequencer an 8th note before its bar (bar 0's before
-        ``start``), and starts on the next bar line; a pad chord is played on its bar.
-        """
-        cues = []
+    def _schedule(self) -> None:
+        """Places the next time through's moves on their bars (``ramp`` with ``at_bar``)."""
+        offset = self.passes * self.bars
         for name, first, bars in self.sections:
             for part, control, start, end, at, length in AUTOMATION.get(name, []):
                 if part in self.parts:
-                    beat = max(4 * (first + at) - 0.5, 0.0)  # bar 0's go before start()
-                    cues.append((beat, "ramp", (part, control, start, end, length)))
-            for bar in range(bars):
-                if "pad" not in self.parts:
-                    break
-                if pad_plays(name, bar) and bar % 2 == 0:
-                    chord = CHORDS[bar // 2 % len(CHORDS)]
-                    cues.append((4.0 * (first + bar), "chord", chord))
-                elif not pad_plays(name, bar) and (bar > 0 or first > 0):
-                    previous = self._section_at(first + bar - 1)
-                    if pad_plays(previous[0], first + bar - 1 - previous[1]):
-                        cues.append((4.0 * (first + bar), "release", None))
-        return sorted(cues, key=lambda cue: cue[0])
+                    length = bars - at if length is None else length
+                    instrument = self.instruments[part]
+                    at_bar = offset + first + at
+                    self.seq.ramp(instrument, control, start, end, bars=length, at_bar=at_bar)
+        self.passes += 1
 
     def _section_at(self, bar: int):
         for name, first, bars in self.sections:
@@ -294,24 +299,27 @@ class Track:
         return self.sections[-1]
 
     def start(self) -> None:
-        """Starts the track from the top: the cues due at bar 0 go first."""
-        self.next_cue = 0
-        self.last_beat = 0.0
-        self.chord = None
-        while self.next_cue < len(self.cues) and self.cues[self.next_cue][0] == 0.0:
-            self._do(self.cues[self.next_cue])  # before start(): it begins on bar 0
-            self.next_cue += 1
+        """Starts the track from the top."""
+        self.passes = 0
+        self._schedule()
         self.seq.start()
+
+    def update(self) -> None:
+        """Live and looping: schedules the moves of the next time through, a pass ahead.
+
+        Call it once per frame; it does something once per time through.
+        """
+        if self.loop and self.seq.playing and self.seq.bar >= (self.passes - 1) * self.bars:
+            self._schedule()
 
     def stop(self) -> None:
         self.seq.stop()
-        self.instruments["pad"].note_off()
         self.instruments["riser"].note_off()
 
     def close(self) -> None:
-        """Stops the track and gives the master limiter its ceiling back."""
+        """Stops the track and gives the master its gain back."""
         self.stop()
-        kiln.master.limiter.ceiling = self.ceiling
+        kiln.master.gain = self.gain
 
     @property
     def beat(self) -> float:
@@ -324,35 +332,14 @@ class Track:
         name, first, _ = self._section_at(bar)
         return name, bar - first
 
-    def conduct(self) -> None:
-        """Plays the cues that are due. Call it once per frame (or per rendered chunk)."""
-        beat = self.beat
-        if beat < self.last_beat:  # looped back to the top
-            self.next_cue = 0
-        self.last_beat = beat
-        while self.next_cue < len(self.cues) and self.cues[self.next_cue][0] <= beat:
-            self._do(self.cues[self.next_cue])
-            self.next_cue += 1
-
-    def _do(self, cue) -> None:
-        _, kind, args = cue
-        pad = self.instruments["pad"]
-        if kind == "ramp":
-            part, control, start, end, bars = args
-            self.seq.ramp(self.instruments[part], control, start, end, bars=bars)
-        elif kind == "chord":
-            name, _, _, voicing = args
-            pad.note_off()
-            for note in voicing:
-                pad.note_on(440.0 * 2.0 ** ((note - 69) / 12), 0.8)
-            self.chord = name
-        else:
-            pad.note_off()
-            self.chord = None
+    def chord(self) -> str | None:
+        """The name of the pad chord being heard, or None."""
+        name, bar = self.section()
+        return CHORDS[bar // 2 % len(CHORDS)][0] if pad_plays(name, bar) else None
 
 
 def render_track(arrangement=ARRANGEMENT, parts=PARTS, tail: float = TAIL_S) -> np.ndarray:
-    """Renders the track offline, once through, frame by frame as a sketch would play it.
+    """Renders the track offline, once through.
 
     Returns:
         A ``(frames, 2)`` float32 array at 48 kHz: the arrangement plus ``tail`` seconds.
@@ -367,29 +354,14 @@ def render_track(arrangement=ARRANGEMENT, parts=PARTS, tail: float = TAIL_S) -> 
     # before the first step of a second time round is.
     stop_at = int(end - 8000)
     total = int(round(end + tail * SR))
-    frame = SR // 60
-    out, done = [], 0
-    track.start()
-    while done < total:
-        n = min(frame, (stop_at if done < stop_at else total) - done)
-        out.append(render(n / SR))
-        done += n
-        if done == stop_at:
-            track.stop()
-        track.conduct()
-    track.close()
-    audio = np.concatenate(out)
-    del track
+    try:
+        track.start()
+        music = render(stop_at / SR)
+        track.stop()
+        audio = np.concatenate([music, render((total - stop_at) / SR)])
+    finally:
+        track.close()
     return audio
-
-
-def mastered(audio: np.ndarray, peak_db: float = -1.0) -> np.ndarray:
-    """The track made loud for a file: raised so its loudest sample is at ``peak_db`` dBFS.
-
-    Live, the limiter holds the mix at ``CEILING_DB`` (-14.5 dBFS), where the kicks pump
-    it; a file gets the rest of the way to full scale as one fixed gain.
-    """
-    return audio * (10.0 ** (peak_db / 20.0) / float(np.abs(audio).max()))
 
 
 def save_audio(path: str, audio: np.ndarray, kbps: int = 128) -> None:
@@ -442,8 +414,11 @@ class MelodicTechno(kiln.App):
         self.track.start()
 
     def update(self):
-        self.track.conduct()
+        self.track.update()
         self.bands = kiln.get_spectrum(N_BANDS)
+
+    def exit(self):
+        self.track.close()  # the master gain goes back to what it was
 
     def key_pressed(self, key):
         if key == ord(" "):
@@ -473,7 +448,7 @@ class MelodicTechno(kiln.App):
         self.draw_arp(cx, cy, size * 0.33, step)
         self.draw_core(cx, cy, size * 0.12, pulse, section)
         self.draw_timeline(width, height)
-        name = track.chord or "-"
+        name = track.chord() or "-"
         kiln.draw_bitmap_string_highlight(
             f"melodic techno   122 BPM   A minor\n"
             f"{section:9s}  bar {int(beat // 4) + 1:2d}/{track.bars}  beat {int(beat) % 4 + 1}"
@@ -538,28 +513,31 @@ class MelodicTechno(kiln.App):
         kiln.draw_circle(cx, cy, radius * 0.85)
         kiln.fill()
         heard = step % STEPS_PER_BAR
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        # Ice blue on dark, blended normally (not added), so the lit note keeps its
+        # colour instead of burning white; the filter's opening brightens it.
+        glow = int(70 + 150 * opening)
         kiln.set_line_width(2)
         played = [p for p in points if p is not None and p[2] <= heard]
         for a, b in zip(played, played[1:], strict=False):
-            kiln.set_color(120, 200, 255, int(40 + 120 * opening))
+            kiln.set_color(110, 190, 255, int(40 + 110 * opening))
             kiln.draw_line(a[0], a[1], b[0], b[1])
         for p in points:
             if p is None:
                 continue
             x, y, i = p
             if i == heard:
-                kiln.set_color(255, 240, 220, 255)
-                kiln.draw_circle(x, y, 9 + 6 * opening)
-                kiln.set_color(120, 200, 255, int(80 + 100 * opening))
-                kiln.draw_circle(x, y, 22 + 18 * opening)
+                kiln.set_color(90, 170, 255, glow // 3)
+                kiln.draw_circle(x, y, 20 + 14 * opening)
+                kiln.set_color(150, 210, 255, glow)
+                kiln.draw_circle(x, y, 10 + 4 * opening)
+                kiln.set_color(235, 245, 255, 230)
+                kiln.draw_circle(x, y, 4)
             elif i < heard:
-                kiln.set_color(120, 200, 255, int(90 + 140 * opening))
-                kiln.draw_circle(x, y, 5)
+                kiln.set_color(110, 190, 255, int(80 + 120 * opening))
+                kiln.draw_circle(x, y, 4.5)
             else:
                 kiln.set_color(255, 255, 255, 40)
                 kiln.draw_circle(x, y, 3)
-        kiln.enable_alpha_blending()
 
     def draw_timeline(self, width, height):
         """The arrangement, a block per section, with the playhead."""
@@ -579,7 +557,7 @@ class MelodicTechno(kiln.App):
 if __name__ == "__main__":
     if "--render" in sys.argv:
         path = sys.argv[sys.argv.index("--render") + 1]
-        audio = mastered(render_track())
+        audio = render_track()
         save_audio(path, audio)
         print(f"{path}: {len(audio) / SR:.1f} s")
     else:

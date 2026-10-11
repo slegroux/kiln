@@ -64,7 +64,7 @@ def track(demo):
     """The arrangement's lines and sections (no sound: it is only read)."""
     song = demo.Track(loop=False)
     song.close()
-    score = SimpleNamespace(lines=song.lines, sections=song.sections)
+    score = SimpleNamespace(lines=song.lines, sections=song.sections, bars=song.bars)
     del song  # its instruments go: only the score is kept
     return score
 
@@ -87,18 +87,19 @@ def kick_onsets(signal: np.ndarray) -> np.ndarray:
     """Samples where the kick starts, found in the sound alone.
 
     A hit opens with a click: within a couple of samples the sample-to-sample change
-    leaps past 5e-3, from about 1e-4 in the previous kick's tail. The onset is the first
-    sample of that climb, the first to change more than twice as much as any sample in
-    the 20 ms before it (how far the very first sample moves varies from hit to hit).
+    leaps past 3 % of the kick's peak, from under 0.1 % in the previous kick's tail.
+    The onset is the first sample of that climb, the first to change more than twice
+    as much as any sample in the 20 ms before it (how far the very first sample moves
+    varies from hit to hit).
     """
-    change = np.abs(np.diff(signal, prepend=0.0))
+    change = np.abs(np.diff(signal, prepend=0.0)) / np.abs(signal).max()  # level-free
     quiet = int(0.02 * SR)
     onsets: list[int] = []
-    for m in np.flatnonzero(change > 5e-3):
+    for m in np.flatnonzero(change > 0.032):
         if onsets and m - onsets[-1] < quiet:
             continue  # inside a hit already found
         before = change[max(m - 6 - quiet, 0) : m - 6].max(initial=0.0)
-        if before >= 1e-3:
+        if before >= 0.0065:
             continue  # not after a quiet stretch: not the start of a hit
         climb = change[m - 6 : m + 1] > 2.0 * before + 1e-9
         onsets.append(m - 6 + int(np.argmax(climb)))
@@ -130,9 +131,22 @@ def plays(demo, track, part: str) -> np.ndarray:
     return np.array([note is not None for note in line])
 
 
-def test_the_track_lasts_about_a_minute(demo, mix):
+def decode(path: Path) -> np.ndarray:
+    """An MP3 decoded to (frames, channels) float32 at 48 kHz, with the dev group's ffmpeg."""
+    import imageio_ffmpeg
+
+    raw = subprocess.run(
+        [imageio_ffmpeg.get_ffmpeg_exe(), "-v", "error", "-i", str(path)]
+        + ["-f", "f32le", "-ac", "2", "-ar", str(SR), "-"],
+        capture_output=True,
+        check=True,
+    ).stdout
+    return np.frombuffer(raw, np.float32).reshape(-1, 2)
+
+
+def test_the_track_lasts_about_a_minute(demo, track, mix):
     seconds = len(mix) / SR
-    music = demo.STEPS_PER_BAR * 32 * demo.STEP_S
+    music = demo.STEPS_PER_BAR * track.bars * demo.STEP_S
     report("length (s), of which music", (round(seconds, 2), round(music, 2)))
     assert abs(seconds - 63.0) <= 3.0
     assert abs(music - 63.0) <= 3.0
@@ -156,13 +170,19 @@ def test_the_kick_is_on_the_grid_to_the_sample_at_122_bpm(demo, track, stems, la
     assert abs(bpm - 122.0) <= 0.5
 
 
-def test_nothing_clips(demo, mix):
+def test_nothing_clips_live_or_in_the_docs_file(mix):
+    # The master gain drives the mix into the limiter (the pump): its ceiling holds.
     peak = 20 * np.log10(np.abs(mix).max())
-    loud = 20 * np.log10(np.abs(demo.mastered(mix)).max())
-    report("sample peak (dBFS): live, file", (round(peak, 2), round(loud, 2)))
+    docs = decode(DOCS_TRACK)
+    peak_docs = 20 * np.log10(np.abs(docs).max())
+    report(
+        "sample peak (dBFS): live render, docs MP3 decoded", (round(peak, 2), round(peak_docs, 2))
+    )
+    report("length (s): render, docs MP3", (round(len(mix) / SR, 2), round(len(docs) / SR, 2)))
     assert np.isfinite(mix).all()
     assert peak <= -0.3
-    assert loud <= -0.3
+    assert peak_docs <= -0.3
+    assert abs(len(docs) / SR - len(mix) / SR) <= 0.1  # the docs file is this track
 
 
 def test_the_sections_follow_the_arrangement(demo, track, mix, latency):
