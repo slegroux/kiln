@@ -359,6 +359,7 @@ LIM_TAIL = 8
 LIM_GAIN = 9  # release-smoothed gain
 LIM_REDUCTION = 10  # the lowest gain since Python last read it (metering)
 LIM_AVERAGE = 11  # the slow average gain the release returns to (program-dependent)
+LIM_OVER = 12  # samples the lookahead and hold window has needed reduction, in a row
 LIM_LEN = 8192  # lookahead plus hold, up to 192 kHz
 LIM_MAX_S = 0.005
 LIMITER_CEILING_DB = -1.0

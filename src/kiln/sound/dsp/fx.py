@@ -87,6 +87,7 @@ from kiln.sound._shared import (
     LIM_LOOKAHEAD,
     LIM_MAX_S,
     LIM_N,
+    LIM_OVER,
     LIM_REDUCTION,
     LIM_RELEASE,
     LIM_T,
@@ -114,10 +115,12 @@ LIMITER_GLIDE_S = 0.005  # the limiter's ceiling
 # peaks of a held note or chord instead of rippling at audio rate (which is distortion).
 LIMITER_HOLD_S = 0.02
 LIMITER_MIN_RELEASE_S = 0.05  # shorter releases pump and distort
-# Program-dependent release: the gain releases (over ``release``) to a slow average of
-# itself, not straight to 1, and that average drifts back to 1 over AVERAGE_RECOVER_S.
-# A lone peak (a kick) is ducked and let go; a sound held over the ceiling settles at
-# its average reduction, and its peaks above that are trimmed from there, not from 0 dB.
+# Program-dependent release. When nothing in the lookahead and hold window is over the
+# ceiling, the gain releases straight toward 1 over ``release``: a kick or a burst is
+# ducked and let go. While the window has needed reduction for longer than the hold (a
+# chord held over the ceiling), the gain releases only to a slow average of itself, so
+# it settles at the chord's typical reduction and trims its peaks from there instead of
+# pumping up and down with them. The average drifts back to 1 over LIMITER_RECOVER_S.
 LIMITER_AVERAGE_S = 0.3
 LIMITER_RECOVER_S = 1.0
 
@@ -729,8 +732,10 @@ def limiter(st, s, mem, bl, br, n, sr):
     smoothed gain has reached it, without a step, by the time the peak comes out.
     The minimum is held ``LIMITER_HOLD_S`` longer than that before the release
     starts, so between the peaks of a sustained sound the gain does not move: no
-    gain ripple at the signal's frequency, no added distortion. A last clamp at
-    the ceiling only catches rounding.
+    gain ripple at the signal's frequency, no added distortion. The release is
+    program-dependent (``LIMITER_AVERAGE_S``): straight back to 1 over ``release``
+    after a burst, but only to the slow average while the reduction is sustained.
+    A last clamp at the ceiling only catches rounding.
 
     Args:
         st: The float64 array.
@@ -761,6 +766,7 @@ def limiter(st, s, mem, bl, br, n, sr):
         st[s + LIM_TAIL] = 0.0
         st[s + LIM_GAIN] = 1.0
         st[s + LIM_AVERAGE] = 1.0
+        st[s + LIM_OVER] = 0.0
         st[s + LIM_REDUCTION] = 1.0
         st[s + LIM_C] = target
     width = big_n + 1
@@ -771,6 +777,7 @@ def limiter(st, s, mem, bl, br, n, sr):
     tail = int(st[s + LIM_TAIL])
     r = st[s + LIM_GAIN]
     average = st[s + LIM_AVERAGE]
+    over = int(st[s + LIM_OVER])
     k_avg = 1.0 - math.exp(-1.0 / (LIMITER_AVERAGE_S * sr))
     k_rec = 1.0 - math.exp(-1.0 / (LIMITER_RECOVER_S * sr))
     c0 = st[s + LIM_C]
@@ -794,8 +801,10 @@ def limiter(st, s, mem, bl, br, n, sr):
         tail += 1
         while st[dq_t + (head & mask)] <= t - window:
             head += 1
-        r += k_rel * (average - r) if r < average else 0.0
         held = st[dq_v + (head & mask)]
+        over = over + 1 if held < 1.0 else 0
+        floor = average if over > hold else 1.0  # sustained: back to the average only
+        r += k_rel * (floor - r) if r < floor else 0.0
         if held < r:
             r = held
         average += k_avg * (r - average) + k_rec * (1.0 - average)
@@ -821,5 +830,6 @@ def limiter(st, s, mem, bl, br, n, sr):
     st[s + LIM_TAIL] = tail
     st[s + LIM_GAIN] = r
     st[s + LIM_AVERAGE] = average
+    st[s + LIM_OVER] = over
     st[s + LIM_C] = c1
     st[s + LIM_REDUCTION] = min(st[s + LIM_REDUCTION], lowest)  # until Python reads it

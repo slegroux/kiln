@@ -739,6 +739,10 @@ def test_the_limiter_holds_a_sine_over_the_ceiling_without_distortion():
 def test_the_limiter_distorts_a_loud_chord_far_less_than_clipping(master):
     master.limiter.ceiling = 0.0  # render the chord untouched first
     synth = kiln.Synth()
+    synth.drift = 0.0
+    # Voices seed their random start phases from the sample clock: pin it, so the chord
+    # (and the numbers below) are the same on every run.
+    _shared.block[_shared.H_FRAMES] = 4_800_000.0
     for f in (220.0, 262.0, 330.0, 392.0):
         synth.note_on(f)
     chord = render(3.0)[:, 0].astype(np.float64)
@@ -755,6 +759,41 @@ def test_the_limiter_distorts_a_loud_chord_far_less_than_clipping(master):
             f" a hard clip {clipped:.2%} (per 10 ms window)"
         )
         assert limited < 0.25 * clipped
+
+
+def bed_with_bursts(starts, burst_s: float) -> np.ndarray:
+    """A 220 Hz bed at -20 dBFS with 110 Hz bursts 6 dB over the ceiling at ``starts`` (s)."""
+    t = np.arange(4 * SR) / SR
+    x = 0.1 * np.sin(2.0 * np.pi * 220.0 * t)
+    for start in starts:
+        a, b = int(start * SR), int((start + burst_s) * SR)
+        x[a:b] += 2.0 * CEILING * np.sin(2.0 * np.pi * 110.0 * t[a:b])
+    return x
+
+
+def gain_db(x: np.ndarray, y: np.ndarray, start: float, seconds: float = 0.01) -> float:
+    """The limiter's gain over a stretch of the output, dB (RMS out / RMS in, delayed)."""
+    a, b = int(start * SR), int((start + seconds) * SR)
+    return float(20.0 * np.log10(np.std(y[a:b]) / np.std(x[a - 96 : b - 96])))
+
+
+def test_the_limiter_recovers_within_its_release_after_a_burst():
+    x = bed_with_bursts([1.0], 0.05)
+    y = run_limiter(x)[0][:, 0]
+    end = 1.05
+    timeline = {ms: gain_db(x, y, end + ms / 1000) for ms in (50, 100, 200, 300, 520)}
+    print("\nafter a 50 ms burst 6 dB over:", {k: round(v, 2) for k, v in timeline.items()})
+    assert timeline[50] < -1.0  # it did turn the burst down
+    assert abs(timeline[520]) <= 0.5  # hold + 5 release later, the gain is back
+
+
+def test_the_bed_between_periodic_peaks_stays_at_its_level():
+    starts = [0.5 + 0.5 * k for k in range(6)]
+    x = bed_with_bursts(starts, 0.02)
+    y = run_limiter(x)[0][:, 0]
+    beds = [gain_db(x, y, start + 0.25, 0.24) for start in starts[1:-1]]
+    print("\nthe bed between bursts every 0.5 s (dB):", np.round(beds, 2).tolist())
+    assert max(abs(b) for b in beds) <= 0.5
 
 
 def test_the_limiter_adds_its_lookahead_as_latency(master):
