@@ -462,6 +462,8 @@ class GlfwWindow:
                 ):
                     glfw.wait_events_timeout(_MINIMISED_WAIT)
                     minimised = True
+                    for hook in tuple(_state.frame_hooks):  # sound keeps time, unseen
+                        hook()
                     continue
                 if minimised:
                     minimised = False

@@ -10,7 +10,7 @@ frame (``kiln._state.frame_hooks``); ``offline.render`` calls it before every bu
 import math
 import re
 import sys
-import weakref
+import warnings
 from collections import deque
 
 from kiln import _state
@@ -33,7 +33,10 @@ TIE = "-"
 _NOTE = re.compile(r"([A-Ga-g])([#b]?)(-?\d+)")
 _SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
-_running: "weakref.WeakSet[Sequencer]" = weakref.WeakSet()
+MIN_BPM = 20.0  # a step stays well inside how far ahead an event may be scheduled
+_running: "set[Sequencer]" = set()  # started and not stopped: held, so they play on when dropped
+_clock = {"heard": None}  # live: the sample reaching the speaker, read once per frame
+_warned_no_loop = False
 
 
 def _freq(note) -> float:
@@ -105,16 +108,23 @@ class Sequencer:
     plays while a sketch runs (``kiln.run``) or while ``kiln.sound.offline.render``
     renders, and frames may come late by up to 0.1 s without a note moving.
 
+    **A Sequencer plays inside a kiln sketch, or with ``offline.render``.** In a plain
+    script, the REPL or a notebook nothing asks it for the next steps: on an audio
+    device it plays 0.1 s and stops, and ``start()`` warns. A started sequencer plays
+    until ``stop()``, even if you keep no reference to it.
+
     If the main thread stalls for longer than that, the steps whose time has already
     passed are skipped, not played late in a burst; the sequencer carries on in time
     from the next step. Changes (a new pattern, ``bpm``, ``swing``, ``stop``) apply to
     the steps not scheduled yet, about 0.1 s ahead.
 
     Args:
-        bpm: Tempo, beats per minute (above 0, at most 999).
-        swing: How late every second step comes, as a share of a step, 0 (straight)
-            to below 1. 0.2 delays the off-beat 16ths by a fifth of a step; about 0.33
-            is a triplet shuffle.
+        bpm: Tempo, beats per minute, 20 to 999.
+        swing: How late every second step of a beat comes (steps 1, 3, ... counted
+            from the beat), as a share of a step, 0 (straight) to below 1. 0.2 delays
+            the off-beat 16ths by a fifth of a step; about 0.33 is a triplet shuffle.
+            The beat itself is never moved, so with 3 steps a beat only the middle one
+            swings.
         steps_per_beat: Steps in a beat: 4 for 16th notes, 2 for 8ths, 3 for triplets.
 
     Attributes:
@@ -148,13 +158,13 @@ class Sequencer:
     @bpm.setter
     def bpm(self, value: float) -> None:
         value = float(value)
-        if not 0.0 < value <= 999.0:
-            raise ValueError(f"bpm must be above 0 and at most 999, got {value}")
+        if not MIN_BPM <= value <= 999.0:
+            raise ValueError(f"bpm must be from {MIN_BPM:g} to 999, got {value}")
         self._bpm = value
 
     @property
     def swing(self) -> float:
-        """How late every second step comes, as a share of a step (0 to below 1)."""
+        """How late every second step of a beat comes, as a share of a step (0 to below 1)."""
         return self._swing
 
     @swing.setter
@@ -277,10 +287,22 @@ class Sequencer:
         """Starts playing from step 0, bar 0. Does nothing while it plays.
 
         Kiln-specific, no oF equivalent. The first step sounds ``LOOKAHEAD_S`` (0.1 s)
-        after the call on an audio device, at once when rendering offline.
+        after the call on an audio device, at once when rendering offline. It plays on a
+        kiln sketch's frames (``kiln.run``) or in ``offline.render``; started on an audio
+        device with no sketch running, it warns, because nothing would play past 0.1 s.
         """
         if self._running:
             return
+        global _warned_no_loop
+        if _live() and _state.app is None and not _warned_no_loop:
+            _warned_no_loop = True
+            warnings.warn(
+                "the Sequencer plays while a sketch runs (kiln.run) or while"
+                " kiln.sound.offline.render renders; nothing asks it for steps here,"
+                " so it stops after 0.1 s",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         now = self._now()
         ahead = LOOKAHEAD_S * _shared.block[H_SR] if _live() else 0.0
         self._grid = float(round(now + ahead))
@@ -327,7 +349,9 @@ class Sequencer:
         """
         if not self._map:
             return 0.0
-        heard = _heard(self._now())
+        heard = _clock["heard"] if _live() else None  # one reading per frame, live
+        if heard is None:
+            heard = self._now()
         if self._stopped_at is not None:
             heard = min(heard, self._stopped_at)
         return max(self._beat_at(heard), 0.0)
@@ -367,17 +391,21 @@ class Sequencer:
         if not self._running:
             return
         horizon = now + LOOKAHEAD_S * _shared.block[H_SR]
+        # Live, the buffer starting at ``now`` may be rendering already: a step inside it
+        # would come up to a buffer late, so it counts as passed.
+        margin = _shared.block[H_BUFFER] if _live() else 0.0
         while self._grid < horizon:
-            length = self._step_len()
-            on = round(self._grid + self._swing_of(self._step, length))
-            following = round(self._grid + length + self._swing_of(self._step + 1, length))
-            late = on < now  # its time has passed (the main thread stalled): skip it
+            step, length = self._step, self._step_len()
+            on = round(self._grid + self._swing_of(step, length))
+            following = round(self._grid + length + self._swing_of(step + 1, length))
+            late = on < now + margin  # its time has passed (the main thread stalled): skip it
             self._skipped += late
-            for track in list(self._tracks.values()):
-                self._play(track, on, following, length, late)
-            self._map.append((self._grid, self._step, length))
+            # The step is done before anything is pushed: an error can't replay it.
+            self._map.append((self._grid, step, length))
             self._grid += length
             self._step += 1
+            for track in list(self._tracks.values()):
+                self._play(track, step, on, following, length, late)
         beat = self._beat_at(now)
         for ramp in list(self._ramps):
             first, last = ramp.beats
@@ -389,38 +417,49 @@ class Sequencer:
                 self._ramps.remove(ramp)
 
     def _swing_of(self, step: int, length: float) -> float:
-        return self._swing * length if step % 2 else 0.0
+        """The swing delay of ``step``: every second step within its beat."""
+        return self._swing * length if (step % self._steps_per_beat) % 2 else 0.0
 
-    def _play(self, track: _Track, on: int, following: int, length: float, late: bool) -> None:
-        """Schedules ``track``'s current step, which starts on sample ``on``."""
+    def _play(
+        self, track: _Track, step: int, on: int, following: int, length: float, late: bool
+    ) -> None:
+        """Schedules ``track``'s ``step``, which starts on sample ``on``.
+
+        Works out the step's events first and pushes them together, so a failure can't
+        leave a note started without its release.
+        """
         n = len(track.steps)
-        token = track.steps[self._step % n]
-        after = track.steps[(self._step + 1) % n]
+        token = track.steps[step % n]
+        after = track.steps[(step + 1) % n]
         instrument = track.instrument
         if token is None or (token == TIE and track.open is None):
             return
+        release = None  # (at, freq): a note this step ends, before anything starts
+        start = None  # (at, freq, velocity)
+        end = None  # (at, freq): the release of the note this step plays
         if token == TIE:
             freq = track.open
             if late:  # its end has passed: release it now
-                instrument._note_off_at(0.0, freq)
-                track.open = None
-                return
+                release, track.open = (0.0, freq), None
+                freq = None
         else:
-            freq, velocity = token
             if track.open is not None:  # a pitch after a tie chain cut short by an edit
-                instrument._note_off_at(on, track.open)
+                release, track.open = (on, track.open), None
+            freq = None if late else token[0]
+            if freq is not None:
+                start = (on, freq, token[1])
+        if freq is not None and not getattr(instrument, "_ONE_SHOT", False):  # drums ring out
+            if after == TIE:
+                track.open = freq
+            else:
+                end = (max(min(round(on + track.gate * length), following), on + 1), freq)
                 track.open = None
-            if late:
-                return
-            instrument._note_on_at(on, freq, velocity)
-            if getattr(instrument, "_ONE_SHOT", False):
-                return  # a drum: it rings out by itself
-        if after == TIE:
-            track.open = freq
-            return
-        off = min(round(on + track.gate * length), following)
-        instrument._note_off_at(max(off, on + 1), freq)
-        track.open = None
+        if release is not None:
+            instrument._note_off_at(*release)
+        if start is not None:
+            instrument._note_on_at(*start)
+        if end is not None:
+            instrument._note_off_at(*end)
 
 
 def _load_event_path() -> None:
@@ -443,10 +482,11 @@ def _live() -> bool:
     return engine is not None and engine.is_running()
 
 
-def _heard(now: float) -> float:
+def _heard(now: float) -> float | None:
     """The sample reaching the speaker, from the latest DAC time the kernel logged.
 
-    Offline (no stream), the sample clock itself.
+    Offline (no stream), the sample clock itself. None while the engine is busy
+    reopening a lost stream: the caller keeps its last reading rather than wait.
     """
     engine = sys.modules.get("kiln.sound._engine")
     if engine is None or not engine.is_open():
@@ -458,22 +498,34 @@ def _heard(now: float) -> float:
     e = CTRL_LOG_OFF + ((logged - 1) % CTRL_LOG_LEN) * CTRL_LOG_W
     dac, first = block[e + 2], block[e + 3]  # that buffer's first sample reaches the DAC then
     try:
-        heard = first + (engine.stream_time() - dac) * block[H_SR]
+        stream_time = engine.stream_time(wait=False)
     except RuntimeError:  # the stream closed meanwhile
         return now
+    if stream_time is None:
+        return None
+    heard = first + (stream_time - dac) * block[H_SR]
     if dac <= 0.0 or not now - block[H_SR] <= heard <= now + block[H_BUFFER]:
         return now  # no DAC time from this device, or an anchor from another stream
     return heard
 
 
 def _tick_all() -> None:
-    """Schedules every running sequencer: once per frame live, once per buffer offline."""
-    if not _running:
-        return
+    """Schedules every running sequencer: once per frame live, once per buffer offline.
+
+    Live, it also reads the clock the visuals use (``beat``) once, so every read in a
+    frame agrees.
+    """
     from kiln.sound._events import sample_time
 
     now = sample_time(_shared.block)
+    live = _live()
+    if not live:
+        _clock["heard"] = None
+    else:
+        heard = _heard(now)
+        if heard is not None:  # else keep the last reading (a stream being reopened)
+            _clock["heard"] = heard
     for sequencer in list(_running):
         sequencer._tick(now)
-    if _live():
+    if live and _running:
         _shared.publish()  # a fresh control-log entry: a fresh DAC time for ``beat``

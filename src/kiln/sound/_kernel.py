@@ -898,8 +898,9 @@ def _drain_events(block, clock, waiting, scan, budget, sched_budget):
       returns 0);
     - or its store's budget for this buffer is spent: ``budget`` queue events and
       ``sched_budget`` scheduled ones (``EVENT_BUDGET``, ``SCHED_BUDGET``). Moving an
-      event to the schedule costs nothing. A spent queue budget only holds back queue
-      events: the schedule keeps firing, and the buffer keeps splitting, on time.
+      event to the schedule costs nothing. A spent queue budget holds back queue events,
+      and the later events of their instruments (they keep their order); every other
+      instrument's timed events fire, and split the buffer, on time.
 
     Args:
         block: The shared float64 block.
@@ -991,11 +992,11 @@ def _drain_events(block, clock, waiting, scan, budget, sched_budget):
     fence()  # done reading (and marking) the rows before handing them back
     block[H_EV_READ] = r
 
-    next_at = math.inf
+    next_at = math.inf  # where the chunk ends: a later event that can fire in this buffer
     for k in range(int(block[H_SCHED_N])):
-        at = block[SCHED_OFF + k * SCHED_W + 4]
-        if at > clock:
-            next_at = min(next_at, at)
+        e = SCHED_OFF + k * SCHED_W
+        if block[e + 4] > clock and not (waiting >> int(block[e] % MAX_INSTR)) & 1:
+            next_at = min(next_at, block[e + 4])
     return next_at, waiting, i, budget, sched_budget
 
 

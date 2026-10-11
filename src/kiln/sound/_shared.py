@@ -93,8 +93,9 @@ allocates voices (``_kernel._drain_events``):
   instrument therefore plays one pair per buffer.
 - At most ``_kernel.EVENT_BUDGET`` queue events and ``_kernel.SCHED_BUDGET``
   scheduled events apply per buffer; the rest wait for the next buffers, in
-  order. Moving an event to the schedule costs nothing, and a spent queue
-  budget holds back only queue events.
+  order. Moving an event to the schedule costs nothing. A spent queue budget
+  holds back queue events and the later events of their instruments; every
+  other instrument's timed events keep their samples.
 
 Schedule records (``SCHED_W`` = 6 slots), owned by the audio thread: an event
 record plus ``seq``. ``H_SCHED_N`` rows are in use, unordered. When the

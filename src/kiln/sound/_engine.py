@@ -409,12 +409,20 @@ def is_running() -> bool:
     return _running or (_wanted and _settings is not None)
 
 
-def stream_time() -> float:
-    """The stream clock, in seconds, on the same clock as the callback's times."""
-    with _lock:  # never during a reopen, which closes the stream under it
+def stream_time(wait: bool = True) -> float | None:
+    """The stream clock, in seconds, on the same clock as the callback's times.
+
+    Never read during a reopen, which closes the stream under it. With ``wait=False``
+    it returns None instead of waiting for a reopen to finish (up to about 2 s).
+    """
+    if not _lock.acquire(blocking=wait):
+        return None
+    try:
         if _stream is None:
             raise RuntimeError("no stream is open")
         return _pa.Pa_GetStreamTime(_stream)
+    finally:
+        _lock.release()
 
 
 def _terminate() -> None:
