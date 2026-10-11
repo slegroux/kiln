@@ -13,6 +13,13 @@ from kiln.testing import (
 compact_video("interaction", frames=60, fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("interaction")
+```
+
 A sketch that reacts to you is a sketch that feels alive. In Kiln you override a
 method, and Kiln calls it when something happens: `mouse_moved`, `mouse_pressed`,
 `key_pressed`, and friends. The names are oF's, in `snake_case`.

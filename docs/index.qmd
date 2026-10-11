@@ -14,12 +14,12 @@ from _render import show
 ![Kiln](assets/logo/kiln-logo-dark.svg){.dark-content fig-alt="Kiln" width=320}
 
 **Kiln** is a small creative-coding framework for Python. If you know
-openFrameworks or p5, you already know the shape of it: subclass `App`, fill in
+openFrameworks, you already know the shape of it: subclass `App`, fill in
 `setup`, `update` and `draw`, and call functions like `draw_circle` and
 `set_color`. The names follow oF, in Python style (`ofDrawCircle` is
 `kiln.draw_circle`).
 
-![One live window, every API name: `examples/showcase.py`, sixteen panels from primitives to meshes and shaders.](media/showcase.jpg){fig-alt="Kiln's showcase window: sixteen panels covering shapes, colour, blending, transforms, curves, bulk draws, noise, input, images, an Fbo, a shader and meshes."}
+![One live window, every API name: `examples/showcase.py`, eighteen panels from primitives to shaders, meshes, TrueType text and a GUI.](media/showcase.jpg){fig-alt="Kiln's showcase window: eighteen panels covering shapes, colour, blending, transforms, curves, bulk draws, noise, input, images, an Fbo, a shader, meshes, TrueType text and a GUI panel."}
 
 *The picture above is a single live Kiln window exercising every name in the API. Run it
 yourself with `uv run python examples/showcase.py`, and see
@@ -54,7 +54,8 @@ and alpha.
 ## What it does
 
 Shapes with a fill and a stroke of their own colour, custom paths, transforms, blending,
-bitmap text, mouse and keyboard, noise and colour make up the 2D core. On top of it Kiln
+bitmap and TrueType [text](tutorials/text.qmd), mouse and keyboard, [GUI panels](tutorials/gui.qmd),
+noise and colour make up the 2D core. On top of it Kiln
 puts the GPU in reach:
 
 - **Pictures.** Load an [image](tutorials/images.qmd), draw it scaled, tinted and cropped,
@@ -71,8 +72,9 @@ puts the GPU in reach:
 
 The [Gallery](gallery.qmd) shows the examples running: the showcase above, four original
 scenes (*Abyss*, after Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two
-agent scenes), and
-nine ports of openFrameworks examples. The [Performance](tutorials/performance.qmd) page
+agent scenes), and nine ports of openFrameworks examples; nine [remixes](remixes.qmd) of
+well-loved sketches, read through the kiln, have a page of their own. The
+[Performance](tutorials/performance.qmd) page
 has a stress scene that drives all of it as hard as it goes, and
 [Coming from oF](of-to-kiln.qmd) maps every openFrameworks name to its Kiln name.
 

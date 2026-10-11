@@ -1,23 +1,18 @@
 """Blue and White: a porcelain plate that paints itself in cobalt, twenty-four times over.
 
-Inspired by p5.js' Kaleidoscope example, for the idea only:
-https://p5js.org/examples/Repetition-Kaleidoscope/
-The example is licensed CC BY-NC-SA 4.0; no code or text from it is used here.
-See NOTICE in this directory.
-
-The original turns the canvas around its centre and draws the mouse's last move
-once per turn, and once more mirrored, so one stroke becomes a mandala. This
-version keeps the mirror and makes it a plate: twelve turns and their mirror
-images, inside a thrown porcelain plate with a raised rim, throwing rings, a
-foot ring under the well and an iron-brown lip. A brush paints it on its own,
-the way a decorator bands a plate and then fills the bands: hand-drawn double
-rings first, then scrolls around the rim, petals in the well and curls in the
-medallion, steered by noise, lifting between strokes, now and then switching to
-copper red. Each stroke is a translucent cobalt wash under a few bristle lines,
-built up in an offscreen canvas; where the brush slows the ink pools darker,
-as cobalt does. The plate is shaded by its own shape, the glaze over the paint
-is crazed and catches the light, and a fresh plate comes out of the kiln still
-glowing, cooling to white before the brush begins.
+A kaleidoscope sketch turns the canvas around its centre and draws the mouse's
+last move once per turn, and once more mirrored, so one stroke becomes a mandala.
+This version keeps the mirror and makes it a plate: twelve turns and their mirror
+images, inside a thrown porcelain plate with a raised rim, throwing rings, a foot
+ring under the well and an iron-brown lip. A brush paints it on its own, the way a
+decorator bands a plate and then fills the bands: hand-drawn double rings first,
+then scrolls around the rim, petals in the well and curls in the medallion,
+steered by noise, lifting between strokes, now and then switching to copper red.
+Each stroke is a translucent cobalt wash under a few bristle lines, built up in an
+offscreen canvas; where the brush slows the ink pools darker, as cobalt does. The
+plate is shaded by its own shape, the glaze over the paint is crazed and catches
+the light, and a fresh plate comes out of the kiln still glowing, cooling to white
+before the brush begins.
 
 Mouse   drag over the plate to paint with the brush, mirrored like it
 Keys    c fresh plate   space pause   h caption   esc quit
@@ -352,7 +347,7 @@ class Remix(kiln.App):
             caption(
                 "Blue and White",
                 "a self-painting brush, mirrored 24 times on a porcelain plate",
-                "after p5.js' Kaleidoscope",
+                "after the mirrored kaleidoscope sketch",
             )
 
     def key_pressed(self, key):

@@ -5,8 +5,8 @@ https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/b
 Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
 The original draws a rainbow image and TrueType text. This port predates
-kiln.Image, and Kiln has no TrueType text yet, so the rainbow is drawn from
-rectangles and the text is bitmap text.
+kiln.Image and kiln.TrueTypeFont, so the rainbow is drawn from rectangles and
+the text is bitmap text.
 Press 1 to 5 to switch between alpha, add, multiply, subtract and screen.
 
 Run: uv run python examples/03_blending.py [--frames N]
