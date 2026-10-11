@@ -131,7 +131,7 @@ def make_instruments() -> dict:
         kiln.Delay(time=3 * STEP_S, feedback=0.45, tone=0.5, ping_pong=True, mix=0.3),
         kiln.Reverb(size=0.7, decay=2.5, damping=0.5, mix=0.15),
     ]
-    arp.volume = 0.55
+    arp.volume = 0.8
 
     # Dark pads: four voices, slow in and slow out, a slow wobble in the filter, a plate.
     pad = kiln.Synth(polyphony=4)
