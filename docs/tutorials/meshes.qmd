@@ -84,12 +84,12 @@ They are normalised: (0, 0) is the top-left corner of the picture and (1, 1) the
 bottom-right, whatever its size. `with image:` binds the image for the block, or call
 `bind()` and `unbind()` yourself.
 
-Here is the Haeckel plate on a grid. The vertices stay put and a flowing field of noise
-slides the picture coordinates, so the jellyfish seem to swim in moving water.
+Here is the Ming jar on a grid. The vertices stay put and a flowing field of noise
+slides the picture coordinates, so the dragon seems to swim in moving water.
 
 ```{python}
 import pathlib
-plate_path = pathlib.Path("../assets/images/haeckel-discomedusae.jpg")
+jar_path = pathlib.Path("../assets/images/ming-jar-dragon.jpg")
 
 COLS, ROWS = 24, 34
 gx, gy = np.meshgrid(np.linspace(0, 1, COLS + 1), np.linspace(0, 1, ROWS + 1))
@@ -100,7 +100,7 @@ indices = np.stack((a, b, c, a, c, d), -1)             # two triangles per cell
 
 class Water(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
+        self.jar = kiln.Image(jar_path)
         self.mesh = kiln.Mesh(vertices=uv0 * (280, 400) + (60, 30), tex_coords=uv0, indices=indices)
 
     def draw(self):
@@ -110,7 +110,7 @@ class Water(kiln.App):
         flow = np.stack((kiln.noise(uv0[:, 0] * 3, uv0[:, 1] * 4 + t, 7.0),
                          kiln.noise(uv0[:, 0] * 3 + 5, uv0[:, 1] * 4, t)), 1) - 0.5
         self.mesh.set_tex_coords(uv0 + flow * 0.22 * edge[:, :1] * edge[:, 1:])
-        with self.plate:
+        with self.jar:
             self.mesh.draw()
 
 show_video(Water(), frames=60, size=(400, 460), width=280)
@@ -122,13 +122,13 @@ Use `get_vertices()` to edit positions in place.
 ### Wrapping and mipmaps on meshes
 
 Texture wrap and mipmaps work on meshes exactly as they do for `draw`. Set the texture to
-`REPEAT` and let `tex_coords` run past 1: the picture tiles. Here a patch of the plate
-repeats three times across and four down a single quad.
+`REPEAT` and let `tex_coords` run past 1: the picture tiles. Here a patch of the jar (the
+dragon's head) repeats three times across and four down a single quad.
 
 ```{python}
 class Tiled(kiln.App):
     def setup(self):
-        patch = kiln.Image(plate_path).get_pixels()[40:140, 250:350]
+        patch = kiln.Image(jar_path).get_pixels()[220:320, 160:260]
         self.tile = kiln.Image.from_pixels(patch)
         self.tile.get_texture().set_texture_wrap("repeat")   # once, in setup
         self.quad = kiln.Mesh(
@@ -183,7 +183,7 @@ show(draw, size=(420, 300))
 ## The wireframe view
 
 `draw_wireframe()` strokes each triangle edge once, `set_line_width` points wide. It's a
-good way to see what you built, or a style of its own. Here the plate's grid wobbles
+good way to see what you built, or a style of its own. Here the jar's grid wobbles
 with its wireframe drawn on top.
 
 ```{python}
@@ -193,7 +193,7 @@ class Both(Water):
         t = kiln.get_frame_num() * 0.03
         wobble = np.stack((np.sin(uv0[:, 1] * 9 + t * 3), np.cos(uv0[:, 0] * 7 + t * 2)), 1) * 8
         self.mesh.set_vertices(uv0 * (280, 400) + (60, 30) + wobble)
-        with self.plate:
+        with self.jar:
             self.mesh.draw()
         kiln.set_line_width(1)
         kiln.set_color(255, 255, 255, 70)
@@ -206,19 +206,19 @@ show(Both(), frames=20, size=(400, 460))
 
 A mesh draws into an [Fbo](offscreen.qmd) like any other shape, and an Fbo's texture binds
 to a mesh like any picture, upright and with the same normalised coordinates. Together they
-make a kaleidoscope: draw the swirling plate into an Fbo once, in `setup`, then show one
+make a kaleidoscope: draw the swirling jar into an Fbo once, in `setup`, then show one
 narrow slice of it on every wedge of a fan, mirroring every other wedge.
 
 ```{python}
 class Mirrors(kiln.App):
     def setup(self):
-        plate = kiln.Image(plate_path)
+        jar = kiln.Image(jar_path)
         swirl = (uv0 - 0.5) @ [[0.9, 0.25], [-0.25, 0.9]] + 0.5   # a little turn of the uvs
         grid = kiln.Mesh(vertices=uv0 * (280, 400), tex_coords=swirl, indices=indices)
         self.fbo = kiln.Fbo(280, 400)
         with self.fbo:                     # the mesh lands in the Fbo, in its pixels
             kiln.clear(24, 22, 28)
-            with plate:
+            with jar:
                 grid.draw()
         # A fan: the centre, then 25 rim points; each wedge shows the same slice of the
         # Fbo, flipped on every other wedge because the rim's u alternates.
@@ -578,7 +578,7 @@ normals and attributes on the GPU, and the same shader draws it.
 
 ## Try this
 
-Draw the plate onto a ribbon: give a triangle strip texture coordinates that run along the
+Draw the jar onto a ribbon: give a triangle strip texture coordinates that run along the
 picture, and let the path wander on noise. Because the mesh is cleared and rebuilt every
 frame, the ribbon moves in time. Try giving it vertex colours, a `set_color` tint, or a
 wireframe pass of its own.
@@ -586,7 +586,7 @@ wireframe pass of its own.
 ```{python}
 class Stream(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
+        self.jar = kiln.Image(jar_path)
         self.mesh = kiln.Mesh(mode=kiln.PrimitiveMode.TRIANGLE_STRIP)
 
     def draw(self):
@@ -603,7 +603,7 @@ class Stream(kiln.App):
             m.add_tex_coord(f, 0.1 + 0.3 * f)
             m.add_vertex(x, y + w)
             m.add_tex_coord(f, 0.5 + 0.3 * f)
-        with self.plate:
+        with self.jar:
             m.draw()
 
 show_video(Stream(), frames=60, size=(400, 300))

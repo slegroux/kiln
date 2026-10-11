@@ -19,9 +19,12 @@ polylineBlobsExample, same repository), and are covered by the MIT License
 below.
 
 The picture used by 05_image_loader.py, 07_shader.py and 08_vbo.py is
-docs/assets/images/haeckel-discomedusae.jpg: Ernst Haeckel, "Discomedusae",
-plate 8 of Kunstformen der Natur (1904). It is in the public domain, via
-Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg).
+docs/assets/images/ming-jar-dragon.jpg: "Jar with dragon", China, Ming dynasty,
+Xuande mark and period (1426-35), porcelain painted with cobalt blue under a
+transparent glaze (Jingdezhen ware). The Metropolitan Museum of Art, Gift of
+Robert E. Tod, 1937, accession 37.191.1. It is in the public domain (CC0), via
+the Met's Open Access program (https://www.metmuseum.org/art/collection/search/39666),
+centre-cropped from the Met's photograph DP-32251-001.jpg.
 
 ---
 

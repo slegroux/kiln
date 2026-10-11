@@ -196,7 +196,7 @@ uv run python examples/01_graphics.py       # shapes, transparency, lines
 uv run python examples/02_polygon.py        # winding rules, curves, draggable points
 uv run python examples/03_blending.py       # blend modes
 uv run python examples/04_noise_field.py    # 4,096 particles in a noise field
-uv run python examples/05_image_loader.py   # an engraving, a halftone of 9,000 circles, a loupe
+uv run python examples/05_image_loader.py   # a Ming jar, a halftone of 3,600 circles, a loupe
 uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
 uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
 uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo

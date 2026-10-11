@@ -100,16 +100,16 @@ def test_image_loader_loupe_and_halftone():
     pixels = render_frames(app, frames=3, size=SIZE, events=events)
     assert not_blank(pixels)
     assert app.coloured
-    # The loupe looks at the plate under the mouse, in image pixels.
-    assert app.look == (100 - module.PLATE_X, 200 - module.PLATE_Y)
-    # The original is drawn pixel for pixel; the halftone has ink where the plate is dark.
-    plate = app.plate.get_pixels()
+    # The loupe looks at the jar under the mouse, in image pixels.
+    assert app.look == (100 - module.JAR_X, 200 - module.JAR_Y)
+    # The original is drawn pixel for pixel; the halftone has ink where the jar is dark.
+    jar = app.jar.get_pixels()
     x, y = 50, 300
-    shown = pixels[module.PLATE_Y + y, module.PLATE_X + x, :3].astype(int)
-    assert np.abs(shown - plate[y, x, :3]).max() <= 3
+    shown = pixels[module.JAR_Y + y, module.JAR_X + x, :3].astype(int)
+    assert np.abs(shown - jar[y, x, :3]).max() <= 3
     halftone = pixels[
-        module.PLATE_Y : module.PLATE_Y + plate.shape[0],
-        module.HALFTONE_X : module.HALFTONE_X + plate.shape[1],
+        module.JAR_Y : module.JAR_Y + jar.shape[0],
+        module.HALFTONE_X : module.HALFTONE_X + jar.shape[1],
     ]
     assert (halftone[..., :3].sum(axis=2) < 3 * 140).any()
 
@@ -158,7 +158,7 @@ def test_shader_prints_lines_and_toggles():
     app = module.ShaderExample()
     lined = render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(100, 100))])
     assert not_blank(lined)
-    # The lines are fixed to the screen: a column down the plate alternates ink and paper.
+    # The lines are fixed to the screen: a column down the jar alternates ink and paper.
     column = lined[300:340, 512, :3].astype(int).sum(axis=1)
     assert column.max() - column.min() > 60
     app = module.ShaderExample()

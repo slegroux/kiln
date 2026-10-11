@@ -85,7 +85,7 @@ DIM = (150, 140, 152)
 EMBER = (255, 107, 82)
 GOLD = (255, 196, 92)
 TEAL = (64, 200, 190)
-PLATE = Path(__file__).resolve().parent.parent / "docs/assets/images/haeckel-discomedusae.jpg"
+JAR = Path(__file__).resolve().parent.parent / "docs/assets/images/ming-jar-dragon.jpg"
 SHOT = Path(tempfile.gettempdir()) / "kiln-showcase.png"
 FILTERS = [TextureFilter.NEAREST, TextureFilter.LINEAR]
 WRAPS = [TextureWrap.CLAMP_TO_EDGE, TextureWrap.REPEAT, TextureWrap.MIRRORED_REPEAT]
@@ -261,7 +261,7 @@ class Showcase(kiln.App):
 
     def setup_gpu_objects(self):
         """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
-        self.plate = kiln.Image(PLATE)
+        self.jar = kiln.Image(JAR)
         self.filter_index = self.wrap_index = 0
         self.shot = "s saves a screenshot"
         self.save_shot = False
@@ -1089,23 +1089,23 @@ class Showcase(kiln.App):
     # --- 13 images & textures ----------------------------------------------
 
     def p_images(self, mx, my, hover):
-        # The plate as an Image, with a loupe (draw_subsection) that follows the mouse.
+        # The jar as an Image, with a loupe (draw_subsection) that follows the mouse.
         pw, ph = 100, 143
         kiln.set_color(255)
-        self.plate.draw(12, 36, pw, ph)
+        self.jar.draw(12, 36, pw, ph)
         u = kiln.clamp(mx - 12, 0, pw) / pw if hover else 0.5 + 0.3 * math.sin(self.t * 0.7)
         v = kiln.clamp(my - 36, 0, ph) / ph if hover else 0.4
         look = 40
-        sx = kiln.clamp(u * self.plate.width - look / 2, 0, self.plate.width - look)
-        sy = kiln.clamp(v * self.plate.height - look / 2, 0, self.plate.height - look)
-        self.plate.draw_subsection(124, 36, 100, 100, sx, sy, look, look)
+        sx = kiln.clamp(u * self.jar.width - look / 2, 0, self.jar.width - look)
+        sy = kiln.clamp(v * self.jar.height - look / 2, 0, self.jar.height - look)
+        self.jar.draw_subsection(124, 36, 100, 100, sx, sy, look, look)
         kiln.no_fill()
         kiln.set_color(*EMBER)
         kiln.draw_rectangle(
-            12 + sx * pw / self.plate.width,
-            36 + sy * ph / self.plate.height,
-            look * pw / self.plate.width,
-            look * ph / self.plate.height,
+            12 + sx * pw / self.jar.width,
+            36 + sy * ph / self.jar.height,
+            look * pw / self.jar.width,
+            look * ph / self.jar.height,
         )
         kiln.fill()
 
@@ -1116,7 +1116,7 @@ class Showcase(kiln.App):
         kiln.set_color(255)
         self.tile.draw_subsection(236, 36, 62, 62, -4, -4, 16, 16)
         self.tile.draw(236, 108, 62, 28)
-        text(f"{self.plate.width}x{self.plate.height} px", 12, 196)
+        text(f"{self.jar.width}x{self.jar.height} px", 12, 196)
         text("loupe", 124, 152)
         text(f"{filt.name}", 236, 152, GOLD)
         text(f"{wrap.name}", 124, 166, TEAL)

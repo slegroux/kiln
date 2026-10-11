@@ -254,11 +254,11 @@ show_video(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZ
 
 Inspired by [`imageLoaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/input_output/imageLoaderExample)
 and [`imageSubsectionExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/imageSubsectionExample).
-One picture, a plate from Haeckel's *Kunstformen der Natur* (public domain), used
-four ways: drawn as it is, read back as pixels and turned into a halftone of 9,000
-circles in one call, shrunk to grayscale and tinted, and faded in and out. Move the
-mouse over the original for a loupe (`draw_subsection`), press `c` to colour the
-halftone. Source: [`examples/05_image_loader.py`](https://github.com/slegroux/kiln/blob/main/examples/05_image_loader.py).
+One picture, a Ming porcelain jar painted with a dragon in cobalt blue (The Met,
+public domain), used four ways: drawn as it is, read back as pixels and turned into a
+halftone of 3,600 circles in one call (the grey backdrop gets none), shrunk to
+grayscale and tinted, and faded in and out. Move the mouse over the original for a
+loupe (`draw_subsection`), press `c` to colour the halftone. Source: [`examples/05_image_loader.py`](https://github.com/slegroux/kiln/blob/main/examples/05_image_loader.py).
 
 ```{python}
 #| echo: false
@@ -287,9 +287,9 @@ show(example("06_fbo_trails.py").FboTrailsExample(), frames=300, size=(1030, 680
 
 Inspired by [`shaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/shaderExample).
 oF's noise vertex shader (every point shaken by noise and pushed away from the mouse)
-is run on the Haeckel plate laid over a grid of triangles, and the fragment shader
+is run on the Ming jar laid over a grid of triangles, and the fragment shader
 keeps the screen-fixed pattern of the original as smooth lines whose width follows how
-dark the picture is. Press `s` to turn the shader off. Source:
+dark the jar is. Press `s` to turn the shader off. Source:
 [`examples/07_shader.py`](https://github.com/slegroux/kiln/blob/main/examples/07_shader.py).
 
 ```{python}
@@ -300,7 +300,7 @@ show(example("07_shader.py").ShaderExample(), frames=30, size=SIZE, events=[(0, 
 ### Vbo
 
 A port of [`vboExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/vboExample):
-a relief built from the plate's darkness, drawn 25 times, swaying and leaning (here with a key held, so it is the Vbo). Kiln
+a relief built from the jar's darkness (its cobalt dragon stands up from the white glaze), drawn 25 times, swaying and leaning (here with a key held, so it is the Vbo). Kiln
 has no camera, so the vertex shader does the 3D and the copies are drawn back to
 front. Hold any key to draw the `Vbo` (data already on the GPU) instead of the `Mesh`
 (sent again at every draw): 1.4 million vertices a frame take about 8 ms as a Mesh and

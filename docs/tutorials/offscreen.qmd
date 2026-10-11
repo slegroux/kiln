@@ -23,27 +23,27 @@ import numpy as np
 
 import kiln
 
-plate_path = pathlib.Path("../assets/images/haeckel-discomedusae.jpg")
+jar_path = pathlib.Path("../assets/images/ming-jar-dragon.jpg")
 ```
 
 ## Draw once, show many times
 
 Create the Fbo in `setup`, draw into it inside a `with fbo:` block, and show it with
-`fbo.draw(x, y, w, h)`. Here the scene (a Haeckel plate with a ring drawn over it) is drawn
+`fbo.draw(x, y, w, h)`. Here the scene (the Ming jar with a ring drawn over it) is drawn
 **once**, then shown four times as a tinted poster. Drawing the scene again for every tile
 would cost four times as much; drawing the Fbo is one textured rectangle each.
 
 ```{python}
 class Poster(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
+        self.jar = kiln.Image(jar_path)
         # Twice the size it is shown at, so it stays crisp on a 2x (Retina) screen.
         self.fbo = kiln.Fbo(300, 430)
 
     def draw(self):
         with self.fbo:  # until the block ends, everything is drawn into the Fbo
             kiln.clear(250, 245, 235)
-            self.plate.draw(0, 0, 300, 430)
+            self.jar.draw(0, 0, 300, 430)
             kiln.no_fill()
             kiln.set_line_width(6)
             kiln.set_color(20, 20, 30)
@@ -270,15 +270,15 @@ be any formula, for a quarter of a million particles at once: see
 
 ## Try this: a kaleidoscope
 
-Mix the two ideas. A slowly turning Haeckel jellyfish feeds a trail Fbo, and the Fbo is
+Mix the two ideas. A slowly turning Ming jar feeds a trail Fbo, and the Fbo is
 shown four times, mirrored (a negative width or height flips a draw), into a kaleidoscope.
 Try other turns and scales in the feedback, a float Fbo with `BlendMode.ADD`, or six tiles.
 
 ```{python}
 class Kaleidoscope(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
-        self.plate.set_anchor_percent(0.5, 0.5)
+        self.jar = kiln.Image(jar_path)
+        self.jar.set_anchor_percent(0.5, 0.5)
         self.read = kiln.Fbo(200, 150)
         self.write = kiln.Fbo(200, 150)
 
@@ -294,11 +294,11 @@ class Kaleidoscope(kiln.App):
             kiln.scale(1.012, 1.012)
             self.read.draw(-200, -150)
             kiln.load_identity_matrix()
-            # The jellyfish, tinted with a slowly changing hue.
+            # The jar, tinted with a slowly changing hue.
             kiln.translate(150 + 35 * np.cos(t * 0.9), 108 + 28 * np.sin(1.4 * t))
             kiln.rotate_deg(t * 50)
             kiln.set_color(kiln.Color.from_hsb(t * 25 % 255, 170, 255))
-            self.plate.draw(0, 0, 42, 60)
+            self.jar.draw(0, 0, 42, 60)
         self.read, self.write = self.write, self.read
 
         kiln.set_color(255)
@@ -311,5 +311,7 @@ class Kaleidoscope(kiln.App):
 show_video(Kaleidoscope(), frames=120)
 ```
 
-*Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public
-domain, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg).*
+*Picture: "Jar with dragon", China, Ming dynasty, Xuande mark and period (1426–35),
+porcelain painted with cobalt blue under a transparent glaze. The Metropolitan Museum of
+Art, Gift of Robert E. Tod, 1937 (37.191.1), public domain via
+[Open Access](https://www.metmuseum.org/art/collection/search/39666).*

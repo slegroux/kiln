@@ -194,15 +194,15 @@ show(Portholes(), size=(400, 260), pixel_ratio=2)
 ## Materials on images and text
 
 A material works on images too. There, `m.color` is the image's pixel (times the tint)
-and `m.uv` runs across the image. Here is a two-tone print of Ernst Haeckel's jellyfish
-plate (the one from [Images](images.qmd)): each pixel's brightness picks a colour between
+and `m.uv` runs across the image. Here is a two-tone print of the Ming jar
+(the one from [Images](images.qmd)): each pixel's brightness picks a colour between
 deep ink and warm paper. The same goes for a textured `Mesh` (`m.uv` is then its texture
 coordinates) and for an `Fbo`'s texture, drawn or sampled.
 
 ```{python}
 import pathlib
 
-plate_path = pathlib.Path("../assets/images/haeckel-discomedusae.jpg")
+jar_path = pathlib.Path("../assets/images/ming-jar-dragon.jpg")
 
 DUOTONE = """
 uniform vec3 ink;
@@ -216,18 +216,18 @@ vec4 shade(Material m) {
 
 class Duotone(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
+        self.jar = kiln.Image(jar_path)
         self.duotone = kiln.Shader(DUOTONE)
 
     def draw(self):
         kiln.background(240, 232, 215)
-        self.plate.draw(10, 10, 195, 280)
+        self.jar.draw(10, 10, 195, 280)
         with self.duotone:
             for x, ink, paper in ((215, (0.1, 0.12, 0.35), (1.0, 0.93, 0.8)),
                                   (420, (0.35, 0.05, 0.1), (1.0, 0.85, 0.55))):
                 self.duotone["ink"] = ink
                 self.duotone["paper"] = paper
-                self.plate.draw(x, 10, 195, 280)
+                self.jar.draw(x, 10, 195, 280)
 
 show(Duotone(), size=(625, 300), pixel_ratio=2)
 ```
@@ -236,48 +236,48 @@ A material can also read any texture you give it. Declare a `uniform sampler2D`,
 an `Image` (or a `Texture`) with `shader["name"] = image`, and sample it with
 `texture(name, uv)`, where uv runs from (0, 0) at the image's top-left to (1, 1) at its
 bottom-right. `textureSize(name, 0)` gives the image's size in pixels, so one pixel's step
-in uv is `1.0 / vec2(textureSize(name, 0))`. Sampling the plate's neighbouring pixels finds
-its edges, and those can glow like a creature of the deep:
+in uv is `1.0 / vec2(textureSize(name, 0))`. Sampling the jar's neighbouring pixels finds
+its edges, the outline and the brushwork, and those can glow:
 
 ```{python}
 EDGE_GLOW = """
-uniform sampler2D plate;
+uniform sampler2D jar;
 uniform vec3 glow;
 
 float light(vec2 uv) {
-    return dot(texture(plate, uv).rgb, vec3(0.299, 0.587, 0.114));
+    return dot(texture(jar, uv).rgb, vec3(0.299, 0.587, 0.114));
 }
 
 vec4 shade(Material m) {
-    vec2 texel = 1.0 / vec2(textureSize(plate, 0));   // one pixel of the plate, in uv
+    vec2 texel = 1.0 / vec2(textureSize(jar, 0));     // one pixel of the picture, in uv
     vec2 dx = vec2(texel.x, 0.0), dy = vec2(0.0, texel.y);
     float gx = light(m.uv + dx) - light(m.uv - dx);
     float gy = light(m.uv + dy) - light(m.uv - dy);
     float edge = smoothstep(0.05, 0.6, length(vec2(gx, gy)));
-    vec3 base = (1.0 - m.color.rgb) * 0.12;           // the plate, inverted and dimmed
+    vec3 base = (1.0 - m.color.rgb) * 0.12;           // the picture, inverted and dimmed
     return vec4(base + glow * edge, 1.0);
 }
 """
 
 class EdgeGlow(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
+        self.jar = kiln.Image(jar_path)
         self.glow = kiln.Shader(EDGE_GLOW)
-        self.glow["plate"] = self.plate
+        self.glow["jar"] = self.jar
         self.glow["glow"] = (0.3, 0.9, 1.0)
 
     def draw(self):
         kiln.background(0)
         with self.glow:
-            self.plate.draw(0, 0, 390, 560)
+            self.jar.draw(0, 0, 390, 560)
 
 show(EdgeGlow(), size=(390, 560))
 ```
 
 Kiln may keep a small texture inside a larger image on the GPU, so it rewrites the
-lookups that name your sampler to see only that texture's pixels: `texture(plate, uv)`,
-`textureLod(plate, uv, lod)`, `texelFetch(plate, ivec2(x, y), 0)` (texel (0, 0) is the
-top-left, and pixels outside the image read its edge) and `textureSize(plate, 0)`. Any
+lookups that name your sampler to see only that texture's pixels: `texture(jar, uv)`,
+`textureLod(jar, uv, lod)`, `texelFetch(jar, ivec2(x, y), 0)` (texel (0, 0) is the
+top-left, and pixels outside the image read its edge) and `textureSize(jar, 0)`. Any
 other lookup, such as `textureOffset` or `textureGrad`, a `sampler2D` passed to one of
 your functions, or a lookup hidden in a `#define`, would read the wrong pixels, so Kiln
 raises a `ShaderError` on that line instead. Sample by the uniform's name and pass the uv,
@@ -411,9 +411,9 @@ shader and builds up to a quarter of a million particles simulated on the GPU.
 
 ## Try this: a glowing reef
 
-Everything at once: a full-window pattern for the water, the plate as an edge-lit
-creature, and drifting circles whose material follows the mouse. Change the palette, make
-the circles bigger, or give the plate a duotone instead.
+Everything at once: a full-window pattern for the water, the jar, edge-lit, and drifting
+circles whose material follows the mouse. Change the palette, make the circles bigger, or
+give the jar a duotone instead.
 
 ```{python}
 WATER = """
@@ -440,9 +440,9 @@ class Reef(kiln.App):
         kiln.set_frame_rate(15)
         self.water = kiln.Shader(WATER)
         self.bubble = kiln.Shader(BUBBLE)
-        self.plate = kiln.Image(plate_path)
+        self.jar = kiln.Image(jar_path)
         self.glow = kiln.Shader(EDGE_GLOW)
-        self.glow["plate"] = self.plate
+        self.glow["jar"] = self.jar
         self.glow["glow"] = (1.0, 0.55, 0.8)
 
     def draw(self):
@@ -450,7 +450,7 @@ class Reef(kiln.App):
             kiln.draw_rectangle(0, 0, kiln.get_width(), kiln.get_height())
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         with self.glow:
-            self.plate.draw(130, 10, 195, 280)
+            self.jar.draw(130, 10, 195, 280)
         t = kiln.get_frame_num() / 15
         with self.bubble:
             for i in range(40):
@@ -463,5 +463,7 @@ show_video(Reef(), size=(450, 300),
          events=[(f, MouseMove(60 + f * 12, 150)) for f in range(0, 30, 2)])
 ```
 
-*Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public
-domain, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg).*
+*Picture: "Jar with dragon", China, Ming dynasty, Xuande mark and period (1426–35),
+porcelain painted with cobalt blue under a transparent glaze. The Metropolitan Museum of
+Art, Gift of Robert E. Tod, 1937 (37.191.1), public domain via
+[Open Access](https://www.metmuseum.org/art/collection/search/39666).*

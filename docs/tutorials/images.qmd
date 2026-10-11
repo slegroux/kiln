@@ -16,10 +16,11 @@ colour. It works like oF's `ofImage`.
 
 ## A picture to load
 
-Any PNG, JPEG or GIF will do. This page uses a plate from Ernst Haeckel's *Kunstformen der
-Natur* (1904), *Discomedusae*: jellyfish drawn in exquisite detail, and in the public domain.
-It ships with these docs, so the page builds without the network. We also paint one tiny
-picture with numpy: a soft white dot that fades to transparent, which makes a perfect sprite.
+Any PNG, JPEG or GIF will do. This page uses a Ming porcelain jar from the early 15th
+century, painted with a dragon in cobalt blue; The Met's photograph of it is in the public
+domain. It ships with these docs, so the page builds without the network. We also paint
+one tiny picture with numpy: a soft white dot that fades to transparent, which makes a
+perfect sprite.
 
 ```{python}
 import pathlib
@@ -28,7 +29,7 @@ import tempfile
 import numpy as np
 from PIL import Image as PILImage
 
-plate_path = pathlib.Path("../assets/images/haeckel-discomedusae.jpg")
+jar_path = pathlib.Path("../assets/images/ming-jar-dragon.jpg")
 
 folder = pathlib.Path(tempfile.mkdtemp())
 y, x = np.mgrid[-1:1:128j, -1:1:128j]
@@ -46,23 +47,23 @@ with `draw(x, y, w, h)`. As with rectangles, (x, y) is the top-left corner.
 ```{python}
 import kiln
 
-class Plate(kiln.App):
+class Jar(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
+        self.jar = kiln.Image(jar_path)
 
     def draw(self):
         kiln.background(24, 22, 28)
-        self.plate.draw(20, 10, 195, 280)
+        self.jar.draw(20, 10, 195, 280)
         kiln.set_color(230)
-        kiln.draw_bitmap_string(f"{self.plate.width} x {self.plate.height} pixels", 240, 30)
-        kiln.draw_bitmap_string("Haeckel, Discomedusae (1904)", 240, 50)
+        kiln.draw_bitmap_string(f"{self.jar.width} x {self.jar.height} pixels", 240, 30)
+        kiln.draw_bitmap_string("Jar with dragon, Ming (1426-35)", 240, 50)
 
-show(Plate(), size=(640, 300), pixel_ratio=2)
+show(Jar(), size=(640, 300), pixel_ratio=2)
 ```
 
-The plate is 390 × 560 pixels and we draw it 195 × 280 **points**. This page renders at
+The picture is 390 × 560 pixels and we draw it 195 × 280 **points**. This page renders at
 2× density (like a Retina screen), where a point is two pixels across, so that's exactly one
-image pixel per screen pixel, and every engraved line stays crisp.
+image pixel per screen pixel, and every brushstroke stays crisp.
 
 `draw(x, y)` without a size draws one image pixel per **point**. On a regular screen that's
 pixel for pixel. On a Retina screen each image pixel is stretched over 2 × 2 screen pixels
@@ -77,16 +78,16 @@ Give `draw` any width and height to stretch the image. Transforms work too, so y
 smooth, anti-aliased edges, like every other shape.
 
 ```{python}
-plate = kiln.Image(plate_path)
+jar = kiln.Image(jar_path)
 
 def draw():
     kiln.background(24, 22, 28)
-    plate.draw(10, 10, 98, 140)          # small
-    plate.draw(120, 10, 300, 140)        # stretched wide
+    jar.draw(10, 10, 98, 140)          # small
+    jar.draw(120, 10, 300, 140)        # stretched wide
     kiln.push_matrix()
     kiln.translate(530, 150)
     kiln.rotate_deg(-10)
-    plate.draw(-95, -135, 190, 270)      # turned around its centre
+    jar.draw(-95, -135, 190, 270)      # turned around its centre
     kiln.pop_matrix()
 
 show(draw, size=(640, 300), pixel_ratio=2)
@@ -114,7 +115,7 @@ def draw():
     kiln.background(24, 22, 28)
     for i, color in enumerate([(255, 255, 255), (255, 150, 120), (120, 200, 255), (255, 220, 120)]):
         kiln.set_color(*color)
-        plate.draw(10 + i * 158, 10, 146, 210)
+        jar.draw(10 + i * 158, 10, 146, 210)
         kiln.set_color(*color, 110)        # the same tint at under half the opacity
         dot.draw(43 + i * 158, 225, 70, 70)
 
@@ -177,21 +178,21 @@ show_video(Sparks(), frames=60, width=300)
 
 ## Try this: bioluminescence
 
-Tint the plate deep blue and dim, and it becomes the sea floor; glowing plankton drift
-up over it on noise paths, each pulsing at its own pace. Try a warmer tint, more plankton,
+Tint the jar deep blue and dim, and it sinks to the sea floor like a wreck's cargo; glowing
+plankton drift up over it on noise paths, each pulsing at its own pace. Try a warmer tint, more plankton,
 or `set_background_auto(False)` for luminous trails.
 
 ```{python}
 class Abyss(kiln.App):
     def setup(self):
-        self.plate = kiln.Image(plate_path)
+        self.jar = kiln.Image(jar_path)
         self.dot = kiln.Image(folder / "dot.png")
         self.dot.set_anchor_percent(0.5, 0.5)
 
     def draw(self):
         kiln.background(4, 8, 20)
         kiln.set_color(70, 110, 170)
-        self.plate.draw(0, 0, kiln.get_width(), kiln.get_width() * 560 / 390)
+        self.jar.draw(0, 0, kiln.get_width(), kiln.get_width() * 560 / 390)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         t = kiln.get_frame_num() / 30  # seconds, at the video's 30 fps
         for i in range(160):
@@ -207,5 +208,7 @@ class Abyss(kiln.App):
 show_video(Abyss(), frames=90, size=(400, 300))
 ```
 
-*Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public
-domain, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg).*
+*Picture: "Jar with dragon", China, Ming dynasty, Xuande mark and period (1426–35),
+porcelain painted with cobalt blue under a transparent glaze. The Metropolitan Museum of
+Art, Gift of Robert E. Tod, 1937 (37.191.1), public domain via
+[Open Access](https://www.metmuseum.org/art/collection/search/39666).*
