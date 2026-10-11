@@ -1,0 +1,634 @@
+"""The Sequencer: steps on their exact samples, swing, ramps, the beat clock (offline).
+
+Onsets are read from the kernel's voice ages (``H_FRAMES - V_AGE`` while a voice
+sounds), so they hold whatever the voice's DSP sounds like. The ``audio`` test plays
+256 hats on the device under a busy 60 fps loop and finds their onsets in the analysis
+ring.
+"""
+
+import gc
+import threading
+import time
+import warnings
+
+import numpy as np
+import pytest
+
+import kiln
+from kiln import _state
+from kiln.sound import _kernel, _shared, sequencer
+from kiln.sound._events import sample_time
+from kiln.sound._shared import H_FRAMES, V_ACTIVE, V_AGE, V_GEN, VOICE_W
+from kiln.sound.offline import render
+from kiln.sound.sequencer import LOOKAHEAD_S, Sequencer, _freq
+
+SR = 48000
+BUFFER = 256
+block = _shared.block
+voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, VOICE_W)
+
+
+def hat() -> kiln.Synth:
+    """A short, quiet blip: the simple synth these tests play."""
+    synth = kiln.Synth(polyphony=4)
+    synth.attack = 0.0
+    synth.decay = 0.01
+    synth.sustain = 0.0
+    synth.release = 0.01
+    synth.volume = 0.2
+    return synth
+
+
+def play(seconds: float, *synths) -> list[set[int]]:
+    """Renders ``seconds`` buffer by buffer; returns each synth's note onsets, in samples."""
+    onsets = [set() for _ in synths]
+    for _ in range(int(round(seconds * SR / BUFFER))):
+        render(BUFFER / SR)
+        for found, synth in zip(onsets, synths, strict=True):
+            mine = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == synth._gen)
+            found.update(np.round(block[H_FRAMES] - voices[mine, V_AGE]).astype(int).tolist())
+    return onsets
+
+
+class Recorder:
+    """An instrument that writes down what the sequencer asks of it, instead of playing."""
+
+    def __init__(self, one_shot=False):
+        self.events = []
+        self._ONE_SHOT = one_shot
+        self.cutoff = 0.0
+
+    def _note_on_at(self, at, freq, velocity):
+        self.events.append(("on", at, round(freq, 3), velocity))
+
+    def _note_off_at(self, at, freq, velocity=0.0):
+        self.events.append(("off", at, round(freq, 3)))
+
+    def _controls(self):
+        return {"cutoff": None}
+
+    def control_change(self, name, value):
+        self.cutoff = value
+
+
+def test_at_122_bpm_64_steps_start_on_the_grid():
+    seq = Sequencer(bpm=122)
+    beat, every = hat(), hat()
+    seq.pattern(beat, "x...")
+    seq.pattern(every, "x", gate=0.25)
+    origin = sample_time(block)
+    seq.start()  # offline: step 0 on this very sample
+    step = 60.0 / 122.0 / 4.0 * SR
+    got_beat, got_every = play(64 * step / SR, beat, every)
+    seq.stop()
+    grid = [origin + n * step for n in range(64)]
+    assert len(got_every) == 64 and len(got_beat) == 16
+    assert max(abs(a - b) for a, b in zip(sorted(got_every), grid, strict=True)) <= 1.0
+    assert max(abs(a - b) for a, b in zip(sorted(got_beat), grid[::4], strict=True)) <= 1.0
+    render(0.1)
+
+
+def test_swing_delays_the_off_beat_steps_by_its_share_of_a_step():
+    seq = Sequencer(bpm=120, swing=0.2)
+    synth = hat()
+    seq.pattern(synth, "x", gate=0.25)
+    origin = sample_time(block)
+    seq.start()
+    step = 60.0 / 120.0 / 4.0 * SR
+    (got,) = play(16 * step / SR, synth)
+    seq.stop()
+    got = sorted(got)[:16]
+    expected = [origin + n * step + (0.2 * step if n % 2 else 0.0) for n in range(16)]
+    assert max(abs(a - b) for a, b in zip(got, expected, strict=True)) <= 1.0
+    render(0.1)
+
+
+def test_a_ramp_reaches_its_end_value_on_the_bar_line():
+    seq = Sequencer(bpm=140)
+    synth = kiln.Synth()
+    seq.ramp(synth, "cutoff", 200.0, 2000.0, bars=4)
+    origin = sample_time(block)
+    seq.start()
+    bar_line = origin + 4 * 4 * 60.0 / 140.0 * SR
+    values = []
+    for _ in range(int((bar_line - origin) / BUFFER) + 8):
+        render(BUFFER / SR)  # the ramp is set before each buffer, for its first sample
+        values.append((block[H_FRAMES] - BUFFER, synth.cutoff))
+    seq.stop()
+    reached = next(at for at, value in values if value == 2000.0)
+    assert abs(reached - bar_line) <= BUFFER
+    cutoffs = [value for _, value in values]
+    assert cutoffs == sorted(cutoffs) and cutoffs[0] == 200.0
+    halfway = min(values, key=lambda v: abs(v[0] - (origin + bar_line) / 2))[1]
+    assert abs(halfway - 1100.0) < 20.0
+    assert synth.cutoff == 2000.0  # and it stays there
+
+
+def test_a_tempo_change_applies_from_the_next_step():
+    seq = Sequencer(bpm=120)
+    synth = hat()
+    seq.pattern(synth, "x", gate=0.25)
+    seq.start()
+    (before,) = play(0.5, synth)
+    seq.bpm = 240
+    (after,) = play(0.5, synth)
+    seq.stop()
+    gaps = np.diff(sorted(before | after))
+    slow, fast = 0.125 * SR, 0.0625 * SR
+    assert set(np.round(gaps).tolist()) <= {slow, fast}
+    changes = np.flatnonzero(np.diff(gaps))
+    assert len(changes) == 1  # slow steps, then fast ones, switching once
+    render(0.1)
+
+
+def test_steps_missed_by_a_stalled_main_thread_are_skipped_not_played_late():
+    seq = Sequencer(bpm=120)
+    synth = hat()
+    seq.pattern(synth, "x", gate=0.25)
+    origin = sample_time(block)
+    seq.start()
+    step = 0.125 * SR
+    (first,) = play(0.25, synth)
+    # The main thread stalls for 0.5 s: the audio thread renders on, no step is scheduled.
+    out = np.zeros(BUFFER * 2, np.float32)
+    for _ in range(int(0.5 * SR / BUFFER)):
+        now = block[H_FRAMES] / SR
+        _kernel.mix(block, out, np.zeros(0, np.float32), BUFFER, now, now)
+    stall_end = block[H_FRAMES]
+    (later,) = play(0.5, synth)
+    seq.stop()
+    onsets = sorted(first | later)
+    on_grid = [(at - origin) / step for at in onsets]
+    assert all(abs(n - round(n)) * step <= 1.0 for n in on_grid)  # never off the grid
+    assert seq._skipped >= 3
+    # Within the lookahead before the stall, steps were already scheduled: they played.
+    stalled = [at for at in onsets if origin + 0.25 * SR + LOOKAHEAD_S * SR < at < stall_end]
+    assert stalled == []  # none of the missed steps played late, in a burst
+    assert any(at >= stall_end for at in onsets)  # and it carries on in time
+    render(0.1)
+
+
+def test_patterns_notes_ties_and_gates():
+    seq = Sequencer(bpm=120)
+    drum, bass = Recorder(one_shot=True), Recorder()
+    seq.pattern(drum, "x.X. | ..x.")  # spaces and bars are for reading
+    seq.notes(bass, ["A1", "-", None, 45, "-", "-", "C2", "-"], gate=0.5)
+    origin = sample_time(block)
+    seq.start()
+    render(0.85)  # schedules steps 0 to 7 (0.1 s ahead), not step 8
+    seq.stop()
+    step = 0.125 * SR
+    a1, a2, c2 = round(_freq("A1"), 3), round(_freq(45), 3), round(_freq("C2"), 3)
+    assert (a1, a2) == (55.0, 110.0)
+    assert drum.events == [  # one-shots: hits, no note_off
+        ("on", origin, 261.626, 0.8),
+        ("on", origin + 2 * step, 261.626, 1.0),
+        ("on", origin + 6 * step, 261.626, 0.8),
+    ]
+    assert bass.events == [
+        ("on", origin, a1, 0.8),
+        ("off", origin + 1.5 * step, a1),  # held through the tie, half its last step
+        ("on", origin + 3 * step, a2, 0.8),
+        ("off", origin + 5.5 * step, a2),
+        ("on", origin + 6 * step, c2, 0.8),
+        ("off", origin + 7.5 * step, c2),
+    ]
+
+
+def test_stop_releases_a_tied_note_where_the_music_ends():
+    seq = Sequencer(bpm=120)
+    pad = Recorder()
+    seq.notes(pad, ["A1", "-", "-", "-", "-", "-", "-", "-"])
+    origin = sample_time(block)
+    seq.start()
+    render(0.2)
+    seq.stop()
+    end = seq._stopped_at
+    assert pad.events == [("on", origin, 55.0, 0.8), ("off", end, 55.0)]
+    assert origin < end <= origin + (0.2 + LOOKAHEAD_S) * SR + 6000
+    render(0.5)
+    assert len(pad.events) == 2  # nothing after stop()
+
+
+def test_note_names_and_numbers():
+    assert _freq("A4") == 440.0 and _freq(69) == 440.0
+    assert abs(_freq("C4") - 261.6256) < 1e-3 and _freq("c#4") == _freq("Db4")
+    assert abs(_freq("A-1") - 440.0 / 32) < 1e-9
+    for bad in ("H2", "A", "", True, float("nan"), [60]):
+        with pytest.raises(ValueError):
+            _freq(bad)
+
+
+def test_settings_and_steps_are_validated():
+    with pytest.raises(ValueError, match="bpm"):
+        Sequencer(bpm=0)
+    with pytest.raises(ValueError, match="bpm"):
+        Sequencer(bpm=19.9)  # MIN_BPM: a step stays well within how far ahead events go
+    with pytest.raises(ValueError, match="swing"):
+        Sequencer(swing=1.0)
+    with pytest.raises(ValueError, match="steps_per_beat"):
+        Sequencer(steps_per_beat=0)
+    seq = Sequencer()
+    synth = Recorder()
+    with pytest.raises(ValueError, match="pattern uses"):
+        seq.pattern(synth, "x.o.")
+    with pytest.raises(ValueError, match="gate"):
+        seq.pattern(synth, "x...", gate=0.0)
+    with pytest.raises(ValueError, match="note"):
+        seq.notes(synth, ["A1", "nope"])
+    with pytest.raises(ValueError, match="no control"):
+        seq.ramp(kiln.Synth(), "cutof", 0.0, 1.0, bars=1)
+    with pytest.raises(ValueError, match="instruments"):
+        seq.pattern(object(), "x")
+
+
+def test_the_beat_clock_follows_the_music():
+    seq = Sequencer(bpm=150, steps_per_beat=4)
+    assert (seq.beat, seq.bar, seq.phase) == (0.0, 0, 0.0)
+    seq.pattern(Recorder(one_shot=True), "x")
+    origin = sample_time(block)
+    seq.start()
+    render(2.0)
+    beats = (sample_time(block) - origin) / SR * 150 / 60
+    assert abs(seq.beat - beats) < 1e-9  # offline, the clock is the sample clock
+    assert seq.bar == int(beats // 4) and abs(seq.phase - beats % 1) < 1e-9
+    seq.bpm = 75  # a slower tempo from the next step: the clock keeps counting beats
+    render(2.0)
+    assert 5.0 + 2.0 * 75 / 60 - 0.5 < seq.beat < 5.0 + 2.0 * 150 / 60
+    seq.stop()
+    stopped = seq.beat
+    render(1.0)  # the steps already scheduled (up to LOOKAHEAD_S) still play ...
+    end = seq.beat
+    assert 0 < end - stopped <= (LOOKAHEAD_S * 75 / 60) + 0.25
+    render(0.5)
+    assert seq.beat == end  # ... then the clock stays where the music stopped
+    seq.start()
+    assert seq.beat == 0.0  # from the top
+    seq.stop()
+
+
+def test_an_empty_pattern_removes_the_instrument():
+    seq = Sequencer(bpm=120)
+    drum = Recorder(one_shot=True)
+    seq.pattern(drum, "x")
+    seq.start()
+    render(0.3)
+    seq.pattern(drum, "")
+    count = len(drum.events)
+    render(0.5)
+    seq.stop()
+    assert count > 0 and len(drum.events) == count
+
+
+@pytest.fixture
+def device(monkeypatch):
+    """The audio device, silent (the ring still sees the mix, before the device gain)."""
+    monkeypatch.delenv("KILN_AUDIO", raising=False)
+    kiln.set_sound_volume(0.0)
+    stream = kiln.SoundStream()
+    stream.setup(sample_rate=SR, buffer_size=BUFFER)
+    yield stream
+    stream.close()
+    kiln.set_sound_volume(1.0)
+
+
+def busy(seconds: float) -> None:
+    """Pure Python that holds the GIL, like an immediate-mode draw()."""
+    end = time.perf_counter() + seconds
+    acc = 0.0
+    while time.perf_counter() < end:
+        for i in range(2000):
+            acc += i * 0.5
+
+
+@pytest.mark.audio
+@pytest.mark.slow
+def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample(
+    device, monkeypatch
+):
+    from _overload import inconclusive_if_overloaded
+
+    from kiln.sound.analysis import _read_ring
+
+    monkeypatch.setattr(_state, "app", object())  # as in a sketch: start() has no warning
+
+    synth = hat()
+    seq = Sequencer(bpm=244)  # 16th notes of 2950.8 samples: the grid is fractional
+    seq.pattern(synth, "x", gate=0.25)
+    step = 60.0 / 244.0 / 4.0 * SR
+    window = np.zeros(_shared.RING_LEN - _shared.MAX_FRAMES)
+    _read_ring(block, 0, window)  # compiled (or loaded) before the clock starts
+    heard: dict[int, float] = {}
+    onsets: list[int] = []
+    last = None
+    gaps = 0
+    seq.start()
+    start = time.perf_counter()
+    frame = 0
+    while len(onsets) < 256 and time.perf_counter() - start < 60.0:
+        for hook in tuple(_state.frame_hooks):  # what kiln's frame loop calls every frame
+            hook()
+        busy(0.012)  # a busy draw(): 12 ms of Python per frame, at 60 fps
+        pos = _read_ring(block, 0, window)
+        first = pos - len(window)
+        if last is not None and last > first:
+            first = last
+        elif last is not None:
+            gaps += 1  # this frame came too late to see every sample (a loaded machine)
+        for t in range(first, pos):
+            heard[t] = window[t - pos + len(window)]
+            if heard[t] != 0.0 and heard.get(t - 1, 1.0) == 0.0:
+                onsets.append(t)  # sound right after silence: a hat starts
+        last = pos
+        frame += 1
+        time.sleep(max(0.0, frame / 60 - (time.perf_counter() - start)))
+    seq.stop()
+    time.sleep(0.2)
+    fps = frame / (time.perf_counter() - start)
+    # Ring sample t is sample t of the stream clock (both count every frame rendered), so
+    # each onset is compared with the grid the sequencer scheduled, from its first step.
+    origin = seq._map[0][0]
+    onsets = np.array([t for t in onsets if t >= origin - 1])
+    n = np.round((onsets - origin) / step)
+    error = onsets - origin - n * step
+    print(
+        f"\n{len(onsets)} hats at {fps:.1f} fps; onset error vs the grid:"
+        f" {error.min():+.2f} .. {error.max():+.2f} samples; skipped steps {seq._skipped},"
+        f" frames too late to read the ring {gaps}"
+    )
+    assert len(onsets) >= 256 and len(set(n.tolist())) == len(n)
+    jitter, worst = error.max() - error.min(), np.abs(error).max()
+    if jitter > 1.0 or worst > 0.5 or seq._skipped > gaps:
+        # An overloaded machine descheduled the main thread past the lookahead: a step
+        # pushed after its buffer started fires late, and stalls skip steps.
+        inconclusive_if_overloaded(
+            f"jitter {jitter:.2f} samples, {seq._skipped} skipped steps, {gaps} late frames"
+        )
+    assert jitter <= 1.0  # jitter: within one sample
+    assert worst <= 0.5  # and on the grid: rounded to the nearest sample
+    # A skipped step is a dropped hat: only a frame too late to read the ring (a stall
+    # past the lookahead) may explain one.
+    assert seq._skipped <= gaps, (seq._skipped, gaps)
+
+
+def load_example():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    examples = Path(__file__).resolve().parent.parent / "examples"
+    sys.path.insert(0, str(examples))
+    try:
+        spec = importlib.util.spec_from_file_location("ex18", examples / "18_sequencer.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(examples))
+    return module, examples / "18_sequencer.py"
+
+
+@pytest.mark.gpu
+@pytest.mark.slow
+def test_the_sequencer_example_pulses_with_its_beat():
+    from kiln.testing import render_frames
+
+    module, _ = load_example()
+    app = module.SequencerExample()
+    audio, beats = [], []
+
+    def on_frame(_):
+        beats.append(app.seq.beat)  # what draw() saw, before this frame's sound
+        audio.append(render(1 / 60)[:, 0])
+
+    pixels = render_frames(app, frames=120, size=(640, 480), on_frame=on_frame)
+    app.seq.stop()
+    assert pixels[..., :3].any()
+    # Two seconds at 122 BPM: the clock draw() reads moves 122/60 beats a second.
+    assert beats == sorted(beats) and abs(beats[-1] - 119 / 60 * 122 / 60) < 0.01
+    # Every beat is a kick: the sound jumps right on it.
+    sound = np.concatenate(audio)
+    beat_len = 60 / 122 * SR
+    for k in range(1, 4):
+        at = int(round(k * beat_len))
+        before = np.abs(sound[at - 480 : at]).max()
+        after = np.abs(sound[at : at + 480]).max()
+        assert after > 2 * before, k
+    render(0.5)
+
+
+@pytest.mark.gpu
+@pytest.mark.slow
+def test_the_sequencer_example_runs_120_frames_and_exits():
+    import subprocess
+    import sys
+
+    _, path = load_example()
+    done = subprocess.run(
+        [sys.executable, str(path), "--frames", "120"], capture_output=True, text=True, timeout=300
+    )
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_dropped_sequencer_plays_on_until_stopped_and_releases_its_notes():
+    pad = Recorder()
+
+    def setup():  # a sketch that keeps no reference to its sequencer (M1)
+        seq = Sequencer(bpm=120)
+        seq.notes(pad, ["A1", "-", "-", "-"])  # one note tied over 4 steps
+        seq.start()
+
+    setup()
+    gc.collect()
+    render(1.0)  # 8 steps: two notes
+    ons = [e for e in pad.events if e[0] == "on"]
+    assert len(ons) >= 2  # it kept playing
+    (seq,) = [s for s in sequencer._running if any(t.instrument is pad for t in s._tracks.values())]
+    seq.stop()
+    render(0.3)
+    offs = [e for e in pad.events if e[0] == "off"]
+    assert len(offs) == len(ons)  # stopping released the note it held across the tie
+    assert seq not in sequencer._running
+
+
+@pytest.mark.gpu
+def test_a_minimised_window_keeps_the_sequencer_ticking(monkeypatch):
+    import glfw
+
+    from kiln.testing import render_frames
+
+    real = glfw.get_window_attrib
+    monkeypatch.setattr(
+        glfw, "get_window_attrib", lambda h, a: 1 if a == glfw.ICONIFIED else real(h, a)
+    )
+    waits = []
+
+    def wait(timeout):  # one minimised pass of the loop; the run ends after three
+        waits.append(timeout)
+        if len(waits) == 3:
+            _state.window.set_should_close()
+
+    monkeypatch.setattr(glfw, "wait_events_timeout", wait)
+    passes = []
+    monkeypatch.setattr(_state, "frame_hooks", [lambda: passes.append(time.perf_counter())])
+
+    class Idle(kiln.App):
+        draws = 0
+
+        def draw(self):
+            self.draws += 1
+
+    app = Idle()
+    render_frames(app, frames=2)
+    assert len(waits) == 3 and app.draws == 0  # minimised for three passes: no frames ...
+    assert len(passes) == 3  # ... but the hooks ran on every one
+
+
+def test_starting_on_a_device_with_no_sketch_running_warns_once(monkeypatch):
+    monkeypatch.setattr(sequencer, "_live", lambda: True)
+    monkeypatch.setattr(sequencer, "_warned_no_loop", False)
+    monkeypatch.setattr(_state, "app", None)
+    seq = Sequencer()
+    seq.pattern(Recorder(one_shot=True), "x")
+    with pytest.warns(RuntimeWarning, match="plays while a sketch runs"):
+        seq.start()
+    seq.stop()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        seq.start()  # once is enough
+        seq.stop()
+        monkeypatch.setattr(sequencer, "_warned_no_loop", False)
+        monkeypatch.setattr(_state, "app", object())  # inside a sketch: nothing to say
+        seq.start()
+        seq.stop()
+
+
+def test_a_failed_push_never_replays_a_step():
+    class Flaky(Recorder):
+        failed = False
+
+        def _note_on_at(self, at, freq, velocity):
+            if not self.failed:
+                self.failed = True
+                raise ValueError("the push failed")
+            super()._note_on_at(at, freq, velocity)
+
+    flaky = Flaky()
+    seq = Sequencer(bpm=120)
+    seq.notes(flaky, ["A1", "A2"])
+    origin = sample_time(block)
+    with pytest.raises(ValueError, match="push failed"):
+        seq.start()
+    render(0.3)
+    seq.stop()
+    ons = [e[1] for e in flaky.events if e[0] == "on"]
+    assert ons and origin not in ons  # step 0 is gone, not pushed again every tick
+    assert ons == sorted(set(ons))
+
+
+def test_swing_with_three_steps_a_beat_never_moves_the_beat():
+    seq = Sequencer(bpm=120, swing=0.3, steps_per_beat=3)
+    drum = Recorder(one_shot=True)
+    seq.pattern(drum, "x")
+    origin = sample_time(block)
+    seq.start()
+    render(1.0)
+    seq.stop()
+    step = 60 / 120 / 3 * SR
+    ons = [e[1] - origin for e in drum.events][:6]
+    expected = [round(n * step + (0.3 * step if n % 3 == 1 else 0.0)) for n in range(6)]
+    assert ons == expected  # steps 0 and 3 (the beats) are straight; only the middle swings
+
+
+def test_a_step_inside_the_buffer_being_rendered_counts_as_late(monkeypatch):
+    monkeypatch.setattr(sequencer, "_live", lambda: True)
+    monkeypatch.setattr(sequencer, "_warned_no_loop", True)
+    drum = Recorder(one_shot=True)
+    seq = Sequencer(bpm=120)
+    seq.pattern(drum, "x")
+    seq.start()  # live: step 0 is 0.1 s ahead, scheduled by the next tick
+    origin = seq._grid
+    seq._tick(origin - 4000)  # schedules step 0
+    seq._tick(origin + 6000 - 100)  # a late tick: step 1 is inside the buffer in flight
+    seq.stop()
+    assert [e[1] for e in drum.events] == [origin]  # step 0 only
+    assert seq._skipped == 1
+
+
+def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypatch):
+    from kiln.sound import _engine
+
+    _shared.publish()
+    render(BUFFER / SR)  # the kernel logs a control entry: _heard has an anchor to read
+    assert block[_shared.H_CTRL_LOGN] > 0
+    monkeypatch.setattr(sequencer, "_live", lambda: True)
+    monkeypatch.setattr(sequencer, "_warned_no_loop", True)
+    seq = Sequencer(bpm=120)
+    seq.pattern(Recorder(one_shot=True), "x")
+    seq.start()
+    origin = seq._grid
+    seq._tick(origin - 4000)  # the first frame: step 0 scheduled
+    monkeypatch.setitem(sequencer._clock, "heard", origin + 6000.0)  # the frame's reading
+    assert seq.beat == 0.25 and seq.phase == 0.25 and seq.bar == 0
+    # A reopen holds the engine lock: the read neither waits nor drops the last reading.
+    monkeypatch.setattr(_engine, "is_open", lambda: True)
+    held, release = threading.Event(), threading.Event()
+
+    def reopen():
+        with _engine._lock:
+            held.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=reopen)
+    thread.start()
+    held.wait(5)
+    try:
+        t = time.perf_counter()
+        assert _engine.stream_time(wait=False) is None
+        assert sequencer._heard(sample_time(block)) is None
+        sequencer._tick_all()
+        assert time.perf_counter() - t < 0.05
+        assert sequencer._clock["heard"] == origin + 6000.0
+    finally:
+        release.set()
+        thread.join()
+        seq.stop()
+
+
+def test_a_run_ending_stops_every_sequencer_and_releases_its_notes():
+    pad, drum = Recorder(), Recorder(one_shot=True)
+    seq = Sequencer(bpm=120)
+    seq.notes(pad, ["A1", "-", "-", "-"])
+    seq.pattern(drum, "x")
+    seq.start()
+    render(0.3)
+    sequencer._clock["heard"] = 1.0  # a reading left from a live run
+    _state.reset()  # what closing a sketch's window does
+    assert not seq.playing and not sequencer._running
+    assert sequencer._clock["heard"] is None
+    ons = [e for e in pad.events if e[0] == "on"]
+    assert len([e for e in pad.events if e[0] == "off"]) == len(ons)  # the tied note let go
+    count = len(drum.events)
+    render(0.5)
+    assert len(drum.events) == count  # nothing ticks it any more
+
+
+@pytest.mark.gpu
+def test_a_sketch_that_never_stops_its_sequencer_leaves_nothing_playing():
+    from kiln.testing import render_frames
+
+    pad = Recorder()
+
+    class Sketch(kiln.App):
+        def setup(self):
+            self.seq = Sequencer(bpm=120)
+            self.seq.notes(pad, ["A1", "-", "-", "-"])
+            self.seq.start()
+
+        def draw(self):
+            render(1 / 60)
+
+    app = Sketch()
+    render_frames(app, frames=20)
+    assert not app.seq.playing and not sequencer._running
+    ons = [e for e in pad.events if e[0] == "on"]
+    assert ons and len([e for e in pad.events if e[0] == "off"]) == len(ons)

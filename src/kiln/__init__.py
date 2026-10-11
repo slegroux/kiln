@@ -149,6 +149,7 @@ __all__ = [
     "PolyWindingMode",
     "PrimitiveMode",
     "RectMode",
+    "Sequencer",
     "Shader",
     "ShaderError",
     "SoundStream",
@@ -271,11 +272,11 @@ __all__ = [
 # Sound loads on first use: `import kiln` imports neither Numba nor PortAudio.
 # (The TYPE_CHECKING import is for type checkers and the API reference only.)
 if TYPE_CHECKING:
-    from kiln.sound import Instrument, SoundStream, Synth
+    from kiln.sound import Instrument, Sequencer, SoundStream, Synth
     from kiln.sound.analysis import get_level, get_spectrum, get_waveform
     from kiln.sound.stream import get_sound_volume, set_sound_volume
 
-_SOUND_NAMES = ("Instrument", "SoundStream", "Synth")
+_SOUND_NAMES = ("Instrument", "Sequencer", "SoundStream", "Synth")
 _FUNCTION_MODULES = {
     "get_level": "kiln.sound.analysis",
     "get_spectrum": "kiln.sound.analysis",

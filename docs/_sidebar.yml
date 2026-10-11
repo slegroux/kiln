@@ -181,6 +181,7 @@ website:
       - reference/SoundStream.qmd
       - reference/set_sound_volume.qmd
       - reference/get_sound_volume.qmd
+      - reference/Sequencer.qmd
       section: Sound
     - contents:
       - reference/get_spectrum.qmd

@@ -492,6 +492,12 @@ These have no oF counterpart.
 | none | `kiln.get_level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
 | none | `kiln.get_waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
 | none | `kiln.Instrument.polyphony` | How many notes an instrument holds at once; 1 is mono legato. |
+| none | `kiln.Sequencer` | A step sequencer: patterns and notes on the beat, to the sample (lookahead scheduling), with swing and a tempo. |
+| none | `kiln.Sequencer.pattern` | One instrument's rhythm, one character a step: `x` hit, `X` accent, `.` rest. |
+| none | `kiln.Sequencer.notes` | One instrument's line of notes ("A1", MIDI numbers, `None` rest, `"-"` tie). |
+| none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another. |
+| none | `kiln.Sequencer.start` | Plays from step 0; `stop()` stops scheduling. |
+| none | `kiln.Sequencer.beat` | Beats since `start()`, as heard (output latency taken off); `bar` and `phase` too, for visuals. |
 
 ## Behaviour differences
 
@@ -853,6 +859,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   intervals) on a 0 to 1 decibel scale with fast attack and slow release, ready to draw; oF returns
   raw linear FFT bins. It reads the analysis ring on the main thread, so it never touches the audio thread.
 - Sound is an optional extra: `pip install "kiln-gl[sound]"`.
+- **A sequencer, timed to the sample.** oF leaves note timing to the app's frame clock,
+  which jitters by up to a frame (16.7 ms), audible on hats and basslines.
+  `kiln.Sequencer` schedules about 0.1 s ahead from the main thread, and every note
+  starts on its exact sample. Steps missed by a main thread stalled for longer are
+  skipped rather than played late in a burst.
 - **Choices are names.** Controls that pick an option, such as `synth.filter_type`
   or `synth.osc1_wave`, take and return a name (`"ladder"`, `"saw"`) and only a name,
   not a number: names read better than STK's numbered control changes.
