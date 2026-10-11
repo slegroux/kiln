@@ -16,9 +16,8 @@ backdrop keeps the thinnest lines.
 
 Press 's' to toggle the shader; move the mouse to push the picture around.
 
-Kiln has no TrueType text yet, hence the picture. The shader files of the original
-are strings here, and the uniforms oF's example sets by hand (time, mouse) are
-filled in by Kiln.
+The shader files of the original are strings here, and the uniforms oF's example
+sets by hand (time, mouse) are filled in by Kiln.
 
 Run: uv run python examples/07_shader.py [--frames N]
 """

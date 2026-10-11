@@ -38,30 +38,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 ===
 
-The examples remix_ember_tree.py, remix_cooling_glass.py and remix_plate.py
-in this directory are inspired by three examples on the p5.js website, and
-credit them for the idea only:
-
-- remix_ember_tree.py: Recursive Tree
-  (https://p5js.org/examples/Repetition-Recursive-Tree/), based on Dan
-  Shiffman's Recursive Tree example for Processing, revised by Darren
-  Kessner, and attributed collectively to the p5.js contributors since 2024.
-- remix_cooling_glass.py: Game of Life
-  (https://p5js.org/examples/Math-And-Physics-Game-Of-Life/), inspired by Dan
-  Shiffman's The Nature of Code, revised by Caleb Foss, and attributed
-  collectively to the p5.js contributors since 2024.
-- remix_plate.py: Kaleidoscope
-  (https://p5js.org/examples/Repetition-Kaleidoscope/), revised by Kasey
-  Lichtlyter.
-
-The p5.js website's Examples pages are licensed under CC BY-NC-SA 4.0
-(https://creativecommons.org/licenses/by-nc-sa/4.0/), unlike the rest of the
-site, which is MIT. Each sketch takes only the idea of its example (a tree
-that branches by recursion, Conway's Game of Life, a mirrored kaleidoscope
-drawing) and is new code: no code or text from the examples is used.
-
-===
-
 The examples remix_crystalline.py, remix_glaze_flow.py and remix_harmonograph.py
 in this directory are inspired by examples from the book Generative Design
 (P_2_2_4_01, M_1_5_02, and M_2_3_01 with M_2_3_02), as ported to Rust in

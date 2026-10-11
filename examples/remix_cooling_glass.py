@@ -1,22 +1,18 @@
 """Cooling Glass: the Game of Life poured as molten glass, every death a slow cooling.
 
-Inspired by p5.js' Game of Life example, for the idea only:
-https://p5js.org/examples/Math-And-Physics-Game-Of-Life/
-The example is licensed CC BY-NC-SA 4.0; no code or text from it is used here.
-See NOTICE in this directory.
-
-The original steps Conway's rules on a wrapping grid of square cells, black for
-alive and white for dead, and a click reseeds the board. Here the rules run
-unchanged on a grid of 320 x 200 cells, counted with numpy, but the board is a
-slab of glass. A cell is born white-hot, and one that stays alive settles to a
-steady yellow glow. A cell that dies keeps its temperature and cools, fast while
-it is white-hot (it radiates, as the fourth power of its heat) and slowly in the
-reds, so it walks down the pyrometric ramp, yellow, orange, cherry, dull red,
-until it sets into dark glass. Gliders drag glowing comet tails and every pattern
-leaves its history cooling behind it, like slag. The set glass fades only over
-half a minute, so the board keeps a skin of teal and cobalt glass with a glossy
-bevel at its edges, under a bloom of heat. Every second and a half or so a new
-gather of molten glass drops onto the slab and breaks up into life.
+The usual sketch of John Conway's Game of Life (1970) steps its rules on a
+wrapping grid of square cells, black for alive and white for dead, and a click
+reseeds the board. Here the rules run unchanged on a grid of 320 x 200 cells,
+counted with numpy, but the board is a slab of glass. A cell is born white-hot,
+and one that stays alive settles to a steady yellow glow. A cell that dies keeps
+its temperature and cools, fast while it is white-hot (it radiates, as the fourth
+power of its heat) and slowly in the reds, so it walks down the pyrometric ramp,
+yellow, orange, cherry, dull red, until it sets into dark glass. Gliders drag
+glowing comet tails and every pattern leaves its history cooling behind it, like
+slag. The set glass fades only over half a minute, so the board keeps a skin of
+teal and cobalt glass with a glossy bevel at its edges, under a bloom of heat.
+Every second and a half or so a new gather of molten glass drops onto the slab and
+breaks up into life.
 
 Mouse   move to play a torch over the slab (it reheats the glass, but brings
         nothing to life); drag to paint live cells; click to drop a gather
@@ -216,7 +212,7 @@ class Remix(kiln.App):
             caption(
                 "Cooling Glass",
                 f"Conway's Life on {GW} x {GH} cells; the dead keep their heat and cool to glass",
-                "after p5.js' Game of Life",
+                "after Conway's Game of Life (1970)",
             )
 
     def key_pressed(self, key):

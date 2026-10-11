@@ -25,7 +25,7 @@
 <p align="center"><em>Shape ideas in code. Fire them into art.</em></p>
 
 <p align="center">
-  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, eighteen panels, every API name" src="docs/media/showcase.jpg" width="720"></a><br>
+  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, eighteen panels, every API name" src="docs/media/showcase.jpg" width="880"></a><br>
   <em>One live window exercising every name in the API: <code>uv run python examples/showcase.py</code></em>
 </p>
 

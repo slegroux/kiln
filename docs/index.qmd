@@ -14,7 +14,7 @@ from _render import show
 ![Kiln](assets/logo/kiln-logo-dark.svg){.dark-content fig-alt="Kiln" width=320}
 
 **Kiln** is a small creative-coding framework for Python. If you know
-openFrameworks or p5, you already know the shape of it: subclass `App`, fill in
+openFrameworks, you already know the shape of it: subclass `App`, fill in
 `setup`, `update` and `draw`, and call functions like `draw_circle` and
 `set_color`. The names follow oF, in Python style (`ofDrawCircle` is
 `kiln.draw_circle`).
