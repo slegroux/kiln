@@ -172,9 +172,9 @@ The site has:
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
 - **Reference**: the API, generated from the docstrings.
 
-**Public API.** Everything you need is in `kiln` (`kiln.draw_circle`, `kiln.App`, ...)
-and in `kiln.testing` for offscreen renders in tests. Those two namespaces are the public
-API. Modules such as `kiln.window`, `kiln.graphics.renderer` or `kiln.graphics.tessellate`
+**Public API.** Everything you need is in `kiln` (`kiln.draw_circle`, `kiln.App`, ...),
+in `kiln.agents` for agents and behaviour trees, and in `kiln.testing` for offscreen renders
+in tests. Those three namespaces are the public API. Modules such as `kiln.window`, `kiln.graphics.renderer` or `kiln.graphics.tessellate`
 are internals and may change without notice.
 
 ## Examples
