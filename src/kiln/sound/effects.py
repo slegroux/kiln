@@ -171,7 +171,8 @@ class Effect:
         slot = getattr(self, "_slot", None)
         if slot is not None:
             self._slot = None
-            _shared.release_effect(slot, self._memory, self._memory_len)
+            if _shared is not None:  # None at interpreter exit: nothing to give back then
+                _shared.release_effect(slot, self._memory, self._memory_len)
 
 
 class Delay(Effect):
