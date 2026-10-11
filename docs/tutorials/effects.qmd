@@ -288,6 +288,28 @@ _ = render(0.5)  # let them fade
 Its settings are on `kiln.master.limiter`: `ceiling` in dBFS, `release` and
 `lookahead` in seconds (at most 5 ms; it is also the latency it adds).
 
+A limiter is also how you make a mix loud. `kiln.master.gain` raises the whole mix
+by up to 24 dB just before the limiter (and lowers it by as much), and the limiter
+holds the peaks at the ceiling. A mix that peaks near -11 dBFS, pushed in by 12 dB,
+comes out at the ceiling with the limiter turning it down a little. The gain glides
+over 20 ms, so you can move it like a knob:
+
+```{python}
+synth = kiln.Synth()
+synth.volume = 0.6
+for freq in (110, 165, 220, 277):
+    synth.note_on(freq)
+for gain in (0, 12):
+    kiln.master.gain = gain                        # push the mix into the limiter
+    _ = render(0.1)                                # let the gain settle
+    kiln.master.limiter.reduction                  # (start the meter afresh)
+    peak = 20 * np.log10(np.abs(render(0.3)).max())
+    print(f"gain {gain:+d} dB: peak {peak:.2f} dBFS, turned down {-kiln.master.limiter.reduction:.1f} dB")
+kiln.master.gain = 0
+synth.note_off()
+_ = render(0.5)
+```
+
 ## Try this
 
 Play the effects with the mouse: across the screen, the delay's feedback; up and

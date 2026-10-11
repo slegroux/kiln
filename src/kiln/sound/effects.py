@@ -58,6 +58,7 @@ from kiln.sound._shared import (
     LIM_LOOKAHEAD,
     LIM_MAX_S,
     LIM_OFF,
+    LIM_PRE,
     LIM_REDUCTION,
     LIM_RELEASE,
     MASTER,
@@ -66,6 +67,7 @@ from kiln.sound._shared import (
     PH_FEEDBACK,
     PH_MIX,
     PH_RATE,
+    PRE_GAIN_MAX_DB,
     RV_DAMPING,
     RV_DECAY,
     RV_MIX,
@@ -594,18 +596,31 @@ class Master:
 
         kiln.master.fx = [kiln.Reverb(mix=0.2)]   # every instrument, one room
         kiln.master.limiter.ceiling = -3.0
+        kiln.master.gain = 12                     # push the mix into the limiter
 
     Attributes:
         fx: The effects every instrument goes through, in order (a list; empty by
             default). Assign a new list to change them: effects that leave fade out
             and new ones fade in, over 20 ms, so it never clicks. When a sketch's
             window closes, the list is emptied.
+        gain: Gain in dB applied to the whole mix just before the limiter, -24 to
+            +24 (default 0). Raise it to push a mix into the limiter, which holds the
+            peaks at its ceiling. It glides over 20 ms, so changing it never clicks.
         limiter: The always-on output ``Limiter``.
     """
 
     def __init__(self) -> None:
         self._fx: list = []
         self.limiter = Limiter()
+
+    @property
+    def gain(self) -> float:
+        """The gain before the limiter, dB."""
+        return float(_shared.block[LIM_OFF + LIM_PRE])
+
+    @gain.setter
+    def gain(self, value: float) -> None:
+        _set_setting(LIM_PRE, value, -PRE_GAIN_MAX_DB, PRE_GAIN_MAX_DB, "gain")
 
     @property
     def fx(self) -> list:

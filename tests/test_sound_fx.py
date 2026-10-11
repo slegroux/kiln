@@ -80,7 +80,7 @@ def run_effect(cls, left, right=None, sr=48000.0, chunk=256, **values) -> np.nda
     return out
 
 
-def run_limiter(left, right=None, chunk=256, ceiling=-1.0, release=0.1, lookahead=0.002):
+def run_limiter(left, right=None, chunk=256, ceiling=-1.0, release=0.1, lookahead=0.002, gain=0.0):
     """Runs the master limiter on a stereo signal; returns (output (n, 2), lowest gain)."""
     right = left if right is None else right
     s = 0
@@ -91,11 +91,14 @@ def run_limiter(left, right=None, chunk=256, ceiling=-1.0, release=0.1, lookahea
     st[s + _shared.LIM_CEILING] = ceiling
     st[s + _shared.LIM_RELEASE] = release
     st[s + _shared.LIM_LOOKAHEAD] = lookahead
+    st[s + _shared.LIM_PRE] = 0.0 if callable(gain) else gain
     out = np.zeros((len(left), 2))
     lowest = 1.0
     limit = _fntable.function(_shared.FN_LIMITER).ctypes
     for a in range(0, len(left), chunk):
         k = min(chunk, len(left) - a)
+        if callable(gain):  # a function of the chunk's first sample
+            st[s + _shared.LIM_PRE] = gain(a)
         st[bl : bl + k] = left[a : a + k]
         st[br : br + k] = right[a : a + k]
         limit(c_pointer(st), len(st), s, mem, bl, br, k, float(SR))
@@ -143,6 +146,7 @@ def master():
     yield kiln.master
     kiln.master.fx = []
     limiter.ceiling, limiter.release, limiter.lookahead = -1.0, 0.1, 0.002
+    kiln.master.gain = 0.0
     reset_limiter()
 
 
@@ -791,6 +795,60 @@ def test_the_limiter_is_transparent_below_its_ceiling():
         error = 20.0 * np.log10(np.abs(out[n:, 0]).max() / np.abs(x[:-n]).max())
         assert lowest == 1.0 and abs(error) <= 0.1
         assert np.array_equal(out[n:, 0], x[:-n])  # exactly, only later
+
+
+def test_master_gain_zero_changes_nothing():
+    t = np.arange(SR) / SR
+    x = 0.8 * np.sin(2.0 * np.pi * 440.0 * t) * np.sin(2.0 * np.pi * 3.0 * t)
+    out, lowest = run_limiter(x, gain=0.0)
+    assert lowest == 1.0 and np.array_equal(out[96:, 0], x[:-96])  # exactly, only later
+    hot = 1.5 * np.sin(2.0 * np.pi * 440.0 * t)  # over the ceiling: the limiter works
+    assert np.array_equal(run_limiter(hot, gain=0.0)[0], run_limiter(hot)[0])
+    # +12 dB is exactly the same as scaling the input by 12 dB first
+    scale = 10.0 ** (12.0 / 20.0)
+    assert np.array_equal(run_limiter(x, gain=12.0)[0], run_limiter(x * scale)[0])
+
+
+def test_master_gain_pushes_a_quiet_mix_into_the_limiter():
+    t = np.arange(2 * SR) / SR
+    x = 10.0 ** (-12.0 / 20.0) * np.sin(2.0 * np.pi * 220.0 * t)  # a -12 dBFS peak
+    out, lowest = run_limiter(x)
+    assert lowest == 1.0  # on its own the limiter idles
+    out, lowest = run_limiter(x, gain=12.0)
+    peak = float(np.abs(out).max())
+    assert lowest < 1.0  # the limiter engages
+    assert int(np.count_nonzero(np.abs(out) > CEILING)) == 0
+    assert 20.0 * np.log10(peak) > -1.05  # and the peak sits at the ceiling
+    assert peak <= CEILING
+
+
+def test_master_gain_glides_without_a_step():
+    t = np.arange(SR) / SR
+    x = 0.04 * np.sin(2.0 * np.pi * 100.0 * t)  # far under the ceiling at both gains
+    switch = SR // 2
+    out = run_limiter(x, gain=lambda a: 0.0 if a < switch else 24.0)[0][:, 0]
+    y = out[96:]  # undo the limiter's delay
+    xs = x[: len(y)]
+    solid = np.abs(xs) > 0.02  # the gain applied, wherever the input is not near zero
+    g = y[solid] / xs[solid]
+    assert abs(g[0] - 1.0) < 1e-9 and abs(g[-1] - 10.0 ** (24.0 / 20.0)) < 1e-6
+    # the step to +24 dB (a factor of 15.8) is a ramp: a jump would be 14.8 in one sample
+    slope = np.diff(g) / np.diff(np.flatnonzero(solid))  # per sample, across the gaps
+    assert np.abs(slope).max() < 0.02
+
+
+def test_master_gain_clamps_and_rejects_nan(master):
+    master.gain = 100.0
+    assert master.gain == 24.0
+    master.gain = -100.0
+    assert master.gain == -24.0
+    master.gain = 12
+    assert master.gain == 12.0
+    with pytest.raises(ValueError, match="gain cannot be NaN"):
+        master.gain = float("nan")
+    assert master.gain == 12.0
+    out = run_limiter(np.full(512, np.nan), gain=float("nan"))[0]  # and the kernel survives it
+    assert np.array_equal(out, np.zeros((512, 2)))
 
 
 def windowed_distortion(x: np.ndarray, y: np.ndarray, window: int = 480) -> float:

@@ -578,6 +578,7 @@ These have no oF counterpart.
 | none | `kiln.Bitcrush` | Fewer bits and a lower sample rate. |
 | none | `kiln.master` | The master bus: `kiln.master.fx` and `kiln.master.limiter`. |
 | none | `kiln.Master` | The class of `kiln.master`. |
+| none | `kiln.master.gain` | The mix's gain in dB just before the limiter, -24 to +24 (default 0): push a mix into the limiter. |
 | none | `kiln.Limiter` | The always-on lookahead brickwall limiter on the output (`kiln.master.limiter`). |
 
 ## Behaviour differences
