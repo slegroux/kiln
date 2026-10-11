@@ -28,6 +28,10 @@ block = _shared.block
 voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, VOICE_W)
 
 
+# Real-time capacity is a macOS arm64 target; CI runs on Linux.
+MACOS_ONLY = pytest.mark.skipif(sys.platform != "darwin", reason="real-time capacity targets macOS")
+
+
 def one_buffer() -> np.ndarray:
     return render(BUFFER / SR)[:, 0]
 
@@ -451,6 +455,7 @@ def hold(count: int, per_synth: int = 4) -> list:
     return synths
 
 
+@MACOS_ONLY
 @pytest.mark.slow
 @pytest.mark.perf
 def test_a_demo_load_of_12_voices_leaves_the_audio_thread_half_its_time():
@@ -478,6 +483,7 @@ def test_a_demo_load_of_12_voices_leaves_the_audio_thread_half_its_time():
     assert share <= 0.5
 
 
+@MACOS_ONLY
 @pytest.mark.slow
 @pytest.mark.perf
 def test_the_voice_budget_fits_half_the_audio_threads_time():
