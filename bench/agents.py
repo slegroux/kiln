@@ -6,9 +6,8 @@
 positions wrap around (the neighbour search doesn't wrap, so boids don't see across the
 edges): sense at 20 units, separate (10 units), align and cohere, then step. The boids
 start scattered and begin to flock during the warm-up, so their neighbour count
-(printed) grows. It
-reports the median and the fastest step; --check exits 1 if the median is above
-BOIDS_GATE_MS.
+(printed) grows. It reports the median and the fastest step; --check exits 1 if the
+median is above BOIDS_GATE_MS.
 
 "tree tick" ticks a 12-node tree (four branches: recharge with memory, flee, take off
 with memory, perform) for 5,000 agents whose leaves move them, drain and charge their
