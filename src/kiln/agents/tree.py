@@ -48,9 +48,12 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from kiln.agents.population import Population
 
 _LEAF, _SEQUENCE, _SELECTOR = 0, 1, 2
 _NO_CHILD = -1  # a composite's running child for an agent it is not RUNNING for
@@ -163,7 +166,7 @@ def leaf(
     fn: Callable[[Any, np.ndarray], Any] | None = None,
     *,
     halt: Callable[[Any, np.ndarray], None] | None = None,
-):
+) -> _Leaf | Callable[[Callable[[Any, np.ndarray], Any]], _Leaf]:
     """Makes a tree leaf from a function that acts on many agents at once.
 
     The function is called as ``fn(pop, idx)`` with the indices of the agents that reach
@@ -208,7 +211,7 @@ def leaf(
     return _Leaf(fn, halt, is_condition=False)
 
 
-def condition(fn: Callable[[Any, np.ndarray], Any]):
+def condition(fn: Callable[[Any, np.ndarray], Any]) -> _Leaf:
     """Makes a tree leaf from a test on many agents at once.
 
     The function is called as ``fn(pop, idx)`` and returns one boolean (or 0 or 1) per
@@ -228,7 +231,7 @@ def condition(fn: Callable[[Any, np.ndarray], Any]):
     return _Leaf(fn, None, is_condition=True)
 
 
-def is_kind(name: str):
+def is_kind(name: str) -> _Leaf:
     """Returns a condition that succeeds for the agents of one kind.
 
     It compares ``pop.kind`` (an index into ``pop.kinds``) with the index of ``name``.
@@ -286,7 +289,7 @@ class Tree:
         ValueError: If an ``is_kind`` names a kind the population does not have.
     """
 
-    def __init__(self, pop, root: _Node):
+    def __init__(self, pop: Population, root: _Node):
         if not isinstance(root, _Node):
             raise TypeError(
                 f"the root must be a tree node, not {root!r}; "

@@ -25,10 +25,15 @@ An agent without neighbours gets no force from them.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln.agents.senses import neighbour_pairs, neighbours
+
+if TYPE_CHECKING:
+    from kiln.agents.population import Population
 
 
 def _per_agent(value: ArrayLike) -> np.ndarray:
@@ -50,7 +55,7 @@ def _towards(offset: np.ndarray, speed: ArrayLike) -> np.ndarray:
     return offset * (_per_agent(speed) / np.where(length > 0, length, np.inf))
 
 
-def seek(pop, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray:
+def seek(pop: Population, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray:
     """Steers each agent toward a target at full speed.
 
     The force is ``desired - vel``, where the desired velocity points at the target with
@@ -70,7 +75,9 @@ def seek(pop, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray:
     return _towards(np.asarray(target, np.float64) - pop.pos, _speed(max_speed)) - pop.vel
 
 
-def arrive(pop, target: ArrayLike, max_speed: ArrayLike, slow_radius: float) -> np.ndarray:
+def arrive(
+    pop: Population, target: ArrayLike, max_speed: ArrayLike, slow_radius: float
+) -> np.ndarray:
     """Steers each agent toward a target, slowing down to stop on it.
 
     Like ``seek``, but within ``slow_radius`` of the target the desired speed falls in
@@ -97,7 +104,9 @@ def arrive(pop, target: ArrayLike, max_speed: ArrayLike, slow_radius: float) -> 
     return _towards(offset, speed) - pop.vel
 
 
-def flee(pop, threat: ArrayLike, max_speed: ArrayLike, radius: float = np.inf) -> np.ndarray:
+def flee(
+    pop: Population, threat: ArrayLike, max_speed: ArrayLike, radius: float = np.inf
+) -> np.ndarray:
     """Steers each agent within ``radius`` of a threat straight away from it at full speed.
 
     The opposite of ``seek``. Agents at ``radius`` or further get no force.
@@ -120,7 +129,7 @@ def flee(pop, threat: ArrayLike, max_speed: ArrayLike, radius: float = np.inf) -
     return force
 
 
-def wander(pop, strength: float, rng: np.random.Generator) -> np.ndarray:
+def wander(pop: Population, strength: float, rng: np.random.Generator) -> np.ndarray:
     """Turns each agent a little at random, so it meanders.
 
     The force pushes sideways to the agent's velocity (a still agent, in any direction),
@@ -144,7 +153,7 @@ def wander(pop, strength: float, rng: np.random.Generator) -> np.ndarray:
     return push * strength
 
 
-def separate(pop, radius: float) -> np.ndarray:
+def separate(pop: Population, radius: float) -> np.ndarray:
     """Pushes neighbours apart, harder the closer they are.
 
     Each neighbour closer than ``radius`` pushes the agent straight away from it by
@@ -169,7 +178,7 @@ def separate(pop, radius: float) -> np.ndarray:
     return out
 
 
-def _neighbour_mean(pop, values: np.ndarray, radius: float):
+def _neighbour_mean(pop: Population, values: np.ndarray, radius: float):
     """The mean of ``values`` over each agent's neighbours, and who has any."""
     src, dst, _, count = neighbours(pop, radius)
     n = len(pop)
@@ -181,7 +190,7 @@ def _neighbour_mean(pop, values: np.ndarray, radius: float):
     return mean, count > 0
 
 
-def align(pop, radius: float) -> np.ndarray:
+def align(pop: Population, radius: float) -> np.ndarray:
     """Steers each agent toward the mean velocity of its neighbours.
 
     The force is ``mean_vel - vel`` over the neighbours closer than ``radius``.
@@ -197,7 +206,7 @@ def align(pop, radius: float) -> np.ndarray:
     return np.where(has[:, None], mean - pop.vel, 0.0)
 
 
-def cohere(pop, radius: float) -> np.ndarray:
+def cohere(pop: Population, radius: float) -> np.ndarray:
     """Pulls each agent toward the centre of its neighbours.
 
     The force is ``centre - pos`` over the neighbours closer than ``radius``: a spring of
