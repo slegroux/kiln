@@ -5,6 +5,7 @@ part can be checked where it should be heard and where it should not.
 """
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -246,12 +247,54 @@ def test_the_docs_track_fits_its_budget():
     assert size <= 1.5 * (1 << 20)
 
 
+def test_the_track_starts_live_and_its_moves_land_on_their_bars(demo, monkeypatch):
+    # Live, start() puts the first step 0.1 s ahead, a path offline renders never take
+    # (a ramp placed before start() crashed it). Take it here, without a device.
+    from kiln.sound import _shared, sequencer
+    from kiln.sound._events import sample_time
+    from kiln.sound.offline import render
+
+    monkeypatch.setattr(sequencer, "_live", lambda: True)
+    monkeypatch.setattr(sequencer, "_warned_no_loop", True)  # no sketch here: no warning
+    song = demo.Track(loop=False)
+    arp = song.instruments["arp"]
+    try:
+        origin = sample_time(_shared.block) + sequencer.LOOKAHEAD_S * SR
+        song.start()
+        bar = 4 * 60 / demo.BPM * SR
+        render((origin + 4 * bar - 0.05 * SR - sample_time(_shared.block)) / SR)
+        before = arp.cutoff  # the build's filter opening starts on bar 4
+        render(0.1)
+        after = arp.cutoff
+    finally:
+        song.close()
+    report("arp cutoff just before and after bar 4 (Hz)", (round(before), round(after)))
+    assert before == pytest.approx(250.0)  # bar 0's value: nothing yet
+    assert 250.0 <= after < 300.0  # the ramp has started, on its bar
+
+
 @pytest.mark.gpu
 def test_the_sketch_runs_120_frames_silently_and_exits():
+    # Under the tests KILN_AUDIO=offline (conftest), so this runs with no device.
     done = subprocess.run(
         [sys.executable, str(EXAMPLE), "--frames", "120"],
         capture_output=True,
         text=True,
         timeout=300,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.gpu
+@pytest.mark.audio
+def test_the_sketch_runs_120_frames_on_the_audio_device():
+    # The way a user runs it: the device opens and the sequencer starts live.
+    env = {k: v for k, v in os.environ.items() if k != "KILN_AUDIO"}
+    done = subprocess.run(
+        [sys.executable, str(EXAMPLE), "--frames", "120"],
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env=env,
     )
     assert done.returncode == 0, done.stderr
