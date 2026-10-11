@@ -166,6 +166,9 @@ class Flocking(kiln.App):
     def mouse_moved(self, x, y):
         self.pop.threat[:] = x, y
 
+    def mouse_exited(self, x, y):
+        self.pop.threat[:] = np.nan  # a mouse that has left is no threat
+
     def key_pressed(self, key):
         if key == ord(" "):
             self.paused = not self.paused

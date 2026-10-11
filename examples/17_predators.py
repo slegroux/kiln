@@ -17,7 +17,8 @@ births by its stable id.
 ``goal`` is an intent field: the outside world's say in what the hunters do. A click
 writes it (``pop.write``), and a predator with no prey in sight goes to it. The tree never
 writes ``goal``; it reads how old it is (``pop.intent_age``), and a goal that is no longer
-fresh is dropped for prowling. The steps run at a fixed 60 a second through
+fresh is dropped for prowling. (The age runs on Kiln's clock, so a goal keeps ageing while
+the sketch is paused.) The steps run at a fixed 60 a second through
 ``kiln.fixed_steps``, so the chase is the same at any frame rate.
 
 Mouse   click to call the embers there (they still chase what they see)
@@ -40,6 +41,7 @@ N_PREY, N_PREDATORS = 800, 7
 SCHOOL, FLEE, HUNT, GO, PROWL = range(5)
 
 SIGHT = 180.0  # how far anyone sees, in points
+SEE = 40.0  # how far a minnow looks for company to school with
 FEAR = 95.0  # how close an ember must come before a minnow bolts
 SPACE = 14.0  # the personal space of a minnow
 # How hard each rule steers: keep apart, swim together, stay together, meander.
@@ -180,12 +182,11 @@ class Predators(kiln.App):
         mode = pop.mode[:, None]
         top = pop.max_speed
         middle = np.array([W, H]) / 2
-        see = 40.0  # how far a minnow looks for company
         wander = agents.wander(pop, WANDER, self.rng)
         asks = {
-            SCHOOL: ALIGN * agents.align(pop, see) + COHERE * agents.cohere(pop, see) + wander,
+            SCHOOL: ALIGN * agents.align(pop, SEE) + COHERE * agents.cohere(pop, SEE) + wander,
             FLEE: PANIC * agents.flee(pop, pop.target, top, 2 * FEAR)
-            + 0.5 * agents.align(pop, see),
+            + 0.5 * agents.align(pop, SEE),
             HUNT: CHASE * agents.seek(pop, pop.target, top),
             GO: agents.arrive(pop, pop.target, top, 140.0),
             PROWL: 0.5 * wander + 0.3 * agents.seek(pop, middle, top),
@@ -222,7 +223,8 @@ class Predators(kiln.App):
         prey, dist = pop.senses.nearest_of("prey")
         ember = np.flatnonzero((pop.kind == PREDATOR) & (pop.full <= 0) & (dist < CATCH))
         if ember.size:
-            eaten = np.unique(prey[ember])
+            eaten, first = np.unique(prey[ember], return_index=True)
+            ember = ember[first]  # a minnow feeds one ember, the first to reach it
             pop.full[ember] = FULL
             self.bursts += [(*pop.pos[i], self.time) for i in eaten]
             self.eaten += eaten.size

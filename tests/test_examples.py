@@ -16,6 +16,7 @@ from kiln.testing import (
     KeyPress,
     KeyRelease,
     MouseEnter,
+    MouseExit,
     MouseMove,
     MousePress,
     MouseRelease,
@@ -281,6 +282,11 @@ def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
     quiet = module.Flocking()
     render_frames(quiet, frames=10, size=(module.W, module.H))
     assert (quiet.pop.mode == module.FLOCK).all()
+    # A mouse that leaves the window is no threat: the sparks stop fleeing its last place.
+    left = module.Flocking()
+    events = [(5, MouseMove(module.W / 2, module.H / 2)), (30, MouseExit())]
+    render_frames(left, frames=40, size=(module.W, module.H), events=events)
+    assert (left.pop.mode == module.FLOCK).all()
     # T hides the tree overlay.
     hidden = module.Flocking()
     render_frames(hidden, frames=3, size=(module.W, module.H), events=[(1, KeyPress(ord("t")))])
@@ -322,9 +328,29 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
     assert app.eaten > 0
     assert pop.id.max() >= module.N_PREY + module.N_PREDATORS  # newborns, with fresh ids
     assert (pop.kind == module.PREDATOR).sum() == module.N_PREDATORS
+    app.tree.tick()  # the last step may have killed or spawned: tick once more, then count
     assert app.tree.counts[0].sum() == len(pop)
     assert np.isin(pop.mode[pop.kind == module.PREDATOR], (module.HUNT, module.PROWL)).all()
     assert np.isin(pop.mode[pop.kind == module.PREY], (module.SCHOOL, module.FLEE)).all()
+
+
+def test_a_minnow_feeds_only_one_ember(pinned_clock):
+    module = load("17_predators.py")
+    app = module.Predators()
+    render_frames(app, frames=1, size=(module.W, module.H))
+    pop = app.pop
+    pop.kill(np.flatnonzero(pop.kind == module.PREY)[1:])  # one minnow left
+    prey = np.flatnonzero(pop.kind == module.PREY)
+    embers = np.flatnonzero(pop.kind == module.PREDATOR)
+    pop.pos[embers[:2]] = pop.pos[prey[0]] + (1.0, 0.0)  # two embers on top of it
+    pop.pos[embers[2:]] = (50.0, 50.0)
+    pop.full[:] = 0
+    pop.sense(module.SIGHT)
+    before = app.eaten
+    app.eat()
+    assert app.eaten == before + 1
+    assert (pop.kind == module.PREY).sum() == 0
+    assert (pop.full > 0).sum() == 1  # only one of the two embers ate
 
 
 def test_logo_draws_the_ember():
