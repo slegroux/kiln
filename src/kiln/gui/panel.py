@@ -13,7 +13,7 @@ from kiln.color import Color
 from kiln.events import Key, MouseButton
 from kiln.graphics import draw_circle, draw_rectangle, fill, no_fill, set_color, set_line_width
 from kiln.gui import theme
-from kiln.gui.parameter import Parameter, choice_kind
+from kiln.gui.parameter import GridParameter, Parameter, choice_kind
 from kiln.gui.widgets import (
     Button,
     ColorPicker,
@@ -29,6 +29,7 @@ from kiln.gui.widgets import (
     Segmented,
     Slider,
     Spectrum,
+    StepGrid,
     TextField,
     Toggle,
     Widget,
@@ -464,6 +465,59 @@ class Gui:
             params.append(param)
         self._add(Knobs(params, tip))
         return params
+
+    def steps(
+        self,
+        name: str,
+        tracks: Iterable[str],
+        steps: int = 16,
+        value: Iterable[Iterable[int]] | None = None,
+        *,
+        tip: str | None = None,
+    ) -> GridParameter:
+        """Adds a step grid and returns its Parameter.
+
+        A row per track with its name on the left and a cell per step: off, a hit or an
+        accent. Click a cell to toggle it between off and hit (an accent goes off),
+        Shift-click to make it an accent, and drag to paint the value the press set over
+        the cells you cross, along a row or across rows. A double-click on a track's name
+        clears its row. A bar line marks every four steps.
+
+        The Parameter holds a tuple of rows, each a tuple of ``steps`` ints: 0 off, 1 hit,
+        2 accent. It has ``tracks``, ``pattern(track)`` and ``set_pattern(track, text)``
+        for the sequencer's string form (``x`` hit, ``X`` accent, ``.`` rest, one character
+        a step), and a ``playhead`` that lights a column: set it each frame from your
+        sequencer (``grid.playhead = step``), or None for none.
+
+        Args:
+            name: The name of the Parameter (the grid shows only its tracks).
+            tracks: The row names, top to bottom, each different.
+            steps: Cells per row.
+            value: The starting rows (all off when None), also what ``reset`` restores.
+            tip: A tooltip for the grid, shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the grid edits.
+
+        Raises:
+            ValueError: No tracks, repeated track names, ``steps`` below 1, ``value`` of
+                the wrong shape or with a cell that is not 0, 1 or 2, or a name already
+                used at this path in the panel.
+            TypeError: ``tracks`` holds something that is not a string, or ``steps`` is
+                not an int.
+        """
+        tracks = tuple(tracks)
+        if not tracks or not all(isinstance(t, str) for t in tracks):
+            raise TypeError(f"steps {name!r}: tracks are one or more strings, got {tracks!r}")
+        if len(set(tracks)) != len(tracks):
+            raise ValueError(f"steps {name!r}: track names must be different, got {tracks!r}")
+        if not isinstance(steps, int) or isinstance(steps, bool):
+            raise TypeError(f"steps {name!r}: steps must be an int, got {steps!r}")
+        if steps < 1:
+            raise ValueError(f"steps {name!r}: steps must be at least 1, got {steps}")
+        param = GridParameter(name, tracks, steps, value)
+        self._add(StepGrid(param, tip))
+        return param
 
     def choice(
         self, name: str, options: Iterable[str], value: str | None = None, *, tip: str | None = None

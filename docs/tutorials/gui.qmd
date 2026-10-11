@@ -17,7 +17,7 @@ slider, and read its value in `draw`. That is all there is to it.
 Every control is one line in `setup`, and every control gives you back a `Parameter`:
 a small object that reads like the value it holds. This page goes through them one at a
 time (sliders, [toggles, buttons and labels](#toggles-buttons-and-labels), a
-[colour picker](#colour), [XY pads and ranges](#xy-pads-and-ranges), [knobs](#knobs),
+[colour picker](#colour), [XY pads and ranges](#xy-pads-and-ranges), [knobs](#knobs), [a step grid](#step-grid),
 [choices](#choices), [text fields](#text-fields), [monitors](#monitors) and
 [folders](#folders)), then shows [how you work a panel](#using-the-panel), how
 it [saves and loads presets](#presets), and how it sits [with your sketch](#the-panel-and-your-sketch).
@@ -35,6 +35,7 @@ It ends with [a sketch that uses most of them](#try-this).
 | `gui.xy(name, value, min, max)` | a `Parameter` holding `(x, y)` | `x, y = pad` |
 | `gui.range(name, value, min, max)` | a `Parameter` holding `(low, high)` | `low, high = span` |
 | `gui.knobs((name, value, min, max), ...)` | one number `Parameter` per knob | a number |
+| `gui.steps(name, tracks, steps=16)` | a `Parameter` holding rows of 0, 1 or 2 | `grid.pattern("kick")`, `grid.playhead = n` |
 | `gui.choice(name, options, value=None)` | a `Parameter` holding the chosen string | `if shape == "rings":` |
 | `gui.text(name, value="")` | a text `Parameter` | `str(caption)` |
 | `gui.graph(name, fn, min, max)`, `gui.meter(name, fn)` | nothing; read `fn()` every frame | |
@@ -117,7 +118,7 @@ show(Probe(), size=(560, 160), with_gui=True)
 | `.default` | The value it started with. |
 | `.min`, `.max` | The ends of the range. |
 | `reset()` | Goes back to `.default`. A double-click on the slider does the same. |
-| `on_change(fn)` | Calls `fn(value)` every time the value changes, whoever changed it. Setting the value it already has calls nobody. |
+| `on_change(fn)` | Calls `fn(value)` every time the value changes, whoever changed it. Setting the value it already has calls nobody. It returns a function that removes the listener: `off = p.on_change(fn)`, then `off()`. |
 | `.path` | The name with its folders, such as `"Look/size"` (see [Folders](#folders)). |
 
 Setting is the one place you still write `.value`: `radius.value = 50`. Plain `radius += 1`
@@ -511,6 +512,106 @@ show(Watch(), frames=150, size=(480, 240), pixel_ratio=2, with_gui=True)
 The monitors read your own variables, so any number you can compute can go on a graph:
 the frame rate (`kiln.get_frame_rate`), a particle count, the loudness of a sound.
 
+## Step grid
+
+For a rhythm you edit while it runs, a step grid.
+
+`gui.steps(name, tracks, steps=16)` is a row per track with its name on the left and a cell
+per step. A cell is off, a hit or an accent. Click one to toggle it between off and hit,
+Shift-click to make it an accent (Shift-click an accent, or plain click it, to turn it
+off), and drag to paint the value your press set over the cells you cross, along a track or
+across tracks. A double-click on a track's name clears the track. A brighter line marks
+every four steps.
+
+The `Parameter` it returns holds the cells as a tuple of tuples of 0 (off), 1 (hit) and 2
+(accent), so `grid[0]` is the first track. For the string form a sequencer reads, `grid.pattern("kick")`
+gives `"x...X..."` (`x` a hit, `X` an accent, `.` a rest, one character a step) and
+`grid.set_pattern("kick", "x... x... X... x...")` sets it (spaces and `|` are ignored, so
+you can group a bar). Set `grid.playhead = step` each frame to light the column that is
+playing, or `None` for none. The grid is saved in presets like any other control.
+
+Here a plain counter plays the part of a sequencer: it advances every few frames, lights
+the column, and the sketch draws a ring for each track with a hit on that step.
+
+```{python}
+import kiln
+
+class Beat(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Beat")
+        self.grid = self.gui.steps("beat", ["kick", "snare", "hat"], tip="click, shift-click, drag")
+        self.grid.set_pattern("kick", "x...x...x...x..x")
+        self.grid.set_pattern("snare", "....X.......X...")
+        self.step = 0
+
+    def update(self):
+        if kiln.get_frame_num() % 4 == 0:
+            self.step = (self.step + 1) % 16      # a sequencer would give this
+        self.grid.playhead = self.step
+
+    def draw(self):
+        kiln.background(20)
+        for row, track in enumerate(self.grid.tracks):
+            cell = self.grid[row][self.step]       # 0 rest, 1 hit, 2 accent
+            if cell:
+                kiln.set_color(255, 122, 69, 255 if cell == 2 else 160)
+                kiln.draw_circle(150 + row * 90, 190, 14 + 12 * cell)
+
+# Cells: step c of track r is at x = 86 + 11 (c + 0.5), y = 68 + 14 (r + 0.5).
+# Frames 2-4 drag a run of hats across steps 2-8; frame 8 shift-clicks step 10 of the hats.
+events = [(2, MousePress(x=86 + 11 * 2.5, y=68 + 14 * 2.5)), (3, MouseMove(86 + 11 * 5.5, 68 + 14 * 2.5)),
+          (4, MouseMove(86 + 11 * 8.5, 68 + 14 * 2.5)), (5, MouseRelease()),
+          (8, KeyPress(kiln.Key.LEFT_SHIFT)), (9, MousePress(x=86 + 11 * 10.5, y=68 + 14 * 2.5)),
+          (10, MouseRelease()), (11, KeyRelease(kiln.Key.LEFT_SHIFT))]
+show(Beat(), frames=46, size=(480, 260), pixel_ratio=2, events=events, with_gui=True)
+```
+
+## Spectrum and scope
+
+Two more read-only rows show you an array instead of a number. `gui.spectrum(name, fn)`
+draws one bar for each value of `fn()`, which returns magnitudes between 0 and 1, from low
+to high. A thin cap on every bar holds the recent peak for a moment, then falls.
+`gui.scope(name, fn)` draws `fn()`, samples between -1 and 1, as a wave across the row.
+Values outside the range are clamped, and NaN or infinity reads as 0.
+
+Neither needs any sound: they take a function that returns an array. Here the arrays are
+made of sines. With `kiln.sound`, pass `lambda: kiln.sound.get_spectrum(64)` to the
+spectrum, and the output samples to the scope.
+
+```{python}
+import numpy as np
+import kiln
+
+class Sines(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Display", width=300)
+        self.gui.spectrum("bands", self.bands, tip="32 bars, bass on the left")
+        self.gui.scope("wave", self.wave)
+        self.t = 0.0
+
+    def update(self):
+        self.t = kiln.get_elapsed_time()
+
+    def bands(self):
+        k = np.arange(32)
+        sweep = np.exp(-((k - 4 - 8 * (1 + np.sin(self.t * 2))) ** 2) / 8)
+        return 0.9 * np.exp(-k / 14) * (0.4 + sweep)
+
+    def wave(self):
+        x = np.linspace(0, 1, 256)
+        return 0.7 * np.sin(2 * np.pi * (3 * x + self.t)) * np.sin(np.pi * x)
+
+    def draw(self):
+        kiln.background(20)
+
+show(Sines(), frames=60, size=(340, 240), pixel_ratio=2, with_gui=True)
+```
+
+Give `bands=` to draw a different number of bars than `fn()` returns; each bar shows the
+largest value of its group. With `log=True`, the default, the groups grow on a log scale,
+so the bass spreads over several bars and the treble shares one, the way audio spectra
+are read. `log=False` makes every group the same size.
+
 ## Folders
 
 A panel with a dozen controls wants some order.
@@ -866,52 +967,6 @@ So for a full-screen performance on a big display, hide the panel with Tab. A hi
 (press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and its `graph`
 and `meter` functions are not called. The `bench/bench_2d.py --check` gate holds the panel
 under 1 ms in its small benchmark window, on an idle machine.
-
-## Spectrum and scope
-
-Two more read-only rows show you an array instead of a number. `gui.spectrum(name, fn)`
-draws one bar for each value of `fn()`, which returns magnitudes between 0 and 1, from low
-to high. A thin cap on every bar holds the recent peak for a moment, then falls.
-`gui.scope(name, fn)` draws `fn()`, samples between -1 and 1, as a wave across the row.
-Values outside the range are clamped, and NaN or infinity reads as 0.
-
-Neither needs any sound: they take a function that returns an array. Here the arrays are
-made of sines. With `kiln.sound`, pass `lambda: kiln.sound.get_spectrum(64)` to the
-spectrum, and the output samples to the scope.
-
-```{python}
-import numpy as np
-import kiln
-
-class Sines(kiln.App):
-    def setup(self):
-        self.gui = kiln.Gui("Display", width=300)
-        self.gui.spectrum("bands", self.bands, tip="32 bars, bass on the left")
-        self.gui.scope("wave", self.wave)
-        self.t = 0.0
-
-    def update(self):
-        self.t = kiln.get_elapsed_time()
-
-    def bands(self):
-        k = np.arange(32)
-        sweep = np.exp(-((k - 4 - 8 * (1 + np.sin(self.t * 2))) ** 2) / 8)
-        return 0.9 * np.exp(-k / 14) * (0.4 + sweep)
-
-    def wave(self):
-        x = np.linspace(0, 1, 256)
-        return 0.7 * np.sin(2 * np.pi * (3 * x + self.t)) * np.sin(np.pi * x)
-
-    def draw(self):
-        kiln.background(20)
-
-show(Sines(), frames=60, size=(340, 240), pixel_ratio=2, with_gui=True)
-```
-
-Give `bands=` to draw a different number of bars than `fn()` returns; each bar shows the
-largest value of its group. With `log=True`, the default, the groups grow on a log scale,
-so the bass spreads over several bars and the treble shares one, the way audio spectra
-are read. `log=False` makes every group the same size.
 
 ## Try this
 
