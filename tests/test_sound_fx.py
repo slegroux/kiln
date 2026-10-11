@@ -8,6 +8,7 @@ see the measured values.
 
 import gc
 import inspect
+import sys
 
 import numpy as np
 import pytest
@@ -616,6 +617,60 @@ def test_the_limiter_settings_clamp():
             limiter.ceiling = float("nan")
     finally:
         limiter.ceiling, limiter.release = -1.0, 0.1
+
+
+# --- capacity ----------------------------------------------------------------------
+
+
+def kernel_cpu(buffers: int) -> np.ndarray:
+    """CPU time of this thread for each of ``buffers`` kernel buffers of 256, seconds."""
+    import time
+
+    from kiln.sound._kernel import mix
+
+    block = _shared.block
+    out = np.zeros(512, np.float32)
+    silence = np.zeros(0, np.float32)
+    times = []
+    for _ in range(buffers):
+        now = block[_shared.H_FRAMES] / SR
+        t = time.thread_time()
+        mix(block, out, silence, 256, now, now)
+        times.append(time.thread_time() - t)
+    return np.array(times)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="real-time capacity targets macOS")
+@pytest.mark.slow
+@pytest.mark.perf
+def test_a_demo_load_with_a_master_reverb_and_delay_leaves_half_the_buffer(master):
+    """Item 13's demo load (12 voices sounding) plus a reverb and a delay on the master:
+    the fastest of 60 buffers, in CPU time, is at most half a buffer (5.33 ms)."""
+    from _overload import inconclusive_if_overloaded, load
+
+    synths = []
+    for k in range(12):
+        if k % 4 == 0:
+            synths.append(kiln.Synth())
+            synths[-1].volume = 0.05
+        synths[-1].note_on(110.0 * 2 ** (k / 12))
+    kernel_cpu(8)
+    dry = float(kernel_cpu(60).min())
+    master.fx = [kiln.Reverb(size=0.9, decay=4.0), kiln.Delay(ping_pong=True)]
+    kernel_cpu(8)
+    wet = float(kernel_cpu(60).min())
+    buffer = 256 / SR
+    average, cores = load()
+    print(
+        f"\n12 voices: {dry * 1e3:.2f} ms per buffer ({dry / buffer:.0%}); with a master"
+        f" reverb and delay {wet * 1e3:.2f} ms ({wet / buffer:.0%}); load {average:.1f}"
+        f" on {cores} cores"
+    )
+    for synth in synths:
+        synth.note_off()
+    if wet / buffer > 0.5:
+        inconclusive_if_overloaded(f"the demo load with effects took {wet / buffer:.0%}")
+    assert wet / buffer <= 0.5
 
 
 # --- on the device --------------------------------------------------------------------
