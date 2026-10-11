@@ -168,8 +168,9 @@ The site has:
 - **Gallery**: the showcase, the Abyss and Pilgrim scenes and the nine openFrameworks
   ports, rendered. The stress scene is in the Performance tutorial.
 - **Remixes**: [nine well-loved sketches](docs/remixes.qmd) read through the kiln, a picture of each.
-- **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
-  behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
+- **Coming from openFrameworks**: every implemented oF name and its Kiln name, and every
+  place Kiln behaves differently. `uv run python scripts/check_api_map.py` keeps it in step
+  with the code.
 - **Reference**: the API, generated from the docstrings.
 
 **Public API.** Everything you need is in `kiln` (`kiln.draw_circle`, `kiln.App`, ...)

@@ -70,10 +70,8 @@ website:
         href: remixes.qmd
       - text: Coming from
         menu:
-          - text: openFrameworks
-            href: of-to-kiln.qmd
-          - text: p5.js
-            href: p5js-to-kiln.qmd
+          - { text: openFrameworks, href: of-to-kiln.qmd }
+          - { text: p5.js, href: p5js-to-kiln.qmd }
       - text: Reference
         href: reference/index.qmd
     right:

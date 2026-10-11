@@ -129,7 +129,7 @@ What changed, apart from spelling:
 
 ## Pitfalls
 
-Each of these changes a drawing without raising an error.
+Most of these change a drawing without raising an error.
 
 - **`circle` and `ellipse` take diameters, `kiln.draw_circle` a radius.** Halve the size.
   `kiln.draw_ellipse(x, y, w, h)` takes the full width and height, as `ellipse` does.
@@ -155,8 +155,8 @@ Each of these changes a drawing without raising an error.
   `key == ord("a")`, not `key === 'a'`. `deltaTime` is in milliseconds,
   `kiln.get_last_frame_time()` in seconds.
 - **No `preload` and no `await`.** `kiln.Image("photo.jpg")`, `kiln.TrueTypeFont` and
-  `kiln.Mesh.load` read the file before the next line runs. Load in `setup`, or anywhere: there
-  is no callback to wait for.
+  `mesh = kiln.Mesh(); mesh.load(path)` read the file before the next line runs. Load in
+  `setup`, or anywhere: there is no callback to wait for.
 - **WEBGL mode's centred origin.** Kiln's origin is always the top-left corner, with y down,
   as in p5.js's default 2D mode. A sketch written for WEBGL around (0, 0) needs
   `kiln.translate(kiln.get_width() / 2, kiln.get_height() / 2)` first.
@@ -164,10 +164,12 @@ Each of these changes a drawing without raising an error.
   `kiln.rotate_deg`. Positive angles turn clockwise on screen in both.
 - **`pixelDensity` and the `pixels` array.** Kiln measures everything in points and renders
   a Retina display at twice the resolution by itself; there is nothing to set.
-  `kiln.Image.get_pixels()` returns an (h, w, 4) numpy array, indexed `pixels[y, x]`, not a
-  flat list indexed `4 * (y * width + x)`. Edit it in place and call `kiln.Image.update`.
-  For the canvas itself, `kiln.Image.grab_screen` copies a rectangle of it into an image, with
-  `w * pixel_ratio` pixels across.
+  `kiln.Image.get_pixels()` returns an (h, w, c) numpy array, indexed `pixels[y, x]`, not a
+  flat list indexed `4 * (y * width + x)` (at pixel density 1). A loaded file gives c = 4
+  (RGBA) when it has transparency, 1 when it is gray and 3 (RGB) otherwise, a JPEG included;
+  an image made from an array keeps the array's channels. Edit it in place and call
+  `kiln.Image.update`. For the canvas itself, `kiln.Image.grab_screen` copies a rectangle of
+  it into an image, with `w * pixel_ratio` pixels across.
 - **`push` and `pop` save the transform and the style together.** Kiln splits them:
   `kiln.push_matrix` and `kiln.pop_matrix` for the transform, `kiln.push_style` and
   `kiln.pop_style` for the colours, line width and modes.
@@ -177,14 +179,15 @@ Each of these changes a drawing without raising an error.
   `kiln.set_stroke_color` sets one. With `noFill()` and `noStroke()` p5.js draws nothing,
   where `kiln.no_fill()` with `kiln.no_stroke()` outlines in the `kiln.set_color` colour.
   `kiln.set_line_width` is in points on screen and does not grow under `kiln.scale`, where
-  `strokeWeight` scales with the shape.
+  `strokeWeight` scales with the shape (in p5.js's 2D mode).
 
 ## Vocabulary
 
 Each table maps a p5.js name to its Kiln name. The Processing column is filled only where
-Processing's name differs; a few p5.js names (the DOM controls, `deltaTime`, `keyIsDown`) have
-no Processing counterpart. `scripts/check_p5_map.py` checks that every Kiln name here exists,
-and the [API reference](reference/index.qmd) documents each one in full.
+Processing's name differs; a few p5.js names (the DOM controls, `deltaTime`, `keyIsDown`, and
+the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing counterpart.
+`scripts/check_p5_map.py` checks that every Kiln name here exists, and the
+[API reference](reference/index.qmd) documents each one in full.
 
 ### Sketch and time
 
@@ -203,12 +206,12 @@ and the [API reference](reference/index.qmd) documents each one in full.
 
 | p5.js | Processing | Kiln | Notes |
 |---|---|---|---|
-| `background`, `clear` | | `kiln.background`, `kiln.clear` | `background` also sets the colour every frame is cleared to. |
+| `background`, `clear` | | `kiln.background`, `kiln.clear` | `background` also sets the colour every frame is cleared to. `kiln.clear` takes a colour: `clear()` is `kiln.clear(0, 0, 0, 0)`, transparent black. |
 | `circle` | | `kiln.draw_circle` | A radius, not a diameter. |
 | `ellipse` | | `kiln.draw_ellipse` | Full width and height; always centred. |
 | `rect`, `square` | | `kiln.draw_rectangle` | `rect`'s fifth argument (a corner radius) is `kiln.draw_rect_rounded`; four radii are `kiln.draw_rect_rounded_corners`. |
 | `line`, `triangle` | | `kiln.draw_line`, `kiln.draw_triangle` | `kiln.draw_lines` draws many lines from an array. |
-| `point` | | `kiln.draw_circle` | A circle of radius 0.5 or so; `kiln.draw_circles` for many. |
+| `point` | | `kiln.draw_circle` | `point` draws a dot `strokeWeight` across in the stroke colour; `kiln.draw_circle(x, y, d / 2)` draws one `d` across in the `kiln.set_color` colour. `kiln.draw_circles` for many. |
 | `bezier`, `curve` | | `kiln.draw_bezier`, `kiln.draw_curve` | Same argument order. Filled under `kiln.fill()`: call `kiln.no_fill()` for a curve line. |
 | `beginShape`, `vertex`, `endShape` | | `kiln.begin_shape`, `kiln.vertex`, `kiln.end_shape` | `endShape(CLOSE)` is `kiln.end_shape(close=True)`. A `quad` is a shape of four vertices. |
 | `bezierVertex`, `curveVertex` | | `kiln.bezier_vertex`, `kiln.curve_vertex` | |
@@ -274,18 +277,18 @@ and the [API reference](reference/index.qmd) documents each one in full.
 | `image` | | `kiln.Image.draw` | `img.draw(x, y, w, h)`, tinted by the `kiln.set_color` colour. |
 | `tint` | | `kiln.set_color` | `kiln.set_color(255)` draws images untinted. |
 | `imageMode` | | `kiln.set_rect_mode` | Or `kiln.Image.set_anchor_percent`. |
-| `pixels`, `updatePixels` (on an image) | | `kiln.Image.get_pixels`, `kiln.Image.update` | An (h, w, 4) array, `pixels[y, x]`. `kiln.Image.from_pixels` makes an image from one. |
+| `pixels`, `updatePixels` (on an image) | | `kiln.Image.get_pixels`, `kiln.Image.update` | An (h, w, c) array, `pixels[y, x]`; from a file, c is 4 (RGBA), 3 (RGB, a JPEG) or 1 (gray). `kiln.Image.from_pixels` makes an image from one. |
 | `loadPixels` (on the canvas) | | `kiln.Image.grab_screen` | Copies a rectangle of the screen into an image. |
 
 ### Offscreen drawing, shaders and geometry
 
 | p5.js | Processing | Kiln | Notes |
 |---|---|---|---|
-| `createGraphics`, `createFramebuffer` | `PGraphics` | `kiln.Fbo` | `with fbo:` draws into it with the usual calls; `fbo.draw(x, y)` shows it. Float formats too. |
+| `createGraphics`, `createFramebuffer` | `PGraphics`; none for `createFramebuffer` (WebGL only) | `kiln.Fbo` | `with fbo:` draws into it with the usual calls; `fbo.draw(x, y)` shows it. Float formats too. |
 | `createShader`, `loadShader` | `PShader` | `kiln.Shader` | A material (one `shade()` function that colours shapes, text and images) or a raw vertex and fragment program. |
-| `shader`, `setUniform` | | `kiln.Shader.begin`, `kiln.Shader.set_uniform` | `with shader:` is `begin` and `end`. |
-| `buildGeometry`, `p5.Geometry` | `PShape` | `kiln.Mesh` | `kiln.Vbo` keeps the geometry on the GPU. |
-| `loadModel` | `loadShape` | `kiln.Mesh.load` | `.obj` and `.ply`; no SVG or STL. |
+| `shader`, `setUniform` | `set` for `setUniform` | `kiln.Shader.begin`, `kiln.Shader.set_uniform` | `with shader:` is `begin` and `end`. |
+| `buildGeometry`, `p5.Geometry` | `PShape`; none for `buildGeometry` (WebGL only) | `kiln.Mesh` | `kiln.Vbo` keeps the geometry on the GPU. |
+| `loadModel` | `loadShape` | `kiln.Mesh.load` | `mesh = kiln.Mesh(); mesh.load(path)`. `.obj` and `.ply`; no SVG or STL. |
 
 ### Text and controls
 
@@ -303,7 +306,9 @@ and the [API reference](reference/index.qmd) documents each one in full.
 If you come from Processing, the table above is yours too: Processing and p5.js share most
 names, and the Processing column gives the ones that differ. `size` becomes the
 `kiln.run` call, a `PGraphics` (with `beginDraw` and `endDraw`) is a `kiln.Fbo` used as
-`with fbo:`, `PVector` is a numpy array, and `PShape` is a `kiln.Mesh`. py5 brings Processing
+`with fbo:`, `PVector` is a numpy array, and `PShape` is a `kiln.Mesh`. HSB needs no
+converting: Processing's `colorMode(HSB)` and py5's `color_mode` keep every channel in 0-255
+by default, so `kiln.Color.from_hsb` takes their values unchanged. py5 brings Processing
 itself to Python, in snake_case (`frame_count`, `rect_mode`), through the Java virtual machine.
 Kiln is a separate framework with its own renderer, so py5 code doesn't run unchanged, but the
 names translate the same way: find the Processing name in the table and read across.
