@@ -259,12 +259,13 @@ def test_logo_draws_the_ember():
 def test_showcase_reacts_to_input():
     module = load("showcase.py")
     app = module.Showcase()
+    sx, sy = module.origin(5)  # the style panel
     events = [
         (0, MouseEnter()),
         (1, Scroll(0, 6)),
         (2, KeyPress(ord("b"))),
-        (3, MousePress(x=500, y=330)),  # the style panel: next style
-        (4, MouseMove(560, 360)),
+        (3, MousePress(x=sx + 174, y=sy + 16)),  # on the style panel: next style
+        (4, MouseMove(sx + 234, sy + 46)),
         (5, MouseRelease()),
         (6, Drop(["/tmp/photo.png"])),
         (7, KeyPress(ord("t"))),  # trails on: background auto off
@@ -273,6 +274,7 @@ def test_showcase_reacts_to_input():
     size = (module.W, module.H)
     pixels = render_frames(app, frames=10, size=size, events=events)
     assert app.gui.visible
+    assert app.tuner.visible  # Tab flips the control panel; the GUI panel's own Gui stays
     assert not_blank(pixels)
     assert app.depth == 10
     assert app.bg_index == 1
@@ -346,12 +348,50 @@ def test_showcase_hover_every_panel():
     module = load("showcase.py")
     app = module.Showcase()
     events = [(0, MouseEnter())]
-    for i in range(16):
+    count = len(module.PANELS)
+    for i in range(count):
         x, y = module.origin(i)
         events.append((i + 1, MouseMove(x + module.PW * 0.7, y + module.PH * 0.4)))
-    pixels = render_frames(app, frames=18, size=(module.W, module.H), events=events)
+    pixels = render_frames(app, frames=count + 2, size=(module.W, module.H), events=events)
     assert not_blank(pixels)
-    assert app.hover == 15
+    assert app.hover == count - 1
+    # The grid is derived from the panel count and holds every panel.
+    assert module.COLS * module.ROWS >= count > (module.ROWS - 1) * module.COLS
+    x, y = module.origin(count - 1)
+    assert x + module.PW <= module.W and y + module.PH <= module.H - module.FOOTER
+
+
+def test_showcase_text_and_gui_panels():
+    from kiln.gui import theme
+
+    module = load("showcase.py")
+    app = module.Showcase()
+    tx, ty = module.origin(16)
+    gx, gy = module.origin(17)
+    # The rose's Gui sits at (8, 30) in its panel; its rows start under the header.
+    left = gx + 8 + theme.PAD
+    first = gy + 30 + theme.HEADER + theme.PAD
+    petals = first + theme.ROW / 2
+    burst = first + 3 * (theme.ROW + theme.GAP) + theme.BUTTON / 2
+    events = [
+        (0, MouseEnter()),
+        (1, MouseMove(tx + 150, ty + 100)),  # hover the text panel: wrap at 138
+        (2, MouseMove(left + 20, petals)),
+        (3, MousePress(x=left + 20, y=petals)),
+        (4, MouseMove(left + 150, petals)),  # drag the petals slider to its top
+        (5, MouseRelease()),
+        (6, MousePress(x=left + 60, y=burst)),
+        (7, MouseRelease()),
+    ]
+    size = (module.W, module.H)
+    pixels = render_frames(app, frames=9, size=size, events=events, with_gui=True)
+    assert not_blank(pixels)
+    assert app.wrap == 138
+    assert app.petals.value == 12
+    assert app.burst > 0.5
+    assert app.last_button is None  # the Gui kept its clicks: no ripple from mouse_pressed
+    assert app.hover == 17
+    assert (app.tuner.x, app.tuner.y) == (gx + 8, gy + 30)
 
 
 def test_showcase_names_every_public_api():

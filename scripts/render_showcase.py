@@ -1,9 +1,11 @@
 """Renders the docs' showcase picture: ``docs/media/showcase.jpg``.
 
-The whole of examples/showcase.py at pixel ratio 2, on a pinned clock, after a
-scripted visit: a click on the style panel, a key press, a scroll, a drag that
-paints the pointer trail, then the mouse circling the Fbo panel. Run it from the
-repository root after the showcase changes, and commit the JPEG:
+The whole of examples/showcase.py at pixel ratio 2, on a pinned clock, with its
+Gui panels, after a scripted visit: a click on the style panel, a key press, a
+scroll, a drag that paints the pointer trail, a sweep that narrows the text
+panel's column, drags on the GUI panel's petals and spin sliders, then the mouse
+circling the Fbo panel. Run it from the repository root after the showcase
+changes, and commit the JPEG:
 
     uv run python scripts/render_showcase.py
 """
@@ -25,6 +27,7 @@ import showcase  # noqa: E402
 from _render import STILL_FPS, pinned_clock  # noqa: E402
 
 import kiln  # noqa: E402
+from kiln.gui import theme  # noqa: E402
 from kiln.testing import (  # noqa: E402
     KeyPress,
     KeyRelease,
@@ -50,23 +53,37 @@ def script() -> tuple[list, int]:
         (8, KeyPress(ord("x"))),
         (9, KeyRelease(ord("x"))),
         (10, Scroll(0, -6)),
-        (14, MouseMove(100, 700)),
-        (15, MousePress(x=100, y=700)),
     ]
+    text_x, text_y = showcase.origin(16)
+    for i in range(8):  # across the text panel, right to left: its column narrows to 229
+        events.append((11 + i, MouseMove(text_x + 290 - 7 * i, text_y + 120)))
+    # The GUI panel's Gui sits at (8, 30) in it; its first two rows are petals and spin.
+    gui_x, gui_y = showcase.origin(17)
+    left = gui_x + 8 + theme.PAD
+    rows = gui_y + 30 + theme.HEADER + theme.PAD + theme.ROW / 2
+    for k, (start, end) in enumerate(((20, 90), (60, 130))):  # petals to 8, spin to +1.33
+        y, f = rows + k * (theme.ROW + theme.GAP), 20 + 8 * k
+        events += [
+            (f, MousePress(x=left + start, y=y)),
+            (f + 2, MouseMove(left + (start + end) / 2, y)),
+            (f + 4, MouseMove(left + end, y)),
+            (f + 5, MouseRelease()),
+        ]
+    events += [(36, MouseMove(100, 700)), (37, MousePress(x=100, y=700))]
     for i in range(60):  # a drag that paints the pointer trail
         t = i / 59
-        events.append((16 + i, MouseMove(100 + 800 * t, 700 + 120 * math.sin(6 * t))))
-    events.append((76, MouseRelease()))
+        events.append((38 + i, MouseMove(100 + 800 * t, 700 + 120 * math.sin(6 * t))))
+    events.append((98, MouseRelease()))
     fbo_x, fbo_y = showcase.origin(13)
     for i in range(70):  # circling over the Fbo panel steers its trail
         angle = 0.9 * math.tau * i / 70
         events.append(
             (
-                77 + i,
+                99 + i,
                 MouseMove(fbo_x + 150 + 90 * math.cos(angle), fbo_y + 110 + 50 * math.sin(angle)),
             )
         )
-    return events, 149
+    return events, 171
 
 
 def main() -> None:
@@ -79,10 +96,11 @@ def main() -> None:
             size=(showcase.W, showcase.H),
             events=events,
             pixel_ratio=2,
+            with_gui=True,
         )
     OUT.parent.mkdir(exist_ok=True)
     image = Image.fromarray(pixels, "RGBA").convert("RGB")
-    image.save(OUT, quality=85, optimize=True)
+    image.save(OUT, quality=80, optimize=True)
     print(
         f"{OUT.relative_to(ROOT)}: {image.width}x{image.height}, {OUT.stat().st_size / 1024:.0f} KB"
     )

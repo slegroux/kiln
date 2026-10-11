@@ -1,14 +1,17 @@
-"""Every Kiln feature in one live window: sixteen panels you can poke at.
+"""Every Kiln feature in one live window: eighteen panels you can poke at.
 
 Each panel exercises one part of the API and reacts to the mouse while it is
 over it. The header, the status bar and the pointer layer cover the app,
 window, time and input functions. This is Kiln's own feature map rather than
-a port: when a feature lands, it gets a place here too. The last four panels
-are the GPU objects: images and textures, an Fbo, a Shader material, and a
-Mesh against a Vbo.
+a port: when a feature lands, it gets a place here too, and the grid makes
+room for it. Panels 13 to 16 are the GPU objects: images and textures, an Fbo,
+a Shader material, and a Mesh against a Vbo. Then come TrueType text and a
+kiln.Gui of its own, pinned inside its panel.
 
 Mouse   hover a panel to steer it, click for ripples, drag to paint,
         scroll to grow the tree, click the style panel to change style,
+        hover the text panel to wrap and wave its type, work the rose's
+        controls (slider, choice, button) in the GUI panel,
         drop a file on the window
 Keys    space pause   t trails   c clear trails   b background colour
         1 / 2 / 3 / 0  30 / 60 / 120 fps / uncapped   v vsync
@@ -42,12 +45,38 @@ from kiln import (
     TextureWrap,
 )
 
-# The design canvas. A bigger or fullscreen window scales it to fit.
-W, H = 1280, 1128
+# The panels in grid order, as (title, the Showcase method that draws it). A new
+# feature's panel goes on the end; the grid and the window grow to fit it.
+PANELS = [
+    ("primitives", "p_primitives"),
+    ("rect mode", "p_rect_mode"),
+    ("color", "p_color"),
+    ("blend modes", "p_blend"),
+    ("transforms", "p_transforms"),
+    ("style stack", "p_style"),
+    ("shapes & winding", "p_winding"),
+    ("curves", "p_curves"),
+    ("bulk numpy draws", "p_bulk"),
+    ("noise & random", "p_noise"),
+    ("math helpers", "p_math"),
+    ("input & events", "p_input"),
+    ("images & textures", "p_images"),
+    ("offscreen Fbo", "p_fbo"),
+    ("shader material", "p_shader"),
+    ("Mesh & Vbo", "p_mesh"),
+    ("TrueType text", "p_text"),
+    ("kiln.Gui", "p_gui"),
+]
+
+# The design canvas, derived from the panel count: a near-square grid that
+# grows a column before it grows a row, since screens are wide (16 panels: 4 x 4;
+# 17 to 20: 5 x 4). A smaller, bigger or fullscreen window scales it to fit.
 HEADER, FOOTER, GAP = 48, 40, 8
-COLS, ROWS = 4, 4
-PW = (W - GAP * (COLS + 1)) / COLS  # 310
-PH = (H - HEADER - FOOTER - GAP * (ROWS + 1)) / ROWS  # 250
+PW, PH = 310, 250
+COLS = math.ceil(math.sqrt(len(PANELS)))
+ROWS = math.ceil(len(PANELS) / COLS)
+W = GAP + COLS * (PW + GAP)  # 1598 for 5 columns
+H = HEADER + FOOTER + GAP + ROWS * (PH + GAP)  # 1128 for 4 rows
 
 BG = (18, 16, 20)
 PANEL = (30, 27, 34)
@@ -65,6 +94,24 @@ BACKGROUNDS = [BG, (12, 22, 30), (34, 14, 20), (44, 44, 48)]
 FPS = {ord("1"): 30, ord("2"): 60, ord("3"): 120, ord("0"): 0}
 # Anti-aliased type for the header; a font needs no window, so it can be made here.
 TITLE_FONT = kiln.TrueTypeFont("Inter SemiBold", 15)
+# The text panel's type: one big word, the three bundled weights, a paragraph, a wave.
+WORD = kiln.TrueTypeFont("Inter SemiBold", 46)
+FACES = [
+    ("Regular 12", kiln.TrueTypeFont("Inter", 12)),
+    ("Medium 16", kiln.TrueTypeFont("Inter Medium", 16)),
+    ("SemiBold 21", kiln.TrueTypeFont("Inter SemiBold", 21)),
+]
+BODY = kiln.TrueTypeFont("Inter", 12)
+BODY.line_height = 15
+WAVE = kiln.TrueTypeFont("Inter Medium", 14)
+PARAGRAPH = (
+    "Inter ships with Kiln in three weights. Each glyph is drawn for the "
+    "screen's pixel density, kerned in pairs, and all the text in a row "
+    "costs one draw call."
+)
+WAVE_TEXT = "text on a path, one glyph at a time"
+INKS = {"ember": EMBER, "teal": TEAL, "gold": GOLD}
+ROSE = (250, 112)  # the rose's centre in the GUI panel; its kiln.Gui sits left of it
 
 # Every form set_color takes, plus set_hex_color, as (label, setter).
 COLOR_FORMS = [
@@ -119,7 +166,7 @@ def origin(i):
 
 def panel_at(x, y):
     """The panel under canvas point (x, y), or None."""
-    for i in range(COLS * ROWS):
+    for i in range(len(PANELS)):
         px, py = origin(i)
         if px <= x < px + PW and py <= y < py + PH:
             return i
@@ -185,24 +232,7 @@ class Showcase(kiln.App):
             ("wash", kiln.Style(color=(*TEAL, 150), rect_mode=RectMode.CENTER)),
             ("glow", kiln.Style(color=(*EMBER, 200), blend_mode=BlendMode.ADD)),
         ]
-        self.panels = [
-            ("primitives", self.p_primitives),
-            ("rect mode", self.p_rect_mode),
-            ("color", self.p_color),
-            ("blend modes", self.p_blend),
-            ("transforms", self.p_transforms),
-            ("style stack", self.p_style),
-            ("shapes & winding", self.p_winding),
-            ("curves", self.p_curves),
-            ("bulk numpy draws", self.p_bulk),
-            ("noise & random", self.p_noise),
-            ("math helpers", self.p_math),
-            ("input & events", self.p_input),
-            ("images & textures", self.p_images),
-            ("offscreen Fbo", self.p_fbo),
-            ("shader material", self.p_shader),
-            ("Mesh & Vbo", self.p_mesh),
-        ]
+        self.panels = [(title, getattr(self, name)) for title, name in PANELS]
         n = 420
         self.phyllo_colors = np.array(
             [list(Color.from_hsb(i * 255 / n, 190, 255, 230)) for i in range(n)]
@@ -217,6 +247,17 @@ class Showcase(kiln.App):
         self.gui.button("reset clock", kiln.reset_elapsed_time_counter, tip="the r key")
         self.fps: kiln.Parameter = self.gui.label("frame rate")
         self.gui.graph("fps", kiln.get_frame_rate, 0, 120, tip="the last two seconds")
+        self.controls_shown = False
+        self.wrap = 200.0  # the text panel's column width
+        self.rose_angle = 0.0
+        self.burst = 0.0
+        # A second Gui, always shown, pinned inside the GUI panel: it tunes the rose.
+        self.tuner = kiln.Gui("Rose", width=176)
+        self.petals: kiln.Parameter = self.tuner.slider("petals", 6, 3, 12, tip="an int slider")
+        self.spin: kiln.Parameter = self.tuner.slider("spin", 0.6, -2.0, 2.0)
+        self.ink: kiln.Parameter = self.tuner.choice("ink", list(INKS))
+        self.tuner.button("burst", self.burst_rose, tip="a ripple from the rose")
+        self.pin_tuner()
 
     def setup_gpu_objects(self):
         """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
@@ -288,7 +329,12 @@ class Showcase(kiln.App):
                 self.hist *= 0.5
 
         self.refit()
+        self.pin_tuner()
         self.update_fbo()
+        if not self.paused:
+            self.rose_angle += dt * self.spin.value
+        self.burst = max(0.0, self.burst - dt * 1.5)
+        self.tuner.accent = INKS[self.ink.value]
 
         for r in self.ripples:
             r[2] += dt
@@ -358,6 +404,17 @@ class Showcase(kiln.App):
         self.cx, self.cy = self.to_canvas(self.mouse_x, self.mouse_y)
         self.hover = panel_at(self.cx, self.cy) if self.in_window else None
 
+    def pin_tuner(self):
+        """Puts the rose's Gui in the GUI panel: a Gui is placed in window points, not canvas."""
+        s, ox, oy = self.canvas
+        px, py = origin(17)
+        self.tuner.x, self.tuner.y = ox + (px + 8) * s, oy + (py + 30) * s
+
+    def burst_rose(self):
+        self.burst = 1.0
+        px, py = origin(17)
+        self.ripples.append([px + ROSE[0], py + ROSE[1], 0.0, INKS[self.ink.value]])
+
     def to_canvas(self, x, y):
         s, ox, oy = self.canvas
         return (x - ox) / s, (y - oy) / s
@@ -373,14 +430,11 @@ class Showcase(kiln.App):
         kiln.draw_rect_rounded(pill.x, pill.y, pill.width, pill.height, pill.height / 2)
         kiln.set_color(*INK)
         TITLE_FONT.draw_string(title, 128, 36)
-        kiln.draw_bitmap_string_highlight(
+        keys = (
             "spc pause t trails c clear b bg 1-3/0 fps v vsync f/w full r clock "
-            "n filter e wrap s shot q quit",
-            W - 8 * 99 - 24,
-            34,
-            PANEL,
-            INK,
+            "n filter e wrap s shot tab panel q quit"
         )
+        kiln.draw_bitmap_string_highlight(keys, W - 8 * len(keys) - 24, 34, PANEL, INK)
 
     def draw_footer(self):
         w, h = kiln.get_window_size()
@@ -1118,6 +1172,93 @@ class Showcase(kiln.App):
         text(f"{self.ribbon.usage.name}", 140, 182)
         text(f"{self.wave.mode.name}, {self.wave.usage.name}", 12, 244)
 
+    # --- 17 TrueType text --------------------------------------------------
+
+    def p_text(self, mx, my, hover):
+        # One big word, with its ink box (string_bounding_box), baseline and
+        # the font's ascender and descender lines.
+        x, y = 14, 88
+        box = WORD.string_bounding_box("Kiln", x, y)
+        right = x + WORD.string_width("Kiln")
+        kiln.set_line_width(1)
+        for h, color in ((WORD.ascender_height, DIM), (0, EMBER), (WORD.descender_height, DIM)):
+            kiln.set_color(*color, 200)
+            kiln.draw_line(x - 6, y - h, right + 6, y - h)
+        kiln.no_fill()
+        kiln.set_color(*TEAL)
+        kiln.draw_rectangle(box.x, box.y, box.width, box.height)
+        kiln.fill()
+        kiln.set_color(*INK)
+        WORD.draw_string("Kiln", x, y)
+        text("ink box", 14, 118, TEAL)
+        text("baseline", 80, 118, EMBER)
+
+        # The three bundled weights, at three sizes.
+        for j, (name, font) in enumerate(FACES):
+            kiln.set_color(*(GOLD if j == 2 else INK))
+            font.draw_string(name, 152, 52 + j * 24 + j * j * 2)
+
+        # A paragraph wrapped to a column by measuring words: hover x sets the width.
+        if hover:
+            self.wrap = kiln.clamp(mx - 12, 110, PW - 24)
+        words, lines = PARAGRAPH.split(), [""]
+        for word in words:
+            trial = f"{lines[-1]} {word}".strip()
+            if lines[-1] and BODY.string_width(trial) > self.wrap:
+                lines.append(word)
+            else:
+                lines[-1] = trial
+        if len(lines) > 4:
+            lines = [*lines[:3], lines[3] + "…"]
+        kiln.set_color(*DIM, 120)
+        kiln.draw_line(12 + self.wrap, 126, 12 + self.wrap, 186)
+        kiln.set_color(*INK)
+        BODY.draw_string("\n".join(lines), 12, 140)
+
+        # Text along a wave, one glyph at a time: turn each to the slope. Hover y: height.
+        amp = kiln.map(my, 0, PH, 2, 9, clamp=True) if hover else 6
+        pen = (PW - WAVE.string_width(WAVE_TEXT)) / 2
+        for k, ch in enumerate(WAVE_TEXT):
+            w = WAVE.string_width(ch)
+            cx = pen + w / 2
+            phase = cx * 0.045 - self.t * 2.5
+            kiln.push_matrix()
+            kiln.translate(cx, 220 + amp * math.sin(phase))
+            kiln.rotate_rad(math.atan(amp * 0.045 * math.cos(phase)))
+            kiln.set_color(Color.from_hsb((10 + k * 3) % 255, 170, 255))
+            WAVE.draw_string(ch, -w / 2, 0)
+            kiln.pop_matrix()
+            pen += w
+        text("hover: x wraps  y waves", 12, 244)
+
+    # --- 18 kiln.Gui -------------------------------------------------------
+
+    def p_gui(self, mx, my, hover):
+        # The panel's own Gui (self.tuner, drawn by Kiln on top) tunes this rose.
+        cx, cy = ROSE
+        n = int(self.petals)
+        ink = INKS[self.ink.value]
+        reach = kiln.dist(cx, cy, mx, my) if hover else 200
+        r = kiln.map(reach, 0, 120, 54, 40, clamp=True) * (1 + 0.35 * self.burst)
+        a = np.linspace(0.0, math.tau, 180, endpoint=False)
+        rr = r * (0.55 + 0.45 * np.cos(n * (a - self.rose_angle)))
+        pts = np.column_stack([cx + rr * np.cos(a), cy + rr * np.sin(a)])
+        kiln.set_color(*ink, 70 + 120 * self.burst)
+        kiln.begin_shape()
+        kiln.vertices(pts)
+        kiln.end_shape(True)
+        kiln.no_fill()
+        kiln.set_line_width(2)
+        kiln.set_color(*ink)
+        kiln.begin_shape()
+        kiln.vertices(pts)
+        kiln.end_shape(True)
+        kiln.fill()
+        kiln.set_color(*INK)
+        kiln.draw_circle(cx, cy, 4 + 3 * self.burst)
+        text(f"petals {n}  spin {self.spin.value:+.1f}  {self.ink.value}", 12, 222, INK)
+        text("a kiln.Gui pinned to its panel", 12, 244)
+
     def key_pressed_event(self, event: kiln.KeyEvent):
         self.last_key = event
         self.mods = event.modifiers
@@ -1153,6 +1294,12 @@ class Showcase(kiln.App):
             self.wrap_index = (self.wrap_index + 1) % len(WRAPS)
         elif key == ord("s"):
             self.save_shot = True
+        elif key == Key.TAB:
+            # Tab alone has just hidden or shown every Gui; the rose's stays, the
+            # control panel flips.
+            self.controls_shown = not self.controls_shown
+            self.gui.visible = self.controls_shown
+            self.tuner.visible = True
 
     def key_released(self, key):
         self.last_released = key
