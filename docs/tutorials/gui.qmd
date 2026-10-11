@@ -572,6 +572,38 @@ events = [(2, MousePress(x=230, y=90)), (3, MouseRelease()),
 show(Aim(), frames=14, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
 ```
 
+## Knobs
+
+`gui.knobs(...)` is a row of rotary controls, the kind you find on a synth. Give it one
+`(name, value, min, max)` tuple per knob and it returns their `Parameter`s, in order.
+Drag a knob up to turn it up: 150 points of drag is the whole range, Shift drags a tenth
+as far for fine tuning, a double-click puts that knob back, and the scroll wheel nudges
+the knob under the pointer. While you hold a knob, its name shows its value. Like a
+slider, a knob whose value and bounds are all ints only yields ints.
+
+```{python}
+import math
+import kiln
+
+class Bloom(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Bloom")
+        self.hue, self.size, self.spread = self.gui.knobs(
+            ("hue", 0.08, 0.0, 1.0), ("size", 14, 4, 30), ("spread", 40.0, 0.0, 120.0))
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(kiln.Color.from_hsb(self.hue * 255, 200, 255, 200))
+        for i in range(12):
+            a = i / 12 * math.tau
+            kiln.draw_circle(380 + self.spread * math.cos(a), 150 + self.spread * math.sin(a), self.size)
+
+# The knobs sit at x 66, 146 and 226 (y 90). Frames 2-5 pull "hue" up, frames 8-10 pull "spread" up.
+events = [(2, MousePress(x=66, y=90)), (3, MouseMove(66, 70)), (4, MouseMove(66, 50)), (5, MouseRelease()),
+          (8, MousePress(x=226, y=90)), (9, MouseMove(226, 60)), (10, MouseRelease())]
+show(Bloom(), frames=16, size=(480, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
 ## Coming next
 
 The panel will grow. Planned, not built yet, and with no dates: a colour picker,

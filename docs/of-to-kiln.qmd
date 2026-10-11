@@ -482,6 +482,7 @@ differences below.
 | `ofxColorSlider`, `ofxColorPicker` | `kiln.Gui.color` | `color(name, value, *, tip=None)` returns a colour `Parameter` holding a `kiln.Color`; the row opens an HSV square, a hue bar and an alpha bar. |
 | `ofxVec2Slider` (`ofxSlider<glm::vec2>`) | `kiln.Gui.xy` | `xy(name, value=(0.0, 0.0), min=-1.0, max=1.0, *, tip=None)` returns an `(x, y)` tuple `Parameter`; a square pad with a crosshair, where ofxVec2Slider is two bars. `y` grows downward. |
 | none (ofxGui has no range slider; ofxRangeSlider is a third-party addon) | `kiln.Gui.range` | `range(name, value, min, max, *, format=None, tip=None)` returns a `(low, high)` tuple `Parameter`; two handles, the nearer one grabs, they never cross. |
+| none (ofxGui has no knob; ofxKnob and ofxDial are third-party addons) | `kiln.Gui.knobs` | `knobs(*knobs, tip=None)` takes one `(name, value, min, max)` per knob and returns their `Parameter`s; vertical drag (150 pt for the whole range), Shift for fine, double-click resets, scroll nudges. |
 | `ofxGuiGroup` | `kiln.Gui.folder` | `with gui.folder(name, collapsed=False, *, tip=None):` groups the controls made inside it under a caption that folds them, and folders nest. |
 | `ofxPanel` (several panels) | `kiln.Gui` | Make as many as you like; each takes the clicks and the hover where it is on top, and a click raises it. |
 | `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
@@ -965,6 +966,10 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   (window coordinates). A `gui.range` value is `(low, high)` and setting it with `low > high` raises
   `ValueError` rather than swapping the ends quietly. *Why:* one control per value, and a mistake
   that would otherwise be hidden is reported.
+- **Knobs drag vertically and are made in a row.** `gui.knobs((name, value, min, max), ...)` makes one
+  row of knobs and returns a list of `Parameter`s; there is no knob on its own. Dragging up turns
+  a knob up (150 pt for the whole range), as on a hardware synth, and a press alone never moves it.
+  *Why:* knobs are rarely alone, and a press that jumps would make every touch a change.
 - **Cursors and tooltips.** Over a control the cursor is a pointing hand (clickable) or a
   horizontal-resize arrow (slider); it changes only when the pointer enters or leaves a
   control, so a cursor your sketch sets is left alone. `tip="..."` on any control shows a

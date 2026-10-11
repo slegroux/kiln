@@ -16,6 +16,7 @@ from kiln.color import Color
 from kiln.graphics import (
     draw_circle,
     draw_line,
+    draw_lines,
     draw_rect_rounded,
     draw_rectangle,
     fill,
@@ -1010,3 +1011,146 @@ class RangeSlider(Widget):
         inset = theme.TEXT_INSET
         fonts.draw(fonts.label, self.param.name, x + inset, cy, theme.LABEL_INK)
         fonts.draw(fonts.value, self._text, x + w - inset - self._text_width, cy, theme.VALUE_INK)
+
+
+class Knobs(Widget):
+    """A row of rotary controls, one per Parameter: an arc, a pointer and a name below.
+
+    Each knob sweeps 270 degrees from bottom left to bottom right. Drag vertically:
+    ``DRAG`` points up moves a knob across its whole range (down moves it back),
+    Shift drags ``theme.FINE`` as far, and a double-click resets the knob. The
+    scroll wheel over a knob nudges it by ``SCROLL`` of its range per notch. A press
+    takes the knob nearest across the row; the others are left alone. While a knob
+    is held its name shows its value.
+    """
+
+    height = 70
+    DRAG = 150  # points of vertical drag for the whole range
+    SCROLL = 0.02  # of the range per scroll unit
+    FACE = 17  # the knob's face radius
+    ARC = 19  # the arc's radius
+    CENTRE_Y = 26  # row top to the knobs' centres
+    STEPS = 24  # segments in a full arc
+    START, SWEEP = math.radians(135), math.radians(270)
+
+    def __init__(self, params: list[Parameter], tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.params = params
+        self.which: int | None = None  # the knob held
+        self._f = 0.0  # its fraction, kept here so an int knob doesn't round small drags away
+        self.hovers = [0.0] * len(params)
+        self._last_y = 0.0
+        self._last_click = (-math.inf, 0.0, 0.0)
+        self._widths: dict[str, float] = {}
+        self._texts = [""] * len(params)
+
+    def parameters(self) -> tuple[Parameter, ...]:
+        return tuple(self.params)
+
+    # --- geometry and values ----------------------------------------------------------------
+
+    def _centre(self, i: int) -> tuple[float, float]:
+        x, y, w, _ = self.rect
+        column = w / len(self.params)
+        return x + column * (i + 0.5), y + self.CENTRE_Y
+
+    def _nearest(self, x: float) -> int:
+        return min(range(len(self.params)), key=lambda i: abs(self._centre(i)[0] - x))
+
+    def fraction(self, i: int) -> float:
+        p = self.params[i]
+        return min(1.0, max(0.0, (p.value - p.min) / (p.max - p.min)))
+
+    def _set_fraction(self, i: int, f: float) -> float:
+        p = self.params[i]
+        f = min(1.0, max(0.0, f))
+        p.value = p.min + f * (p.max - p.min)
+        return f
+
+    def _on_knob(self, x: float, y: float) -> int | None:
+        for i in range(len(self.params)):
+            cx, cy = self._centre(i)
+            if math.hypot(x - cx, y - cy) <= self.ARC + 5:
+                return i
+        return None
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        return None if self._on_knob(x, y) is None else "hand"
+
+    # --- input ------------------------------------------------------------------------------
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        self.which = self._nearest(x)
+        if is_double_click(self, x, y):
+            self.params[self.which].reset()
+            self.which = None
+            return
+        self._last_y = y
+        self._f = self.fraction(self.which)
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        if self.which is None:
+            return
+        scale = theme.FINE if shift else 1.0
+        self._f = self._set_fraction(self.which, self._f + (self._last_y - y) / self.DRAG * scale)
+        self._last_y = y
+
+    def release(self, x: float, y: float) -> None:
+        self.which = None
+
+    def cancel(self) -> None:
+        self.which = None
+
+    def scroll(self, x: float, y: float, dx: float, dy: float) -> bool:
+        i = self._nearest(x)
+        p = self.params[i]
+        step = dy * self.SCROLL * (p.max - p.min)
+        if isinstance(p.default, int):  # a notch moves a whole step at least
+            step = math.copysign(max(1, abs(round(step))), dy) if dy else 0
+        p.value = p.value + step
+        return True
+
+    # --- drawing ----------------------------------------------------------------------------
+
+    def _arc(self, cx: float, cy: float, f: float) -> tuple[np.ndarray, np.ndarray]:
+        """Segment ends of the arc from the start to fraction ``f`` of the sweep."""
+        n = max(1, math.ceil(f * self.STEPS))
+        t = self.START + self.SWEEP * np.minimum(f, np.arange(n + 1) / self.STEPS)
+        pts = np.stack([cx + np.cos(t) * self.ARC, cy + np.sin(t) * self.ARC], 1)
+        return pts[:-1], pts[1:]
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        under = self._nearest(self.gui._layer.window.mouse_x) if hot else None
+        for i, p in enumerate(self.params):
+            target = 1.0 if under == i or self.which == i else 0.0
+            self.hovers[i] = hover = ease(self.hovers[i], target)
+            cx, cy = self._centre(i)
+            f = self.fraction(i)
+            set_color(255, 255, 255, lerp((16, 26), hover))
+            draw_circle(cx, cy, self.FACE)
+            set_line_width(2.5)
+            starts, ends = self._arc(cx, cy, 1.0)
+            draw_lines(starts, ends, (255, 255, 255, 40))
+            if f > 0.005:
+                starts, ends = self._arc(cx, cy, f)
+                draw_lines(starts, ends, (*accent, 255))
+            angle = self.START + self.SWEEP * f
+            set_line_width(2)
+            set_color(255, 255, 255, 230)
+            c, s = math.cos(angle), math.sin(angle)
+            draw_line(cx + c * 6, cy + s * 6, cx + c * 13, cy + s * 13)
+            decimals = _decimals(p.min, p.max)
+            held = self.which == i
+            self._texts[i] = (
+                (f"{p.value:,}" if isinstance(p.default, int) else f"{p.value:.{decimals}f}")
+                if held
+                else p.name
+            )
+            if self._texts[i] not in self._widths:
+                self._widths[self._texts[i]] = fonts.value.string_width(self._texts[i])
+
+    def draw_text(self, fonts: Fonts) -> None:
+        for i, text in enumerate(self._texts):
+            cx, cy = self._centre(i)
+            ink = theme.VALUE_INK if self.which == i else theme.READOUT_VALUE_INK
+            fonts.draw(fonts.value, text, cx - self._widths[text] / 2, cy + 32, ink)

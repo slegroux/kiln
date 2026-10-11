@@ -14,6 +14,7 @@ from kiln.gui.widgets import (
     ColorPicker,
     Folder,
     Fonts,
+    Knobs,
     Label,
     RangeSlider,
     Slider,
@@ -397,6 +398,46 @@ class Gui:
                     raise ValueError(f"range {name!r}: bad format {format!r}: {error}") from error
         self._add(RangeSlider(param, format, tip))
         return param
+
+    def knobs(
+        self, *knobs: tuple[str, float, float, float], tip: str | None = None
+    ) -> list[Parameter]:
+        """Adds a row of rotary knobs and returns their Parameters, one per knob.
+
+        Each knob is a ``(name, value, min, max)`` tuple. Equivalent to a row of
+        ofxFloatSlider. Each knob sweeps an arc with a pointer
+        and its name below. Drag vertically: 150 points up moves a knob across its whole
+        range, Shift drags a tenth as far, a double-click resets that knob, and the
+        scroll wheel over a knob nudges it. While a knob is held its name shows its
+        value. As for ``slider``, a knob whose value, min and max are all ints only
+        yields ints.
+
+        Args:
+            *knobs: One ``(name, value, min, max)`` tuple per knob, left to right.
+            tip: A tooltip for the row, shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameters the knobs edit, in order.
+
+        Raises:
+            ValueError: No knobs, a ``min`` that is not less than its ``max``, a value
+                outside them, or a name already used at this path in the panel.
+            TypeError: A knob is not a ``(name, value, min, max)`` tuple, or has a
+                value that is not a number.
+        """
+        if not knobs:
+            raise ValueError("knobs() needs at least one (name, value, min, max)")
+        params = []
+        for knob in knobs:
+            if not isinstance(knob, tuple) or len(knob) != 4:
+                raise TypeError(f"each knob is a (name, value, min, max) tuple, got {knob!r}")
+            name, value, low, high = knob
+            param = Parameter(name, value, low, high)
+            if not param.min < param.max:
+                raise ValueError(f"knob {name!r}: min {low} must be less than max {high}")
+            params.append(param)
+        self._add(Knobs(params, tip))
+        return params
 
     @contextmanager
     def folder(
