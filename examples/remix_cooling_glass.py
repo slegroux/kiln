@@ -1,8 +1,9 @@
 """Cooling Glass: the Game of Life poured as molten glass, every death a slow cooling.
 
-Reworks p5.js' Game of Life example (MIT):
+Inspired by p5.js' Game of Life example, for the idea only:
 https://p5js.org/examples/Math-And-Physics-Game-Of-Life/
-Copyright (c) the p5.js contributors; see NOTICE in this directory.
+The example is licensed CC BY-NC-SA 4.0; no code or text from it is used here.
+See NOTICE in this directory.
 
 The original steps Conway's rules on a wrapping grid of square cells, black for
 alive and white for dead, and a click reseeds the board. Here the rules run
@@ -151,7 +152,7 @@ class Remix(kiln.App):
         t = self.temp
         t -= np.float32(dt) * (RADIATE * t**4 + COOLING * t)
         np.clip(t, 0, 1, out=t)
-        # A cell that stays alive settles from white heat to a steady orange glow.
+        # A cell that stays alive settles from white heat to a steady yellow glow.
         np.maximum(t, self.alive * np.float32(STEADY), out=t)
         if self.torch is not None:
             reach = np.clip(1 - self.torch_dist2 / 80.0, 0, 1) * 0.6 * np.sqrt(self.glass)

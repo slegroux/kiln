@@ -1,7 +1,9 @@
 """Running Glaze: copper red melts on a shino wall and runs down it in rivulets and beads.
 
-Inspired by Generative Design's M_1_5_02 (via nannou's port, MIT OR Apache-2.0):
+Inspired by Generative Design's M_1_5_02, for the idea only, as ported to Rust in nannou:
 https://github.com/nannou-org/nannou/tree/master/generative_design/random_and_noise/m_1_5_02.rs
+The original is by Benedikt Groß, Hartmut Bohnacker, Julia Laub and Claudius Lazzeroni,
+licensed Apache-2.0; nannou is MIT OR Apache-2.0. No code from either is used.
 See NOTICE in this directory.
 
 Eight thousand agents are drops of molten glaze on the vertical wall of a pot at
@@ -169,6 +171,9 @@ class Remix(kiln.App):
             [self.rng.uniform(0, W, N), self.rng.uniform(-10, H * DIP, N)]
         )  # fmt: skip
         self.size = self.rng.uniform(1.0, 3.2, N)
+        # How much glaze each drop lays per step, as the red of its line: bigger drops lay more.
+        amount = DEPOSIT * (0.6 + 0.4 * self.size / 3.2)
+        self.colours = np.column_stack([amount * 255, np.zeros((N, 2)), np.full(N, 255.0)])
         self.stop = self.drip_ends(self.pos[:, 0])
         self.canvas.clear(0, 0, 0, 255)
 
@@ -221,17 +226,15 @@ class Remix(kiln.App):
         p[:, 1] += vy * fluid * dt
         # Lay the glaze: one translucent line per drop, thicker where it moves slowly.
         width = self.size * (1.0 - 0.3 * hot)
-        amount = DEPOSIT * (0.6 + 0.4 * self.size / 3.2) * np.ones(N)
         with self.canvas:
             kiln.enable_alpha_blending()
             kiln.set_color(0, 0, 0, 255 * THIN)
             kiln.draw_rectangle(0, 0, W, H)
             kiln.enable_blend_mode(BlendMode.ADD)
-            colours = np.column_stack([amount * 255, np.zeros((N, 2)), np.full(N, 255.0)])
             for lo, hi in ((0.0, 1.4), (1.4, 2.0), (2.0, 9.0)):  # draw_lines has one width
                 sel = (width >= lo) & (width < hi)
                 kiln.set_line_width((lo + min(hi, 3.0)) / 2)
-                kiln.draw_lines(old[sel], p[sel], colours[sel])
+                kiln.draw_lines(old[sel], p[sel], self.colours[sel])
             # Drops that reached their stop leave a bead, and start again on the shoulder.
             done = (p[:, 1] >= self.stop) | (p[:, 0] < -20) | (p[:, 0] > W + 20)
             if done.any():

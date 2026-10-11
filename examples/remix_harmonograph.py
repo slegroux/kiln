@@ -1,15 +1,18 @@
 """Luster: a damped harmonograph draws itself in gold on a tenmoku jar, then cools.
 
-Inspired by Generative Design's M_2_3_01 and M_2_3_02 (via nannou's port, MIT OR Apache-2.0):
+Inspired by Generative Design's M_2_3_01 and M_2_3_02, for the idea only, as ported to
+Rust in nannou:
 https://github.com/nannou-org/nannou/tree/master/generative_design/oscillation_figures/m_2_3_01.rs
 https://github.com/nannou-org/nannou/tree/master/generative_design/oscillation_figures/m_2_3_02.rs
-See NOTICE in this directory.
+The originals are by Benedikt Groß, Hartmut Bohnacker, Julia Laub and Claudius
+Lazzeroni, licensed Apache-2.0; nannou is MIT OR Apache-2.0. No code from either is
+used. See NOTICE in this directory.
 
 Three pendulums swing a pen: one across, one up and down, and a rotary one that
 turns the table under it. Their frequencies sit near a simple ratio, a little
 detuned, so the figure precesses as it closes, and every swing loses a little
 to friction, so it spirals in. The whole figure is drawn again every frame, as
-up to twenty thousand bulk line segments added into a float canvas, while the
+up to about twenty-five thousand bulk line segments added into a float canvas, while the
 pen runs ahead and the ratio drifts, so the drawing breathes. It is gold luster
 fired onto a tenmoku glaze: wide early swings are bright gold, and as the swing
 decays the line cools on the pyrometric ramp to ember and then to dull red,
@@ -47,6 +50,7 @@ FADE = 70  # how much of the canvas fades each frame (0-255): a short afterglow
 MOUSE_IN_STILL = False  # the stills' scripted loop would keep changing the ratio
 # Simple ratios a harmonograph draws beautifully, slow to fast.
 RATIOS = sorted({Fraction(p, q) for p in range(1, 6) for q in range(1, 6) if 1 < p / q <= 4})
+RATIO_VALUES = np.array([float(r) for r in RATIOS])
 # The line's colour by swing (0 run down, 1 full): gold luster cooling to ember and dull red.
 _S = np.linspace(0, 1, 256)
 _GOLD = glaze("gold", 0.62 - 0.3 * _S)
@@ -155,7 +159,6 @@ class Remix(kiln.App):
         self.tenmoku["gold"] = tuple(glaze("gold", 0.3)[0] / 255)
         self.tenmoku["centre"] = (CX, CY)
         self.head = np.zeros(2)
-        self.heat = 0.0
 
     def new_figure(self):
         """Starts a new figure on a ratio near the last one, or the one the mouse asks for."""
@@ -180,6 +183,7 @@ class Remix(kiln.App):
         else:
             f.age += dt
             if f.age > COOL_SECONDS:
+                self.steer = None  # the mouse had its figure; let new ratios swing in again
                 self.new_figure()
                 f = self.figure
         # The ratio glides to what the mouse asks for, and the detune drifts slowly.
@@ -198,7 +202,6 @@ class Remix(kiln.App):
         s = np.linspace(0.0, f.span * f.pen, n)
         xy, swing = f.curve(s)
         self.head = xy[-1]
-        self.heat = 1.0 - f.pen
         cool = 1.0 - min(1.0, f.age / COOL_SECONDS)  # 1 while drawing, 0 once cooled away
         level = np.clip((swing - LAST) / (1 - LAST), 0, 1)
         # Once the pen stops, the whole figure cools down the ramp: gold, ember, dull red, gone.
@@ -255,10 +258,13 @@ class Remix(kiln.App):
     def mouse_moved(self, x, y):
         if not (0 <= x < W and 0 <= y < H):
             return
-        ratios = np.array([float(r) for r in RATIOS])
-        ratio = float(ratios[min(len(ratios) - 1, int(x / W * len(ratios)))])
+        n = len(RATIO_VALUES)
+        ratio = float(RATIO_VALUES[min(n - 1, int(x / W * n))])
         detune = (y / H - 0.5) * 0.02
         self.steer = (ratio, detune)
+
+    def mouse_exited(self, x, y):
+        self.steer = None
 
     def mouse_pressed(self, x, y, button):
         self.mouse_moved(x, y)

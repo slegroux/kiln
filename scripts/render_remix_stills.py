@@ -4,6 +4,9 @@ Each remix defines ``Remix`` (a kiln.App) and ``W, H``. A still is the frame aft
 ``--frames`` frames of the sketch running with no input except an optional scripted
 mouse path, so the image shows what someone sees a few seconds in.
 
+The stills and the sheet go to build/remix_stills/ (git-ignored) unless ``--out`` says
+otherwise.
+
 Run: uv run python scripts/render_remix_stills.py [--frames 240] [--only NAME] [--out DIR]
 """
 
@@ -19,7 +22,7 @@ from kiln.testing import MouseMove, render_frames
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = ROOT / "examples"
-DEFAULT_OUT = Path.home() / ".omc/reports/2026-10-10-kiln-remixes/stills"
+DEFAULT_OUT = ROOT / "build" / "remix_stills"
 
 
 def load(path: Path):

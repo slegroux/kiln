@@ -1,8 +1,9 @@
 """Ember Tree: a charred tree, twelve forks deep, still burning at every tip.
 
-Reworks p5.js' Recursive Tree example (MIT):
+Inspired by p5.js' Recursive Tree example, for the idea only:
 https://p5js.org/examples/Repetition-Recursive-Tree/
-Copyright (c) the p5.js contributors; see NOTICE in this directory.
+The example is licensed CC BY-NC-SA 4.0; no code or text from it is used here.
+See NOTICE in this directory.
 
 The original draws a branch, turns, shrinks it by a third and calls itself twice,
 with the turn set by the mouse. This version keeps that rule, the mouse and the
@@ -296,9 +297,9 @@ class Remix(kiln.App):
         kiln.enable_blend_mode(BlendMode.ADD)
         kiln.set_color(255)
         self.canvas.draw(0, 0, W, H)
+        kiln.enable_alpha_blending()  # the next frame's backdrop must not be added
 
         if self.caption:
-            kiln.enable_alpha_blending()
             caption(
                 "Ember Tree",
                 f"{2 ** (DEPTH + 1) - 1:,} branches, one generation per call; "

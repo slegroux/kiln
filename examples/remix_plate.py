@@ -1,8 +1,9 @@
 """Blue and White: a porcelain plate that paints itself in cobalt, twenty-four times over.
 
-Reworks p5.js' Kaleidoscope example (MIT):
+Inspired by p5.js' Kaleidoscope example, for the idea only:
 https://p5js.org/examples/Repetition-Kaleidoscope/
-Copyright (c) the p5.js contributors; see NOTICE in this directory.
+The example is licensed CC BY-NC-SA 4.0; no code or text from it is used here.
+See NOTICE in this directory.
 
 The original turns the canvas around its centre and draws the mouse's last move
 once per turn, and once more mirrored, so one stroke becomes a mandala. This

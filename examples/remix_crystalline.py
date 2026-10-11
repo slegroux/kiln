@@ -1,7 +1,9 @@
 """Crystalline: zinc crystals bloom like frost flowers in a honey glaze as the kiln cools.
 
-Inspired by Generative Design's P_2_2_4_01 (via nannou's port, MIT OR Apache-2.0):
+Inspired by Generative Design's P_2_2_4_01, for the idea only, as ported to Rust in nannou:
 https://github.com/nannou-org/nannou/tree/master/generative_design/shape/p_2_2_4_01.rs
+The original is by Benedikt Groß, Hartmut Bohnacker, Julia Laub and Claudius Lazzeroni,
+licensed Apache-2.0; nannou is MIT OR Apache-2.0. No code from either is used.
 See NOTICE in this directory.
 
 In a macro-crystalline glaze, held just below its melting point while the kiln
@@ -248,7 +250,6 @@ class Remix(kiln.App):
         rows = np.flatnonzero(ok)
         touched = ids[rows, first[rows]]
         free = pts[rows, first[rows] - 1]
-        # Attach to the touched disc, on the side the probe came from.
         centre = self.pos[touched]
         # Attach on the side the probe came from, leaning outward from the seed, so
         # chains of discs run radially as needles.
