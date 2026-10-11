@@ -18,7 +18,7 @@ import kiln
 from kiln import _state
 from kiln.sound import _kernel, _shared, sequencer
 from kiln.sound._events import sample_time
-from kiln.sound._shared import H_FRAMES, V_ACTIVE, V_AGE, V_GEN, VOICE_W
+from kiln.sound._shared import H_FRAMES, V_ACTIVE, V_AGE, V_GATE, V_GEN, VOICE_W
 from kiln.sound.offline import render
 from kiln.sound.sequencer import LOOKAHEAD_S, Sequencer, _freq
 
@@ -122,6 +122,185 @@ def test_a_ramp_reaches_its_end_value_on_the_bar_line():
     halfway = min(values, key=lambda v: abs(v[0] - (origin + bar_line) / 2))[1]
     assert abs(halfway - 1100.0) < 20.0
     assert synth.cutoff == 2000.0  # and it stays there
+
+
+def watch_cutoff(synth, seconds: float, stall: tuple[float, float] | None = None):
+    """Renders ``seconds``; returns (first sample of each buffer, synth.cutoff after it).
+
+    ``stall=(from, to)`` (in seconds from now) is a main thread that does not ask the
+    sequencer for steps then: the audio thread renders on by itself.
+    """
+    origin = block[H_FRAMES]
+    out = np.zeros(BUFFER * 2, np.float32)
+    seen = []
+    for _ in range(int(round(seconds * SR / BUFFER))):
+        at = (block[H_FRAMES] - origin) / SR
+        if stall is not None and stall[0] <= at < stall[1]:
+            now = block[H_FRAMES] / SR
+            _kernel.mix(block, out, np.zeros(0, np.float32), BUFFER, now, now)
+        else:
+            render(BUFFER / SR)
+        seen.append((block[H_FRAMES] - BUFFER, synth.cutoff))
+    return seen
+
+
+# Bar 9 is at 9.0 s: one stall covers its start, the other starts after it (the ramp must catch up).
+@pytest.mark.parametrize("stall", [None, (8.8, 9.3), (9.5, 10.0)])
+def test_a_ramp_at_a_bar_starts_on_its_first_sample_even_when_issued_early(stall):
+    seq = Sequencer(bpm=240)  # a bar is 1 s
+    synth = kiln.Synth()
+    synth.cutoff = 1000.0
+    origin = sample_time(block)
+    seq.start()
+    render(6.0)  # bar 6: the ramp is issued three bars before the one it starts on
+    seq.ramp(synth, "cutoff", 300.0, 3000.0, bars=2, at_bar=9)
+    bar_9 = origin + 9 * SR
+    seen = watch_cutoff(synth, 5.2, stall=(stall[0] - 6.0, stall[1] - 6.0) if stall else None)
+    seq.stop()
+    moved = next((at, v) for at, v in seen if v != 1000.0)
+    assert abs(moved[0] - bar_9) <= BUFFER  # the first value lands on bar 9's first buffer
+    assert abs(moved[1] - 300.0) < 1.0
+    assert all(v == 1000.0 for at, v in seen if at < bar_9 - BUFFER)  # not a bar early either
+    assert seen[-1][1] == 3000.0  # and it ends two bars later
+    render(0.1)
+
+
+def test_a_takeover_ramp_asked_late_is_not_overwritten_by_the_old_ramps_queued_tail():
+    seq = Sequencer(bpm=137)  # bars do not fall on the 256-sample ramp grid
+    synth = kiln.Synth()
+    queued = []  # every control value handed to the audio thread: (sample, value)
+    push = synth._control_at
+    synth._control_at = lambda at, name, value: (queued.append((at, value)), push(at, name, value))
+    origin = sample_time(block)
+    seq.ramp(synth, "cutoff", 100.0, 500.0, bars=4, at_bar=1)
+    seq.start()
+    bar_3 = origin + 3 * 4 * 60.0 / 137.0 * SR
+    while block[H_FRAMES] < bar_3 - 0.03 * SR:  # B is asked for 30 ms before its bar
+        render(BUFFER / SR)
+    seq.ramp(synth, "cutoff", 20000.0, 21000.0, bars=1, at_bar=3)
+    while block[H_FRAMES] < bar_3 + 0.3 * SR:
+        render(BUFFER / SR)
+    seq.stop()
+    # The audio thread applies events in sample order. A's tail was queued before B was
+    # asked for, past B's bar: once B's first value is applied, only B's may follow.
+    applied = sorted(enumerate(queued), key=lambda e: (e[1][0], e[0]))
+    values = [v for _, (_, v) in applied]
+    first_b = next(k for k, v in enumerate(values) if v >= 20000.0)
+    assert all(v >= 20000.0 for v in values[first_b:])
+    render(0.1)
+
+
+def test_ramps_on_one_control_queue_and_a_later_one_takes_over_from_its_own_start():
+    seq = Sequencer(bpm=240)
+    synth = kiln.Synth()
+    origin = sample_time(block)
+    seq.ramp(synth, "cutoff", 100.0, 500.0, bars=4, at_bar=1)
+    seq.ramp(synth, "cutoff", 900.0, 1000.0, bars=1, at_bar=3)
+    seq.start()
+    seen = watch_cutoff(synth, 5.0)
+    seq.stop()
+
+    def at_bar(bar):
+        return min(seen, key=lambda s: abs(s[0] - (origin + bar * SR)))[1]
+
+    assert abs(at_bar(2.0) - 200.0) < 5.0  # the first runs on its own line
+    assert abs(at_bar(2.99) - 300.0) < 5.0  # right up to where the second starts
+    assert abs(at_bar(3.01) - 900.0) < 10.0  # which then takes over from its own bar
+    assert seen[-1][1] == 1000.0  # and the first never comes back
+    assert max(v for at, v in seen if at > origin + 3.1 * SR) <= 1000.0
+    render(0.1)
+
+
+def test_a_ramp_without_a_bar_still_starts_on_the_next_bar_line():
+    seq = Sequencer(bpm=240)
+    synth = kiln.Synth()
+    synth.cutoff = 1000.0
+    origin = sample_time(block)
+    seq.start()
+    render(1.3)
+    seq.ramp(synth, "cutoff", 300.0, 3000.0, bars=1)
+    seen = watch_cutoff(synth, 1.0)
+    seq.stop()
+    moved = next(at for at, v in seen if v != 1000.0)
+    assert abs(moved - (origin + 2 * SR)) <= BUFFER
+    with pytest.raises(ValueError, match="finite"):
+        seq.ramp(synth, "cutoff", float("nan"), 1.0, bars=1)
+    with pytest.raises(ValueError, match="at_bar"):
+        seq.ramp(synth, "cutoff", 0.0, 1.0, bars=1, at_bar=-1)
+    render(0.1)
+
+
+def onsets_by_chord(synth, seconds: float) -> list[tuple[int, int]]:
+    """Renders; returns (onset sample, voices that started on it), in time order."""
+    found = {}
+    for _ in range(int(round(seconds * SR / BUFFER))):
+        render(BUFFER / SR)
+        mine = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == synth._gen)
+        for index in np.flatnonzero(mine):
+            found[index, int(round(block[H_FRAMES] - voices[index, V_AGE]))] = True
+    counts = {}
+    for _, onset in found:
+        counts[onset] = counts.get(onset, 0) + 1
+    return sorted(counts.items())
+
+
+def pad(polyphony=8) -> kiln.Synth:
+    synth = kiln.Synth(polyphony=polyphony)
+    synth.attack = 0.0
+    synth.sustain = 0.8
+    synth.release = 0.4
+    synth.volume = 0.1
+    return synth
+
+
+def test_chord_notes_start_on_the_same_sample_and_release_together():
+    seq = Sequencer(bpm=120)
+    synth = Recorder()
+    seq.chords(synth, [["A3", "C4", "E4"], "-", None, [57, 60]], gate=0.5)
+    origin = sample_time(block)
+    seq.start()
+    render(0.35)  # schedules steps 0 to 3 (0.1 s ahead), not the loop's second round
+    seq.stop()
+    step = 0.125 * SR
+    ons = [e for e in synth.events if e[0] == "on"]
+    offs = [e for e in synth.events if e[0] == "off"]
+    assert [e[1] for e in ons] == [origin] * 3 + [origin + 3 * step] * 2
+    assert len({e[1] for e in offs[:3]}) == 1  # released together
+    assert offs[0][1] == origin + 1.5 * step  # the tie holds the chord one more step
+    assert {e[2] for e in ons[:3]} == {round(_freq(n), 3) for n in ("A3", "C4", "E4")}
+    assert {e[2] for e in offs[:3]} == {e[2] for e in ons[:3]}
+    render(0.1)
+
+
+def test_a_chord_change_does_not_cut_the_release_of_the_chord_before():
+    seq = Sequencer(bpm=120)
+    synth = pad()
+    seq.chords(synth, [["A3", "C4", "E4"], "-", ["F3", "A3", "C4"], "-"])
+    origin = sample_time(block)
+    seq.start()
+    starts = onsets_by_chord(synth, 0.9)
+    seq.stop()
+    step = 0.125 * SR
+    assert [(round((at - origin) / step), n) for at, n in starts[:2]] == [(0, 3), (2, 3)]
+    assert all(abs(at - origin - n * step) <= 1 for (at, _), n in zip(starts, (0, 2), strict=False))
+    # Just after the change, the first chord (released at 1.5 steps, release 0.4 s) still rings
+    # beside the new one: six voices, three of them already released.
+    mine = (voices[:, V_ACTIVE] == 1.0) & (voices[:, V_GEN] == synth._gen)
+    assert mine.sum() == 6
+    assert (voices[mine, V_GATE] == 0.0).sum() == 3
+    render(0.1)
+
+
+def test_a_chord_change_with_too_few_voices_warns():
+    seq = Sequencer(bpm=120)
+    with pytest.warns(RuntimeWarning, match="polyphony of 6"):
+        seq.chords(kiln.Synth(polyphony=4), [["A3", "C4", "E4"]])
+    with pytest.raises(ValueError, match="list of notes"):
+        seq.chords(kiln.Synth(), ["A3"])
+    with pytest.raises(ValueError, match="at least one note"):
+        seq.chords(kiln.Synth(), [[]])
+    with pytest.raises(ValueError, match="not a note name"):
+        seq.chords(kiln.Synth(), [["H3"]])
 
 
 def test_a_tempo_change_applies_from_the_next_step():

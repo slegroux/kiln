@@ -563,7 +563,8 @@ These have no oF counterpart.
 | none | `kiln.Sequencer` | A step sequencer: patterns and notes on the beat, to the sample (lookahead scheduling), with swing and a tempo. |
 | none | `kiln.Sequencer.pattern` | One instrument's rhythm, one character a step: `x` hit, `X` accent, `.` rest. |
 | none | `kiln.Sequencer.notes` | One instrument's line of notes ("A1", MIDI numbers, `None` rest, `"-"` tie). |
-| none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another. |
+| none | `kiln.Sequencer.chords` | One instrument's chord progression: a step is a list of notes, `None` rest, `"-"` tie; a chord starts and releases together. |
+| none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another, or from bar `at_bar`, to the sample. |
 | none | `kiln.Sequencer.start` | Plays from step 0; `stop()` stops scheduling. |
 | none | `kiln.Sequencer.beat` | Beats since `start()`, as heard (output latency taken off); `bar` and `phase` too, for visuals. |
 | none | `kiln.Instrument.pan` | Stereo position, -1 to 1, equal power; it glides like every control. |

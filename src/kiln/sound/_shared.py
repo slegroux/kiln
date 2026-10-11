@@ -77,7 +77,8 @@ Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
 
 - ``instrument``: ``slot + MAX_INSTR * gen``, so a stale event is recognised.
 - ``type``: ``EV_NOTE_ON`` (``a`` = freq, ``b`` = velocity) or ``EV_NOTE_OFF``
-  (``a`` = freq, 0 for every held note).
+  (``a`` = freq, 0 for every held note), or ``EV_CONTROL`` (``a`` = the control's
+  index in the param record, ``b`` = its new value; voices then glide to it).
 - ``at``: the sample (on the ``H_FRAMES`` clock) the event fires on. 0, or a
   time already past, fires at the start of the next buffer. A later time fires
   on exactly that sample: the kernel moves the event to the schedule and splits
@@ -266,6 +267,7 @@ EVENT_CAP = 4096
 EVENT_W = 5
 EV_NOTE_ON = 1
 EV_NOTE_OFF = 2
+EV_CONTROL = 3  # a named control takes a value on its sample (a = its index, b = the value)
 AGE_STEP = 1e-4  # orders the notes started in one buffer (at most 4096 * 1e-4 < 0.5 sample)
 DEFAULT_POLYPHONY = 8
 # The sounding-voice budget (_kernel._budget): at most SOUNDING_PER_INSTRUMENT voices
