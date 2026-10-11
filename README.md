@@ -35,7 +35,7 @@ you know [openFrameworks](https://openframeworks.cc), you already know the API, 
 Python style: `ofDrawCircle` is `kiln.draw_circle`, `ofBaseApp::keyPressed`
 is `App.key_pressed`, and `OF_BLENDMODE_ADD` is `kiln.BlendMode.ADD`. It runs on macOS
 on Apple Silicon. It draws in 2D and puts the GPU in reach: pictures, offscreen buffers,
-your own shaders, meshes and instanced geometry. TrueType fonts and 3D come later.
+your own shaders, meshes and instanced geometry, TrueType text and GUI panels. 3D comes later.
 
 **Why it's fast.** A `draw_*` call never talks to the GPU. It does a little arithmetic in
 plain Python (it applies the current transform) and appends one record to a batch. At the
