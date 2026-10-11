@@ -179,7 +179,7 @@ are internals and may change without notice.
 
 ## Examples
 
-Fourteen examples live in `examples/` (and `logo.py`, which draws the logo). First, Kiln's own:
+Fifteen examples live in `examples/` (and `logo.py`, which draws the logo). First, Kiln's own:
 
 ```bash
 uv run python examples/showcase.py          # every API name in one window: sixteen panels
