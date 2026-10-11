@@ -16,6 +16,7 @@ from kiln.testing import (
     KeyPress,
     KeyRelease,
     MouseEnter,
+    MouseExit,
     MouseMove,
     MousePress,
     MouseRelease,
@@ -213,6 +214,8 @@ def test_vbo_matches_mesh():
         "07_shader.py",
         "08_vbo.py",
         "09_gui.py",
+        "16_flocking.py",
+        "17_predators.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -244,6 +247,110 @@ def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
     assert app.radius.value == pytest.approx(155.0)
     assert app.centre == (700, 500)
     assert pixels[500, 700, :3].tolist() == list(module.EMBER)
+
+
+def test_flocking_steps_at_a_fixed_rate_and_space_pauses(pinned_clock):
+    module = load("16_flocking.py")
+    app = module.Flocking()
+    hide_tree = [(0, KeyPress(ord("t")))]  # the overlay's slate and green are not on the ramp
+    pixels = render_frames(app, frames=31, size=(module.W, module.H), events=hide_tree)
+    assert not_blank(pixels)
+    assert app.steps == 30  # one 60 Hz step per pinned 60 fps frame, after the first
+    assert app.pop.senses.count.mean() > 1  # the sparks see their neighbours
+    # The sparks glow on the heat ramp over the clay ground.
+    assert pixels[..., 0].max() > 200 and (pixels[..., 0] >= pixels[..., 2]).mean() > 0.99
+    paused = module.Flocking()
+    render_frames(paused, frames=10, size=(module.W, module.H), events=[(3, KeyPress(ord(" ")))])
+    assert paused.paused and paused.steps == 2  # frames 1 and 2; the key lands before 3
+
+
+def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
+    module = load("16_flocking.py")
+    app = module.Flocking()
+    events = [(5, MouseMove(module.W / 2, module.H / 2))]
+    render_frames(app, frames=40, size=(module.W, module.H), events=events)
+    centre = np.array([module.W, module.H]) / 2
+    near = np.linalg.norm(app.pop.pos - centre, axis=1) < module.FEAR * 0.7
+    assert near.sum() > 10  # the sparks start in the middle, so some are close
+    assert (app.pop.mode[near] == module.FLEE).mean() > 0.9
+    far = np.linalg.norm(app.pop.pos - centre, axis=1) > module.FEAR * 1.5
+    assert (app.pop.mode[far] == module.FLOCK).all()
+    # The tree's counts are what the overlay shows: every spark took one of the two branches.
+    counts = dict(zip((name for _, name in app.tree.nodes), app.tree.counts, strict=False))
+    assert counts["flee_mouse"][2] + counts["flock"][2] == module.N
+    # Without a mouse in the window nobody flees.
+    quiet = module.Flocking()
+    render_frames(quiet, frames=10, size=(module.W, module.H))
+    assert (quiet.pop.mode == module.FLOCK).all()
+    # A mouse that leaves the window is no threat: the sparks stop fleeing its last place.
+    left = module.Flocking()
+    events = [(5, MouseMove(module.W / 2, module.H / 2)), (30, MouseExit())]
+    render_frames(left, frames=40, size=(module.W, module.H), events=events)
+    assert (left.pop.mode == module.FLOCK).all()
+    # T hides the tree overlay.
+    hidden = module.Flocking()
+    render_frames(hidden, frames=3, size=(module.W, module.H), events=[(1, KeyPress(ord("t")))])
+    assert not hidden.show_tree
+
+
+def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_clock):
+    module = load("17_predators.py")
+    app = module.Predators()
+    pop_after = {}
+
+    frames = []
+
+    def watch(_pixels):
+        frames.append(None)
+        frame = len(frames)
+        pop = app.pop
+        if frame == 2:  # the shoal's gone: nothing in sight, so a goal is all there is
+            pop.kill(pop.kind == module.PREY)
+        embers = pop.kind == module.PREDATOR
+        pop_after[frame] = (np.bincount(pop.mode[embers], minlength=5), pop.goal[embers].copy())
+
+    seconds = module.GOAL_TTL
+    stale = 10 + int(60 * seconds) + 30
+    events = [(10, MousePress(x=300, y=200)), (11, MouseRelease())]
+    render_frames(app, frames=stale, size=(module.W, module.H), events=events, on_frame=watch)
+    assert pop_after[9][0][module.PROWL] == module.N_PREDATORS  # no goal yet: prowl
+    # A click is written through the inbox: the goal lands a frame later, and they go.
+    assert pop_after[20][0][module.GO] == module.N_PREDATORS
+    assert (pop_after[20][1] == (300, 200)).all()
+    # The goal stays in the field, but is stale: the tree falls back to prowling.
+    assert (pop_after[stale][1] == (300, 200)).all()
+    assert pop_after[stale][0][module.PROWL] == module.N_PREDATORS
+
+    # With a shoal: the embers eat, the shoal breeds, and the tree follows the ids.
+    app = module.Predators()
+    render_frames(app, frames=600, size=(module.W, module.H))
+    pop = app.pop
+    assert app.eaten > 0
+    assert pop.id.max() >= module.N_PREY + module.N_PREDATORS  # newborns, with fresh ids
+    assert (pop.kind == module.PREDATOR).sum() == module.N_PREDATORS
+    app.tree.tick()  # the last step may have killed or spawned: tick once more, then count
+    assert app.tree.counts[0].sum() == len(pop)
+    assert np.isin(pop.mode[pop.kind == module.PREDATOR], (module.HUNT, module.PROWL)).all()
+    assert np.isin(pop.mode[pop.kind == module.PREY], (module.SCHOOL, module.FLEE)).all()
+
+
+def test_a_minnow_feeds_only_one_ember(pinned_clock):
+    module = load("17_predators.py")
+    app = module.Predators()
+    render_frames(app, frames=1, size=(module.W, module.H))
+    pop = app.pop
+    pop.kill(np.flatnonzero(pop.kind == module.PREY)[1:])  # one minnow left
+    prey = np.flatnonzero(pop.kind == module.PREY)
+    embers = np.flatnonzero(pop.kind == module.PREDATOR)
+    pop.pos[embers[:2]] = pop.pos[prey[0]] + (1.0, 0.0)  # two embers on top of it
+    pop.pos[embers[2:]] = (50.0, 50.0)
+    pop.full[:] = 0
+    pop.sense(module.SIGHT)
+    before = app.eaten
+    app.eat()
+    assert app.eaten == before + 1
+    assert (pop.kind == module.PREY).sum() == 0
+    assert (pop.full > 0).sum() == 1  # only one of the two embers ate
 
 
 def test_logo_draws_the_ember():

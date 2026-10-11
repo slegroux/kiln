@@ -86,7 +86,28 @@ website:
       - reference/Style.qmd
       section: Style types
     - contents:
+      - reference/agents.Population.qmd
+      - reference/agents.Senses.qmd
+      - reference/agents.seek.qmd
+      - reference/agents.arrive.qmd
+      - reference/agents.flee.qmd
+      - reference/agents.wander.qmd
+      - reference/agents.separate.qmd
+      - reference/agents.align.qmd
+      - reference/agents.cohere.qmd
+      section: Agents
+    - contents:
+      - reference/agents.Tree.qmd
+      - reference/agents.Sequence.qmd
+      - reference/agents.Selector.qmd
+      - reference/agents.leaf.qmd
+      - reference/agents.condition.qmd
+      - reference/agents.is_kind.qmd
+      - reference/agents.Status.qmd
+      section: Behaviour trees
+    - contents:
       - reference/testing.render_frames.qmd
+      - reference/testing.drain_calls.qmd
       - reference/testing.MouseMove.qmd
       - reference/testing.MousePress.qmd
       - reference/testing.MouseRelease.qmd
@@ -126,6 +147,8 @@ website:
       - reference/get_elapsed_time.qmd
       - reference/get_elapsed_time_millis.qmd
       - reference/reset_elapsed_time_counter.qmd
+      - reference/fixed_steps.qmd
+      - reference/call_soon.qmd
       - reference/get_frame_num.qmd
       - reference/get_frame_rate.qmd
       - reference/set_frame_rate.qmd

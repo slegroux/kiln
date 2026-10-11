@@ -88,4 +88,5 @@ show(draw, size=(620, 300))
 | [Interaction](interaction.qmd) | Mouse, keyboard, scrolling and dropped files, shown with scripted input. |
 | [Text](text.qmd) | The pixel font (labels, highlights, an FPS counter, text on a circle), then TrueType: the bundled Inter weights, measuring and centring, line height, turned text and a type ring. |
 | [GUI: controls and panels](gui.qmd) | `kiln.Gui`: sliders, toggles, buttons, colour pickers, XY pads, ranges, knobs, choices, text fields, monitors and folders that tune your sketch while it runs; presets, and how panels and your mouse code coexist. |
+| [Agents: a flock that decides](agents.qmd) | `kiln.agents`: a population as arrays, senses, steering forces and a behaviour tree that decides for every agent at once; a flock that runs from the mouse, then hunters and prey. |
 | [Performance](performance.qmd) | Why Kiln is fast, the bulk numpy API for hundreds of thousands of shapes, and a stress scene that pushes it to the limit. |
