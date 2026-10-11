@@ -212,6 +212,7 @@ from kiln.sound._shared import (
     D_DROP_TIME,
     D_SNAPPY,
     D_TONE,
+    EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
     EVENT_CAP,
@@ -1085,6 +1086,9 @@ def _apply(block, e, started):
         return 2 if _note_on(block, slot, p, block[e + 2], block[e + 3], started) else 0
     if kind == EV_NOTE_OFF:
         return 1 if _note_off(block, slot, gen, block[e + 2]) else 0
+    if kind == EV_CONTROL:
+        block[p + int(block[e + 2])] = block[e + 3]
+        return 1
     return 1
 
 
