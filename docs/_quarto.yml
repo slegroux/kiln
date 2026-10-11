@@ -240,11 +240,13 @@ quartodoc:
         - is_power_of_two
         - next_pow2
     - title: Time and window
-      desc: Elapsed time, frame rate and the window.
+      desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
       contents:
         - get_elapsed_time
         - get_elapsed_time_millis
         - reset_elapsed_time_counter
+        - fixed_steps
+        - call_soon
         - get_frame_num
         - get_frame_rate
         - set_frame_rate

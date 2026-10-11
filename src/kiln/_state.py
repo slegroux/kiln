@@ -6,6 +6,7 @@ The window sets these attributes when it opens and resets them when it closes.
 """
 
 import time
+from collections import deque
 
 
 class _NotRunning:
@@ -38,6 +39,11 @@ target_fps = 0.0
 # Absolute perf_counter time the current frame should end by; 0 means "anchor
 # it at the next frame end". Set back to 0 whenever target_fps changes.
 next_deadline = 0.0
+# Calls queued by kiln.call_soon, as (fn, args), drained by the frame loop. A deque's
+# append and popleft are atomic, so any thread can append without a lock.
+inbox: deque = deque()
+# kiln.fixed_steps accumulators, one per rate; emptied when an App starts running.
+fixed_clocks: dict = {}
 # Whether ESC closes the window; kept here so it can be set before the window exists.
 escape_quits = True
 
@@ -50,6 +56,28 @@ def start_run() -> None:
     frame_rate = 0.0
     last_frame_time = 0.0
     next_deadline = 0.0
+
+
+def drain_inbox() -> None:
+    """Runs the calls queued by ``kiln.call_soon``, in order, on the calling thread.
+
+    Only the calls queued when the drain starts run; a call queued by one of
+    them waits for the next drain. An exception propagates and leaves the rest
+    queued.
+    """
+    for _ in range(len(inbox)):
+        fn, args = inbox.popleft()
+        fn(*args)
+
+
+def start_frame_loop() -> None:
+    """Forgets the ``kiln.fixed_steps`` accumulators when a window starts running an App."""
+    fixed_clocks.clear()
+
+
+def end_frame_loop() -> None:
+    """Drops the calls still queued when an App ends, so they don't run in the next one."""
+    inbox.clear()
 
 
 def restart_frame_clock() -> None:

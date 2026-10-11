@@ -1,0 +1,257 @@
+"""kiln.call_soon (the main-thread inbox) and kiln.fixed_steps (the fixed simulation step)."""
+
+import threading
+from types import SimpleNamespace
+
+import pytest
+
+import kiln
+from kiln import _state, utils
+from kiln.testing import render_frames
+
+
+def pin_clock(monkeypatch, at):
+    """Runs Kiln's clock off the frame number: frame n starts at ``at(n)`` seconds."""
+
+    def start_run():
+        _state.start_time = _state.frame_start = 0.0
+        _state.frame_num = 0
+        _state.frame_rate = 60.0
+        _state.last_frame_time = 0.0
+
+    def finish_frame():
+        _state.frame_num += 1
+
+    for name in ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time"):
+        monkeypatch.setattr(_state, name, getattr(_state, name))  # restored afterwards
+    monkeypatch.setattr(_state, "start_run", start_run)
+    monkeypatch.setattr(_state, "restart_frame_clock", lambda: None)
+    monkeypatch.setattr(_state, "finish_frame", finish_frame)
+    monkeypatch.setattr(utils, "time", SimpleNamespace(perf_counter=lambda: at(_state.frame_num)))
+
+
+class Recorder(kiln.App):
+    """Logs ("update", frame) each update, after running ``script[frame]`` if there is one."""
+
+    def __init__(self, log, script=None):
+        self.log = log
+        self.script = script or {}
+
+    def update(self):
+        self.log.append(("update", kiln.get_frame_num()))
+        if kiln.get_frame_num() in self.script:
+            self.script[kiln.get_frame_num()]()
+
+    def draw(self):
+        kiln.background(0)
+
+
+def post_from_threads(log, threads=4, calls=25):
+    """Queues ``calls`` log entries from each of ``threads`` threads, and waits for them."""
+
+    def post(tid):
+        for i in range(calls):
+            kiln.call_soon(log.append, ("call", tid, i))
+
+    workers = [threading.Thread(target=post, args=(tid,)) for tid in range(threads)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+
+
+def test_calls_from_four_threads_land_before_the_next_update_in_per_thread_order():
+    log = []
+    app = Recorder(log, {0: lambda: post_from_threads(log)})
+    render_frames(app, frames=3)
+    # Frame 0 queues the calls during update; they run at the top of frame 1.
+    assert log[0] == ("update", 0)
+    assert log[1 + 100] == ("update", 1)
+    calls = [entry for entry in log if entry[0] == "call"]
+    assert len(calls) == 100
+    assert {entry[1] for entry in calls} == {0, 1, 2, 3}
+    for tid in range(4):
+        assert [entry[2] for entry in calls if entry[1] == tid] == list(range(25))
+    assert log[1 : 1 + 100] == calls
+
+
+def test_calls_queued_before_the_run_land_before_the_first_update():
+    log = []
+    post_from_threads(log, calls=5)
+    render_frames(Recorder(log), frames=1)
+    assert [entry[0] for entry in log] == ["call"] * 20 + ["update"]
+
+
+def test_calls_run_in_fifo_order_with_their_arguments():
+    log = []
+    kiln.call_soon(log.append, "a")
+    kiln.call_soon(lambda x, y: log.append(x + y), "b", "c")
+    kiln.call_soon(log.append, "d")
+    render_frames(Recorder(log), frames=1)
+    assert log == ["a", "bc", "d", ("update", 0)]
+
+
+def test_a_call_queued_by_a_call_lands_next_frame():
+    log = []
+
+    def outer():
+        log.append("outer")
+        kiln.call_soon(log.append, "inner")
+        kiln.call_soon(again)
+
+    def again():  # re-queues itself: must not hold a frame up
+        log.append("again")
+        kiln.call_soon(again)
+
+    app = Recorder(log, {0: lambda: kiln.call_soon(outer)})
+    render_frames(app, frames=4)
+    assert log == [
+        ("update", 0),
+        "outer",  # frame 1
+        ("update", 1),
+        "inner",  # frame 2
+        "again",
+        ("update", 2),
+        "again",  # frame 3
+        ("update", 3),
+    ]
+
+
+def test_an_exception_in_a_call_propagates_and_the_app_exits():
+    exited = []
+
+    class Failing(Recorder):
+        def exit(self):
+            exited.append(True)
+
+    def boom():
+        raise ZeroDivisionError("from a queued call")
+
+    log = []
+    kiln.call_soon(boom)
+    kiln.call_soon(log.append, "after")
+    with pytest.raises(ZeroDivisionError, match="from a queued call"):
+        render_frames(Failing(log), frames=2)
+    assert exited == [True]
+    assert log == []  # no update ran
+    # The next run starts clean: calls left queued by the failed run are gone.
+    render_frames(Recorder(log), frames=1)
+    assert log == [("update", 0)]
+
+
+def test_an_empty_inbox_changes_nothing():
+    log = []
+    render_frames(Recorder(log), frames=3)
+    assert log == [("update", 0), ("update", 1), ("update", 2)]
+    assert not _state.inbox
+
+
+class StepRecorder(kiln.App):
+    """Calls ``kiln.fixed_steps`` once per update and records what it gave."""
+
+    def __init__(self, rate=60, max_steps=4, twice=False, from_frame=0):
+        self.rate, self.max_steps, self.twice, self.from_frame = rate, max_steps, twice, from_frame
+        self.frames = []  # (count, dropped, [dt, ...]) per frame
+        self.second = []
+
+    def update(self):
+        if kiln.get_frame_num() < self.from_frame:
+            return
+        steps = kiln.fixed_steps(self.rate, self.max_steps)
+        self.frames.append((steps.count, steps.dropped, list(steps)))
+        if self.twice:
+            again = kiln.fixed_steps(self.rate, self.max_steps)
+            self.second.append((again.count, again.dropped, list(again)))
+
+    def draw(self):
+        kiln.background(0)
+
+
+@pytest.mark.parametrize("fps", [30, 60, 144])
+def test_fixed_steps_gives_rate_steps_per_second_at_any_frame_rate(monkeypatch, fps):
+    pin_clock(monkeypatch, lambda n: n / fps)
+    app = StepRecorder(rate=60)
+    render_frames(app, frames=fps + 1)  # frames 0..fps cover one pinned second
+    total = sum(count for count, _, _ in app.frames)
+    assert abs(total - 60) <= 1
+    assert max(count for count, _, _ in app.frames) <= 4
+    assert all(dropped == 0 for _, dropped, _ in app.frames)
+    assert all(dt == 1 / 60 for _, _, dts in app.frames for dt in dts)
+
+
+def test_fixed_steps_is_exact_when_the_frame_rate_is_a_multiple_of_the_rate(monkeypatch):
+    pin_clock(monkeypatch, lambda n: n / 30)
+    app = StepRecorder(rate=60)
+    render_frames(app, frames=31)
+    assert [count for count, _, _ in app.frames] == [0] + [2] * 30
+
+
+def test_fixed_steps_never_gives_more_than_max_steps_and_reports_the_dropped(monkeypatch):
+    # Frames 0-9 run at 60 fps; frame 10 arrives half a second late.
+    pin_clock(monkeypatch, lambda n: n / 60 + (0.5 if n >= 10 else 0.0))
+    app = StepRecorder(rate=60)
+    render_frames(app, frames=14)
+    counts = [count for count, _, _ in app.frames]
+    dropped = [dropped for _, dropped, _ in app.frames]
+    assert max(counts) == 4
+    assert counts[10] == 4
+    assert dropped[10] == 30 + 1 - 4  # half a second is 30 steps, plus the frame's own
+    assert sum(dropped) == dropped[10]
+    assert counts[11:] == [1, 1, 1]  # back to normal: the dropped steps are not repaid
+
+
+def test_fixed_steps_honours_a_smaller_cap(monkeypatch):
+    pin_clock(monkeypatch, lambda n: n / 30)
+    app = StepRecorder(rate=60, max_steps=1)
+    render_frames(app, frames=4)
+    assert [(count, dropped) for count, dropped, _ in app.frames] == [
+        (0, 0),
+        (1, 1),
+        (1, 1),
+        (1, 1),
+    ]
+
+
+def test_fixed_steps_called_twice_in_a_frame_gives_the_same_steps(monkeypatch):
+    pin_clock(monkeypatch, lambda n: n / 30)
+    app = StepRecorder(rate=60, twice=True)
+    render_frames(app, frames=10)
+    assert app.second == app.frames
+    assert sum(count for count, _, _ in app.frames) == 18  # not doubled
+
+
+def test_fixed_steps_keeps_one_accumulator_per_rate(monkeypatch):
+    pin_clock(monkeypatch, lambda n: n / 30)
+    totals = {}
+
+    class Rates(kiln.App):
+        def update(self):
+            for rate in (10, 60):
+                totals[rate] = totals.get(rate, 0) + kiln.fixed_steps(rate).count
+
+        def draw(self):
+            kiln.background(0)
+
+    render_frames(Rates(), frames=31)
+    assert totals == {10: 10, 60: 60}
+
+
+def test_fixed_steps_starts_when_first_called_and_resets_with_each_run(monkeypatch):
+    pin_clock(monkeypatch, lambda n: n / 60)
+    first = StepRecorder(rate=60)
+    render_frames(first, frames=4)
+    assert [count for count, _, _ in first.frames] == [0, 1, 1, 1]
+    # Called first at frame 3 of a new run: nothing is due, and frame 3's result
+    # from the run before is not served again.
+    second = StepRecorder(rate=60, from_frame=3)
+    render_frames(second, frames=4)
+    assert [count for count, _, _ in second.frames] == [0]
+
+
+def test_fixed_steps_rejects_a_bad_rate_or_cap():
+    with pytest.raises(ValueError, match="rate"):
+        kiln.fixed_steps(0)
+    with pytest.raises(ValueError, match="rate"):
+        kiln.fixed_steps(-1)
+    with pytest.raises(ValueError, match="max_steps"):
+        kiln.fixed_steps(60, max_steps=0)

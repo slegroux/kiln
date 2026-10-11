@@ -5,6 +5,7 @@ from ``setup``, ``update`` or ``draw`` while an App is running. ``set_frame_rate
 may also be called before ``kiln.run``.
 """
 
+import math
 import time
 
 import glfw
@@ -45,6 +46,135 @@ def get_elapsed_time_millis() -> int:
 def reset_elapsed_time_counter() -> None:
     """Restarts the elapsed-time clock at zero. Equivalent to ofResetElapsedTimeCounter."""
     _state.start_time = time.perf_counter()
+
+
+def call_soon(fn, *args) -> None:
+    """Queues ``fn(*args)`` to run on the main thread, at the start of the next frame.
+
+    Kiln-specific, no oF equivalent. This is the way for another thread (a
+    network listener, a worker, a model) to touch the sketch: it is safe to
+    call from any thread, and ``fn`` always runs on the main thread, so it may
+    change the App's state and call Kiln functions without a lock.
+
+    The frame loop runs the queue right after it polls the window's events,
+    before the frame's scripted and input events and before ``update``, so the
+    order in a frame is: calls from other threads, input events, ``update``,
+    ``draw``. Calls run in the order they were queued (the order each thread
+    queued them in, when several threads queue at once). A call queued by a
+    call that is running waits for the next frame, so a call that re-queues
+    itself cannot hold a frame up. An exception in a call propagates out of the
+    frame loop as one in ``update`` does, and ends the run. An empty queue
+    costs the loop one truth test per frame.
+
+    Calls still queued when the App ends are dropped. Calls queued before
+    ``kiln.run`` starts run in the first frame.
+
+    Args:
+        fn: The callable to run.
+        *args: Positional arguments for ``fn``.
+    """
+    _state.inbox.append((fn, args))
+
+
+class FixedSteps:
+    """The fixed steps due in one frame, from ``kiln.fixed_steps``. Kiln-specific.
+
+    Iterating gives ``dt`` once per step due, and it can be iterated again.
+
+    Attributes:
+        rate: Steps per second.
+        dt: The length of every step, ``1 / rate`` seconds.
+        count: Steps due this frame, from 0 to ``max_steps``.
+        dropped: Steps this frame was behind by beyond ``max_steps``, which
+            were skipped.
+    """
+
+    def __init__(self, rate: float, count: int, dropped: int) -> None:
+        self.rate = rate
+        self.dt = 1.0 / rate
+        self.count = count
+        self.dropped = dropped
+
+    def __iter__(self):
+        return iter([self.dt] * self.count)
+
+    def __len__(self) -> int:
+        return self.count
+
+    def __repr__(self) -> str:
+        return f"FixedSteps(rate={self.rate}, count={self.count}, dropped={self.dropped})"
+
+
+class _FixedClock:
+    """One ``fixed_steps`` accumulator: the elapsed time it started at and the steps taken."""
+
+    def __init__(self, start: float) -> None:
+        self.start = start
+        self.taken = 0  # steps yielded or dropped since ``start``
+        self.frame = -1
+        self.result: FixedSteps | None = None
+
+
+def fixed_steps(rate: float = 60, max_steps: int = 4) -> FixedSteps:
+    """Returns the fixed simulation steps due this frame, each ``1 / rate`` seconds long.
+
+    Kiln-specific, no oF equivalent. A simulation that advances by the frame's
+    own duration behaves differently at 30, 60 and 144 frames per second. Step
+    it by a fixed ``dt`` instead, as many times as time has passed for:
+
+        def update(self):
+            for dt in kiln.fixed_steps(rate=60):
+                self.world.step(dt)
+
+    At 144 fps most frames have no step due and some have one; at 30 fps every
+    frame has two. Over a second there are ``rate`` steps either way. The
+    steps are counted on Kiln's clock (``kiln.get_elapsed_time``), so a run on a
+    pinned clock, as the docs use, is deterministic.
+
+    Each ``rate`` has its own accumulator, which keeps the time that does not
+    make a whole step for the next frame. The steps due are worked out once per
+    ``rate`` and frame: calling ``fixed_steps(60)`` twice in a frame (in
+    ``update`` and again in ``draw``) gives the same steps both times, and does
+    not advance the clock; the second call's ``max_steps`` is ignored. The
+    accumulator starts at the first call in a run, so time spent in ``setup``
+    does not count and that first call has no steps due. It resets when an App
+    starts running.
+
+    At most ``max_steps`` steps run in a frame. When a frame is late by more
+    than that (a stall, a breakpoint), the excess steps are dropped, not run
+    later: the simulation slows down rather than spiralling into ever longer
+    frames. The number dropped is ``dropped`` on the result, for an overlay or a
+    warning.
+
+    Args:
+        rate: Steps per second, above 0.
+        max_steps: Most steps to give in one frame, at least 1.
+
+    Returns:
+        A FixedSteps to iterate for ``dt``, with ``count`` and ``dropped``.
+
+    Raises:
+        ValueError: ``rate`` is not above 0, or ``max_steps`` is below 1.
+    """
+    if not rate > 0:
+        raise ValueError(f"fixed_steps needs a rate above 0, got {rate!r}")
+    if max_steps < 1:
+        raise ValueError(f"fixed_steps needs max_steps of at least 1, got {max_steps!r}")
+    now = get_elapsed_time()
+    clock = _state.fixed_clocks.get(rate)
+    if clock is None:
+        clock = _state.fixed_clocks[rate] = _FixedClock(now)
+    elif clock.frame == _state.frame_num and clock.result is not None:
+        return clock.result
+    if now < clock.start:  # reset_elapsed_time_counter set the clock back: start over
+        clock.start, clock.taken = now, 0
+    # The epsilon keeps a step that falls exactly on a frame from being lost to rounding.
+    due = math.floor((now - clock.start) * rate + 1e-9) - clock.taken
+    count = min(due, max_steps)
+    clock.taken += due
+    clock.frame = _state.frame_num
+    clock.result = FixedSteps(rate, count, due - count)
+    return clock.result
 
 
 def get_frame_num() -> int:

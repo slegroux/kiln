@@ -467,6 +467,7 @@ class GlfwWindow:
         ctx = self.ctx
         try:
             _state.start_run()
+            _state.start_frame_loop()
             # Seed the mouse from the real cursor, so it is right before any move event.
             self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
             self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
@@ -480,6 +481,8 @@ class GlfwWindow:
                 glfw.poll_events()
                 if glfw.window_should_close(self._handle):
                     break
+                if _state.inbox:
+                    _state.drain_inbox()  # kiln.call_soon: before input events and update
                 framebuffer_size = self.framebuffer_size
                 # GLFW on macOS keeps the framebuffer size of a minimised
                 # window, so the iconified attribute is the test that works there.
@@ -516,6 +519,7 @@ class GlfwWindow:
                 _state.finish_frame()
                 count += 1
         finally:
+            _state.end_frame_loop()
             app.exit()
 
     def close(self) -> None:

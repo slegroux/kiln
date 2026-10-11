@@ -126,6 +126,8 @@ website:
       - reference/get_elapsed_time.qmd
       - reference/get_elapsed_time_millis.qmd
       - reference/reset_elapsed_time_counter.qmd
+      - reference/fixed_steps.qmd
+      - reference/call_soon.qmd
       - reference/get_frame_num.qmd
       - reference/get_frame_rate.qmd
       - reference/set_frame_rate.qmd
