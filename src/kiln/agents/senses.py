@@ -15,6 +15,10 @@ import numpy as np
 from kiln.agents import grid
 
 
+def _both_ways(i, j, d):
+    return np.concatenate([i, j]), np.concatenate([j, i]), np.concatenate([d, d])
+
+
 def _nearest(src, dst, dist, n):
     """The nearest ``dst`` of each ``src`` (the lowest index on a tie), and its distance."""
     nearest_dist = np.full(n, np.inf)
@@ -31,9 +35,11 @@ class Senses:
 
     Made by ``Population.sense``, which keeps the latest in ``pop.senses``. An agent's
     neighbours are the other agents closer than ``radius``; an agent never senses itself.
-    The arrays hold one value per agent, in the population's order. They describe the
-    positions at the time of ``sense``, and stop applying when agents are spawned or
-    killed (``pop.senses`` is then None until the next ``sense``).
+    The arrays hold one value per agent, in the population's order, and its kinds, at the
+    time of ``sense``: they stay as they are when agents move or change kind, and stop
+    applying when agents are spawned or killed (``pop.senses`` is then None until the
+    next ``sense``). Neighbours are found in plain space: they don't wrap around the
+    edges of a world whose positions do.
 
     Each array is worked out the first time it is read, so a step pays only for what it
     uses.
@@ -45,22 +51,26 @@ class Senses:
     def __init__(self, pop, radius: float):
         self.radius = float(radius)
         self._n = len(pop)
-        self._kind = pop.kind
+        self._kind = pop.kind.copy()
+        self._pos = pop.pos.copy()  # to tell whether the agents moved since
         self._kinds = tuple(pop.kinds)
         self._version = pop._version
         self._i, self._j, self._d = grid.pairs(pop.pos, self.radius)
         self._of: dict[str, tuple[np.ndarray, np.ndarray]] = {}
 
     @functools.cached_property
+    def _directed(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Every pair both ways, as (from, to, distance): one sum over ``from`` per agent."""
+        return _both_ways(self._i, self._j, self._d)
+
+    @functools.cached_property
     def count(self) -> np.ndarray:
         """How many neighbours each agent has, an (n,) int array."""
-        return np.bincount(self._i, minlength=self._n) + np.bincount(self._j, minlength=self._n)
+        return np.bincount(self._directed[0], minlength=self._n)
 
     @functools.cached_property
     def _closest(self) -> tuple[np.ndarray, np.ndarray]:
-        src = np.concatenate([self._i, self._j])
-        dst = np.concatenate([self._j, self._i])
-        return _nearest(src, dst, np.concatenate([self._d, self._d]), self._n)
+        return _nearest(*self._directed, self._n)
 
     @property
     def nearest(self) -> np.ndarray:
@@ -93,9 +103,7 @@ class Senses:
             raise ValueError(f"{kind!r} is not one of the population's kinds {list(self._kinds)}")
         if kind not in self._of:
             k = self._kinds.index(kind)
-            src = np.concatenate([self._i, self._j])
-            dst = np.concatenate([self._j, self._i])
-            dist = np.concatenate([self._d, self._d])
+            src, dst, dist = self._directed
             keep = self._kind[dst] == k
             self._of[kind] = _nearest(src[keep], dst[keep], dist[keep], self._n)
         return self._of[kind]
@@ -118,15 +126,43 @@ def current(pop, radius: float) -> Senses | None:
     return None
 
 
-def neighbour_pairs(pop, radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """The pairs closer than ``radius``, from ``pop.senses`` when it holds them.
+def _distances(pos: np.ndarray, i: np.ndarray, j: np.ndarray) -> np.ndarray:
+    d2 = np.zeros(len(i))
+    for c in range(pos.shape[1]):
+        column = np.ascontiguousarray(pos[:, c])
+        d2 += (column[i] - column[j]) ** 2
+    return np.sqrt(d2)
 
-    Without such senses, it searches afresh at the current positions.
+
+def neighbour_pairs(pop, radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The pairs closer than ``radius`` now, as ``(i, j, distance)`` with ``i < j``.
+
+    With ``pop.senses`` covering the radius, these are the sensed pairs, measured again
+    at the current positions if the agents moved since: a pair that has drifted out of
+    the radius is dropped, and one that came closer since is not found until the next
+    ``sense``. Without such senses, it searches afresh at the current positions.
     """
     senses = current(pop, radius)
     if senses is None:
         return grid.pairs(pop.pos, radius)
-    if radius == senses.radius:
-        return senses._i, senses._j, senses._d
-    near = np.flatnonzero(senses._d < radius)
-    return senses._i[near], senses._j[near], senses._d[near]
+    i, j, d = senses._i, senses._j, senses._d
+    if not np.array_equal(pop.pos, senses._pos):
+        d = _distances(pop.pos, i, j)
+    elif radius == senses.radius:
+        return i, j, d
+    near = np.flatnonzero(d < radius)
+    return i[near], j[near], d[near]
+
+
+def neighbours(pop, radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """``neighbour_pairs`` both ways, as ``(from, to, distance, count)``.
+
+    Every pair appears twice, once from each end, so a sum over each agent's neighbours
+    is one ``bincount`` over ``from``. ``count`` is each agent's number of neighbours.
+    Straight from the senses' cache when they were made at this radius and nothing moved.
+    """
+    senses = current(pop, radius)
+    if senses is not None and radius == senses.radius and np.array_equal(pop.pos, senses._pos):
+        return (*senses._directed, senses.count)
+    src, dst, dist = _both_ways(*neighbour_pairs(pop, radius))
+    return src, dst, dist, np.bincount(src, minlength=len(pop))

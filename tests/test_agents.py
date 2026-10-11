@@ -9,7 +9,7 @@ import pytest
 import kiln
 from kiln import _state, agents, utils
 from kiln.agents import grid
-from kiln.testing import render_frames
+from kiln.testing import drain_calls, render_frames
 
 
 @pytest.fixture(autouse=True)
@@ -181,6 +181,60 @@ def test_step_caps_the_speed_and_keeps_the_direction():
     assert not pop.vel.any()
 
 
+def test_kill_takes_only_a_mask_or_valid_indices():
+    pop = agents.Population(5)
+    with pytest.raises(ValueError, match="integer indices"):
+        pop.kill(np.array([1.9]))
+    with pytest.raises(IndexError, match="0 to 4"):
+        pop.kill([-1])
+    with pytest.raises(IndexError, match="0 to 4"):
+        pop.kill([5])
+    pop.kill([])
+    pop.kill(np.array([0, 0, 1]))  # integers are indices, even 0s and 1s
+    assert pop.id.tolist() == [2, 3, 4]
+
+
+def test_assigning_a_field_casts_to_its_dtype_and_checks_kinds():
+    pop = agents.Population(3, kinds=("a", "b"), mode=np.zeros(3, np.int8))
+    pop.pos = np.ones((3, 2), int)
+    assert pop.pos.dtype == np.float64
+    pop.mode = np.array([1, 2, 3])
+    assert pop.mode.dtype == np.int8
+    with pytest.raises(ValueError, match="int8"):
+        pop.mode = np.full(3, 2.5)
+    with pytest.raises(ValueError, match="kind indices"):
+        pop.kind = np.array([0, 2, 1])
+    pop.kind = np.array([1, 0, 1])
+    assert pop.kind.tolist() == [1, 0, 1]
+    named = agents.Population(2, tag=np.array(["ash", "clay"]))
+    named.tag = np.array(["kiln", "fire"])  # a field of strings is not range-checked
+    assert named.tag.tolist() == ["kiln", "fire"]
+
+
+def test_ids_cannot_be_made_writeable():
+    pop = agents.Population(3)
+    with pytest.raises(ValueError):
+        pop.id.flags.writeable = True
+
+
+def test_an_unvalued_string_field_spawns_empty():
+    pop = agents.Population(2, tag=np.array(["ash", "clay"]))
+    pop.spawn(1)
+    assert pop.tag.tolist() == ["ash", "clay", ""]
+
+
+def test_speeds_and_radii_must_make_sense():
+    pop = agents.Population(2, vel=np.ones((2, 2)))
+    with pytest.raises(ValueError, match="max_speed"):
+        pop.step(0.1, max_speed=-5.0)
+    with pytest.raises(ValueError, match="max_speed"):
+        pop.step(0.1, max_speed=np.array([1.0, -1.0]))
+    with pytest.raises(ValueError, match="max_speed"):
+        agents.seek(pop, (0, 0), max_speed=-1.0)
+    with pytest.raises(ValueError, match="slow_radius"):
+        agents.arrive(pop, (0, 0), max_speed=1.0, slow_radius=0.0)
+
+
 # Stable ids.
 
 
@@ -283,6 +337,26 @@ def test_writing_a_field_that_is_not_intent_raises_on_the_calling_thread():
     assert not _state.inbox  # nothing was queued
     with pytest.raises(ValueError, match="1-D"):
         pop.write([[0]], goal=1)
+
+
+def test_an_intent_write_of_the_wrong_kind_raises_and_queues_nothing():
+    pop = agents.Population(3, intent=("goal", "mood"), mood=np.zeros(3, np.int64))
+    for ids, values in (([0], {"goal": "abc"}), ([0], {"mood": 2.7}), ([0, 1], {"mood": [1, 2.5]})):
+        with pytest.raises(ValueError, match="cannot hold"):
+            pop.write(ids, **values)
+    assert not _state.inbox
+    pop.write([0], mood=np.int8(3))  # same kind: cast
+    pop.write([1], goal=2)  # an int into a float field
+    drain_calls()
+    assert pop.mood.tolist() == [3, 0, 0] and pop.goal[1] == 2.0
+
+
+def test_drain_calls_lands_writes_without_a_window():
+    pop = agents.Population(2, intent=("goal",))
+    pop.write([1], goal=4.0)
+    assert np.isnan(pop.goal[1])
+    drain_calls()
+    assert pop.goal[1] == 4.0 and not _state.inbox
 
 
 def test_intent_age_resets_with_each_write(clock):
@@ -452,6 +526,18 @@ def test_senses_of_tiny_populations_and_bad_input():
         pop.sense(1)
 
 
+def test_senses_keep_the_kinds_of_their_time():
+    pop = agents.Population(4, kinds=("a", "b"), pos=np.arange(8.0).reshape(4, 2) * 0.5)
+    senses = pop.sense(1.5)
+    pop.kind[1] = 1  # after the sense
+    assert senses.nearest_of("b")[0].tolist() == [-1, -1, -1, -1]
+
+
+def test_positions_spanning_more_than_a_float_raise():
+    with pytest.raises(ValueError, match="span"):
+        grid.pairs(np.array([[-1e308, 0.0], [1e308, 0.0]]), 1.0)
+
+
 def test_senses_are_dropped_by_spawn_and_kill():
     pop = agents.Population(3)
     pop.sense(1)
@@ -552,6 +638,45 @@ def test_steering_reuses_the_pairs_of_the_last_sense(monkeypatch):
     assert searches == [2.0, 3.0]
 
 
+def forces_from(pos, vel, pairs, radius):
+    """separate, align and cohere from an explicit list of pairs, the slow way."""
+    n = len(pos)
+    sep, vel_sum, pos_sum = np.zeros((3, n, 2))
+    count = np.zeros(n)
+    for i, j in pairs:
+        d = np.linalg.norm(pos[i] - pos[j])
+        if d >= radius:
+            continue
+        push = (pos[i] - pos[j]) / d * (radius - d) if d > 0 else 0.0
+        sep[i] += push
+        sep[j] -= push
+        vel_sum[i] += vel[j]
+        vel_sum[j] += vel[i]
+        pos_sum[i] += pos[j]
+        pos_sum[j] += pos[i]
+        count[[i, j]] += 1
+    has = count[:, None] > 0
+    mean = np.maximum(count, 1)[:, None]
+    return sep, np.where(has, vel_sum / mean - vel, 0), np.where(has, pos_sum / mean - pos, 0)
+
+
+def test_steering_after_a_move_uses_the_current_distances():
+    # Sense, then move, then steer (several steps per sense, or a leaf that moves agents):
+    # the sensed pairs are reused, at their current distances. Pairs that drifted out of
+    # the radius push and pull no more; pairs that came close since were not sensed.
+    rng = np.random.default_rng(0)
+    pop = agents.Population(300, pos=rng.uniform(0, 50, (300, 2)), vel=rng.normal(0, 30, (300, 2)))
+    i, j, _ = grid.pairs(pop.pos, 5.0)
+    pop.sense(5.0)
+    pop.step(0.5, 100)
+    sensed = list(zip(i.tolist(), j.tolist(), strict=True))
+    for radius in (5.0, 3.0):
+        sep, ali, coh = forces_from(pop.pos, pop.vel, sensed, radius)
+        np.testing.assert_allclose(agents.separate(pop, radius), sep, atol=1e-9)
+        np.testing.assert_allclose(agents.align(pop, radius), ali, atol=1e-9)
+        np.testing.assert_allclose(agents.cohere(pop, radius), coh, atol=1e-9)
+
+
 def test_steering_flocks_scattered_agents():
     # Alignment turns scattered headings into a common one: the mean heading's length
     # (1 when all agents fly the same way) rises from near 0, though a few flocks form.
@@ -604,9 +729,11 @@ class Flock(kiln.App):
     def __init__(self):
         self.pop, self.rng = make_flock()
         self.steps = 0
+        self.yields = 0  # every step fixed_steps gave, run or not
 
     def update(self):
         for dt in kiln.fixed_steps(60):
+            self.yields += 1
             if self.steps < STEPS:
                 flock_step(self.pop, self.rng, dt, self.steps)
                 self.steps += 1
@@ -622,7 +749,7 @@ def test_determinism_same_seed_same_positions_at_30_and_144_fps(monkeypatch):
         pin_clock(monkeypatch, fps)
         app = Flock()
         render_frames(app, frames=STEPS * fps // 60 + 1, size=(32, 32))
-        assert app.steps == STEPS
+        assert app.yields == app.steps == STEPS
         runs[fps] = app.pop
     pop, rng = make_flock()
     for k in range(STEPS):

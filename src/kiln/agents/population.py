@@ -20,8 +20,9 @@ _BUILT_IN = ("pos", "vel", "kind")
 
 
 def _read_only(a: np.ndarray) -> np.ndarray:
+    """A read-only view of ``a``, which is locked too, so the view can't be unlocked."""
     a.flags.writeable = False
-    return a
+    return a.view()
 
 
 class Population:
@@ -31,7 +32,7 @@ class Population:
     is agent ``i``'s position and ``pop.battery[idx]`` the batteries of the agents ``idx``::
 
         pop = agents.Population(500, kinds=("prey", "predator"), intent=("goal",),
-                                battery=np.ones(500))
+                                goal=np.full((500, 2), np.nan), battery=np.ones(500))
         pop.pos[:] = rng.uniform(0, 800, (500, 2))
         pop.kind[:50] = pop.kinds.index("predator")
 
@@ -96,6 +97,7 @@ class Population:
         if len(set(intent)) != len(intent):
             raise ValueError(f"intent names a field twice: {intent}")
         object.__setattr__(self, "_shapes", {})
+        self._dtypes: dict[str, np.dtype] = {}
         self.kinds = kinds
         self.intent = intent
         self.dim = dim
@@ -128,6 +130,7 @@ class Population:
             if name in ("pos", "vel") and value.shape != (n, dim):
                 raise ValueError(f"{name} needs shape ({n}, {dim}), got {value.shape}")
             self._shapes[name] = value.shape[1:]
+            self._dtypes[name] = value.dtype
             object.__setattr__(self, name, value)
 
     def _check_name(self, name: str) -> None:
@@ -156,15 +159,32 @@ class Population:
             raise ValueError(f"kind indices must be in 0..{len(self.kinds) - 1}")
         return out
 
+    def _cast(self, name: str, value) -> np.ndarray:
+        """``value`` as an array of the field's dtype, cast within its kind of number."""
+        value = np.asarray(value)
+        dtype = self._dtypes[name]
+        fits = np.can_cast(value.dtype, dtype, "same_kind") or (
+            value.dtype.kind in "iu" and dtype.kind in "iu"  # pop.patch[...] = 9 into uint8
+        )
+        if value.dtype != dtype and not fits:
+            raise ValueError(f"{name} holds {dtype} values and cannot hold {value.dtype} ones")
+        return value.astype(dtype, copy=False)
+
     def __setattr__(self, name: str, value) -> None:
         shapes = self._shapes
         if name in shapes:
-            value = np.asarray(value)
+            value = self._cast(name, value)
             if value.shape != (len(self), *shapes[name]):
                 raise ValueError(
                     f"pop.{name} needs shape {(len(self), *shapes[name])}, got {value.shape}; "
                     f"to set every agent's value, assign into it: pop.{name}[:] = ..."
                 )
+            if (
+                name == "kind"
+                and len(value)
+                and not 0 <= value.min() <= value.max() < len(self.kinds)
+            ):
+                raise ValueError(f"kind indices must be in 0..{len(self.kinds) - 1}")
         object.__setattr__(self, name, value)
 
     @property
@@ -187,7 +207,9 @@ class Population:
 
         Call it once per simulation step, before anything that reads neighbours: tree
         conditions read ``pop.senses``, and ``separate``, ``align`` and ``cohere`` reuse
-        its neighbours for any radius up to this one instead of searching again.
+        its neighbours for any radius up to this one instead of searching again. The
+        search is in plain space: neighbours don't wrap around the edges of a world
+        whose positions do.
 
         Args:
             radius: The perception radius in world units, above 0.
@@ -204,8 +226,8 @@ class Population:
     def spawn(self, k: int, kind: str | int | None = None, **values: ArrayLike) -> np.ndarray:
         """Adds ``k`` agents at the end, with new ids.
 
-        Fields not given start at zero, and intent fields at NaN (float) or 0, with no
-        write yet (``intent_age`` is inf).
+        Fields not given start at zero (False for booleans, "" for strings), and intent
+        fields at NaN (float) or zero, with no write yet (``intent_age`` is inf).
 
         Args:
             k: How many agents to add.
@@ -219,8 +241,8 @@ class Population:
             The new agents' indices, ``len(pop) - k`` to ``len(pop) - 1``.
 
         Raises:
-            ValueError: If ``k`` is negative, ``kind`` is unknown, or ``values`` names a
-                field the population does not have.
+            ValueError: If ``k`` is negative, ``kind`` is unknown, ``values`` names a field
+                the population does not have, or a value can't be cast to its field's dtype.
         """
         k = int(k)
         if k < 0:
@@ -236,12 +258,12 @@ class Population:
         for name, shape in self._shapes.items():
             if name == "kind":
                 continue
-            column = self.__dict__[name]
-            block = np.empty((k, *shape), column.dtype)
+            dtype = self._dtypes[name]
+            block = np.zeros((k, *shape), dtype)  # 0, False or "" for the unvalued
             if name in values:
-                block[...] = values[name]
-            else:
-                block[...] = np.nan if name in self.intent and column.dtype.kind == "f" else 0
+                block[...] = self._cast(name, values[name])
+            elif name in self.intent and dtype.kind == "f":
+                block[...] = np.nan
             new[name] = block
         if k == 0:
             return np.arange(old, old)
@@ -265,20 +287,27 @@ class Population:
 
         Args:
             mask: A boolean array of ``len(pop)``, True for the agents to remove, or an
-                array of their indices.
+                array of their indices (integers, so an int array of 0s and 1s is indices).
 
         Raises:
-            ValueError: If ``mask`` is boolean but not of ``len(pop)``.
-            IndexError: If an index is out of range.
+            ValueError: If ``mask`` is boolean but not of ``len(pop)``, or neither boolean
+                nor integer.
+            IndexError: If an index is negative or not below ``len(pop)``.
         """
         mask = np.asarray(mask)
         if mask.dtype == bool:
             if mask.shape != (len(self),):
                 raise ValueError(f"kill needs a boolean mask of shape ({len(self)},)")
             keep = ~mask
+        elif mask.size == 0:
+            return
+        elif mask.dtype.kind not in "iu":
+            raise ValueError(f"kill takes a boolean mask or integer indices, not {mask.dtype}")
         else:
+            if mask.min() < 0 or mask.max() >= len(self):
+                raise IndexError(f"kill indices must be 0 to {len(self) - 1}")
             keep = np.ones(len(self), bool)
-            keep[mask.astype(np.intp, copy=False)] = False
+            keep[mask] = False
         if keep.all():
             return
         for name in self._shapes:
@@ -317,17 +346,18 @@ class Population:
         write lands are skipped. Each landing records the time, on Kiln's clock, for
         ``intent_age``::
 
-            # In a thread that listens to a model or the network:
+            # goal is an (n, 2) intent field. In a thread that listens to a model:
             pop.write([17, 42], goal=[[100, 80], [300, 220]])
 
         Args:
             ids: The agents' stable ids (``pop.id``), one or an array.
             **intent: New values of intent fields, each one value for all the agents or
-                one per agent.
+                one per agent. They are cast to the field's dtype within their kind of
+                number (an int into a float field, not a float into an int field).
 
         Raises:
             ValueError: If a name is not an intent field of the population, no field is
-                given, or a value does not fit the field's shape.
+                given, or a value does not fit the field's shape or dtype.
         """
         if not intent:
             raise ValueError("write needs at least one intent field, such as goal=...")
@@ -344,6 +374,7 @@ class Population:
         values = {}
         for name, value in intent.items():
             shape = (len(ids), *self._shapes[name])
+            value = self._cast(name, value)
             try:
                 values[name] = np.array(np.broadcast_to(value, shape))
             except ValueError:
@@ -397,10 +428,15 @@ class Population:
             dt: The step length in seconds, usually from ``kiln.fixed_steps``.
             max_speed: The speed limit in world units per second: one for all agents, or
                 an (n,) array (predators faster than prey). ``math.inf`` for none.
+
+        Raises:
+            ValueError: If a ``max_speed`` is negative.
         """
         vel = self.vel
         speed = np.sqrt(np.einsum("ij,ij->i", vel, vel))
         limit = np.asarray(max_speed, np.float64)
+        if (limit < 0).any():
+            raise ValueError(f"max_speed must be 0 or more, got {max_speed!r}")
         over = speed > limit
         if over.any():
             vel *= np.where(over, limit / np.where(over, speed, 1.0), 1.0)[:, None]

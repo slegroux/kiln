@@ -50,7 +50,10 @@ def pairs(pos: np.ndarray, radius: float) -> tuple[np.ndarray, np.ndarray, np.nd
     if not all(np.isfinite(column).all() for column in columns):
         raise ValueError("positions must be finite to find neighbours")
     lo = np.array([column.min() for column in columns])
-    span = np.array([column.max() for column in columns]) - lo
+    with np.errstate(over="ignore"):  # a span past the largest float is caught below
+        span = np.array([column.max() for column in columns]) - lo
+    if not np.isfinite(span).all():
+        raise ValueError("positions span more than a float can hold")
 
     # Cells one radius wide, padded by one cell on every side so that stepping to a cell
     # next to a real cell never wraps onto another one. A world so sparse that it would

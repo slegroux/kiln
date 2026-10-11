@@ -18,7 +18,9 @@ four times as fast.
 ``separate``, ``align`` and ``cohere`` use the neighbours from the last
 ``pop.sense(radius)`` when it was made at that radius or a larger one since the last
 spawn or kill, so a step that senses first searches for neighbours once; otherwise they
-search at the current positions. An agent without neighbours gets no force from them.
+search at the current positions. Sensed pairs are measured again where the agents are
+now if they moved since ``sense``: a pair that drifted out of the radius gives no force.
+An agent without neighbours gets no force from them.
 """
 
 from __future__ import annotations
@@ -26,13 +28,20 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
-from kiln.agents.senses import current, neighbour_pairs
+from kiln.agents.senses import neighbour_pairs, neighbours
 
 
 def _per_agent(value: ArrayLike) -> np.ndarray:
     """A scalar, or an (n,) array as an (n, 1) column, ready to scale (n, dim) rows."""
     value = np.asarray(value, np.float64)
     return value[:, None] if value.ndim == 1 else value
+
+
+def _speed(max_speed: ArrayLike) -> np.ndarray:
+    speed = np.asarray(max_speed, np.float64)
+    if (speed < 0).any():
+        raise ValueError(f"max_speed must be 0 or more, got {max_speed!r}")
+    return speed
 
 
 def _towards(offset: np.ndarray, speed: ArrayLike) -> np.ndarray:
@@ -54,8 +63,11 @@ def seek(pop, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray:
 
     Returns:
         (n, dim) forces in world units per second squared.
+
+    Raises:
+        ValueError: If a ``max_speed`` is negative.
     """
-    return _towards(np.asarray(target, np.float64) - pop.pos, max_speed) - pop.vel
+    return _towards(np.asarray(target, np.float64) - pop.pos, _speed(max_speed)) - pop.vel
 
 
 def arrive(pop, target: ArrayLike, max_speed: ArrayLike, slow_radius: float) -> np.ndarray:
@@ -68,14 +80,20 @@ def arrive(pop, target: ArrayLike, max_speed: ArrayLike, slow_radius: float) -> 
         pop: The population.
         target: One point for all agents, shape (dim,), or one per agent, (n, dim).
         max_speed: The desired speed far from the target, world units per second.
-        slow_radius: The distance at which agents start slowing down, world units.
+        slow_radius: The distance at which agents start slowing down, world units,
+            above 0.
 
     Returns:
         (n, dim) forces in world units per second squared.
+
+    Raises:
+        ValueError: If a ``max_speed`` is negative or ``slow_radius`` is not above 0.
     """
+    if not slow_radius > 0:
+        raise ValueError(f"slow_radius must be above 0, got {slow_radius!r}")
     offset = np.asarray(target, np.float64) - pop.pos
     dist = np.sqrt(np.einsum("ij,ij->i", offset, offset))
-    speed = np.asarray(max_speed, np.float64) * np.minimum(dist / slow_radius, 1.0)
+    speed = _speed(max_speed) * np.minimum(dist / slow_radius, 1.0)
     return _towards(offset, speed) - pop.vel
 
 
@@ -92,9 +110,12 @@ def flee(pop, threat: ArrayLike, max_speed: ArrayLike, radius: float = np.inf) -
 
     Returns:
         (n, dim) forces in world units per second squared.
+
+    Raises:
+        ValueError: If a ``max_speed`` is negative.
     """
     offset = pop.pos - np.asarray(threat, np.float64)
-    force = _towards(offset, max_speed) - pop.vel
+    force = _towards(offset, _speed(max_speed)) - pop.vel
     force[np.einsum("ij,ij->i", offset, offset) >= radius**2] = 0.0
     return force
 
@@ -150,17 +171,12 @@ def separate(pop, radius: float) -> np.ndarray:
 
 def _neighbour_mean(pop, values: np.ndarray, radius: float):
     """The mean of ``values`` over each agent's neighbours, and who has any."""
-    i, j, _ = neighbour_pairs(pop, radius)
+    src, dst, _, count = neighbours(pop, radius)
     n = len(pop)
-    senses = current(pop, radius)
-    if senses is not None and senses.radius == radius:
-        count = senses.count  # worked out once per sense, for align and cohere both
-    else:
-        count = np.bincount(i, minlength=n) + np.bincount(j, minlength=n)
-    mean = np.zeros((n, values.shape[1]))
+    mean = np.empty((n, values.shape[1]))
     for c in range(values.shape[1]):
         column = np.ascontiguousarray(values[:, c])  # gathers from a contiguous copy run faster
-        mean[:, c] = np.bincount(i, column[j], n) + np.bincount(j, column[i], n)
+        mean[:, c] = np.bincount(src, column[dst], n)
     mean /= np.maximum(count, 1)[:, None]  # sums of zero stay zero
     return mean, count > 0
 

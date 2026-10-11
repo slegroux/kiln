@@ -2,8 +2,9 @@
 
     uv run python bench/agents.py [--ticks 300] [--check]
 
-"boids step" runs one simulation step of 10,000 boids on a 1920 x 1080 torus: sense at
-20 units, separate (10 units), align and cohere, then step. The boids start scattered
+"boids step" runs one simulation step of 10,000 boids in a 1920 x 1080 world whose
+positions wrap around (the neighbour search doesn't wrap, so boids don't see across the
+edges): sense at 20 units, separate (10 units), align and cohere, then step. The boids start scattered
 and begin to flock during the warm-up, so their neighbour count (printed) grows. It
 reports the median and the fastest step; --check exits 1 if the median is above
 BOIDS_GATE_MS.
@@ -120,7 +121,7 @@ def bench_boids(steps):
         )
         pop.vel += force * dt
         pop.step(dt, max_speed=120.0)
-        pop.pos %= WORLD  # a torus keeps the density steady
+        pop.pos %= WORLD  # wrapping keeps the density steady
         if i >= WARMUP:
             times.append((time.perf_counter() - t0) * 1000.0)
     return statistics.median(times), min(times), float(pop.senses.count.mean())
