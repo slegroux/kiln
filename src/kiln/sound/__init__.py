@@ -21,7 +21,7 @@ from kiln.sound.effects import (
     master,
 )
 from kiln.sound.instrument import Instrument, Synth
-from kiln.sound.sequencer import Sequencer
+from kiln.sound.sequencer import Sequencer, note_to_freq
 from kiln.sound.stream import SoundStream
 
 __all__ = [
@@ -48,5 +48,6 @@ __all__ = [
     "Synth",
     "Tom",
     "master",
+    "note_to_freq",
     "offline",
 ]

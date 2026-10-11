@@ -6,6 +6,7 @@ import sys
 import time
 
 from kiln.sound import _shared, effects
+from kiln.sound._bind import Bindable
 from kiln.sound._shared import (
     A_ATTACK,
     A_CUTOFF,
@@ -112,10 +113,10 @@ class _Choice(_Control):
         return float(self.choices.index(value))
 
 
-class Instrument:
+class Instrument(Bindable):
     """Something you play with notes and shape with named controls.
 
-    Equivalent to STK's Instrmnt. Subclasses (``Synth``) choose the sound; this
+    Subclasses (``Synth``) choose the sound; this
     base class carries what every instrument shares: ``note_on``, ``note_off``,
     ``control_change`` and the ``volume`` control.
 
@@ -231,7 +232,7 @@ class Instrument:
         return found
 
     def note_on(self, freq: float, velocity: float = 1.0) -> None:
-        """Starts a note. Equivalent to STK's Instrmnt::noteOn.
+        """Starts a note.
 
         With ``polyphony=1`` and a note held, moves that note to ``freq`` instead
         (legato; its velocity stays).
@@ -259,7 +260,7 @@ class Instrument:
         self._push(EV_NOTE_ON, freq, min(max(velocity, 0.0), 1.0), float(at))
 
     def note_off(self, freq: float | None = None, velocity: float = 0.0) -> None:
-        """Releases held notes. Equivalent to STK's Instrmnt::noteOff.
+        """Releases held notes.
 
         Args:
             freq: Release the held notes at this pitch (the value given to
@@ -267,7 +268,7 @@ class Instrument:
                 held note. A pitch that is not held does nothing. With
                 ``polyphony=1`` only the latest pitch is held: there is no note stack,
                 so releasing it is silence even if an earlier key is still down.
-            velocity: Release velocity, accepted for STK parity and unused for now.
+            velocity: Release velocity, accepted and unused for now.
         """
         self._note_off_at(0.0, freq, velocity)
 
@@ -312,8 +313,8 @@ class Instrument:
     def control_change(self, name: str, value: float) -> None:
         """Sets a named control; the sound glides to it over about 5 ms.
 
-        Equivalent to STK's Instrmnt::controlChange, with names instead of MIDI
-        numbers. ``synth.control_change("cutoff", 800)`` is ``synth.cutoff = 800``.
+        Controls are named, not numbered. ``synth.control_change("cutoff", 800)`` is
+        ``synth.cutoff = 800``.
 
         Args:
             name: A control of this instrument, such as ``"cutoff"`` or ``"volume"``.
@@ -326,14 +327,25 @@ class Instrument:
         _shared.block[_shared.param(self._slot, control.index)] = value
         _shared.publish()
 
-    def _checked_control(self, name: str, value) -> "tuple[_Control, float]":
-        """The control called ``name`` and ``value`` clamped to its range, as stored."""
+    def _control(self, name: str) -> _Control:
         control = self._controls().get(name)
         if control is None:
             known = ", ".join(sorted(self._controls()))
             raise ValueError(f"{type(self).__name__} has no control {name!r}; it has {known}")
+        return control
+
+    def _checked_control(self, name: str, value) -> "tuple[_Control, float]":
+        """The control called ``name`` and ``value`` clamped to its range, as stored."""
+        control = self._control(name)
         value = control.number(value)
         return control, min(max(value, control.low), control.high)
+
+    def _bound_form(self, name: str) -> str:
+        """``"choice"`` or ``"number"``: what kind of Parameter ``name`` can follow."""
+        return "choice" if isinstance(self._control(name), _Choice) else "number"
+
+    def _bound_write(self, name: str, value) -> None:
+        self.control_change(name, value)
 
     def _control_at(self, at: float, name: str, value: float) -> None:
         """``control_change`` on sample ``at`` of the stream clock; 0 is the next buffer."""
@@ -344,6 +356,7 @@ class Instrument:
         slot = getattr(self, "_slot", None)
         if slot is not None and _shared is not None:  # None at interpreter exit
             self._slot = None
+            self._unbind_all()
             effects._clear_chain(slot)
             for effect in self._fx:
                 effect._owner = None
@@ -353,8 +366,7 @@ class Instrument:
 class Synth(Instrument):
     """A classic analog synth voice: two oscillators, a resonant filter, two envelopes, an LFO.
 
-    Kiln-specific, no oF equivalent (STK's subtractive instruments, such as
-    Moog, are the closest). Built the way a Minimoog or a Prophet is, from
+    Built the way a Minimoog or a Prophet is, from
     virtual-analog models (see ``kiln.sound.dsp``):
 
         osc1, osc2, sub, noise -> mixer -> drive -> filter -> amp

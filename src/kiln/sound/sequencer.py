@@ -41,8 +41,17 @@ _clock = {"heard": None}  # live: the sample reaching the speaker, read once per
 _warned_no_loop = False
 
 
-def _freq(note) -> float:
-    """Hz from a note name ("A1", "C#4", "Eb3"; A4 is 440 Hz) or a MIDI number (69)."""
+def note_to_freq(note) -> float:
+    """The pitch of a note in Hz, from a name ("A1", "C#4", "Eb3"; A4 is 440 Hz) or a MIDI number.
+
+    ``note_to_freq("A4")`` and ``note_to_freq(69)`` are both 440.0, and a MIDI number
+    may be fractional (69.5 is a quarter tone up). It is what ``synth.note_on`` wants::
+
+        synth.note_on(kiln.sound.note_to_freq("C#3"))
+
+    Raises:
+        ValueError: Not a note name or a finite number.
+    """
     if isinstance(note, str):
         match = _NOTE.fullmatch(note.strip())
         if match is None:
@@ -210,9 +219,9 @@ class Sequencer:
         """
         if note is None:
             tune = getattr(instrument, "tune", None) if hasattr(instrument, "hit") else None
-            freq = float(tune) if tune is not None else _freq("C4")
+            freq = float(tune) if tune is not None else note_to_freq("C4")
         else:
-            freq = _freq(note)
+            freq = note_to_freq(note)
         tokens = []
         for char in steps:
             if char in " |":
@@ -245,7 +254,7 @@ class Sequencer:
             if note is None or note == TIE:
                 tokens.append(note)
             else:
-                tokens.append(((_freq(note), VELOCITY),))
+                tokens.append(((note_to_freq(note), VELOCITY),))
         self._set_track(instrument, tokens, gate)
 
     def chords(self, instrument, steps: list, gate: float = DEFAULT_GATE) -> None:
@@ -286,7 +295,7 @@ class Sequencer:
                     f"a chord step is a list of notes, None or '-', got {step!r}"
                     " (use notes() for a melody)"
                 )
-            freqs = list(dict.fromkeys(_freq(note) for note in step))  # a repeated note once
+            freqs = list(dict.fromkeys(note_to_freq(note) for note in step))  # a repeated note once
             if not freqs:
                 raise ValueError("a chord has at least one note; use None for a rest")
             tokens.append(tuple((freq, VELOCITY) for freq in freqs))

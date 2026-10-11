@@ -17,6 +17,7 @@ import math
 
 from kiln import _state
 from kiln.sound import _shared
+from kiln.sound._bind import Bindable
 from kiln.sound._shared import (
     BC_BITS,
     BC_MIX,
@@ -116,7 +117,7 @@ class _Switch(_Param):
         super().__set__(effect, 1.0 if value else 0.0)
 
 
-class Effect:
+class Effect(Bindable):
     """A sound effect: put it in ``synth.fx`` or ``kiln.master.fx``.
 
     The subclasses are the effects: ``Delay``, ``Reverb``, ``Chorus``, ``Flanger``, ``Phaser``,
@@ -181,6 +182,19 @@ class Effect:
         block[self._memory : self._memory + self._memory_len] = 0.0
         publish(block, self._record + FXP_GEN, float(next(_generations)))
 
+    def _bound_form(self, name: str) -> str:
+        """``"switch"`` or ``"number"``: what kind of Parameter ``name`` can follow."""
+        param = getattr(type(self), name, None)
+        if not isinstance(param, _Param):
+            known = ", ".join(
+                sorted(k for k, v in vars(type(self)).items() if isinstance(v, _Param))
+            )
+            raise ValueError(f"{type(self).__name__} has no parameter {name!r}; it has {known}")
+        return "switch" if isinstance(param, _Switch) else "number"
+
+    def _bound_write(self, name: str, value) -> None:
+        setattr(self, name, value)
+
     def _set(self, **values) -> None:
         for name, value in values.items():
             setattr(self, name, value)
@@ -189,6 +203,7 @@ class Effect:
         slot = getattr(self, "_slot", None)
         if slot is not None:
             self._slot = None
+            self._unbind_all()
             if _shared is not None:  # None at interpreter exit: nothing to give back then
                 _shared.release_effect(slot, self._memory, self._memory_len)
 

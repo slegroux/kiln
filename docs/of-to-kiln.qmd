@@ -567,6 +567,11 @@ These have no oF counterpart.
 | none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another, or from bar `at_bar`, to the sample. |
 | none | `kiln.Sequencer.start` | Plays from step 0; `stop()` stops scheduling. |
 | none | `kiln.Sequencer.beat` | Beats since `start()`, as heard (output latency taken off); `bar` and `phase` too, for visuals. |
+| none | `kiln.Instrument.bind` | `bind(name, param)` makes a control follow a `kiln.Gui` `Parameter`, now and on every slider move or preset load; a `choice` Parameter drives a waveform or filter-type control. Binding a control again replaces the first binding, and the Parameter lets go when the instrument goes away. |
+| none | `kiln.Instrument.unbind` | `unbind(name)` stops a control following its Parameter. |
+| none | `kiln.Effect.bind` | `bind(name, param)` for an effect's parameters, as for an instrument's controls; a bool Parameter drives an on/off parameter such as `ping_pong`. |
+| none | `kiln.Effect.unbind` | `unbind(name)` stops a parameter following its Parameter. |
+| none | `kiln.sound.note_to_freq` | `note_to_freq(note)`: Hz from a name (`"A4"`, `"C#3"`) or a MIDI number (`69`), for `note_on`. |
 | none | `kiln.Instrument.pan` | Stereo position, -1 to 1, equal power; it glides like every control. |
 | none | `kiln.Instrument.fx` | The instrument's effects, a list processed in order; `kiln.master.fx` processes everything. |
 | none | `kiln.Effect` | The base class of the effects; every effect has `mix`, and its attributes glide. |

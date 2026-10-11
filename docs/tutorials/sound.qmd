@@ -480,3 +480,45 @@ with record():
     synth.note_off()
     wait(0.4)
 ```
+
+## Controls from a GUI
+
+A `kiln.Gui` panel makes sliders and choices, and each one is a `Parameter`. Bind one to a
+control and the sound follows it: `synth.bind("cutoff", cutoff)` reads the slider now, then
+every move of it (and every preset load) reaches the synth the way `synth.cutoff = ...` does,
+gliding over the same few milliseconds. There is nothing to write in `update` or `draw`.
+
+```{python}
+import kiln
+from _render import show
+
+class Panel(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth()
+        self.gui = kiln.Gui("Synth", width=240)
+        cutoff = self.gui.slider("cutoff", 1400.0, 120.0, 9000.0, format="{:.0f} Hz")
+        resonance = self.gui.slider("resonance", 0.35, 0.0, 0.95)
+        wave = self.gui.choice("wave", ["sine", "triangle", "saw", "pulse"], "saw")
+        self.synth.bind("cutoff", cutoff)            # a number drives a number
+        self.synth.bind("resonance", resonance)
+        self.synth.bind("osc1_wave", wave)           # a choice drives a choice
+
+    def draw(self):
+        kiln.background(18, 16, 24)
+        kiln.set_color(255, 107, 82)
+        kiln.draw_circle(380, 150, self.synth.cutoff / 50)   # it reads back what the slider set
+
+show(Panel(), size=(520, 300), pixel_ratio=2, with_gui=True)
+```
+
+A `choice` Parameter drives a control that picks an option (`osc1_wave`, `filter_type`) and
+a number Parameter drives a numeric one, clamped to its range; any other pairing raises a
+`TypeError` when you bind. Binding a control again replaces the first binding, and
+`synth.unbind("cutoff")` ends one. Effects bind the same way (`delay.bind("feedback", p)`).
+A binding lasts as long as the synth does: delete the synth and the slider lets go. Hiding
+a panel changes nothing, because its Parameters keep working.
+
+To play notes from keys or the mouse, `kiln.sound.note_to_freq` turns a MIDI number or a
+name into the Hz that `note_on` takes: `synth.note_on(note_to_freq("C#3"))`. The full
+example, `examples/20_gui_synth.py`, adds a keyboard and draws the spectrum and waveform
+of what you play.

@@ -438,3 +438,25 @@ def test_showcase_gpu_keys():
     assert (app.filter_index, app.wrap_index) == (1, 1)
     assert app.shot == f"saved {module.SHOT.name}"
     assert re.match(r"line 5\b", app.shader_error)  # Kiln's line number, not the compiler's words
+
+
+def test_gui_synth_example_keys_play_and_the_panel_drives_the_synth():
+    from kiln.sound import note_to_freq
+
+    module = load("20_gui_synth.py")
+    app = module.GuiSynthExample()
+    events = [(1, KeyPress(ord("a"))), (3, KeyRelease(ord("a")))]
+    held = []
+    pixels = render_frames(
+        app,
+        frames=5,
+        size=(1024, 640),
+        events=events,
+        on_frame=lambda _: held.append(app.held.copy()),
+    )
+    assert not_blank(pixels)
+    assert [bool(h) for h in held] == [False, True, True, False, False]  # middle C, while down
+    app.gui._params["Filter/cutoff"].value = 777.0
+    app.gui._params["wave"].value = "pulse"
+    assert app.synth.cutoff == 777.0 and app.synth.osc2_wave == "pulse"
+    assert note_to_freq(60) == pytest.approx(261.6256, abs=1e-3)
