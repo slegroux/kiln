@@ -347,8 +347,9 @@ def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample
     time.sleep(0.2)
     fps = frame / (time.perf_counter() - start)
     # Ring sample t is sample t of the stream clock (both count every frame rendered), so
-    # each onset is compared with the grid the sequencer scheduled, from its first step.
-    origin = seq._map[0][0]
+    # each onset is compared with the grid the sequencer scheduled, from its first step;
+    # the ring holds the output, which the master limiter's lookahead delays.
+    origin = seq._map[0][0] + _shared.limiter_latency()
     onsets = np.array([t for t in onsets if t >= origin - 1])
     n = np.round((onsets - origin) / step)
     error = onsets - origin - n * step
