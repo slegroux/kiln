@@ -151,7 +151,7 @@ def end_shape(close: bool = False) -> None:
     outlined ``set_line_width`` points wide with mitred corners; ``close``
     joins the last contour's end back to its start. With a stroke colour set
     (``set_stroke_color``) the outline is in that colour, and a filled shape
-    gets it on top of its fill (open unless ``close``, as in Processing). With the default
+    gets it on top of its fill (open unless ``close``). With the default
     ``PolyWindingMode.ODD`` each contour is outlined as drawn. With another
     rule the outline follows the boundary of what that rule fills, as oF's
     ofPath does: ``NONZERO`` outlines the union of overlapping contours and
