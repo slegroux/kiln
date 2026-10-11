@@ -42,12 +42,15 @@ and draws the panels after the frame with ``draw()``. The rules:
 - **Popup.** ``open_popup`` shows one popup (a ``widgets.Popup``) above every
   panel. It is hit-tested before every panel for presses, moves and scrolls,
   drawn after them (before the tooltip), and closed by a press anywhere off it,
-  a press that goes nowhere else; Esc closes it too.
+  a press that goes nowhere else; Esc closes it too. While it is open it takes
+  every key but Tab (and their releases), so the sketch's ``key_pressed`` hears none.
 - **Focus.** ``focus`` is the widget that gets key presses first (a text field
   being edited), or None. A key it takes never reaches Tab, Esc-quits or the App,
   and neither does that key's release; while it is held, its repeats go to the
   focus too (a held Backspace keeps deleting). A press anywhere but on it, or
   hiding its panel, ends the focus (its ``blur`` is called).
+- **Esc and pickers.** With no popup or focus, Esc closes every open colour picker
+  and goes no further; with none open it quits as ever.
 - **Tab** alone (no Shift, Control, Alt or Super) shows or hides every panel: if
   any is visible it hides them all, otherwise it shows them all. The App still
   gets the key.
@@ -62,9 +65,15 @@ import glfw
 from kiln import _state
 from kiln.events import Key, KeyEvent, MouseButton
 from kiln.gui import theme
-from kiln.gui.widgets import Fonts, Popup, rounded
+from kiln.gui.widgets import ColorPicker, Fonts, Popup, rounded
 
-_CURSORS = {"hand": glfw.HAND_CURSOR, "resize": glfw.HRESIZE_CURSOR, "ibeam": glfw.IBEAM_CURSOR}
+_CURSORS = {
+    "hand": glfw.HAND_CURSOR,
+    "resize": glfw.HRESIZE_CURSOR,
+    "vresize": glfw.VRESIZE_CURSOR,
+    "crosshair": glfw.CROSSHAIR_CURSOR,
+    "ibeam": glfw.IBEAM_CURSOR,
+}
 
 # A modifier held with Tab makes it an ordinary key: no panel toggling.
 _TAB_MODIFIERS = Key.SHIFT | Key.CONTROL | Key.ALT | Key.SUPER
@@ -354,7 +363,11 @@ class GuiLayer:
         return False
 
     def _offer_key(self, event: KeyEvent) -> bool:
-        """Offers a key press to the open popup (Esc closes it), then to the focus."""
+        """Offers a key press to the open popup, then to the focus, then Esc to open pickers.
+
+        An open popup takes every key but Tab (Esc closes it). Esc with a colour picker open
+        closes the pickers and goes no further; with nothing open it is the App's (it quits).
+        """
         popup = self._popup
         if popup is not None:
             if popup.key(event):
@@ -362,9 +375,22 @@ class GuiLayer:
             if event.key == Key.ESC:
                 self.close_popup()
                 return True
+            return event.key != Key.TAB
         focus = self._focus
         if focus is None:
-            return False
+            if event.key != Key.ESC:
+                return False
+            pickers = [
+                row
+                for gui in self.panels
+                if gui.visible
+                for row in gui._rows
+                if isinstance(row, ColorPicker) and row.open and not row.hidden
+            ]
+            for picker in pickers:
+                picker.open = False
+                picker.part = None
+            return bool(pickers)
         if focus.hidden or not focus.gui.visible:
             self.focus = None
             return False

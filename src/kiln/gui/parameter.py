@@ -12,23 +12,22 @@ picks it (``infer``), and which protocol the Parameter speaks:
   ``float()``, ``int()``, and ``__index__`` for an int.
 - ``BOOL`` (bool): ``bool()``, ``int()`` and ``float()``; no arithmetic.
 - ``STR`` (str): ``str()`` and ``format()`` only.
-- ``TUPLE`` (none yet; xy, range and colour will be): ``len()``, indexing and
-  iteration, so ``x, y = param`` and ``kiln.set_color(param)`` work; no arithmetic.
+- ``TUPLE`` (color, xy, range): ``len()``, indexing and iteration, so
+  ``x, y = param`` and ``kiln.set_color(param)`` work; no arithmetic.
 
 Every kind also gets ``==`` and ``!=`` against its value, ``bool()``, ``str()``,
 ``format()`` (so ``f"{param:.2f}"`` works) and ``__array__`` (so numpy reads
 the value, never an object array). An operation outside a kind's protocol raises
 a TypeError that names the kind.
 
-Adding a kind (items 5, 10, 11) is one ``Kind`` and one ``register`` call here,
-never a branch in ``Parameter``::
+Adding a kind is one ``Kind`` and one ``register`` call here, never a branch in
+``Parameter``. ``xy`` (below, ``_coerce_xy``) is a complete example; a
+hypothetical ``"angle"`` kind would be::
 
-    def _coerce_xy(value, lo, hi):  # (x, y), each clamped to [lo, hi]
-        x, y = value               # TypeError/ValueError for a bad value
-        return (_clamp(float(_real(x)), lo, hi), _clamp(float(_real(y)), lo, hi))
+    def _coerce_angle(value, lo, hi):  # degrees, wrapped into [0, 360)
+        return float(_real(value)) % 360.0     # TypeError/ValueError for a bad value
 
-    register(Kind("xy", TUPLE, _coerce_xy, bound=_bound_float,
-                  to_json=list, from_json=tuple))
+    register(Kind("angle", NUMBER, _coerce_angle, to_json=float, from_json=float))
 
 ``coerce(value, min, max)`` returns the value as stored (a plain Python value,
 immutable) or raises TypeError/ValueError with a message that reads after
@@ -176,11 +175,21 @@ register(
         infer=lambda value, lo, hi: isinstance(value, numbers.Real),
     )
 )
+
+
+def _str_from_json(data: Any) -> str:
+    """A preset's text: only a JSON string (the setter alone would ``str()`` anything)."""
+    if not isinstance(data, str):
+        raise TypeError(f"must be a string, got {data!r}")
+    return data
+
+
 register(
     Kind(
         "str",
         STR,
         lambda value, lo, hi: str(value),
+        from_json=_str_from_json,
         infer=lambda value, lo, hi: isinstance(value, str),
     )
 )
@@ -257,7 +266,9 @@ def _kind_for(name: str, value: Any, lo: Any, hi: Any, kind: "str | Kind | None"
     for candidate in KINDS.values():
         if candidate.infer is not None and candidate.infer(value, lo, hi):
             return candidate
-    raise TypeError(f"Parameter {name!r}: value must be a number, bool or str, got {value!r}")
+    raise TypeError(
+        f"Parameter {name!r}: value must be a number, bool, str or kiln.Color, got {value!r}"
+    )
 
 
 def _number(other: Any) -> Any:
@@ -289,10 +300,13 @@ def _unary(op: Callable[[Any], Any], *protocols: str) -> Callable[["Parameter"],
 class Parameter:
     """A named value with a range, a default and change listeners. Equivalent to ofParameter.
 
-    ``Gui.slider`` makes one and returns it; read it wherever the sketch needs
-    it. Its kind is fixed by the value it starts with: an ``int`` when the value
-    and both bounds are ints, a ``float`` for other numbers, a ``bool`` (a
-    toggle's) or a ``str`` (a label's; no bounds for either). Setting ``value``
+    ``Gui.slider`` (and every other ``Gui`` control) makes one and returns it; read
+    it wherever the sketch needs it. It has one of eight kinds: ``float``, ``int``,
+    ``bool``, ``str``, ``color``, ``xy``, ``range`` and ``choice``. The starting
+    value picks ``int`` (the value and both bounds are ints), ``float`` (other
+    numbers), ``bool`` (a toggle's), ``str`` (a label's or text field's) and
+    ``color`` (a ``Color``); ``Gui.xy``, ``Gui.range`` and ``Gui.choice`` name
+    theirs. Setting ``value``
     converts to that kind and clamps to ``[min, max]``, so a Parameter never
     holds a value its control can't show, whoever set it (the panel, the
     sketch, or later a preset or an OSC message). numpy numbers and another
@@ -314,8 +328,9 @@ class Parameter:
 
     ``==`` compares values (``p == 3.0``), but ``hash`` stays by identity, so a
     Parameter can still be a dict key or set member, and two equal Parameters are
-    different keys. For the same reason ``list.index`` and ``in`` find an equal
-    Parameter, not necessarily the same one.
+    different keys. To look something up by what a control holds, use ``.value`` (or
+    ``str(p)``) as the dict key, not the Parameter. For the same reason ``list.index``
+    and ``in`` find an equal Parameter, not necessarily the same one.
 
     Args:
         name: The name shown next to the control.
@@ -374,7 +389,8 @@ class Parameter:
 
     @property
     def kind(self) -> str:
-        """The kind's name: ``"float"``, ``"int"``, ``"bool"``, ``"str"`` or ``"choice"``."""
+        """The kind's name: ``"float"``, ``"int"``, ``"bool"``, ``"str"``, ``"color"``, ``"xy"``,
+        ``"range"`` or ``"choice"``."""
         return self._kind.name
 
     @property
@@ -400,7 +416,8 @@ class Parameter:
         numpy numbers and another Parameter's value are fine), clamps to
         ``[min, max]``, and calls every ``on_change`` listener if the value
         changed. It raises TypeError for a non-number and ValueError for NaN or
-        an infinity. A bool Parameter takes ``bool(value)`` and a str one ``str(value)``.
+        an infinity. A bool Parameter takes ``bool(value)`` and a str one ``str(value)``; a
+        color takes a ``Color`` or 3 or 4 channels, and an xy or range a pair of numbers.
         """
         return self._value
 

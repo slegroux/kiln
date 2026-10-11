@@ -2,7 +2,7 @@
 
 The default panel sits at (16, 16), 260 wide: its rows span x 26..266 and the first starts at
 y 64. An XY pad is 110 pt tall with its pad on the right (x 100..266); its handle travels 8 pt in
-from the edges (x 108..258, y 72..166). A range slider is a 24 pt row with its track at x 100..202.
+from the edges (x 108..258, y 72..166). A range slider is a 24 pt row with its track at x 100..182.
 """
 
 import pytest
@@ -25,7 +25,7 @@ BG = (20, 24, 32)
 AWAY = MouseMove(390, 290)
 PAD = (100, 64, 266, 174)  # left, top, right, bottom of the pad
 CENTRE = (183, 119)
-TRACK_X, TRACK_W = 100, 102
+TRACK_X, TRACK_W = 100, 82.453125  # the track gives way to the widest text, "0.0 to 10.0"
 ROW_Y = 76  # the middle of a one-row panel's first (24 pt) row
 
 
@@ -232,7 +232,7 @@ def test_the_pad_is_one_pad_tall_and_its_cursor_follows_the_part():
     run(app, [(0, AWAY)], frames=2)
     pad = app.gui._rows[0]
     assert pad.height == 110
-    assert pad.cursor_at(*CENTRE) == "hand"
+    assert pad.cursor_at(*CENTRE) == "crosshair"
     assert pad.cursor_at(40, 100) is None  # the name and values
 
 
@@ -346,8 +346,8 @@ def test_a_range_shows_both_ends_and_takes_a_format():
 
     app = Fmt()
     run(app, [(0, AWAY)], frames=3)
-    assert app.gui._rows[0]._text == "2Hz-8Hz"
-    assert app.gui._rows[1]._text == "0.0-1.0"
+    assert app.gui._rows[0]._text == "2Hz to 8Hz"
+    assert app.gui._rows[1]._text == "0.0 to 1.0"
     with pytest.raises(ValueError, match="format"):
 
         class Bad(Ranges):
@@ -395,3 +395,65 @@ def test_xy_and_range_stay_within_the_segment_budget(pinned_clock, monkeypatch):
 
     run(Both(), [(0, AWAY)], frames=5)
     assert kinds[-1] == [SDF, TEX] and len(kinds[-1]) <= theme.SEGMENT_BUDGET
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ((-1.0, -0.5), -1.0, 1.0, None),
+        ((250.0, 750.0), 0.0, 1000.0, None),
+        ((0.001, 0.002), 0.0, 0.01, None),
+        ((-1000.0, 1000.0), -1000.0, 1000.0, None),
+        ((-250.0, 750.0), -1000.0, 1000.0, "{:.0f}Hz"),
+    ],
+)
+def test_the_range_text_never_runs_under_the_track_or_the_handles(args):
+    value, lo, hi, fmt = args
+    seen = []
+
+    class Wide(Ranges):
+        def setup(self):
+            self.gui = kiln.Gui()
+            self.range = self.gui.range("cut", value, lo, hi, format=fmt)
+            self.log = []
+            self.tour = [(lo, hi), (hi, hi), (lo, lo), value]
+
+        def update(self):
+            row = self.gui._rows[0]
+            if kiln.get_frame_num() > 1:  # what the last frame drew
+                x, _, w, _ = row.rect
+                tx, tw = row._track()
+                seen.append((x + w - theme.TEXT_INSET - row._text_width, tx + tw, tw, row._text))
+            self.range.value = self.tour[kiln.get_frame_num() % len(self.tour)]
+
+    run(Wide(), [(0, AWAY)], frames=12)
+    assert len(seen) >= 8
+    for text_left, track_end, track_w, text in seen:
+        assert track_w > 20, text  # a usable track is left
+        assert text_left >= track_end + 7, text  # clear of the high handle (radius 7)
+        assert " to " in text and "--" not in text, text
+
+
+def test_the_range_track_does_not_move_while_a_handle_is_dragged():
+    app = Ranges()
+    run(app, drag(0, (x_of(2.0), ROW_Y), (x_of(9.0), ROW_Y)), on_frame=lambda f: None)
+    assert app.gui._rows[0]._track() == (TRACK_X, TRACK_W)
+
+
+@pytest.fixture
+def cursor_calls(monkeypatch):
+    """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
+    import glfw
+
+    calls = []
+    kinds = {glfw.HAND_CURSOR: "hand", glfw.HRESIZE_CURSOR: "resize"}
+    kinds[glfw.CROSSHAIR_CURSOR] = "crosshair"
+    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
+    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
+    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
+    return calls
+
+
+def test_the_pad_shows_a_crosshair_cursor(cursor_calls):
+    run(Pads(), [(0, AWAY), (1, MouseMove(*CENTRE))], frames=3)
+    assert cursor_calls == ["crosshair"]

@@ -348,3 +348,26 @@ def test_an_open_list_adds_at_most_two_segments(monkeypatch):
     assert kinds[1] == [SDF, TEX]  # closed
     assert kinds[-1] == [SDF, TEX, SDF, TEX]  # open: the list's shapes, then its text
     assert len(kinds[-1]) - len(kinds[1]) <= theme.POPUP_SEGMENTS
+
+
+def test_keys_go_to_the_open_list_not_the_sketch_and_releases_match():
+    app = Choices()
+    events = click(0, 200, PALETTE_Y)  # opens the list
+    events += [(3, KeyPress(ord("z"))), (4, KeyRelease(ord("z")))]  # taken
+    events += [(5, KeyPress(ord("q")))]  # held across the close...
+    events += click(6, 390, 290) + [(8, KeyRelease(ord("q")))]  # ...its release is taken too
+    events += [(9, KeyPress(ord("w"))), (10, KeyRelease(ord("w")))]  # the list is closed: App's
+    run(app, events, frames=12)
+    assert app.layer.popup is None
+    keys = [entry for entry in app.log if entry[0] == "key"]
+    assert keys == [("key", ord("w"))]  # only the key pressed after the list closed
+
+
+def test_a_bare_string_of_options_is_a_type_error():
+    class Bare(kiln.App):
+        def setup(self):
+            self.gui = kiln.Gui()
+            self.gui.choice("shape", "abc")
+
+    with pytest.raises(TypeError, match="sequence of str"):
+        run(Bare(), [(0, AWAY)], frames=2)

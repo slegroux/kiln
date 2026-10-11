@@ -952,7 +952,7 @@ class XYPad(Widget):
         return px <= x <= px + pw and py <= y <= py + ph
 
     def cursor_at(self, x: float, y: float) -> str | None:
-        return "hand" if self.contains_pad(x, y) else None
+        return "crosshair" if self.contains_pad(x, y) else None
 
     def press(self, x: float, y: float, shift: bool) -> None:
         if not self.contains_pad(x, y):
@@ -1017,7 +1017,7 @@ class XYPad(Widget):
 
 
 class RangeSlider(Widget):
-    """A track with two handles for a (low, high) pair: the name left, "low-high" right.
+    """A track with two handles for a (low, high) pair: the name left, "low to high" right.
 
     A press grabs the nearer handle (when both are at one point, the one on the side
     of the press) and moves it to the pointer; a drag follows, and the handles never
@@ -1026,7 +1026,7 @@ class RangeSlider(Widget):
 
     cursor = "resize"
     LABEL_W = 74  # row edge to the track
-    VALUE_W = 64  # the track's end to the row's, for the values
+    VALUE_W = 64  # the least room from the track's end to the row's, for the values
     GRAB = 8  # how near a handle the pointer is "on" it, for the cursor
 
     def __init__(self, param: Parameter, fmt: str | None = None, tip: str | None = None) -> None:
@@ -1039,10 +1039,26 @@ class RangeSlider(Widget):
         self._last_click = (-math.inf, 0.0, 0.0)
         self._text = ""
         self._text_width = 0.0
+        self._widest = 0.0
+        self._value_w = float(self.VALUE_W)  # grows to the widest text, once it is measured
+
+    def _format(self, lo: float, hi: float) -> str:
+        if self.fmt:
+            return f"{self.fmt.format(lo)} to {self.fmt.format(hi)}"
+        dec = _decimals(self.param.min, self.param.max)
+        return f"{lo:.{dec}f} to {hi:.{dec}f}"
 
     def _track(self) -> tuple[float, float]:
         x, _, w, _ = self.rect
-        return x + self.LABEL_W, w - self.LABEL_W - self.VALUE_W
+        if not self._widest:
+            # The track is sized for the widest text the range can show, so it never moves
+            # while a handle is dragged and the text never runs under it.
+            p = self.param
+            ends = ((p.min, p.max), (p.max, p.max), (p.min, p.min))
+            fonts = self.gui._layer.fonts
+            self._widest = max(fonts.value.string_width(self._format(a, b)) for a, b in ends)
+            self._value_w = max(float(self.VALUE_W), self._widest + 2 * theme.TEXT_INSET)
+        return x + self.LABEL_W, w - self.LABEL_W - self._value_w
 
     def _x_of(self, value: float) -> float:
         tx, tw = self._track()
@@ -1100,12 +1116,8 @@ class RangeSlider(Widget):
     def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
         p = self.param
         lo, hi = p.value
-        dec = _decimals(p.min, p.max)
-        text = (
-            f"{self.fmt.format(lo)}-{self.fmt.format(hi)}"
-            if self.fmt
-            else f"{lo:.{dec}f}-{hi:.{dec}f}"
-        )
+        self._track()  # measures the widest text, once
+        text = self._format(lo, hi)
         if text != self._text:
             self._text = text
             self._text_width = fonts.value.string_width(text)
@@ -1149,6 +1161,7 @@ class Knobs(Widget):
     ARC = 19  # the arc's radius
     CENTRE_Y = 26  # row top to the knobs' centres
     STEPS = 24  # segments in a full arc
+    WIDTH_CACHE = 64  # most value texts whose width is remembered
     START, SWEEP = math.radians(135), math.radians(270)
 
     def __init__(self, params: list[Parameter], tip: str | None = None) -> None:
@@ -1159,7 +1172,8 @@ class Knobs(Widget):
         self.hovers = [0.0] * len(params)
         self._last_y = 0.0
         self._last_click = (-math.inf, 0.0, 0.0)
-        self._widths: dict[str, float] = {}
+        self._widths: dict[str, float] = {}  # text -> width, cleared past WIDTH_CACHE entries
+        self._notches = 0.0  # an int knob's scroll, kept until it adds up to a whole step
         self._texts = [""] * len(params)
 
     def parameters(self) -> tuple[Parameter, ...]:
@@ -1193,7 +1207,7 @@ class Knobs(Widget):
         return None
 
     def cursor_at(self, x: float, y: float) -> str | None:
-        return None if self._on_knob(x, y) is None else "hand"
+        return None if self._on_knob(x, y) is None else "vresize"
 
     # --- input ------------------------------------------------------------------------------
 
@@ -1223,8 +1237,11 @@ class Knobs(Widget):
         i = self._nearest(x)
         p = self.params[i]
         step = dy * self.SCROLL * (p.max - p.min)
-        if isinstance(p.default, int):  # a notch moves a whole step at least
-            step = math.copysign(max(1, abs(round(step))), dy) if dy else 0
+        if isinstance(p.default, int):  # small scrolls add up until they make a whole step
+            if self._notches * step < 0:
+                self._notches = 0.0  # the wheel turned back
+            self._notches += step
+            step, self._notches = math.modf(self._notches)[::-1]
         p.value = p.value + step
         return True
 
@@ -1265,6 +1282,8 @@ class Knobs(Widget):
                 else p.name
             )
             if self._texts[i] not in self._widths:
+                if len(self._widths) >= self.WIDTH_CACHE:
+                    self._widths.clear()
                 self._widths[self._texts[i]] = fonts.value.string_width(self._texts[i])
 
     def draw_text(self, fonts: Fonts) -> None:

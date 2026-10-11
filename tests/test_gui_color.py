@@ -11,8 +11,9 @@ import numpy as np
 import pytest
 
 import kiln
+from kiln.events import Key
 from kiln.gui import theme
-from kiln.testing import MouseMove, MousePress, MouseRelease, render_frames
+from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease, render_frames
 
 pytestmark = pytest.mark.gpu
 
@@ -280,3 +281,83 @@ def test_hiding_the_panel_ends_the_drag():
     assert picker.part == "square"
     app.gui.visible = False
     assert picker.part is None
+
+
+class Counting(Picker):
+    """Counts the frames it runs and the keys it hears: Esc quitting cuts the frames short."""
+
+    def setup(self):
+        super().setup()
+        self.frames = 0
+        self.keys = []
+
+    def update(self):
+        self.frames += 1
+
+    def key_pressed(self, key):
+        self.keys.append(key)
+
+
+def esc(frame):
+    return [(frame, KeyPress(Key.ESC)), (frame + 1, KeyRelease(Key.ESC))]
+
+
+def test_esc_closes_an_open_picker_and_does_not_quit():
+    app = Counting()
+    run(app, open_picker() + esc(3), frames=10)
+    assert not app.gui._rows[0].open
+    assert app.frames == 10 and app.keys == []  # the window stayed open; the sketch heard nothing
+
+
+def test_esc_with_no_picker_open_still_quits():
+    app = Counting()
+    run(app, open_picker() + click(3, 100, ROW_Y) + esc(6), frames=12)  # opened, then closed
+    assert app.frames < 12
+
+
+def test_esc_with_the_picker_closed_from_the_start_quits():
+    app = Counting()
+    run(app, esc(2), frames=10)
+    assert app.frames < 10
+
+
+def test_the_segment_budget_is_per_panel_with_a_picker_and_a_dropdown_open(monkeypatch):
+    from kiln.graphics.renderer import Renderer2D
+
+    kinds = []
+    original = Renderer2D.end_overlay
+
+    def end_overlay(r):
+        kinds.append([seg[0] for seg in r.segments])
+        original(r)
+
+    monkeypatch.setattr(Renderer2D, "end_overlay", end_overlay)
+
+    class Both(Picker):
+        def setup(self):
+            super().setup()
+            self.pick = self.gui.choice("mode", ("a", "b", "c", "d", "e"))
+
+    # Open the picker, then the dropdown below it (the picker grows the panel, so find the box).
+    app = Both()
+    run(app, open_picker() + [(4, AWAY)], frames=6)
+    box = next(row for row in app.gui._rows if row.param.name == "mode")
+    bx, by, bw, bh = box.rect
+    run(Both(), open_picker() + click(4, bx + bw / 2, by + bh / 2) + [(7, AWAY)], frames=9)
+    one_panel = kinds[-1]
+    assert len(one_panel) == theme.SEGMENT_BUDGET + theme.POPUP_SEGMENTS == 6
+
+    # A second panel with its own open picker adds its own segments: the bound is per panel.
+    kinds.clear()
+
+    class Two(Picker):
+        def setup(self):
+            super().setup()
+            self.other = kiln.Gui("Other", x=290, y=16, width=100)
+            self.other.color("tint", ORANGE)
+
+    two = Two()
+    events = open_picker() + click(3, 340, ROW_Y) + [(6, AWAY)]
+    run(two, events, frames=9)
+    assert all(row.open for gui in (two.gui, two.other) for row in gui._rows[:1])
+    assert theme.SEGMENT_BUDGET < len(kinds[-1]) <= 2 * theme.SEGMENT_BUDGET

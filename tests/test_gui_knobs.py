@@ -4,6 +4,7 @@ The default panel sits at (16, 16), 260 wide: a knobs row spans x 26..266, is 70
 at y 64. Three knobs share it in columns 80 wide: their centres are x 66, 146 and 226, y 90.
 """
 
+import glfw
 import pytest
 
 import kiln
@@ -174,12 +175,12 @@ def test_the_held_knob_shows_its_value_in_place_of_its_name():
     assert app.texts[-1] == ["cutoff", "res", "gain"]
 
 
-def test_the_cursor_is_a_hand_over_a_knob_and_the_arrow_between():
+def test_the_cursor_is_a_vertical_arrow_over_a_knob_and_the_arrow_between():
     app = Rack()
     run(app, [(0, AWAY)], frames=2)
     row = app.gui._rows[0]
-    assert row.cursor_at(66, 90) == "hand"
-    assert row.cursor_at(66 + 20, 90) == "hand"
+    assert row.cursor_at(66, 90) == "vresize"
+    assert row.cursor_at(66 + 20, 90) == "vresize"
     assert row.cursor_at(106, 90) is None  # between two knobs
     assert row.cursor_at(66, 64 + 66) is None  # below, in the name
 
@@ -217,3 +218,49 @@ def test_a_knobs_row_is_two_segments_within_the_budget(pinned_clock, monkeypatch
     run(Rack(), pull(1, 0, -100), frames=10)
     assert kinds[-1] == [SDF, TEX] and kinds[3] == [SDF, TEX]
     assert len(kinds[-1]) <= theme.SEGMENT_BUDGET
+
+
+def test_an_int_knobs_small_scrolls_add_up_to_whole_steps():
+    # "gain" is 0..4, so one scroll unit is 0.08 of a step.
+    events = [(0, MouseMove(226, 90))] + [(i, Scroll(0, 5)) for i in range(1, 4)]
+    seen = []
+
+    class Watch(Rack):
+        def update(self):
+            seen.append(self.c.value)
+
+    app = Watch()
+    run(app, events, frames=6)
+    assert seen[:4] == [2, 2, 2, 3]  # 0.4, 0.8, then 1.2 of a step: one whole step, 0.2 kept
+    assert app.c.value == 3
+
+
+def test_an_int_knobs_scroll_forgets_a_fraction_when_the_wheel_turns_back():
+    app = Rack()
+    events = [(0, MouseMove(226, 90)), (1, Scroll(0, 5)), (2, Scroll(0, -5)), (3, Scroll(0, -5))]
+    run(app, events, frames=6)
+    assert app.c.value == 2  # 0.4 up, then 0.4 and 0.8 down from zero: still under a step
+    assert app.gui._rows[0]._notches == pytest.approx(-0.8)
+
+
+def test_the_width_cache_of_the_value_texts_is_bounded():
+    sizes = []
+
+    class Watch(Rack):
+        def update(self):
+            sizes.append(len(self.gui._rows[0]._widths))
+
+    app = Watch()
+    run(app, pull(0, 0, -140, steps=140), frames=150)  # a fine float drag shows ~100 texts
+    assert max(sizes) <= app.gui._rows[0].WIDTH_CACHE
+    assert max(sizes) > 10  # it did cache
+
+
+def test_the_knob_shows_a_vertical_resize_cursor(monkeypatch):
+    calls = []
+    kinds = {glfw.HAND_CURSOR: "hand", glfw.VRESIZE_CURSOR: "vresize"}
+    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
+    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
+    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
+    run(Rack(), [(0, AWAY), (1, MouseMove(*CENTRES[0])), (2, AWAY)], frames=4)
+    assert calls == ["vresize", None]

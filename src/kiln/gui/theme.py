@@ -125,6 +125,8 @@ CARET_INK = (255, 255, 255, 230)
 CARET_BLINK = 0.5  # seconds the caret shows, then hides (frame clock)
 
 # --- draw-call budget ------------------------------------------------------------------------
+# Both numbers are PER PANEL, not per frame: each panel with an open colour picker adds its
+# own segments, so two panels with an open picker cost more than one.
 # Extra segments (draw calls) a panel may add to the frame, measured with every popup closed
 # (items 2, 7). An open popup or a showing tooltip, which are transient (a tooltip never shows
 # with a popup open), may add up to POPUP_SEGMENTS more (item 10).

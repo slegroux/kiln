@@ -210,3 +210,39 @@ def test_a_toggle_loaded_in_setup_shows_that_state_on_its_first_frame(tmp_path):
     render_frames(app, frames=1, size=SIZE)
     assert app.on.value is False
     assert app.gui._rows[2].knob == 0.0
+
+
+def test_a_text_field_loads_only_strings(tmp_path):
+    class Texts(kiln.App):
+        def setup(self):
+            self.gui = kiln.Gui("Texts")
+            self.name = self.gui.text("name", "kiln")
+            self.other = self.gui.text("other", "x")
+
+    app = Texts()
+    render_frames(app, frames=1, size=SIZE)
+    path = tmp_path / "preset.json"
+    path.write_text(json.dumps({"name": [1], "other": "hello"}))
+    with pytest.warns(UserWarning, match="must be a string"):
+        app.gui.load(path)
+    assert app.name.value == "kiln" and app.other.value == "hello"
+
+
+def test_save_writes_atomically_and_leaves_no_temp_file(tmp_path, monkeypatch):
+    import os
+
+    app = make()
+    path = tmp_path / "preset.json"
+    app.gui.save(path)
+    before = path.read_text()
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["preset.json"]
+
+    app.radius.value = 150.0
+
+    def crash(src, dst):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", crash)
+    with pytest.raises(OSError, match="disk full"):
+        app.gui.save(path)
+    assert path.read_text() == before  # the old preset is intact, never half-written

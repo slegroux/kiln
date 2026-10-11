@@ -1,6 +1,7 @@
 """Gui: a control panel that Kiln draws on top of the sketch and feeds with input first."""
 
 import json
+import os
 import warnings
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
@@ -462,6 +463,8 @@ class Gui:
         The Parameter's value is the chosen option itself, a str: compare it
         (``if shape == "dots":``) or set it (``shape.value = "rings"``) to
         another option. Setting anything that is not an option raises ValueError.
+        Parameters hash by identity, so to key a dict by the choice use ``.value``
+        (or ``str(p)``): ``PALETTES[palette.value]``.
 
         Args:
             name: The name shown on the row.
@@ -476,8 +479,10 @@ class Gui:
         Raises:
             ValueError: ``options`` is empty or has a duplicate, ``value`` is not
                 one of them, or the panel already has a control at this path.
-            TypeError: An option is not a str.
+            TypeError: ``options`` is a bare str, or an option is not a str.
         """
+        if isinstance(options, str):
+            raise TypeError(f"choice {name!r}: options must be a sequence of str, got {options!r}")
         options = tuple(options)
         if not options:
             raise ValueError(f"choice {name!r}: needs at least one option")
@@ -611,10 +616,13 @@ class Gui:
         not saved.
 
         Args:
-            path: The file to write, replacing it if it exists.
+            path: The file to write, replacing it if it exists (it is written whole or not at all).
         """
         data = {key: param._to_json() for key, param in self._saved()}
-        Path(path).write_text(json.dumps(data, indent=2) + "\n")
+        path = Path(path)
+        temp = path.with_name(path.name + ".tmp")
+        temp.write_text(json.dumps(data, indent=2) + "\n")
+        os.replace(temp, path)  # all or nothing: a crash never leaves half a preset
 
     def load(self, path: str | Path) -> None:
         """Sets the controls from a file ``save`` wrote. Kiln-specific.
