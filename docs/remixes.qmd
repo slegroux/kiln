@@ -104,7 +104,7 @@ the weights. Source:
 
 A tree after the fire went through, twelve forks deep: 8,191 branches of charred wood with
 cracks still glowing inside, an ember breathing at every tip, and sparks riding the draught
-up from the crown. It takes the classic recursive tree, whose rule of forking and
+up from the crown. It takes Daniel Shiffman's recursive tree, whose rule of forking and
 shrinking is unrolled into numpy here, so each generation of branches is one bulk draw.
 
 ```{python}

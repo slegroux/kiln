@@ -1,6 +1,6 @@
 """Ember Tree: a charred tree, twelve forks deep, still burning at every tip.
 
-The classic recursive tree draws a branch, turns, shrinks it by a third and calls
+Daniel Shiffman's recursive tree draws a branch, turns, shrinks it by a third and calls
 itself twice, with the turn set by the mouse. This version keeps that rule, the
 mouse and the recursion, but unrolls it into numpy: each generation of branches is
 worked out at once from the one before, so the tree forks twelve times (8,191
@@ -299,7 +299,7 @@ class Remix(kiln.App):
                 "Ember Tree",
                 f"{2 ** (DEPTH + 1) - 1:,} branches, one generation per call; "
                 "the tips breathe on the heat ramp",
-                "after the classic recursive tree",
+                "after Daniel Shiffman's recursive tree",
                 y=28,
             )
 
