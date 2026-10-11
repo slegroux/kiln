@@ -1,4 +1,4 @@
-"""Vbo: geometry that lives on the GPU and is drawn without re-uploading, like oF's ofVbo."""
+"""Vbo: geometry kept in OpenGL vertex buffer objects (VBOs), drawn without re-uploading."""
 
 import operator
 from enum import IntEnum
@@ -122,7 +122,7 @@ _EMPTY = {
 
 
 class Vbo:
-    """Vertices, colours, texture coordinates and indices kept on the GPU. Equivalent to ofVbo.
+    """Vertices, colours, texture coordinates and indices kept in GPU buffers. Equivalent to ofVbo.
 
     A Mesh is uploaded again every time it is drawn. A Vbo is uploaded once,
     when you give it data, and drawing it afterwards costs one draw call and

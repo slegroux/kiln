@@ -24,13 +24,18 @@
 
 <p align="center"><em>Shape ideas in code. Fire them into art.</em></p>
 
+<p align="center">
+  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, sixteen panels, every API name" src="docs/media/showcase.jpg" width="720"></a><br>
+  <em>One live window exercising every name in the API: <code>uv run python examples/showcase.py</code></em>
+</p>
+
 Kiln is a fast creative-coding framework for Python. You subclass `kiln.App`, fill in
 `setup`, `update` and `draw`, and call functions like `draw_circle` and `set_color`. If
 you know [openFrameworks](https://openframeworks.cc), you already know the API, renamed to
 Python style: `ofDrawCircle` is `kiln.draw_circle`, `ofBaseApp::keyPressed`
 is `App.key_pressed`, and `OF_BLENDMODE_ADD` is `kiln.BlendMode.ADD`. It runs on macOS
 on Apple Silicon. It draws in 2D and puts the GPU in reach: pictures, offscreen buffers,
-your own shaders, meshes and instanced geometry. TrueType fonts and 3D come later.
+your own shaders, meshes and instanced geometry, TrueType text and GUI panels. 3D comes later.
 
 **Why it's fast.** A `draw_*` call never talks to the GPU. It does a little arithmetic in
 plain Python (it applies the current transform) and appends one record to a batch. At the
@@ -45,8 +50,9 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 ## What's in it
 
 - **Shapes and style.** Circles, ellipses, rectangles, rounded rectangles, lines, triangles,
-  and custom shapes with holes, curves and beziers (`begin_shape`); transforms, a style
-  stack, blend modes, bitmap text; mouse, keyboard and file-drop events; simplex noise and
+  and custom shapes with holes, curves and beziers (`begin_shape`); a fill and a stroke in
+  two colours (`set_stroke_color`, `no_stroke`); transforms, a style stack, blend modes,
+  bitmap text; mouse, keyboard and file-drop events; simplex noise and
   colour (HSB, hex).
 - **Images and textures.** `kiln.Image` and `kiln.Texture` load PNG, JPEG and the rest,
   and draw them scaled, tinted, cropped (`draw_subsection`) and as thousands of sprites in
@@ -67,9 +73,10 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
   copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
 - **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
   particles in a curl-noise flow.
-- **Examples.** Eight sketches ported from or inspired by the openFrameworks examples, from graphics and
-  polygons to an image loader, Fbo trails, a vertex shader and a Vbo
-  (`examples/`, rendered in the [gallery](docs/gallery.qmd)).
+- **Examples.** A live showcase of the whole API, two original scenes (*Abyss*, after
+  Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), a stress scene, and
+  nine sketches ported from or inspired by the openFrameworks examples (`examples/`,
+  rendered in the [gallery](docs/gallery.qmd)).
 
 ## Install
 
@@ -104,6 +111,34 @@ kiln.run(Sketch(), 800, 600)
 
 A window opens and a row of circles follows the mouse. ESC closes it.
 
+## Controls
+
+`kiln.Gui` is a panel Kiln draws on top of your sketch, with sliders, toggles, buttons, labels,
+colour pickers, XY pads, ranges, knobs, choices, text fields, graphs, meters and folders. Make it
+in `setup`; each control returns a `Parameter` you read in `draw` like the value it holds:
+
+```python
+class Sketch(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.radius = self.gui.slider("radius", 70.0, 10.0, 200.0)
+        self.ink = self.gui.color("ink", kiln.Color(255, 122, 69))
+        self.shape = self.gui.choice("shape", ["disc", "ring"])
+        self.pos = self.gui.xy("position", (0.0, 0.0))
+
+    def draw(self):
+        x, y = self.pos
+        kiln.set_color(self.ink)
+        if self.shape == "ring":
+            kiln.no_fill()
+        kiln.draw_circle(320 + x * 100, 240 + y * 100, self.radius)
+        kiln.fill()
+```
+
+Click or drag a control, Shift for fine control, double-click to reset, Tab to hide the panel.
+Panels keep their clicks, never show up in `save_screen`, and `gui.save(path)` / `gui.load(path)`
+keep your settings as JSON. See the [GUI tutorial](docs/tutorials/gui.qmd).
+
 ## Documentation
 
 The docs site is not published yet. Build it locally (this needs the `docs` dependency
@@ -111,17 +146,26 @@ group and [Quarto](https://quarto.org) 1.6 or newer):
 
 ```bash
 uv sync --group docs
-cd docs && uv run quartodoc build && uv run quarto render
+scripts/docs_publish.sh --render
 ```
 
-then open `docs/_site/index.html`. It has:
+then open <http://localhost:4040>. The script renders this checkout's docs and copies
+them to one fixed folder served at that address, so renders from any checkout or
+worktree show up at the same URL: refresh the tab. `--render` only re-renders the pages
+that changed since the last render (seconds, not minutes); the first run, or a change to
+a site-wide file such as `_quarto.yml`, renders everything. `--full` forces a full render,
+`--page tutorials/gui.qmd` renders just that page, and `--render --dry-run` lists what
+would re-render. Without a flag it publishes what was last rendered, and
+<http://localhost:4040/published.txt> says which branch and commit you're looking at.
+The site has:
 
 - **Getting started**: the sketch lifecycle and `run()`.
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
-  blending and trails, noise and randomness, interaction, text, and performance. Every
+  blending and trails, noise and randomness, interaction, text, GUI sliders, and performance. Every
   code cell is executed and its render shown; animations are short looping videos.
-- **Gallery**: the eight examples below, rendered.
+- **Gallery**: the showcase, the Abyss and Pilgrim scenes and the nine openFrameworks
+  ports, rendered. The stress scene is in the Performance tutorial.
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
 - **Reference**: the API, generated from the docstrings.
@@ -133,7 +177,16 @@ are internals and may change without notice.
 
 ## Examples
 
-Eight sketches, ported from or inspired by the openFrameworks examples, live in `examples/`:
+Twelve examples live in `examples/` (and `logo.py`, which draws the logo). First, Kiln's own:
+
+```bash
+uv run python examples/showcase.py          # every API name in one window: sixteen panels
+uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and plankton, after Haeckel
+uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
+uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
+```
+
+Then nine sketches, ported from or inspired by the openFrameworks examples:
 
 ```bash
 uv run python examples/01_graphics.py       # shapes, transparency, lines
@@ -144,6 +197,7 @@ uv run python examples/05_image_loader.py   # an engraving, a halftone of 9,000 
 uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
 uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
 uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo
+uv run python examples/09_gui.py            # a panel of controls shapes a circle
 ```
 
 Add `--frames 120` to any of them to run 120 frames and exit.

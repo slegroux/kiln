@@ -193,6 +193,21 @@ Kiln name in full; it is generated from the docstrings.
 | `ofDrawBitmapString` | `kiln.draw_bitmap_string` | Takes an optional `scale`. |
 | `ofDrawBitmapStringHighlight` | `kiln.draw_bitmap_string_highlight` | Takes an optional `scale`. |
 
+### TrueType text
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofTrueTypeFont` | `kiln.TrueTypeFont` | `TrueTypeFont("Inter", 14)` loads; Inter (Regular, Medium, SemiBold) is bundled. |
+| `ofTrueTypeFont::load` | `kiln.TrueTypeFont` | The constructor loads: `TrueTypeFont(name_or_path, size)`. There is no `load` method (see Behaviour differences). |
+| `ofTrueTypeFont::drawString` | `kiln.TrueTypeFont.draw_string` | y is the baseline. Text drawn in a row is one draw call, in any number of fonts. |
+| `ofTrueTypeFont::stringWidth` | `kiln.TrueTypeFont.string_width` | The advance width (Pillow's `getlength`), not the ink's. |
+| `ofTrueTypeFont::getStringBoundingBox` | `kiln.TrueTypeFont.string_bounding_box` | Returns a `kiln.Rectangle`. |
+| `ofTrueTypeFont::getLineHeight`, `ofTrueTypeFont::setLineHeight` | `kiln.TrueTypeFont.line_height` | An attribute: read it or set it. |
+| `ofTrueTypeFont::getAscenderHeight` | `kiln.TrueTypeFont.ascender_height` | An attribute, in points. |
+| `ofTrueTypeFont::getDescenderHeight` | `kiln.TrueTypeFont.descender_height` | An attribute, negative as in oF. |
+| `ofTrueTypeFont::getSize` | `kiln.TrueTypeFont.size` | An attribute, in points. |
+| `ofRectangle` | `kiln.Rectangle` | A named tuple `(x, y, width, height)`; none of oF's methods yet. |
+
 ### Shapes: begin, vertices, end
 
 | oF | Kiln | Notes |
@@ -215,9 +230,11 @@ Kiln name in full; it is generated from the docstrings.
 |---|---|---|
 | `ofSetColor` | `kiln.set_color` | 0-255, not clamped. Accepts a gray level, `r, g, b, a`, or a `kiln.Color`. |
 | `ofSetHexColor` | `kiln.set_hex_color` | |
-| `ofFill` | `kiln.fill` | |
-| `ofNoFill` | `kiln.no_fill` | |
-| `ofSetLineWidth` | `kiln.set_line_width` | Points on screen, under any transform. |
+| `ofFill` | `kiln.fill` | With a stroke colour set, shapes are filled and then outlined. |
+| `ofNoFill` | `kiln.no_fill` | Outlines in the stroke colour when one is set, else in the `set_color` colour as in oF. |
+| none (Processing's `stroke`) | `kiln.set_stroke_color` | Outlines shapes in a second colour, on top of their fill. Same forms as `set_color`. |
+| none (Processing's `noStroke`) | `kiln.no_stroke` | Back to oF's one colour per shape, the default. |
+| `ofSetLineWidth` | `kiln.set_line_width` | Points on screen, under any transform. Also the stroke colour's width. |
 | `ofSetRectMode` | `kiln.set_rect_mode` | |
 | `ofGetRectMode` | `kiln.get_rect_mode` | |
 | `ofRectMode` | `kiln.RectMode` | `CORNER = 0`, `CENTER = 1`. |
@@ -362,8 +379,8 @@ Kiln name in full; it is generated from the docstrings.
 | (`allocate` + `setFromPixels`) | `kiln.Image.from_pixels` | Static constructor from a numpy array. |
 | `ofImage::update` | `kiln.Image.update` | Uploads the pixels again. |
 | `ofImage::save` | `kiln.Image.save` | Returns True or False (with a warning). Format from the extension; float pixels are written as 8 bits; JPEG drops alpha. |
-| `ofImage::grabScreen` | `kiln.Image.grab_screen` | Coordinates in points (see Behaviour differences). Flushes pending draws first. Inside an Fbo, grabs from the Fbo. |
-| `ofSaveScreen` | `kiln.save_screen` | Writes the frame so far, in framebuffer pixels. Inside an Fbo, writes the Fbo. |
+| `ofImage::grabScreen` | `kiln.Image.grab_screen` | Coordinates in points (see Behaviour differences). Flushes pending draws first. Inside an Fbo, grabs from the Fbo. Never includes `Gui` panels. |
+| `ofSaveScreen` | `kiln.save_screen` | Writes the frame so far, in framebuffer pixels. Inside an Fbo, writes the Fbo. Never includes `Gui` panels. |
 | `ofImage::drawSubsection` | `kiln.Image.draw_subsection` | Source rectangle in image pixels; with `TextureWrap.REPEAT` it tiles. |
 | `ofTexture::drawSubsection` | `kiln.Texture.draw_subsection` | |
 | `ofTexture::readToPixels` | `kiln.Texture.read_to_pixels` | Returns an (h, w, 4) numpy array of the texture's own pixels. |
@@ -465,6 +482,49 @@ behaviour differences below.
 | STK `Instrmnt::noteOff` | `kiln.Instrument.note_off` | `note_off(freq=None, velocity=0.0)`. |
 | STK `Instrmnt::controlChange` | `kiln.Instrument.control_change` | Controls have names, not MIDI numbers, and are attributes too. |
 
+### GUI
+
+Kiln's panel takes the place of the ofxGui addon. Every control returns its `Parameter`,
+which reads like the value it holds: pass a slider's to `draw_circle` or add it to a
+`float`, as `ofParameter` converts implicitly in C++; unpack an xy or range pair; hand a
+colour to `set_color`. Set it through `param.value`. See the behaviour differences below.
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofxPanel` | `kiln.Gui` | `Gui(title="Controls", x=16, y=16, width=260)`, made in `setup`. Draws itself after `draw`: there is no `gui.draw()`. |
+| `ofxPanel::setup` | `kiln.Gui` | The constructor sets the panel up. ofxPanel's save and load buttons don't exist; see `Gui.save` and `Gui.load`. |
+| `ofxPanel::add(ofxFloatSlider)`, `ofxPanel::add(ofxIntSlider)` | `kiln.Gui.slider` | `slider(name, value, min, max, *, format=None, tip=None)` adds the row and returns its `Parameter`; all-int arguments make an int slider. `format` is a `str.format` pattern such as `'{:.2f}'` for the shown value. |
+| `ofxToggle` | `kiln.Gui.toggle` | `toggle(name, value=False, *, tip=None)` returns a bool `Parameter` (`if toggle:` reads it). A pill switch whose knob eases across. |
+| `ofxButton` | `kiln.Gui.button` | `button(name, on_click, *, tip=None)`; `on_click()` runs once, on release inside the button (ofxButton sets a bool you poll or listens to). Returns nothing. |
+| `ofxLabel` | `kiln.Gui.label` | `label(name, value="", *, tip=None)` returns a text `Parameter`; set its `value` (any value, shown as text) from the sketch, every frame if you like. |
+| `ofxColorSlider`, `ofxColorPicker` | `kiln.Gui.color` | `color(name, value, *, tip=None)` returns a colour `Parameter` holding a `kiln.Color`; the row opens an HSV square, a hue bar and an alpha bar. |
+| `ofxVec2Slider` (`ofxSlider<glm::vec2>`) | `kiln.Gui.xy` | `xy(name, value=(0.0, 0.0), min=-1.0, max=1.0, *, tip=None)` returns an `(x, y)` tuple `Parameter`; a square pad with a crosshair, where ofxVec2Slider is two bars. `y` grows downward. |
+| none (ofxGui has no range slider; ofxRangeSlider is a third-party addon) | `kiln.Gui.range` | `range(name, value, min, max, *, format=None, tip=None)` returns a `(low, high)` tuple `Parameter`; two handles, the nearer one grabs, they never cross. Shown as `low to high`. |
+| none (ofxGui has no knob; ofxKnob and ofxDial are third-party addons) | `kiln.Gui.knobs` | `knobs(*knobs, tip=None)` takes one `(name, value, min, max)` per knob and returns their `Parameter`s; vertical drag (150 pt for the whole range), Shift for fine, double-click resets, scroll nudges. |
+| `ofxDropdown` (addon), a group of exclusive `ofxToggle`s (radio buttons) | `kiln.Gui.choice` | `choice(name, options, value=None, *, tip=None)` returns a `Parameter` whose value is the chosen option, a str (`options` is a list or tuple of strings; a bare string raises `TypeError`). Up to four short options show as a segmented control, otherwise a dropdown whose list opens above every panel. |
+| `ofxInputField` (`ofxTextField`) | `kiln.Gui.text` | `text(name, value="", *, tip=None)` returns a str `Parameter` that changes as you type. Click to edit; Return, Esc, Tab or a click elsewhere ends it. |
+| `ofxGuiGroup` | `kiln.Gui.folder` | `with gui.folder(name, collapsed=False, *, tip=None):` groups the controls made inside it under a caption that folds them, and folders nest. |
+| `ofxPanel::saveToFile`, `ofxPanel::loadFromFile` | `kiln.Gui.save`, `kiln.Gui.load` | `save(path)` / `load(path)`. JSON instead of XML: one object of `Parameter.path` to value. `save` writes the file whole or not at all. `load` converts and clamps through the Parameter's setter (so `on_change` runs), skips an unknown key or a value the control can't take (a text field takes only a string) with a warning, and keeps the value of any control the file leaves out. Labels, graphs and meters are not saved. |
+| `ofxValuePlotter` | `kiln.Gui.graph` | `graph(name, fn, min, max, *, tip=None)`: Kiln calls `fn()` once per frame and draws the last 120 values as one line, with the current value as text; read-only. |
+| none | `kiln.Gui.meter` | `meter(name, fn, *, tip=None)`: a segmented level of `fn()` in [0, 1] with a peak marker that holds, then falls; read-only. |
+| `ofxPanel` (several panels) | `kiln.Gui` | Make as many as you like; each takes the clicks and the hover where it is on top, and a click raises it. |
+| `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
+| `ofxPanel::getHeight` | `kiln.Gui.height` | Read only, in points. |
+| `ofxPanel::setPosition`, `ofxPanel::getPosition` | `kiln.Gui.x`, `kiln.Gui.y` | Attributes, in window points. Dragging the header moves the panel. |
+| none (hiding a panel means not drawing it) | `kiln.Gui.visible` | Tab toggles it on every panel. |
+| `~ofxPanel` (the panel's destructor) | `kiln.Gui.remove` | Takes the panel off the window; its `Parameter`s keep working. |
+| none | `kiln.Gui.accent` | The theme's one accent colour, ember orange by default. |
+| `ofParameter<float>`, `ofParameter<int>`, `ofParameter<bool>`, `ofParameter<string>` | `kiln.Parameter` | `Parameter(name, value, min=None, max=None)`; its kind is fixed by its arguments (int, float, bool, str or colour) or, for xy, range and choice, by the `Gui` control that makes it; a bool, str or colour has no bounds. |
+| `ofParameter::get`, `ofParameter::set` | `kiln.Parameter.value` | An attribute. Setting it clamps to `[min, max]`. |
+| `ofParameter`'s implicit conversion to its value (`operator const T&`) | the `Parameter` itself | Arithmetic, comparisons, `float()`, `int()`, `round()`, `abs()`, `math.floor()`, `math.ceil()`, `bool()` and (int Parameters) `range()` work on it directly and give plain numbers. Builtins that return one of their arguments (`max`, `min`, `sorted`, `kiln.clamp`) can hand back the Parameter itself, and `json.dumps` does not know it: use `float(p)` or `p.value` to keep a number. f-strings (`f"{p:.2f}"`), `str()` and numpy (`np.sin(p)`, `arr * p`) read the value. A bool, str, colour, pair or choice Parameter does no arithmetic; a pair or colour unpacks and indexes. |
+| `ofParameter::getName` | `kiln.Parameter.name` | |
+| `ofParameter::getMin`, `ofParameter::getMax` | `kiln.Parameter.min`, `kiln.Parameter.max` | |
+| none | `kiln.Parameter.default` | The starting value. |
+| none | `kiln.Parameter.path` | The name with its folders, `"Flow/speed"`; unique in its `Gui` (a duplicate raises `ValueError`), so presets key by it. |
+| none | `kiln.Parameter.kind` | `"float"`, `"int"`, `"bool"`, `"str"`, `"color"`, `"xy"`, `"range"` or `"choice"`. |
+| `ofParameter::addListener` | `kiln.Parameter.on_change` | `on_change(fn)`: `fn(value)` runs after each change. |
+| none | `kiln.Parameter.reset` | Back to the default, as a double-click on its slider does. |
+
 ### Kiln-only names
 
 These have no oF counterpart.
@@ -477,7 +537,7 @@ These have no oF counterpart.
 | none | `kiln.draw_lines` | Bulk. |
 | none | `kiln.random_gaussian` | A normally distributed random number. |
 | none | `kiln.run(frames=)` | Stop after a given number of frames, for scripts and smoke tests. |
-| none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. |
+| none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. `with_gui=True` keeps the `Gui` panels in the frames. |
 | none | `kiln.testing.MouseMove` | Scripted event for `render_frames(events=...)`. |
 | none | `kiln.testing.MousePress` | Scripted event. |
 | none | `kiln.testing.MouseRelease` | Scripted event. |
@@ -503,7 +563,8 @@ These have no oF counterpart.
 | none | `kiln.Sequencer` | A step sequencer: patterns and notes on the beat, to the sample (lookahead scheduling), with swing and a tempo. |
 | none | `kiln.Sequencer.pattern` | One instrument's rhythm, one character a step: `x` hit, `X` accent, `.` rest. |
 | none | `kiln.Sequencer.notes` | One instrument's line of notes ("A1", MIDI numbers, `None` rest, `"-"` tie). |
-| none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another. |
+| none | `kiln.Sequencer.chords` | One instrument's chord progression: a step is a list of notes, `None` rest, `"-"` tie; a chord starts and releases together. |
+| none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another, or from bar `at_bar`, to the sample. |
 | none | `kiln.Sequencer.start` | Plays from step 0; `stop()` stops scheduling. |
 | none | `kiln.Sequencer.beat` | Beats since `start()`, as heard (output latency taken off); `bar` and `phase` too, for visuals. |
 | none | `kiln.Instrument.pan` | Stereo position, -1 to 1, equal power; it glides like every control. |
@@ -518,6 +579,7 @@ These have no oF counterpart.
 | none | `kiln.Bitcrush` | Fewer bits and a lower sample rate. |
 | none | `kiln.master` | The master bus: `kiln.master.fx` and `kiln.master.limiter`. |
 | none | `kiln.Master` | The class of `kiln.master`. |
+| none | `kiln.master.gain` | The mix's gain in dB just before the limiter, -24 to +24 (default 0): push a mix into the limiter. |
 | none | `kiln.Limiter` | The always-on lookahead brickwall limiter on the output (`kiln.master.limiter`). |
 
 ## Behaviour differences
@@ -548,6 +610,35 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   its open end, where oF closes every outline when the rule is not `ODD`.
 - **`draw_bezier` and `draw_curve` follow `fill()`**, as in oF. Call `no_fill()` first
   for a curve line.
+- **Fill and stroke together.** oF fills a shape *or* outlines it, in the one `ofSetColor`
+  colour. Kiln adds Processing's second colour: after `set_stroke_color(c)`, `fill()` shapes
+  are filled in the `set_color` colour and then outlined in `c`, `set_line_width` points
+  wide; `no_fill()` shapes are outlined in `c` only. It works for every shape, custom
+  shapes and bulk calls, under materials, blend modes, transforms and inside an Fbo.
+  *Why:* a filled shape with an edge is one of the most common things a sketch draws, and
+  two calls with two `set_color`s around them was the only way. With no stroke colour set
+  (the default, and after `no_stroke()`) every shape draws exactly as in oF.
+  `set_stroke_color(None)` is `no_stroke()`. Under a material, `shade()` runs once for the
+  fill and once for the stroke, with `m.color` set to each colour in turn, so a stroked
+  shape costs two material passes.
+- **A stroke adds a second record per shape,** so a stroked bulk call (`draw_circles` and
+  its siblings) builds about 4x slower than the same call without a stroke. *Why:* each
+  filled shape is a fill record and a stroke record, as in the single-shape calls; the
+  bulk path already copies them with numpy, so there is no cheaper form.
+- **`no_fill()` with `no_stroke()` outlines in the `set_color` colour**, as oF's `ofNoFill`
+  does, where Processing draws nothing. *Why:* `no_stroke()` means "back to oF's one
+  colour", so oF sketches behave as before.
+- **Lines take the stroke colour once one is set** (`draw_line`, `draw_lines`, and the outlines
+  of `draw_bezier` and `draw_curve`), as in Processing. Text, images, meshes and Vbos keep the
+  `set_color` colour. *Why:* a line is a stroke; text is filled, as Processing's is.
+- **A translucent stroke shows the fill through its inner half.** The stroke is centred on
+  the outline, as every Kiln stroke is, and drawn over the fill, as in Processing and SVG.
+  Blend modes apply to the fill and then to the stroke, so under `BlendMode.ADD` the inner
+  half adds both. *Why:* the same model as Processing and SVG, and the same geometry as a
+  `no_fill()` outline.
+- **A colour passed to a bulk call is each shape's own colour:** its fill, or its outline
+  under `no_fill()` (in place of the stroke colour), and a line's colour in `draw_lines`.
+  *Why:* a colour you pass explicitly should always show.
 - **Blending.** The six blend modes use oF's formulas, and match oF on opaque, fully
   covered pixels. On anti-aliased edges `MULTIPLY` and `SCREEN` weight the source by the
   pixel's coverage, so shapes leave no halo.
@@ -719,6 +810,27 @@ uses that.
 - **Characters above 127 draw as `?`**, where oF skips them.
 - Text follows the current matrix, as oF's default bitmap mode does. It is crisp at
   integer scales on an untransformed matrix and jagged when rotated or scaled by a fraction.
+- **`TrueTypeFont` loads in its constructor**, `TrueTypeFont("Inter", 14)`, where oF
+  declares an `ofTrueTypeFont` and calls `load`: one way to make a font, and it is never
+  half-made. Metrics need no window, so a font can be made at import time; the glyphs are
+  rasterized on its first draw.
+- **Fonts by name are Kiln's bundled ones.** `"Inter"`, `"Inter Medium"` and `"Inter
+  SemiBold"` ship with Kiln, so sketches render the same on every machine; any other
+  string is a file path. oF looks in `bin/data` and loads system fonts by name.
+- **Sizes are points and the pixel ratio is automatic.** oF's `dpi` and
+  `setGlobalDpi` are gone: glyphs are rasterized at the window's pixel ratio (again when
+  it changes, and at one pixel per unit in an Fbo), so text is crisp at 1x and 2x.
+- **Glyphs are unhinted.** They are drawn at four times their size and averaged down,
+  the shape of the true outline as on macOS, where oF's FreeType hints them. On an
+  untransformed matrix each glyph still lands on whole device pixels.
+- **All fonts share one glyph atlas** per window and pixel ratio, where each oF font has
+  its own texture: text drawn in a row is one draw call whatever its fonts, sizes and
+  weights. A font also works in every window, rasterizing its glyphs again in a new one.
+- **`string_width` is the advance width**, where the next character would go (kerning
+  included), not the ink's width; `string_bounding_box` gives the ink. A tab advances by
+  four spaces and characters outside the font's set (printable ASCII and
+  `° · × – — • … −`) draw as `?`. There are no `full_character_set`, contours or
+  `getStringMesh` yet.
 
 ### Colour and maths
 
@@ -902,14 +1014,104 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   (`pan`, unity in the centre). The output goes through a lookahead brickwall limiter
   at -1 dBFS instead of clipping, which delays the sound by its lookahead (2 ms).
 
+### GUI
+
+- **A `Gui` draws itself.** Every panel is drawn after `App.draw`, on top of the frame,
+  with no `gui.draw()` call; `gui.visible = False` hides it. It draws on the window in
+  window points with its own style, whatever transform, style, stroke colour, blend mode,
+  shader or Fbo the sketch left set, and puts the sketch's state back afterwards. *Why:* a
+  forgotten or misplaced `draw()` is the commonest ofxGui bug, and a panel drawn inside a
+  transform or an Fbo is never what you want.
+- **The panel keeps the whole gesture.** As in ofxGui (whose panel listens to the mouse before
+  `ofApp` and returns `true` for a press on it, which stops the event), a press on a visible
+  panel never reaches `mouse_pressed`, and neither does a scroll over it. Kiln goes further:
+  the drags and the release that follow a press on the panel are the panel's too, even
+  off the panel, where ofxGui lets a release outside the panel through to `ofApp`. Only a
+  first press (no other button held) can land on a panel, so a drag the sketch began stays
+  the sketch's. Mouse moves always reach `mouse_moved`. Polling agrees: `get_mouse_pressed`
+  is False while a panel holds the pointer, and `get_key_pressed` is False for a key a focused
+  text field or an open popup took (`get_mouse_x`/`get_mouse_y` stay truthful). *Why:* clicking
+  or dragging a slider shouldn't also paint the canvas, and typing in a field shouldn't trip
+  a key check.
+- **Several panels:** the topmost panel under the pointer gets the press and the hover, and
+  a click raises a panel above the others.
+- **Tab on its own shows and hides every panel**, built in, and the App still gets the key.
+  Tab with Shift, Control, Alt or Super is an ordinary key. *Why:* the panel is for tuning;
+  a performance wants it gone in one key, and modified Tabs stay free for the sketch.
+- **The panels are not part of the picture.** They are drawn on a copy of the frame, never
+  into the sketch's canvas, so a sketch that keeps its frames (`set_background_auto(False)`,
+  trails) keeps its art under them, and hiding or moving a panel leaves no trace.
+  `save_screen`, `Image.grab_screen` and `kiln.testing.render_frames` return the sketch
+  without the panels, wherever they are called; `render_frames(..., with_gui=True)` keeps
+  them, for pictures of a panel. In oF, `ofSaveScreen` grabs whatever was drawn, panel
+  included if the sketch drew it first. *Why:* the panel is a tool, not art.
+- **`Parameter.value` clamps** to `[min, max]` whoever sets it, where `ofParameter::set`
+  stores any value. *Why:* a value set from code (or later OSC) stays one its slider can show.
+- **`Parameter` is number-like, with `.value` to set.** `radius * 2`, `radius > 10`,
+  `range(count)` and `kiln.draw_circle(x, y, radius)` all work, and the result is a plain
+  number, never a `Parameter`; `range()` needs an int `Parameter`. Assigning is different:
+  `radius += 1` rebinds the name to a number (that is Python), so write `radius.value += 1`.
+  `==` compares values (`radius == 3.0`), but `hash` stays by identity, so key a dict by
+  `.value` (`PALETTES[palette.value]`), not by the `Parameter`. It is not a `float` subclass. *Why:* it matches how
+  `ofParameter` converts to its value in C++, without a `.value` in every expression.
+- **Sliders:** the shown value has decimals from the range (about three significant
+  digits of it), and `format='{:.2f}'` overrides it. Click jumps to the pointer, drag follows it, Shift drags a tenth as far,
+  and a double-click resets to the default. ofxSlider has no fine drag or reset.
+- **Buttons click on release.** `gui.button(name, on_click)` calls `on_click()` when the
+  mouse is released on the button, and not if it was dragged off first. ofxButton is a bool
+  you read after the click. *Why:* a callback needs no polling, and release-inside is how
+  every button forgives a slip.
+- **Folders are a `with` block**, not a nested `ofxGuiGroup` object you add controls to.
+  *Why:* the code reads like the panel, and a folder can't be forgotten open.
+- **Presets are JSON keyed by path, not XML.** `gui.save(path)` / `gui.load(path)` write and read
+  `{"Flow/speed": 0.4}`, one entry per control. A key with no control warns and is skipped, and a
+  control the file lacks keeps its value, so presets survive a panel that grew. *Why:* JSON reads
+  and diffs well, and the key is a name, not a position.
+- **Monitors are functions.** `gui.graph(name, fn, min, max)` and `gui.meter(name, fn)` call
+  your function each frame, where ofxValuePlotter is fed with `plotter << value`. *Why:* the
+  panel reads a number the sketch already has; there is nothing to forget to call.
+- **The colour picker opens inline.** `gui.color(name, value)` is one row; clicking it unfolds an
+  HSV square, a hue bar and an alpha bar under it, and the panel grows. ofxColorPicker is a
+  separate sub-panel of three sliders. *Why:* a square is how people choose a colour, and
+  nothing floats off the panel. The value is a `kiln.Color` (0-255 channels, alpha last). Esc closes
+  an open picker and goes no further; with none open it quits as usual.
+- **XY pads hold a tuple and a range keeps its order.** `gui.xy` returns one `Parameter` with an
+  `(x, y)` value, where ofxVec2Slider is a `glm::vec2` of two bars; the pad's `y` grows downward
+  (window coordinates). A `gui.range` value is `(low, high)` and setting it with `low > high` raises
+  `ValueError` rather than swapping the ends quietly. *Why:* one control per value, and a mistake
+  that would otherwise be hidden is reported.
+- **Knobs drag vertically and are made in a row.** `gui.knobs((name, value, min, max), ...)` makes one
+  row of knobs and returns a list of `Parameter`s; there is no knob on its own. Dragging up turns
+  a knob up (150 pt for the whole range), as on a hardware synth, and a press alone never moves it.
+  *Why:* knobs are rarely alone, and a press that jumps would make every touch a change.
+- **One `choice()`, two forms.** `gui.choice(name, options)` shows up to four options that
+  fit their segments as a segmented control, and anything else as a dropdown; you don't
+  pick the widget. Its `Parameter` holds the option itself, not an index. A press off an
+  open list, or Esc, closes it and goes nowhere else, and while it is open it takes every key
+  but Tab, so the sketch's `key_pressed` hears none. *Why:* one call per idea, and the
+  value reads like what the user clicked.
+- **A text field being edited has the keyboard.** While you type in `gui.text`, no key
+  reaches `key_pressed` or `key_released` (a key's release goes where its press went),
+  Esc doesn't quit and Tab doesn't hide the panels; Return, Esc, Tab or a click elsewhere
+  ends the editing. A held key repeats in the field, but the sketch's key handlers never
+  get repeats, with or without a `Gui`. The value changes as you type, where
+  ofxInputField commits on Return. *Why:* typing a caption must not also fire the
+  sketch's shortcuts or quit it, and a live value lets the art follow every key.
+- **Cursors and tooltips.** Over a control the cursor is a pointing hand (clickable), a
+  horizontal-resize arrow (slider, range), a crosshair (XY pad), a vertical-resize arrow
+  (knob) or an I-beam (text field); it changes only when the pointer enters or leaves a
+  control, so a cursor your sketch sets is left alone. `tip="..."` on any control shows a
+  tooltip after about 0.6 s of hover, hidden while dragging. ofxGui has neither.
+
 ### Not yet implemented
 
-Kiln 0.1 is a 2D core. These openFrameworks features do not exist yet:
+Kiln 0.1 draws in 2D and puts the GPU in reach (images, Fbos, shaders, meshes, Vbos,
+instancing). These openFrameworks features do not exist yet:
 
-- `ofTrueTypeFont` (text uses the bitmap font only)
-- `ofPolyline`
+- `ofPolyline` (custom shapes take its curves and beziers, but there is no polyline object)
 - 3D drawing, cameras and lights
-- Sound files, sound input, video, addons and touch events
+- Video playback and camera capture (`ofVideoPlayer`, `ofVideoGrabber`)
+- Sound files, sound input, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)
 
 ## Checking this page

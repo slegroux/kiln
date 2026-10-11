@@ -19,6 +19,12 @@ openFrameworks or p5, you already know the shape of it: subclass `App`, fill in
 `set_color`. The names follow oF, in Python style (`ofDrawCircle` is
 `kiln.draw_circle`).
 
+![One live window, every API name: `examples/showcase.py`, sixteen panels from primitives to meshes and shaders.](media/showcase.jpg){fig-alt="Kiln's showcase window: sixteen panels covering shapes, colour, blending, transforms, curves, bulk draws, noise, input, images, an Fbo, a shader and meshes."}
+
+*The picture above is a single live Kiln window exercising every name in the API. Run it
+yourself with `uv run python examples/showcase.py`, and see
+[the gallery](gallery.qmd#showcase) for a map of its panels.*
+
 It is fast because drawing calls never touch the GPU one by one. Each call adds a
 record to a batch, and the whole frame is flushed to the GPU, through
 [zengl](https://github.com/szabolcsdombi/zengl), in a handful of draw calls.
@@ -47,8 +53,9 @@ and alpha.
 
 ## What it does
 
-Shapes, custom paths, transforms, blending, bitmap text, mouse and keyboard, noise and
-colour make up the 2D core. On top of it Kiln puts the GPU in reach:
+Shapes with a fill and a stroke of their own colour, custom paths, transforms, blending,
+bitmap text, mouse and keyboard, noise and colour make up the 2D core. On top of it Kiln
+puts the GPU in reach:
 
 - **Pictures.** Load an [image](tutorials/images.qmd), draw it scaled, tinted and cropped,
   [edit its pixels](tutorials/pixels.qmd) as a numpy array, and send thousands of sprites
@@ -62,8 +69,11 @@ colour make up the 2D core. On top of it Kiln puts the GPU in reach:
 - **Instancing and GPGPU.** Draw one shape [thousands of times](tutorials/instancing.qmd) in
   one call, and simulate [a quarter of a million particles](tutorials/gpgpu.qmd) on the GPU.
 
-The [Gallery](gallery.qmd) shows eight examples ported from or inspired by openFrameworks
-running, and [Coming from oF](of-to-kiln.qmd) maps every openFrameworks name to its Kiln name.
+The [Gallery](gallery.qmd) shows the examples running: the showcase above, two original
+scenes (*Abyss*, after Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), and
+nine ports of openFrameworks examples. The [Performance](tutorials/performance.qmd) page
+has a stress scene that drives all of it as hard as it goes, and
+[Coming from oF](of-to-kiln.qmd) maps every openFrameworks name to its Kiln name.
 
 ## Install
 

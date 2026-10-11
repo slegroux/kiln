@@ -4,9 +4,27 @@ title: "Performance"
 
 ```{python}
 #| echo: false
+import importlib.util
+import math
 import sys
+from pathlib import Path
+
 sys.path.insert(0, "..")
+sys.path.insert(0, "../../examples")
 from _render import compact_video, show, show_video
+
+import kiln
+from kiln.testing import KeyPress, MouseMove
+
+
+def example(filename):
+    """Imports a file from ../../examples (a window-free import: nothing runs)."""
+    spec = importlib.util.spec_from_file_location("perf_" + filename[:2], Path("../../examples") / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 compact_video("performance", fps=30)  # videos as light files next to the page
 ```
 
@@ -75,7 +93,7 @@ read-back ("full frame"), as the median of several frames. These numbers are
 indicative: they move with what else the computer is doing.
 
 ```{python}
-import statistics, time
+import datetime, os, statistics, time
 import numpy as np
 import kiln
 from IPython.display import Markdown
@@ -115,14 +133,19 @@ for n in (10_000, 100_000, 1_000_000):
     build, full = measure(lambda: kiln.draw_circles(xy, r, (255, 160, 60)))
     rows.append(f"| `draw_circles`, {n:,} | {build:.1f} | {full:.1f} |")
 
-Markdown("| 800x600 frame | record build (ms) | full frame (ms) |\n|---|---:|---:|\n" + "\n".join(rows))
+load = os.getloadavg()[0]
+Markdown("| 800x600 frame | record build (ms) | full frame (ms) |\n|---|---:|---:|\n" + "\n".join(rows)
+         + f"\n\n*Measured {datetime.date.today()} at a load average of {load:.1f}"
+         f" on {os.cpu_count()} cores: a busy machine makes these times longer.*")
 ```
 
-Two things stand out. Per shape, the bulk call writes a record in about ten
-nanoseconds, where a `draw_circle` call costs well under a microsecond (about
-0.65 µs), so building the 10,000 records is dozens of times faster. And the full frame then becomes GPU and
-upload work, which grows roughly linearly with the shape count, not with Python
-call overhead.
+Two things stand out. Per shape, the bulk call writes a record in tens of nanoseconds
+(10 to 15 ns on a quiet machine, per the benchmark in the README), where a `draw_circle`
+call costs a good fraction of a microsecond (about 0.65 µs when quiet), so building
+10,000 records is dozens of times faster whatever the load. And the full frame then
+becomes GPU and upload work, which grows roughly linearly with the shape count, not with
+Python call overhead. Every figure above is higher than on a quiet machine, because the
+render shared the computer with other jobs.
 
 ## Tips
 
@@ -132,9 +155,57 @@ call overhead.
   the single calls are just as good and read better.
 - **Keep the arrays between frames** and update them in place (`p += v`) instead
   of rebuilding lists.
+- **Draw one shape thousands of times with instancing.** When every copy is the same
+  mesh with different data (position, colour, angle), a `Vbo` and
+  [`draw_instanced`](instancing.qmd) send the data once and draw all of them in one call:
+  4,096 fish rewritten every frame take about half a millisecond.
+- **Move the simulation to the GPU** when the particles outnumber what numpy can update
+  in a frame: [GPGPU particles](gpgpu.qmd) steps a quarter of a million of them in a
+  float Fbo, with no Python in the loop.
+- **Keep static geometry on the GPU.** A [`Vbo`](meshes.qmd) is uploaded once and drawn
+  again for free, where a `Mesh` is sent again at every draw.
 - **Large ellipses are the costly shape**: their distance function is the most
   expensive, and big shapes shade more pixels. Circles, rectangles and lines
   are the cheapest.
+
+## A stress scene
+
+[`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py)
+("Supernova") is the benchmark you can watch. It runs five layers at once, each aimed at a
+different cost in the pipeline:
+
+1. **galaxy**: up to millions of particles, numpy physics and one `draw_circles` call;
+2. **plexus**: about 900 noise-driven nodes, every pair closer than 80 points linked, thousands
+   of segments in one `draw_lines` call;
+3. **rain**: thousands of bitmap glyphs, one `draw_bitmap_string` per column;
+4. **fractal**: a Pythagoras tree of thousands of immediate-mode `push_matrix`, `rotate`,
+   `scale` and `draw_rect_rounded` calls;
+5. **rose**: a self-crossing rose curve, re-tessellated every frame under a `NONZERO`
+   winding rule, the costliest fill there is.
+
+The panel at the top left times each layer's Python record-building and plots the frame
+time. The picture below is a frame of the scene with the galaxy doubled twice, to 400,000
+particles (press `+` twice). The ms column is real, measured while this page was
+rendered, on a computer that was busy with other jobs (a quiet one is several times faster). The big "fps" and "frame" figures are not: the docs render on a pinned
+clock of 60 fps, so those two always read 60.0 and 16.7 ms. Run the example to see yours.
+
+```{python}
+#| echo: false
+events = [(0, MouseMove(500, 450)), (2, KeyPress(ord("+"))), (3, KeyPress(ord("+")))]
+events += [(i, MouseMove(500 + 250 * math.sin(i / 30), 450 + 120 * math.cos(i / 30))) for i in range(1, 120)]
+kiln.seed_random(0)
+show(example("stress.py").Supernova(), frames=120, size=(1440, 900), events=events, jpeg_quality=82)
+```
+
+**Keys.** `1` to `5` toggle a layer, `+` and `-` double or halve the particles, `a`
+auto-ramps the galaxy until the frame rate gives way (and hovers near the largest count that
+keeps roughly 51 to 57 fps), `[` and `]` change the rose's vertices, `,` and `.` the fractal
+depth, `t` toggles the trails, `h` the panel, `space` pauses, `esc` quits. The mouse: the left
+button pulls the galaxy in, the right button blows it apart, and the scroll wheel changes the
+rose's petal count. The rose fill costs about n squared in its vertex count: at the 3,000
+maximum, expect a fraction of a second per frame.
+
+Run it with `uv run python examples/stress.py`.
 
 ## Try this: 100,000 particles in a noise flow field
 

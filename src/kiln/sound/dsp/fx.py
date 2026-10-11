@@ -88,6 +88,8 @@ from kiln.sound._shared import (
     LIM_MAX_S,
     LIM_N,
     LIM_OVER,
+    LIM_PRE,
+    LIM_PRE_C,
     LIM_REDUCTION,
     LIM_RELEASE,
     LIM_T,
@@ -96,6 +98,7 @@ from kiln.sound._shared import (
     PH_FEEDBACK,
     PH_MIX,
     PH_RATE,
+    PRE_GAIN_MAX_DB,
     REVERB_LINES,
     RV_DAMPING,
     RV_DECAY,
@@ -110,6 +113,7 @@ FX_GLIDE_S = 0.02  # effect parameters glide with this time constant
 # The memory each type needs, by type number (a tuple: the kernel indexes it at run time).
 FX_MEMORY_OF = tuple(FX_MEMORY.get(k, 0) for k in range(8))
 LIMITER_GLIDE_S = 0.005  # the limiter's ceiling
+PRE_GAIN_GLIDE_S = 0.02  # the master gain before the limiter
 # The limiter holds its lowest gain this long after the lookahead window before it
 # releases: longer than half a period down to 25 Hz, so the gain stays still across the
 # peaks of a held note or chord instead of rippling at audio rate (which is distortion).
@@ -783,6 +787,14 @@ def limiter(st, s, mem, bl, br, n, sr):
     c0 = st[s + LIM_C]
     c1 = _glide(c0, target, math.exp(-n / (LIMITER_GLIDE_S * sr)))
     dc = (c1 - c0) / n
+    pre_db = st[s + LIM_PRE]
+    pre_db = pre_db if pre_db == pre_db else 0.0  # NaN: no gain
+    pre = 10.0 ** (min(max(pre_db, -PRE_GAIN_MAX_DB), PRE_GAIN_MAX_DB) / 20.0)
+    p0 = st[s + LIM_PRE_C]
+    if p0 == 0.0:  # first use: no glide from nothing
+        p0 = pre
+    p1 = _glide(p0, pre, math.exp(-n / (PRE_GAIN_GLIDE_S * sr)))
+    dp = (p1 - p0) / n
     k_rel = 1.0 - math.exp(-1.0 / (max(st[s + LIM_RELEASE], LIMITER_MIN_RELEASE_S) * sr))
     total = 0.0  # the average's window, summed afresh each chunk (no drift)
     for i in range(1, width):
@@ -792,6 +804,10 @@ def limiter(st, s, mem, bl, br, n, sr):
         c = c0 + dc * (j + 1.0)
         xl = _finite(st[bl + j])
         xr = _finite(st[br + j])
+        if p0 != 1.0 or p1 != 1.0:  # the master gain, ramped within the chunk
+            m = p0 + dp * (j + 1.0)
+            xl *= m
+            xr *= m
         peak = max(abs(xl), abs(xr))
         g = c / peak if peak > c else 1.0
         while tail > head and st[dq_v + ((tail - 1) & mask)] >= g:
@@ -832,4 +848,5 @@ def limiter(st, s, mem, bl, br, n, sr):
     st[s + LIM_AVERAGE] = average
     st[s + LIM_OVER] = over
     st[s + LIM_C] = c1
+    st[s + LIM_PRE_C] = p1
     st[s + LIM_REDUCTION] = min(st[s + LIM_REDUCTION], lowest)  # until Python reads it

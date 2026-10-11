@@ -14,7 +14,8 @@ sys.path.insert(0, "../examples")
 from _render import compact_video, show, show_video
 
 import kiln
-from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease
+from kiln import Key
+from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease
 
 
 def example(filename):
@@ -31,17 +32,160 @@ SIZE = (1024, 768)
 compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
-Eight examples ported from or inspired by openFrameworks. Each one runs with
+Kiln's examples live in `examples/`: a showcase of the whole API, two original scenes,
+a stress scene, nine sketches that began as openFrameworks examples, and nine remixes
+(on [their own page](remixes.qmd)). Every one runs with
 
 ```
-uv run python examples/0X_name.py
+uv run python examples/<name>.py
 ```
 
-and takes `--frames N` to render N frames and exit. They keep the mouse and
-keyboard interaction of the originals. The renders below were made with
-`kiln.testing.render_frames`, with a scripted mouse and keys.
+and takes `--frames N` to render N frames and exit. The pictures and videos below were
+rendered with `kiln.testing.render_frames` on a pinned clock, with scripted mouse and
+keys, so they are reproducible. Set `KILN_BACKGROUND=1` to run an example without it
+stealing focus from your terminal.
 
-## Graphics
+## Showcase
+
+![The whole of `examples/showcase.py` in one window: sixteen panels, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of sixteen panels: primitives, rect mode, colour, blend modes, transforms, the style stack, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader and a mesh."}
+
+[`examples/showcase.py`](https://github.com/slegroux/kiln/blob/main/examples/showcase.py)
+is Kiln's own feature map: one live window with sixteen panels, and every name in
+the API appears in one of them. Each panel reacts to the mouse while it is over it, and
+this picture, rendered at pixel ratio 2, was taken after a scripted visit (a click on the
+style panel, a scroll, a drag and a circle over the Fbo). When a feature lands in Kiln, it
+gets a place here too.
+
+| Panel | Shows | Learn more |
+|---|---|---|
+| 01 primitives | circles, ellipses, rectangles, triangles, fill, stroke and lines | [Shapes](tutorials/shapes.qmd) |
+| 02 rect mode | `RectMode.CORNER` and `CENTER` | [Shapes](tutorials/shapes.qmd) |
+| 03 color | every `set_color` form, HSB, hex, named colours | [Color](tutorials/color.qmd) |
+| 04 blend modes | the six `BlendMode`s over a two-tone ground | [Blending and trails](tutorials/blending.qmd) |
+| 05 transforms | `push_matrix`, rotate, scale, shear, a fractal tree | [Transforms](tutorials/transforms.qmd) |
+| 06 style stack | `push_style` and `set_style` (click it) | [Transforms](tutorials/transforms.qmd) |
+| 07 shapes and winding | polygon winding rules, holes, union, open and closed paths | [Custom shapes](tutorials/custom-shapes.qmd) |
+| 08 curves | Catmull-Rom curves and beziers, curve resolution | [Custom shapes](tutorials/custom-shapes.qmd) |
+| 09 bulk numpy draws | `draw_circles` and friends: hundreds of shapes in four calls | [Performance](tutorials/performance.qmd) |
+| 10 noise and random | `noise`, `signed_noise`, seeds, gaussians | [Noise and randomness](tutorials/noise-and-randomness.qmd) |
+| 11 math helpers | `map`, `clamp`, `lerp`, `wrap`, `normalize` and more | [Noise and randomness](tutorials/noise-and-randomness.qmd) |
+| 12 input and events | mouse, keys, modifiers, scroll, file drops, window events | [Interaction](tutorials/interaction.qmd) |
+| 13 images and textures | `Image`, `draw_subsection`, texture filters and wrap modes | [Images](tutorials/images.qmd), [Pixels and screen](tutorials/pixels.qmd) |
+| 14 offscreen Fbo | a float Fbo with feedback trails | [Offscreen drawing](tutorials/offscreen.qmd) |
+| 15 shader material | one `Shader`, every pixel; a bad source raises `ShaderError` | [Shaders](tutorials/shaders.qmd) |
+| 16 Mesh and Vbo | `PrimitiveMode`s, static and streamed `Vbo`s | [Meshes](tutorials/meshes.qmd) |
+
+The header, the footer and the pointer layer cover the app, window, time and input functions.
+
+Run it with `uv run python examples/showcase.py`.
+
+| Key | Does |
+|---|---|
+| `space` | pause |
+| `t` / `c` | toggle trails / clear them |
+| `b` | change the background colour |
+| `1` `2` `3` `0` | 30, 60, 120 fps, or uncapped |
+| `v` | toggle vsync |
+| `n` / `e` | cycle the texture filter / wrap mode |
+| `s` | save a screenshot |
+| `f` / `w` | fullscreen / windowed |
+| `r` | reset the clock |
+| `esc` or `q` | quit |
+
+The mouse: hover a panel to steer it, click for ripples, drag to paint, scroll to
+grow the tree, click the style panel to change style, and drop a file on the window.
+`python scripts/render_showcase.py` regenerates the picture.
+
+## Scenes
+
+Two pieces made for Kiln, to show what its pieces do together. Each video is a few
+seconds of the real example, driven by scripted input.
+
+### Abyss
+
+*Kunstformen der Tiefe*, after Ernst Haeckel's *Kunstformen der Natur* (1904): medusae
+pulse and climb through the dark, trailing tentacles that sway on noise; radiolarians
+turn slowly, lattice shells cut with holes and crowned with spines; thousands of plankton
+drift on a noise current and glow where the water is disturbed. Nothing is cleared
+between frames, only dimmed, so every motion leaves a trace.
+
+```{python}
+#| echo: false
+events = [(0, MouseMove(300, 500))]
+events += [(i, MouseMove(300 + 700 * i / 90, 500 - 250 * math.sin(i / 30))) for i in range(1, 90)]
+events += [(45, MousePress(x=640, y=400)), (46, MouseRelease())]
+show_video(example("abyss.py").Abyss(), frames=90, size=(1280, 800), fps=30, events=events, width=640)
+```
+
+The techniques: [custom shapes](tutorials/custom-shapes.qmd) with holes (`next_contour`)
+for the lattice shells, [noise](tutorials/noise-and-randomness.qmd) to sway the tentacles
+and carry the plankton, [additive blending](tutorials/blending.qmd) for the glow and
+the god rays, and [bulk numpy draws](tutorials/performance.qmd) for the plankton, the
+marine snow and every tentacle (one `draw_lines` call each). The mouse stirs the
+plankton, and a click, halfway through, flashes it with bioluminescence.
+
+**Controls.** Move the mouse to stir the plankton (the medusae grow curious and follow it),
+click for a flash of bioluminescence, right-click to release a medusa. `space` pauses,
+`t` toggles the trails, `h` hides the caption, `esc` quits.
+
+Run it with `uv run python examples/abyss.py`. Source:
+[`examples/abyss.py`](https://github.com/slegroux/kiln/blob/main/examples/abyss.py).
+
+### Pilgrim
+
+Inspired by thatgamecompany's *Journey* (2012): a robed figure walks, surfs the slopes and
+flies on a scarf that holds its energy, across endless dunes toward a mountain of light.
+Singing wakes the cloth creatures drifting over the sand, and awake they follow you, lift you
+and refill the scarf. Glyphs hover over the dunes, and each one lengthens the scarf. It is an
+original piece: it borrows an idea and an atmosphere, no art or code.
+
+```{python}
+#| echo: false
+events = [
+    (0, KeyPress(Key.RIGHT)),
+    (48, KeyPress(Key.UP)),  # take off
+    (72, KeyPress(Key.SPACE)),  # sing
+    (87, KeyRelease(Key.SPACE)),
+    (90, KeyRelease(Key.UP)),
+]
+show_video(example("pilgrim.py").Pilgrim(), frames=105, size=(1280, 760), fps=30, events=events, width=640)
+```
+
+The techniques: every dune is a noise ridge drawn as a
+[custom shape](tutorials/custom-shapes.qmd), at five parallax depths; the scarf and the
+cloth are verlet chains drawn as triangles; the sand, its glitter and the wind are
+[bulk numpy draws](tutorials/performance.qmd), the sun and the singing rings are
+[additive blends](tutorials/blending.qmd). The video holds the right arrow to walk, then the
+up arrow to fly, and sings once.
+
+**Controls.** Left and right arrows (or `a` and `d`) walk, up (or `w`) jumps, and holding it
+flies, using up the scarf's energy. `space` sings (hold it for a long call). `h` hides the
+title, `esc` quits. With the mouse, hold the left button to walk toward the cursor (above you:
+fly) and right-click to sing.
+
+Run it with `uv run python examples/pilgrim.py`. Source:
+[`examples/pilgrim.py`](https://github.com/slegroux/kiln/blob/main/examples/pilgrim.py).
+
+### Stress
+
+Another example, [`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py),
+drives every part of Kiln as hard as it goes and times each layer. It belongs with the
+numbers, in the [Performance tutorial](tutorials/performance.qmd#a-stress-scene).
+
+## Remixes
+
+Nine well-loved examples from openFrameworks, p5.js and Generative Design, read again
+through the kiln: fire, clay, glaze, glass and ash, with one shared palette and a
+pyrometric heat ramp. They have [their own page](remixes.qmd), with a picture of each.
+
+## openFrameworks ports
+
+Nine sketches that began as openFrameworks examples. Kiln takes oF's model and names as
+inspiration, not as a specification, so these are ports in spirit: where Kiln has a clearer
+way to do something, they use it. They keep the mouse and keyboard interaction of the
+originals. Each runs with `uv run python examples/0X_name.py`.
+
+### Graphics
 
 A port of [`graphicsExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/graphicsExample):
 circles, 200 random rectangles, transparency and a fan of lines. Press `s` to
@@ -52,7 +196,7 @@ toggle thick lines. Source: [`examples/01_graphics.py`](https://github.com/slegr
 show(example("01_graphics.py").GraphicsExample(), frames=30, size=SIZE)
 ```
 
-## Polygons
+### Polygons
 
 A port of [`polygonExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/polygonExample):
 winding rules, a star that follows the mouse, a spiral, a Catmull-Rom curve with
@@ -74,14 +218,13 @@ events = [
 show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=events)
 ```
 
-## Blending
+### Blending
 
 A port of [`blendingExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/blendingExample):
 a rainbow follows the mouse and mixes with the text behind it. Keys `1` to `5`
 pick alpha, add, multiply, subtract and screen. The original uses an image and a
-TrueType font. This port was written before Kiln had images, and Kiln has no
-TrueType text yet, so the rainbow is drawn from rectangles and the text is
-bitmap text. Here is the Screen mode. Source:
+TrueType font. This port predates Kiln's images and `TrueTypeFont`, so the rainbow is
+drawn from rectangles and the text is bitmap text. Here is the Screen mode. Source:
 [`examples/03_blending.py`](https://github.com/slegroux/kiln/blob/main/examples/03_blending.py).
 
 ```{python}
@@ -90,7 +233,7 @@ events = [(0, MouseMove(60, 120)), (1, KeyPress(ord("5")))]
 show(example("03_blending.py").BlendingExample(), frames=4, size=SIZE, events=events)
 ```
 
-## Noise field
+### Noise field
 
 A port of [`noiseField2dExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/math/noiseField2dExample):
 4096 particles of pollen blown by a 2D slice of a 3D noise field, leaving faint
@@ -102,7 +245,7 @@ trails. Click to reset, press any key for the debug view of the wind. Source:
 show_video(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZE, fps=30, width=640)
 ```
 
-## Image loader
+### Image loader
 
 Inspired by [`imageLoaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/input_output/imageLoaderExample)
 and [`imageSubsectionExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/imageSubsectionExample).
@@ -118,7 +261,7 @@ events = [(0, MouseMove(190, 330)), (1, KeyPress(ord("c")))]
 show(example("05_image_loader.py").ImageLoaderExample(), frames=40, size=SIZE, events=events)
 ```
 
-## Fbo trails
+### Fbo trails
 
 A port of [`fboTrailsExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/fboTrailsExample):
 two Fbos fade a little every frame and get a turning cube, the mouse and a sweeping
@@ -135,7 +278,7 @@ events = [(0, KeyPress(ord("2")))] + [
 show(example("06_fbo_trails.py").FboTrailsExample(), frames=300, size=(1030, 680), events=events)
 ```
 
-## Shader
+### Shader
 
 Inspired by [`shaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/shaderExample).
 oF's noise vertex shader (every point shaken by noise and pushed away from the mouse)
@@ -149,7 +292,7 @@ dark the picture is. Press `s` to turn the shader off. Source:
 show(example("07_shader.py").ShaderExample(), frames=30, size=SIZE, events=[(0, MouseMove(650, 300))])
 ```
 
-## Vbo
+### Vbo
 
 A port of [`vboExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/vboExample):
 a relief built from the plate's darkness, drawn 25 times, swaying and leaning (here with a key held, so it is the Vbo). Kiln
@@ -162,4 +305,26 @@ about 1 ms as a Vbo on an M-series Mac. Source:
 ```{python}
 #| echo: false
 show(example("08_vbo.py").VboExample(), frames=90, size=SIZE, events=[(0, KeyPress(ord("v")))])
+```
+
+### GUI
+
+Inspired by [`guiExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gui/guiExample):
+a panel of controls shapes a circle. The radius, colour and resolution (the circle's
+sides: three is a triangle) sliders, "filled" and "two circles" toggles, a button, two
+labels and a folder of rings are all `kiln.Gui` controls, and the panel draws itself on
+top of the sketch. A click off the panel moves the circle. Here the resolution is down to
+seven sides and a second circle is on. Source:
+[`examples/09_gui.py`](https://github.com/slegroux/kiln/blob/main/examples/09_gui.py).
+Learn more in the [GUI tutorial](tutorials/gui.qmd).
+
+```{python}
+#| echo: false
+# The resolution slider is the third row (y 132), the "two circles" toggle the fifth (y 188).
+events = [
+    (1, MousePress(x=26 + 240 * 0.05, y=132)), (2, MouseRelease()),
+    (3, MousePress(x=100, y=188)), (4, MouseRelease()),
+    (5, MouseMove(700, 700)),
+]
+show(example("09_gui.py").GuiExample(), frames=40, size=SIZE, events=events, with_gui=True)
 ```

@@ -77,7 +77,8 @@ Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
 
 - ``instrument``: ``slot + MAX_INSTR * gen``, so a stale event is recognised.
 - ``type``: ``EV_NOTE_ON`` (``a`` = freq, ``b`` = velocity) or ``EV_NOTE_OFF``
-  (``a`` = freq, 0 for every held note).
+  (``a`` = freq, 0 for every held note), or ``EV_CONTROL`` (``a`` = the control's
+  index in the param record, ``b`` = its new value; voices then glide to it).
 - ``at``: the sample (on the ``H_FRAMES`` clock) the event fires on. 0, or a
   time already past, fires at the start of the next buffer. A later time fires
   on exactly that sample: the kernel moves the event to the schedule and splits
@@ -161,7 +162,8 @@ clicks.
 Bus state rows (``BUS_W`` = 4), audio: ``[used, gen seen, glided pan]``.
 
 Limiter record (``LIM_W`` = 16): ceiling (dBFS), release and lookahead (seconds)
-are written by Python; the rest (``LIM_C`` on) is the audio thread's.
+and the master gain (dB, ``LIM_PRE``) are written by Python; the rest (``LIM_C`` on)
+is the audio thread's.
 
 The function table (``FN_SLOTS`` float64 slots, each the address of a compiled C
 function, exact in float64) is written by Python once, when ``_fntable`` is imported,
@@ -265,6 +267,7 @@ EVENT_CAP = 4096
 EVENT_W = 5
 EV_NOTE_ON = 1
 EV_NOTE_OFF = 2
+EV_CONTROL = 3  # a named control takes a value on its sample (a = its index, b = the value)
 AGE_STEP = 1e-4  # orders the notes started in one buffer (at most 4096 * 1e-4 < 0.5 sample)
 DEFAULT_POLYPHONY = 8
 # The sounding-voice budget (_kernel._budget): at most SOUNDING_PER_INSTRUMENT voices
@@ -351,6 +354,7 @@ LIM_W = 16
 LIM_CEILING = 0  # dBFS
 LIM_RELEASE = 1  # seconds
 LIM_LOOKAHEAD = 2  # seconds (also the latency it adds)
+LIM_PRE = 3  # pre-limiter gain, dB (master gain)
 LIM_C = 4  # glided ceiling, linear
 LIM_N = 5  # lookahead in samples + 1 (0: not started)
 LIM_T = 6  # samples processed
@@ -360,8 +364,10 @@ LIM_GAIN = 9  # release-smoothed gain
 LIM_REDUCTION = 10  # the lowest gain since Python last read it (metering)
 LIM_AVERAGE = 11  # the slow average gain the release returns to (program-dependent)
 LIM_OVER = 12  # samples the lookahead and hold window has needed reduction, in a row
+LIM_PRE_C = 13  # glided pre-limiter gain, linear (0: not started)
 LIM_LEN = 8192  # lookahead plus hold, up to 192 kHz
 LIM_MAX_S = 0.005
+PRE_GAIN_MAX_DB = 24.0  # the master gain's range, +/-
 LIMITER_CEILING_DB = -1.0
 LIMITER_RELEASE_S = 0.1
 LIMITER_LOOKAHEAD_S = 0.002

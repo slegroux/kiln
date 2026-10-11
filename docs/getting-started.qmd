@@ -205,13 +205,15 @@ show(draw)
 
 ## What's next
 
-You now have the lifecycle, a coordinate system, colour, fill and outline. The
+You now have the lifecycle, a coordinate system, colour, fill and outline (and, with
+`set_stroke_color`, [a second colour for the outline](tutorials/shapes.qmd#fill-and-stroke-together)). The
 [Tutorials](tutorials/index.qmd) go further:
 
 - [Shapes](tutorials/shapes.qmd), [color](tutorials/color.qmd),
   [transforms](tutorials/transforms.qmd) and [custom shapes](tutorials/custom-shapes.qmd)
   finish the 2D toolbox, and [blending and trails](tutorials/blending.qmd) and
-  [interaction](tutorials/interaction.qmd) bring it to life.
+  [interaction](tutorials/interaction.qmd) bring it to life, and a
+  [`kiln.Gui` slider](tutorials/gui.qmd) lets you tune a number while the sketch runs.
 - [Images](tutorials/images.qmd) and [pixels and screen](tutorials/pixels.qmd) load and edit
   pictures; [offscreen drawing](tutorials/offscreen.qmd) draws into an `Fbo` and reuses it
   as a texture.
@@ -219,6 +221,7 @@ You now have the lifecycle, a coordinate system, colour, fill and outline. The
   [GPGPU particles](tutorials/gpgpu.qmd) and [instancing](tutorials/instancing.qmd) put the
   GPU to work.
 
-The [Gallery](gallery.qmd) runs eight examples ported from or inspired by openFrameworks,
-and every function is listed in the [Reference](reference/index.qmd). If you know
-openFrameworks, [Coming from oF](of-to-kiln.qmd) maps its names to Kiln's.
+The [Gallery](gallery.qmd) runs the examples: a showcase of the whole API, two original
+scenes and eight ports of openFrameworks examples, and every function is listed in the
+[Reference](reference/index.qmd). If you know openFrameworks,
+[Coming from oF](of-to-kiln.qmd) maps its names to Kiln's.

@@ -1,6 +1,7 @@
-"""The ported examples render a few frames, with scripted input where they use it."""
+"""The examples render a few frames, with scripted input where they use it."""
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,7 +11,17 @@ import numpy as np
 import pytest
 
 import kiln
-from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease, render_frames
+from kiln.testing import (
+    Drop,
+    KeyPress,
+    KeyRelease,
+    MouseEnter,
+    MouseMove,
+    MousePress,
+    MouseRelease,
+    Scroll,
+    render_frames,
+)
 
 pytestmark = pytest.mark.gpu
 
@@ -196,7 +207,18 @@ def test_vbo_matches_mesh():
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "filename",
-    ["05_image_loader.py", "06_fbo_trails.py", "07_shader.py", "08_vbo.py", "14_drums.py"],
+    [
+        "05_image_loader.py",
+        "06_fbo_trails.py",
+        "07_shader.py",
+        "08_vbo.py",
+        "09_gui.py",
+        "showcase.py",
+        "stress.py",
+        "abyss.py",
+        "pilgrim.py",
+        "14_drums.py",
+    ],
 )
 def test_example_runs_120_frames_and_exits(filename):
     result = subprocess.run(
@@ -206,6 +228,23 @@ def test_example_runs_120_frames_and_exits(filename):
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
+    module = load("09_gui.py")
+    app = module.GuiExample()
+    # The panel's slider row spans x 26..266 at y 64..88 (Gui() at 16, 16, 260 wide).
+    events = [
+        (1, MousePress(x=26 + 120, y=76)),  # the middle: (10 + 300) / 2
+        (2, MouseRelease()),
+        (3, MousePress(x=700, y=500)),  # outside the panel: the sketch's
+        (4, MouseRelease()),
+    ]
+    pixels = render_frames(app, frames=6, size=SIZE, events=events)
+    assert not_blank(pixels)
+    assert app.radius.value == pytest.approx(155.0)
+    assert app.centre == (700, 500)
+    assert pixels[500, 700, :3].tolist() == list(module.EMBER)
 
 
 def test_logo_draws_the_ember():
@@ -274,3 +313,128 @@ def test_drums_example_plays_its_pattern_and_lights_the_picture():
     assert np.sqrt(np.mean(sound**2)) > 0.01
     assert max(pumps) > 0.8  # the sun pumped with the kick
     render(3.0)  # the cymbal rings for over 2 s
+
+
+def test_showcase_reacts_to_input():
+    module = load("showcase.py")
+    app = module.Showcase()
+    events = [
+        (0, MouseEnter()),
+        (1, Scroll(0, 6)),
+        (2, KeyPress(ord("b"))),
+        (3, MousePress(x=500, y=330)),  # the style panel: next style
+        (4, MouseMove(560, 360)),
+        (5, MouseRelease()),
+        (6, Drop(["/tmp/photo.png"])),
+        (7, KeyPress(ord("t"))),  # trails on: background auto off
+        (8, KeyPress(kiln.Key.TAB)),  # the control panel
+    ]
+    size = (module.W, module.H)
+    pixels = render_frames(app, frames=10, size=size, events=events)
+    assert app.gui.visible
+    assert not_blank(pixels)
+    assert app.depth == 10
+    assert app.bg_index == 1
+    assert app.style_index == 1
+    assert app.dropped == "photo.png"
+    assert app.in_window
+    # The frame stays opaque even after the DISABLED blend cell.
+    assert (pixels[..., 3] == 255).all()
+
+
+@pytest.mark.slow
+def test_the_showcase_panel_never_burns_into_its_trails(pinned_clock):
+    from kiln.gui.layer import GuiLayer
+
+    module = load("showcase.py")
+    events = [
+        (0, MouseMove(5, 5)),
+        (1, KeyPress(ord("t"))),  # trails on: the canvas keeps every frame
+        (3, KeyPress(kiln.Key.TAB)),  # the panel, over the trails
+        (10, KeyPress(kiln.Key.TAB)),  # and gone
+    ]
+
+    def frames(draw_panel):
+        shown = []
+        with mock.patch.object(GuiLayer, "draw", GuiLayer.draw if draw_panel else lambda _: None):
+            art = render_frames(
+                module.Showcase(),
+                frames=14,
+                size=(module.W, module.H),
+                events=events,
+                on_frame=shown.append,
+                with_gui=True,
+            )
+        return art, shown
+
+    (art, shown), (bare_art, bare) = frames(True), frames(False)
+    panel = (slice(40, 160), slice(module.W - 290, module.W))  # the panel and its shadow
+    assert np.abs(shown[6][panel].astype(int) - bare[6][panel]).max() > 50
+    for frame, frame_bare in zip(shown[10:], bare[10:], strict=True):
+        assert np.array_equal(frame[panel], frame_bare[panel])
+    assert np.array_equal(art[panel], bare_art[panel])
+
+
+def test_stress_layers_and_keys():
+    module = load("stress.py")
+    app = module.Supernova()
+    events = [
+        (1, KeyPress(ord("-"))),  # halve the galaxy
+        (2, KeyPress(ord("2"))),  # plexus off
+        (3, KeyPress(ord("]"))),  # more rose vertices
+        (4, MousePress(x=700, y=400)),
+    ]
+    pixels = render_frames(app, frames=6, size=(module.W, module.H), events=events)
+    assert not_blank(pixels)
+    assert app.n == 50_000 == len(app.pos)
+    assert not app.enabled["plexus"] and app.counts["plexus"] == 0
+    assert app.rose_points == 450
+    assert app.counts["galaxy"] == 50_000
+
+
+def test_stress_grows_from_the_floor():
+    module = load("stress.py")
+    app = module.Supernova()
+    # Seven halvings reach the 1,000 floor; growing from there must add exactly.
+    events = [(i, KeyPress(ord("-"))) for i in range(1, 8)] + [(8, KeyPress(ord("+")))]
+    render_frames(app, frames=10, size=(module.W, module.H), events=events)
+    assert app.n == 2_000 == len(app.pos) == len(app.vel)
+
+
+def test_showcase_hover_every_panel():
+    module = load("showcase.py")
+    app = module.Showcase()
+    events = [(0, MouseEnter())]
+    for i in range(16):
+        x, y = module.origin(i)
+        events.append((i + 1, MouseMove(x + module.PW * 0.7, y + module.PH * 0.4)))
+    pixels = render_frames(app, frames=18, size=(module.W, module.H), events=events)
+    assert not_blank(pixels)
+    assert app.hover == 15
+
+
+def test_showcase_names_every_public_api():
+    """Every name in kiln.__all__ appears in the showcase (run: through run_example)."""
+    import ast
+
+    import kiln
+
+    # Real uses only: names in code, not in strings, comments or docstrings.
+    tree = ast.parse((EXAMPLES / "showcase.py").read_text())
+    used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
+    # The showcase runs without the optional sound extra, which provides these names.
+    sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES}
+    missing = [name for name in kiln.__all__ if name != "run" and name not in used | sound]
+    assert missing == []
+
+
+def test_showcase_gpu_keys():
+    module = load("showcase.py")
+    app = module.Showcase()
+    events = [(1, KeyPress(ord("n"))), (2, KeyPress(ord("e"))), (3, KeyPress(ord("s")))]
+    pixels = render_frames(app, frames=6, size=(module.W, module.H), events=events)
+    assert not_blank(pixels)
+    assert (app.filter_index, app.wrap_index) == (1, 1)
+    assert app.shot == f"saved {module.SHOT.name}"
+    assert re.match(r"line 5\b", app.shader_error)  # Kiln's line number, not the compiler's words

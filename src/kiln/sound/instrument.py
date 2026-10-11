@@ -38,6 +38,7 @@ from kiln.sound._shared import (
     A_RESONANCE,
     A_SUB_LEVEL,
     A_SUSTAIN,
+    EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
     KIND_ANALOG,
@@ -321,15 +322,23 @@ class Instrument:
         Raises:
             ValueError: ``name`` is not a control of this instrument, or ``value`` is NaN.
         """
+        control, value = self._checked_control(name, value)
+        _shared.block[_shared.param(self._slot, control.index)] = value
+        _shared.publish()
+
+    def _checked_control(self, name: str, value) -> "tuple[_Control, float]":
+        """The control called ``name`` and ``value`` clamped to its range, as stored."""
         control = self._controls().get(name)
         if control is None:
             known = ", ".join(sorted(self._controls()))
             raise ValueError(f"{type(self).__name__} has no control {name!r}; it has {known}")
         value = control.number(value)
-        _shared.block[_shared.param(self._slot, control.index)] = min(
-            max(value, control.low), control.high
-        )
-        _shared.publish()
+        return control, min(max(value, control.low), control.high)
+
+    def _control_at(self, at: float, name: str, value: float) -> None:
+        """``control_change`` on sample ``at`` of the stream clock; 0 is the next buffer."""
+        control, value = self._checked_control(name, value)
+        self._push(EV_CONTROL, float(control.index), value, float(at))
 
     def __del__(self) -> None:
         slot = getattr(self, "_slot", None)

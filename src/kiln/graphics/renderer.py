@@ -296,6 +296,23 @@ frame-start clear (dropping the frame's earlier draws, which it would erase),
 unless draws into an Fbo are pending: then it is ordered too, so they survive.
 Since every segment renders in order after one upload, drawing into an Fbo
 and then drawing its texture to the screen in the same frame just works.
+
+Overlay (kiln.Gui)
+------------------
+
+The sketch's ``target`` is its canvas: with the automatic background off it
+keeps every frame, so nothing else may draw into it. The Gui panels draw on a
+second image of the same size, the presentation image (``_ScreenSlot``):
+``begin_overlay``, after ``end_frame``, copies the frame's ``pixel_size``
+corner into it (one blit), and the overlay's segments target it, in window
+points at the window's viewport, like the window. ``end_overlay`` renders
+them, and ``present`` then shows the presentation image for that frame. The
+image is made on the first overlay and kept across frames (dropped with the
+target on a resize, or by ``release_overlay`` when the last panel goes), so a
+sketch with no panel never makes it and never pays the copy. Reads
+(``read_pixels``, ``read_region``, so ``save_screen`` and ``grab_screen``)
+see the sketch's canvas, without panels; ``read_pixels(overlay=True)`` reads
+what was shown.
 """
 
 import re
@@ -1016,6 +1033,20 @@ _BLEND = {
 }
 
 
+class _ScreenSlot:
+    """The presentation image the overlay draws on (see "Overlay"); a pipeline owner.
+
+    Pipelines into it are keyed by its ``_key`` like an Fbo's, but draw in
+    window points at the window's viewport, as into the window's target.
+    """
+
+    __slots__ = ("_key", "image")
+
+    def __init__(self, image) -> None:
+        self._key = next_owner_key()
+        self.image = image
+
+
 _FULLSCREEN_VERT = """#version 330 core
 void main() {
     vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
@@ -1072,8 +1103,12 @@ class Renderer2D:
         pipelines: The PipelineCache every segment's pipeline comes from.
         textures: The TexturePool that Textures store their pixels in.
         vbos: The VboPool that Vbos keep their buffers in.
+        font_atlases: The glyph atlases every TrueTypeFont shares, by pixel
+            ratio (see ``truetype.py``).
         vbo_draws: This frame's Vbo draw records not rendered yet.
         draw_calls: Draws issued so far this frame (after the frame: in it).
+        overlay_shown: This frame's overlay was drawn, so ``present`` shows the
+            presentation image rather than ``target`` (see "Overlay").
     """
 
     def __init__(self, ctx, size: tuple[int, int], pixel_size: tuple[int, int]) -> None:
@@ -1107,6 +1142,11 @@ class Renderer2D:
         self.bound_texture = None
         self.draw_calls = 0
         self.target = None
+        # --- Overlay (kiln.Gui): the presentation image, made on the first overlay ---
+        self._screen = None
+        # The window segments' target key: None, or the presentation image in the overlay.
+        self._window_slot = None
+        self.overlay_shown = False
         self.size = None
         self.pixel_size = None
         self._oversized_frames = 0
@@ -1167,6 +1207,7 @@ class Renderer2D:
         self.pipelines = PipelineCache(ctx)
         self.textures = TexturePool(ctx, self.pipelines)
         self.vbos = VboPool(ctx, self.pipelines)
+        self.font_atlases = {}
         self.pipelines.register(SDF, self._build_sdf)
         self.pipelines.register(MESH, self._build_mesh)
         self.pipelines.register(TEX, self._build_tex)
@@ -1229,6 +1270,7 @@ class Renderer2D:
     def _new_target(self, size: tuple[int, int]) -> None:
         """Replaces the target with a ``size`` image, keeping the frame drawn so far."""
         old = self.target
+        self.release_overlay()  # the next overlay makes its image at the new size
         self.target = self.ctx.image(size, "rgba8unorm")
         if old is not None and not self._clear_pending:
             w, h = self.pixel_size
@@ -1257,8 +1299,9 @@ class Renderer2D:
         """Points every pipeline at the current size, without rebuilding any."""
         viewport = (0, 0, *self.pixel_size)
         ratio = self.pixel_size[0] / self.size[0]
+        screen = None if self._screen is None else self._screen._key
         for key, pipeline in self.pipelines.items():
-            if key[2] is not None:
+            if key[2] is not None and key[2] != screen:
                 continue  # an offscreen target keeps its own size
             pipeline.viewport = viewport
             uniforms = pipeline.uniforms or {}
@@ -1274,10 +1317,13 @@ class Renderer2D:
 
         Args:
             blend: The BlendMode.
-            target: None for the window's target, or an Fbo's TextureSlot.
+            target: None for the window's target, the presentation image's
+                ``_ScreenSlot``, or an Fbo's TextureSlot.
         """
         if target is None:
             image, viewport = self.target, (0, 0, *self.pixel_size)
+        elif target is self._screen:
+            image, viewport = target.image, (0, 0, *self.pixel_size)
         else:
             image, viewport = target.image, (0, 0, *target.size)
         return {"blend": _BLEND[blend], "framebuffer": [image], "viewport": viewport}
@@ -1288,7 +1334,7 @@ class Renderer2D:
         The window projects its size in points (pixels per point: the pixel
         ratio); an Fbo projects its own size in pixels, one pixel per unit.
         """
-        if target is None:
+        if target is None or target is self._screen:
             return self.size, self.pixel_size[0] / self.size[0]
         return target.size, 1.0
 
@@ -1565,7 +1611,7 @@ class Renderer2D:
         to clip space with y down, and z to 0 (Kiln draws in 2D).
         """
         (w, h), ratio = self._projection(target)
-        pixels = self.pixel_size if target is None else target.size
+        pixels = self.pixel_size if target is None or target is self._screen else target.size
         projection = (2.0 / w, 0.0, 0.0, 0.0, 0.0, -2.0 / h, 0.0, 0.0)
         projection += (0.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 1.0)
         return array("f", projection), array("f", pixels), array("f", (ratio,))
@@ -1802,6 +1848,8 @@ class Renderer2D:
         if target is not None:
             used.add(target)
             target = target._slot  # the Fbo's image owns the pipelines that draw into it
+        else:
+            target = self._window_slot  # None, or the presentation image in the overlay
         if shader is not None:
             used.add(shader)
             # The snapshot of its uniforms and textures (Materials, item 4).
@@ -1838,7 +1886,8 @@ class Renderer2D:
 
         Args:
             style: The style to restore, typically one saved by push_style. Its
-                ``_rgba`` must match its ``color`` (``set_style`` makes sure).
+                ``_rgba`` must match its ``color``, and its ``_stroke_rgba`` its
+                ``stroke_color`` (``set_style`` makes sure).
         """
         if style.blend_mode != self.style.blend_mode:
             self.open_batch = None
@@ -2034,6 +2083,70 @@ class Renderer2D:
         if self.segments:
             self.flush()
 
+    # --- Overlay (kiln.Gui) ---------------------------------------------------------
+
+    def begin_overlay(self) -> None:
+        """Starts drawing the overlay: on a copy of the frame, in window points, with a fresh style.
+
+        Call it after ``end_frame``. The frame drawn so far is rendered, and its
+        pixels copied into the presentation image (made on first use, then
+        kept), which the overlay's draws go to: the sketch's canvas, ``target``,
+        never holds a panel, so it keeps its art with the automatic background
+        off (see "Overlay"). Whatever the sketch left set (an Fbo begun, a
+        shader begun, a transform, a stroke colour, a blend mode) is put aside
+        until ``end_overlay``, so the overlay always draws in window points,
+        alpha blended, with the default style.
+        """
+        self.flush()  # the sketch's draws land in its canvas before the copy
+        screen = self._screen
+        if screen is None:
+            screen = self._screen = _ScreenSlot(self.ctx.image(self.target.size, "rgba8unorm"))
+        w, h = self.pixel_size
+        self.target.blit(screen.image, offset=(0, 0), size=(w, h), crop=(0, 0, w, h))
+        self._overlay_saved = (
+            self.current_target,
+            self.current_shader,
+            self.matrix,
+            self.matrix_stack,
+            self.style,
+        )
+        self.current_target = None
+        self._window_slot = screen
+        self.current_shader = None
+        self.matrix = IDENTITY
+        self.matrix_stack = []
+        self.restore_style(Style())
+        self.open_batch = None
+
+    def end_overlay(self) -> None:
+        """Ends ``begin_overlay``: renders the overlay, then brings back the sketch's state.
+
+        Until the next ``begin_frame``, ``present`` shows the presentation image.
+        """
+        try:
+            self._render_segments()
+        finally:
+            self._window_slot = None
+            target, shader, self.matrix, self.matrix_stack, style = self._overlay_saved
+            self.current_target = target
+            self.current_shader = shader
+            self.restore_style(style)
+            self.open_batch = None
+        self.overlay_shown = True
+
+    def release_overlay(self) -> None:
+        """Releases the presentation image and its pipelines (the last panel went, or a resize).
+
+        The next ``begin_overlay`` makes a new one.
+        """
+        screen = self._screen
+        if screen is None:
+            return
+        self._screen = None
+        self.overlay_shown = False
+        self.pipelines.release_owner(screen)
+        self.ctx.release(screen.image)
+
     # ---------------------------------------------------------------------------
 
     def begin_frame(self) -> None:
@@ -2047,6 +2160,7 @@ class Renderer2D:
         if self.target_stack:  # an Fbo begun in update (end_frame ends those left begun)
             self.target_stack.clear()
             self.current_target = None
+        self.overlay_shown = False
         self.textures.drain()
         self.vbos.drain()
         self.pipelines.drain()
@@ -2361,16 +2475,20 @@ class Renderer2D:
     # ---------------------------------------------------------------------------
 
     def present(self, framebuffer_size: tuple[int, int]) -> None:
-        """Blits the frame (the target's ``pixel_size`` corner) to the window's framebuffer.
+        """Blits the frame (the ``pixel_size`` corner) to the window's framebuffer.
+
+        The frame is the target, or the presentation image when this frame
+        drew an overlay (see "Overlay").
 
         Args:
             framebuffer_size: The window's framebuffer size in pixels.
         """
         framebuffer_size = tuple(framebuffer_size)
-        if framebuffer_size == self.pixel_size == self.target.size:
-            self.target.blit()
+        image = self._screen.image if self.overlay_shown else self.target
+        if framebuffer_size == self.pixel_size == image.size:
+            image.blit()
         else:
-            self.target.blit(
+            image.blit(
                 size=framebuffer_size,
                 crop=(0, 0, *self.pixel_size),
                 filter=framebuffer_size != self.pixel_size,
@@ -2378,6 +2496,8 @@ class Renderer2D:
 
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
         """Returns a rectangle of the current target drawn so far: the window, or the Fbo begun.
+
+        From the window it reads the sketch's canvas, without the Gui panels.
 
         Draws made so far are rendered first. The rectangle is in drawing
         units: window points, or the Fbo's pixels inside ``Fbo.begin``. It is
@@ -2419,12 +2539,17 @@ class Renderer2D:
             return unpremultiply_rgba8(pixels)  # as Fbo.read_to_pixels: straight alpha
         return pixels.copy()
 
-    def read_pixels(self) -> np.ndarray:
+    def read_pixels(self, overlay: bool = False) -> np.ndarray:
         """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.
+
+        Args:
+            overlay: Read the frame as shown, Gui panels included, when this
+                frame drew them. False reads the sketch's canvas, without them.
 
         Returns:
             An (h, w, 4) uint8 RGBA array of ``pixel_size``, top row first.
         """
         w, h = self.pixel_size
-        data = self.target.read(size=(w, h), offset=(0, 0))
+        image = self._screen.image if overlay and self.overlay_shown else self.target
+        data = image.read(size=(w, h), offset=(0, 0))
         return np.frombuffer(data, dtype=np.uint8).reshape(h, w, 4)[::-1].copy()
