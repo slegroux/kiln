@@ -501,6 +501,71 @@ class Rose(kiln.App):
 show(Rose(), size=(640, 460), pixel_ratio=2, with_gui=True)
 ```
 
+## Presets
+
+`gui.save(path)` writes every control's value to a JSON file, and `gui.load(path)` puts
+them back. The file is one object keyed by each control's `path`, so it reads well and
+you can edit it by hand. Values go through the same setter as a drag, so `load` clamps,
+converts, and calls your `on_change` listeners. A key with no control, or a value a
+control can't take, gives a warning and is skipped; anything the file leaves out keeps
+its value.
+
+```{python}
+import json
+import tempfile
+import warnings
+from pathlib import Path
+import kiln
+from kiln.testing import render_frames
+
+class Tuned(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.radius = self.gui.slider("radius", 70.0, 10.0, 120.0)
+        self.glow = self.gui.toggle("glow", True)
+        with self.gui.folder("Flow"):
+            self.speed = self.gui.slider("speed", 0.5, 0.0, 1.0)
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(390, 170, self.radius)
+
+app = Tuned()
+render_frames(app, frames=1, size=(480, 300))
+path = Path(tempfile.mkdtemp()) / "preset.json"
+
+app.radius.value = 100.0
+app.gui.save(path)
+print(path.read_text())
+
+app.radius.value, app.glow.value, app.speed.value = 20.0, False, 0.9
+print("changed:", app.radius, app.glow.value, app.speed)
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always")
+    path.write_text(json.dumps({"radius": 100, "Flow/speed": 7, "colour": "red"}))
+    app.gui.load(path)
+print("loaded: ", app.radius, app.glow.value, app.speed)
+print("warned: ", [str(w.message) for w in caught])
+```
+
+The glow stayed off because the file didn't mention it, the speed clamped to its top,
+and `colour` isn't a control, so it was skipped with a warning. Read-only rows (labels,
+graphs, meters) are not saved. A sketch can call `load` at the end of `setup`, so it starts
+the way you left it:
+
+```{python}
+path.write_text(json.dumps({"radius": 100.0, "glow": False, "Flow/speed": 0.9}))
+
+class Remembered(Tuned):
+    def setup(self):
+        super().setup()
+        self.gui.load(path)
+
+show(Remembered(), size=(480, 300), pixel_ratio=2, with_gui=True)
+```
+
 ## Coming next
 
 The panel will grow. Planned, not built yet, and with no dates: a colour picker,

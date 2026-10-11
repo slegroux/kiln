@@ -474,12 +474,13 @@ differences below.
 | oF | Kiln | Notes |
 |---|---|---|
 | `ofxPanel` | `kiln.Gui` | `Gui(title="Controls", x=16, y=16, width=260)`, made in `setup`. Draws itself after `draw`: there is no `gui.draw()`. |
-| `ofxPanel::setup` | `kiln.Gui` | The constructor sets the panel up. ofxPanel's settings file and its save and load buttons don't exist yet. |
+| `ofxPanel::setup` | `kiln.Gui` | The constructor sets the panel up. ofxPanel's save and load buttons don't exist; see `Gui.save` and `Gui.load`. |
 | `ofxPanel::add(ofxFloatSlider)`, `ofxPanel::add(ofxIntSlider)` | `kiln.Gui.slider` | `slider(name, value, min, max, *, format=None)` adds the row and returns its `Parameter`; all-int arguments make an int slider. `format` is a `str.format` pattern such as `'{:.2f}'` for the shown value. |
 | `ofxToggle` | `kiln.Gui.toggle` | `toggle(name, value=False, *, tip=None)` returns a bool `Parameter` (`if toggle:` reads it). A pill switch whose knob eases across. |
 | `ofxButton` | `kiln.Gui.button` | `button(name, on_click, *, tip=None)`; `on_click()` runs once, on release inside the button (ofxButton sets a bool you poll or listens to). Returns nothing. |
 | `ofxLabel` | `kiln.Gui.label` | `label(name, value="", *, tip=None)` returns a text `Parameter`; set its `value` (any value, shown as text) from the sketch, every frame if you like. |
 | `ofxGuiGroup` | `kiln.Gui.folder` | `with gui.folder(name, collapsed=False, *, tip=None):` groups the controls made inside it under a caption that folds them, and folders nest. |
+| `ofxPanel::saveToFile`, `ofxPanel::loadFromFile` | `kiln.Gui.save`, `kiln.Gui.load` | `save(path)` / `load(path)`. JSON instead of XML: one object of `Parameter.path` to value. `load` converts and clamps through the Parameter's setter (so `on_change` runs), skips an unknown key with a warning, and keeps the value of any control the file leaves out. Labels, graphs and meters are not saved. |
 | `ofxPanel` (several panels) | `kiln.Gui` | Make as many as you like; each takes the clicks and the hover where it is on top, and a click raises it. |
 | `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
 | `ofxPanel::getHeight` | `kiln.Gui.height` | Read only, in points. |
@@ -953,6 +954,10 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   every button forgives a slip.
 - **Folders are a `with` block**, not a nested `ofxGuiGroup` object you add controls to.
   *Why:* the code reads like the panel, and a folder can't be forgotten open.
+- **Presets are JSON keyed by name, not XML.** `gui.save(path)` / `gui.load(path)` write and read
+  `{"Flow/speed": 0.4}`, one entry per control. A key with no control warns and is skipped, and a
+  control the file lacks keeps its value, so presets survive a panel that grew. *Why:* JSON reads
+  and diffs well, and the key is a name, not a position.
 - **Cursors and tooltips.** Over a control the cursor is a pointing hand (clickable) or a
   horizontal-resize arrow (slider); it changes only when the pointer enters or leaves a
   control, so a cursor your sketch sets is left alone. `tip="..."` on any control shows a

@@ -1,7 +1,10 @@
 """Gui: a control panel that Kiln draws on top of the sketch and feeds with input first."""
 
+import json
+import warnings
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
 from kiln import _state
 from kiln.events import Key, MouseButton
@@ -288,6 +291,58 @@ class Gui:
             yield
         finally:
             self._folders.pop()
+
+    def save(self, path: str | Path) -> None:
+        """Writes every control's value to a JSON file, keyed by path. Kiln-specific.
+
+        Equivalent to ofxPanel::saveToFile, which writes XML. The file is one
+        object, ``{"radius": 80.0, "Flow/speed": 0.4}``: each control's
+        ``Parameter.path`` and its value in a form JSON holds (a colour, a pair
+        and a choice have theirs). Read-only rows (labels, graphs, meters) are
+        not saved.
+
+        Args:
+            path: The file to write, replacing it if it exists.
+        """
+        data = {key: param._to_json() for key, param in self._saved()}
+        Path(path).write_text(json.dumps(data, indent=2) + "\n")
+
+    def load(self, path: str | Path) -> None:
+        """Sets the controls from a file ``save`` wrote. Kiln-specific.
+
+        Equivalent to ofxPanel::loadFromFile, which reads XML. Each value goes
+        through its Parameter's setter, so it is converted and clamped to the
+        Parameter's range, and ``on_change`` listeners run. A control missing
+        from the file keeps its value. A key with no control here, or a value
+        its control cannot take, gives a warning and is skipped; the rest load.
+
+        Args:
+            path: The file to read.
+
+        Raises:
+            FileNotFoundError: There is no such file.
+            ValueError: The file is not a JSON object.
+        """
+        data = json.loads(Path(path).read_text())
+        if not isinstance(data, dict):
+            raise ValueError(f"{str(path)!r} is not a Gui preset: expected a JSON object")
+        saved = dict(self._saved())
+        for key, value in data.items():
+            param = saved.get(key)
+            if param is None:
+                warnings.warn(f"Gui {self.title!r}: no control {key!r}, skipped", stacklevel=2)
+                continue
+            try:
+                param._from_json(value)
+            except (TypeError, ValueError) as error:
+                warnings.warn(f"Gui {self.title!r}: {key!r}: {error}, skipped", stacklevel=2)
+
+    def _saved(self) -> Iterator[tuple[str, Parameter]]:
+        """The (path, Parameter) of every control a preset holds: not the read-only rows."""
+        for row in self._rows:
+            if row.saved:
+                for param in row.parameters():
+                    yield param.path, param
 
     def _add(self, widget: Widget, push: bool = False) -> None:
         """Appends a row, inside the folder being built if there is one.

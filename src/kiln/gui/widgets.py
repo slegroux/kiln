@@ -9,7 +9,13 @@ two: ``draw_shapes`` and ``draw_text``.
 import math
 
 from kiln import _state
-from kiln.graphics import draw_circle, draw_line, draw_rect_rounded, set_color, set_line_width
+from kiln.graphics import (
+    draw_circle,
+    draw_line,
+    draw_rect_rounded,
+    set_color,
+    set_line_width,
+)
 from kiln.gui import theme
 from kiln.gui.parameter import Parameter
 
@@ -115,6 +121,7 @@ class Widget:
 
     height = theme.ROW
     cursor: str | None = None
+    saved = True  # whether presets hold its Parameters; False for a read-only row
 
     def __init__(self, tip: str | None = None) -> None:
         self.tip = tip or None
@@ -365,8 +372,8 @@ class Toggle(Widget):
 
     A press flips the Parameter (a bool). The knob travels over
     ``theme.TOGGLE_FADE``, timed by the frame clock, and the pill fills with the
-    accent as it goes. A toggle that was not drawn last frame (its folder or
-    panel folded, or hidden) shows its state at once rather than easing from a
+    accent as it goes. A toggle that was not drawn last frame (its first draw, or its
+    folder or panel folded or hidden) shows its state at once rather than easing from a
     stale one.
     """
 
@@ -384,7 +391,7 @@ class Toggle(Widget):
     def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
         self.hover = ease(self.hover, 1.0 if hot else 0.0)
         frame, target = _state.frame_num, float(self.param.value)
-        if self._drawn is not None and frame - self._drawn > 1:
+        if self._drawn is None or frame - self._drawn > 1:
             self.knob = target
         self._drawn = frame
         self.knob = k = ease(self.knob, target, theme.TOGGLE_FADE)
@@ -462,6 +469,7 @@ class Label(Widget):
     """
 
     height = theme.LABEL_ROW
+    saved = False
 
     def __init__(self, param: Parameter, tip: str | None = None) -> None:
         super().__init__(tip)
