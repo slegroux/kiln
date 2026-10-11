@@ -6,7 +6,10 @@ window, time and input functions. This is Kiln's own feature map rather than
 a port: when a feature lands, it gets a place here too, and the grid makes
 room for it. Panels 13 to 16 are the GPU objects: images and textures, an Fbo,
 a Shader material, and a Mesh against a Vbo. Then come TrueType text and a
-kiln.Gui of its own, pinned inside its panel.
+kiln.Gui of its own, pinned inside its panel. The Rose Gui is pinned: it snaps
+back if its header is dragged, and Tab never hides it (a Tab mid-drag ends the
+drag). In a window too small for it to fit beside the rose it starts folded, and
+its chevron unfolds it.
 
 Mouse   hover a panel to steer it, click for ripples, drag to paint,
         scroll to grow the tree, click the style panel to change style,
@@ -111,7 +114,13 @@ PARAGRAPH = (
 )
 WAVE_TEXT = "text on a path, one glyph at a time"
 INKS = {"ember": EMBER, "teal": TEAL, "gold": GOLD}
-ROSE = (250, 112)  # the rose's centre in the GUI panel; its kiln.Gui sits left of it
+TUNER = (8, 30)  # the rose's kiln.Gui, from the GUI panel's corner; the rose goes beside it
+ROSE_R = 54  # the rose's radius at rest, when there is room for it
+ROSE_MIN = 36  # the least radius the rose keeps beside the unfolded Gui, or the Gui folds
+# The GUI panel's two lines of text (bitmap baselines), and how far their ink rises above.
+READOUT_Y, CAPTION_Y, TEXT_TOP = 222, 244, 14
+# Tab with any of these held is not the library's Tab (kiln.Gui ignores it too).
+TAB_MODIFIERS = Key.SHIFT | Key.CONTROL | Key.ALT | Key.SUPER
 
 # Every form set_color takes, plus set_hex_color, as (label, setter).
 COLOR_FORMS = [
@@ -164,6 +173,11 @@ def origin(i):
     return GAP + (i % COLS) * (PW + GAP), HEADER + GAP + (i // COLS) * (PH + GAP)
 
 
+def slot(name):
+    """The grid index of the panel the Showcase method ``name`` draws: ``origin(slot(...))``."""
+    return [method for _, method in PANELS].index(name)
+
+
 def panel_at(x, y):
     """The panel under canvas point (x, y), or None."""
     for i in range(len(PANELS)):
@@ -171,6 +185,23 @@ def panel_at(x, y):
         if px <= x < px + PW and py <= y < py + PH:
             return i
     return None
+
+
+def rose_room(w, h):
+    """The rose's centre and radius in the GUI panel, beside a w x h Gui (canvas units) at TUNER.
+
+    The rose goes right of the Gui or under it, wherever it can be bigger, and keeps
+    clear of the panel's text: of the readout line too, unless the Gui reaches past it.
+    """
+    gx, gy = TUNER
+    floor = (READOUT_Y if gy + h <= READOUT_Y - TEXT_TOP else CAPTION_Y) - TEXT_TOP
+    best = None
+    for x0, y0 in ((gx + w + 8, gy), (8, gy + h + 8)):  # right of the Gui, then under it
+        x1, y1 = PW - 8, floor
+        r = min(ROSE_R, (x1 - x0) / 2, (y1 - y0) / 2)
+        if best is None or r > best[2]:
+            best = ((x0 + x1) / 2, (y0 + y1) / 2, r)
+    return best
 
 
 def text(s, x, y, color=DIM):
@@ -257,7 +288,9 @@ class Showcase(kiln.App):
         self.spin: kiln.Parameter = self.tuner.slider("spin", 0.6, -2.0, 2.0)
         self.ink: kiln.Parameter = self.tuner.choice("ink", list(INKS))
         self.tuner.button("burst", self.burst_rose, tip="a ripple from the rose")
-        self.pin_tuner()
+        self.tuner_height = self.tuner.height  # unfolded, in points
+        self.tuner_fits = None  # whether the unfolded Gui fits beside the rose, at this scale
+        self.pin_tuner()  # sets self.rose (its centre and radius in the panel) and self.readout
 
     def setup_gpu_objects(self):
         """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
@@ -329,7 +362,6 @@ class Showcase(kiln.App):
                 self.hist *= 0.5
 
         self.refit()
-        self.pin_tuner()
         self.update_fbo()
         if not self.paused:
             self.rose_angle += dt * self.spin.value
@@ -345,9 +377,10 @@ class Showcase(kiln.App):
 
     def update_fbo(self):
         """Fades the Fbo a little, then draws a comet and a dot at the mouse into it."""
-        px, py = origin(13)
+        fbo = slot("p_fbo")
+        px, py = origin(fbo)
         mx, my = self.cx - px - 10, self.cy - py - 36
-        inside = self.hover == 13 and 0 <= mx < FBO_SIZE[0] and 0 <= my < FBO_SIZE[1]
+        inside = self.hover == fbo and 0 <= mx < FBO_SIZE[0] and 0 <= my < FBO_SIZE[1]
         with self.fbo:
             kiln.fill()
             kiln.set_color(0, 0, 0, 22)
@@ -397,23 +430,43 @@ class Showcase(kiln.App):
     # --- frame furniture ---------------------------------------------------
 
     def refit(self):
-        """Fits the canvas to the window and re-reads the mouse through it."""
+        """Fits the canvas to the window, re-reads the mouse through it, re-pins the rose's Gui."""
         w, h = kiln.get_window_size()
         s = min(w / W, h / H)
         self.canvas = (s, (w - W * s) / 2, (h - H * s) / 2)
         self.cx, self.cy = self.to_canvas(self.mouse_x, self.mouse_y)
         self.hover = panel_at(self.cx, self.cy) if self.in_window else None
+        self.pin_tuner()
 
     def pin_tuner(self):
-        """Puts the rose's Gui in the GUI panel: a Gui is placed in window points, not canvas."""
+        """Puts the rose's Gui in the GUI panel, and lays the rose out beside it.
+
+        A Gui is placed and sized in window points, not canvas units: when the window
+        shrinks, the canvas does and the Gui does not, so it takes more of its panel.
+        Once the unfolded Gui would leave the rose too little room (or reach the
+        caption), it folds to its header, and it unfolds when the window grows back.
+        """
         s, ox, oy = self.canvas
-        px, py = origin(17)
-        self.tuner.x, self.tuner.y = ox + (px + 8) * s, oy + (py + 30) * s
+        px, py = origin(slot("p_gui"))
+        self.tuner.x, self.tuner.y = ox + (px + TUNER[0]) * s, oy + (py + TUNER[1]) * s
+        w, h = self.tuner.width / s, self.tuner_height / s  # unfolded, in canvas units
+        fits = (
+            TUNER[0] + w <= PW - TUNER[0]
+            and TUNER[1] + h <= CAPTION_Y - TEXT_TOP
+            and rose_room(w, h)[2] >= ROSE_MIN
+        )
+        if fits != self.tuner_fits:  # only as the scale crosses over: the chevron still works
+            self.tuner_fits = fits
+            self.tuner.collapsed = not fits
+        h = self.tuner.height / s  # as it is now, folded or not
+        self.readout = TUNER[1] + h <= READOUT_Y - TEXT_TOP
+        self.rose = rose_room(w, h)
 
     def burst_rose(self):
         self.burst = 1.0
-        px, py = origin(17)
-        self.ripples.append([px + ROSE[0], py + ROSE[1], 0.0, INKS[self.ink.value]])
+        px, py = origin(slot("p_gui"))
+        cx, cy, _ = self.rose
+        self.ripples.append([px + cx, py + cy, 0.0, INKS[self.ink.value]])
 
     def to_canvas(self, x, y):
         s, ox, oy = self.canvas
@@ -1191,7 +1244,7 @@ class Showcase(kiln.App):
         kiln.set_color(*INK)
         WORD.draw_string("Kiln", x, y)
         text("ink box", 14, 118, TEAL)
-        text("baseline", 80, 118, EMBER)
+        text("baseline", 90, 118, EMBER)
 
         # The three bundled weights, at three sizes.
         for j, (name, font) in enumerate(FACES):
@@ -1208,8 +1261,11 @@ class Showcase(kiln.App):
                 lines.append(word)
             else:
                 lines[-1] = trial
-        if len(lines) > 4:
-            lines = [*lines[:3], lines[3] + "…"]
+        if len(lines) > 4:  # four lines at most: trim the last until it fits with its "…"
+            last = lines[3]
+            while last and BODY.string_width(last + "…") > self.wrap:
+                last = last.rsplit(" ", 1)[0] if " " in last else last[:-1]
+            lines = [*lines[:3], last + "…"]
         kiln.set_color(*DIM, 120)
         kiln.draw_line(12 + self.wrap, 126, 12 + self.wrap, 186)
         kiln.set_color(*INK)
@@ -1235,11 +1291,11 @@ class Showcase(kiln.App):
 
     def p_gui(self, mx, my, hover):
         # The panel's own Gui (self.tuner, drawn by Kiln on top) tunes this rose.
-        cx, cy = ROSE
+        cx, cy, rest = self.rose
         n = int(self.petals)
         ink = INKS[self.ink.value]
         reach = kiln.dist(cx, cy, mx, my) if hover else 200
-        r = kiln.map(reach, 0, 120, 54, 40, clamp=True) * (1 + 0.35 * self.burst)
+        r = kiln.map(reach, 0, 120, rest, 0.75 * rest, clamp=True) * (1 + 0.35 * self.burst)
         a = np.linspace(0.0, math.tau, 180, endpoint=False)
         rr = r * (0.55 + 0.45 * np.cos(n * (a - self.rose_angle)))
         pts = np.column_stack([cx + rr * np.cos(a), cy + rr * np.sin(a)])
@@ -1256,12 +1312,24 @@ class Showcase(kiln.App):
         kiln.fill()
         kiln.set_color(*INK)
         kiln.draw_circle(cx, cy, 4 + 3 * self.burst)
-        text(f"petals {n}  spin {self.spin.value:+.1f}  {self.ink.value}", 12, 222, INK)
-        text("a kiln.Gui pinned to its panel", 12, 244)
+        if self.readout:
+            text(f"petals {n}  spin {self.spin.value:+.1f}  {self.ink.value}", 12, READOUT_Y, INK)
+        caption = (
+            "a kiln.Gui pinned to its panel"
+            if self.tuner_fits
+            else "folded to fit; its chevron opens it"
+        )
+        text(caption, 12, CAPTION_Y)
 
     def key_pressed_event(self, event: kiln.KeyEvent):
         self.last_key = event
         self.mods = event.modifiers
+        if event.key == Key.TAB and not event.modifiers & TAB_MODIFIERS:
+            # Tab alone has just hidden or shown every Gui; the rose's stays, the
+            # control panel flips. Shift-Tab and the like are not the library's Tab.
+            self.controls_shown = not self.controls_shown
+            self.gui.visible = self.controls_shown
+            self.tuner.visible = True
         super().key_pressed_event(event)  # then key_pressed(event.key)
 
     def key_pressed(self, key):
@@ -1294,12 +1362,6 @@ class Showcase(kiln.App):
             self.wrap_index = (self.wrap_index + 1) % len(WRAPS)
         elif key == ord("s"):
             self.save_shot = True
-        elif key == Key.TAB:
-            # Tab alone has just hidden or shown every Gui; the rose's stays, the
-            # control panel flips.
-            self.controls_shown = not self.controls_shown
-            self.gui.visible = self.controls_shown
-            self.tuner.visible = True
 
     def key_released(self, key):
         self.last_released = key
@@ -1315,7 +1377,7 @@ class Showcase(kiln.App):
         self.last_button = MouseButton(button).name
         cx, cy = self.to_canvas(x, y)
         self.ripples.append([cx, cy, 0.0, EMBER])
-        if panel_at(cx, cy) == 5:
+        if panel_at(cx, cy) == slot("p_style"):
             self.style_index = (self.style_index + 1) % len(self.styles)
 
     def mouse_dragged(self, x, y, button):

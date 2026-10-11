@@ -259,7 +259,7 @@ def test_logo_draws_the_ember():
 def test_showcase_reacts_to_input():
     module = load("showcase.py")
     app = module.Showcase()
-    sx, sy = module.origin(5)  # the style panel
+    sx, sy = module.origin(module.slot("p_style"))
     events = [
         (0, MouseEnter()),
         (1, Scroll(0, 6)),
@@ -270,11 +270,23 @@ def test_showcase_reacts_to_input():
         (6, Drop(["/tmp/photo.png"])),
         (7, KeyPress(ord("t"))),  # trails on: background auto off
         (8, KeyPress(kiln.Key.TAB)),  # the control panel
+        (9, KeyRelease(kiln.Key.TAB)),
+        (10, KeyPress(kiln.Key.LEFT_SHIFT)),  # Shift-Tab is not Tab, to kiln.Gui or the showcase
+        (11, KeyPress(kiln.Key.TAB)),
+        (12, KeyRelease(kiln.Key.TAB)),
+        (13, KeyRelease(kiln.Key.LEFT_SHIFT)),
+        (14, KeyPress(kiln.Key.TAB)),  # Tab again: the control panel goes, the rose's Gui stays
     ]
     size = (module.W, module.H)
-    pixels = render_frames(app, frames=10, size=size, events=events)
-    assert app.gui.visible
-    assert app.tuner.visible  # Tab flips the control panel; the GUI panel's own Gui stays
+    shown = []  # (control panel, rose's Gui) visible, after each frame
+
+    def seen(_):
+        shown.append((app.gui.visible, app.tuner.visible))
+
+    pixels = render_frames(app, frames=16, size=size, events=events, on_frame=seen)
+    assert shown[8] == (True, True)  # Tab flips the control panel; the GUI panel's own Gui stays
+    assert shown[13] == (True, True)  # Shift-Tab changed nothing
+    assert not app.gui.visible and app.tuner.visible
     assert not_blank(pixels)
     assert app.depth == 10
     assert app.bg_index == 1
@@ -366,11 +378,11 @@ def test_showcase_text_and_gui_panels():
 
     module = load("showcase.py")
     app = module.Showcase()
-    tx, ty = module.origin(16)
-    gx, gy = module.origin(17)
-    # The rose's Gui sits at (8, 30) in its panel; its rows start under the header.
-    left = gx + 8 + theme.PAD
-    first = gy + 30 + theme.HEADER + theme.PAD
+    tx, ty = module.origin(module.slot("p_text"))
+    gx, gy = module.origin(module.slot("p_gui"))
+    # The rose's Gui sits at TUNER in its panel; its rows start under the header.
+    left = gx + module.TUNER[0] + theme.PAD
+    first = gy + module.TUNER[1] + theme.HEADER + theme.PAD
     petals = first + theme.ROW / 2
     burst = first + 3 * (theme.ROW + theme.GAP) + theme.BUTTON / 2
     events = [
@@ -390,8 +402,36 @@ def test_showcase_text_and_gui_panels():
     assert app.petals.value == 12
     assert app.burst > 0.5
     assert app.last_button is None  # the Gui kept its clicks: no ripple from mouse_pressed
-    assert app.hover == 17
-    assert (app.tuner.x, app.tuner.y) == (gx + 8, gy + 30)
+    assert app.hover == module.slot("p_gui")
+    assert (app.tuner.x, app.tuner.y) == (gx + module.TUNER[0], gy + module.TUNER[1])
+
+
+@pytest.mark.parametrize("size", [(1598, 1128), (1470, 900), (1200, 847)])
+def test_the_rose_gui_stays_in_its_panel_at_any_window_size(size):
+    """A Gui keeps its size in points as the canvas scales down: it never covers the rose."""
+    module = load("showcase.py")
+    app = module.Showcase()
+    render_frames(app, frames=3, size=size, with_gui=True)
+    s, ox, oy = app.canvas
+    px, py = module.origin(module.slot("p_gui"))
+
+    def window(x, y):  # a point in the GUI panel, in window points
+        return ox + (px + x) * s, oy + (py + y) * s
+
+    left, top = window(0, 0)
+    right, bottom = window(module.PW, module.PH)
+    caption = window(0, module.CAPTION_Y - module.TEXT_TOP)[1]
+    gui = app.tuner
+    assert left <= gui.x and gui.x + gui.width <= right
+    assert top <= gui.y and gui.y + gui.height <= min(bottom, caption)
+    cx, cy, r = app.rose
+    (x0, y0), (x1, y1) = window(cx - r, cy - r), window(cx + r, cy + r)
+    assert left <= x0 and x1 <= right and top <= y0 and y1 <= caption
+    apart = x0 >= gui.x + gui.width or y0 >= gui.y + gui.height
+    assert apart, "the rose's Gui covers the rose"
+    assert r >= module.ROSE_MIN
+    # Unfolded when there is room, as at the design size; folded to its header when not.
+    assert gui.collapsed == (size != (module.W, module.H))
 
 
 def test_showcase_names_every_public_api():

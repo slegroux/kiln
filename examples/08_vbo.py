@@ -9,7 +9,9 @@ grid of it, turning. Hold a key and the same mesh is drawn as an ofVboMesh inste
 lives on the GPU, so the frame rate climbs. This one is the same thing. The jar's
 darkness is the height of a relief (its cobalt painting stands up from the white glaze,
 and the grey backdrop stays flat), the mesh carries its picture coordinates and normals,
-and a grid of 5 x 5 copies sways and tilts.
+and a grid of 5 x 5 copies sways and tilts. The flat backdrop is the picture's neutral
+grey studio backdrop: a pixel whose channels differ by NEUTRAL_CHROMA or less. A picture
+with almost no colour (a greyscale one) would be all backdrop, so it keeps its relief.
 
 Hold any key to draw the Vbo (the mesh already on the GPU) instead of the Mesh (sent to
 the GPU again at every draw); look at the frame rate in the corner. The picture is a
@@ -41,6 +43,7 @@ ZOOM = 0.3  # image pixels to window points
 GRID = 5  # GRID x GRID copies
 HUD_Y, HUD_LINES = 20, 4  # the text block's first baseline, and its number of lines
 PITCH = math.radians(58)  # how far the grid leans back
+NEUTRAL_CHROMA = 4  # a colour whose channels span this much or less (of 255) is grey
 
 VERTEX = """
 in vec4 position;                           // x, y in image pixels from the centre; z is height
@@ -89,7 +92,9 @@ def relief_mesh(jar):
     """Builds the jar's relief: a grid of vertices, higher where the jar is darker."""
     pixels = jar.get_pixels()[..., :3].astype(float)
     dark = 1 - pixels @ [0.299, 0.587, 0.114] / 255
-    dark[np.ptp(pixels, axis=-1) <= 4] = 0  # the backdrop is pure grey: it stays flat
+    chroma = np.ptp(pixels, axis=-1)
+    if np.percentile(chroma, 95) > NEUTRAL_CHROMA:  # unless nearly all the picture is grey,
+        dark[chroma <= NEUTRAL_CHROMA] = 0  # the backdrop (pure grey) stays flat
     # Blurred, so the relief is smooth: the picture itself carries the fine lines.
     blurred = np.asarray(
         PilImage.fromarray((dark * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(6))

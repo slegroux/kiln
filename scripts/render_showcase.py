@@ -28,7 +28,7 @@ sys.path[:0] = [str(ROOT / "docs"), str(ROOT / "examples")]
 
 import showcase  # noqa: E402
 from _render import STILL_FPS, pinned_clock  # noqa: E402
-from _showcase import crop_name, used_panels  # noqa: E402
+from _showcase import crop_name, number, used_panels  # noqa: E402
 
 import kiln  # noqa: E402
 from kiln.gui import theme  # noqa: E402
@@ -50,7 +50,7 @@ CROP_QUALITY = 75
 
 def script() -> tuple[list, int]:
     """The scripted input as (frame, event) pairs, and how many frames to render."""
-    style_x, style_y = (c + 60 for c in showcase.origin(5))
+    style_x, style_y = (c + 60 for c in showcase.origin(showcase.slot("p_style")))
     events = [
         (0, MouseEnter()),
         (1, MouseMove(style_x, style_y)),
@@ -60,13 +60,13 @@ def script() -> tuple[list, int]:
         (9, KeyRelease(ord("x"))),
         (10, Scroll(0, -6)),
     ]
-    text_x, text_y = showcase.origin(16)
+    text_x, text_y = showcase.origin(showcase.slot("p_text"))
     for i in range(8):  # across the text panel, right to left: its column narrows to 229
         events.append((11 + i, MouseMove(text_x + 290 - 7 * i, text_y + 120)))
-    # The GUI panel's Gui sits at (8, 30) in it; its first two rows are petals and spin.
-    gui_x, gui_y = showcase.origin(17)
-    left = gui_x + 8 + theme.PAD
-    rows = gui_y + 30 + theme.HEADER + theme.PAD + theme.ROW / 2
+    # The GUI panel's Gui sits at TUNER in it; its first two rows are petals and spin.
+    gui_x, gui_y = showcase.origin(showcase.slot("p_gui"))
+    left = gui_x + showcase.TUNER[0] + theme.PAD
+    rows = gui_y + showcase.TUNER[1] + theme.HEADER + theme.PAD + theme.ROW / 2
     for k, (start, end) in enumerate(((20, 90), (60, 130))):  # petals to 8, spin to +1.33
         y, f = rows + k * (theme.ROW + theme.GAP), 20 + 8 * k
         events += [
@@ -80,7 +80,7 @@ def script() -> tuple[list, int]:
         t = i / 59
         events.append((38 + i, MouseMove(100 + 800 * t, 700 + 120 * math.sin(6 * t))))
     events.append((98, MouseRelease()))
-    fbo_x, fbo_y = showcase.origin(13)
+    fbo_x, fbo_y = showcase.origin(showcase.slot("p_fbo"))
     for i in range(70):  # circling over the Fbo panel steers its trail
         angle = 0.9 * math.tau * i / 70
         events.append(
@@ -114,11 +114,11 @@ def main() -> None:
         old.unlink()
     scale = image.width / showcase.W  # the render's pixel ratio
     size = (CROP_WIDTH, round(CROP_WIDTH * showcase.PH / showcase.PW))
-    for n in used_panels():
-        x, y = showcase.origin(n - 1)
+    for name in used_panels():
+        x, y = showcase.origin(showcase.slot(name))
         box = [round(v * scale) for v in (x, y, x + showcase.PW, y + showcase.PH)]
         crop = image.crop(box).resize(size, Image.Resampling.LANCZOS)
-        path = OUT.parent / crop_name(n)
+        path = OUT.parent / crop_name(number(name))
         crop.save(path, quality=CROP_QUALITY, optimize=True)
         kb = path.stat().st_size / 1024
         print(f"{path.relative_to(ROOT)}: {crop.width}x{crop.height}, {kb:.0f} KB")

@@ -260,8 +260,9 @@ The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 ## Licence
 
 Kiln is licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) for
-third-party material (the examples ported from openFrameworks stay MIT, and the bundled
-font and images are public domain).
+third-party material: the examples ported from openFrameworks stay MIT, the bundled Inter
+font is under the SIL Open Font License 1.1, the bitmap font is public domain, and the
+sample image is dedicated to the public domain (CC0).
 
 The Kiln name and logo, and the [Sisyphe](https://slegroux.github.io/sisyphe/) name and
 logo, are trademarks of Sisyphe LLC and are not covered by the code licence.

@@ -11,8 +11,10 @@ does the same to a picture: a Ming porcelain jar painted with a dragon in cobalt
 (public domain, see NOTICE), laid on a grid of triangles in a Vbo. The vertex shader
 is the original's, noise and mouse and all. The fragment shader keeps its screen-fixed
 pattern, but as anti-aliased lines whose width follows how dark the jar is, like an
-engraving, instead of single pixels. Only the jar widens them: the grey studio
-backdrop keeps the thinnest lines.
+engraving, instead of single pixels. Only the jar widens them: the picture's neutral
+grey studio backdrop keeps the thinnest lines (a pixel whose channels differ by about
+NEUTRAL_CHROMA or less counts as grey). A picture with almost no colour (a greyscale
+one) would be all backdrop, so the mask turns itself off for it.
 
 Press 's' to toggle the shader; move the mouse to push the picture around.
 
@@ -35,6 +37,7 @@ WIDTH, HEIGHT = 1024, 768
 SIZE = (487, 700)  # the picture, in points
 CELLS = (97, 140)  # the grid's cells: about 5 points each
 LINE = 5.0  # distance between two lines of the print, in points
+NEUTRAL_CHROMA = 4  # a colour whose channels span this much or less (of 255) is grey
 
 VERTEX = """
 in vec4 position;
@@ -95,6 +98,7 @@ uniform sampler2D jar;
 uniform vec2 resolution;                  // the window in pixels, as gl_FragCoord counts
 uniform float pixelRatio;
 uniform float line_spacing;
+uniform float mask_backdrop;              // 1 drops the grey backdrop, 0 keeps it
 out vec4 fragColor;
 
 void main() {
@@ -102,7 +106,8 @@ void main() {
     float darkness = 1.0 - dot(paper, vec3(0.299, 0.587, 0.114));
     // The backdrop is pure grey and the glazed porcelain is not: only the jar gets wide lines.
     float colour = max(max(paper.r, paper.g), paper.b) - min(min(paper.r, paper.g), paper.b);
-    darkness *= smoothstep(0.01, 0.03, colour);
+    // A soft step from 0.01 to 0.03 (2.6 to 7.7 of 255), across NEUTRAL_CHROMA.
+    darkness *= mix(1.0, smoothstep(0.01, 0.03, colour), mask_backdrop);
 
     // The pattern is fixed to the screen, like the original's every-other-pixel
     // stipple: the picture moves under it. y counts points from the top.
@@ -128,6 +133,10 @@ class ShaderExample(kiln.App):
         self.shader = kiln.Shader(vertex=VERTEX, fragment=FRAGMENT)
         self.shader["jar"] = self.jar
         self.shader["line_spacing"] = LINE
+        # The backdrop mask, unless nearly all the picture is grey.
+        chroma = np.ptp(self.jar.get_pixels()[..., :3], axis=-1)
+        has_colour = np.percentile(chroma, 95) > NEUTRAL_CHROMA
+        self.shader["mask_backdrop"] = 1.0 if has_colour else 0.0
 
         # A grid of vertices over the picture, two triangles per cell.
         cols, rows = CELLS

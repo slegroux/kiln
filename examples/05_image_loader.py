@@ -13,6 +13,11 @@ halftone the jar's own colours.
 The original loops over every pixel with getColor and draws one circle each;
 Kiln averages blocks of pixels with numpy and draws all the circles in one call.
 
+The halftone leaves out the picture's neutral grey studio backdrop: a cell whose
+channels differ by NEUTRAL_CHROMA or less gets no dot. A picture with almost no
+colour (a greyscale one) has nothing to tell apart that way, so the mask turns
+itself off for it, and every dark cell gets its dot.
+
 Run: uv run python examples/05_image_loader.py [--frames N]
 """
 
@@ -33,6 +38,7 @@ LOUPE = 150  # ...and shows it this many points wide
 JAR_X, JAR_Y = 30, 60  # the original's top-left corner
 HALFTONE_X = 440
 LUMA = np.array([0.299, 0.587, 0.114])
+NEUTRAL_CHROMA = 4  # a colour whose channels span this much or less (of 255) is grey
 
 
 class ImageLoaderExample(kiln.App):
@@ -53,8 +59,11 @@ class ImageLoaderExample(kiln.App):
         # Dark parts get big dots, light parts small ones, as in the oF loop.
         radii = (1 - brightness.ravel()) ** 1.2 * (CELL * 0.75)
         # Light parts get no dot at all, nor does the backdrop: it is pure grey, the glazed
-        # porcelain is not.
-        colourful = np.ptp(cells, axis=-1).ravel() > 4
+        # porcelain is not. Unless nearly all the picture is grey: then nothing is masked.
+        chroma = np.ptp(cells, axis=-1).ravel()
+        colourful = chroma > NEUTRAL_CHROMA
+        if np.percentile(chroma, 95) <= NEUTRAL_CHROMA:
+            colourful[:] = True
         keep = (radii > 0.3) & colourful
         self.centres = self.centres[keep]
         self.radii = radii[keep]

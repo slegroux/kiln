@@ -29,7 +29,7 @@ panels = _load("docs_showcase", DOCS / "_showcase.py")
 if str(ROOT / "examples") not in sys.path:  # the showcase's _common helper sits next to it
     sys.path.insert(0, str(ROOT / "examples"))
 showcase = _load("showcase_panels", ROOT / "examples" / "showcase.py")
-PAGES = sorted({page for _, tutorials in panels.PANELS.values() for _, page in tutorials})
+PAGES = sorted({page for panel in panels.PANELS.values() for _, page in panel.tutorials})
 
 
 def _frozen(page: str) -> str:
@@ -40,7 +40,9 @@ def _frozen(page: str) -> str:
 
 
 def test_the_table_covers_every_showcase_panel_and_names_real_tutorials():
-    assert sorted(panels.PANELS) == list(range(1, len(showcase.PANELS) + 1))
+    assert sorted(panels.PANELS) == sorted(name for _, name in showcase.PANELS)
+    for panel in panels.PANELS.values():
+        assert panel.verb in ("hover", "click", "drag", "use the controls in"), panel.verb
     for page in PAGES:
         assert (DOCS / "tutorials" / f"{page}.qmd").exists(), page
 
@@ -52,13 +54,17 @@ def test_a_tutorial_with_a_panel_opens_with_its_crops(page):
     # The header comes before the first section.
     assert source.index(f'header("{page}")') < source.index("\n## ")
     shown = _frozen(f"tutorials/{page}")
-    for n in panels.panels_for(page):
+    names = panels.panels_for(page)
+    for name in names:
+        n = panels.number(name)
         crop = DOCS / "media" / panels.crop_name(n)
         assert crop.exists(), f"{crop.name} is missing: run scripts/render_showcase.py"
         assert crop.stat().st_size < CROP_KB * 1024, f"{crop.name} is over {CROP_KB} KB"
         assert f"../media/{crop.name}" in shown
-        assert f"**Showcase panel {n:02d}:** {panels.PANELS[n][0]}." in shown
-    assert panels.RUN in shown and "../gallery.qmd#showcase" in shown
+        assert f"**Showcase panel {n:02d}:** {panels.PANELS[name].shows}." in shown
+    assert f"layout-ncol={len(names)}}}" in shown  # one column per panel
+    assert f"`{panels.RUN}`, then {panels.try_it(names)}," in shown
+    assert "../gallery.qmd#showcase" in shown
 
 
 def test_tutorials_without_a_panel_have_no_header():
@@ -69,14 +75,16 @@ def test_tutorials_without_a_panel_have_no_header():
 
 def test_only_the_panels_a_tutorial_shows_are_cropped():
     crops = {p.name for p in (DOCS / "media").glob("showcase-*.jpg")}
-    assert crops == {panels.crop_name(n) for n in panels.used_panels()}
+    assert crops == {panels.crop_name(panels.number(name)) for name in panels.used_panels()}
 
 
 def test_the_gallery_table_comes_from_the_same_panels():
     assert "gallery_table()" in (DOCS / "gallery.qmd").read_text()
     shown = _frozen("gallery")
-    for n, (shows, tutorials) in panels.PANELS.items():
-        row = next(line for line in shown.splitlines() if line.startswith(f"| {n:02d} "))
+    for name, (shows, tutorials, _) in panels.PANELS.items():
+        n = panels.number(name)
+        row = next((line for line in shown.splitlines() if line.startswith(f"| {n:02d} ")), None)
+        assert row is not None, f"the gallery has no row for panel {n:02d} ({name})"
         assert shows in row
         for name, page in tutorials:
             assert f"[{name}](tutorials/{page}.qmd)" in row
