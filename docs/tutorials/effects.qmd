@@ -276,7 +276,7 @@ for beat in range(4):
 bass.note_off()
 for pad in pads:
     pad.note_off()
-render(0.5)
+_ = render(0.5)  # let them fade
 ```
 
 Its settings are on `kiln.master.limiter`: `ceiling` in dBFS, `release` and

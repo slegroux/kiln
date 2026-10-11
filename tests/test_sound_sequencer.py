@@ -249,8 +249,9 @@ def test_the_beat_clock_follows_the_music():
     origin = sample_time(block)
     seq.start()
     render(2.0)
-    beats = (sample_time(block) - origin) / SR * 150 / 60
-    assert abs(seq.beat - beats) < 1e-9  # offline, the clock is the sample clock
+    heard = sample_time(block) - origin - _shared.limiter_latency()  # the limiter's lookahead
+    beats = heard / SR * 150 / 60
+    assert abs(seq.beat - beats) < 1e-9  # offline, the clock is the sample clock, as heard
     assert seq.bar == int(beats // 4) and abs(seq.phase - beats % 1) < 1e-9
     seq.bpm = 75  # a slower tempo from the next step: the clock keeps counting beats
     render(2.0)

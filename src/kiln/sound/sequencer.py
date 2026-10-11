@@ -354,15 +354,16 @@ class Sequencer:
     def beat(self) -> float:
         """Beats since ``start()``, as heard: 0.0 on the first step, 1.0 a beat later.
 
-        Live, it follows the sound reaching the speaker (the device's output latency is
-        taken off), so what you draw on a beat lines up with what you hear. 0 before
+        Live, it follows the sound reaching the speaker (the device's output latency and
+        the master limiter's lookahead are taken off), so what you draw on a beat lines
+        up with what you hear; offline, the limiter's lookahead. 0 before
         the first step, and it stays where the music stopped after ``stop()``.
         """
         if not self._map:
             return 0.0
         heard = _clock["heard"] if _live() else None  # one reading per frame, live
         if heard is None:
-            heard = self._now()
+            heard = self._now() - _shared.limiter_latency()
         if self._stopped_at is not None:
             heard = min(heard, self._stopped_at)
         return max(self._beat_at(heard), 0.0)
@@ -507,24 +508,25 @@ def _heard(now: float) -> float | None:
     reopening a lost stream: the caller keeps its last reading rather than wait.
     """
     engine = sys.modules.get("kiln.sound._engine")
+    latency = _shared.limiter_latency()  # the master limiter's lookahead delays the sound
     if engine is None or not engine.is_open():
-        return now
+        return now - latency
     block = _shared.block
     logged = int(block[H_CTRL_LOGN])
     if logged == 0:
-        return now
+        return now - latency
     e = CTRL_LOG_OFF + ((logged - 1) % CTRL_LOG_LEN) * CTRL_LOG_W
     dac, first = block[e + 2], block[e + 3]  # that buffer's first sample reaches the DAC then
     try:
         stream_time = engine.stream_time(wait=False)
     except RuntimeError:  # the stream closed meanwhile
-        return now
+        return now - latency
     if stream_time is None:
         return None
     heard = first + (stream_time - dac) * block[H_SR]
     if dac <= 0.0 or not now - block[H_SR] <= heard <= now + block[H_BUFFER]:
-        return now  # no DAC time from this device, or an anchor from another stream
-    return heard
+        return now - latency  # no DAC time from this device, or an anchor from another stream
+    return heard - latency
 
 
 def _tick_all() -> None:

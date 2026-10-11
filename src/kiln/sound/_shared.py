@@ -579,6 +579,12 @@ def free_slot(slot: int) -> None:
     _free_slots.append(slot)
 
 
+def limiter_latency() -> int:
+    """Samples the master limiter delays the output by: its lookahead (``dsp.fx.limiter``)."""
+    lookahead = min(max(float(block[LIM_OFF + LIM_LOOKAHEAD]), 0.0), LIM_MAX_S)
+    return min(int(round(lookahead * block[H_SR])), LIM_LEN - 2)
+
+
 def chain(row: int) -> int:
     """Returns the block offset of chain row ``row`` (an instrument slot, or ``MASTER``)."""
     return CHAIN_OFF + row * CHAIN_W

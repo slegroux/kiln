@@ -657,6 +657,18 @@ def test_too_many_effects_raise_a_clear_error():
     kiln.Bitcrush()  # slots come back
 
 
+def test_running_out_of_effect_memory_raises_and_memory_comes_back():
+    gc.collect()
+    held = []
+    with pytest.raises(RuntimeError, match="out of effect memory"):
+        for _ in range(_shared.FX_MEM_LEN // _shared.FX_MEMORY[_shared.FX_DELAY] + 1):
+            held.append(kiln.Delay())
+    assert len(held) >= 8  # at least 8 delays (2.7 s each) fit
+    held.clear()
+    gc.collect()
+    kiln.Delay()  # no stream: dropped effects come back at once
+
+
 # --- the master limiter ---------------------------------------------------------------
 
 
@@ -901,6 +913,7 @@ def test_a_demo_load_with_a_master_reverb_and_delay_leaves_half_the_buffer(maste
 @pytest.mark.slow
 def test_no_lost_buffers_with_a_reverb_and_a_delay_on_the_master(monkeypatch, master):
     """10 s on the device, silent, with a chord, a reverb and a ping-pong delay on the master,
+    an fx list swapped every frame (crossfades and the chain seqlock against a live stream),
     under 12 ms of busy Python per 60 fps frame; buffers counted against the stream clock."""
     import time
 
@@ -912,8 +925,10 @@ def test_no_lost_buffers_with_a_reverb_and_a_delay_on_the_master(monkeypatch, ma
         kiln.SoundStream().setup(sample_rate=48000, buffer_size=256)
         master.fx = [kiln.Reverb(size=0.9, decay=4.0), kiln.Delay(ping_pong=True)]
         synths = [kiln.Synth() for _ in range(3)]
-        for synth, f in zip(synths, (220.0, 277.18, 329.63), strict=True):
-            synth.fx = [kiln.Chorus()]
+        chorus = [kiln.Chorus() for _ in synths]
+        drives = [kiln.Drive(drive=0.3) for _ in synths]
+        for synth, effect, f in zip(synths, chorus, (220.0, 277.18, 329.63), strict=True):
+            synth.fx = [effect]
             synth.note_on(f)
         time.sleep(0.2)
         block = _shared.block
@@ -924,6 +939,8 @@ def test_no_lost_buffers_with_a_reverb_and_a_delay_on_the_master(monkeypatch, ma
             while time.perf_counter() < end:
                 sum(i * 0.5 for i in range(2000))
             master.fx[0].mix = 0.2 + 0.1 * np.sin(t)  # an effect parameter, every frame
+            synth = synths[frame % 3]  # and an fx list swapped every frame
+            synth.fx = [chorus[frame % 3]] if frame % 2 else [chorus[frame % 3], drives[frame % 3]]
             frame += 1
             time.sleep(max(0.0, frame / 60 - (time.perf_counter() - start)))
         time.sleep(0.05)
@@ -931,7 +948,8 @@ def test_no_lost_buffers_with_a_reverb_and_a_delay_on_the_master(monkeypatch, ma
         span = block[H_TLAST] - block[H_T0]
         expected = span * block[H_SR] / 256 + 1
         print(
-            f"\nwith Reverb + Delay on the master and 3 Chorus synths: {calls:.0f} buffers"
+            f"\nwith Reverb + Delay on the master, 3 Chorus synths and an fx swap per frame:"
+            f" {calls:.0f} buffers"
             f" rendered, {expected:.1f} expected ({span:.2f} s), lost {expected - calls:.1f}"
         )
         assert span > 10.0 and abs(expected - calls) < 1.0

@@ -154,7 +154,7 @@ def test_freq_above_nyquist_is_clamped_to_it():
     assert _shared.block[voice + V_GATE] == 0.0
 
 
-def test_the_final_clip_turns_nan_into_silence():
+def test_a_nan_voice_turns_into_silence():
     synth = kiln.Synth()
     synth.note_on(220)
     render(0.05)

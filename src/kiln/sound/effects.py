@@ -186,7 +186,8 @@ class Delay(Effect):
         synth.fx = [echo]
 
     Args:
-        time: Seconds between repeats, 0.001 to 2.5 (at most 2.7 s at 48 kHz).
+        time: Seconds between repeats, 0.001 to 2.5. The line holds 131,072 samples, so
+            above 52 kHz the longest is shorter: 1.36 s at 96 kHz.
         feedback: How much of each repeat comes back, 0 to 0.98.
         tone: Brightness of the repeats, 0 (each repeat darker) to 1 (unchanged).
         ping_pong: True bounces the repeats between left and right.
@@ -222,7 +223,9 @@ class Reverb(Effect):
 
     Args:
         size: How big the plate is, 0 to 1: small and dense to large and spacious.
-        decay: Seconds the tail takes to fall by 60 dB (RT60), 0.1 to 20.
+        decay: Seconds the tail takes to fall by 60 dB (RT60), 0.1 to 20; within about
+            10 % from 1 s up. Shorter settings come out a little longer, since the
+            plate's own loop sets a floor (0.5 s measures about 0.64 s at size 0.7).
         damping: 0 (bright tail) to 1 (highs die out quickly, a darker room).
         mix: Dry 0 to wet 1.
     """
