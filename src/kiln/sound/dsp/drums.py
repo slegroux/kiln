@@ -204,6 +204,8 @@ def start(
     for i in range(SLOTS):
         st[o + i] = 0.0
     osc.seed(st, o + RNG, seed)
+    for _ in range(8):  # xorshift's first outputs from nearby seeds are alike: skip them
+        osc.white(st, o + RNG)
     v = min(max(velocity, 0.0), 1.0)
     st[o + MODEL] = model
     st[o + VOL] = volume

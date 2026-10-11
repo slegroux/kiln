@@ -100,19 +100,42 @@ def test_the_kicks_pitch_falls_from_tune_times_drop_to_tune_within_drop_time():
         render(0.5)
 
 
-def test_the_kicks_minus_60_db_decay_is_its_decay():
-    """The body's decay: no click, which would lift the peak -60 dB is measured from."""
+def t60_fit(x: np.ndarray, decay: float) -> float:
+    """The -60 dB time of a decaying hit, as reverberation time is measured (ISO 3382):
+    the log envelope's slope, fitted from 30 ms (past the click and the analytic
+    envelope's start-up) to 80% of ``decay``, extrapolated to -60 dB."""
+    db = 20 * np.log10(np.abs(analytic(x)) + 1e-30)
+    t = np.arange(len(x)) / SR
+    fit = (t > 0.03) & (t < 0.8 * decay)
+    return float(-60.0 / np.polyfit(t[fit], db[fit], 1)[0])
+
+
+@pytest.mark.parametrize("cls", (kiln.Kick, kiln.Tom), ids=lambda c: c.__name__)
+def test_the_kicks_minus_60_db_decay_is_its_decay(cls):
+    """Every hit within +-10% of ``decay``, centred on it (within 2.5% over four hits).
+
+    The hit's own decay varies by +-3% on purpose; the fit matches it within 1%, so
+    the click and the pitch drop leave the decay as set.
+    """
     for decay in (0.3, 0.5, 1.5):
-        kick = kiln.Kick()
-        kick.decay = decay
-        kick.click = 0.0
-        x = hit(kick, decay + 0.5)
-        envelope = smooth(np.abs(analytic(x)), 240)  # 5 ms
-        peak = int(np.argmax(envelope))
-        below = np.flatnonzero(envelope[peak:] < envelope[peak] * 1e-3)
-        t60 = (peak + below[0]) / SR
-        report(f"kick decay {decay} s: -60 dB at (s)", t60)
-        assert t60 == pytest.approx(decay, rel=0.1)
+        drum = cls()
+        drum.decay = decay
+        ratios = []
+        for _ in range(4):
+            drum.hit()
+            first = render(BUFFER / SR)[:, 0]
+            mine = (voices[:, V_ACTIVE] != 0) & (voices[:, V_GEN] == drum._gen)
+            r = float(voices[mine, _shared.V_STATE + drums.X + drums.K_R][0])
+            own = -3.0 / (np.log10(r) * SR)  # this hit's decay, after its variation
+            rest = render(decay + 0.4)[:, 0]
+            t60 = t60_fit(np.concatenate([first, rest]).astype(np.float64), decay)
+            assert t60 == pytest.approx(own, rel=0.01)
+            ratios.append(t60 / decay)
+        report(f"{cls.__name__} decay {decay} s: -60 dB time / decay, four hits", ratios)
+        assert np.all(np.abs(np.array(ratios) - 1.0) < 0.1)
+        assert np.mean(ratios) == pytest.approx(1.0, abs=0.025)
+        del drum
+        render(0.5)
 
 
 def test_the_snares_tonal_peaks_sit_at_its_two_resonators():
