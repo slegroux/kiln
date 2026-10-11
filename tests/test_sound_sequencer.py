@@ -144,7 +144,8 @@ def watch_cutoff(synth, seconds: float, stall: tuple[float, float] | None = None
     return seen
 
 
-@pytest.mark.parametrize("stall", [None, (7.7, 8.2)])  # the stall ends 0.3 s after bar 9
+# Bar 9 is at 9.0 s: one stall covers its start, the other starts after it (the ramp must catch up).
+@pytest.mark.parametrize("stall", [None, (8.8, 9.3), (9.5, 10.0)])
 def test_a_ramp_at_a_bar_starts_on_its_first_sample_even_when_issued_early(stall):
     seq = Sequencer(bpm=240)  # a bar is 1 s
     synth = kiln.Synth()
@@ -161,6 +162,28 @@ def test_a_ramp_at_a_bar_starts_on_its_first_sample_even_when_issued_early(stall
     assert abs(moved[1] - 300.0) < 1.0
     assert all(v == 1000.0 for at, v in seen if at < bar_9 - BUFFER)  # not a bar early either
     assert seen[-1][1] == 3000.0  # and it ends two bars later
+    render(0.1)
+
+
+def test_a_takeover_ramp_asked_late_is_not_overwritten_by_the_old_ramps_queued_tail():
+    seq = Sequencer(bpm=137)  # bars do not fall on the 256-sample ramp grid
+    synth = kiln.Synth()
+    origin = sample_time(block)
+    seq.ramp(synth, "cutoff", 100.0, 500.0, bars=4, at_bar=1)
+    seq.start()
+    bar_3 = origin + 3 * 4 * 60.0 / 137.0 * SR
+    while block[H_FRAMES] < bar_3 - 0.03 * SR:  # B is asked for 30 ms before its bar
+        render(BUFFER / SR)
+    seq.ramp(synth, "cutoff", 900.0, 1000.0, bars=1, at_bar=3)
+    after = []
+    for _ in range(40):
+        render(BUFFER / SR)
+        after.append((block[H_FRAMES] - BUFFER, synth.cutoff))
+    seq.stop()
+    assert any(v >= 900.0 for _, v in after)
+    started = min(at for at, v in after if v >= 900.0)
+    assert started - bar_3 <= 0.1 * SR + BUFFER  # after the old tail, at the latest
+    assert all(v >= 900.0 for at, v in after if at >= started)  # and never back to the old ramp
     render(0.1)
 
 
@@ -197,6 +220,8 @@ def test_a_ramp_without_a_bar_still_starts_on_the_next_bar_line():
     seq.stop()
     moved = next(at for at, v in seen if v != 1000.0)
     assert abs(moved - (origin + 2 * SR)) <= BUFFER
+    with pytest.raises(ValueError, match="finite"):
+        seq.ramp(synth, "cutoff", float("nan"), 1.0, bars=1)
     with pytest.raises(ValueError, match="at_bar"):
         seq.ramp(synth, "cutoff", 0.0, 1.0, bars=1, at_bar=-1)
     render(0.1)

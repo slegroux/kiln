@@ -150,6 +150,7 @@ class Sequencer:
         self._tracks: dict[int, _Track] = {}
         self._ramps: list[_Ramp] = []
         self._ramp_count = 0
+        self._queued: dict = {}  # (instrument, control): last sample queued
         self._running = False
         self._grid = 0.0  # sample time of the next step to schedule (before swing)
         self._step = 0  # its number, from 0 at start()
@@ -293,9 +294,9 @@ class Sequencer:
         biggest = max((len(t) for t in tokens if isinstance(t, tuple)), default=0)
         if voices is not None and voices < 2 * biggest:
             warnings.warn(
-                f"a {biggest}-note chord needs polyphony of {2 * biggest} so that a chord can"
-                f" ring out while the next starts; the instrument has {voices}, so releases"
-                " will be cut short",
+                f"a {biggest}-note chord needs polyphony of {2 * biggest} (at most 16 per"
+                f" instrument) so that a chord can ring out while the next starts; the"
+                f" instrument has {voices}, so releases will be cut short",
                 RuntimeWarning,
                 stacklevel=2,
             )
@@ -333,7 +334,8 @@ class Sequencer:
         the bar. Issue it many bars early, or call it from ``setup()`` with ``at_bar``;
         a main thread that stalls through the bar still gets the ramp started on time. A
         stall longer than 0.1 s, once the ramp is under way, pauses it where it is, and
-        it catches up to the right place when frames resume.
+        when frames resume it jumps (one step, the control's glide smoothing it) to the
+        place it should have reached.
 
         Ramps on one control queue in time order: a later ramp takes over from its own
         start, and the earlier one runs until then (two asked for the same bar: the
@@ -357,6 +359,8 @@ class Sequencer:
         bars = float(bars)
         if not bars > 0.0:
             raise ValueError(f"bars must be above 0, got {bars}")
+        if not (math.isfinite(float(start)) and math.isfinite(float(end))):
+            raise ValueError(f"start and end must be finite numbers, got {start} and {end}")
         if control not in instrument._controls():
             known = ", ".join(sorted(instrument._controls()))
             raise ValueError(
@@ -407,6 +411,7 @@ class Sequencer:
             track.open = None
         for ramp in self._ramps:
             ramp.armed = False
+        self._queued.clear()
         self._running = True
         _running.add(self)
         if _tick_all not in _state.frame_hooks:
@@ -545,7 +550,10 @@ class Sequencer:
                 if begin > arm:
                     continue
                 ramp.armed = True
-                ramp.cursor = max(begin, now)
+                # A ramp that this one takes over from may have queued its tail past the bar
+                # (this one was asked for late): its values would overwrite ours, so ours go after.
+                tail = self._queued.get((id(ramp.instrument), ramp.control), -1.0) + 1.0
+                ramp.cursor = max(begin, now, tail)
                 self._queue_ramp(ramp, ramp.cursor, begin)
                 ramp.cursor += RAMP_STEP
             ramp.cursor = max(ramp.cursor, now)
@@ -554,7 +562,10 @@ class Sequencer:
                 ramp.cursor += RAMP_STEP
             if ramp.cursor >= stop:  # its last value, on the bar line it ends on
                 if stop_beat == last:
-                    ramp.instrument._control_at(max(round(stop), 0), ramp.control, ramp.end)
+                    at = max(round(stop), 0)
+                    ramp.instrument._control_at(at, ramp.control, ramp.end)
+                    key = (id(ramp.instrument), ramp.control)
+                    self._queued[key] = max(self._queued.get(key, -1.0), at)
                 self._ramps.remove(ramp)
 
     def _queue_ramp(self, ramp: _Ramp, sample: float, begin: float) -> None:
@@ -564,6 +575,8 @@ class Sequencer:
         x = min(max(x, 0.0), 1.0)
         value = ramp.start + (ramp.end - ramp.start) * x
         ramp.instrument._control_at(round(sample), ramp.control, value)
+        key = (id(ramp.instrument), ramp.control)
+        self._queued[key] = max(self._queued.get(key, -1.0), round(sample))
 
     def _swing_of(self, step: int, length: float) -> float:
         """The swing delay of ``step``: every second step within its beat."""

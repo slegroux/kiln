@@ -1087,7 +1087,9 @@ def _apply(block, e, started):
     if kind == EV_NOTE_OFF:
         return 1 if _note_off(block, slot, gen, block[e + 2]) else 0
     if kind == EV_CONTROL:
-        block[p + int(block[e + 2])] = block[e + 3]
+        index = int(block[e + 2])
+        if P_CTRL <= index < PARAM_W:  # never the gen or active words
+            block[p + index] = block[e + 3]
         return 1
     return 1
 
