@@ -522,6 +522,7 @@ These have no oF counterpart.
 | none | `kiln.fixed_steps` | `for dt in kiln.fixed_steps(rate=60):` gives each fixed simulation step due this frame, so behaviour does not depend on the frame rate. At most `max_steps` a frame; `.dropped` counts the excess. |
 | none | `kiln.run(frames=)` | Stop after a given number of frames, for scripts and smoke tests. |
 | none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. `with_gui=True` keeps the `Gui` panels in the frames. |
+| none | `kiln.testing.drain_calls` | Runs the queued `kiln.call_soon` calls now, on the calling thread: how a simulation stepped without a window lets `Population.write` land. |
 | none | `kiln.testing.MouseMove` | Scripted event for `render_frames(events=...)`. |
 | none | `kiln.testing.MousePress` | Scripted event. |
 | none | `kiln.testing.MouseRelease` | Scripted event. |

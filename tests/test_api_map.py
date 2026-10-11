@@ -52,6 +52,7 @@ def test_kiln_testing_star_import_exports_only_its_helpers():
         "MousePress",
         "MouseRelease",
         "Scroll",
+        "drain_calls",
         "render_frames",
     }
 
