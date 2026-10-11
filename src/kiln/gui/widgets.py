@@ -92,12 +92,25 @@ class Widget:
     while the pointer is on the widget. A widget that is read-only or has nothing
     to do with a press needs no input methods.
 
+    Optional hooks, each with a default that does nothing:
+
+    - ``cursor_at(x, y)``: the cursor over (x, y) of the row; the class's ``cursor``
+      unless a part of the row wants another (a knob, a handle).
+    - ``scroll(x, y, dx, dy) -> bool``: a scroll over the row; True if it used it.
+      The panel swallows a scroll over it either way.
+    - ``key(event) -> bool``: a key press while the widget has the keyboard focus
+      (``gui._layer.focus = widget``); True consumes it, and its release too. Esc
+      and Tab come here first, so a focused widget can keep them.
+    - ``blur()``: the focus went elsewhere (a press off the widget, the panel hidden).
+    - ``parameters()``: the Parameters the widget edits (presets save them by path).
+
     Every widget takes an optional ``tip``, the tooltip the layer shows after
-    ``theme.TIP_DELAY`` of hover. ``cursor`` is the cursor shown over it: ``"hand"``
-    for a click, ``"resize"`` for a horizontal drag, None for the arrow. ``folder``
-    is the Folder it sits in (None at the top level), and ``hidden`` is true while
+    ``theme.TIP_DELAY`` of hover (one per row). ``cursor`` is the cursor shown over
+    it: ``"hand"`` for a click, ``"resize"`` for a horizontal drag, None for the
+    arrow. ``gui`` is the Gui it is on and ``folder`` the Folder it sits in (None at
+    the top level), both set when the panel adds it; ``hidden`` is true while
     that folder, or any outside it, is collapsed: a hidden widget is not laid out,
-    drawn or hit-tested.
+    drawn or hit-tested, and its ``rect`` is stale.
     """
 
     height = theme.ROW
@@ -107,6 +120,7 @@ class Widget:
         self.tip = tip or None
         self.rect = (0.0, 0.0, 0.0, 0.0)
         self.hover = 0.0  # eased 0..1
+        self.gui = None
         self.folder: Folder | None = None
 
     @property
@@ -122,6 +136,13 @@ class Widget:
         rx, ry, rw, rh = self.rect
         return rx <= x <= rx + rw and ry <= y <= ry + rh
 
+    def parameters(self) -> tuple[Parameter, ...]:
+        param = getattr(self, "param", None)
+        return () if param is None else (param,)
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        return self.cursor
+
     def press(self, x: float, y: float, shift: bool) -> None:
         pass
 
@@ -134,7 +155,76 @@ class Widget:
     def cancel(self) -> None:
         pass
 
+    def scroll(self, x: float, y: float, dx: float, dy: float) -> bool:
+        return False
+
+    def key(self, event) -> bool:
+        return False
+
+    def blur(self) -> None:
+        pass
+
     def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        pass
+
+    def draw_text(self, fonts: Fonts) -> None:
+        pass
+
+
+class Popup:
+    """Something drawn above every panel while open, such as a dropdown's list.
+
+    Open one with ``gui._layer.open_popup(popup)``; only one is open at a time.
+    While it is open the layer hit-tests it before every panel: a press on it
+    (``contains``) goes to ``press`` and the moves and release that follow to
+    ``drag`` and ``release``, as a panel's would; a scroll on it goes to
+    ``scroll``; a key press goes to ``key`` first, and Esc closes it if ``key``
+    did not take it. A press anywhere else closes it and goes nowhere: not to a
+    panel, not to the App. Hover beneath it is off, tooltips are hidden, and it
+    is drawn after every panel (``draw_shapes`` then ``draw_text``, two segments,
+    budgeted as ``theme.POPUP_SEGMENTS``).
+
+    ``gui._layer.close_popup()`` closes it, from the popup itself (an option was
+    picked) or anywhere else; the layer then calls ``close()``. Hiding or
+    removing the panel of its ``widget`` closes it too.
+
+    Args:
+        widget: The widget that opened it, or None.
+    """
+
+    cursor: str | None = None
+
+    def __init__(self, widget: Widget | None = None) -> None:
+        self.widget = widget
+
+    def contains(self, x: float, y: float) -> bool:
+        return False
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        return self.cursor
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        pass
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        pass
+
+    def release(self, x: float, y: float) -> None:
+        pass
+
+    def cancel(self) -> None:
+        pass
+
+    def scroll(self, x: float, y: float, dx: float, dy: float) -> bool:
+        return False
+
+    def key(self, event) -> bool:
+        return False
+
+    def close(self) -> None:
+        pass
+
+    def draw_shapes(self, fonts: Fonts) -> None:
         pass
 
     def draw_text(self, fonts: Fonts) -> None:
@@ -275,7 +365,9 @@ class Toggle(Widget):
 
     A press flips the Parameter (a bool). The knob travels over
     ``theme.TOGGLE_FADE``, timed by the frame clock, and the pill fills with the
-    accent as it goes.
+    accent as it goes. A toggle that was not drawn last frame (its folder or
+    panel folded, or hidden) shows its state at once rather than easing from a
+    stale one.
     """
 
     cursor = "hand"
@@ -284,13 +376,18 @@ class Toggle(Widget):
         super().__init__(tip)
         self.param = param
         self.knob = float(param.value)  # eased 0 (off) .. 1 (on)
+        self._drawn: int | None = None  # the frame it was last drawn
 
     def press(self, x: float, y: float, shift: bool) -> None:
         self.param.value = not self.param.value
 
     def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
         self.hover = ease(self.hover, 1.0 if hot else 0.0)
-        self.knob = k = ease(self.knob, float(self.param.value), theme.TOGGLE_FADE)
+        frame, target = _state.frame_num, float(self.param.value)
+        if self._drawn is not None and frame - self._drawn > 1:
+            self.knob = target
+        self._drawn = frame
+        self.knob = k = ease(self.knob, target, theme.TOGGLE_FADE)
         x, y, w, h = self.rect
         rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover)))
         pw, ph = theme.PILL
@@ -396,7 +493,8 @@ class Folder(Widget):
 
     def __init__(self, name: str, collapsed: bool = False, tip: str | None = None) -> None:
         super().__init__(tip)
-        self.name = name.upper()
+        self.name = name  # as given: the folder part of its Parameters' paths
+        self.caption = name.upper()
         self.collapsed = collapsed
 
     def press(self, x: float, y: float, shift: bool) -> None:
@@ -411,4 +509,4 @@ class Folder(Widget):
     def draw_text(self, fonts: Fonts) -> None:
         x, y, _, h = self.rect
         ink = (255, 255, 255, lerp(theme.CAPTION_ALPHA, self.hover))
-        fonts.draw(fonts.caption, self.name, x + theme.FOLDER_TEXT_X, y + h / 2, ink)
+        fonts.draw(fonts.caption, self.caption, x + theme.FOLDER_TEXT_X, y + h / 2, ink)

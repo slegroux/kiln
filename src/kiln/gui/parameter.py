@@ -1,21 +1,220 @@
-"""Parameter: a named value with a range and a default, the model behind every Gui control."""
+"""Parameter: a named value with a range and a default, the model behind every Gui control.
+
+Kinds
+-----
+What a Parameter holds is its *kind*, an entry in ``KINDS``. A kind says how a
+value is checked and converted (``coerce``), how its bounds are converted
+(``bound``, or None for a kind with no min and max), how it goes to and from
+JSON for presets (``to_json``, ``from_json``), whether the starting value alone
+picks it (``infer``), and which protocol the Parameter speaks:
+
+- ``NUMBER`` (float, int): arithmetic on both sides, comparisons, ``round``,
+  ``float()``, ``int()``, and ``__index__`` for an int.
+- ``BOOL`` (bool): ``bool()``, ``int()`` and ``float()``; no arithmetic.
+- ``STR`` (str): ``str()`` and ``format()`` only.
+- ``TUPLE`` (none yet; xy, range and colour will be): ``len()``, indexing and
+  iteration, so ``x, y = param`` and ``kiln.set_color(param)`` work; no arithmetic.
+
+Every kind also gets ``==`` and ``!=`` against its value, ``bool()``, ``str()``,
+``format()`` (so ``f"{param:.2f}"`` works) and ``__array__`` (so numpy reads
+the value, never an object array). An operation outside a kind's protocol raises
+a TypeError that names the kind.
+
+Adding a kind (items 5, 10, 11) is one ``Kind`` and one ``register`` call here,
+never a branch in ``Parameter``::
+
+    def _coerce_xy(value, lo, hi):  # (x, y), each clamped to [lo, hi]
+        x, y = value               # TypeError/ValueError for a bad value
+        return (_clamp(float(_real(x)), lo, hi), _clamp(float(_real(y)), lo, hi))
+
+    register(Kind("xy", TUPLE, _coerce_xy, bound=_bound_float,
+                  to_json=list, from_json=tuple))
+
+``coerce(value, min, max)`` returns the value as stored (a plain Python value,
+immutable) or raises TypeError/ValueError with a message that reads after
+"value " ("must be a number, got 'a'"); it clamps to the bounds when they are
+not None. ``Parameter`` rejects a starting value that ``coerce`` would clamp.
+A kind with ``infer=None`` is chosen by name: ``Parameter(..., kind="xy")``,
+which ``Gui.xy`` passes. A kind that needs data of its own (a choice's
+options) is made per Parameter, ``Kind("choice", STR, coerce_one_of(options))``,
+and passed as ``kind=`` itself. Register a kind after ``str`` unless its
+``infer`` must win over the built-in ones.
+
+Paths and presets
+-----------------
+``Parameter.path`` is the name with the folders around its control, joined by
+``/`` (``"Flow/speed"``); a Parameter made outside a Gui has its name as its
+path. Presets key by path, so two controls may share a name in different
+folders. Two Parameters with the same path in one Gui raise ValueError when the
+second control is made. ``_to_json``/``_from_json`` read and set a value through
+its kind.
+
+Identity
+--------
+``==`` compares values, so ``list.index``, ``list.remove`` and ``in`` find *an
+equal* Parameter, not *this* one. Code that searches Parameters uses ``is``,
+``id`` or paths, never those.
+"""
 
 import math
 import numbers
 import operator
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
+
+import numpy as np
+
+NUMBER, BOOL, STR, TUPLE = "number", "bool", "str", "tuple"
+
+
+def _same(value: Any) -> Any:
+    return value
+
+
+def _real(value: Any) -> Any:
+    """``value`` if it is a finite real number (numpy scalars too, never a bool)."""
+    if isinstance(value, bool | np.bool_) or not isinstance(value, numbers.Real):
+        raise TypeError(f"must be a number, got {value!r}")
+    if not math.isfinite(value):
+        raise ValueError(f"must be finite, got {value!r}")
+    return value
+
+
+def _integral(value: Any) -> bool:
+    return isinstance(value, numbers.Integral) and not isinstance(value, bool | np.bool_)
+
+
+def _clamp(value: Any, lo: Any, hi: Any) -> Any:
+    if lo is not None and value < lo:
+        return lo
+    if hi is not None and value > hi:
+        return hi
+    return value
+
+
+def _coerce_float(value: Any, lo: Any, hi: Any) -> float:
+    return _clamp(float(_real(value)), lo, hi)
+
+
+def _coerce_int(value: Any, lo: Any, hi: Any) -> int:
+    value = _real(value)
+    return _clamp(int(value) if _integral(value) else round(float(value)), lo, hi)
+
+
+def _bound_float(bound: Any) -> float:
+    return float(_real(bound))
+
+
+def _bound_int(bound: Any) -> int:
+    return int(_real(bound))
+
+
+@dataclass(frozen=True)
+class Kind:
+    """One kind of Parameter value: how it is checked, bounded, saved and used.
+
+    Attributes:
+        name: The kind's name, ``Parameter.kind`` (``"float"``, ``"xy"``...).
+        protocol: ``NUMBER``, ``BOOL``, ``STR`` or ``TUPLE``: the operations the
+            Parameter offers (see the module docstring).
+        coerce: ``coerce(value, min, max)``: the value as stored, clamped to the
+            bounds that are not None; raises TypeError or ValueError.
+        bound: Converts ``min`` and ``max``; None for a kind without bounds.
+        to_json: The value as JSON (a preset entry).
+        from_json: A preset entry back to a value ``coerce`` accepts.
+        infer: ``infer(value, min, max)``: true when a starting value picks this
+            kind; None for a kind chosen only by name.
+    """
+
+    name: str
+    protocol: str
+    coerce: Callable[[Any, Any, Any], Any]
+    bound: Callable[[Any], Any] | None = None
+    to_json: Callable[[Any], Any] = _same
+    from_json: Callable[[Any], Any] = _same
+    infer: Callable[[Any, Any, Any], bool] | None = None
+
+
+KINDS: dict[str, Kind] = {}
+
+
+def register(kind: Kind) -> Kind:
+    """Adds ``kind`` to ``KINDS``; inference tries kinds in registration order."""
+    KINDS[kind.name] = kind
+    return kind
+
+
+register(
+    Kind(
+        "bool",
+        BOOL,
+        lambda value, lo, hi: bool(value),
+        from_json=bool,
+        infer=lambda value, lo, hi: isinstance(value, bool | np.bool_),
+    )
+)
+register(
+    Kind(
+        "int",
+        NUMBER,
+        _coerce_int,
+        bound=_bound_int,
+        infer=lambda value, lo, hi: (
+            all(_integral(n) for n in (value, lo, hi) if n is not None) and value is not None
+        ),
+    )
+)
+register(
+    Kind(
+        "float",
+        NUMBER,
+        _coerce_float,
+        bound=_bound_float,
+        infer=lambda value, lo, hi: isinstance(value, numbers.Real),
+    )
+)
+register(
+    Kind(
+        "str",
+        STR,
+        lambda value, lo, hi: str(value),
+        infer=lambda value, lo, hi: isinstance(value, str),
+    )
+)
+
+
+def _checked(name: str, what: str, fn: Callable[..., Any], *args: Any) -> Any:
+    """``fn(*args)``, its TypeError or ValueError reworded to name the Parameter."""
+    try:
+        return fn(*args)
+    except (TypeError, ValueError) as error:
+        raise type(error)(f"Parameter {name!r}: {what} {error}") from None
+
+
+def _kind_for(name: str, value: Any, lo: Any, hi: Any, kind: "str | Kind | None") -> Kind:
+    if isinstance(kind, Kind):
+        return kind
+    if kind is not None:
+        if kind not in KINDS:
+            raise ValueError(f"Parameter {name!r}: no kind {kind!r} (known: {', '.join(KINDS)})")
+        return KINDS[kind]
+    for candidate in KINDS.values():
+        if candidate.infer is not None and candidate.infer(value, lo, hi):
+            return candidate
+    raise TypeError(f"Parameter {name!r}: value must be a number, bool or str, got {value!r}")
 
 
 def _number(other: Any) -> Any:
     """``other`` as a plain number (a Parameter gives its value), or NotImplemented."""
     if isinstance(other, Parameter):
         return other._value
-    return other if isinstance(other, numbers.Real | str) else NotImplemented
+    return other if isinstance(other, numbers.Real) else NotImplemented
 
 
 def _binary(op: Callable[[Any, Any], Any], reflected: bool = False) -> Callable[[Any, Any], Any]:
     def method(self: "Parameter", other: Any) -> Any:
+        self._require(NUMBER)
         other = _number(other)
         if other is NotImplemented:
             return NotImplemented
@@ -24,40 +223,51 @@ def _binary(op: Callable[[Any, Any], Any], reflected: bool = False) -> Callable[
     return method
 
 
-def _unary(op: Callable[[Any], Any]) -> Callable[["Parameter"], Any]:
-    return lambda self: op(self._value)
+def _unary(op: Callable[[Any], Any], *protocols: str) -> Callable[["Parameter"], Any]:
+    def method(self: "Parameter") -> Any:
+        self._require(*protocols)
+        return op(self._value)
+
+    return method
 
 
 class Parameter:
-    """A named number with a range, a default and change listeners. Equivalent to ofParameter.
+    """A named value with a range, a default and change listeners. Equivalent to ofParameter.
 
-    ``Gui.slider`` makes one and returns it; read ``value`` wherever the sketch
-    needs it. Its kind is fixed by the value it starts with: an ``int`` when the
-    value and both bounds are ints, otherwise a ``float``. Setting ``value``
+    ``Gui.slider`` makes one and returns it; read it wherever the sketch needs
+    it. Its kind is fixed by the value it starts with: an ``int`` when the value
+    and both bounds are ints, a ``float`` for other numbers, a ``bool`` (a
+    toggle's) or a ``str`` (a label's; no bounds for either). Setting ``value``
     converts to that kind and clamps to ``[min, max]``, so a Parameter never
     holds a value its control can't show, whoever set it (the panel, the
-    sketch, or later a preset or an OSC message).
+    sketch, or later a preset or an OSC message). numpy numbers and another
+    Parameter are fine values.
 
-    A Parameter reads like the number it holds, so ``kiln.draw_circle(x, y, radius)``
-    works without ``.value``. Arithmetic with numbers (on either side), unary
-    ``-``/``+``/``abs``, ``round``, comparisons, ``float()``, ``int()`` and
-    ``bool()`` all use the current value and give a plain number (or bool), never
-    a Parameter. An int Parameter also works as an index, so ``range(count)`` works;
-    a float one raises TypeError there. It is not a ``float`` subclass. To set it,
-    assign ``.value``: ``p += 1`` only rebinds the name ``p`` to a plain number.
+    A number Parameter reads like the number it holds, so
+    ``kiln.draw_circle(x, y, radius)`` works without ``.value``. Arithmetic with
+    numbers (on either side), unary ``-``/``+``/``abs``, ``round``, comparisons,
+    ``float()``, ``int()`` and ``bool()`` all use the current value and give a
+    plain number (or bool), never a Parameter. An int Parameter also works as an
+    index, so ``range(count)`` works; a float one raises TypeError there. numpy
+    reads the value too (``np.sin(p)``, ``arr * p``, ``np.linspace(0, p, 5)``).
+    It is not a ``float`` subclass. To set it, assign ``.value``: ``p += 1``
+    only rebinds the name ``p`` to a plain number.
 
-    A ``bool`` value makes a toggle's Parameter (``bool(p)`` is the state; no bounds),
-    and a ``str`` value a label's (setting it converts anything to text; no bounds).
+    Every kind formats and prints as its value (``f"{p:.2f}"``, ``str(p)``) and
+    compares equal to it. A bool Parameter reads with ``bool(p)`` or ``if p:``
+    and a str one with ``str(p)``; neither does arithmetic.
 
     ``==`` compares values (``p == 3.0``), but ``hash`` stays by identity, so a
     Parameter can still be a dict key or set member, and two equal Parameters are
-    different keys.
+    different keys. For the same reason ``list.index`` and ``in`` find an equal
+    Parameter, not necessarily the same one.
 
     Args:
         name: The name shown next to the control.
         value: The starting value, which is also the default.
         min: The smallest value, or None for no lower bound.
         max: The largest value, or None for no upper bound.
+        kind: Only for kinds a value can't tell apart (``Gui`` passes it); leave it out.
 
     Raises:
         TypeError: ``value``, ``min`` or ``max`` is not a number (a bool or str ``value``
@@ -67,35 +277,35 @@ class Parameter:
     """
 
     def __init__(
-        self, name: str, value: float, min: float | None = None, max: float | None = None
+        self,
+        name: str,
+        value: Any,
+        min: float | None = None,
+        max: float | None = None,
+        *,
+        kind: "str | Kind | None" = None,
     ) -> None:
-        if isinstance(value, bool | str):
+        if isinstance(value, Parameter):
+            value = value._value
+        k = _kind_for(name, value, min, max, kind)
+        if k.bound is None:
             if min is not None or max is not None:
-                raise TypeError(f"Parameter {name!r}: a {type(value).__name__} has no min or max")
-            self._kind = type(value)
-            self._name, self._min, self._max = name, None, None
-            self._default = self._value = value
-            self._listeners: list[Callable[[Any], None]] = []
-            return
-        for what, number in (("value", value), ("min", min), ("max", max)):
-            if (number is not None or what == "value") and (
-                isinstance(number, bool) or not isinstance(number, int | float)
-            ):
-                raise TypeError(f"Parameter {name!r}: {what} must be a number, got {number!r}")
-            if number is not None and not math.isfinite(number):
-                raise ValueError(f"Parameter {name!r}: {what} must be finite, got {number!r}")
-        bounds = [b for b in (min, max) if b is not None]
-        self._kind = int if all(isinstance(n, int) for n in [value, *bounds]) else float
-        if min is not None and max is not None and min > max:
-            raise ValueError(f"Parameter {name!r}: min {min} is greater than max {max}")
-        if (min is not None and value < min) or (max is not None and value > max):
+                raise TypeError(f"Parameter {name!r}: a {k.name} has no min or max")
+        else:
+            min = None if min is None else _checked(name, "min", k.bound, min)
+            max = None if max is None else _checked(name, "max", k.bound, max)
+            if min is not None and max is not None and min > max:
+                raise ValueError(f"Parameter {name!r}: min {min} is greater than max {max}")
+        start = _checked(name, "value", k.coerce, value, None, None)
+        if k.coerce(start, min, max) != start:
             raise ValueError(f"Parameter {name!r}: value {value} is outside [{min}, {max}]")
-        self._name = name
-        self._min = None if min is None else self._kind(min)
-        self._max = None if max is None else self._kind(max)
-        self._default = self._kind(value)
-        self._value = self._default
-        self._listeners = []
+        self._kind = k
+        self._name = self._path = name
+        self._min, self._max = min, max
+        self._default = self._value = start
+        self._listeners: list[Callable[[Any], None]] = []
+        if k.protocol == TUPLE and type(self) is Parameter:
+            self.__class__ = _SequenceParameter
 
     @property
     def name(self) -> str:
@@ -103,7 +313,17 @@ class Parameter:
         return self._name
 
     @property
-    def default(self) -> float:
+    def path(self) -> str:
+        """The name with its folders, ``"Flow/speed"``: unique in its Gui, the preset key."""
+        return self._path
+
+    @property
+    def kind(self) -> str:
+        """The kind's name: ``"float"``, ``"int"``, ``"bool"`` or ``"str"``."""
+        return self._kind.name
+
+    @property
+    def default(self) -> Any:
         """The value it started with, which ``reset`` goes back to. Kiln-specific."""
         return self._default
 
@@ -118,35 +338,22 @@ class Parameter:
         return self._max
 
     @property
-    def value(self) -> float:
+    def value(self) -> Any:
         """The current value. Equivalent to ofParameter::get and ofParameter::set.
 
-        Setting it converts to the Parameter's kind (``int`` or ``float``; an
-        int Parameter rounds), clamps to ``[min, max]``, and calls every
-        ``on_change`` listener if the value changed. It raises TypeError for a
-        non-number and ValueError for NaN or an infinity. A bool Parameter takes
-        ``bool(value)`` and a str one ``str(value)``.
+        Setting it converts to the Parameter's kind (an int Parameter rounds;
+        numpy numbers and another Parameter's value are fine), clamps to
+        ``[min, max]``, and calls every ``on_change`` listener if the value
+        changed. It raises TypeError for a non-number and ValueError for NaN or
+        an infinity. A bool Parameter takes ``bool(value)`` and a str one ``str(value)``.
         """
         return self._value
 
     @value.setter
-    def value(self, value: float) -> None:
-        if self._kind is bool or self._kind is str:
-            value = self._kind(value)
-            if value != self._value:
-                self._value = value
-                for listener in list(self._listeners):
-                    listener(value)
-            return
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise TypeError(f"Parameter {self._name!r}: value must be a number, got {value!r}")
-        if not math.isfinite(value):
-            raise ValueError(f"Parameter {self._name!r}: value must be finite, got {value!r}")
-        value = self._kind(round(value)) if self._kind is int else float(value)
-        if self._min is not None and value < self._min:
-            value = self._min
-        if self._max is not None and value > self._max:
-            value = self._max
+    def value(self, value: Any) -> None:
+        if isinstance(value, Parameter):
+            value = value._value
+        value = _checked(self._name, "value", self._kind.coerce, value, self._min, self._max)
         if value == self._value:
             return
         self._value = value
@@ -171,6 +378,21 @@ class Parameter:
         """
         self.value = self._default
 
+    def _to_json(self) -> Any:
+        """The value as JSON, through the kind (a preset entry)."""
+        return self._kind.to_json(self._value)
+
+    def _from_json(self, data: Any) -> None:
+        """Sets the value from a preset entry, through the kind (converted and clamped)."""
+        self.value = self._kind.from_json(data)
+
+    def _require(self, *protocols: str) -> None:
+        if self._kind.protocol not in protocols:
+            raise TypeError(
+                f"Parameter {self._name!r} holds a {self._kind.name}, which is not a number: "
+                "read .value"
+            )
+
     # --- number-like: every operation reads the current value and returns a plain number ---
 
     __add__ = _binary(operator.add)
@@ -189,29 +411,66 @@ class Parameter:
     __rpow__ = _binary(operator.pow, True)
     __divmod__ = _binary(divmod)
     __rdivmod__ = _binary(divmod, True)
-    __eq__ = _binary(operator.eq)
-    __ne__ = _binary(operator.ne)
     __lt__ = _binary(operator.lt)
     __le__ = _binary(operator.le)
     __gt__ = _binary(operator.gt)
     __ge__ = _binary(operator.ge)
-    __neg__ = _unary(operator.neg)
-    __pos__ = _unary(operator.pos)
-    __abs__ = _unary(abs)
-    __float__ = _unary(float)
-    __int__ = _unary(int)
-    __bool__ = _unary(bool)
+    __neg__ = _unary(operator.neg, NUMBER)
+    __pos__ = _unary(operator.pos, NUMBER)
+    __abs__ = _unary(abs, NUMBER)
+    __float__ = _unary(float, NUMBER, BOOL)
+    __int__ = _unary(int, NUMBER, BOOL)
     __hash__ = object.__hash__  # by identity, whatever __eq__ says
 
+    # --- every kind: equality, truth, text and numpy read the value ---
+
+    def __eq__(self, other: Any) -> Any:
+        return self._value == (other._value if isinstance(other, Parameter) else other)
+
+    def __ne__(self, other: Any) -> Any:
+        return self._value != (other._value if isinstance(other, Parameter) else other)
+
+    def __bool__(self) -> bool:
+        return bool(self._value)
+
+    def __str__(self) -> str:
+        return str(self._value)
+
+    def __format__(self, spec: str) -> str:
+        return format(self._value, spec)
+
+    def __array__(self, dtype: Any = None, copy: bool | None = None) -> np.ndarray:
+        if copy is False:
+            raise ValueError(f"Parameter {self._name!r}: an array of its value is always a copy")
+        return np.asarray(self._value, dtype=dtype)
+
     def __round__(self, ndigits: int | None = None) -> Any:
+        self._require(NUMBER)
         return round(self._value, ndigits)
 
     def __index__(self) -> int:
-        if self._kind is not int:
+        if self._kind.name != "int":
             raise TypeError(
-                f"Parameter {self._name!r} is a {self._kind.__name__}, not usable as an index"
+                f"Parameter {self._name!r} is a {self._kind.name}, not usable as an index"
             )
         return self._value
 
     def __repr__(self) -> str:
         return f"Parameter({self._name!r}, {self._value!r}, min={self._min!r}, max={self._max!r})"
+
+
+class _SequenceParameter(Parameter):
+    """A Parameter of a ``TUPLE`` kind: it has a length, indexes and iterates like its value.
+
+    These live on a subclass, not on Parameter, because Kiln's colour functions
+    treat anything with ``__iter__`` as a colour: a float Parameter must not have one.
+    """
+
+    def __len__(self) -> int:
+        return len(self._value)
+
+    def __getitem__(self, index: Any) -> Any:
+        return self._value[index]
+
+    def __iter__(self):
+        return iter(self._value)

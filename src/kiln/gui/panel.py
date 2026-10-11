@@ -51,15 +51,20 @@ class Gui:
     theirs, along with the drags and the release that follow it, so
     ``mouse_pressed``, ``mouse_dragged`` and ``mouse_released`` never see it;
     a press elsewhere goes to the App as usual. A scroll over a panel is the
-    panel's too. Mouse moves always reach ``mouse_moved``. A click raises the
-    panel above the others. Tab on its own shows or hides every panel, and
-    still reaches ``key_pressed``.
+    panel's too (the control under the pointer may use it). Mouse moves always
+    reach ``mouse_moved``. A click raises the panel above the others. Tab on
+    its own shows or hides every panel, and still reaches ``key_pressed``.
 
     Drag the header to move the panel (it stays inside the window, even after a
     resize) and click the chevron to collapse it. Sliders: click to jump, drag
     to adjust, hold Shift to drag a tenth as far, double-click to reset. Toggles
     flip on a click, buttons call back when released on them, and a folder's
     caption folds the controls made inside its ``with`` block.
+
+    Each control's Parameter has a ``path``, its folders' names and its own
+    joined by ``/`` (``"Flow/speed"``). Paths are unique in a panel: making a
+    control whose path is taken raises ValueError, so the same name may appear
+    in different folders but not twice in one.
 
     Hovering a control shows a pointing hand (clickable) or a horizontal-resize
     arrow (slider), and after about 0.6 s its ``tip`` if it has one. The cursor
@@ -105,6 +110,7 @@ class Gui:
         self.collapsed = False
         self.accent = theme.ACCENT
         self._rows: list[Widget] = []
+        self._params: dict[str, Parameter] = {}  # every control's Parameters, by path
         self._folders: list[Folder] = []  # the folders open around the control being added
         self._grab: tuple[float, float] | None = None  # pointer offset while the header is dragged
         self._active: Widget | None = None  # the control pressed, until the release
@@ -183,7 +189,8 @@ class Gui:
 
         Raises:
             ValueError: ``min`` is not less than ``max``, ``value`` is outside them,
-                or ``format`` is not a ``str.format`` pattern for one number.
+                ``format`` is not a ``str.format`` pattern for one number, or the
+                panel already has a control at this path.
             TypeError: A bound or the value is not a number, or ``format`` is not a str.
         """
         param = Parameter(name, value, min, max)
@@ -192,10 +199,18 @@ class Gui:
         if format is not None:
             if not isinstance(format, str):
                 raise TypeError(f"slider {name!r}: format must be a str, got {format!r}")
-            try:
-                format.format(param.value)
-            except (ValueError, IndexError, KeyError) as error:
-                raise ValueError(f"slider {name!r}: bad format {format!r}: {error}") from error
+            for sample in (param.value, param.min, param.max):
+                try:
+                    format.format(sample)
+                except (
+                    ValueError,
+                    IndexError,
+                    KeyError,
+                    AttributeError,
+                    TypeError,
+                    OverflowError,
+                ) as error:
+                    raise ValueError(f"slider {name!r}: bad format {format!r}: {error}") from error
         self._add(Slider(param, format, tip))
         return param
 
@@ -275,7 +290,25 @@ class Gui:
             self._folders.pop()
 
     def _add(self, widget: Widget, push: bool = False) -> None:
-        """Appends a row, inside the folder being built if there is one."""
+        """Appends a row, inside the folder being built if there is one.
+
+        Each of the widget's Parameters gets its path, the open folders' names and
+        its own joined by ``/``. A path already on this panel raises ValueError.
+        """
+        folders = [folder.name for folder in self._folders]
+        paths = {}
+        for param in widget.parameters():
+            path = "/".join([*folders, param.name])
+            if path in self._params or path in paths:
+                raise ValueError(
+                    f"Gui {self.title!r} already has a control at {path!r}: "
+                    "give it another name, or put it in a folder"
+                )
+            paths[path] = param
+        for path, param in paths.items():
+            param._path = path
+        self._params.update(paths)
+        widget.gui = self
         if self._folders:
             widget.folder = self._folders[-1]
         self._rows.append(widget)
@@ -335,9 +368,10 @@ class Gui:
             return None
         self._layout()
         row = self._row_at(x, y)
-        return None if row is None else row.cursor
+        return None if row is None else row.cursor_at(x, y)
 
     def _row_at(self, x: float, y: float) -> Widget | None:
+        """The shown row under (x, y), or None. A hidden row's ``rect`` is stale: skip it."""
         if self.collapsed:
             return None
         for row in self._rows:
@@ -360,8 +394,8 @@ class Gui:
         self._layout()
         row = self._row_at(x, y)
         if row is not None:
+            self._active = row  # first: a press that raises still gets its release
             row.press(x, y, bool(modifiers & Key.SHIFT))
-            self._active = row
 
     def _drag(self, x: float, y: float, modifiers: int) -> None:
         if self._grab is not None:
@@ -373,10 +407,23 @@ class Gui:
             self._active.drag(x, y, bool(modifiers & Key.SHIFT))
 
     def _release(self, x: float, y: float) -> None:
-        """The gesture's button went up at (x, y)."""
-        if self._active is not None:
-            self._active.release(x, y)
-        self._grab = self._active = None
+        """The gesture's button went up at (x, y).
+
+        The gesture ends before the control hears of it, so a callback that raises
+        (a button's ``on_click``) leaves no gesture behind to swallow the next click.
+        """
+        active, self._active, self._grab = self._active, None, None
+        if active is not None:
+            active.release(x, y)
+
+    def _scroll(self, x: float, y: float, dx: float, dy: float) -> None:
+        """A scroll over the panel: the row under the pointer may use it."""
+        if y < self.y + theme.HEADER:
+            return
+        self._layout()
+        row = self._row_at(x, y)
+        if row is not None:
+            row.scroll(x, y, dx, dy)
 
     def _cancel(self) -> None:
         """Ends the gesture without a release (the panel was hidden or removed)."""

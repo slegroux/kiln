@@ -287,7 +287,7 @@ class GlfwWindow:
             ):
                 keys.discard(generic)
         self.modifiers = event.modifiers
-        if self.gui_layer.key(code, pressed, event.modifiers):
+        if self.gui_layer.key(event, pressed):
             return
         if pressed and code == Key.ESC and self.escape_quits:
             glfw.set_window_should_close(self._handle, True)
@@ -341,6 +341,8 @@ class GlfwWindow:
             self.app.mouse_scrolled_event(event)
 
     def _on_cursor_enter(self, handle, entered: int) -> None:
+        if not entered:
+            self.gui_layer.leave()
         if self.app is None:
             return
         if entered:

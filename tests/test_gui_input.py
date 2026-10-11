@@ -358,7 +358,7 @@ def test_esc_still_quits_with_a_panel_and_a_consuming_layer_keeps_it(monkeypatch
 
     assert frames_run(Sketch()) == (3, ["key 27"])  # quits after frame 2, App saw the key
     # The layer sees keys before the Esc check: one it consumes neither quits nor reaches the App.
-    monkeypatch.setattr(GuiLayer, "key", lambda self, code, pressed, mods: code == kiln.Key.ESC)
+    monkeypatch.setattr(GuiLayer, "key", lambda self, event, pressed: event.key == kiln.Key.ESC)
     assert frames_run(Sketch()) == (6, [])
 
 

@@ -13,8 +13,8 @@ import pytest
 
 import kiln
 from kiln import _state
-from kiln.gui import theme
-from kiln.testing import MouseMove, MousePress, MouseRelease, render_frames
+from kiln.gui import theme, widgets
+from kiln.testing import MouseExit, MouseMove, MousePress, MouseRelease, render_frames
 
 pytestmark = pytest.mark.gpu
 
@@ -519,7 +519,8 @@ def test_a_tooltip_hides_while_dragging(pinned_clock):
 def test_a_tooltip_hides_while_a_popup_is_open(pinned_clock):
     class Popup(Widgets):
         def update(self):
-            self.layer.popup = object() if kiln.get_frame_num() >= 45 else None
+            if kiln.get_frame_num() == 45:
+                self.layer.open_popup(widgets.Popup())
 
     app, tips = watch_tips(Popup)
     run(app, [(0, MouseMove(X, SLIDER_Y))], frames=60)
@@ -545,6 +546,25 @@ def test_a_tooltip_stays_on_screen(pointer, pinned_clock):
     assert x >= margin and x + w <= SIZE[0] - margin
     assert y >= margin and y + h <= SIZE[1] - margin
     assert (y + h <= pointer[1]) == (pointer[1] == 250)  # flipped above it only when needed
+    if pointer[1] == 250:  # flipped: as far above the pointer as it would sit below
+        assert pointer[1] - (y + h) == theme.TIP_OFFSET[1]
+    else:
+        assert y - pointer[1] == theme.TIP_OFFSET[1]
+
+
+def test_a_tooltip_taller_than_the_room_on_either_side_stays_below_the_top(
+    pinned_clock, monkeypatch
+):
+    monkeypatch.setattr(theme, "TIP_HEIGHT", 80)
+    rects = []
+
+    class Short(Widgets):
+        def update(self):
+            rects.append(self.layer.tip_rect)
+
+    # No room below the pointer (76 + 20 + 80 > 120) nor above it (76 - 20 - 80 < 0).
+    render_frames(Short(), frames=50, size=(400, 120), events=[(0, MouseMove(X, SLIDER_Y))])
+    assert rects[-1][1] == theme.TIP_MARGIN
 
 
 def test_every_widget_is_two_draws_and_a_tooltip_adds_two(pinned_clock, monkeypatch):
@@ -562,3 +582,148 @@ def test_every_widget_is_two_draws_and_a_tooltip_adds_two(pinned_clock, monkeypa
     assert kinds[10] == [SDF, TEX]  # before the tooltip's delay
     assert kinds[-1] == [SDF, TEX, SDF, TEX]  # the tip: popup-sized, transient
     assert len(kinds[-1]) - len(kinds[10]) <= theme.POPUP_SEGMENTS
+
+
+# --- review fixes (items 3 and 4) -------------------------------------------------------------
+
+
+def test_a_folded_rows_stale_rect_never_takes_input_from_the_row_now_there(pinned_clock):
+    """Lay out unfolded, fold, press where the hidden slider was: the toggle now there takes it."""
+
+    class After(Widgets):
+        def setup(self):
+            super().setup()
+            self.after = self.gui.toggle("after", tip="the row after the folder")
+
+    app, tips = watch_tips(After)
+    # Frame 0 lays the folder out open (the inner slider at y 204..228, "after" below it);
+    # the click at frame 1 folds it, and "after" moves up to y 204..228.
+    events = [(0, AWAY)] + click(1, FOLDER_Y) + click(4, INNER_Y)
+    run(app, events, frames=50)
+    inner_row, after_row = app.gui._rows[-2], app.gui._rows[-1]
+    assert inner_row.hidden and inner_row.contains(X, INNER_Y)  # its rect is stale
+    assert app.inner.value == 0.5 and app.after.value is True
+    assert app.gui._row_at(X, INNER_Y) is after_row  # so hover and the cursor are its too
+    assert tips[-1] == "the row after the folder"
+    assert app.log == []
+
+
+def test_a_click_whose_callback_raises_does_not_swallow_the_next_click():
+    class Raises(Widgets):
+        def click(self):
+            self.clicks += 1
+            if self.clicks == 1:
+                raise RuntimeError("boom")
+
+        def update(self):
+            if kiln.get_frame_num() != 1:
+                return
+            window = _state.window
+            window.simulate_mouse_move(X, BUTTON_Y)
+            window.simulate_mouse_press()
+            with pytest.raises(RuntimeError, match="boom"):
+                window.simulate_mouse_release()
+            assert self.layer._captured is None and self.layer._button is None
+            assert self.gui._active is None
+            window.simulate_mouse_press()  # the very next click is the button's
+            window.simulate_mouse_release()
+
+    app = Raises()
+    run(app, [(0, AWAY)], frames=3)
+    assert app.clicks == 2 and app.log == []
+
+
+def test_controls_are_keyed_by_path_and_a_duplicate_path_raises():
+    out = {}
+
+    class Paths(kiln.App):
+        def setup(self):
+            gui = kiln.Gui()
+            out["top"] = gui.slider("speed", 0.5, 0.0, 1.0)
+            with gui.folder("Flow"):
+                out["flow"] = gui.slider("speed", 0.5, 0.0, 1.0)
+                with gui.folder("Deep"):
+                    out["deep"] = gui.toggle("speed")
+            gui.button("go", lambda: None)
+            gui.button("go", lambda: None)  # buttons hold no Parameter: no path
+            for make in (
+                lambda: gui.toggle("speed"),
+                lambda: gui.label("speed"),
+            ):
+                with pytest.raises(ValueError, match="'speed'"):
+                    make()
+            with gui.folder("Flow"):  # a second folder of the same name: same paths
+                with pytest.raises(ValueError, match="Flow/speed"):
+                    gui.slider("speed", 0.5, 0.0, 1.0)
+            out["rows"] = len(gui._rows)
+            out["other"] = kiln.Gui("Other").slider("speed", 1.0, 0.0, 2.0)  # another panel
+
+    render_frames(Paths(), size=SIZE)
+    assert [out[k].path for k in ("top", "flow", "deep", "other")] == [
+        "speed",
+        "Flow/speed",
+        "Flow/Deep/speed",
+        "speed",
+    ]
+    assert out["rows"] == 8  # 5 controls, 3 folders: the rejected controls were never added
+    assert kiln.Parameter("free", 1.0).path == "free"
+
+
+@pytest.mark.parametrize(
+    ("bad", "value", "lo", "hi"),
+    [("{.foo}", 0.5, 0.0, 1.0), ("{[0]}", 0.5, 0.0, 1.0), ("{:c}", 5, 0, 2_000_000)],
+)
+def test_a_format_that_fails_on_any_value_is_rejected_when_the_slider_is_made(bad, value, lo, hi):
+    class Bad(kiln.App):
+        def setup(self):
+            gui = kiln.Gui()
+            with pytest.raises(ValueError, match="bad format"):
+                gui.slider("n", value, lo, hi, format=bad)  # "{:c}" fails only at the max
+
+    render_frames(Bad(), size=SIZE)
+
+
+def test_leaving_the_window_clears_hover_and_the_tooltip(pinned_clock):
+    app, tips = watch_tips(Widgets)
+    run(app, [(0, MouseMove(X, SLIDER_Y)), (45, MouseExit())], frames=52)
+    assert tips[44] == "whole numbers" and tips[-1] is None
+    assert app.gui._rows[0].hover == 0.0
+    app, tips = watch_tips(Widgets)  # back in: hover and the delay start again
+    run(app, [(0, MouseMove(X, SLIDER_Y)), (5, MouseExit()), (6, MouseMove(X, SLIDER_Y))])
+    assert app.gui._rows[0].hover > 0.0
+
+
+def test_the_cursor_follows_a_layout_change_under_a_still_pointer(cursor_calls):
+    class Fold(Widgets):
+        def update(self):
+            if kiln.get_frame_num() == 3:
+                self.gui.collapsed = True  # the toggle leaves from under the pointer
+
+    run(Fold(), [(0, MouseMove(X, TOGGLE_Y))], frames=6)
+    assert cursor_calls == ["hand", None]
+
+
+def test_a_toggle_changed_while_folded_shows_its_state_when_unfolded(pinned_clock):
+    knobs = {}
+
+    class Snap(kiln.App):
+        def setup(self):
+            self.gui = kiln.Gui()
+            with self.gui.folder("f"):
+                self.on = self.gui.toggle("on")
+
+        def update(self):
+            frame, folder, toggle = kiln.get_frame_num(), *self.gui._rows
+            knobs[frame] = toggle.knob  # as drawn last frame
+            if frame == 2:
+                folder.collapsed = True
+            elif frame == 4:
+                self.on.value = True
+            elif frame == 6:
+                folder.collapsed = False
+            elif frame == 9:
+                self.on.value = False  # shown all along: it eases
+
+    render_frames(Snap(), frames=12, size=SIZE)
+    assert knobs[7] == 1.0  # drawn once since unfolding: already on
+    assert 0.0 < knobs[10] < 1.0  # a change in view still animates
