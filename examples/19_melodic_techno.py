@@ -77,16 +77,18 @@ AUTOMATION = {
     "build": [
         ("arp", "cutoff", 250.0, 1100.0, 0, 8),
         ("riser", "cutoff", 300.0, 7000.0, 6, 2),
-        ("riser", "volume", 0.0, 0.45, 6, 2),
+        ("riser", "volume", 0.0, 0.32, 6, 2),
     ],
     "breakdown": [
         ("arp", "cutoff", 1100.0, 2400.0, 0, 4),
-        ("pad", "volume", 0.25, 0.25, 0, 1 / 64),
+        ("arp", "volume", 0.7, 0.7, 0, 1 / 64),  # the breakdown: everything a step back
+        ("pad", "volume", 0.17, 0.17, 0, 1 / 64),
         ("riser", "cutoff", 300.0, 9000.0, 2, 2),
-        ("riser", "volume", 0.0, 0.5, 2, 2),
+        ("riser", "volume", 0.0, 0.28, 2, 2),
     ],
     "drop": [
         ("arp", "cutoff", 2400.0, 4200.0, 0, 12),
+        ("arp", "volume", 0.9, 0.9, 0, 1 / 64),
         ("pad", "volume", 0.16, 0.16, 0, 1 / 64),
     ],
     "outro": [("arp", "cutoff", 4200.0, 300.0, 0, 4)],
@@ -141,7 +143,7 @@ def make_instruments() -> dict:
     pad.lfo_rate, pad.lfo_to_cutoff = 0.15, 0.4
     pad.attack, pad.decay, pad.sustain, pad.release = 1.0, 1.0, 0.8, 2.5
     pad.fx = [kiln.Reverb(size=0.85, decay=4.0, damping=0.5, mix=0.35)]
-    pad.volume = 0.25
+    pad.volume = 0.17
 
     # The riser: noise through a resonant band-pass that sweeps up (a ramp).
     riser = kiln.Synth(polyphony=1)
