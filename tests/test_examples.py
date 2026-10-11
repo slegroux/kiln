@@ -213,6 +213,7 @@ def test_vbo_matches_mesh():
         "07_shader.py",
         "08_vbo.py",
         "09_gui.py",
+        "16_flocking.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -244,6 +245,20 @@ def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
     assert app.radius.value == pytest.approx(155.0)
     assert app.centre == (700, 500)
     assert pixels[500, 700, :3].tolist() == list(module.EMBER)
+
+
+def test_flocking_steps_at_a_fixed_rate_and_space_pauses(pinned_clock):
+    module = load("16_flocking.py")
+    app = module.Flocking()
+    pixels = render_frames(app, frames=31, size=(module.W, module.H))
+    assert not_blank(pixels)
+    assert app.steps == 30  # one 60 Hz step per pinned 60 fps frame, after the first
+    assert app.pop.senses.count.mean() > 1  # the sparks see their neighbours
+    # The sparks glow on the heat ramp over the clay ground.
+    assert pixels[..., 0].max() > 200 and (pixels[..., 0] >= pixels[..., 2]).mean() > 0.99
+    paused = module.Flocking()
+    render_frames(paused, frames=10, size=(module.W, module.H), events=[(3, KeyPress(ord(" ")))])
+    assert paused.paused and paused.steps == 2  # frames 1 and 2; the key lands before 3
 
 
 def test_logo_draws_the_ember():
