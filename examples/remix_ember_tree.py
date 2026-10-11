@@ -1,22 +1,17 @@
 """Ember Tree: a charred tree, twelve forks deep, still burning at every tip.
 
-Inspired by p5.js' Recursive Tree example, for the idea only:
-https://p5js.org/examples/Repetition-Recursive-Tree/
-The example is licensed CC BY-NC-SA 4.0; no code or text from it is used here.
-See NOTICE in this directory.
-
-The original draws a branch, turns, shrinks it by a third and calls itself twice,
-with the turn set by the mouse. This version keeps that rule, the mouse and the
-recursion, but unrolls it into numpy: each generation of branches is worked out at
-once from the one before, so the tree forks twelve times (8,191 branches) and
-each generation is drawn in one bulk call: tapering chains of discs for the thick
-wood, lines for the twigs. It is a tree after the fire went through. The trunk is
-ash-grey bark and the limbs char darker as they thin, with cracks that still glow
-inside the thick wood; every tip is an ember that breathes on the pyrometric ramp
-as slow waves of heat pass through the crown. Each branch grows a little crooked,
-a slow wind sways the whole crown, twigs most, and sparks lift off the hottest
-tips, ride the draught up and cool from yellow to dull red before they go out,
-leaving trails on a canvas that fades rather than clears.
+Daniel Shiffman's recursive tree draws a branch, turns, shrinks it by a third and calls
+itself twice, with the turn set by the mouse. This version keeps that rule, the
+mouse and the recursion, but unrolls it into numpy: each generation of branches is
+worked out at once from the one before, so the tree forks twelve times (8,191
+branches) and each generation is drawn in one bulk call: tapering chains of discs
+for the thick wood, lines for the twigs. It is a tree after the fire went through.
+The trunk is ash-grey bark and the limbs char darker as they thin, with cracks
+that still glow inside the thick wood; every tip is an ember that breathes on the
+pyrometric ramp as slow waves of heat pass through the crown. Each branch grows a
+little crooked, a slow wind sways the whole crown, twigs most, and sparks lift off
+the hottest tips, ride the draught up and cool from yellow to dull red before they
+go out, leaving trails on a canvas that fades rather than clears.
 
 Mouse   move left and right to open or close the forks (from straight up to a
         right angle); click to fan the embers into a shower of sparks
@@ -304,7 +299,7 @@ class Remix(kiln.App):
                 "Ember Tree",
                 f"{2 ** (DEPTH + 1) - 1:,} branches, one generation per call; "
                 "the tips breathe on the heat ramp",
-                "after p5.js' Recursive Tree",
+                "after Daniel Shiffman's recursive tree",
                 y=28,
             )
 

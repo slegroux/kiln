@@ -10,10 +10,17 @@ from _render import compact_video, show, show_video
 compact_video("pixels", fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("pixels")
+```
+
 [Images](images.qmd) loaded a picture and drew it. Here you reach inside: change its pixels
 from numpy, choose how it is sampled when it gets bigger or smaller, tile it, and grab what
-you have drawn so far back into an image. All of it works on the same plate from Ernst
-Haeckel's *Kunstformen der Natur*.
+you have drawn so far back into an image. All of it works on the same picture, a Ming
+porcelain jar painted with a dragon in cobalt blue.
 
 ```{python}
 import pathlib
@@ -22,7 +29,7 @@ import numpy as np
 
 import kiln
 
-plate_path = pathlib.Path("../assets/images/haeckel-discomedusae.jpg")
+jar_path = pathlib.Path("../assets/images/ming-jar-dragon.jpg")
 ```
 
 ## Editing pixels
@@ -32,13 +39,13 @@ plate_path = pathlib.Path("../assets/images/haeckel-discomedusae.jpg")
 `image.update()` to send the change to the GPU. (`update()` is the oF name; it is cheap
 enough to call every frame.) Keep an untouched copy so each frame starts from the original.
 
-This sketch thresholds a crop of the plate with a level that sweeps up and down, so the
-medusa's engraved lines turn into pure ink.
+This sketch thresholds a crop of the jar with a level that sweeps up and down, so the
+dragon's brushwork turns into pure ink.
 
 ```{python}
 class Threshold(kiln.App):
     def setup(self):
-        full = kiln.Image(plate_path).get_pixels()
+        full = kiln.Image(jar_path).get_pixels()
         self.original = full[300:440, 90:300, :3].astype(np.float32)  # a 210 x 140 crop
         self.gray = self.original.mean(axis=2)
         self.image = kiln.Image.from_pixels(self.original.astype(np.uint8))
@@ -67,7 +74,7 @@ Posterising is the same idea: snap every channel to a few levels.
 ```{python}
 class Posterise(kiln.App):
     def setup(self):
-        self.original = kiln.Image(plate_path).get_pixels().copy()
+        self.original = kiln.Image(jar_path).get_pixels().copy()
         self.image = kiln.Image.from_pixels(self.original)
 
     def draw(self):
@@ -91,7 +98,7 @@ real pixels. You set it on the image's texture with names or `kiln.TextureFilter
 ```{python}
 class Magnify(kiln.App):
     def setup(self):
-        crop = kiln.Image(plate_path).get_pixels()[66:90, 236:260]  # 24 x 24 pixels
+        crop = kiln.Image(jar_path).get_pixels()[256:280, 176:200]  # 24 x 24 pixels
         self.linear = kiln.Image.from_pixels(crop)
         self.nearest = kiln.Image.from_pixels(crop)
         self.nearest.get_texture().set_texture_min_mag_filter("nearest")
@@ -109,25 +116,25 @@ class Magnify(kiln.App):
 show(Magnify(), size=(416, 232), pixel_ratio=2)
 ```
 
-Both are the same 24 × 24 pixels from the plate, drawn 8 times larger. Changing the filter
+Both are the same 24 × 24 pixels from the jar (the dragon's eye), drawn 8 times larger. Changing the filter
 keeps the pixels, so you can switch it when you need to (it reads them back from the GPU,
 so do it now and then, not every frame).
 
 ## Mipmaps: shrinking without shimmer
 
 The opposite problem: a large, finely detailed picture drawn much smaller. Plain
-filtering looks at only a few source pixels for each screen pixel, so the engraved
+filtering looks at only a few source pixels for each screen pixel, so the fine
 lines flicker and break up as the picture moves. **Mipmaps** are pre-shrunk copies, half the
 size, then a quarter, and so on. The GPU picks (and blends) the right size for each draw.
 `texture.enable_mipmaps()` turns them on; Kiln rebuilds them whenever the pixels change.
 
-Here is the plate at a quarter of its size, drifting a quarter pixel per frame, without
+Here is the jar at a quarter of its size, drifting a quarter pixel per frame, without
 mipmaps on the left and with them on the right. Watch the fine lines on the left crawl.
 
 ```{python}
 class Shrink(kiln.App):
     def setup(self):
-        pixels = kiln.Image(plate_path).get_pixels()[:, :388]  # 388 x 560
+        pixels = kiln.Image(jar_path).get_pixels()[:, :388]  # 388 x 560
         self.plain = kiln.Image.from_pixels(pixels)
         self.mipped = kiln.Image.from_pixels(pixels)
         self.mipped.get_texture().enable_mipmaps()
@@ -153,13 +160,13 @@ different GPU image, so set them once in `setup`, not every frame. They help whe
 
 `set_texture_wrap(kiln.TextureWrap.REPEAT)` (or just `"repeat"`) makes a texture tile
 instead of repeating its edge pixels. To draw more than one copy, use `draw_subsection`,
-whose source rectangle may reach past the texture. This turns a patch of the plate into
-a wallpaper that slides:
+whose source rectangle may reach past the texture. This turns a patch of the jar (the dragon's
+head) into a wallpaper that slides:
 
 ```{python}
 class Wallpaper(kiln.App):
     def setup(self):
-        patch = kiln.Image(plate_path).get_pixels()[40:140, 250:350]  # 100 x 100
+        patch = kiln.Image(jar_path).get_pixels()[220:320, 160:260]  # 100 x 100
         self.tile = kiln.Image.from_pixels(patch)
         self.tile.get_texture().set_texture_wrap("repeat")
         self.tile.get_texture().set_texture_min_mag_filter("linear")
@@ -228,18 +235,18 @@ every time; that blur is part of the look. On a Retina display (`pixel_ratio=2`)
 grabbed image has twice as many pixels as the rectangle has points, so it stays sharp;
 drawing it back at `w, h` points still lines up.
 
-## Try this: the unravelling plate
+## Try this: the unravelling jar
 
-Put it together: posterise the plate with a level that drifts, tile it as a wallpaper
+Put it together: posterise the jar with a level that drifts, tile it as a wallpaper
 behind, and feed the tunnel with the result.
 
 ```{python}
 class Unravel(kiln.App):
     def setup(self):
-        self.original = kiln.Image(plate_path).get_pixels()[:, :, :3].astype(np.float32)
-        self.plate = kiln.Image.from_pixels(self.original.astype(np.uint8))
-        self.plate.set_anchor_percent(0.5, 0.5)
-        patch = kiln.Image(plate_path).get_pixels()[40:140, 250:350]
+        self.original = kiln.Image(jar_path).get_pixels()[:, :, :3].astype(np.float32)
+        self.jar = kiln.Image.from_pixels(self.original.astype(np.uint8))
+        self.jar.set_anchor_percent(0.5, 0.5)
+        patch = kiln.Image(jar_path).get_pixels()[220:320, 160:260]
         self.tile = kiln.Image.from_pixels(patch)
         self.tile.get_texture().set_texture_wrap("repeat")
         self.last = kiln.Image()
@@ -251,7 +258,7 @@ class Unravel(kiln.App):
         levels = 2 + (t // 20) % 4
         step = 255 / levels
         tint = np.array([1.0, 0.8 + 0.2 * np.sin(t / 9), 0.7])
-        self.plate.set_from_pixels(np.minimum(np.rint(self.original / step) * step * tint, 255).astype(np.uint8))
+        self.jar.set_from_pixels(np.minimum(np.rint(self.original / step) * step * tint, 255).astype(np.uint8))
         kiln.background(10, 8, 14)
         kiln.set_color(110)                           # the wallpaper, dimmed, behind everything
         self.tile.draw_subsection(0, 0, w, h, t, t * 0.5, w, h)
@@ -264,12 +271,14 @@ class Unravel(kiln.App):
             self.last.draw(-w / 2, -h / 2, w, h)
             kiln.pop_matrix()
         kiln.set_color(255)
-        self.plate.draw(w / 2, h / 2, 78, 112)
+        self.jar.draw(w / 2, h / 2, 78, 112)
         self.last.grab_screen(0, 0, w, h)
         self.have_last = True
 
 show_video(Unravel(), frames=100, size=(400, 300), width=280)
 ```
 
-*Plate: Ernst Haeckel, "Discomedusae", plate 8 of* Kunstformen der Natur *(1904), public
-domain, via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg).*
+*Picture: "Jar with dragon", China, Ming dynasty, Xuande mark and period (1426–35),
+porcelain painted with cobalt blue under a transparent glaze. The Metropolitan Museum of
+Art, Gift of Robert E. Tod, 1937 (37.191.1), public domain via
+[Open Access](https://www.metmuseum.org/art/collection/search/39666).*

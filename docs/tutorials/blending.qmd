@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("blending", fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("blending")
+```
+
 Blending decides what happens where a new shape lands on top of old pixels.
 Light adds up, ink multiplies, and a see-through rectangle makes old drawings
 fade. This page tours the modes, then makes trails and a glow.

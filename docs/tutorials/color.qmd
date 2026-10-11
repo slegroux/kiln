@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("color", frames=60, fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("color")
+```
+
 `kiln.Color` holds red, green, blue and alpha, each from 0 to 255. Anywhere
 you could give `set_color` or `background` three numbers, you can give a `Color`.
 
