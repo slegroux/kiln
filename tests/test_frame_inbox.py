@@ -63,6 +63,7 @@ def post_from_threads(log, threads=4, calls=25):
         worker.join()
 
 
+@pytest.mark.gpu
 def test_calls_from_four_threads_land_before_the_next_update_in_per_thread_order():
     log = []
     app = Recorder(log, {0: lambda: post_from_threads(log)})
@@ -78,6 +79,7 @@ def test_calls_from_four_threads_land_before_the_next_update_in_per_thread_order
     assert log[1 : 1 + 100] == calls
 
 
+@pytest.mark.gpu
 def test_calls_queued_before_the_run_land_before_the_first_update():
     log = []
     post_from_threads(log, calls=5)
@@ -85,6 +87,7 @@ def test_calls_queued_before_the_run_land_before_the_first_update():
     assert [entry[0] for entry in log] == ["call"] * 20 + ["update"]
 
 
+@pytest.mark.gpu
 def test_calls_run_in_fifo_order_with_their_arguments():
     log = []
     kiln.call_soon(log.append, "a")
@@ -94,6 +97,7 @@ def test_calls_run_in_fifo_order_with_their_arguments():
     assert log == ["a", "bc", "d", ("update", 0)]
 
 
+@pytest.mark.gpu
 def test_a_call_queued_by_a_call_lands_next_frame():
     log = []
 
@@ -121,6 +125,7 @@ def test_a_call_queued_by_a_call_lands_next_frame():
     ]
 
 
+@pytest.mark.gpu
 def test_an_exception_in_a_call_propagates_and_the_app_exits():
     exited = []
 
@@ -143,6 +148,7 @@ def test_an_exception_in_a_call_propagates_and_the_app_exits():
     assert log == [("update", 0)]
 
 
+@pytest.mark.gpu
 def test_an_empty_inbox_changes_nothing():
     log = []
     render_frames(Recorder(log), frames=3)
@@ -171,6 +177,7 @@ class StepRecorder(kiln.App):
         kiln.background(0)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("fps", [30, 60, 144])
 def test_fixed_steps_gives_rate_steps_per_second_at_any_frame_rate(monkeypatch, fps):
     pin_clock(monkeypatch, lambda n: n / fps)
@@ -183,6 +190,7 @@ def test_fixed_steps_gives_rate_steps_per_second_at_any_frame_rate(monkeypatch, 
     assert all(dt == 1 / 60 for _, _, dts in app.frames for dt in dts)
 
 
+@pytest.mark.gpu
 def test_fixed_steps_is_exact_when_the_frame_rate_is_a_multiple_of_the_rate(monkeypatch):
     pin_clock(monkeypatch, lambda n: n / 30)
     app = StepRecorder(rate=60)
@@ -190,6 +198,7 @@ def test_fixed_steps_is_exact_when_the_frame_rate_is_a_multiple_of_the_rate(monk
     assert [count for count, _, _ in app.frames] == [0] + [2] * 30
 
 
+@pytest.mark.gpu
 def test_fixed_steps_never_gives_more_than_max_steps_and_reports_the_dropped(monkeypatch):
     # Frames 0-9 run at 60 fps; frame 10 arrives half a second late.
     pin_clock(monkeypatch, lambda n: n / 60 + (0.5 if n >= 10 else 0.0))
@@ -204,6 +213,7 @@ def test_fixed_steps_never_gives_more_than_max_steps_and_reports_the_dropped(mon
     assert counts[11:] == [1, 1, 1]  # back to normal: the dropped steps are not repaid
 
 
+@pytest.mark.gpu
 def test_fixed_steps_honours_a_smaller_cap(monkeypatch):
     pin_clock(monkeypatch, lambda n: n / 30)
     app = StepRecorder(rate=60, max_steps=1)
@@ -216,6 +226,7 @@ def test_fixed_steps_honours_a_smaller_cap(monkeypatch):
     ]
 
 
+@pytest.mark.gpu
 def test_fixed_steps_called_twice_in_a_frame_gives_the_same_steps(monkeypatch):
     pin_clock(monkeypatch, lambda n: n / 30)
     app = StepRecorder(rate=60, twice=True)
@@ -224,6 +235,7 @@ def test_fixed_steps_called_twice_in_a_frame_gives_the_same_steps(monkeypatch):
     assert sum(count for count, _, _ in app.frames) == 18  # not doubled
 
 
+@pytest.mark.gpu
 def test_fixed_steps_keeps_one_accumulator_per_rate(monkeypatch):
     pin_clock(monkeypatch, lambda n: n / 30)
     totals = {}
@@ -240,6 +252,7 @@ def test_fixed_steps_keeps_one_accumulator_per_rate(monkeypatch):
     assert totals == {10: 10, 60: 60}
 
 
+@pytest.mark.gpu
 def test_fixed_steps_starts_when_first_called_and_resets_with_each_run(monkeypatch):
     pin_clock(monkeypatch, lambda n: n / 60)
     first = StepRecorder(rate=60)
@@ -261,6 +274,7 @@ def test_fixed_steps_rejects_a_bad_rate_or_cap():
         kiln.fixed_steps(60, max_steps=0)
 
 
+@pytest.mark.gpu
 @pytest.mark.parametrize("via_call_soon", [False, True])
 def test_fixed_steps_survives_the_clock_being_reset(monkeypatch, via_call_soon):
     pin_clock(monkeypatch, lambda n: n / 60)
@@ -291,6 +305,7 @@ def test_fixed_steps_survives_the_clock_being_reset(monkeypatch, via_call_soon):
     assert abs(sum(count for count, _, _ in resumed) - 60) <= 1
 
 
+@pytest.mark.gpu
 def test_calls_run_before_scripted_input_events_and_update():
     log = []
 
@@ -303,6 +318,7 @@ def test_calls_run_before_scripted_input_events_and_update():
     assert log == ["call", "event", ("update", 0)]
 
 
+@pytest.mark.gpu
 def test_calls_run_while_the_window_is_minimised():
     log = []
     waits = []
@@ -333,6 +349,7 @@ def test_calls_run_while_the_window_is_minimised():
     assert log == ["call", ("update", 0)]
 
 
+@pytest.mark.gpu
 def test_fixed_steps_epsilon_keeps_steps_that_fall_on_a_frame(monkeypatch):
     # 100 steps a second at 60 fps: frame n is due exactly n * 100 // 60 steps by then,
     # but n / 60 * 100 is a hair under the whole number for some n.
@@ -345,6 +362,7 @@ def test_fixed_steps_epsilon_keeps_steps_that_fall_on_a_frame(monkeypatch):
         assert taken == frame * 100 // 60, frame
 
 
+@pytest.mark.gpu
 def test_fixed_steps_called_in_setup_does_not_stand_in_for_frame_zero(monkeypatch):
     base = [0.0]
     pin_clock(monkeypatch, lambda n: base[0] + n / 60)
