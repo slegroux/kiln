@@ -526,8 +526,14 @@ class Sequencer:
         self._tick_ramps(now)
 
     def _sample_of(self, beat: float) -> float:
-        """The sample ``beat`` falls on: the scheduled steps, then this step's length onward."""
+        """The sample ``beat`` falls on: the scheduled steps, then this step's length onward.
+
+        Before the first step is scheduled (live, ``start()`` puts it ``LOOKAHEAD_S``
+        ahead), counted from the next step to schedule, at ``_grid``.
+        """
         step_f = beat * self._steps_per_beat
+        if not self._map:
+            return self._grid + (step_f - self._step) * self._step_len()
         entry = next((e for e in reversed(self._map) if e[1] <= step_f), self._map[0])
         return entry[0] + (step_f - entry[1]) * entry[2]
 

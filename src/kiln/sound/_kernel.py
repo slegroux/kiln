@@ -1088,7 +1088,8 @@ def _apply(block, e, started):
         return 1 if _note_off(block, slot, gen, block[e + 2]) else 0
     if kind == EV_CONTROL:
         index = int(block[e + 2])
-        if P_CTRL <= index < PARAM_W:  # never the gen or active words
+        # The named controls: volume, pan, and the kind's own; never the gen or active words.
+        if index == P_VOLUME or index == P_PAN or P_CTRL <= index < PARAM_W:
             block[p + index] = block[e + 3]
         return 1
     return 1

@@ -165,6 +165,28 @@ def test_a_ramp_at_a_bar_starts_on_its_first_sample_even_when_issued_early(stall
     render(0.1)
 
 
+def test_a_ramp_queued_before_a_live_start_lands_on_its_bar(monkeypatch):
+    # Live, start() puts the first step LOOKAHEAD_S ahead, so its first tick schedules no
+    # step yet: a ramp queued before start() must still find its bar (it read an empty
+    # step map and raised IndexError, crashing every sketch with a ramp set in setup()).
+    monkeypatch.setattr(sequencer, "_live", lambda: True)
+    monkeypatch.setattr(sequencer, "_warned_no_loop", True)  # no sketch here: no warning
+    seq = Sequencer(bpm=240)  # a bar is 1 s
+    synth = kiln.Synth()
+    synth.cutoff = 1000.0
+    seq.ramp(synth, "cutoff", 300.0, 3000.0, bars=1, at_bar=2)
+    origin = sample_time(block) + LOOKAHEAD_S * SR  # where the live start puts step 0
+    seq.start()
+    seen = watch_cutoff(synth, 3.5)
+    seq.stop()
+    bar_2 = origin + 2 * SR
+    moved = next((at, v) for at, v in seen if v != 1000.0)
+    assert abs(moved[0] - bar_2) <= BUFFER  # its first value lands on bar 2's buffer
+    assert abs(moved[1] - 300.0) < 1.0
+    assert seen[-1][1] == 3000.0
+    render(0.1)
+
+
 def test_a_takeover_ramp_asked_late_is_not_overwritten_by_the_old_ramps_queued_tail():
     seq = Sequencer(bpm=137)  # bars do not fall on the 256-sample ramp grid
     synth = kiln.Synth()
@@ -187,6 +209,24 @@ def test_a_takeover_ramp_asked_late_is_not_overwritten_by_the_old_ramps_queued_t
     values = [v for _, (_, v) in applied]
     first_b = next(k for k, v in enumerate(values) if v >= 20000.0)
     assert all(v >= 20000.0 for v in values[first_b:])
+    render(0.1)
+
+
+def test_a_ramp_moves_volume_and_pan_too():
+    # volume and pan sit before the kind's own controls in the record; timed control
+    # events must reach them as well (they were dropped, so a volume ramp did nothing).
+    seq = Sequencer(bpm=240)  # a bar is 1 s
+    synth = kiln.Synth()
+    synth.volume, synth.pan = 0.0, 0.0
+    seq.ramp(synth, "volume", 0.0, 0.8, bars=1, at_bar=1)
+    seq.ramp(synth, "pan", -1.0, 1.0, bars=1, at_bar=1)
+    seq.start()
+    render(1.5)
+    halfway = synth.volume, synth.pan
+    render(1.0)
+    seq.stop()
+    assert abs(halfway[0] - 0.4) < 0.05 and abs(halfway[1]) < 0.1
+    assert synth.volume == pytest.approx(0.8) and synth.pan == pytest.approx(1.0)
     render(0.1)
 
 
