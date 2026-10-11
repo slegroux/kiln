@@ -190,6 +190,24 @@ def test_a_takeover_ramp_asked_late_is_not_overwritten_by_the_old_ramps_queued_t
     render(0.1)
 
 
+def test_a_ramp_moves_volume_and_pan_too():
+    # volume and pan sit before the kind's own controls in the record; timed control
+    # events must reach them as well (they were dropped, so a volume ramp did nothing).
+    seq = Sequencer(bpm=240)  # a bar is 1 s
+    synth = kiln.Synth()
+    synth.volume, synth.pan = 0.0, 0.0
+    seq.ramp(synth, "volume", 0.0, 0.8, bars=1, at_bar=1)
+    seq.ramp(synth, "pan", -1.0, 1.0, bars=1, at_bar=1)
+    seq.start()
+    render(1.5)
+    halfway = synth.volume, synth.pan
+    render(1.0)
+    seq.stop()
+    assert abs(halfway[0] - 0.4) < 0.05 and abs(halfway[1]) < 0.1
+    assert synth.volume == pytest.approx(0.8) and synth.pan == pytest.approx(1.0)
+    render(0.1)
+
+
 def test_ramps_on_one_control_queue_and_a_later_one_takes_over_from_its_own_start():
     seq = Sequencer(bpm=240)
     synth = kiln.Synth()
