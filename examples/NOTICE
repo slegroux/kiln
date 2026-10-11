@@ -10,7 +10,8 @@ imageSubsectionExample, fboTrailsExample, shaderExample and vboExample, same
 repository). 06_fbo_trails.py follows the original's structure, and 07_shader.py
 carries over the original's vertex shader (the noise function and the repulsion
 from the mouse); both are covered by the MIT License below. 05_image_loader.py
-and 08_vbo.py are new code in the spirit of their originals.
+and 08_vbo.py are new code in the spirit of their originals, and so is
+09_gui.py (guiExample).
 
 The examples remix_sparks.py, remix_strata.py and remix_throwing.py rework
 openFrameworks examples too (gpuParticleSystemExample, noise1dOctaveExample and

@@ -14,6 +14,8 @@ Keys    space pause   t trails   c clear trails   b background colour
         1 / 2 / 3 / 0  30 / 60 / 120 fps / uncapped   v vsync
         n texture filter   e texture wrap   s save a screenshot
         f fullscreen   w windowed   r reset clock   esc or q quit
+        tab shows the control panel (a kiln.Gui): a slider sets the animation speed, a button
+        resets the clock (r), and a label reads the frame rate
 
 Run: uv run python examples/showcase.py [--frames N]
 """
@@ -61,6 +63,8 @@ WRAPS = [TextureWrap.CLAMP_TO_EDGE, TextureWrap.REPEAT, TextureWrap.MIRRORED_REP
 FBO_SIZE = (290, 190)
 BACKGROUNDS = [BG, (12, 22, 30), (34, 14, 20), (44, 44, 48)]
 FPS = {ord("1"): 30, ord("2"): 60, ord("3"): 120, ord("0"): 0}
+# Anti-aliased type for the header; a font needs no window, so it can be made here.
+TITLE_FONT = kiln.TrueTypeFont("Inter SemiBold", 15)
 
 # Every form set_color takes, plus set_hex_color, as (label, setter).
 COLOR_FORMS = [
@@ -206,6 +210,13 @@ class Showcase(kiln.App):
         gx, gy = np.meshgrid(np.arange(14), np.arange(9))
         self.grid = np.column_stack([gx.ravel(), gy.ravel()]).astype(float)
         self.setup_gpu_objects()
+        # A control panel, drawn by Kiln on top of everything; Tab shows it.
+        self.gui = kiln.Gui("Showcase", x=W - 276, y=HEADER + GAP)
+        self.gui.visible = False
+        self.speed: kiln.Parameter = self.gui.slider("animation speed", 1.0, 0.0, 3.0)
+        self.gui.button("reset clock", kiln.reset_elapsed_time_counter, tip="the r key")
+        self.fps: kiln.Parameter = self.gui.label("frame rate")
+        self.gui.graph("fps", kiln.get_frame_rate, 0, 120, tip="the last two seconds")
 
     def setup_gpu_objects(self):
         """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
@@ -265,8 +276,10 @@ class Showcase(kiln.App):
 
     def update(self):
         dt = min(kiln.get_last_frame_time(), 0.1)
+        if self.gui.visible:
+            self.fps.value = f"{kiln.get_frame_rate():.0f}"
         if not self.paused:
-            self.t += dt
+            self.t += dt * self.speed.value
             for _ in range(60):
                 b = round(kiln.random_gaussian(15, 5))
                 if 0 <= b < len(self.hist):
@@ -352,7 +365,14 @@ class Showcase(kiln.App):
     def draw_header(self):
         kiln.set_color(*EMBER)
         kiln.draw_bitmap_string("KILN", 16, 38, 3)
-        text(f"v{kiln.__version__}  every feature, one window", 120, 38, INK)
+        # TrueType text on a pill sized from its ink box (a kiln.Rectangle).
+        title = f"v{kiln.__version__}  ·  every feature, one window"
+        ink = TITLE_FONT.string_bounding_box(title, 128, 36)
+        pill = kiln.Rectangle(ink.x - 10, ink.y - 6, ink.width + 20, ink.height + 12)
+        kiln.set_color(*PANEL)
+        kiln.draw_rect_rounded(pill.x, pill.y, pill.width, pill.height, pill.height / 2)
+        kiln.set_color(*INK)
+        TITLE_FONT.draw_string(title, 128, 36)
         kiln.draw_bitmap_string_highlight(
             "spc pause t trails c clear b bg 1-3/0 fps v vsync f/w full r clock "
             "n filter e wrap s shot q quit",

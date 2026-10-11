@@ -60,6 +60,8 @@ website:
             href: tutorials/interaction.qmd
           - text: Text
             href: tutorials/text.qmd
+          - text: "GUI: controls and panels"
+            href: tutorials/gui.qmd
           - text: Performance
             href: tutorials/performance.qmd
       - text: Gallery
@@ -141,8 +143,10 @@ quartodoc:
         - set_circle_resolution
         - set_curve_resolution
     - title: Text
-      desc: Bitmap text in the built-in 8x8 font.
+      desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
       contents:
+        - TrueTypeFont
+        - Rectangle
         - draw_bitmap_string
         - draw_bitmap_string_highlight
     - title: Transforms
@@ -299,3 +303,8 @@ quartodoc:
       contents:
         - Shader
         - ShaderError
+    - title: GUI
+      desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
+      contents:
+        - Gui
+        - Parameter

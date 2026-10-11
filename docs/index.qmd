@@ -71,7 +71,7 @@ puts the GPU in reach:
 
 The [Gallery](gallery.qmd) shows the examples running: the showcase above, two original
 scenes (*Abyss*, after Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), and
-eight ports of openFrameworks examples. The [Performance](tutorials/performance.qmd) page
+nine ports of openFrameworks examples. The [Performance](tutorials/performance.qmd) page
 has a stress scene that drives all of it as hard as it goes, and
 [Coming from oF](of-to-kiln.qmd) maps every openFrameworks name to its Kiln name.
 

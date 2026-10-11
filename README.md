@@ -75,7 +75,7 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
   particles in a curl-noise flow.
 - **Examples.** A live showcase of the whole API, two original scenes (*Abyss*, after
   Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), a stress scene, and
-  eight sketches ported from or inspired by the openFrameworks examples (`examples/`,
+  nine sketches ported from or inspired by the openFrameworks examples (`examples/`,
   rendered in the [gallery](docs/gallery.qmd)).
 
 ## Install
@@ -111,6 +111,34 @@ kiln.run(Sketch(), 800, 600)
 
 A window opens and a row of circles follows the mouse. ESC closes it.
 
+## Controls
+
+`kiln.Gui` is a panel Kiln draws on top of your sketch, with sliders, toggles, buttons, labels,
+colour pickers, XY pads, ranges, knobs, choices, text fields, graphs, meters and folders. Make it
+in `setup`; each control returns a `Parameter` you read in `draw` like the value it holds:
+
+```python
+class Sketch(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Circle")
+        self.radius = self.gui.slider("radius", 70.0, 10.0, 200.0)
+        self.ink = self.gui.color("ink", kiln.Color(255, 122, 69))
+        self.shape = self.gui.choice("shape", ["disc", "ring"])
+        self.pos = self.gui.xy("position", (0.0, 0.0))
+
+    def draw(self):
+        x, y = self.pos
+        kiln.set_color(self.ink)
+        if self.shape == "ring":
+            kiln.no_fill()
+        kiln.draw_circle(320 + x * 100, 240 + y * 100, self.radius)
+        kiln.fill()
+```
+
+Click or drag a control, Shift for fine control, double-click to reset, Tab to hide the panel.
+Panels keep their clicks, never show up in `save_screen`, and `gui.save(path)` / `gui.load(path)`
+keep your settings as JSON. See the [GUI tutorial](docs/tutorials/gui.qmd).
+
 ## Documentation
 
 The docs site is not published yet. Build it locally (this needs the `docs` dependency
@@ -134,9 +162,9 @@ The site has:
 - **Getting started**: the sketch lifecycle and `run()`.
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
-  blending and trails, noise and randomness, interaction, text, and performance. Every
+  blending and trails, noise and randomness, interaction, text, GUI sliders, and performance. Every
   code cell is executed and its render shown; animations are short looping videos.
-- **Gallery**: the showcase, the Abyss and Pilgrim scenes and the eight openFrameworks
+- **Gallery**: the showcase, the Abyss and Pilgrim scenes and the nine openFrameworks
   ports, rendered. The stress scene is in the Performance tutorial.
 - **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
   behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
@@ -158,7 +186,7 @@ uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, in
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
 ```
 
-Then eight sketches, ported from or inspired by the openFrameworks examples:
+Then nine sketches, ported from or inspired by the openFrameworks examples:
 
 ```bash
 uv run python examples/01_graphics.py       # shapes, transparency, lines
@@ -169,6 +197,7 @@ uv run python examples/05_image_loader.py   # an engraving, a halftone of 9,000 
 uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
 uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
 uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo
+uv run python examples/09_gui.py            # a panel of controls shapes a circle
 ```
 
 Add `--frames 120` to any of them to run 120 frames and exit.

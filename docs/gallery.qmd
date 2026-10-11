@@ -33,7 +33,7 @@ compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
 Kiln's examples live in `examples/`: a showcase of the whole API, two original scenes,
-a stress scene, eight sketches that began as openFrameworks examples, and nine remixes
+a stress scene, nine sketches that began as openFrameworks examples, and nine remixes
 (on [their own page](remixes.qmd)). Every one runs with
 
 ```
@@ -180,7 +180,7 @@ pyrometric heat ramp. They have [their own page](remixes.qmd), with a picture of
 
 ## openFrameworks ports
 
-Eight sketches that began as openFrameworks examples. Kiln takes oF's model and names as
+Nine sketches that began as openFrameworks examples. Kiln takes oF's model and names as
 inspiration, not as a specification, so these are ports in spirit: where Kiln has a clearer
 way to do something, they use it. They keep the mouse and keyboard interaction of the
 originals. Each runs with `uv run python examples/0X_name.py`.
@@ -223,9 +223,8 @@ show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=even
 A port of [`blendingExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/blendingExample):
 a rainbow follows the mouse and mixes with the text behind it. Keys `1` to `5`
 pick alpha, add, multiply, subtract and screen. The original uses an image and a
-TrueType font. This port predates Kiln's images and was never changed to use one, and
-Kiln has no TrueType text yet, so the rainbow is drawn from rectangles and the text is
-bitmap text. Here is the Screen mode. Source:
+TrueType font. This port predates Kiln's images and `TrueTypeFont`, so the rainbow is
+drawn from rectangles and the text is bitmap text. Here is the Screen mode. Source:
 [`examples/03_blending.py`](https://github.com/slegroux/kiln/blob/main/examples/03_blending.py).
 
 ```{python}
@@ -306,4 +305,26 @@ about 1 ms as a Vbo on an M-series Mac. Source:
 ```{python}
 #| echo: false
 show(example("08_vbo.py").VboExample(), frames=90, size=SIZE, events=[(0, KeyPress(ord("v")))])
+```
+
+### GUI
+
+Inspired by [`guiExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gui/guiExample):
+a panel of controls shapes a circle. The radius, colour and resolution (the circle's
+sides: three is a triangle) sliders, "filled" and "two circles" toggles, a button, two
+labels and a folder of rings are all `kiln.Gui` controls, and the panel draws itself on
+top of the sketch. A click off the panel moves the circle. Here the resolution is down to
+seven sides and a second circle is on. Source:
+[`examples/09_gui.py`](https://github.com/slegroux/kiln/blob/main/examples/09_gui.py).
+Learn more in the [GUI tutorial](tutorials/gui.qmd).
+
+```{python}
+#| echo: false
+# The resolution slider is the third row (y 132), the "two circles" toggle the fifth (y 188).
+events = [
+    (1, MousePress(x=26 + 240 * 0.05, y=132)), (2, MouseRelease()),
+    (3, MousePress(x=100, y=188)), (4, MouseRelease()),
+    (5, MouseMove(700, 700)),
+]
+show(example("09_gui.py").GuiExample(), frames=40, size=SIZE, events=events, with_gui=True)
 ```

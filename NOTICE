@@ -19,6 +19,11 @@ Third-party material distributed with Kiln:
   only; no code from either is used. See examples/NOTICE for the credits.
 - src/kiln/graphics/bitmap_font.py: the font8x8 bitmap font by Daniel Hepper,
   public domain.
+- src/kiln/graphics/fonts/: Inter 4.1 (Regular, Medium, SemiBold), copyright
+  2016 The Inter Project Authors (https://github.com/rsms/inter), licensed
+  under the SIL Open Font License 1.1 (see src/kiln/graphics/fonts/OFL.txt).
+  Subset to Latin (printable ASCII and a few symbols), kerning kept, hinting
+  removed.
 - docs/assets/images/: plates by Ernst Haeckel, "Kunstformen der Natur" (1904),
   public domain, via Wikimedia Commons.
 - docs/assets/logo/: the Kiln wordmark is outlined from Bricolage Grotesque,

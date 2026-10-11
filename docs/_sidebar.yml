@@ -41,6 +41,8 @@ website:
       - reference/set_curve_resolution.qmd
       section: Drawing
     - contents:
+      - reference/TrueTypeFont.qmd
+      - reference/Rectangle.qmd
       - reference/draw_bitmap_string.qmd
       - reference/draw_bitmap_string_highlight.qmd
       section: Text
@@ -177,5 +179,9 @@ website:
       - reference/Shader.qmd
       - reference/ShaderError.qmd
       section: Shader
+    - contents:
+      - reference/Gui.qmd
+      - reference/Parameter.qmd
+      section: GUI
     id: reference
   - id: dummy-sidebar
