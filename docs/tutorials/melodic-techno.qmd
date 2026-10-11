@@ -1,0 +1,346 @@
+---
+title: "Making a track"
+---
+
+```{python}
+#| echo: false
+import importlib.util
+import pathlib
+import sys
+
+sys.path.insert(0, "..")
+from IPython.display import HTML, display
+from _render import _write_audio, record, save_frame, sound_page, wait
+
+sound_page("melodic-techno")
+examples = pathlib.Path("../../examples").resolve()
+sys.path.insert(0, str(examples))
+spec = importlib.util.spec_from_file_location("melodic_techno", examples / "19_melodic_techno.py")
+example = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(example)
+```
+
+The pages before this one each gave you a piece: a [synth](sound.qmd), a
+[sequencer](sequencer.qmd), [drums](drums.qmd), [effects](effects.qmd) and
+[visuals that listen](audio-reactive.qmd). This page puts them together into a
+whole track: one minute of melodic techno in the style of Stephan Bodzin, with a
+rolling bass, a hypnotic arpeggio whose filter opens over half the track, dark
+pads, and a kick that makes everything breathe. Listen first:
+
+```{python}
+#| echo: false
+track = example.mastered(example.render_track())
+name = _write_audio(pathlib.Path("media/melodic-techno-track"), track, example.SR, kbps=128)
+display(HTML(f'<audio controls preload="none" src="media/{name}"></audio>'))
+```
+
+And this is the sketch playing it, `examples/19_melodic_techno.py`, a few bars into the
+drop:
+
+```{python}
+#| echo: false
+class Snapshot(example.MelodicTechno):
+    """Starts the picture 38 s in: the music is rendered ahead before the first frame."""
+
+    def setup(self):
+        super().setup()
+        for _ in range(38 * 60):
+            wait(1 / 60)
+            self.track.conduct()
+
+
+snapshot = Snapshot()
+save_frame(snapshot, "melodic-techno-live", frames=40, size=(1280, 800))
+snapshot.track.close()
+```
+
+The glowing core thumps with each kick. The spectrum fans out around it as rays, and the
+ring is the arpeggio: the bar's 16 steps go round like a clock, each note further out the
+higher it is, and the step you hear is lit. Along the bottom is the arrangement, with
+the playhead.
+
+You need the sound extra: `pip install "kiln-gl[sound]"`.
+
+## The plan
+
+Before any sound, the plan. It's 122 beats per minute in A minor, and 32 bars of four
+beats make 63 seconds. The chords are the classic dark loop i–VI–III–VII: Am, F, C and G,
+two bars each. And the track is cut into sections, each a few bars long:
+
+| section | bars | what plays |
+|---|---|---|
+| intro | 4 | kick and hats |
+| build | 8 | the bass and the arpeggio come in, then a clap; its filter starts to open; a riser |
+| breakdown | 4 | no kick: pads and the arpeggio, then a riser into... |
+| drop | 12 | everything |
+| outro | 4 | the parts leave, the kick and hats play out |
+
+## The groove
+
+The drums are kiln's drum machine, [`Kick`](drums.qmd), `HiHat`, `Clap` and `Cymbal`, played by a
+`Sequencer`, one pattern each. The kick is a 909-style one: a fast, deep pitch drop with
+some drive, and a dark plate behind it for the long rumble. Closed hats play the
+off-16ths and open hats the off-beat 8ths. All hats are one choke group, so each open
+hat is cut short by the closed one a 16th later, a "tss-t". The clap is on 2 and 4.
+
+```{python}
+import kiln
+
+kick = kiln.Kick()
+kick.tune, kick.drop, kick.drop_time = 47, 3.5, 0.035
+kick.decay, kick.drive, kick.volume = 0.9, 0.45, 0.8
+kick.fx = [kiln.Reverb(size=0.5, decay=1.4, damping=0.9, mix=0.2)]   # the rumble
+hat, open_hat, clap = kiln.HiHat(), kiln.HiHat(open=True), kiln.Clap()
+hat.volume, open_hat.volume, open_hat.decay, clap.volume = 0.35, 0.3, 0.35, 0.35
+
+seq = kiln.Sequencer(bpm=122)
+seq.pattern(kick,     "x...x...x...x...")
+seq.pattern(hat,      ".x.x.x.x.x.x.x.X")
+seq.pattern(open_hat, "..x...x...x...x.")
+seq.pattern(clap,     "....x.......x...")
+
+with record():
+    seq.start()
+    wait(2 * 4 * 60 / 122)    # two bars
+    seq.stop()
+    wait(0.5)
+```
+
+## The rolling bass
+
+The bass is the engine of the track. It is two detuned saws and a sub through the
+ladder filter, with a short filter envelope that plucks each note. It rests on the beat,
+because that belongs to the kick, and rolls through the three 16ths after: the root
+twice, then an octave up. The `Sequencer` takes MIDI note numbers as well as names, so
+the line is easy to build in Python:
+
+```{python}
+bass = kiln.Synth(polyphony=1)
+bass.osc2_level, bass.detune, bass.sub_level = 0.5, 6, 0.35
+bass.cutoff, bass.resonance, bass.drive = 900, 0.4, 0.6
+bass.filter_env_amount, bass.filter_decay, bass.filter_sustain = 0.6, 0.12, 0.2
+bass.attack, bass.decay, bass.sustain, bass.release = 0.002, 0.18, 0.45, 0.06
+bass.volume = 1.0
+
+A1 = 33
+roll = [None, A1, A1, A1 + 12] * 4        # one bar: rest on the beat, roll after it
+seq.notes(bass, roll)
+
+with record(view="spectrogram"):
+    seq.start()
+    wait(2 * 4 * 60 / 122)
+    seq.stop()
+    wait(0.5)
+```
+
+Turn the drums down rather than the synths up. A synth voice at full volume sits about
+14 dB below full scale, which keeps chords from clipping, while the drums hit harder.
+So the drums carry volumes below 1, and the bass plays at 1.
+
+## The arpeggio
+
+This is the hook, and the part that makes the track hypnotic. It plays 16ths on the chord tones,
+cycling six of them against a bar of sixteen: the cycle lands somewhere new on every beat,
+and comes back round every three bars. Steps 7 and 15 jump an octave. The sound is a
+Moog-like lead, two saws into the resonant ladder, through a ping-pong `Delay` three 16ths
+long, so every note answers itself from the other side.
+
+The slow move is the filter. `seq.ramp` turns a control from one value to another over
+a number of bars, starting on the next bar line. In the track the arpeggio's cutoff opens from 250 Hz to
+4200 Hz over 24 bars, across the build, the breakdown and the drop. Here it opens over
+two:
+
+```{python}
+arp = kiln.Synth(polyphony=3)
+arp.osc2_level, arp.detune = 0.6, -8
+arp.resonance, arp.drive = 0.55, 0.4
+arp.filter_env_amount, arp.filter_decay, arp.filter_sustain = 1.5, 0.15, 0.1
+arp.decay, arp.sustain, arp.release = 0.25, 0.3, 0.15
+arp.fx = [kiln.Delay(time=3 * 60 / 122 / 4, feedback=0.45, ping_pong=True, mix=0.3)]
+arp.volume = 0.9
+
+am = [57, 60, 64, 69]                     # A3, C4, E4, A4
+cycle = [0, 2, 3, 1, 3, 2]
+line = [am[cycle[i % 6]] + (12 if i % 16 in (6, 14) else 0) for i in range(32)]
+seq.notes(arp, line)
+seq.ramp(arp, "cutoff", 250, 4000, bars=2)
+
+with record(view="spectrogram", stereo=True):
+    seq.start()
+    wait(2 * 4 * 60 / 122)
+    seq.stop()
+    wait(1.0)
+```
+
+Listen to the arpeggio brighten. On its own, its brightness (the spectral centroid)
+climbs from about 900 Hz in the first half bar to 3200 Hz in the last. Listen in
+headphones for the echoes bouncing left and right.
+
+## Dark pads
+
+The pads play chords, four notes at once, so they don't fit a single sequencer line,
+which holds one note per step. They are played directly instead, with `note_on` for each
+voice. They need no sample accuracy, since their 1 s attack is slower than any frame. The
+voicings are sevenths kept above the bass's octaves, so they shade the track without
+muddying the low end, and a large plate `Reverb` gives them their space.
+
+```{python}
+pad = kiln.Synth(polyphony=4)
+pad.detune, pad.cutoff, pad.resonance = 9, 700, 0.2
+pad.lfo_rate, pad.lfo_to_cutoff = 0.15, 0.4     # a slow breath in the filter
+pad.attack, pad.decay, pad.sustain, pad.release = 1.0, 1.0, 0.8, 2.5
+pad.fx = [kiln.Reverb(size=0.85, decay=4.0, damping=0.5, mix=0.35)]
+pad.volume = 0.3
+
+with record():
+    for chord in ([57, 60, 64, 67], [53, 57, 60, 64]):    # Am7, then Fmaj7
+        for note in chord:
+            pad.note_on(440 * 2 ** ((note - 69) / 12))
+        wait(2.0)
+        pad.note_off()
+    wait(2.0)
+```
+
+## The arrangement is the patterns
+
+Now the trick that turns loops into a track. A pattern doesn't have to be one bar
+long: each instrument's steps loop on their own length. So each part gets one long line
+of steps, the whole track, built section by section from the bars above, with rests
+where the part sits out. The sequencer then plays the arrangement, to the sample, on its
+own. In the example, `Track` builds those lines from two small functions,
+`drum_bar(part, section, bar)` and `synth_bar(...)`, which say what a part plays in each
+bar of each section:
+
+```{python}
+#| eval: false
+lines = {part: [] for part in PARTS}
+for name, bars in [("intro", 4), ("build", 8), ("breakdown", 4), ("drop", 12), ("outro", 4)]:
+    for bar in range(bars):
+        lines["kick"].append(drum_bar("kick", name, bar))     # "x...x...x...x..." or rests
+        lines["bass"].extend(synth_bar("bass", name, bar, step))
+seq.pattern(kick, "".join(lines["kick"]))                     # 512 steps: the whole kick part
+seq.notes(bass, lines["bass"])
+```
+
+Here is the whole plan, two characters per bar: `##` where a part plays, `.` where it
+rests.
+
+```{python}
+#| echo: false
+score = example.Track(loop=False)
+score.close()
+bars = score.bars
+header = [" "] * (2 * bars)
+for name, first, length in score.sections:
+    label = name if len(name) < 2 * length else name[:5]
+    header[2 * first : 2 * first + len(label)] = label
+rows = [f"{'':9s} {''.join(header)}"]
+for part in example.PARTS:
+    line = score.lines[part]
+    cells = []
+    for b in range(bars):
+        steps = line[b * 16 : (b + 1) * 16]
+        if part == "pad":
+            name, first, _ = score._section_at(b)
+            on = example.pad_plays(name, b - first)
+        else:
+            on = any(c != "." for c in steps) if isinstance(line, str) else any(n is not None for n in steps)
+        cells.append("##" if on else ". ")
+    rows.append(f"{part:9s} {''.join(cells)}")
+print("\n".join(rows))
+del score
+```
+
+What a sequencer can't do is the slow moves. The **conductor** (`Track.conduct`), called
+once per frame, handles them. It reads where the music is from the sequencer's clock and
+does what is due: it hands each `ramp` to the sequencer an 8th note before its bar
+(a ramp starts on the next bar line), and it plays and releases the pad chords. The cues
+are a sorted list of `(beat, what)`, so a frame only looks at the next one.
+
+```{python}
+#| eval: false
+def conduct(self):
+    beat = self.seq.beat % self.beats            # where the music is, as heard
+    while self.next_cue < len(self.cues) and self.cues[self.next_cue][0] <= beat:
+        self._do(self.cues[self.next_cue])       # a ramp, a pad chord, or a release
+        self.next_cue += 1
+```
+
+## The mix
+
+Three things make the mix. The first is **gain staging**: every part is measured on the steps it
+plays, in its own band (the bass from 90 to 600 Hz, the hats above 7 kHz), against the whole
+mix in that band. Each part comes out within 5 dB of the whole band there, so you hear it.
+The pads are kept low (volume 0.16 in the drop), because louder they buried the bass.
+
+The second is **the pump**. The master limiter normally only catches stray peaks at -1 dBFS.
+The track sets its ceiling lower, at -14.5 dBFS, where the kicks reach it, so each kick
+turns the whole mix down a few dB and it springs back in a tenth of a second. That is the
+breathing of the genre, with no sidechain to wire up:
+
+```{python}
+kiln.master.limiter.ceiling = -14.5     # the kicks reach it: the mix ducks under each one
+seq.notes(bass, [])                     # just the kick and a held chord, to hear the dip
+seq.notes(arp, [])
+seq.pattern(hat, "")
+seq.pattern(open_hat, "")
+seq.pattern(clap, "")
+pad.volume = 0.3                        # alone, under the ceiling
+for note in [57, 60, 64, 67]:
+    pad.note_on(440 * 2 ** ((note - 69) / 12))
+wait(1.0)                               # the chord swells in first
+
+dips = []
+with record():
+    seq.start()
+    for _ in range(16):                 # one bar, a 16th at a time
+        wait(60 / 122 / 4)
+        dips.append(kiln.master.limiter.reduction)   # the deepest cut since the last read
+    seq.stop()
+    pad.note_off()
+    wait(0.5)
+kiln.master.limiter.ceiling = -1.0
+print("limiter, per 16th (dB):", " ".join(f"{d:4.1f}" for d in dips))
+```
+
+The printout is the pump: on each kick (every fourth 16th) the limiter turns everything
+down by a few dB, then lets go over the next two 16ths, before the next kick.
+
+The third is **contrast**. The breakdown steps back (the arpeggio a little quieter, the risers
+soft), so it measures 7 dB below the drop, and the drop lands. The effects are sends in
+spirit: each instrument has its own, and an effect's `mix` is how much of the instrument
+goes into it. The arpeggio has the delay, the pads and the clap have plates, and the kick
+and bass stay dry and centred.
+
+## Drawing on the beat
+
+The picture reads the same clock. `seq.beat` is where the music is as you hear it, and
+`seq.phase` is how far through the beat. So `(1 - phase) ** 3` is a pulse that peaks on
+every beat. It only thumps when the kick's own line has a hit there, so the core rests in
+the breakdown:
+
+```{python}
+#| eval: false
+step = int(track.beat * 4)                       # the 16th being heard
+on_kick = track.lines["kick"][step - step % 4] != "."
+pulse = (1 - track.seq.phase) ** 3 if on_kick else 0.0
+radius = 60 + 50 * pulse
+```
+
+The arpeggio's ring uses the same step: the notes of this bar are `lines["arp"]` from the
+bar's first step, and the one at `step` is lit.
+
+Run it yourself (press space to stop and start; the track loops):
+
+```bash
+uv run python examples/19_melodic_techno.py
+uv run python examples/19_melodic_techno.py --render track.mp3    # the track, to a file
+```
+
+## Try this
+
+- Change `ARP_FIGURE` in the example, `[0, 2, 3, 1, 3, 2]`, to a five-note cycle: it
+  comes back round every five bars, and the hook changes shape.
+- Put the pads on a `Chorus` before the plate, for a wider, more Juno-like sound.
+- Swap the order of the sections in `ARRANGEMENT`, or add a second breakdown: the lines,
+  the cues and the timeline at the bottom of the picture all follow.

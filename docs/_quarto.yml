@@ -76,6 +76,8 @@ website:
             href: tutorials/drums.qmd
           - text: Effects
             href: tutorials/effects.qmd
+          - text: Making a track
+            href: tutorials/melodic-techno.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Coming from oF
