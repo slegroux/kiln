@@ -742,6 +742,7 @@ def limiter(st, s, mem, bl, br, n, sr):
         st[s + LIM_TAIL] = 0.0
         st[s + LIM_GAIN] = 1.0
         st[s + LIM_AVERAGE] = 1.0
+        st[s + LIM_REDUCTION] = 1.0
         st[s + LIM_C] = target
     width = big_n + 1
     hold = min(int(round(LIMITER_HOLD_S * sr)), LIM_LEN - 2 - width)
@@ -802,4 +803,4 @@ def limiter(st, s, mem, bl, br, n, sr):
     st[s + LIM_GAIN] = r
     st[s + LIM_AVERAGE] = average
     st[s + LIM_C] = c1
-    st[s + LIM_REDUCTION] = lowest
+    st[s + LIM_REDUCTION] = min(st[s + LIM_REDUCTION], lowest)  # until Python reads it

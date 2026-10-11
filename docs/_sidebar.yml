@@ -198,5 +198,19 @@ website:
       - reference/get_level.qmd
       - reference/get_waveform.qmd
       section: Analysis
+    - contents:
+      - reference/Effect.qmd
+      - reference/Delay.qmd
+      - reference/Reverb.qmd
+      - reference/Chorus.qmd
+      - reference/Flanger.qmd
+      - reference/Phaser.qmd
+      - reference/Drive.qmd
+      - reference/Bitcrush.qmd
+      - reference/Instrument.fx.qmd
+      - reference/Instrument.pan.qmd
+      - reference/Limiter.qmd
+      - reference/master-bus.qmd
+      section: Effects
     id: reference
   - id: dummy-sidebar

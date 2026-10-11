@@ -398,8 +398,9 @@ class Limiter:
             is turned down evenly, without distortion.
         lookahead: How far ahead it looks, seconds, 0 to 0.005 (default 0.002). It
             is also the latency it adds; changing it restarts the limiter (a click).
-        reduction: How much the limiter turned the gain down in the latest buffer,
-            dB (0 or negative). Read-only.
+        reduction: The most the limiter has turned the gain down since you last
+            read it, dB (0 or negative); reading it starts over, so read it once a
+            frame for a meter. Read-only.
     """
 
     @property
@@ -431,9 +432,10 @@ class Limiter:
 
     @property
     def reduction(self) -> float:
-        """Gain reduction in the latest buffer, dB (0 when the limiter is idle)."""
+        """The most gain reduction since the last read, dB (0 when the limiter was idle)."""
         gain = float(_shared.block[LIM_OFF + LIM_REDUCTION])
-        return 20.0 * math.log10(gain) if gain > 0.0 else 0.0
+        _shared.block[LIM_OFF + LIM_REDUCTION] = 1.0
+        return 20.0 * math.log10(gain) if 0.0 < gain < 1.0 else 0.0
 
 
 def _set_setting(index: int, value: float, low: float, high: float, name: str) -> None:

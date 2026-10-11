@@ -240,10 +240,15 @@ so nothing a sketch started outlives it.
 After the master effects, every sound goes through Kiln's **limiter**, which is
 always on. It watches the sound 2 ms ahead (its `lookahead`) and, just before a peak
 that would go over the `ceiling` (-1 dBFS: just under full scale), turns the
-volume down smoothly, just enough, and lets it back up over its `release`. So
-however many instruments you stack, nothing clips, and below the ceiling the sound
-passes through untouched, only 2 ms late. Here are eight synths, each holding a
-four-note chord at full volume, which would clip badly without it:
+volume down smoothly, just enough. It holds that gain through the rest of the note
+and lets it back up over its `release`, so a loud chord is turned down evenly,
+not distorted. However many instruments you stack, nothing clips, and below the
+ceiling the sound passes through untouched, only 2 ms late.
+
+Here a kick, a clap, a driven bass and two four-note pads all play at full volume,
+which is too loud: their peaks would go over full scale. The limiter keeps every one
+at -1 dBFS, and `reduction` says how much it turned the sound down (since you last
+asked):
 
 ```{python}
 import numpy as np
@@ -251,19 +256,26 @@ import numpy as np
 import kiln
 from kiln.sound.offline import render
 
-synths = []
-for k in range(8):
-    synth = kiln.Synth()
-    synth.volume = 1.0
-    for freq in (220, 262, 330, 392):
-        synth.note_on(freq * 2 ** (k / 12))
-    synths.append(synth)
-audio = render(0.5)
-peak = 20 * np.log10(np.abs(audio).max())
-print(f"peak {peak:.2f} dBFS, the limiter turned it down by {-kiln.master.limiter.reduction:.1f} dB")
-for synth in synths:
-    synth.note_off()
-render(0.3)
+kick, clap, bass = kiln.Kick(), kiln.Clap(), kiln.Synth(polyphony=1)
+pads = [kiln.Synth(), kiln.Synth()]
+for instrument in (kick, clap, bass, *pads):
+    instrument.volume = 1.0
+bass.drive = 1.0
+bass.note_on(55)
+for pad, octave in zip(pads, (1, 2)):
+    for freq in (110, 131, 165, 196):
+        pad.note_on(freq * octave)
+for beat in range(4):
+    kick.hit()
+    if beat % 2:
+        clap.hit()
+    audio = render(60 / 122)
+    peak = 20 * np.log10(np.abs(audio).max())
+    print(f"beat {beat + 1}: peak {peak:.2f} dBFS, turned down {-kiln.master.limiter.reduction:.1f} dB")
+bass.note_off()
+for pad in pads:
+    pad.note_off()
+render(0.5)
 ```
 
 Its settings are on `kiln.master.limiter`: `ceiling` in dBFS, `release` and

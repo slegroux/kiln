@@ -536,6 +536,9 @@ def test_too_many_effects_raise_a_clear_error():
 
 
 def test_the_limiter_keeps_8_stacked_chords_under_the_ceiling(master):
+    """The plan's stress gate. 32 notes is over the 24-voice budget (some are faded out)
+    and about 10 dB over full scale: a brickwall check, not a musical mix (the chord
+    distortion test and the Effects page use realistic ones)."""
     chords = [(220.0, 261.63, 329.63, 392.0), (174.61, 220.0, 261.63, 329.63)] * 4
     synths = []
     for chord in chords:

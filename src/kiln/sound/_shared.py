@@ -325,7 +325,7 @@ LIM_T = 6  # samples processed
 LIM_HEAD = 7  # sliding-minimum deque
 LIM_TAIL = 8
 LIM_GAIN = 9  # release-smoothed gain
-LIM_REDUCTION = 10  # the lowest gain of the last chunk (metering)
+LIM_REDUCTION = 10  # the lowest gain since Python last read it (metering)
 LIM_AVERAGE = 11  # the slow average gain the release returns to (program-dependent)
 LIM_LEN = 8192  # lookahead plus hold, up to 192 kHz
 LIM_MAX_S = 0.005
@@ -461,6 +461,7 @@ block[H_LAYOUT] = LAYOUT_ID
 block[LIM_OFF + LIM_CEILING] = LIMITER_CEILING_DB
 block[LIM_OFF + LIM_RELEASE] = LIMITER_RELEASE_S
 block[LIM_OFF + LIM_LOOKAHEAD] = LIMITER_LOOKAHEAD_S
+block[LIM_OFF + LIM_REDUCTION] = 1.0
 
 _free_slots = list(range(MAX_INSTR))  # first in, first out: a slot is reused as late as possible
 _free_effects = list(range(FX_SLOTS))
