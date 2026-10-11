@@ -126,6 +126,7 @@ class Kind:
         from_json: A preset entry back to a value ``coerce`` accepts.
         infer: ``infer(value, min, max)``: true when a starting value picks this
             kind; None for a kind chosen only by name.
+        options: The values a choice may take, in order; None for other kinds.
     """
 
     name: str
@@ -135,6 +136,7 @@ class Kind:
     to_json: Callable[[Any], Any] = _same
     from_json: Callable[[Any], Any] = _same
     infer: Callable[[Any, Any, Any], bool] | None = None
+    options: tuple[str, ...] | None = None
 
 
 KINDS: dict[str, Kind] = {}
@@ -404,6 +406,11 @@ class Parameter:
         return self._kind.name
 
     @property
+    def options(self) -> tuple[str, ...] | None:
+        """A choice's options, in order, as a tuple; None for every other kind."""
+        return self._kind.options
+
+    @property
     def default(self) -> Any:
         """The value it started with, which ``reset`` goes back to."""
         return self._default
@@ -588,7 +595,7 @@ def choice_kind(options: tuple[str, ...]) -> Kind:
             raise ValueError(f"must be one of {listed}, got {value!r}")
         return options[options.index(value)]
 
-    return Kind("choice", STR, coerce)
+    return Kind("choice", STR, coerce, options=tuple(options))
 
 
 _GLYPHS = ".xX"  # a cell's value 0, 1, 2 in the sequencer's string form

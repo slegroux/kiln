@@ -368,7 +368,8 @@ One of several options is a choice.
 `gui.choice(name, options, value=None)` picks one option among several (`options` is a list
 or tuple of strings; a bare string raises `TypeError`). Its `Parameter`
 holds the chosen option itself, a string, so `if self.shape == "rings":` reads it and
-`self.shape.value = "dots"` sets it. It starts on `value`, or on the first option.
+`self.shape.value = "dots"` sets it. It starts on `value`, or on the first option, and
+`self.shape.options` lists every option, in order.
 
 You make every choice the same way, and the row picks its form:
 
