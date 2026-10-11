@@ -868,8 +868,9 @@ def kernel_cpu(buffers: int) -> np.ndarray:
 @pytest.mark.perf
 def test_a_demo_load_with_a_master_reverb_and_delay_leaves_half_the_buffer(master):
     """Item 13's demo load (12 voices sounding) plus a reverb and a delay on the master:
-    the fastest of 60 buffers, in CPU time, is at most half a buffer (5.33 ms)."""
-    from _overload import inconclusive_if_overloaded, load
+    the fastest buffer, in CPU time, is at most half a buffer (5.33 ms), measured in
+    rounds on a fast core (``_overload.capacity_gate``)."""
+    from _overload import capacity_gate, fastest, load
 
     synths = []
     for k in range(12):
@@ -878,11 +879,11 @@ def test_a_demo_load_with_a_master_reverb_and_delay_leaves_half_the_buffer(maste
             synths[-1].volume = 0.05
         synths[-1].note_on(110.0 * 2 ** (k / 12))
     kernel_cpu(8)
-    dry = float(kernel_cpu(60).min())
+    dry, _ = fastest(lambda: float(kernel_cpu(12).min()))
     master.fx = [kiln.Reverb(size=0.9, decay=4.0), kiln.Delay(ping_pong=True)]
     kernel_cpu(8)
-    wet = float(kernel_cpu(60).min())
     buffer = 256 / SR
+    wet = capacity_gate(lambda: float(kernel_cpu(12).min()), 0.5 * buffer, "demo load + fx")
     average, cores = load()
     print(
         f"\n12 voices: {dry * 1e3:.2f} ms per buffer ({dry / buffer:.0%}); with a master"
@@ -891,9 +892,6 @@ def test_a_demo_load_with_a_master_reverb_and_delay_leaves_half_the_buffer(maste
     )
     for synth in synths:
         synth.note_off()
-    if wet / buffer > 0.5:
-        inconclusive_if_overloaded(f"the demo load with effects took {wet / buffer:.0%}")
-    assert wet / buffer <= 0.5
 
 
 # --- on the device --------------------------------------------------------------------

@@ -26,3 +26,74 @@ def inconclusive_if_overloaded(what: str) -> None:
     average, cores = load()
     if average >= cores:
         pytest.skip(f"INCONCLUSIVE: {what}, at load {average:.1f} on {cores} cores")
+
+
+# A CPU timing on an Apple Silicon Mac depends on the core the thread lands on: an
+# efficiency core runs the kernel about 3x slower than a performance core, and the OS
+# moves threads under load. So a capacity gate measures in rounds, each bracketed by a
+# fixed reference loop, and keeps only the rounds whose reference ran at full speed.
+
+_reference = None
+_best_reference = float("inf")  # the fastest reference seen in this process
+SAME_CORE = 1.25  # a round counts when its reference is within 25 % of the fastest
+
+
+def reference_seconds() -> float:
+    """Thread CPU time of a fixed compiled loop (about 0.3 ms on a performance core)."""
+    global _reference, _best_reference
+    import time
+
+    if _reference is None:
+        from numba import njit
+
+        @njit(nogil=True)
+        def spin(n):
+            x = 0.0
+            for i in range(n):
+                x = x * 0.9999999 + i * 1e-9
+            return x
+
+        spin(10)
+        _reference = spin
+    t = time.thread_time()
+    _reference(300_000)
+    seconds = time.thread_time() - t
+    _best_reference = min(_best_reference, seconds)
+    return seconds
+
+
+def fastest(measure, rounds: int = 5) -> tuple[float, float]:
+    """The lowest of ``rounds`` calls of ``measure`` (seconds) made at full core speed.
+
+    Returns (that value, the round's reference over the best reference ever seen):
+    a ratio near 1 means it ran on a fast core.
+    """
+    results = []
+    for _ in range(rounds):
+        before = reference_seconds()
+        value = measure()
+        after = reference_seconds()
+        results.append((value, max(before, after)))
+    quickest = min(r for _, r in results)
+    kept = [v for v, r in results if r <= SAME_CORE * quickest]
+    return min(kept), quickest / _best_reference
+
+
+def capacity_gate(measure, limit: float, what: str, rounds: int = 5, attempts: int = 3):
+    """Asserts that ``fastest(measure)`` is at most ``limit``, re-measuring up to ``attempts``.
+
+    Returns the value that passed. When every attempt fails, the gate is INCONCLUSIVE
+    (a skip) if the machine is overloaded or the reference loop never ran at full
+    speed (``SAME_CORE`` times its best); otherwise it fails.
+    """
+    tries = []
+    for _ in range(attempts):
+        value, speed = fastest(measure, rounds)
+        tries.append((value, speed))
+        if value <= limit:
+            return value
+    value, speed = min(tries)
+    if overloaded() or speed > SAME_CORE:
+        inconclusive_if_overloaded(f"{what}: {value:.4g} against {limit:.4g}")
+        pytest.skip(f"INCONCLUSIVE: {what}: {value:.4g} against {limit:.4g}, on slow cores")
+    raise AssertionError(f"{what}: {value:.4g} > {limit:.4g} in {attempts} attempts {tries}")
