@@ -82,6 +82,7 @@ from kiln.sound._shared import (
     FXS_GEN,
     FXS_PRIV,
     FXS_W,
+    LIM_AVERAGE,
     LIM_C,
     LIM_CEILING,
     LIM_GAIN,
@@ -110,6 +111,17 @@ _JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
 
 FX_GLIDE_S = 0.02  # effect parameters glide with this time constant
 LIMITER_GLIDE_S = 0.005  # the limiter's ceiling
+# The limiter holds its lowest gain this long after the lookahead window before it
+# releases: longer than half a period down to 25 Hz, so the gain stays still across the
+# peaks of a held note or chord instead of rippling at audio rate (which is distortion).
+LIMITER_HOLD_S = 0.02
+LIMITER_MIN_RELEASE_S = 0.05  # shorter releases pump and distort
+# Program-dependent release: the gain releases (over ``release``) to a slow average of
+# itself, not straight to 1, and that average drifts back to 1 over AVERAGE_RECOVER_S.
+# A lone peak (a kick) is ducked and let go; a sound held over the ceiling settles at
+# its average reduction, and its peaks above that are trimmed from there, not from 0 dB.
+LIMITER_AVERAGE_S = 0.3
+LIMITER_RECOVER_S = 1.0
 
 
 @njit(**_JIT)
@@ -696,7 +708,10 @@ def limiter(st, s, mem, bl, br, n, sr):
     toward 1, and a moving average over ``N + 1`` samples; the audio is delayed by
     ``N``. The minimum holds a peak's gain for the whole average window, so the
     smoothed gain has reached it, without a step, by the time the peak comes out.
-    A last clamp at the ceiling only catches rounding.
+    The minimum is held ``LIMITER_HOLD_S`` longer than that before the release
+    starts, so between the peaks of a sustained sound the gain does not move: no
+    gain ripple at the signal's frequency, no added distortion. A last clamp at
+    the ceiling only catches rounding.
 
     Args:
         st: The float64 array.
@@ -726,16 +741,22 @@ def limiter(st, s, mem, bl, br, n, sr):
         st[s + LIM_HEAD] = 0.0
         st[s + LIM_TAIL] = 0.0
         st[s + LIM_GAIN] = 1.0
+        st[s + LIM_AVERAGE] = 1.0
         st[s + LIM_C] = target
     width = big_n + 1
+    hold = min(int(round(LIMITER_HOLD_S * sr)), LIM_LEN - 2 - width)
+    window = width + hold  # the sliding minimum's span; at least the average's
     t = int(st[s + LIM_T])
     head = int(st[s + LIM_HEAD])
     tail = int(st[s + LIM_TAIL])
     r = st[s + LIM_GAIN]
+    average = st[s + LIM_AVERAGE]
+    k_avg = 1.0 - math.exp(-1.0 / (LIMITER_AVERAGE_S * sr))
+    k_rec = 1.0 - math.exp(-1.0 / (LIMITER_RECOVER_S * sr))
     c0 = st[s + LIM_C]
     c1 = _glide(c0, target, math.exp(-n / (LIMITER_GLIDE_S * sr)))
     dc = (c1 - c0) / n
-    k_rel = 1.0 - math.exp(-1.0 / (max(st[s + LIM_RELEASE], 0.001) * sr))
+    k_rel = 1.0 - math.exp(-1.0 / (max(st[s + LIM_RELEASE], LIMITER_MIN_RELEASE_S) * sr))
     total = 0.0  # the average's window, summed afresh each chunk (no drift)
     for i in range(1, width):
         total += st[box + ((t - i) & mask)]
@@ -751,14 +772,17 @@ def limiter(st, s, mem, bl, br, n, sr):
         st[dq_v + (tail & mask)] = g
         st[dq_t + (tail & mask)] = t
         tail += 1
-        while st[dq_t + (head & mask)] <= t - width:
+        while st[dq_t + (head & mask)] <= t - window:
             head += 1
-        r += k_rel * (1.0 - r)
-        if r > 1.0 - 1e-9:
-            r = 1.0
+        r += k_rel * (average - r) if r < average else 0.0
         held = st[dq_v + (head & mask)]
         if held < r:
             r = held
+        average += k_avg * (r - average) + k_rec * (1.0 - average)
+        if average > 1.0 - 1e-9:
+            average = 1.0
+            if r > 1.0 - 1e-9:
+                r = 1.0
         total += r
         st[box + (t & mask)] = r
         gain = total / width
@@ -776,5 +800,6 @@ def limiter(st, s, mem, bl, br, n, sr):
     st[s + LIM_HEAD] = head
     st[s + LIM_TAIL] = tail
     st[s + LIM_GAIN] = r
+    st[s + LIM_AVERAGE] = average
     st[s + LIM_C] = c1
     st[s + LIM_REDUCTION] = lowest

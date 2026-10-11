@@ -573,6 +573,62 @@ def test_the_limiter_is_transparent_below_its_ceiling():
         assert np.array_equal(out[n:, 0], x[:-n])  # exactly, only later
 
 
+def windowed_distortion(x: np.ndarray, y: np.ndarray, window: int = 480) -> float:
+    """What ``y`` adds to ``x`` beyond a gain, fitted per 10 ms window (slow gain riding
+    is not counted): residual RMS over output RMS, from 0.5 s on."""
+    residual = total = 0.0
+    for a in range(SR // 2, len(x) - window, window):
+        xs, ys = x[a : a + window], y[a : a + window]
+        g = np.dot(ys, xs) / np.dot(xs, xs)
+        residual += np.sum((ys - g * xs) ** 2)
+        total += np.sum(ys**2)
+    return float(np.sqrt(residual / total))
+
+
+def test_the_limiter_holds_a_sine_over_the_ceiling_without_distortion():
+    t = np.arange(3 * SR) / SR
+    n = 96
+    print()
+    for over_db in (6.0, 12.0):
+        x = CEILING * 10.0 ** (over_db / 20.0) * np.sin(2.0 * np.pi * 110.0 * t)
+        out = run_limiter(x)[0][n:, 0]
+        x = x[:-n]
+        a = SR // 2  # past the first attack
+        g = np.dot(out[a:], x[a:]) / np.dot(x[a:], x[a:])
+        added = np.sqrt(np.mean((out[a:] - g * x[a:]) ** 2) / np.mean(out[a:] ** 2))
+        loud = np.abs(x[a:]) > 0.05 * np.abs(x).max()
+        gain = out[a:][loud] / x[a:][loud]
+        ripple = (gain.max() - gain.min()) / gain.mean()
+        print(
+            f"110 Hz sine {over_db:+.0f} dB over the ceiling: gain {20 * np.log10(g):.2f} dB,"
+            f" added THD+N {added:.5%}, gain ripple {ripple:.5%}"
+        )
+        assert added < 0.01  # under 1 %
+        assert ripple < 1e-3  # the gain does not move at the signal's frequency
+        assert np.abs(out).max() <= CEILING
+
+
+def test_the_limiter_distorts_a_loud_chord_far_less_than_clipping(master):
+    master.limiter.ceiling = 0.0  # render the chord untouched first
+    synth = kiln.Synth()
+    for f in (220.0, 262.0, 330.0, 392.0):
+        synth.note_on(f)
+    chord = render(3.0)[:, 0].astype(np.float64)
+    synth.note_off()
+    render(0.3)
+    chord /= np.abs(chord[SR // 2 :]).max()
+    print()
+    for over_db in (6.0, 12.0):
+        x = CEILING * 10.0 ** (over_db / 20.0) * chord
+        limited = windowed_distortion(x[:-96], run_limiter(x)[0][96:, 0])
+        clipped = windowed_distortion(x, np.clip(x, -1.0, 1.0))
+        print(
+            f"4-note Synth chord {over_db:+.0f} dB over: the limiter adds {limited:.2%},"
+            f" a hard clip {clipped:.2%} (per 10 ms window)"
+        )
+        assert limited < 0.25 * clipped
+
+
 def test_the_limiter_adds_its_lookahead_as_latency(master):
     synth = kiln.Synth()  # one note peaks near -14 dBFS: under the ceiling
     synth.note_on(220)
@@ -612,7 +668,7 @@ def test_the_limiter_settings_clamp():
         limiter.ceiling = 3.0
         assert limiter.ceiling == 0.0
         limiter.release = 0.0
-        assert limiter.release == 0.001
+        assert limiter.release == 0.05  # shorter releases pump and distort
         with pytest.raises(ValueError):
             limiter.ceiling = float("nan")
     finally:

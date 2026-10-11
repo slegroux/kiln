@@ -113,8 +113,7 @@ class _Switch(_Param):
 class Effect:
     """A sound effect: put it in ``synth.fx`` or ``kiln.master.fx``.
 
-    Kiln-specific, no oF equivalent (oF leaves effects to addons). The subclasses
-    are the effects: ``Delay``, ``Reverb``, ``Chorus``, ``Flanger``, ``Phaser``,
+    The subclasses are the effects: ``Delay``, ``Reverb``, ``Chorus``, ``Flanger``, ``Phaser``,
     ``Drive`` and ``Bitcrush``. Their attributes are parameters: set them at any
     time, and the sound glides to the new value over about 20 ms. Numbers outside
     a parameter's range are clamped. Every effect has ``mix``, from 0 (dry: the
@@ -164,7 +163,7 @@ class Effect:
 class Delay(Effect):
     """Echoes: the sound repeats after ``time``, each repeat ``feedback`` times quieter.
 
-    Kiln-specific, no oF equivalent; built on STK's DelayL and Echo. For echoes
+    Ported from STK's DelayL and Echo (Perry Cook and Gary Scavone). For echoes
     in time with a tempo, give ``time`` in beats: ``60 / bpm * 0.75`` is a dotted
     eighth. Gliding ``time`` bends the repeats, like a tape echo.
 
@@ -201,7 +200,7 @@ class Delay(Effect):
 class Reverb(Effect):
     """A plate reverb: the sound blooms into a room-like tail.
 
-    Kiln-specific, no oF equivalent: Jon Dattorro's plate (1997), the classic
+    Jon Dattorro's plate (1997), the classic
     studio-plate algorithm, not FreeVerb.
 
         synth.fx = [kiln.Reverb(size=0.8, decay=3.0, mix=0.3)]
@@ -229,7 +228,7 @@ class Reverb(Effect):
 class Chorus(Effect):
     """The Roland Juno-60's chorus: a slow shimmer that spreads the sound wide.
 
-    Kiln-specific, no oF equivalent: a bucket-brigade-style delay swept by a
+    A bucket-brigade-style delay swept by a
     triangle, read in opposite phase on left and right.
 
     Args:
@@ -250,8 +249,6 @@ class Chorus(Effect):
 
 class Flanger(Effect):
     """A flanger: a jet-plane whoosh from a very short, sweeping delay.
-
-    Kiln-specific, no oF equivalent.
 
     Args:
         rate: LFO speed, Hz, 0.01 to 10.
@@ -276,7 +273,7 @@ class Flanger(Effect):
 class Phaser(Effect):
     """A phaser: notches that sweep up and down the spectrum.
 
-    Kiln-specific, no oF equivalent: four swept all-pass stages, as in the MXR
+    Four swept all-pass stages, as in the MXR
     Phase 90.
 
     Args:
@@ -302,7 +299,7 @@ class Phaser(Effect):
 class Drive(Effect):
     """Saturation: from warm to fuzzy, adding odd harmonics.
 
-    Kiln-specific, no oF equivalent: a ``tanh`` waveshaper, oversampled four
+    A ``tanh`` waveshaper, oversampled four
     times and anti-aliased, so loud driven highs do not fold back as grit.
 
     Args:
@@ -321,8 +318,6 @@ class Drive(Effect):
 
 class Bitcrush(Effect):
     """Lo-fi: fewer bits and a lower sample rate, like old samplers and game consoles.
-
-    Kiln-specific, no oF equivalent.
 
     Args:
         bits: Bit depth, 1 to 16 (4 bits is 16 levels); fractions blend smoothly.
@@ -389,7 +384,7 @@ def _clear_chain(row: int) -> None:
 class Limiter:
     """The master limiter: always on, it keeps the output at or under ``ceiling``.
 
-    Kiln-specific, no oF equivalent. A lookahead brickwall limiter on the master
+    A lookahead brickwall limiter on the master
     bus, after ``kiln.master.fx``. It sees each peak ``lookahead`` seconds before
     it plays and turns the gain down smoothly just enough, so no sample goes over
     the ceiling and nothing clips; below the ceiling it changes nothing. The price
@@ -398,8 +393,9 @@ class Limiter:
 
     Attributes:
         ceiling: The highest output level, dBFS, -40 to 0 (default -1).
-        release: How fast the gain comes back after a peak, seconds, 0.001 to 2
-            (default 0.1).
+        release: How fast the gain comes back after a peak, seconds, 0.05 to 2
+            (default 0.1). It starts 20 ms after the peak, so a held note or chord
+            is turned down evenly, without distortion.
         lookahead: How far ahead it looks, seconds, 0 to 0.005 (default 0.002). It
             is also the latency it adds; changing it restarts the limiter (a click).
         reduction: How much the limiter turned the gain down in the latest buffer,
@@ -422,7 +418,7 @@ class Limiter:
 
     @release.setter
     def release(self, value: float) -> None:
-        _set_setting(LIM_RELEASE, value, 0.001, 2.0, "release")
+        _set_setting(LIM_RELEASE, value, 0.05, 2.0, "release")
 
     @property
     def lookahead(self) -> float:
@@ -451,7 +447,7 @@ def _set_setting(index: int, value: float, low: float, high: float, name: str) -
 class Master:
     """The master bus: everything you hear passes through it.
 
-    Kiln-specific, no oF equivalent. Reach it as ``kiln.master``.
+    Reach it as ``kiln.master``.
 
         kiln.master.fx = [kiln.Reverb(mix=0.2)]   # every instrument, one room
         kiln.master.limiter.ceiling = -3.0
