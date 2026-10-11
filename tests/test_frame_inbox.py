@@ -255,3 +255,33 @@ def test_fixed_steps_rejects_a_bad_rate_or_cap():
         kiln.fixed_steps(-1)
     with pytest.raises(ValueError, match="max_steps"):
         kiln.fixed_steps(60, max_steps=0)
+
+
+@pytest.mark.parametrize("via_call_soon", [False, True])
+def test_fixed_steps_survives_the_clock_being_reset(monkeypatch, via_call_soon):
+    pin_clock(monkeypatch, lambda n: n / 60)
+    # The pinned clock's reset: elapsed time becomes 0 again, as the showcase's r key does.
+    offset = [0.0]
+    monkeypatch.setattr(
+        utils, "time", SimpleNamespace(perf_counter=lambda: _state.frame_num / 60 - offset[0])
+    )
+
+    def reset():
+        offset[0] = _state.frame_num / 60
+
+    class Resetting(StepRecorder):
+        def update(self):
+            if kiln.get_frame_num() == 30:
+                if via_call_soon:
+                    kiln.call_soon(reset)  # runs at the top of frame 31
+                else:
+                    reset()
+            super().update()
+
+    app = Resetting(rate=60)
+    render_frames(app, frames=121)
+    assert all(count >= 0 and dropped >= 0 for count, dropped, _ in app.frames)
+    assert all(len(dts) == count for count, _, dts in app.frames)
+    # A second of steps at 60 fps, after the reset frame, is 60 again.
+    resumed = app.frames[32:92]
+    assert abs(sum(count for count, _, _ in resumed) - 60) <= 1

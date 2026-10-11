@@ -51,10 +51,10 @@ def reset_elapsed_time_counter() -> None:
 def call_soon(fn, *args) -> None:
     """Queues ``fn(*args)`` to run on the main thread, at the start of the next frame.
 
-    Kiln-specific, no oF equivalent. This is the way for another thread (a
-    network listener, a worker, a model) to touch the sketch: it is safe to
-    call from any thread, and ``fn`` always runs on the main thread, so it may
-    change the App's state and call Kiln functions without a lock.
+    This is the way for another thread (a network listener, a worker, a
+    model) to touch the sketch: it is safe to call from any thread, and ``fn``
+    always runs on the main thread, so it may change the App's state and call
+    Kiln functions without a lock.
 
     The frame loop runs the queue right after it polls the window's events,
     before the frame's scripted and input events and before ``update``, so the
@@ -77,7 +77,7 @@ def call_soon(fn, *args) -> None:
 
 
 class FixedSteps:
-    """The fixed steps due in one frame, from ``kiln.fixed_steps``. Kiln-specific.
+    """The fixed steps due in one frame, from ``kiln.fixed_steps``.
 
     Iterating gives ``dt`` once per step due, and it can be iterated again.
 
@@ -110,6 +110,7 @@ class _FixedClock:
 
     def __init__(self, start: float) -> None:
         self.start = start
+        self.last = start  # the elapsed time at the latest call
         self.taken = 0  # steps yielded or dropped since ``start``
         self.frame = -1
         self.result: FixedSteps | None = None
@@ -118,9 +119,9 @@ class _FixedClock:
 def fixed_steps(rate: float = 60, max_steps: int = 4) -> FixedSteps:
     """Returns the fixed simulation steps due this frame, each ``1 / rate`` seconds long.
 
-    Kiln-specific, no oF equivalent. A simulation that advances by the frame's
-    own duration behaves differently at 30, 60 and 144 frames per second. Step
-    it by a fixed ``dt`` instead, as many times as time has passed for:
+    A simulation that advances by the frame's own duration behaves differently
+    at 30, 60 and 144 frames per second. Step it by a fixed ``dt`` instead, as
+    many times as time has passed for:
 
         def update(self):
             for dt in kiln.fixed_steps(rate=60):
@@ -166,10 +167,11 @@ def fixed_steps(rate: float = 60, max_steps: int = 4) -> FixedSteps:
         clock = _state.fixed_clocks[rate] = _FixedClock(now)
     elif clock.frame == _state.frame_num and clock.result is not None:
         return clock.result
-    if now < clock.start:  # reset_elapsed_time_counter set the clock back: start over
+    if now < clock.last:  # reset_elapsed_time_counter set the clock back: start over
         clock.start, clock.taken = now, 0
+    clock.last = now
     # The epsilon keeps a step that falls exactly on a frame from being lost to rounding.
-    due = math.floor((now - clock.start) * rate + 1e-9) - clock.taken
+    due = max(math.floor((now - clock.start) * rate + 1e-9) - clock.taken, 0)
     count = min(due, max_steps)
     clock.taken += due
     clock.frame = _state.frame_num
