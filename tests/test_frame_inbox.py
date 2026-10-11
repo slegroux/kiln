@@ -1,13 +1,16 @@
 """kiln.call_soon (the main-thread inbox) and kiln.fixed_steps (the fixed simulation step)."""
 
 import threading
+import time
 from types import SimpleNamespace
 
+import glfw
 import pytest
 
 import kiln
 from kiln import _state, utils
-from kiln.testing import render_frames
+from kiln.testing import MouseMove, render_frames
+from kiln.window import GlfwWindow
 
 
 def pin_clock(monkeypatch, at):
@@ -101,6 +104,7 @@ def test_a_call_queued_by_a_call_lands_next_frame():
 
     def again():  # re-queues itself: must not hold a frame up
         log.append("again")
+        assert log.count("again") <= 10, "drained a call queued while draining"
         kiln.call_soon(again)
 
     app = Recorder(log, {0: lambda: kiln.call_soon(outer)})
@@ -285,3 +289,72 @@ def test_fixed_steps_survives_the_clock_being_reset(monkeypatch, via_call_soon):
     # A second of steps at 60 fps, after the reset frame, is 60 again.
     resumed = app.frames[32:92]
     assert abs(sum(count for count, _, _ in resumed) - 60) <= 1
+
+
+def test_calls_run_before_scripted_input_events_and_update():
+    log = []
+
+    class Listening(Recorder):
+        def mouse_moved(self, x, y):
+            self.log.append("event")
+
+    kiln.call_soon(log.append, "call")
+    render_frames(Listening(log), frames=1, events=[(0, MouseMove(5, 5))])
+    assert log == ["call", "event", ("update", 0)]
+
+
+def test_calls_run_while_the_window_is_minimised():
+    log = []
+    waits = []
+    real_wait = glfw.wait_events_timeout
+    window = GlfwWindow(40, 30, visible=False, vsync=False)
+    try:
+        glfw.iconify_window(window._handle)
+        deadline = time.perf_counter() + 5.0
+        while not glfw.get_window_attrib(window._handle, glfw.ICONIFIED):
+            assert time.perf_counter() < deadline, "the window never iconified"
+            real_wait(0.05)
+
+        def wait(timeout):
+            waits.append(list(log))
+            if len(waits) == 1:
+                kiln.call_soon(log.append, "call")  # as another thread would
+            if len(waits) == 3:
+                glfw.restore_window(window._handle)
+            real_wait(timeout)
+
+        glfw.wait_events_timeout = wait
+        window.loop(Recorder(log), frames=1)
+    finally:
+        glfw.wait_events_timeout = real_wait
+        window.close()
+    # The call ran during the minimised stretch, with no update yet.
+    assert waits[0] == [] and waits[1] == ["call"]
+    assert log == ["call", ("update", 0)]
+
+
+def test_fixed_steps_epsilon_keeps_steps_that_fall_on_a_frame(monkeypatch):
+    # 100 steps a second at 60 fps: frame n is due exactly n * 100 // 60 steps by then,
+    # but n / 60 * 100 is a hair under the whole number for some n.
+    pin_clock(monkeypatch, lambda n: n / 60)
+    app = StepRecorder(rate=100)
+    render_frames(app, frames=181)
+    taken = 0
+    for frame, (count, _, _) in enumerate(app.frames):
+        taken += count
+        assert taken == frame * 100 // 60, frame
+
+
+def test_fixed_steps_called_in_setup_does_not_stand_in_for_frame_zero(monkeypatch):
+    base = [0.0]
+    pin_clock(monkeypatch, lambda n: base[0] + n / 60)
+
+    class SlowSetup(StepRecorder):
+        def setup(self):
+            kiln.fixed_steps(60)
+            base[0] = 0.5  # setup took half a second
+
+    app = SlowSetup(rate=60)
+    render_frames(app, frames=3)
+    # Setup's time does not count, and frame 1 is not handed the half second.
+    assert [(count, dropped) for count, dropped, _ in app.frames] == [(0, 0), (1, 0), (1, 0)]

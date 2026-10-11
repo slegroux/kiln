@@ -7,6 +7,7 @@ may also be called before ``kiln.run``.
 
 import math
 import time
+from collections.abc import Callable, Iterator
 
 import glfw
 
@@ -48,7 +49,7 @@ def reset_elapsed_time_counter() -> None:
     _state.start_time = time.perf_counter()
 
 
-def call_soon(fn, *args) -> None:
+def call_soon(fn: Callable[..., object], *args: object) -> None:
     """Queues ``fn(*args)`` to run on the main thread, at the start of the next frame.
 
     This is the way for another thread (a network listener, a worker, a
@@ -95,7 +96,7 @@ class FixedSteps:
         self.count = count
         self.dropped = dropped
 
-    def __iter__(self):
+    def __iter__(self) -> Iterator[float]:
         return iter([self.dt] * self.count)
 
     def __len__(self) -> int:
@@ -137,9 +138,9 @@ def fixed_steps(rate: float = 60, max_steps: int = 4) -> FixedSteps:
     ``rate`` and frame: calling ``fixed_steps(60)`` twice in a frame (in
     ``update`` and again in ``draw``) gives the same steps both times, and does
     not advance the clock; the second call's ``max_steps`` is ignored. The
-    accumulator starts at the first call in a run, so time spent in ``setup``
-    does not count and that first call has no steps due. It resets when an App
-    starts running.
+    accumulator starts at the first call after ``setup`` ends, so time spent in
+    ``setup`` does not count (a call made in ``setup`` is forgotten) and that
+    first call has no steps due. It resets when an App starts running.
 
     At most ``max_steps`` steps run in a frame. When a frame is late by more
     than that (a stall, a breakpoint), the excess steps are dropped, not run

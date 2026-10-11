@@ -263,7 +263,7 @@ class Bounce(kiln.App):
         self.y, self.vy = 40.0, 0.0
 
     def update(self):
-        for dt in kiln.fixed_steps(rate=120):  # 120 steps a second, whatever the frame rate
+        for dt in kiln.fixed_steps(rate=60):  # 60 steps a second, whatever the frame rate
             self.vy += 900 * dt
             self.y += self.vy * dt
             if self.y > 260:
@@ -283,7 +283,7 @@ the simulation slows down instead of spiralling into ever longer frames. The res
 has `count` (steps this frame) and `dropped` (steps skipped), so a sketch can show
 or log a slow frame. Calling `fixed_steps(120)` again in the same frame, in `draw`
 say, gives the same steps without advancing the clock; each `rate` keeps its own
-count. The count starts at the first call in a run, and a new run starts it over.
+count. The count starts at the first call after `setup`, and a new run starts it over.
 
 ## Try this
 

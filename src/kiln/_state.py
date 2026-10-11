@@ -75,6 +75,16 @@ def start_frame_loop() -> None:
     fixed_clocks.clear()
 
 
+def end_setup() -> None:
+    """Forgets the ``kiln.fixed_steps`` accumulators when ``setup`` ends.
+
+    Setup and the first frame both have frame number 0, so a call made in
+    setup would otherwise stand in for the first frame's, and the time setup
+    took would arrive as steps.
+    """
+    fixed_clocks.clear()
+
+
 def end_frame_loop() -> None:
     """Drops the calls still queued when an App ends, so they don't run in the next one."""
     inbox.clear()

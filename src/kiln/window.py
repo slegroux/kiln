@@ -474,6 +474,7 @@ class GlfwWindow:
             app.mouse_x, app.mouse_y = self.mouse_x, self.mouse_y
             self.gui_layer.cancel()
             app.setup()
+            _state.end_setup()
             _state.restart_frame_clock()
             count = 0
             minimised = False
