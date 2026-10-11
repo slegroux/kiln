@@ -378,11 +378,10 @@ class Gui:
     ) -> Parameter:
         """Adds a range slider, two handles on one track, and returns its Parameter.
 
-        A press
-        grabs the nearer handle, the handles never cross, Shift drags a tenth as
-        far and a double-click resets both. The Parameter holds a (low, high)
-        tuple of floats: ``lo, hi = cut`` unpacks it. Setting it with the low end
-        above the high one raises ValueError.
+        A press grabs the nearer handle, the handles never cross, Shift drags a
+        tenth as far and a double-click resets both. The Parameter holds a
+        (low, high) tuple of floats: ``lo, hi = cut`` unpacks it. Setting it with
+        the low end above the high one raises ValueError.
 
         Args:
             name: The name shown on the left.
