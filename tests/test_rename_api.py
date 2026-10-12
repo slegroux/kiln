@@ -976,3 +976,23 @@ def test_a_list_of_name_strings_is_read_like_all(codemod, tmp_path, capsys):
     found = capsys.readouterr().out
     assert "a.py:2: Rectangle" in found and "a.py:3: Scroll" in found
     assert "a.py:4:" not in found
+
+
+def test_the_style_and_shape_modules_moved_to_private_names(codemod, tmp_path, capsys):
+    """``kiln.graphics.style`` and ``shape`` are the scope functions; their modules went private."""
+    src = """
+    from kiln.graphics.style import BlendMode, Style
+    from kiln.graphics.shape import vertex
+    from kiln.graphics import shape, style
+    """
+    out = run(codemod, src)
+    assert "from kiln.graphics._style import BlendMode, Style\n" in out.code
+    assert "from kiln.graphics._shape import vertex\n" in out.code
+    assert "from kiln.graphics import shape, style\n" in out.code  # the functions: left alone
+    assert out.errors == []
+    f = tmp_path / "a.py"
+    f.write_text(textwrap.dedent(src))
+    assert codemod.check([f]) == 1
+    found = capsys.readouterr().out
+    assert "a.py:2: kiln.graphics.style" in found and "a.py:3: kiln.graphics.shape" in found
+    assert "a.py:4:" not in found

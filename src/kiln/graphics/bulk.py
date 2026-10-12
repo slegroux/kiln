@@ -14,6 +14,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
+from kiln.graphics._style import RectMode
 from kiln.graphics.renderer import (
     FLOATS_PER_INSTANCE,
     KIND_CIRCLE,
@@ -22,7 +23,6 @@ from kiln.graphics.renderer import (
     KIND_RECT,
     STROKE_FILL,
 )
-from kiln.graphics.style import RectMode
 
 _INV255 = 1.0 / 255.0
 

@@ -4,8 +4,8 @@ import pytest
 
 import kiln
 from kiln import _state
+from kiln.graphics._style import BlendMode
 from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_CIRCLE, SDF, STROKE_FILL
-from kiln.graphics.style import BlendMode
 from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu

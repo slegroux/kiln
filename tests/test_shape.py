@@ -12,8 +12,8 @@ import pytest
 import kiln
 from kiln import _state
 from kiln.graphics import tessellate
+from kiln.graphics._style import BlendMode, PolyWindingMode
 from kiln.graphics.renderer import MESH, SDF
-from kiln.graphics.style import BlendMode, PolyWindingMode
 from kiln.graphics.tessellate import MITER_LIMIT
 from kiln.testing import render_frames
 

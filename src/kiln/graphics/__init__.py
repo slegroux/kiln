@@ -12,6 +12,18 @@ import numpy as np
 from kiln import _state
 from kiln.color import Color
 from kiln.graphics import matrix as _m
+from kiln.graphics._shape import (
+    bezier,
+    bezier_vertex,
+    curve,
+    curve_vertex,
+    next_contour,
+    shape,
+    vertex,
+    vertices,
+    winding,
+)
+from kiln.graphics._style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.bulk import circles, draw_ellipses, lines, rects
 from kiln.graphics.renderer import (
     KIND_CIRCLE,
@@ -24,18 +36,6 @@ from kiln.graphics.renderer import (
     SDF,
     STROKE_FILL,
 )
-from kiln.graphics.shape import (
-    bezier,
-    bezier_vertex,
-    curve,
-    curve_vertex,
-    next_contour,
-    shape,
-    vertex,
-    vertices,
-    winding,
-)
-from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 
 _INV255 = 1.0 / 255.0
 

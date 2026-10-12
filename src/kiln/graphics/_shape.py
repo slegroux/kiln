@@ -16,8 +16,8 @@ import numpy as np
 
 from kiln import _state
 from kiln.graphics import tessellate
+from kiln.graphics._style import PolyWindingMode
 from kiln.graphics.renderer import MESH
-from kiln.graphics.style import PolyWindingMode
 
 
 class _Shape:

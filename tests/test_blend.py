@@ -5,8 +5,8 @@ import pytest
 
 import kiln
 from kiln import _state
+from kiln.graphics._style import BlendMode
 from kiln.graphics.renderer import SDF
-from kiln.graphics.style import BlendMode
 from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu

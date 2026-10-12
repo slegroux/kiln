@@ -6,8 +6,8 @@ from enum import IntEnum
 import numpy as np
 
 from kiln import _state
+from kiln.graphics._style import RectMode
 from kiln.graphics.renderer import TEX
-from kiln.graphics.style import RectMode
 
 # What ``with texture:`` saves when it binds nothing (an unusable texture): nothing to restore.
 _SKIP = object()

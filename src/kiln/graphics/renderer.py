@@ -325,9 +325,9 @@ import zengl
 
 from kiln import _state
 from kiln.graphics import bitmap_font
+from kiln.graphics._style import BlendMode, Style
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
-from kiln.graphics.style import BlendMode, Style
 
 _INV255 = 1.0 / 255.0
 

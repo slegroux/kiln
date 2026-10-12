@@ -36,7 +36,10 @@ Kinds of applied rows:
 - ``is_kind``: ``is_kind(name=k)`` -> ``is_kind(k)`` (the keyword now names the node), only when
   the call has no positional argument and no ``kind=``.
 - ``module``: ``from kiln.window import X`` -> ``from kiln._window import X`` (``from kiln import
-  window`` is the live object since slice 2b-2, and is left alone).
+  window`` is the live object since slice 2b-2, and is left alone); likewise ``from
+  kiln.graphics.style import Style`` -> ``from kiln.graphics._style import Style`` and
+  ``kiln.graphics.shape`` -> ``kiln.graphics._shape`` (``kiln.graphics.style`` and ``shape``
+  are the scope functions since slice 2b-3).
 - ``live`` (slice 2b-2): live state moves onto ``kiln.window``, ``mouse``, ``keys``, ``clock`` and
   the sound's ``master``/``mic``. On a receiver that holds the object (``kiln`` or an alias of
   it, and ``utils``, ``events``, ``sound`` or ``effects`` when the file imports them from
@@ -232,7 +235,13 @@ WORD = re.compile(r"\b\w+\b(?:\(\))?")
 QUOTED = re.compile(r"(`(?:[\w.]*\.)?)(" + "|".join(sorted(AMBIGUOUS_WORDS)) + r")\b")
 DROPPED = {"set_circle_resolution"}
 IS_KIND = "is_kind"
-MODULES = {"kiln.window": "kiln._window"}  # modules moved: ``from kiln.window import X``
+# modules moved: ``from kiln.window import X``; ``kiln.graphics.style`` and ``shape`` are the
+# scope functions since slice 2b-3, so their modules went private
+MODULES = {
+    "kiln.window": "kiln._window",
+    "kiln.graphics.style": "kiln.graphics._style",
+    "kiln.graphics.shape": "kiln.graphics._shape",
+}
 REFLECTION = {"getattr", "hasattr", "setattr", "delattr"}
 
 # --- slice 2b-2: live state moves onto the objects ``window``, ``mouse``, ``keys``, ``clock``
