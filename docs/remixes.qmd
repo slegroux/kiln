@@ -11,24 +11,45 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../examples")
-from _render import show
+from _render import compact_video, show, show_video
 
 import kiln
 from kiln.testing import MouseMove, MousePress
 
 FRAMES = 240  # four seconds on the stills' 60 fps clock
+# The remixes whose motion is the point play as videos, each at the H.264 quality (crf)
+# that keeps it light; the others are stills.
+VIDEO_CRF = {
+    "throwing": 25,
+    "sparks": 28,
+    "strata": 28,
+    "ember_tree": 25,
+    "cooling_glass": 30,
+    "crystalline": 25,
+}
+compact_video("remixes", fps=30)  # videos as light files next to the page
 
 
 def remix(name, events=()):
-    """Shows remix_<name>.py four seconds in, as a light JPEG, with kiln.random seeded."""
+    """Shows remix_<name>.py four seconds in, with kiln.random seeded.
+
+    A remix in VIDEO_CRF plays the four seconds that end there; the others show that
+    moment as a light JPEG. ``events`` are timed in frames of the still's 60 fps clock.
+    """
     kiln.seed_random(0)
     path = Path("../examples") / f"remix_{name}.py"
     spec = importlib.util.spec_from_file_location("remix_" + name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    events = [(0, MouseMove(-1, -1)), *events]  # the real cursor stays out of the picture
     size = (module.W, module.H)
-    show(module.Remix(), frames=FRAMES, size=size, events=events, jpeg_quality=82, width=800)
+    if name not in VIDEO_CRF:
+        events = [(0, MouseMove(-1, -1)), *events]  # the real cursor stays out of the picture
+        show(module.Remix(), frames=FRAMES, size=size, events=events, jpeg_quality=82, width=800)
+        return
+    # The same moments on the video's 30 fps clock: frame f is frame f // 2.
+    events = [(0, MouseMove(-1, -1)), *((f // 2, event) for f, event in events)]
+    # Frames 1 to 120: the clip ends four seconds in, where the still would be.
+    show_video(module.Remix(), frames=120, start=1, size=size, fps=30, events=events, width=640, crf=VIDEO_CRF[name])
 ```
 
 Nine well-loved creative-coding sketches, from openFrameworks, Generative Design and the classics,
@@ -40,7 +61,8 @@ that fade rather than clear. Each keeps its source's idea and interaction, and r
 
 The shared palette and ramp are in
 [`examples/_kiln_touch.py`](https://github.com/slegroux/kiln/blob/main/examples/_kiln_touch.py).
-Each picture is the frame four seconds in, once the piece has built up. In every remix `space`
+Six of them play as videos of their first four seconds, as the piece builds up; the other
+three are a picture of the frame four seconds in. In every remix `space`
 pauses, `h` hides the caption and `esc` quits. Each runs with
 `uv run python examples/remix_<name>.py`.
 

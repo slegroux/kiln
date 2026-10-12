@@ -295,7 +295,7 @@ numbers, in the [Performance tutorial](tutorials/performance.qmd#a-stress-scene)
 
 Nine well-loved sketches, from openFrameworks, Generative Design and the classics, read again
 through the kiln: fire, clay, glaze, glass and ash, with one shared palette and a
-pyrometric heat ramp. They have [their own page](remixes.qmd), with a picture of each.
+pyrometric heat ramp. They have [their own page](remixes.qmd), with a video or a picture of each.
 
 ## openFrameworks ports
 
