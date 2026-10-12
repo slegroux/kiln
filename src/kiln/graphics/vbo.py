@@ -8,7 +8,7 @@ from numpy.typing import ArrayLike
 
 from kiln import _state
 from kiln._modes import Mode
-from kiln.graphics.mesh import Mesh, PrimitiveMode, PrimitiveModeName
+from kiln.graphics.mesh import Mesh, PrimitiveMode, PrimitiveModeValue
 from kiln.graphics.renderer import (
     _VBO_FORMAT,
     _VBO_STRIDE,
@@ -31,13 +31,15 @@ class BufferUsage(Mode):
     - ``STREAM``: changed every frame.
     """
 
+    __module__ = "kiln"  # documented and pickled as kiln.BufferUsage
+
     STATIC = "static"
     DYNAMIC = "dynamic"
     STREAM = "stream"
 
 
 # The modes' values, for typing; tests/test_modes.py checks they match the enum.
-BufferUsageName = Literal["static", "dynamic", "stream"]
+BufferUsageValue = Literal["static", "dynamic", "stream"]
 
 
 _ACCESS = {
@@ -228,8 +230,8 @@ class Vbo:
         colors: ArrayLike | None = None,
         tex_coords: ArrayLike | None = None,
         indices: ArrayLike | None = None,
-        mode: PrimitiveMode | PrimitiveModeName | None = None,
-        usage: BufferUsage | BufferUsageName = BufferUsage.STATIC,
+        mode: PrimitiveMode | PrimitiveModeValue | None = None,
+        usage: BufferUsage | BufferUsageValue = BufferUsage.STATIC,
         normals: ArrayLike | None = None,
         attributes: dict | None = None,
         instance_attributes: dict | None = None,
@@ -276,7 +278,7 @@ class Vbo:
         return self._mode
 
     @mode.setter
-    def mode(self, mode: PrimitiveMode | PrimitiveModeName) -> None:
+    def mode(self, mode: PrimitiveMode | PrimitiveModeValue) -> None:
         self._mode = PrimitiveMode(mode)
 
     # --- Setting data -----------------------------------------------------------------
@@ -299,7 +301,7 @@ class Vbo:
             self._formats[key] = layout
         return arrays
 
-    def upload_mesh(self, mesh: Mesh, usage: BufferUsage | BufferUsageName | None = None) -> None:
+    def upload_mesh(self, mesh: Mesh, usage: BufferUsage | BufferUsageValue | None = None) -> None:
         """Replaces everything with a Mesh's data and mode. Equivalent to ofVbo::setMesh.
 
         Args:
@@ -322,7 +324,7 @@ class Vbo:
             raise
 
     def upload_vertices(
-        self, vertices: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+        self, vertices: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
     ) -> None:
         """Replaces the vertex positions. Equivalent to ofVbo::setVertexData.
 
@@ -337,7 +339,7 @@ class Vbo:
         self._set("vertices", vertices, usage)
 
     def upload_colors(
-        self, colors: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+        self, colors: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
     ) -> None:
         """Replaces the vertex colours. Equivalent to ofVbo::setColorData.
 
@@ -353,7 +355,7 @@ class Vbo:
         self._set("colors", colors, usage)
 
     def upload_tex_coords(
-        self, tex_coords: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+        self, tex_coords: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
     ) -> None:
         """Replaces the texture coordinates. Equivalent to ofVbo::setTexCoordData.
 
@@ -368,7 +370,7 @@ class Vbo:
         self._set("tex_coords", tex_coords, usage)
 
     def upload_normals(
-        self, normals: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+        self, normals: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
     ) -> None:
         """Replaces the normals. Equivalent to ofVbo::setNormalData.
 
@@ -389,7 +391,7 @@ class Vbo:
         name: str,
         data: ArrayLike,
         divisor: int = 0,
-        usage: BufferUsage | BufferUsageName | None = None,
+        usage: BufferUsage | BufferUsageValue | None = None,
     ) -> None:
         """Gives each vertex, or each instance, a named value for raw shaders.
 
@@ -450,7 +452,7 @@ class Vbo:
         self._update(key, array, offset, f"write_attribute({name!r})")
 
     def upload_indices(
-        self, indices: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+        self, indices: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
     ) -> None:
         """Replaces the indices. Equivalent to ofVbo::setIndexData.
 
@@ -715,7 +717,7 @@ class Vbo:
 
     def draw(
         self,
-        mode: PrimitiveMode | PrimitiveModeName | None = None,
+        mode: PrimitiveMode | PrimitiveModeValue | None = None,
         first: int = 0,
         count: int | None = None,
         instances: int | None = None,
@@ -751,7 +753,7 @@ class Vbo:
 
     def draw_elements(
         self,
-        mode: PrimitiveMode | PrimitiveModeName | None = None,
+        mode: PrimitiveMode | PrimitiveModeValue | None = None,
         count: int | None = None,
         offset: int = 0,
         instances: int | None = None,
@@ -774,7 +776,11 @@ class Vbo:
         self._draw("draw_elements", mode, True, offset, count, instances)
 
     def draw_instanced(
-        self, mode: PrimitiveMode | PrimitiveModeName | None, first: int, count: int, instances: int
+        self,
+        mode: PrimitiveMode | PrimitiveModeValue | None,
+        first: int,
+        count: int,
+        instances: int,
     ):
         """Draws a range ``instances`` times, in one call. Equivalent to ofVbo::drawInstanced.
 
@@ -791,7 +797,7 @@ class Vbo:
         self._draw("draw_instanced", mode, self._counts["indices"] > 0, first, count, instances)
 
     def draw_elements_instanced(
-        self, mode: PrimitiveMode | PrimitiveModeName | None, count: int, instances: int
+        self, mode: PrimitiveMode | PrimitiveModeValue | None, count: int, instances: int
     ):
         """Draws ``count`` indices ``instances`` times. Equivalent to ofVbo::drawElementsInstanced.
 

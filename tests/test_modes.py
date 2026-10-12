@@ -1,24 +1,26 @@
 """Modes are StrEnums (principle 6) and run() keywords start the live properties (principle 7)."""
 
+import copy
+import pickle
 from typing import get_args
 
 import pytest
 
 import kiln
-from kiln.graphics._style import BlendName, RectModeName, WindingName
-from kiln.graphics.mesh import PrimitiveModeName
-from kiln.graphics.texture import TextureFilterName, TextureFormatName, TextureWrapName
-from kiln.graphics.vbo import BufferUsageName
+from kiln.graphics._style import BlendValue, RectModeValue, WindingValue
+from kiln.graphics.mesh import PrimitiveModeValue
+from kiln.graphics.texture import TextureFilterValue, TextureFormatValue, TextureWrapValue
+from kiln.graphics.vbo import BufferUsageValue
 
 MODES = [
-    (kiln.Blend, BlendName),
-    (kiln.RectMode, RectModeName),
-    (kiln.Winding, WindingName),
-    (kiln.TextureFormat, TextureFormatName),
-    (kiln.TextureFilter, TextureFilterName),
-    (kiln.TextureWrap, TextureWrapName),
-    (kiln.PrimitiveMode, PrimitiveModeName),
-    (kiln.BufferUsage, BufferUsageName),
+    (kiln.Blend, BlendValue),
+    (kiln.RectMode, RectModeValue),
+    (kiln.Winding, WindingValue),
+    (kiln.TextureFormat, TextureFormatValue),
+    (kiln.TextureFilter, TextureFilterValue),
+    (kiln.TextureWrap, TextureWrapValue),
+    (kiln.PrimitiveMode, PrimitiveModeValue),
+    (kiln.BufferUsage, BufferUsageValue),
 ]
 IDS = [enum.__name__ for enum, _ in MODES]
 
@@ -47,13 +49,14 @@ def test_an_unknown_name_raises_listing_the_valid_ones(enum, literal):
 
 def test_ints_are_not_modes_any_more():
     with pytest.raises(ValueError):
-        kiln.Blend(2)
+        kiln.Blend(2)  # rename_api: keep
     with pytest.raises(ValueError):
-        kiln.TextureFilter(0x2600)
+        kiln.TextureFilter(0x2600)  # rename_api: keep
 
 
 def test_the_modes_are_documented_as_kiln_names():
-    assert kiln.Blend.__module__ == kiln.Winding.__module__ == kiln.RectMode.__module__ == "kiln"
+    for enum, _ in MODES:
+        assert enum.__module__ == "kiln", enum
     assert [m.name for m in kiln.Blend] == [
         "REPLACE",
         "ALPHA",
@@ -75,6 +78,38 @@ def test_the_old_names_are_gone():
         "get_rect_mode",  # rename_api: keep
     ):
         assert not hasattr(kiln, old), old
+
+
+@pytest.mark.parametrize(("enum", "alias"), MODES)
+def test_members_survive_pickle_and_deepcopy(enum, alias):
+    for member in enum:
+        assert pickle.loads(pickle.dumps(member)) is member
+        assert copy.deepcopy(member) is member
+
+
+def test_kiln_typing_exports_the_value_aliases_and_colorlike():
+    import kiln.typing
+    from kiln.color import ColorLike
+
+    assert kiln.typing.ColorLike is ColorLike
+    for enum, alias in MODES:
+        assert getattr(kiln.typing, f"{enum.__name__}Value") is alias
+    assert sorted(kiln.typing.__all__) == sorted(
+        ["ColorLike", *(f"{enum.__name__}Value" for enum, _ in MODES)]
+    )
+
+
+def test_a_run_that_cannot_open_a_window_changes_no_setting(monkeypatch):
+    import kiln.app
+
+    def no_gl(*args, **kwargs):
+        raise RuntimeError("no OpenGL 4.1 context")
+
+    monkeypatch.setattr(kiln.app, "GlfwWindow", no_gl)
+    fps, escape = kiln.clock.target_fps, kiln.utils.window.exit_on_escape
+    with pytest.raises(RuntimeError, match="no OpenGL"):
+        kiln.run(kiln.App(), fps=7, exit_on_escape=not escape, frames=1)
+    assert (kiln.clock.target_fps, kiln.utils.window.exit_on_escape) == (fps, escape)
 
 
 # --- with a window ------------------------------------------------------------------------
@@ -105,7 +140,7 @@ def test_the_setters_take_members_strings_and_none():
             with pytest.raises(ValueError, match="is not a Winding"):
                 kiln.winding("even")
             with pytest.raises(ValueError, match="is not a RectMode"):
-                kiln.rect_mode(1)
+                kiln.rect_mode(1)  # rename_api: keep
             kiln.blend(kiln.Blend.ALPHA)
 
     render_frames(Sketch(), frames=1, size=(8, 8))
@@ -182,6 +217,35 @@ def test_run_keeps_what_was_set_before_it_by_default():
         kiln.run(Sketch(), 32, 24, frames=1)
         assert seen["setup"][:3] == (24.0, False, True)
         assert seen["setup"][3] == pytest.approx((60, 60, 60, 255), abs=1.5)
+    finally:
+        kiln.clock.target_fps = 0
+        kiln.window.exit_on_escape = True
+
+
+@pytest.mark.gpu
+def test_render_frames_takes_the_run_keywords():
+    from kiln.testing import render_frames
+
+    seen = {}
+
+    class Sketch(kiln.App):
+        def setup(self):
+            w = kiln.window
+            seen["setup"] = (kiln.clock.target_fps, w.auto_clear, w.exit_on_escape)
+            seen["background"] = tuple(w.background)
+
+    try:
+        render_frames(
+            Sketch(),
+            frames=1,
+            size=(8, 8),
+            fps=1000,
+            background="tomato",
+            auto_clear=False,
+            exit_on_escape=False,
+        )
+        assert seen["setup"] == (1000, False, False)
+        assert seen["background"] == pytest.approx((255, 99, 71, 255), abs=1.5)
     finally:
         kiln.clock.target_fps = 0
         kiln.window.exit_on_escape = True

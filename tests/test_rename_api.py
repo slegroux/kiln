@@ -1701,8 +1701,99 @@ def test_setup_setters_that_run_takes_are_noted_and_left(codemod):
             if True:
                 kiln.window.vsync = False
     """
-    out = run(codemod, src)
+    assert codemod.rewrite_source(textwrap.dedent(src)).notes == []  # opt-in
+    out = codemod.rewrite_source(textwrap.dedent(src), suggest_run=True)
     assert out.code == textwrap.dedent(src)
     assert any(n.startswith("6: kiln.window.title = ... in setup could be") for n in out.notes)
     assert any("kiln.run(..., fps=...)" in n for n in out.notes)
     assert not any(n.startswith("9:") for n in out.notes)  # only the top of setup
+
+
+def test_run_notes_need_an_app_a_kiln_receiver_and_a_value_without_self(codemod):
+    src = """
+    import kiln
+    from kiln import window
+
+    class Tool:
+        def setup(self):
+            kiln.window.title = "not an app"
+
+    class A(kiln.App):
+        def setup(self):
+            clock.target_fps = 30
+            window.title = self.name
+            window.vsync = False
+    """
+    out = codemod.rewrite_source(textwrap.dedent(src), suggest_run=True)
+    assert [n.split(":")[0] for n in out.notes] == ["13"]
+    assert "window.vsync = ... in setup could be kiln.run(..., vsync=...)" in out.notes[0]
+
+
+def test_enable_blend_mode_is_renamed_only_on_a_kiln_receiver(codemod):
+    out = run(
+        codemod,
+        """
+        import kiln
+        from kiln import BlendMode
+
+        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.enable_blend_mode(mode=BlendMode.SCREEN)
+        db.enable_blend_mode(3)
+
+        class Layer:
+            def enable_blend_mode(self, m):
+                self.enable_blend_mode(m)
+        """,
+    )
+    assert "kiln.blend(Blend.ADD)\nkiln.blend(mode=Blend.SCREEN)\n" in out.code
+    assert "db.enable_blend_mode(3)" in out.code
+    assert "def enable_blend_mode(self, m):\n        self.enable_blend_mode(m)" in out.code
+    assert out.errors == []
+
+
+def test_a_bare_enable_blend_mode_is_a_hand_fix(codemod):
+    out = run(codemod, "from kiln import enable_blend_mode\n\nenable_blend_mode(2)\n")
+    assert any(e.startswith("3: enable_blend_mode() is imported bare") for e in out.errors)
+
+
+def test_another_packages_blend_mode_is_left_alone(codemod, tmp_path, capsys):
+    src = """
+    import kiln
+    import skia
+    from skia import BlendMode as SkBlend
+    from other import BlendMode
+
+    a = skia.BlendMode.kSrcOver
+    b = BlendMode.DISABLED
+    c = kiln.BlendMode.ADD
+    # a BlendMode in prose stays; `kiln.BlendMode` is renamed
+    """
+    out = run(codemod, src)
+    assert "a = skia.BlendMode.kSrcOver\n" in out.code
+    assert "b = BlendMode.DISABLED\n" in out.code
+    assert "c = kiln.Blend.ADD\n" in out.code
+    assert "# a BlendMode in prose stays; `kiln.Blend` is renamed" in out.code
+    f = tmp_path / "a.py"
+    f.write_text(out.code)
+    assert codemod.check([f]) == 0
+    capsys.readouterr()
+
+
+def test_check_flags_the_old_int_modes(codemod, tmp_path, capsys):
+    f = tmp_path / "a.py"
+    f.write_text(
+        "import kiln\nfrom kiln import Blend, rect_mode\n\n"
+        "rect_mode(1)\n"
+        "kiln.blend(2)\n"
+        "same = kiln.current_style().blend == 0\n"
+        "w = kiln.Winding(1)\n"
+        "tex.set_texture_min_mag_filter(0x2601)\n"
+        "n = int(Blend.ADD)\n"
+        "kiln.style(rect_mode=1)\n"
+        "ok = (kiln.blend('add'), db.blend(2), x.count == 0)\n"
+    )
+    assert codemod.check([f]) == 1
+    printed = capsys.readouterr().out
+    for line in range(4, 11):
+        assert f"a.py:{line}: " in printed, line
+    assert "a.py:11:" not in printed

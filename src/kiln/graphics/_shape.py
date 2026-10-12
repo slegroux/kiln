@@ -16,7 +16,7 @@ import numpy as np
 
 from kiln import _state
 from kiln.graphics import tessellate
-from kiln.graphics._style import Winding, WindingName
+from kiln.graphics._style import Winding, WindingValue
 from kiln.graphics.renderer import MESH
 
 
@@ -349,7 +349,7 @@ def curve(
     _draw([(points, False)])
 
 
-def winding(mode: Winding | WindingName) -> None:
+def winding(mode: Winding | WindingValue) -> None:
     """Sets the winding rule that decides what a custom shape fills. Equivalent to ofSetPolyMode.
 
     Matters where contours overlap, touch or cross themselves. The default,

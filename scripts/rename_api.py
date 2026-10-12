@@ -222,10 +222,9 @@ NAMES = {
     "Color.get_lerped": "Color.lerp",
     "Color.get_inverted": "Color.invert",
     "Color.get_clamped": "Color.clamp",
-    # modes (slice 2b-5): StrEnums named after their setting; enable_blend_mode keeps its shape
+    # modes (slice 2b-5): StrEnums named after their setting
     "BlendMode": "Blend",
     "PolyWindingMode": "Winding",
-    "enable_blend_mode": "blend",
 }
 MEMBERS = {
     "Key.ESC": "Key.ESCAPE",
@@ -263,7 +262,10 @@ DEGREES = {"rotate_deg": "rotate", "rotate_z_deg": "rotate"}
 # Old names that are also plain words or other things' names: not rewritten in strings and
 # comments (``"Scroll."`` in prose, a GLSL ``diffuse`` variable) except inside backticks, and
 # as exact strings only in ``__all__`` and other lists of names (``_name_strings``).
-AMBIGUOUS_WORDS = {"Scroll", "Rectangle", "diffuse", "regrow"}
+AMBIGUOUS_WORDS = {"Scroll", "Rectangle", "diffuse", "regrow", "BlendMode"}
+# Names other libraries use too (``skia.BlendMode``): renamed as a bare name unless the file
+# imports it from elsewhere, and as an attribute only on a Kiln receiver (``kiln.BlendMode``).
+KILN_ONLY = {"BlendMode"}
 WORD = re.compile(r"\b\w+\b(?:\(\))?")
 QUOTED = re.compile(r"(`(?:[\w.]*\.)?)(" + "|".join(sorted(AMBIGUOUS_WORDS)) + r")\b")
 DROPPED = {"set_circle_resolution"}
@@ -510,8 +512,10 @@ QUIET_CALLS = {
 
 # --- slice 2b-5: blend(), StrEnum modes ------------------------------------------------------
 # A call on a Kiln receiver (``kiln.``) becomes the new expression, ``{r}`` being the receiver
-# and ``{b}`` the file's ``Blend`` (bare when it imports it from kiln, else ``kiln.Blend``).
+# and ``{b}`` the file's ``Blend`` (bare when it imports it from kiln, else ``kiln.Blend``);
+# ``{a}`` keeps the call's arguments (``enable_blend_mode(m)`` -> ``blend(m)``).
 MODE_CALLS = {
+    "enable_blend_mode": "{r}blend({a})",
     "enable_alpha_blending": "{r}blend({b}.ALPHA)",
     "disable_alpha_blending": "{r}blend({b}.REPLACE)",
     "disable_blend_mode": "{r}blend({b}.REPLACE)",
@@ -520,12 +524,21 @@ MODE_CALLS = {
 # what the docs map reads them as, until item 4 (``get_rect_mode`` as removed: the reference
 # lists ``current_style`` under Style already)
 MODE_ROWS = {
+    "enable_blend_mode": "blend",
     "enable_alpha_blending": "blend",
     "disable_alpha_blending": "blend",
     "disable_blend_mode": "blend",
     "get_rect_mode": "",
 }
 OLD_MEMBER = re.compile(r"\b(?:BlendMode|Blend)\.DISABLED\b")
+# The modes took oF's or GL's ints before 2b-5 (``rect_mode(1)``, ``Blend(2)``); they take names
+# now, so ``--check`` flags an int literal given to one (or ``int(Blend.ADD)``, or a Style
+# field compared with an int, which is now always False).
+MODE_ENUMS = {"Blend", "BlendMode", "Winding", "PolyWindingMode", "RectMode", "TextureFormat"}
+MODE_ENUMS |= {"TextureFilter", "TextureWrap", "PrimitiveMode", "BufferUsage"}
+MODE_SETTERS = {"blend", "enable_blend_mode", "winding", "rect_mode"}
+MODE_METHODS = {"set_texture_min_mag_filter", "set_texture_wrap"}  # any receiver
+MODE_FIELDS = {"blend", "rect_mode", "winding"}
 # ``run()`` keywords (principle 7): a setter statement at the top of ``setup`` stays an
 # assignment to the property (it is valid); the rewrite notes the keyword it could be.
 RUN_KEYWORDS = {
@@ -722,6 +735,7 @@ class Bindings(cst.CSTVisitor):
         super().__init__()
         self.names: dict[str, str] = {}
         self.star: set[str] = set()
+        self.foreign: set[str] = set()  # names imported from other packages
 
     def visit_Import(self, node):
         for a in node.names:
@@ -733,6 +747,8 @@ class Bindings(cst.CSTVisitor):
     def visit_ImportFrom(self, node):
         module = _dotted(node.module)
         if node.relative or not (module == "kiln" or module.startswith("kiln.")):
+            if not isinstance(node.names, cst.ImportStar):
+                self.foreign |= {_dotted(a.asname.name if a.asname else a.name) for a in node.names}
             return
         if isinstance(node.names, cst.ImportStar):
             self.star.add(module)
@@ -746,6 +762,20 @@ class Bindings(cst.CSTVisitor):
         head, dot, rest = receiver.partition(".")
         base = self.names.get(head, "kiln" if head == "kiln" else None)
         return base + dot + rest if base else None
+
+
+def _foreign(node: cst.BaseExpression, binds: Bindings) -> bool:
+    """Whether ``node`` (``skia.BlendMode``, or ``BlendMode`` imported from skia) is not Kiln's."""
+    if isinstance(node, cst.Attribute):
+        return binds.lookup(_dotted(node.value)) is None
+    return isinstance(node, cst.Name) and node.value in binds.foreign
+
+
+def _int_literal(node: cst.BaseExpression) -> bool:
+    """``1`` or ``-1``."""
+    if isinstance(node, cst.UnaryOperation):
+        node = node.expression
+    return isinstance(node, cst.Integer)
 
 
 def bindings(tree: cst.Module | MetadataWrapper) -> Bindings:
@@ -964,7 +994,8 @@ class Renamer(cst.CSTTransformer):
         self.words.update({f"{o}()": n for o, n in self.props.items()})
         self.words.update(self.props)
         for old, new in MODE_CALLS.items():  # ``disable_blend_mode()`` -> ``blend(Blend.REPLACE)``
-            self.words[old] = self.words[f"{old}()"] = new.format(r="", b="Blend")
+            self.words[old] = self.words[f"{old}()"] = new.format(r="", b="Blend", a="")
+        self.words["enable_blend_mode"] = "blend"  # its argument stays where it is
         self.stack: list[cst.CSTNode] = []  # the nodes being visited, outermost first
         self.apps: list[bool] = []  # per enclosing class: does it subclass App?
         self.app_classes: set[str] = set()  # the file's App subclasses, for their subclasses
@@ -1164,6 +1195,9 @@ class Renamer(cst.CSTTransformer):
 
     def leave_Name(self, original, updated):
         new = self.names.get(updated.value)
+        bare = id(original) not in self.attrs
+        if new and bare and updated.value in KILN_ONLY and updated.value in self.binds.foreign:
+            return updated  # ``from skia import BlendMode``
         if new:
             return updated.with_changes(value=new)
         rule = self.hinted.get(updated.value)
@@ -1173,6 +1207,8 @@ class Renamer(cst.CSTTransformer):
         return updated
 
     def leave_Attribute(self, original, updated):
+        if original.attr.value in KILN_ONLY and _foreign(original, self.binds):
+            return updated.with_changes(attr=original.attr)  # ``skia.BlendMode``
         attr = updated.attr.value
         value = updated.value
         line = self._line(original)
@@ -1219,7 +1255,9 @@ class Renamer(cst.CSTTransformer):
         owner = (
             value.attr.value if isinstance(value, cst.Attribute) else getattr(value, "value", None)
         )
-        if (owner, attr) in self.members:
+        if (owner, attr) in self.members and not (
+            owner in KILN_ONLY and _foreign(original.value, self.binds)
+        ):
             return updated.with_changes(attr=cst.Name(self.members[(owner, attr)]))
         rule = self.hinted.get(attr)
         if rule:
@@ -1243,7 +1281,7 @@ class Renamer(cst.CSTTransformer):
             if self.binds.names.get(name, "").startswith("kiln"):
                 self.errors.append(
                     f"{line}: {name}() is imported bare: rewrite it as "
-                    f"{MODE_CALLS[name].format(r='', b='Blend')} by hand"
+                    f"{MODE_CALLS[name].format(r='', b='Blend', a='mode')} by hand"
                 )
             return None
         if not isinstance(func, cst.Attribute):
@@ -1251,6 +1289,8 @@ class Renamer(cst.CSTTransformer):
         receiver = _dotted(func.value)
         if self.binds.lookup(receiver) not in ("kiln", "kiln.graphics"):
             return None
+        if "{a}" in MODE_CALLS[name]:  # the arguments go along
+            return updated.with_changes(func=func.with_changes(attr=cst.Name("blend")))
         if updated.args:
             self.errors.append(f"{line}: {name}() takes no arguments: rewrite it by hand")
             return None
@@ -3040,32 +3080,45 @@ def fold_colours(code: str) -> tuple[str, list[str], list[str]]:
 
 
 def run_keyword_notes(code: str) -> list[str]:
-    """Notes each property assignment in a ``setup`` body that a ``run()`` keyword could start.
+    """Notes each Kiln property set in an App's ``setup`` that a ``run()`` keyword could start.
 
-    The assignment stays (it is valid); moving it into the ``run()`` call is the author's choice.
+    Only with ``--suggest-run-keywords``: the assignment stays (it is valid), and moving it into
+    the ``run()`` call is the author's choice. Only an ``App`` subclass's ``setup``, a receiver
+    bound to Kiln (``kiln.window``, ``window`` imported from kiln) and a value that does not read
+    ``self`` count.
     """
     if "def setup" not in code or not any(k in code for k in RUN_KEYWORDS):
         return []
     wrapper = MetadataWrapper(cst.parse_module(code))
     positions = wrapper.resolve(PositionProvider)
+    binds = bindings(wrapper)
+    apps: set[str] = set()
     notes = []
-    for fn in m.findall(wrapper.module, m.FunctionDef(name=m.Name("setup"))):
-        for stmt in fn.body.body:
-            if not m.matches(stmt, m.SimpleStatementLine(body=[m.Assign()])):
+    for cls in m.findall(wrapper.module, m.ClassDef()):
+        if not _is_app(cls, apps, binds):
+            continue
+        apps.add(cls.name.value)
+        for fn in cls.body.body:
+            if not m.matches(fn, m.FunctionDef(name=m.Name("setup"))):
                 continue
-            assign = stmt.body[0]
-            target = _dotted(assign.targets[0].target)
-            key = next((k for k in RUN_KEYWORDS if target == k or target.endswith(f".{k}")), None)
-            if key:
-                line = positions[stmt].start.line
+            for stmt in fn.body.body:
+                if not m.matches(stmt, m.SimpleStatementLine(body=[m.Assign()])):
+                    continue
+                assign = stmt.body[0]
+                target = _dotted(assign.targets[0].target)
+                key = next((k for k in RUN_KEYWORDS if target.endswith(k)), None)
+                if not key or binds.lookup(target) is None:
+                    continue
+                if m.findall(assign.value, m.Name("self")):
+                    continue
                 notes.append(
-                    f"{line}: {target} = ... in setup could be kiln.run(..., "
-                    f"{RUN_KEYWORDS[key]}=...); left as is"
+                    f"{positions[stmt].start.line}: {target} = ... in setup could be "
+                    f"kiln.run(..., {RUN_KEYWORDS[key]}=...); left as is"
                 )
     return notes
 
 
-def rewrite_source(src: str) -> Outcome:
+def rewrite_source(src: str, suggest_run: bool = False) -> Outcome:
     """Rewrites one file's source; problems come back as ``line: message`` strings."""
     try:
         wrapper = MetadataWrapper(cst.parse_module(src))
@@ -3087,7 +3140,7 @@ def rewrite_source(src: str) -> Outcome:
         MetadataWrapper(cst.parse_module(code)).visit(duplicates)
         code, unfolded, scope_notes = fold_scopes(code)
         code, colour_fixes, colour_notes = fold_colours(code)
-        run_notes = run_keyword_notes(code)
+        run_notes = run_keyword_notes(code) if suggest_run else []
     except Exception as e:  # noqa: BLE001  (one file's failure is reported, the run goes on)
         return Outcome(src, [f"rewrite failed, skipped: {type(e).__name__}: {e}"], write=False)
     return Outcome(
@@ -3097,8 +3150,8 @@ def rewrite_source(src: str) -> Outcome:
     )
 
 
-def rewrite(path: Path) -> Outcome:
-    out = rewrite_source(path.read_text())
+def rewrite(path: Path, suggest_run: bool = False) -> Outcome:
+    out = rewrite_source(path.read_text(), suggest_run)
     if out.write and out.code != path.read_text():
         path.write_text(out.code)
     return out
@@ -3131,6 +3184,7 @@ class Finder(cst.CSTVisitor):
         self.hinted = {r.old: r for r in rs if r.kind == "hinted"}
         self.classes: list[str] = []
         self.attrs: set[int] = set()
+        self.foreign: set[int] = set()  # ids of KILN_ONLY Names on another package's receiver
         self.in_all = 0
         self.name_strings: set[int] = set()
         self.keep: set[int] = set()
@@ -3180,7 +3234,12 @@ class Finder(cst.CSTVisitor):
         self.name_strings |= _name_strings(node, self.targets)[0]
 
     def visit_Name(self, node):
-        if node.value in self.names:
+        foreign = id(node) in self.foreign or (
+            id(node) not in self.attrs
+            and node.value in KILN_ONLY
+            and node.value in self.binds.foreign
+        )
+        if node.value in self.names and not foreign:
             self._add(node, node.value)
         rule = self.hinted.get(node.value)
         if rule and id(node) not in self.attrs and self.classes and self.classes[-1] == rule.cls:
@@ -3189,10 +3248,14 @@ class Finder(cst.CSTVisitor):
     def visit_Attribute(self, node):
         self.attrs.add(id(node.attr))
         attr, value = node.attr.value, node.value
+        if attr in KILN_ONLY and _foreign(node, self.binds):
+            self.foreign.add(id(node.attr))  # ``skia.BlendMode``
         owner = (
             value.attr.value if isinstance(value, cst.Attribute) else getattr(value, "value", None)
         )
-        if (owner, attr) in self.members:
+        if (owner, attr) in self.members and not (
+            owner in KILN_ONLY and _foreign(value, self.binds)
+        ):
             self._add(node, f"{owner}.{attr}")
         if attr in LIVE_ALL and (
             _live_target(attr, _dotted(value), self.binds) or _misplaced(node, self.binds)
@@ -3376,6 +3439,40 @@ class Finder(cst.CSTVisitor):
             rule = self.hinted.get(a.keyword.value) if a.keyword else None
             if rule and rule.cls == name:
                 self._add(a, f"{rule.cls}({a.keyword.value}=)")
+        self._int_mode_call(node, name, func)
+
+    def _int_mode_call(self, node: cst.Call, name: str | None, func: cst.BaseExpression):
+        """``rect_mode(1)``, ``Blend(2)``, ``int(Blend.ADD)``: an old int mode (``MODE_ENUMS``)."""
+        kiln_name = name in MODE_SETTERS | MODE_ENUMS | {"style", "Style"} and (
+            self._kiln_function(func)
+            or (isinstance(func, cst.Name) and "kiln" in self.binds.star)
+            or (
+                isinstance(func, cst.Attribute)
+                and name in MODE_ENUMS
+                and not _foreign(func, self.binds)
+            )
+        )
+        method = isinstance(func, cst.Attribute) and name in MODE_METHODS
+        if kiln_name or method:
+            for a in node.args:
+                keyed = a.keyword is not None and a.keyword.value in MODE_FIELDS
+                positional = a.keyword is None and name not in ("style", "Style")
+                if (positional or keyed) and _int_literal(a.value):
+                    self._add(a, f"{name}({_source(a.value)}) (an old int mode: use its name)")
+        if (
+            name == "int"
+            and isinstance(func, cst.Name)
+            and len(node.args) == 1
+            and isinstance(node.args[0].value, cst.Attribute)
+            and _dotted(node.args[0].value.value).split(".")[-1] in MODE_ENUMS
+        ):
+            self._add(node, f"{_source(node)} (the modes are names now, not ints)")
+
+    def visit_Comparison(self, node):
+        sides = [node.left, *(c.comparator for c in node.comparisons)]
+        field = any(isinstance(x, cst.Attribute) and x.attr.value in MODE_FIELDS for x in sides)
+        if field and any(_int_literal(x) for x in sides):
+            self._add(node, f"{_source(node)} (a mode compared with an old int: always False)")
 
     def visit_SimpleString(self, node):
         body = node.evaluated_value
@@ -3504,7 +3601,7 @@ def rewrite_quarto(text: str) -> str:
         if mt and not line.lstrip().startswith("- title"):
             ns, _, bare = (
                 mt.group(2).rpartition(".")
-                if mt.group(2).startswith(("testing.", "agents."))
+                if mt.group(2).startswith(("testing.", "typing.", "agents."))
                 else ("", "", mt.group(2))
             )
             entry = bare
@@ -3546,6 +3643,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--strict", action="store_true", help="with --check: notes count too")
     parser.add_argument("--rows", action="store_true", help="print the row classification")
     parser.add_argument("--no-ruff", action="store_true", help="skip ruff on rewritten files")
+    parser.add_argument(
+        "--suggest-run-keywords",
+        action="store_true",
+        help="note each setup assignment a kiln.run() keyword could replace",
+    )
     args = parser.parse_args(argv)
     spec = load_spec()
     applied, unchanged, deferred = classify(spec)
@@ -3568,7 +3670,7 @@ def main(argv: list[str] | None = None) -> int:
     changed, errors = [], 0
     for p in files(args.paths):
         before = p.read_text()
-        out = rewrite(p)
+        out = rewrite(p, args.suggest_run_keywords)
         for note in out.notes:
             print(f"note: {_rel(p)}:{note}")
         for error in out.errors:

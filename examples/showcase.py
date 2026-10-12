@@ -1028,10 +1028,7 @@ class Showcase(kiln.App):
             kiln.rect(x0 + 2, y0, 94, 44)
             kiln.fill(200, 194, 188)
             kiln.rect(x0 + 2, y0 + 44, 94, 44)
-            if mode == Blend.REPLACE:
-                kiln.blend(Blend.REPLACE)  # the same as blend(None)
-            else:
-                kiln.blend(mode)
+            kiln.blend(mode)
             for k, col in enumerate([(255, 60, 60, 190), (60, 255, 90, 190), (70, 110, 255, 190)]):
                 a = self.t * 0.8 + k * math.tau / 3
                 dx, dy = 14 * math.cos(a), 14 * math.sin(a)

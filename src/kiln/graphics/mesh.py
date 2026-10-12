@@ -32,6 +32,8 @@ class PrimitiveMode(Mode):
     - ``POINTS``: a dot at each vertex.
     """
 
+    __module__ = "kiln"  # documented and pickled as kiln.PrimitiveMode
+
     TRIANGLES = "triangles"
     TRIANGLE_STRIP = "triangle_strip"
     TRIANGLE_FAN = "triangle_fan"
@@ -42,7 +44,7 @@ class PrimitiveMode(Mode):
 
 
 # The modes' values, for typing; tests/test_modes.py checks they match the enum.
-PrimitiveModeName = Literal[
+PrimitiveModeValue = Literal[
     "triangles", "triangle_strip", "triangle_fan", "lines", "line_strip", "line_loop", "points"
 ]
 
@@ -150,7 +152,7 @@ class Mesh:
         colors: ArrayLike | None = None,
         tex_coords: ArrayLike | None = None,
         indices: ArrayLike | None = None,
-        mode: PrimitiveMode | PrimitiveModeName = PrimitiveMode.TRIANGLES,
+        mode: PrimitiveMode | PrimitiveModeValue = PrimitiveMode.TRIANGLES,
         normals: ArrayLike | None = None,
         attributes: dict | None = None,
     ) -> None:

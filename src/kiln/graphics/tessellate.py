@@ -755,7 +755,7 @@ def _fill_groups(bounds: list[np.ndarray], fringe: float, color) -> np.ndarray |
     return out
 
 
-def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndarray | None:
+def fill(contours: list[np.ndarray], mode: str, fringe: float, color) -> np.ndarray | None:
     """Triangulates the area enclosed by ``contours`` under a winding rule.
 
     Args:
@@ -781,7 +781,7 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
     return _fill_groups(bounds, fringe, color) if bounds else None
 
 
-def outline(paths: list[tuple[np.ndarray, bool]], mode: int) -> list[tuple[np.ndarray, bool]]:
+def outline(paths: list[tuple[np.ndarray, bool]], mode: str) -> list[tuple[np.ndarray, bool]]:
     """The paths that a shape's stroke outlines under a winding rule other than ODD.
 
     As oF's ofPath::getOutline does, the outline follows the boundary of the
@@ -824,7 +824,7 @@ def outline(paths: list[tuple[np.ndarray, bool]], mode: int) -> list[tuple[np.nd
     return out
 
 
-def fill_points(points: list[list[float]], mode: int, fringe: float, color) -> np.ndarray | None:
+def fill_points(points: list[list[float]], mode: str, fringe: float, color) -> np.ndarray | None:
     """``fill`` for a single contour given as a list of ``[x, y]`` window points.
 
     A short simple contour, the most common custom shape, is tessellated in

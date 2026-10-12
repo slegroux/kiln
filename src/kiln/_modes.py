@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import enum
+from typing import Self, cast
 
 
 class Mode(enum.StrEnum):
@@ -13,11 +14,11 @@ class Mode(enum.StrEnum):
     """
 
     @classmethod
-    def _missing_(cls, value: object) -> Mode:
+    def _missing_(cls, value: object) -> Self:
         if isinstance(value, str):
             member = cls._value2member_map_.get(value.lower())
             if member is not None:
-                return member
+                return cast("Self", member)
         valid = ", ".join(repr(m.value) for m in cls)
         article = "an" if cls.__name__[0] in "AEIOU" else "a"
         raise ValueError(f"{value!r} is not {article} {cls.__name__}: use one of {valid}")

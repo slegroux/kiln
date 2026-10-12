@@ -226,6 +226,26 @@ class App:
         """
 
 
+def start_values(
+    fps: float | None,
+    background: ColorLike | None,
+    auto_clear: bool,
+    exit_on_escape: bool | None,
+) -> None:
+    """Sets the starting values ``run``'s keywords give, once the window is open.
+
+    ``kiln.testing.render_frames`` shares it. Called after the window opens, so a run that
+    fails to open one (no OpenGL) leaves the clock and window settings as they were.
+    """
+    if fps is not None:
+        utils.clock.target_fps = fps
+    if exit_on_escape is not None:
+        utils.window.exit_on_escape = exit_on_escape
+    if background is not None:
+        utils.window.background = background
+    utils.window.auto_clear = auto_clear
+
+
 def run(
     app: App,
     width: int = 1024,
@@ -274,15 +294,9 @@ def run(
     Raises:
         RuntimeError: No OpenGL 4.1 core context is available (no GUI session).
     """
-    if fps is not None:
-        utils.clock.target_fps = fps
-    if exit_on_escape is not None:
-        utils.window.exit_on_escape = exit_on_escape
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
-        if background is not None:
-            utils.window.background = background
-        utils.window.auto_clear = auto_clear
+        start_values(fps, background, auto_clear, exit_on_escape)
         window.loop(app, frames=frames)
     except KeyboardInterrupt:
         # app.exit() has run; a traceback would only point into the frame loop.

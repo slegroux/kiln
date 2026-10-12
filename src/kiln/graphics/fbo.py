@@ -14,7 +14,7 @@ from kiln.graphics.texture import (
     _ZENGL_FORMAT,
     Texture,
     TextureFormat,
-    TextureFormatName,
+    TextureFormatValue,
     _rgba,
 )
 
@@ -76,7 +76,7 @@ class _FboTexture(Texture):
         self,
         width: int,
         height: int,
-        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
+        format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
         """Allocates the Fbo this texture belongs to. See ``Fbo.allocate``."""
         self._fbo.allocate(width, height, format)
@@ -213,7 +213,7 @@ class Fbo:
         self,
         width: int = 0,
         height: int = 0,
-        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
+        format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
         # The pooled exact-size image (a renderer.TextureSlot), or None. The
         # slot owns the pipelines that draw into it, so they outlive the Fbo
@@ -236,7 +236,7 @@ class Fbo:
         self,
         width: int,
         height: int,
-        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
+        format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
         """Creates (or recreates) the Fbo's image, transparent black. Equivalent to ofFbo::allocate.
 

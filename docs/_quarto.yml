@@ -249,6 +249,24 @@ quartodoc:
             - Blend
             - RectMode
             - Style
+            - name: typing.ColorLike
+              package: kiln
+            - name: typing.BlendValue
+              package: kiln
+            - name: typing.RectModeValue
+              package: kiln
+            - name: typing.WindingValue
+              package: kiln
+            - name: typing.TextureFormatValue
+              package: kiln
+            - name: typing.TextureFilterValue
+              package: kiln
+            - name: typing.TextureWrapValue
+              package: kiln
+            - name: typing.PrimitiveModeValue
+              package: kiln
+            - name: typing.BufferUsageValue
+              package: kiln
     - title: Agents
       desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree. Import with `from kiln import agents`.
       contents:

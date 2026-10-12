@@ -29,6 +29,8 @@ class TextureFormat(Mode):
     - ``RGBA32F``: four 32-bit floats.
     """
 
+    __module__ = "kiln"  # documented and pickled as kiln.TextureFormat
+
     RGBA8 = "rgba8"
     RGBA16F = "rgba16f"
     RGBA32F = "rgba32f"
@@ -47,6 +49,8 @@ class TextureFilter(Mode):
       texture, so detailed images shrink without shimmering. They need
       mipmaps, which Kiln turns on for you (see ``Texture.enable_mipmaps``).
     """
+
+    __module__ = "kiln"  # documented and pickled as kiln.TextureFilter
 
     NEAREST = "nearest"
     LINEAR = "linear"
@@ -67,14 +71,16 @@ class TextureWrap(Mode):
     - ``MIRRORED_REPEAT``: tile it, flipping every other copy.
     """
 
+    __module__ = "kiln"  # documented and pickled as kiln.TextureWrap
+
     CLAMP_TO_EDGE = "clamp_to_edge"
     REPEAT = "repeat"
     MIRRORED_REPEAT = "mirrored_repeat"
 
 
 # The modes' values, for typing; tests/test_modes.py checks they match the enums.
-TextureFormatName = Literal["rgba8", "rgba16f", "rgba32f"]
-TextureFilterName = Literal[
+TextureFormatValue = Literal["rgba8", "rgba16f", "rgba32f"]
+TextureFilterValue = Literal[
     "nearest",
     "linear",
     "nearest_mipmap_nearest",
@@ -82,7 +88,7 @@ TextureFilterName = Literal[
     "nearest_mipmap_linear",
     "linear_mipmap_linear",
 ]
-TextureWrapName = Literal["clamp_to_edge", "repeat", "mirrored_repeat"]
+TextureWrapValue = Literal["clamp_to_edge", "repeat", "mirrored_repeat"]
 
 # A min filter without mipmaps and its mipmapped twin, and back.
 _MIPMAPPED = {"nearest": "nearest_mipmap_nearest", "linear": "linear_mipmap_linear"}
@@ -209,7 +215,7 @@ class Texture:
         self,
         width: int = 0,
         height: int = 0,
-        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
+        format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
         # The pooled image the pixels live in (a renderer.TextureSlot), or None.
         self._slot = None
@@ -233,7 +239,7 @@ class Texture:
         self,
         width: int,
         height: int,
-        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
+        format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
         """Creates (or recreates) the texture's GPU storage, transparent black.
 
@@ -363,8 +369,8 @@ class Texture:
 
     def set_texture_min_mag_filter(
         self,
-        min_filter: TextureFilter | TextureFilterName,
-        mag_filter: TextureFilter | TextureFilterName | None = None,
+        min_filter: TextureFilter | TextureFilterValue,
+        mag_filter: TextureFilter | TextureFilterValue | None = None,
     ) -> None:
         """Sets the sampling filters. Equivalent to ofTexture::setTextureMinMagFilter.
 
@@ -396,8 +402,8 @@ class Texture:
 
     def set_texture_wrap(
         self,
-        wrap_s: TextureWrap | TextureWrapName,
-        wrap_t: TextureWrap | TextureWrapName | None = None,
+        wrap_s: TextureWrap | TextureWrapValue,
+        wrap_t: TextureWrap | TextureWrapValue | None = None,
     ) -> None:
         """Sets what the texture does outside its edges. Equivalent to ofTexture::setTextureWrap.
 

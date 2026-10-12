@@ -81,11 +81,11 @@ class Winding(Mode):
     ABS_GEQ_TWO = "abs_geq_two"
 
 
-# The modes' values, for typing: ``blend(mode: Blend | BlendName)`` accepts ``"add"`` and lets a
+# The modes' values, for typing: ``blend(mode: Blend | BlendValue)`` accepts ``"add"`` and lets a
 # type checker catch ``"ad"``. tests/test_modes.py checks they match the enums.
-BlendName = Literal["replace", "alpha", "add", "subtract", "multiply", "screen"]
-RectModeName = Literal["corner", "center"]
-WindingName = Literal["odd", "nonzero", "positive", "negative", "abs_geq_two"]
+BlendValue = Literal["replace", "alpha", "add", "subtract", "multiply", "screen"]
+RectModeValue = Literal["corner", "center"]
+WindingValue = Literal["odd", "nonzero", "positive", "negative", "abs_geq_two"]
 
 
 _RGBA = tuple[float, float, float, float]

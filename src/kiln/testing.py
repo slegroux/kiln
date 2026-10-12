@@ -11,7 +11,8 @@ import numpy as np
 
 from kiln import _state, utils
 from kiln._window import GlfwWindow
-from kiln.app import App
+from kiln.app import App, start_values
+from kiln.color import ColorLike
 from kiln.events import MouseButton
 
 
@@ -260,6 +261,10 @@ def render_frames(
     on_frame: Callable[[np.ndarray], None] | None = None,
     events: Sequence[tuple[int, object]] = (),
     with_gui: bool = False,
+    fps: float | None = None,
+    background: ColorLike | None = None,
+    auto_clear: bool = True,
+    exit_on_escape: bool | None = None,
 ) -> np.ndarray:
     """Runs ``app`` for ``frames`` frames in a hidden window and returns the last frame.
 
@@ -293,6 +298,10 @@ def render_frames(
             The events are checked before the window opens.
         with_gui: Include the Gui panels in the returned frame and in the
             frames given to ``on_frame``, as they were shown.
+        fps: The starting ``kiln.clock.target_fps``, as ``kiln.run`` takes it.
+        background: The starting ``kiln.window.background``, as ``kiln.run`` takes it.
+        auto_clear: The starting ``kiln.window.auto_clear``, as ``kiln.run`` takes it.
+        exit_on_escape: The starting ``kiln.window.exit_on_escape``, as ``kiln.run`` takes it.
 
     Returns:
         The final frame as an (h, w, 4) uint8 RGBA array, top row first, where
@@ -324,6 +333,7 @@ def render_frames(
         size[0], size[1], title="kiln-test", visible=False, vsync=False, pixel_ratio=pixel_ratio
     )
     try:
+        start_values(fps, background, auto_clear, exit_on_escape)
         # The mouse starts outside the window, so a run never depends on where the real
         # pointer rests (it could otherwise hover a panel and open a tooltip).
         window.loop(

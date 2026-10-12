@@ -26,9 +26,9 @@ from kiln.graphics._shape import (
 )
 from kiln.graphics._style import (
     Blend,
-    BlendName,
+    BlendValue,
     RectMode,
-    RectModeName,
+    RectModeValue,
     Style,
     Winding,
 )
@@ -314,7 +314,7 @@ def clear_alpha() -> None:
     _state.renderer.clear_alpha()
 
 
-def blend(mode: Blend | BlendName | None) -> None:
+def blend(mode: Blend | BlendValue | None) -> None:
     """Sets how subsequent shapes blend with what is drawn. Equivalent to ofEnableBlendMode,
     ofDisableBlendMode, ofEnableAlphaBlending and ofDisableAlphaBlending.
 
@@ -650,7 +650,7 @@ def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -
     )
 
 
-def rect_mode(mode: RectMode | RectModeName) -> None:
+def rect_mode(mode: RectMode | RectModeValue) -> None:
     """Sets how rectangle coordinates are read. Equivalent to ofSetRectMode.
 
     Affects ``rect``, ``draw_rect_rounded`` and
@@ -918,7 +918,8 @@ def style(s: Style | None = None, /, **settings) -> _StyleScope:
     function and checked as it checks it: ``fill`` and ``stroke`` take any
     colour ``fill()`` takes as one argument, or None; ``tint`` a colour;
     ``stroke_width`` is clamped to 0 or more and ``curve_resolution`` to 1 or
-    more; ``rect_mode``, ``blend`` and ``winding`` become their enum member.
+    more; ``rect_mode``, ``blend`` and ``winding`` become their enum member, and
+    ``blend=None`` is ``Blend.REPLACE``, as ``blend(None)`` is.
 
     Args:
         s: A ``Style`` to apply first, or None to start from the current one. It is copied.

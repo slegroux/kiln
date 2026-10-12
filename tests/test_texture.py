@@ -240,7 +240,8 @@ def test_filters_take_enum_members_or_names_and_reject_unknown_ones():
         with pytest.raises(ValueError, match="unknown texture filter 'cubic'; use one of"):
             texture.set_texture_min_mag_filter("cubic")
         with pytest.raises(ValueError):
-            texture.set_texture_min_mag_filter(0x2600)  # the GL constants are gone
+            gl_nearest = 0x2600  # the GL constants are gone
+            texture.set_texture_min_mag_filter(gl_nearest)
         with pytest.raises(ValueError, match="NEAREST or LINEAR"):
             texture.set_texture_min_mag_filter("linear", "linear_mipmap_linear")
         with pytest.raises(ValueError):

@@ -15,7 +15,7 @@ The structure is the same, the function names are the same in a different spelli
 and the drawing defaults follow oF. This page is the lookup table and the list of
 places where Kiln deliberately does something else.
 
-Only `kiln`, `kiln.agents` and `kiln.testing` are public API: import from those three. Internal
+Only `kiln`, `kiln.agents`, `kiln.testing` and `kiln.typing` are public API: import from those four. Internal
 modules (`kiln.window`, `kiln.graphics.renderer`, `kiln.graphics.tessellate` and so
 on) may change in any release.
 
@@ -558,6 +558,15 @@ These have no oF counterpart.
 | none | `kiln.testing.KeyPress` | Scripted event. |
 | none | `kiln.testing.KeyRelease` | Scripted event. |
 | none | `kiln.testing.Drop` | Scripted event, a file drop. |
+| none | `kiln.typing.ColorLike` | Type alias: anything `fill`, `stroke` and `Color` take (a `Color`, a name or hex string, a gray level, an RGB(A) sequence or array). |
+| none | `kiln.typing.BlendValue` | Type alias: `Blend`'s lower-case values, a `Literal` (`"add"`), which `blend` takes in place of the member. |
+| none | `kiln.typing.RectModeValue` | Type alias: `RectMode`'s values (`"corner"`, `"center"`). |
+| none | `kiln.typing.WindingValue` | Type alias: `Winding`'s values (`"odd"`, `"nonzero"`, ...). |
+| none | `kiln.typing.TextureFormatValue` | Type alias: `TextureFormat`'s values. |
+| none | `kiln.typing.TextureFilterValue` | Type alias: `TextureFilter`'s values. |
+| none | `kiln.typing.TextureWrapValue` | Type alias: `TextureWrap`'s values. |
+| none | `kiln.typing.PrimitiveModeValue` | Type alias: `PrimitiveMode`'s values. |
+| none | `kiln.typing.BufferUsageValue` | Type alias: `BufferUsage`'s values. |
 | none | `kiln.Synth` | A virtual-analog subtractive synth: two drifting oscillators, sub and noise, a resonant ladder or SVF filter with drive, amp and filter envelopes, an LFO and glide. |
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
 | none | `kiln.get_level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
