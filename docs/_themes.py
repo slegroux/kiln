@@ -129,6 +129,43 @@ THEMES = {
             "`kiln.agents`: a population as arrays, senses, steering forces and a behaviour tree that decides for every agent at once; a flock that runs from the mouse, then hunters and prey.",
         ),
     ],
+    "Sound": [
+        Tutorial(
+            "sound",
+            "Sound",
+            "Play a synth from your sketch: notes, pitch, and a filter you can turn with the mouse.",
+        ),
+        Tutorial(
+            "sfx",
+            "Plucks and sound effects",
+            "A bright plucked synth for melodies, and game-style sound effects from presets or a seed.",
+        ),
+        Tutorial(
+            "drums",
+            "Drums",
+            "Eight drums synthesized the way the TR-808 and TR-909 make them, no recordings: kick, snare, clap, hats, toms and more.",
+        ),
+        Tutorial(
+            "sequencer",
+            "Sequencer",
+            "Patterns in steps: 16-step bars, swing, notes per step and automation, timed to the sample.",
+        ),
+        Tutorial(
+            "effects",
+            "Effects",
+            "Echoes, reverb, filters and drive on an instrument or the master bus, to give a sound its place and character.",
+        ),
+        Tutorial(
+            "audio-reactive",
+            "Audio-reactive visuals",
+            "Draw the sound: loudness, a spectrum of 64 bands and the waveform, live from a synth or your microphone.",
+        ),
+        Tutorial(
+            "melodic-techno",
+            "Making a track",
+            "All the pieces together: synth, drums, sequencer and effects in one track, with visuals on the beat.",
+        ),
+    ],
     "Performance": [
         Tutorial(
             "performance",

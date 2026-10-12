@@ -34,6 +34,12 @@ Sisyphe = "https://slegroux.github.io/sisyphe/"
 Source = "https://github.com/slegroux/kiln"
 Issues = "https://github.com/slegroux/kiln/issues"
 
+[project.optional-dependencies]
+sound = [
+    "numba>=0.68,<1",
+    "sounddevice>=0.5,<1",
+]
+
 [dependency-groups]
 dev = [
     # docs/_render.py, which the docs tests import, needs these two (not the rest of docs).
@@ -50,6 +56,7 @@ docs = [
     "ipython>=9.17.1",
     "jupyter>=1.1.1",
     "quartodoc>=0.11.1,<0.12",
+    "soundfile>=0.13",
 ]
 
 [build-system]
@@ -98,4 +105,5 @@ markers = [
     "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\"",
     "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
+    "audio: needs an audio output device; CI deselects with -m 'not audio'",
 ]

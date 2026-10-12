@@ -107,6 +107,11 @@ so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`
   copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
 - **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
   particles in a curl-noise flow.
+- **Sound.** Instruments you play from Python (`kiln.Synth`, `kiln.Pluck`, `kiln.Sfx`, drums such as `kiln.Kick`),
+  effects, a step `kiln.Sequencer`, and a spectrum, waveform and level to draw from. It plays
+  through the default audio device, from compiled code on its own thread, so a busy `draw()`
+  never makes it stutter. Install with `pip install "kiln-gl[sound]"`; the
+  [sound tutorial](docs/tutorials/sound.qmd) makes a first beep.
 - **Examples.** A live showcase of the whole API, four original scenes (*Abyss*, after
   Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two agent scenes,
   *Embers in a draught* and *Shoal*), a stress scene, nine sketches ported from or
@@ -124,6 +129,8 @@ uv add "kiln-gl @ git+https://github.com/slegroux/kiln"
 ```
 
 Kiln needs Python 3.11 or newer on macOS (Apple Silicon). It is not on PyPI yet.
+
+For sound, add the extra: `pip install "kiln-gl[sound]"` (or `uv add "kiln-gl[sound]"`).
 
 ## A first sketch
 
@@ -199,7 +206,8 @@ The site has:
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
   blending and trails, noise and randomness, interaction, bitmap and TrueType text, GUI
-  panels, agents and behaviour trees, and performance. Every
+  panels, agents and behaviour trees, performance, and sound (instruments, effects, a sequencer, drums, audio-reactive visuals and
+  a whole track). Every
   code cell is executed and its render shown; animations are short looping videos.
 - **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught and Shoal scenes and
   the nine openFrameworks ports, rendered. The stress scene is in the Performance tutorial.

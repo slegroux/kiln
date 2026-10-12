@@ -2,6 +2,10 @@ project:
   type: website
   resources:
     - assets/brand/*.svg
+    - tutorials/media/*.mp3
+    - tutorials/media/*.flac
+    - tutorials/media/*.png
+    - tutorials/media/*.mp4
     - media/*.jpg
     - tutorials/media/*.jpg
   output-dir: _site
@@ -73,6 +77,22 @@ website:
           - text: "Agents"
           - text: "Agents: a flock that decides"
             href: tutorials/agents.qmd
+          - text: "---"
+          - text: "Sound"
+          - text: "Sound"
+            href: tutorials/sound.qmd
+          - text: "Plucks and sound effects"
+            href: tutorials/sfx.qmd
+          - text: "Drums"
+            href: tutorials/drums.qmd
+          - text: "Sequencer"
+            href: tutorials/sequencer.qmd
+          - text: "Effects"
+            href: tutorials/effects.qmd
+          - text: "Audio-reactive visuals"
+            href: tutorials/audio-reactive.qmd
+          - text: "Making a track"
+            href: tutorials/melodic-techno.qmd
           - text: "---"
           - text: "Performance"
           - text: "Performance"
@@ -483,6 +503,88 @@ quartodoc:
           contents:
             - Shader
             - ShaderError
+    - title: Sound
+      desc: Instruments played from Python, and the audio stream.
+      contents:
+        - kind: page
+          path: sound
+          summary:
+            name: Sound
+            desc: Instruments played from Python, and the audio stream.
+          contents:
+            - Instrument
+            - Synth
+            - SoundStream
+            - set_sound_volume
+            - get_sound_volume
+            - Sequencer
+            - sound.note_to_freq
+    - title: Drums
+      desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
+      contents:
+        - kind: page
+          path: drums
+          summary:
+            name: Drums
+            desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.
+          contents:
+            - Kick
+            - Snare
+            - Clap
+            - HiHat
+            - Tom
+            - Rimshot
+            - Cowbell
+            - Cymbal
+    - title: Plucked strings and sound effects
+      desc: A plucked string (STK's Plucked) and retro game sound effects (sfxr).
+      contents:
+        - kind: page
+          path: plucked-and-sfx
+          summary:
+            name: Plucked strings and sound effects
+            desc: A plucked string (STK's Plucked) and retro game sound effects (sfxr).
+          contents:
+            - Pluck
+            - Sfx
+    - title: Analysis
+      desc: Reading the sound back, to drive visuals.
+      contents:
+        - kind: page
+          path: analysis
+          summary:
+            name: Analysis
+            desc: Reading the sound back, to drive visuals.
+          contents:
+            - get_spectrum
+            - get_level
+            - get_waveform
+    - title: Effects
+      desc: Effects for one instrument or the master bus, and the master limiter.
+      contents:
+        - kind: page
+          path: effects
+          summary:
+            name: Effects
+            desc: Effects for one instrument or the master bus, and the master limiter.
+          contents:
+            - Effect
+            - Delay
+            - Reverb
+            - Chorus
+            - Flanger
+            - Phaser
+            - Drive
+            - Bitcrush
+            - Instrument.fx
+            - Instrument.pan
+            - Instrument.bind
+            - Instrument.unbind
+            - Effect.bind
+            - Effect.unbind
+            - Limiter
+            - Master
+            - master
     - title: GUI
       desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
       contents:

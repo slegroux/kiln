@@ -120,6 +120,18 @@ puts the GPU in reach:
   and keep geometry on the GPU in a `Vbo`.
 - **Instancing and GPGPU.** Draw one shape [thousands of times](tutorials/instancing.qmd) in
   one call, and simulate [a quarter of a million particles](tutorials/gpgpu.qmd) on the GPU.
+- **Sound.** Play [instruments](tutorials/sound.qmd) from Python, add effects, a
+  [sequencer](tutorials/sequencer.qmd) and [drums](tutorials/drums.qmd), and draw from the
+  sound ([audio-reactive visuals](tutorials/audio-reactive.qmd)). Install it with
+  `pip install "kiln-gl[sound]"`, then:
+
+  ```python
+  import kiln
+  synth = kiln.Synth()
+  synth.note_on(220)    # an A, through your speakers; synth.note_off() lets it go
+  ```
+
+  The tutorials end with [a whole track](tutorials/melodic-techno.qmd).
 
 The [Gallery](gallery.qmd) shows the examples running: the showcase above, four original
 scenes (*Abyss*, after Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two

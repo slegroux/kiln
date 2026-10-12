@@ -3,8 +3,9 @@
 The whole of examples/showcase.py at pixel ratio 2, on a pinned clock, with its
 Gui panels, after a scripted visit: a click on the style panel, a key press, a
 scroll, a drag that paints the pointer trail, a sweep that narrows the text
-panel's column, drags on the GUI panel's petals and spin sliders, then the mouse
-circling the Fbo panel. Run it from the repository root after the showcase
+panel's column, drags on the GUI panel's petals and spin sliders, the mouse
+circling the Fbo panel, then a click on the sound panel (rendered offline, so the
+spectrum and the level show). Run it from the repository root after the showcase
 changes, and commit the JPEGs:
 
     uv run python scripts/render_showcase.py
@@ -22,6 +23,7 @@ from PIL import Image
 
 # The render window never takes focus from the terminal or editor.
 os.environ.setdefault("KILN_BACKGROUND", "1")
+os.environ["KILN_AUDIO"] = "offline"  # the sound panel's note is rendered here, not played
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "docs"), str(ROOT / "examples")]
@@ -32,6 +34,7 @@ from _showcase import crop_name, number, used_panels  # noqa: E402
 
 import kiln  # noqa: E402
 from kiln.gui import theme  # noqa: E402
+from kiln.sound.offline import render as render_audio  # noqa: E402
 from kiln.testing import (  # noqa: E402
     KeyPress,
     KeyRelease,
@@ -44,6 +47,7 @@ from kiln.testing import (  # noqa: E402
 )
 
 OUT = ROOT / "docs/media/showcase.jpg"
+QUALITY = 80
 CROP_WIDTH = 400  # a panel crop's width in pixels: shown about 310 to 400 wide
 CROP_QUALITY = 75
 
@@ -89,7 +93,13 @@ def script() -> tuple[list, int]:
                 MouseMove(fbo_x + 150 + 90 * math.cos(angle), fbo_y + 110 + 50 * math.sin(angle)),
             )
         )
-    return events, 171
+    sound_x, sound_y = showcase.origin(showcase.SOUND)  # a click a third of the way across
+    events += [
+        (169, MouseMove(sound_x + 420, sound_y + 60)),
+        (171, MousePress(x=sound_x + 420, y=sound_y + 60)),
+        (193, MouseRelease()),
+    ]
+    return events, 194
 
 
 def main() -> None:
@@ -102,21 +112,24 @@ def main() -> None:
             size=(showcase.W, showcase.H),
             events=events,
             pixel_ratio=2,
+            on_frame=lambda _: render_audio(1 / STILL_FPS),  # the sound of each frame
             with_gui=True,
         )
     OUT.parent.mkdir(exist_ok=True)
     image = Image.fromarray(pixels, "RGBA").convert("RGB")
-    image.save(OUT, quality=80, optimize=True)
+    image.save(OUT, quality=QUALITY, optimize=True)
     print(
         f"{OUT.relative_to(ROOT)}: {image.width}x{image.height}, {OUT.stat().st_size / 1024:.0f} KB"
     )
     for old in OUT.parent.glob("showcase-*.jpg"):  # a panel no tutorial shows any more
         old.unlink()
     scale = image.width / showcase.W  # the render's pixel ratio
-    size = (CROP_WIDTH, round(CROP_WIDTH * showcase.PH / showcase.PW))
     for name in used_panels():
-        x, y = showcase.origin(showcase.slot(name))
-        box = [round(v * scale) for v in (x, y, x + showcase.PW, y + showcase.PH)]
+        i = showcase.slot(name)
+        x, y = showcase.origin(i)
+        h = showcase.panel_size(i)[1]  # the wide sound panel is cropped to its left end
+        size = (CROP_WIDTH, round(CROP_WIDTH * h / showcase.PW))
+        box = [round(v * scale) for v in (x, y, x + showcase.PW, y + h)]
         crop = image.crop(box).resize(size, Image.Resampling.LANCZOS)
         path = OUT.parent / crop_name(number(name))
         crop.save(path, quality=CROP_QUALITY, optimize=True)
