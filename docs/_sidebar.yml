@@ -2,209 +2,62 @@ website:
   sidebar:
   - contents:
     - reference/index.qmd
-    - contents:
-      - reference/App.qmd
-      - reference/run.qmd
-      section: App
-    - contents:
-      - reference/background.qmd
-      - reference/set_color.qmd
-      - reference/fill.qmd
-      - reference/no_fill.qmd
-      - reference/set_line_width.qmd
-      - reference/set_stroke_color.qmd
-      - reference/no_stroke.qmd
-      - reference/enable_blend_mode.qmd
-      - reference/disable_blend_mode.qmd
-      - reference/enable_alpha_blending.qmd
-      - reference/disable_alpha_blending.qmd
-      - reference/set_background_auto.qmd
-      - reference/get_background_auto.qmd
-      - reference/set_background_color.qmd
-      - reference/get_background_color.qmd
-      - reference/clear.qmd
-      - reference/clear_alpha.qmd
-      - reference/draw_circle.qmd
-      - reference/draw_ellipse.qmd
-      - reference/draw_rectangle.qmd
-      - reference/draw_rect_rounded.qmd
-      - reference/draw_rect_rounded_corners.qmd
-      - reference/draw_line.qmd
-      - reference/draw_triangle.qmd
-      - reference/draw_circles.qmd
-      - reference/draw_ellipses.qmd
-      - reference/draw_rectangles.qmd
-      - reference/draw_lines.qmd
-      - reference/set_rect_mode.qmd
-      - reference/get_rect_mode.qmd
-      - reference/set_circle_resolution.qmd
-      - reference/set_curve_resolution.qmd
-      section: Drawing
-    - contents:
-      - reference/TrueTypeFont.qmd
-      - reference/Rectangle.qmd
-      - reference/draw_bitmap_string.qmd
-      - reference/draw_bitmap_string_highlight.qmd
-      section: Text
-    - contents:
-      - reference/push_matrix.qmd
-      - reference/pop_matrix.qmd
-      - reference/translate.qmd
-      - reference/rotate_deg.qmd
-      - reference/rotate_rad.qmd
-      - reference/rotate_z_deg.qmd
-      - reference/rotate_z_rad.qmd
-      - reference/scale.qmd
-      - reference/load_identity_matrix.qmd
-      - reference/get_current_matrix.qmd
-      - reference/mult_matrix.qmd
-      - reference/load_matrix.qmd
-      section: Transforms
-    - contents:
-      - reference/push_style.qmd
-      - reference/pop_style.qmd
-      - reference/get_style.qmd
-      - reference/set_style.qmd
-      section: Style stack
-    - contents:
-      - reference/Key.qmd
-      - reference/MouseButton.qmd
-      - reference/KeyEvent.qmd
-      - reference/MouseEvent.qmd
-      - reference/DragInfo.qmd
-      - reference/get_mouse_x.qmd
-      - reference/get_mouse_y.qmd
-      - reference/get_previous_mouse_x.qmd
-      - reference/get_previous_mouse_y.qmd
-      - reference/get_mouse_pressed.qmd
-      - reference/get_key_pressed.qmd
-      - reference/set_escape_quits_app.qmd
-      section: Events
-    - contents:
-      - reference/BlendMode.qmd
-      - reference/RectMode.qmd
-      - reference/Style.qmd
-      section: Style types
-    - contents:
-      - reference/agents.Population.qmd
-      - reference/agents.Senses.qmd
-      - reference/agents.seek.qmd
-      - reference/agents.arrive.qmd
-      - reference/agents.flee.qmd
-      - reference/agents.wander.qmd
-      - reference/agents.separate.qmd
-      - reference/agents.align.qmd
-      - reference/agents.cohere.qmd
-      section: Agents
-    - contents:
-      - reference/agents.Tree.qmd
-      - reference/agents.Sequence.qmd
-      - reference/agents.Selector.qmd
-      - reference/agents.leaf.qmd
-      - reference/agents.condition.qmd
-      - reference/agents.is_kind.qmd
-      - reference/agents.Status.qmd
-      section: Behaviour trees
-    - contents:
-      - reference/testing.render_frames.qmd
-      - reference/testing.drain_calls.qmd
-      - reference/testing.MouseMove.qmd
-      - reference/testing.MousePress.qmd
-      - reference/testing.MouseRelease.qmd
-      - reference/testing.Scroll.qmd
-      - reference/testing.MouseEnter.qmd
-      - reference/testing.MouseExit.qmd
-      - reference/testing.KeyPress.qmd
-      - reference/testing.KeyRelease.qmd
-      - reference/testing.Drop.qmd
-      section: Testing
-    - contents:
-      - reference/Color.qmd
-      - reference/set_hex_color.qmd
-      section: Color
-    - contents:
-      - reference/random.qmd
-      - reference/random_uniform.qmd
-      - reference/random_gaussian.qmd
-      - reference/seed_random.qmd
-      - reference/noise.qmd
-      - reference/signed_noise.qmd
-      - reference/map.qmd
-      - reference/clamp.qmd
-      - reference/lerp.qmd
-      - reference/dist.qmd
-      - reference/dist_squared.qmd
-      - reference/deg_to_rad.qmd
-      - reference/rad_to_deg.qmd
-      - reference/wrap.qmd
-      - reference/normalize.qmd
-      - reference/in_range.qmd
-      - reference/sign.qmd
-      - reference/is_power_of_two.qmd
-      - reference/next_pow2.qmd
-      section: Math
-    - contents:
-      - reference/get_elapsed_time.qmd
-      - reference/get_elapsed_time_millis.qmd
-      - reference/reset_elapsed_time_counter.qmd
-      - reference/fixed_steps.qmd
-      - reference/call_soon.qmd
-      - reference/get_frame_num.qmd
-      - reference/get_frame_rate.qmd
-      - reference/set_frame_rate.qmd
-      - reference/get_last_frame_time.qmd
-      - reference/get_width.qmd
-      - reference/get_height.qmd
-      - reference/get_window_size.qmd
-      - reference/set_window_title.qmd
-      - reference/set_fullscreen.qmd
-      - reference/toggle_fullscreen.qmd
-      - reference/set_vertical_sync.qmd
-      - reference/exit.qmd
-      section: Time and window
-    - contents:
-      - reference/begin_shape.qmd
-      - reference/end_shape.qmd
-      - reference/vertex.qmd
-      - reference/vertices.qmd
-      - reference/curve_vertex.qmd
-      - reference/bezier_vertex.qmd
-      - reference/next_contour.qmd
-      - reference/draw_bezier.qmd
-      - reference/draw_curve.qmd
-      - reference/set_poly_mode.qmd
-      - reference/PolyWindingMode.qmd
-      section: Custom shapes
-    - contents:
-      - reference/Image.qmd
-      - reference/Texture.qmd
-      - reference/TextureFormat.qmd
-      - reference/TextureFilter.qmd
-      - reference/TextureWrap.qmd
-      - reference/save_screen.qmd
-      section: Images and textures
-    - contents:
-      - reference/Fbo.qmd
-      section: Fbo
-    - contents:
-      - reference/Mesh.qmd
-      - reference/PrimitiveMode.qmd
-      - reference/Vbo.qmd
-      - reference/BufferUsage.qmd
-      section: Mesh and Vbo
-    - contents:
-      - reference/Vbo.set_attribute.qmd
-      - reference/Vbo.draw_instanced.qmd
-      - reference/Vbo.draw_elements_instanced.qmd
-      - reference/Vbo.get_num_instances.qmd
-      section: Instancing
-    - contents:
-      - reference/Shader.qmd
-      - reference/ShaderError.qmd
-      section: Shader
-    - contents:
-      - reference/Gui.qmd
-      - reference/Parameter.qmd
-      section: GUI
+    - href: reference/app.qmd
+      text: App
+    - href: reference/drawing.qmd
+      text: Drawing
+    - href: reference/text.qmd
+      text: Text
+    - href: reference/transforms.qmd
+      text: Transforms
+    - href: reference/style-stack.qmd
+      text: Style stack
+    - href: reference/events.qmd
+      text: Events
+    - href: reference/style-types.qmd
+      text: Style types
+    - href: reference/agents.qmd
+      text: Agents
+    - href: reference/fields.qmd
+      text: Fields
+    - href: reference/life-and-evolution.qmd
+      text: Life and evolution
+    - href: reference/brains-and-generations.qmd
+      text: Brains and generations
+    - href: reference/behaviour-trees.qmd
+      text: Behaviour trees
+    - href: reference/testing.qmd
+      text: Testing
+    - href: reference/color.qmd
+      text: Color
+    - href: reference/math.qmd
+      text: Math
+    - href: reference/time-and-window.qmd
+      text: Time and window
+    - href: reference/custom-shapes.qmd
+      text: Custom shapes
+    - href: reference/images-and-textures.qmd
+      text: Images and textures
+    - href: reference/fbo.qmd
+      text: Fbo
+    - href: reference/mesh-and-vbo.qmd
+      text: Mesh and Vbo
+    - href: reference/instancing.qmd
+      text: Instancing
+    - href: reference/shader.qmd
+      text: Shader
+    - href: reference/sound.qmd
+      text: Sound
+    - href: reference/drums.qmd
+      text: Drums
+    - href: reference/plucked-and-sfx.qmd
+      text: Plucked strings and sound effects
+    - href: reference/analysis.qmd
+      text: Analysis
+    - href: reference/effects.qmd
+      text: Effects
+    - href: reference/gui.qmd
+      text: GUI
     id: reference
-  - id: dummy-sidebar
+  - contents: []
+    id: dummy-sidebar

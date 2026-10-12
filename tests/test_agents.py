@@ -617,6 +617,36 @@ def test_arrive_slows_down_inside_the_slow_radius():
     np.testing.assert_allclose(force, [[8.0, 0.0], [4.0, 0.0], [0.0, 0.0]])
 
 
+def test_arrive_takes_a_slow_radius_per_agent():
+    rng = np.random.default_rng(5)
+    n = 40
+    pop = agents.Population(n, pos=rng.uniform(-30, 30, (n, 2)), vel=rng.normal(0, 3, (n, 2)))
+    top = rng.uniform(1, 9, n)
+    slow = rng.uniform(2, 40, n)
+    target = rng.uniform(-5, 5, (n, 2))
+    per_agent = agents.arrive(pop, target, top, slow)
+    for i in range(n):
+        one = agents.arrive(pop, target, top, slow[i])[i]
+        np.testing.assert_allclose(per_agent[i], one, atol=1e-12)
+    # A scalar array and a constant (n,) array are the same call.
+    np.testing.assert_allclose(
+        agents.arrive(pop, target, top, np.full(n, 7.0)), agents.arrive(pop, target, top, 7.0)
+    )
+
+
+@pytest.mark.parametrize("bad", [0.0, -1.0, np.nan, [1.0, 0.0, 2.0], [1.0, -2.0, 2.0]])
+def test_arrive_rejects_a_slow_radius_that_is_not_above_zero(bad):
+    pop = agents.Population(3)
+    with pytest.raises(ValueError, match="slow_radius"):
+        agents.arrive(pop, (0, 0), 1.0, bad)
+
+
+def test_arrive_rejects_a_slow_radius_of_the_wrong_shape():
+    pop = agents.Population(3)
+    with pytest.raises(ValueError, match="slow_radius"):
+        agents.arrive(pop, (0, 0), 1.0, np.ones((3, 1)))
+
+
 def test_wander_turns_sideways_and_repeats_with_the_seed():
     rng = np.random.default_rng(0)
     pop = agents.Population(200, vel=rng.normal(0, 5, (200, 2)))
@@ -634,6 +664,55 @@ def test_separate_pushes_by_how_far_inside_the_radius():
     pop = agents.Population(4, pos=np.array([[0.0, 0.0], [2.0, 0.0], [20.0, 0], [20.0, 0]]))
     force = agents.separate(pop, 5.0)
     np.testing.assert_allclose(force, [[-3.0, 0.0], [3.0, 0.0], [0.0, 0.0], [0.0, 0.0]])
+
+
+def test_separate_with_a_mask_ignores_the_agents_outside_it():
+    rng = np.random.default_rng(7)
+    n, radius = 200, 6.0
+    pop = agents.Population(n, pos=rng.uniform(0, 40, (n, 2)))
+    mask = rng.random(n) < 0.4
+    masked = agents.separate(pop, radius, mask)
+    assert mask.any() and not mask.all() and masked[mask].any()
+    assert not masked[~mask].any()  # the rest neither feel nor exert
+    # The masked agents as a population of their own.
+    alone = agents.Population(int(mask.sum()), pos=pop.pos[mask])
+    np.testing.assert_allclose(masked[mask], agents.separate(alone, radius), atol=1e-12)
+    # The full result minus the pushes from agents outside the mask.
+    full = agents.separate(pop, radius)
+    from_outside = np.zeros_like(full)
+    for i in np.flatnonzero(mask):
+        for j in np.flatnonzero(~mask):
+            offset = pop.pos[i] - pop.pos[j]
+            d = np.linalg.norm(offset)
+            if 0 < d < radius:
+                from_outside[i] += offset / d * (radius - d)
+    assert from_outside.any()
+    np.testing.assert_allclose(masked[mask], (full - from_outside)[mask], atol=1e-9)
+
+
+def test_separate_mask_of_everyone_or_no_one():
+    rng = np.random.default_rng(8)
+    pop = agents.Population(50, pos=rng.uniform(0, 20, (50, 2)))
+    np.testing.assert_array_equal(
+        agents.separate(pop, 5.0, np.ones(50, bool)), agents.separate(pop, 5.0)
+    )
+    assert not agents.separate(pop, 5.0, np.zeros(50, bool)).any()
+
+
+def test_separate_mask_works_on_the_sensed_pairs():
+    rng = np.random.default_rng(9)
+    pop = agents.Population(80, pos=rng.uniform(0, 20, (80, 2)))
+    mask = np.arange(80) % 3 == 0
+    fresh = agents.separate(pop, 4.0, mask)
+    pop.sense(8.0)
+    np.testing.assert_allclose(agents.separate(pop, 4.0, mask), fresh, atol=1e-12)
+
+
+@pytest.mark.parametrize("bad", [np.ones(3), np.ones(5, bool), np.ones((4, 1), bool), [1, 0, 1, 0]])
+def test_separate_mask_must_be_one_boolean_per_agent(bad):
+    pop = agents.Population(4)
+    with pytest.raises(ValueError, match="mask"):
+        agents.separate(pop, 1.0, bad)
 
 
 def test_align_and_cohere_match_the_neighbour_means():
@@ -793,3 +872,10 @@ def test_determinism_same_seed_same_positions_at_30_and_144_fps(monkeypatch):
     assert runs[30].id.tolist() == runs[144].id.tolist() == pop.id.tolist()
     assert pop.id.max() >= len(pop)  # agents did die and get born
     assert pop.sense(20.0).count.mean() > 2  # and they flocked, with neighbours
+
+
+@pytest.mark.parametrize("n, radii", [(1, [2.0] * 5), (3, [2.0, 3.0])])
+def test_arrive_refuses_a_slow_radius_of_the_wrong_length(n, radii):
+    pop = agents.Population(n, pos=np.ones((n, 2)))
+    with pytest.raises(ValueError, match=r"slow_radius.*\(n,\)"):
+        agents.arrive(pop, (0.0, 0.0), max_speed=1.0, slow_radius=radii)

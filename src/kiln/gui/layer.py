@@ -361,6 +361,8 @@ class GuiLayer:
         if not pressed:
             if code in self._keys_taken:
                 self._keys_taken.discard(code)
+                if self._focus is not None:
+                    self._focus.key_up(event)
                 return True  # the release of a key the popup or the focus took
             return False
         if self._offer_key(event):

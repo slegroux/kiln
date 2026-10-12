@@ -30,7 +30,8 @@
 # (scripts/docs_server.py, which serves the byte ranges Safari needs for video)
 # starts in the background when the port is free; it lasts until logout or
 # reboot, and the next publish restarts it.
-# The page /published.txt says which branch and commit is being shown.
+# The page /published.txt says which branch and commit is being shown. A _site missing
+# any page's HTML is never published, since it would replace the shared site.
 set -euo pipefail
 
 self=$0
@@ -146,7 +147,7 @@ render_pages() {
 # Runs quartodoc, then gives every file it rewrote with the same content its old
 # timestamp back, so the staleness check below sees only real changes.
 quartodoc_keep_unchanged() {
-  local before
+  local before built=0
   before=$(mktemp -d)
   {
     [[ -d $docs/reference ]] && cp -Rp "$docs/reference" "$before/"
@@ -154,17 +155,34 @@ quartodoc_keep_unchanged() {
     for f in _sidebar.yml objects.json; do
       [[ -f $docs/$f ]] && cp -p "$docs/$f" "$before/$f"
     done
-    (cd "$docs" && uv run quartodoc build)
-    local new old
-    for new in "$docs"/reference/*(N.) "$docs/_sidebar.yml" "$docs/objects.json"; do
-      old="$before/${new#$docs/}"
-      if [[ -f $old ]] && cmp -s "$new" "$old"; then
-        touch -r "$old" "$new"
-      fi
-    done
+    # quartodoc never deletes pages it no longer writes (old per-name pages), so
+    # clear them first; the copy above restores the timestamps of identical ones.
+    rm -f "$docs"/reference/*.qmd(N)
+    # `build && { ... }`, not a bare command: under `set -e` a failing build would exit
+    # the shell without running the always block below.
+    (cd "$docs" && uv run quartodoc build) && {
+      local new old
+      for new in "$docs"/reference/*(N.) "$docs/_sidebar.yml" "$docs/objects.json"; do
+        old="$before/${new#$docs/}"
+        if [[ -f $old ]] && cmp -s "$new" "$old"; then
+          touch -r "$old" "$new"
+        fi
+      done
+      built=1
+    }
   } always {
+    # A failed build (or Ctrl-C) must not leave reference/ emptied with its timestamps
+    # gone, or the next --render sees every page as changed and renders them all.
+    if (( ! built )); then
+      rm -f "$docs"/reference/*.qmd(N)
+      [[ -d $before/reference ]] && cp -Rp "$before/reference/." "$docs/reference/"
+      for f in _sidebar.yml objects.json; do
+        [[ -f $before/$f ]] && cp -p "$before/$f" "$docs/$f"
+      done
+    fi
     rm -rf "$before"
   }
+  (( built ))
 }
 
 # Prints each page whose .qmd or frozen output is newer than its HTML.
@@ -265,6 +283,21 @@ esac
 
 if [[ ! -f $site/index.html ]]; then
   print -u2 "No rendered docs in $site; run with --render, or render first."
+  exit 1
+fi
+
+# Every checkout publishes to the same folder with rsync --delete, so a partial _site
+# (a page rendered by hand with `quarto render page.qmd`) would replace the whole site.
+# Refuse unless every page has its HTML.
+missing=()
+for qmd in "$docs"/**/*.qmd(N.); do
+  rel=${qmd#$docs/}
+  [[ $rel == _site/* || $rel == _freeze/* || $rel == .quarto/* || ${rel:t} == _* ]] && continue
+  [[ -f $site/${rel%.qmd}.html ]] || missing+=("$rel")
+done
+if (( ${#missing} )); then
+  print -u2 "Not publishing: $site is missing ${#missing} page(s), e.g. ${missing[1,5]}."
+  print -u2 "Publishing it would replace the shared site with a partial one. Run with --render."
   exit 1
 fi
 

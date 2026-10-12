@@ -49,9 +49,11 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 
 ## Why Kiln
 
-**The creative-coding framework your agents can see.** A coding agent can write a Kiln
-sketch, run it, look at what it drew and fix it, without you in the loop. Three things make
-that work, and they help you as much as the agent:
+**Sketch with agents. Sketch agents.**
+
+**Sketch with agents.** Kiln is the creative-coding framework your agents can see: a coding
+agent can write a Kiln sketch, run it, look at what it drew and fix it, without you in the
+loop. Three things make that work, and they help you as much as the agent:
 
 - **A sketch renders to an array.** `kiln.testing.render_frames` runs any `App` in a hidden
   window, with scripted mouse and keyboard input, and returns the last frame as a numpy array
@@ -70,9 +72,14 @@ that work, and they help you as much as the agent:
 - **Arrays in, arrays out.** The bulk draw calls take numpy arrays and an image's pixels are
   an array you edit in place, so anything in Python that produces arrays, from PyTorch or
   MLX to a data frame, can feed a sketch from the same file.
-- **One obvious way.** One name per concept, a public API of two namespaces (`kiln` and
+- **One obvious way.** One name per concept, a small public API (`kiln`, `kiln.agents` and
   `kiln.testing`), names a model already knows, and docs whose every code cell is executed,
   so the examples an agent learns from are known to run.
+
+**Sketch agents.** `kiln.agents` puts agents inside the sketch: a `Population` kept as
+arrays, senses, steering forces and a behaviour tree that decides for every agent at once,
+so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`. See the
+[agents tutorial](docs/tutorials/agents.qmd).
 
 ## What's in it
 
@@ -100,6 +107,11 @@ that work, and they help you as much as the agent:
   copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
 - **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
   particles in a curl-noise flow.
+- **Sound.** Instruments you play from Python (`kiln.Synth`, `kiln.Pluck`, `kiln.Sfx`, drums such as `kiln.Kick`),
+  effects, a step `kiln.Sequencer`, and a spectrum, waveform and level to draw from. It plays
+  through the default audio device, from compiled code on its own thread, so a busy `draw()`
+  never makes it stutter. Install with `pip install "kiln-gl[sound]"`; the
+  [sound tutorial](docs/tutorials/sound.qmd) makes a first beep.
 - **Examples.** A live showcase of the whole API, four original scenes (*Abyss*, after
   Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two agent scenes,
   *Embers in a draught* and *Shoal*), a stress scene, nine sketches ported from or
@@ -117,6 +129,8 @@ uv add "kiln-gl @ git+https://github.com/slegroux/kiln"
 ```
 
 Kiln needs Python 3.11 or newer on macOS (Apple Silicon). It is not on PyPI yet.
+
+For sound, add the extra: `pip install "kiln-gl[sound]"` (or `uv add "kiln-gl[sound]"`).
 
 ## A first sketch
 
@@ -192,14 +206,16 @@ The site has:
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
   blending and trails, noise and randomness, interaction, bitmap and TrueType text, GUI
-  panels, agents and behaviour trees, and performance. Every
+  panels, agents and behaviour trees, performance, and sound (instruments, effects, a sequencer, drums, audio-reactive visuals and
+  a whole track). Every
   code cell is executed and its render shown; animations are short looping videos.
 - **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught and Shoal scenes and
   the nine openFrameworks ports, rendered. The stress scene is in the Performance tutorial.
-- **Remixes**: [nine well-loved sketches](docs/remixes.qmd) read through the kiln, a picture of each.
-- **Coming from openFrameworks**: every implemented oF name and its Kiln name, and every
-  place Kiln behaves differently. `uv run python scripts/check_api_map.py` keeps it in step
-  with the code.
+- **Remixes** (in the Gallery menu): [nine well-loved sketches](docs/remixes.qmd) read through the
+  kiln, a picture of each.
+- **Coming from**: [openFrameworks](docs/of-to-kiln.qmd) and [p5.js](docs/p5js-to-kiln.qmd), a page each:
+  every name and its Kiln name, and every place Kiln behaves differently. Checkers
+  (`scripts/check_api_map.py`, `scripts/check_p5_map.py`) keep both in step with the code.
 - **Reference**: the API, generated from the docstrings.
 
 **Public API.** Everything you need is in `kiln` (`kiln.draw_circle`, `kiln.App`, ...),

@@ -67,7 +67,9 @@ def flock(pop, idx):
 
 
 # Flee the mouse if it is close, else flock. The Selector tries the branches in order.
-SPARK = agents.Selector(agents.Sequence(mouse_close, flee_mouse), flock)
+SPARK = agents.Selector(
+    agents.Sequence(mouse_close, flee_mouse, name="avoid the mouse"), flock, name="spark"
+)
 
 
 class Flocking(kiln.App):

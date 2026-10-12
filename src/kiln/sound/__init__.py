@@ -1,0 +1,55 @@
+"""Kiln sound: instruments played from Python, rendered in compiled code.
+
+Needs the optional "sound" extra (``pip install "kiln-gl[sound]"``). Importing
+this package loads neither Numba nor PortAudio; the first instrument, the first
+``SoundStream.setup`` or the first ``offline.render`` does.
+"""
+
+from kiln.sound import offline
+from kiln.sound.drums import Clap, Cowbell, Cymbal, HiHat, Kick, Rimshot, Snare, Tom
+from kiln.sound.effects import (
+    Bitcrush,
+    Chorus,
+    Delay,
+    Drive,
+    Effect,
+    Flanger,
+    Limiter,
+    Master,
+    Phaser,
+    Reverb,
+    master,
+)
+from kiln.sound.instrument import Instrument, Pluck, Sfx, Synth
+from kiln.sound.sequencer import Sequencer, note_to_freq
+from kiln.sound.stream import SoundStream
+
+__all__ = [
+    "Bitcrush",
+    "Chorus",
+    "Clap",
+    "Cowbell",
+    "Cymbal",
+    "Delay",
+    "Drive",
+    "Effect",
+    "Flanger",
+    "HiHat",
+    "Instrument",
+    "Kick",
+    "Limiter",
+    "Master",
+    "Phaser",
+    "Pluck",
+    "Reverb",
+    "Rimshot",
+    "Sequencer",
+    "Sfx",
+    "Snare",
+    "SoundStream",
+    "Synth",
+    "Tom",
+    "master",
+    "note_to_freq",
+    "offline",
+]

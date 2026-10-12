@@ -223,6 +223,7 @@ class GlfwWindow:
         glfw.set_mouse_button_callback(self._handle, self._on_mouse_button)
         glfw.set_scroll_callback(self._handle, self._on_scroll)
         glfw.set_cursor_enter_callback(self._handle, self._on_cursor_enter)
+        glfw.set_window_focus_callback(self._handle, self._on_focus)
         glfw.set_drop_callback(self._handle, self._on_drop)
         glfw.set_window_size_callback(self._handle, self._on_window_size)
         glfw.set_framebuffer_size_callback(self._handle, self._on_resize)
@@ -344,6 +345,11 @@ class GlfwWindow:
             event = MouseEvent(self.mouse_x, self.mouse_y, -1, dx, dy, self.modifiers)
             self.app.mouse_scrolled_event(event)
 
+    def _on_focus(self, handle, focused: int) -> None:
+        # Losing the window ends every gesture, held note and focus: their releases may never come.
+        if not focused:
+            self.gui_layer.cancel()
+
     def _on_cursor_enter(self, handle, entered: int) -> None:
         if not entered:
             self.gui_layer.leave()
@@ -426,7 +432,13 @@ class GlfwWindow:
         glfw.set_window_should_close(self._handle, True)
 
     def loop(
-        self, app, frames: int | None = None, on_frame=None, events=None, with_gui: bool = False
+        self,
+        app,
+        frames: int | None = None,
+        on_frame=None,
+        events=None,
+        with_gui: bool = False,
+        mouse: tuple[float, float] | None = None,
     ) -> None:
         """Runs ``app``: setup, then update and draw each frame, then exit.
 
@@ -449,6 +461,9 @@ class GlfwWindow:
                 ``kiln.testing.render_frames``.
             with_gui: Give ``on_frame`` the frames as shown, Gui panels
                 included; False gives the sketch's art without them.
+            mouse: Where the mouse starts, in points; None reads the real cursor.
+                Scripted runs pass a point outside the window, so where the real
+                pointer happens to rest never changes what they draw.
 
         Raises:
             RuntimeError: A newer window replaced this window's zengl context.
@@ -468,8 +483,12 @@ class GlfwWindow:
         try:
             _state.start_run()
             _state.start_frame_loop()
-            # Seed the mouse from the real cursor, so it is right before any move event.
-            self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
+            # Seed the mouse from the real cursor, so it is right before any move event,
+            # or from ``mouse`` for a scripted run.
+            if mouse is None:
+                self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
+            else:
+                self.mouse_x, self.mouse_y = mouse
             self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
             app.mouse_x, app.mouse_y = self.mouse_x, self.mouse_y
             self.gui_layer.cancel()
@@ -492,6 +511,8 @@ class GlfwWindow:
                 ):
                     glfw.wait_events_timeout(_MINIMISED_WAIT)
                     minimised = True
+                    for hook in tuple(_state.frame_hooks):  # sound keeps time, unseen
+                        hook()
                     continue
                 if minimised:
                     minimised = False
@@ -506,6 +527,8 @@ class GlfwWindow:
                     for name, args in events.get(count, ()):
                         getattr(self, "simulate_" + name)(*args)
                 app.update()
+                for hook in tuple(_state.frame_hooks):
+                    hook()
                 ctx.new_frame()
                 renderer.begin_frame()
                 app.draw()

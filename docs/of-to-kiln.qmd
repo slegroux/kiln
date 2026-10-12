@@ -464,6 +464,25 @@ behaviour differences below.
 | `ofShader::unload` | `kiln.Shader.release` | |
 | none | `kiln.ShaderError` | Raised when a material or raw program doesn't compile, with your line numbers (and the stage). |
 
+### Sound
+
+| oF | Kiln | Notes |
+|---|---|---|
+| `ofSoundStream` | `kiln.SoundStream` | Optional: the first instrument opens the default device by itself. |
+| `ofSoundStream::setup(ofSoundStreamSettings)` | `kiln.SoundStream.setup` | `setup(sample_rate=48000, buffer_size=256, output_channels=2, input_channels=0, device=None)`: the settings are arguments, not a settings object. |
+| `ofSoundStream::start` | `kiln.SoundStream.start` | |
+| `ofSoundStream::stop` | `kiln.SoundStream.stop` | |
+| `ofSoundStream::close` | `kiln.SoundStream.close` | |
+| `ofSoundSetVolume` | `kiln.set_sound_volume` | Clamped to 0..1. The analysis is taken before it, so muting keeps `get_spectrum` alive. |
+| `ofSoundGetVolume` | `kiln.get_sound_volume` | |
+| `ofSoundGetSpectrum` | `kiln.get_spectrum` | `get_spectrum(n_bands=128, source="output")`: log-spaced pitch bands from 40 Hz to 16 kHz, each 0 to 1 (-80 dB to 0 dB), smoothed. `source="input"` reads the microphone. `ofSoundGetSpectrum` returns raw linear FFT bins; Kiln returns these ready-to-draw bands. |
+| `ofBaseApp::audioOut` | `kiln.Instrument` | No Python audio callback: instruments run compiled on the audio thread. |
+| STK `Instrmnt` | `kiln.Instrument` | The base class of every instrument. |
+| STK `Instrmnt::noteOn` | `kiln.Instrument.note_on` | `note_on(freq, velocity=1.0)`. |
+| STK `Instrmnt::noteOff` | `kiln.Instrument.note_off` | `note_off(freq=None, velocity=0.0)`. |
+| STK `Instrmnt::controlChange` | `kiln.Instrument.control_change` | Controls have names, not MIDI numbers, and are attributes too. |
+| STK `Plucked` | `kiln.Pluck` | A synth pluck on the analog voice (two detuned saws, a sub, a ladder filter with a fast envelope snap), with `decay` and `brightness` controls; polyphonic (6 notes by default) and an analog voice each. Not a string model, so no `pick`. |
+
 ### GUI
 
 Kiln's panel takes the place of the ofxGui addon. Every control returns its `Parameter`,
@@ -483,12 +502,17 @@ colour to `set_color`. Set it through `param.value`. See the behaviour differenc
 | `ofxVec2Slider` (`ofxSlider<glm::vec2>`) | `kiln.Gui.xy` | `xy(name, value=(0.0, 0.0), min=-1.0, max=1.0, *, tip=None)` returns an `(x, y)` tuple `Parameter`; a square pad with a crosshair, where ofxVec2Slider is two bars. `y` grows downward. |
 | none (ofxGui has no range slider; ofxRangeSlider is a third-party addon) | `kiln.Gui.range` | `range(name, value, min, max, *, format=None, tip=None)` returns a `(low, high)` tuple `Parameter`; two handles, the nearer one grabs, they never cross. Shown as `low to high`. |
 | none (ofxGui has no knob; ofxKnob and ofxDial are third-party addons) | `kiln.Gui.knobs` | `knobs(*knobs, tip=None)` takes one `(name, value, min, max)` per knob and returns their `Parameter`s; vertical drag (150 pt for the whole range), Shift for fine, double-click resets, scroll nudges. |
+| none (ofxGui has no step grid) | `kiln.Gui.steps` | `steps(name, tracks, steps=16, value=None, *, tip=None)` returns a grid `Parameter` (rows of 0 off, 1 hit, 2 accent) with `pattern(track)`, `set_pattern(track, text)` and a `playhead`; click toggles, Shift-click accents, drag paints, double-click on a name clears the row. |
 | `ofxDropdown` (addon), a group of exclusive `ofxToggle`s (radio buttons) | `kiln.Gui.choice` | `choice(name, options, value=None, *, tip=None)` returns a `Parameter` whose value is the chosen option, a str (`options` is a list or tuple of strings; a bare string raises `TypeError`). Up to four short options show as a segmented control, otherwise a dropdown whose list opens above every panel. |
 | `ofxInputField` (`ofxTextField`) | `kiln.Gui.text` | `text(name, value="", *, tip=None)` returns a str `Parameter` that changes as you type. Click to edit; Return, Esc, Tab or a click elsewhere ends it. |
 | `ofxGuiGroup` | `kiln.Gui.folder` | `with gui.folder(name, collapsed=False, *, tip=None):` groups the controls made inside it under a caption that folds them, and folders nest. |
-| `ofxPanel::saveToFile`, `ofxPanel::loadFromFile` | `kiln.Gui.save`, `kiln.Gui.load` | `save(path)` / `load(path)`. JSON instead of XML: one object of `Parameter.path` to value. `save` writes the file whole or not at all. `load` converts and clamps through the Parameter's setter (so `on_change` runs), skips an unknown key or a value the control can't take (a text field takes only a string) with a warning, and keeps the value of any control the file leaves out. Labels, graphs and meters are not saved. |
+| `ofxPanel::saveToFile`, `ofxPanel::loadFromFile` | `kiln.Gui.save`, `kiln.Gui.load` | `save(path)` / `load(path)`. JSON instead of XML: one object of `Parameter.path` to value. `save` writes the file whole or not at all. `load` converts and clamps through the Parameter's setter (so `on_change` runs), skips an unknown key or a value the control can't take (a text field takes only a string) with a warning, and keeps the value of any control the file leaves out. Labels, graphs, meters, keyboards and pads are not saved. |
 | `ofxValuePlotter` | `kiln.Gui.graph` | `graph(name, fn, min, max, *, tip=None)`: Kiln calls `fn()` once per frame and draws the last 120 values as one line, with the current value as text; read-only. |
 | none | `kiln.Gui.meter` | `meter(name, fn, *, tip=None)`: a segmented level of `fn()` in [0, 1] with a peak marker that holds, then falls; read-only. |
+| none | `kiln.Gui.spectrum` | `spectrum(name, fn, *, bands=None, log=True, tip=None)`: one bar per value of `fn()`, magnitudes in [0, 1] (clamped, NaN and infinity read as 0), with peak caps that hold, then fall; `bands` reduces a longer input to fewer bars (largest value per bar; as many bars as values are drawn as given), `log` makes those groups grow on a log scale; bars and caps are one bulk call each; read-only. |
+| none | `kiln.Gui.scope` | `scope(name, fn, *, tip=None)`: the samples of `fn()`, in [-1, 1] (clamped), as one polyline over a centre line; read-only. |
+| none (ofxGui has no keyboard; ofxPiano is a third-party addon) | `kiln.Gui.keyboard` | `keyboard(name, low="C3", octaves=2, *, on_note=None, on_release=None, tip=None)`: a piano strip. `on_note(note, velocity)` gets a MIDI number (`"C4"` is 60) and a velocity in (0, 1] from the press height; `on_release(note)` follows. Dragging glides; hiding the panel or the window losing focus releases held notes. While clicked, A W S E D F T G Y H U J K play and Z, X shift the octave. Holds no `Parameter`; not saved. |
+| none | `kiln.Gui.pads` | `pads(name, rows=4, cols=4, *, base=36, on_note=None, on_release=None, tip=None)`: a grid of square pads; pad `i`, row by row from the top left, plays `base + i`. Same callbacks and velocity as `keyboard`; no `Parameter`. |
 | `ofxPanel` (several panels) | `kiln.Gui` | Make as many as you like; each takes the clicks and the hover where it is on top, and a click raises it. |
 | `ofxPanel::minimize`, `ofxPanel::maximize` | `kiln.Gui.collapsed` | An attribute; the header's chevron toggles it too. |
 | `ofxPanel::getHeight` | `kiln.Gui.height` | Read only, in points. |
@@ -523,6 +547,7 @@ These have no oF counterpart.
 | none | `kiln.run(frames=)` | Stop after a given number of frames, for scripts and smoke tests. |
 | none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. `with_gui=True` keeps the `Gui` panels in the frames. |
 | none | `kiln.testing.drain_calls` | Runs the queued `kiln.call_soon` calls now, on the calling thread: how a simulation stepped without a window lets `Population.write` land. |
+| none | `kiln.testing.pinned_clock` | `with kiln.testing.pinned_clock(60):` runs Kiln's clock off the frame number: frame n starts at `n / 60` s, every frame lasts exactly `1/60` s, and nothing is paced. For deterministic tests and renders; the docs render on it. |
 | none | `kiln.testing.MouseMove` | Scripted event for `render_frames(events=...)`. |
 | none | `kiln.testing.MousePress` | Scripted event. |
 | none | `kiln.testing.MouseRelease` | Scripted event. |
@@ -532,6 +557,48 @@ These have no oF counterpart.
 | none | `kiln.testing.KeyPress` | Scripted event. |
 | none | `kiln.testing.KeyRelease` | Scripted event. |
 | none | `kiln.testing.Drop` | Scripted event, a file drop. |
+| none | `kiln.Synth` | A virtual-analog subtractive synth: two drifting oscillators, sub and noise, a resonant ladder or SVF filter with drive, amp and filter envelopes, an LFO and glide. |
+| none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
+| none | `kiln.get_level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
+| none | `kiln.get_waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
+| none | `kiln.Kick` | A synthesised bass drum (TR-808/909): `hit(velocity)`; tune, decay, drop, drop_time, click, tone, drive. |
+| none | `kiln.Snare` | A snare: two struck resonators and noise for the wires; tune, decay, tone, snappy. |
+| none | `kiln.Clap` | A hand clap: band-passed noise struck four times; tune, decay, tone. |
+| none | `kiln.HiHat` | A hi-hat, `HiHat(open=False)`: the 808's six metallic squares; a closed hat chokes an open one. |
+| none | `kiln.Tom` | A tom, tuned: `note_on(freq)` plays it at a pitch; tune, decay, drop, drop_time, tone, click. |
+| none | `kiln.Rimshot` | A rimshot: two short resonators, a click and drive. |
+| none | `kiln.Cowbell` | The 808 cowbell: two squares, band-passed. |
+| none | `kiln.Cymbal` | A cymbal: the metallic bank in two bands. |
+| none | `kiln.Instrument.polyphony` | How many notes an instrument holds at once, 1 to 16 (clamped); 1 is mono legato. |
+| none | `kiln.Sequencer` | A step sequencer: patterns and notes on the beat, to the sample (lookahead scheduling), with swing and a tempo. |
+| none | `kiln.Sequencer.pattern` | One instrument's rhythm, one character a step: `x` hit, `X` accent, `.` rest. |
+| none | `kiln.Sequencer.notes` | One instrument's line of notes ("A1", MIDI numbers, `None` rest, `"-"` tie). |
+| none | `kiln.Sequencer.chords` | One instrument's chord progression: a step is a list of notes, `None` rest, `"-"` tie; a chord starts and releases together. |
+| none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another, or from bar `at_bar`, to the sample. |
+| none | `kiln.Sequencer.start` | Plays from step 0; `stop()` stops scheduling. |
+| none | `kiln.Sequencer.beat` | Beats since `start()`, as heard (output latency taken off); `bar` and `phase` too, for visuals. |
+| none | `kiln.Instrument.bind` | `bind(name, param)` makes a control follow a `kiln.Gui` `Parameter`, now and on every slider move or preset load; a `choice` Parameter drives a waveform or filter-type control. Binding a control again replaces the first binding, and the Parameter lets go when the instrument goes away. |
+| none | `kiln.Instrument.unbind` | `unbind(name)` stops a control following its Parameter. |
+| none | `kiln.Effect.bind` | `bind(name, param)` for an effect's parameters, as for an instrument's controls; a bool Parameter drives an on/off parameter such as `ping_pong`. |
+| none | `kiln.Effect.unbind` | `unbind(name)` stops a parameter following its Parameter. |
+| none | `kiln.sound.note_to_freq` | `note_to_freq(note)`: Hz from a name (`"A4"`, `"C#3"`) or a MIDI number (`69`), for `note_on`. |
+| none | `kiln.Instrument.pan` | Stereo position, -1 to 1, equal power; it glides like every control. |
+| none | `kiln.Instrument.fx` | The instrument's effects, a list processed in order; `kiln.master.fx` processes everything. |
+| none | `kiln.Effect` | The base class of the effects; every effect has `mix`, and its attributes glide. |
+| none | `kiln.Delay` | Stereo or ping-pong echo, with feedback and tone (STK's DelayL and Echo). |
+| none | `kiln.Reverb` | Dattorro's plate reverb: size, decay (RT60), damping. |
+| none | `kiln.Chorus` | The Juno-60's bucket-brigade chorus. |
+| none | `kiln.Flanger` | A short swept delay with feedback. |
+| none | `kiln.Phaser` | Four swept all-passes with feedback. |
+| none | `kiln.Drive` | Oversampled, anti-aliased `tanh` saturation. |
+| none | `kiln.Bitcrush` | Fewer bits and a lower sample rate. |
+| none | `kiln.master` | The master bus: `kiln.master.fx` and `kiln.master.limiter`. |
+| none | `kiln.Master` | The class of `kiln.master`. |
+| none | `kiln.master.gain` | The mix's gain in dB just before the limiter, -24 to +24 (default 0): push a mix into the limiter. |
+| none | `kiln.Limiter` | The always-on lookahead brickwall limiter on the output (`kiln.master.limiter`). |
+| none | `kiln.Sfx` | Retro game sound effects, after DrPetter's sfxr: a one-shot whose controls are sfxr's parameter set, in seconds, Hz and octaves. |
+| none | `kiln.Sfx.play` | `play(preset="random", seed=None)`: rolls a sound from one of sfxr's generators (coin, jump, hit, laser, powerup, blip, explosion, random) and plays it; the same seed is the same sound. |
+| none | `kiln.Sfx.hit` | Plays the current sound again, at `tune`. |
 
 ### Agents
 
@@ -1038,6 +1105,56 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
 - **`mouse_x` and `mouse_y` are seeded before `setup`** from the real cursor position.
 - **ESC quits** unless you call `set_escape_quits_app(False)`, as in oF.
 
+### Sound
+
+- **No `audioOut` callback.** A Python callback has to take the GIL, and a busy
+  `draw()` holds it for longer than one 5 ms audio buffer, so sound would drop out.
+  Instruments run as compiled code on the audio thread instead, and Python only sets
+  their notes and controls.
+- **No setup needed.** The first instrument opens the default output device.
+  `SoundStream.setup` is for other settings or another device. `KILN_AUDIO=offline`
+  keeps instruments off the device (tests and docs render with
+  `kiln.sound.offline.render`).
+- **Controls glide.** Every control write reaches the sound over about 5 ms, so
+  setting one every frame never clicks.
+- **Chords, and mono legato for bends.** An instrument holds `polyphony` notes (8 by
+  default); one more releases the oldest held note. With `polyphony=1` a `note_on`
+  while a note is held glides that note to the new pitch: that is how to bend a note,
+  rather than a separate pitch-bend control, so pitch always comes from `note_on`.
+- **Notes are never dropped.** They are queued in order, and a note that starts and
+  stops within one frame still sounds for one audio buffer.
+- **A fixed voice budget.** At most 16 voices sound per instrument and 24 synth
+  voices' worth in all (a drum hit costs a fraction of one); past that the quietest
+  release tail, else the oldest held note, fades out within 5 ms, and a burst of new
+  notes waits a buffer for room. Fixed rather than CPU-adaptive, so a sketch sounds the
+  same offline, live and on another machine.
+- **The stream reopens itself.** If the output device goes away, Kiln reopens the
+  stream within about a second, on the default device if the chosen one is gone.
+- **Analysis is bands, not bins.** `get_spectrum(n_bands)` returns log-spaced bands (equal musical
+  intervals) on a 0 to 1 decibel scale with fast attack and slow release, ready to draw; oF returns
+  raw linear FFT bins. It reads the analysis ring on the main thread, so it never touches the audio thread.
+- Sound is an optional extra: `pip install "kiln-gl[sound]"`.
+- **A sequencer, timed to the sample.** oF leaves note timing to the app's frame clock,
+  which jitters by up to a frame (16.7 ms), audible on hats and basslines.
+  `kiln.Sequencer` schedules about 0.1 s ahead from the main thread, and every note
+  starts on its exact sample. Steps missed by a main thread stalled for longer are
+  skipped rather than played late in a burst.
+- **Sfx controls are queued with the notes.** An `Sfx`'s controls travel in order
+  with its hits, so `sfx.tune = 440; sfx.hit(); sfx.tune = 880; sfx.hit()` in one
+  frame plays both pitches; other instruments' controls apply to every note at the
+  next buffer. A sound effect reads its whole parameter set at the hit.
+- **Choices are names.** Controls that pick an option, such as `synth.filter_type`
+  or `synth.osc1_wave`, take and return a name (`"ladder"`, `"saw"`) and only a name,
+  not a number: names read better than STK's numbered control changes.
+- **Effects are objects in lists.** oF leaves effects to addons; in Kiln an effect is
+  an object with gliding attributes, put in `synth.fx` (that instrument only) or
+  `kiln.master.fx` (everything). Assigning a new list crossfades: effects that
+  leave fade out and new ones fade in over 20 ms, so changing effects while playing
+  never clicks.
+- **Stereo, and an always-on limiter.** Instruments are panned with equal power
+  (`pan`, unity in the centre). The output goes through a lookahead brickwall limiter
+  at -1 dBFS instead of clipping, which delays the sound by its lookahead (2 ms).
+
 ### GUI
 
 - **A `Gui` draws itself.** Every panel is drawn after `App.draw`, on top of the frame,
@@ -1135,7 +1252,7 @@ instancing). These openFrameworks features do not exist yet:
 - `ofPolyline` (custom shapes take its curves and beziers, but there is no polyline object)
 - 3D drawing, cameras and lights
 - Video playback and camera capture (`ofVideoPlayer`, `ofVideoGrabber`)
-- Sound, addons and touch events
+- Sound files, sound input, addons and touch events
 - Windows and Linux (macOS on Apple Silicon only)
 
 ## Checking this page

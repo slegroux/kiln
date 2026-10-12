@@ -375,3 +375,16 @@ events = [
 ]
 show(example("09_gui.py").GuiExample(), frames=40, size=SIZE, events=events, with_gui=True)
 ```
+
+## Sound
+
+These examples need the sound extra (`pip install "kiln-gl[sound]"`) and play through your
+speakers, so the page cannot show them running. Each has a tutorial with the sound on it.
+
+- [`10_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/10_synth.py): a mouse synth, pitch across and filter cutoff up. See the [Sound tutorial](tutorials/sound.qmd).
+- [`11_audio_reactive.py`](https://github.com/slegroux/kiln/blob/main/examples/11_audio_reactive.py): a spectrum, waveform and level drawn live from a synth. See [Audio-reactive visuals](tutorials/audio-reactive.qmd).
+- [`13_sfx.py`](https://github.com/slegroux/kiln/blob/main/examples/13_sfx.py): bouncing balls pluck a melody and everything they touch goes bling. See [Plucks and sound effects](tutorials/sfx.qmd).
+- [`14_drums.py`](https://github.com/slegroux/kiln/blob/main/examples/14_drums.py): a 16-step drum machine at 122 BPM that lights the picture. See [Drums](tutorials/drums.qmd).
+- [`18_sequencer.py`](https://github.com/slegroux/kiln/blob/main/examples/18_sequencer.py): a step sequencer whose picture pulses exactly with the beat. See [Sequencer](tutorials/sequencer.qmd).
+- [`19_melodic_techno.py`](https://github.com/slegroux/kiln/blob/main/examples/19_melodic_techno.py): a one-minute melodic techno track with visuals on its beat. See [Making a track](tutorials/melodic-techno.qmd).
+- [`20_gui_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/20_gui_synth.py): a synth you play and shape from a panel, with the sound drawn live. See the [Sound tutorial](tutorials/sound.qmd).

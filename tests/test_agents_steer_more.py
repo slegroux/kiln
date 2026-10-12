@@ -405,3 +405,21 @@ def test_fov_is_keyword_only():
         pop.sense(2.0, 1.0)
     with pytest.raises(TypeError):
         agents.Senses(pop, 2.0, 1.0)
+
+
+def test_separate_mask_holds_inside_a_view_cone():
+    """``separate(mask=)`` keeps only masked pairs with fov senses too (a merge regression)."""
+    rng = np.random.default_rng(11)
+    n, radius, fov = 200, 6.0, np.radians(180)
+    pos = rng.uniform(0, 40, (n, 2))
+    vel = rng.normal(0, 1, (n, 2))
+    pop = agents.Population(n, pos=pos, vel=vel)
+    mask = rng.random(n) < 0.4
+    pop.sense(radius, fov=fov)
+    masked = agents.separate(pop, radius, mask)
+    assert masked[mask].any() and not masked[~mask].any()
+    alone = agents.Population(int(mask.sum()), pos=pos[mask], vel=vel[mask])
+    alone.sense(radius, fov=fov)
+    np.testing.assert_allclose(masked[mask], agents.separate(alone, radius), atol=1e-12)
+    pop.sense(radius, fov=fov)
+    assert not np.allclose(agents.separate(pop, radius)[mask], masked[mask])

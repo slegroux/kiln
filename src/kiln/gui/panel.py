@@ -1,9 +1,10 @@
 """Gui: a control panel that Kiln draws on top of the sketch and feeds with input first."""
 
 import json
+import numbers
 import os
 import warnings
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from kiln.color import Color
 from kiln.events import Key, MouseButton
 from kiln.graphics import draw_circle, draw_rectangle, fill, no_fill, set_color, set_line_width
 from kiln.gui import theme
-from kiln.gui.parameter import Parameter, choice_kind
+from kiln.gui.parameter import GridParameter, Parameter, choice_kind
 from kiln.gui.widgets import (
     Button,
     ColorPicker,
@@ -20,12 +21,17 @@ from kiln.gui.widgets import (
     Folder,
     Fonts,
     Graph,
+    Keyboard,
     Knobs,
     Label,
     Meter,
+    Pads,
     RangeSlider,
+    Scope,
     Segmented,
     Slider,
+    Spectrum,
+    StepGrid,
     TextField,
     Toggle,
     Widget,
@@ -33,6 +39,7 @@ from kiln.gui.widgets import (
     chevron,
     ease,
     lerp,
+    note_number,
     rounded,
 )
 
@@ -462,6 +469,67 @@ class Gui:
         self._add(Knobs(params, tip))
         return params
 
+    def steps(
+        self,
+        name: str,
+        tracks: Iterable[str],
+        steps: int = 16,
+        value: Iterable[Iterable[int]] | None = None,
+        *,
+        tip: str | None = None,
+    ) -> GridParameter:
+        """Adds a step grid and returns its Parameter.
+
+        A row per track with its name on the left and a cell per step: off, a hit or an
+        accent. Click a cell to toggle it between off and hit (an accent goes off),
+        Shift-click to make it an accent, and drag to paint the value the press set over
+        the cells you cross, along a row or across rows. A double-click on a track's name
+        clears its row. A bar line marks every four steps.
+
+        The Parameter holds a tuple of rows, each a tuple of ``steps`` ints: 0 off, 1 hit,
+        2 accent. It has ``tracks``, ``pattern(track)`` and ``set_pattern(track, text)``
+        for the sequencer's string form (``x`` hit, ``X`` accent, ``.`` rest, one character
+        a step), and a ``playhead`` that lights a column: set it each frame from your
+        sequencer (``grid.playhead = step``), or None for none.
+
+        Args:
+            name: The name of the Parameter (the grid shows only its tracks).
+            tracks: The row names, top to bottom, each different.
+            steps: Cells per row.
+            value: The starting rows (all off when None), also what ``reset`` restores.
+            tip: A tooltip for the grid, shown after about 0.6 s of hover.
+
+        Returns:
+            The Parameter the grid edits.
+
+        Raises:
+            ValueError: No tracks, repeated track names, ``steps`` below 1 or too many to
+                fit the panel (a cell under 1 pt wide), ``value`` of
+                the wrong shape or with a cell that is not 0, 1 or 2, or a name already
+                used at this path in the panel.
+            TypeError: ``tracks`` holds something that is not a string, or ``steps`` is
+                not an int.
+        """
+        tracks = tuple(tracks)
+        if not tracks or not all(isinstance(t, str) for t in tracks):
+            raise TypeError(f"steps {name!r}: tracks are one or more strings, got {tracks!r}")
+        if len(set(tracks)) != len(tracks):
+            raise ValueError(f"steps {name!r}: track names must be different, got {tracks!r}")
+        if not isinstance(steps, numbers.Integral) or isinstance(steps, bool):
+            raise TypeError(f"steps {name!r}: steps must be an int, got {steps!r}")
+        steps = int(steps)
+        if steps < 1:
+            raise ValueError(f"steps {name!r}: steps must be at least 1, got {steps}")
+        # A cell is the row's width over the steps, less 2 pt of gap: keep it positive.
+        if (self.width - 2 * theme.PAD - theme.STEPS_LABEL_W - theme.GRAPH_INSET) / steps < 3:
+            raise ValueError(
+                f"steps {name!r}: {steps} steps do not fit a panel {self.width:g} wide, "
+                "use fewer steps or a wider Gui"
+            )
+        param = GridParameter(name, tracks, steps, value)
+        self._add(StepGrid(param, tip))
+        return param
+
     def choice(
         self, name: str, options: Iterable[str], value: str | None = None, *, tip: str | None = None
     ) -> Parameter:
@@ -619,6 +687,187 @@ class Gui:
         if not callable(fn):
             raise TypeError(f"meter {name!r}: fn must be callable, got {fn!r}")
         self._add(Meter(name, fn, tip))
+
+    def spectrum(
+        self,
+        name: str,
+        fn: Callable[[], Sequence[float]],
+        *,
+        bands: int | None = None,
+        log: bool = True,
+        tip: str | None = None,
+    ) -> None:
+        """Adds a spectrum: one bar per band of ``fn()``, with peak caps that hold, then fall.
+
+        The panel calls ``fn()`` once per frame it draws. It returns
+        magnitudes in [0, 1], one per frequency band from low to high (a list
+        or a numpy array); a value outside is clamped and NaN or infinity reads
+        as 0. With sound, pass ``lambda: kiln.sound.get_spectrum(64)``.
+
+        The bars are as many as ``bands``, or as many as ``fn()`` returns when
+        it is None. When that equals the array's length the bands are drawn as
+        given, whatever ``log`` says: ``kiln.sound.get_spectrum(64)`` is already
+        log-banded, so it plugs in as is. A longer input is reduced to fewer
+        bars, each showing the largest value of its group of input bands. With
+        ``log=True`` the groups grow on a log scale, as audio spectra are read
+        (the right choice for a linear FFT of 512 bins into 64 bars);
+        ``log=False`` makes every group the same size. The caps stay
+        ``theme.SPECTRUM_HOLD`` seconds, then fall at ``theme.SPECTRUM_FALL``
+        per second, timed by the frame clock. The bars are one
+        ``draw_rectangles`` call and the caps another. Read-only: a click on it
+        never reaches the App.
+
+        Args:
+            name: The name shown on the row.
+            fn: Called with no arguments, returns magnitudes in [0, 1].
+            bands: How many bars to draw, or None for one per value of ``fn()``.
+            log: How a longer input is reduced to fewer bars: True groups it on a log scale,
+                False in even groups. Not used when the bar count equals the input length.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            TypeError: ``fn`` is not callable, or ``bands`` is not an int.
+            ValueError: ``bands`` is less than 1.
+        """
+        if not callable(fn):
+            raise TypeError(f"spectrum {name!r}: fn must be callable, got {fn!r}")
+        if bands is not None:
+            if isinstance(bands, bool) or not isinstance(bands, numbers.Integral):
+                raise TypeError(f"spectrum {name!r}: bands must be an int, got {bands!r}")
+            if bands < 1:
+                raise ValueError(f"spectrum {name!r}: bands must be at least 1, got {bands}")
+            bands = int(bands)
+        self._add(Spectrum(name, fn, bands, bool(log), tip))
+
+    def scope(
+        self, name: str, fn: Callable[[], Sequence[float]], *, tip: str | None = None
+    ) -> None:
+        """Adds a scope: the waveform of ``fn()`` as one line across the row.
+
+        The panel calls ``fn()`` once per frame it draws. It returns samples in
+        [-1, 1] (a list or a numpy array); a value outside is clamped and NaN or
+        infinity reads as 0. The first sample is at the left and the last at the
+        right, over a faint centre line, and an empty array draws the centre
+        line alone. The wave is one ``draw_lines`` call however many samples it
+        has. Read-only: a click on it never reaches the App.
+
+        Args:
+            name: The name shown on the row.
+            fn: Called with no arguments, returns samples in [-1, 1].
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            TypeError: ``fn`` is not callable.
+        """
+        if not callable(fn):
+            raise TypeError(f"scope {name!r}: fn must be callable, got {fn!r}")
+        self._add(Scope(name, fn, tip))
+
+    def keyboard(
+        self,
+        name: str,
+        low: str | int = "C3",
+        octaves: int = 2,
+        *,
+        on_note: Callable[[int, float], None] | None = None,
+        on_release: Callable[[int], None] | None = None,
+        tip: str | None = None,
+    ) -> None:
+        """Adds a piano strip: white and black keys, lit while held.
+
+        Notes are MIDI numbers, and note names follow the convention C4 = 60
+        (so ``"A4"`` is 69). A press calls ``on_note(note, velocity)``, the
+        velocity in (0, 1] from where the press landed on the key (lower is
+        louder, as on a real key); letting go calls ``on_release(note)``.
+        Dragging across keys releases the old note and plays the new one. A
+        release off the strip still releases, and hiding the panel, removing it
+        or the window losing focus releases every held note, so nothing hangs.
+
+        Clicking the strip focuses it (an accent ring shows). While focused, the
+        computer keyboard plays: A W S E D F T G Y H U J K are the keys from the
+        C at or below ``low`` up to the next, and Z and X move that octave down
+        and up. Esc, Tab or a click elsewhere ends the focus; no other key
+        reaches the App meanwhile except the ones the strip does not use.
+
+        It holds no Parameter, so presets skip it, and a press on it never reaches
+        the App. With ``kiln.sound``, turn the number into Hz for a synth,
+        ``440 * 2 ** ((note - 69) / 12)``: ``synth.note_on(kiln.sound.note_to_freq(note),
+        velocity)`` does it.
+
+        Args:
+            name: Names the row (it is not drawn).
+            low: The lowest key: a note name (``"C3"``, ``"F#2"``, ``"Bb1"``) or a
+                MIDI number.
+            octaves: How many octaves of keys, at least 1.
+            on_note: Called with ``(note, velocity)`` as a key goes down.
+            on_release: Called with ``(note)`` as it comes up.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            ValueError: ``low`` is not a note, ``octaves`` is less than 1, or the
+                strip goes past MIDI note 127.
+            TypeError: A callback is not callable.
+        """
+        first = note_number(low)
+        if isinstance(octaves, bool) or not isinstance(octaves, numbers.Integral) or octaves < 1:
+            raise ValueError(f"keyboard {name!r}: octaves must be a whole number of at least 1")
+        octaves = int(octaves)
+        if first + 12 * octaves > 128:
+            raise ValueError(f"keyboard {name!r}: {octaves} octaves from {low!r} pass note 127")
+        self._check_callbacks("keyboard", name, on_note, on_release)
+        self._add(Keyboard(name, first, octaves, on_note, on_release, tip))
+
+    def pads(
+        self,
+        name: str,
+        rows: int = 4,
+        cols: int = 4,
+        *,
+        base: int = 36,
+        on_note: Callable[[int, float], None] | None = None,
+        on_release: Callable[[int], None] | None = None,
+        tip: str | None = None,
+    ) -> None:
+        """Adds a grid of square pads, lit while held.
+
+        Pad ``i``, counted row by row from the top left, plays ``base + i``: a
+        press calls ``on_note(base + i, velocity)``, the velocity in (0, 1] from
+        how far down the pad it landed (lower is louder), and letting go, anywhere,
+        calls ``on_release(base + i)``. Hiding the panel or the window losing focus
+        releases a held pad. Pads map naturally to drums: with ``kiln.sound``,
+        ``drum.hit(velocity)``. They hold no Parameter, and a press on them never
+        reaches the App.
+
+        Args:
+            name: Names the row (it is not drawn).
+            rows: Pad rows, at least 1.
+            cols: Pad columns, at least 1.
+            base: The note of the top-left pad (36 is C2, a kick drum's usual note).
+            on_note: Called with ``(note, velocity)``.
+            on_release: Called with ``(note)``.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            ValueError: ``rows`` or ``cols`` is less than 1, or the grid goes past
+                MIDI note 127 from ``base``.
+            TypeError: A callback is not callable.
+        """
+        for label, count in (("rows", rows), ("cols", cols)):
+            if isinstance(count, bool) or not isinstance(count, numbers.Integral) or count < 1:
+                raise ValueError(f"pads {name!r}: {label} must be a whole number of at least 1")
+        rows, cols = int(rows), int(cols)
+        first = note_number(base)
+        if first + rows * cols > 128:
+            raise ValueError(f"pads {name!r}: {rows * cols} pads from note {base} pass note 127")
+        self._check_callbacks("pads", name, on_note, on_release)
+        width = self.width - 2 * theme.PAD
+        self._add(Pads(name, rows, cols, first, on_note, on_release, width, tip))
+
+    @staticmethod
+    def _check_callbacks(kind: str, name: str, *callbacks) -> None:
+        for fn in callbacks:
+            if fn is not None and not callable(fn):
+                raise TypeError(f"{kind} {name!r}: a callback must be callable, got {fn!r}")
 
     def save(self, path: str | Path) -> None:
         """Writes every control's value to a JSON file, keyed by path.

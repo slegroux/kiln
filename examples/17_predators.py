@@ -121,17 +121,23 @@ def school(pop, idx):
 # every agent to the branch that is its own.
 BRAIN = agents.Selector(
     agents.Sequence(
-        agents.is_kind("predator"),
+        agents.is_kind("predator", name="is ember"),
         agents.Selector(
-            agents.Sequence(is_hungry, prey_in_sight, hunt),  # a seen minnow first
-            agents.Sequence(goal_is_fresh, go_to_goal),  # then what the outside asked
+            agents.Sequence(is_hungry, prey_in_sight, hunt, name="chase"),  # a seen minnow first
+            agents.Sequence(goal_is_fresh, go_to_goal, name="answer the call"),  # then the outside
             prowl,  # else stalk around
+            name="hunt or prowl",
         ),
+        name="embers",
     ),
     agents.Sequence(
-        agents.is_kind("prey"),
-        agents.Selector(agents.Sequence(predator_near, flee), school),
+        agents.is_kind("prey", name="is minnow"),
+        agents.Selector(
+            agents.Sequence(predator_near, flee, name="bolt"), school, name="bolt or school"
+        ),
+        name="minnows",
     ),
+    name="by kind",
 )
 
 

@@ -34,6 +34,12 @@ Sisyphe = "https://slegroux.github.io/sisyphe/"
 Source = "https://github.com/slegroux/kiln"
 Issues = "https://github.com/slegroux/kiln/issues"
 
+[project.optional-dependencies]
+sound = [
+    "numba>=0.68,<1",
+    "sounddevice>=0.5,<1",
+]
+
 [dependency-groups]
 dev = [
     # docs/_render.py, which the docs tests import, needs these two (not the rest of docs).
@@ -41,13 +47,15 @@ dev = [
     "ipython>=9.17.1",
     "py-trees>=2.6.0",
     "pytest",
+    "pytest-timeout>=2.4.0",
     "ruff",
 ]
 docs = [
     "imageio-ffmpeg>=0.6.0",
     "ipython>=9.17.1",
     "jupyter>=1.1.1",
-    "quartodoc>=0.11.1",
+    "quartodoc>=0.11.1,<0.12",
+    "soundfile>=0.13",
 ]
 
 [build-system]
@@ -87,9 +95,15 @@ select = ["E", "F", "W", "I", "N", "UP", "B"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A hung test once leaked to 80 GB over 5 hours and filled the disk with swap. The thread
+# method dumps every stack and exits the process, so even a test stuck in C code dies.
+# Raise it for one test with @pytest.mark.timeout(N).
+timeout = 300
+timeout_method = "thread"
 markers = [
     "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\"",
     "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
     "sim: long seeded simulation runs (10k-20k steps); skipped unless asked for: uv run pytest -m sim",
+    "audio: needs an audio output device; CI deselects with -m 'not audio'",
 ]

@@ -2,20 +2,32 @@
 # zengl and a glfw window, which needs an OpenGL 4.1 context (macOS, with a
 # display), and GitHub's ubuntu runners have neither. Those test files are
 # marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest:
-# lint, the GL-free tests (`-m "not gpu"`), the API-map check and the build.
+# lint, the fast GL-free tests (`-m "not gpu and not audio and not slow"`), the API-map
+# check and the build. Tests marked `slow` (whole-track renders, large randomized
+# checks) run locally before merges, not here.
 # `import kiln` does not open a window or touch OpenGL, so no display is needed.
+# Sound tests that need an audio device are marked `audio` and run locally too; the
+# offline sound tests (the "sound" extra, no device, no libportaudio) run here.
 name: CI
 
+# Runs on pushes to main and on pull requests (not on every feature-branch push), and a
+# newer run on the same branch cancels the older one.
 on:
   push:
+    branches: [main]
   pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
     runs-on: ubuntu-latest
     env:
       # Pin every uv command to 3.11; without it each `uv run` re-syncs to
-      # .python-version (3.13) and the tests never run on the oldest Python.
+      # .python-version (3.13), drops the sound extra, and the tests never run on
+      # the oldest Python.
       UV_PYTHON: "3.11"
     steps:
       - uses: actions/checkout@v4
@@ -23,11 +35,11 @@ jobs:
       - name: Python 3.11
         run: uv python install 3.11
       - name: Install (fails if uv.lock is out of date with pyproject.toml)
-        run: uv sync --locked
+        run: uv sync --locked --extra sound
       - name: Lint
         run: uv run --no-sync ruff check src tests
-      - name: Tests (GL tests are marked gpu and run locally only)
-        run: uv run --no-sync pytest -q -m "not gpu"
+      - name: Tests (gpu, audio and slow tests run locally only)
+        run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
       - name: API map
         run: uv run --no-sync python scripts/check_api_map.py
       - name: Python version

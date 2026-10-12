@@ -51,6 +51,14 @@ def _speed(max_speed: ArrayLike) -> np.ndarray:
     return speed
 
 
+def _positive(value: ArrayLike, what: str) -> np.ndarray:
+    """``value`` as floats, a scalar or an (n,) array, every entry above 0 or ValueError."""
+    out = np.asarray(value, np.float64)
+    if out.ndim > 1 or not (out > 0).all():  # also rejects nan
+        raise ValueError(f"{what} must be above 0, got {value!r}")
+    return out
+
+
 def _towards(offset: np.ndarray, speed: ArrayLike) -> np.ndarray:
     """Velocities of length ``speed`` along each row of ``offset``; zero where it is."""
     length = np.sqrt(np.einsum("ij,ij->i", offset, offset))[:, None]
@@ -78,7 +86,7 @@ def seek(pop: Population, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray
 
 
 def arrive(
-    pop: Population, target: ArrayLike, max_speed: ArrayLike, slow_radius: float
+    pop: Population, target: ArrayLike, max_speed: ArrayLike, slow_radius: ArrayLike
 ) -> np.ndarray:
     """Steers each agent toward a target, slowing down to stop on it.
 
@@ -89,17 +97,22 @@ def arrive(
         pop: The population.
         target: One point for all agents, shape (dim,), or one per agent, (n, dim).
         max_speed: The desired speed far from the target, world units per second.
-        slow_radius: The distance at which agents start slowing down, world units,
-            above 0.
+        slow_radius: The distance at which agents start slowing down, world units, above
+            0: one, or (n,).
 
     Returns:
         (n, dim) forces in world units per second squared.
 
     Raises:
-        ValueError: If a ``max_speed`` is negative or ``slow_radius`` is not above 0.
+        ValueError: If a ``max_speed`` is negative, a ``slow_radius`` is not above 0, or
+            ``slow_radius`` is an array whose length is not ``len(pop)``.
     """
-    if not slow_radius > 0:
-        raise ValueError(f"slow_radius must be above 0, got {slow_radius!r}")
+    slow_radius = _positive(slow_radius, "slow_radius")
+    if slow_radius.ndim == 1 and slow_radius.shape[0] not in (1, len(pop)):
+        raise ValueError(
+            f"slow_radius must be one value or one per agent, shape (n,) = ({len(pop)},), "
+            f"got shape {slow_radius.shape}"
+        )
     offset = np.asarray(target, np.float64) - pop.pos
     dist = np.sqrt(np.einsum("ij,ij->i", offset, offset))
     speed = _speed(max_speed) * np.minimum(dist / slow_radius, 1.0)
@@ -155,32 +168,57 @@ def wander(pop: Population, strength: float, rng: np.random.Generator) -> np.nda
     return push * strength
 
 
-def separate(pop: Population, radius: float) -> np.ndarray:
+def separate(pop: Population, radius: float, mask: ArrayLike | None = None) -> np.ndarray:
     """Pushes neighbours apart, harder the closer they are.
 
     Each neighbour closer than ``radius`` pushes the agent straight away from it by
     ``radius - distance``: a soft contact, zero at ``radius``, ``radius`` units per second
     squared when they touch. The pushes add up. Agents at the same point don't push.
 
+    With a ``mask``, only the agents it selects take part: a pair pushes only when both
+    of its agents are in the mask, and an agent outside the mask gets no force and gives
+    none. The result is the force the masked agents would get if they were a population
+    of their own. For an agent in the mask it equals the full ``separate`` minus the
+    pushes from neighbours outside the mask; for an agent outside it is zero.
+
     Args:
         pop: The population.
         radius: The personal space, world units.
+        mask: Which agents take part: a boolean array of ``len(pop)``. All of them by
+            default. The neighbour search still covers the whole population, so the cost
+            follows ``len(pop)``, not the number of agents in the mask.
 
     Returns:
         (n, dim) forces in world units per second squared.
+
+    Raises:
+        ValueError: If ``mask`` is not a boolean array of ``len(pop)``.
     """
     n = len(pop)
+    if mask is not None:
+        mask = np.asarray(mask)
+        if mask.dtype != bool or mask.shape != (n,):
+            raise ValueError(
+                f"mask must be a boolean array of {n} agents, "
+                f"got {mask.dtype} of shape {mask.shape}"
+            )
     out = np.zeros((n, pop.pos.shape[1]))
     senses = current(pop, radius)
     if senses is not None and senses._heading is not None:
         # Seeing is one way: each agent is pushed only by the neighbours it sees.
         src, dst, d, _ = neighbours(pop, radius)
+        if mask is not None:
+            both = mask[src] & mask[dst]
+            src, dst, d = src[both], dst[both], d[both]
         scale = (radius - d) / np.where(d > 0, d, np.inf)
         for c in range(out.shape[1]):
             column = np.ascontiguousarray(pop.pos[:, c])
             out[:, c] = np.bincount(src, (column[src] - column[dst]) * scale, n)
         return out
     i, j, d = neighbour_pairs(pop, radius)
+    if mask is not None:
+        both = mask[i] & mask[j]
+        i, j, d = i[both], j[both], d[both]
     scale = (radius - d) / np.where(d > 0, d, np.inf)
     for c in range(out.shape[1]):
         column = np.ascontiguousarray(pop.pos[:, c])  # gathers from a contiguous copy run faster

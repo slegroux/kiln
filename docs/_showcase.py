@@ -84,6 +84,12 @@ PANELS = {
         [("GUI", "gui")],
         "use the controls in",
     ),
+    "p_sound": Panel(
+        "silent until clicked: a `Synth` note (x sets the pitch) and a `Pluck`, with "
+        "`get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]`",
+        [("Sound", "sound"), ("Audio-reactive", "audio-reactive")],
+        "click",
+    ),
 }
 
 RUN = "uv run python examples/showcase.py"

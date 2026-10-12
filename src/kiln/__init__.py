@@ -7,6 +7,8 @@ namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and ``ofBaseApp`` is ``kiln.
 # The package version, read by hatch for the distribution's metadata.
 __version__ = "0.1.0"
 
+from typing import TYPE_CHECKING
+
 from kiln.app import App, run
 from kiln.color import Color
 from kiln.events import (
@@ -271,3 +273,94 @@ __all__ = [
     "vertices",
     "wrap",
 ]
+
+# Sound names are not in __all__ (a star import would load Numba); they resolve through
+# __getattr__ and are listed by __dir__.
+# Sound loads on first use: `import kiln` imports neither Numba nor PortAudio.
+# (The TYPE_CHECKING import is for type checkers and the API reference only.)
+if TYPE_CHECKING:
+    from kiln.sound import (
+        Clap,  # noqa: F401
+        Cowbell,  # noqa: F401
+        Cymbal,  # noqa: F401
+        HiHat,  # noqa: F401
+        Instrument,  # noqa: F401
+        Kick,  # noqa: F401
+        Pluck,  # noqa: F401
+        Rimshot,  # noqa: F401
+        Sequencer,  # noqa: F401
+        Sfx,  # noqa: F401
+        Snare,  # noqa: F401
+        SoundStream,  # noqa: F401
+        Synth,  # noqa: F401
+        Tom,  # noqa: F401
+    )
+    from kiln.sound.analysis import get_level, get_spectrum, get_waveform  # noqa: F401
+    from kiln.sound.effects import (
+        Bitcrush,  # noqa: F401
+        Chorus,  # noqa: F401
+        Delay,  # noqa: F401
+        Drive,  # noqa: F401
+        Effect,  # noqa: F401
+        Flanger,  # noqa: F401
+        Limiter,  # noqa: F401
+        Master,  # noqa: F401
+        Phaser,  # noqa: F401
+        Reverb,  # noqa: F401
+        master,  # noqa: F401
+    )
+    from kiln.sound.stream import get_sound_volume, set_sound_volume  # noqa: F401
+
+_SOUND_NAMES = (
+    "Clap",
+    "Cowbell",
+    "Cymbal",
+    "HiHat",
+    "Instrument",
+    "Kick",
+    "Pluck",
+    "Rimshot",
+    "Sequencer",
+    "Sfx",
+    "Snare",
+    "SoundStream",
+    "Synth",
+    "Tom",
+)
+_EFFECT_NAMES = (
+    "Bitcrush",
+    "Chorus",
+    "Delay",
+    "Drive",
+    "Effect",
+    "Flanger",
+    "Limiter",
+    "Master",
+    "Phaser",
+    "Reverb",
+    "master",
+)
+_FUNCTION_MODULES = {
+    "get_level": "kiln.sound.analysis",
+    "get_spectrum": "kiln.sound.analysis",
+    "get_waveform": "kiln.sound.analysis",
+    "get_sound_volume": "kiln.sound.stream",
+    "set_sound_volume": "kiln.sound.stream",
+}
+
+
+def __getattr__(name: str):
+    if name in _SOUND_NAMES or name in _EFFECT_NAMES or name == "sound":
+        import importlib
+
+        sound = importlib.import_module("kiln.sound")
+        return sound if name == "sound" else getattr(sound, name)
+    if name in _FUNCTION_MODULES:
+        import importlib
+
+        return getattr(importlib.import_module(_FUNCTION_MODULES[name]), name)
+    raise AttributeError(f"module 'kiln' has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_SOUND_NAMES, *_EFFECT_NAMES, *_FUNCTION_MODULES, "sound"})
