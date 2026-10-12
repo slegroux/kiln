@@ -10,8 +10,8 @@ from _render import record, save_frame, sound_page, wait
 sound_page("sfx")
 ```
 
-Two instruments for games and toys. `kiln.Pluck` is a plucked string: every note
-rings like a guitar's and fades on its own. `kiln.Sfx` makes retro game sounds, the
+Two instruments for games and toys. `kiln.Pluck` is a synth pluck, the short, bright
+note of melodic techno and trance: every note snaps and fades on its own. `kiln.Sfx` makes retro game sounds, the
 coins, jumps and lasers of 8-bit games, from about twenty numbers, the way DrPetter's
 sfxr does, and rolls new ones for you from a seed.
 
@@ -19,76 +19,77 @@ You need the sound extra: `pip install "kiln-gl[sound]"`. As on the
 [Sound](sound.qmd) page, the examples are recorded with `with record():` and
 `wait(seconds)`, and each recording is raised to a comfortable listening level.
 
-## Pluck a string
+## Pluck a note
 
-A `Pluck` is played like any instrument, with `note_on(freq)`. The string rings and
+A `Pluck` is played like any instrument, with `note_on(freq)`. The note snaps and
 dies away by itself, so you don't need a `note_off`:
 
 ```{python}
 import kiln
 
 with record():
-    guitar = kiln.Pluck()
+    lead = kiln.Pluck()
     for note in ("E3", "G3", "A3", "B3", "D4", "E4"):
-        guitar.note_on(kiln.sound.note_to_freq(note))
+        lead.note_on(kiln.sound.note_to_freq(note))
         wait(0.25)
-    wait(1.5)
+    wait(1.0)
 ```
 
-It is the Karplus-Strong string, ported from STK's `Plucked`: a loop exactly one
-period long, which the pick fills with a burst of noise and which loses a little of
-its high end each time round. That is why the start is bright and twangy and the
-tail is pure. Each note is tuned to the exact pitch, low or high.
+Under the name is the analog voice of [`Synth`](sound.qmd): two saws a few cents
+apart and a sub-oscillator, through a resonant ladder filter with a touch of drive.
+Each note throws the filter wide open and snaps it shut within a couple of hundred
+milliseconds, which is the "pluck"; the amp envelope has no sustain, so the note
+fades away. The patch is fixed (for another sound, use a `Synth`), and a `Pluck`
+costs one analog voice.
 
-A `Pluck` rings six strings at once, like a guitar, so notes played together make a
-chord. Here is a strum, then a fingerpicked pattern:
+A `Pluck` holds six notes at once, so notes played together make a chord. Here is a
+strum, then an arpeggio:
 
 ```{python}
 import kiln
 
 hz = kiln.sound.note_to_freq
 with record():
-    guitar = kiln.Pluck()
+    lead = kiln.Pluck()
     for note in ("A2", "E3", "A3", "C4", "E4"):      # strum: 30 ms apart
-        guitar.note_on(hz(note))
+        lead.note_on(hz(note))
         wait(0.03)
-    wait(1.2)
+    wait(1.0)
     for note in ("A2", "A3", "E3", "C4", "A3", "C4", "E3", "C4"):
-        guitar.note_on(hz(note))
+        lead.note_on(hz(note))
         wait(0.2)
     wait(1.0)
 ```
 
-## Decay, brightness and the pick
+## Decay and brightness
 
-Three controls shape the string:
+Two controls shape the note:
 
-- `decay`: how long it rings, the time to fall 60 dB (2 seconds by default);
-- `brightness`: 0 is a dull nylon thump, 1 a bright, wiry ring;
-- `pick`: where along the string it is plucked, from 0 (at the bridge: thin) to
-  0.5 (the middle: hollow and soft).
+- `decay`: how long it lasts, the time to fall 40 dB (half a second by default);
+  the filter's snap lengthens with it;
+- `brightness`: 0 is a dull, rounded blip, 1 a bright, biting zap.
 
-The same chord three ways: short and dark, the default, then long and bright with a
-pick near the bridge:
+The same chord three ways: short and dark, the default, then long and bright:
 
 ```{python}
 import kiln
 
 hz = kiln.sound.note_to_freq
 with record():
-    guitar = kiln.Pluck()
-    for decay, brightness, pick in ((0.4, 0.0, 0.3), (2.0, 0.5, 0.13), (4.0, 1.0, 0.04)):
-        guitar.decay, guitar.brightness, guitar.pick = decay, brightness, pick
+    lead = kiln.Pluck()
+    for decay, brightness in ((0.2, 0.0), (0.5, 0.5), (1.5, 1.0)):
+        lead.decay, lead.brightness = decay, brightness
         for note in ("D3", "A3", "D4", "F#4"):
-            guitar.note_on(hz(note))
+            lead.note_on(hz(note))
             wait(0.04)
         wait(1.1)
-        guitar.note_off()
+        lead.note_off()
         wait(0.1)
 ```
 
-`note_off()` damps the strings, like a palm laid on them: they fall silent in about
-80 ms. Pluck and damp quickly and you get a muted, chugging riff.
+`note_off()` damps the notes in about 80 ms. Pluck and damp quickly and you get a
+muted, chugging riff. Put a ping-pong `Delay` and a `Reverb` in `lead.fx`, as in the
+[Effects](effects.qmd) page, and it sits in a track.
 
 ## Sound effects
 
@@ -211,12 +212,12 @@ import kiln
 
 class Toy(kiln.App):
     def setup(self):
-        self.guitar = kiln.Pluck()
+        self.lead = kiln.Pluck()
         self.coin = kiln.Sfx()
 
     def mouse_pressed(self, x, y, button):
         midi = 40 + int(36 * x / kiln.get_width())   # E2 .. E5
-        self.guitar.note_on(kiln.sound.note_to_freq(midi))
+        self.lead.note_on(kiln.sound.note_to_freq(midi))
         if y < kiln.get_height() / 2:
             self.coin.play("coin", seed=7)
 
@@ -228,9 +229,6 @@ the window its own `"random"` seed.
 
 ## Where they come from
 
-`kiln.Pluck` is ported from the Synthesis ToolKit's `Plucked` (Perry Cook and Gary
-Scavone), with the pick position of Jaffe and Smith's "Extensions of the
-Karplus-Strong plucked-string algorithm" (*Computer Music Journal*, 1983).
+`kiln.Pluck` is the analog voice of `kiln.Synth`, with a pluck patch.
 `kiln.Sfx` ports the sound model and the preset generators of sfxr by Tomas
-Pettersson (DrPetter, 2007, MIT licence). `kiln.sound.dsp.delay` and
-`kiln.sound.dsp.sfxr` have the details.
+Pettersson (DrPetter, 2007, MIT licence). `kiln.sound.dsp.sfxr` has the details.

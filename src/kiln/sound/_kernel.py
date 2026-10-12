@@ -34,7 +34,7 @@ in parallel never collide:
     |------------|-------|--------|------------------------------------------------------|
     | saw        | 0     | item 1 | retired by item 3; the value stays reserved          |
     | analog     | 1     | item 3 | the classic analog voice (``Synth``), below          |
-    | pluck      | 2     | item 5 | Karplus-Strong (``Pluck``): ``dsp.delay``, below     |
+    | (free)     | 2     | item 18| was ``Pluck``'s kind; ``Pluck`` is now an analog patch |
     | sfx        | 3     | item 5 | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
     | drums      | 4..11 | item 12| kick, snare, clap, hihat, tom, rimshot, cowbell,     |
     |            |       |        | cymbal: one-shots from ``dsp.drums``, below          |
@@ -105,17 +105,14 @@ cheaper path than the analog voice (the stream rate; only the square-wave banks 
 faster, at four times it), and the budget counts each drum voice at its measured share of an analog
 voice (``drums.COST``, 0.05 to 0.5), so a whole kit costs about 1.4 voices.
 
-The pluck and sfx kinds
------------------------
+The sfx kind
+------------
 
-Both keep ``dsp.drums``' state header (fade, level, gain, volume), so the budget fades
-and weighs them as it does drums, and each has a delay line in its voice's row of
-voice memory (``_memory``): the string's loop, the sfx comb.
+It keeps ``dsp.drums``' state header (fade, level, gain, volume), so the budget fades
+and weighs it as it does drums, and has a delay line in its voice's row of voice
+memory (``_memory``): the phaser comb. ``Pluck`` has no kind of its own: it is the
+analog kind with a fixed patch (see ``instrument.Pluck``), costing an analog voice.
 
-- **Pluck** (``dsp.delay.pluck_start``, ``pluck_render``; STK's Plucked): a held note,
-  released by ``note_off``, which damps the string. Its controls at ``P_CTRL + K_*``
-  are read at the pluck. With ``polyphony=1`` a new note re-plucks (no legato): the
-  old one is released and damps. The budget counts it at ``delay.PLUCK_COST``.
 - **Sfx** (``dsp.sfxr``): a one-shot like a drum (gate 0, never waits, its own
   ``polyphony`` hits at once, no choke group), reading its parameters at
   ``P_CTRL + SFX_*`` once, at the hit; ``Sfx`` writes them through the event queue,
@@ -264,13 +261,9 @@ from kiln.sound._shared import (
     H_STEALS,
     H_T0,
     H_TLAST,
-    K_BRIGHTNESS,
-    K_DECAY,
-    K_PICK,
     KIND_ANALOG,
     KIND_CYMBAL,
     KIND_KICK,
-    KIND_PLUCK,
     KIND_SFX,
     LAYOUT_ID,
     LIM_MEM_OFF,
@@ -314,7 +307,7 @@ from kiln.sound._shared import (
     WORK_L,
     WORK_R,
 )
-from kiln.sound.dsp import delay, drums, env, lfo, osc, sfxr
+from kiln.sound.dsp import drums, env, lfo, osc, sfxr
 from kiln.sound.dsp import filter as flt
 
 # Events applied per buffer at most, from the queue and from the schedule: a burst beyond
@@ -409,7 +402,6 @@ ADMIT_SLACK = 8
 SILENT = 10.0 ** (-90.0 / 20.0)
 CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
 assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
-assert V_STATE + delay.PLUCK_SLOTS <= VOICE_W, (V_STATE, delay.PLUCK_SLOTS, VOICE_W)
 assert V_STATE + sfxr.SLOTS <= VOICE_W, (V_STATE, sfxr.SLOTS, VOICE_W)
 assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
@@ -588,8 +580,10 @@ def _render_analog(block, v, n, sr, k_glide):
         logf += k_port * (t_logf - logf)
 
         amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c)
-        if gate == 0.0 and amp * vel * vol * VOICE_GAIN < SILENT:
-            stopped = True  # released to inaudible: the rest adds nothing
+        if amp * vel * vol * VOICE_GAIN < SILENT and (
+            gate == 0.0 or (sus == 0.0 and block[s + S_AMP + 1] == env.SUSTAIN)
+        ):
+            stopped = True  # released (or decayed with no sustain) to inaudible: it adds nothing
             break
         fade_gain = 1.0
         if fade != 0.0:
@@ -723,7 +717,7 @@ def _one_shot(kind):
 @njit(**_JIT)
 def _has_header(kind):
     """Kinds whose state starts with ``dsp.drums``' header (fade, level, gain, volume)."""
-    return _is_drum(kind) or kind == KIND_PLUCK or kind == KIND_SFX
+    return _is_drum(kind) or kind == KIND_SFX
 
 
 @njit(**_JIT)
@@ -764,22 +758,6 @@ def _start(block, v, p):
         _start_analog(block, v, p)
     elif _is_drum(kind):
         _start_drum(block, v, p)
-    elif kind == KIND_PLUCK:
-        c = p + P_CTRL
-        delay.pluck_start(
-            block,
-            v + V_STATE,
-            _memory(v),
-            VOICE_MEM_LEN,
-            block[H_SR],
-            block[H_FRAMES] * 977.0 + v + block[H_NOTES_ON] * 7919.0,
-            block[v + V_FREQ],
-            block[v + V_VELOCITY],
-            block[c + K_DECAY],
-            block[c + K_BRIGHTNESS],
-            block[c + K_PICK],
-            block[p + P_VOLUME],
-        )
     elif kind == KIND_SFX:
         sfxr.start(
             block,
@@ -825,8 +803,6 @@ def _cost(kind):
     """What a voice of ``kind`` costs against the budget, in analog voices."""
     if _is_drum(kind):
         return drums.COST[kind - KIND_KICK]
-    if kind == KIND_PLUCK:
-        return delay.PLUCK_COST
     if kind == KIND_SFX:
         return sfxr.COST
     return 1.0
@@ -1551,21 +1527,6 @@ def mix(block, out, inp, frames, now, dac):
                     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
                     level = drums.render(
                         block, v + V_STATE, SCRATCH_OFF, n, block[p + P_VOLUME], k_glide
-                    )
-                    if level < SILENT:
-                        block[v + V_ACTIVE] = 0.0
-                elif kind == KIND_PLUCK:
-                    p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
-                    level = delay.pluck_render(
-                        block,
-                        v + V_STATE,
-                        _memory(v),
-                        VOICE_MEM_LEN,
-                        SCRATCH_OFF,
-                        n,
-                        block[v + V_GATE],
-                        block[p + P_VOLUME],
-                        k_glide,
                     )
                     if level < SILENT:
                         block[v + V_ACTIVE] = 0.0

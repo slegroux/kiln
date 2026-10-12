@@ -1,8 +1,8 @@
 """A little arcade toy: bouncing balls pluck a melody, and everything they touch goes bling.
 
 Each glowing ball bounces on a string stretched across the floor and plucks it
-(``kiln.Pluck``) at its own note of A minor pentatonic. The balls fall from heights
-picked so their bounces keep time, two to six eighth notes at 110 BPM, so together
+with a synth pluck (``kiln.Pluck``) at its own note of A minor pentatonic. The balls
+fall from heights picked so their bounces keep time, two to six eighth notes at 110 BPM, so together
 they play a looping, shifting melody, like a music box. The string shakes where it
 was plucked, in the ball's colour.
 
@@ -84,10 +84,10 @@ class Ball:
 class SfxExample(kiln.App):
     def setup(self):
         kiln.set_frame_rate(60)
-        self.guitar = kiln.Pluck()
-        self.guitar.decay = 3.0
-        self.guitar.brightness = 0.55
-        self.guitar.volume = 0.6
+        self.lead = kiln.Pluck()
+        self.lead.decay = 0.7
+        self.lead.brightness = 0.6
+        self.lead.volume = 0.8
         self.sounds = {}
         for name, (_, _, volume) in SOUNDS.items():
             sfx = kiln.Sfx()
@@ -153,7 +153,7 @@ class SfxExample(kiln.App):
         self.flash *= math.exp(-dt / 0.3)
 
     def pluck(self, ball: Ball) -> None:
-        self.guitar.note_on(ball.freq, 0.75 + 0.25 * min(ball.vy / -ball.v0, 1.0) ** 2)
+        self.lead.note_on(ball.freq, 0.75 + 0.25 * min(ball.vy / -ball.v0, 1.0) ** 2)
         self.plucks += 1
         ball.glow = 1.0
         self.waves.append([ball.x, 0.0, ball.hue, ball.radius / 26])

@@ -481,7 +481,7 @@ behaviour differences below.
 | STK `Instrmnt::noteOn` | `kiln.Instrument.note_on` | `note_on(freq, velocity=1.0)`. |
 | STK `Instrmnt::noteOff` | `kiln.Instrument.note_off` | `note_off(freq=None, velocity=0.0)`. |
 | STK `Instrmnt::controlChange` | `kiln.Instrument.control_change` | Controls have names, not MIDI numbers, and are attributes too. |
-| STK `Plucked` | `kiln.Pluck` | Ported from STK's Plucked (Karplus-Strong), with `decay`, `brightness` and `pick` controls, tuned exactly; polyphonic (6 strings by default). |
+| STK `Plucked` | `kiln.Pluck` | A synth pluck on the analog voice (two detuned saws, a sub, a ladder filter with a fast envelope snap), with `decay` and `brightness` controls; polyphonic (6 notes by default) and an analog voice each. Not a string model, so no `pick`. |
 
 ### GUI
 

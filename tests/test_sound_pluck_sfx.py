@@ -1,4 +1,4 @@
-"""Pluck and Sfx: item 5's gates, measured offline."""
+"""Pluck (a synth pluck on the analog voice) and Sfx: measured offline."""
 
 import sys
 import time
@@ -9,7 +9,7 @@ import pytest
 import kiln
 from kiln.sound import _shared
 from kiln.sound._shared import V_ACTIVE, V_GATE, V_GEN, VOICE_W
-from kiln.sound.dsp import delay, sfxr
+from kiln.sound.dsp import sfxr
 from kiln.sound.offline import render
 
 SR = 48000
@@ -63,56 +63,84 @@ def fundamental(x: np.ndarray, expected: float) -> float:
 # --- Pluck --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("freq", [82.41, 110.0, 196.0, 440.0, 1000.0])
-@pytest.mark.parametrize("decay", [0.5, 1.5])
-def test_pluck_reaches_minus_60_db_within_its_decay(freq, decay):
-    guitar = kiln.Pluck()
-    guitar.decay = decay
-    x = played(lambda: guitar.note_on(freq), decay * 1.3 + 0.1)
-    got = t60(x)
-    report(f"pluck {freq} Hz, decay {decay} s: -60 dB at (s)", round(got, 3))
-    assert abs(got / decay - 1) <= 0.10
-    guitar.note_off()
+def centroid(x: np.ndarray) -> float:
+    """The spectral centroid, Hz, of ``x`` (Hann window)."""
+    spec = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    return float((spec * np.fft.rfftfreq(len(x), 1 / SR)).sum() / spec.sum())
 
 
-@pytest.mark.parametrize("brightness", [0.0, 1.0])
-@pytest.mark.parametrize("pick", [0.0, 0.5])
-def test_pluck_decay_holds_at_any_brightness_and_pick(brightness, pick):
-    guitar = kiln.Pluck()
-    guitar.decay = 1.0
-    guitar.brightness = brightness
-    guitar.pick = pick
-    got = t60(played(lambda: guitar.note_on(220.0), 1.4))
-    report(f"pluck brightness {brightness}, pick {pick}: -60 dB at (s)", round(got, 3))
-    assert abs(got - 1.0) <= 0.10
-    guitar.note_off()
+def t40(x: np.ndarray) -> float:
+    """Seconds from the start until the level is 40 dB below its peak (10 ms windows)."""
+    times, db = envelope_db(x)
+    peak = np.argmax(db)
+    below = np.flatnonzero(db[peak:] < db[peak] - 40.0)
+    return float(times[peak + below[0]]) if len(below) else float("inf")
 
 
-def test_pluck_pitch_is_within_1_percent_from_82_hz_to_1_khz_and_above():
-    guitar = kiln.Pluck()
-    guitar.decay = 4.0
+@pytest.mark.parametrize("freq", [110.0, 220.0, 440.0])
+@pytest.mark.parametrize("decay", [0.25, 0.5, 1.5])
+def test_pluck_falls_40_db_within_its_decay(freq, decay):
+    lead = kiln.Pluck()
+    lead.decay = decay
+    x = played(lambda: lead.note_on(freq), decay * 1.5 + 0.1)
+    got = t40(x)
+    report(f"pluck {freq} Hz, decay {decay} s: -40 dB at (s)", round(got, 3))
+    assert abs(got / decay - 1) <= 0.15
+
+
+def test_the_filter_snap_drops_the_centroid_2x_in_the_first_100_ms():
+    lead = kiln.Pluck()
+    lead.decay = 1.0
+    ratios = {}
+    for freq in (110.0, 220.0, 440.0):
+        x = played(lambda f=freq: lead.note_on(f), 0.2)
+        ratios[freq] = centroid(x[: int(0.03 * SR)]) / centroid(x[int(0.07 * SR) : int(0.1 * SR)])
+        render(1.5)
+    report("pluck centroid, 0-30 ms over 70-100 ms", {f: round(r, 2) for f, r in ratios.items()})
+    assert min(ratios.values()) >= 2.0
+
+
+def test_brightness_0_and_1_differ_in_centroid_by_2x():
+    lead = kiln.Pluck()
+    centroids = {}
+    for brightness in (0.0, 1.0):
+        lead.brightness = brightness
+        x = played(lambda: lead.note_on(220.0), 0.1)
+        centroids[brightness] = centroid(x)
+        render(1.0)
+    report("pluck centroid by brightness, Hz", {b: round(c) for b, c in centroids.items()})
+    assert centroids[1.0] >= 2.0 * centroids[0.0]
+
+
+def test_pluck_pitch_is_within_1_percent_from_82_hz_to_2_khz():
+    lead = kiln.Pluck()
+    lead.decay = 2.0
     errors = {}
-    for freq in (82.41, 110.0, 146.83, 196.0, 246.94, 329.63, 440.0, 659.26, 1000.0):
-        x = played(lambda f=freq: guitar.note_on(f), 1.0)
+    for freq in (82.41, 110.0, 146.83, 220.0, 329.63, 440.0, 659.26, 1000.0, 1500.0, 2000.0):
+        x = played(lambda f=freq: lead.note_on(f), 0.5)
         errors[freq] = 100 * (fundamental(x[2400:], freq) / freq - 1)
-        guitar.note_off()
+        lead.note_off()
         render(0.2)
-    high = {}
-    for freq in (2000.0, 3000.0, 4000.0):
-        x = played(lambda f=freq: guitar.note_on(f), 1.0)
-        high[freq] = 100 * (fundamental(x[2400:], freq) / freq - 1)
-        guitar.note_off()
-        render(0.2)
-    report("pluck pitch error, %", {f: round(e, 3) for f, e in (errors | high).items()})
+    report("pluck pitch error, %", {f: round(e, 3) for f, e in errors.items()})
     assert max(abs(e) for e in errors.values()) < 1.0
-    assert max(abs(e) for e in high.values()) < 1.0
+
+
+def test_a_pluck_ends_on_its_own_and_frees_its_voice():
+    lead = kiln.Pluck()
+    lead.decay = 0.2
+    lead.note_on(220.0)  # no note_off
+    render(0.1)
+    assert mine(lead).any()
+    render(0.6)
+    assert not mine(lead).any()
 
 
 def test_note_off_damps_a_pluck_within_0_15_s():
-    guitar = kiln.Pluck()
-    guitar.note_on(196.0)
+    lead = kiln.Pluck()
+    lead.decay = 4.0
+    lead.note_on(196.0)
     render(0.3)
-    x = played(guitar.note_off, 0.5)
+    x = played(lead.note_off, 0.5)
     times, db = envelope_db(x)
     level = db - db[0]
     got = times[np.argmax(level < -60.0)]
@@ -121,38 +149,86 @@ def test_note_off_damps_a_pluck_within_0_15_s():
 
 
 def test_a_seventh_pluck_damps_the_oldest_of_six():
-    guitar = kiln.Pluck()
+    lead = kiln.Pluck()
+    lead.decay = 4.0
     for freq in (82.41, 110.0, 146.83, 196.0, 246.94, 329.63, 392.0):
-        guitar.note_on(freq)
+        lead.note_on(freq)
     render(0.05)
-    held = mine(guitar) & (voices[:, V_GATE] > 0.0)
+    held = mine(lead) & (voices[:, V_GATE] > 0.0)
     assert held.sum() == 6
-    assert mine(guitar).sum() == 7  # the damped one still rings out
-    guitar.note_off()
+    assert mine(lead).sum() == 7  # the damped one still rings out
+    lead.note_off()
 
 
 def test_a_mono_pluck_replucks_instead_of_gliding():
-    guitar = kiln.Pluck(polyphony=1)
-    guitar.note_on(220.0)
+    lead = kiln.Pluck(polyphony=1)
+    lead.decay = 4.0
+    lead.note_on(220.0)
     render(0.1)
     notes = block[_shared.H_NOTES_ON]
-    guitar.note_on(330.0)
-    render(0.1)
+    lead.note_on(330.0)
+    render(0.02)
     assert block[_shared.H_NOTES_ON] == notes + 1
-    assert (mine(guitar) & (voices[:, V_GATE] > 0.0)).sum() == 1
-    assert mine(guitar).sum() == 2  # the first string damps out
-    guitar.note_off()
+    assert (mine(lead) & (voices[:, V_GATE] > 0.0)).sum() == 1
+    assert mine(lead).sum() == 2  # the first note damps out
+    lead.note_off()
 
 
 def test_pluck_velocity_scales_the_level():
-    guitar = kiln.Pluck()
-    loud = played(lambda: guitar.note_on(220.0, 1.0), 0.2)
-    guitar.note_off()
+    lead = kiln.Pluck()
+    loud = played(lambda: lead.note_on(220.0, 1.0), 0.2)
+    lead.note_off()
     render(0.3)
-    soft = played(lambda: guitar.note_on(220.0, 0.5), 0.2)
-    guitar.note_off()
+    soft = played(lambda: lead.note_on(220.0, 0.5), 0.2)
+    lead.note_off()
     ratio = 20 * np.log10(np.abs(soft).max() / np.abs(loud).max())
     assert -9.0 < ratio < -3.0
+
+
+def test_a_chord_of_6_plucks_does_not_clip_and_fits_the_voice_budget():
+    lead = kiln.Pluck()
+    lead.volume = 1.0
+    lead.decay = 2.0
+
+    def chord():
+        for freq in (110.0, 164.81, 220.0, 261.63, 329.63, 440.0):
+            lead.note_on(freq)
+
+    fades = block[_shared.H_BUDGET_FADES]
+    x = played(chord, 1.0)
+    peak = np.abs(x).max()
+    report("6-pluck chord at volume 1: peak dBFS", round(float(20 * np.log10(peak)), 1))
+    assert peak <= 10 ** (-1 / 20)  # under the limiter's ceiling
+    assert block[_shared.H_BUDGET_FADES] == fades  # no voice was faded to make room
+    assert mine(lead).sum() == 6
+
+
+def test_a_6_pluck_chord_leaves_room_for_the_rest_of_the_band():
+    lead = kiln.Pluck()
+    synth = kiln.Synth(polyphony=8)
+    lead.decay = 4.0
+    fades = block[_shared.H_BUDGET_FADES]
+    for freq in (110.0, 164.81, 220.0, 261.63, 329.63, 440.0):
+        lead.note_on(freq)
+    for freq in (55.0, 82.41, 110.0, 130.81, 164.81, 220.0):
+        synth.note_on(freq)
+    render(0.1)
+    assert block[_shared.H_BUDGET_FADES] == fades  # 12 voices of the 24
+    lead.note_off()
+    synth.note_off()
+
+
+def test_no_karplus_strong_code_remains():
+    import subprocess
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parent.parent / "src"
+    found = subprocess.run(
+        ["grep", "-rniE", "Plucked|DelayA|KIND_PLUCK|Karplus", str(src), "--include=*.py"],
+        capture_output=True,
+        text=True,
+    ).stdout
+    assert found.strip() == ""
 
 
 # --- Sfx ----------------------------------------------------------------------------
@@ -304,7 +380,7 @@ def test_a_high_pitched_laser_aliases_below_minus_50_db():
 @pytest.mark.skipif(sys.platform != "darwin", reason="budget weights are macOS arm64 measurements")
 @pytest.mark.perf
 @pytest.mark.slow
-def test_a_pluck_and_an_sfx_cost_no_more_than_their_budget_weights():
+def test_an_sfx_costs_no_more_than_its_budget_weight():
     """Render time per voice over an analog Synth voice's: the lowest of seven
     interleaved rounds, within 15% of the budget weight for the noise that remains."""
 
@@ -338,13 +414,11 @@ def test_a_pluck_and_an_sfx_cost_no_more_than_their_budget_weights():
     rounds = []
     for _ in range(7):
         synth = per_voice(kiln.Synth, lambda s: s.note_on(110.0))
-        pluck = per_voice(kiln.Pluck, lambda p: p.note_on(110.0))
         sound = per_voice(kiln.Sfx, long_sfx)
-        rounds.append([pluck / synth, sound / synth])
+        rounds.append([sound / synth])
     costs = np.min(np.array(rounds), axis=0)
-    weights = (delay.PLUCK_COST, sfxr.COST)
-    report("pluck, sfx voice cost in analog voices; budget weights", (np.round(costs, 3), weights))
-    assert np.all(costs <= 1.15 * np.array(weights))
+    report("sfx voice cost in analog voices; budget weight", (np.round(costs, 3), sfxr.COST))
+    assert np.all(costs <= 1.15 * sfxr.COST)
 
 
 @pytest.mark.gpu
