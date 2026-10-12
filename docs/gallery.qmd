@@ -47,7 +47,7 @@ stealing focus from your terminal.
 
 ## Showcase
 
-![The whole of `examples/showcase.py` in one window: twenty panels and a sound row, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of twenty panels in a five by four grid: primitives and rect modes, colour, blend modes, transforms, the style stack, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader, a mesh, TrueType text, a GUI panel tuning a rose, instanced arrows in orbit, GPGPU particles and a flock with its predator; under them a wide sound panel with a step sequencer and a spectrum."}
+![The whole of `examples/showcase.py` in one window: twenty panels and a sound row, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of twenty panels in a five by four grid: primitives and rect modes, colour, blend modes, transforms, the style stack, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader, a mesh, TrueType text, a GUI panel tuning a rose, instanced arrows in orbit, GPGPU particles and a flock grazing moss with its predator; under them a wide sound panel with a step sequencer and a spectrum."}
 
 [`examples/showcase.py`](https://github.com/slegroux/kiln/blob/main/examples/showcase.py)
 is Kiln's own feature map: one live window with twenty panels and a sound row, and every name in

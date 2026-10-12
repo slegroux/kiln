@@ -21,6 +21,13 @@ def example(filename):
     return module
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("ecosystems")
+```
+
 The [Agents](agents.qmd) tutorial gave a population senses, steering forces and a behaviour
 tree. This page puts the population in a world and lets it live there. Agents eat from a
 **field** that grows back, pay for living, have children with their genes and die. Nobody
