@@ -391,10 +391,12 @@ steps that small, so its dim trails stop fading and stay as a grey haze. Source:
 
 ```{python}
 #| echo: false
+# The mouse's circles, timed in 60 fps frames: frame i is frame i // 2 on the video's 30 fps clock.
 events = [(0, KeyPress(ord("2")))] + [
-    (i, MouseMove(300 + 190 * math.cos(i / 20), 300 + 140 * math.sin(i / 20))) for i in range(300)
+    (i // 2, MouseMove(300 + 190 * math.cos(i / 20), 300 + 140 * math.sin(i / 20))) for i in range(300)
 ]
-show(example("06_fbo_trails.py").FboTrailsExample(), frames=300, size=(1030, 680), events=events)
+# Four seconds that end 5 s in, once the trails have built up (frames 31 to 150).
+show_video(example("06_fbo_trails.py").FboTrailsExample(), frames=120, start=31, size=(1030, 680), fps=30, events=events, width=640)
 ```
 
 ### Shader
@@ -408,7 +410,7 @@ dark the jar is. Press `s` to turn the shader off. Source:
 
 ```{python}
 #| echo: false
-show(example("07_shader.py").ShaderExample(), frames=30, size=SIZE, events=[(0, MouseMove(650, 300))])
+show_video(example("07_shader.py").ShaderExample(), frames=120, size=SIZE, fps=30, events=[(0, MouseMove(650, 300))], width=640)
 ```
 
 ### Vbo
@@ -423,7 +425,7 @@ about 1 ms as a Vbo on an M-series Mac. Source:
 
 ```{python}
 #| echo: false
-show(example("08_vbo.py").VboExample(), frames=90, size=SIZE, events=[(0, KeyPress(ord("v")))])
+show_video(example("08_vbo.py").VboExample(), frames=120, size=SIZE, fps=30, events=[(0, KeyPress(ord("v")))], width=640, crf=28)
 ```
 
 ### GUI
