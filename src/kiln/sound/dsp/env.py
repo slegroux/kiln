@@ -60,7 +60,7 @@ def rc_coef(seconds, sr, ratio):
 def adsr_gate(st, o, on):
     """Opens (``on`` True: attack) or closes (release) the envelope at ``st[o]`` (three slots).
 
-    Equivalent to STK's ADSR::keyOn and ADSR::keyOff. Both start from the
+    Modelled on STK's ADSR::keyOn and ADSR::keyOff. Both start from the
     current level, as an analog envelope does: a retriggered note attacks from
     where its release had got to.
     """
@@ -75,7 +75,7 @@ def adsr_gate(st, o, on):
 def adsr(st, o, attack_coef, decay_coef, sustain, release_coef):
     """One sample of the exponential ADSR. Three slots: level, stage and release target.
 
-    Equivalent to STK's ADSR::tick, with exponential RC segments.
+    Modelled on STK's ADSR::tick, with exponential RC segments.
 
     Args:
         st, o: State (level, stage, release target).

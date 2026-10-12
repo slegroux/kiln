@@ -11,7 +11,7 @@ from kiln.sound._shared import H_BUFFER, H_FRAMES, H_IN_CH, H_OUT_CH, H_SR
 def render(seconds: float) -> np.ndarray:
     """Renders the next ``seconds`` of sound from every instrument, without a device.
 
-    Kiln-specific, no oF equivalent. Runs the same compiled kernel as the audio
+    Runs the same compiled kernel as the audio
     device, buffer by buffer at the stream's buffer size, so the result is what
     the speaker would play. Time moves on with each call: play a note, render,
     change a control, render again. A running ``Sequencer`` plays along, scheduled

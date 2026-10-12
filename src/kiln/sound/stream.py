@@ -57,7 +57,7 @@ def _ensure_output() -> None:
 
 
 def set_sound_volume(volume: float) -> None:
-    """Sets the master volume of the sound sent to the speakers. Equivalent to ofSoundSetVolume.
+    """Sets the master volume of the sound sent to the speakers.
 
     The volume is clamped to 0 (mute) to 1 (full) and applies to every instrument. The
     analysis is taken before it, so muting does not blank ``get_spectrum``,
@@ -76,7 +76,7 @@ def set_sound_volume(volume: float) -> None:
 
 
 def get_sound_volume() -> float:
-    """Returns the master volume, 0 to 1. Equivalent to ofSoundGetVolume.
+    """Returns the master volume, 0 to 1.
 
     Returns:
         The volume last set with ``set_sound_volume`` (1.0 at the start).
@@ -85,7 +85,7 @@ def get_sound_volume() -> float:
 
 
 class SoundStream:
-    """The audio device stream. Equivalent to ofSoundStream with ofSoundStreamSettings.
+    """The audio device stream.
 
     Optional: the first instrument opens the default device with the default
     settings on its own. Call ``setup`` to choose other settings or another
@@ -143,7 +143,7 @@ class SoundStream:
         input_channels: int = 0,
         device: int | str | None = None,
     ) -> None:
-        """Opens the audio device and starts the stream. Equivalent to ofSoundStream::setup.
+        """Opens the audio device and starts the stream.
 
         Args:
             sample_rate: Samples per second, per channel.
@@ -173,19 +173,19 @@ class SoundStream:
         _device = device
 
     def start(self) -> None:
-        """Starts the stream again after ``stop``. Equivalent to ofSoundStream::start."""
+        """Starts the stream again after ``stop``."""
         engine = _loaded_engine()
         if engine is not None:
             engine.start()
 
     def stop(self) -> None:
-        """Pauses the stream; ``start`` resumes it. Equivalent to ofSoundStream::stop."""
+        """Pauses the stream; ``start`` resumes it."""
         engine = _loaded_engine()
         if engine is not None:
             engine.stop()
 
     def close(self) -> None:
-        """Stops and closes the stream. Equivalent to ofSoundStream::close.
+        """Stops and closes the stream.
 
         The next instrument created opens the default stream again.
         """

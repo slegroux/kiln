@@ -158,7 +158,7 @@ def seed(st, o, value):
 def white(st, o):
     """White noise, uniform in ``[-1, 1)``: Marsaglia's xorshift32. One slot, seed with ``seed``.
 
-    Equivalent to STK's Noise (a different generator, the same meaning).
+    Modelled on STK's Noise (a different generator, the same meaning).
     """
     s = int(st[o])
     s ^= (s << 13) & 0xFFFFFFFF
