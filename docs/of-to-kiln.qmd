@@ -523,6 +523,7 @@ These have no oF counterpart.
 | none | `kiln.run(frames=)` | Stop after a given number of frames, for scripts and smoke tests. |
 | none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. `with_gui=True` keeps the `Gui` panels in the frames. |
 | none | `kiln.testing.drain_calls` | Runs the queued `kiln.call_soon` calls now, on the calling thread: how a simulation stepped without a window lets `Population.write` land. |
+| none | `kiln.testing.pinned_clock` | `with kiln.testing.pinned_clock(60):` runs Kiln's clock off the frame number: frame n starts at `n / 60` s, every frame lasts exactly `1/60` s, and nothing is paced. For deterministic tests and renders; the docs render on it. |
 | none | `kiln.testing.MouseMove` | Scripted event for `render_frames(events=...)`. |
 | none | `kiln.testing.MousePress` | Scripted event. |
 | none | `kiln.testing.MouseRelease` | Scripted event. |

@@ -1,12 +1,16 @@
 """Helpers for testing sketches: render an App offscreen and read the pixels."""
 
 import inspect
-from collections.abc import Callable, Sequence
+import math
+import numbers
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import numpy as np
 
-from kiln import _state
+from kiln import _state, utils
 from kiln.app import App
 from kiln.events import MouseButton
 from kiln.window import GlfwWindow
@@ -179,6 +183,81 @@ def drain_calls() -> None:
     _state.drain_inbox()
 
 
+@contextmanager
+def pinned_clock(fps: float) -> Iterator[None]:
+    """Runs Kiln's clock off the frame number: frame n starts at ``n / fps`` seconds.
+
+    Kiln-specific, no oF equivalent. For deterministic tests and renders: a run's
+    timing depends only on how many frames have passed, never on the machine's
+    speed or load, so the same sketch gives the same pixels and the same state
+    every time::
+
+        with kiln.testing.pinned_clock(60):
+            first = render_frames(MyApp(), frames=30)
+        with kiln.testing.pinned_clock(60):
+            second = render_frames(MyApp(), frames=30)
+        assert (first == second).all()
+
+    Inside the block, for an App that starts running there, every frame lasts
+    exactly ``1 / fps`` seconds: ``kiln.get_elapsed_time`` and
+    ``get_elapsed_time_millis`` (and so ``Material.time``, a shader's
+    ``kiln_time``) read ``n / fps`` during frame n, ``get_last_frame_time`` reads
+    ``1 / fps`` from the first frame on, ``get_frame_rate`` reads ``fps``, and
+    ``fixed_steps(rate)`` gives exactly ``rate`` steps per second of pinned time
+    (``fps / rate`` frames). Frames are not paced: ``set_frame_rate`` waits for
+    nothing, so a long pinned run takes only as long as its drawing.
+
+    Only an App started inside the block is pinned, and the clock moves only
+    when a frame ends. On exit, including on an exception, Kiln's clock and
+    its frame counters are as they were before the block. Blocks nest: the
+    innermost ``fps`` applies, and leaving it brings back the outer one. The
+    block pins the process, not one thread or one App; it is not safe to enter
+    from two threads at once.
+
+    Args:
+        fps: Pinned frames per second, a finite number above 0.
+
+    Raises:
+        ValueError: ``fps`` is not a finite number above 0.
+    """
+    if not isinstance(fps, numbers.Real) or not (math.isfinite(fps) and fps > 0):
+        raise ValueError(f"pinned_clock needs a finite fps above 0, got {fps!r}")
+    rate = float(fps)
+
+    def start_run():
+        _state.start_time = _state.frame_start = 0.0
+        _state.frame_num = 0
+        _state.frame_rate = rate
+        _state.last_frame_time = 0.0
+
+    def restart_frame_clock():
+        _state.frame_start = _state.frame_num / fps
+
+    def finish_frame():
+        _state.frame_num += 1
+        _state.frame_start = _state.frame_num / fps
+        _state.last_frame_time = 1.0 / fps
+        _state.frame_rate = rate
+
+    clock = SimpleNamespace(perf_counter=lambda: _state.frame_num / fps)
+    patches = [
+        (_state, "start_run", start_run),
+        (_state, "restart_frame_clock", restart_frame_clock),
+        (_state, "finish_frame", finish_frame),
+        (utils, "time", clock),
+    ]
+    counters = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
+    saved = [(owner, name, getattr(owner, name)) for owner, name, _ in patches]
+    saved += [(_state, name, getattr(_state, name)) for name in counters]
+    try:
+        for owner, name, value in patches:
+            setattr(owner, name, value)
+        yield
+    finally:
+        for owner, name, value in reversed(saved):
+            setattr(owner, name, value)
+
+
 def render_frames(
     app: App,
     frames: int = 1,
@@ -269,5 +348,6 @@ __all__ = [
     "MouseRelease",
     "Scroll",
     "drain_calls",
+    "pinned_clock",
     "render_frames",
 ]
