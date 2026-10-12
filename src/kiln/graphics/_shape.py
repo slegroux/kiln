@@ -23,10 +23,11 @@ from kiln.graphics.renderer import MESH
 class _Shape:
     """The shape being built: finished contours plus the current one."""
 
-    __slots__ = ("contours", "points", "curve")
+    __slots__ = ("contours", "points", "curve", "active")
 
     def __init__(self) -> None:
         self.reset()
+        self.active = False  # inside a ``with shape():`` block
 
     def reset(self) -> None:
         self.contours: list[tuple[list[float], bool]] = []
@@ -143,10 +144,17 @@ class _ShapeScope:
         self.close = close
 
     def __enter__(self) -> "_ShapeScope":
+        if _shape.active:
+            raise RuntimeError(
+                "with shape(): shapes don't nest; end the outer shape first, or use "
+                "next_contour() for another contour of the same shape"
+            )
         _shape.reset()
+        _shape.active = True
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
+        _shape.active = False
         if exc_type is not None:
             _shape.reset()  # the block raised: its half-built shape is dropped, not drawn
             return

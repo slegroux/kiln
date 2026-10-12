@@ -505,7 +505,7 @@ def test_a_bulk_color_is_the_outline_color_under_no_fill():
 # --- style stack, transforms, pixel ratio, Fbo, materials, blending ---------------------
 
 
-def test_push_and_pop_style_save_the_stroke_color():
+def test_with_style_saves_the_stroke_color():
     seen = []
 
     def draw():
@@ -525,7 +525,7 @@ def test_push_and_pop_style_save_the_stroke_color():
     assert_ring(img[:, 64:], 32, 64, 20, 4, RED, BLUE)
 
 
-def test_set_style_coerces_the_stroke_color():
+def test_style_coerces_the_stroke_color():
     seen = []
 
     def draw():

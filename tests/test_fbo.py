@@ -259,7 +259,7 @@ def test_an_exit_stack_must_end_fbos_inside_out():
     render(draw, setup)
 
 
-def test_an_fbo_left_begun_warns_at_frame_end_and_the_next_frame_draws_to_the_window():
+def test_an_fbo_left_open_warns_at_frame_end_and_the_next_frame_draws_to_the_window():
     def draw(app):
         if kiln.clock.frame == 0:
             app.stack = contextlib.ExitStack()
@@ -300,7 +300,7 @@ def test_an_outer_fbo_can_be_drawn_into_an_inner_one():
             kiln.clear(255, 0, 0)
             with app.b:
                 kiln.set_color(255)
-                app.a.draw(0, 0)  # a is begun but not the current target
+                app.a.draw(0, 0)  # a is open but not the current target
         app.read = app.b.read()
 
     _, app = render(draw, setup)
@@ -864,7 +864,7 @@ def test_window_draws_in_update_are_kept_with_the_automatic_background_off(with_
     assert tuple(pixels[4, 4]) == RED and tuple(pixels[4, 24]) == BLUE
 
 
-def test_an_fbo_left_begun_is_ended_before_the_next_update_and_events():
+def test_an_fbo_left_open_is_ended_before_the_next_update_and_events():
     def update(app):
         if kiln.clock.frame == 1:
             app.target = _state.renderer.current_target

@@ -996,3 +996,248 @@ def test_the_style_and_shape_modules_moved_to_private_names(codemod, tmp_path, c
     found = capsys.readouterr().out
     assert "a.py:2: kiln.graphics.style" in found and "a.py:3: kiln.graphics.shape" in found
     assert "a.py:4:" not in found
+
+
+def test_only_kiln_receivers_fold_and_others_are_notes(codemod):
+    """A database's ``begin``/``end`` or pyglet's ``bind``/``unbind`` is not a Kiln scope."""
+    out = run(
+        codemod,
+        """
+        def f(conn, tx):
+            conn.begin()
+            conn.execute("x")
+            conn.end()
+            self.framebuffer.bind()
+            clear()
+            self.framebuffer.unbind()
+            if ok:
+                tx.end()
+            else:
+                tx.end()
+
+        class A:
+            def update(self):
+                self.timer.end()
+        """,
+    )
+    assert out.errors == []  # an unpaired non-Kiln ``.end()`` is not a hand fix
+    assert "with " not in out.code
+    assert any("conn.begin() left as is" in n and "Fbo or Shader" in n for n in out.notes)
+    assert any("self.framebuffer.bind() left as is" in n for n in out.notes)
+    assert any("self.timer.end() left as is" in n for n in out.notes)
+
+
+def test_receivers_constructed_from_kiln_fold_whatever_their_name(codemod):
+    out = run(
+        codemod,
+        """
+        import kiln
+        from kiln import Shader
+
+        class A(kiln.App):
+            def setup(self):
+                self.trails = kiln.Fbo(64, 64)
+                self.blur = Shader(fragment=SRC)
+
+            def draw(self):
+                self.trails.begin()
+                self.blur.begin()
+                kiln.circle(1, 1, 1)
+                self.blur.end()
+                self.trails.end()
+                self.trails.texture.bind()
+                mesh.draw()
+                self.trails.texture.unbind()
+        """,
+    )
+    assert out.errors == []
+    assert "        with self.trails, self.blur:\n            kiln.circle(1, 1, 1)\n" in out.code
+    assert "        with self.trails.texture:\n            mesh.draw()\n" in out.code
+
+
+def test_a_keep_comment_stops_the_fold(codemod):
+    src = """
+    import kiln
+    def draw():
+        kiln.push_matrix()  # rename_api: keep
+        kiln.translate(1, 2)
+        kiln.pop_matrix()  # rename_api: keep
+    """
+    out = run(codemod, src)
+    assert out.code == textwrap.dedent(src)
+    assert out.errors == []
+
+
+@pytest.mark.parametrize(
+    "jump",
+    [
+        "return self.draw_footer()",  # evaluated inside the scope after the fold
+        "return kiln.current_style()",
+        'raise ValueError(f"bad {x}")',
+    ],
+)
+def test_a_closing_call_before_a_computed_jump_is_a_hand_fix(codemod, jump):
+    src = (
+        "def draw(self):\n    kiln.push_style()\n    kiln.fill()\n    if self.done:\n"
+        f"        kiln.pop_style()\n        {jump}\n    kiln.pop_style()\n"
+    )
+    out = run(codemod, src)
+    assert out.errors and "with " not in out.code
+    assert any("computed value" in e for e in out.errors)
+
+
+def test_simple_jump_values_still_fold(codemod):
+    src = (
+        "def draw(self, x):\n    kiln.push_matrix()\n    if x:\n        kiln.pop_matrix()\n"
+        "        return (x, -1, 'a')\n    kiln.pop_matrix()\n"
+    )
+    out = run(codemod, src)
+    assert out.errors == []
+    folded = "    with kiln.transform():\n        if x:\n            return (x, -1, 'a')\n"
+    assert folded in out.code
+
+
+def test_a_closing_call_inside_a_try_with_a_finally_is_a_hand_fix(codemod):
+    out = run(
+        codemod,
+        """
+        def d():
+            kiln.push_matrix()
+            try:
+                if x:
+                    kiln.pop_matrix()
+                    return
+            finally:
+                cleanup()
+            kiln.pop_matrix()
+        """,
+    )
+    assert out.errors and "with " not in out.code
+    ok = run(
+        codemod,
+        """
+        def d():
+            kiln.push_matrix()
+            try:
+                if x:
+                    kiln.pop_matrix()
+                    return
+            except KeyError:
+                pass
+            kiln.pop_matrix()
+        """,
+    )
+    assert ok.errors == [] and "with kiln.transform():" in ok.code
+
+
+def test_a_subscript_receiver_is_not_paired(codemod):
+    out = run(
+        codemod,
+        """
+        fbos[i].begin()
+        i += 1
+        fbos[i].end()
+        """,
+    )
+    assert "with " not in out.code
+    assert len(out.errors) == 2
+    assert all("not a name or an attribute chain" in e for e in out.errors)
+
+
+def test_ui_labels_are_not_a_list_of_names(codemod, tmp_path, capsys):
+    src = """
+    labels = ["Scroll", "Rectangle", "Pan"]
+    modes = {"Rectangle": draw_rect}
+    exported = ["Rectangle", "circle"]
+    exempt_here = ["Scroll"]
+    """
+    out = run(codemod, src)
+    assert 'labels = ["Scroll", "Rectangle", "Pan"]' in out.code
+    assert 'modes = {"Rectangle": draw_rect}' in out.code
+    assert 'exported = ["Rect", "circle"]' in out.code  # it holds another Kiln name
+    assert 'exempt_here = ["MouseScroll"]' in out.code  # its target names a name list
+    assert sum("left as is (its collection is not a list" in n for n in out.notes) == 3
+    f = tmp_path / "a.py"
+    f.write_text(textwrap.dedent(src))
+    assert codemod.check([f]) == 1
+    found = capsys.readouterr().out
+    assert "a.py:2:" not in found and "a.py:3:" not in found
+    assert "a.py:4: Rectangle" in found and "a.py:5: Scroll" in found
+
+
+def test_hinted_members_on_constructed_receivers_are_renamed_and_hard_hits(
+    codemod, tmp_path, capsys
+):
+    src = """
+    import kiln
+
+    s = kiln.SoundStream()
+    s.setup()
+    """
+    assert "s.open()" in run(codemod, src).code
+    f = tmp_path / "a.py"
+    f.write_text(textwrap.dedent(src))
+    assert codemod.check([f]) == 1
+    assert "a.py:5: SoundStream.setup" in capsys.readouterr().out
+
+
+def test_check_prints_unknown_receivers_as_notes_and_strict_counts_them(codemod, tmp_path, capsys):
+    f = tmp_path / "a.py"
+    f.write_text(
+        textwrap.dedent(
+            """
+            import kiln
+
+            class A(kiln.App):
+                def setup(self):
+                    super().setup()
+                    self.setup()
+
+            class B:
+                def go(self):
+                    self.setup()
+
+            mesh = kiln.Mesh()
+            mesh.set_attribute("a", data)
+            other.set_attribute("a", data)
+            conn.begin()
+            self.timer.end()
+            """
+        )
+    )
+    assert codemod.check([f]) == 0
+    out = capsys.readouterr().out
+    assert "a.py:6:" not in out and "a.py:7:" not in out  # App.setup on self/super
+    assert "a.py:11: note: self.setup" in out
+    assert "a.py:14:" not in out  # a resolved Mesh is known not to be a Vbo
+    assert "a.py:15: note: other.set_attribute" in out
+    assert "a.py:16: note: conn.begin()" in out and "a.py:17: note: self.timer.end()" in out
+    assert "0 old names, 4 notes" in out
+    assert codemod.check([f], strict=True) == 1
+
+
+def test_check_flags_a_bare_scope_statement(codemod, tmp_path, capsys):
+    f = tmp_path / "a.py"
+    f.write_text(
+        textwrap.dedent(
+            """
+            import kiln
+            from kiln import shape
+
+            kiln.transform()
+            shape(close=True)
+            kiln.style()
+            kiln.style(s)
+            kiln.style(fill=False)
+            with kiln.transform(), kiln.style():
+                pass
+            t = kiln.transform()
+            """
+        )
+    )
+    assert codemod.check([f]) == 1
+    out = capsys.readouterr().out
+    assert "a.py:5: kiln.transform() as a statement does nothing" in out
+    assert "a.py:6: shape(close=True) as a statement" in out
+    assert "a.py:7: kiln.style() as a statement" in out
+    assert "3 old names" in out

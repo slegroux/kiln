@@ -200,7 +200,7 @@ def test_thin_line_draws_under_disabled_at_any_scale_and_on_pixel_boundaries(sca
     assert lit_rows[int(y - 0.5) : int(y) + 1].all()
 
 
-def test_push_pop_style_restores_blend_mode_with_a_segment_break():
+def test_with_style_restores_blend_mode_with_a_segment_break():
     def draw():
         kiln.set_color(128, 0, 0)
         kiln.circle(40, 64, 20)

@@ -2020,7 +2020,7 @@ class Renderer2D:
         self._pop_targets(1)
 
     def unwind_target(self, fbo) -> None:
-        """Ends ``fbo`` and every Fbo begun inside it, quietly (``with fbo:`` exiting on an error).
+        """Ends ``fbo`` and every Fbo entered in it, quietly (``with fbo:`` exiting on an error).
 
         Does nothing if ``fbo`` is not being drawn into.
 
@@ -2034,7 +2034,7 @@ class Renderer2D:
                 return
 
     def _pop_targets(self, n: int) -> None:
-        """Ends the ``n`` Fbos begun last, restoring the target, matrix and style from before."""
+        """Ends the ``n`` Fbos entered last, restoring the target, matrix and style from before."""
         stack = self.target_stack
         entry = stack[-n]
         del stack[-n:]
@@ -2043,7 +2043,7 @@ class Renderer2D:
         self.restore_style(style)
 
     def _end_unended_targets(self) -> None:
-        """Ends the Fbos still begun at the frame's end, so events and update draw to the window."""
+        """Ends the Fbos still open at the frame's end, so events and update draw to the window."""
         if not self._warned_unended_fbo:
             self._warned_unended_fbo = True
             self._warn_at_draw(
@@ -2072,8 +2072,8 @@ class Renderer2D:
         pixels copied into the presentation image (made on first use, then
         kept), which the overlay's draws go to: the sketch's canvas, ``target``,
         never holds a panel, so it keeps its art with the automatic background
-        off (see "Overlay"). Whatever the sketch left set (an Fbo begun, a
-        shader begun, a transform, a stroke colour, a blend mode) is put aside
+        off (see "Overlay"). Whatever the sketch left set (an Fbo open, a
+        shader active, a transform, a stroke colour, a blend mode) is put aside
         until ``end_overlay``, so the overlay always draws in window points,
         alpha blended, with the default style.
         """
@@ -2135,7 +2135,7 @@ class Renderer2D:
         ``_flush_target_draws``).
         """
         self._flush_target_draws()
-        if self.target_stack:  # an Fbo begun in update (end_frame ends those left begun)
+        if self.target_stack:  # an Fbo entered in update (end_frame ends those left open)
             self.target_stack.clear()
             self.current_target = None
         self.overlay_shown = False
@@ -2168,7 +2168,7 @@ class Renderer2D:
         (``kiln_base`` and ``instance_count`` for SDF and TEX records,
         ``first_vertex`` and ``vertex_count`` for mesh vertices), with the
         pipeline the cache keeps for the segment's key.
-        At the real end of a frame (not a ``flush``), an Fbo left begun is ended,
+        At the real end of a frame (not a ``flush``), an Fbo left open is ended,
         after the draws, with a warning once, so the next frame's events and
         ``update`` draw to the window.
         """
@@ -2463,7 +2463,7 @@ class Renderer2D:
             )
 
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
-        """Returns a rectangle of the current target drawn so far: the window, or the Fbo begun.
+        """Returns a rectangle of the current target drawn so far: the window, or the open Fbo.
 
         From the window it reads the sketch's canvas, without the Gui panels.
 

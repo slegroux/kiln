@@ -58,7 +58,7 @@ class Gui:
             kiln.circle(320, 240, self.radius)
 
     There is no ``draw`` call: every panel is drawn after
-    ``App.draw``, on top, on the window (even if an Fbo was left begun), with
+    ``App.draw``, on top, on the window (even if an Fbo was left open), with
     its own transform and style, which are put back afterwards. The panels are
     drawn on a copy of the frame, never into the sketch's canvas, so a sketch
     that keeps its frames (``window.auto_clear = False``, trails) keeps its art

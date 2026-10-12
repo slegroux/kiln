@@ -95,6 +95,22 @@ def test_hole_contour_stays_empty(hole_reversed):
         assert pixels[y, x, 0] >= 250, (x, y)
 
 
+def test_shapes_do_not_nest():
+    seen = []
+
+    def draw():
+        with pytest.raises(RuntimeError, match="shapes don't nest"), kiln.shape():
+            kiln.vertex(1, 1)
+            with kiln.shape():
+                pass
+        with kiln.shape():  # the failed nesting left no shape open
+            kiln.vertex(1, 1)
+        seen.append(True)
+
+    render(draw, size=(32, 32))
+    assert seen == [True]
+
+
 def test_circle_drawn_after_the_shape_covers_it():
     seen = []
 
@@ -980,7 +996,7 @@ def test_vertices_takes_arrays_and_iterables():
         render(draw(np.zeros((3, 4))))
 
 
-def test_shape_uses_the_transform_current_at_end_shape():
+def test_shape_uses_the_transform_current_at_the_block_end():
     def draw():
         with kiln.shape():
             kiln.vertices([(0, 0), (20, 0), (20, 20), (0, 20)])
@@ -1065,7 +1081,7 @@ BASELINE = Path(__file__).parent / "data" / "shape_close_baseline.npz"
 POLY = [(12, 10), (80, 18), (70, 84), (40, 50), (14, 76)]
 
 
-def test_with_shape_close_draws_the_pixels_begin_end_shape_drew():
+def test_with_shape_close_draws_the_closed_outline():
     # The baseline was rendered with begin_shape() ... end_shape(close=True) before 2b-3.
     def draw():
         kiln.no_fill()

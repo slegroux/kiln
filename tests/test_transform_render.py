@@ -103,7 +103,7 @@ def test_scale_uniform_and_non_uniform():
     assert px(img, 60, 94 + 8) == BLACK  # not along y
 
 
-def test_nested_push_pop():
+def test_nested_transforms():
     def draw():
         kiln.set_color(*RED)
         with kiln.transform():
@@ -120,7 +120,7 @@ def test_nested_push_pop():
     assert px(img, 100, 100) == RED
 
 
-def test_pop_restores_matrix():
+def test_transform_restores_matrix():
     seen = []
 
     def draw():
@@ -277,6 +277,48 @@ def test_style_rejects_an_unknown_setting():
     def draw():
         with pytest.raises(TypeError, match="unknown settings"):
             kiln.style(colour=(1, 2, 3))
+
+    render(draw)
+
+
+def test_style_rejects_a_non_style():
+    def draw():
+        with pytest.raises(TypeError, match="Style or None"):
+            kiln.style({"color": RED})
+
+    render(draw)
+
+
+def test_transform_refuses_reentry_while_active():
+    seen = []
+
+    def draw():
+        t = kiln.transform()
+        with t:
+            kiln.translate(5, 0)
+            with pytest.raises(RuntimeError, match="already active"), t:
+                pass
+            seen.append(_state.renderer.matrix)
+        with t:  # left: the same object may be entered again
+            seen.append(_state.renderer.matrix)
+
+    render(draw)
+    moved, again = seen
+    assert moved != again
+
+
+def test_style_scope_refuses_a_second_enter_or_exit():
+    def draw():
+        scope = kiln.style(color=RED)
+        with scope:
+            with pytest.raises(RuntimeError, match="already entered"), scope:
+                pass
+        with pytest.raises(RuntimeError, match="already entered"), scope:
+            pass
+        with pytest.raises(RuntimeError, match="not active"):
+            scope.__exit__(None, None, None)
+        with pytest.raises(RuntimeError, match="not active"):
+            kiln.style().__exit__(None, None, None)
 
     render(draw)
 
@@ -531,7 +573,7 @@ def test_stroke_width_is_constant_under_scale():
     assert row[64 + 32] >= 0.98 and row[64 + 32 - 3] == 0 and row[64 + 32 + 3] == 0
 
 
-def test_orbit_positions_with_push_pop():
+def test_orbit_positions_with_transform():
     def draw():
         kiln.set_color(*RED)
         kiln.translate(64, 64)

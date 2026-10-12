@@ -9,7 +9,10 @@ mechanically and lists the rest as deferred, each with the slice that will take 
   ``ruff check --fix`` and ``ruff format`` on the files it changed; give paths to rewrite only
   those files or directories (another branch's or repo's code, say);
 - ``--check`` rewrites nothing, reports every old name still in the code for the rows applied so
-  far, and exits 1 if there is one;
+  far, and exits 1 if there is one. It also flags a bare ``kiln.transform()``, ``shape(...)``
+  or argument-less ``style()`` statement (a no-op without ``with``). What may be an old name
+  but is on a receiver not known to be Kiln's (``mesh.set_attribute``, ``conn.begin()``) is
+  printed as a note, which counts only with ``--strict``;
 - ``--rows`` prints the classification: every row of the spec, applied now or deferred (and to
   which slice).
 
@@ -20,7 +23,10 @@ Kinds of applied rows:
 - ``name``: an identifier renamed everywhere it appears (function, class, method, property,
   keyword, parameter, import, attribute), in ``__all__`` and other strings that are exactly the
   old name, and as a whole word in strings and comments. A list or set of strings, or a dict's
-  string keys, counts as a list of names like ``__all__`` (a coverage test's exemption list).
+  string keys, counts as a list of names like ``__all__`` (a coverage test's exemption list)
+  when it also holds a public Kiln name or its target says so (``skip``, ``exempt``,
+  ``elsewhere``, ``names``); an ambiguous old name in any other collection (a UI's labels) is
+  left as is, with a note.
 - ``member``: an enum member, ``Key.ESC`` -> ``Key.ESCAPE``.
 - ``property``: a getter method that becomes a read-only property: ``x.get_texture()`` ->
   ``x.texture``, and the definition gains ``@property``.
@@ -28,7 +34,8 @@ Kinds of applied rows:
   on receivers with an identifier that matches the hint (``vbo.set_attribute``, ``audio_stream
   .setup``, but not ``mesh.set_attribute`` or ``upstream.setup``), as a keyword of a call to its
   class (``Field(diffuse=...)``), and inside its own class (``self.diffuse``, parameters,
-  strings). Other receivers are left as they are and listed as notes.
+  strings), and on a receiver the file constructs as the class (``s = kiln.SoundStream()``).
+  Other receivers are left as they are and listed as notes.
 - ``degrees``: ``rotate_deg(d)`` -> ``rotate(math.radians(d))``, importing ``math``; the old
   definition is deleted.
 - ``drop``: a call statement deleted (``set_circle_resolution(n)``, a no-op), with its
@@ -68,13 +75,21 @@ Kinds of applied rows:
   ``push_style``/``pop_style`` -> ``with style():``, ``begin_shape``/``end_shape(close)`` ->
   ``with shape(close=close):``, ``fbo.begin``/``.end`` and ``shader.begin``/``.end`` -> ``with
   fbo:``, ``texture.bind``/``.unbind`` and ``image.bind``/``.unbind`` -> ``with texture:``.
+  Methods fold only on a Kiln receiver: one whose last name matches its class's hint
+  (``self.fbo``, ``blur_shader``, ``img``; ``RECEIVER_HINTS``) or that the file constructs
+  (``self.trails = kiln.Fbo(...)``, and its ``.texture``; ``Receivers``); any other receiver's
+  ``begin``/``end``/``bind``/``unbind`` (a database's, pyglet's) is left as is, with a note.
   Pairs nest, and a pair right inside another shares its ``with``. Inside the block, a closing
-  call right before a ``return`` or ``raise`` (or the ``continue``/``break`` of a loop around the
-  block) goes, and an ``if``/``else`` whose every branch ends with the closing call ends the
-  block. ``set_style(s)`` -> ``style(s)``. Imports and ``__all__`` follow. Reported as hand
-  fixes: a scope call with no partner in its block (a conditional scope, crossed scopes, a
-  scope spanning methods, which takes ``contextlib.ExitStack``), a closing call in a
-  ``finally``, a nested closing call no jump follows, and a scope call inside a longer line.
+  call right before a bare or simple-valued ``return`` or ``raise`` (``return``, ``return x``,
+  ``raise Error``; or the ``continue``/``break`` of a loop around the block) goes, unless it is
+  inside a ``try`` with a ``finally``; and an ``if``/``else`` whose every branch ends with the
+  closing call ends the block. ``set_style(s)`` -> ``style(s)``. Imports and ``__all__``
+  follow. A ``# rename_api: keep`` line is not folded. Reported as hand fixes: a scope call
+  with no partner in its block (a conditional scope, crossed scopes, a closing call before a
+  computed ``return``/``raise`` value or inside a ``try`` with a ``finally``, a scope spanning
+  methods, which takes ``contextlib.ExitStack``), a closing call in a ``finally``, a nested
+  closing call no jump follows, a receiver that is not a name or an attribute chain
+  (``fbos[i].begin()``), and a scope call inside a longer line.
 
 What it reports instead of rewriting (each one exits 1, and the file is still written unless
 it says otherwise):
@@ -98,6 +113,7 @@ Hand fixes that stay hand fixes (the ``2b-1`` slice report lists them): the merg
 from __future__ import annotations
 
 import argparse
+import functools
 import re
 import subprocess
 import sys
@@ -362,7 +378,7 @@ SCOPE_ROWS = {  # spec key -> the name the docs map reads it as, until item 4
     **{f"{cls}.{meth}": cls for cls in ("Fbo", "Shader") for meth in ("begin", "end")},
     **{f"{cls}.{meth}": cls for cls in ("Image", "Texture") for meth in ("bind", "unbind")},
 }
-JUMPS = (cst.Return, cst.Raise)
+SCOPE_CLASSES = {"begin": ("Fbo", "Shader"), "bind": ("Texture", "Image")}
 LOOP_JUMPS = (cst.Continue, cst.Break)
 NOT_INTO = (cst.FunctionDef, cst.ClassDef, cst.Lambda)
 
@@ -482,17 +498,51 @@ def _is_all(node: cst.Assign) -> bool:
     return any(m.matches(t.target, m.Name("__all__")) for t in node.targets)
 
 
-def _name_strings(node: cst.List | cst.Set | cst.Dict) -> set[int]:
-    """The ids of a list's or set's string elements, or of a dict's string keys.
+# a collection assigned to one of these is a list of names whatever it holds
+NAME_LIST_TARGET = re.compile(r"__all__|names|exempt|skip|elsewhere", re.IGNORECASE)
 
-    Such a collection is read as a list of public names, like ``__all__``: the exemption list
-    of a coverage test (``elsewhere = {"FlowField": "..."}``) or a set of names to skip.
-    """
+
+@functools.cache
+def _public_names() -> frozenset[str]:
+    """Kiln's public names, old and new, from the spec: top-level names and class names."""
+    spec = load_spec()
+    out = {key.split(".")[0] for key in spec if key != "_new"}
+    for value in [*spec.values(), *spec.get("_new", [])]:
+        if isinstance(value, str) and (head := re.match(r"[A-Za-z_]\w*", value)):
+            out.add(head.group(0))
+    return frozenset(out - AMBIGUOUS_WORDS)
+
+
+def _collection_strings(node: cst.List | cst.Set | cst.Dict) -> list[cst.SimpleString]:
+    """A list's or set's string elements, or a dict's string keys."""
     if isinstance(node, cst.Dict):
         parts = [el.key for el in node.elements if isinstance(el, cst.DictElement)]
     else:
         parts = [el.value for el in node.elements if isinstance(el, cst.Element)]
-    return {id(p) for p in parts if isinstance(p, cst.SimpleString)}
+    return [p for p in parts if isinstance(p, cst.SimpleString)]
+
+
+def _name_strings(node: cst.List | cst.Set | cst.Dict, targets: list[str]) -> tuple[set, set]:
+    """(ids of the strings of a list of names, ids of the strings of any other collection).
+
+    A collection is read as a list of public names, like ``__all__``, when the name it is
+    assigned to says so (``elsewhere = {"FlowField": "..."}``, ``skip = {...}``, see
+    ``NAME_LIST_TARGET``) or when it also holds a public Kiln name that is not ambiguous
+    (``{"Scroll", "draw_circle"}``). A UI's labels (``["Scroll", "Rectangle", "Pan"]``) are not.
+    """
+    strings = _collection_strings(node)
+    ids = {id(p) for p in strings}
+    named = bool(targets) and NAME_LIST_TARGET.search(targets[-1]) is not None
+    if named or any(p.evaluated_value in _public_names() for p in strings):
+        return ids, set()
+    return set(), ids
+
+
+def _targets(node: cst.Assign | cst.AnnAssign) -> str:
+    """The source of an assignment's targets, for ``NAME_LIST_TARGET``."""
+    if isinstance(node, cst.AnnAssign):
+        return _dotted(node.target)
+    return " ".join(_dotted(t.target) for t in node.targets)
 
 
 class Bindings(cst.CSTVisitor):
@@ -533,6 +583,104 @@ class Bindings(cst.CSTVisitor):
 
 def bindings(tree: cst.Module | MetadataWrapper) -> Bindings:
     found = Bindings()
+    tree.visit(found)
+    return found
+
+
+# Kiln classes a receiver can be resolved to, with the hint for those not in ``HINTED``: one
+# word of the receiver's last name must match it (``self.blur_shader``, ``fbo2``, ``img``)
+RECEIVER_HINTS = {"Fbo": r"fbos?", "Shader": r"shaders?", "Texture": r"tex|textures?"}
+RECEIVER_HINTS |= {"Image": r"images?|imgs?"}
+RECEIVER_HINTS |= {key.split(".")[0]: hint for key, (_, hint) in HINTED.items()}
+
+
+def _chain(node: cst.BaseExpression) -> bool:
+    """Tells whether ``node`` is a name or an attribute chain (``self.fbo``, not ``fbos[i]``)."""
+    while isinstance(node, cst.Attribute):
+        node = node.value
+    return isinstance(node, cst.Name)
+
+
+def _last_name(node: cst.BaseExpression) -> str:
+    """The last identifier of a receiver: ``blur_shader`` in ``self.blur_shader``."""
+    while True:
+        if isinstance(node, cst.Attribute):
+            return node.attr.value
+        if isinstance(node, cst.Name):
+            return node.value
+        if isinstance(node, (cst.Subscript, cst.Call)):
+            node = node.value if isinstance(node, cst.Subscript) else node.func
+            continue
+        return ""
+
+
+class Receivers(cst.CSTVisitor):
+    """The receivers a file constructs as Kiln objects: ``{"self.trails": "Fbo"}``.
+
+    From ``x = kiln.Fbo(...)``, ``self.x = Fbo(...)`` (``Fbo`` imported from kiln) and
+    ``x: kiln.Fbo = ...``, keyed by the target's source. A target the file assigns two Kiln
+    classes to (``app.geometry = kiln.Mesh(...)`` here, ``kiln.Vbo(...)`` there) resolves to
+    none. Shared by the scope fold, the renamer and ``--check``.
+    """
+
+    def __init__(self, binds: Bindings | None = None):
+        super().__init__()
+        self.binds = binds or Bindings()
+        self.types: dict[str, str] = {}
+
+    def _class(self, node: cst.BaseExpression | None) -> str | None:
+        """The Kiln class ``node`` names (``kiln.Fbo``, or ``Fbo`` imported from kiln), or None."""
+        if node is None or not _chain(node):
+            return None
+        found = self.binds.lookup(_dotted(node)) or ""
+        cls = found.rsplit(".", 1)[-1]
+        return cls if found.startswith("kiln.") and cls[:1].isupper() else None
+
+    def _record(self, target: cst.BaseExpression, cls: str | None) -> None:
+        if cls and _chain(target):
+            key = _dotted(target)
+            self.types[key] = cls if self.types.get(key, cls) == cls else ""  # "": ambiguous
+
+    def constructed(self, node: cst.BaseExpression | None) -> str | None:
+        return self._class(node.func) if isinstance(node, cst.Call) else None
+
+    def visit_Assign(self, node):
+        cls = self.constructed(node.value)
+        for t in node.targets:
+            self._record(t.target, cls)
+
+    def visit_AnnAssign(self, node):
+        cls = self.constructed(node.value) or self._class(node.annotation.annotation)
+        self._record(node.target, cls)
+
+    def kind(self, receiver: cst.BaseExpression) -> str | None:
+        """The Kiln class ``receiver`` was constructed as in this file, or None."""
+        if isinstance(receiver, cst.Call):
+            return self.constructed(receiver)
+        if not _chain(receiver):
+            return None
+        found = self.types.get(_dotted(receiver)) or None
+        if (
+            found is None
+            and isinstance(receiver, cst.Attribute)
+            and receiver.attr.value == "texture"
+        ):
+            if self.kind(receiver.value) in ("Fbo", "Image"):
+                return "Texture"  # ``self.trails.texture``
+        return found
+
+    def is_a(self, receiver: cst.BaseExpression, classes: tuple[str, ...]) -> bool:
+        """Tells whether ``receiver`` is one of ``classes``: constructed so, or by its hint."""
+        if self.kind(receiver) in classes:
+            return True
+        words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", _last_name(receiver))
+        return any(
+            re.fullmatch(RECEIVER_HINTS[c], w, re.IGNORECASE) for c in classes for w in words
+        )
+
+
+def receivers(tree: cst.Module | MetadataWrapper, binds: Bindings) -> Receivers:
+    found = Receivers(binds)
     tree.visit(found)
     return found
 
@@ -619,7 +767,11 @@ class Renamer(cst.CSTTransformer):
     METADATA_DEPENDENCIES = (PositionProvider,)
 
     def __init__(
-        self, context: CodemodContext, keep: set[int] = frozenset(), binds: Bindings | None = None
+        self,
+        context: CodemodContext,
+        keep: set[int] = frozenset(),
+        binds: Bindings | None = None,
+        receivers_: Receivers | None = None,
     ):
         super().__init__()
         self.context = context
@@ -633,6 +785,9 @@ class Renamer(cst.CSTTransformer):
         self.attrs: set[int] = set()  # ids of the Names that are an Attribute's attr
         self.in_all = 0
         self.name_strings: set[int] = set()  # ids of strings in a list of names (_name_strings)
+        self.other_strings: set[int] = set()  # ids of strings in any other collection
+        self.targets: list[str] = []  # the enclosing assignments' targets
+        self.receivers = receivers_ or Receivers(self.binds)
         self.errors: list[str] = []
         self.notes: list[str] = []
         # old names rewritten as words in strings and comments: messages, docstrings, examples
@@ -897,7 +1052,10 @@ class Renamer(cst.CSTTransformer):
             return updated.with_changes(attr=cst.Name(self.members[(owner, attr)]))
         rule = self.hinted.get(attr)
         if rule:
-            if _hinted(rule, value, self.classes):
+            if (
+                _hinted(rule, value, self.classes)
+                or self.receivers.kind(original.value) == rule.cls
+            ):
                 return updated.with_changes(attr=cst.Name(rule.new))
             if not m.matches(value, m.Name("self") | m.Call(func=m.Name("super"))):
                 self.notes.append(
@@ -981,17 +1139,31 @@ class Renamer(cst.CSTTransformer):
 
     def visit_Assign(self, node):
         self.in_all += _is_all(node)
+        self.targets.append(_targets(node))
+
+    def visit_AnnAssign(self, node):
+        self.targets.append(_targets(node))
+
+    def leave_AnnAssign(self, original, updated):
+        self.targets.pop()
+        return updated
+
+    def _collection(self, node):
+        named, other = _name_strings(node, self.targets)
+        self.name_strings |= named
+        self.other_strings |= other
 
     def visit_List(self, node):
-        self.name_strings |= _name_strings(node)
+        self._collection(node)
 
     def visit_Set(self, node):
-        self.name_strings |= _name_strings(node)
+        self._collection(node)
 
     def visit_Dict(self, node):
-        self.name_strings |= _name_strings(node)
+        self._collection(node)
 
     def leave_Assign(self, original, updated):
+        self.targets.pop()
         if _is_all(original):
             self.in_all -= 1
             if isinstance(updated.value, (cst.List, cst.Tuple)):
@@ -1079,6 +1251,11 @@ class Renamer(cst.CSTTransformer):
         if body in self.names and "." not in body:
             if body not in AMBIGUOUS_WORDS or self.in_all or id(original) in self.name_strings:
                 return updated.with_changes(value=f"{prefix}{q}{self.names[body]}{q}")
+            if id(original) in self.other_strings:
+                self.notes.append(
+                    f"{self._line(original)}: {raw} left as is (its collection is not a list of "
+                    f"Kiln names; if it is, it is {self.names[body]} now)"
+                )
             return updated  # ``set_uniform("Rectangle")``: not ours
         rule = self.hinted.get(body)
         if rule:  # ``self._rate("diffuse", rate)`` inside Field; elsewhere not ours
@@ -1251,13 +1428,34 @@ class Duplicates(cst.CSTVisitor):
 # --- scopes: paired calls become ``with`` blocks (slice 2b-3) ------------------------------
 
 
-def _scope_call(stmt: cst.CSTNode) -> tuple[tuple[str, str], bool, cst.Call] | None:
-    """((kind, receiver), opens, call) when ``stmt`` is a scope's opening or closing call."""
+def _statement_call(stmt: cst.CSTNode) -> cst.Call | None:
+    """The call ``stmt`` is, when it is a line holding one call statement and nothing else."""
     if not isinstance(stmt, cst.SimpleStatementLine) or len(stmt.body) != 1:
         return None
     if not m.matches(stmt.body[0], m.Expr(m.Call())):
         return None
-    call = stmt.body[0].value
+    return stmt.body[0].value
+
+
+def _method_call(stmt: cst.CSTNode) -> cst.Call | None:
+    """``x.begin()``, ``x.unbind()``: a zero-argument scope method call statement, any receiver."""
+    call = _statement_call(stmt)
+    if call is None or call.args or not isinstance(call.func, cst.Attribute):
+        return None
+    return call if call.func.attr.value in SCOPE_METHODS else None
+
+
+def _scope_call(
+    stmt: cst.CSTNode, kinds: Receivers | None = None
+) -> tuple[tuple[str, str | None], bool, cst.Call] | None:
+    """((kind, receiver), opens, call) when ``stmt`` is a scope's opening or closing call.
+
+    A method counts only on a Kiln receiver (``kinds.is_a``); its receiver is None when it is
+    not a name or an attribute chain (``fbos[i].begin()``), which never pairs.
+    """
+    call = _statement_call(stmt)
+    if call is None:
+        return None
     func = call.func
     name = func.value if isinstance(func, cst.Name) else _call_name(func)
     if name in SCOPE_FUNCS:
@@ -1265,10 +1463,38 @@ def _scope_call(stmt: cst.CSTNode) -> tuple[tuple[str, str], bool, cst.Call] | N
         if opens and call.args:
             return None
         return (kind, ""), opens, call
-    if isinstance(func, cst.Attribute) and name in SCOPE_METHODS and not call.args:
+    if _method_call(stmt) is not None:
         kind, opens = SCOPE_METHODS[name]
-        return (kind, _source(func.value)), opens, call
+        if kinds is None or not kinds.is_a(func.value, SCOPE_CLASSES[kind]):
+            return None
+        receiver = _source(func.value) if _chain(func.value) else None
+        return (kind, receiver), opens, call
     return None
+
+
+def _simple(node: cst.BaseExpression | None) -> bool:
+    """A value whose evaluation reads no drawing state: a name, a literal, a tuple of those."""
+    if node is None or isinstance(node, (cst.Name, cst.BaseNumber, cst.SimpleString)):
+        return True
+    if isinstance(node, cst.UnaryOperation):
+        return _simple(node.expression)
+    if isinstance(node, (cst.Tuple, cst.List)):
+        return all(isinstance(el, cst.Element) and _simple(el.value) for el in node.elements)
+    return False
+
+
+def _bare_jump(jump: cst.BaseSmallStatement | None, loops: int) -> bool:
+    """Tells whether a closing call right before ``jump`` can go: the ``with`` closes the scope.
+
+    Only before a jump whose value is simple: ``return kiln.current_style()`` or ``raise
+    Error(...)`` would be evaluated inside the scope instead of after it. A ``continue`` or
+    ``break`` must leave the ``with`` (no loop between them).
+    """
+    if isinstance(jump, cst.Return):
+        return _simple(jump.value)
+    if isinstance(jump, cst.Raise):
+        return _simple(jump.exc) and jump.cause is None
+    return isinstance(jump, LOOP_JUMPS) and not loops
 
 
 def _blocks(node: cst.CSTNode):
@@ -1299,10 +1525,21 @@ class Scopes(cst.CSTTransformer):
     ends the block. Anything else stays as it is, for ``unfolded`` to report.
     """
 
-    def __init__(self):
+    METADATA_DEPENDENCIES = (PositionProvider,)
+
+    def __init__(self, keep: set[int] = frozenset(), kinds: Receivers | None = None):
         super().__init__()
         self.plans: dict[int, dict[int, tuple[int, cst.Call | None]]] = {}
         self.drop: set[int] = set()  # ids of closing statements the ``with`` replaces
+        self.keep = keep
+        self.kinds = kinds or Receivers()
+
+    def _sc(self, stmt):
+        """``_scope_call``, except on a ``# rename_api: keep`` line."""
+        sc = _scope_call(stmt, self.kinds)
+        if sc and self.keep and self.get_metadata(PositionProvider, stmt).start.line in self.keep:
+            return None
+        return sc
 
     # planning, top-down: a block's pairs, before its inner blocks are planned
     def visit_Module(self, node):
@@ -1318,7 +1555,9 @@ class Scopes(cst.CSTTransformer):
         for idx, st in enumerate(body):
             if id(st) in self.drop:
                 continue
-            sc = _scope_call(st)
+            sc = self._sc(st)
+            if sc and sc[0][1] is None:
+                continue  # ``fbos[i].begin()``: never paired by its source; Unfolded reports it
             if sc:
                 kind, opens, call = sc
                 if opens:
@@ -1348,7 +1587,7 @@ class Scopes(cst.CSTTransformer):
             if not isinstance(body, cst.IndentedBlock) or not body.body:
                 return None
             last = body.body[-1]
-            sc = _scope_call(last)
+            sc = self._sc(last)
             if not sc or sc[0] != kind or sc[1]:
                 return None
             if call_src is not None and _source(sc[2]) != call_src:
@@ -1363,7 +1602,7 @@ class Scopes(cst.CSTTransformer):
                 if not isinstance(body, cst.IndentedBlock) or not body.body:
                     return None
                 last = body.body[-1]
-                sc = _scope_call(last)
+                sc = self._sc(last)
                 if not sc or sc[0] != kind or sc[1] or _source(sc[2]) != call_src:
                     return None
                 ends.append(last)
@@ -1371,16 +1610,19 @@ class Scopes(cst.CSTTransformer):
             branch = orelse
 
     def _inner_closers(self, stmts, kind, ends=()) -> bool:
-        """Marks the closing calls nested in ``stmts`` that a jump follows; False if one is not."""
+        """Marks the closing calls nested in ``stmts`` that a jump follows; False if one is not.
+
+        Not inside a ``try`` with a ``finally``: the ``finally`` would run inside the scope.
+        """
         found: list[cst.CSTNode] = []
         ok = True
         skip = {id(e) for e in ends}
 
-        def walk(block_body, loops: int):
+        def walk(block_body, loops: int, guarded: bool):
             nonlocal ok
             opened = 0  # the block's own scopes of this kind: their closing calls pair there
             for n, st in enumerate(block_body):
-                sc = _scope_call(st)
+                sc = self._sc(st)
                 if sc and sc[0] == kind and sc[1]:
                     opened += 1
                 elif sc and sc[0] == kind and opened:
@@ -1392,18 +1634,20 @@ class Scopes(cst.CSTTransformer):
                         if isinstance(after, cst.SimpleStatementLine) and after.body
                         else None
                     )
-                    if isinstance(jump, JUMPS) or (isinstance(jump, LOOP_JUMPS) and not loops):
+                    if not guarded and _bare_jump(jump, loops):
                         found.append(st)
                     else:
                         ok = False
-                if isinstance(st, cst.BaseCompoundStatement) and not isinstance(st, NOT_INTO):
-                    for blk, loop in _blocks(st):
-                        walk(blk.body, loops + loop)
+                into(st, loops, guarded)
+
+        def into(st, loops: int, guarded: bool):
+            if isinstance(st, cst.BaseCompoundStatement) and not isinstance(st, NOT_INTO):
+                guarded = guarded or (isinstance(st, cst.Try) and st.finalbody is not None)
+                for blk, loop in _blocks(st):
+                    walk(blk.body, loops + loop, guarded)
 
         for st in stmts:
-            if isinstance(st, cst.BaseCompoundStatement) and not isinstance(st, NOT_INTO):
-                for blk, loop in _blocks(st):
-                    walk(blk.body, loop)
+            into(st, 0, False)
         if ok:
             self.drop.update(id(f) for f in found)
         return ok
@@ -1607,10 +1851,12 @@ class Unfolded(cst.CSTVisitor):
 
     METADATA_DEPENDENCIES = (PositionProvider,)
 
-    def __init__(self, keep: set[int] = frozenset()):
+    def __init__(self, keep: set[int] = frozenset(), kinds: Receivers | None = None):
         super().__init__()
         self.found: list[str] = []
+        self.notes: list[str] = []  # scope-like calls on receivers not known to be Kiln's
         self.keep = keep
+        self.receivers = kinds or Receivers()
         self.functions: list[str] = []
         self.finally_depth = 0
         self.kinds: dict[tuple[str, str], set[str]] = {}  # kind -> functions that open/close
@@ -1628,21 +1874,33 @@ class Unfolded(cst.CSTVisitor):
         self.finally_depth -= 1
 
     def visit_SimpleStatementLine(self, node):
-        sc = _scope_call(node)
+        sc = _scope_call(node, self.receivers)
         line = self.get_metadata(PositionProvider, node).start.line
         if line in self.keep:
             return
         if sc:
             kind, opens, call = sc
             what = _source(call.func)
-            if self.finally_depth and not opens:
+            if kind[1] is None:
+                why = "is on a receiver that is not a name or an attribute chain: by hand"
+            elif self.finally_depth and not opens:
                 why = "closes a scope in a `finally`: make it a `with` block by hand"
             else:
                 why = (
-                    "has no partner in its block (a conditional scope, crossed scopes, or one "
-                    "spanning methods: use `with`, or contextlib.ExitStack across methods)"
+                    "has no partner in its block (a conditional scope, crossed scopes, a "
+                    "closing call before a `return`/`raise` of a computed value or inside a "
+                    "`try` with a `finally`, or a scope spanning methods: use `with`, or "
+                    "contextlib.ExitStack across methods)"
                 )
             self.found.append(f"{line}: {what}() {why}")
+            return
+        call = _method_call(node)
+        if call is not None:
+            cls = " or ".join(SCOPE_CLASSES[SCOPE_METHODS[call.func.attr.value][0]])
+            self.notes.append(
+                f"{line}: {_source(call.func)}() left as is (the receiver is not known to be a "
+                f"Kiln {cls}; if it is, make it a `with` block)"
+            )
             return
         for st in node.body:  # a scope call inside a longer line, or as a value
             for call in m.findall(st, m.Call()):
@@ -1658,18 +1916,24 @@ class Unfolded(cst.CSTVisitor):
         return False
 
 
-def fold_scopes(code: str, keep: set[int] = frozenset()) -> tuple[str, list[str]]:
-    """Folds the scope pairs in ``code`` into ``with`` blocks; returns (code, hand fixes)."""
+def fold_scopes(code: str) -> tuple[str, list[str], list[str]]:
+    """Folds the scope pairs in ``code`` into ``with`` blocks; returns (code, hand fixes, notes).
+
+    Methods fold only on Kiln receivers (``Receivers``); ``# rename_api: keep`` lines stay.
+    """
     if not any(w in code for w in (*SCOPE_FUNCS, *SCOPE_METHODS)):
-        return code, []
-    tree = cst.parse_module(code).visit(Scopes())
+        return code, [], []
+    wrapper = MetadataWrapper(cst.parse_module(code))
+    kinds = receivers(wrapper, bindings(wrapper))
+    tree = wrapper.visit(Scopes(keep_lines(code), kinds))
     used = _Used()
     tree.visit(used)
     tree = tree.visit(ScopeImports(used.used))
     code = tree.code
-    unfolded = Unfolded(keep_lines(code))
-    MetadataWrapper(cst.parse_module(code)).visit(unfolded)
-    return code, unfolded.found
+    wrapper = MetadataWrapper(cst.parse_module(code))
+    unfolded = Unfolded(keep_lines(code), receivers(wrapper, bindings(wrapper)))
+    wrapper.visit(unfolded)
+    return code, unfolded.found, unfolded.notes
 
 
 def rewrite_source(src: str) -> Outcome:
@@ -1679,22 +1943,23 @@ def rewrite_source(src: str) -> Outcome:
     except cst.ParserSyntaxError as e:
         return Outcome(src, [f"does not parse, skipped: {e}"], write=False)
     binds = bindings(wrapper)
+    kinds = receivers(wrapper, binds)
     collisions = Collisions(binds)
     wrapper.visit(collisions)
     if collisions.found:
         return Outcome(src, [*collisions.found, "not rewritten"], write=False)
     context = CodemodContext()
-    renamer = Renamer(context, keep_lines(src), binds)
+    renamer = Renamer(context, keep_lines(src), binds, kinds)
     try:
         tree = wrapper.visit(renamer)
         tree = AddImportsVisitor(context).transform_module(tree)
         code = tree.code
         duplicates = Duplicates()
         MetadataWrapper(cst.parse_module(code)).visit(duplicates)
-        code, unfolded = fold_scopes(code)
+        code, unfolded, scope_notes = fold_scopes(code)
     except Exception as e:  # noqa: BLE001  (one file's failure is reported, the run goes on)
         return Outcome(src, [f"rewrite failed, skipped: {type(e).__name__}: {e}"], write=False)
-    return Outcome(code, renamer.errors + duplicates.found + unfolded, renamer.notes)
+    return Outcome(code, renamer.errors + duplicates.found + unfolded, renamer.notes + scope_notes)
 
 
 def rewrite(path: Path) -> Outcome:
@@ -1708,13 +1973,20 @@ def rewrite(path: Path) -> Outcome:
 
 
 class Finder(cst.CSTVisitor):
-    """Collects every remaining use of an applied old name, as (line, name)."""
+    """Collects every remaining use of an applied old name, as (line, name).
+
+    ``notes`` collects what may be one but is not counted unless ``--strict``: a hinted old
+    member or a ``begin``/``end``/``bind``/``unbind`` call on a receiver not known to be Kiln's.
+    """
 
     METADATA_DEPENDENCIES = (PositionProvider,)
 
     def __init__(self):
         super().__init__()
         self.found: list[tuple[int, str]] = []
+        self.notes: list[tuple[int, str]] = []
+        self.receivers = Receivers()
+        self.targets: list[str] = []
         rs = rules()
         self.names = {r.old for r in rs if r.kind == "name"} | set(DEGREES) | DROPPED
         self.names |= set(SCOPE_FUNCS)
@@ -1730,11 +2002,11 @@ class Finder(cst.CSTVisitor):
         self.app_classes: set[str] = set()
         self.binds = Bindings()
 
-    def _add(self, node, name):
+    def _add(self, node, name, notes: bool = False):
         line = self.get_metadata(PositionProvider, node).start.line
         if line in self.keep:
             return
-        self.found.append((self.get_metadata(PositionProvider, node).start.line, name))
+        (self.notes if notes else self.found).append((line, name))
 
     def visit_ClassDef(self, node):
         self.classes.append(node.name.value)
@@ -1748,18 +2020,26 @@ class Finder(cst.CSTVisitor):
 
     def visit_Assign(self, node):
         self.in_all += _is_all(node)
+        self.targets.append(_targets(node))
 
     def leave_Assign(self, node):
         self.in_all -= _is_all(node)
+        self.targets.pop()
+
+    def visit_AnnAssign(self, node):
+        self.targets.append(_targets(node))
+
+    def leave_AnnAssign(self, node):
+        self.targets.pop()
 
     def visit_List(self, node):
-        self.name_strings |= _name_strings(node)
+        self.name_strings |= _name_strings(node, self.targets)[0]
 
     def visit_Set(self, node):
-        self.name_strings |= _name_strings(node)
+        self.name_strings |= _name_strings(node, self.targets)[0]
 
     def visit_Dict(self, node):
-        self.name_strings |= _name_strings(node)
+        self.name_strings |= _name_strings(node, self.targets)[0]
 
     def visit_Name(self, node):
         if node.value in self.names:
@@ -1790,13 +2070,46 @@ class Finder(cst.CSTVisitor):
         if attr in self.props:
             self._add(node, attr)
         rule = self.hinted.get(attr)
-        if rule and _hinted(rule, value, self.classes):
+        if rule and (_hinted(rule, value, self.classes) or self.receivers.kind(value) == rule.cls):
             self._add(node, f"{rule.cls}.{attr}")
+        elif (
+            rule
+            and self.receivers.kind(value) is None
+            and not (
+                attr == "setup"  # ``super().setup()`` in an App, ``app.setup()``: the App's own
+                and (
+                    _app_receiver(value)
+                    or m.matches(value, m.Name("self") | m.Call(func=m.Name("super")))
+                    and bool(self.apps)
+                    and self.apps[-1]
+                )
+            )
+        ):
+            self._add(node, f"{_source(node)} (a {rule.cls}? the receiver is not known)", True)
 
     def visit_SimpleStatementLine(self, node):
-        sc = _scope_call(node)
-        if sc and sc[0][1]:  # ``fbo.begin()``, ``texture.unbind()``
-            self._add(node, f"{_source(sc[2].func)}()")
+        call = _method_call(node)
+        if call is not None:  # ``fbo.begin()``, ``texture.unbind()``
+            what = f"{_source(call.func)}()"
+            if _scope_call(node, self.receivers):
+                self._add(node, what)
+            else:
+                self._add(node, f"{what} (the receiver is not known to be Kiln's)", True)
+            return
+        call = _statement_call(node)
+        if call is not None and self._scope_function(call.func):
+            name = _call_name(call.func)
+            if name != "style" or not call.args:  # ``style(s)`` applies; a bare scope does not
+                self._add(node, f"{_source(call)} as a statement does nothing: use `with`")
+
+    def _scope_function(self, func: cst.BaseExpression) -> bool:
+        """``kiln.transform``, ``shape`` imported from kiln: a new scope function."""
+        name = _call_name(func)
+        if name not in SCOPE_NEW:
+            return False
+        if isinstance(func, cst.Attribute):
+            return self.binds.lookup(_dotted(func.value)) in ("kiln", "kiln.graphics")
+        return self.binds.lookup(name) in (f"kiln.{name}", f"kiln.graphics.{name}")
 
     def visit_FunctionDef(self, node):
         name = node.name.value
@@ -1851,8 +2164,12 @@ class Finder(cst.CSTVisitor):
                 self._add(node, f"{word} (in prose)")
 
 
-def check(paths: list[Path]) -> int:
-    total = 0
+def check(paths: list[Path], strict: bool = False) -> int:
+    """Prints every old name left in ``paths`` and returns 1 if there is one.
+
+    Notes are printed too; they count only when ``strict``.
+    """
+    total = notes = 0
     for path in paths:
         if path in SKIP:
             continue
@@ -1865,16 +2182,21 @@ def check(paths: list[Path]) -> int:
         finder = Finder()
         finder.keep = keep_lines(path.read_text())
         finder.binds = bindings(tree)
+        finder.receivers = receivers(tree, finder.binds)
         tree.visit(finder)
         duplicates = Duplicates()
         tree.visit(duplicates)
         for line, name in finder.found:
             print(f"{_rel(path)}:{line}: {name}")
+        for line, name in finder.notes:
+            print(f"{_rel(path)}:{line}: note: {name}")
         for problem in duplicates.found:
             print(f"{_rel(path)}:{problem}")
         total += len(finder.found) + len(duplicates.found)
-    print(f"{total} old names")
-    return 1 if total else 0
+        notes += len(finder.notes)
+    counted = " (counted: --strict)" if strict else ""
+    print(f"{total} old names, {notes} notes{counted}")
+    return 1 if total or (strict and notes) else 0
 
 
 def _rel(path: Path) -> str:
@@ -1980,6 +2302,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("paths", nargs="*", type=Path, help="files or dirs (default: the repo)")
     parser.add_argument("--check", action="store_true", help="report old names; rewrite nothing")
+    parser.add_argument("--strict", action="store_true", help="with --check: notes count too")
     parser.add_argument("--rows", action="store_true", help="print the row classification")
     parser.add_argument("--no-ruff", action="store_true", help="skip ruff on rewritten files")
     args = parser.parse_args(argv)
@@ -2000,7 +2323,7 @@ def main(argv: list[str] | None = None) -> int:
         stale = bool(quarto) and rewrite_quarto(quarto.read_text()) != quarto.read_text()
         if stale:
             print(f"{_rel(quarto)}: old names in the quartodoc sections")
-        return check(files(args.paths)) or int(stale)
+        return check(files(args.paths), args.strict) or int(stale)
     changed, errors = [], 0
     for p in files(args.paths):
         before = p.read_text()

@@ -24,6 +24,8 @@ class BlendMode(IntEnum):
     - ``SCREEN``: ``dst + src * a * (1 - dst)``.
     """
 
+    __module__ = "kiln"  # documented and pickled as kiln.BlendMode
+
     DISABLED = 0
     ALPHA = 1
     ADD = 2
@@ -41,6 +43,8 @@ class RectMode(IntEnum):
     - ``CORNER``: (x, y) is the top-left corner, the default.
     - ``CENTER``: (x, y) is the centre.
     """
+
+    __module__ = "kiln"  # documented and pickled as kiln.RectMode
 
     CORNER = 0
     CENTER = 1
@@ -66,6 +70,8 @@ class PolyWindingMode(IntEnum):
 
     All five are exact, for overlapping and self-crossing contours too.
     """
+
+    __module__ = "kiln"  # documented and pickled as kiln.PolyWindingMode
 
     ODD = 0
     NONZERO = 1
@@ -101,6 +107,8 @@ class Style:
             ``fill``; when None, outlines are drawn in ``color`` and only
             under ``no_fill``, as in oF.
     """
+
+    __module__ = "kiln"  # documented and pickled as kiln.Style
 
     color: tuple[float, float, float, float] = (255, 255, 255, 255)
     fill: bool = True

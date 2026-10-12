@@ -807,7 +807,7 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
 
     events = [(0, AWAY)]
     with warnings.catch_warnings(record=True):
-        warnings.simplefilter("always")  # the Fbo left begun warns once
+        warnings.simplefilter("always")  # the Fbo left open warns once
         pixels = render_frames(Messy(), frames=2, size=SIZE, events=events, with_gui=True)
     assert seen["overlay"] == (None, IDENTITY, None, kiln.BlendMode.ALPHA)
     assert seen["into"] == {seen["screen"]}  # every overlay draw goes to the presentation image

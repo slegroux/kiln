@@ -344,7 +344,7 @@ class Fbo:
                 self._check_usable("with")
             r.end_target(self)
             return
-        # The block raised: end this Fbo and any begun inside it, quietly, and
+        # The block raised: end this Fbo and any entered inside it, quietly, and
         # let the original exception propagate.
         try:
             r = _state.renderer

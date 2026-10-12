@@ -639,17 +639,31 @@ def curve_resolution(n: int) -> None:
 
 
 class _Transform:
-    """The scope ``transform()`` returns: saves the transform on entry, restores it on exit."""
+    """The scope ``transform()`` returns: saves the transform on entry, restores it on exit.
+
+    Entering it again while it is active raises rather than keeping a stack: ``transform()``
+    returns a new object for every block, so a second enter of the same one is a bug (it would
+    lose the first saved transform), and a stack would cost every block a list.
+    """
 
     __slots__ = ("_renderer", "_matrix")
 
+    def __init__(self) -> None:
+        self._renderer = None
+
     def __enter__(self) -> "_Transform":
+        if self._renderer is not None:
+            raise RuntimeError(
+                "with transform(): this scope is already active; call transform() again for a "
+                "nested block"
+            )
         r = self._renderer = _state.renderer
         self._matrix = r.matrix
         return self
 
     def __exit__(self, *exc) -> None:
         self._renderer.matrix = self._matrix
+        self._renderer = None
 
 
 def transform() -> _Transform:
@@ -773,16 +787,26 @@ def current_style() -> Style:
 class _StyleScope:
     """What ``style()`` returns: the style from before the call, restored when a ``with`` ends."""
 
-    __slots__ = ("_renderer", "_saved")
+    __slots__ = ("_renderer", "_saved", "_state")
 
     def __init__(self, renderer, saved: Style) -> None:
         self._renderer = renderer
         self._saved = saved
+        self._state = 0  # 0: not entered, 1: inside the block, 2: left
 
     def __enter__(self) -> "_StyleScope":
+        if self._state:
+            raise RuntimeError(
+                "with style(): this scope was already entered; it holds the style from its "
+                "own call, so call style() again for another block"
+            )
+        self._state = 1
         return self
 
     def __exit__(self, *exc) -> None:
+        if self._state != 1:
+            raise RuntimeError("with style(): this scope is not active")
+        self._state = 2
         self._renderer.restore_style(self._saved)
 
 
@@ -838,6 +862,8 @@ def style(s: Style | None = None, /, **settings) -> _StyleScope:
         TypeError: A setting is not a ``Style`` field.
         ValueError: A mode is not a member of its enum.
     """
+    if s is not None and not isinstance(s, Style):
+        raise TypeError(f"style() takes a Style or None, not {type(s).__name__}")
     r = _state.renderer
     saved = r.style.copy()
     if s is not None or settings:
