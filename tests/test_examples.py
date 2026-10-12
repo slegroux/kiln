@@ -618,10 +618,12 @@ def test_showcase_names_every_public_api():
     tree = ast.parse((EXAMPLES / "showcase.py").read_text())
     used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-    # The sound panel plays a Synth and a Pluck and draws the spectrum and the level; the
-    # other sound names are the sound tutorials' and examples' to show.
+    # The sound panel plays a Synth, a Pluck and a groove (Kick, Snare and HiHat in a
+    # Sequencer, a Reverb on the master) and draws the spectrum and the level; the other
+    # sound names are the sound tutorials' and examples' to show.
     sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES}
-    sound -= {"Synth", "Pluck", "get_spectrum", "get_level"}
+    sound -= {"Synth", "Pluck", "Kick", "Snare", "HiHat", "Sequencer", "Reverb", "master"}
+    sound -= {"get_spectrum", "get_level"}
     names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES]
     names += agents.__all__  # the agents panel: a flock, a predator and their tree
     missing = [name for name in names if name != "run" and name not in used | sound]
@@ -673,6 +675,33 @@ def test_showcase_sound_panel_plays_on_click():
     # Released with the mouse: three seconds on, the sound has died away.
     render_frames(app, frames=180, size=(module.W, module.H), on_frame=on_frame)
     assert max(heard[-10:]) < 1e-3
+
+
+def test_showcase_sound_panel_click_plays_one_bar_of_groove_with_its_playhead():
+    from kiln.sound.offline import render
+
+    module = load("showcase.py")
+    app = module.Showcase()
+    x, y = module.origin(module.SOUND)
+    events = [(0, MouseEnter()), (1, MouseMove(x + 400, y + 60))]
+    events += [(3, MousePress(x=x + 400, y=y + 60)), (4, MouseRelease())]
+    heard, steps, master = [], [], []
+
+    def on_frame(_pixels):
+        heard.append(float(np.abs(render(1 / 60)).max()))
+        steps.append(app.groove_step())
+        if len(heard) == 10:
+            master.extend(type(fx).__name__ for fx in kiln.master.fx)
+
+    render_frames(app, frames=200, size=(module.W, module.H), events=events, on_frame=on_frame)
+    assert max(heard[:3]) == 0.0 and steps[:3] == [None] * 3  # silent until the click
+    played = [s for s in steps if s is not None]
+    assert played == sorted(played) and {0, 4, 8, 12, 15} <= set(played)  # the playhead
+    # A bar at 122 bpm is about 1.97 s (118 frames): the snare on step 12 is heard at
+    # about 1.5 s, long after the click's synth note was released.
+    assert max(heard[90:100]) > 0.05
+    assert master == ["Reverb"]
+    assert not app.groove.playing and steps[-1] is None  # one bar, then it stops
 
 
 def test_showcase_gpu_keys():

@@ -90,6 +90,12 @@ ROWS = math.ceil(SOUND / COLS)
 W = GAP + COLS * (PW + GAP)  # 1598 for 5 columns
 H = HEADER + FOOTER + GAP + ROWS * (PH + GAP) + SOUND_H + GAP  # 1286 for 4 rows
 LOW_NOTE, NOTES = 48, 25  # the sound panel's x runs over two octaves of MIDI notes, C3 to C5
+# A click also plays one bar of drums: a row of 16 steps each (X is an accent), then a bar
+# of rest, during which the groove stops. The grid of steps is drawn, with its playhead.
+GROOVE = [("kick", "X...x...X...x..."), ("snare", "....x.......x..x"), ("hat", "x.x.x.x.x.x.x.xX")]
+GROOVE_BPM = 122
+STEP_X, STEP_W = 56, 8.5  # the step grid's left edge and step width, in the sound panel
+SPECTRUM_X = 210  # the spectrum's left edge, right of the step grid
 BANDS = 64
 
 BG = (18, 16, 20)
@@ -429,6 +435,7 @@ class Showcase(kiln.App):
         self.sound_missing = importlib.util.find_spec("numba") is None
         self.sound_on = False
         self.synth = self.pluck = None
+        self.groove = None  # the Sequencer, made on the first click
         self.note = None  # the last note played, as a MIDI number
         self.panels = [(title, getattr(self, name)) for title, name in PANELS]
         n = 420
@@ -630,6 +637,8 @@ class Showcase(kiln.App):
         self.refit()
         self.update_fbo()
         self.update_gpgpu()
+        if self.groove is not None and self.groove.playing and self.groove.bar >= 1:
+            self.groove.stop()  # one bar: the rest bar is playing, so nothing is cut short
         if not self.paused:
             for dt in kiln.fixed_steps(60):
                 self.step_agents(dt)
@@ -1674,18 +1683,37 @@ class Showcase(kiln.App):
                 self.sound_missing = True
                 return
             self.synth.volume = 0.8
+            self.groove = self.make_groove()
         self.sound_on = True
         self.note = note
         self.synth.note_off()  # one held note at a time
         self.synth.note_on(kiln.sound.note_to_freq(note))
         self.pluck.note_on(kiln.sound.note_to_freq(note + 12))
+        self.groove.stop()
+        self.groove.start()  # from the first step, at every click
+
+    def make_groove(self):
+        """A Kick, a Snare and a HiHat in a Sequencer, and a plate Reverb on the master."""
+        groove = kiln.Sequencer(bpm=GROOVE_BPM)
+        drums = {"kick": kiln.Kick(), "snare": kiln.Snare(), "hat": kiln.HiHat()}
+        drums["hat"].volume = 0.5
+        for name, steps in GROOVE:
+            groove.pattern(drums[name], steps + "." * 16)  # one bar, then a bar of rest
+        kiln.master.fx = [kiln.Reverb(size=0.5, decay=1.2, mix=0.18)]
+        return groove
+
+    def groove_step(self):
+        """The step of the groove being heard, 0 to 15, or None when it is not playing."""
+        if self.groove is None or not self.groove.playing or self.groove.beat >= 4:
+            return None
+        return int(self.groove.beat * self.groove.steps_per_beat)
 
     def p_sound(self, mx, my, hover):
         pw, base = W - 2 * GAP, 122
         if self.sound_missing:
             text('install "kiln-gl[sound]" to hear this panel', 140, 22, EMBER)
         else:
-            text("click: a Synth note (x is the pitch) and a Pluck above it", 140, 22)
+            text("click: a Synth note (x is the pitch), a Pluck above it and a groove", 140, 22)
         # The keys: two octaves, the black ones darker, the played note lit.
         for k in range(NOTES):
             black = (LOW_NOTE + k) % 12 in (1, 3, 6, 8, 10)
@@ -1698,14 +1726,27 @@ class Showcase(kiln.App):
             kiln.set_color(*GOLD)
             x = 10 + (note - LOW_NOTE + 0.5) * (pw - 20) / NOTES
             kiln.draw_triangle(x - 5, 62, x + 5, 62, x, 54)
+        # The groove's steps, a row per drum, and the playhead on the step being heard.
+        step = self.groove_step()
+        if step is not None:
+            kiln.set_color(*INK, 40)
+            kiln.draw_rect_rounded(STEP_X + step * STEP_W - 1.5, 66, STEP_W + 1, 58, 2)
+        for row, ((name, steps), ink) in enumerate(zip(GROOVE, (EMBER, GOLD, TEAL), strict=True)):
+            y = 70 + row * 18
+            text(name, 12, y + 11, INK if step is not None else DIM)
+            for k, hit in enumerate(steps):
+                on = hit != "."
+                alpha = 255 if on and k == step else 150 if hit == "X" else 110 if on else 255
+                kiln.set_color(*(ink if on else (54, 50, 60)), alpha)
+                kiln.draw_rect_rounded(STEP_X + k * STEP_W, y, STEP_W - 1.5, 14, 2)
         # The spectrum and the level: live once something has played, flat before.
         bands = kiln.get_spectrum(BANDS) if self.sound_on else np.zeros(BANDS)
         level = kiln.get_level() if self.sound_on else 0.0
-        bw = (pw - 120) / BANDS
+        bw = (pw - 120 - SPECTRUM_X) / BANDS
         heights = 2 + bands * 54
         kiln.set_color(*TEAL)
         kiln.draw_rectangles(
-            np.column_stack([10 + np.arange(BANDS) * bw, base - heights]),
+            np.column_stack([SPECTRUM_X + np.arange(BANDS) * bw, base - heights]),
             np.column_stack([np.full(BANDS, bw - 1.5), heights]),
             np.column_stack([100 + 155 * bands, 200 - 60 * bands, 190 - 100 * bands]),
         )
@@ -1716,7 +1757,8 @@ class Showcase(kiln.App):
         meter = kiln.clamp(level * 2, 0, 1) * 52
         kiln.draw_rectangle(mx0, 122 - meter, 24, meter)
         text(f"{level:.2f}", mx0 - 4, 140, INK if self.sound_on else DIM)
-        text("get_spectrum", 12, 140)
+        text("Sequencer + Reverb", 12, 140)
+        text("get_spectrum", SPECTRUM_X + 2, 140)
         text("get_level", mx0 - 100, 140)
 
     def key_pressed_event(self, event: kiln.KeyEvent):

@@ -101,9 +101,18 @@ PANELS = {
         [("Agents: a flock that decides", "agents")],
     ),
     "p_sound": Panel(
-        "silent until clicked: a `Synth` note (x sets the pitch) and a `Pluck`, with "
-        "`get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]`",
-        [("Sound", "sound"), ("Audio-reactive", "audio-reactive")],
+        "silent until clicked: a `Synth` note (x sets the pitch), a `Pluck`, and a bar of "
+        "`Kick`, `Snare` and `HiHat` in a `Sequencer` with its playhead and a `Reverb` on "
+        "the master, with `get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]`",
+        [
+            ("Sound", "sound"),
+            ("Plucks and sound effects", "sfx"),
+            ("Drums", "drums"),
+            ("Sequencer", "sequencer"),
+            ("Effects", "effects"),
+            ("Audio-reactive", "audio-reactive"),
+            ("Making a track", "melodic-techno"),
+        ],
         "click",
     ),
 }
