@@ -85,7 +85,7 @@ PANELS = {
         "use the controls in",
     ),
     "p_instancing": Panel(
-        "2,128 arrows in one instanced draw, each with its own colour and spin "
+        "2,048 arrows in one instanced draw, each with its own colour and orbit "
         "(`Vbo.set_attribute`, `draw_instanced`); hover to turn them to the mouse",
         [("Instancing", "instancing")],
     ),

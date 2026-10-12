@@ -189,7 +189,7 @@ vec4 shade(Material m) {
 BROKEN = MATERIAL.replace("m.time * speed", "m.time * speeed")
 
 # Instancing: one arrow, drawn once per row of its per-instance attributes, in one call.
-ARROWS = (56, 38)  # columns and rows of the instancing panel's arrows: 2,128
+RINGS, PER_RING = 8, 256  # the instancing panel's arrows: 2,048 on 8 orbits
 ARROW = np.array([(1.0, 0.0), (-0.7, 0.65), (-0.25, 0.0), (1.0, 0.0), (-0.25, 0.0), (-0.7, -0.65)])
 ARROW_VERTEX = """
 in vec4 position;
@@ -571,26 +571,22 @@ class Showcase(kiln.App):
 
     def setup_instancing(self):
         """The instancing panel: one arrow in a Vbo, and a row of attributes per copy."""
-        cols, rows = ARROWS
-        gx, gy = np.meshgrid(np.arange(cols), np.arange(rows))
-        self.arrow_at = np.column_stack(
-            [10 + (gx.ravel() + 0.5) * 290 / cols, 32 + (gy.ravel() + 0.5) * 198 / rows]
-        )
-        n = cols * rows
-        # Each arrow has its own spin: faster further from the middle, so a spiral winds up.
-        r = np.hypot(*(self.arrow_at - (155, 131)).T)
-        self.arrow_phase = r * 0.05
-        self.arrow_spin = 0.6 + 1.8 * r / r.max()
-        hue = (gx.ravel() / cols * 120 + gy.ravel() / rows * 60 + 200) % 255
-        tint = np.array([list(Color.from_hsb(h, 170, 255, 230)) for h in hue]) / 255
+        ring = np.repeat(np.arange(RINGS), PER_RING)
+        n = len(ring)
+        self.orbit = 14 + 10.5 * ring  # each arrow's orbit, and its own speed round it
+        along = np.tile(np.arange(PER_RING), RINGS) * math.tau / PER_RING
+        self.orbit_start = along + ring * 0.4
+        self.orbit_speed = (0.3 + 0.04 * ring) * np.where(ring % 2, -1.0, 1.0)
+        hue = (200 + 10 * ring + 22 * np.sin(along)) % 255  # its own colour
+        tint = [list(Color.from_hsb(h, 170, 255, 230)) for h in hue]
         self.arrow_shader = kiln.Shader(vertex=ARROW_VERTEX, fragment=ARROW_FRAGMENT)
         self.arrows = kiln.Vbo(
             vertices=ARROW,
             instance_attributes={
-                "center": self.arrow_at,
-                "angle": self.arrow_phase,
-                "size": np.full(n, 2.6),
-                "tint": tint,
+                "center": np.zeros((n, 2)),
+                "angle": np.zeros(n),
+                "size": np.full(n, 3.4),
+                "tint": np.array(tint) / 255,
             },
         )
 
@@ -1600,23 +1596,27 @@ class Showcase(kiln.App):
     # --- 18 instancing ----------------------------------------------------
 
     def p_instancing(self, mx, my, hover):
-        # Each arrow spins its own way; near the mouse they turn to it and grow.
-        angle = self.arrow_phase + self.t * self.arrow_spin
-        size = np.full(len(angle), 2.6)
+        # Each arrow orbits at its own speed, pointing the way it goes; near the mouse
+        # they turn to it and grow. New rows go to the Vbo with set_attribute.
+        a = self.orbit_start + self.t * self.orbit_speed
+        r, way = self.orbit, np.sign(self.orbit_speed)
+        at = np.column_stack([155 + 1.45 * r * np.cos(a), 131 + 0.98 * r * np.sin(a)])
+        angle = np.arctan2(way * 0.98 * np.cos(a), -way * 1.45 * np.sin(a))
+        size = np.full(len(a), 3.4)
         if hover:
-            d = self.arrow_at - (mx, my)
+            d = at - (mx, my)
             near = np.exp(-(d**2).sum(axis=1) / 1600)  # about 40 points round the mouse
-            facing = np.arctan2(-d[:, 1], -d[:, 0])
-            turn = (facing - angle + math.pi) % math.tau - math.pi
+            turn = (np.arctan2(-d[:, 1], -d[:, 0]) - angle + math.pi) % math.tau - math.pi
             angle = angle + near * turn
             size += 2.4 * near
+        self.arrows.set_attribute("center", at, divisor=1)
         self.arrows.set_attribute("angle", angle, divisor=1)
         self.arrows.set_attribute("size", size, divisor=1)
         n = self.arrows.get_num_instances()
         with self.arrow_shader:  # one draw call for every arrow
             self.arrows.draw_instanced(PrimitiveMode.TRIANGLES, 0, len(ARROW), n)
         text(f"{n:,}", 254, 22, GOLD)
-        text("1 draw: per-instance spin, colour", 12, 244)
+        text("1 draw: per-instance orbit, colour", 12, 244)
 
     # --- 19 GPGPU particles -----------------------------------------------
 
