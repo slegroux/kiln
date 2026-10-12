@@ -1,0 +1,161 @@
+"""kiln.testing.pinned_clock: Kiln's clock run off the frame number."""
+
+import time
+
+import numpy as np
+import pytest
+
+import kiln
+from kiln import _state, utils
+from kiln.testing import pinned_clock, render_frames
+
+COUNTERS = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
+
+
+class Clocked(kiln.App):
+    """Reads every clock in draw, and shades with the material's time, which is pinned too."""
+
+    def __init__(self, steps_rate=None):
+        self.seen = []
+        self.steps_rate = steps_rate
+        self.steps = []
+
+    def setup(self):
+        kiln.set_frame_rate(500)  # a real clock would wait for this
+        self.shader = kiln.Shader(
+            "vec4 shade(Material m) { return vec4(fract(m.time * 1.7), m.uv.x, 0.5, 1.0); }"
+        )
+
+    def update(self):
+        if self.steps_rate is not None:
+            self.steps.append(len(kiln.fixed_steps(self.steps_rate, max_steps=100)))
+
+    def draw(self):
+        kiln.background(10)
+        self.seen.append(
+            (
+                kiln.get_frame_num(),
+                kiln.get_elapsed_time(),
+                kiln.get_elapsed_time_millis(),
+                kiln.get_last_frame_time(),
+                kiln.get_frame_rate(),
+                _state.frame_start - _state.start_time,
+            )
+        )
+        with self.shader:
+            kiln.draw_circle(40, 30, 20)
+
+
+def snapshot():
+    return {name: getattr(_state, name) for name in COUNTERS}, _state.start_run, utils.time
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("fps", [30, 60, 144])
+def test_every_clock_reads_the_frame_number_over_fps(fps):
+    app = Clocked()
+    started = time.perf_counter()
+    with pinned_clock(fps):
+        render_frames(app, frames=8, size=(80, 60))
+    assert time.perf_counter() - started < 5  # no pacing
+    assert [row[0] for row in app.seen] == list(range(8))
+    for frame, elapsed, millis, last, rate, frame_start in app.seen:
+        assert elapsed == pytest.approx(frame / fps, abs=1e-12)
+        assert millis == int(frame / fps * 1000)
+        assert frame_start == pytest.approx(frame / fps, abs=1e-12)
+        assert rate == fps
+        assert last == (0.0 if frame == 0 else pytest.approx(1 / fps))
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("fps", [30, 60, 144])
+def test_fixed_steps_gives_exactly_rate_steps_per_pinned_second(fps):
+    rate = 60
+    app = Clocked(steps_rate=rate)
+    with pinned_clock(fps):
+        render_frames(app, frames=2 * fps + 1, size=(80, 60))
+    # The accumulator starts at the first frame; frame k is at k / fps, so steps due
+    # in frames 1..n sum to floor(n / fps * rate).
+    assert app.steps[0] == 0
+    assert sum(app.steps[: fps + 1]) == rate
+    assert sum(app.steps) == 2 * rate
+    assert all(abs(n - rate / fps) < 1 for n in app.steps[1:])
+
+
+@pytest.mark.gpu
+def test_two_runs_give_identical_frames():
+    def run():
+        frames = []
+        with pinned_clock(60):
+            render_frames(Clocked(), frames=10, size=(80, 60), on_frame=frames.append)
+        return frames
+
+    first, second = run(), run()
+    assert len(first) == len(second) == 10
+    for a, b in zip(first, second, strict=True):
+        assert np.array_equal(a, b)
+    assert not np.array_equal(first[0], first[-1])  # the shader's time does move
+
+
+@pytest.mark.gpu
+def test_the_clock_is_restored_after_a_run_in_the_block():
+    render_frames(Clocked(), frames=2, size=(80, 60))  # a real run's values
+    before = snapshot()
+    with pinned_clock(20):
+        render_frames(Clocked(), frames=6, size=(80, 60))
+        assert utils.time is not before[2]
+    assert snapshot() == before
+
+
+def test_the_clock_is_restored_on_exit():
+    before = snapshot()
+    with pinned_clock(20):
+        assert utils.time is not before[2]
+        assert _state.start_run is not before[1]
+    assert snapshot() == before
+    assert utils.time is time
+
+
+def test_the_clock_is_restored_on_an_exception():
+    before = snapshot()
+    with pytest.raises(ValueError, match="boom"), pinned_clock(20):
+        _state.frame_rate = 1.0
+        _state.frame_num = 99
+        raise ValueError("boom")
+    assert snapshot() == before
+
+
+@pytest.mark.gpu
+def test_a_run_that_raises_inside_the_block_still_restores():
+    class Broken(kiln.App):
+        def update(self):
+            raise RuntimeError("boom")
+
+    before = snapshot()
+    with pytest.raises(RuntimeError, match="boom"), pinned_clock(20):
+        render_frames(Broken(), frames=3, size=(80, 60))
+    assert snapshot() == before
+
+
+@pytest.mark.gpu
+def test_blocks_nest_with_the_innermost_fps_and_restore_in_order():
+    outer_state = snapshot()
+    with pinned_clock(30):
+        mid_state = snapshot()
+        app = Clocked()
+        with pinned_clock(60):
+            render_frames(app, frames=4, size=(80, 60))
+        assert snapshot() == mid_state
+        assert [round(row[1] * 60) for row in app.seen] == [0, 1, 2, 3]
+        outer = Clocked()
+        render_frames(outer, frames=4, size=(80, 60))
+        assert [round(row[1] * 30) for row in outer.seen] == [0, 1, 2, 3]
+    assert snapshot() == outer_state
+
+
+@pytest.mark.parametrize("fps", [0, -1, float("nan")])
+def test_fps_must_be_above_zero(fps):
+    before = snapshot()
+    with pytest.raises(ValueError, match="fps above 0"), pinned_clock(fps):
+        pass
+    assert snapshot() == before
