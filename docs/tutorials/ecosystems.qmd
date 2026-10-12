@@ -1,0 +1,382 @@
+---
+title: "Ecosystems: fields, life and evolved brains"
+---
+
+```{python}
+#| echo: false
+import importlib.util
+import sys
+from pathlib import Path
+
+sys.path.insert(0, "..")
+sys.path.insert(0, "../../examples")
+from _render import show
+
+
+def example(filename):
+    """Imports a file from ../examples."""
+    spec = importlib.util.spec_from_file_location("eco_" + filename[:2], Path("../../examples") / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+```
+
+The [Agents](agents.qmd) tutorial gave a population senses, steering forces and a behaviour
+tree. This page puts the population in a world and lets it live there. Agents eat from a
+**field** that grows back, pay for living, have children with their genes and die. Nobody
+sets the traits: the ones that keep agents fed spread, so they **evolve**. Last, agents get
+small **brains**, neural networks whose weights are genes, run for the whole population at
+once and evolved over generations rather than trained.
+
+Everything stays arrays, as before: a field is a numpy grid, the genes are one `(n, g)`
+column of the population, and the brains are one batched pass.
+
+```python
+from kiln import agents
+```
+
+## Fields: a world that remembers
+
+A [`Field`](../reference/fields.qmd#kiln.agents.Field) is a grid of values laid over the world:
+food, a scent, heat. Agents read it where they stand (`sample`, `gradient`), eat from it
+(`take`) and leave things in it (`deposit`). `step(dt)` lets it spread (`diffuse`), fade
+(`decay`) and grow back toward its `cap` (`regrow`). Here 150 grazers wander over moss and
+eat what is under them, so they leave trails that slowly grow back.
+
+```{python}
+import numpy as np
+import kiln
+from kiln import agents
+
+W, H = 480, 300
+rng = np.random.default_rng(1)
+moss = agents.Field((96, 60), (W, H), diffuse=20.0, regrow=0.4, cap=1.0)
+moss.values[:] = 1.0  # a full meadow
+
+n = 150
+heading = rng.uniform(0, 2 * np.pi, n)
+grazers = agents.Population(
+    n,
+    pos=rng.uniform((0, 0), (W, H), (n, 2)),
+    vel=np.column_stack([np.cos(heading), np.sin(heading)]) * 30,
+    energy=np.zeros(n),
+)
+for _ in range(180):  # three seconds at 60 steps a second
+    grazers.vel += agents.wander(grazers, 60, rng) / 60
+    grazers.step(1 / 60, max_speed=40)
+    grazers.pos %= (W, H)  # the field wraps, and so does the world
+    grazers.energy += moss.take(grazers.pos, 3.0 / 60)  # never more than is there
+    moss.step(1 / 60)
+
+print("moss left:", moss.values.mean().round(3), " eaten:", grazers.energy.sum().round(1))
+print("under the first three:", moss.sample(grazers.pos[:3]).round(3))
+
+
+def draw():
+    kiln.background(14, 12, 11)
+    kiln.set_color(96, 148, 92)
+    moss.draw()  # one pixel per cell, as opaque as the cell is full
+    kiln.draw_circles(grazers.pos, 2.5, (212, 162, 72))
+
+
+show(draw, size=(W, H), jpeg_quality=85)
+```
+
+`take` gives every agent what it asked for, or a share of what the cell holds when the agents
+in it ask for more, and the field loses exactly what they got. So energy is moss, moved
+around. `gradient` says which way the field rises, and steering up it is how an agent smells
+its way to food. A field wraps around its edges by default; `edge=agents.FieldEdge.CLOSED`
+walls it in, as the Meadow example below does.
+
+## The life cycle
+
+Now each grazer gets genes. A [`Genome`](../reference/life-and-evolution.qmd#kiln.agents.Genome)
+adds a `genome` column to the population, one gene in [0, 1] per trait, and maps each gene
+through its range to a trait. Four calls make the life cycle:
+
+- `metabolize(pop, dt, cost)` takes `cost * dt` of every agent's energy: a body, a pace and
+  a pair of eyes all cost something.
+- `reproduce(pop, mask, rng=...)` gives every agent in `mask` a child. The child gets
+  `share` of its parent's energy and a copy of its genes, each gene changed with odds
+  `mutation` by a normal step of `sigma`. Energy is handed over, never made.
+- `die(pop, mask, leave=field, amount=...)` removes agents, and their bodies feed a field.
+- the field's `step` grows the food back.
+
+```{python}
+moss.regrow = 0.05  # slower: the meadow now feeds a few hundred
+grazers = agents.Population(
+    n,
+    pos=rng.uniform((0, 0), (W, H), (n, 2)),
+    vel=np.column_stack([np.cos(heading), np.sin(heading)]) * 30,
+    energy=np.full(n, 0.5),
+)
+genome = agents.Genome(grazers, {"size": (2.0, 6.0), "speed": (20.0, 80.0)})
+genome.randomize(rng)
+print("size genes:", genome["size"][:3].round(2), "-> sizes:", genome.trait("size")[:3].round(2))
+
+grazers.energy[:3] = 1.2  # three well-fed grazers
+before = grazers.energy.sum()
+children = agents.reproduce(grazers, grazers.energy > 1.0, rng=rng)
+print("children:", len(children), " energy before and after:", before, grazers.energy.sum())
+print("a parent and its child:", grazers.energy[[0, children[0]]])
+```
+
+The three parents gave each child half their energy (`share=0.5`, the default), so the total
+is unchanged. Here is the whole life cycle in one loop, run for a minute:
+
+```{python}
+def live(seconds):
+    for _ in range(int(seconds * 60)):
+        size, speed = genome.trait("size"), genome.trait("speed")
+        grazers.vel += (agents.wander(grazers, 60, rng) + 200 * moss.gradient(grazers.pos)) / 60
+        grazers.step(1 / 60, max_speed=speed)
+        grazers.pos %= (W, H)
+        grazers.energy += moss.take(grazers.pos, 0.5 * size / 60)  # a bigger mouth eats more
+        agents.metabolize(grazers, 1 / 60, 0.3 * size + 2e-4 * speed**2)
+        agents.die(grazers, grazers.energy <= 0, leave=moss, amount=0.2)
+        agents.reproduce(grazers, grazers.energy > 1.0, rng=rng, mutation=0.1, sigma=0.1, spread=2.0)
+        moss.step(1 / 60)
+
+
+for t in range(10, 70, 10):
+    live(10)
+    print(f"{t:>3} s: {len(grazers):>4} grazers, mean size gene {genome['size'].mean():.2f}, "
+          f"speed gene {genome['speed'].mean():.2f}, moss {moss.values.mean():.2f}")
+
+
+def draw():
+    kiln.background(14, 12, 11)
+    kiln.set_color(96, 148, 92)
+    moss.draw()
+    swift = genome["speed"][:, None]
+    colours = np.array([150, 70, 30]) * (1 - swift) + np.array([255, 226, 170]) * swift
+    kiln.draw_circles(grazers.pos, genome.trait("size") * 0.6, colours)
+
+
+show(draw, size=(W, H), jpeg_quality=85)
+```
+
+The population settles at a few hundred, where the moss that grows back feeds the grazers
+that eat it: no extinction and no explosion, though nothing sets the number. And the genes
+drift. Size and speed cost energy and buy nothing here, since there is nothing to outrun and
+food is everywhere, so small, slow grazers have more children, and the means fall. That is
+selection with no one selecting: John Holland's genetic algorithm (1975), with energy in place
+of a score, as in Larry Yaeger's PolyWorld (1994), where creatures lived, ate, mated and died
+in a world of food rather than being scored.
+
+## Evolution you can see
+
+[`examples/23_ecosystem.py`](https://github.com/slegroux/kiln/blob/main/examples/23_ecosystem.py)
+grows this into a Meadow. Fertile patches drift with the seasons (the moss's `cap` is a map,
+one value per cell), grazers carry genes for size, speed and sight and look ahead for thicker
+moss, and the meadow is walled. Press `p` and hunters come in: a second kind in the same
+population, with the same genes scaled up. Grazers run from hunters they see, and hunters
+eat the smaller grazers they catch. Now size and speed pay their way.
+
+Here the hunters come in after 20 seconds, and the picture is taken after 100. The histograms
+on the right are the grazers' genes, with red dashes where they started.
+
+```{python}
+meadow = example("23_ecosystem.py")
+
+
+class Later(meadow.Ecosystem):
+    def setup(self):
+        super().setup()
+        world = self.world
+        start = world.pop.genome.mean(axis=0)
+        for step in range(6000):
+            if step == 1200:
+                world.let_hunters_in()
+            world.step(1 / 60)
+            if world.steps % meadow.HISTORY_EVERY == 0:  # the population chart, as update does
+                hunters = int((world.pop.kind == meadow.HUNTER).sum())
+                row = [[len(world.pop) - hunters, hunters]]
+                self.history = np.concatenate([self.history, row])[-meadow.HISTORY :]
+        grazer = world.pop.kind == meadow.GRAZER
+        now = world.pop.genome[grazer].mean(axis=0)
+        for name, a, b in zip(meadow.GENES, start, now):
+            print(f"{name:<6} gene: {a:.2f} -> {b:.2f}")
+
+
+show(Later(), size=(1280, 800), jpeg_quality=80, width=720)
+```
+
+With hunters about, size and speed climb, and sight, which costs energy every second, does
+not. Run it with `uv run python examples/23_ecosystem.py` and press `p` to let the hunters in
+or drive them out; without them the genes drift back down.
+
+## Brains
+
+Steering forces and trees are rules you write. A brain is a rule the genes write. Each agent
+gets a small neural network, its weights read from its own genes, and everyone's network runs
+in one batched pass. Its inputs are what the agent sees, its outputs turn it and set its speed.
+Fixed-topology networks evolved by a genetic algorithm go back to David Montana and Lawrence
+Davis (1989).
+
+### Seeing: rays
+
+[`rays`](../reference/brains-and-generations.qmd#kiln.agents.rays) casts `k` rays from every
+agent, fanned across `fov` radians around its heading, and reads how close the first body of
+each kind lies along each ray: its **closeness**, `1 - distance / reach`. So 0 means nothing
+in reach and 1 means touching, and a brain's input grows as the thing it sees comes near.
+`ray_directions` gives the same rays as unit vectors, for drawing them.
+
+```{python}
+eyes = agents.Population(
+    4,
+    kinds=("forager", "food"),
+    kind=["forager", "food", "food", "food"],
+    pos=[[80, 150], [190, 150], [150, 70], [60, 260]],
+    vel=[[1, 0], [0, 0], [0, 0], [0, 0]],
+)
+seen = agents.rays(eyes, 7, np.pi, 160, kinds=("food",), radii=12, who=eyes.kind == 0)
+ways = agents.ray_directions(eyes, 7, np.pi, who=eyes.kind == 0)
+print("closeness along each ray:", seen[0].round(2))
+
+
+def draw():
+    kiln.background(24, 18, 15)
+    me = eyes.pos[0]
+    for way, c in zip(ways[0], seen[0]):
+        tip = me + way * 160 * (1 - c)  # to the hit, or the whole reach
+        kiln.set_line_width(1.5)
+        kiln.set_color(*((150, 196, 132, 255) if c > 0 else (150, 140, 130, 90)))
+        kiln.draw_line(*me, *tip)
+    kiln.draw_circles(eyes.pos[1:], 12, (150, 196, 132))
+    kiln.draw_circles(eyes.pos[:1], 6, (212, 162, 72))
+
+
+show(draw, size=(300, 300))
+```
+
+The forager faces right, and its seven rays cover the half of the world in front of it. Ray 0
+is the one turned furthest toward −y, the top of the window. Two rays see food: the one
+straight ahead and the one turned toward the food above. The food behind is out of view, and
+so is anything between two rays: rays are thin, so use enough of them for the size of what
+they must see.
+
+### Thinking: `Brains`
+
+[`Brains(layers)`](../reference/brains-and-generations.qmd#kiln.agents.Brains) describes the
+network, such as `(16, 16, 4)`: 16 inputs, 16 hidden, 4 outputs, `tanh` between them. It
+holds no weights. Those are genes: give the `Genome` `weight_count=brains.weight_count`
+extra genes, and `forward(genome.weights, inputs)` runs every agent's own network at once.
+Each gene in [0, 1] is read as a weight in [−1, 1].
+
+```{python}
+brains = agents.Brains((16, 16, 4))
+crowd = agents.Population(5000)
+minds = agents.Genome(crowd, {}, weight_count=brains.weight_count)
+minds.randomize(rng)
+out = brains.forward(minds.weights, rng.random((5000, 16)))
+print(brains)
+print("outputs:", out.shape)
+```
+
+That pass is one `matmul` per layer over all 5,000 networks, and costs about 0.75 ms (0.45 ms
+with `dtype=np.float32` and the genes cast once).
+
+### Acting: `drive`
+
+`drive(pop, outputs, dt, max_speed=..., max_turn=...)` turns two outputs in [−1, 1] into
+velocities: output 0 turns the heading by up to `max_turn` radians a second, and output 1 sets
+the speed, from standing still at −1 to `max_speed` at 1. Brains that set a raw force tend to
+jitter; a turn and a speed read as intent.
+
+```python
+out = brains.forward(genome.weights, agents.rays(pop, 8, np.pi, 140, kinds=("food",)))
+pop.vel = agents.drive(pop, out, dt, max_speed=110, max_turn=5)
+```
+
+### Generations: `next_generation`
+
+A brain is not trained. A generation lives for a while and is scored, then
+[`next_generation(genes, fitness, rng)`](../reference/brains-and-generations.qmd#kiln.agents.next_generation)
+breeds the next one: the best few (`elite`) kept as they are, the rest children of tournament
+winners, their genes crossed and mutated. Here it finds a hidden target, with the distance to
+it as the score:
+
+```{python}
+target = rng.random(10)
+genes = rng.random((200, 10))
+for generation in range(31):
+    fitness = -np.linalg.norm(genes - target, axis=1)
+    if generation % 10 == 0:
+        print(f"generation {generation:>2}: best {fitness.max():.3f}, mean {fitness.mean():.3f}")
+    genes = agents.next_generation(genes, fitness, rng, elite=0.05)
+```
+
+With the elite kept, the best never gets worse.
+[`examples/24_neuroevolution.py`](https://github.com/slegroux/kiln/blob/main/examples/24_neuroevolution.py)
+puts it all together. 240 foragers each have a brain of 16 ray readings in (8 toward food,
+8 toward hunters), 12 hidden and 2 out to `drive`. A forager scores a point for each piece of
+food it eats and loses two when a hunter catches it. Each generation lives 20 seconds. This is the
+thirteenth generation, ten seconds in, with the best forager ringed and its rays drawn, and
+the best (gold) and mean (ash) score of each of the twelve before it on the right.
+
+```{python}
+neuro = example("24_neuroevolution.py")
+
+
+class Twelfth(neuro.Neuroevolution):
+    def setup(self):
+        super().setup()
+        world = self.world
+        while world.generation < 12 or world.time < 10:
+            world.step(1 / 60)
+        for g, (best, mean) in enumerate(world.history):
+            if g % 3 == 0 or g == len(world.history) - 1:
+                print(f"generation {g:>2}: best {best:.0f}, mean {mean:.2f}")
+
+
+show(Twelfth(), size=(1280, 800), jpeg_quality=80, width=720)
+```
+
+The first generation's weights are random, so most foragers spin or wander. Within a few
+generations they turn toward food, and the mean score climbs.
+
+**What it does not learn.** The hunter rays are wired, so a brain could learn to dodge. Over
+the first 30 generations it doesn't: catches hold steady while the food eaten climbs. A
+harsher penalty (5 points) with hunters nearly as fast as the foragers didn't change that
+either. Eating is easy to stumble on and pays at once; dodging pays only when a hunter is
+near, and a random brain almost never does it. Evolving it would take longer runs, or a
+richer world.
+
+## What it costs
+
+`uv run python bench/agents.py` times both. On an Apple M3 Pro, numpy only:
+
+| Step | 5,000 agents | Gate |
+|---|---|---|
+| One ecosystem step: sense, steer up a 256×256 field, move, eat (`take`), `metabolize`, `die`, `reproduce`, `step` the field | about 1.1–1.4 ms | 4 ms |
+| One brain pass, 16 → 16 → 4, float64 | about 0.75 ms | 1 ms |
+| The same in float32 | about 0.45 ms | |
+
+So a population of thousands lives, eats, breeds and thinks well inside a frame.
+
+## Where the ideas come from
+
+- Steering behaviours: Craig Reynolds, *Steering Behaviors For Autonomous Characters* (1999).
+- Genetic algorithms: John Holland, *Adaptation in Natural and Artificial Systems* (1975).
+- Neural networks evolved by a genetic algorithm: David Montana and Lawrence Davis, *Training
+  Feedforward Neural Networks Using Genetic Algorithms* (1989).
+- Creatures that eat, mate and die in a world, with evolved brains: Larry Yaeger, PolyWorld
+  (1994).
+
+For further reading, Daniel Shiffman's *The Nature of Code* walks through these ideas in
+its second half.
+
+## Try this
+
+Every name on this page is in the [reference](../reference/index.qmd), under Fields, Life and
+evolution, and Brains and generations.
+
+- Give the grazers a `sight` gene and make them steer to the thickest moss they see, as the
+  Meadow does. What does it cost, and does it pay?
+- Add a second field, a scent the grazers `deposit` as they walk and `decay`s, and make them
+  avoid it: they will spread out.
+- Feed the Meadow's grazers a brain instead of a rule: `rays` toward moss with `fields=` and
+  toward hunters with `kinds=`, and the energy they keep as the fitness.
+- Score example 24's foragers by food alone, then by food and catches, and compare the
+  graphs.

@@ -206,11 +206,12 @@ The site has:
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
   blending and trails, noise and randomness, interaction, bitmap and TrueType text, GUI
-  panels, agents and behaviour trees, performance, and sound (instruments, effects, a sequencer, drums, audio-reactive visuals and
-  a whole track). Every
-  code cell is executed and its render shown; animations are short looping videos.
-- **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught and Shoal scenes and
-  the nine openFrameworks ports, rendered. The stress scene is in the Performance tutorial.
+  panels, agents and behaviour trees, ecosystems and evolved brains, performance, and
+  sound (instruments, effects, a sequencer, drums, audio-reactive visuals and a whole
+  track). Every code cell is executed and its render shown; animations are short looping
+  videos.
+- **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught, Shoal, Meadow and
+  Neuroevolution scenes and the nine openFrameworks ports, rendered. The stress scene is in the Performance tutorial.
 - **Remixes** (in the Gallery menu): [nine well-loved sketches](docs/remixes.qmd) read through the
   kiln, a picture of each.
 - **Coming from**: [openFrameworks](docs/of-to-kiln.qmd) and [p5.js](docs/p5js-to-kiln.qmd), a page each:
@@ -225,7 +226,7 @@ are internals and may change without notice.
 
 ## Examples
 
-Fifteen examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`remix_*.py`)
+Seventeen examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`remix_*.py`)
 and `logo.py`, which draws the logo. First, Kiln's own:
 
 ```bash
@@ -234,6 +235,8 @@ uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and
 uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
 uv run python examples/16_flocking.py       # two thousand sparks flock and run from the mouse, with a behaviour tree
 uv run python examples/17_predators.py      # a shoal and its hunters: one population, one tree
+uv run python examples/23_ecosystem.py      # a meadow: grazers eat, breed and die, and their genes drift
+uv run python examples/24_neuroevolution.py # foragers whose small neural brains evolve to find food
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
 ```
 

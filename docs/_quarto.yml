@@ -68,6 +68,8 @@ website:
             href: tutorials/gui.qmd
           - text: "Agents: a flock that decides"
             href: tutorials/agents.qmd
+          - text: "Ecosystems: fields, life and evolved brains"
+            href: tutorials/ecosystems.qmd
           - text: Performance
             href: tutorials/performance.qmd
           - text: Sound

@@ -1,4 +1,4 @@
-"""Benchmark kiln.agents: a boids step and the behaviour-tree tick.
+"""Benchmark kiln.agents: a boids step, the behaviour-tree tick, an ecosystem step and a brain.
 
     uv run python bench/agents.py [--ticks 300] [--check]
 
@@ -15,6 +15,19 @@ batteries, so agents spread over every branch and preempt each other. It reports
 median and the fastest tick. --check exits 1 if the median is above TREE_GATE_MS. The
 header prints the load average: above LOAD_WARN, timings run high and the gate is not
 trustworthy.
+
+"ecosystem step" runs one step of 5,000 grazers on one 256 x 256 food Field over a
+1024 x 1024 world: sense at 12 units, steer up the food's gradient, move, eat with
+``Field.take``, metabolize, die (bodies feed the field), reproduce (while there are fewer
+than 5,000) and step the field (diffuse and regrow). Births and deaths keep the
+population near 5,000; the range is printed. --check exits 1 if the median is above
+ECOSYSTEM_GATE_MS.
+
+"brain forward" runs one batched forward pass of 5,000 brains of 16 -> 16 -> 4 (tanh)
+from genes, in float64 (the default) and in float32 (the genes cast once per
+generation, as ``Brains.forward`` advises). --check exits 1 if the float64 median is
+above FORWARD_GATE_MS; float32, about 0.6 of the float64 time, is printed alongside as
+the fallback for a busier machine.
 """
 
 import argparse
@@ -34,6 +47,11 @@ WORLD = np.array([1920.0, 1080.0])
 TREE_GATE_MS = 2.0
 TREE_AGENTS = 5_000
 WARMUP = 30
+ECOSYSTEM_GATE_MS = 4.0
+ECO_AGENTS = 5_000
+ECO_WORLD = (1024.0, 1024.0)
+FORWARD_GATE_MS = 1.0
+BRAINS = 5_000
 LOAD_WARN = 2.0
 
 
@@ -149,6 +167,68 @@ def bench_tree(ticks):
     return statistics.median(times), min(times), branches
 
 
+def bench_ecosystem(steps):
+    rng = np.random.default_rng(0)
+    n = ECO_AGENTS
+    food = agents.Field((256, 256), ECO_WORLD, diffuse=20.0, regrow=0.15, cap=1.0)
+    food.values[:] = rng.uniform(0.0, 0.6, food.values.shape)
+    pop = agents.Population(
+        n,
+        pos=rng.uniform(0, ECO_WORLD, (n, 2)),
+        vel=rng.normal(0, 20, (n, 2)),
+        energy=rng.uniform(0.05, 1.0, n),
+    )
+    genome = agents.Genome(pop, {"speed": (20.0, 60.0), "size": (1.0, 3.0)})
+    genome.randomize(rng)
+    dt = 1 / 60
+    times, sizes = [], []
+    born = died = 0
+    for i in range(steps + WARMUP):
+        t0 = time.perf_counter()
+        pop.sense(12.0)
+        speed, size = genome.trait("speed"), genome.trait("size")
+        pop.vel += (400.0 * food.gradient(pop.pos) + 0.5 * agents.separate(pop, 6.0)) * dt
+        pop.step(dt, max_speed=speed)
+        pop.pos %= ECO_WORLD
+        pop.energy += food.take(pop.pos, size * dt)
+        agents.metabolize(pop, dt, 0.75 * size + 2e-5 * speed**2)
+        dead = agents.die(pop, pop.energy <= 0, leave=food, amount=0.2)
+        ready = pop.energy > 1.2
+        room = n - len(pop)
+        if room <= 0:
+            ready[:] = False
+        elif ready.sum() > room:
+            ready[np.flatnonzero(ready)[room:]] = False
+        children = agents.reproduce(
+            pop, ready, rng=rng, share=0.5, mutation=0.05, sigma=0.1, spread=2.0
+        )
+        food.step(dt)
+        if i >= WARMUP:
+            times.append((time.perf_counter() - t0) * 1000.0)
+            sizes.append(len(pop))
+            born += len(children)
+            died += len(dead)
+    return statistics.median(times), min(times), (min(sizes), max(sizes)), (born, died)
+
+
+def bench_forward(steps):
+    rng = np.random.default_rng(0)
+    brains = agents.Brains((16, 16, 4))
+    weights = rng.random((BRAINS, brains.weight_count))
+    inputs = rng.random((BRAINS, 16))
+    single = weights.astype(np.float32)  # cast once per generation
+    result = {}
+    for name, genes, dtype in (("float64", weights, np.float64), ("float32", single, np.float32)):
+        times = []
+        for i in range(steps + WARMUP):
+            t0 = time.perf_counter()
+            brains.forward(genes, inputs, dtype=dtype)
+            if i >= WARMUP:
+                times.append((time.perf_counter() - t0) * 1000.0)
+        result[name] = (statistics.median(times), min(times))
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ticks", type=int, default=300)
@@ -175,7 +255,28 @@ def main():
         f"fastest {fastest:.3f} ms (gate {TREE_GATE_MS} ms: {'pass' if ok else 'FAIL'})"
     )
     print(f"  agents reaching recharge, flee, take off, perform on the last tick: {branches}")
-    if args.check and not (ok and boids_ok):
+
+    median, fastest, (low, high), (born, died) = bench_ecosystem(args.ticks)
+    eco_ok = median <= ECOSYSTEM_GATE_MS
+    print(
+        f"ecosystem step, {ECO_AGENTS} agents + a 256x256 field: median {median:.3f} ms, "
+        f"fastest {fastest:.3f} ms (gate {ECOSYSTEM_GATE_MS} ms: {'pass' if eco_ok else 'FAIL'})"
+    )
+    print(f"  over the timed steps: {low} to {high} agents, {born} born, {died} died")
+
+    forward = bench_forward(args.ticks)
+    median, fastest = forward["float64"]
+    forward_ok = median <= FORWARD_GATE_MS
+    print(
+        f"brain forward, {BRAINS} brains 16-16-4, float64: median {median:.3f} ms, "
+        f"fastest {fastest:.3f} ms (gate {FORWARD_GATE_MS} ms: {'pass' if forward_ok else 'FAIL'})"
+    )
+    median, fastest = forward["float32"]
+    print(
+        f"brain forward, {BRAINS} brains 16-16-4, float32: median {median:.3f} ms, "
+        f"fastest {fastest:.3f} ms (not gated)"
+    )
+    if args.check and not (ok and boids_ok and eco_ok and forward_ok):
         sys.exit(1)
 
 
