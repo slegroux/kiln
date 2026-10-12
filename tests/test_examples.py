@@ -1,14 +1,13 @@
 """The examples render a few frames, with scripted input where they use it."""
 
-import importlib.util
 import re
 import subprocess
 import sys
-from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import pytest
+from conftest import EXAMPLES, load_example
 
 import kiln
 from kiln.testing import (
@@ -26,19 +25,6 @@ from kiln.testing import (
 
 pytestmark = pytest.mark.gpu
 
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
-
-
-def load(filename: str):
-    """Imports an example file; its ``_common`` helper sits next to it."""
-    if str(EXAMPLES) not in sys.path:
-        sys.path.insert(0, str(EXAMPLES))
-    spec = importlib.util.spec_from_file_location("example_" + filename[:2], EXAMPLES / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 SIZE = (1024, 768)
 
 
@@ -48,7 +34,7 @@ def not_blank(pixels: np.ndarray) -> bool:
 
 @pytest.mark.slow
 def test_graphics():
-    module = load("01_graphics.py")
+    module = load_example("01_graphics.py")
     pixels = render_frames(
         module.GraphicsExample(), frames=3, size=SIZE, events=[(1, KeyPress(ord("s")))]
     )
@@ -59,7 +45,7 @@ def test_graphics():
 
 @pytest.mark.slow
 def test_polygon_drag_handle():
-    module = load("02_polygon.py")
+    module = load_example("02_polygon.py")
     app = module.PolygonExample()
     events = [
         (0, MouseMove(326, 209)),
@@ -75,7 +61,7 @@ def test_polygon_drag_handle():
 
 @pytest.mark.slow
 def test_blending_keys_switch_mode():
-    module = load("03_blending.py")
+    module = load_example("03_blending.py")
     app = module.BlendingExample()
     events = [(0, MouseMove(300, 200)), (1, KeyPress(ord("2")))]
     pixels = render_frames(app, frames=3, size=SIZE, events=events)
@@ -85,7 +71,7 @@ def test_blending_keys_switch_mode():
 
 @pytest.mark.slow
 def test_noise_field_click_and_debug():
-    module = load("04_noise_field.py")
+    module = load_example("04_noise_field.py")
     app = module.NoiseFieldExample()
     events = [(1, KeyPress(ord("d"))), (2, MousePress(x=10, y=10))]
     pixels = render_frames(app, frames=3, size=SIZE, events=events)
@@ -95,7 +81,7 @@ def test_noise_field_click_and_debug():
 
 
 def test_image_loader_loupe_and_halftone():
-    module = load("05_image_loader.py")
+    module = load_example("05_image_loader.py")
     app = module.ImageLoaderExample()
     events = [(0, MouseMove(100, 200)), (1, KeyPress(ord("c")))]
     pixels = render_frames(app, frames=3, size=SIZE, events=events)
@@ -116,7 +102,7 @@ def test_image_loader_loupe_and_halftone():
 
 
 def test_fbo_trails_fade_keys_and_mouse():
-    module = load("06_fbo_trails.py")
+    module = load_example("06_fbo_trails.py")
     app = module.FboTrailsExample()
     events = [(0, KeyPress(ord("2"))), (1, MouseMove(300, 300)), (2, KeyRelease(ord("2")))]
     pixels = render_frames(app, frames=4, size=(1030, 680), events=events)
@@ -130,14 +116,14 @@ def test_fbo_trails_fade_keys_and_mouse():
 
 @pytest.mark.parametrize("key, fade", [("1", 1), ("2", 5), ("3", 15)])
 def test_fbo_trails_number_keys_set_the_fade_amount(key, fade):
-    module = load("06_fbo_trails.py")
+    module = load_example("06_fbo_trails.py")
     app = module.FboTrailsExample()
     render_frames(app, frames=3, size=(1030, 680), events=[(0, KeyPress(ord(key)))])
     assert app.fade == fade  # held to the end
 
 
 def test_fbo_trails_c_clears_the_fbos_every_frame():
-    module = load("06_fbo_trails.py")
+    module = load_example("06_fbo_trails.py")
     # The mouse draws a circle at (100, 106) of each Fbo, then moves on to (400, 106).
     events = [(0, MouseMove(100, 150)), (1, MouseMove(400, 150))]
 
@@ -155,7 +141,7 @@ def test_fbo_trails_c_clears_the_fbos_every_frame():
 
 
 def test_shader_prints_lines_and_toggles():
-    module = load("07_shader.py")
+    module = load_example("07_shader.py")
     app = module.ShaderExample()
     lined = render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(100, 100))])
     assert not_blank(lined)
@@ -171,7 +157,7 @@ def test_shader_prints_lines_and_toggles():
 
 
 def test_shader_pushes_the_picture_away_from_the_mouse():
-    module = load("07_shader.py")
+    module = load_example("07_shader.py")
 
     def render(mouse):
         app = module.ShaderExample()
@@ -190,7 +176,7 @@ def test_shader_pushes_the_picture_away_from_the_mouse():
 
 
 def test_vbo_matches_mesh():
-    module = load("08_vbo.py")
+    module = load_example("08_vbo.py")
 
     def render(held):
         with mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 60):
@@ -216,6 +202,8 @@ def test_vbo_matches_mesh():
         "09_gui.py",
         "16_flocking.py",
         "17_predators.py",
+        "23_ecosystem.py",
+        "24_neuroevolution.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -235,7 +223,7 @@ def test_example_runs_120_frames_and_exits(filename):
 
 
 def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
-    module = load("09_gui.py")
+    module = load_example("09_gui.py")
     app = module.GuiExample()
     # The panel's slider row spans x 26..266 at y 64..88 (Gui() at 16, 16, 260 wide).
     events = [
@@ -252,7 +240,7 @@ def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
 
 
 def test_flocking_steps_at_a_fixed_rate_and_space_pauses(pinned_clock):
-    module = load("16_flocking.py")
+    module = load_example("16_flocking.py")
     app = module.Flocking()
     hide_tree = [(0, KeyPress(ord("t")))]  # the overlay's slate and green are not on the ramp
     pixels = render_frames(app, frames=31, size=(module.W, module.H), events=hide_tree)
@@ -267,7 +255,7 @@ def test_flocking_steps_at_a_fixed_rate_and_space_pauses(pinned_clock):
 
 
 def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
-    module = load("16_flocking.py")
+    module = load_example("16_flocking.py")
     app = module.Flocking()
     events = [(5, MouseMove(module.W / 2, module.H / 2))]
     render_frames(app, frames=40, size=(module.W, module.H), events=events)
@@ -296,7 +284,7 @@ def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
 
 
 def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_clock):
-    module = load("17_predators.py")
+    module = load_example("17_predators.py")
     app = module.Predators()
     pop_after = {}
 
@@ -337,7 +325,7 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
 
 
 def test_a_minnow_feeds_only_one_ember(pinned_clock):
-    module = load("17_predators.py")
+    module = load_example("17_predators.py")
     app = module.Predators()
     render_frames(app, frames=1, size=(module.W, module.H))
     pop = app.pop
@@ -355,8 +343,59 @@ def test_a_minnow_feeds_only_one_ember(pinned_clock):
     assert (pop.full > 0).sum() == 1  # only one of the two embers ate
 
 
+def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_clock):
+    module = load_example("23_ecosystem.py")
+    app = module.Ecosystem()
+    events = [(10, KeyPress(ord("p")))]
+    pixels = render_frames(app, frames=41, size=(module.W, module.H), events=events)
+    world = app.world
+    assert world.steps == 40  # one 60 Hz step per pinned frame, after the first
+    hunters = world.pop.kind == module.HUNTER
+    assert world.hunting and hunters.sum() == module.N_HUNTERS
+    assert len(world.pop) > module.N_GRAZERS  # the grazers started breeding
+    # The meadow is green where the moss is thick, the panel is dark, and grazers are gold.
+    meadow = pixels[: module.H - 80, : module.WORLD[0], :3].astype(int)
+    assert (meadow[..., 1] > meadow[..., 0] + 20).mean() > 0.1
+    assert (meadow[..., 0] > 150).any()
+    panel = pixels[300, module.WORLD[0] + 6, :3]
+    assert panel.tolist() == list(module.PANEL)
+    # P again drives them out, and they stay out; H hides the caption.
+    out = module.Ecosystem()
+    events = [(2, KeyPress(ord("p"))), (5, KeyPress(ord("p"))), (6, KeyPress(ord("h")))]
+    render_frames(out, frames=20, size=(module.W, module.H), events=events)
+    assert not out.world.hunting and not (out.world.pop.kind == module.HUNTER).any()
+    assert app.caption and not out.caption
+
+
+def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monkeypatch):
+    module = load_example("24_neuroevolution.py")
+    steps = {}  # frame -> steps run in it
+    step = module.World.step
+
+    def counted(world, dt):
+        steps[kiln.get_frame_num()] = steps.get(kiln.get_frame_num(), 0) + 1
+        step(world, dt)
+
+    monkeypatch.setattr(module.World, "step", counted)
+    app = module.Neuroevolution()
+    events = [(5, KeyPress(ord("f"))), (8, KeyPress(ord("f"))), (10, KeyPress(ord("h")))]
+    pixels = render_frames(app, frames=21, size=(module.W, module.H), events=events)
+    # One step a frame, and more in each frame fast-forward was on (from frame 5 to 8).
+    fast = [frame for frame, count in steps.items() if count > 1]
+    assert fast and set(fast) <= set(range(5, 9)), steps
+    assert sum(steps.values()) > len(steps)
+    assert not app.fast and not app.caption
+    # Foragers are gold on the dark arena, and the panel is its own colour.
+    arena = pixels[:, : module.ARENA[0], :3].astype(int)
+    assert ((arena[..., 0] > 150) & (arena[..., 2] < 140)).any()
+    assert pixels[600, module.ARENA[0] + 6, :3].tolist() == list(module.PANEL)
+    paused = module.Neuroevolution()
+    render_frames(paused, frames=12, size=(module.W, module.H), events=[(1, KeyPress(ord(" ")))])
+    assert paused.paused and paused.world.time <= 2 / 60
+
+
 def test_logo_draws_the_ember():
-    module = load("logo.py")
+    module = load_example("logo.py")
     pixels = render_frames(module.LogoExample(), frames=3, size=(module.SIZE, module.SIZE))
     assert not_blank(pixels)
     # The vault's roof, left of the mouth, and the ember at the mouth's centre.
@@ -368,7 +407,7 @@ def test_logo_draws_the_ember():
 def test_synth_mouse_plays_pitch_and_cutoff():
     from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
 
-    module = load("10_synth.py")
+    module = load_example("10_synth.py")
     app = module.SynthExample()
     # Halfway across is two octaves up from 55 Hz; the top edge is the brightest cutoff.
     events = [(0, MouseMove(512, 0)), (1, MousePress(x=512, y=0)), (8, MouseRelease())]
@@ -393,7 +432,7 @@ def test_synth_mouse_plays_pitch_and_cutoff():
 def test_drums_example_plays_its_pattern_and_lights_the_picture():
     from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
 
-    module = load("14_drums.py")
+    module = load_example("14_drums.py")
     app = module.DrumsExample()
     # A click on the snare row's ninth cell turns a hit on there, before it comes round.
     row = [name for name, *_ in module.TRACKS].index("snare")
@@ -424,7 +463,7 @@ def test_drums_example_plays_its_pattern_and_lights_the_picture():
 
 
 def test_showcase_reacts_to_input():
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     sx, sy = module.origin(module.slot("p_style"))
     events = [
@@ -468,7 +507,7 @@ def test_showcase_reacts_to_input():
 def test_the_showcase_panel_never_burns_into_its_trails(pinned_clock):
     from kiln.gui.layer import GuiLayer
 
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     events = [
         (0, MouseMove(5, 5)),
         (1, KeyPress(ord("t"))),  # trails on: the canvas keeps every frame
@@ -498,7 +537,7 @@ def test_the_showcase_panel_never_burns_into_its_trails(pinned_clock):
 
 
 def test_stress_layers_and_keys():
-    module = load("stress.py")
+    module = load_example("stress.py")
     app = module.Supernova()
     events = [
         (1, KeyPress(ord("-"))),  # halve the galaxy
@@ -515,7 +554,7 @@ def test_stress_layers_and_keys():
 
 
 def test_stress_grows_from_the_floor():
-    module = load("stress.py")
+    module = load_example("stress.py")
     app = module.Supernova()
     # Seven halvings reach the 1,000 floor; growing from there must add exactly.
     events = [(i, KeyPress(ord("-"))) for i in range(1, 8)] + [(8, KeyPress(ord("+")))]
@@ -524,7 +563,7 @@ def test_stress_grows_from_the_floor():
 
 
 def test_showcase_hover_every_panel():
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     events = [(0, MouseEnter())]
     count = len(module.PANELS)
@@ -549,7 +588,7 @@ def test_showcase_hover_every_panel():
 def test_showcase_text_and_gui_panels():
     from kiln.gui import theme
 
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     tx, ty = module.origin(module.slot("p_text"))
     gx, gy = module.origin(module.slot("p_gui"))
@@ -582,7 +621,7 @@ def test_showcase_text_and_gui_panels():
 @pytest.mark.parametrize("size", [(1598, 1286), (1470, 900), (1200, 847)])
 def test_the_rose_gui_stays_in_its_panel_at_any_window_size(size):
     """A Gui keeps its size in points as the canvas scales down: it never covers the rose."""
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     render_frames(app, frames=3, size=size, with_gui=True)
     s, ox, oy = app.canvas
@@ -650,7 +689,7 @@ def test_showcase_uses_sound():
 def test_showcase_sound_panel_plays_on_click():
     from kiln.sound.offline import render
 
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     x, y = module.origin(module.SOUND)
     mid = x + (module.W - 2 * module.GAP) / 2
@@ -680,7 +719,7 @@ def test_showcase_sound_panel_plays_on_click():
 def test_showcase_sound_panel_click_plays_one_bar_of_groove_with_its_playhead():
     from kiln.sound.offline import render
 
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     x, y = module.origin(module.SOUND)
     events = [(0, MouseEnter()), (1, MouseMove(x + 400, y + 60))]
@@ -705,7 +744,7 @@ def test_showcase_sound_panel_click_plays_one_bar_of_groove_with_its_playhead():
 
 
 def test_showcase_gpu_keys():
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     events = [(1, KeyPress(ord("n"))), (2, KeyPress(ord("e"))), (3, KeyPress(ord("s")))]
     pixels = render_frames(app, frames=6, size=(module.W, module.H), events=events)
@@ -718,7 +757,7 @@ def test_showcase_gpu_keys():
 def test_gui_synth_example_keys_play_and_the_panel_drives_the_synth():
     from kiln.sound import note_to_freq
 
-    module = load("20_gui_synth.py")
+    module = load_example("20_gui_synth.py")
     app = module.GuiSynthExample()
     events = [(1, KeyPress(ord("a"))), (3, KeyRelease(ord("a")))]
     held = []
@@ -745,7 +784,7 @@ def panel_pixels(module, pixels, name):
 
 
 def test_showcase_gpgpu_particles_move_and_the_mouse_stirs_them(pinned_clock):
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     x, y = module.origin(module.slot("p_gpgpu"))
     events = [(0, MouseEnter()), (6, MouseMove(x + 150, y + 130))]
@@ -764,7 +803,7 @@ def test_showcase_instancing_panel_takes_two_draw_calls(pinned_clock):
     """Every arrow in one instanced draw, and the panel's labels in one more."""
     from kiln import _state
 
-    module = load("showcase.py")
+    module = load_example("showcase.py")
 
     class OnePanel(module.Showcase):
         body = None  # the panel drawn, alone; None draws nothing
@@ -786,7 +825,7 @@ def test_showcase_instancing_panel_takes_two_draw_calls(pinned_clock):
 def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock):
     from kiln import agents
 
-    module = load("showcase.py")
+    module = load_example("showcase.py")
     app = module.Showcase()
     x, y = module.origin(module.slot("p_agents"))
     events = [(0, MouseEnter()), (8, MouseMove(x + 150, y + 130))]

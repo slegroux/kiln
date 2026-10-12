@@ -146,6 +146,41 @@ def test_assigning_a_field_checks_its_shape():
         pop.id[0] = 7
     pop.threat = (4, 5)  # not a field: an ordinary attribute
     assert pop.threat == (4, 5)
+    assert pop.has_field("battery") and pop.has_field("pos") and not pop.has_field("threat")
+
+
+def test_add_field_adds_a_field_without_copying_that_follows_spawn_and_kill():
+    pop = agents.Population(4)
+    age = np.arange(4.0)
+    pop.add_field("age", age)
+    assert pop.age is age and pop.has_field("age")  # taken as it is, no copy
+    pop.add_field("hungry", False)  # a scalar fills one per agent
+    assert pop.hungry.tolist() == [False] * 4
+    pop.add_field("eyes", np.zeros((4, 2, 3), np.float32))
+    pop.kill([1])
+    pop.spawn(2, age=9.0)
+    assert pop.age.tolist() == [0.0, 2.0, 3.0, 9.0, 9.0]
+    assert pop.eyes.shape == (5, 2, 3) and pop.eyes.dtype == np.float32
+    assert "age" in repr(pop)
+
+
+def test_add_field_refuses_taken_or_bad_names_and_bad_rows():
+    pop = agents.Population(3, battery=np.ones(3))
+    pop.threat = (4, 5)
+    for name, match in [
+        ("battery", "already has a field"),
+        ("pos", "already has a field"),
+        ("threat", "not a field"),
+        ("senses", "Population attribute"),
+        ("step", "Population attribute"),
+        ("id", "ids are given"),
+        ("_hidden", "identifier"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            pop.add_field(name, np.zeros(3))
+    with pytest.raises(ValueError, match="first axis of 3"):
+        pop.add_field("age", np.zeros(2))
+    assert not pop.has_field("age") and pop.threat == (4, 5)
 
 
 def test_spawn_checks_its_values():

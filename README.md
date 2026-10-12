@@ -112,10 +112,11 @@ so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`
   through the default audio device, from compiled code on its own thread, so a busy `draw()`
   never makes it stutter. Install with `pip install "kiln-gl[sound]"`; the
   [sound tutorial](docs/tutorials/sound.qmd) makes a first beep.
-- **Examples.** A live showcase of the whole API, four original scenes (*Abyss*, after
-  Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two agent scenes,
-  *Embers in a draught* and *Shoal*), a stress scene, nine sketches ported from or
-  inspired by the openFrameworks examples, and nine
+- **Examples.** A live showcase of the whole API, six original scenes (*Abyss*, after
+  Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and four agent scenes,
+  *Embers in a draught*, *Shoal*, *Meadow* and *Neuroevolution*), a stress scene, nine
+  sketches ported from or inspired by the openFrameworks examples, seven sound examples,
+  and nine
   [remixes](docs/remixes.qmd) of well-loved sketches, read through the kiln (`examples/`,
   rendered in the [gallery](docs/gallery.qmd)).
 
@@ -206,11 +207,13 @@ The site has:
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
   blending and trails, noise and randomness, interaction, bitmap and TrueType text, GUI
-  panels, agents and behaviour trees, performance, and sound (instruments, effects, a sequencer, drums, audio-reactive visuals and
-  a whole track). Every
-  code cell is executed and its render shown; animations are short looping videos.
-- **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught and Shoal scenes and
-  the nine openFrameworks ports, rendered. The stress scene is in the Performance tutorial.
+  panels, agents and behaviour trees, ecosystems and evolved brains, performance, and
+  sound (instruments, effects, a sequencer, drums, audio-reactive visuals and a whole
+  track). Every code cell is executed and its render shown; animations are short looping
+  videos.
+- **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught, Shoal, Meadow and
+  Neuroevolution scenes and the nine openFrameworks ports, rendered, and the seven sound
+  examples, each linked to its tutorial. The stress scene is in the Performance tutorial.
 - **Remixes** (in the Gallery menu): [nine well-loved sketches](docs/remixes.qmd) read through the
   kiln, a picture of each.
 - **Coming from**: [openFrameworks](docs/of-to-kiln.qmd) and [p5.js](docs/p5js-to-kiln.qmd), a page each:
@@ -225,7 +228,7 @@ are internals and may change without notice.
 
 ## Examples
 
-Fifteen examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`remix_*.py`)
+Twenty-four examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`remix_*.py`)
 and `logo.py`, which draws the logo. First, Kiln's own:
 
 ```bash
@@ -234,6 +237,8 @@ uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and
 uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
 uv run python examples/16_flocking.py       # two thousand sparks flock and run from the mouse, with a behaviour tree
 uv run python examples/17_predators.py      # a shoal and its hunters: one population, one tree
+uv run python examples/23_ecosystem.py      # a meadow: grazers eat, breed and die, and their genes drift
+uv run python examples/24_neuroevolution.py # foragers whose small neural brains evolve to find food
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
 ```
 
@@ -249,6 +254,19 @@ uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
 uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
 uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo
 uv run python examples/09_gui.py            # a panel of controls shapes a circle
+```
+
+And seven that make sound. They need the sound extra (`uv sync --extra sound`, or
+`pip install "kiln-gl[sound]"`) and play through your speakers:
+
+```bash
+uv run python examples/10_synth.py          # a mouse synth: hold to play, pitch across, filter cutoff up
+uv run python examples/11_audio_reactive.py # a synth plays, and its spectrum, waveform and level draw the picture
+uv run python examples/13_sfx.py            # bouncing balls pluck a melody, and everything they touch goes bling
+uv run python examples/14_drums.py          # a drum machine you can see: a 16-step beat at 122 BPM
+uv run python examples/18_sequencer.py      # a step sequencer: the picture pulses exactly with the beat
+uv run python examples/19_melodic_techno.py # a one-minute melodic techno track, with visuals on its beat
+uv run python examples/20_gui_synth.py      # a synth you play and shape from a panel, with the sound drawn live
 ```
 
 Add `--frames 120` to any of them to run 120 frames and exit.
@@ -288,6 +306,14 @@ about 0.65 µs each in Python; bulk calls about 10-15 ns per shape.
 ```bash
 uv sync
 uv run pytest -q
+```
+
+The long seeded simulation runs of `kiln.agents` (the Meadow's population bands and its
+hunters' selection, and the river selection test, 10k-20k steps each) are marked `sim` and
+skipped unless asked for, also under CI's `-m "not gpu"`. Run them on demand:
+
+```bash
+uv run pytest -m sim
 ```
 
 `uv sync` installs the `dev` group with the package: pytest, ruff, and the two packages the

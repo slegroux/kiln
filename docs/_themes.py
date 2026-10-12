@@ -128,6 +128,11 @@ THEMES = {
             "Agents: a flock that decides",
             "`kiln.agents`: a population as arrays, senses, steering forces and a behaviour tree that decides for every agent at once; a flock that runs from the mouse, then hunters and prey.",
         ),
+        Tutorial(
+            "ecosystems",
+            "Ecosystems: fields, life and evolved brains",
+            "Food `Field`s that agents eat and that grow back; genes, `metabolize`, `reproduce` and `die`, so traits evolve under selection; `rays`, batched `Brains` and `next_generation`, so foragers' brains evolve to find food.",
+        ),
     ],
     "Sound": [
         Tutorial(
