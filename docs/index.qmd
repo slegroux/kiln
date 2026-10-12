@@ -19,7 +19,7 @@ openFrameworks or p5, you already know the shape of it: subclass `App`, fill in
 `set_color`. The names follow oF, in Python style (`ofDrawCircle` is
 `kiln.draw_circle`).
 
-![One live window, every API name: `examples/showcase.py`, sixteen panels from primitives to meshes and shaders.](media/showcase.jpg){fig-alt="Kiln's showcase window: sixteen panels covering shapes, colour, blending, transforms, curves, bulk draws, noise, input, images, an Fbo, a shader and meshes."}
+![One live window, every API name: `examples/showcase.py`, seventeen panels from primitives to meshes and shaders.](media/showcase.jpg){fig-alt="Kiln's showcase window: seventeen panels covering shapes, colour, blending, transforms, curves, bulk draws, noise, input, images, an Fbo, a shader and meshes."}
 
 *The picture above is a single live Kiln window exercising every name in the API. Run it
 yourself with `uv run python examples/showcase.py`, and see
