@@ -345,3 +345,41 @@ def test_a_pluck_and_an_sfx_cost_no_more_than_their_budget_weights():
     weights = (delay.PLUCK_COST, sfxr.COST)
     report("pluck, sfx voice cost in analog voices; budget weights", (np.round(costs, 3), weights))
     assert np.all(costs <= 1.15 * np.array(weights))
+
+
+@pytest.mark.gpu
+@pytest.mark.slow
+def test_the_sfx_example_plucks_its_bouncing_balls_and_plays_its_sounds():
+    import importlib.util
+    from pathlib import Path
+
+    from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames
+
+    examples = Path(__file__).resolve().parent.parent / "examples"
+    sys.path.insert(0, str(examples))
+    try:
+        spec = importlib.util.spec_from_file_location("ex13", examples / "13_sfx.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+    finally:
+        sys.path.remove(str(examples))
+    app = module.SfxExample()
+    audio = []
+
+    def on_frame(_):
+        audio.append(render(1 / 60)[:, 0])
+
+    events = [
+        (10, MousePress(x=300, y=200)),  # empty space: a new ball, "jump"
+        (11, MouseRelease()),
+        (40, MouseMove(700, 220)),
+        (60, KeyPress(ord(" "))),  # the laser
+    ]
+    pixels = render_frames(app, frames=120, size=(1024, 768), events=events, on_frame=on_frame)
+    assert pixels[..., :3].any()
+    assert app.plucks >= 3  # two seconds of bounces
+    assert len(app.balls) >= len(module.BALLS)  # one more, unless the laser popped some
+    sound = np.concatenate(audio).astype(np.float64)
+    assert np.abs(sound).max() > 0.05
+    assert np.abs(sound).max() <= 10 ** (-1 / 20)  # the limiter's ceiling: no clipping
+    del app

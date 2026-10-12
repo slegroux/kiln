@@ -218,6 +218,7 @@ def test_vbo_matches_mesh():
         "abyss.py",
         "pilgrim.py",
         "14_drums.py",
+        "13_sfx.py",
     ],
 )
 def test_example_runs_120_frames_and_exits(filename):
