@@ -33,8 +33,8 @@ compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
 Kiln's examples live in `examples/`: a showcase of the whole API, six original scenes,
-a stress scene, nine sketches that began as openFrameworks examples, and nine remixes
-(on [their own page](remixes.qmd)). Every one runs with
+a stress scene, nine sketches that began as openFrameworks examples, seven
+[sound examples](#sound), and nine remixes (on [their own page](remixes.qmd)). Every one runs with
 
 ```
 uv run python examples/<name>.py
@@ -220,32 +220,23 @@ fertile patches that wander with the seasons. Every grazer carries genes for its
 speed and how far it sees, and pays for each of them in energy; a well-fed one has a child
 with its genes, mutated, and a starved one dies and feeds the moss. Nobody chooses the traits.
 Here hunters were let in after 20 seconds, and the picture is from 100 seconds in: the
-histograms at the right show size and speed climbing away from where they started (the red
-dashes). It is an original piece, after John Holland's genetic algorithms (1975) and Larry
+histograms at the right show speed climbing away from where it started (the red dashes),
+which the hunters select for. Size climbs too, but it does that without hunters as well
+([why](tutorials/ecosystems.qmd#evolution-you-can-see)). It is an original piece, after John Holland's genetic algorithms (1975) and Larry
 Yaeger's PolyWorld (1994).
 
 ```{python}
 #| echo: false
-import numpy as np
-
 meadow = example("23_ecosystem.py")
 
 
 class Meadow(meadow.Ecosystem):
     def setup(self):
         super().setup()
-        world = self.world
-        for step in range(6000):
-            if step == 1200:
-                world.let_hunters_in()
-            world.step(1 / 60)
-            if world.steps % meadow.HISTORY_EVERY == 0:  # the population chart
-                hunters = int((world.pop.kind == meadow.HUNTER).sum())
-                row = [[len(world.pop) - hunters, hunters]]
-                self.history = np.concatenate([self.history, row])[-meadow.HISTORY :]
+        self.world.run(6000, hunters_at=1200)
 
 
-show(Meadow(), size=(1280, 800), jpeg_quality=80, width=640)
+show(Meadow(), size=(1280, 800), jpeg_quality=80, width=720)
 ```
 
 The techniques: a moss [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers) with a
@@ -278,7 +269,7 @@ class Neuroevolution(example("24_neuroevolution.py").Neuroevolution):
             self.world.step(1 / 60)
 
 
-show(Neuroevolution(), size=(1280, 800), jpeg_quality=80, width=640)
+show(Neuroevolution(), size=(1280, 800), jpeg_quality=80, width=720)
 ```
 
 The techniques: [`rays`, `Brains`, `drive` and `next_generation`](tutorials/ecosystems.qmd#brains),

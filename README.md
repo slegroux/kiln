@@ -112,10 +112,11 @@ so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`
   through the default audio device, from compiled code on its own thread, so a busy `draw()`
   never makes it stutter. Install with `pip install "kiln-gl[sound]"`; the
   [sound tutorial](docs/tutorials/sound.qmd) makes a first beep.
-- **Examples.** A live showcase of the whole API, four original scenes (*Abyss*, after
-  Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two agent scenes,
-  *Embers in a draught* and *Shoal*), a stress scene, nine sketches ported from or
-  inspired by the openFrameworks examples, and nine
+- **Examples.** A live showcase of the whole API, six original scenes (*Abyss*, after
+  Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and four agent scenes,
+  *Embers in a draught*, *Shoal*, *Meadow* and *Neuroevolution*), a stress scene, nine
+  sketches ported from or inspired by the openFrameworks examples, seven sound examples,
+  and nine
   [remixes](docs/remixes.qmd) of well-loved sketches, read through the kiln (`examples/`,
   rendered in the [gallery](docs/gallery.qmd)).
 
@@ -211,7 +212,8 @@ The site has:
   track). Every code cell is executed and its render shown; animations are short looping
   videos.
 - **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught, Shoal, Meadow and
-  Neuroevolution scenes and the nine openFrameworks ports, rendered. The stress scene is in the Performance tutorial.
+  Neuroevolution scenes and the nine openFrameworks ports, rendered, and the seven sound
+  examples, each linked to its tutorial. The stress scene is in the Performance tutorial.
 - **Remixes** (in the Gallery menu): [nine well-loved sketches](docs/remixes.qmd) read through the
   kiln, a picture of each.
 - **Coming from**: [openFrameworks](docs/of-to-kiln.qmd) and [p5.js](docs/p5js-to-kiln.qmd), a page each:
@@ -226,7 +228,7 @@ are internals and may change without notice.
 
 ## Examples
 
-Seventeen examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`remix_*.py`)
+Twenty-four examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`remix_*.py`)
 and `logo.py`, which draws the logo. First, Kiln's own:
 
 ```bash
@@ -252,6 +254,19 @@ uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
 uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
 uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo
 uv run python examples/09_gui.py            # a panel of controls shapes a circle
+```
+
+And seven that make sound. They need the sound extra (`uv sync --extra sound`, or
+`pip install "kiln-gl[sound]"`) and play through your speakers:
+
+```bash
+uv run python examples/10_synth.py          # a mouse synth: hold to play, pitch across, filter cutoff up
+uv run python examples/11_audio_reactive.py # a synth plays, and its spectrum, waveform and level draw the picture
+uv run python examples/13_sfx.py            # bouncing balls pluck a melody, and everything they touch goes bling
+uv run python examples/14_drums.py          # a drum machine you can see: a 16-step beat at 122 BPM
+uv run python examples/18_sequencer.py      # a step sequencer: the picture pulses exactly with the beat
+uv run python examples/19_melodic_techno.py # a one-minute melodic techno track, with visuals on its beat
+uv run python examples/20_gui_synth.py      # a synth you play and shape from a panel, with the sound drawn live
 ```
 
 Add `--frames 120` to any of them to run 120 frames and exit.

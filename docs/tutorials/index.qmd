@@ -93,3 +93,8 @@ show(draw, size=(620, 300))
 | [Performance](performance.qmd) | Why Kiln is fast, the bulk numpy API for hundreds of thousands of shapes, and a stress scene that pushes it to the limit. |
 | [Sound](sound.qmd) | Play a synth from your sketch: notes, pitch, and a filter you can turn with the mouse. |
 | [Audio-reactive visuals](audio-reactive.qmd) | Draw the sound: loudness, a spectrum of 64 bands and the waveform, live from a synth or your microphone. |
+| [Sequencer](sequencer.qmd) | `kiln.Sequencer`: rows of 16 steps per instrument, played in time a little ahead of the music while `draw()` gets on with the pictures. |
+| [Drums](drums.qmd) | Eight synthesised drums, one class each, made the way the TR-808 and TR-909 make them: nothing is a recording, and every drum has knobs. |
+| [Effects](effects.qmd) | Echoes, a plate reverb, chorus, flanger, phaser, drive and lo-fi crunch, each with its knobs and a `mix`. |
+| [Making a track](melodic-techno.qmd) | The pieces put together: a one-minute melodic techno track, `examples/19_melodic_techno.py`, with visuals on its beat. |
+| [Plucks and sound effects](sfx.qmd) | `kiln.Pluck`, the short, bright pluck of melodic techno, and `kiln.Sfx`, retro game sounds from about twenty numbers or rolled from a seed. |

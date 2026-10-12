@@ -14,9 +14,10 @@ bred from the scores (``agents.next_generation``): the best few kept as they are
 rest children of tournament winners, their genes crossed and mutated. Within a few
 generations they turn toward food, and the mean score climbs. The hunters are a slower
 pressure: the hunter rays let a brain learn to dodge them, but over the first 15
-generations the catches hold steady while the food eaten climbs. A harsher penalty (5
-points) with hunters nearly as fast as the foragers didn't change that over 30
-generations either: the foragers learn to eat, not yet to dodge. The graph at the right
+generations the catches rise from about 25 a generation to about 45, then level off,
+while the food eaten climbs. A harsher penalty (5 points) with hunters nearly as fast as
+the foragers didn't help over 30 generations either: the foragers learn to eat, not yet
+to dodge. The graph at the right
 is the best and the mean score of every generation so far.
 
 The forager drawn with its rays is the best of the generation so far. Press F to

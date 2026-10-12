@@ -156,11 +156,16 @@ def draw():
 show(draw, size=(W, H), jpeg_quality=85)
 ```
 
+In the picture each grazer is drawn as big as it is and coloured by its speed gene, from
+deep amber for slow to pale gold for fast, over moss that is as bright as it is thick.
+
 The population settles at a few hundred, where the moss that grows back feeds the grazers
 that eat it: no extinction and no explosion, though nothing sets the number. And the genes
-drift. Size and speed cost energy and buy nothing here, since there is nothing to outrun and
-food is everywhere, so small, slow grazers have more children, and the means fall. That is
-selection with no one selecting: John Holland's genetic algorithm (1975), with energy in place
+drift down. A bigger mouth asks for more, but `take` never gives more than the cell holds,
+and the grazers keep the moss grazed down to between 0.13 and 0.19 of full (the last column).
+On moss that thin a big mouth gains little, but a big body pays its whole cost every second.
+Speed costs `v²` and there is nothing to outrun. So small, slow grazers have more children,
+and the means fall. That is selection with no one selecting: John Holland's genetic algorithm (1975), with energy in place
 of a score, as in Larry Yaeger's PolyWorld (1994), where creatures lived, ate, mated and died
 in a world of food rather than being scored.
 
@@ -171,48 +176,53 @@ grows this into a Meadow. Fertile patches drift with the seasons (the moss's `ca
 one value per cell), grazers carry genes for size, speed and sight and look ahead for thicker
 moss, and the meadow is walled. Press `p` and hunters come in: a second kind in the same
 population, with the same genes scaled up. Grazers run from hunters they see, and hunters
-eat the smaller grazers they catch. Now size and speed pay their way.
+eat the smaller grazers they catch. Now speed pays its way.
 
-Here the hunters come in after 20 seconds, and the picture is taken after 100. The histograms
-on the right are the grazers' genes, with red dashes where they started.
+Here the same meadow, from the same seed, runs twice for 100 seconds: once with the hunters
+let in after 20 seconds, and once with none. `World.run(steps, hunters_at=...)` steps it
+headless. The picture is the run with hunters. The histograms on the right are the grazers'
+genes, with red dashes where they started.
 
 ```{python}
 meadow = example("23_ecosystem.py")
+hunted, calm = meadow.World(), meadow.World()
+start = hunted.pop.genome.mean(axis=0)
+hunted.run(6000, hunters_at=1200)
+calm.run(6000)
+
+
+def grazer_genes(world):
+    return world.pop.genome[world.pop.kind == meadow.GRAZER].mean(axis=0)
+
+
+print("gene    start  with hunters  without")
+for name, a, b, c in zip(meadow.GENES, start, grazer_genes(hunted), grazer_genes(calm)):
+    print(f"{name:<6} {a:>6.2f} {b:>13.2f} {c:>8.2f}")
 
 
 class Later(meadow.Ecosystem):
     def setup(self):
         super().setup()
-        world = self.world
-        start = world.pop.genome.mean(axis=0)
-        for step in range(6000):
-            if step == 1200:
-                world.let_hunters_in()
-            world.step(1 / 60)
-            if world.steps % meadow.HISTORY_EVERY == 0:  # the population chart, as update does
-                hunters = int((world.pop.kind == meadow.HUNTER).sum())
-                row = [[len(world.pop) - hunters, hunters]]
-                self.history = np.concatenate([self.history, row])[-meadow.HISTORY :]
-        grazer = world.pop.kind == meadow.GRAZER
-        now = world.pop.genome[grazer].mean(axis=0)
-        for name, a, b in zip(meadow.GENES, start, now):
-            print(f"{name:<6} gene: {a:.2f} -> {b:.2f}")
+        self.world = hunted
 
 
 show(Later(), size=(1280, 800), jpeg_quality=80, width=720)
 ```
 
-With hunters about, size and speed climb, and sight, which costs energy every second, does
-not. Run it with `uv run python examples/23_ecosystem.py` and press `p` to let the hunters in
-or drive them out; without them the genes drift back down.
+The hunters select for speed, and for speed only: it climbs to 0.71 with them and to 0.54
+without. Size climbs either way, to about 0.62. In the Meadow a grazer bites a share of the
+moss under it, more for a bigger mouth, and a big body costs less than its size
+(`size ** 0.85`), so size pays with or without hunters. Sight, which costs energy every
+second, slips a little in both. Run it with `uv run python examples/23_ecosystem.py` and
+press `p` to let the hunters in or drive them out.
 
 ## Brains
 
 Steering forces and trees are rules you write. A brain is a rule the genes write. Each agent
 gets a small neural network, its weights read from its own genes, and everyone's network runs
 in one batched pass. Its inputs are what the agent sees, its outputs turn it and set its speed.
-Fixed-topology networks evolved by a genetic algorithm go back to David Montana and Lawrence
-Davis (1989).
+Networks of a fixed shape have long been evolved by genetic algorithms; an early, widely
+cited example is David Montana and Lawrence Davis (1989).
 
 ### Seeing: rays
 
@@ -252,7 +262,8 @@ show(draw, size=(300, 300))
 
 The forager faces right, and its seven rays cover the half of the world in front of it. Ray 0
 is the one turned furthest toward −y, the top of the window. Two rays see food: the one
-straight ahead and the one turned toward the food above. The food behind is out of view, and
+straight ahead and the one turned toward the food above. The food off to the side, past the
+last ray, is out of view, and
 so is anything between two rays: rays are thin, so use enough of them for the size of what
 they must see.
 
@@ -284,9 +295,25 @@ velocities: output 0 turns the heading by up to `max_turn` radians a second, and
 the speed, from standing still at −1 to `max_speed` at 1. Brains that set a raw force tend to
 jitter; a turn and a speed read as intent.
 
-```python
-out = brains.forward(genome.weights, agents.rays(pop, 8, np.pi, 140, kinds=("food",)))
-pop.vel = agents.drive(pop, out, dt, max_speed=110, max_turn=5)
+Here it is with example 24's setup: 8 rays toward food and 8 toward hunters make 16 inputs,
+and a 16 → 12 → 2 brain gives a turn and a speed.
+
+```{python}
+rng24 = np.random.default_rng(24)
+pop = agents.Population(
+    300,
+    kinds=("forager", "food", "hunter"),
+    kind=rng24.integers(0, 3, 300),
+    pos=rng24.uniform((0, 0), (W, H), (300, 2)),
+    vel=rng24.normal(0, 20, (300, 2)),
+)
+brains = agents.Brains((16, 12, 2))
+genome = agents.Genome(pop, {}, weight_count=brains.weight_count)
+genome.randomize(rng24)
+seen = agents.rays(pop, 8, 1.5 * np.pi, 140, kinds=("food", "hunter"))  # 8 rays x 2 kinds
+out = brains.forward(genome.weights, seen)
+pop.vel = agents.drive(pop, out, 1 / 60, max_speed=110, max_turn=5)
+print("inputs:", seen.shape, " outputs:", out.shape, " velocities:", pop.vel.shape)
 ```
 
 ### Generations: `next_generation`
@@ -294,7 +321,9 @@ pop.vel = agents.drive(pop, out, dt, max_speed=110, max_turn=5)
 A brain is not trained. A generation lives for a while and is scored, then
 [`next_generation(genes, fitness, rng)`](../reference/brains-and-generations.qmd#kiln.agents.next_generation)
 breeds the next one: the best few (`elite`) kept as they are, the rest children of tournament
-winners, their genes crossed and mutated. Here it finds a hidden target, with the distance to
+winners, their genes crossed and mutated. Tournament selection is compared with the other
+schemes in David Goldberg and Kalyanmoy Deb (1991); keeping an elite goes back to Kenneth De
+Jong (1975). Here it finds a hidden target, with the distance to
 it as the score:
 
 ```{python}
@@ -319,7 +348,7 @@ the best (gold) and mean (ash) score of each of the twelve before it on the righ
 neuro = example("24_neuroevolution.py")
 
 
-class Twelfth(neuro.Neuroevolution):
+class Thirteenth(neuro.Neuroevolution):
     def setup(self):
         super().setup()
         world = self.world
@@ -330,30 +359,37 @@ class Twelfth(neuro.Neuroevolution):
                 print(f"generation {g:>2}: best {best:.0f}, mean {mean:.2f}")
 
 
-show(Twelfth(), size=(1280, 800), jpeg_quality=80, width=720)
+show(Thirteenth(), size=(1280, 800), jpeg_quality=80, width=720)
 ```
 
 The first generation's weights are random, so most foragers spin or wander. Within a few
 generations they turn toward food, and the mean score climbs.
 
 **What it does not learn.** The hunter rays are wired, so a brain could learn to dodge. Over
-the first 30 generations it doesn't: catches hold steady while the food eaten climbs. A
-harsher penalty (5 points) with hunters nearly as fast as the foragers didn't change that
-either. Eating is easy to stumble on and pays at once; dodging pays only when a hunter is
+15 generations at the defaults it doesn't: the catches rise from about 25 a generation to
+about 45, then level off, while the mean score climbs. A harsher variant, a 5-point penalty
+with hunters nearly as fast as the foragers, didn't help over 30 generations either. Eating is easy to stumble on and pays at once; dodging pays only when a hunter is
 near, and a random brain almost never does it. Evolving it would take longer runs, or a
 richer world.
 
 ## What it costs
 
-`uv run python bench/agents.py` times both. On an Apple M3 Pro, numpy only:
+`uv run python bench/agents.py` times the step and the brains; the rays were timed apart, as
+the table says. On an Apple M3 Pro, numpy only, at a load average of 2 to 3.5:
 
 | Step | 5,000 agents | Gate |
 |---|---|---|
-| One ecosystem step: sense, steer up a 256×256 field, move, eat (`take`), `metabolize`, `die`, `reproduce`, `step` the field | about 1.1–1.4 ms | 4 ms |
+| One ecosystem step: sense, steer up a 256×256 field, move, eat (`take`), `metabolize`, `die`, `reproduce`, `step` the field | about 1.4 ms (fastest about 1.1) | 4 ms |
 | One brain pass, 16 → 16 → 4, float64 | about 0.75 ms | 1 ms |
-| The same in float32 | about 0.45 ms | |
+| The same in float32 | about 0.45 ms | 0.6 ms |
+| `rays`: 4,000 of the 5,000 cast 8 rays × 2 kinds (800 food, 200 hunters, radii 9 and 16) in a 1024×1024 world, reach 60 | about 9 ms | |
+| The same at reach 140, example 24's | about 32 ms | |
 
-So a population of thousands lives, eats, breeds and thinks well inside a frame.
+The ecosystem step and the brain pass fit in a 16.7 ms frame many times over. The rays are
+the expensive part, and their cost grows with the reach, since a longer ray has more of the
+world to search: for 4,000 seers they fit in a frame at reach 60 and take about two at reach
+140. Example 24 casts them for 240 foragers, where they are cheap. For thousands of seers,
+keep the reach short or the rays few.
 
 ## Where the ideas come from
 
@@ -361,6 +397,9 @@ So a population of thousands lives, eats, breeds and thinks well inside a frame.
 - Genetic algorithms: John Holland, *Adaptation in Natural and Artificial Systems* (1975).
 - Neural networks evolved by a genetic algorithm: David Montana and Lawrence Davis, *Training
   Feedforward Neural Networks Using Genetic Algorithms* (1989).
+- Tournament selection: David Goldberg and Kalyanmoy Deb, *A Comparative Analysis of
+  Selection Schemes Used in Genetic Algorithms* (1991). Elitism: Kenneth De Jong, *An
+  Analysis of the Behavior of a Class of Genetic Adaptive Systems* (1975).
 - Creatures that eat, mate and die in a world, with evolved brains: Larry Yaeger, PolyWorld
   (1994).
 
@@ -370,7 +409,9 @@ its second half.
 ## Try this
 
 Every name on this page is in the [reference](../reference/index.qmd), under Fields, Life and
-evolution, and Brains and generations.
+evolution, and Brains and generations. To go further, `next_generation` takes
+`selection=` and `crossover=`, `Brains` takes `activation=`, and a `FlowField` gives agents a
+current to steer by.
 
 - Give the grazers a `sight` gene and make them steer to the thickest moss they see, as the
   Meadow does. What does it cost, and does it pay?

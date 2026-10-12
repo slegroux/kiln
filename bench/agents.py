@@ -19,15 +19,18 @@ trustworthy.
 "ecosystem step" runs one step of 5,000 grazers on one 256 x 256 food Field over a
 1024 x 1024 world: sense at 12 units, steer up the food's gradient, move, eat with
 ``Field.take``, metabolize, die (bodies feed the field), reproduce (while there are fewer
-than 5,000) and step the field (diffuse and regrow). Births and deaths keep the
-population near 5,000; the range is printed. --check exits 1 if the median is above
-ECOSYSTEM_GATE_MS.
+than 5,000) and step the field (diffuse and regrow). The cap on births keeps the
+population at or just under 5,000, since agents ready to breed outnumber the dead; the
+range is printed, with the births and deaths. --check exits 1 if the median is above
+ECOSYSTEM_GATE_MS, or if fewer than half the timed steps have a death (CHURN): a step
+with no deaths and births does not time them.
 
 "brain forward" runs one batched forward pass of 5,000 brains of 16 -> 16 -> 4 (tanh)
-from genes, in float64 (the default) and in float32 (the genes cast once per
-generation, as ``Brains.forward`` advises). --check exits 1 if the float64 median is
-above FORWARD_GATE_MS; float32, about 0.6 of the float64 time, is printed alongside as
-the fallback for a busier machine.
+from genes: in float64 (the default) from a contiguous array, in float64 from a
+``Genome.weights`` view (the genes after the named ones, as an example passes them), and
+in float32 (the genes cast once per generation, as ``Brains.forward`` advises). --check
+exits 1 if either float64 median is above FORWARD_GATE_MS or the float32 median is above
+FORWARD32_GATE_MS.
 """
 
 import argparse
@@ -51,6 +54,8 @@ ECOSYSTEM_GATE_MS = 4.0
 ECO_AGENTS = 5_000
 ECO_WORLD = (1024.0, 1024.0)
 FORWARD_GATE_MS = 1.0
+FORWARD32_GATE_MS = 0.6
+CHURN = 0.5  # the least share of timed ecosystem steps that must have a death
 BRAINS = 5_000
 LOAD_WARN = 2.0
 
@@ -182,7 +187,7 @@ def bench_ecosystem(steps):
     genome.randomize(rng)
     dt = 1 / 60
     times, sizes = [], []
-    born = died = 0
+    born = died = dying = 0
     for i in range(steps + WARMUP):
         t0 = time.perf_counter()
         pop.sense(12.0)
@@ -208,7 +213,9 @@ def bench_ecosystem(steps):
             sizes.append(len(pop))
             born += len(children)
             died += len(dead)
-    return statistics.median(times), min(times), (min(sizes), max(sizes)), (born, died)
+            dying += len(dead) > 0
+    churn = dying / steps
+    return statistics.median(times), min(times), (min(sizes), max(sizes)), (born, died), churn
 
 
 def bench_forward(steps):
@@ -217,8 +224,19 @@ def bench_forward(steps):
     weights = rng.random((BRAINS, brains.weight_count))
     inputs = rng.random((BRAINS, 16))
     single = weights.astype(np.float32)  # cast once per generation
+    genome = agents.Genome(
+        agents.Population(BRAINS), {"size": (1.0, 3.0)}, weight_count=brains.weight_count
+    )
+    genome.randomize(rng)
+    view = genome.weights  # a strided view: one named gene comes first
+    assert not view.flags.c_contiguous
     result = {}
-    for name, genes, dtype in (("float64", weights, np.float64), ("float32", single, np.float32)):
+    runs = (
+        ("float64", weights, np.float64),
+        ("view", view, np.float64),
+        ("float32", single, np.float32),
+    )
+    for name, genes, dtype in runs:
         times = []
         for i in range(steps + WARMUP):
             t0 = time.perf_counter()
@@ -256,13 +274,17 @@ def main():
     )
     print(f"  agents reaching recharge, flee, take off, perform on the last tick: {branches}")
 
-    median, fastest, (low, high), (born, died) = bench_ecosystem(args.ticks)
+    median, fastest, (low, high), (born, died), churn = bench_ecosystem(args.ticks)
     eco_ok = median <= ECOSYSTEM_GATE_MS
     print(
         f"ecosystem step, {ECO_AGENTS} agents + a 256x256 field: median {median:.3f} ms, "
         f"fastest {fastest:.3f} ms (gate {ECOSYSTEM_GATE_MS} ms: {'pass' if eco_ok else 'FAIL'})"
     )
-    print(f"  over the timed steps: {low} to {high} agents, {born} born, {died} died")
+    churn_ok = churn >= CHURN
+    print(
+        f"  over the timed steps: {low} to {high} agents, {born} born, {died} died; "
+        f"{churn:.0%} of steps had a death (gate {CHURN:.0%}: {'pass' if churn_ok else 'FAIL'})"
+    )
 
     forward = bench_forward(args.ticks)
     median, fastest = forward["float64"]
@@ -271,12 +293,21 @@ def main():
         f"brain forward, {BRAINS} brains 16-16-4, float64: median {median:.3f} ms, "
         f"fastest {fastest:.3f} ms (gate {FORWARD_GATE_MS} ms: {'pass' if forward_ok else 'FAIL'})"
     )
+    median, fastest = forward["view"]
+    view_ok = median <= FORWARD_GATE_MS
+    print(
+        f"brain forward, {BRAINS} brains 16-16-4, float64 from Genome.weights: median "
+        f"{median:.3f} ms, fastest {fastest:.3f} ms "
+        f"(gate {FORWARD_GATE_MS} ms: {'pass' if view_ok else 'FAIL'})"
+    )
     median, fastest = forward["float32"]
+    single_ok = median <= FORWARD32_GATE_MS
     print(
         f"brain forward, {BRAINS} brains 16-16-4, float32: median {median:.3f} ms, "
-        f"fastest {fastest:.3f} ms (not gated)"
+        f"fastest {fastest:.3f} ms (gate {FORWARD32_GATE_MS} ms: {'pass' if single_ok else 'FAIL'})"
     )
-    if args.check and not (ok and boids_ok and eco_ok and forward_ok):
+    gates = (ok, boids_ok, eco_ok, churn_ok, forward_ok, view_ok, single_ok)
+    if args.check and not all(gates):
         sys.exit(1)
 
 

@@ -16,8 +16,9 @@ histograms at the right show them drifting from where they started.
 Press P to let predators in: hunters, a second kind in the same population, with the
 same genes scaled up. They chase the grazers they see and eat the smaller ones they
 catch, and breed and starve by the same rules, breeding less as their numbers near a
-cap. Grazers that see a hunter run from it, so with hunters about, size and speed pay
-their way: watch them climb.
+cap. Grazers that see a hunter run from it, so with hunters about, speed pays its way:
+watch it climb. Size climbs with or without them: a grazer bites a share of the moss
+under it, more for a bigger mouth, while a big body costs less than its size.
 
 The meadow is walled (``FieldEdge.CLOSED``, with ``agents.contain``) rather than wrapped,
 because ``pop.sense`` does not wrap: in a walled world a hunter sees everything near it,
@@ -140,6 +141,7 @@ class World:
         self.steps = 0
         self.born = self.died = self.eaten = 0
         self.hunting = False  # whether hunters are let in
+        self.history = np.zeros((0, 2))  # grazers and hunters, every HISTORY_EVERY steps
 
     def seasons(self):
         """Moves the fertile patches on: a smooth noise over the meadow, drifting in time."""
@@ -279,6 +281,17 @@ class World:
         self.born += len(children)
         self.time += dt
         self.steps += 1
+        if self.steps % HISTORY_EVERY == 0:  # a point on the population chart
+            k = int((pop.kind == HUNTER).sum())
+            row = [[len(pop) - k, k]]
+            self.history = np.concatenate([self.history, row])[-HISTORY:]
+
+    def run(self, steps, *, hunters_at=None):
+        """Runs ``steps`` steps of 1/60 s headless, letting hunters in at step ``hunters_at``."""
+        for i in range(steps):
+            if i == hunters_at:
+                self.let_hunters_in()
+            self.step(1 / 60)
 
 
 class Ecosystem(kiln.App):
@@ -287,7 +300,6 @@ class Ecosystem(kiln.App):
         kiln.set_frame_rate(60)
         kiln.set_background_color(*GROUND)
         self.world = World()
-        self.history = np.zeros((0, 2))  # grazers and hunters, every HISTORY_EVERY steps
         self.paused = False
         self.caption = True
 
@@ -297,10 +309,6 @@ class Ecosystem(kiln.App):
             if self.paused:
                 continue
             world.step(dt)
-            if world.steps % HISTORY_EVERY == 0:
-                hunters = int((world.pop.kind == HUNTER).sum())
-                row = [[len(world.pop) - hunters, hunters]]
-                self.history = np.concatenate([self.history, row])[-HISTORY:]
 
     def draw(self):
         world = self.world
@@ -379,16 +387,17 @@ class Ecosystem(kiln.App):
         """Grazers (gold) and hunters (ember, ten times taller) over the last minutes."""
         kiln.set_color(*ASH, 30)
         kiln.draw_rectangle(x, y, w, h)
-        if len(self.history) < 2:
+        history = self.world.history
+        if len(history) < 2:
             return
-        counts = self.history * (1, 10)
+        counts = history * (1, 10)
         top = max(counts.max(), 1.0)
         t = np.linspace(x, x + w, HISTORY)[-len(counts) :]
         for series, color in ((counts[:, 0], GOLD), (counts[:, 1], EMBER)):
             pts = np.column_stack([t, y + h - series / top * (h - 4)])
             kiln.set_line_width(1.5)
             kiln.draw_lines(pts[:-1], pts[1:], (*color, 230))
-        grazers, hunters = self.history[-1]
+        grazers, hunters = history[-1]
         kiln.set_color(*GOLD)
         kiln.draw_bitmap_string(f"{int(grazers):,} grazers", x, y + h + 16)
         kiln.set_color(*EMBER)
