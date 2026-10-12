@@ -673,9 +673,11 @@ class Spectrum(Widget):
     """A read-only display: the name on the left, one bar per band of ``fn()``, peak caps above.
 
     ``fn()`` returns magnitudes in [0, 1], read once per frame the row is drawn
-    (see ``Gui.spectrum``). The bars are one ``draw_rectangles`` call and the
-    caps one more. A cap jumps to a higher bar, stays ``theme.SPECTRUM_HOLD``
-    seconds, then falls at ``theme.SPECTRUM_FALL`` per second, on the frame clock.
+    (see ``Gui.spectrum``). With as many bars as values they are drawn as given;
+    ``log`` only shapes how a longer input is reduced to fewer bars. The bars are
+    one ``draw_rectangles`` call and the caps one more. A cap jumps to a higher bar,
+    stays ``theme.SPECTRUM_HOLD`` seconds, then falls at ``theme.SPECTRUM_FALL``
+    per second, on the frame clock.
     """
 
     height = theme.DISPLAY_ROW
@@ -693,6 +695,8 @@ class Spectrum(Widget):
     def _group(self, values: np.ndarray) -> np.ndarray:
         """Resamples ``values`` to the bar count: the largest value of each bar's group."""
         n, bars = len(values), self.bands or len(values)
+        if bars == n:
+            return values  # as many bars as values: drawn as given, whatever ``log`` says
         if self._edges is None or self._edges[0] != (n, bars):
             t = np.linspace(0.0, 1.0, bars + 1)
             edges = np.geomspace(1.0, n + 1.0, bars + 1) - 1.0 if self.log else t * n
@@ -2039,8 +2043,8 @@ class Keyboard(_Notes):
     key it landed; dragging to another key releases the old note and plays the new
     one; a release anywhere, the panel hiding or the window losing focus releases
     it. While focused (a click focuses it), the computer keyboard plays too:
-    A W S E D F T G Y H U J K are the keys from the strip's lowest C up to the
-    next, and Z and X move that octave down and up. Esc or Tab end the focus.
+    A W S E D F T G Y H U J K are the keys from the C at or below the strip's
+    lowest key up to the next, and Z and X move that octave down and up. Esc or Tab end the focus.
     """
 
     height = theme.KEYBOARD_ROW
@@ -2120,11 +2124,13 @@ class Keyboard(_Notes):
         self._stop_mouse()
 
     def blur(self) -> None:
-        self._stop_mouse()
         typed, self.typed = self.typed, {}
-        for note in typed.values():
-            if note is not None:
-                self._off(note)
+        try:
+            self._stop_mouse()
+        finally:
+            for note in typed.values():
+                if note is not None:
+                    self._off(note)
 
     def key(self, event) -> bool:
         code = event.key
@@ -2220,9 +2226,19 @@ class Pads(_Notes):
     def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
         x, y, _, _ = self.rect
         cell, gap = self._cell(), theme.PAD_GAP
-        for i in range(self.rows * self.cols):
-            row, col = divmod(i, self.cols)
-            rgba = (*accent, theme.PAD_LIT) if i == self.held else (255, 255, 255, theme.PAD_FILL)
-            rounded(
-                x + col * (cell + gap), y + row * (cell + gap), cell, cell, theme.PAD_RADIUS, rgba
-            )
+        n = self.rows * self.cols
+        r, c = np.divmod(np.arange(n), self.cols)
+        palette = np.array(
+            [(255, 255, 255, theme.PAD_FILL), (*accent, theme.PAD_LIT)], dtype=np.float32
+        )
+        lit = (np.arange(n) == self.held).astype(np.intp)
+        block = np.zeros((n, FLOATS_PER_INSTANCE), dtype=np.float32)
+        block[:, 0:6] = _state.renderer.matrix
+        block[:, 6] = x + c * (cell + gap) + cell / 2
+        block[:, 7] = y + r * (cell + gap) + cell / 2
+        block[:, 8:10] = cell / 2
+        block[:, 10:14] = theme.PAD_RADIUS
+        block[:, 14:18] = palette[lit] / 255
+        block[:, 18] = KIND_RECT_ROUNDED
+        block[:, 19] = STROKE_FILL
+        _state.renderer.append_records(block)

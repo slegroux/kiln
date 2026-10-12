@@ -17,9 +17,9 @@ slider, and read its value in `draw`. That is all there is to it.
 Every control is one line in `setup`, and every control gives you back a `Parameter`:
 a small object that reads like the value it holds. This page goes through them one at a
 time (sliders, [toggles, buttons and labels](#toggles-buttons-and-labels), a
-[colour picker](#colour), [XY pads and ranges](#xy-pads-and-ranges), [knobs](#knobs), [a step grid](#step-grid),
-[choices](#choices), [text fields](#text-fields), [monitors](#monitors), [spectrum and scope](#spectrum-and-scope),
-a [keyboard and pads](#keyboard-and-pads) and
+[colour picker](#colour), [XY pads and ranges](#xy-pads-and-ranges), [knobs](#knobs),
+[choices](#choices), [text fields](#text-fields), [monitors](#monitors), [a step grid](#step-grid),
+[spectrum and scope](#spectrum-and-scope), a [keyboard and pads](#keyboard-and-pads) and
 [folders](#folders)), then shows [how you work a panel](#using-the-panel), how
 it [saves and loads presets](#presets), and how it sits [with your sketch](#the-panel-and-your-sketch).
 It ends with [a sketch that uses most of them](#try-this).
@@ -579,7 +579,11 @@ Values outside the range are clamped, and NaN or infinity reads as 0.
 
 Neither needs any sound: they take a function that returns an array. Here the arrays are
 made of sines. With `kiln.sound`, pass `lambda: kiln.sound.get_spectrum(64)` to the
-spectrum, and the output samples to the scope.
+spectrum, and the output samples to the scope. That spectrum is already banded by
+frequency (log-spaced), so the bars are drawn as given. `log` only matters when you pass
+more values than bars: `gui.spectrum("fft", fn, bands=64)` with a 512-bin linear FFT
+groups the bins on a log scale (the default) so the bass is not squeezed into a few bars;
+`log=False` groups them evenly.
 
 ```{python}
 import numpy as np
@@ -627,11 +631,11 @@ from where you press: low on a key (or pad) is louder, as on a real key.
 
 - Press a key to play it. Drag along the strip and each key you cross is released and
   the next played, a glissando. Let go anywhere and the note is released, and hiding the
-  panel or leaving the window releases every held note, so nothing hangs.
+  panel or the window losing focus releases every held note, so nothing hangs.
 - Pad `i`, counted row by row from the top left, plays `base + i` (`base=36` by default).
   It is lit while you hold it.
 - Click the strip and it takes the computer keyboard (an accent ring shows). **A W S E D F
-  T G Y H U J K** play the keys from the strip's lowest C up to the next, **Z** and **X**
+  T G Y H U J K** play the keys from the C at or below `low` up to the next, **Z** and **X**
   move the octave down and up, and a held key plays once. Esc, Tab or a click elsewhere
   gives the keyboard back to the sketch.
 
@@ -1032,8 +1036,9 @@ with the pixels:
 | full screen, 3456 x 2234 px (a Retina laptop) | about 2 to 3 ms |
 
 So for a full-screen performance on a big display, hide the panel with Tab. A hidden panel
-(press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and its `graph`
-and `meter` functions are not called. The `bench/bench_2d.py --check` gate holds the panel
+(press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and the functions
+of its `graph`, `meter`, `spectrum` and `scope` rows are not called. While it is shown, those
+rows call `fn()` once per frame, so keep it cheap. The `bench/bench_2d.py --check` gate holds the panel
 under 1 ms in its small benchmark window, on an idle machine.
 
 ## Try this

@@ -276,6 +276,58 @@ def test_losing_the_focus_releases_the_typed_notes_and_a_click_elsewhere_ends_it
     assert notes(app.log, "off") == [48, 48]
 
 
+@pytest.mark.parametrize("how", ["hide", "collapse", "remove"])
+def test_hiding_collapsing_or_removing_the_panel_releases_a_held_typed_note(how):
+    class Away(Keys):
+        def update(self):
+            if kiln.get_frame_num() == 6:
+                self.at_6 = (list(self.log), self.layer.focus)
+                if how == "hide":
+                    self.gui.visible = False
+                elif how == "collapse":
+                    self.gui.collapsed = True
+                else:
+                    self.gui.remove()
+
+        def draw(self):
+            if kiln.get_frame_num() == 7:
+                self.at_7 = (list(self.log), self.layer.focus)
+
+    app = Away()
+    events = press(0, C3_X, WHITE_Y) + [(1, MouseRelease()), (3, KeyPress(ord("s")))]
+    events += [(10, KeyRelease(ord("s")))]
+    run(app, events, frames=12)
+    assert [e[:2] for e in app.at_6[0]] == [("on", 48), ("off", 48), ("on", 50)]
+    log, focus = app.at_7
+    assert [e[:2] for e in log] == [("on", 48), ("off", 48), ("on", 50), ("off", 50)]
+    assert focus is None
+    assert notes(app.log, "off") == [48, 50]  # the late key-up releases nothing twice
+
+
+def test_blur_releases_the_typed_notes_even_if_the_release_callback_raises():
+    released = []
+
+    def release(note):
+        released.append(note)
+        if note == 48:
+            raise RuntimeError("boom")
+
+    class Raises(Keys):
+        def setup(self):
+            self.gui = kiln.Gui()
+            self.gui.keyboard("keys", "C3", 1, on_release=release)
+
+    app = Raises()
+    run(app, [(0, AWAY)], frames=2)
+    keyboard = app.gui._rows[0]
+    keyboard.mouse = 48
+    keyboard.typed = {ord("d"): 50, ord("f"): 52, ord("z"): None}
+    with pytest.raises(RuntimeError):
+        keyboard.blur()
+    assert sorted(released) == [48, 50, 52]  # the pointer's note raised; the typed ones went
+    assert keyboard.typed == {} and keyboard.mouse is None
+
+
 def test_the_keys_hold_no_parameter_and_are_not_saved(tmp_path):
     app = Keys()
     run(app, [(0, AWAY)], frames=2)

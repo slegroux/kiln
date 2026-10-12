@@ -453,7 +453,9 @@ class Parameter:
         """Calls ``fn(value)`` whenever the value changes.
 
         Listeners run in the order they were added, right after the change,
-        whatever changed the value. Setting the value it already has calls nobody.
+        whatever changed the value. Setting the value it already has calls nobody. A
+        listener removed during a notification (by an earlier listener) still gets that
+        one notification, and none after it.
 
         Args:
             fn: Called with the new value.

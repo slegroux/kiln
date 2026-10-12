@@ -5,6 +5,7 @@ Cells start at x 86, each 11 wide, and the first track's cells at y 68, each tra
 cell (track r, step c) is centred on (86 + 11 (c + 0.5), 68 + 14 (r + 0.5)).
 """
 
+import numpy as np
 import pytest
 
 import kiln
@@ -187,6 +188,9 @@ def check_arguments(gui):
         gui.steps("a", ["x"], steps=0)
     with pytest.raises(ValueError, match="cells"):
         gui.steps("a", ["x"], 4, [[0, 1, 2]])
+    with pytest.raises(ValueError, match="do not fit"):
+        gui.steps("a", ["x"], steps=500)
+    gui.steps("np", ["x"], steps=np.int64(8))
     g = gui.steps("a", ["x", "y"], 4, [[0, 1, 2, 0], [1, 1, 1, 1]])
     assert g.pattern("x") == ".xX." and g.default == g.value
     with pytest.raises(ValueError, match="already has a control"):

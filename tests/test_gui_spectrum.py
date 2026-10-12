@@ -152,6 +152,33 @@ def test_log_gives_the_bass_more_bars_and_the_treble_fewer(pinned_clock):
     assert list(np.flatnonzero(levels)) == [15]
 
 
+def test_as_many_bars_as_values_are_drawn_as_given_whatever_log_says(pinned_clock):
+    ramp = [(i + 1) / 64 for i in range(64)]
+    for kwargs in ({}, {"log": True}, {"bands": 64, "log": True}, {"bands": 64, "log": False}):
+        app = Displays()
+        app.spectrum = ramp
+        app.kwargs = kwargs
+        run(app, frames=2)
+        levels = rows(app)[0].levels
+        assert list(levels) == ramp, kwargs
+        assert len(set(levels)) == 64
+
+
+def test_log_reduces_a_longer_linear_input_to_log_grouped_bars(pinned_clock):
+    ramp = [(i + 1) / 512 for i in range(512)]
+    got = {}
+    for log in (True, False):
+        app = Displays()
+        app.spectrum = ramp
+        app.kwargs = {"bands": 64, "log": log}
+        run(app, frames=2)
+        got[log] = rows(app)[0].levels
+    assert len(got[True]) == len(got[False]) == 64
+    assert got[False][0] == pytest.approx(8 / 512)  # even groups of 8 bins
+    assert got[True][0] <= 2 / 512 and got[True][32] < 0.1 < got[False][32]
+    assert got[True][-1] == 1.0 and np.all(np.diff(got[True]) >= 0)
+
+
 def test_peak_caps_hold_then_fall_on_the_frame_clock(pinned_clock):
     app = Displays()
     hold = int(round(theme.SPECTRUM_HOLD * 60))
