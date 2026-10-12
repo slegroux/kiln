@@ -32,60 +32,74 @@ website:
         href: getting-started.qmd
       - text: Tutorials
         menu:
+          # BEGIN tutorials menu
           - text: Overview
             href: tutorials/index.qmd
-          - text: Shapes
+          - text: "---"
+          - text: "Drawing"
+          - text: "Shapes"
             href: tutorials/shapes.qmd
-          - text: Color
+          - text: "Color"
             href: tutorials/color.qmd
-          - text: Transforms
+          - text: "Transforms"
             href: tutorials/transforms.qmd
-          - text: Custom shapes
+          - text: "Custom shapes"
             href: tutorials/custom-shapes.qmd
-          - text: Images
-            href: tutorials/images.qmd
-          - text: Pixels and screen
-            href: tutorials/pixels.qmd
-          - text: Offscreen drawing
-            href: tutorials/offscreen.qmd
-          - text: Meshes
-            href: tutorials/meshes.qmd
-          - text: Shaders
-            href: tutorials/shaders.qmd
-          - text: GPGPU particles
-            href: tutorials/gpgpu.qmd
-          - text: Instancing
-            href: tutorials/instancing.qmd
-          - text: Blending and trails
+          - text: "Blending and trails"
             href: tutorials/blending.qmd
-          - text: Noise and randomness
-            href: tutorials/noise-and-randomness.qmd
-          - text: Interaction
-            href: tutorials/interaction.qmd
-          - text: Text
+          - text: "Text"
             href: tutorials/text.qmd
+          - text: "---"
+          - text: "Images and GPU"
+          - text: "Images"
+            href: tutorials/images.qmd
+          - text: "Pixels and screen"
+            href: tutorials/pixels.qmd
+          - text: "Offscreen drawing"
+            href: tutorials/offscreen.qmd
+          - text: "Shaders"
+            href: tutorials/shaders.qmd
+          - text: "Meshes"
+            href: tutorials/meshes.qmd
+          - text: "Instancing"
+            href: tutorials/instancing.qmd
+          - text: "GPGPU particles"
+            href: tutorials/gpgpu.qmd
+          - text: "---"
+          - text: "Motion and interaction"
+          - text: "Interaction"
+            href: tutorials/interaction.qmd
+          - text: "Noise and randomness"
+            href: tutorials/noise-and-randomness.qmd
           - text: "GUI: controls and panels"
             href: tutorials/gui.qmd
+          - text: "---"
+          - text: "Agents"
           - text: "Agents: a flock that decides"
             href: tutorials/agents.qmd
           - text: "Ecosystems: fields, life and evolved brains"
             href: tutorials/ecosystems.qmd
-          - text: Performance
-            href: tutorials/performance.qmd
-          - text: Sound
+          - text: "---"
+          - text: "Sound"
+          - text: "Sound"
             href: tutorials/sound.qmd
-          - text: Audio-reactive visuals
-            href: tutorials/audio-reactive.qmd
-          - text: Sequencer
-            href: tutorials/sequencer.qmd
-          - text: Drums
-            href: tutorials/drums.qmd
-          - text: Effects
-            href: tutorials/effects.qmd
-          - text: Making a track
-            href: tutorials/melodic-techno.qmd
-          - text: Plucks and sound effects
+          - text: "Plucks and sound effects"
             href: tutorials/sfx.qmd
+          - text: "Drums"
+            href: tutorials/drums.qmd
+          - text: "Sequencer"
+            href: tutorials/sequencer.qmd
+          - text: "Effects"
+            href: tutorials/effects.qmd
+          - text: "Audio-reactive visuals"
+            href: tutorials/audio-reactive.qmd
+          - text: "Making a track"
+            href: tutorials/melodic-techno.qmd
+          - text: "---"
+          - text: "Performance"
+          - text: "Performance"
+            href: tutorials/performance.qmd
+          # END tutorials menu
       - text: Gallery
         menu:
           - { text: Showcase and examples, href: gallery.qmd }
@@ -286,75 +300,6 @@ quartodoc:
             - name: agents.align
               package: kiln
             - name: agents.cohere
-              package: kiln
-            - name: agents.follow
-              package: kiln
-            - name: agents.pursue
-              package: kiln
-            - name: agents.evade
-              package: kiln
-            - name: agents.follow_path
-              package: kiln
-            - name: agents.contain
-              package: kiln
-            - name: agents.avoid
-              package: kiln
-    - title: Fields
-      desc: Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
-      contents:
-        - kind: page
-          path: fields
-          summary:
-            name: Fields
-            desc: Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
-          contents:
-            - name: agents.Field
-              package: kiln
-            - name: agents.FlowField
-              package: kiln
-            - name: agents.FieldEdge
-              package: kiln
-    - title: Life and evolution
-      desc: Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
-      contents:
-        - kind: page
-          path: life-and-evolution
-          summary:
-            name: Life and evolution
-            desc: Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
-          contents:
-            - name: agents.Genome
-              package: kiln
-            - name: agents.Crossover
-              package: kiln
-            - name: agents.metabolize
-              package: kiln
-            - name: agents.reproduce
-              package: kiln
-            - name: agents.die
-              package: kiln
-    - title: Brains and generations
-      desc: Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
-      contents:
-        - kind: page
-          path: brains-and-generations
-          summary:
-            name: Brains and generations
-            desc: Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
-          contents:
-            - name: agents.Brains
-              package: kiln
-            - name: agents.Activation
-              package: kiln
-            - name: agents.rays
-              package: kiln
-            - name: agents.ray_directions
-              package: kiln
-            - name: agents.drive
-              package: kiln
-            - name: agents.next_generation
-              package: kiln
-            - name: agents.Selection
               package: kiln
     - title: Behaviour trees
       desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
