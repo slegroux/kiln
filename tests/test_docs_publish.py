@@ -37,7 +37,10 @@ def test_failed_quartodoc_build_restores_reference_pages(tmp_path):
 
     result = subprocess.run(
         ["zsh", str(root / "scripts" / "docs_publish.sh"), "--full"],
-        env=env, capture_output=True, text=True, timeout=60,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
     )
 
     assert result.returncode != 0, "the failed build should fail the script"

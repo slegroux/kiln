@@ -42,9 +42,7 @@ class Renderer(MdRenderer):
         return "\n\n".join([head, *body])
 
     @dispatch
-    def summarize(
-        self, el: layout.Doc, path: str | None = None, shorten: bool = False
-    ):
+    def summarize(self, el: layout.Doc, path: str | None = None, shorten: bool = False):
         # A class's attributes are not given headings of their own, so a link to one
         # would point at an anchor that does not exist: show them as plain text.
         if el.obj.is_attribute:
@@ -57,9 +55,7 @@ class Renderer(MdRenderer):
         if len(pages) != 1 or len(el.contents) != 1:
             return super().summarize(el)
         page = pages[0]
-        links = " · ".join(
-            f"[`{doc.name}`]({page.path}.qmd#{doc.anchor})" for doc in _names(page)
-        )
+        links = " · ".join(f"[`{doc.name}`]({page.path}.qmd#{doc.anchor})" for doc in _names(page))
         return f"## [{page.summary.name}]({page.path}.qmd)\n\n{page.summary.desc}\n\n{links}"
 
 
@@ -87,7 +83,8 @@ def _flat_sidebar(self, blueprint, options=None):
     for sidebar in side["website"]["sidebar"]:
         sidebar["contents"] = [
             {"text": c["section"], "href": c["contents"][0]}
-            if isinstance(c, dict) and len(c.get("contents", [])) == 1
+            if isinstance(c, dict)
+            and len(c.get("contents", [])) == 1
             and isinstance(c["contents"][0], str)
             else c
             for c in sidebar.get("contents", [])
