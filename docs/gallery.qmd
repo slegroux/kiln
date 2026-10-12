@@ -91,8 +91,8 @@ that opens its tutorials.
 
 ## Scenes
 
-Six pieces made for Kiln, to show what its pieces do together. Each picture or video is
-the real example, driven by scripted input.
+Six pieces made for Kiln, to show what its pieces do together. Each video is the real
+example, driven by scripted input.
 
 ### Abyss
 
@@ -172,8 +172,10 @@ screen by `tree.draw`.
 #| echo: false
 import math
 
-events = [(i, MouseMove(640 + 380 * math.cos(i / 50), 400 + 250 * math.sin(i / 50))) for i in range(100, 420)]
-show(example("16_flocking.py").Flocking(), frames=420, size=(1280, 800), events=events, jpeg_quality=82, width=640)
+# The mouse's path, timed in 60 fps frames: frame i is frame i // 2 on the video's 30 fps clock.
+events = [(i // 2, MouseMove(640 + 380 * math.cos(i / 50), 400 + 250 * math.sin(i / 50))) for i in range(100, 420)]
+# Four seconds that end 7 s in, once the flocks have formed (frames 91 to 210).
+show_video(example("16_flocking.py").Flocking(), frames=120, start=91, size=(1280, 800), fps=30, events=events, width=640, crf=30)
 ```
 
 The techniques: [agents](tutorials/agents.qmd) (a `Population`, `separate`, `align` and
@@ -199,8 +201,9 @@ goes stale. The panel is the tree, with how many agents each node returned `SUCC
 
 ```{python}
 #| echo: false
-events = [(0, MouseMove(300, 480)), (300, MousePress(x=300, y=480)), (301, MouseRelease())]
-show(example("17_predators.py").Predators(), frames=330, size=(1280, 800), events=events, jpeg_quality=82, width=640)
+events = [(0, MouseMove(300, 480)), (150, MousePress(x=300, y=480)), (151, MouseRelease())]
+# Four seconds that end 5.5 s in (frames 45 to 164), with the click at 5 s.
+show_video(example("17_predators.py").Predators(), frames=120, start=45, size=(1280, 800), fps=30, events=events, width=640, crf=28)
 ```
 
 The techniques: [agents](tutorials/agents.qmd) with a `kinds` column and `is_kind` branches,
@@ -219,7 +222,7 @@ Grazers live, breed and die on a field of moss that grows back where it was eate
 fertile patches that wander with the seasons. Every grazer carries genes for its size, its top
 speed and how far it sees, and pays for each of them in energy; a well-fed one has a child
 with its genes, mutated, and a starved one dies and feeds the moss. Nobody chooses the traits.
-Here hunters were let in after 20 seconds, and the picture is from 100 seconds in: the
+Here hunters were let in after 20 seconds, and the video picks up 100 seconds in: the
 histograms at the right show speed climbing away from where it started (the red dashes),
 which the hunters select for. Size climbs too, but it does that without hunters as well
 ([why](tutorials/ecosystems.qmd#evolution-you-can-see)). It is an original piece, after John Holland's genetic algorithms (1975) and Larry
@@ -236,7 +239,7 @@ class Meadow(meadow.Ecosystem):
         self.world.run(6000, hunters_at=1200)
 
 
-show(Meadow(), size=(1280, 800), jpeg_quality=80, width=720)
+show_video(Meadow(), frames=120, size=(1280, 800), fps=30, width=720, crf=30)
 ```
 
 The techniques: a moss [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers) with a
@@ -255,9 +258,10 @@ Run it with `uv run python examples/23_ecosystem.py`. Source:
 240 foragers, each steered by a tiny neural network whose weights are its genes: 16 ray
 readings in, toward food and toward hunters, 12 hidden, and a turn and a speed out. Nobody
 trains them. Each generation lives 20 seconds and scores a point for each piece of food it
-eats; then the next is bred from the best. The first generation spins and wanders; this is
-the thirteenth, with the best forager ringed and its rays drawn, and every generation's best
-and mean score on the right. They learn to eat, not yet to dodge the hunters. It is an
+eats; then the next is bred from the best. The first generation spins and wanders; the video
+joins the thirteenth halfway through its life and runs four times faster than real time,
+into the fourteenth, with the best forager ringed and its rays drawn, and every generation's
+best and mean score on the right. They learn to eat, not yet to dodge the hunters. It is an
 original piece, after David Montana and Lawrence Davis (1989) and John Holland (1975).
 
 ```{python}
@@ -269,7 +273,8 @@ class Neuroevolution(example("24_neuroevolution.py").Neuroevolution):
             self.world.step(1 / 60)
 
 
-show(Neuroevolution(), size=(1280, 800), jpeg_quality=80, width=720)
+# A time-lapse: 16 s at four times the speed, every 4th frame of 480.
+show_video(Neuroevolution(), frames=120, every=4, size=(1280, 800), fps=30, width=720, crf=28)
 ```
 
 The techniques: [`rays`, `Brains`, `drive` and `next_generation`](tutorials/ecosystems.qmd#brains),
