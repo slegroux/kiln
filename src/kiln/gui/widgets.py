@@ -8,6 +8,7 @@ two: ``draw_shapes`` and ``draw_text``.
 
 import colorsys
 import math
+import numbers
 from collections import deque
 
 import numpy as np
@@ -21,14 +22,16 @@ from kiln.graphics import (
     draw_lines,
     draw_rect_rounded,
     draw_rectangle,
+    draw_rectangles,
     fill,
     no_fill,
     set_color,
     set_line_width,
 )
 from kiln.graphics.mesh import Mesh
+from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_RECT_ROUNDED, STROKE_FILL
 from kiln.gui import theme
-from kiln.gui.parameter import Parameter
+from kiln.gui.parameter import GridParameter, Parameter
 
 # A key typed with one of these held is a shortcut, not text.
 _COMMAND_MODIFIERS = Key.CONTROL | Key.ALT | Key.SUPER
@@ -121,6 +124,7 @@ class Widget:
     - ``key(event) -> bool``: a key press while the widget has the keyboard focus
       (``gui._layer.focus = widget``); True consumes it, and its release too. Esc
       and Tab come here first, so a focused widget can keep them.
+    - ``key_up(event)``: the release of a key the focus took.
     - ``blur()``: the focus went elsewhere (a press off the widget, the panel hidden).
     - ``parameters()``: the Parameters the widget edits (presets save them by path).
     - ``draw_gradients()`` then ``draw_marks(accent)``: two more passes, after every
@@ -186,6 +190,9 @@ class Widget:
 
     def key(self, event) -> bool:
         return False
+
+    def key_up(self, event) -> None:
+        pass
 
     def blur(self) -> None:
         pass
@@ -650,6 +657,149 @@ class Meter(Widget):
             1,
             theme.METER_PEAK,
         )
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, h = self.rect
+        fonts.draw(fonts.label, self.name, x + theme.TEXT_INSET, y + h / 2, theme.LABEL_INK)
+
+
+def _clean(values, lo: float, hi: float) -> np.ndarray:
+    """``values`` as a float vector with NaN and infinity read as 0, clamped to [lo, hi]."""
+    array = np.nan_to_num(np.asarray(values, float).ravel(), nan=0.0, posinf=0.0, neginf=0.0)
+    return np.clip(array, lo, hi)
+
+
+class Spectrum(Widget):
+    """A read-only display: the name on the left, one bar per band of ``fn()``, peak caps above.
+
+    ``fn()`` returns magnitudes in [0, 1], read once per frame the row is drawn
+    (see ``Gui.spectrum``). With as many bars as values they are drawn as given;
+    ``log`` only shapes how a longer input is reduced to fewer bars. The bars are
+    one ``draw_rectangles`` call and the caps one more. A cap jumps to a higher bar,
+    stays ``theme.SPECTRUM_HOLD`` seconds, then falls at ``theme.SPECTRUM_FALL``
+    per second, on the frame clock.
+    """
+
+    height = theme.DISPLAY_ROW
+    saved = False
+
+    def __init__(self, name: str, fn, bands: int | None, log: bool, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.name, self.fn, self.bands, self.log = name, fn, bands, log
+        self.levels = np.zeros(0)  # the bars as last read, in [0, 1]
+        self.peaks = np.zeros(0)
+        self._hold = np.zeros(0)  # seconds of hold left on each cap
+        self._drawn: int | None = None
+        self._edges: tuple | None = None  # (input length, bars) -> the groups, cached
+
+    def _group(self, values: np.ndarray) -> np.ndarray:
+        """Resamples ``values`` to the bar count: the largest value of each bar's group."""
+        n, bars = len(values), self.bands or len(values)
+        if bars == n:
+            return values  # as many bars as values: drawn as given, whatever ``log`` says
+        if self._edges is None or self._edges[0] != (n, bars):
+            t = np.linspace(0.0, 1.0, bars + 1)
+            edges = np.geomspace(1.0, n + 1.0, bars + 1) - 1.0 if self.log else t * n
+            start = np.minimum(np.floor(edges[:-1]).astype(int), n - 1)
+            stop = np.minimum(np.maximum(np.ceil(edges[1:]).astype(int), start + 1), n)
+            self._edges = ((n, bars), np.column_stack([start, stop]).ravel())
+        padded = np.append(values, 0.0)  # reduceat needs an index n for the last group's end
+        return np.maximum.reduceat(padded, self._edges[1])[::2]
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        if self._drawn != _state.frame_num:
+            self._drawn = _state.frame_num
+            values = _clean(self.fn(), 0.0, 1.0)
+            self.levels = self._group(values) if len(values) else values
+            if len(self.peaks) != len(self.levels):
+                self.peaks, self._hold = (
+                    self.levels.copy(),
+                    np.full(len(self.levels), theme.SPECTRUM_HOLD),
+                )
+            else:
+                dt = min(_state.last_frame_time, 0.1)
+                rising = self.levels >= self.peaks
+                falling = ~rising & (self._hold <= 0)
+                self._hold = np.where(rising, theme.SPECTRUM_HOLD, self._hold - dt * ~rising)
+                self.peaks = np.where(
+                    rising,
+                    self.levels,
+                    np.where(
+                        falling,
+                        np.maximum(self.levels, self.peaks - theme.SPECTRUM_FALL * dt),
+                        self.peaks,
+                    ),
+                )
+        x, y, w, h = self.rect
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
+        gx, gy = x + theme.MONITOR_X, y + theme.GRAPH_INSET
+        gw, gh = w - theme.MONITOR_X - theme.GRAPH_INSET, h - 2 * theme.GRAPH_INSET
+        rounded(gx, gy, gw, gh, theme.ROW_RADIUS, (255, 255, 255, theme.MONITOR_WELL_ALPHA))
+        n = len(self.levels)
+        if n == 0:
+            return
+        pad = theme.GRAPH_PAD
+        inner_w, inner_h = gw - 2 * pad, gh - 2 * pad
+        step = inner_w / n
+        left = gx + pad + np.arange(n) * step
+        bottom = gy + gh - pad
+        bar_w = max(step - theme.SPECTRUM_GAP, 1.0)
+        heights = self.levels * inner_h
+        draw_rectangles(
+            np.column_stack([left, bottom - heights]),
+            np.column_stack([np.full(n, bar_w), heights]),
+            (*accent, 235),
+        )
+        caps = np.maximum(self.peaks * inner_h, 0.0)
+        draw_rectangles(
+            np.column_stack([left, bottom - caps - theme.SPECTRUM_PEAK]),
+            np.column_stack([np.full(n, bar_w), np.full(n, float(theme.SPECTRUM_PEAK))]),
+            theme.METER_PEAK,
+        )
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, h = self.rect
+        fonts.draw(fonts.label, self.name, x + theme.TEXT_INSET, y + h / 2, theme.LABEL_INK)
+
+
+class Scope(Widget):
+    """A read-only display: the name on the left, the waveform of ``fn()`` in a well.
+
+    ``fn()`` returns samples in [-1, 1], read once per frame the row is drawn.
+    The line is one ``draw_lines`` call whatever its length, spread across the
+    well's width over a faint centre line.
+    """
+
+    height = theme.DISPLAY_ROW
+    saved = False
+
+    def __init__(self, name: str, fn, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.name, self.fn = name, fn
+        self.samples = np.zeros(0)  # fn() as last read, clamped to [-1, 1]
+        self._drawn: int | None = None
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        if self._drawn != _state.frame_num:
+            self._drawn = _state.frame_num
+            self.samples = _clean(self.fn(), -1.0, 1.0)
+        x, y, w, h = self.rect
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
+        gx, gy = x + theme.MONITOR_X, y + theme.GRAPH_INSET
+        gw, gh = w - theme.MONITOR_X - theme.GRAPH_INSET, h - 2 * theme.GRAPH_INSET
+        rounded(gx, gy, gw, gh, theme.ROW_RADIUS, (255, 255, 255, theme.MONITOR_WELL_ALPHA))
+        pad = theme.GRAPH_PAD
+        mid = gy + gh / 2
+        set_color(255, 255, 255, 40)
+        draw_rectangle(gx + pad, mid - 0.5, gw - 2 * pad, 1)
+        n = len(self.samples)
+        if n < 2:
+            return
+        px = gx + pad + np.linspace(0.0, gw - 2 * pad, n)
+        py = mid - self.samples * (gh / 2 - pad)
+        points = np.column_stack([px, py])
+        set_line_width(theme.SCOPE_LINE)
+        draw_lines(points[:-1], points[1:], (*accent, 255))
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, _, h = self.rect
@@ -1673,3 +1823,422 @@ class TextField(_Field):
         super().draw_text(fonts)
         fx, y, _, h = self._field()
         fonts.draw(fonts.value, self._shown[0], fx + theme.FIELD_TEXT_X, y + h / 2, theme.LABEL_INK)
+
+
+class StepGrid(Widget):
+    """A grid of steps: a row per track with its name on the left, a cell per step.
+
+    A cell is off, a hit or an accent. A click toggles off and hit (a hit or an accent goes
+    off), Shift-click sets an accent (an accent goes off), and a drag paints the value the
+    press set over the cells it crosses, along or across rows. A double-click on a track's name
+    clears the row. A bar line marks every four steps, and the Parameter's ``playhead``
+    lights a column. All the cells are one bulk draw.
+    """
+
+    cursor = None
+
+    def __init__(self, param: GridParameter, tip: str | None = None) -> None:
+        super().__init__(tip)
+        self.param = param
+        self.height = theme.STEPS_PITCH * len(param.tracks) + 2 * theme.STEPS_PAD
+        self.painting: int | None = None  # the value the press set, while the button is down
+        self._last = (0.0, 0.0)
+        self._last_click = (-math.inf, 0.0, 0.0)
+        self._names: dict[str, str] = {}
+
+    # --- geometry ---------------------------------------------------------------------------
+
+    def _cells(self) -> tuple[float, float, float]:
+        """The cells' left edge, their top edge and one step's width."""
+        x, y, w, _ = self.rect
+        steps = self.param.steps
+        return (
+            x + theme.STEPS_LABEL_W,
+            y + theme.STEPS_PAD,
+            (w - theme.STEPS_LABEL_W - theme.GRAPH_INSET) / steps,
+        )
+
+    def _cell_at(self, x: float, y: float) -> tuple[int, int] | None:
+        """The (track, step) under (x, y), or None off the cells."""
+        left, top, pitch = self._cells()
+        row, col = math.floor((y - top) / theme.STEPS_PITCH), math.floor((x - left) / pitch)
+        if 0 <= row < len(self.param.tracks) and 0 <= col < self.param.steps:
+            return row, col
+        return None
+
+    def cursor_at(self, x: float, y: float) -> str | None:
+        return "hand" if self._cell_at(x, y) is not None else None
+
+    # --- input ------------------------------------------------------------------------------
+
+    def _paint(self, cells) -> None:
+        """Sets ``cells`` to the painted value, in one change."""
+        grid = [list(row) for row in self.param.value]
+        for row, col in cells:
+            grid[row][col] = self.painting
+        self.param.value = grid
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        cell = self._cell_at(x, y)
+        if cell is None:
+            left, top, _ = self._cells()
+            row = math.floor((y - top) / theme.STEPS_PITCH)
+            if x < left and 0 <= row < len(self.param.tracks) and is_double_click(self, x, y):
+                self.param.set_pattern(row, "." * self.param.steps)
+            return
+        row, col = cell
+        current = self.param.value[row][col]
+        self.painting = (0 if current == 2 else 2) if shift else (0 if current else 1)
+        self._last = (x, y)
+        self._paint([cell])
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        if self.painting is None:
+            return
+        left, top, pitch = self._cells()
+        (x0, y0), self._last = self._last, (x, y)
+        n = max(1, math.ceil(max(abs(x - x0) / pitch, abs(y - y0) / theme.STEPS_PITCH) * 2))
+        crossed = []
+        for i in range(1, n + 1):
+            cell = self._cell_at(x0 + (x - x0) * i / n, y0 + (y - y0) * i / n)
+            if cell is not None and cell not in crossed:
+                crossed.append(cell)
+        if crossed:
+            self._paint(crossed)
+
+    def release(self, x: float, y: float) -> None:
+        self.painting = None
+
+    def cancel(self) -> None:
+        self.painting = None
+
+    # --- drawing ----------------------------------------------------------------------------
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        x, y, w, h = self.rect
+        p = self.param
+        rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
+        left, top, pitch = self._cells()
+        rows, steps = len(p.tracks), p.steps
+        side = min(pitch, theme.STEPS_PITCH) - 2
+        # Bar lines every four steps, between the cells.
+        bars = np.arange(4, steps, 4)
+        if len(bars):
+            set_color(255, 255, 255, theme.STEPS_BAR)
+            lines = np.stack([left + bars * pitch - 0.5, np.full(len(bars), top + 1)], 1)
+            draw_rectangles(lines, [[1, rows * theme.STEPS_PITCH - 2]])
+        # Every cell in one block of rounded-rectangle records.
+        grid = np.asarray(p.value, dtype=np.intp).reshape(-1)
+        light = tuple(min(255, c + 90) for c in accent)
+        palette = np.array(
+            [
+                (255, 255, 255, theme.STEPS_OFF),
+                (*accent, theme.STEPS_HIT),
+                (*light, 255),
+            ],
+            dtype=np.float32,
+        )
+        n = rows * steps
+        block = np.zeros((n, FLOATS_PER_INSTANCE), dtype=np.float32)
+        block[:, 0:6] = _state.renderer.matrix
+        r, c = np.divmod(np.arange(n), steps)
+        block[:, 6] = left + (c + 0.5) * pitch
+        block[:, 7] = top + (r + 0.5) * theme.STEPS_PITCH
+        block[:, 8:10] = side / 2
+        block[:, 10:14] = theme.STEPS_CELL_RADIUS
+        block[:, 14:18] = palette[grid] / 255
+        block[:, 18] = KIND_RECT_ROUNDED
+        block[:, 19] = STROKE_FILL
+        _state.renderer.append_records(block)
+        if p.playhead is not None and 0 <= p.playhead < steps:
+            set_color(255, 255, 255, theme.STEPS_PLAYHEAD)
+            draw_rect_rounded(
+                left + p.playhead * pitch,
+                top,
+                pitch,
+                rows * theme.STEPS_PITCH,
+                theme.STEPS_CELL_RADIUS,
+            )
+
+    def draw_text(self, fonts: Fonts) -> None:
+        x, y, _, _ = self.rect
+        _, top, _ = self._cells()
+        room = theme.STEPS_LABEL_W - theme.TEXT_INSET - 4
+        for i, name in enumerate(self.param.tracks):
+            if name not in self._names:
+                self._names[name] = _fit(fonts.label, name, room)
+            cy = top + (i + 0.5) * theme.STEPS_PITCH
+            fonts.draw(
+                fonts.label, self._names[name], x + theme.TEXT_INSET, cy, theme.READOUT_VALUE_INK
+            )
+
+
+_NOTE_NAMES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_BLACK = frozenset((1, 3, 6, 8, 10))
+# The computer-keyboard row, as semitones above the strip's C: A W S E D F T G Y H U J K.
+_TYPED = {char: semitone for semitone, char in enumerate("awsedftgyhujk")}
+
+
+def note_number(note) -> int:
+    """A MIDI note number from a note name (``"C4"`` is 60, ``"F#2"``, ``"Bb3"``) or a number.
+
+    Raises:
+        ValueError: The name is not a note, or the number is outside 0-127.
+        TypeError: ``note`` is neither a string nor an integer.
+    """
+    if isinstance(note, str):
+        name = note.strip()
+        pitch = _NOTE_NAMES.get(name[:1].upper())
+        accidental = name[1:2] if name[1:2] in ("#", "b") else ""
+        octave = name[1 + len(accidental) :]
+        try:
+            number = int(octave)
+        except ValueError:
+            number = None
+        if pitch is None or number is None:
+            raise ValueError(f"{note!r} is not a note name like 'C4' or 'F#2'")
+        value = 12 * (number + 1) + pitch + {"#": 1, "b": -1, "": 0}[accidental]
+    elif isinstance(note, numbers.Integral) and not isinstance(note, bool):
+        value = int(note)
+    else:
+        raise TypeError(f"a note is a name like 'C4' or a MIDI number, got {note!r}")
+    if not 0 <= value <= 127:
+        raise ValueError(f"note {note!r} is {value}, outside the MIDI range 0-127")
+    return value
+
+
+def _velocity(t: float) -> float:
+    """A velocity in (0, 1] from how far down a key or pad the press was (0 top, 1 bottom)."""
+    lo, extra = theme.VELOCITY
+    return lo + extra * min(1.0, max(0.0, t))
+
+
+class _Notes(Widget):
+    """What the keyboard and the pads share: callbacks, and the notes held.
+
+    A callback may raise: the note is released in the widget's state first.
+    """
+
+    cursor = "hand"
+    saved = False
+
+    def __init__(self, name: str, on_note, on_release, tip: str | None) -> None:
+        super().__init__(tip)
+        self.name = name
+        self.on_note, self.on_release = on_note, on_release
+
+    def _on(self, note: int, velocity: float) -> None:
+        if self.on_note is not None:
+            self.on_note(note, velocity)
+
+    def _off(self, note: int) -> None:
+        if self.on_release is not None:
+            self.on_release(note)
+
+
+class Keyboard(_Notes):
+    """A piano strip: white and black keys from ``low`` for ``octaves`` octaves.
+
+    A press plays the key under the pointer, with a velocity from how far down the
+    key it landed; dragging to another key releases the old note and plays the new
+    one; a release anywhere, the panel hiding or the window losing focus releases
+    it. While focused (a click focuses it), the computer keyboard plays too:
+    A W S E D F T G Y H U J K are the keys from the C at or below the strip's
+    lowest key up to the next, and Z and X move that octave down and up. Esc or Tab end the focus.
+    """
+
+    height = theme.KEYBOARD_ROW
+
+    def __init__(self, name, low: int, octaves: int, on_note, on_release, tip=None) -> None:
+        super().__init__(name, on_note, on_release, tip)
+        self.low, self.octaves = low, octaves
+        self.notes = range(low, low + 12 * octaves)
+        # (note, black, left, width) in white-key units.
+        keys, whites = [], 0
+        black_w = theme.KEY_BLACK[0]
+        for note in self.notes:
+            if note % 12 in _BLACK:
+                keys.append((note, True, whites - black_w / 2, black_w))
+            else:
+                keys.append((note, False, whites, 1.0))
+                whites += 1
+        self.whites = max(whites, 1)
+        self._keys = [(n, b, min(max(left, 0.0), self.whites - w), w) for n, b, left, w in keys]
+        self.mouse: int | None = None  # the note the pointer holds
+        self.typed: dict[int, int | None] = {}  # key code -> its note (None: Z, X or out of range)
+        self.octave = 0  # the computer keyboard's octave shift
+
+    @property
+    def focused(self) -> bool:
+        return self.gui is not None and self.gui._layer.focus is self
+
+    @property
+    def held(self) -> set[int]:
+        """The notes sounding now: the pointer's and the computer keys'."""
+        held = {note for note in self.typed.values() if note is not None}
+        if self.mouse is not None:
+            held.add(self.mouse)
+        return held
+
+    def _hit(self, x: float, y: float):
+        """The (note, velocity) under (x, y), or None off the strip."""
+        rx, ry, rw, rh = self.rect
+        if not (rx <= x <= rx + rw and ry <= y <= ry + rh):
+            return None
+        u, v = (x - rx) / rw * self.whites, (y - ry) / rh
+        black_h = theme.KEY_BLACK[1]
+        if v <= black_h:
+            for note, black, left, width in self._keys:
+                if black and left <= u <= left + width:
+                    return note, _velocity(v / black_h)
+        whites = [k for k in self._keys if not k[1]]
+        if not whites:
+            return None
+        note = whites[min(int(u), len(whites) - 1)][0]
+        return note, _velocity(v)
+
+    def _play(self, hit) -> None:
+        self.mouse = None if hit is None else hit[0]
+        if hit is not None:
+            self._on(*hit)
+
+    def _stop_mouse(self) -> None:
+        note, self.mouse = self.mouse, None
+        if note is not None:
+            self._off(note)
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        self.gui._layer.focus = self
+        self._play(self._hit(x, y))
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        hit = self._hit(x, y)
+        if (hit and hit[0]) != self.mouse:
+            self._stop_mouse()
+            self._play(hit)
+
+    def release(self, x: float, y: float) -> None:
+        self._stop_mouse()
+
+    def cancel(self) -> None:
+        self._stop_mouse()
+
+    def blur(self) -> None:
+        typed, self.typed = self.typed, {}
+        try:
+            self._stop_mouse()
+        finally:
+            for note in typed.values():
+                if note is not None:
+                    self._off(note)
+
+    def key(self, event) -> bool:
+        code = event.key
+        if code in (Key.ESC, Key.TAB):
+            self.gui._layer.focus = None
+            return True
+        if event.modifiers & _COMMAND_MODIFIERS or not 32 <= code <= 126:
+            return False
+        char = chr(code).lower()
+        if char not in _TYPED and char not in "zx":
+            return False
+        if code in self.typed:
+            return True  # a held key repeating: it plays once
+        if char in "zx":
+            self.octave = max(-5, min(5, self.octave + (1 if char == "x" else -1)))
+            self.typed[code] = None
+            return True
+        note = self.low - self.low % 12 + 12 * self.octave + _TYPED[char]
+        self.typed[code] = note if 0 <= note <= 127 else None
+        if self.typed[code] is not None:
+            self._on(note, theme.TYPED_VELOCITY)
+        return True
+
+    def key_up(self, event) -> None:
+        note = self.typed.pop(event.key, None)
+        if note is not None:
+            self._off(note)
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        x, y, w, h = self.rect
+        unit = w / self.whites
+        held = self.held
+        lit = (*accent, 255)
+        white = [(k[0], x + k[2] * unit, unit - theme.KEY_GAP) for k in self._keys if not k[1]]
+        black = [(k[0], x + k[2] * unit, k[3] * unit) for k in self._keys if k[1]]
+        for keys, top, height, rest in (
+            (white, y, h, theme.KEY_WHITE),
+            (black, y, h * theme.KEY_BLACK[1], theme.KEY_BLACK_FILL),
+        ):
+            if keys:
+                xy = np.array([(kx, top) for _, kx, _ in keys])
+                size = np.array([(kw, height) for _, _, kw in keys])
+                colors = np.array([lit if n in held else rest for n, _, _ in keys], float)
+                draw_rectangles(xy, size, colors)
+        if self.focused:
+            no_fill()
+            set_line_width(theme.KEY_RING)
+            inset = theme.KEY_RING / 2
+            rounded(x + inset, y + inset, w - 2 * inset, h - 2 * inset, 2, (*accent, 255))
+            fill()
+
+
+class Pads(_Notes):
+    """A grid of square pads: pad ``i`` (row by row from the top left) plays ``base + i``.
+
+    A press plays it, with a velocity from how far down the pad it landed; it is
+    lit until the button is released, wherever the pointer is by then.
+    """
+
+    def __init__(self, name, rows, cols, base, on_note, on_release, width, tip=None) -> None:
+        super().__init__(name, on_note, on_release, tip)
+        self.rows, self.cols, self.base = rows, cols, base
+        gap = theme.PAD_GAP
+        self.height = rows * (width - gap * (cols - 1)) / cols + gap * (rows - 1)
+        self.held: int | None = None  # the pad's index
+
+    def _cell(self) -> float:
+        return (self.rect[2] - theme.PAD_GAP * (self.cols - 1)) / self.cols
+
+    def _hit(self, x: float, y: float):
+        rx, ry, _, _ = self.rect
+        cell, gap = self._cell(), theme.PAD_GAP
+        col, dx = divmod(x - rx, cell + gap)
+        row, dy = divmod(y - ry, cell + gap)
+        if not (0 <= col < self.cols and 0 <= row < self.rows) or dx > cell or dy > cell:
+            return None
+        return int(row) * self.cols + int(col), _velocity(dy / cell)
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        hit = self._hit(x, y)
+        if hit is not None:
+            self.held = hit[0]
+            self._on(self.base + hit[0], hit[1])
+
+    def release(self, x: float, y: float) -> None:
+        self.cancel()
+
+    def cancel(self) -> None:
+        index, self.held = self.held, None
+        if index is not None:
+            self._off(self.base + index)
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        x, y, _, _ = self.rect
+        cell, gap = self._cell(), theme.PAD_GAP
+        n = self.rows * self.cols
+        r, c = np.divmod(np.arange(n), self.cols)
+        palette = np.array(
+            [(255, 255, 255, theme.PAD_FILL), (*accent, theme.PAD_LIT)], dtype=np.float32
+        )
+        lit = (np.arange(n) == self.held).astype(np.intp)
+        block = np.zeros((n, FLOATS_PER_INSTANCE), dtype=np.float32)
+        block[:, 0:6] = _state.renderer.matrix
+        block[:, 6] = x + c * (cell + gap) + cell / 2
+        block[:, 7] = y + r * (cell + gap) + cell / 2
+        block[:, 8:10] = cell / 2
+        block[:, 10:14] = theme.PAD_RADIUS
+        block[:, 14:18] = palette[lit] / 255
+        block[:, 18] = KIND_RECT_ROUNDED
+        block[:, 19] = STROKE_FILL
+        _state.renderer.append_records(block)

@@ -378,19 +378,16 @@ def static_vbo(vertices):
 
 
 def build_panel(gui, picker_open=False):
-    """Fills ``gui`` with 40 controls of every kind (folders, monitors and a knobs row count)."""
+    """Fills ``gui`` with 40 controls of every kind (folders, monitors, a knobs row and the sound
+    widgets count)."""
     gui.slider("speed", 0.5, 0.0, 1.0)
     gui.slider("size", 40.0, 1.0, 200.0)
-    gui.slider("gain", 1.0, 0.0, 4.0)
     gui.slider("count", 12, 1, 64)  # int sliders
-    gui.slider("seed", 3, 0, 99)
     gui.slider("steps", 8, 1, 32)
     gui.toggle("paused", False)
     gui.toggle("trails", True)
-    gui.toggle("mirror", False)
     gui.button("reset", lambda: None)
     gui.button("save", lambda: None)
-    gui.button("randomize", lambda: None)
     gui.label("fps", "60")
     gui.label("note", "hello")
     gui.color("fill", (255, 122, 69))
@@ -412,9 +409,17 @@ def build_panel(gui, picker_open=False):
         return math.sin(t[0])
 
     gui.graph("wave", wave, -1.0, 1.0)
-    gui.graph("saw", lambda: (time.perf_counter() * 3) % 1.0, 0.0, 1.0)
     gui.meter("level", lambda: 0.5 + 0.4 * math.sin(time.perf_counter() * 5))
     gui.meter("peak", lambda: 0.3)
+    # The sound widgets: five rows in place of five plain ones, so the panel stays at 40 controls.
+    gui.steps("pattern", ["kick", "snare", "hat", "clap", "tom", "rim", "bass", "lead"], 16)
+    spectrum_rng = np.random.default_rng(3)
+    bins = spectrum_rng.uniform(0.0, 1.0, 64)
+    gui.spectrum("bands", lambda: bins)
+    scope_wave = np.sin(np.linspace(0.0, 12.0, 512))
+    gui.scope("wave512", lambda: scope_wave)
+    gui.keyboard("keys", "C3", 2)
+    gui.pads("pads", 4, 4)
     with gui.folder("Flow"):
         gui.slider("flow speed", 0.5, 0.0, 1.0)
         gui.toggle("flow on", True)

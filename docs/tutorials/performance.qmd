@@ -28,6 +28,13 @@ def example(filename):
 compact_video("performance", fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("performance")
+```
+
 Kiln can draw hundreds of thousands of shapes in a frame. This page explains why,
 then shows how to ask for that speed.
 
@@ -48,6 +55,57 @@ Three ideas do all the work:
 So the cost of a frame is mostly the time Python spends *writing records*. Each
 `draw_circle` call is cheap, but it is still a Python call. That is the part
 the bulk functions remove.
+
+## Why these choices
+
+Each idea above was picked over an alternative, the backend on a benchmark and the rest on
+the cost of a Python call. Knowing why tells
+you where Kiln is quick and where it isn't.
+
+- **OpenGL 4.1 through zengl, not Metal or WebGPU.** From Python, what limits a frame is
+  the cost of each GPU call, not the GPU. On the M3 Pro development machine, 5,000 draw
+  calls a frame cost 3.4–5.1 ms with zengl, 7.4–10.7 ms with moderngl, 4.7–9.9 ms with
+  Metal driven directly from Python and 11.1–16.4 ms with wgpu-py; streaming a million
+  vertices was a tie. Metal would have cost a second shader language and bought no per-call speed from Python.
+  OpenGL 4.1 is the newest version macOS offers, so GLSL is what you write. The GL code
+  stays in a few modules under `kiln.graphics`, so the backend can be swapped later without
+  touching your sketches.
+- **Records, not GPU calls.** One draw call per shape would put the per-call cost above
+  on every circle. Applying the transform and appending a record costs about 0.65 µs in
+  plain Python, so 10,000 calls fit in under 7 ms. The records are uploaded
+  once, at the end of the frame (plus an extra flush if, say, you load or release a texture
+  mid-frame), and never rewritten while an earlier draw still reads them, which would stall
+  the GPU.
+- **Signed distance fields, not triangles.** Cutting each shape into triangles on the CPU
+  costs far more Python: in the README's benchmark a five-vertex polygon costs about 13 µs,
+  a circle about 0.7 µs. A distance field costs one record
+  whatever the size, and the GPU anti-aliases the edge for free. The cost moves to the
+  pixels: a shape costs what it covers, which is why large ellipses are the dearest shape.
+- **The transform rides in the record.** `push_matrix`, `translate` and `rotate` change no
+  GPU state, so they never split the batch.
+- **Runs, in your order.** Records are drawn in the order you made them. A run of the same
+  kind of draw is one GPU call, and a new run starts when the blend mode, the texture, the
+  shader (or one of its uniforms) or the target Fbo changes, or when the kind changes (an
+  SDF shape against a custom shape or a picture, say). A typical frame is a handful of GPU
+  calls.
+- **Nothing is compiled per frame.** Each shader program is compiled once. The pipeline for
+  a combination of kind, blend, target, texture and shader is built the first time it is
+  drawn and reused after that.
+- **Custom shapes are the exception.** Anything `begin_shape` makes (curves, beziers, holes)
+  has no distance field, so it is cut into triangles on the CPU: earcut for fills, a
+  mitred strip for outlines. That is Kiln's slow path. In the README's benchmark,
+  1,000 five-vertex polygons take 12.7 ms where 10,000 circles take 6.8 ms, and a
+  self-crossing fill grows roughly with the square of its vertex count (about 11 ms at
+  300 vertices, 30–40 ms at 600).
+- **numpy for bulk, the GPU for more.** The bulk calls build every record with a few numpy
+  operations, at 10 to 15 ns a shape. Past that, the work leaves Python altogether:
+  [instancing](instancing.qmd) sends per-copy data once, and [GPGPU](gpgpu.qmd)
+  simulations never come back to the CPU. Kiln needs only zengl, glfw, numpy, earcut and
+  Pillow to run, with no compiler step.
+
+What this costs: a loop of single calls is bound by Python, so a framework compiled to
+native code will run it faster, and self-crossing filled shapes are slow today. Kiln is
+built to be quickest on many simple shapes, numpy arrays and work the GPU does by itself.
 
 ## Immediate versus bulk
 

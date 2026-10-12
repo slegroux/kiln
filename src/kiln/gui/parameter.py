@@ -126,6 +126,7 @@ class Kind:
         from_json: A preset entry back to a value ``coerce`` accepts.
         infer: ``infer(value, min, max)``: true when a starting value picks this
             kind; None for a kind chosen only by name.
+        options: The values a choice may take, in order; None for other kinds.
     """
 
     name: str
@@ -135,6 +136,7 @@ class Kind:
     to_json: Callable[[Any], Any] = _same
     from_json: Callable[[Any], Any] = _same
     infer: Callable[[Any, Any, Any], bool] | None = None
+    options: tuple[str, ...] | None = None
 
 
 KINDS: dict[str, Kind] = {}
@@ -308,8 +310,8 @@ class Parameter:
     """A named value with a range, a default and change listeners.
 
     ``Gui.slider`` (and every other ``Gui`` control) makes one and returns it; read
-    it wherever the sketch needs it. It has one of eight kinds: ``float``, ``int``,
-    ``bool``, ``str``, ``color``, ``xy``, ``range`` and ``choice``. The starting
+    it wherever the sketch needs it. It has one of nine kinds: ``float``, ``int``,
+    ``bool``, ``str``, ``color``, ``xy``, ``range``, ``choice`` and ``grid``. The starting
     value picks ``int`` (the value and both bounds are ints), ``float`` (other
     numbers), ``bool`` (a toggle's), ``str`` (a label's or text field's) and
     ``color`` (a ``Color``); ``Gui.xy``, ``Gui.range`` and ``Gui.choice`` name
@@ -400,8 +402,13 @@ class Parameter:
     @property
     def kind(self) -> str:
         """The kind's name: ``"float"``, ``"int"``, ``"bool"``, ``"str"``, ``"color"``, ``"xy"``,
-        ``"range"`` or ``"choice"``."""
+        ``"range"``, ``"choice"`` or ``"grid"``."""
         return self._kind.name
+
+    @property
+    def options(self) -> tuple[str, ...] | None:
+        """A choice's options, in order, as a tuple; None for every other kind."""
+        return self._kind.options
 
     @property
     def default(self) -> Any:
@@ -442,16 +449,35 @@ class Parameter:
         for listener in list(self._listeners):
             listener(value)
 
-    def on_change(self, fn: Callable[[Any], None]) -> None:
+    def on_change(self, fn: Callable[[Any], None]) -> Callable[[], None]:
         """Calls ``fn(value)`` whenever the value changes.
 
         Listeners run in the order they were added, right after the change,
-        whatever changed the value. Setting the value it already has calls nobody.
+        whatever changed the value. Setting the value it already has calls nobody. A
+        listener removed during a notification (by an earlier listener) still gets that
+        one notification, and none after it.
 
         Args:
             fn: Called with the new value.
+
+        Returns:
+            A function that removes this listener: calling it again does nothing, and
+            it is safe to call from inside a listener.
         """
         self._listeners.append(fn)
+        removed = False
+
+        def off() -> None:
+            nonlocal removed
+            if removed:
+                return
+            removed = True
+            for i, listener in enumerate(self._listeners):
+                if listener is fn:  # identity: never ==
+                    del self._listeners[i]
+                    return
+
+        return off
 
     def reset(self) -> None:
         """Sets the value back to the default (as a double-click on its control does)."""
@@ -571,4 +597,117 @@ def choice_kind(options: tuple[str, ...]) -> Kind:
             raise ValueError(f"must be one of {listed}, got {value!r}")
         return options[options.index(value)]
 
-    return Kind("choice", STR, coerce)
+    return Kind("choice", STR, coerce, options=tuple(options))
+
+
+_GLYPHS = ".xX"  # a cell's value 0, 1, 2 in the sequencer's string form
+
+
+def _grid_kind(rows: int, steps: int) -> Kind:
+    """The kind of a ``Gui.steps`` Parameter: ``rows`` rows of ``steps`` cells, each 0, 1 or 2."""
+
+    def coerce(value: Any, lo: Any, hi: Any) -> tuple[tuple[int, ...], ...]:
+        try:
+            grid = tuple(tuple(row) for row in value)
+        except TypeError:
+            raise TypeError(f"must be {rows} rows of {steps} cells, got {value!r}") from None
+        if len(grid) != rows or any(len(row) != steps for row in grid):
+            raise ValueError(f"must be {rows} rows of {steps} cells")
+        for row in grid:
+            for cell in row:
+                if not (_integral(cell) or isinstance(cell, bool | np.bool_)) or cell not in (
+                    0,
+                    1,
+                    2,
+                ):
+                    raise ValueError(f"cells are 0, 1 or 2, got {cell!r}")
+        return tuple(tuple(int(cell) for cell in row) for row in grid)
+
+    return Kind("grid", TUPLE, coerce, to_json=lambda v: [list(row) for row in v])
+
+
+class GridParameter(_SequenceParameter):
+    """The Parameter of a ``Gui.steps`` grid: a tuple of rows of 0, 1 or 2 cells.
+
+    Rows index and iterate like tuples. It adds the track names, the ``playhead`` the
+    sketch sets, and the sequencer's string form for a row: ``x`` a hit, ``X`` an
+    accent, ``.`` a rest.
+    """
+
+    def __init__(self, name: str, tracks: tuple[str, ...], steps: int, value: Any = None) -> None:
+        self._tracks = tracks
+        self._steps = steps
+        self._playhead: int | None = None
+        if value is None:
+            value = ((0,) * steps,) * len(tracks)
+        super().__init__(name, value, kind=_grid_kind(len(tracks), steps))
+
+    @property
+    def tracks(self) -> tuple[str, ...]:
+        """The row names, top to bottom."""
+        return self._tracks
+
+    @property
+    def steps(self) -> int:
+        """The number of steps in a row."""
+        return self._steps
+
+    @property
+    def playhead(self) -> int | None:
+        """The step highlighted by a moving column, or None for none (set it each frame).
+
+        Raises:
+            TypeError: Set to something that is neither an int nor None.
+        """
+        return self._playhead
+
+    @playhead.setter
+    def playhead(self, step: int | None) -> None:
+        if step is not None and not _integral(step):
+            raise TypeError(f"Parameter {self._name!r}: playhead must be an int or None")
+        self._playhead = None if step is None else int(step)
+
+    def _row(self, track: "str | int") -> int:
+        if isinstance(track, str):
+            if track not in self._tracks:
+                raise ValueError(f"Parameter {self._name!r}: no track {track!r}")
+            return self._tracks.index(track)
+        if not _integral(track) or not 0 <= track < len(self._tracks):
+            raise ValueError(f"Parameter {self._name!r}: no track {track!r}")
+        return int(track)
+
+    def pattern(self, track: "str | int") -> str:
+        """A row as a string, one character a step: ``x`` hit, ``X`` accent, ``.`` rest.
+
+        Args:
+            track: The row's name or index.
+
+        Returns:
+            For example ``"x...X..x..x.X..."``.
+
+        Raises:
+            ValueError: No such track.
+        """
+        return "".join(_GLYPHS[cell] for cell in self._value[self._row(track)])
+
+    def set_pattern(self, track: "str | int", pattern: str) -> None:
+        """Sets a row from a string in the form ``pattern`` returns.
+
+        Spaces and ``|`` are ignored, so ``"x... x... | X..x ...."`` reads like a bar.
+
+        Args:
+            track: The row's name or index.
+            pattern: One of ``x``, ``X`` and ``.`` per step.
+
+        Raises:
+            ValueError: No such track, a character that is not ``x``, ``X`` or ``.``, or the
+                wrong number of steps.
+        """
+        row = self._row(track)
+        text = "".join(c for c in pattern if c not in " |")
+        if len(text) != self._steps or any(c not in _GLYPHS for c in text):
+            raise ValueError(
+                f"Parameter {self._name!r}: a pattern is {self._steps} of x, X, ., got {pattern!r}"
+            )
+        cells = tuple(_GLYPHS.index(c) for c in text)
+        self.value = (*self._value[:row], cells, *self._value[row + 1 :])

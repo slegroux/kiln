@@ -10,6 +10,13 @@ from _render import show
 from kiln.testing import KeyPress, KeyRelease, MousePress, MouseMove, MouseRelease
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("gui")
+```
+
 A slider is the fastest way to find out what a number should be. `kiln.Gui` is a small
 panel of controls that Kiln draws on top of your sketch. You make it in `setup`, add a
 slider, and read its value in `draw`. That is all there is to it.
@@ -18,7 +25,8 @@ Every control is one line in `setup`, and every control gives you back a `Parame
 a small object that reads like the value it holds. This page goes through them one at a
 time (sliders, [toggles, buttons and labels](#toggles-buttons-and-labels), a
 [colour picker](#colour), [XY pads and ranges](#xy-pads-and-ranges), [knobs](#knobs),
-[choices](#choices), [text fields](#text-fields), [monitors](#monitors) and
+[choices](#choices), [text fields](#text-fields), [monitors](#monitors), [a step grid](#step-grid),
+[spectrum and scope](#spectrum-and-scope), a [keyboard and pads](#keyboard-and-pads) and
 [folders](#folders)), then shows [how you work a panel](#using-the-panel), how
 it [saves and loads presets](#presets), and how it sits [with your sketch](#the-panel-and-your-sketch).
 It ends with [a sketch that uses most of them](#try-this).
@@ -35,9 +43,12 @@ It ends with [a sketch that uses most of them](#try-this).
 | `gui.xy(name, value, min, max)` | a `Parameter` holding `(x, y)` | `x, y = pad` |
 | `gui.range(name, value, min, max)` | a `Parameter` holding `(low, high)` | `low, high = span` |
 | `gui.knobs((name, value, min, max), ...)` | one number `Parameter` per knob | a number |
+| `gui.steps(name, tracks, steps=16)` | a `Parameter` holding rows of 0, 1 or 2 | `grid.pattern("kick")`, `grid.playhead = n` |
 | `gui.choice(name, options, value=None)` | a `Parameter` holding the chosen string | `if shape == "rings":` |
 | `gui.text(name, value="")` | a text `Parameter` | `str(caption)` |
 | `gui.graph(name, fn, min, max)`, `gui.meter(name, fn)` | nothing; read `fn()` every frame | |
+| `gui.spectrum(name, fn)`, `gui.scope(name, fn)` | nothing; read an array from `fn()` every frame | |
+| `gui.keyboard(name, low="C3", octaves=2)`, `gui.pads(name, rows=4, cols=4)` | nothing; call `on_note(note, velocity)` and `on_release(note)` | |
 | `with gui.folder(name):` | nothing; groups the controls made inside | |
 
 Anything that holds a tuple or a colour is used as a plain value: unpack it, or pass it
@@ -116,7 +127,7 @@ show(Probe(), size=(560, 160), with_gui=True)
 | `.default` | The value it started with. |
 | `.min`, `.max` | The ends of the range. |
 | `reset()` | Goes back to `.default`. A double-click on the slider does the same. |
-| `on_change(fn)` | Calls `fn(value)` every time the value changes, whoever changed it. Setting the value it already has calls nobody. |
+| `on_change(fn)` | Calls `fn(value)` every time the value changes, whoever changed it. Setting the value it already has calls nobody. It returns a function that removes the listener: `off = p.on_change(fn)`, then `off()`. |
 | `.path` | The name with its folders, such as `"Look/size"` (see [Folders](#folders)). |
 
 Setting is the one place you still write `.value`: `radius.value = 50`. Plain `radius += 1`
@@ -366,7 +377,8 @@ One of several options is a choice.
 `gui.choice(name, options, value=None)` picks one option among several (`options` is a list
 or tuple of strings; a bare string raises `TypeError`). Its `Parameter`
 holds the chosen option itself, a string, so `if self.shape == "rings":` reads it and
-`self.shape.value = "dots"` sets it. It starts on `value`, or on the first option.
+`self.shape.value = "dots"` sets it. It starts on `value`, or on the first option, and
+`self.shape.options` lists every option, in order.
 
 You make every choice the same way, and the row picks its form:
 
@@ -509,6 +521,175 @@ show(Watch(), frames=150, size=(480, 240), pixel_ratio=2, with_gui=True)
 
 The monitors read your own variables, so any number you can compute can go on a graph:
 the frame rate (`kiln.get_frame_rate`), a particle count, the loudness of a sound.
+
+## Step grid
+
+For a rhythm you edit while it runs, a step grid.
+
+`gui.steps(name, tracks, steps=16)` is a row per track with its name on the left and a cell
+per step. A cell is off, a hit or an accent. Click one to toggle it between off and hit,
+Shift-click to make it an accent (Shift-click an accent, or plain click it, to turn it
+off), and drag to paint the value your press set over the cells you cross, along a track or
+across tracks. A double-click on a track's name clears the track. A brighter line marks
+every four steps.
+
+The `Parameter` it returns holds the cells as a tuple of tuples of 0 (off), 1 (hit) and 2
+(accent), so `grid[0]` is the first track. For the string form a sequencer reads, `grid.pattern("kick")`
+gives `"x...X..."` (`x` a hit, `X` an accent, `.` a rest, one character a step) and
+`grid.set_pattern("kick", "x... x... X... x...")` sets it (spaces and `|` are ignored, so
+you can group a bar). Set `grid.playhead = step` each frame to light the column that is
+playing, or `None` for none. The grid is saved in presets like any other control.
+
+Here a plain counter plays the part of a sequencer: it advances every few frames, lights
+the column, and the sketch draws a ring for each track with a hit on that step.
+
+```{python}
+import kiln
+
+class Beat(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Beat")
+        self.grid = self.gui.steps("beat", ["kick", "snare", "hat"], tip="click, shift-click, drag")
+        self.grid.set_pattern("kick", "x...x...x...x..x")
+        self.grid.set_pattern("snare", "....X.......X...")
+        self.step = 0
+
+    def update(self):
+        if kiln.get_frame_num() % 4 == 0:
+            self.step = (self.step + 1) % 16      # a sequencer would give this
+        self.grid.playhead = self.step
+
+    def draw(self):
+        kiln.background(20)
+        for row, track in enumerate(self.grid.tracks):
+            cell = self.grid[row][self.step]       # 0 rest, 1 hit, 2 accent
+            if cell:
+                kiln.set_color(255, 122, 69, 255 if cell == 2 else 160)
+                kiln.draw_circle(150 + row * 90, 190, 14 + 12 * cell)
+
+# Cells: step c of track r is at x = 86 + 11 (c + 0.5), y = 68 + 14 (r + 0.5).
+# Frames 2-4 drag a run of hats across steps 2-8; frame 8 shift-clicks step 10 of the hats.
+events = [(2, MousePress(x=86 + 11 * 2.5, y=68 + 14 * 2.5)), (3, MouseMove(86 + 11 * 5.5, 68 + 14 * 2.5)),
+          (4, MouseMove(86 + 11 * 8.5, 68 + 14 * 2.5)), (5, MouseRelease()),
+          (8, KeyPress(kiln.Key.LEFT_SHIFT)), (9, MousePress(x=86 + 11 * 10.5, y=68 + 14 * 2.5)),
+          (10, MouseRelease()), (11, KeyRelease(kiln.Key.LEFT_SHIFT))]
+show(Beat(), frames=46, size=(480, 260), pixel_ratio=2, events=events, with_gui=True)
+```
+
+## Spectrum and scope
+
+Two more read-only rows show you an array instead of a number. `gui.spectrum(name, fn)`
+draws one bar for each value of `fn()`, which returns magnitudes between 0 and 1, from low
+to high. A thin cap on every bar holds the recent peak for a moment, then falls.
+`gui.scope(name, fn)` draws `fn()`, samples between -1 and 1, as a wave across the row.
+Values outside the range are clamped, and NaN or infinity reads as 0.
+
+Neither needs any sound: they take a function that returns an array. Here the arrays are
+made of sines. With `kiln.sound`, pass `lambda: kiln.sound.get_spectrum(64)` to the
+spectrum, and the output samples to the scope. That spectrum is already banded by
+frequency (log-spaced), so the bars are drawn as given. `log` only matters when you pass
+more values than bars: `gui.spectrum("fft", fn, bands=64)` with a 512-bin linear FFT
+groups the bins on a log scale (the default) so the bass is not squeezed into a few bars;
+`log=False` groups them evenly.
+
+```{python}
+import numpy as np
+import kiln
+
+class Sines(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Display", width=300)
+        self.gui.spectrum("bands", self.bands, tip="32 bars, bass on the left")
+        self.gui.scope("wave", self.wave)
+        self.t = 0.0
+
+    def update(self):
+        self.t = kiln.get_elapsed_time()
+
+    def bands(self):
+        k = np.arange(32)
+        sweep = np.exp(-((k - 4 - 8 * (1 + np.sin(self.t * 2))) ** 2) / 8)
+        return 0.9 * np.exp(-k / 14) * (0.4 + sweep)
+
+    def wave(self):
+        x = np.linspace(0, 1, 256)
+        return 0.7 * np.sin(2 * np.pi * (3 * x + self.t)) * np.sin(np.pi * x)
+
+    def draw(self):
+        kiln.background(20)
+
+show(Sines(), frames=60, size=(340, 240), pixel_ratio=2, with_gui=True)
+```
+
+Give `bands=` to draw a different number of bars than `fn()` returns; each bar shows the
+largest value of its group. With `log=True`, the default, the groups grow on a log scale,
+so the bass spreads over several bars and the treble shares one, the way audio spectra
+are read. `log=False` makes every group the same size.
+
+## Keyboard and pads
+
+Two controls play notes. `gui.keyboard(name, low="C3", octaves=2)` is a piano strip and
+`gui.pads(name, rows=4, cols=4)` a grid of square pads. Neither holds a value, so
+neither returns a `Parameter` or is saved with presets. They call you back instead:
+`on_note(note, velocity)` when a key or pad goes down and `on_release(note)` when it
+comes up. Notes are MIDI numbers, with the convention that `"C4"` is 60 and `"A4"` is 69;
+`low` is a note name (`"C3"`, `"F#2"`) or a number. The velocity is in (0, 1] and comes
+from where you press: low on a key (or pad) is louder, as on a real key.
+
+- Press a key to play it. Drag along the strip and each key you cross is released and
+  the next played, a glissando. Let go anywhere and the note is released, and hiding the
+  panel or the window losing focus releases every held note, so nothing hangs.
+- Pad `i`, counted row by row from the top left, plays `base + i` (`base=36` by default).
+  It is lit while you hold it.
+- Click the strip and it takes the computer keyboard (an accent ring shows). **A W S E D F
+  T G Y H U J K** play the keys from the C at or below `low` up to the next, **Z** and **X**
+  move the octave down and up, and a held key plays once. Esc, Tab or a click elsewhere
+  gives the keyboard back to the sketch.
+
+The panel makes no sound by itself. Use the callbacks to print the notes or draw
+something, as below. With `kiln.sound`, turn the number into a frequency in Hz,
+`440 * 2 ** ((note - 69) / 12)`, and play that: `synth.note_on(kiln.sound.note_to_freq(note),
+velocity)` does both. A pad maps naturally to a drum, `drum.hit(velocity)`.
+
+```{python}
+import kiln
+
+class Chord(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Keys", width=300)
+        self.held = {}  # note -> velocity
+        self.gui.keyboard("piano", "C3", 2, on_note=self.held.__setitem__,
+                          on_release=lambda note: self.held.pop(note, None))
+        self.gui.pads("drums", 2, 4, on_note=lambda n, v: print(n, round(v, 2)))
+
+    def draw(self):
+        kiln.background(18, 16, 24)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        for note, velocity in self.held.items():
+            x, y = 380 + (note - 48) * 15, 160 + 60 * ((note % 12) % 2 - 0.5)
+            for r in (46, 30, 16):
+                kiln.set_color(255, 122, 69, 40 + 60 * velocity)
+                kiln.draw_circle(x, y, r * (0.5 + velocity))
+        kiln.disable_blend_mode()
+
+# Click the strip to focus it (frame 2), then play a C major chord from the computer keyboard.
+chord = [(f, KeyPress(ord(c))) for f, c in ((6, "a"), (7, "d"), (8, "g"), (9, "k"))]
+events = [(2, MouseMove(40, 120)), (2, MousePress(x=40, y=120)), (3, MouseRelease())] + chord
+show(Chord(), frames=14, size=(640, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
+Pads are the same idea with no gliding: the pad stays lit until you let go.
+
+```{python}
+class Hits(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Pads", width=260)
+        self.gui.pads("drums", 3, 4, base=36)
+
+# Hold the pad in the second row, third column (note 42).
+events = [(2, MouseMove(150, 135)), (2, MousePress(x=150, y=135))]
+show(Hits(), frames=6, size=(300, 260), pixel_ratio=2, events=events, with_gui=True)
+```
 
 ## Folders
 
@@ -862,8 +1043,9 @@ with the pixels:
 | full screen, 3456 x 2234 px (a Retina laptop) | about 2 to 3 ms |
 
 So for a full-screen performance on a big display, hide the panel with Tab. A hidden panel
-(press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and its `graph`
-and `meter` functions are not called. The `bench/bench_2d.py --check` gate holds the panel
+(press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and the functions
+of its `graph`, `meter`, `spectrum` and `scope` rows are not called. While it is shown, those
+rows call `fn()` once per frame, so keep it cheap. The `bench/bench_2d.py --check` gate holds the panel
 under 1 ms in its small benchmark window, on an idle machine.
 
 ## Try this

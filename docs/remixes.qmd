@@ -31,7 +31,7 @@ def remix(name, events=()):
     show(module.Remix(), frames=FRAMES, size=size, events=events, jpeg_quality=82, width=800)
 ```
 
-Nine well-loved creative-coding examples, from openFrameworks, p5.js and Generative Design,
+Nine well-loved creative-coding sketches, from openFrameworks, Generative Design and the classics,
 read again through the kiln: fire, clay, glaze, glass and ash. They share one palette (a
 dark clay ground, ash white, ember, and traditional glazes), a pyrometric heat ramp for
 anything with energy, from dull red through cherry and orange to white heat, and canvases
@@ -104,10 +104,8 @@ the weights. Source:
 
 A tree after the fire went through, twelve forks deep: 8,191 branches of charred wood with
 cracks still glowing inside, an ember breathing at every tip, and sparks riding the draught
-up from the crown. Inspired by p5.js'
-[Recursive Tree](https://p5js.org/examples/Repetition-Recursive-Tree/) (the idea only, no
-code): its rule of forking and shrinking is unrolled into numpy, so each generation of
-branches is one bulk draw.
+up from the crown. It takes Daniel Shiffman's recursive tree, whose rule of forking and
+shrinking is unrolled into numpy here, so each generation of branches is one bulk draw.
 
 ```{python}
 #| echo: false
@@ -122,9 +120,8 @@ shower of sparks. Source:
 
 Conway's rules poured as molten glass: a cell is born white-hot, and one that dies cools
 down the heat ramp into dark teal and cobalt glass, so gliders drag glowing tails and every
-pattern leaves its history behind like slag. Inspired by p5.js'
-[Game of Life](https://p5js.org/examples/Math-And-Physics-Game-Of-Life/) (the idea only, no
-code), on a grid of 320 by 200 cells counted with numpy.
+pattern leaves its history behind like slag. John Conway's Game of Life (1970) runs on a
+grid of 320 by 200 cells, counted with numpy.
 
 ```{python}
 #| echo: false
@@ -139,9 +136,8 @@ gather of molten glass. `c` clears the slab. Source:
 
 A porcelain plate paints itself in cobalt, twenty-four times over: a brush steered by noise
 bands the rim, fills it with scrolls and the well with petals, and the ink pools darker
-where it slows. Inspired by p5.js'
-[Kaleidoscope](https://p5js.org/examples/Repetition-Kaleidoscope/) (the idea only, no code),
-whose twelve turns and their mirror images become a plate.
+where it slows. It takes the mirrored kaleidoscope sketch, whose twelve turns and their
+mirror images become a plate.
 
 ```{python}
 #| echo: false

@@ -9,6 +9,13 @@ sys.path.insert(0, "..")
 from _render import show
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("text")
+```
+
 Kiln has two kinds of text. A tiny pixel font labels a sketch without loading anything:
 every character is an 8 by 8 grid of dots. For text that should look good, a title, a
 caption, a poster, `TrueTypeFont` draws smooth letters from a real font, and Kiln ships

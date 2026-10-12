@@ -3,9 +3,12 @@
 Three checks, run with ``uv run python scripts/check_api_map.py``:
 
 1. Every Kiln name in the tables of ``docs/of-to-kiln.qmd`` exists in ``kiln``.
-2. Every name in ``kiln.__all__`` and every public name defined in
-   ``kiln.testing`` appears in those tables.
-3. Every one of those names is listed in a quartodoc section of
+2. Every name in ``kiln.__all__``, every public name defined in ``kiln.testing`` and
+   every name in ``kiln.agents.__all__`` appears in those tables, and so does every
+   public method, property and attribute of the ``kiln.agents`` classes
+   (``agents.Population.sense``, ``agents.Tree.draw``, ``agents.Senses.count`` ...).
+3. Every one of those names, except the members of the ``kiln.agents`` classes (which
+   are documented on their class's page), is listed in a quartodoc section of
    ``docs/_quarto.yml``, so the API reference covers the whole public API.
 
 It prints ``0 missing`` and exits 0 on success, or lists the gaps and exits 1.
@@ -19,6 +22,7 @@ import sys
 from pathlib import Path
 
 import kiln
+import kiln.agents
 import kiln.testing
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,6 +30,13 @@ PAGE = ROOT / "docs" / "of-to-kiln.qmd"
 QUARTO = ROOT / "docs" / "_quarto.yml"
 
 CODE_SPAN = re.compile(r"`([^`]+)`")
+
+# Attributes that agents' instances hold (set in ``__init__``, so not found on the class).
+AGENT_ATTRIBUTES = {
+    "Population": ("pos", "vel", "kind", "kinds", "intent", "dim", "senses"),
+    "Senses": ("radius",),
+    "Tree": ("pop", "root"),
+}
 
 
 def table_names(text: str) -> list[str]:
@@ -50,15 +61,38 @@ def table_names(text: str) -> list[str]:
 def resolve(dotted: str):
     """Looks a table name up in ``kiln``. Raises AttributeError if it is missing."""
     path = re.sub(r"\(.*\)$", "", dotted).removeprefix("kiln.").split(".")
-    obj = kiln.testing if path[0] == "testing" else kiln
-    for part in path[1:] if path[0] == "testing" else path:
-        obj = getattr(obj, part)
+    if path[0] in ("testing", "agents"):
+        obj = getattr(kiln, path[0])
+        path = path[1:]
+    else:
+        obj = kiln
+    for i, part in enumerate(path):
+        try:
+            obj = getattr(obj, part)
+        except AttributeError:
+            # An instance attribute of an agents class, such as ``Population.pos``.
+            if i == 1 and part in AGENT_ATTRIBUTES.get(path[0], ()):
+                return part
+            raise
     return obj
 
 
+def agents_members() -> list[str]:
+    """Every public member of the ``kiln.agents`` classes, as ``agents.Class.member``."""
+    found = []
+    for name in kiln.agents.__all__:
+        cls = getattr(kiln.agents, name)
+        if not inspect.isclass(cls) or name == "Status":
+            continue
+        members = [n for n in vars(cls) if not n.startswith("_")]
+        found += [f"agents.{name}.{n}" for n in (*members, *AGENT_ATTRIBUTES.get(name, ()))]
+    return found
+
+
 def public_names() -> dict[str, str]:
-    """Maps every public name to its top-level key: ``X`` or ``testing.X``."""
+    """Maps every public name to its top-level key: ``X``, ``testing.X`` or ``agents.X``."""
     names = {n: n for n in kiln.__all__}
+    names.update({f"agents.{n}": f"agents.{n}" for n in kiln.agents.__all__})
     for n, obj in vars(kiln.testing).items():
         owned = getattr(obj, "__module__", None) == "kiln.testing"
         if not n.startswith("_") and owned and (inspect.isclass(obj) or inspect.isfunction(obj)):
@@ -88,7 +122,10 @@ def main() -> int:
             problems.append(f"in the table but not in kiln: {name}")
             continue
         head = bare.split(".")
-        mapped.add(f"testing.{head[1]}" if head[0] == "testing" and len(head) > 1 else head[0])
+        if head[0] == "agents":
+            mapped.update(".".join(head[:k]) for k in (2, 3) if len(head) >= k)
+        else:
+            mapped.add(f"testing.{head[1]}" if head[0] == "testing" and len(head) > 1 else head[0])
 
     public = public_names()
     documented = quartodoc_names(QUARTO.read_text())
@@ -97,6 +134,9 @@ def main() -> int:
             problems.append(f"public but not in the oF table: {name}")
         if name not in documented:
             problems.append(f"public but not in a quartodoc section of _quarto.yml: {name}")
+    for name in agents_members():
+        if name not in mapped:
+            problems.append(f"public but not in the oF table: {name}")
     for name in sorted(documented - set(public)):
         # A method of a public class (``Vbo.draw_instanced``) may have a section of its own,
         # and so may a name in the ``kiln.sound`` module (``sound.note_to_freq``).
@@ -113,7 +153,7 @@ def main() -> int:
         print("\n".join(problems))
         print(f"{len(problems)} missing")
         return 1
-    print(f"checked {len(public)} public names")
+    print(f"checked {len(public) + len(agents_members())} public names")
     print("0 missing")
     return 0
 

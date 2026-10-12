@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("custom-shapes", frames=60, fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("custom-shapes")
+```
+
 Circles and rectangles only go so far. With `begin_shape()`, a few `vertex(x, y)`
 calls and `end_shape()`, you can draw any outline you can describe: polygons,
 stars, letters with holes, smooth curves and living blobs. Like every other

@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("noise-and-randomness", frames=60, fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("noise-and-randomness")
+```
+
 Random numbers make a sketch lively. Noise makes it feel *alive*: smooth, drifting,
 natural. This page goes from one to the other.
 

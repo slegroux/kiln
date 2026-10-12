@@ -24,10 +24,8 @@ import io
 import os
 import subprocess
 import tempfile
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
-from unittest import mock
 
 import imageio_ffmpeg
 import numpy as np
@@ -35,8 +33,7 @@ from IPython.display import HTML, Image, display
 from PIL import Image as PILImage
 
 import kiln
-from kiln import _state, utils
-from kiln.testing import render_frames
+from kiln.testing import pinned_clock, render_frames
 
 # show_video's settings for the page being rendered (one kernel per page).
 _video = {"frames": 60, "fps": 30, "page": None, "count": 0}
@@ -56,49 +53,6 @@ class _DrawApp(kiln.App):
 
 def _as_app(app_or_draw_fn):
     return app_or_draw_fn if isinstance(app_or_draw_fn, kiln.App) else _DrawApp(app_or_draw_fn)
-
-
-@contextmanager
-def pinned_clock(fps: float):
-    """Runs Kiln's clock off the frame number: frame n starts at ``n / fps`` seconds.
-
-    Inside the block ``get_elapsed_time``, ``get_elapsed_time_millis``,
-    ``Material.time`` (a shader's ``kiln_time``) and the frame start are
-    ``frame / fps``, whatever the renderer's speed, and frames are not paced
-    (``set_frame_rate`` waits for nothing). ``get_frame_rate`` reads ``fps``.
-    On exit, the clock's state is as it was before the block.
-    """
-
-    def start_run():
-        _state.start_time = _state.frame_start = 0.0
-        _state.frame_num = 0
-        _state.frame_rate = float(fps)
-        _state.last_frame_time = 0.0
-
-    def restart_frame_clock():
-        _state.frame_start = _state.frame_num / fps
-
-    def finish_frame():
-        _state.frame_num += 1
-        _state.frame_start = _state.frame_num / fps
-        _state.last_frame_time = 1.0 / fps
-        _state.frame_rate = float(fps)
-
-    clock = SimpleNamespace(perf_counter=lambda: _state.frame_num / fps)
-    names = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
-    saved = {name: getattr(_state, name) for name in names}
-
-    def restore():
-        for name, value in saved.items():
-            setattr(_state, name, value)
-
-    with ExitStack() as stack:
-        stack.callback(restore)
-        stack.enter_context(mock.patch.object(_state, "start_run", start_run))
-        stack.enter_context(mock.patch.object(_state, "restart_frame_clock", restart_frame_clock))
-        stack.enter_context(mock.patch.object(_state, "finish_frame", finish_frame))
-        stack.enter_context(mock.patch.object(utils, "time", clock))
-        yield
 
 
 def _png(pixels: np.ndarray) -> bytes:

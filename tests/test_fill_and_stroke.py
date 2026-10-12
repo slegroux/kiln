@@ -696,7 +696,7 @@ def test_a_translucent_stroke_over_a_fill_has_no_seam(shape):
     """A half-transparent white stroke over opaque red, on black.
 
     Its inner half covers the fill and its outer half the background, as in
-    Processing and SVG, so red goes from 255 to 128 across the outline. Green
+    SVG, so red goes from 255 to 128 across the outline. Green
     and blue come from the stroke alone: exactly one blend of it everywhere in
     the band, at the outline and at the corners too, so they must stay 128. A
     double blend (or a gap) where the fill's edge meets the stroke would show

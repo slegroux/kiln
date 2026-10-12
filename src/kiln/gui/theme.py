@@ -40,10 +40,21 @@ GRAPH_PAD = 2  # the line's room inside the graph well
 GRAPH_LINE = 1.5  # the graph line's width
 GRAPH_HISTORY = 120  # values a graph keeps: about two seconds at 60 fps
 MONITOR_X = 74  # row edge to a monitor's well (graph, meter), after its name
+DISPLAY_ROW = 64  # a spectrum or scope row
+SPECTRUM_GAP = 1  # space between two spectrum bars
+SPECTRUM_PEAK = 2  # a peak cap's thickness
+SPECTRUM_HOLD = 0.6  # seconds a peak cap stays before it falls
+SPECTRUM_FALL = 0.8  # how far (of the full scale) a cap falls per second after the hold
+SCOPE_LINE = 1.25  # the waveform's width
 METER_SEGMENTS = 24
 METER_INSET = 7  # a meter row's top and bottom to its segments
 METER_HOLD = 0.8  # seconds a meter's peak marker stays before it falls
 METER_FALL = 0.5  # how far (of the full scale) the peak falls per second after the hold
+KEYBOARD_ROW = 64  # a piano strip's row
+KEY_BLACK = (0.6, 0.62)  # a black key's width (in white keys) and height (of the strip)
+KEY_GAP = 1  # between white keys
+PAD_GAP = 4  # between pads
+PAD_RADIUS = 6
 TIP_HEIGHT = 26
 TIP_PAD = 10  # a tooltip's text inset
 TIP_RADIUS = 7
@@ -121,8 +132,25 @@ LIST_INK = (200, 250)  # option text alpha: the others, the chosen one
 FIELD_FOCUS_ALPHA = 30  # a text field's fill while it is being edited
 FIELD_OUTLINE = 1.5  # ... and its accent outline
 CARET = (1.5, 5)  # the caret's width, and its inset from the row's top and bottom
+KEY_WHITE = (238, 238, 242, 215)
+KEY_BLACK_FILL = (14, 14, 18, 255)
+KEY_RING = 1.5  # a focused keyboard's accent outline
+PAD_FILL = 26  # a pad's white alpha at rest
+PAD_LIT = 245  # ... and its accent alpha while held
+VELOCITY = (0.1, 0.9)  # a press at the top of a pad or key, and the extra down to its bottom
+TYPED_VELOCITY = 0.8  # a note played from the computer keyboard
 CARET_INK = (255, 255, 255, 230)
 CARET_BLINK = 0.5  # seconds the caret shows, then hides (frame clock)
+
+# --- step grid ---------------------------------------------------------------------------------
+STEPS_PITCH = 14  # a track's row height
+STEPS_PAD = 4  # the well's edge to the first and last track
+STEPS_LABEL_W = 60  # row edge to the cells; the track names sit in it
+STEPS_CELL_RADIUS = 2.5
+STEPS_OFF = 24  # a rest's white alpha
+STEPS_HIT = 190  # a hit's accent alpha
+STEPS_BAR = 30  # the bar line's white alpha, every four steps
+STEPS_PLAYHEAD = 46  # the playhead column's white alpha
 
 # --- draw-call budget ------------------------------------------------------------------------
 # Both numbers are PER PANEL, not per frame: each panel with an open colour picker adds its
