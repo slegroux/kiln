@@ -172,7 +172,7 @@ def separate(pop: Population, radius: float) -> np.ndarray:
     n = len(pop)
     out = np.zeros((n, pop.pos.shape[1]))
     senses = current(pop, radius)
-    if senses is not None and senses.fov is not None:
+    if senses is not None and senses._heading is not None:
         # Seeing is one way: each agent is pushed only by the neighbours it sees.
         src, dst, d, _ = neighbours(pop, radius)
         scale = (radius - d) / np.where(d > 0, d, np.inf)
@@ -235,12 +235,13 @@ def cohere(pop: Population, radius: float) -> np.ndarray:
 
 
 def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray:
-    """Steers each agent along a flow field, at full speed.
+    """Steers each agent along a flow field, as fast as the flow is strong.
 
-    The desired velocity points along the flow where the agent is, with length
-    ``max_speed``; the force is ``desired - vel``, as in ``seek``. Where the flow is
-    zero, the desired velocity is too, so agents there slow down. After Reynolds,
-    Steering Behaviors For Autonomous Characters (1999), flow field following.
+    The desired velocity points along the flow where the agent is; the force is
+    ``desired - vel``, as in ``seek``. A flow of length 1 or more asks for
+    ``max_speed``, and a weaker one for that fraction of it: where the flow is 0.5 long,
+    agents go at half speed, and where it is zero, they slow down to a stop. After
+    Reynolds, Steering Behaviors For Autonomous Characters (1999), flow field following.
 
     Args:
         pop: The population, in 2D.
@@ -253,25 +254,42 @@ def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray
     Raises:
         ValueError: If a ``max_speed`` is negative or the population is not 2D.
     """
-    return _towards(flow.sample(pop.pos), _speed(max_speed)) - pop.vel
+    speed = _per_agent(_speed(max_speed))
+    along = flow.sample(pop.pos)
+    length = np.sqrt(np.einsum("ij,ij->i", along, along))[:, None]
+    return along * (speed / np.maximum(length, 1.0)) - pop.vel
 
 
-def _ahead(offset: np.ndarray, speed: np.ndarray) -> np.ndarray:
-    """How long, in seconds, each agent takes to cover ``offset`` at ``speed``; 0 if still."""
+def _ahead(offset: np.ndarray, speed: np.ndarray, max_lead: float | None) -> np.ndarray:
+    """How long, in seconds, each agent takes to cover ``offset`` at ``speed``; 0 if still.
+
+    At most ``max_lead`` seconds, unless that is None.
+    """
     dist = np.sqrt(np.einsum("ij,ij->i", offset, offset))
-    return dist / np.where(speed > 0, speed, np.inf)
+    lead = dist / np.where(speed > 0, speed, np.inf)
+    if max_lead is not None:
+        if not max_lead >= 0:
+            raise ValueError(f"max_lead must be 0 or more, or None, got {max_lead!r}")
+        np.minimum(lead, max_lead, out=lead)
+    return lead
 
 
 def pursue(
-    pop: Population, target: ArrayLike, target_vel: ArrayLike, max_speed: ArrayLike
+    pop: Population,
+    target: ArrayLike,
+    target_vel: ArrayLike,
+    max_speed: ArrayLike,
+    *,
+    max_lead: float | None = None,
 ) -> np.ndarray:
     """Steers each agent toward where a moving target will be, at full speed.
 
     Like ``seek``, aimed at the target's predicted position: ``target + target_vel *
     t``, where ``t`` is the time the agent takes to cover the distance at ``max_speed``.
     Far targets are led a lot and near ones hardly at all, so a pursuer cuts a corner
-    that a seeker follows round. After Reynolds, Steering Behaviors For Autonomous
-    Characters (1999).
+    that a seeker follows round. ``max_lead`` caps ``t``, so a far or slow pursuer
+    doesn't aim at a point the target won't reach for ages. After Reynolds, Steering
+    Behaviors For Autonomous Characters (1999).
 
     Args:
         pop: The population.
@@ -279,16 +297,18 @@ def pursue(
             agent, (n, dim), such as ``pop.pos[prey]``.
         target_vel: The target's velocity, world units per second, shaped as ``target``.
         max_speed: The desired speed, world units per second: one, or (n,).
+        max_lead: The furthest ahead to aim, in seconds of the target's velocity; None,
+            the default, for no limit.
 
     Returns:
         (n, dim) forces in world units per second squared.
 
     Raises:
-        ValueError: If a ``max_speed`` is negative.
+        ValueError: If a ``max_speed`` or ``max_lead`` is negative.
     """
     speed = _speed(max_speed)
     target = np.asarray(target, np.float64)
-    t = _ahead(target - pop.pos, speed)
+    t = _ahead(target - pop.pos, speed, max_lead)
     predicted = target + np.asarray(target_vel, np.float64) * t[:, None]
     return _towards(predicted - pop.pos, speed) - pop.vel
 
@@ -299,14 +319,16 @@ def evade(
     threat_vel: ArrayLike,
     max_speed: ArrayLike,
     radius: float = np.inf,
+    *,
+    max_lead: float | None = None,
 ) -> np.ndarray:
     """Steers each agent within ``radius`` of a moving threat away from where it will be.
 
     The opposite of ``pursue``: like ``flee``, from the threat's predicted position,
     ``threat + threat_vel * t``, where ``t`` is the time the agent would take to cover the
-    distance at ``max_speed``. Agents at ``radius`` or further from the threat (where it
-    is now) get no force. After Reynolds, Steering Behaviors For Autonomous Characters
-    (1999).
+    distance at ``max_speed``, at most ``max_lead``. Agents at ``radius`` or further from
+    the threat (where it is now) get no force. After Reynolds, Steering Behaviors For
+    Autonomous Characters (1999).
 
     Args:
         pop: The population.
@@ -316,17 +338,20 @@ def evade(
         max_speed: The speed to evade at, world units per second: one, or (n,).
         radius: How close the threat must be to be evaded, world units; no limit by
             default.
+        max_lead: The furthest ahead to look, in seconds of the threat's velocity; None,
+            the default, for no limit.
 
     Returns:
         (n, dim) forces in world units per second squared.
 
     Raises:
-        ValueError: If a ``max_speed`` is negative.
+        ValueError: If a ``max_speed`` or ``max_lead`` is negative.
     """
     speed = _speed(max_speed)
     threat = np.asarray(threat, np.float64)
     offset = threat - pop.pos
-    predicted = threat + np.asarray(threat_vel, np.float64) * _ahead(offset, speed)[:, None]
+    lead = _ahead(offset, speed, max_lead)
+    predicted = threat + np.asarray(threat_vel, np.float64) * lead[:, None]
     force = _towards(pop.pos - predicted, speed) - pop.vel
     force[np.einsum("ij,ij->i", offset, offset) >= radius**2] = 0.0
     return force
@@ -399,48 +424,71 @@ def follow_path(
 def contain(pop: Population, bounds: ArrayLike, margin: float, max_speed: ArrayLike) -> np.ndarray:
     """Turns each agent back from the walls of a box before it reaches them.
 
-    Within ``margin`` of a wall, an agent wants to move away from it at ``max_speed``,
-    along that axis, keeping its velocity along the others; elsewhere it gets no force.
-    The weight sets how hard the walls turn agents: one heading straight at a wall turns
-    round within about ``0.3 * max_speed / weight`` world units, so keep the margin
-    above that. After
-    Reynolds, Steering Behaviors For Autonomous Characters (1999), containment.
+    Within ``margin`` of a wall, an agent wants to move away from it, along that axis,
+    at a speed that grows from 0 at the margin's inner edge to ``max_speed`` at the wall:
+    ``max_speed * (1 - gap / margin)``, where ``gap`` is its distance from the wall. It
+    keeps any faster speed away from the wall, and its velocity along the other axes.
+    Elsewhere it gets no force.
+
+    The walls push like springs, so other forces that push agents outward settle them
+    inside the margin, where the two balance, rather than jittering at its edge; a target
+    inside the margin is reached only as far as the forces balance. An agent heading
+    straight at a wall at ``max_speed`` turns round about halfway into a margin of
+    ``max_speed / weight`` world units, and just short of the wall in one of half that.
+    After Reynolds, Steering Behaviors For Autonomous Characters (1999), containment.
 
     Args:
         pop: The population.
         bounds: The box, as its lowest and highest corners: ``((0, 0), (width,
             height))``.
-        margin: How far from a wall agents start to turn, world units, 0 or more.
+        margin: How far from a wall agents start to turn, world units: 0 or more, and
+            at most half the box's narrowest side. With 0, only agents outside the box
+            turn back, at ``max_speed``.
         max_speed: The speed to turn back at, world units per second: one, or (n,).
 
     Returns:
         (n, dim) forces in world units per second squared.
 
     Raises:
-        ValueError: If ``bounds`` is not two corners of the population's dimension, the
-            margin is negative, or a ``max_speed`` is negative.
+        ValueError: If ``bounds`` is not two finite corners of the population's
+            dimension with the lowest below the highest, the margin is negative or
+            more than half the box, or a ``max_speed`` is negative.
     """
     lo, hi = np.asarray(bounds, np.float64)
     if lo.shape != (pop.pos.shape[1],) or hi.shape != lo.shape:
         raise ValueError(f"bounds must be two corners of {pop.pos.shape[1]} values")
-    if not margin >= 0:
-        raise ValueError(f"margin must be 0 or more, got {margin!r}")
+    if not (np.isfinite(lo).all() and np.isfinite(hi).all() and (lo < hi).all()):
+        raise ValueError(f"bounds must be finite, the lowest corner below the highest: {bounds!r}")
+    if not 0 <= margin <= (hi - lo).min() / 2:
+        raise ValueError(
+            f"margin must be 0 or more and at most half the box, {(hi - lo).min() / 2:g}, "
+            f"got {margin!r}"
+        )
     speed = _per_agent(_speed(max_speed))
     vel = pop.vel
-    desired = np.where(pop.pos < lo + margin, np.maximum(vel, speed), vel)
-    desired = np.where(pop.pos > hi - margin, np.minimum(desired, -speed), desired)
+    if margin > 0:
+        push_lo = np.clip(1 - (pop.pos - lo) / margin, 0.0, 1.0)
+        push_hi = np.clip(1 - (hi - pop.pos) / margin, 0.0, 1.0)
+    else:
+        push_lo = (pop.pos < lo).astype(np.float64)
+        push_hi = (pop.pos > hi).astype(np.float64)
+    desired = np.where(push_lo > 0, np.maximum(vel, speed * push_lo), vel)
+    desired = np.where(push_hi > 0, np.minimum(desired, -speed * push_hi), desired)
     return desired - vel
 
 
-def avoid(pop: Population, centres: ArrayLike, radii: ArrayLike, look_ahead: float) -> np.ndarray:
+def avoid(
+    pop: Population, centers: ArrayLike, radii: ArrayLike, *, look_ahead: float = 1.0
+) -> np.ndarray:
     """Steers each agent round the round obstacles ahead of it.
 
     Each agent looks along its velocity as far as it will go in ``look_ahead`` seconds.
-    If that line runs into obstacles, it turns, at its current speed, to graze the
-    nearest of them on the side it is already heading for: along the tangent from the
-    agent to the obstacle's edge. Head on, it picks a side. An agent inside an obstacle
-    heads straight out. Agents standing still get no force. After Reynolds, Steering
-    Behaviors For Autonomous Characters (1999), obstacle avoidance.
+    If that line runs into obstacles, it turns, at its current speed, to graze the one
+    the line enters first on the side it is already heading for: along the tangent from
+    the agent to the obstacle's edge. Head on, it picks a side. An agent inside an
+    obstacle heads straight out (out of the one it is deepest in), or, at its very
+    centre, keeps its heading. Agents standing still get no force. After Reynolds,
+    Steering Behaviors For Autonomous Characters (1999), obstacle avoidance.
 
     Agents graze the edge, and may cut a hair inside it while they turn: add their own
     size to the radii to keep them clear. Give avoiding priority over other forces
@@ -451,7 +499,7 @@ def avoid(pop: Population, centres: ArrayLike, radii: ArrayLike, look_ahead: flo
 
     Args:
         pop: The population, in 2 or more dimensions.
-        centres: The obstacles' centres, (k, dim).
+        centers: The obstacles' centres, (k, dim).
         radii: Their radii, world units: one for all, or (k,).
         look_ahead: How far ahead agents look, in seconds of their current velocity.
 
@@ -459,42 +507,47 @@ def avoid(pop: Population, centres: ArrayLike, radii: ArrayLike, look_ahead: flo
         (n, dim) forces in world units per second squared.
 
     Raises:
-        ValueError: If ``centres`` is not (k, dim) or a radius is negative.
+        ValueError: If ``centers`` is not (k, dim) or a radius is negative.
     """
     dim = pop.pos.shape[1]
-    centres = np.asarray(centres, np.float64)
-    if centres.ndim != 2 or centres.shape[1] != dim:
-        raise ValueError(f"centres must be (k, {dim}), got shape {centres.shape}")
-    radii = np.broadcast_to(np.asarray(radii, np.float64), (len(centres),))
+    centers = np.asarray(centers, np.float64)
+    if centers.ndim != 2 or centers.shape[1] != dim:
+        raise ValueError(f"centers must be (k, {dim}), got shape {centers.shape}")
+    radii = np.broadcast_to(np.asarray(radii, np.float64), (len(centers),))
     if (radii < 0).any():
         raise ValueError("radii must be 0 or more")
     n = len(pop)
     force = np.zeros((n, dim))
-    if n == 0 or len(centres) == 0:
+    if n == 0 or len(centers) == 0:
         return force
     vel = pop.vel
     speed = np.sqrt(np.einsum("ij,ij->i", vel, vel))
     heading = vel / np.where(speed > 0, speed, np.inf)[:, None]
 
-    # Every agent against every obstacle, (n, k): which ones its look-ahead runs into.
-    rel = [centres[None, :, c] - pop.pos[:, c, None] for c in range(dim)]
+    # Every agent against every obstacle, (n, k): which ones its look-ahead runs into,
+    # and how far along it each one starts. One it is inside started behind it, the
+    # further the deeper it is.
+    rel = [centers[None, :, c] - pop.pos[:, c, None] for c in range(dim)]
     along = sum(r * heading[:, c, None] for c, r in enumerate(rel))
     d2 = sum(r**2 for r in rel)
     r2 = radii**2
     side2 = d2 - along**2
+    entry = along - np.sqrt(np.maximum(r2 - side2, 0))
+    inside = d2 < r2
     reach = (speed * look_ahead)[:, None]
-    ahead = (side2 < r2) & (along > 0) & (along - np.sqrt(np.maximum(r2 - side2, 0)) < reach)
-    hit = (ahead | (d2 < r2)) & (speed > 0)[:, None]
-    gap = np.where(hit, np.sqrt(d2) - radii, np.inf)
+    ahead = (side2 < r2) & (along > 0) & (entry < reach)
+    hit = (ahead | inside) & (speed > 0)[:, None]
+    first = np.where(inside, np.sqrt(d2) - radii, entry)
     who = np.flatnonzero(hit.any(axis=1))
     if len(who) == 0:
         return force
-    which = np.argmin(gap[who], axis=1)
+    which = np.argmin(np.where(hit[who], first[who], np.inf), axis=1)
 
-    to = centres[which] - pop.pos[who]
+    to = centers[which] - pop.pos[who]
     dist = np.sqrt(np.einsum("ij,ij->i", to, to))
-    u = to / np.where(dist > 0, dist, np.inf)[:, None]
     h = heading[who]
+    # At an obstacle's very centre, out is the way the agent is heading.
+    u = np.where((dist > 0)[:, None], to / np.where(dist > 0, dist, 1.0)[:, None], -h)
     # The side the agent is already heading for: its heading, less the part toward the
     # obstacle. Head on, any direction square to the obstacle's.
     side = h - np.einsum("ij,ij->i", h, u)[:, None] * u

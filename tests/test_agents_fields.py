@@ -50,6 +50,59 @@ def test_positions_must_be_2d_and_amounts_not_negative():
         food.step(-0.1)
 
 
+@pytest.mark.parametrize("amount", [np.nan, np.inf, [0.1, np.nan]])
+def test_nan_or_infinite_amounts_raise_and_leave_the_field_as_it_was(amount):
+    food = agents.Field((4, 4), extent=(4.0, 4.0), diffuse=1.0)
+    food.values[:] = 1.0
+    for change in (food.deposit, food.take):
+        with pytest.raises(ValueError, match="finite and 0 or more"):
+            change(np.ones((2, 2)), amount)
+    food.step(1.0)
+    np.testing.assert_allclose(food.values, 1.0)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
+def test_positions_must_be_finite(bad):
+    food = agents.Field((4, 4), extent=(4.0, 4.0))
+    flow = agents.FlowField((4, 4), extent=(4.0, 4.0))
+    pos = np.array([[1.0, 1.0], [bad, 2.0]])
+    for read in (food.sample, food.gradient, flow.sample):
+        with pytest.raises(ValueError, match="finite"):
+            read(pos)
+    for change in (food.deposit, food.take):
+        with pytest.raises(ValueError, match="finite"):
+            change(pos, 0.1)
+    assert not food.values.any()
+
+
+def test_rates_cap_and_edge_are_checked_when_set():
+    food = agents.Field((4, 4), extent=(4.0, 4.0))
+    with pytest.raises(ValueError, match="diffuse"):
+        food.diffuse = -1.0
+    with pytest.raises(ValueError, match="decay"):
+        food.decay = np.nan
+    with pytest.raises(ValueError, match="give it a cap"):
+        food.regrow = 0.1
+    food.cap = 2.0
+    food.regrow = 0.1
+    with pytest.raises(ValueError, match="regrow to 0 first"):
+        food.cap = None
+    for cap in (0.0, -1.0, np.inf):
+        with pytest.raises(ValueError, match="cap"):
+            food.cap = cap
+    assert (food.diffuse, food.decay, food.regrow, food.cap) == (0.0, 0.0, 0.1, 2.0)
+    food.regrow = 0
+    food.cap = None
+    food.diffuse = 3  # an int is fine, and kept as a float
+    assert food.diffuse == 3.0 and isinstance(food.diffuse, float)
+    food.edge = "closed"
+    assert food.edge is agents.FieldEdge.CLOSED
+    with pytest.raises(ValueError, match="bounce"):
+        food.edge = "bounce"
+    with pytest.raises(ValueError, match="bounce"):
+        agents.FlowField((4, 4), (4.0, 4.0), edge="bounce")
+
+
 def test_diffusion_without_decay_conserves_the_total():
     rng = np.random.default_rng(0)
     trail = agents.Field((64, 48), extent=(640.0, 480.0), diffuse=300.0)
@@ -96,6 +149,23 @@ def test_decay_halves_the_field_after_its_half_life():
         smell.step(1 / 60)
     assert steps == 83  # 1.386 s at 60 steps a second: 1.383 s
     assert smell.values.sum() / total == pytest.approx(0.5, rel=0.01)
+    # Exactly exp(-decay * t): diffusion moves amounts without changing the total.
+    assert smell.values.sum() / total == pytest.approx(math.exp(-0.5 * steps / 60), rel=1e-12)
+
+
+def test_decay_and_regrow_together_are_exact_for_any_step():
+    rng = np.random.default_rng(8)
+    start = rng.uniform(0, 2, (6, 6))
+    one, many = (agents.Field((6, 6), (6.0, 6.0), decay=0.3, regrow=0.2, cap=2.0) for _ in "ab")
+    one.values[:] = start
+    many.values[:] = start
+    one.step(5.0)
+    for _ in range(500):
+        many.step(0.01)
+    np.testing.assert_allclose(one.values, many.values, rtol=1e-12)
+    # It relaxes toward cap * regrow / (regrow + decay) at the rate regrow + decay.
+    settle = 2.0 * 0.2 / 0.5
+    np.testing.assert_allclose(one.values, settle + (start - settle) * math.exp(-0.5 * 5.0))
 
 
 def test_regrow_moves_toward_the_cap_and_deposits_stop_at_it():
@@ -106,6 +176,17 @@ def test_regrow_moves_toward_the_cap_and_deposits_stop_at_it():
     np.testing.assert_allclose(grass.values, 2.0 - 1.5 * math.exp(-2.0))
     grass.deposit(np.array([[2.0, 2.0]]), 100.0)
     assert grass.values.max() == 2.0
+
+
+def test_a_deposit_clips_only_the_cells_it_reaches():
+    food = agents.Field((4, 4), extent=(4.0, 4.0), cap=1.0)
+    food.values[3, 3] = 5.0  # set by hand, above the cap
+    food.values[0, 0] = 0.9
+    food.deposit(np.array([[0.5, 0.5]]), 0.5)  # on the centre of cell (0, 0) only
+    assert food.values[0, 0] == 1.0
+    assert food.values[3, 3] == 5.0  # not reached, so left as it was
+    food.deposit(np.array([[3.5, 3.5]]), 0.1)
+    assert food.values[3, 3] == 1.0
 
 
 def test_bilinear_sampling_of_a_linear_ramp_is_exact():
@@ -122,6 +203,26 @@ def test_bilinear_sampling_of_a_linear_ramp_is_exact():
     np.testing.assert_allclose(field.gradient(inner), np.tile([0.25, -0.5], (len(inner), 1)))
     # On a cell centre, the cell's own value.
     assert field.sample(np.array([[15.0, 7.5]]))[0] == field.values[1, 1]
+
+
+def test_the_gradient_is_the_same_across_the_wrap_seam_as_inside():
+    w, h, nx, ny = 100.0, 60.0, 50, 30
+    x = (np.arange(nx) + 0.5)[:, None] * (w / nx)
+    y = (np.arange(ny) + 0.5)[None, :] * (h / ny)
+    wave = np.sin(2 * np.pi * x / w) + np.cos(2 * np.pi * y / h)
+    field, moved = agents.Field((nx, ny), (w, h)), agents.Field((nx, ny), (w, h))
+    field.values[:] = wave
+    moved.values[:] = np.roll(wave, (nx // 2, ny // 2), axis=(0, 1))  # seam to the middle
+    seam = np.array([[0.0, 0.0], [w, h], [0.3, 59.9], [99.9, 0.2], [0.5, 30.0], [1.0, 59.0]])
+    shift = np.array([w / 2, h / 2])
+    np.testing.assert_allclose(field.gradient(seam), moved.gradient(seam + shift), atol=1e-12)
+    exact = np.column_stack(
+        [
+            2 * np.pi / w * np.cos(2 * np.pi * seam[:, 0] / w),
+            -2 * np.pi / h * np.sin(2 * np.pi * seam[:, 1] / h),
+        ]
+    )
+    np.testing.assert_allclose(field.gradient(seam), exact, atol=1e-3)  # 1% of the slope
 
 
 def test_deposit_splits_bilinearly_and_wraps_around_the_edges():
@@ -156,6 +257,32 @@ def test_take_never_returns_more_than_a_cell_holds():
     assert food.values.sum() < 1.0  # they ate nearly everything
 
 
+def test_take_gives_nothing_from_a_cell_at_or_below_zero_and_leaves_it():
+    food = agents.Field((3, 1), extent=(3.0, 1.0))
+    food.values[:] = [[-0.5], [0.0], [1.0]]
+    before = food.values.sum()
+    got = food.take(np.array([[0.5, 0.5], [1.5, 0.5], [2.5, 0.5]]), 0.1)
+    np.testing.assert_allclose(got, [0.0, 0.0, 0.1])
+    np.testing.assert_allclose(food.values, [[-0.5], [0.0], [0.9]])
+    assert before - food.values.sum() == pytest.approx(got.sum())  # no amount made
+
+
+def test_take_wraps_positions_outside_the_world_or_clamps_them_with_closed_edges():
+    pos = np.array([[-0.5, -0.5], [4.5, 4.5], [8.0, 0.0], [-3.0, 2.5]])
+    for edge, cells in (
+        (agents.FieldEdge.WRAP, [(3, 3), (0, 0), (0, 0), (1, 2)]),
+        (agents.FieldEdge.CLOSED, [(0, 0), (3, 3), (3, 0), (0, 2)]),
+    ):
+        food = agents.Field((4, 4), extent=(4.0, 4.0), edge=edge)
+        food.values[:] = 1.0
+        got = food.take(pos, 0.25)
+        np.testing.assert_allclose(got, 0.25)
+        eaten = np.zeros((4, 4))
+        for i, j in cells:
+            eaten[i, j] += 0.25
+        np.testing.assert_allclose(food.values, 1.0 - eaten)
+
+
 def test_agents_in_a_short_cell_share_what_it_holds():
     food = agents.Field((2, 1), extent=(2.0, 1.0))
     food.values[:] = [[0.3], [5.0]]
@@ -164,20 +291,72 @@ def test_agents_in_a_short_cell_share_what_it_holds():
     np.testing.assert_allclose(food.values, [[0.0], [4.0]])
 
 
+# Closed edges.
+
+
+def test_closed_diffusion_conserves_the_total_and_nothing_crosses_an_edge():
+    rng = np.random.default_rng(9)
+    closed = agents.Field((40, 30), extent=(400.0, 300.0), diffuse=300.0, edge="closed")
+    corners = np.array([[0.0, 0.0], [400.0, 300.0], [0.0, 300.0], [400.0, 0.0], [-5, 150]])
+    closed.deposit(corners, 0.5)
+    closed.deposit(rng.uniform(0, 1, (500, 2)) * [400, 300], rng.uniform(0, 0.004, 500))
+    total = closed.values.sum()
+    for _ in range(300):
+        closed.step(1 / 60)
+    assert abs(closed.values.sum() - total) < 1e-9
+    assert closed.values.min() >= 0.0
+
+    spot = {
+        e: agents.Field((40, 30), (400.0, 300.0), diffuse=300.0, edge=e) for e in agents.FieldEdge
+    }
+    for field in spot.values():
+        field.values[0, 15] = 1.0
+        for _ in range(5):  # one substep each: spreads at most five cells
+            field.step(1 / 60)
+    assert spot["closed"].values[-1].sum() == 0.0  # no way round to the far edge
+    assert spot["wrap"].values[-1, 15] > 0.0  # one cell away, across the seam
+    assert spot["closed"].values.sum() == pytest.approx(1.0, abs=1e-15)
+
+
+def test_closed_diffusion_evens_out_to_the_mean():
+    field = agents.Field((8, 8), extent=(8.0, 8.0), diffuse=2.0, edge=agents.FieldEdge.CLOSED)
+    field.values[0, 0] = 64.0
+    for _ in range(200):
+        field.step(0.5)
+    np.testing.assert_allclose(field.values, 1.0, atol=1e-6)
+
+
+def test_closed_edges_clamp_positions_and_halve_the_slope_at_the_edge():
+    field = agents.Field((4, 4), extent=(4.0, 4.0), edge=agents.FieldEdge.CLOSED)
+    i, j = np.meshgrid(np.arange(4), np.arange(4), indexing="ij")
+    field.values[:] = i + 10.0 * j
+    pos = np.array([[-5.0, 2.0], [100.0, 100.0], [0.2, 0.1], [2.0, 2.0]])
+    np.testing.assert_allclose(field.sample(pos), [15.0, 33.0, 0.0, 16.5])
+    # Inside, the slope of the ramp; on an edge cell's centre, half of it.
+    centre = np.array([[0.5, 2.0], [2.0, 3.5], [2.0, 2.0]])
+    np.testing.assert_allclose(field.gradient(centre), [[0.5, 10.0], [1.0, 5.0], [1.0, 10.0]])
+    field.values[:] = 0.0
+    field.deposit(np.array([[-1.0, -1.0], [9.0, 0.3]]), 1.0)  # past the outer centres
+    assert field.values[0, 0] == 1.0 and field.values[3, 0] == 1.0
+    flow = agents.FlowField((4, 4), extent=(4.0, 4.0), edge="closed")
+    flow.vectors[..., 0] = i
+    np.testing.assert_allclose(flow.sample(np.array([[-10.0, 1.5], [10.0, 1.5]])), [[0, 0], [3, 0]])
+
+
 # Flow fields.
 
 
-def test_flow_fields_from_noise_are_smooth_unit_vectors_and_repeat():
+def test_fill_noise_makes_smooth_unit_vectors_that_repeat():
     flow = agents.FlowField((40, 30), extent=(800.0, 600.0))
-    flow.from_noise(0.002, t=1.5)
+    flow.fill_noise(0.002, t=1.5)
     np.testing.assert_allclose(np.linalg.norm(flow.vectors, axis=2), 1.0)
     turn = np.abs(np.diff(np.arctan2(flow.vectors[..., 1], flow.vectors[..., 0]), axis=0))
     # Neighbouring cells point alike (random directions would differ by pi / 2).
     assert np.median(np.minimum(turn, 2 * np.pi - turn)) < 0.5
     again = agents.FlowField((40, 30), extent=(800.0, 600.0))
-    again.from_noise(0.002, t=1.5)
+    again.fill_noise(0.002, t=1.5)
     assert again.vectors.tobytes() == flow.vectors.tobytes()
-    again.from_noise(0.002, t=2.5)
+    again.fill_noise(0.002, t=2.5)
     assert again.vectors.tobytes() != flow.vectors.tobytes()
     assert "40x30" in repr(flow)
 
@@ -205,6 +384,16 @@ def test_follow_aligns_velocity_to_a_uniform_flow():
     off = np.abs((angle + np.pi) % (2 * np.pi) - np.pi)
     assert np.degrees(off).max() < 5.0
     np.testing.assert_allclose(np.linalg.norm(pop.vel, axis=1), 80.0, rtol=0.05)
+
+
+def test_follow_goes_as_fast_as_the_flow_is_strong():
+    flow = agents.FlowField((3, 1), extent=(3.0, 1.0))
+    flow.vectors[:, 0] = [(0.3, 0.4), (0.0, 3.0), (0.0, 0.0)]  # 0.5 long, 3 long, none
+    pop = agents.Population(3, pos=np.array([[0.5, 0.5], [1.5, 0.5], [2.5, 0.5]]))
+    np.testing.assert_allclose(agents.follow(pop, flow, 10.0), [[3, 4], [0, 10], [0, 0]])
+    np.testing.assert_allclose(
+        agents.follow(pop, flow, np.array([10.0, 2.0, 5.0])), [[3, 4], [0, 2], [0, 0]]
+    )
 
 
 def test_follow_brakes_where_there_is_no_flow():
@@ -237,6 +426,18 @@ def test_a_field_draws_as_a_stain_of_the_current_colour():
     assert abs(row[252, 0] - 255) <= 8 and abs(row[252, 1] - 120) <= 8
     assert (np.diff(row[8:248, 0]) >= -1).all()  # brighter to the right
     assert not pixels[200, :, :3].any()  # below the field: untouched
+
+
+@pytest.mark.gpu
+def test_a_field_draws_its_second_index_downward():
+    field = agents.Field((32, 64), extent=(128.0, 256.0), cap=1.0)
+    field.values[:] = np.linspace(0, 1, 64)[None, :]  # clear at the top, full at the bottom
+    pixels = render_frames(FieldScene(field), size=(256, 256))
+    column = pixels[:, 64, :3].astype(int)
+    assert column[1].tolist() == [0, 0, 0]
+    assert abs(column[252, 0] - 255) <= 8 and abs(column[252, 1] - 120) <= 8
+    assert (np.diff(column[8:248, 0]) >= -1).all()  # brighter downward
+    assert not pixels[:, 200, :3].any()  # right of the field: untouched
 
 
 @pytest.mark.gpu

@@ -550,7 +550,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Population.intent` | The names of the intent fields: the ones set from outside the simulation with `write`. |
 | none | `kiln.agents.Population.dim` | The number of dimensions. |
 | none | `kiln.agents.Population.senses` | What the agents perceived at the last `sense`; `None` before the first and after a spawn or kill. |
-| none | `kiln.agents.Population.sense` | `pop.sense(radius, fov=None)` finds every agent's neighbours once per simulation step and fills `pop.senses`; `fov` (radians) limits them to a view cone around each heading. |
+| none | `kiln.agents.Population.sense` | `pop.sense(radius, *, fov=None)` finds every agent's neighbours once per simulation step and fills `pop.senses`; `fov` (radians) limits them to a view cone around each heading. |
 | none | `kiln.agents.Population.spawn` | `pop.spawn(k, kind=None, **values)` adds `k` agents at the end, with new ids; returns their indices. |
 | none | `kiln.agents.Population.kill` | `pop.kill(mask)` removes agents (a boolean mask or indices) and closes the gaps, keeping the survivors in order. |
 | none | `kiln.agents.Population.index_of` | Turns stable ids into current indices; `-1` for an agent that has died. |
@@ -571,17 +571,18 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.separate` | Pushes neighbours apart, harder the closer they are. |
 | none | `kiln.agents.align` | Steers toward the mean velocity of the neighbours. |
 | none | `kiln.agents.cohere` | Steers toward the centre of the neighbours. |
-| none | `kiln.agents.follow` | Steering force along a `FlowField`, at full speed. |
-| none | `kiln.agents.pursue` | Steering force toward where a moving target will be: `pursue(pop, target, target_vel, max_speed)`. |
-| none | `kiln.agents.evade` | Steering force away from where a moving threat will be, within a radius. |
+| none | `kiln.agents.follow` | Steering force along a `FlowField`, at `max_speed` where the flow is 1 long or more and slower where it is weaker. |
+| none | `kiln.agents.pursue` | Steering force toward where a moving target will be: `pursue(pop, target, target_vel, max_speed, *, max_lead=None)`. |
+| none | `kiln.agents.evade` | Steering force away from where a moving threat will be, within a radius: `evade(pop, threat, threat_vel, max_speed, radius=inf, *, max_lead=None)`. |
 | none | `kiln.agents.follow_path` | Steering force along a path of points, keeping within `radius` of it; `closed=True` loops it. |
-| none | `kiln.agents.contain` | Steering force that turns agents back from the walls of a box, within a margin. |
-| none | `kiln.agents.avoid` | Steering force round the round obstacles ahead, looking `look_ahead` seconds along the velocity. |
-| none | `kiln.agents.Field` | Amounts on a grid over the world (food, pheromone, heat) that agents deposit, sample and take; wraps around its edges. `Field(shape, extent, *, diffuse=0, decay=0, regrow=0, cap=None)`. |
+| none | `kiln.agents.contain` | Steering force that turns agents back from the walls of a box, harder the nearer the wall, within a margin. |
+| none | `kiln.agents.avoid` | Steering force round the round obstacles ahead, looking `look_ahead` seconds along the velocity: `avoid(pop, centers, radii, *, look_ahead=1.0)`. |
+| none | `kiln.agents.Field` | Amounts on a grid over the world (food, pheromone, heat) that agents deposit, sample and take; wraps around its edges or is walled in. `Field(shape, extent, *, diffuse=0, decay=0, regrow=0, cap=None, edge=FieldEdge.WRAP)`. |
 | none | `kiln.agents.Field.values` | `(nx, ny)` amount in each cell; edit it in place. |
 | none | `kiln.agents.Field.shape` | `(nx, ny)`, the number of cells across and down. |
 | none | `kiln.agents.Field.extent` | `(width, height)` of the world the grid covers. |
 | none | `kiln.agents.Field.cell` | The width and height of one cell, in world units. |
+| none | `kiln.agents.Field.edge` | What happens at the edges of the world, a `FieldEdge`. |
 | none | `kiln.agents.Field.diffuse` | How fast it spreads, in world units squared per second. |
 | none | `kiln.agents.Field.decay` | How fast it fades, per second. |
 | none | `kiln.agents.Field.regrow` | How fast it grows back toward `cap`, per second. |
@@ -592,12 +593,16 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Field.take` | `field.take(pos, amount)` removes up to `amount` per agent from its cell; never more than is there. |
 | none | `kiln.agents.Field.step` | `field.step(dt)` diffuses, decays and regrows the field over `dt` seconds. |
 | none | `kiln.agents.Field.draw` | `field.draw(x, y, w, h, *, scale=None)` draws it as a picture in the current colour, as opaque as each cell is full. |
-| none | `kiln.agents.FlowField` | A direction on a grid over the world, for `follow`. `FlowField(shape, extent)`. |
+| none | `kiln.agents.FieldEdge` | What a `Field` or `FlowField` does at the edges of its world. |
+| none | `kiln.agents.FieldEdge.WRAP` | The edges wrap round like a torus, and so do positions outside the world. The default. |
+| none | `kiln.agents.FieldEdge.CLOSED` | The edges are walls: nothing diffuses through them, and positions outside the world move to the nearest point inside. |
+| none | `kiln.agents.FlowField` | A direction on a grid over the world, for `follow`. `FlowField(shape, extent, *, edge=FieldEdge.WRAP)`. |
 | none | `kiln.agents.FlowField.vectors` | `(nx, ny, 2)` flow in each cell; edit it in place. |
 | none | `kiln.agents.FlowField.shape` | `(nx, ny)`, the number of cells across and down. |
 | none | `kiln.agents.FlowField.extent` | `(width, height)` of the world the grid covers. |
 | none | `kiln.agents.FlowField.cell` | The width and height of one cell, in world units. |
-| none | `kiln.agents.FlowField.from_noise` | `flow.from_noise(scale, t=0)` fills it with unit vectors turning smoothly with `signed_noise`. |
+| none | `kiln.agents.FlowField.edge` | What happens at the edges of the world, a `FieldEdge`. |
+| none | `kiln.agents.FlowField.fill_noise` | `flow.fill_noise(scale, t=0)` fills it, in place, with unit vectors turning smoothly with `signed_noise`. |
 | none | `kiln.agents.FlowField.sample` | `flow.sample(pos)` is the flow at each position, interpolated bilinearly. |
 | none | `kiln.agents.Status` | `FAILURE`, `SUCCESS` and `RUNNING`: what a tree node returns for an agent. |
 | none | `kiln.agents.Sequence` | A tree node that runs its children in order while they succeed. `memory=True` resumes at the running child. |

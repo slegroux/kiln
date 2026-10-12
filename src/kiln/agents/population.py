@@ -202,7 +202,7 @@ class Population:
             f"fields {fields}, intent {list(self.intent)}>"
         )
 
-    def sense(self, radius: float, fov: float | None = None) -> Senses:
+    def sense(self, radius: float, *, fov: float | None = None) -> Senses:
         """Finds every agent's neighbours within ``radius`` and keeps them in ``pop.senses``.
 
         Call it once per simulation step, before anything that reads neighbours: tree
@@ -224,7 +224,7 @@ class Population:
             ValueError: If ``radius`` is not above 0, ``fov`` is not above 0 and at most
                 ``2 * pi``, or a position is not finite.
         """
-        self.senses = Senses(self, radius, fov)
+        self.senses = Senses(self, radius, fov=fov)
         return self.senses
 
     def spawn(self, k: int, kind: str | int | None = None, **values: ArrayLike) -> np.ndarray:

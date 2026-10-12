@@ -7,12 +7,13 @@ functions (``seek``, ``arrive``, ``flee``, ``pursue``, ``evade``, ``wander``,
 ``separate``, ``align``, ``cohere``, ``follow``, ``follow_path``, ``contain``, ``avoid``)
 turn them into forces; ``pop.step`` moves the agents. A ``Field``
 holds amounts on a grid over the world (food, pheromone) that agents deposit, sample
-and take; a ``FlowField`` holds directions for ``follow``. A ``Tree`` ticks every
+and take; a ``FlowField`` holds directions for ``follow``. Both wrap round the world's
+edges, or are walled in with ``edge=FieldEdge.CLOSED``. A ``Tree`` ticks every
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
 composites and leaves made with ``@agents.leaf`` and ``@agents.condition``.
 """
 
-from kiln.agents.fields import Field, FlowField
+from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.population import Population
 from kiln.agents.senses import Senses
 from kiln.agents.steer import (
@@ -34,6 +35,7 @@ from kiln.agents.tree import Selector, Sequence, Status, Tree, condition, is_kin
 
 __all__ = [
     "Field",
+    "FieldEdge",
     "FlowField",
     "Population",
     "Selector",

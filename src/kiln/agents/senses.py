@@ -48,7 +48,8 @@ class Senses:
     ``fov`` radians wide, centred on the way it was heading at ``sense`` (its velocity
     then): ``fov=np.pi / 2`` sees 45 degrees either side, and nothing behind. Seeing is
     one way, so an agent may see a neighbour that does not see it. An agent standing
-    still has no heading and sees all around. ``count``, ``nearest`` and
+    still has no heading and sees all around, and so does every agent with ``fov`` of
+    ``2 * pi`` (which is the same as None). ``count``, ``nearest`` and
     ``nearest_of`` count only the neighbours seen, and so do ``separate``, ``align`` and
     ``cohere`` when they reuse these senses.
 
@@ -57,7 +58,7 @@ class Senses:
         fov: The width of the view cone in radians, or None for all around.
     """
 
-    def __init__(self, pop, radius: float, fov: float | None = None):
+    def __init__(self, pop, radius: float, *, fov: float | None = None):
         if fov is not None and not 0 < fov <= 2 * np.pi:
             raise ValueError(f"fov must be above 0 and at most 2 pi radians, or None, got {fov!r}")
         self.radius = float(radius)
@@ -70,7 +71,7 @@ class Senses:
         self._i, self._j, self._d = grid.pairs(pop.pos, self.radius)
         self._of: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self._heading = None  # unit headings at the time of sense, for a view cone
-        if self.fov is not None:
+        if self.fov is not None and self.fov < 2 * np.pi:  # a full circle is no cone
             speed = np.sqrt(np.einsum("ij,ij->i", pop.vel, pop.vel))
             self._heading = pop.vel / np.where(speed > 0, speed, np.inf)[:, None]
             self._still = speed == 0

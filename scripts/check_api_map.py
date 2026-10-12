@@ -35,8 +35,8 @@ CODE_SPAN = re.compile(r"`([^`]+)`")
 AGENT_ATTRIBUTES = {
     "Population": ("pos", "vel", "kind", "kinds", "intent", "dim", "senses"),
     "Senses": ("radius", "fov"),
-    "Field": ("shape", "extent", "cell", "diffuse", "decay", "regrow", "cap"),
-    "FlowField": ("shape", "extent", "cell"),
+    "Field": ("shape", "extent", "cell", "edge"),
+    "FlowField": ("shape", "extent", "cell", "edge"),
     "Tree": ("pop", "root"),
 }
 

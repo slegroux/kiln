@@ -234,6 +234,8 @@ quartodoc:
           package: kiln
         - name: agents.FlowField
           package: kiln
+        - name: agents.FieldEdge
+          package: kiln
     - title: Behaviour trees
       desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
       contents:
