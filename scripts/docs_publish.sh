@@ -76,6 +76,21 @@ while (( $# )); do
 done
 (( dry_run )) && [[ $mode != render ]] && usage
 
+# The site needs Quarto 1.7 or later: older versions ignore the .light-content and
+# .dark-content classes, so both theme logos would show on every page.
+min_quarto=1.7
+require_quarto() {
+  local v
+  autoload -Uz is-at-least
+  v=$(quarto --version 2>/dev/null) && [[ -n $v ]] || { print -u2 "Not rendering: quarto is not installed (need $min_quarto or later)."; exit 1; }
+  if ! is-at-least $min_quarto $v; then
+    print -u2 "Not rendering: quarto $v is older than $min_quarto. Install the latest from https://quarto.org/docs/download/"
+    exit 1
+  fi
+}
+# A dry run renders nothing, so any Quarto will do for it.
+[[ $mode == publish ]] || (( dry_run )) || require_quarto
+
 # The stamp takes the time the page render *started*, so a site-wide edit made while a
 # long render runs is still newer than the stamp next time. quartodoc runs first and
 # keeps the timestamps of files it rewrites unchanged; the start time is taken after it,
