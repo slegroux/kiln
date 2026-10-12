@@ -81,23 +81,21 @@ def fade(width: float, height: float, amount: float, ground=CLAY) -> None:
     Draw it first in a frame (with automatic background clearing off, or inside an
     Fbo) to leave an afterglow instead of clearing.
     """
-    kiln.push_style()
-    kiln.enable_alpha_blending()
-    kiln.fill()
-    kiln.set_color(*ground, amount)
-    kiln.rect(0, 0, width, height)
-    kiln.pop_style()
+    with kiln.style():
+        kiln.enable_alpha_blending()
+        kiln.fill()
+        kiln.set_color(*ground, amount)
+        kiln.rect(0, 0, width, height)
 
 
 def caption(title: str, line: str, credit: str, x: float = 24, y: float | None = None) -> None:
     """Draws the small caption every remix carries: title, one line, then its credit."""
     y = kiln.window.height - 52 if y is None else y
-    kiln.push_style()
-    kiln.enable_alpha_blending()
-    kiln.set_color(*ASH, 230)
-    kiln.draw_bitmap_string(title.upper(), x, y, 2)
-    kiln.set_color(*ASH, 170)
-    kiln.draw_bitmap_string(line, x, y + 18)
-    kiln.set_color(*EMBER, 200)
-    kiln.draw_bitmap_string(credit, x, y + 32)
-    kiln.pop_style()
+    with kiln.style():
+        kiln.enable_alpha_blending()
+        kiln.set_color(*ASH, 230)
+        kiln.draw_bitmap_string(title.upper(), x, y, 2)
+        kiln.set_color(*ASH, 170)
+        kiln.draw_bitmap_string(line, x, y + 18)
+        kiln.set_color(*EMBER, 200)
+        kiln.draw_bitmap_string(credit, x, y + 32)

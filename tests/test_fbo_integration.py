@@ -180,11 +180,10 @@ def test_binding_an_fbo_texture_while_drawing_a_mesh_into_that_fbo_raises():
 
     def draw(app):
         texture = app.fbo.texture
-        texture.bind()
-        app.mesh.draw()  # onto the screen: fine
-        with app.fbo, pytest.raises(ValueError, match="feedback"):
-            app.mesh.draw()
-        texture.unbind()
+        with texture:
+            app.mesh.draw()  # onto the screen: fine
+            with app.fbo, pytest.raises(ValueError, match="feedback"):
+                app.mesh.draw()
 
     render(draw, setup)
 
@@ -193,11 +192,11 @@ def test_an_fbo_keeps_its_binding_across_allocate_and_drops_it_on_release():
     def draw(app):
         fbo = kiln.Fbo(8, 8)
         texture = fbo.texture
-        texture.bind()
-        fbo.allocate(16, 16)
-        app.kept = _state.renderer.bound_texture is texture
-        fbo.release()
-        app.dropped = _state.renderer.bound_texture is None
+        with texture:
+            fbo.allocate(16, 16)
+            app.kept = _state.renderer.bound_texture is texture
+            fbo.release()
+            app.dropped = _state.renderer.bound_texture is None
 
     _, app = render(draw)
     assert app.kept and app.dropped
@@ -412,24 +411,21 @@ def _mesh_shapes_into_fbo(app):
     """Every MESH-batch route into a 80x60 Fbo under scale(2): outline, fill, Mesh outline."""
     with app.fbo:
         kiln.clear(0, 0, 0, 255)
-        kiln.push_matrix()
-        kiln.scale(2, 2)
-        kiln.set_color(255)
-        kiln.set_line_width(4)
-        kiln.no_fill()
-        kiln.begin_shape()
-        for x, y in ((6, 6), (30, 8), (20, 24)):
-            kiln.vertex(x, y)
-        kiln.end_shape(True)
-        kiln.fill()
-        kiln.begin_shape()
-        for x, y in ((24, 3), (38, 5), (34, 14)):
-            kiln.vertex(x, y)
-        kiln.end_shape(True)
-        kiln.no_fill()
-        pts = [(4, 26), (14, 18), (18, 28)]
-        kiln.Mesh(vertices=pts, mode=kiln.PrimitiveMode.LINE_LOOP).draw()
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.scale(2, 2)
+            kiln.set_color(255)
+            kiln.set_line_width(4)
+            kiln.no_fill()
+            with kiln.shape(close=True):
+                for x, y in ((6, 6), (30, 8), (20, 24)):
+                    kiln.vertex(x, y)
+            kiln.fill()
+            with kiln.shape(close=True):
+                for x, y in ((24, 3), (38, 5), (34, 14)):
+                    kiln.vertex(x, y)
+            kiln.no_fill()
+            pts = [(4, 26), (14, 18), (18, 28)]
+            kiln.Mesh(vertices=pts, mode=kiln.PrimitiveMode.LINE_LOOP).draw()
     app.pixels = app.fbo.read()
 
 

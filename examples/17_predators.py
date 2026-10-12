@@ -282,29 +282,28 @@ class Predators(kiln.App):
                 pop.pos[ember],
                 with_alpha(heat(0.3 * glow[ember]), 150),
             )
-        kiln.push_style()
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(255)
-        self.trails.draw(0, 0, W, H)
-        # A line from each hunting ember to the minnow it is after.
-        hunting = np.flatnonzero(mode == HUNT)
-        if hunting.size:
-            kiln.set_line_width(1)
-            kiln.lines(pop.pos[hunting], pop.target[hunting], with_alpha(heat(0.45), 60))
-        # Minnows: a faint halo, then the glint, bigger while newborn.
-        newborn = np.exp(-pop.age[prey] * 2.5)
-        kiln.circles(pop.pos[prey], 4.5, with_alpha(fish[prey], 9))
-        kiln.enable_alpha_blending()
-        kiln.circles(pop.pos[prey], 1.3 + 2.2 * newborn, with_alpha(fish[prey], 255))
-        # Embers: a corona of three halos around a bright core.
-        kiln.enable_blend_mode(BlendMode.ADD)
-        for radius, alpha in ((30, 12), (17, 26), (8, 70)):
-            kiln.circles(pop.pos[ember], radius, with_alpha(heat(0.5 * glow[ember]), alpha))
-        kiln.enable_alpha_blending()
-        kiln.circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
-        self.draw_bursts()
-        self.draw_goal()
-        kiln.pop_style()
+        with kiln.style():
+            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.set_color(255)
+            self.trails.draw(0, 0, W, H)
+            # A line from each hunting ember to the minnow it is after.
+            hunting = np.flatnonzero(mode == HUNT)
+            if hunting.size:
+                kiln.set_line_width(1)
+                kiln.lines(pop.pos[hunting], pop.target[hunting], with_alpha(heat(0.45), 60))
+            # Minnows: a faint halo, then the glint, bigger while newborn.
+            newborn = np.exp(-pop.age[prey] * 2.5)
+            kiln.circles(pop.pos[prey], 4.5, with_alpha(fish[prey], 9))
+            kiln.enable_alpha_blending()
+            kiln.circles(pop.pos[prey], 1.3 + 2.2 * newborn, with_alpha(fish[prey], 255))
+            # Embers: a corona of three halos around a bright core.
+            kiln.enable_blend_mode(BlendMode.ADD)
+            for radius, alpha in ((30, 12), (17, 26), (8, 70)):
+                kiln.circles(pop.pos[ember], radius, with_alpha(heat(0.5 * glow[ember]), alpha))
+            kiln.enable_alpha_blending()
+            kiln.circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
+            self.draw_bursts()
+            self.draw_goal()
         if self.show_tree:
             self.tree.draw(24, 24)
         if self.caption:

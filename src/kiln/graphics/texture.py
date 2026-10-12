@@ -9,6 +9,9 @@ from kiln import _state
 from kiln.graphics.renderer import TEX
 from kiln.graphics.style import RectMode
 
+# What ``with texture:`` saves when it binds nothing (an unusable texture): nothing to restore.
+_SKIP = object()
+
 
 class TextureFormat(IntEnum):
     """How a texture stores its pixels. Equivalent to the GL formats ofTexture::allocate takes.
@@ -580,17 +583,18 @@ class Texture:
         uv = (u0 + sx * ku, v0 + sy * kv, u0 + (sx + sw) * ku, v0 + (sy + sh) * kv)
         r.instances.extend((*r.matrix, x, y, x + w, y + h, *uv, *s._rgba, *self._uv_max))
 
-    def bind(self) -> None:
-        """Makes ``Mesh.draw`` sample this texture. Equivalent to ofTexture::bind.
+    def __enter__(self) -> "Texture":
+        """Makes ``Mesh.draw`` sample this texture until the ``with`` block ends.
 
-        Until ``unbind``, triangle meshes are textured with their texture
+        Equivalent to ofTexture::bind and ofTexture::unbind. Inside
+        ``with texture:``, triangle meshes are textured with their texture
         coordinates, normalised so that (0, 0) is the top-left corner and
         (1, 1) the bottom-right (oF's default rectangle textures use pixels;
         its programmable renderer uses normalised, as Kiln does). The vertex
-        colours, or the current colour, tint the texels. ``with texture:``
-        binds, then restores the previous binding, so it nests. A binding
-        lasts to the end of the frame: each frame starts unbound. Binding an
-        unallocated texture warns.
+        colours, or the current colour, tint the texels. The end of the block
+        restores the previous binding, so blocks nest. A binding kept open
+        past the frame (through ``contextlib.ExitStack``) ends with it: each
+        frame starts unbound. Binding an unallocated texture warns.
 
         Raises:
             RuntimeError: No App is running, or the texture was made in a window
@@ -598,24 +602,17 @@ class Texture:
         """
         r = _state.renderer
         if self._renderer is not r:
-            self._unusable("bind", r)
-            return
+            self._unusable("with", r)
+            self._previous_bindings.append(_SKIP)
+            return self
+        self._previous_bindings.append(r.bound_texture)
         r.bound_texture = self
-
-    def unbind(self) -> None:
-        """Stops texturing meshes with this texture. Equivalent to ofTexture::unbind."""
-        r = _state.renderer
-        if r.bound_texture is self:
-            r.bound_texture = None
-
-    def __enter__(self) -> "Texture":
-        r = _state.renderer
-        self._previous_bindings.append(r.bound_texture if self._renderer is r else None)
-        self.bind()
         return self
 
     def __exit__(self, *exc) -> None:
         previous = self._previous_bindings.pop() if self._previous_bindings else None
+        if previous is _SKIP:
+            return
         try:
             r = _state.renderer
             if r.bound_texture is self:
@@ -626,17 +623,23 @@ class Texture:
     # How messages name the object (an Fbo's texture names the Fbo), and what allocates it.
     _who, _noun, _allocate = "Texture", "texture", "allocate() or upload()"
 
+    def _label(self, call: str) -> str:
+        """How a message names the call: ``with texture`` or ``Texture.draw()``."""
+        if call == "with":
+            return "with fbo.texture" if self._who == "Fbo" else "with texture"
+        return f"{self._who}.{call}()"
+
     def _unusable(self, call: str, renderer) -> None:
         """Raises for a closed window or no App; warns for an unallocated texture."""
         if renderer is _state.NOT_RUNNING:
             renderer.ctx  # noqa: B018 (raises the "need a running App" RuntimeError)
         if self._slot is not None:
             raise RuntimeError(
-                f"{self._who}.{call}(): this {self._noun} belongs to a window that has closed; "
+                f"{self._label(call)}: this {self._noun} belongs to a window that has closed; "
                 f"create {self._noun}s in App.setup"
             )
         warnings.warn(
-            f"{self._who}.{call}(): the {self._noun} is not allocated; call {self._allocate} first",
+            f"{self._label(call)}: the {self._noun} is not allocated; call {self._allocate} first",
             RuntimeWarning,
             stacklevel=3,
         )

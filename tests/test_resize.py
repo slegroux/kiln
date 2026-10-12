@@ -137,16 +137,14 @@ def scene():
     kiln.no_fill()
     kiln.set_line_width(3)
     kiln.set_color(0, 255, 0)
-    kiln.begin_shape()
-    for p in [(5, 40), (30, 58), (45, 42), (60, 58)]:
-        kiln.vertex(*p)
-    kiln.end_shape(False)
+    with kiln.shape(close=False):
+        for p in [(5, 40), (30, 58), (45, 42), (60, 58)]:
+            kiln.vertex(*p)
     kiln.fill()
     kiln.set_color(0, 0, 255, 200)
-    kiln.begin_shape()
-    for p in [(50, 35), (75, 35), (62, 55)]:
-        kiln.vertex(*p)
-    kiln.end_shape(True)
+    with kiln.shape(close=True):
+        for p in [(50, 35), (75, 35), (62, 55)]:
+            kiln.vertex(*p)
     kiln.enable_alpha_blending()
     kiln.clear_alpha()
 

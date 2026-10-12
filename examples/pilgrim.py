@@ -308,10 +308,10 @@ class Pilgrim(kiln.App):
         self.halo(mx, my, 40, (255, 240, 200), 1.0 + 0.3 * math.sin(t * 2))
         kiln.enable_alpha_blending()
         kiln.set_color(178, 116, 132)
-        kiln.begin_shape()
-        kiln.vertices([(mx - 260, H * 0.62), (mx - 70, my + 70), (mx - 12, my + 6), (mx, my),
-                       (mx + 16, my + 10), (mx + 90, my + 90), (mx + 300, H * 0.62)])  # fmt: skip
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertices([(mx - 260, H * 0.62), (mx - 70, my + 70), (mx - 12, my + 6),
+                           (mx, my), (mx + 16, my + 10), (mx + 90, my + 90),
+                           (mx + 300, H * 0.62)])  # fmt: skip
 
         for layer in LAYERS:
             self.dunes(*layer)
@@ -391,11 +391,10 @@ class Pilgrim(kiln.App):
         else:
             sy = base - amp * ridge(wx, freq, seed) - self.cam[1] * p
         kiln.set_color(*color)
-        kiln.begin_shape()
-        kiln.vertices(np.column_stack([sx, sy]))
-        kiln.vertex(W + 24, H + 400)
-        kiln.vertex(-12, H + 400)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertices(np.column_stack([sx, sy]))
+            kiln.vertex(W + 24, H + 400)
+            kiln.vertex(-12, H + 400)
 
         # Slopes that rise toward the sun catch the light; the others fall into shade.
         pts = np.column_stack([sx, sy])
@@ -427,19 +426,18 @@ class Pilgrim(kiln.App):
             x, y = gx - self.cam[0], gy - self.cam[1] + 6 * math.sin(self.t * 2 + k)
             kiln.enable_blend_mode(BlendMode.ADD)
             self.halo(x, y, 46, GOLD, 1.0)
-            kiln.push_matrix()
-            kiln.translate(x, y)
-            kiln.rotate(self.t * 0.6)
-            kiln.set_line_width(2)
-            kiln.set_color(*GOLD, 230)
-            for _ in range(3):
-                kiln.rotate(math.radians(120))
-                kiln.line(0, 0, 0, -12)
-                kiln.circle(0, -14, 2.5)
-            kiln.no_fill()
-            kiln.circle(0, 0, 18)
-            kiln.fill()
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.translate(x, y)
+                kiln.rotate(self.t * 0.6)
+                kiln.set_line_width(2)
+                kiln.set_color(*GOLD, 230)
+                for _ in range(3):
+                    kiln.rotate(math.radians(120))
+                    kiln.line(0, 0, 0, -12)
+                    kiln.circle(0, -14, 2.5)
+                kiln.no_fill()
+                kiln.circle(0, 0, 18)
+                kiln.fill()
             kiln.enable_alpha_blending()
 
     def draw_traveller(self):
@@ -447,32 +445,32 @@ class Pilgrim(kiln.App):
         x, y = me.x - self.cam[0], me.y - self.cam[1]
         me.scarf.draw(self.cam, 4.5, (*CLOTH, 245), glow=me.energy)
 
-        kiln.push_matrix()
-        kiln.translate(x, y)
-        kiln.scale(1.3 * me.facing, 1.3)
-        stride = math.sin(me.walk) * (5 if me.on_ground else 2)
-        sway = kiln.clamp(-me.vx * 0.012, -6, 6) * me.facing
+        with kiln.transform():
+            kiln.translate(x, y)
+            kiln.scale(1.3 * me.facing, 1.3)
+            stride = math.sin(me.walk) * (5 if me.on_ground else 2)
+            sway = kiln.clamp(-me.vx * 0.012, -6, 6) * me.facing
 
-        kiln.set_line_width(2)
-        kiln.set_color(40, 20, 24)
-        kiln.line(-3, -6, -3 + stride, 0)
-        kiln.line(3, -6, 3 - stride, 0)
+            kiln.set_line_width(2)
+            kiln.set_color(40, 20, 24)
+            kiln.line(-3, -6, -3 + stride, 0)
+            kiln.line(3, -6, 3 - stride, 0)
 
-        # The robe, its gold hem, the hood and the bright slit of the eyes.
-        kiln.set_color(*CLOTH)
-        kiln.begin_shape()
-        kiln.vertices([(0, -36), (11 + sway, -4), (6, -1), (0, -4), (-6, -1), (-11 + sway, -4)])
-        kiln.end_shape(True)
-        kiln.set_color(*GOLD)
-        kiln.line(-10 + sway, -6, 10 + sway, -6)
-        kiln.set_color(130, 30, 34)
-        kiln.triangle(-6, -32, 6, -32, 2, -46)
-        kiln.circle(0, -32, 6.5)
-        kiln.set_color(28, 16, 20)
-        kiln.draw_ellipse(1.5, -32, 7, 8)
-        kiln.set_color(255, 250, 235)
-        kiln.draw_rect_rounded(1, -33, 4, 1.6, 0.8)
-        kiln.pop_matrix()
+            # The robe, its gold hem, the hood and the bright slit of the eyes.
+            kiln.set_color(*CLOTH)
+            with kiln.shape(close=True):
+                kiln.vertices(
+                    [(0, -36), (11 + sway, -4), (6, -1), (0, -4), (-6, -1), (-11 + sway, -4)]
+                )
+            kiln.set_color(*GOLD)
+            kiln.line(-10 + sway, -6, 10 + sway, -6)
+            kiln.set_color(130, 30, 34)
+            kiln.triangle(-6, -32, 6, -32, 2, -46)
+            kiln.circle(0, -32, 6.5)
+            kiln.set_color(28, 16, 20)
+            kiln.draw_ellipse(1.5, -32, 7, 8)
+            kiln.set_color(255, 250, 235)
+            kiln.draw_rect_rounded(1, -33, 4, 1.6, 0.8)
 
         if self.sing_start is not None:  # a glyph flickers over the head while singing
             hold = min(self.t - self.sing_start, 1.5)

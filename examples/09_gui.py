@@ -60,11 +60,10 @@ class GuiExample(kiln.App):
 
     def polygon(self, x, y, r):
         """A circle at (x, y) drawn with ``resolution`` sides, its first corner on top."""
-        kiln.begin_shape()
-        for i in range(self.resolution):
-            a = i / self.resolution * math.tau - math.pi / 2
-            kiln.vertex(x + r * math.cos(a), y + r * math.sin(a))
-        kiln.end_shape(close=True)
+        with kiln.shape(close=True):
+            for i in range(self.resolution):
+                a = i / self.resolution * math.tau - math.pi / 2
+                kiln.vertex(x + r * math.cos(a), y + r * math.sin(a))
 
     def draw(self):
         kiln.background(*BG)

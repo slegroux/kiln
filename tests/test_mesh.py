@@ -1,5 +1,6 @@
 """Mesh: builders, every primitive mode, colours, textures, draw order and GPU lifetime."""
 
+import contextlib
 import time
 
 import numpy as np
@@ -224,9 +225,8 @@ def textured_quad():
 def test_a_textured_mesh_samples_the_bound_texture_then_unbind_restores_plain():
     def draw(app):
         kiln.set_color(255, 255, 0)
-        app.texture.bind()
-        textured_quad().draw()
-        app.texture.unbind()
+        with app.texture:
+            textured_quad().draw()
         kiln.translate(0, 0)
         kiln.Mesh(vertices=[(56, 56), (64, 56), (64, 64)]).draw()  # plain, in the current yellow
 
@@ -273,12 +273,12 @@ def test_texture_uv_is_normalised_whatever_the_pool_image_size():
         app.texture.upload(pixels)
 
     def draw(app):
-        app.texture.bind()
-        kiln.Mesh(
-            vertices=[(0, 0), (60, 0), (60, 40), (0, 40)],
-            tex_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
-            indices=[0, 1, 2, 0, 2, 3],
-        ).draw()
+        with app.texture:
+            kiln.Mesh(
+                vertices=[(0, 0), (60, 0), (60, 40), (0, 40)],
+                tex_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
+                indices=[0, 1, 2, 0, 2, 3],
+            ).draw()
 
     px = render(draw, setup).astype(int)
     assert px[20, 58, 0] > 240  # the far edge is the last column, not the pool's padding
@@ -295,12 +295,12 @@ def test_textured_mesh_matches_image_draw_at_one_to_one(tmp_path):
         app.texture.upload(pixels)
 
     def mesh(app):
-        app.texture.bind()
-        kiln.Mesh(
-            vertices=[(8, 8), (40, 8), (40, 32), (8, 32)],
-            tex_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
-            indices=[0, 1, 2, 0, 2, 3],
-        ).draw()
+        with app.texture:
+            kiln.Mesh(
+                vertices=[(8, 8), (40, 8), (40, 32), (8, 32)],
+                tex_coords=[(0, 0), (1, 0), (1, 1), (0, 1)],
+                indices=[0, 1, 2, 0, 2, 3],
+            ).draw()
 
     def image(app):
         app.texture.draw(8, 8)
@@ -426,7 +426,7 @@ def test_a_binding_does_not_outlive_its_frame():
 
     def draw(app):
         seen.append(_state.renderer.bound_texture)
-        app.texture.bind()
+        contextlib.ExitStack().enter_context(app.texture)  # entered, never closed
 
     render(draw, make_texture, frames=3)
     assert seen == [None, None, None]
@@ -459,9 +459,9 @@ def test_nested_with_restores_the_outer_binding():
 
 def test_releasing_the_bound_texture_clears_the_binding():
     def draw(app):
-        app.texture.bind()
-        app.texture.release()
-        assert _state.renderer.bound_texture is None
+        with app.texture:
+            app.texture.release()
+            assert _state.renderer.bound_texture is None
 
     render(draw, make_texture)
 
@@ -557,9 +557,8 @@ def test_pipeline_builds_stay_flat_over_300_frames():
 
     def draw(app):
         textured_quad().draw()  # untextured
-        app.texture.bind()
-        textured_quad().draw()
-        app.texture.unbind()
+        with app.texture:
+            textured_quad().draw()
         kiln.circle(10, 10, 5)
         r = _state.renderer
         if kiln.clock.frame in (2, 299):

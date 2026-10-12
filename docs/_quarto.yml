@@ -211,8 +211,7 @@ quartodoc:
             name: Transforms
             desc: Moving, turning and scaling the coordinate system.
           contents:
-            - push_matrix
-            - pop_matrix
+            - transform
             - translate
             - rotate
             - scale
@@ -228,10 +227,8 @@ quartodoc:
             name: Style stack
             desc: Saving and restoring fill, stroke and the other drawing style.
           contents:
-            - push_style
-            - pop_style
+            - style
             - current_style
-            - set_style
     - title: Events
       desc: Keys, mouse and files, and the polling functions.
       contents:
@@ -465,16 +462,15 @@ quartodoc:
             - call_soon
             - exit
     - title: Custom shapes
-      desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
+      desc: Polygons, holes, curves and beziers in a with shape() block.
       contents:
         - kind: page
           path: custom-shapes
           summary:
             name: Custom shapes
-            desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
+            desc: Polygons, holes, curves and beziers in a with shape() block.
           contents:
-            - begin_shape
-            - end_shape
+            - shape
             - vertex
             - vertices
             - curve_vertex

@@ -4,6 +4,7 @@ import math
 import statistics
 import time
 import warnings
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -42,10 +43,9 @@ def rgb(pixels, x, y):
 
 
 def shape(points, close=True):
-    kiln.begin_shape()
-    for x, y in points:
-        kiln.vertex(x, y)
-    kiln.end_shape(close)
+    with kiln.shape(close=close):
+        for x, y in points:
+            kiln.vertex(x, y)
 
 
 L_SHAPE = [(20, 20), (50, 20), (50, 80), (100, 80), (100, 110), (20, 110)]
@@ -83,11 +83,10 @@ def test_hole_contour_stays_empty(hole_reversed):
 
     def draw():
         kiln.set_color(*RED)
-        kiln.begin_shape()
-        kiln.vertices([(24, 24), (104, 24), (104, 104), (24, 104)])
-        kiln.next_contour(True)
-        kiln.vertices(hole)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertices([(24, 24), (104, 24), (104, 104), (24, 104)])
+            kiln.next_contour(True)
+            kiln.vertices(hole)
 
     pixels = render(draw)
     assert rgb(pixels, 64, 64) == (0, 0, 0)
@@ -160,10 +159,9 @@ def test_curve_vertices_pass_through_all_but_the_first_and_last():
     def draw():
         kiln.no_fill()
         kiln.set_line_width(3)
-        kiln.begin_shape()
-        for x, y in pts:
-            kiln.curve_vertex(x, y)
-        kiln.end_shape()
+        with kiln.shape():
+            for x, y in pts:
+                kiln.curve_vertex(x, y)
 
     pixels = render(draw)
     ys, xs = np.nonzero(pixels[..., 0] >= 200)
@@ -195,10 +193,9 @@ def test_curve_resolution_changes_the_vertex_count():
 def test_curve_resolution_is_part_of_the_style():
     def draw():
         assert kiln.current_style().curve_resolution == 20  # oF's default
-        kiln.push_style()
-        kiln.curve_resolution(3)
-        kiln.winding(PolyWindingMode.NONZERO)
-        kiln.pop_style()
+        with kiln.style():
+            kiln.curve_resolution(3)
+            kiln.winding(PolyWindingMode.NONZERO)
         style = kiln.current_style()
         assert (style.curve_resolution, style.poly_mode) == (20, PolyWindingMode.ODD)
 
@@ -257,11 +254,10 @@ def two_squares(mode, close=True):
         kiln.set_line_width(2)
         kiln.set_color(255, 0, 0)
         kiln.winding(mode)
-        kiln.begin_shape()
-        kiln.vertices(SQUARE_A)
-        kiln.next_contour(True)
-        kiln.vertices(SQUARE_B)
-        kiln.end_shape(close)
+        with kiln.shape(close=close):
+            kiln.vertices(SQUARE_A)
+            kiln.next_contour(True)
+            kiln.vertices(SQUARE_B)
 
     return render(draw)
 
@@ -404,9 +400,8 @@ def test_random_strokes_cover_their_band_and_never_spike():
             kiln.background(0)
             kiln.no_fill()
             kiln.set_line_width(width)
-            kiln.begin_shape()
-            kiln.vertices(points)
-            kiln.end_shape(closed)
+            with kiln.shape(close=closed):
+                kiln.vertices(points)
 
     frames = []
     render_frames(Trials(), frames=len(trials), size=(size, size), on_frame=frames.append)
@@ -504,11 +499,10 @@ def test_winding_rules_on_overlapping_contours(mode, b_reversed, only_a, overlap
     def draw():
         kiln.winding(mode)
         kiln.set_color(*RED)
-        kiln.begin_shape()
-        kiln.vertices(A)
-        kiln.next_contour()
-        kiln.vertices(B[::-1] if b_reversed else B)
-        kiln.end_shape()
+        with kiln.shape():
+            kiln.vertices(A)
+            kiln.next_contour()
+            kiln.vertices(B[::-1] if b_reversed else B)
 
     pixels = render(draw)
     lit = lambda x, y: pixels[y, x, 0] >= 250  # noqa: E731
@@ -576,12 +570,11 @@ def test_random_self_crossing_fills_match_the_winding_rule():
             self.frame += 1
             kiln.background(0)
             kiln.winding(mode)
-            kiln.begin_shape()
-            for k, c in enumerate(contours):
-                if k:
-                    kiln.next_contour()
-                kiln.vertices(c)
-            kiln.end_shape()
+            with kiln.shape():
+                for k, c in enumerate(contours):
+                    if k:
+                        kiln.next_contour()
+                    kiln.vertices(c)
 
     frames = []
     render_frames(Trials(), frames=len(trials), size=(size, size), on_frame=frames.append)
@@ -638,12 +631,11 @@ def _fill_trials(trials, size):
             self.frame += 1
             kiln.background(0)
             kiln.winding(mode)
-            kiln.begin_shape()
-            for k, c in enumerate(contours):
-                if k:
-                    kiln.next_contour()
-                kiln.vertices(c)
-            kiln.end_shape()
+            with kiln.shape():
+                for k, c in enumerate(contours):
+                    if k:
+                        kiln.next_contour()
+                    kiln.vertices(c)
 
     frames = []
     render_frames(Trials(), frames=len(trials), size=(size, size), on_frame=frames.append)
@@ -761,11 +753,10 @@ def test_squares_sharing_an_edge_leave_no_seam():
             kiln.set_color(255, 255, 255)
             kiln.translate(64.5, 64)
             kiln.rotate(math.radians(angle))
-            kiln.begin_shape()
-            kiln.vertices([(-44, -34), (0, -34), (0, 34), (-44, 34)])
-            kiln.next_contour()
-            kiln.vertices([(0, -34), (44, -34), (44, 34), (0, 34)])
-            kiln.end_shape()
+            with kiln.shape():
+                kiln.vertices([(-44, -34), (0, -34), (0, 34), (-44, 34)])
+                kiln.next_contour()
+                kiln.vertices([(0, -34), (44, -34), (44, 34), (0, 34)])
 
         return fn
 
@@ -781,12 +772,11 @@ def test_a_duplicated_contour_fills_once_under_nonzero():
         def fn():
             kiln.winding(PolyWindingMode.NONZERO)
             kiln.set_color(255, 0, 0, 128)
-            kiln.begin_shape()
-            for k in range(copies):
-                if k:
-                    kiln.next_contour()
-                kiln.vertices([(20, 20), (100, 20), (100, 100), (20, 100)])
-            kiln.end_shape()
+            with kiln.shape():
+                for k in range(copies):
+                    if k:
+                        kiln.next_contour()
+                    kiln.vertices([(20, 20), (100, 20), (100, 100), (20, 100)])
 
         return fn
 
@@ -845,11 +835,10 @@ def test_zero_area_fills_draw_nothing():
         kiln.set_color(255, 255, 255)
         shape([(10, 10), (60, 60), (110, 110)])
         shape([(10, 120), (60, 120.0001), (110, 120)])
-        kiln.begin_shape()  # a zero-area contour with a contact goes the general way
-        kiln.vertices([(10, 40), (60, 40), (110, 40), (60, 40)])
-        kiln.next_contour()
-        kiln.vertices([(10, 80), (110, 80)])
-        kiln.end_shape()
+        with kiln.shape():  # a zero-area contour with a contact goes the general way
+            kiln.vertices([(10, 40), (60, 40), (110, 40), (60, 40)])
+            kiln.next_contour()
+            kiln.vertices([(10, 80), (110, 80)])
         seen.append(_state.renderer._mesh_len())
 
     seen = []
@@ -978,9 +967,8 @@ def test_vertices_takes_arrays_and_iterables():
 
     def draw(points):
         def fn():
-            kiln.begin_shape()
-            kiln.vertices(points)
-            kiln.end_shape()
+            with kiln.shape():
+                kiln.vertices(points)
 
         return fn
 
@@ -994,10 +982,9 @@ def test_vertices_takes_arrays_and_iterables():
 
 def test_shape_uses_the_transform_current_at_end_shape():
     def draw():
-        kiln.begin_shape()
-        kiln.vertices([(0, 0), (20, 0), (20, 20), (0, 20)])
-        kiln.translate(80, 80)
-        kiln.end_shape()
+        with kiln.shape():
+            kiln.vertices([(0, 0), (20, 0), (20, 20), (0, 20)])
+            kiln.translate(80, 80)
 
     pixels = render(draw)
     assert pixels[90, 90, 0] >= 250
@@ -1006,11 +993,10 @@ def test_shape_uses_the_transform_current_at_end_shape():
 
 def test_bezier_vertex_needs_a_previous_point():
     def draw():
-        kiln.begin_shape()
-        kiln.bezier_vertex(10, 10, 20, 20, 30, 30)  # ignored, as in oF
-        kiln.vertex(20, 20)
-        kiln.bezier_vertex(120, 20, 120, 120, 20, 120)
-        kiln.end_shape()
+        with kiln.shape():
+            kiln.bezier_vertex(10, 10, 20, 20, 30, 30)  # ignored, as in oF
+            kiln.vertex(20, 20)
+            kiln.bezier_vertex(120, 20, 120, 120, 20, 120)
 
     pixels = render(draw)
     assert pixels[70, 60, 0] >= 250
@@ -1019,8 +1005,8 @@ def test_bezier_vertex_needs_a_previous_point():
 
 def test_degenerate_shapes_draw_nothing():
     def draw():
-        kiln.begin_shape()
-        kiln.end_shape()
+        with kiln.shape():
+            pass
         shape([(10, 10)])
         shape([(10, 10), (50, 50)])
         shape([(10, 10), (10, 10), (10, 10)])
@@ -1071,3 +1057,42 @@ def test_many_mesh_segments_flush_within_budget():
     median = statistics.median(flush_ms[2:])
     print(f"500-segment SDF/mesh flush: median {median:.2f} ms")
     assert median < 8.0
+
+
+# --- with shape() (slice 2b-3) -------------------------------------------------------------
+
+BASELINE = Path(__file__).parent / "data" / "shape_close_baseline.npz"
+POLY = [(12, 10), (80, 18), (70, 84), (40, 50), (14, 76)]
+
+
+def test_with_shape_close_draws_the_pixels_begin_end_shape_drew():
+    # The baseline was rendered with begin_shape() ... end_shape(close=True) before 2b-3.
+    def draw():
+        kiln.no_fill()
+        kiln.set_line_width(4)
+        kiln.set_color(255, 80, 0)
+        with kiln.shape(close=True):
+            for x, y in POLY:
+                kiln.vertex(x, y)
+        kiln.fill()
+        kiln.set_color(0, 160, 255)
+        kiln.set_stroke_color(255, 255, 255)
+        with kiln.shape(close=True):
+            for x, y in POLY:
+                kiln.vertex(x + 100, y)
+
+    pixels = render(draw, size=(192, 96))
+    assert np.array_equal(pixels, np.load(BASELINE)["pixels"])
+
+
+def test_a_shape_block_that_raises_draws_nothing_and_the_next_shape_starts_empty():
+    def draw():
+        kiln.set_color(*RED)
+        with pytest.raises(KeyError), kiln.shape(close=True):
+            kiln.vertices(L_SHAPE)
+            raise KeyError
+        with kiln.shape():
+            pass  # nothing collected: nothing drawn
+
+    pixels = render(draw)
+    assert pixels[..., :3].max() == 0

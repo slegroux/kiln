@@ -5,7 +5,7 @@ checks the code spans outside fenced code:
 
 1. Every table on the page has a ``Kiln`` column, so a typo in a header can't hide a table.
 2. Every code span in the ``Kiln`` column. A span is a Kiln name when it starts with
-   ``kiln.`` or ``testing.``, or with a class of ``kiln`` (``App.draw``, ``Fbo.begin``), and
+   ``kiln.`` or ``testing.``, or with a class of ``kiln`` (``App.draw``, ``Fbo.draw``), and
    must then exist in ``kiln``. Otherwise it must be plain Python, a builtin (``range``) or a
    name in one of the modules in ``PYTHON`` (``np.interp``), and must exist there. Any other
    span is reported, so a Kiln name misspelled without its prefix is caught too.

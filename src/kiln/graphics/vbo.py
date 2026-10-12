@@ -139,7 +139,7 @@ class Vbo:
     A Vbo draws exactly as the Mesh it came from would: positions in the
     current transform's local coordinates (z is stored and ignored in 2D),
     vertex colours times the current colour, a texture bound with
-    ``Texture.bind`` (or ``with texture:``) sampled with the texture
+    ``with texture:`` sampled with the texture
     coordinates, any blend mode, inside an Fbo, and under a Shader material.
     The differences: lines are one pixel wide hairlines and points are
     squares ``set_line_width`` pixels across (a Mesh strokes real lines and

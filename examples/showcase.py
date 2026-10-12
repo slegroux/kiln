@@ -429,15 +429,14 @@ class Showcase(kiln.App):
         self.panel_alpha = 255 if auto else 70
 
         s, ox, oy = self.canvas
-        kiln.push_matrix()
-        kiln.translate(ox, oy)
-        kiln.scale(s)
-        self.draw_header()
-        for i, (title, body) in enumerate(self.panels):
-            self.draw_panel(i, title, body)
-        self.draw_footer()
-        self.draw_pointer()
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(ox, oy)
+            kiln.scale(s)
+            self.draw_header()
+            for i, (title, body) in enumerate(self.panels):
+                self.draw_panel(i, title, body)
+            self.draw_footer()
+            self.draw_pointer()
         # The DISABLED blend cell writes translucent pixels; make the frame opaque.
         kiln.clear_alpha()
         if self.save_shot:
@@ -530,47 +529,44 @@ class Showcase(kiln.App):
         mx, my = self.cx - x, self.cy - y
         hover = self.hover == i
         w, h = panel_size(i)
-        kiln.push_matrix()
-        kiln.translate(x, y)
-        kiln.push_style()
-        kiln.fill()
-        kiln.set_color(*PANEL, self.panel_alpha)
-        kiln.draw_rect_rounded(0, 0, w, h, 10)
-        if hover:
-            kiln.no_fill()
-            kiln.set_line_width(1.5)
-            kiln.set_color(*EMBER, 170)
-            kiln.draw_rect_rounded(0, 0, w, h, 10)
-            kiln.fill()
-        text(f"{i + 1:02d}", 12, 22, EMBER)
-        text(title, 40, 22, INK)
-        body(mx, my, hover)
-        kiln.pop_style()
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(x, y)
+            with kiln.style():
+                kiln.fill()
+                kiln.set_color(*PANEL, self.panel_alpha)
+                kiln.draw_rect_rounded(0, 0, w, h, 10)
+                if hover:
+                    kiln.no_fill()
+                    kiln.set_line_width(1.5)
+                    kiln.set_color(*EMBER, 170)
+                    kiln.draw_rect_rounded(0, 0, w, h, 10)
+                    kiln.fill()
+                text(f"{i + 1:02d}", 12, 22, EMBER)
+                text(title, 40, 22, INK)
+                body(mx, my, hover)
 
     def draw_pointer(self):
         """Click ripples and the drag trail, added on top, plus a raw-window crosshair."""
-        kiln.push_style()
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.no_fill()
-        kiln.set_line_width(2)
-        for x, y, age, color in self.ripples:
-            kiln.set_color(*color, 255 * (1 - age / 1.2))
-            kiln.circle(x, y, 6 + age * 70)
-        if len(self.trail) > 1:
-            pts = np.array([(x, y) for x, y, _ in self.trail])
-            fade = np.array([max(0.0, 1 - age / 1.5) for _, _, age in self.trail[1:]])
-            colors = np.column_stack(
-                [
-                    np.full_like(fade, GOLD[0]),
-                    np.full_like(fade, GOLD[1]),
-                    np.full_like(fade, GOLD[2]),
-                    255 * fade,
-                ]
-            )
-            kiln.set_line_width(4)
-            kiln.lines(pts[:-1], pts[1:], colors)
-        kiln.pop_style()
+        with kiln.style():
+            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.no_fill()
+            kiln.set_line_width(2)
+            for x, y, age, color in self.ripples:
+                kiln.set_color(*color, 255 * (1 - age / 1.2))
+                kiln.circle(x, y, 6 + age * 70)
+            if len(self.trail) > 1:
+                pts = np.array([(x, y) for x, y, _ in self.trail])
+                fade = np.array([max(0.0, 1 - age / 1.5) for _, _, age in self.trail[1:]])
+                colors = np.column_stack(
+                    [
+                        np.full_like(fade, GOLD[0]),
+                        np.full_like(fade, GOLD[1]),
+                        np.full_like(fade, GOLD[2]),
+                        255 * fade,
+                    ]
+                )
+                kiln.set_line_width(4)
+                kiln.lines(pts[:-1], pts[1:], colors)
 
         # reset_matrix drops the canvas scaling: these coordinates are
         # the window's own, so the crosshair sits on the real cursor.
@@ -642,12 +638,11 @@ class Showcase(kiln.App):
                 px, py = 170 + gx * 36, 60 + gy * 36
                 d = kiln.dist(px, py, mx, my) if hover else 120
                 size = kiln.map(d, 0, 110, 32, 14, clamp=True)
-                kiln.push_matrix()
-                kiln.translate(px, py)
-                kiln.rotate(math.radians(self.t * 50 + (gx + gy) * 15))
-                kiln.set_color(Color.from_hsb(130 + gx * 8 + gy * 8, 150, 230, 220))
-                kiln.draw_rect_rounded(0, 0, size, size, 4)
-                kiln.pop_matrix()
+                with kiln.transform():
+                    kiln.translate(px, py)
+                    kiln.rotate(math.radians(self.t * 50 + (gx + gy) * 15))
+                    kiln.set_color(Color.from_hsb(130 + gx * 8 + gy * 8, 150, 230, 220))
+                    kiln.draw_rect_rounded(0, 0, size, size, 4)
         text(f"get_rect_mode() {kiln.get_rect_mode().name}", 12, 244)
 
     # --- 03 color ----------------------------------------------------------
@@ -762,86 +757,76 @@ class Showcase(kiln.App):
             return
         kiln.translate(0, -length)
         for side in (-1, 1):
-            kiln.push_matrix()
-            kiln.rotate(math.radians(side * spread + 5 * math.sin(self.t + depth)))
-            kiln.scale(0.72)
-            self.branch(length, depth - 1, spread)
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.rotate(math.radians(side * spread + 5 * math.sin(self.t + depth)))
+                kiln.scale(0.72)
+                self.branch(length, depth - 1, spread)
 
     def p_transforms(self, mx, my, hover):
         spread = kiln.map(mx, 0, PW, 8, 55, clamp=True) if hover else 26 + 10 * math.sin(self.t)
-        kiln.push_matrix()
-        kiln.translate(85, 240)
-        self.branch(40, self.depth, spread)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(85, 240)
+            self.branch(40, self.depth, spread)
 
         # A sun, a planet and a moon (two rotates), nested.
-        kiln.push_matrix()
-        kiln.translate(235, 85)
-        kiln.push_matrix()
-        kiln.rotate(-self.t * 0.5)
-        kiln.set_color(*DIM)
-        for _ in range(12):
-            kiln.rotate(math.radians(30))
-            kiln.line(40, 0, 46, 0)
-        kiln.pop_matrix()
-        kiln.set_color(*GOLD)
-        kiln.circle(0, 0, 10)
-        kiln.rotate(self.t)
-        kiln.translate(43, 0)
-        kiln.set_color(*TEAL)
-        kiln.circle(0, 0, 6)
-        kiln.rotate(math.radians(self.t * 240))
-        kiln.translate(13, 0)
-        kiln.set_color(*INK)
-        kiln.circle(0, 0, 3)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(235, 85)
+            with kiln.transform():
+                kiln.rotate(-self.t * 0.5)
+                kiln.set_color(*DIM)
+                for _ in range(12):
+                    kiln.rotate(math.radians(30))
+                    kiln.line(40, 0, 46, 0)
+            kiln.set_color(*GOLD)
+            kiln.circle(0, 0, 10)
+            kiln.rotate(self.t)
+            kiln.translate(43, 0)
+            kiln.set_color(*TEAL)
+            kiln.circle(0, 0, 6)
+            kiln.rotate(math.radians(self.t * 240))
+            kiln.translate(13, 0)
+            kiln.set_color(*INK)
+            kiln.circle(0, 0, 3)
 
         # apply_matrix with a shear: rotate/translate/scale cannot make this one.
-        kiln.push_matrix()
-        kiln.translate(195, 160)
-        kiln.apply_matrix([[1, 0.6 * math.sin(self.t), 0], [0, 1, 0], [0, 0, 1]])
-        kiln.set_color(*EMBER, 200)
-        kiln.rect(0, 0, 70, 34)
-        kiln.set_color(*BG)
-        kiln.draw_bitmap_string("shear", 14, 22)
-        m = kiln.current_matrix()
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(195, 160)
+            kiln.apply_matrix([[1, 0.6 * math.sin(self.t), 0], [0, 1, 0], [0, 0, 1]])
+            kiln.set_color(*EMBER, 200)
+            kiln.rect(0, 0, 70, 34)
+            kiln.set_color(*BG)
+            kiln.draw_bitmap_string("shear", 14, 22)
+            m = kiln.current_matrix()
         text(f"[{m[0, 0]:.2f} {m[0, 1]:+.2f} {m[0, 2]:.0f}]", 168, 220)
         text(f"depth {self.depth} (scroll)", 168, 240)
 
     # --- 06 style stack ----------------------------------------------------
 
     def nest(self, level):
-        kiln.push_style()
-        kiln.set_color(Color.from_hsb((level * 40 + self.t * 30) % 255, 180, 255, 220))
-        if level % 2:
-            kiln.no_fill()
-            kiln.set_line_width(level + 1)
-        else:
-            kiln.fill()
-        inset = level * 15
-        kiln.draw_rect_rounded(14 + inset, 36 + inset, 150 - 2 * inset, 150 - 2 * inset, 10)
-        if level < 4:
-            self.nest(level + 1)
-        kiln.pop_style()
+        with kiln.style():
+            kiln.set_color(Color.from_hsb((level * 40 + self.t * 30) % 255, 180, 255, 220))
+            if level % 2:
+                kiln.no_fill()
+                kiln.set_line_width(level + 1)
+            else:
+                kiln.fill()
+            inset = level * 15
+            kiln.draw_rect_rounded(14 + inset, 36 + inset, 150 - 2 * inset, 150 - 2 * inset, 10)
+            if level < 4:
+                self.nest(level + 1)
 
     def p_style(self, mx, my, hover):
-        self.nest(0)  # each level pushes, changes, draws, recurses and pops
+        self.nest(0)  # each level opens a style scope, changes, draws and recurses
         for k, (name, style) in enumerate(self.styles):
             y = 50 + k * 46
-            kiln.push_style()
-            kiln.set_style(style)
-            kiln.rect(232, y, 36, 26)
-            kiln.circle(284, y + 13, 12)
-            kiln.pop_style()
+            with kiln.style(style):
+                kiln.rect(232, y, 36, 26)
+                kiln.circle(284, y + 13, 12)
             text(name, 176, y + 17, INK if k == self.style_index else DIM)
             if k == self.style_index:
                 text(">", 168, y + 17, EMBER)
-        kiln.push_style()
-        kiln.set_style(self.styles[self.style_index][1])
-        s = kiln.current_style()
-        kiln.pop_style()
+        with kiln.style(self.styles[self.style_index][1]):
+            s = kiln.current_style()
         text(
             f"color {tuple(int(c) for c in s.color)}\n"
             f"fill {s.fill}  width {s.line_width:g}  {s.rect_mode.name}\n"
@@ -849,7 +834,7 @@ class Showcase(kiln.App):
             12,
             204,
         )
-        text("click: set_style", 168, 186)
+        text("click: style", 168, 186)
 
     # --- 07 shapes & winding -----------------------------------------------
 
@@ -861,48 +846,44 @@ class Showcase(kiln.App):
             cx, cy = x0 + 29, 82
             kiln.winding(PolyWindingMode[mode_name])
             kiln.set_color(Color.from_hsb(j * 40 + 10, 170, 255))
-            kiln.begin_shape()
-            for k in range(3):
-                a = self.t * 0.6 + k * math.tau / 3
-                px, py = cx + 12 * math.cos(a), cy + 12 * math.sin(a)
-                if k == 2 and hover and x0 <= mx < x0 + 58 and 40 <= my < 125:
-                    px, py = mx, my
-                kiln.vertices(ring(px, py, 15, reverse=k == 2))
-                kiln.next_contour(True)
-            kiln.end_shape(True)
+            with kiln.shape(close=True):
+                for k in range(3):
+                    a = self.t * 0.6 + k * math.tau / 3
+                    px, py = cx + 12 * math.cos(a), cy + 12 * math.sin(a)
+                    if k == 2 and hover and x0 <= mx < x0 + 58 and 40 <= my < 125:
+                        px, py = mx, my
+                    kiln.vertices(ring(px, py, 15, reverse=k == 2))
+                    kiln.next_contour(True)
             text(short, x0 + 29 - len(short) * 4, 136)
 
         # A hole: an outer star, then an inner circle with next_contour.
         kiln.winding(PolyWindingMode.ODD)
         kiln.set_color(*EMBER)
-        kiln.begin_shape()
-        for i in range(16):
-            r = 42 if i % 2 == 0 else 28
-            a = i / 16 * math.tau + self.t * 0.3
-            kiln.vertex(55 + r * math.cos(a), 192 + r * math.sin(a))
-        kiln.next_contour(True)
-        kiln.vertices(ring(55, 192, 14 + 6 * math.sin(self.t * 2)))
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            for i in range(16):
+                r = 42 if i % 2 == 0 else 28
+                a = i / 16 * math.tau + self.t * 0.3
+                kiln.vertex(55 + r * math.cos(a), 192 + r * math.sin(a))
+            kiln.next_contour(True)
+            kiln.vertices(ring(55, 192, 14 + 6 * math.sin(self.t * 2)))
 
         # Outlines: NONZERO outlines the union of overlapping contours.
         kiln.no_fill()
         kiln.set_line_width(2)
         kiln.winding(PolyWindingMode.NONZERO)
         kiln.set_color(*TEAL)
-        kiln.begin_shape()
-        kiln.vertices(ring(140, 192, 24))
-        kiln.next_contour(True)
-        kiln.vertices(ring(165 + 8 * math.sin(self.t), 192, 24))
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertices(ring(140, 192, 24))
+            kiln.next_contour(True)
+            kiln.vertices(ring(165 + 8 * math.sin(self.t), 192, 24))
 
         # An open polyline, then the same one closed.
         kiln.winding(PolyWindingMode.ODD)
         for close, dy, col in ((False, -18, GOLD), (True, 18, INK)):
             kiln.set_color(*col)
-            kiln.begin_shape()
-            for i in range(5):
-                kiln.vertex(222 + i * 18, 192 + dy + (8 if i % 2 else -8))
-            kiln.end_shape(close)
+            with kiln.shape(close=close):
+                for i in range(5):
+                    kiln.vertex(222 + i * 18, 192 + dy + (8 if i % 2 else -8))
         text("hole   union    open/closed", 20, 244)
 
     # --- 08 curves ---------------------------------------------------------
@@ -920,13 +901,12 @@ class Showcase(kiln.App):
             a = i / n * math.tau
             pts.append((80 + r * math.cos(a), 100 + r * math.sin(a)))
         kiln.set_color(*TEAL, 190)
-        kiln.begin_shape()
-        kiln.curve_vertex(*pts[-1])
-        for p in pts:
-            kiln.curve_vertex(*p)
-        kiln.curve_vertex(*pts[0])
-        kiln.curve_vertex(*pts[1])
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.curve_vertex(*pts[-1])
+            for p in pts:
+                kiln.curve_vertex(*p)
+            kiln.curve_vertex(*pts[0])
+            kiln.curve_vertex(*pts[1])
         kiln.set_color(*INK)
         for p in pts:
             kiln.circle(*p, 2)
@@ -934,11 +914,10 @@ class Showcase(kiln.App):
         # A petal from two bezier_vertex calls.
         w = 20 * math.sin(self.t * 1.5)
         kiln.set_color(*EMBER, 220)
-        kiln.begin_shape()
-        kiln.vertex(180, 120)
-        kiln.bezier_vertex(190, 50 + w, 280, 60, 295, 105)
-        kiln.bezier_vertex(265, 140, 215, 150 - w, 180, 120)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertex(180, 120)
+            kiln.bezier_vertex(190, 50 + w, 280, 60, 295, 105)
+            kiln.bezier_vertex(265, 140, 215, 150 - w, 180, 120)
 
         # bezier and curve follow no_fill; the second handle follows the mouse.
         c2 = (mx, my) if hover else (220, 215 + 25 * math.sin(self.t))
@@ -1030,13 +1009,11 @@ class Showcase(kiln.App):
         kiln.no_fill()
         kiln.set_line_width(2)
         kiln.set_color(*GOLD)
-        kiln.begin_shape()
-        kiln.vertices(np.column_stack([xs, 200 - 44 * kiln.noise(xs * 0.02 + self.t)]))
-        kiln.end_shape()
+        with kiln.shape():
+            kiln.vertices(np.column_stack([xs, 200 - 44 * kiln.noise(xs * 0.02 + self.t)]))
         kiln.set_color(*TEAL)
-        kiln.begin_shape()
-        kiln.vertices(np.column_stack([xs, 220 - 16 * kiln.signed_noise(xs * 0.05 - self.t)]))
-        kiln.end_shape()
+        with kiln.shape():
+            kiln.vertices(np.column_stack([xs, 220 - 16 * kiln.signed_noise(xs * 0.05 - self.t)]))
         text("noise / signed_noise   seed 7", 12, 244)
 
     # --- 11 math helpers ---------------------------------------------------
@@ -1145,16 +1122,15 @@ class Showcase(kiln.App):
         text(name, 12, 186, GOLD)
 
         # A scroll dial.
-        kiln.push_matrix()
-        kiln.translate(268, 214)
-        kiln.no_fill()
-        kiln.set_line_width(2)
-        kiln.set_color(*DIM)
-        kiln.circle(0, 0, 22)
-        kiln.rotate(self.scroll * 0.3)
-        kiln.set_color(*GOLD)
-        kiln.line(0, 0, 0, -18)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(268, 214)
+            kiln.no_fill()
+            kiln.set_line_width(2)
+            kiln.set_color(*DIM)
+            kiln.circle(0, 0, 22)
+            kiln.rotate(self.scroll * 0.3)
+            kiln.set_color(*GOLD)
+            kiln.line(0, 0, 0, -18)
         kiln.fill()
         text(f"scroll {self.scroll:+.1f}", 12, 214)
         text("click / drag / scroll / drop", 12, 244)
@@ -1225,19 +1201,16 @@ class Showcase(kiln.App):
     def p_mesh(self, mx, my, hover):
         spin = self.t * (1 + 3 * kiln.clamp(mx / PW, 0, 1) if hover else 1)
         kiln.set_color(255)
-        kiln.push_matrix()
-        kiln.translate(72, 100)
-        kiln.rotate(math.radians(spin * 30))
-        self.fan.draw()
-        kiln.pop_matrix()
-        kiln.push_matrix()
-        kiln.translate(215, 100)
-        for i in range(8):
-            kiln.push_matrix()
-            kiln.rotate(math.radians(i * 45 + spin * 20))
-            self.ribbon.draw()
-            kiln.pop_matrix()
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(72, 100)
+            kiln.rotate(math.radians(spin * 30))
+            self.fan.draw()
+        with kiln.transform():
+            kiln.translate(215, 100)
+            for i in range(8):
+                with kiln.transform():
+                    kiln.rotate(math.radians(i * 45 + spin * 20))
+                    self.ribbon.draw()
         ys = 200 + 14 * np.sin(self.wave_x * 0.06 + self.t * 3)
         self.wave.upload_vertices(np.column_stack([self.wave_x, ys]))
         kiln.set_color(*GOLD)
@@ -1300,12 +1273,11 @@ class Showcase(kiln.App):
             w = WAVE.text_width(ch)
             cx = pen + w / 2
             phase = cx * 0.045 - self.t * 2.5
-            kiln.push_matrix()
-            kiln.translate(cx, 220 + amp * math.sin(phase))
-            kiln.rotate(math.atan(amp * 0.045 * math.cos(phase)))
-            kiln.set_color(Color.from_hsb((10 + k * 3) % 255, 170, 255))
-            WAVE.draw_string(ch, -w / 2, 0)
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.translate(cx, 220 + amp * math.sin(phase))
+                kiln.rotate(math.atan(amp * 0.045 * math.cos(phase)))
+                kiln.set_color(Color.from_hsb((10 + k * 3) % 255, 170, 255))
+                WAVE.draw_string(ch, -w / 2, 0)
             pen += w
         text("hover: x wraps  y waves", 12, 244)
 
@@ -1322,15 +1294,13 @@ class Showcase(kiln.App):
         rr = r * (0.55 + 0.45 * np.cos(n * (a - self.rose_angle)))
         pts = np.column_stack([cx + rr * np.cos(a), cy + rr * np.sin(a)])
         kiln.set_color(*ink, 70 + 120 * self.burst)
-        kiln.begin_shape()
-        kiln.vertices(pts)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertices(pts)
         kiln.no_fill()
         kiln.set_line_width(2)
         kiln.set_color(*ink)
-        kiln.begin_shape()
-        kiln.vertices(pts)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertices(pts)
         kiln.fill()
         kiln.set_color(*INK)
         kiln.circle(cx, cy, 4 + 3 * self.burst)

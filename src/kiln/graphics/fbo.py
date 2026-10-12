@@ -139,11 +139,15 @@ class _FboTexture(Texture):
         pass  # the Fbo owns the image
 
 
+def _label(call: str) -> str:
+    """How an error names the call: ``with fbo`` or ``Fbo.read()``."""
+    return "with fbo" if call == "with" else f"Fbo.{call}()"
+
+
 class Fbo:
     """An offscreen image to draw into, then draw or sample. Equivalent to ofFbo.
 
-    Draw into it between ``begin()`` and ``end()``, or in a ``with fbo:``
-    block, then show it with ``draw`` or use ``texture`` anywhere a
+    Draw into it in a ``with fbo:`` block, then show it with ``draw`` or use ``texture`` anywhere a
     Texture goes. Drawing into an Fbo and drawing it to the screen in the
     same frame just works, in the order you wrote it.
 
@@ -163,7 +167,7 @@ class Fbo:
 
     An Fbo keeps its pixels until you clear them: the automatic background
     clears only the window. ``clear``, ``background`` and ``clear_alpha``
-    inside ``begin``/``end`` apply to the Fbo, in order with your draws; a
+    inside ``with fbo:`` apply to the Fbo, in order with your draws; a
     new Fbo starts transparent black.
 
     Blended drawing stores premultiplied colour (colour times alpha) in the
@@ -186,7 +190,7 @@ class Fbo:
     ``set_texture_wrap`` like any Texture (``NEAREST`` for crisp pixels,
     ``REPEAT`` to tile with ``draw_subsection`` or mesh texture
     coordinates), but not mipmaps, which raise ``ValueError``. Inside
-    ``begin``/``end``, ``Image.grab_screen`` and ``kiln.save_screen`` read
+    ``with fbo:``, ``Image.grab_screen`` and ``kiln.save_screen`` read
     the Fbo rather than the window, in its pixels.
 
     Args:
@@ -293,10 +297,10 @@ class Fbo:
             r.ctx  # noqa: B018 (raises the "need a running App" RuntimeError)
         if self._slot is not None:
             raise RuntimeError(
-                f"Fbo.{call}(): this Fbo belongs to a window that has closed; "
+                f"{_label(call)}: this Fbo belongs to a window that has closed; "
                 "create Fbos in App.setup"
             )
-        raise RuntimeError(f"Fbo.{call}(): the Fbo is not allocated; call allocate() first")
+        raise RuntimeError(f"{_label(call)}: the Fbo is not allocated; call allocate() first")
 
     def _in_use_as_target(self) -> bool:
         r = self._renderer
@@ -312,42 +316,33 @@ class Fbo:
         if texture is not None:
             r.flush_if_used(texture)
 
-    def begin(self) -> None:
-        """Starts drawing into the Fbo. Equivalent to ofFbo::begin.
+    def __enter__(self) -> "Fbo":
+        """Draws into the Fbo until the ``with`` block ends.
 
-        Until ``end()``, every draw goes to the Fbo, with its own coordinates:
-        the origin at its top-left corner, y down, one unit per Fbo pixel. The
-        transform starts from identity, as ``ofFbo::begin`` sets up the
-        screen, and ``end`` brings back the transform and style from before.
-        Calls nest: begin another Fbo inside, and its ``end`` returns here.
-        ``with fbo:`` does the same and ends it even if the block raises
-        (along with any Fbo begun inside, letting the exception through). An
-        Fbo still begun when the frame ends is ended then, with a warning.
+        Equivalent to ofFbo::begin and ofFbo::end. Inside ``with fbo:``,
+        every draw goes to the Fbo, with its own coordinates: the origin at its
+        top-left corner, y down, one unit per Fbo pixel. The transform starts
+        from identity, as ``ofFbo::begin`` sets up the screen, and the end of
+        the block brings back the target, transform and style from before,
+        even if the block raises (along with any Fbo entered inside, letting
+        the exception through). Blocks nest: a ``with`` of another Fbo inside
+        returns here when it ends. A scope that spans methods goes through
+        ``contextlib.ExitStack``; an Fbo still being drawn into when the frame
+        ends is ended then, with a warning.
 
         Raises:
             RuntimeError: The Fbo is not allocated, or no App is running.
         """
-        self._check_usable("begin")
+        self._check_usable("with")
         self._renderer.begin_target(self)
-
-    def end(self) -> None:
-        """Stops drawing into the Fbo, back to the previous target. Equivalent to ofFbo::end.
-
-        Raises:
-            RuntimeError: This Fbo is not the one begun last.
-        """
-        r = _state.renderer
-        if self._renderer is not r:
-            self._check_usable("end")
-        r.end_target(self)
-
-    def __enter__(self) -> "Fbo":
-        self.begin()
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
         if exc_type is None:
-            self.end()
+            r = _state.renderer
+            if self._renderer is not r:
+                self._check_usable("with")
+            r.end_target(self)
             return
         # The block raised: end this Fbo and any begun inside it, quietly, and
         # let the original exception propagate.
@@ -370,8 +365,8 @@ class Fbo:
         Equivalent to ofFbo::clearColorBuffer (oF's ``ofFbo::clear`` frees
         the storage; that is ``release`` here). Takes the arguments of
         ``kiln.clear``, so ``fbo.clear()`` clears to transparent black and
-        ``fbo.clear(255, 0, 0)`` to opaque red. Works with or without
-        ``begin``.
+        ``fbo.clear(255, 0, 0)`` to opaque red. Works inside ``with fbo:``
+        or outside it.
 
         Args:
             r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted,
@@ -470,7 +465,7 @@ class Fbo:
         their window. The Fbo can be allocated again afterwards.
 
         Raises:
-            RuntimeError: The Fbo is being drawn into (between begin and end).
+            RuntimeError: The Fbo is being drawn into (inside ``with fbo:``).
         """
         slot = self._slot
         if slot is None:
@@ -478,7 +473,10 @@ class Fbo:
         r = self._renderer
         if r is _state.renderer:  # otherwise the window closed and took the image with it
             if self._in_use_as_target():
-                raise RuntimeError("Fbo.release(): the Fbo is being drawn into; call end() first")
+                raise RuntimeError(
+                    "Fbo.release(): the Fbo is being drawn into; release it after its "
+                    "`with fbo:` block"
+                )
             self._flush_if_used()
             if self._owns(r.bound_texture):
                 r.bound_texture = None

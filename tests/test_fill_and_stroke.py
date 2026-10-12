@@ -42,88 +42,81 @@ def _star(cx, cy, r_out, r_in, n=5):
 def baseline_scene():
     """Draws every shape kind filled (top half) and outlined (bottom half)."""
     rng = np.random.default_rng(7)
-    kiln.push_style()
-    for half, fill in enumerate((True, False)):
-        (kiln.fill if fill else kiln.no_fill)()
-        kiln.push_matrix()
-        kiln.translate(0, 120 * half)
-        kiln.set_line_width(3)
-        # SDF kinds.
-        kiln.set_color(255, 140, 40)
-        kiln.circle(20, 20, 14)
-        kiln.set_color(40, 200, 255, 180)
-        kiln.draw_ellipse(55, 20, 36, 22)
-        kiln.set_color(120, 255, 120)
-        kiln.rect(78, 6, 30, 28)
-        kiln.rect_mode(kiln.RectMode.CENTER)
-        kiln.draw_rect_rounded(130, 20, 30, 26, 8)
-        kiln.rect_mode(kiln.RectMode.CORNER)
-        kiln.draw_rect_rounded_corners(150, 6, 30, 28, 0, 4, 10, 14)
-        kiln.set_color(255, 80, 160)
-        kiln.triangle(190, 34, 205, 6, 222, 30)
-        kiln.line(230, 6, 260, 34)
-        kiln.set_color(255)
-        kiln.draw_bitmap_string("Kiln", 265, 24)
-        # Under a rotation and a non-uniform scale.
-        kiln.push_matrix()
-        kiln.translate(30, 62)
-        kiln.rotate(math.radians(25))
-        kiln.scale(1.6, 0.7)
-        kiln.set_color(200, 120, 255)
-        kiln.circle(0, 0, 12)
-        kiln.rect(16, -8, 16, 16)
-        kiln.triangle(-20, 10, -8, 20, -24, 24)
-        kiln.line(-10, -14, 10, -14)
-        kiln.pop_matrix()
-        # Custom shapes: small and large contours, holes, curves, beziers.
-        kiln.set_color(255, 220, 90)
-        kiln.begin_shape()
-        _star(80, 62, 16, 7)
-        kiln.end_shape(True)
-        kiln.begin_shape()
-        kiln.vertices([(102, 48), (120, 76), (128, 50), (140, 70)])
-        kiln.end_shape(False)
-        kiln.winding(kiln.PolyWindingMode.NONZERO)
-        kiln.begin_shape()
-        kiln.vertices([(146, 46), (176, 46), (176, 76), (146, 76)])
-        kiln.next_contour(True)
-        kiln.vertices([(154, 54), (168, 54), (168, 68), (154, 68)])
-        kiln.next_contour(True)
-        kiln.vertices([(170, 40), (184, 60), (160, 64)])
-        kiln.end_shape(True)
-        kiln.winding(kiln.PolyWindingMode.ODD)
-        kiln.set_color(90, 255, 200, 200)
-        kiln.begin_shape()
-        for x, y in ((186, 76), (186, 76), (196, 46), (210, 72), (220, 48), (220, 48)):
-            kiln.curve_vertex(x, y)
-        kiln.end_shape(False)
-        kiln.begin_shape()
-        kiln.vertex(224, 74)
-        kiln.bezier_vertex(224, 40, 256, 40, 256, 74)
-        kiln.end_shape(True)
-        t = np.linspace(0, 2 * np.pi, 60, endpoint=False)
-        kiln.begin_shape()
-        kiln.vertices(np.column_stack((280 + 16 * np.cos(t), 62 + 12 * np.sin(3 * t) + 4)))
-        kiln.end_shape(True)
-        kiln.set_color(255, 255, 255, 220)
-        kiln.bezier(10, 112, 20, 84, 50, 84, 60, 112)
-        kiln.curve(60, 130, 66, 112, 100, 90, 110, 120)
-        # Bulk calls, with per-shape colours and with the current one.
-        n = 12
-        xy = np.column_stack((np.linspace(120, 300, n), np.full(n, 96)))
-        colors = rng.integers(60, 256, (n, 4)).astype(float)
-        kiln.circles(xy, rng.uniform(3, 7, n), colors)
-        kiln.draw_ellipses(xy + (6, 12), [[10, 5]])
-        kiln.rects(xy + (-4, 14), rng.uniform(4, 8, (n, 2)), colors[::-1])
-        kiln.lines(xy + (-6, -8), xy + (6, -14), colors)
-        kiln.pop_matrix()
-    kiln.fill()
-    kiln.draw_bitmap_string_highlight("hi", 296, 234)
-    kiln.enable_blend_mode(kiln.BlendMode.ADD)
-    kiln.set_color(120, 40, 20)
-    kiln.circle(300, 180, 12)
-    kiln.circle(308, 186, 12)
-    kiln.pop_style()
+    with kiln.style():
+        for half, fill in enumerate((True, False)):
+            (kiln.fill if fill else kiln.no_fill)()
+            with kiln.transform():
+                kiln.translate(0, 120 * half)
+                kiln.set_line_width(3)
+                # SDF kinds.
+                kiln.set_color(255, 140, 40)
+                kiln.circle(20, 20, 14)
+                kiln.set_color(40, 200, 255, 180)
+                kiln.draw_ellipse(55, 20, 36, 22)
+                kiln.set_color(120, 255, 120)
+                kiln.rect(78, 6, 30, 28)
+                kiln.rect_mode(kiln.RectMode.CENTER)
+                kiln.draw_rect_rounded(130, 20, 30, 26, 8)
+                kiln.rect_mode(kiln.RectMode.CORNER)
+                kiln.draw_rect_rounded_corners(150, 6, 30, 28, 0, 4, 10, 14)
+                kiln.set_color(255, 80, 160)
+                kiln.triangle(190, 34, 205, 6, 222, 30)
+                kiln.line(230, 6, 260, 34)
+                kiln.set_color(255)
+                kiln.draw_bitmap_string("Kiln", 265, 24)
+                # Under a rotation and a non-uniform scale.
+                with kiln.transform():
+                    kiln.translate(30, 62)
+                    kiln.rotate(math.radians(25))
+                    kiln.scale(1.6, 0.7)
+                    kiln.set_color(200, 120, 255)
+                    kiln.circle(0, 0, 12)
+                    kiln.rect(16, -8, 16, 16)
+                    kiln.triangle(-20, 10, -8, 20, -24, 24)
+                    kiln.line(-10, -14, 10, -14)
+                # Custom shapes: small and large contours, holes, curves, beziers.
+                kiln.set_color(255, 220, 90)
+                with kiln.shape(close=True):
+                    _star(80, 62, 16, 7)
+                with kiln.shape(close=False):
+                    kiln.vertices([(102, 48), (120, 76), (128, 50), (140, 70)])
+                kiln.winding(kiln.PolyWindingMode.NONZERO)
+                with kiln.shape(close=True):
+                    kiln.vertices([(146, 46), (176, 46), (176, 76), (146, 76)])
+                    kiln.next_contour(True)
+                    kiln.vertices([(154, 54), (168, 54), (168, 68), (154, 68)])
+                    kiln.next_contour(True)
+                    kiln.vertices([(170, 40), (184, 60), (160, 64)])
+                kiln.winding(kiln.PolyWindingMode.ODD)
+                kiln.set_color(90, 255, 200, 200)
+                with kiln.shape(close=False):
+                    for x, y in ((186, 76), (186, 76), (196, 46), (210, 72), (220, 48), (220, 48)):
+                        kiln.curve_vertex(x, y)
+                with kiln.shape(close=True):
+                    kiln.vertex(224, 74)
+                    kiln.bezier_vertex(224, 40, 256, 40, 256, 74)
+                t = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+                with kiln.shape(close=True):
+                    kiln.vertices(
+                        np.column_stack((280 + 16 * np.cos(t), 62 + 12 * np.sin(3 * t) + 4))
+                    )
+                kiln.set_color(255, 255, 255, 220)
+                kiln.bezier(10, 112, 20, 84, 50, 84, 60, 112)
+                kiln.curve(60, 130, 66, 112, 100, 90, 110, 120)
+                # Bulk calls, with per-shape colours and with the current one.
+                n = 12
+                xy = np.column_stack((np.linspace(120, 300, n), np.full(n, 96)))
+                colors = rng.integers(60, 256, (n, 4)).astype(float)
+                kiln.circles(xy, rng.uniform(3, 7, n), colors)
+                kiln.draw_ellipses(xy + (6, 12), [[10, 5]])
+                kiln.rects(xy + (-4, 14), rng.uniform(4, 8, (n, 2)), colors[::-1])
+                kiln.lines(xy + (-6, -8), xy + (6, -14), colors)
+        kiln.fill()
+        kiln.draw_bitmap_string_highlight("hi", 296, 234)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.set_color(120, 40, 20)
+        kiln.circle(300, 180, 12)
+        kiln.circle(308, 186, 12)
 
 
 def capture(fn, size, pixel_ratio=1.0, background=(20, 24, 32)):
@@ -365,9 +358,8 @@ def test_text_keeps_the_fill_color():
 
 
 def square(close=True, x=34, y=34, side=60):
-    kiln.begin_shape()
-    kiln.vertices([(x, y), (x + side, y), (x + side, y + side), (x, y + side)])
-    kiln.end_shape(close)
+    with kiln.shape(close=close):
+        kiln.vertices([(x, y), (x + side, y), (x + side, y + side), (x, y + side)])
 
 
 @pytest.mark.parametrize("fill", [True, False])
@@ -402,11 +394,10 @@ def test_the_stroke_follows_the_winding_rule_outline():
     def draw():
         fill_and_stroke()
         kiln.winding(kiln.PolyWindingMode.NONZERO)
-        kiln.begin_shape()
-        for i in range(5):
-            a = 2 * math.pi * 2 * i / 5 - math.pi / 2
-            kiln.vertex(64 + 50 * math.cos(a), 64 + 50 * math.sin(a))
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            for i in range(5):
+                a = 2 * math.pi * 2 * i / 5 - math.pi / 2
+                kiln.vertex(64 + 50 * math.cos(a), 64 + 50 * math.sin(a))
 
     img = render(draw)
     # The inner pentagon (vertices 19 points out) is filled, with no stroke across it.
@@ -519,11 +510,10 @@ def test_push_and_pop_style_save_the_stroke_color():
 
     def draw():
         fill_and_stroke()
-        kiln.push_style()
-        kiln.no_stroke()
-        seen.append(kiln.current_style().stroke_color)
-        kiln.circle(32, 64, 20)
-        kiln.pop_style()
+        with kiln.style():
+            kiln.no_stroke()
+            seen.append(kiln.current_style().stroke_color)
+            kiln.circle(32, 64, 20)
         seen.append(kiln.current_style().stroke_color)
         kiln.circle(96, 64, 20)
 
@@ -541,17 +531,17 @@ def test_set_style_coerces_the_stroke_color():
     def draw():
         st = kiln.current_style()
         st.stroke_color = kiln.Color(0, 128, 0)
-        kiln.set_style(st)
+        kiln.style(st)
         seen.append(kiln.current_style().stroke_color)
         st.stroke_color = (0, 0, 255)
-        kiln.set_style(st)
+        kiln.style(st)
         seen.append(kiln.current_style().stroke_color)
         kiln.set_color(*RED)
         kiln.set_line_width(4)
         kiln.circle(64, 64, 30)
         st = kiln.current_style()
         st.stroke_color = None
-        kiln.set_style(st)
+        kiln.style(st)
         seen.append(kiln.current_style().stroke_color)
         kiln.circle(64, 64, 10)  # filled only, over the first circle's middle
 

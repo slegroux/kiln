@@ -1,12 +1,13 @@
-"""Custom shapes: begin_shape/end_shape, vertices, curves, beziers and contours.
+"""Custom shapes: ``with shape()``, vertices, curves, beziers and contours.
 
 Named after openFrameworks' ofBeginShape family. A shape is collected in
-local coordinates and tessellated on the CPU at ``end_shape``, with the
-transform current at that moment, into the renderer's mesh batch. Fills are
-triangulated under the current ``PolyWindingMode``; outlines are mitred
-strokes ``set_line_width`` points wide whatever the scale, drawn over the fill
-when a stroke colour is set. Both get a one-pixel anti-aliased fringe, so
-their edges match the SDF shapes.
+local coordinates and tessellated on the CPU at the end of the ``with
+shape()`` block, with the transform current at that moment, into the
+renderer's mesh batch. Fills are triangulated under the current
+``PolyWindingMode``; outlines are mitred strokes ``set_line_width`` points
+wide whatever the scale, drawn over the fill when a stroke colour is set.
+Both get a one-pixel anti-aliased fringe, so their edges match the SDF
+shapes.
 """
 
 from collections.abc import Iterable
@@ -133,18 +134,43 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
             r.push_mesh(block)
 
 
-def begin_shape() -> None:
-    """Starts a custom shape; add points with ``vertex`` and friends. Equivalent to ofBeginShape.
+class _ShapeScope:
+    """What ``shape()`` returns: collects the shape in the block, draws it at the end."""
 
-    Anything collected since the last ``end_shape`` is discarded. Simple
-    shapes are cheap; filling one whose contours cross themselves many times
-    costs O(edges^2) or more (see ``end_shape``).
-    """
-    _shape.reset()
+    __slots__ = ("close",)
+
+    def __init__(self, close: bool) -> None:
+        self.close = close
+
+    def __enter__(self) -> "_ShapeScope":
+        _shape.reset()
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is not None:
+            _shape.reset()  # the block raised: its half-built shape is dropped, not drawn
+            return
+        s = _shape
+        s.next_contour(self.close)
+        contours = s.contours
+        s.contours = []
+        if contours:
+            _draw(contours)
 
 
-def end_shape(close: bool = False) -> None:
-    """Finishes the shape and draws it. Equivalent to ofEndShape.
+def shape(close: bool = False) -> _ShapeScope:
+    """Builds a custom shape in a ``with`` block and draws it at the block's end.
+
+    Equivalent to ofBeginShape and ofEndShape. Add points inside the block
+    with ``vertex`` and friends; anything collected before the block is
+    discarded::
+
+        with kiln.shape(close=True):
+            kiln.vertex(10, 10)
+            kiln.vertex(90, 10)
+            kiln.vertex(50, 80)
+
+    If the block raises, the shape is dropped and nothing is drawn.
 
     Under ``fill()`` the shape is filled (every contour is implicitly closed)
     following the current ``winding`` rule. Under ``no_fill()`` it is
@@ -156,7 +182,7 @@ def end_shape(close: bool = False) -> None:
     rule the outline follows the boundary of what that rule fills, as oF's
     ofPath does: ``NONZERO`` outlines the union of overlapping contours and
     ``ABS_GEQ_TWO`` their intersection, with no interior edges. The transform
-    is the one current at this call, as in oF.
+    is the one current at the end of the block, as in oF's ofEndShape.
 
     Filling contours that cross or touch costs O(edges^2) or more, since
     every crossing splits edges: a scribble of 20 points that crosses itself
@@ -168,13 +194,11 @@ def end_shape(close: bool = False) -> None:
 
     Args:
         close: Close the outline of the last contour.
+
+    Returns:
+        A context manager.
     """
-    s = _shape
-    s.next_contour(close)
-    contours = s.contours
-    s.contours = []
-    if contours:
-        _draw(contours)
+    return _ShapeScope(close)
 
 
 def next_contour(close: bool = False) -> None:
@@ -328,10 +352,10 @@ def winding(mode: PolyWindingMode) -> None:
     contours as drawn, so a part traced clockwise on screen is positive.
     Nearly cancelling areas can still tip either way.
 
-    The rule also shapes ``no_fill()`` outlines (see ``end_shape``). Contours
+    The rule also shapes ``no_fill()`` outlines (see ``shape``). Contours
     that cross or touch are split at every contact, which costs O(edges^2)
     or more: a scribble of 80 points that crosses itself everywhere takes
-    60-100 ms to fill (see ``end_shape``).
+    60-100 ms to fill (see ``shape``).
 
     Args:
         mode: A ``PolyWindingMode`` member.
@@ -340,12 +364,11 @@ def winding(mode: PolyWindingMode) -> None:
 
 
 __all__ = [
-    "begin_shape",
+    "shape",
     "bezier_vertex",
     "curve_vertex",
     "bezier",
     "curve",
-    "end_shape",
     "next_contour",
     "winding",
     "vertex",

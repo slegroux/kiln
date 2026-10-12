@@ -274,14 +274,13 @@ class SfxExample(kiln.App):
         for layer, alpha in ((6, 40), (2, 200)):
             kiln.set_line_width(layer)
             kiln.set_color(170, 160, 255, alpha)
-            kiln.begin_shape()
-            for i in range(0, WIDTH + 1, 8):
-                y = FLOOR
-                for x0, age, _, strength in self.waves:
-                    reach = 1.0 - min(abs(i - x0) / 260.0, 1.0)  # a bump around the pluck
-                    y += 20 * strength * reach * math.exp(-age / 0.35) * math.sin(age * 55)
-                kiln.vertex(i, y)
-            kiln.end_shape()
+            with kiln.shape():
+                for i in range(0, WIDTH + 1, 8):
+                    y = FLOOR
+                    for x0, age, _, strength in self.waves:
+                        reach = 1.0 - min(abs(i - x0) / 260.0, 1.0)  # a bump around the pluck
+                        y += 20 * strength * reach * math.exp(-age / 0.35) * math.sin(age * 55)
+                    kiln.vertex(i, y)
         for x0, age, hue, _ in self.waves:  # a glow at each pluck, in its ball's colour
             kiln.fill()
             kiln.set_color(kiln.Color.from_hsb(hue, 200, 255, int(120 * math.exp(-age / 0.3))))

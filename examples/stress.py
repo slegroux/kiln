@@ -6,7 +6,7 @@ Five layers, each aimed at a different cost in the pipeline:
 2. plexus     ~900 noise-driven nodes; every pair closer than 80 points is
               linked, thousands of segments in one lines call
 3. rain       thousands of bitmap glyphs, one draw_bitmap_string per column
-4. fractal    a Pythagoras tree: thousands of immediate-mode push_matrix /
+4. fractal    a Pythagoras tree: thousands of immediate-mode transform() /
               rotate / scale / draw_rect_rounded calls from Python
 5. rose       a self-crossing rose curve, re-tessellated every frame under a
               NONZERO winding rule, the costliest fill there is
@@ -201,9 +201,8 @@ class Supernova(kiln.App):
                 self.counts[name] = 0
                 continue
             start = time.perf_counter()
-            kiln.push_style()
-            getattr(self, "draw_" + name)()
-            kiln.pop_style()
+            with kiln.style():
+                getattr(self, "draw_" + name)()
             self.timings[name] = (time.perf_counter() - start) * 1000
 
         if self.hud:
@@ -255,11 +254,10 @@ class Supernova(kiln.App):
         """A Pythagoras tree: each square carries two smaller ones on its top edge."""
         self.squares = 0
         kiln.enable_blend_mode(BlendMode.SCREEN)
-        kiln.push_matrix()
-        kiln.translate(W - 230, H - 40)
-        lean = 35 + 15 * math.sin(self.t * 0.7)
-        self.tree(70, self.depth, lean)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(W - 230, H - 40)
+            lean = 35 + 15 * math.sin(self.t * 0.7)
+            self.tree(70, self.depth, lean)
         self.counts["fractal"] = self.squares
 
     def tree(self, size, depth, lean):
@@ -270,16 +268,14 @@ class Supernova(kiln.App):
             return
         a = math.radians(lean)
         left, right = size * math.cos(a), size * math.sin(a)
-        kiln.push_matrix()
-        kiln.translate(0, -size)
-        kiln.rotate(-a)
-        self.tree(left, depth - 1, lean)
-        kiln.pop_matrix()
-        kiln.push_matrix()
-        kiln.translate(left * math.cos(a), -size - left * math.sin(a))
-        kiln.rotate(math.pi / 2 - a)
-        self.tree(right, depth - 1, lean)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(0, -size)
+            kiln.rotate(-a)
+            self.tree(left, depth - 1, lean)
+        with kiln.transform():
+            kiln.translate(left * math.cos(a), -size - left * math.sin(a))
+            kiln.rotate(math.pi / 2 - a)
+            self.tree(right, depth - 1, lean)
 
     def draw_rose(self):
         """r = cos(k t) for a fractional k: hundreds of self-crossings, filled NONZERO."""
@@ -290,16 +286,14 @@ class Supernova(kiln.App):
         kiln.enable_blend_mode(BlendMode.ADD)
         kiln.winding(PolyWindingMode.NONZERO)
         kiln.set_color(255, 90, 140, 110)
-        kiln.begin_shape()
-        kiln.vertices(pts)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertices(pts)
         kiln.no_fill()
         kiln.set_line_width(1)
         kiln.set_color(255, 220, 160, 160)
         kiln.winding(PolyWindingMode.ODD)
-        kiln.begin_shape()
-        kiln.vertices(pts)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            kiln.vertices(pts)
         self.counts["rose"] = self.rose_points
 
     def draw_hud(self):

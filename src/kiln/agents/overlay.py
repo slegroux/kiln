@@ -14,13 +14,11 @@ from kiln.graphics import (
     fill,
     lines,
     no_fill,
-    pop_matrix,
-    pop_style,
-    push_matrix,
-    push_style,
     rect,
     set_color,
     set_line_width,
+    style,
+    transform,
     translate,
 )
 from kiln.gui import theme
@@ -101,77 +99,73 @@ def draw(tree, x: float, y: float) -> None:
     width = first + COLUMN * 3 + PAD - 8
     height = HEADER + ROW * len(nodes) + PAD - 4
 
-    push_style()
-    push_matrix()
-    translate(x, y)
-    enable_alpha_blending()
+    with style(), transform():
+        translate(x, y)
+        enable_alpha_blending()
 
-    # Pass 1: every shape (one segment).
-    fill()
-    for grow, drop, alpha in theme.SHADOW:
-        set_color(0, 0, 0, alpha)
-        draw_rect_rounded(-grow, -grow + drop, width + 2 * grow, height + 2 * grow, 10 + grow)
-    set_color(theme.PANEL_FILL)
-    draw_rect_rounded(0, 0, width, height, 10)
-    no_fill()
-    set_line_width(1)
-    set_color(theme.HAIRLINE)
-    draw_rect_rounded(0.5, 0.5, width - 1, height - 1, 9.5)
-    fill()
-    set_color(theme.DIVIDER)
-    rect(PAD, HEADER - 5, width - 2 * PAD, 1)
-
-    # The elbows. `reach[d]` is where the vertical line of the children of depth d begins.
-    starts, ends = [], []
-    reach: dict[int, float] = {}
-    for i, (depth, _) in enumerate(nodes):
-        cy = HEADER + ROW * i + ROW / 2
-        if depth:
-            ex = PAD + INDENT * (depth - 1) + ELBOW
-            starts += [(ex, reach[depth - 1]), (ex, cy)]
-            ends += [(ex, cy), (ex + 8, cy)]
-        reach[depth] = cy + 7
-        if depth:
-            reach[depth - 1] = cy
-    if starts:
+        # Pass 1: every shape (one segment).
+        fill()
+        for grow, drop, alpha in theme.SHADOW:
+            set_color(0, 0, 0, alpha)
+            draw_rect_rounded(-grow, -grow + drop, width + 2 * grow, height + 2 * grow, 10 + grow)
+        set_color(theme.PANEL_FILL)
+        draw_rect_rounded(0, 0, width, height, 10)
+        no_fill()
         set_line_width(1)
-        set_color(255, 255, 255, 46)
-        lines(starts, ends)
+        set_color(theme.HAIRLINE)
+        draw_rect_rounded(0.5, 0.5, width - 1, height - 1, 9.5)
+        fill()
+        set_color(theme.DIVIDER)
+        rect(PAD, HEADER - 5, width - 2 * PAD, 1)
 
-    # The bars: a well, then the SUCCESS, RUNNING and FAILURE shares of the agents reached.
-    for i in range(len(nodes)):
-        cy = HEADER + ROW * i + ROW / 2
-        top = cy - BAR[1] / 2
-        set_color(255, 255, 255, 22)
-        rect(bar_x, top, BAR[0], BAR[1])
-        row = counts[i]
-        total = int(row.sum())
-        if total:
-            at = bar_x
-            for status, ink in zip(COLUMNS, INK, strict=True):
-                w = BAR[0] * int(row[status]) / total
-                if w > 0:
-                    set_color(*ink, 235)
-                    rect(at, top, w, BAR[1])
-                    at += w
+        # The elbows. `reach[d]` is where the vertical line of the children of depth d begins.
+        starts, ends = [], []
+        reach: dict[int, float] = {}
+        for i, (depth, _) in enumerate(nodes):
+            cy = HEADER + ROW * i + ROW / 2
+            if depth:
+                ex = PAD + INDENT * (depth - 1) + ELBOW
+                starts += [(ex, reach[depth - 1]), (ex, cy)]
+                ends += [(ex, cy), (ex + 8, cy)]
+            reach[depth] = cy + 7
+            if depth:
+                reach[depth - 1] = cy
+        if starts:
+            set_line_width(1)
+            set_color(255, 255, 255, 46)
+            lines(starts, ends)
 
-    # Pass 2: every piece of text (one segment).
-    set_color(255, 255, 255, 120)
-    type_.draw(type_.title, "BEHAVIOUR TREE", PAD, HEADER / 2 - 3)
-    for c, (head, ink) in enumerate(zip(HEADS, INK, strict=True)):
-        set_color(*ink, 200)
-        right = first + COLUMN * (c + 1) - 8
-        type_.draw(type_.head, head, right - type_.head.text_width(head), HEADER / 2 - 3)
-    for i, text in enumerate(shown):
-        cy = HEADER + ROW * i + ROW / 2
-        set_color(255, 255, 255, 235 if is_leaf[i] == 0 else 245)
-        type_.draw(names[i], text, cx[i], cy)
-        for c, (status, ink) in enumerate(zip(COLUMNS, INK, strict=True)):
-            n = int(counts[i, status])
-            text = _count(n)
-            set_color(*ink, 235 if n else 90)
+        # The bars: a well, then the SUCCESS, RUNNING and FAILURE shares of the agents reached.
+        for i in range(len(nodes)):
+            cy = HEADER + ROW * i + ROW / 2
+            top = cy - BAR[1] / 2
+            set_color(255, 255, 255, 22)
+            rect(bar_x, top, BAR[0], BAR[1])
+            row = counts[i]
+            total = int(row.sum())
+            if total:
+                at = bar_x
+                for status, ink in zip(COLUMNS, INK, strict=True):
+                    w = BAR[0] * int(row[status]) / total
+                    if w > 0:
+                        set_color(*ink, 235)
+                        rect(at, top, w, BAR[1])
+                        at += w
+
+        # Pass 2: every piece of text (one segment).
+        set_color(255, 255, 255, 120)
+        type_.draw(type_.title, "BEHAVIOUR TREE", PAD, HEADER / 2 - 3)
+        for c, (head, ink) in enumerate(zip(HEADS, INK, strict=True)):
+            set_color(*ink, 200)
             right = first + COLUMN * (c + 1) - 8
-            type_.draw(type_.count, text, right - type_.count.text_width(text), cy)
-
-    pop_matrix()
-    pop_style()
+            type_.draw(type_.head, head, right - type_.head.text_width(head), HEADER / 2 - 3)
+        for i, text in enumerate(shown):
+            cy = HEADER + ROW * i + ROW / 2
+            set_color(255, 255, 255, 235 if is_leaf[i] == 0 else 245)
+            type_.draw(names[i], text, cx[i], cy)
+            for c, (status, ink) in enumerate(zip(COLUMNS, INK, strict=True)):
+                n = int(counts[i, status])
+                text = _count(n)
+                set_color(*ink, 235 if n else 90)
+                right = first + COLUMN * (c + 1) - 8
+                type_.draw(type_.count, text, right - type_.count.text_width(text), cy)

@@ -78,10 +78,10 @@ class PolyWindingMode(IntEnum):
 class Style:
     """The current drawing style. Equivalent to ofStyle.
 
-    ``current_style`` returns a copy and ``set_style`` applies one, so a style can
+    ``current_style`` returns a copy and ``style`` applies one, so a style can
     be kept, compared and restored. A style is plain data: edit a copy's
-    fields, then ``set_style`` it. ``push_style`` and ``pop_style`` save and
-    restore every field (through ``copy``).
+    fields, then pass it to ``style``. ``with style():`` saves and restores
+    every field (through ``copy``).
 
     Attributes:
         color: Draw colour as four numbers in 0-255 (r, g, b, a), like
@@ -111,11 +111,11 @@ class Style:
     curve_resolution: int = 20
     stroke_color: tuple[float, float, float, float] | None = None
     # ``color`` as four floats in [0, 1], the form the draw records hold, kept
-    # by set_color and set_style so the hot path never converts from 0-255.
+    # by set_color and style() so the hot path never converts from 0-255.
     _rgba: tuple[float, float, float, float] = field(
         default=(1.0, 1.0, 1.0, 1.0), init=False, repr=False, compare=False
     )
-    # ``stroke_color`` the same way, or None, kept by set_stroke_color and set_style.
+    # ``stroke_color`` the same way, or None, kept by set_stroke_color and style().
     _stroke_rgba: tuple[float, float, float, float] | None = field(
         default=None, init=False, repr=False, compare=False
     )
@@ -124,7 +124,7 @@ class Style:
         """Returns an independent copy with every field. Kiln-specific, no oF equivalent.
 
         (oF copies an ofStyle by value.) Built field by field because
-        push_style calls it on the hot path (dataclasses.replace is ~5x
+        style() calls it on the hot path (dataclasses.replace is ~5x
         slower). A new field must be added here; tests/test_transform_render.py
         checks that every field is copied.
 

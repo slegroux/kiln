@@ -582,10 +582,9 @@ def test_100_draws_a_frame_of_a_static_vbo_upload_nothing_and_stay_flat(buffer_w
     def draw(app):
         t = time.perf_counter()
         for i in range(100):
-            kiln.push_matrix()
-            kiln.translate(i * 0.1, 0)
-            app.vbo.draw()
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.translate(i * 0.1, 0)
+                app.vbo.draw()
         cost.append(time.perf_counter() - t)
         uploads.append((app.vbo.uploads, app.vbo.uploaded_bytes))
         real_writes.append(len(vbo_writes(buffer_writes, app.vbo)))

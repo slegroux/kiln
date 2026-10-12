@@ -100,9 +100,9 @@ class Mesh:
         mesh.draw()
 
     Triangle modes are filled, with colours interpolated across each triangle
-    and uv sampling the texture bound with ``Texture.bind`` (or ``with
-    texture:``). Triangles are not anti-aliased (oF relies on MSAA). ``LINES``,
-    ``LINE_STRIP`` and ``LINE_LOOP`` are stroked ``set_line_width`` points wide
+    and uv sampling the texture bound with ``with texture:``. Triangles are
+    not anti-aliased (oF relies on MSAA). ``LINES``, ``LINE_STRIP`` and
+    ``LINE_LOOP`` are stroked ``set_line_width`` points wide
     whatever the transform, and ``POINTS`` are anti-aliased dots as wide as
     the line width. ``draw_wireframe`` strokes the triangle edges. Wireframes
     and line modes use the ``set_color`` colour, not the stroke colour.

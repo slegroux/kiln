@@ -1,5 +1,6 @@
-"""Fbo: allocation, begin/end and its target stack, readback, float formats, lifetime."""
+"""Fbo: allocation, `with fbo:` and its target stack, readback, float formats, lifetime."""
 
+import contextlib
 import gc
 import warnings
 
@@ -176,18 +177,17 @@ def test_drawing_into_an_fbo_in_setup_and_update_is_kept():
     assert tuple(pixels[8, 8]) == RED and tuple(pixels[8, 28]) == GREEN
 
 
-# --- begin / end -----------------------------------------------------------
+# --- with fbo: ---------------------------------------------------------------
 
 
-def test_begin_resets_the_matrix_and_end_restores_matrix_and_style():
+def test_with_fbo_resets_the_matrix_and_restores_matrix_and_style():
     def draw(app):
         kiln.translate(30, 30)
         kiln.set_color(0, 0, 255)
-        app.fbo.begin()
-        app.inside = kiln.current_matrix()
-        kiln.set_color(255, 0, 0)
-        kiln.rect(0, 0, 4, 4)  # at the Fbo's own origin
-        app.fbo.end()
+        with app.fbo:
+            app.inside = kiln.current_matrix()
+            kiln.set_color(255, 0, 0)
+            kiln.rect(0, 0, 4, 4)  # at the Fbo's own origin
         app.after = kiln.current_matrix()
         app.color = kiln.current_style().color
         app.read = app.fbo.read()
@@ -240,21 +240,21 @@ def test_nested_fbos_draw_into_the_innermost_and_end_back_out():
     assert tuple(app.pb[4, 4]) == GREEN and not app.pb[12, 4].any()
 
 
-def test_end_must_match_the_last_begin():
+def test_an_exit_stack_must_end_fbos_inside_out():
+    # ``with`` can't get this wrong; an ExitStack (a scope spanning methods) can.
     def setup(app):
         app.a = kiln.Fbo(8, 8)
         app.b = kiln.Fbo(8, 8)
 
     def draw(app):
-        with pytest.raises(RuntimeError, match="without a matching begin"):
-            app.a.end()
-        app.a.begin()
-        app.b.begin()
-        with pytest.raises(RuntimeError, match=r"^Fbo\.end\(\) must end the Fbo begun last") as out:
-            app.a.end()
-        assert "without a matching begin" not in str(out.value)
-        app.b.end()
-        app.a.end()
+        with pytest.raises(RuntimeError, match="not being drawn into"):
+            app.a.__exit__(None, None, None)
+        outer = contextlib.ExitStack()
+        outer.enter_context(app.a)
+        with app.b:
+            with pytest.raises(RuntimeError, match=r"^with fbo: the Fbos must end in the reverse"):
+                outer.close()
+        app.a.__exit__(None, None, None)  # the failed close used up its callback
 
     render(draw, setup)
 
@@ -262,26 +262,16 @@ def test_end_must_match_the_last_begin():
 def test_an_fbo_left_begun_warns_at_frame_end_and_the_next_frame_draws_to_the_window():
     def draw(app):
         if kiln.clock.frame == 0:
-            app.fbo.begin()
+            app.stack = contextlib.ExitStack()
+            app.stack.enter_context(app.fbo)  # never closed
         else:
             app.target = _state.renderer.current_target
             kiln.set_color(255)
             kiln.rect(0, 0, 8, 8)
 
-    with pytest.warns(RuntimeWarning, match="1 unended Fbo.begin"):
+    with pytest.warns(RuntimeWarning, match="inside 1 `with fbo:` scopes"):
         pixels, app = render(draw, make_fbo(8, 8), frames=2)
     assert app.target is None and pixels[4, 4, 0] >= 250
-
-
-def test_unpopped_push_matrix_inside_an_fbo_warns_at_end():
-    def draw(app):
-        with app.fbo:
-            kiln.push_matrix()
-        app.stack = list(_state.renderer.matrix_stack)
-
-    with pytest.warns(RuntimeWarning, match="push_matrix calls made inside the Fbo"):
-        _, app = render(draw, make_fbo(8, 8))
-    assert app.stack == []
 
 
 def test_drawing_an_fbo_into_itself_raises():
@@ -466,8 +456,8 @@ def test_release_frees_the_fbo_and_keeps_draws_made_before_it():
         app.after = (app.fbo.width, app.fbo.height, app.fbo.allocated)
         with pytest.warns(RuntimeWarning, match="not allocated"):
             app.fbo.draw(0, 0)
-        with pytest.raises(RuntimeError, match="not allocated"):
-            app.fbo.begin()
+        with pytest.raises(RuntimeError, match="not allocated"), app.fbo:
+            pass
         app.fbo.allocate(4, 4)
         app.again = app.fbo.texture.width
 
@@ -486,14 +476,16 @@ def test_an_unallocated_fbo_warns_naming_the_fbo_draws_nothing_and_reads_empty()
         with pytest.warns(RuntimeWarning, match=r"^Fbo\.read\(\): the Fbo is not"):
             app.read = fbo.read()
         texture = fbo.texture
-        for call in (lambda: texture.draw(0, 0, 8, 8), texture.bind, texture.read):
+        for call in (lambda: texture.draw(0, 0, 8, 8), texture.__enter__, texture.read):
             with warnings.catch_warnings(record=True) as caught:
                 warnings.simplefilter("always")
                 call()
-            assert len(caught) == 1 and str(caught[0].message).startswith("Fbo."), caught
-            assert "Texture" not in str(caught[0].message)
-        with pytest.raises(RuntimeError, match=r"Fbo\.begin\(\): the Fbo is not allocated"):
-            fbo.begin()  # nothing to draw into
+            message = str(caught[0].message)
+            assert len(caught) == 1 and message.startswith(("Fbo.", "with fbo.")), caught
+            assert "Texture" not in message
+        texture.__exit__(None, None, None)
+        with pytest.raises(RuntimeError, match=r"^with fbo: the Fbo is not allocated"), fbo:
+            pass  # nothing to draw into
 
     pixels, app = render(draw, size=(8, 8))
     assert app.read.shape == (0, 0, 4) and app.read.dtype == np.uint8
@@ -516,8 +508,8 @@ def test_fbos_need_a_running_app_and_a_valid_size():
         kiln.Fbo(4, 4)
     fbo = kiln.Fbo()
     assert fbo.width == 0 and not fbo.allocated
-    with pytest.raises(RuntimeError, match="running App"):
-        fbo.begin()
+    with pytest.raises(RuntimeError, match="running App"), fbo:
+        pass
 
     def draw(app):
         with pytest.raises(ValueError, match="1x1"):
@@ -539,10 +531,9 @@ def test_500_frames_of_begin_end_build_nothing_after_the_first():
             kiln.clear(0, 0, 0, 255)
             kiln.set_color(255)
             kiln.circle(16, 16, 8)
-            kiln.begin_shape()
-            for p in [(0, 0), (8, 0), (4, 8)]:
-                kiln.vertex(*p)
-            kiln.end_shape(True)
+            with kiln.shape(close=True):
+                for p in [(0, 0), (8, 0), (4, 8)]:
+                    kiln.vertex(*p)
             app.image.draw(20, 20)
         kiln.set_color(255)
         app.fbo.draw(0, 0)
@@ -885,10 +876,11 @@ def test_an_fbo_left_begun_is_ended_before_the_next_update_and_events():
         if kiln.clock.frame == 0:
             kiln.set_color(0, 255, 0)
             kiln.translate(3, 3)
-            app.fbo.begin()  # never ended
+            app.stack = contextlib.ExitStack()
+            app.stack.enter_context(app.fbo)  # never closed
             kiln.set_color(255, 0, 0)
 
-    with pytest.warns(RuntimeWarning, match="1 unended Fbo.begin"):
+    with pytest.warns(RuntimeWarning, match="inside 1 `with fbo:` scopes"):
         _, app = render(draw, make_fbo(8, 8), update=update, frames=2)
     assert app.target is None
     assert app.matrix[4:] == (3, 3) and tuple(app.color[:3]) == (0, 255, 0)
@@ -901,7 +893,7 @@ def test_with_block_raising_unwinds_inner_begins_and_keeps_the_original_exceptio
     def draw(app):
         try:
             with app.a:
-                app.b.begin()
+                contextlib.ExitStack().enter_context(app.b)  # entered, never closed
                 raise KeyError("user error")
         except KeyError as error:
             app.error = error

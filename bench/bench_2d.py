@@ -122,10 +122,9 @@ def polygons_loop(n):
         def draw():
             kiln.set_color(120, 255, 140)
             for cx, cy in centres:
-                kiln.begin_shape()
-                for dx, dy in offsets:
-                    kiln.vertex(cx + dx, cy + dy)
-                kiln.end_shape(True)
+                with kiln.shape(close=True):
+                    for dx, dy in offsets:
+                        kiln.vertex(cx + dx, cy + dy)
 
         return draw
 
@@ -192,11 +191,10 @@ def segments(n):
                     kiln.circle(x, y, 6)
                 else:
                     kiln.set_color(80, 200, 255)
-                    kiln.begin_shape()
-                    kiln.vertex(x - 6, y - 6)
-                    kiln.vertex(x + 6, y - 6)
-                    kiln.vertex(x, y + 6)
-                    kiln.end_shape(True)
+                    with kiln.shape(close=True):
+                        kiln.vertex(x - 6, y - 6)
+                        kiln.vertex(x + 6, y - 6)
+                        kiln.vertex(x, y + 6)
 
         return draw
 
@@ -452,7 +450,7 @@ SCENARIOS = [
     Scenario("10k circle", circles_loop(10_000), gate=True),
     Scenario("10k circle + stroke", stroked_circles_loop(10_000), relative_to="10k circle"),
     Scenario("10k rect", rectangles_loop(10_000)),
-    Scenario("1k begin_shape polygons (5 vertices)", polygons_loop(1_000)),
+    Scenario("1k shape() polygons (5 vertices)", polygons_loop(1_000)),
     Scenario("2k bitmap glyphs", glyphs(2_000)),
     Scenario("10k circles (bulk)", circles_bulk(10_000)),
     Scenario("100k circles (bulk)", circles_bulk(100_000)),

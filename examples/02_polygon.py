@@ -50,18 +50,16 @@ class PolygonExample(kiln.App):
 
         # (a) a star with the default odd winding rule
         kiln.winding(kiln.PolyWindingMode.ODD)
-        kiln.begin_shape()
-        for x, y in [(200, 135), (15, 135), (165, 25), (105, 200), (50, 25)]:
-            kiln.vertex(x, y)
-        kiln.end_shape()
+        with kiln.shape():
+            for x, y in [(200, 135), (15, 135), (165, 25), (105, 200), (50, 25)]:
+                kiln.vertex(x, y)
 
         # (b) the same star with the nonzero winding rule
         kiln.set_hex_color(0xB5DE10)
         kiln.winding(kiln.PolyWindingMode.NONZERO)
-        kiln.begin_shape()
-        for x, y in [(400, 135), (215, 135), (365, 25), (305, 200), (250, 25)]:
-            kiln.vertex(x, y)
-        kiln.end_shape()
+        with kiln.shape():
+            for x, y in [(400, 135), (215, 135), (365, 25), (305, 200), (250, 25)]:
+                kiln.vertex(x, y)
 
         # (c) a star built from the mouse position
         x_pct = kiln.mouse.x / kiln.window.width
@@ -75,61 +73,57 @@ class PolygonExample(kiln.App):
         angle = 0.0
 
         kiln.set_hex_color(0xA16BCA)
-        kiln.begin_shape()
-        for i in range(n_star_pts):
-            r = inner_radius if i % 2 == 0 else outer_radius
-            kiln.vertex(origin_x + r * math.cos(angle), origin_y + r * math.sin(angle))
-            angle += angle_change
-        kiln.end_shape()
+        with kiln.shape():
+            for i in range(n_star_pts):
+                r = inner_radius if i % 2 == 0 else outer_radius
+                kiln.vertex(origin_x + r * math.cos(angle), origin_y + r * math.sin(angle))
+                angle += angle_change
 
         # (d) a polygon of random points: lots of self-intersection
         kiln.set_hex_color(0x0CB0B6)
         kiln.winding(kiln.PolyWindingMode.ODD)
-        kiln.begin_shape()
-        for _ in range(10):
-            kiln.vertex(kiln.random(650, 850), kiln.random(20, 200))
-        kiln.end_shape()
+        with kiln.shape():
+            for _ in range(10):
+                kiln.vertex(kiln.random(650, 850), kiln.random(20, 200))
 
         # (e) a spiral that breathes with time
-        kiln.push_matrix()
-        kiln.translate(100, 300)
-        kiln.set_hex_color(0xFF2220)
-        kiln.fill()
-        kiln.winding(kiln.PolyWindingMode.ODD)
-        kiln.begin_shape()
-        angle_step = math.tau / (100.0 + math.sin(kiln.clock.time / 5.0) * 60)
-        radius = 0.0
-        for i in range(200):
-            kiln.vertex(radius * math.cos(i * angle_step), radius * math.sin(i * angle_step))
-            radius += 0.5
-        kiln.end_shape(True)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(100, 300)
+            kiln.set_hex_color(0xFF2220)
+            kiln.fill()
+            kiln.winding(kiln.PolyWindingMode.ODD)
+            with kiln.shape(close=True):
+                angle_step = math.tau / (100.0 + math.sin(kiln.clock.time / 5.0) * 60)
+                radius = 0.0
+                for i in range(200):
+                    kiln.vertex(
+                        radius * math.cos(i * angle_step), radius * math.sin(i * angle_step)
+                    )
+                    radius += 0.5
 
         # (f) a Catmull-Rom curve through the handles. The first and last
         # points are repeated so the curve passes through them.
         kiln.set_hex_color(0x2BDBE6)
-        kiln.begin_shape()
-        last = len(self.handles) - 1
-        for i, h in enumerate(self.handles):
-            if i == 0:
-                kiln.curve_vertex(h.x, h.y)
-                kiln.curve_vertex(h.x, h.y)
-            elif i == last:
-                kiln.curve_vertex(h.x, h.y)
-                kiln.curve_vertex(self.handles[0].x, self.handles[0].y)
-                kiln.curve_vertex(self.handles[0].x, self.handles[0].y)
-            else:
-                kiln.curve_vertex(h.x, h.y)
-        kiln.end_shape()
+        with kiln.shape():
+            last = len(self.handles) - 1
+            for i, h in enumerate(self.handles):
+                if i == 0:
+                    kiln.curve_vertex(h.x, h.y)
+                    kiln.curve_vertex(h.x, h.y)
+                elif i == last:
+                    kiln.curve_vertex(h.x, h.y)
+                    kiln.curve_vertex(self.handles[0].x, self.handles[0].y)
+                    kiln.curve_vertex(self.handles[0].x, self.handles[0].y)
+                else:
+                    kiln.curve_vertex(h.x, h.y)
 
         # A faint outline of the same polygon, and the handles.
         kiln.enable_alpha_blending()
         kiln.no_fill()
         kiln.set_color(0, 0, 0, 40)
-        kiln.begin_shape()
-        for h in self.handles:
-            kiln.vertex(h.x, h.y)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            for h in self.handles:
+                kiln.vertex(h.x, h.y)
 
         kiln.set_color(0, 0, 0, 80)
         for h in self.handles:
@@ -146,10 +140,9 @@ class PolygonExample(kiln.App):
 
         kiln.fill()
         kiln.set_hex_color(0xFF9933)
-        kiln.begin_shape()
-        kiln.vertex(x0, y0)
-        kiln.bezier_vertex(x1, y1, x2, y2, x3, y3)
-        kiln.end_shape()
+        with kiln.shape():
+            kiln.vertex(x0, y0)
+            kiln.bezier_vertex(x1, y1, x2, y2, x3, y3)
 
         kiln.enable_alpha_blending()
         kiln.set_color(0, 0, 0, 40)
@@ -162,33 +155,30 @@ class PolygonExample(kiln.App):
         kiln.set_hex_color(0xD3FFD3)
         kiln.rect(80, 480, 140, 70)
         kiln.set_hex_color(0xFF00FF)
-        kiln.begin_shape()
-        for x, y in [(100, 500), (180, 550), (100, 600)]:
-            kiln.vertex(x, y)
-        kiln.next_contour(True)
-        for x, y in [(120, 520), (160, 550), (120, 580)]:
-            kiln.vertex(x, y)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            for x, y in [(100, 500), (180, 550), (100, 600)]:
+                kiln.vertex(x, y)
+            kiln.next_contour(True)
+            for x, y in [(120, 520), (160, 550), (120, 580)]:
+                kiln.vertex(x, y)
 
         # (i) winding rules combine contours, a little like CSG
         kiln.no_fill()
-        kiln.push_matrix()
-        for mode in (
-            kiln.PolyWindingMode.ODD,
-            kiln.PolyWindingMode.NONZERO,
-            kiln.PolyWindingMode.ABS_GEQ_TWO,
-        ):
-            kiln.winding(mode)
-            kiln.begin_shape()
-            for x, y in [(300, 500), (380, 550), (300, 600)]:
-                kiln.vertex(x, y)
-            kiln.next_contour(True)
-            for i in range(20):
-                a = i / 19.0 * math.tau
-                kiln.vertex(340 + 30 * math.cos(a), 550 + 30 * math.sin(a))
-            kiln.end_shape(True)
-            kiln.translate(100, 0)
-        kiln.pop_matrix()
+        with kiln.transform():
+            for mode in (
+                kiln.PolyWindingMode.ODD,
+                kiln.PolyWindingMode.NONZERO,
+                kiln.PolyWindingMode.ABS_GEQ_TWO,
+            ):
+                kiln.winding(mode)
+                with kiln.shape(close=True):
+                    for x, y in [(300, 500), (380, 550), (300, 600)]:
+                        kiln.vertex(x, y)
+                    kiln.next_contour(True)
+                    for i in range(20):
+                        a = i / 19.0 * math.tau
+                        kiln.vertex(340 + 30 * math.cos(a), 550 + 30 * math.sin(a))
+                kiln.translate(100, 0)
 
         kiln.set_hex_color(0x000000)
         labels = [

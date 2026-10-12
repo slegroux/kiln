@@ -59,6 +59,19 @@ Kinds of applied rows:
   (``keys = []`` beside ``from kiln import get_key_pressed``), which stops the file being
   written. ``self.mouse_x`` in a class whose base comes from another file is a note.
 
+- ``scope`` (slice 2b-3): a scope's paired calls in one block become a ``with`` block over the
+  statements between them: ``push_matrix``/``pop_matrix`` -> ``with transform():``,
+  ``push_style``/``pop_style`` -> ``with style():``, ``begin_shape``/``end_shape(close)`` ->
+  ``with shape(close=close):``, ``fbo.begin``/``.end`` and ``shader.begin``/``.end`` -> ``with
+  fbo:``, ``texture.bind``/``.unbind`` and ``image.bind``/``.unbind`` -> ``with texture:``.
+  Pairs nest, and a pair right inside another shares its ``with``. Inside the block, a closing
+  call right before a ``return`` or ``raise`` (or the ``continue``/``break`` of a loop around the
+  block) goes, and an ``if``/``else`` whose every branch ends with the closing call ends the
+  block. ``set_style(s)`` -> ``style(s)``. Imports and ``__all__`` follow. Reported as hand
+  fixes: a scope call with no partner in its block (a conditional scope, crossed scopes, a
+  scope spanning methods, which takes ``contextlib.ExitStack``), a closing call in a
+  ``finally``, a nested closing call no jump follows, and a scope call inside a longer line.
+
 What it reports instead of rewriting (each one exits 1, and the file is still written unless
 it says otherwise):
 
@@ -151,6 +164,7 @@ NAMES = {
     "set_poly_mode": "winding",
     "set_curve_resolution": "curve_resolution",
     "get_style": "current_style",
+    "set_style": "style",
     # math/random
     "next_pow2": "next_power_of_two",
     "seed_random": "random_seed",
@@ -319,10 +333,32 @@ LIVE_PROSE = re.compile(
     + r")\b(\(([^()]*)\))?"
 )
 
+# scopes (slice 2b-3): paired calls become ``with`` blocks
+# module functions: old name -> (kind, opens); a kind's ``with`` item is its new function
+SCOPE_FUNCS = {
+    "push_matrix": ("transform", True),
+    "pop_matrix": ("transform", False),
+    "push_style": ("style", True),
+    "pop_style": ("style", False),
+    "begin_shape": ("shape", True),
+    "end_shape": ("shape", False),
+}
+# methods (zero arguments, as statements): old name -> (kind, opens); ``with receiver:``
+SCOPE_METHODS = {"begin": ("begin", True), "end": ("begin", False)}
+SCOPE_METHODS |= {"bind": ("bind", True), "unbind": ("bind", False)}
+SCOPE_NEW = {kind for kind, _ in SCOPE_FUNCS.values()}
+SCOPE_ROWS = {  # spec key -> the name the docs map reads it as, until item 4
+    **{k: v[0] for k, v in SCOPE_FUNCS.items()},
+    **{f"{cls}.{meth}": cls for cls in ("Fbo", "Shader") for meth in ("begin", "end")},
+    **{f"{cls}.{meth}": cls for cls in ("Image", "Texture") for meth in ("bind", "unbind")},
+}
+JUMPS = (cst.Return, cst.Raise)
+LOOP_JUMPS = (cst.Continue, cst.Break)
+NOT_INTO = (cst.FunctionDef, cst.ClassDef, cst.Lambda)
+
 # --- the rows deferred to later slices -----------------------------------------------------
 
 LIVE = "2b-2 live objects (window, mouse, keys, clock, master/mic)"
-WITH = "2b-3 context managers"
 COLOUR = "2b-4 colour model (fill/stroke/tint, text)"
 MODES = "2b-5 blend(), StrEnum modes, run() keywords"
 LATER = "unassigned: the call shape changes (signature, merge or property pair)"
@@ -342,8 +378,6 @@ DEFERRED_PREFIX = [  # (key regex, slice), first match wins
     ),
     (r"^(get_level|get_spectrum|get_waveform|get_sound_volume|set_sound_volume)$", LIVE),
     (r"^\(frame", LIVE),
-    (r"^(push_|pop_|begin_shape|end_shape|set_style)", WITH),
-    (r"^(Image|Texture)\.(bind|unbind)$|^(Fbo|Shader)\.(begin|end)$", WITH),
     (
         r"^(Color\.|Style\.|set_color|set_hex_color|fill|no_fill|set_stroke_color|no_stroke"
         r"|set_line_width|draw_bitmap_string|TrueTypeFont\.draw_string)",
@@ -376,6 +410,8 @@ def rules() -> list[Rule]:
         out.append(Rule(f"App.{old}", "live", old, new, "App"))
     for key in HAND:
         out.append(Rule(key, "hand", key, ""))
+    for key, new in SCOPE_ROWS.items():
+        out.append(Rule(key, "scope", key.split(".")[-1], new))
     return out
 
 
@@ -1112,6 +1148,7 @@ class Collisions(cst.CSTVisitor):
     def __init__(self, binds: Bindings | None = None):
         super().__init__()
         self.names = {r.old: r.new for r in rules() if r.kind == "name"} | DEGREES
+        self.names |= {old: kind for old, (kind, _) in SCOPE_FUNCS.items()}
         for local, full in (binds or Bindings()).names.items():
             if local in LIVE_ALL and full.rpartition(".")[0] in HOMES[_obj(local)]:
                 self.names[local] = _obj(local)  # ``from kiln import get_key_pressed``
@@ -1178,6 +1215,430 @@ class Duplicates(cst.CSTVisitor):
         self._block(node.body)
 
 
+# --- scopes: paired calls become ``with`` blocks (slice 2b-3) ------------------------------
+
+
+def _scope_call(stmt: cst.CSTNode) -> tuple[tuple[str, str], bool, cst.Call] | None:
+    """((kind, receiver), opens, call) when ``stmt`` is a scope's opening or closing call."""
+    if not isinstance(stmt, cst.SimpleStatementLine) or len(stmt.body) != 1:
+        return None
+    if not m.matches(stmt.body[0], m.Expr(m.Call())):
+        return None
+    call = stmt.body[0].value
+    func = call.func
+    name = func.value if isinstance(func, cst.Name) else _call_name(func)
+    if name in SCOPE_FUNCS:
+        kind, opens = SCOPE_FUNCS[name]
+        if opens and call.args:
+            return None
+        return (kind, ""), opens, call
+    if isinstance(func, cst.Attribute) and name in SCOPE_METHODS and not call.args:
+        kind, opens = SCOPE_METHODS[name]
+        return (kind, _source(func.value)), opens, call
+    return None
+
+
+def _blocks(node: cst.CSTNode):
+    """The statement blocks directly inside a compound statement, with whether each is a loop's."""
+    loop = isinstance(node, (cst.For, cst.While))
+    for child in node.children:
+        if isinstance(child, cst.IndentedBlock):
+            yield child, loop
+        elif isinstance(child, (cst.Else, cst.If, cst.ExceptHandler, cst.Finally)):
+            yield from _blocks(child)
+        elif isinstance(child, cst.BaseSuite):
+            continue  # a one-line suite: no scope call is rewritten there
+        elif isinstance(child, cst.CSTNode) and not isinstance(child, cst.BaseExpression):
+            if isinstance(child, (cst.ExceptStarHandler, cst.MatchCase)):
+                yield from _blocks(child)
+
+
+class Scopes(cst.CSTTransformer):
+    """Folds a scope's opening call, the statements after it and its closing call into ``with``.
+
+    ``push_matrix(); ...; pop_matrix()`` in one block becomes ``with transform(): ...``;
+    ``push_style``/``pop_style`` -> ``with style()``, ``begin_shape``/``end_shape(close)`` ->
+    ``with shape(close=close)``, ``fbo.begin``/``fbo.end`` and ``texture.bind``/``.unbind``
+    -> ``with fbo:``/``with texture:``. Pairs nest; one pair right inside another becomes one
+    ``with a, b:``. Inside the block, a closing call right before a ``return`` or ``raise``
+    (or a ``continue``/``break`` of a loop around the block) goes, since ``with`` closes the
+    scope on the way out; and an ``if``/``else`` whose every branch ends with the closing call
+    ends the block. Anything else stays as it is, for ``unfolded`` to report.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.plans: dict[int, dict[int, tuple[int, cst.Call | None]]] = {}
+        self.drop: set[int] = set()  # ids of closing statements the ``with`` replaces
+
+    # planning, top-down: a block's pairs, before its inner blocks are planned
+    def visit_Module(self, node):
+        self._plan(node)
+
+    def visit_IndentedBlock(self, node):
+        self._plan(node)
+
+    def _plan(self, block):
+        body = block.body
+        stack: list[tuple[int, tuple[str, str]]] = []
+        pairs: dict[int, tuple[int, cst.Call | None]] = {}
+        for idx, st in enumerate(body):
+            if id(st) in self.drop:
+                continue
+            sc = _scope_call(st)
+            if sc:
+                kind, opens, call = sc
+                if opens:
+                    stack.append((idx, kind))
+                elif stack and stack[-1][1] == kind:
+                    i, _ = stack.pop()
+                    if self._inner_closers(body[i + 1 : idx], kind):
+                        pairs[i] = (idx, call)
+                else:
+                    stack.clear()  # crossed or unbalanced: the rest is for a hand fix
+            elif stack and isinstance(st, cst.If):
+                ends = self._branch_ends(st, stack[-1][1])
+                if ends is not None:
+                    i, kind = stack.pop()
+                    if self._inner_closers([*body[i + 1 : idx], st], kind, ends):
+                        pairs[i] = (idx, None)
+                        self.drop.update(id(e) for e in ends)
+        if pairs:
+            self.plans[id(block)] = pairs
+
+    def _branch_ends(self, node: cst.If, kind) -> list[cst.CSTNode] | None:
+        """The closing calls that end every branch of an ``if``/``elif``/``else``, or None."""
+        ends, call_src = [], None
+        branch = node
+        while True:
+            body = branch.body
+            if not isinstance(body, cst.IndentedBlock) or not body.body:
+                return None
+            last = body.body[-1]
+            sc = _scope_call(last)
+            if not sc or sc[0] != kind or sc[1]:
+                return None
+            if call_src is not None and _source(sc[2]) != call_src:
+                return None  # ``end_shape(True)`` here and ``end_shape()`` there
+            call_src = _source(sc[2])
+            ends.append(last)
+            orelse = branch.orelse
+            if orelse is None:
+                return None
+            if isinstance(orelse, cst.Else):
+                body = orelse.body
+                if not isinstance(body, cst.IndentedBlock) or not body.body:
+                    return None
+                last = body.body[-1]
+                sc = _scope_call(last)
+                if not sc or sc[0] != kind or sc[1] or _source(sc[2]) != call_src:
+                    return None
+                ends.append(last)
+                return ends
+            branch = orelse
+
+    def _inner_closers(self, stmts, kind, ends=()) -> bool:
+        """Marks the closing calls nested in ``stmts`` that a jump follows; False if one is not."""
+        found: list[cst.CSTNode] = []
+        ok = True
+        skip = {id(e) for e in ends}
+
+        def walk(block_body, loops: int):
+            nonlocal ok
+            opened = 0  # the block's own scopes of this kind: their closing calls pair there
+            for n, st in enumerate(block_body):
+                sc = _scope_call(st)
+                if sc and sc[0] == kind and sc[1]:
+                    opened += 1
+                elif sc and sc[0] == kind and opened:
+                    opened -= 1
+                elif sc and sc[0] == kind and id(st) not in skip:
+                    after = block_body[n + 1] if n + 1 < len(block_body) else None
+                    jump = (
+                        after.body[0]
+                        if isinstance(after, cst.SimpleStatementLine) and after.body
+                        else None
+                    )
+                    if isinstance(jump, JUMPS) or (isinstance(jump, LOOP_JUMPS) and not loops):
+                        found.append(st)
+                    else:
+                        ok = False
+                if isinstance(st, cst.BaseCompoundStatement) and not isinstance(st, NOT_INTO):
+                    for blk, loop in _blocks(st):
+                        walk(blk.body, loops + loop)
+
+        for st in stmts:
+            if isinstance(st, cst.BaseCompoundStatement) and not isinstance(st, NOT_INTO):
+                for blk, loop in _blocks(st):
+                    walk(blk.body, loop)
+        if ok:
+            self.drop.update(id(f) for f in found)
+        return ok
+
+    # rewriting, bottom-up
+    def leave_Module(self, original, updated):
+        return updated.with_changes(body=self._fold(original, updated))
+
+    def leave_IndentedBlock(self, original, updated):
+        body = self._fold(original, updated)
+        if not body:
+            body = [cst.SimpleStatementLine([cst.Pass()])]
+        return updated.with_changes(body=body)
+
+    def _fold(self, original, updated):
+        pairs = self.plans.get(id(original), {})
+        orig, upd = original.body, updated.body
+        drop = self.drop
+
+        def item(k: int, closer: cst.Call | None) -> cst.WithItem:
+            call = upd[k].body[0].value
+            func = call.func
+            name = func.value if isinstance(func, cst.Name) else func.attr.value
+            if name in SCOPE_FUNCS:
+                new = SCOPE_FUNCS[name][0]
+                func = (
+                    cst.Name(new)
+                    if isinstance(func, cst.Name)
+                    else func.with_changes(attr=cst.Name(new))
+                )
+                args = []
+                if new == "shape" and closer is not None and closer.args:
+                    first = closer.args[0]
+                    if first.keyword is None:
+                        first = first.with_changes(
+                            keyword=cst.Name("close"),
+                            equal=cst.AssignEqual(
+                                cst.SimpleWhitespace(""), cst.SimpleWhitespace("")
+                            ),
+                        )
+                    args = [first.with_changes(comma=cst.MaybeSentinel.DEFAULT)]
+                return cst.WithItem(cst.Call(func, args))
+            return cst.WithItem(func.value)
+
+        def comments(lines) -> list[cst.EmptyLine]:
+            return [ln for ln in lines if ln.comment is not None]
+
+        def build(lo: int, hi: int) -> list[cst.BaseStatement]:
+            out, k = [], lo
+            while k < hi:
+                if id(orig[k]) in drop:
+                    k += 1
+                    continue
+                if k not in pairs:
+                    out.append(upd[k])
+                    k += 1
+                    continue
+                end, closer = pairs[k]
+                items = [item(k, closer)]
+                footer = []
+                head = upd[k]
+                a, b = k + 1, (end if closer is not None else end + 1)
+                if closer is not None:
+                    footer += comments(upd[end].leading_lines)
+                # one pair right inside another: ``with a, b:``
+                while (
+                    closer is not None
+                    and a in pairs
+                    and pairs[a][1] is not None
+                    and pairs[a][0] == b - 1
+                    and not comments(upd[a].leading_lines)
+                    and not upd[a].trailing_whitespace.comment
+                ):
+                    inner_end, inner_closer = pairs[a]
+                    items.append(item(a, inner_closer))
+                    footer = comments(upd[inner_end].leading_lines) + footer
+                    a, b = a + 1, b - 1
+                items = [
+                    it.with_changes(comma=cst.Comma(whitespace_after=cst.SimpleWhitespace(" ")))
+                    if n < len(items) - 1
+                    else it
+                    for n, it in enumerate(items)
+                ]
+                inner = build(a, b) or [cst.SimpleStatementLine([cst.Pass()])]
+                out.append(
+                    cst.With(
+                        items=items,
+                        body=cst.IndentedBlock(
+                            body=inner,
+                            header=head.trailing_whitespace,
+                            footer=[ln.with_changes(indent=True) for ln in footer],
+                        ),
+                        leading_lines=head.leading_lines,
+                    )
+                )
+                k = end + 1
+            return out
+
+        if not pairs and not any(id(st) in drop for st in orig):
+            return upd
+        return build(0, len(orig))
+
+
+class ScopeImports(cst.CSTTransformer):
+    """After the folds: imports of the old scope functions become the new ones, and ``__all__``.
+
+    An old name still used (a scope left for a hand fix) keeps its import.
+    """
+
+    def __init__(self, used: set[str]):
+        super().__init__()
+        self.used = used
+
+    def leave_ImportFrom(self, original, updated):
+        if isinstance(updated.names, cst.ImportStar):
+            return updated
+        aliases, have = [], {_dotted(a.name) for a in updated.names}
+        changed = False
+        for a in updated.names:
+            name = _dotted(a.name)
+            if name in SCOPE_FUNCS and not a.asname and name not in self.used:
+                changed = True
+                new = SCOPE_FUNCS[name][0]
+                if new in self.used and new not in have:
+                    have.add(new)
+                    aliases.append(a.with_changes(name=cst.Name(new)))
+                continue
+            aliases.append(a)
+        if not changed:
+            return updated
+        if not aliases:
+            return cst.RemoveFromParent()
+        if updated.rpar is None:
+            aliases[-1] = aliases[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
+        return updated.with_changes(names=aliases)
+
+    def leave_Assign(self, original, updated):
+        if not _is_all(original) or not isinstance(updated.value, (cst.List, cst.Tuple)):
+            return updated
+        elements, seen = [], set()
+        for el in updated.value.elements:
+            if isinstance(el.value, cst.SimpleString):
+                value = el.value.evaluated_value
+                if value in SCOPE_FUNCS:
+                    value = SCOPE_FUNCS[value][0]
+                    el = el.with_changes(value=cst.SimpleString(f'"{value}"'))
+                if value in seen:
+                    continue
+                seen.add(value)
+            elements.append(el)
+        values = [_string(el) for el in updated.value.elements]
+        # a sorted ``__all__`` stays sorted (``set_style`` became ``style`` in place already)
+        rest = [v for v in values if v not in SCOPE_NEW]
+        if None not in values and rest == sorted(rest):
+            commas = [el.comma for el in elements]
+            elements = [
+                el.with_changes(comma=c)
+                for el, c in zip(sorted(elements, key=_string), commas, strict=True)
+            ]
+        if elements:  # the last element keeps the old last one's comma, or its lack
+            elements[-1] = elements[-1].with_changes(comma=updated.value.elements[-1].comma)
+        return updated.with_changes(value=updated.value.with_changes(elements=elements))
+
+
+def _string(el: cst.BaseElement) -> str | None:
+    """An ``__all__`` element's string, or None."""
+    return el.value.evaluated_value if isinstance(el.value, cst.SimpleString) else None
+
+
+class _Used(cst.CSTVisitor):
+    """The bare names a module uses outside its imports, and the names its ``__all__`` lists."""
+
+    def __init__(self):
+        super().__init__()
+        self.used: set[str] = set()
+        self.attrs: set[int] = set()
+
+    def visit_Import(self, node):
+        return False
+
+    def visit_ImportFrom(self, node):
+        return False
+
+    def visit_Attribute(self, node):
+        self.attrs.add(id(node.attr))
+
+    def visit_Name(self, node):
+        if id(node) not in self.attrs:
+            self.used.add(node.value)
+
+    def visit_Assign(self, node):
+        if _is_all(node) and isinstance(node.value, (cst.List, cst.Tuple)):
+            for el in node.value.elements:
+                if isinstance(el.value, cst.SimpleString):
+                    v = el.value.evaluated_value
+                    self.used.add(SCOPE_FUNCS[v][0] if v in SCOPE_FUNCS else v)
+
+
+class Unfolded(cst.CSTVisitor):
+    """Every scope call left after the folds, each with why it needs a hand fix."""
+
+    METADATA_DEPENDENCIES = (PositionProvider,)
+
+    def __init__(self, keep: set[int] = frozenset()):
+        super().__init__()
+        self.found: list[str] = []
+        self.keep = keep
+        self.functions: list[str] = []
+        self.finally_depth = 0
+        self.kinds: dict[tuple[str, str], set[str]] = {}  # kind -> functions that open/close
+
+    def visit_FunctionDef(self, node):
+        self.functions.append(node.name.value)
+
+    def leave_FunctionDef(self, node):
+        self.functions.pop()
+
+    def visit_Finally(self, node):
+        self.finally_depth += 1
+
+    def leave_Finally(self, node):
+        self.finally_depth -= 1
+
+    def visit_SimpleStatementLine(self, node):
+        sc = _scope_call(node)
+        line = self.get_metadata(PositionProvider, node).start.line
+        if line in self.keep:
+            return
+        if sc:
+            kind, opens, call = sc
+            what = _source(call.func)
+            if self.finally_depth and not opens:
+                why = "closes a scope in a `finally`: make it a `with` block by hand"
+            else:
+                why = (
+                    "has no partner in its block (a conditional scope, crossed scopes, or one "
+                    "spanning methods: use `with`, or contextlib.ExitStack across methods)"
+                )
+            self.found.append(f"{line}: {what}() {why}")
+            return
+        for st in node.body:  # a scope call inside a longer line, or as a value
+            for call in m.findall(st, m.Call()):
+                name = _call_name(call.func)
+                if name in SCOPE_FUNCS:
+                    self.found.append(f"{line}: {name}() is not a statement of its own: by hand")
+
+    def visit_SimpleStatementSuite(self, node):
+        line = self.get_metadata(PositionProvider, node).start.line
+        for call in m.findall(node, m.Call()):
+            if _call_name(call.func) in SCOPE_FUNCS and line not in self.keep:
+                self.found.append(f"{line}: {_call_name(call.func)}() in a one-line suite: by hand")
+        return False
+
+
+def fold_scopes(code: str, keep: set[int] = frozenset()) -> tuple[str, list[str]]:
+    """Folds the scope pairs in ``code`` into ``with`` blocks; returns (code, hand fixes)."""
+    if not any(w in code for w in (*SCOPE_FUNCS, *SCOPE_METHODS)):
+        return code, []
+    tree = cst.parse_module(code).visit(Scopes())
+    used = _Used()
+    tree.visit(used)
+    tree = tree.visit(ScopeImports(used.used))
+    code = tree.code
+    unfolded = Unfolded(keep_lines(code))
+    MetadataWrapper(cst.parse_module(code)).visit(unfolded)
+    return code, unfolded.found
+
+
 def rewrite_source(src: str) -> Outcome:
     """Rewrites one file's source; problems come back as ``line: message`` strings."""
     try:
@@ -1197,9 +1658,10 @@ def rewrite_source(src: str) -> Outcome:
         code = tree.code
         duplicates = Duplicates()
         MetadataWrapper(cst.parse_module(code)).visit(duplicates)
+        code, unfolded = fold_scopes(code)
     except Exception as e:  # noqa: BLE001  (one file's failure is reported, the run goes on)
         return Outcome(src, [f"rewrite failed, skipped: {type(e).__name__}: {e}"], write=False)
-    return Outcome(code, renamer.errors + duplicates.found, renamer.notes)
+    return Outcome(code, renamer.errors + duplicates.found + unfolded, renamer.notes)
 
 
 def rewrite(path: Path) -> Outcome:
@@ -1222,6 +1684,7 @@ class Finder(cst.CSTVisitor):
         self.found: list[tuple[int, str]] = []
         rs = rules()
         self.names = {r.old for r in rs if r.kind == "name"} | set(DEGREES) | DROPPED
+        self.names |= set(SCOPE_FUNCS)
         self.props = {r.old for r in rs if r.kind == "property"}
         self.members = {(r.cls, r.old) for r in rs if r.kind == "member"}
         self.hinted = {r.old: r for r in rs if r.kind == "hinted"}
@@ -1287,11 +1750,18 @@ class Finder(cst.CSTVisitor):
         if rule and _hinted(rule, value, self.classes):
             self._add(node, f"{rule.cls}.{attr}")
 
+    def visit_SimpleStatementLine(self, node):
+        sc = _scope_call(node)
+        if sc and sc[0][1]:  # ``fbo.begin()``, ``texture.unbind()``
+            self._add(node, f"{_source(sc[2].func)}()")
+
     def visit_FunctionDef(self, node):
         name = node.name.value
         owner = self.classes[-1] if self.classes else None
         if name in self.props and owner:
             self._add(node, name)
+        if f"{owner}.{name}" in SCOPE_ROWS:
+            self._add(node, f"{owner}.{name}")
         rule = self.hinted.get(name)
         if rule and owner == rule.cls:
             self._add(node, f"{rule.cls}.{name}")
@@ -1397,6 +1867,7 @@ def doc_names() -> dict[str, str]:
     for key, new in LIVE_ALL.items():
         out[key] = new.removeprefix("int(").removesuffix(" * 1000)")
     out.update({f"App.{k}": f"kiln.{v}" for k, v in APP_ATTRS.items()})
+    out.update(SCOPE_ROWS)  # ``push_matrix`` -> ``transform``, ``Fbo.begin`` -> ``Fbo``
     return out
 
 

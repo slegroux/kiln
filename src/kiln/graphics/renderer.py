@@ -77,7 +77,7 @@ already drawn are never overwritten within a frame.
 Mesh batch
 ----------
 
-Custom shapes (``end_shape``, ``bezier``, ``curve``) are tessellated
+Custom shapes (``with shape()``, ``bezier``, ``curve``) are tessellated
 on the CPU into triangles already in window points, 8 floats per vertex:
 ``[x y coverage stroke_px r g b a]``, colour straight alpha. ``coverage`` is 1
 inside and ramps to 0 across the one-pixel anti-aliasing fringe.
@@ -280,7 +280,7 @@ does, and thresholds coverage at 0.5 instead of writing partial alpha.
 Offscreen targets (Fbo)
 -----------------------
 
-``Fbo.begin`` pushes the Fbo on the renderer's target stack
+``with fbo:`` pushes the Fbo on the renderer's target stack
 (``begin_target``): ``current_target`` becomes the Fbo, the matrix is reset
 to identity and the style saved, and ``end_target`` restores all three. A
 segment's ``target`` is the Fbo's ``TextureSlot``, an exact-size pooled image,
@@ -1085,9 +1085,6 @@ class Renderer2D:
             ``set_blend_mode`` or ``restore_style``, and its colour only
             together with its ``_rgba`` (``set_color`` does both).
         matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
-        matrix_stack: Matrices saved by push_matrix and not yet popped.
-        style_stack: Styles saved by push_style and not yet popped.
-        warned_underflow: A pop without a matching push has been warned about.
         instances: This frame's SDF and TEX instance records.
         mesh_blocks: This frame's mesh vertex blocks not uploaded yet, (m, 8)
             float32 arrays.
@@ -1095,10 +1092,10 @@ class Renderer2D:
         open_batch: The batch of the last segment, or None when the next draw
             must start a new segment.
         open_texture: The Texture of the last segment (TEX, TMESH), else None.
-        bound_texture: The Texture that ``Mesh.draw`` samples (``Texture.bind``), or None.
+        bound_texture: The Texture that ``Mesh.draw`` samples (``with texture:``), or None.
         current_target: The Fbo draws go to; None is the window's target.
-        target_stack: The Fbos begun and not yet ended, outermost first, as
-            ``(fbo, previous target, matrix, matrix stack, style)``.
+        target_stack: The Fbos being drawn into (``with fbo:``), outermost first, as
+            ``(fbo, previous target, matrix, style)``.
         current_shader: The user shader draws run; None is the built-in one.
         pipelines: The PipelineCache every segment's pipeline comes from.
         textures: The TexturePool that Textures store their pixels in.
@@ -1117,13 +1114,9 @@ class Renderer2D:
         self.background_auto = True
         self.style = Style()
         self.matrix = IDENTITY
-        self.matrix_stack = []
-        self.style_stack = []
-        self._warned_unbalanced = False
         self._warned_unended_fbo = False
         # True while flush() renders mid-frame (end_frame then keeps the target stack).
         self._flushing = False
-        self.warned_underflow = False
         self.instances = array("f")
         self.segments = []
         self.open_batch = None
@@ -1138,7 +1131,7 @@ class Renderer2D:
         # --- Fbo targets (item 3): (fbo, previous target, matrix, matrix stack, style) ---
         self.target_stack = []
         self.current_shader = None
-        # --- Textured mesh batch: the Texture that Mesh.draw samples, set by Texture.bind ---
+        # --- Textured mesh batch: the Texture that Mesh.draw samples, set by ``with texture:`` ---
         self.bound_texture = None
         self.draw_calls = 0
         self.target = None
@@ -1885,9 +1878,9 @@ class Renderer2D:
         """Makes ``style`` current, starting a new segment if the blend mode changes.
 
         Args:
-            style: The style to restore, typically one saved by push_style. Its
+            style: The style to restore, typically one saved by ``style()``. Its
                 ``_rgba`` must match its ``color``, and its ``_stroke_rgba`` its
-                ``stroke_color`` (``set_style`` makes sure).
+                ``stroke_color`` (``style()`` makes sure).
         """
         if style.blend_mode != self.style.blend_mode:
             self.open_batch = None
@@ -1959,14 +1952,11 @@ class Renderer2D:
 
     def flush(self) -> None:
         """Renders this frame's draws so far into the target, mid-frame."""
-        # Unpopped pushes and begun Fbos are normal mid-frame: don't warn or end them.
-        warned = self._warned_unbalanced
-        self._warned_unbalanced = True
+        # Fbos being drawn into are normal mid-frame: don't end them.
         self._flushing = True
         try:
             self.end_frame()
         finally:
-            self._warned_unbalanced = warned
             self._flushing = False
 
     def flush_if_used(self, owner) -> None:
@@ -1999,18 +1989,15 @@ class Renderer2D:
     def begin_target(self, fbo) -> None:
         """Redirects drawing into ``fbo`` until ``end_target(fbo)``; calls nest.
 
-        The matrix is reset to identity (with an empty matrix stack) and the
-        style is saved, so ``end_target`` brings back the state from before.
+        The matrix is reset to identity and the style is saved, so
+        ``end_target`` brings back the state from before.
 
         Args:
             fbo: An allocated Fbo of this renderer.
         """
-        self.target_stack.append(
-            (fbo, self.current_target, self.matrix, self.matrix_stack, self.style.copy())
-        )
+        self.target_stack.append((fbo, self.current_target, self.matrix, self.style.copy()))
         self.current_target = fbo
         self.matrix = IDENTITY
-        self.matrix_stack = []
         self.open_batch = None
 
     def end_target(self, fbo) -> None:
@@ -2025,17 +2012,10 @@ class Renderer2D:
         stack = self.target_stack
         if not stack or stack[-1][0] is not fbo:
             raise RuntimeError(
-                "Fbo.end() must end the Fbo begun last: end the Fbos in the reverse order "
-                "of their begin()"
+                "with fbo: the Fbos must end in the reverse order they began; this Fbo is "
+                "not the one entered last (check the order of an ExitStack's scopes)"
                 if stack
-                else "Fbo.end() without a matching begin()"
-            )
-        if self.matrix_stack:
-            warnings.warn(
-                f"Fbo.end(): {len(self.matrix_stack)} push_matrix calls made inside the Fbo "
-                "were not popped; they are dropped",
-                RuntimeWarning,
-                stacklevel=3,
+                else "with fbo: the Fbo is not being drawn into (the frame's end ended it?)"
             )
         self._pop_targets(1)
 
@@ -2058,7 +2038,7 @@ class Renderer2D:
         stack = self.target_stack
         entry = stack[-n]
         del stack[-n:]
-        _, self.current_target, self.matrix, self.matrix_stack, style = entry
+        _, self.current_target, self.matrix, style = entry
         self.open_batch = None
         self.restore_style(style)
 
@@ -2067,9 +2047,9 @@ class Renderer2D:
         if not self._warned_unended_fbo:
             self._warned_unended_fbo = True
             self._warn_at_draw(
-                f"Frame {_state.frame_num} ended with {len(self.target_stack)} unended "
-                "Fbo.begin calls; Kiln ended them. Every begin needs an end in the same "
-                "frame. (Warned once.)"
+                f"Frame {_state.frame_num} ended inside {len(self.target_stack)} "
+                "`with fbo:` scopes; Kiln ended them. A scope kept open across methods "
+                "(contextlib.ExitStack) must close in the same frame. (Warned once.)"
             )
         self._pop_targets(len(self.target_stack))
 
@@ -2107,14 +2087,12 @@ class Renderer2D:
             self.current_target,
             self.current_shader,
             self.matrix,
-            self.matrix_stack,
             self.style,
         )
         self.current_target = None
         self._window_slot = screen
         self.current_shader = None
         self.matrix = IDENTITY
-        self.matrix_stack = []
         self.restore_style(Style())
         self.open_batch = None
 
@@ -2127,7 +2105,7 @@ class Renderer2D:
             self._render_segments()
         finally:
             self._window_slot = None
-            target, shader, self.matrix, self.matrix_stack, style = self._overlay_saved
+            target, shader, self.matrix, style = self._overlay_saved
             self.current_target = target
             self.current_shader = shader
             self.restore_style(style)
@@ -2166,15 +2144,13 @@ class Renderer2D:
         self.pipelines.drain()
         if self.current_shader is not None:
             self._warn_at_draw(
-                "A frame ended between Shader.begin() and Shader.end(); "
-                "the shader was ended for you."
+                "A frame ended inside a `with shader:` scope (kept open across methods "
+                "through contextlib.ExitStack?); the shader was ended for you."
             )
             self.current_shader = None
         self._shrink_if_oversized()
         self.draw_calls = 0
         self.matrix = IDENTITY
-        self.matrix_stack.clear()
-        self.style_stack.clear()
         # A texture binding lasts to the end of the frame, like the transform.
         self.bound_texture = None
         self._discard_batches()
@@ -2192,18 +2168,10 @@ class Renderer2D:
         (``kiln_base`` and ``instance_count`` for SDF and TEX records,
         ``first_vertex`` and ``vertex_count`` for mesh vertices), with the
         pipeline the cache keeps for the segment's key.
-        Warns once if the frame left a push_matrix or push_style unpopped. At
-        the real end of a frame (not a ``flush``), an Fbo left begun is ended,
+        At the real end of a frame (not a ``flush``), an Fbo left begun is ended,
         after the draws, with a warning once, so the next frame's events and
         ``update`` draw to the window.
         """
-        if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
-            self._warned_unbalanced = True
-            self._warn_at_draw(
-                f"Frame {_state.frame_num} ended with {len(self.matrix_stack)} unpopped "
-                f"push_matrix and {len(self.style_stack)} unpopped push_style calls; every "
-                "push needs a pop in the same frame. (Warned once.)"
-            )
         self._render_segments()
         if not self._flushing:
             # The next frame's draws, from its update on, read generations afresh.
@@ -2423,7 +2391,7 @@ class Renderer2D:
         if texture is not None and not self._warned_raw_bind:
             self._warned_raw_bind = True
             self._warn_at_draw(
-                "A texture bound with Texture.bind() doesn't reach a raw shader (Shader.load); "
+                "A texture bound with `with texture:` doesn't reach a raw shader (Shader.load); "
                 "give it to the shader with set_uniform_texture() (or shader['name'] = "
                 "texture). (Warned once.)"
             )
@@ -2500,7 +2468,7 @@ class Renderer2D:
         From the window it reads the sketch's canvas, without the Gui panels.
 
         Draws made so far are rendered first. The rectangle is in drawing
-        units: window points, or the Fbo's pixels inside ``Fbo.begin``. It is
+        units: window points, or the Fbo's pixels inside ``with fbo:``. It is
         clipped to the target and rounded to whole pixels, so from the window
         the result has about ``w * pixel_ratio`` by ``h * pixel_ratio`` pixels.
 

@@ -537,10 +537,9 @@ def test_light_text_over_light_backgrounds_has_no_dark_fringe(font, target):
 
     def text():
         kiln.set_color(255)
-        kiln.push_matrix()
-        kiln.rotate(math.radians(3))
-        font.draw_string("Fringe? none", 20.3, 40.6)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.rotate(math.radians(3))
+            font.draw_string("Fringe? none", 20.3, 40.6)
 
     def draw(app):
         if target == "screen":

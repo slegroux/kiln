@@ -737,17 +737,9 @@ class Scene(kiln.App):
             kiln.set_color(10, 200, 30, 128)
             kiln.enable_blend_mode(kiln.BlendMode.ADD)
             kiln.translate(0, 0)
-            before = (
-                kiln.current_style(),
-                _state.renderer.matrix,
-                len(_state.renderer.style_stack),
-            )
+            before = (kiln.current_style(), _state.renderer.matrix)
             self.tree.draw(40, 30)
-            self.after = (
-                kiln.current_style(),
-                _state.renderer.matrix,
-                len(_state.renderer.style_stack),
-            )
+            self.after = (kiln.current_style(), _state.renderer.matrix)
             self.before = before
         if self.probe:
             # Drawn after the overlay with whatever colour and blend it left behind.
@@ -946,31 +938,30 @@ class Distorted(kiln.App):
 
     @staticmethod
     def state():
-        return (kiln.current_style(), _state.renderer.matrix, len(_state.renderer.style_stack))
+        return (kiln.current_style(), _state.renderer.matrix)
 
     def draw(self):
         kiln.background(*GROUND)
         self.tree.tick()
-        kiln.push_matrix()
-        kiln.translate(300, 100)
-        kiln.rotate(math.radians(12))
-        kiln.scale(1.25, 1.25)
-        kiln.set_color(10, 200, 30, 128)
-        kiln.enable_blend_mode(kiln.BlendMode.MULTIPLY)
-        before = self.state()
-        if self.canvas is None:
-            self.tree.draw(0, 0)
-            self.same = before == self.state()
-        else:
-            with self.canvas:
-                kiln.background(*GROUND)
-                inside = self.state()
-                self.tree.draw(40, 30)
-                self.same = inside == self.state()
-            kiln.enable_alpha_blending()
-            kiln.set_color(255)
-            self.canvas.draw(0, 0)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(300, 100)
+            kiln.rotate(math.radians(12))
+            kiln.scale(1.25, 1.25)
+            kiln.set_color(10, 200, 30, 128)
+            kiln.enable_blend_mode(kiln.BlendMode.MULTIPLY)
+            before = self.state()
+            if self.canvas is None:
+                self.tree.draw(0, 0)
+                self.same = before == self.state()
+            else:
+                with self.canvas:
+                    kiln.background(*GROUND)
+                    inside = self.state()
+                    self.tree.draw(40, 30)
+                    self.same = inside == self.state()
+                kiln.enable_alpha_blending()
+                kiln.set_color(255)
+                self.canvas.draw(0, 0)
 
 
 @pytest.mark.gpu

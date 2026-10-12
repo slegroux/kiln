@@ -1,4 +1,4 @@
-"""Transforms and the style stack, end to end through the renderer (circles only)."""
+"""Transforms and style scopes, end to end through the renderer (circles only)."""
 
 import math
 import warnings
@@ -88,10 +88,9 @@ def test_rotate_negative_is_counterclockwise():
 def test_scale_uniform_and_non_uniform():
     def draw():
         kiln.set_color(*RED)
-        kiln.push_matrix()
-        kiln.scale(2)
-        kiln.circle(20, 20, 5)  # centre (40, 40), radius 10
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.scale(2)
+            kiln.circle(20, 20, 5)  # centre (40, 40), radius 10
         kiln.translate(0, 64)
         kiln.scale(3, 1)
         kiln.circle(20, 30, 5)  # centre (60, 94), 15 wide and 5 high
@@ -107,14 +106,12 @@ def test_scale_uniform_and_non_uniform():
 def test_nested_push_pop():
     def draw():
         kiln.set_color(*RED)
-        kiln.push_matrix()
-        kiln.translate(30, 0)
-        kiln.push_matrix()
-        kiln.translate(0, 40)
-        kiln.circle(0, 0, 5)  # (30, 40)
-        kiln.pop_matrix()
-        kiln.circle(0, 10, 5)  # (30, 10)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(30, 0)
+            with kiln.transform():
+                kiln.translate(0, 40)
+                kiln.circle(0, 0, 5)  # (30, 40)
+            kiln.circle(0, 10, 5)  # (30, 10)
         kiln.circle(100, 100, 5)  # back to the identity
 
     img = render(draw)
@@ -127,11 +124,10 @@ def test_pop_restores_matrix():
     seen = []
 
     def draw():
-        kiln.push_matrix()
-        kiln.translate(10, 20)
-        kiln.rotate(math.radians(33))
-        kiln.scale(2, 3)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(10, 20)
+            kiln.rotate(math.radians(33))
+            kiln.scale(2, 3)
         seen.append(_state.renderer.matrix)
 
     render(draw)
@@ -202,59 +198,121 @@ def test_get_current_matrix_is_a_copy():
     render(draw)
 
 
-def test_underflow_is_ignored_with_one_warning_like_of():
+def test_transform_restores_the_matrix_on_exit_even_on_an_exception():
+    seen = []
+
+    def draw():
+        kiln.translate(5, 6)
+        with kiln.transform():
+            kiln.translate(10, 0)
+            kiln.rotate(1.0)
+            seen.append(_state.renderer.matrix)
+        seen.append(_state.renderer.matrix)
+        with pytest.raises(ZeroDivisionError), kiln.transform():
+            kiln.scale(3)
+            1 / 0  # noqa: B018
+        seen.append(_state.renderer.matrix)
+
+    render(draw)
+    inside, after, after_raise = seen
+    assert inside != after
+    assert after == after_raise == (1.0, 0.0, 0.0, 1.0, 5.0, 6.0)
+
+
+def test_transform_restores_through_a_return_and_draws_like_before():
+    def scoped():
+        with kiln.transform():
+            kiln.translate(40, 70)
+            kiln.circle(10, 0, 5)
+            return
+        kiln.circle(0, 0, 50)  # never reached
+
+    def draw():
+        scoped()
+        kiln.set_color(*RED)
+        kiln.circle(100, 20, 5)  # untransformed again
+
+    img = render(draw)
+    assert px(img, 50, 70) == (255, 255, 255)
+    assert px(img, 100, 20) == RED
+
+
+def test_style_called_alone_applies_and_stays():
     seen = []
 
     class A(kiln.App):
         def draw(self):
-            kiln.translate(5, 6)
-            kiln.set_color(*RED)
-            kiln.pop_matrix()
-            kiln.pop_style()
-            kiln.pop_matrix()
-            seen.append((_state.renderer.matrix, kiln.current_style().color))
+            if kiln.clock.frame == 0:
+                kiln.style(color=(255, 0, 0), line_width=3, fill=False)
+            s = kiln.current_style()
+            seen.append((s.color, s.line_width, s.fill))
 
-    with pytest.warns(RuntimeWarning, match="without a matching push_matrix") as caught:
-        render_frames(A(), frames=3, size=(32, 32))
-    assert len(caught) == 1  # once per window, not per call or per frame
-    assert seen == [((1.0, 0.0, 0.0, 1.0, 5.0, 6.0), (255, 0, 0, 255))] * 3
+    render_frames(A(), frames=2, size=(32, 32))
+    assert seen == [((255, 0, 0, 255), 3.0, False)] * 2
 
 
-def test_pop_style_underflow_warns_too():
+def test_style_under_with_restores_on_exit_even_on_an_exception():
+    seen = []
+
     def draw():
-        kiln.pop_style()
+        kiln.set_color(0, 255, 0)
+        with kiln.style(color=(255, 0, 0), blend_mode=kiln.BlendMode.ADD) as scope:
+            seen.append(kiln.current_style())
+            kiln.set_line_width(7)
+        seen.append(kiln.current_style())
+        with pytest.raises(KeyError), kiln.style(fill=False):
+            raise KeyError
+        seen.append(kiln.current_style())
+        assert scope is not None
 
-    with pytest.warns(RuntimeWarning, match="without a matching push_style"):
-        render(draw)
+    render(draw)
+    inside, after, after_raise = seen
+    assert inside.color == (255, 0, 0, 255) and inside.blend_mode == kiln.BlendMode.ADD
+    assert after.color == (0, 255, 0, 255) and after.line_width == 1.0
+    assert after.blend_mode == kiln.BlendMode.ALPHA
+    assert after_raise == after
 
 
-def test_unbalanced_push_warns_once():
+def test_style_rejects_an_unknown_setting():
+    def draw():
+        with pytest.raises(TypeError, match="unknown settings"):
+            kiln.style(colour=(1, 2, 3))
+
+    render(draw)
+
+
+def test_a_scope_spanning_methods_uses_exit_stack():
+    import contextlib
+
+    seen = []
+
     class A(kiln.App):
         def draw(self):
-            kiln.push_matrix()
+            stack = self.stack = contextlib.ExitStack()
+            stack.enter_context(kiln.transform())
+            stack.enter_context(kiln.style(color=RED))
+            kiln.translate(3, 4)
+            self.finish()
 
-    with pytest.warns(RuntimeWarning, match="unpopped push_matrix") as caught:
-        render_frames(A(), frames=3, size=(32, 32))
-    assert len(caught) == 1
-    # It points at the sketch's draw, not at Kiln's frame loop.
-    assert caught[0].filename == __file__
-    assert caught[0].lineno == A.draw.__code__.co_firstlineno
-    assert str(caught[0].message).startswith("Frame 0 ended with 1 unpopped push_matrix")
+        def finish(self):
+            self.stack.close()
+            seen.append((_state.renderer.matrix, kiln.current_style().color))
+
+    render_frames(A(), frames=1, size=(32, 32))
+    assert seen == [((1.0, 0.0, 0.0, 1.0, 0.0, 0.0), (255, 255, 255, 255))]
 
 
 def test_balanced_frames_do_not_warn():
     def draw():
-        kiln.push_matrix()
-        kiln.push_style()
-        kiln.pop_style()
-        kiln.pop_matrix()
+        with kiln.transform(), kiln.style():
+            pass
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         render(draw)
 
 
-def test_pop_style_restores_colour_fill_width_blend():
+def test_with_style_restores_colour_fill_width_blend():
     seen = []
 
     def draw():
@@ -262,12 +320,11 @@ def test_pop_style_restores_colour_fill_width_blend():
         kiln.no_fill()
         kiln.set_line_width(3)
         kiln.enable_blend_mode(kiln.BlendMode.SCREEN)
-        kiln.push_style()
-        kiln.set_color(RED)
-        kiln.fill()
-        kiln.set_line_width(9)
-        kiln.disable_blend_mode()
-        kiln.pop_style()
+        with kiln.style():
+            kiln.set_color(RED)
+            kiln.fill()
+            kiln.set_line_width(9)
+            kiln.disable_blend_mode()
         s = kiln.current_style()
         seen.append((s.color, s.fill, s.line_width, s.blend_mode))
 
@@ -275,13 +332,12 @@ def test_pop_style_restores_colour_fill_width_blend():
     assert seen == [((10, 20, 30, 40), False, 3.0, kiln.BlendMode.SCREEN)]
 
 
-def test_pop_style_restores_colour_in_pixels():
+def test_with_style_restores_colour_in_pixels():
     def draw():
         kiln.set_color(0, 0, 255)
-        kiln.push_style()
-        kiln.set_color(*RED)
-        kiln.circle(30, 64, 10)
-        kiln.pop_style()
+        with kiln.style():
+            kiln.set_color(*RED)
+            kiln.circle(30, 64, 10)
         kiln.circle(90, 64, 10)
 
     img = render(draw)
@@ -289,18 +345,17 @@ def test_pop_style_restores_colour_in_pixels():
     assert px(img, 90, 64) == (0, 0, 255)
 
 
-def test_pop_style_breaks_blend_segment():
-    """After pop_style the second circle is alpha-blended, not additive."""
+def test_with_style_breaks_blend_segment():
+    """After the with style() block the second circle is alpha-blended, not additive."""
 
     def draw():
         kiln.set_color(100, 0, 0)
         kiln.circle(40, 64, 20)
         kiln.circle(40, 64, 20)  # alpha over a different red: just 100
-        kiln.push_style()
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        kiln.circle(88, 64, 20)
-        kiln.circle(88, 64, 20)  # additive: 200
-        kiln.pop_style()
+        with kiln.style():
+            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.circle(88, 64, 20)
+            kiln.circle(88, 64, 20)  # additive: 200
         kiln.circle(88, 64, 10)  # alpha again: replaces with 100
 
     img = render(draw)
@@ -324,7 +379,7 @@ def test_style_copy_copies_every_field():
         assert getattr(copied, name) is value, name
 
 
-def test_set_style_coerces_plain_int_modes():
+def test_style_coerces_plain_int_modes():
     seen = []
 
     def draw():
@@ -332,7 +387,7 @@ def test_set_style_coerces_plain_int_modes():
         st = kiln.current_style()
         st.rect_mode = 1
         st.blend_mode = 2
-        kiln.set_style(st)
+        kiln.style(st)
         seen.append((kiln.get_rect_mode(), kiln.current_style().blend_mode))
         kiln.rect(64, 64, 20, 20)
 
@@ -351,7 +406,7 @@ def test_style_color_is_0_255_like_set_color():
         kiln.rect(0, 0, 64, 128)
         st = kiln.current_style()
         st.color = kiln.Color(0, 128, 0)  # a Color works, alpha defaults to 255
-        kiln.set_style(st)
+        kiln.style(st)
         seen.append(kiln.current_style().color)
         kiln.rect(64, 0, 64, 128)
 
@@ -361,7 +416,7 @@ def test_style_color_is_0_255_like_set_color():
     assert px(img, 90, 64) == (0, 128, 0)
 
 
-def test_set_style_clamps_and_coerces_like_the_setters():
+def test_style_clamps_and_coerces_like_the_setters():
     seen = []
 
     def draw():
@@ -370,11 +425,11 @@ def test_set_style_clamps_and_coerces_like_the_setters():
         st.curve_resolution = 0
         st.poly_mode = 1
         st.color = (10, 20, 30)
-        kiln.set_style(st)
+        kiln.style(st)
         seen.append(kiln.current_style())
         st.blend_mode = 99
         with pytest.raises(ValueError):
-            kiln.set_style(st)
+            kiln.style(st)
 
     render(draw)
     st = seen[0]
@@ -389,7 +444,7 @@ def test_negative_style_line_width_does_not_fill_an_outline():
         kiln.no_fill()
         st = kiln.current_style()
         st.line_width = -1  # the record's fill marker, if it got through
-        kiln.set_style(st)
+        kiln.style(st)
         kiln.rect(32, 32, 64, 64)
 
     assert px(render(draw), 64, 64) == (0, 0, 0)
@@ -427,7 +482,7 @@ def test_style_persists_across_frames_like_of():
     assert seen == [expected, expected]
 
 
-def test_set_style_applies_a_copy():
+def test_style_applies_a_copy():
     seen = []
 
     def draw():
@@ -435,7 +490,7 @@ def test_set_style_applies_a_copy():
         s.color = (255, 0, 0, 255)
         assert kiln.current_style().color == (255, 255, 255, 255)
         s.blend_mode = kiln.BlendMode.ADD
-        kiln.set_style(s)
+        kiln.style(s)
         s.color = (0, 0, 0, 255)  # later edits do not leak in
         seen.append(kiln.current_style())
 
@@ -443,15 +498,15 @@ def test_set_style_applies_a_copy():
     assert seen[0].color == (255, 0, 0, 255) and seen[0].blend_mode == kiln.BlendMode.ADD
 
 
-def test_set_style_breaks_blend_segment():
+def test_style_breaks_blend_segment():
     def draw():
         kiln.set_color(100, 0, 0)
         s = kiln.current_style()
         s.blend_mode = kiln.BlendMode.ADD
-        kiln.set_style(s)
+        kiln.style(s)
         kiln.circle(64, 64, 20)
         kiln.circle(64, 64, 20)
-        kiln.set_style(kiln.Style(color=(100, 0, 0, 255)))
+        kiln.style(kiln.Style(color=(100, 0, 0, 255)))
         kiln.circle(64, 64, 8)
 
     img = render(draw)
@@ -481,11 +536,10 @@ def test_orbit_positions_with_push_pop():
         kiln.set_color(*RED)
         kiln.translate(64, 64)
         for i in range(4):
-            kiln.push_matrix()
-            kiln.rotate(math.radians(90 * i))
-            kiln.translate(40, 0)
-            kiln.circle(0, 0, 5)
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.rotate(math.radians(90 * i))
+                kiln.translate(40, 0)
+                kiln.circle(0, 0, 5)
 
     img = render(draw)
     for x, y in [(104, 64), (64, 104), (24, 64), (64, 24)]:

@@ -861,7 +861,7 @@ class ShaderState:
 
 
 class Shader:
-    """Your own GLSL colour for whatever is drawn between begin and end. Equivalent to ofShader.
+    """Your own GLSL colour for whatever is drawn inside ``with shader:``. Equivalent to ofShader.
 
     Kiln shaders are *materials*: one GLSL function that receives each
     pixel's ``Material`` and returns its colour,
@@ -877,7 +877,7 @@ class Shader:
         vec4 shade(Material m);
 
     It applies to every shape, custom shape, text, image and mesh drawn
-    between ``begin`` and ``end`` (or inside ``with shader:``), and Kiln
+    inside ``with shader:``, and Kiln
     applies their anti-aliased edges after it, so outlines stay smooth.
     Inside an Fbo, ``position`` and ``resolution`` are in the Fbo's pixels,
     like everything drawn there; a material may sample other Fbos (upright,
@@ -963,7 +963,7 @@ class Shader:
     ``set_uniform_texture`` read as in a material (uv 0-1 and ``texelFetch``
     top-left first, over the texture's own pixels) but *as stored*: an Fbo's
     texels stay premultiplied and float data comes back exactly, so a
-    simulation can keep any value in any channel. ``Texture.bind`` doesn't
+    simulation can keep any value in any channel. ``with texture:`` doesn't
     reach a raw program. To get straight alpha back from an Fbo's premultiplied
     texel (for output under ``BlendMode.ALPHA``, which would darken it again),
     both stages have ``kiln_unpremultiply(vec4)``:
@@ -1035,7 +1035,7 @@ class Shader:
         (``uniform float speed;``, ``uniform sampler2D photo;``) and helper
         functions go above ``shade``. Loading again replaces the material,
         and resets its uniforms. With an App running it compiles right away;
-        otherwise at the first ``begin``.
+        otherwise at the first ``with shader:``.
 
         Args:
             fragment_src: The material's GLSL, without ``#version``.
@@ -1044,7 +1044,7 @@ class Shader:
             ShaderError: The code doesn't compile. The message names your
                 lines. The shader keeps the material it had, so a live-coding
                 reload can fail without breaking the sketch.
-            RuntimeError: The shader is active (between ``begin`` and ``end``).
+            RuntimeError: The shader is active (inside ``with shader:``).
             TypeError: ``fragment_src`` is not a str.
         """
         self._load(_Program(fragment_src))
@@ -1075,7 +1075,7 @@ class Shader:
         ``load("shader.vert", "shader.frag")``).
         It replaces whatever the shader had loaded, material or program, and
         resets its uniforms. With an App running it compiles right away;
-        otherwise at the first ``begin``.
+        otherwise at the first ``with shader:``.
 
         Args:
             vertex: The vertex shader.
@@ -1086,7 +1086,7 @@ class Shader:
                 built-in uniform Kiln doesn't provide; the message names the
                 stage and your line. The shader keeps what it had loaded.
             ValueError: A source is empty.
-            RuntimeError: The shader is active (between ``begin`` and ``end``).
+            RuntimeError: The shader is active (inside ``with shader:``).
             OSError: A file can't be read (``FileNotFoundError`` for a ``str``
                 that is neither GLSL with a ``main()`` nor an existing file).
             TypeError: An argument is neither a str nor a path.
@@ -1122,8 +1122,8 @@ class Shader:
         if r is not None and r is _state.renderer and r.current_shader is self:
             call = "load" if program.raw else "load_material"
             raise RuntimeError(
-                f"Shader.{call}(): the shader is active; call end() (or leave its "
-                "with block) before loading another program"
+                f"Shader.{call}(): the shader is active; leave its `with shader:` block "
+                "before loading another program"
             )
         # The new material compiles under a new key before it replaces the old
         # one, so a material that doesn't compile leaves the working one loaded.
@@ -1138,7 +1138,7 @@ class Shader:
         self._renderer = renderer
 
     def _compile(self, renderer) -> None:
-        """Compiles the loaded material in ``renderer`` (at ``begin``, in a new window).
+        """Compiles the loaded material in ``renderer`` (at ``with shader:``, in a new window).
 
         Raises:
             ShaderError: It doesn't compile; the shader is left unloaded.
@@ -1171,7 +1171,8 @@ class Shader:
         r = self._renderer
         if r is not None and r is _state.renderer:
             if r.current_shader is self:
-                self.end()
+                r.current_shader = None
+                r.open_batch = None
             r.release_owner(self)
         self._renderer = None
         self._program = self._state = None
@@ -1188,11 +1189,12 @@ class Shader:
 
     # --- Drawing with it ---------------------------------------------------------
 
-    def begin(self) -> None:
-        """Draws everything with this material until ``end``. Equivalent to ofShader::begin.
+    def __enter__(self) -> "Shader":
+        """Draws everything with this material until the ``with`` block ends. Equivalent to
+        ofShader::begin and ofShader::end.
 
-        ``with shader:`` does the same and calls ``end`` for you, even if the
-        drawing code raises.
+        The end of the block goes back to Kiln's built-in colouring, even if
+        the drawing code raises.
 
         Raises:
             RuntimeError: No material is loaded, another shader is active
@@ -1203,38 +1205,25 @@ class Shader:
         if current is not None:
             which = "this shader" if current is self else "another shader"
             raise RuntimeError(
-                f"Shader.begin(): {which} is already active; call its end() first "
+                f"with shader: {which} is already active; leave its `with` block first "
                 "(shaders don't nest)"
             )
         if self._program is None:
             raise RuntimeError(
-                "Shader.begin(): no material loaded; call load_material() (or load() for a "
+                "with shader: no material loaded; call load_material() (or load() for a "
                 "raw program) first"
             )
         if self._renderer is not r:
             self._compile(r)
         r.current_shader = self
         r.open_batch = None
-
-    def end(self) -> None:
-        """Goes back to Kiln's built-in colouring. Equivalent to ofShader::end.
-
-        Raises:
-            RuntimeError: This shader isn't active.
-        """
-        r = _state.renderer
-        if r.current_shader is not self:
-            raise RuntimeError("Shader.end(): this shader isn't active; call begin() first")
-        r.current_shader = None
-        r.open_batch = None
-
-    def __enter__(self) -> "Shader":
-        self.begin()
         return self
 
     def __exit__(self, *exc_info) -> None:
-        if _state.renderer.current_shader is self:
-            self.end()
+        r = _state.renderer
+        if r.current_shader is self:
+            r.current_shader = None
+            r.open_batch = None
 
     def _samples(self, slot) -> bool:
         """Returns whether a texture bound to the shader is stored in ``slot``."""

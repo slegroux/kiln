@@ -20,10 +20,9 @@ class _Outline(kiln.App):
         kiln.set_line_width(4)
         kiln.scale(3, 1)
         if self.use_mesh:
-            kiln.begin_shape()
-            for x, y in ((10, 20), (30, 20), (30, 80), (10, 80)):
-                kiln.vertex(x, y)
-            kiln.end_shape(close=True)
+            with kiln.shape(close=True):
+                for x, y in ((10, 20), (30, 20), (30, 80), (10, 80)):
+                    kiln.vertex(x, y)
         else:
             kiln.rect(10, 20, 20, 60)
 

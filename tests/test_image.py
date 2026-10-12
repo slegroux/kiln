@@ -299,8 +299,8 @@ def test_binding_an_image_that_is_not_loaded_warns_naming_the_image():
     image = kiln.Image()
 
     def draw(app):
-        with pytest.warns(RuntimeWarning, match=r"^Image\.bind\(\): the image is not loaded"):
-            image.bind()
+        with pytest.warns(RuntimeWarning, match=r"^with image: the image is not loaded"), image:
+            assert _state.renderer.bound_texture is None
 
     render(draw)
 
@@ -623,11 +623,10 @@ def test_images_circles_and_meshes_keep_their_draw_order():
         kiln.set_color(255)
         app.blue.draw(18, 18, 4, 4)  # over the circle
         kiln.set_color(255, 255, 0)
-        kiln.begin_shape()  # a mesh over all of them
-        kiln.vertex(24, 10)
-        kiln.vertex(30, 10)
-        kiln.vertex(30, 16)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):  # a mesh over all of them
+            kiln.vertex(24, 10)
+            kiln.vertex(30, 10)
+            kiln.vertex(30, 16)
         kiln.set_color(255)
         app.red.draw(27, 11, 2, 2)  # over the mesh
         app.batches = [s[0] for s in _state.renderer.segments]
@@ -682,10 +681,9 @@ def test_flush_if_used_only_flushes_for_textures_drawn_this_frame():
 
 def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
     def triangle(x):
-        kiln.begin_shape()
-        for p in [(x, 40), (x + 6, 40), (x + 3, 46)]:
-            kiln.vertex(*p)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            for p in [(x, 40), (x + 6, 40), (x + 3, 46)]:
+                kiln.vertex(*p)
 
     class WriteSpy:
         """Records the offsets of the writes to the records image."""
@@ -757,10 +755,9 @@ def test_pipelines_and_zengl_objects_stay_flat_over_300_frames(tmp_path):
     def draw(app):
         app.image.draw(0, 0)
         kiln.circle(20, 20, 5)
-        kiln.begin_shape()
-        for p in [(30, 30), (40, 30), (35, 40)]:
-            kiln.vertex(*p)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            for p in [(30, 30), (40, 30), (35, 40)]:
+                kiln.vertex(*p)
         app.image.draw(40, 40)
         r = _state.renderer
         if kiln.clock.frame in (2, 299):

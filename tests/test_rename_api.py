@@ -680,3 +680,280 @@ def test_check_flags_prose_on_a_module_and_the_old_window_module(codemod, tmp_pa
     assert "window.GlfwWindow (the old module)" in found
     assert "get_width (in prose, on a module)" in found
     assert any("kiln._window" in e for e in codemod.rewrite_source(path.read_text()).errors)
+
+
+# --- slice 2b-3: scopes become ``with`` blocks ----------------------------------------------
+
+
+def test_a_push_pop_pair_becomes_a_with_block(codemod):
+    out = run(
+        codemod,
+        """
+        def draw():
+            # the panel
+            kiln.push_matrix()  # save
+            kiln.translate(x, y)
+            kiln.rect(0, 0, 10, 10)
+            kiln.pop_matrix()
+            kiln.circle(0, 0, 5)
+        """,
+    )
+    assert out.errors == []
+    assert out.code == textwrap.dedent(
+        """
+        def draw():
+            # the panel
+            with kiln.transform():  # save
+                kiln.translate(x, y)
+                kiln.rect(0, 0, 10, 10)
+            kiln.circle(0, 0, 5)
+        """
+    )
+
+
+def test_nested_pairs_nest_and_adjacent_ones_share_a_with(codemod):
+    out = run(
+        codemod,
+        """
+        kiln.push_matrix()
+        kiln.push_style()
+        kiln.translate(1, 2)
+        kiln.push_matrix()
+        kiln.rotate(1)
+        kiln.pop_matrix()
+        kiln.pop_style()
+        kiln.pop_matrix()
+        """,
+    )
+    assert out.errors == []
+    assert out.code == textwrap.dedent(
+        """
+        with kiln.transform(), kiln.style():
+            kiln.translate(1, 2)
+            with kiln.transform():
+                kiln.rotate(1)
+        """
+    )
+
+
+def test_a_pair_inside_a_loop_inside_a_pair_folds_both(codemod):
+    out = run(
+        codemod,
+        """
+        kiln.push_matrix()
+        kiln.translate(215, 100)
+        for i in range(8):
+            kiln.push_matrix()
+            kiln.rotate(i)
+            kiln.pop_matrix()
+        kiln.pop_matrix()
+        """,
+    )
+    assert out.errors == []
+    assert out.code == textwrap.dedent(
+        """
+        with kiln.transform():
+            kiln.translate(215, 100)
+            for i in range(8):
+                with kiln.transform():
+                    kiln.rotate(i)
+        """
+    )
+
+
+def test_shape_takes_the_closing_calls_close(codemod):
+    out = run(
+        codemod,
+        """
+        kiln.begin_shape()
+        kiln.vertex(0, 0)
+        kiln.end_shape(True)
+        kiln.begin_shape()
+        kiln.vertex(0, 0)
+        kiln.end_shape(close=closed)
+        kiln.begin_shape()
+        kiln.end_shape()
+        """,
+    )
+    assert out.errors == []
+    assert out.code == textwrap.dedent(
+        """
+        with kiln.shape(close=True):
+            kiln.vertex(0, 0)
+        with kiln.shape(close=closed):
+            kiln.vertex(0, 0)
+        with kiln.shape():
+            pass
+        """
+    )
+
+
+def test_fbo_shader_and_texture_pairs_become_with_the_object(codemod):
+    out = run(
+        codemod,
+        """
+        self.fbo.begin()
+        shader.begin()
+        kiln.circle(1, 1, 1)
+        shader.end()
+        self.fbo.end()
+        img.bind()
+        mesh.draw()
+        img.unbind()
+        """,
+    )
+    assert out.errors == []
+    assert out.code == textwrap.dedent(
+        """
+        with self.fbo, shader:
+            kiln.circle(1, 1, 1)
+        with img:
+            mesh.draw()
+        """
+    )
+
+
+def test_an_early_return_loses_its_pop_and_an_else_path_ends_the_block(codemod):
+    out = run(
+        codemod,
+        """
+        def draw(self):
+            kiln.push_matrix()
+            if self.hidden:
+                kiln.pop_matrix()
+                return
+            for p in self.points:
+                if p is None:
+                    kiln.pop_matrix()
+                    raise ValueError
+            kiln.circle(0, 0, 1)
+            kiln.pop_matrix()
+
+        def other(self):
+            kiln.push_style()
+            if self.a:
+                kiln.fill()
+                kiln.pop_style()
+            else:
+                kiln.pop_style()
+            kiln.circle(0, 0, 1)
+        """,
+    )
+    assert out.errors == []
+    assert out.code == textwrap.dedent(
+        """
+        def draw(self):
+            with kiln.transform():
+                if self.hidden:
+                    return
+                for p in self.points:
+                    if p is None:
+                        raise ValueError
+                kiln.circle(0, 0, 1)
+
+        def other(self):
+            with kiln.style():
+                if self.a:
+                    kiln.fill()
+                else:
+                    pass
+            kiln.circle(0, 0, 1)
+        """
+    )
+
+
+@pytest.mark.parametrize(
+    "src",
+    [
+        # unbalanced
+        "kiln.push_matrix()\nkiln.circle(0, 0, 1)\n",
+        # a conditional push
+        "if a:\n    kiln.push_matrix()\nkiln.circle(0, 0, 1)\nkiln.pop_matrix()\n",
+        # a pop in a finally
+        "kiln.push_style()\ntry:\n    draw()\nfinally:\n    kiln.pop_style()\n",
+        # a scope spanning methods
+        "class A:\n    def update(self):\n        self.fbo.begin()\n\n"
+        "    def draw(self):\n        self.fbo.end()\n",
+        # a nested pop that no jump follows
+        "kiln.push_matrix()\nif a:\n    kiln.pop_matrix()\nkiln.pop_matrix()\n",
+        # crossed scopes
+        "kiln.push_matrix()\nkiln.push_style()\nkiln.pop_matrix()\nkiln.pop_style()\n",
+        # an if without an else
+        "kiln.push_matrix()\nif a:\n    kiln.pop_matrix()\n",
+    ],
+)
+def test_scopes_it_cannot_fold_are_hand_fixes(codemod, src):
+    out = run(codemod, src)
+    assert out.errors, src
+    assert "with " not in out.code  # nothing folded
+    assert out.write
+
+
+def test_a_break_out_of_a_loop_inside_the_scope_is_a_hand_fix(codemod):
+    src = """
+    kiln.push_matrix()
+    for p in points:
+        kiln.pop_matrix()
+        break
+    kiln.pop_matrix()
+    """
+    assert run(codemod, src).errors
+    ok = run(
+        codemod,
+        "for p in ps:\n    push_matrix()\n    if p:\n        pop_matrix()\n"
+        "        continue\n    pop_matrix()\n",
+    )
+    assert ok.errors == []
+
+
+def test_bare_scope_imports_follow_and_set_style_is_style(codemod):
+    out = run(
+        codemod,
+        """
+        from kiln.graphics import pop_matrix, pop_style, push_matrix, push_style, set_style
+
+        def draw(s):
+            push_style()
+            push_matrix()
+            set_style(s)
+            pop_matrix()
+            pop_style()
+
+        __all__ = ["push_matrix", "pop_matrix", "set_style", "push_style"]
+        """,
+    )
+    assert out.errors == []
+    assert "from kiln.graphics import transform, style\n" in out.code  # ruff sorts it
+    assert "    with style(), transform():\n        style(s)\n" in out.code
+    assert '__all__ = ["transform", "style"]' in out.code
+
+
+def test_a_bare_scope_name_a_local_binds_is_not_rewritten(codemod):
+    out = run(
+        codemod,
+        """
+        from kiln import begin_shape, end_shape
+
+        def draw(shape):
+            begin_shape()
+            end_shape()
+        """,
+    )
+    assert out.write is False
+    assert any("collides with a local shape" in e for e in out.errors)
+
+
+def test_the_codemod_folds_once(codemod):
+    src = "kiln.push_matrix()\nkiln.rotate(1)\nkiln.pop_matrix()\n"
+    once = run(codemod, src).code
+    assert run(codemod, once).code == once
+
+
+def test_check_flags_old_scope_calls_and_definitions(codemod, tmp_path, capsys):
+    f = tmp_path / "a.py"
+    f.write_text("kiln.push_style()\nfbo.end()\n\nclass Fbo:\n    def begin(self):\n        pass\n")
+    assert codemod.check([f]) == 1
+    out = capsys.readouterr().out
+    assert "a.py:1: push_style" in out
+    assert "a.py:2: fbo.end()" in out
+    assert "a.py:5: Fbo.begin" in out

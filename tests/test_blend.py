@@ -204,10 +204,9 @@ def test_push_pop_style_restores_blend_mode_with_a_segment_break():
     def draw():
         kiln.set_color(128, 0, 0)
         kiln.circle(40, 64, 20)
-        kiln.push_style()
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.circle(40, 64, 20)
-        kiln.pop_style()
+        with kiln.style():
+            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.circle(40, 64, 20)
         kiln.circle(40, 64, 20)
         seen.append([tuple(s[:2]) for s in _state.renderer.segments])
         seen.append(kiln.current_style().blend_mode)

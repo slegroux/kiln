@@ -333,10 +333,9 @@ def test_a_partial_update_after_a_same_frame_draw_still_keeps_the_earlier_draw()
 
     def draw(app):
         with app.shader:
-            kiln.push_matrix()
-            kiln.translate(0, 20)
-            app.vbo.draw()  # row 20
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.translate(0, 20)
+                app.vbo.draw()  # row 20
             app.vbo.write_attribute("offset", grid_offsets(32) + (0, 10))
             app.vbo.draw()  # the first half on row 10, the rest still on row 0
 

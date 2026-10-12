@@ -25,15 +25,14 @@ def vault(cx, base_y, w, h, color):
     r = w / 2
     spring = base_y - (h - r)  # where the straight sides meet the curve
     kiln.set_color(*color)
-    kiln.begin_shape()
-    kiln.vertex(cx - r, base_y)
-    kiln.vertex(cx - r, spring)
-    for k in range(1, 40):
-        a = math.pi + math.pi * k / 40
-        kiln.vertex(cx + r * math.cos(a), spring + r * math.sin(a))
-    kiln.vertex(cx + r, spring)
-    kiln.vertex(cx + r, base_y)
-    kiln.end_shape(close=True)
+    with kiln.shape(close=True):
+        kiln.vertex(cx - r, base_y)
+        kiln.vertex(cx - r, spring)
+        for k in range(1, 40):
+            a = math.pi + math.pi * k / 40
+            kiln.vertex(cx + r * math.cos(a), spring + r * math.sin(a))
+        kiln.vertex(cx + r, spring)
+        kiln.vertex(cx + r, base_y)
 
 
 def glow(x, y, r, color, strength):
@@ -53,17 +52,16 @@ class LogoExample(kiln.App):
     def draw(self):
         kiln.background(*BG)
         s = SIZE / 200  # the artwork is drawn on a 200 x 200 grid
-        kiln.push_matrix()
-        kiln.scale(s, s)
-        flicker = kiln.noise(kiln.clock.time * 2.5)  # 0..1, smooth
-        vault(100, 174, 150, 160, EMBER)
-        vault(100, 174, 86, 96, BG)  # the mouth
-        glow(100, 144, 44, GOLD, 0.8 + 0.5 * flicker)
-        kiln.set_color(*GOLD)
-        kiln.circle(100, 144, 12.5 + 1.5 * flicker)  # the ember
-        kiln.set_color(*CREAM)
-        kiln.draw_rect_rounded(5, 174, 190, 12, 6)  # the hearth
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.scale(s, s)
+            flicker = kiln.noise(kiln.clock.time * 2.5)  # 0..1, smooth
+            vault(100, 174, 150, 160, EMBER)
+            vault(100, 174, 86, 96, BG)  # the mouth
+            glow(100, 144, 44, GOLD, 0.8 + 0.5 * flicker)
+            kiln.set_color(*GOLD)
+            kiln.circle(100, 144, 12.5 + 1.5 * flicker)  # the ember
+            kiln.set_color(*CREAM)
+            kiln.draw_rect_rounded(5, 174, 190, 12, 6)  # the hearth
 
 
 if __name__ == "__main__":

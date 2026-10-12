@@ -5,7 +5,6 @@ its batches, which are flushed once per frame.
 """
 
 import math
-import warnings
 from collections.abc import Iterable, Sequence
 
 import numpy as np
@@ -26,13 +25,12 @@ from kiln.graphics.renderer import (
     STROKE_FILL,
 )
 from kiln.graphics.shape import (
-    begin_shape,
     bezier,
     bezier_vertex,
     curve,
     curve_vertex,
-    end_shape,
     next_contour,
+    shape,
     vertex,
     vertices,
     winding,
@@ -78,7 +76,7 @@ def background(
     Like oF, it erases everything drawn so far this frame, and the colour is
     reused for the automatic clear at the start of every frame. Channel values
     are not clamped; the 8-bit target clamps them to 0-255. Inside an Fbo
-    (``fbo.begin()`` or ``with fbo:``) it clears the Fbo instead, in order
+    (``with fbo:``) it clears the Fbo instead, in order
     with the draws around it, and leaves the window's background colour alone.
 
     Args:
@@ -640,40 +638,40 @@ def curve_resolution(n: int) -> None:
     _state.renderer.style.curve_resolution = max(int(n), 1)
 
 
-def push_matrix() -> None:
-    """Saves the current transform; ``pop_matrix`` brings it back. Equivalent to ofPushMatrix.
+class _Transform:
+    """The scope ``transform()`` returns: saves the transform on entry, restores it on exit."""
 
-    Think of it as "save the coordinate system": move, turn or scale freely,
-    then pop to return to where you were. Every push needs a pop in the same
-    frame; an unbalanced push is reported once with a warning. The transform
-    is reset to identity at the start of every frame.
+    __slots__ = ("_renderer", "_matrix")
+
+    def __enter__(self) -> "_Transform":
+        r = self._renderer = _state.renderer
+        self._matrix = r.matrix
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._renderer.matrix = self._matrix
+
+
+def transform() -> _Transform:
+    """Saves the transform for a ``with`` block. Equivalent to ofPushMatrix and ofPopMatrix.
+
+    Think of it as "save the coordinate system": inside the block, move, turn
+    or scale freely; when the block ends, even through an exception or a
+    ``return``, the transform is back to what it was::
+
+        with kiln.transform():
+            kiln.translate(x, y)
+            kiln.rotate(angle)
+            kiln.rect(-10, -10, 20, 20)
+
+    The transform is reset to identity at the start of every frame. A scope
+    that spans methods (entered in ``update``, left in ``draw``) goes through
+    ``contextlib.ExitStack``.
+
+    Returns:
+        A context manager.
     """
-    r = _state.renderer
-    r.matrix_stack.append(r.matrix)
-
-
-def _warn_underflow(r, call: str, push: str) -> None:
-    """Warns, once per renderer, that ``call`` had no matching ``push``."""
-    if not r.warned_underflow:
-        r.warned_underflow = True
-        warnings.warn(
-            f"{call}() without a matching {push}() is ignored, as in oF. (Warned once.)",
-            RuntimeWarning,
-            stacklevel=3,
-        )
-
-
-def pop_matrix() -> None:
-    """Restores the transform saved by the last ``push_matrix``. Equivalent to ofPopMatrix.
-
-    As in oF, a pop without a matching push does nothing: the transform is
-    kept, and the first such pop warns once with a ``RuntimeWarning``.
-    """
-    r = _state.renderer
-    if not r.matrix_stack:
-        _warn_underflow(r, "pop_matrix", "push_matrix")
-        return
-    r.matrix = r.matrix_stack.pop()
+    return _Transform()
 
 
 def translate(x: float, y: float, z: float = 0.0) -> None:
@@ -720,8 +718,9 @@ def scale(x: float, y: float | None = None) -> None:
 def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> None:
     """Resets the transform to identity, or replaces it with ``m``.
 
-    Equivalent to ofLoadIdentityMatrix and ofLoadMatrix. The push stack is
-    kept, so a later ``pop_matrix`` still restores.
+    Equivalent to ofLoadIdentityMatrix and ofLoadMatrix. Inside
+    ``with transform():`` the end of the block still restores the transform
+    from before it.
 
     Args:
         m: None for the identity, or a 3x3 (last row 0, 0, 1) or 2x3 array-like,
@@ -761,72 +760,110 @@ def apply_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
     r.matrix = _m.multiply(r.matrix, _m.from_array(m))
 
 
-def push_style() -> None:
-    """Saves the drawing style. Equivalent to ofPushStyle.
-
-    The style is every field of ``Style``: colour, fill, line width, rect
-    mode, blend mode, poly winding mode, curve resolution and stroke colour.
-
-    ``pop_style`` restores it. Every push needs a pop in the same frame.
-    """
-    r = _state.renderer
-    r.style_stack.append(r.style.copy())
-
-
-def pop_style() -> None:
-    """Restores the style saved by the last ``push_style``. Equivalent to ofPopStyle.
-
-    As in oF, a pop without a matching push does nothing: the style is kept,
-    and the first such pop warns once with a ``RuntimeWarning``.
-    """
-    r = _state.renderer
-    if not r.style_stack:
-        _warn_underflow(r, "pop_style", "push_style")
-        return
-    r.restore_style(r.style_stack.pop())
-
-
 def current_style() -> Style:
     """Returns a copy of the current drawing style. Equivalent to ofGetStyle.
 
     Returns:
         A ``Style``; editing it does not change the current style until you
-        pass it to ``set_style``.
+        pass it to ``style``.
     """
     return _state.renderer.style.copy()
 
 
-def set_style(style: Style) -> None:
-    """Makes ``style`` the current drawing style. Equivalent to ofSetStyle.
+class _StyleScope:
+    """What ``style()`` returns: the style from before the call, restored when a ``with`` ends."""
 
-    The style is checked as the matching setters check their arguments:
-    ``color`` may be any 0-255 colour ``set_color`` takes as one argument (a
-    ``kiln.Color`` or an (r, g, b[, a]) iterable), and ``stroke_color`` too
-    or None (no stroke colour), ``line_width`` is clamped to
-    0 or more and ``curve_resolution`` to 1 or more, as ``set_line_width`` and
-    ``curve_resolution`` do, and a plain int ``rect_mode``, ``blend_mode``
-    or ``poly_mode`` becomes its enum member.
+    __slots__ = ("_renderer", "_saved")
+
+    def __init__(self, renderer, saved: Style) -> None:
+        self._renderer = renderer
+        self._saved = saved
+
+    def __enter__(self) -> "_StyleScope":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._renderer.restore_style(self._saved)
+
+
+_STYLE_FIELDS = frozenset(
+    (
+        "color",
+        "fill",
+        "line_width",
+        "rect_mode",
+        "blend_mode",
+        "poly_mode",
+        "curve_resolution",
+        "stroke_color",
+    )
+)
+
+
+def style(s: Style | None = None, /, **settings) -> _StyleScope:
+    """Sets the drawing style, for good or for a ``with`` block. Equivalent to ofSetStyle,
+    ofPushStyle and ofPopStyle.
+
+    Called on its own, it applies ``s`` (a ``Style``, typically from
+    ``current_style``), then the keyword settings, and they stay applied.
+    Used with ``with``, the style from before the call comes back when the
+    block ends, even through an exception or a ``return``::
+
+        kiln.style(line_width=2)              # from now on
+        with kiln.style(fill=False, color=(255, 0, 0)):
+            kiln.circle(50, 50, 20)           # outlined in red
+        # filled again, in the colour from before
+
+    ``with kiln.style():`` with no settings only saves and restores. The
+    saved style lives in the returned object, not on a stack, so a call
+    without ``with`` leaves nothing behind.
+
+    The settings are the fields of ``Style``, checked as their setters check
+    them: ``color`` may be any 0-255 colour ``set_color`` takes as one
+    argument (a ``kiln.Color`` or an (r, g, b[, a]) iterable), and
+    ``stroke_color`` too or None (no stroke colour); ``line_width`` is
+    clamped to 0 or more and ``curve_resolution`` to 1 or more; a plain int
+    ``rect_mode``, ``blend_mode`` or ``poly_mode`` becomes its enum member.
 
     Args:
-        style: A ``Style``, typically from ``current_style``. It is copied.
+        s: A ``Style`` to apply first, or None to start from the current one. It is copied.
+        **settings: ``Style`` fields to set: ``color``, ``fill``, ``line_width``,
+            ``rect_mode``, ``blend_mode``, ``poly_mode``, ``curve_resolution``,
+            ``stroke_color``.
+
+    Returns:
+        A context manager that restores the style from before the call.
 
     Raises:
+        TypeError: A setting is not a ``Style`` field.
         ValueError: A mode is not a member of its enum.
     """
-    s = style.copy()
-    c = s.color = _color255(s.color, None, 255)
-    s._rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
-    if s.stroke_color is None:
-        s._stroke_rgba = None
-    else:
-        c = s.stroke_color = _color255(s.stroke_color, None, 255)
-        s._stroke_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
-    s.line_width = max(float(s.line_width), 0.0)
-    s.curve_resolution = max(int(s.curve_resolution), 1)
-    s.rect_mode = RectMode(s.rect_mode)
-    s.blend_mode = BlendMode(s.blend_mode)
-    s.poly_mode = PolyWindingMode(s.poly_mode)
-    _state.renderer.restore_style(s)
+    r = _state.renderer
+    saved = r.style.copy()
+    if s is not None or settings:
+        unknown = settings.keys() - _STYLE_FIELDS
+        if unknown:
+            raise TypeError(
+                f"style() got unknown settings {sorted(unknown)}; "
+                f"the settings are {sorted(_STYLE_FIELDS)}"
+            )
+        new = (saved if s is None else s).copy()
+        for name, value in settings.items():
+            setattr(new, name, value)
+        c = new.color = _color255(new.color, None, 255)
+        new._rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+        if new.stroke_color is None:
+            new._stroke_rgba = None
+        else:
+            c = new.stroke_color = _color255(new.stroke_color, None, 255)
+            new._stroke_rgba = (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
+        new.line_width = max(float(new.line_width), 0.0)
+        new.curve_resolution = max(int(new.curve_resolution), 1)
+        new.rect_mode = RectMode(new.rect_mode)
+        new.blend_mode = BlendMode(new.blend_mode)
+        new.poly_mode = PolyWindingMode(new.poly_mode)
+        r.restore_style(new)
+    return _StyleScope(r, saved)
 
 
 # --- bitmap text (item 10) ---------------------------------------------------
@@ -982,7 +1019,6 @@ def draw_bitmap_string_highlight(
 __all__ = [
     "apply_matrix",
     "background",
-    "begin_shape",
     "bezier",
     "bezier_vertex",
     "circle",
@@ -1004,7 +1040,6 @@ __all__ = [
     "draw_rect_rounded_corners",
     "enable_alpha_blending",
     "enable_blend_mode",
-    "end_shape",
     "fill",
     "get_rect_mode",
     "line",
@@ -1012,10 +1047,6 @@ __all__ = [
     "next_contour",
     "no_fill",
     "no_stroke",
-    "pop_matrix",
-    "pop_style",
-    "push_matrix",
-    "push_style",
     "rect",
     "rect_mode",
     "rects",
@@ -1026,7 +1057,9 @@ __all__ = [
     "set_hex_color",
     "set_line_width",
     "set_stroke_color",
-    "set_style",
+    "shape",
+    "style",
+    "transform",
     "translate",
     "triangle",
     "vertex",

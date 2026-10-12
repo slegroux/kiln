@@ -14,6 +14,7 @@ Tests that depend on time take the ``pinned_clock`` fixture (``conftest.py``): e
 frame lasts exactly 1/60 s, so fades and double-clicks don't depend on the machine's load.
 """
 
+import contextlib
 import math
 import sys
 import warnings
@@ -72,12 +73,11 @@ class NoGuiSketch(kiln.App):
                 kiln.circle(x % 120, y % 80, 6)
         kiln.set_color(255)
         self.fbo.draw(260, 200)
-        kiln.push_matrix()
-        kiln.translate(200, 150)
-        kiln.rotate(math.radians(12))
-        kiln.set_color(255, 122, 69, 200)
-        kiln.draw_rect_rounded(-60, -30, 120, 60, 10)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(200, 150)
+            kiln.rotate(math.radians(12))
+            kiln.set_color(255, 122, 69, 200)
+            kiln.draw_rect_rounded(-60, -30, 120, 60, 10)
         kiln.no_fill()
         kiln.set_line_width(2)
         kiln.set_color(120, 200, 255)
@@ -794,7 +794,8 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
             kiln.set_color(0, 255, 0)
             kiln.enable_blend_mode(kiln.BlendMode.ADD)
             kiln.set_line_width(7)
-            self.fbo.begin()  # left begun: the frame's end ends it; the panel draws on screen
+            # left open: the frame's end ends it; the panel draws on screen
+            contextlib.ExitStack().enter_context(self.fbo)
 
     class Clean(kiln.App):
         def setup(self):
@@ -843,9 +844,8 @@ def test_a_six_slider_panel_is_two_draws_within_the_budget(last, monkeypatch):
             if last == "circle":
                 kiln.circle(300, 200, 50)
             else:
-                kiln.begin_shape()
-                kiln.vertices([(250, 150), (350, 150), (300, 250)])
-                kiln.end_shape(True)
+                with kiln.shape(close=True):
+                    kiln.vertices([(250, 150), (350, 150), (300, 250)])
 
     calls = {}
     for with_gui in (False, True):

@@ -61,27 +61,24 @@ class FlushSketch(kiln.App):
         elif self.cause == "generations":
             for _ in range(renderer_module._MAX_GENERATIONS):
                 vbo.upload_vertices(POINTS)
-                kiln.push_matrix()
-                kiln.translate(0, ROW_VBO_BEFORE)
-                vbo.draw()
-                kiln.pop_matrix()
+                with kiln.transform():
+                    kiln.translate(0, ROW_VBO_BEFORE)
+                    vbo.draw()
 
     def pass_draws(self, fbo):
         kiln.set_color(255)
         kiln.rect(0, ROW_BEFORE_CLEAR, 64, 2)
         self.apply_clear(fbo)
         kiln.set_color(255)
-        kiln.push_matrix()
-        kiln.translate(0, ROW_VBO_BEFORE)
-        self.vbo.draw()
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(0, ROW_VBO_BEFORE)
+            self.vbo.draw()
         before = flush_count[0]
         self.flush_cause(fbo)
         self.flushes.append(flush_count[0] - before)
-        kiln.push_matrix()
-        kiln.translate(0, ROW_VBO_AFTER)
-        self.vbo.draw()
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(0, ROW_VBO_AFTER)
+            self.vbo.draw()
         kiln.rect(0, ROW_AFTER, 64, 2)
 
     def draw(self):

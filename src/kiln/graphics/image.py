@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image as _PILImage
 
 from kiln import _state
-from kiln.graphics.texture import Texture, TextureFormat
+from kiln.graphics.texture import _SKIP, Texture, TextureFormat
 
 # Pillow modes kept as they are; everything else is converted (see _pixels_from_pil).
 _KEPT_MODES = {"L": 1, "RGB": 3, "RGBA": 4}
@@ -82,7 +82,7 @@ def save_screen(path: str | PathLike) -> bool:
 
     Draws made so far this frame are rendered first. The file has the
     framebuffer's pixels, so at a pixel ratio of 2 it is twice the window's
-    size in points. Inside ``Fbo.begin``/``end`` it saves the Fbo instead
+    size in points. Inside ``with fbo:`` it saves the Fbo instead
     (its pixels, float values clipped to 0-1). The format comes from the
     extension.
 
@@ -278,7 +278,7 @@ class Image:
         back at ``(x, y, w, h)`` therefore covers what was grabbed, at any pixel
         ratio. The rectangle is clipped to the window.
 
-        Inside ``Fbo.begin``/``end`` it grabs from the Fbo instead, in the
+        Inside ``with fbo:`` it grabs from the Fbo instead, in the
         Fbo's units (one per pixel), so the image is exactly ``w`` x ``h``;
         a float Fbo makes a float image.
 
@@ -389,22 +389,13 @@ class Image:
             self._upload()
         texture.draw_subsection(x, y, w, h, sx, sy, sw, sh)
 
-    def bind(self) -> None:
-        """Makes ``Mesh.draw`` sample this image. Equivalent to ofImage::bind.
-
-        See ``Texture.bind``. ``with image:`` binds, then restores the previous binding.
-        Binding an image that isn't loaded warns and leaves the binding as it was.
-        """
-        if self._unloaded("bind"):
-            return
-        self.texture.bind()
-
     def _unloaded(self, call: str) -> bool:
         """Warns, naming the Image, if it holds no pixels; returns whether it does not."""
         if self._pixels is not None:
             return False
         warnings.warn(
-            f"Image.{call}(): the image is not loaded; call load() first",
+            f"{'with image' if call == 'with' else f'Image.{call}()'}: the image is not loaded; "
+            "call load() first",
             RuntimeWarning,
             stacklevel=3,
         )
@@ -421,12 +412,17 @@ class Image:
         self._pixels = None
         self._texture.release()
 
-    def unbind(self) -> None:
-        """Stops texturing meshes with this image. Equivalent to ofImage::unbind."""
-        self._texture.unbind()
-
     def __enter__(self) -> "Image":
-        if not self._unloaded("bind"):
+        """Makes ``Mesh.draw`` sample this image until the ``with`` block ends.
+
+        Equivalent to ofImage::bind and ofImage::unbind; see
+        ``Texture.__enter__``. The end of the block restores the previous
+        binding. An image that isn't loaded warns and leaves the binding as
+        it was.
+        """
+        if self._unloaded("with"):
+            self._texture._previous_bindings.append(_SKIP)
+        else:
             self.texture.__enter__()
         return self
 

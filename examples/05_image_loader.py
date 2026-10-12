@@ -91,11 +91,10 @@ class ImageLoaderExample(kiln.App):
         self.jar.draw(JAR_X, JAR_Y)
 
         # The halftone: brightness picks each circle's size.
-        kiln.push_matrix()
-        kiln.translate(HALFTONE_X, JAR_Y)
-        colours = self.cell_colours if self.coloured else INK
-        kiln.circles(self.centres, self.radii, colours)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(HALFTONE_X, JAR_Y)
+            colours = self.cell_colours if self.coloured else INK
+            kiln.circles(self.centres, self.radii, colours)
 
         # Transparency: the jar fades in and out over a striped card.
         kiln.set_color(*INK)
