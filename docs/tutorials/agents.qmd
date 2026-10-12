@@ -203,6 +203,8 @@ of shape `(n, 2)`. You weigh the forces, add them to the velocities, and call
 `pop.step(dt, max_speed)`, which caps the speed and moves everyone. Craig Reynolds'
 three rules for a flock are `separate` (keep clear), `align` (fly the way your neighbours
 fly) and `cohere` (stay with them). They reuse the neighbours that `sense` found.
+`separate(pop, radius, mask)` takes a boolean `mask` to keep only some agents apart: the ones
+outside it neither push nor are pushed.
 
 ```{python}
 W, H = 480, 300
@@ -268,7 +270,8 @@ agents on opposite edges do not see each other.
 
 The other forces are `seek`, `arrive`, `flee` and `wander`. Each takes the population and
 returns forces. `seek`, `arrive` and `flee` take a speed, one for all agents or one per
-agent; `wander` takes a strength and a random generator.
+agent (`arrive` takes its `slow_radius` the same way); `wander` takes a strength and a random
+generator.
 
 ## The tree: decide for every agent
 
@@ -402,19 +405,31 @@ leaves, such as `hunt` and `flee`, are defined in
 ```python
 brain = agents.Selector(
     agents.Sequence(
-        agents.is_kind("predator"),
+        agents.is_kind("predator", name="is ember"),
         agents.Selector(
-            agents.Sequence(is_hungry, prey_in_sight, hunt),  # a seen minnow first
-            agents.Sequence(goal_is_fresh, go_to_goal),       # then what the outside asked
-            prowl,                                            # else stalk around
+            agents.Sequence(is_hungry, prey_in_sight, hunt, name="chase"),  # a seen minnow first
+            agents.Sequence(goal_is_fresh, go_to_goal, name="answer the call"),  # then the outside
+            prowl,  # else stalk around
+            name="hunt or prowl",
         ),
+        name="embers",
     ),
     agents.Sequence(
-        agents.is_kind("prey"),
-        agents.Selector(agents.Sequence(predator_near, flee), school),
+        agents.is_kind("prey", name="is minnow"),
+        agents.Selector(
+            agents.Sequence(predator_near, flee, name="bolt"), school, name="bolt or school"
+        ),
+        name="minnows",
     ),
+    name="by kind",
 )
 ```
+
+The `name=` keywords are for the overlay (`tree.draw`) and `tree.nodes`: a leaf shows its
+function's name and a composite its type, so name the composites to make the panel read like
+the tree above. `Sequence`, `Selector`, `leaf`, `condition` and `is_kind` all take it, as a
+keyword. Set it when you build the node: the tree takes the names when it is built, so
+assigning `.name` afterwards changes nothing.
 
 Every agent has its own speed limit, so predators can be faster than prey:
 `pop.step(dt, pop.max_speed)` takes an array.
