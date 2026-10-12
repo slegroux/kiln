@@ -33,6 +33,7 @@ from numpy.typing import ArrayLike
 from kiln.agents.senses import neighbour_pairs, neighbours
 
 if TYPE_CHECKING:
+    from kiln.agents.fields import FlowField
     from kiln.agents.population import Population
 
 
@@ -221,3 +222,25 @@ def cohere(pop: Population, radius: float) -> np.ndarray:
     """
     mean, has = _neighbour_mean(pop, pop.pos, radius)
     return np.where(has[:, None], mean - pop.pos, 0.0)
+
+
+def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray:
+    """Steers each agent along a flow field, at full speed.
+
+    The desired velocity points along the flow where the agent is, with length
+    ``max_speed``; the force is ``desired - vel``, as in ``seek``. Where the flow is
+    zero, the desired velocity is too, so agents there slow down. After Reynolds,
+    Steering Behaviors For Autonomous Characters (1999), flow field following.
+
+    Args:
+        pop: The population, in 2D.
+        flow: The ``FlowField``.
+        max_speed: The desired speed, world units per second: one, or (n,).
+
+    Returns:
+        (n, 2) forces in world units per second squared.
+
+    Raises:
+        ValueError: If a ``max_speed`` is negative or the population is not 2D.
+    """
+    return _towards(flow.sample(pop.pos), _speed(max_speed)) - pop.vel

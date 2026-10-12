@@ -215,6 +215,15 @@ quartodoc:
           package: kiln
         - name: agents.cohere
           package: kiln
+        - name: agents.follow
+          package: kiln
+    - title: Fields
+      desc: Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
+      contents:
+        - name: agents.Field
+          package: kiln
+        - name: agents.FlowField
+          package: kiln
     - title: Behaviour trees
       desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
       contents:

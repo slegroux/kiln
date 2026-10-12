@@ -570,6 +570,29 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.separate` | Pushes neighbours apart, harder the closer they are. |
 | none | `kiln.agents.align` | Steers toward the mean velocity of the neighbours. |
 | none | `kiln.agents.cohere` | Steers toward the centre of the neighbours. |
+| none | `kiln.agents.follow` | Steering force along a `FlowField`, at full speed. |
+| none | `kiln.agents.Field` | Amounts on a grid over the world (food, pheromone, heat) that agents deposit, sample and take; wraps around its edges. `Field(shape, extent, *, diffuse=0, decay=0, regrow=0, cap=None)`. |
+| none | `kiln.agents.Field.values` | `(nx, ny)` amount in each cell; edit it in place. |
+| none | `kiln.agents.Field.shape` | `(nx, ny)`, the number of cells across and down. |
+| none | `kiln.agents.Field.extent` | `(width, height)` of the world the grid covers. |
+| none | `kiln.agents.Field.cell` | The width and height of one cell, in world units. |
+| none | `kiln.agents.Field.diffuse` | How fast it spreads, in world units squared per second. |
+| none | `kiln.agents.Field.decay` | How fast it fades, per second. |
+| none | `kiln.agents.Field.regrow` | How fast it grows back toward `cap`, per second. |
+| none | `kiln.agents.Field.cap` | The most a cell holds, or `None`. |
+| none | `kiln.agents.Field.deposit` | `field.deposit(pos, amount)` adds amounts, split bilinearly between the four nearest cells. |
+| none | `kiln.agents.Field.sample` | `field.sample(pos)` is the field at each position, interpolated bilinearly. |
+| none | `kiln.agents.Field.gradient` | `field.gradient(pos)` is the `(n, 2)` slope at each position: which way it rises. |
+| none | `kiln.agents.Field.take` | `field.take(pos, amount)` removes up to `amount` per agent from its cell; never more than is there. |
+| none | `kiln.agents.Field.step` | `field.step(dt)` diffuses, decays and regrows the field over `dt` seconds. |
+| none | `kiln.agents.Field.draw` | `field.draw(x, y, w, h, *, scale=None)` draws it as a picture in the current colour, as opaque as each cell is full. |
+| none | `kiln.agents.FlowField` | A direction on a grid over the world, for `follow`. `FlowField(shape, extent)`. |
+| none | `kiln.agents.FlowField.vectors` | `(nx, ny, 2)` flow in each cell; edit it in place. |
+| none | `kiln.agents.FlowField.shape` | `(nx, ny)`, the number of cells across and down. |
+| none | `kiln.agents.FlowField.extent` | `(width, height)` of the world the grid covers. |
+| none | `kiln.agents.FlowField.cell` | The width and height of one cell, in world units. |
+| none | `kiln.agents.FlowField.from_noise` | `flow.from_noise(scale, t=0)` fills it with unit vectors turning smoothly with `signed_noise`. |
+| none | `kiln.agents.FlowField.sample` | `flow.sample(pos)` is the flow at each position, interpolated bilinearly. |
 | none | `kiln.agents.Status` | `FAILURE`, `SUCCESS` and `RUNNING`: what a tree node returns for an agent. |
 | none | `kiln.agents.Sequence` | A tree node that runs its children in order while they succeed. `memory=True` resumes at the running child. |
 | none | `kiln.agents.Selector` | A tree node that tries its children in priority order until one succeeds or runs. |
