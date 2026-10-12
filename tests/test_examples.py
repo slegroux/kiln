@@ -729,3 +729,26 @@ def test_showcase_gpgpu_particles_move_and_the_mouse_stirs_them(pinned_clock):
     ] * 2
     assert app.hover == module.slot("p_gpgpu")
     assert app.flow["stir"] == pytest.approx((150 - 10, 130 - 32, 1.0))  # in the field
+
+
+def test_showcase_instancing_panel_takes_two_draw_calls(pinned_clock):
+    """Every arrow in one instanced draw, and the panel's labels in one more."""
+    from kiln import _state
+
+    module = load("showcase.py")
+
+    class OnePanel(module.Showcase):
+        body = None  # the panel drawn, alone; None draws nothing
+
+        def draw(self):
+            if self.body:
+                getattr(self, self.body)(150, 130, True)
+
+    def draws(body):
+        app, seen = OnePanel(), []
+        app.body = body
+        on_frame = lambda _: seen.append(_state.renderer.draw_calls)  # noqa: E731
+        render_frames(app, frames=3, size=(module.W, module.H), on_frame=on_frame)
+        return seen[-1]
+
+    assert draws("p_instancing") - draws(None) == 2

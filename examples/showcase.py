@@ -71,6 +71,7 @@ PANELS = [
     ("Mesh & Vbo", "p_mesh"),
     ("TrueType text", "p_text"),
     ("kiln.Gui", "p_gui"),
+    ("instancing", "p_instancing"),
     ("GPGPU particles", "p_gpgpu"),
     ("sound", "p_sound"),  # wide: it spans the window under the grid
 ]
@@ -174,6 +175,30 @@ vec4 shade(Material m) {
 """
 # A typo (speeed), to show that a bad source raises ShaderError rather than drawing nothing.
 BROKEN = MATERIAL.replace("m.time * speed", "m.time * speeed")
+
+# Instancing: one arrow, drawn once per row of its per-instance attributes, in one call.
+ARROWS = (56, 38)  # columns and rows of the instancing panel's arrows: 2,128
+ARROW = np.array([(1.0, 0.0), (-0.7, 0.65), (-0.25, 0.0), (1.0, 0.0), (-0.25, 0.0), (-0.7, -0.65)])
+ARROW_VERTEX = """
+in vec4 position;
+in vec2 center;  // per instance from here on
+in float angle;
+in float size;
+in vec4 tint;
+uniform mat4 modelViewProjectionMatrix;
+out vec4 v_color;
+void main() {
+    float c = cos(angle), s = sin(angle);
+    vec2 p = mat2(c, s, -s, c) * position.xy * size + center;
+    v_color = tint;
+    gl_Position = modelViewProjectionMatrix * vec4(p, 0.0, 1.0);
+}
+"""
+ARROW_FRAGMENT = """
+in vec4 v_color;
+out vec4 fragColor;
+void main() { fragColor = v_color; }
+"""
 
 # GPGPU: the particles live in a float texture, one pixel each (x, y, vx, vy), and a
 # material steps them all at once into a second Fbo; then the two swap (ping-pong).
@@ -446,6 +471,32 @@ class Showcase(kiln.App):
             usage=BufferUsage.STREAM,
         )
         self.setup_gpgpu()
+        self.setup_instancing()
+
+    def setup_instancing(self):
+        """The instancing panel: one arrow in a Vbo, and a row of attributes per copy."""
+        cols, rows = ARROWS
+        gx, gy = np.meshgrid(np.arange(cols), np.arange(rows))
+        self.arrow_at = np.column_stack(
+            [10 + (gx.ravel() + 0.5) * 290 / cols, 32 + (gy.ravel() + 0.5) * 198 / rows]
+        )
+        n = cols * rows
+        # Each arrow has its own spin: faster further from the middle, so a spiral winds up.
+        r = np.hypot(*(self.arrow_at - (155, 131)).T)
+        self.arrow_phase = r * 0.05
+        self.arrow_spin = 0.6 + 1.8 * r / r.max()
+        hue = (gx.ravel() / cols * 120 + gy.ravel() / rows * 60 + 200) % 255
+        tint = np.array([list(Color.from_hsb(h, 170, 255, 230)) for h in hue]) / 255
+        self.arrow_shader = kiln.Shader(vertex=ARROW_VERTEX, fragment=ARROW_FRAGMENT)
+        self.arrows = kiln.Vbo(
+            vertices=ARROW,
+            instance_attributes={
+                "center": self.arrow_at,
+                "angle": self.arrow_phase,
+                "size": np.full(n, 2.6),
+                "tint": tint,
+            },
+        )
 
     def setup_gpgpu(self):
         """The GPGPU panel's two RGBA32F state Fbos, its step material and its point shader."""
@@ -1445,7 +1496,28 @@ class Showcase(kiln.App):
         )
         text(caption, 12, CAPTION_Y)
 
-    # --- 18 GPGPU particles -----------------------------------------------
+    # --- 18 instancing ----------------------------------------------------
+
+    def p_instancing(self, mx, my, hover):
+        # Each arrow spins its own way; near the mouse they turn to it and grow.
+        angle = self.arrow_phase + self.t * self.arrow_spin
+        size = np.full(len(angle), 2.6)
+        if hover:
+            d = self.arrow_at - (mx, my)
+            near = np.exp(-(d**2).sum(axis=1) / 1600)  # about 40 points round the mouse
+            facing = np.arctan2(-d[:, 1], -d[:, 0])
+            turn = (facing - angle + math.pi) % math.tau - math.pi
+            angle = angle + near * turn
+            size += 2.4 * near
+        self.arrows.set_attribute("angle", angle, divisor=1)
+        self.arrows.set_attribute("size", size, divisor=1)
+        n = self.arrows.get_num_instances()
+        with self.arrow_shader:  # one draw call for every arrow
+            self.arrows.draw_instanced(PrimitiveMode.TRIANGLES, 0, len(ARROW), n)
+        text(f"{n:,}", 254, 22, GOLD)
+        text("1 draw: per-instance spin, colour", 12, 244)
+
+    # --- 19 GPGPU particles -----------------------------------------------
 
     def p_gpgpu(self, mx, my, hover):
         kiln.push_matrix()

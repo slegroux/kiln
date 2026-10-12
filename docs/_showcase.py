@@ -84,6 +84,11 @@ PANELS = {
         [("GUI", "gui")],
         "use the controls in",
     ),
+    "p_instancing": Panel(
+        "2,128 arrows in one instanced draw, each with its own colour and spin "
+        "(`Vbo.set_attribute`, `draw_instanced`); hover to turn them to the mouse",
+        [("Instancing", "instancing")],
+    ),
     "p_gpgpu": Panel(
         "8,192 particles stepped on the GPU: ping-pong `RGBA32F` Fbos, a step material and "
         "a raw `Shader` that draws them from the position texture (hover to stir)",
