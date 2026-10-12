@@ -159,3 +159,10 @@ def test_fps_must_be_above_zero(fps):
     with pytest.raises(ValueError, match="fps above 0"), pinned_clock(fps):
         pass
     assert snapshot() == before
+
+
+@pytest.mark.parametrize("fps", [float("inf"), "60", None])
+def test_pinned_clock_refuses_an_fps_that_is_not_a_finite_number(fps):
+    with pytest.raises(ValueError, match="fps"):
+        with pinned_clock(fps):
+            pass

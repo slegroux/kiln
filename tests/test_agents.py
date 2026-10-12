@@ -837,3 +837,10 @@ def test_determinism_same_seed_same_positions_at_30_and_144_fps(monkeypatch):
     assert runs[30].id.tolist() == runs[144].id.tolist() == pop.id.tolist()
     assert pop.id.max() >= len(pop)  # agents did die and get born
     assert pop.sense(20.0).count.mean() > 2  # and they flocked, with neighbours
+
+
+@pytest.mark.parametrize("n, radii", [(1, [2.0] * 5), (3, [2.0, 3.0])])
+def test_arrive_refuses_a_slow_radius_of_the_wrong_length(n, radii):
+    pop = agents.Population(n, pos=np.ones((n, 2)))
+    with pytest.raises(ValueError, match=r"slow_radius.*\(n,\)"):
+        agents.arrive(pop, (0.0, 0.0), max_speed=1.0, slow_radius=radii)

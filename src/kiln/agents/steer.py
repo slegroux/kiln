@@ -102,9 +102,15 @@ def arrive(
         (n, dim) forces in world units per second squared.
 
     Raises:
-        ValueError: If a ``max_speed`` is negative or a ``slow_radius`` is not above 0.
+        ValueError: If a ``max_speed`` is negative, a ``slow_radius`` is not above 0, or
+            ``slow_radius`` is an array whose length is not ``len(pop)``.
     """
     slow_radius = _positive(slow_radius, "slow_radius")
+    if slow_radius.ndim == 1 and slow_radius.shape[0] not in (1, len(pop)):
+        raise ValueError(
+            f"slow_radius must be one value or one per agent, shape (n,) = ({len(pop)},), "
+            f"got shape {slow_radius.shape}"
+        )
     offset = np.asarray(target, np.float64) - pop.pos
     dist = np.sqrt(np.einsum("ij,ij->i", offset, offset))
     speed = _speed(max_speed) * np.minimum(dist / slow_radius, 1.0)
@@ -177,7 +183,8 @@ def separate(pop: Population, radius: float, mask: ArrayLike | None = None) -> n
         pop: The population.
         radius: The personal space, world units.
         mask: Which agents take part: a boolean array of ``len(pop)``. All of them by
-            default.
+            default. The neighbour search still covers the whole population, so the cost
+            follows ``len(pop)``, not the number of agents in the mask.
 
     Returns:
         (n, dim) forces in world units per second squared.

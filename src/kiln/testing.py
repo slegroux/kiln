@@ -1,6 +1,8 @@
 """Helpers for testing sketches: render an App offscreen and read the pixels."""
 
 import inspect
+import math
+import numbers
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -213,13 +215,13 @@ def pinned_clock(fps: float) -> Iterator[None]:
     from two threads at once.
 
     Args:
-        fps: Pinned frames per second, above 0.
+        fps: Pinned frames per second, a finite number above 0.
 
     Raises:
-        ValueError: ``fps`` is not above 0.
+        ValueError: ``fps`` is not a finite number above 0.
     """
-    if not fps > 0:
-        raise ValueError(f"pinned_clock needs fps above 0, got {fps!r}")
+    if not isinstance(fps, numbers.Real) or not (math.isfinite(fps) and fps > 0):
+        raise ValueError(f"pinned_clock needs a finite fps above 0, got {fps!r}")
     rate = float(fps)
 
     def start_run():
