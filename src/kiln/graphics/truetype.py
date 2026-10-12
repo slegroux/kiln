@@ -429,8 +429,8 @@ class Font:
         path: The font file.
         size: The size in points (read-only).
         line_height: The distance between baselines in points, at first the
-            font's ascent plus descent; set it to space lines differently
-            (settable).
+            font's ascent minus its descent (descent is negative); set it to
+            space lines differently (settable).
         ascent: How far the font rises above the baseline, in points
             (read-only).
         descent: How far it goes below, negative (read-only).
@@ -493,7 +493,7 @@ class Font:
     def line_height(self) -> float:
         """The distance between baselines, in points; set it to space lines differently.
 
-        It starts as the font's ascent plus descent.
+        It starts as the font's ascent minus its descent (descent is negative).
 
         Raises:
             ValueError: Set to a value that is not a positive finite number.

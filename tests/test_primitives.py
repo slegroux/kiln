@@ -320,7 +320,7 @@ def test_interleaved_kinds_keep_draw_order():
     assert rgb(pixels, 15, 40) == (0, 255, 255)  # line last, on top
 
 
-def test_resolution_setters_are_noops():
+def test_curve_resolution_is_a_noop():
     class A(kiln.App):
         def draw(self):
             kiln.curve_resolution(4)

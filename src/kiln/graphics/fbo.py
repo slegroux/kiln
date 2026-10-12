@@ -215,7 +215,7 @@ class Fbo:
         # The texture's state lives here, so it survives its view (see _FboTexture).
         self._sampler = dict(_DEFAULT_SAMPLER)
         self._anchor = None
-        # The view texture returns, held weakly: a strong reference would
+        # The view that ``texture`` returns, held weakly: a strong reference would
         # make a cycle (the view holds the Fbo), freed only by the cyclic GC.
         self._texture_ref = None
         if width and height:
@@ -258,7 +258,7 @@ class Fbo:
         return isinstance(texture, _FboTexture) and texture._fbo is self
 
     def _live_texture(self):
-        """Returns the view texture made if someone still holds it, else None."""
+        """Returns the view ``texture`` made, if someone still holds it, else None."""
         ref = self._texture_ref
         return None if ref is None else ref()
 

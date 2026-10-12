@@ -133,7 +133,7 @@ class Vbo:
 
         vbo = kiln.Vbo(mesh)          # or Vbo(vertices=xy, colors=rgb, indices=tri)
         ...
-        kiln.rotate_deg(angle)
+        kiln.rotate(angle)            # radians
         vbo.draw()
 
     A Vbo draws exactly as the Mesh it came from would: positions in the
@@ -152,9 +152,9 @@ class Vbo:
     vertices=xy)`` takes the mesh's colours, texture coordinates and indices
     and the new vertices; ``mode`` overrides the mesh's mode too.
 
-    Change data with the ``set_*_data`` methods (they replace an attribute,
+    Change data with the ``upload_*`` methods (they replace an attribute,
     possibly with a different size) or, for a few vertices, the
-    ``update_*_data`` methods, which upload only the range you give. Earlier
+    ``write_*`` methods, which upload only the range you give. Earlier
     draws of the frame always keep the data they were drawn with. Replacing
     a whole attribute costs only its upload, even after the Vbo was drawn in
     the same frame (in ``update`` or ``draw``): it goes into a fresh copy of
@@ -187,7 +187,7 @@ class Vbo:
             swarm.draw()                   # len(xy) fish; or draw(instances=n)
 
     Rewriting per-instance data every frame is cheap, even after a draw in
-    the same frame: a whole rewrite (``upload_attribute``, or an
+    the same frame: a whole rewrite (``upload_attribute``, or a
     ``write_attribute`` of all of it) goes into another copy of the
     buffer while the earlier draw keeps reading its own, so nothing waits
     for the GPU (within the two limits above).
@@ -385,8 +385,7 @@ class Vbo:
         by name, and gives each named input a location from 4 up. Setting a
         name again replaces it (with another size or type if you like); a
         rewrite of the same size is cheap even after a draw in the same frame
-        (see the class docstring). ``upload_attribute`` is the same method
-        under oF's name.
+        (see the class docstring).
 
         Args:
             name: The GLSL input's name (not ``position``, ``color``,
@@ -476,7 +475,7 @@ class Vbo:
         ``_formats`` already has the named attributes' formats; ``replace_all``
         drops every buffer not in ``arrays`` (``upload_mesh``).
         """
-        r = self._live("set_*_data")
+        r = self._live("upload_*")
         counts = dict.fromkeys(_ATTRIBUTES, 0) if replace_all else dict(self._counts)
         counts.update({k: len(a) for k, a in arrays.items()})
         keep = () if replace_all else tuple(k for k in counts if k not in arrays)

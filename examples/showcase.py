@@ -496,7 +496,7 @@ class Showcase(kiln.App):
     def draw_header(self):
         kiln.set_color(*EMBER)
         kiln.draw_bitmap_string("KILN", 16, 38, 3)
-        # TrueType text on a pill sized from its ink box (a kiln.Rectangle).
+        # TrueType text on a pill sized from its ink box (a kiln.Rect).
         title = f"v{kiln.__version__}  ·  every feature, one window"
         ink = TITLE_FONT.text_bounds(title, 128, 36)
         pill = kiln.Rect(ink.x - 10, ink.y - 6, ink.width + 20, ink.height + 12)

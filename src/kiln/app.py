@@ -21,6 +21,12 @@ class App:
     mouse_x: float = 0.0
     mouse_y: float = 0.0
 
+    def __init_subclass__(cls, **kwargs) -> None:
+        super().__init_subclass__(**kwargs)
+        # A renamed hook would silently never be called: fail at class creation instead.
+        if "drag_event" in vars(cls):  # rename_api: keep
+            raise TypeError("drag_event was renamed to files_dropped in 0.2.0")  # rename_api: keep
+
     def setup(self) -> None:
         """Called once, after the window opens. Equivalent to ofBaseApp::setup."""
 

@@ -416,7 +416,7 @@ def test_a_material_texture_samples_its_own_pixels_in_uv_order(tmp_path):
         with app.shader:
             app.shader.set_uniform_texture("photo", app.texture, 1)
             kiln.rect(0, 0, 64, 64)
-            app.shader["photo"] = app.image  # an Image (anything with texture)
+            app.shader["photo"] = app.image  # an Image (anything with a texture property)
             kiln.circle(96, 32, 32)
 
     pixels, app = render(draw, setup, size=(128, 64))

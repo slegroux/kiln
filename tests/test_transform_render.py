@@ -53,7 +53,7 @@ def test_translate_ignores_z():
     assert px(render(draw), 40, 70) == RED
 
 
-def test_rotate_deg_90_lands_below_origin():
+def test_rotate_90_degrees_lands_below_origin():
     def draw():
         kiln.set_color(*RED)
         kiln.translate(64, 30)
@@ -65,18 +65,17 @@ def test_rotate_deg_90_lands_below_origin():
     assert px(img, 114, 30) == BLACK  # not where it would be unrotated
 
 
-@pytest.mark.parametrize("rotate", ["rotate", "rotate"])
-def test_rotate_rad_and_alias(rotate):
+def test_rotate_takes_radians():
     def draw():
         kiln.set_color(*RED)
         kiln.translate(64, 30)
-        getattr(kiln, rotate)(np.pi / 2)
+        kiln.rotate(np.pi / 2)
         kiln.circle(50, 0, 6)
 
     assert px(render(draw), 64, 80) == RED
 
 
-def test_rotate_z_deg_alias_negative_is_counterclockwise():
+def test_rotate_negative_is_counterclockwise():
     def draw():
         kiln.set_color(*RED)
         kiln.translate(64, 90)
