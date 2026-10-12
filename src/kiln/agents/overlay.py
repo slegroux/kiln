@@ -98,7 +98,7 @@ def draw(tree, x: float, y: float) -> None:
     width = first + COLUMN * 3 + PAD - 8
     height = HEADER + ROW * len(nodes) + PAD - 4
 
-    with style(), transform():
+    with style(stroke=None, tint=255), transform():
         translate(x, y)
         enable_alpha_blending()
 

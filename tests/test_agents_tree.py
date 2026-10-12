@@ -856,6 +856,24 @@ def test_overlay_leaves_the_callers_style_matrix_and_blending_alone():
     np.testing.assert_array_equal(with_overlay[250:310, 560:620], plain[250:310, 560:620])
 
 
+class InkedScene(Scene):
+    """Scene with a wide red stroke and a blue tint set before the overlay."""
+
+    def draw(self):
+        kiln.stroke(255, 0, 0, width=6)
+        kiln.tint(0, 0, 255)
+        super().draw()
+        kiln.stroke(None)
+        kiln.tint(255)
+
+
+@pytest.mark.gpu
+def test_overlay_ignores_the_callers_stroke_and_tint():
+    plain = render(Scene(overlay_tree(Status.SUCCESS)))
+    inked = render(InkedScene(overlay_tree(Status.SUCCESS)))
+    assert np.array_equal(plain, inked)
+
+
 @pytest.mark.gpu
 def test_overlay_of_an_empty_population_and_a_lone_leaf_draws():
     empty = agents.Tree(agents.Population(0), overlay_leaf(Status.SUCCESS))

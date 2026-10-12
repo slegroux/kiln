@@ -1094,6 +1094,7 @@ def test_a_broken_material_still_raises_at_load_and_never_reaches_the_vbo_varian
 def _every_kind(app):
     """One 8x8 square per material kind, left to right: SDF, MESH, TEX, TMESH, VBO, in red."""
     kiln.fill(255, 0, 0)
+    kiln.tint(255, 0, 0)
     kiln.rect(0, 0, 8, 8)
     with kiln.shape():
         kiln.vertices([(8, 0), (16, 0), (16, 8), (8, 8)])

@@ -12,6 +12,7 @@ The table every kind follows (hard question C of the naming principles):
 """
 
 import numpy as np
+import numpy.typing as npt
 import pytest
 
 import kiln
@@ -60,10 +61,45 @@ def test_every_colour_form_parses(args, expected):
     assert tuple(to_rgba255(*args)) == pytest.approx(expected)
 
 
-@pytest.mark.parametrize("bad", ["#ff80", "#gg0000", "ff0000", "Tomato", "chartreuse", ""])
+@pytest.mark.parametrize(
+    "bad",
+    ["#ff80", "#gg0000", "ff0000", "chartreuse", "", "#ff_000", "#0xffff", "#-fffff", "#+fffff"],
+)
 def test_a_bad_colour_string_names_the_valid_forms(bad):
     with pytest.raises(ValueError, match="rrggbb"):
         to_rgba255(bad)
+
+
+def test_names_ignore_case_and_spaces_and_a_typo_gets_a_suggestion():
+    assert tuple(to_rgba255(" Tomato ")) == (255, 98, 70, 255)
+    assert tuple(to_rgba255("SKY_BLUE")) == (135, 205, 235, 255)
+    assert tuple(to_rgba255(" #FF8000 ")) == (255, 128, 0, 255)
+    with pytest.raises(ValueError, match="did you mean 'tomato'"):
+        to_rgba255("tomatoe")
+    with pytest.raises(ValueError, match="short hex"):
+        to_rgba255("#fff")
+
+
+def test_a_str_subclass_is_a_colour_string_not_channels():
+    assert tuple(to_rgba255(np.str_("red"))) == (255, 0, 0, 255)
+    assert tuple(Color(np.str_("tomato"))) == (255, 98, 70, 255)
+    kind = type("Name", (str,), {})
+    assert tuple(to_rgba255(kind("#010203"))) == (1, 2, 3, 255)
+
+
+def test_extra_arguments_after_a_colour_string_raise(renderer):
+    with pytest.raises(TypeError, match="at most an alpha"):
+        Color("tomato", 1, 2)
+    with pytest.raises(TypeError, match="second argument"):
+        kiln.background("red", a=10)
+    with pytest.raises(TypeError, match="second argument"):
+        kiln.background((1, 2, 3), a=10)
+
+
+def test_color_like_admits_numpy_arrays():
+    import typing
+
+    assert npt.NDArray[np.number] in typing.get_args(kiln.color.ColorLike)
 
 
 @pytest.mark.parametrize("bad", [True, object(), (1, 2)])
@@ -143,6 +179,17 @@ def test_stroke_width_alone_keeps_the_stroke_colour(renderer):
 def test_tint_takes_no_none(renderer):
     with pytest.raises(TypeError):
         kiln.tint(None)
+
+
+def test_text_takes_its_string_positionally_only(renderer):
+    with pytest.raises(TypeError):
+        kiln.text(s="hi", x=1, y=2)
+
+
+def test_stroke_with_no_arguments_raises(renderer):
+    with pytest.raises(TypeError, match="width="):
+        kiln.stroke()
+    assert renderer.style.stroke is None and renderer.style.stroke_width == 1.0
 
 
 def test_style_takes_the_new_field_names(renderer):
@@ -320,6 +367,34 @@ def test_text_matches_the_old_bitmap_pixels():
     assert not pixels[21:30, :, :3].any()
 
 
+@pytest.mark.gpu
+def test_with_neither_colour_shapes_and_text_open_no_segment_and_add_nothing():
+    seen = {}
+
+    def scene():
+        r = _state.renderer
+        kiln.fill(None)
+        kiln.stroke(None)
+        before = (len(r.segments), len(r.instances))
+        kiln.circle(10, 10, 5)
+        kiln.rect(0, 0, 5, 5)
+        kiln.line(0, 0, 5, 5)
+        kiln.triangle(0, 0, 1, 1, 2, 0)
+        kiln.circles([(1, 1)], 2)
+        kiln.lines([(0, 0)], [(1, 1)])
+        with kiln.shape(close=True):
+            kiln.vertex(0, 0)
+            kiln.vertex(5, 0)
+            kiln.vertex(5, 5)
+        kiln.text("abc", 5, 20)
+        seen["after"] = (len(r.segments), len(r.instances))
+        seen["before"] = before
+        kiln.fill(255)
+
+    render(scene)
+    assert seen["after"] == seen["before"]
+
+
 # --- objects take tint --------------------------------------------------------------------
 
 
@@ -409,3 +484,60 @@ def test_window_background_takes_colour_strings():
     pixels = render_frames(App(), frames=1, size=(8, 8))
     assert rgb(pixels, 4, 4) == BLUE
     assert tuple(kiln.Color("tomato")) == tuple(kiln.Color.TOMATO)
+
+
+QUAD = [(0, 0), (32, 0), (32, 32), (0, 32)]
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("raw", [False, True])
+def test_vbo_and_raw_shader_draws_take_tint(raw):
+    class App(kiln.App):
+        def setup(self):
+            self.vbo = kiln.Vbo(vertices=QUAD, indices=[0, 1, 2, 0, 2, 3])
+            self.shader = kiln.Shader(
+                vertex=FLAT_VERT,
+                fragment="uniform vec4 globalColor; out vec4 c; void main() { c = globalColor; }",
+            )
+
+        def draw(self):
+            kiln.background(0)
+            kiln.fill("blue")
+            kiln.stroke("blue")
+            kiln.tint("red")
+            if raw:
+                with self.shader:
+                    self.vbo.draw()
+            else:
+                self.vbo.draw()
+            kiln.tint(255)
+
+    pixels = render_frames(App(), frames=1, size=SIZE)
+    assert rgb(pixels, 16, 16) == RED
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("how", ["wireframe", "lines"])
+def test_mesh_wireframe_and_lines_take_tint(how):
+    def scene():
+        kiln.fill("blue")
+        kiln.stroke("blue", width=4)
+        kiln.tint("red")
+        if how == "wireframe":
+            kiln.Mesh(vertices=QUAD, indices=[0, 1, 2, 0, 2, 3]).draw_wireframe()
+        else:
+            kiln.Mesh(vertices=QUAD, mode=kiln.PrimitiveMode.LINE_LOOP).draw()
+        kiln.tint(255)
+
+    pixels = render(scene)
+    assert rgb(pixels, 16, 0) == RED or rgb(pixels, 16, 1) == RED
+    assert BLUE not in {tuple(int(v) for v in p) for p in pixels[..., :3].reshape(-1, 3)}
+
+
+FLAT_VERT = """
+in vec2 position;
+uniform mat4 modelViewProjectionMatrix;
+void main() {
+    gl_Position = modelViewProjectionMatrix * vec4(position, 0.0, 1.0);
+}
+"""

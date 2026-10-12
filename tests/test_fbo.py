@@ -283,6 +283,7 @@ def test_drawing_an_fbo_into_itself_raises():
             with pytest.raises(ValueError, match="ping-pong"):
                 app.fbo.texture.draw(0, 0)
             kiln.fill(255)
+            kiln.tint(255)
             kiln.rect(0, 0, 4, 4)  # the Fbo still works afterwards
         app.fbo.draw(0, 0)
         app.read = app.fbo.read()
@@ -533,6 +534,7 @@ def test_500_frames_of_begin_end_build_nothing_after_the_first():
         with app.fbo:
             kiln.clear(0, 0, 0, 255)
             kiln.fill(255)
+            kiln.tint(255)
             kiln.circle(16, 16, 8)
             with kiln.shape(close=True):
                 for p in [(0, 0), (8, 0), (4, 8)]:
@@ -750,6 +752,7 @@ def test_a_texture_given_a_former_fbo_image_is_drawn_as_straight_alpha():
     def draw(app):
         kiln.background(255)
         kiln.fill(255)
+        kiln.tint(255)
         if kiln.clock.frame == 0:
             fbo = kiln.Fbo(16, 16)
             fbo.clear(0, 0, 255)
@@ -824,6 +827,7 @@ def test_500_frames_of_mixed_fbos_dropped_without_release_build_nothing_new():
         with fbo:
             kiln.clear(0, 0, 0, 255)
             kiln.fill(255)
+            kiln.tint(255)
             kiln.circle(8, 8, 6)
             app.tex.draw(2, 2)
             with app.tex:

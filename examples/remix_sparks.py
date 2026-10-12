@@ -356,6 +356,7 @@ class Remix(kiln.App):
         with self.canvas:
             kiln.enable_alpha_blending()
             kiln.fill(0, 0, 0, FADE)
+            kiln.tint(0, 0, 0, FADE)
             kiln.rect(0, 0, self.w * SS, self.h * SS)
             kiln.enable_blend_mode(BlendMode.ADD)
             kiln.scale(SS)

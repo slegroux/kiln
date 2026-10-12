@@ -482,6 +482,7 @@ def test_a_partial_update_changes_only_that_range_and_uploads_only_those_bytes(b
 
     def draw(app):
         kiln.fill(255)
+        kiln.tint(255)
         vbo = app.vbo
         if kiln.clock.frame == 1:
             before = (vbo.uploads, vbo.uploaded_bytes)

@@ -700,6 +700,7 @@ class Showcase(kiln.App):
         mx, my = self.cx - px - 10, self.cy - py - 36
         inside = self.hover == fbo and 0 <= mx < FBO_SIZE[0] and 0 <= my < FBO_SIZE[1]
         with self.fbo:
+            kiln.stroke(None)
             kiln.fill(0, 0, 0, 22)
             kiln.rect(0, 0, *FBO_SIZE)
             a = self.t * 2.2
@@ -840,6 +841,7 @@ class Showcase(kiln.App):
         with kiln.transform():
             kiln.translate(x, y)
             with kiln.style():
+                kiln.stroke(None)
                 kiln.fill(*PANEL, self.panel_alpha)
                 kiln.draw_rect_rounded(0, 0, w, h, 10)
                 if hover:
@@ -1464,6 +1466,7 @@ class Showcase(kiln.App):
         self.tile.set_texture_min_mag_filter(filt)
         self.tile.set_texture_wrap(wrap)
         kiln.fill(255)
+        kiln.tint(255)
         self.tile.draw_subsection(236, 36, 62, 62, -4, -4, 16, 16)
         self.tile.draw(236, 108, 62, 28)
         text(f"{self.jar.width}x{self.jar.height} px", 12, 196)

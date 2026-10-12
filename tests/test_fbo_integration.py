@@ -217,6 +217,7 @@ def test_repeat_and_nearest_on_an_fbo_texture_tile_crisply_and_keep_it_exact_siz
     def draw(app):
         fill_quadrants(app.fbo)
         kiln.fill(255)
+        kiln.tint(255)
         app.fbo.texture.draw_subsection(0, 0, 32, 32, 0, 0, 8, 8)
         with app.fbo.texture:
             app.mesh.draw()
@@ -415,6 +416,7 @@ def _mesh_shapes_into_fbo(app):
         with kiln.transform():
             kiln.scale(2, 2)
             kiln.fill(255)
+            kiln.tint(255)
             kiln.stroke(width=4)
             kiln.fill(None)
             kiln.stroke(255)

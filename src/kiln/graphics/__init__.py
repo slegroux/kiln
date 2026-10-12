@@ -80,7 +80,12 @@ def background(
             ``background(color, alpha)``.
         b: Blue.
         a: Alpha, used with ``background(gray)`` and ``background(r, g, b, a)``.
+
+    Raises:
+        TypeError: ``a`` given with a colour (give its alpha as ``g``).
     """
+    if a != 255 and b is None and (r.__class__ is str or hasattr(r, "__iter__")):
+        raise TypeError("background(color, alpha): give the alpha as the second argument")
     _state.renderer.set_background(_rgba(r, g, b, a))
 
 
@@ -178,14 +183,17 @@ def stroke(r=_KEEP, g=None, b=None, a=None, /, *, width=None) -> None:
         width: The stroke width in points, or None to keep it.
 
     Raises:
-        TypeError: Not a colour.
+        TypeError: Not a colour, or neither a colour nor ``width``.
         ValueError: An unknown colour string.
     """
     style = _state.renderer.style
+    if r is _KEEP:
+        if width is None:
+            raise TypeError("stroke() takes a colour, None or width=")
+        style.stroke_width = max(float(width), 0.0)
+        return
     if width is not None:
         style.stroke_width = max(float(width), 0.0)
-    if r is _KEEP:
-        return
     if b is not None:
         c = (r, g, b, 255 if a is None else a)
     elif r is None:
@@ -980,6 +988,7 @@ def _box(r, left: float, top: float, right: float, bottom: float, color) -> None
 
 def text(
     s: object,
+    /,
     x: float,
     y: float,
     *,
@@ -1011,7 +1020,8 @@ def text(
     line; ``"\\t"`` advances by four spaces; on an untransformed matrix every glyph
     lands on whole device pixels. Text drawn in a row is one draw call, whatever its
     fonts. The font's metrics (``text_width``, ``text_bounds``, ``line_height``)
-    measure it.
+    measure it. A ``scale`` other than 1 scales the glyphs as drawn, so they are no
+    longer pixel-snapped: for crisp scaled text, load the font at ``size * scale``.
 
     Args:
         s: The text, or any object to show with ``str()``.

@@ -316,6 +316,7 @@ class Remix(kiln.App):
         kiln.background(*CLAY)
         kiln.enable_alpha_blending()
         kiln.fill(255)
+        kiln.tint(255)
         self.body.draw(0, 0, W, H)
         self.paint.draw(CX - R, CY - R, SIDE, SIDE)
         kiln.enable_blend_mode(BlendMode.MULTIPLY)

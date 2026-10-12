@@ -1,8 +1,11 @@
 """Color: an RGBA colour with HSB, hex and interpolation, after openFrameworks' ofColor."""
 
+import difflib
+import re
 from collections.abc import Sequence
 
 import numpy as np
+import numpy.typing as npt
 
 
 class Color:
@@ -36,7 +39,9 @@ class Color:
     def __init__(
         self, r: float = 255.0, g: float | None = None, b: float | None = None, a: float = 255.0
     ) -> None:
-        if r.__class__ is str:
+        if r.__class__ is str or isinstance(r, str):
+            if b is not None or a != 255.0:
+                raise TypeError("Color(string) takes at most an alpha: Color(string, alpha)")
             self.r, self.g, self.b, alpha = _parse_str(r)
             self.a = float(alpha if g is None else g)
             return
@@ -279,34 +284,38 @@ _LOWER = {name.lower(): rgb for name, rgb in _NAMED.items()}
 _STRINGS: dict[str, tuple[float, float, float, float]] = {}
 
 
+_HEX = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})")
+
+
 def _hex(text: str) -> tuple[float, float, float, float]:
     """``"#rrggbb"`` or ``"#rrggbbaa"`` as four 0-255 floats."""
-    digits = text[1:] if text[:1] == "#" else ""
-    if len(digits) in (6, 8):
-        try:
-            v = int(digits, 16)
-        except ValueError:
-            pass
-        else:
-            if len(digits) == 6:
-                v = (v << 8) | 255
-            return (float(v >> 24), float((v >> 16) & 255), float((v >> 8) & 255), float(v & 255))
-    raise ValueError(f'bad hex colour {text!r}: use "#rrggbb" or "#rrggbbaa"')
+    text = text.strip()
+    if _HEX.fullmatch(text):
+        v = int(text[1:], 16)
+        if len(text) == 7:
+            v = (v << 8) | 255
+        return (float(v >> 24), float((v >> 16) & 255), float((v >> 8) & 255), float(v & 255))
+    short = ' (short hex "#rgb" is not supported)' if len(text) in (4, 5) else ""
+    raise ValueError(f'bad hex colour {text!r}: use "#rrggbb" or "#rrggbbaa"{short}')
 
 
 def _parse_str(text: str) -> tuple[float, float, float, float]:
-    """A colour string, hex or a lower-case ``Color`` name, as four 0-255 floats (cached)."""
+    """A colour string, hex or a ``Color`` name (any case), as four 0-255 floats (cached)."""
     c = _STRINGS.get(text)
     if c is None:
-        if text[:1] == "#":
-            c = _hex(text)
-        elif text in _LOWER:
-            c = (*map(float, _LOWER[text]), 255.0)
+        key = text.strip().lower()
+        if key[:1] == "#":
+            c = _hex(key)
+        elif key in _LOWER:
+            c = (*map(float, _LOWER[key]), 255.0)
         else:
+            close = difflib.get_close_matches(key, _LOWER, n=1)
+            hint = f"did you mean {close[0]!r}? " if close else ""
             raise ValueError(
-                f'unknown colour {text!r}: give "#rrggbb", "#rrggbbaa" or a name: '
+                f'unknown colour {text!r}: {hint}give "#rrggbb", "#rrggbbaa" or a name: '
                 + ", ".join(sorted(_LOWER))
             )
+        text = str(text)  # a str subclass (``np.str_``) caches as a plain str
         if len(_STRINGS) < 1024:
             _STRINGS[text] = c
     return c
@@ -326,7 +335,7 @@ def to_rgba255(r, g=None, b=None, a=None) -> tuple[float, float, float, float]:
     if b is not None:
         return (r, g, b, 255 if a is None else a)
     alpha = g if g is not None else a
-    if r.__class__ is str:
+    if r.__class__ is str or isinstance(r, str):  # ``np.str_`` too, not its characters
         c = _parse_str(r)
         return c if alpha is None else (c[0], c[1], c[2], alpha)
     if hasattr(r, "__iter__"):
@@ -344,6 +353,6 @@ def to_rgba255(r, g=None, b=None, a=None) -> tuple[float, float, float, float]:
     )
 
 
-ColorLike = Color | str | float | Sequence[float]
+ColorLike = Color | str | float | Sequence[float] | npt.NDArray[np.number]
 """What a colour argument accepts: a ``Color``, a colour string, a gray level, or
-(r, g, b[, a]) channels."""
+(r, g, b[, a]) channels (a sequence or a numpy array)."""

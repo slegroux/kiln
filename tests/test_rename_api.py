@@ -1443,3 +1443,168 @@ def test_check_flags_the_colour_leftovers(codemod, tmp_path, capsys):
         "style(color=)",
     ):
         assert flagged in out.replace("Style(color=)", "style(color=)"), flagged
+
+
+def test_tint_holds_for_every_object_draw_of_a_run(codemod):
+    # M1: shapes first, then an object: the object still took the old one colour
+    out = colours(
+        codemod,
+        """
+        kiln.set_color(255, 0, 0, 128)
+        self.img.draw(0, 0)
+        kiln.set_color(255)
+        kiln.circle(1, 1, 1)
+        self.img2.draw(0, 0)
+        """,
+    )
+    assert body_of(out) == textwrap.dedent(
+        """
+        kiln.tint(255, 0, 0, 128)
+        self.img.draw(0, 0)
+        kiln.fill(255)
+        kiln.tint(255)
+        kiln.circle(1, 1, 1)
+        self.img2.draw(0, 0)
+        """
+    )
+
+
+def test_fill_left_off_by_another_function_notes_each_set_color_that_fills(codemod):
+    # M2: setup's no_fill holds in draw, so the old set_color outlined there
+    out = codemod.rewrite_source(
+        "import kiln\n\n\ndef setup():\n    kiln.no_fill()\n\n\n"
+        "def draw():\n    kiln.set_color(0, 255, 0)\n    kiln.circle(1, 2, 3)\n"
+    )
+    assert "kiln.fill(0, 255, 0)" in out.code
+    assert any(
+        e.startswith("9: set_color -> fill(c), but fill may be off") and "setup()" in e
+        for e in out.notes
+    )
+    # the end of draw holds for the next frame; a fill decision before any draw is no note
+    out = colours(
+        codemod,
+        """
+        kiln.set_color(255)
+        kiln.circle(1, 2, 3)
+        kiln.set_color(9)
+        kiln.no_fill()
+        kiln.rect(0, 0, 4, 4)
+        """,
+    )
+    carried = [e for e in out.notes if "fill may be off" in e]
+    assert len(carried) == 1 and carried[0].startswith("6: ") and "draw()" in carried[0]
+    # no function leaves fill off; a class's methods do not carry into another class
+    out = colours(codemod, "kiln.no_fill()\nkiln.set_color(1)\nkiln.circle(1, 2, 3)\nkiln.fill()\n")
+    assert not any("fill may be off" in n for n in out.notes)
+    out = codemod.rewrite_source(
+        "import kiln\n\n\nclass A:\n    def setup(self):\n        kiln.no_fill()\n\n\n"
+        "class B:\n    def draw(self):\n        kiln.set_color(1)\n        kiln.circle(1, 2, 3)\n"
+    )
+    assert not any("fill may be off" in n for n in out.notes)
+
+
+def test_the_object_hint_skips_the_files_own_classes_and_unknown_draws_get_a_note(
+    codemod, tmp_path, capsys
+):
+    # M3: ``grid`` hints an object, but the file builds it from its own class
+    src = (
+        "import kiln\n\n\nclass Grid:\n    def draw(self):\n        kiln.circle(1, 2, 3)\n\n\n"
+        "grid = Grid()\n\n\ndef draw():\n    kiln.set_color(255, 0, 0)\n    grid.draw()\n"
+        "    self.bloom.draw(0, 0)\n"
+    )
+    out = codemod.rewrite_source(src)
+    assert "kiln.fill(255, 0, 0)\n    grid.draw()" in out.code and "tint" not in out.code
+    assert any(
+        n.startswith("13: set_color before self.bloom.draw()") and "needs tint(c)" in n
+        for n in out.notes
+    )
+    assert not any("grid.draw" in n for n in out.notes)
+    f = tmp_path / "a.py"
+    f.write_text(out.code)
+    assert codemod.check([f]) == 0
+    printed = capsys.readouterr().out
+    assert "a.py:15: note: self.bloom.draw() after fill(c)" in printed
+    assert "grid.draw" not in printed
+
+
+def test_bitmap_string_keywords(codemod):
+    # M4 and m1: ``text=`` becomes the positional ``s``; unknown keywords are hand fixes
+    out = colours(
+        codemod,
+        """
+        kiln.draw_bitmap_string_highlight(text="hi", x=1, y=2)
+        kiln.draw_bitmap_string(text="a", x=1, y=2, scale=2)
+        kiln.draw_bitmap_string("b", 1, 2, 3)
+        kiln.draw_bitmap_string(txt="c", x=1, y=2)
+        kiln.draw_bitmap_string_highlight("d", 1, 2, colour=0)
+        """,
+    )
+    assert body_of(out) == textwrap.dedent(
+        """
+        with kiln.style(fill="white"):
+            kiln.text("hi", 1, 2, background="black")
+        kiln.text("a", x=1, y=2, scale=2)
+        kiln.text("b", 1, 2, scale=3)
+        kiln.draw_bitmap_string(txt="c", x=1, y=2)
+        kiln.draw_bitmap_string_highlight("d", 1, 2, colour=0)
+        """
+    )
+    assert any(e.startswith("9: draw_bitmap_string(...) with txt") for e in out.errors)
+    assert any(
+        e.startswith("10: draw_bitmap_string_highlight(...) with colour") for e in out.errors
+    )
+
+
+def test_colour_calls_in_match_cases_are_rewritten_and_in_lambdas_are_hand_fixes(codemod):
+    # m2
+    out = colours(
+        codemod,
+        """
+        match mode:
+            case 1:
+                kiln.set_color(255, 0, 0)
+            case _:
+                kiln.set_color(0)
+        kiln.circle(1, 1, 1)
+        f = lambda: kiln.set_color(1)
+        """,
+    )
+    assert "case 1:\n        kiln.fill(255, 0, 0)\n    case _:\n        kiln.fill(0)" in body_of(
+        out
+    )
+    assert any(e.startswith("12: set_color(...) inside a lambda") for e in out.errors)
+
+
+def test_bare_color_methods_assign_on_a_known_color_else_a_hand_fix(codemod, tmp_path, capsys):
+    # m3
+    out = codemod.rewrite_source(
+        "import kiln\n\nc = kiln.Color(10, 20, 30)\nc.lerp(kiln.Color.RED, 0.5)\nc.invert()\n"
+        "other.clamp()\n"
+    )
+    assert "c = c.lerp(kiln.Color.RED, 0.5)\nc = c.invert()\nother.clamp()\n" in out.code
+    assert any(e.startswith("6: other.clamp() as a statement") for e in out.errors)
+    f = tmp_path / "a.py"
+    f.write_text("import kiln\n\nc = kiln.Color(1, 2, 3)\nc.invert()\nother.clamp()\n")
+    assert codemod.check([f]) == 1
+    printed = capsys.readouterr().out
+    assert "a.py:4: c.invert() as a statement" in printed
+    assert "a.py:5: note: other.clamp() as a statement" in printed
+
+
+def test_check_flags_old_style_attributes_and_a_positional_style(codemod, tmp_path, capsys):
+    # m4: counted on a known Style, notes elsewhere
+    f = tmp_path / "a.py"
+    f.write_text(
+        "import kiln\n\nw = kiln.current_style().line_width\ns = kiln.Style(fill=None)\n"
+        "b = s.blend_mode\nx = thing.stroke_color\ny = agent.color\nz = st.color\n"
+        "kiln.style(kiln.Style((255, 0, 0), False, 2))\n"
+    )
+    assert codemod.check([f]) == 1
+    printed = capsys.readouterr().out
+    assert "a.py:3: Style.line_width (now .stroke_width)" in printed
+    assert "a.py:5: Style.blend_mode (now .blend)" in printed
+    assert "a.py:6: note: thing.stroke_color (Style.stroke_color is now .stroke" in printed
+    assert "agent.color" not in printed
+    assert "a.py:8: note: st.color" in printed
+    assert "a.py:9: Style(...) with positional arguments" in printed
+    assert "3 old names" in printed
