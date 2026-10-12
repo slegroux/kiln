@@ -608,10 +608,11 @@ def test_the_rose_gui_stays_in_its_panel_at_any_window_size(size):
 
 
 def test_showcase_names_every_public_api():
-    """Every name in kiln.__all__ appears in the showcase (run: through run_example)."""
+    """Every name in kiln.__all__ and kiln.agents appears in the showcase (run: run_example)."""
     import ast
 
     import kiln
+    from kiln import agents
 
     # Real uses only: names in code, not in strings, comments or docstrings.
     tree = ast.parse((EXAMPLES / "showcase.py").read_text())
@@ -622,6 +623,7 @@ def test_showcase_names_every_public_api():
     sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES}
     sound -= {"Synth", "Pluck", "get_spectrum", "get_level"}
     names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES]
+    names += agents.__all__  # the agents panel: a flock, a predator and their tree
     missing = [name for name in names if name != "run" and name not in used | sound]
     assert missing == []
 
