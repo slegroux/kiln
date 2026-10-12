@@ -40,6 +40,16 @@ website:
       text: Instancing
     - href: reference/shader.qmd
       text: Shader
+    - href: reference/sound.qmd
+      text: Sound
+    - href: reference/drums.qmd
+      text: Drums
+    - href: reference/plucked-and-sfx.qmd
+      text: Plucked strings and sound effects
+    - href: reference/analysis.qmd
+      text: Analysis
+    - href: reference/effects.qmd
+      text: Effects
     - href: reference/gui.qmd
       text: GUI
     id: reference

@@ -220,6 +220,8 @@ def test_vbo_matches_mesh():
         "stress.py",
         "abyss.py",
         "pilgrim.py",
+        "14_drums.py",
+        "13_sfx.py",
     ],
 )
 def test_example_runs_120_frames_and_exits(filename):
@@ -363,6 +365,64 @@ def test_logo_draws_the_ember():
     assert r > 240 and g > 150 and b < 140
 
 
+def test_synth_mouse_plays_pitch_and_cutoff():
+    from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
+
+    module = load("10_synth.py")
+    app = module.SynthExample()
+    # Halfway across is two octaves up from 55 Hz; the top edge is the brightest cutoff.
+    events = [(0, MouseMove(512, 0)), (1, MousePress(x=512, y=0)), (8, MouseRelease())]
+    audio = []
+    states = []
+
+    def on_frame(_pixels):
+        audio.append(render(1 / 60)[:, 0])  # the sound of each frame, as the device would play it
+        states.append((app.playing, round(app.pitch(), 6)))
+
+    pixels = render_frames(app, frames=10, size=SIZE, events=events, on_frame=on_frame)
+    assert not_blank(pixels)
+    assert [playing for playing, _ in states] == [False] + [True] * 7 + [False] * 2
+    assert states[3][1] == pytest.approx(220.0)
+    assert app.synth.cutoff == pytest.approx(module.BRIGHT_HZ)
+    held = np.concatenate(audio[3:8])
+    assert np.sqrt(np.mean(held**2)) > 0.02  # a default note at volume 0.5 peaks near -20 dBFS
+    render(0.3)
+    assert np.abs(render(0.1)[:, 0]).max() < 1e-4
+
+
+def test_drums_example_plays_its_pattern_and_lights_the_picture():
+    from kiln.sound.offline import render  # conftest sets KILN_AUDIO=offline: no device
+
+    module = load("14_drums.py")
+    app = module.DrumsExample()
+    # A click on the snare row's ninth cell turns a hit on there, before it comes round.
+    row = [name for name, *_ in module.TRACKS].index("snare")
+    x = module.GRID_X + 8 * (module.CELL + module.GAP) + module.CELL / 2
+    y = module.GRID_Y + row * (module.CELL + module.GAP) + module.CELL / 2
+    events = [(0, MouseMove(x, y)), (1, MousePress(x=x, y=y)), (2, MouseRelease())]
+    audio = []
+    pumps = []
+
+    def on_frame(_pixels):
+        audio.append(render(1 / 60)[:, 0])  # the Sequencer schedules as offline renders
+        pumps.append(app.pump)
+
+    frames = 120  # 2 s at 60 fps: a bar of 16 steps at 122 BPM is 1.97 s
+    pixels = render_frames(app, frames=frames, size=(1024, 768), events=events, on_frame=on_frame)
+    app.seq.stop()
+    assert not_blank(pixels)
+    assert app.grid[row][8] == 1
+    heard = app.heard + 1  # steps heard, from 0
+    assert heard == int(app.seq.beat * 4) + 1 and heard >= 16
+    for track in range(len(module.TRACKS)):  # every row: one hit per step of its pattern heard
+        assert app.hits[track] == sum(1 for k in range(heard) if app.grid[track][k % 16])
+    assert app.hits[row] >= 2  # the clicked step and the pattern's own
+    sound = np.concatenate(audio)
+    assert np.sqrt(np.mean(sound**2)) > 0.01
+    assert max(pumps) > 0.8  # the sun pumped with the kick
+    render(3.0)  # the cymbal rings for over 2 s
+
+
 def test_showcase_reacts_to_input():
     module = load("showcase.py")
     app = module.Showcase()
@@ -470,14 +530,20 @@ def test_showcase_hover_every_panel():
     count = len(module.PANELS)
     for i in range(count):
         x, y = module.origin(i)
-        events.append((i + 1, MouseMove(x + module.PW * 0.7, y + module.PH * 0.4)))
+        w, h = module.panel_size(i)
+        events.append((i + 1, MouseMove(x + w * 0.7, y + h * 0.4)))
     pixels = render_frames(app, frames=count + 2, size=(module.W, module.H), events=events)
     assert not_blank(pixels)
     assert app.hover == count - 1
-    # The grid is derived from the panel count and holds every panel.
-    assert module.COLS * module.ROWS >= count > (module.ROWS - 1) * module.COLS
-    x, y = module.origin(count - 1)
+    # The grid is derived from the panel count and holds every panel but the last, which is
+    # the wide sound panel under it.
+    grid = count - 1
+    assert module.COLS * module.ROWS >= grid > (module.ROWS - 1) * module.COLS
+    x, y = module.origin(grid - 1)
     assert x + module.PW <= module.W and y + module.PH <= module.H - module.FOOTER
+    x, y = module.origin(module.SOUND)
+    w, h = module.panel_size(module.SOUND)
+    assert x + w <= module.W and y + h <= module.H - module.FOOTER
 
 
 def test_showcase_text_and_gui_panels():
@@ -513,7 +579,7 @@ def test_showcase_text_and_gui_panels():
     assert (app.tuner.x, app.tuner.y) == (gx + module.TUNER[0], gy + module.TUNER[1])
 
 
-@pytest.mark.parametrize("size", [(1598, 1128), (1470, 900), (1200, 847)])
+@pytest.mark.parametrize("size", [(1598, 1286), (1470, 900), (1200, 847)])
 def test_the_rose_gui_stays_in_its_panel_at_any_window_size(size):
     """A Gui keeps its size in points as the canvas scales down: it never covers the rose."""
     module = load("showcase.py")
@@ -551,8 +617,60 @@ def test_showcase_names_every_public_api():
     tree = ast.parse((EXAMPLES / "showcase.py").read_text())
     used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-    missing = [name for name in kiln.__all__ if name != "run" and name not in used]
+    # The sound panel plays a Synth and a Pluck and draws the spectrum and the level; the
+    # other sound names are the sound tutorials' and examples' to show.
+    sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES}
+    sound -= {"Synth", "Pluck", "get_spectrum", "get_level"}
+    names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES]
+    missing = [name for name in names if name != "run" and name not in used | sound]
     assert missing == []
+
+
+def test_showcase_uses_sound():
+    """The showcase calls kiln.sound, yet a run with no clicks never imports Numba."""
+    import ast
+
+    tree = ast.parse((EXAMPLES / "showcase.py").read_text())
+    assert any(isinstance(n, ast.Attribute) and n.attr == "sound" for n in ast.walk(tree))
+    code = (
+        f"import sys; sys.path.insert(0, {str(EXAMPLES)!r})\n"
+        "import showcase\n"
+        "from kiln.testing import render_frames\n"
+        "render_frames(showcase.Showcase(), frames=120, size=(showcase.W, showcase.H))\n"
+        "assert 'numba' not in sys.modules, 'numba was imported'\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_showcase_sound_panel_plays_on_click():
+    from kiln.sound.offline import render
+
+    module = load("showcase.py")
+    app = module.Showcase()
+    x, y = module.origin(module.SOUND)
+    mid = x + (module.W - 2 * module.GAP) / 2
+    events = [
+        (0, MouseEnter()),
+        (1, MouseMove(mid, y + 60)),
+        (3, MousePress(x=mid, y=y + 60)),
+        (4, MouseRelease()),
+    ]
+    heard = []
+
+    def on_frame(_pixels):
+        heard.append(float(np.abs(render(1 / 60)).max()))
+
+    pixels = render_frames(
+        app, frames=20, size=(module.W, module.H), events=events, on_frame=on_frame
+    )
+    assert not_blank(pixels)
+    assert max(heard[:3]) == 0.0 and max(heard[3:]) > 0.01  # silent until the click
+    assert app.note == 48 + 12  # halfway across: C4
+    assert app.sound_on
+    # Released with the mouse: three seconds on, the sound has died away.
+    render_frames(app, frames=180, size=(module.W, module.H), on_frame=on_frame)
+    assert max(heard[-10:]) < 1e-3
 
 
 def test_showcase_gpu_keys():
@@ -564,3 +682,25 @@ def test_showcase_gpu_keys():
     assert (app.filter_index, app.wrap_index) == (1, 1)
     assert app.shot == f"saved {module.SHOT.name}"
     assert re.match(r"line 5\b", app.shader_error)  # Kiln's line number, not the compiler's words
+
+
+def test_gui_synth_example_keys_play_and_the_panel_drives_the_synth():
+    from kiln.sound import note_to_freq
+
+    module = load("20_gui_synth.py")
+    app = module.GuiSynthExample()
+    events = [(1, KeyPress(ord("a"))), (3, KeyRelease(ord("a")))]
+    held = []
+    pixels = render_frames(
+        app,
+        frames=5,
+        size=(1024, 640),
+        events=events,
+        on_frame=lambda _: held.append(app.held.copy()),
+    )
+    assert not_blank(pixels)
+    assert [bool(h) for h in held] == [False, True, True, False, False]  # middle C, while down
+    app.gui._params["Filter/cutoff"].value = 777.0
+    app.gui._params["wave"].value = "pulse"
+    assert app.synth.cutoff == 777.0 and app.synth.osc2_wave == "pulse"
+    assert note_to_freq(60) == pytest.approx(261.6256, abs=1e-3)
