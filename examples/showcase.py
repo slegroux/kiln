@@ -55,7 +55,6 @@ from kiln import (
 # feature's panel goes on the end; the grid and the window grow to fit it.
 PANELS = [
     ("primitives", "p_primitives"),
-    ("rect mode", "p_rect_mode"),
     ("color", "p_color"),
     ("blend modes", "p_blend"),
     ("transforms", "p_transforms"),
@@ -614,44 +613,26 @@ class Showcase(kiln.App):
         for j in range(9):
             kiln.set_line_width(0.5 + j * 0.7)
             kiln.set_color(*INK, 120 + j * 15)
-            x = 18 + j * 32
-            kiln.draw_line(x, 228, x + 20 + 10 * math.sin(t + j), 180)
-        text("fill + stroke / no_fill   width 0.5-6", 12, 244)
+            x = 14 + j * 19
+            kiln.draw_line(x, 228, x + 10 + 6 * math.sin(t + j), 176)
+        text("fill, stroke, widths", 12, 244)
 
-    # --- 02 rect mode ------------------------------------------------------
-
-    def p_rect_mode(self, mx, my, hover):
-        ax, ay = 75, 110
+        # Rect modes: one anchor (the mouse, there), a CORNER and a CENTER rectangle.
+        ax, ay = (mx, my) if hover and mx > 196 and 168 < my < 232 else (246, 198)
         kiln.no_fill()
         kiln.set_line_width(2)
-        kiln.set_rect_mode(RectMode.CORNER)
         kiln.set_color(*GOLD)
-        kiln.draw_rectangle(ax, ay, 60, 40)
+        kiln.draw_rectangle(ax, ay, 44, 26)
         kiln.set_rect_mode(RectMode.CENTER)
         kiln.set_color(*TEAL)
-        kiln.draw_rectangle(ax, ay, 60, 40)
+        kiln.draw_rectangle(ax, ay, 44, 26)
         kiln.set_color(*EMBER)
-        kiln.draw_line(ax - 8, ay, ax + 8, ay)
-        kiln.draw_line(ax, ay - 8, ax, ay + 8)
-        text("CORNER", 20, 180, GOLD)
-        text("CENTER", 20, 194, TEAL)
+        kiln.draw_line(ax - 6, ay, ax + 6, ay)
+        kiln.draw_line(ax, ay - 6, ax, ay + 6)
+        text(RectMode.CORNER.name, 196, 244, GOLD)
+        text(kiln.get_rect_mode().name, 252, 244, TEAL)
 
-        # Squares spin about their centres in CENTER mode, and grow near the mouse.
-        kiln.fill()
-        for gx in range(4):
-            for gy in range(4):
-                px, py = 170 + gx * 36, 60 + gy * 36
-                d = kiln.dist(px, py, mx, my) if hover else 120
-                size = kiln.map(d, 0, 110, 32, 14, clamp=True)
-                kiln.push_matrix()
-                kiln.translate(px, py)
-                kiln.rotate_deg(self.t * 50 + (gx + gy) * 15)
-                kiln.set_color(Color.from_hsb(130 + gx * 8 + gy * 8, 150, 230, 220))
-                kiln.draw_rect_rounded(0, 0, size, size, 4)
-                kiln.pop_matrix()
-        text(f"get_rect_mode() {kiln.get_rect_mode().name}", 12, 244)
-
-    # --- 03 color ----------------------------------------------------------
+    # --- 02 color ----------------------------------------------------------
 
     def p_color(self, mx, my, hover):
         shift = (mx / PW * 255) if hover else self.t * 20
@@ -721,7 +702,7 @@ class Showcase(kiln.App):
         )
         text("hover: x hue  y lerp", 12, 244)
 
-    # --- 04 blend modes ----------------------------------------------------
+    # --- 03 blend modes ----------------------------------------------------
 
     def p_blend(self, mx, my, hover):
         # When the mouse is over a cell, the red disc follows it in every cell.
@@ -753,7 +734,7 @@ class Showcase(kiln.App):
             kiln.enable_alpha_blending()
             text(mode.name, x0 + 4, y0 + 102)
 
-    # --- 05 transforms -----------------------------------------------------
+    # --- 04 transforms -----------------------------------------------------
 
     def branch(self, length, depth, spread):
         kiln.set_line_width(max(depth * 0.45, 0.5))
@@ -811,7 +792,7 @@ class Showcase(kiln.App):
         text(f"[{m[0, 0]:.2f} {m[0, 1]:+.2f} {m[0, 2]:.0f}]", 168, 220)
         text(f"depth {self.depth} (scroll)", 168, 240)
 
-    # --- 06 style stack ----------------------------------------------------
+    # --- 05 style stack ----------------------------------------------------
 
     def nest(self, level):
         kiln.push_style()
@@ -852,7 +833,7 @@ class Showcase(kiln.App):
         )
         text("click: set_style", 168, 186)
 
-    # --- 07 shapes & winding -----------------------------------------------
+    # --- 06 shapes & winding -----------------------------------------------
 
     def p_winding(self, mx, my, hover):
         # Three overlapping contours; the third runs the other way, so NEGATIVE
@@ -906,7 +887,7 @@ class Showcase(kiln.App):
             kiln.end_shape(close)
         text("hole   union    open/closed", 20, 244)
 
-    # --- 08 curves ---------------------------------------------------------
+    # --- 07 curves ---------------------------------------------------------
 
     def p_curves(self, mx, my, hover):
         res = int(kiln.map(mx, 0, PW, 1, 24, clamp=True)) if hover else 20
@@ -959,7 +940,7 @@ class Showcase(kiln.App):
         kiln.draw_curve(0, 150, 20, 222, 290, 222, 310, 160 + 50 * math.sin(self.t))
         text("hover x: curve resolution", 12, 244)
 
-    # --- 09 bulk numpy draws -----------------------------------------------
+    # --- 08 bulk numpy draws -----------------------------------------------
 
     def p_bulk(self, mx, my, hover):
         # draw_circles: a phyllotaxis spiral that shies away from the mouse.
@@ -1005,7 +986,7 @@ class Showcase(kiln.App):
         kiln.draw_rectangles(corners, bars, colors)
         text(f"{n + m + k + b} shapes in 4 calls", 12, 244)
 
-    # --- 10 noise & random -------------------------------------------------
+    # --- 09 noise & random -------------------------------------------------
 
     def p_noise(self, mx, my, hover):
         # 3D noise over a whole grid at once (numpy arrays in, array out).
@@ -1040,7 +1021,7 @@ class Showcase(kiln.App):
         kiln.end_shape()
         text("noise / signed_noise   seed 7", 12, 244)
 
-    # --- 11 math helpers ---------------------------------------------------
+    # --- 10 math helpers ---------------------------------------------------
 
     def p_math(self, mx, my, hover):
         x0, x1 = 92, 296
@@ -1094,7 +1075,7 @@ class Showcase(kiln.App):
         pow2 = "yes" if kiln.is_power_of_two(n) else "no"
         text(f"n {n:3d}  next_pow2 {kiln.next_pow2(n):3d}  pow2 {pow2}", 12, 244)
 
-    # --- 12 input & events -------------------------------------------------
+    # --- 11 input & events -------------------------------------------------
 
     def p_input(self, mx, my, hover):
         text(f"mouse_x/y      {self.mouse_x:6.1f} {self.mouse_y:6.1f}", 12, 44, INK)
@@ -1162,7 +1143,7 @@ class Showcase(kiln.App):
 
     # --- events ------------------------------------------------------------
 
-    # --- 13 images & textures ----------------------------------------------
+    # --- 12 images & textures ----------------------------------------------
 
     def p_images(self, mx, my, hover):
         # The jar as an Image, with a loupe (draw_subsection) that follows the mouse.
@@ -1200,14 +1181,14 @@ class Showcase(kiln.App):
         text(self.shot, 12, 244)
         text("n filter  e wrap", 12, 228)
 
-    # --- 14 offscreen Fbo --------------------------------------------------
+    # --- 13 offscreen Fbo --------------------------------------------------
 
     def p_fbo(self, mx, my, hover):
         kiln.set_color(255)
         self.fbo.draw(10, 36)
         text(f"{TextureFormat.RGBA16F.name} Fbo trails", 12, 244)
 
-    # --- 15 shader material ------------------------------------------------
+    # --- 14 shader material ------------------------------------------------
 
     def p_shader(self, mx, my, hover):
         self.material["speed"] = 4.0 + (10 * mx / PW if hover else 0)
@@ -1221,7 +1202,7 @@ class Showcase(kiln.App):
         text(self.shader_error, 12, 224, EMBER)
         text("hover: x speed", 12, 244)
 
-    # --- 16 mesh & vbo -----------------------------------------------------
+    # --- 15 mesh & vbo -----------------------------------------------------
 
     def p_mesh(self, mx, my, hover):
         spin = self.t * (1 + 3 * kiln.clamp(mx / PW, 0, 1) if hover else 1)
@@ -1248,7 +1229,7 @@ class Showcase(kiln.App):
         text(f"{self.ribbon.usage.name}", 140, 182)
         text(f"{self.wave.mode.name}, {self.wave.usage.name}", 12, 244)
 
-    # --- 17 TrueType text --------------------------------------------------
+    # --- 16 TrueType text --------------------------------------------------
 
     def p_text(self, mx, my, hover):
         # One big word, with its ink box (string_bounding_box), baseline and
@@ -1310,7 +1291,7 @@ class Showcase(kiln.App):
             pen += w
         text("hover: x wraps  y waves", 12, 244)
 
-    # --- 18 kiln.Gui -------------------------------------------------------
+    # --- 17 kiln.Gui -------------------------------------------------------
 
     def p_gui(self, mx, my, hover):
         # The panel's own Gui (self.tuner, drawn by Kiln on top) tunes this rose.
@@ -1344,7 +1325,7 @@ class Showcase(kiln.App):
         )
         text(caption, 12, CAPTION_Y)
 
-    # --- 19 sound ----------------------------------------------------------
+    # --- 21 sound ----------------------------------------------------------
 
     def note_at(self, x):
         """The MIDI note under panel x: C3 at the left edge to C5 at the right."""

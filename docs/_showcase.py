@@ -28,10 +28,10 @@ class Panel(NamedTuple):
 # under docs/tutorials/), and how to try it. The panel numbers follow the showcase's own order.
 PANELS = {
     "p_primitives": Panel(
-        "circles, ellipses, rectangles, triangles, fill, stroke and lines",
+        "circles, ellipses, rectangles, triangles, fill, stroke and lines; "
+        "`RectMode.CORNER` and `CENTER`",
         [("Shapes", "shapes")],
     ),
-    "p_rect_mode": Panel("`RectMode.CORNER` and `CENTER`", [("Shapes", "shapes")]),
     "p_color": Panel("every `set_color` form, HSB, hex, named colours", [("Color", "color")]),
     "p_blend": Panel(
         "the six `BlendMode`s over a two-tone ground", [("Blending and trails", "blending")]
