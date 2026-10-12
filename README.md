@@ -49,9 +49,11 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 
 ## Why Kiln
 
-**The creative-coding framework your agents can see.** A coding agent can write a Kiln
-sketch, run it, look at what it drew and fix it, without you in the loop. Three things make
-that work, and they help you as much as the agent:
+**Sketch with agents. Sketch agents.**
+
+**Sketch with agents.** Kiln is the creative-coding framework your agents can see: a coding
+agent can write a Kiln sketch, run it, look at what it drew and fix it, without you in the
+loop. Three things make that work, and they help you as much as the agent:
 
 - **A sketch renders to an array.** `kiln.testing.render_frames` runs any `App` in a hidden
   window, with scripted mouse and keyboard input, and returns the last frame as a numpy array
@@ -70,9 +72,14 @@ that work, and they help you as much as the agent:
 - **Arrays in, arrays out.** The bulk draw calls take numpy arrays and an image's pixels are
   an array you edit in place, so anything in Python that produces arrays, from PyTorch or
   MLX to a data frame, can feed a sketch from the same file.
-- **One obvious way.** One name per concept, a public API of two namespaces (`kiln` and
+- **One obvious way.** One name per concept, a small public API (`kiln`, `kiln.agents` and
   `kiln.testing`), names a model already knows, and docs whose every code cell is executed,
   so the examples an agent learns from are known to run.
+
+**Sketch agents.** `kiln.agents` puts agents inside the sketch: a `Population` kept as
+arrays, senses, steering forces and a behaviour tree that decides for every agent at once,
+so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`. See the
+[agents tutorial](docs/tutorials/agents.qmd).
 
 ## What's in it
 
