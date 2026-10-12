@@ -11,16 +11,22 @@ and take; a ``FlowField`` holds directions for ``follow``. Both wrap round the w
 edges, or are walled in with ``edge=FieldEdge.CLOSED``. A ``Genome`` gives every agent
 genes in [0, 1] that map to traits; ``metabolize``, ``reproduce`` and ``die`` run the life
 cycle on an ``energy`` field, handing genes down with mutation and ``Crossover``, so
-traits evolve. A ``Tree`` ticks every
+traits evolve. ``Brains`` runs a small neural network per agent, its weights read
+from the genes, in one batched pass; ``rays`` gives it inputs, ``drive`` turns its
+outputs into velocities, and ``next_generation`` breeds a scored population's genes
+into the next one's (``Selection``). A ``Tree`` ticks every
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
 composites and leaves made with ``@agents.leaf`` and ``@agents.condition``.
 """
 
+from kiln.agents.brains import Activation, Brains, drive
+from kiln.agents.evolve import Selection, next_generation
 from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
 from kiln.agents.population import Population
 from kiln.agents.senses import Senses
+from kiln.agents.sensors import rays
 from kiln.agents.steer import (
     align,
     arrive,
@@ -39,12 +45,15 @@ from kiln.agents.steer import (
 from kiln.agents.tree import Selector, Sequence, Status, Tree, condition, is_kind, leaf
 
 __all__ = [
+    "Activation",
+    "Brains",
     "Crossover",
     "Field",
     "FieldEdge",
     "FlowField",
     "Genome",
     "Population",
+    "Selection",
     "Selector",
     "Senses",
     "Sequence",
@@ -57,6 +66,7 @@ __all__ = [
     "condition",
     "contain",
     "die",
+    "drive",
     "evade",
     "flee",
     "follow",
@@ -64,7 +74,9 @@ __all__ = [
     "is_kind",
     "leaf",
     "metabolize",
+    "next_generation",
     "pursue",
+    "rays",
     "reproduce",
     "seek",
     "separate",

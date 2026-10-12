@@ -203,6 +203,7 @@ def test_vbo_matches_mesh():
         "16_flocking.py",
         "17_predators.py",
         "23_ecosystem.py",
+        "24_neuroevolution.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -362,6 +363,23 @@ def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_
     render_frames(out, frames=20, size=(module.W, module.H), events=events)
     assert not out.world.hunting and not (out.world.pop.kind == module.HUNTER).any()
     assert app.caption and not out.caption
+
+
+def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock):
+    module = load_example("24_neuroevolution.py")
+    app = module.Neuroevolution()
+    events = [(5, KeyPress(ord("f"))), (8, KeyPress(ord("f"))), (10, KeyPress(ord("h")))]
+    pixels = render_frames(app, frames=21, size=(module.W, module.H), events=events)
+    world = app.world
+    assert world.time > 20 / 60  # the frames of fast-forward ran more than one step each
+    assert not app.fast and not app.caption
+    # Foragers are gold on the dark arena, and the panel is its own colour.
+    arena = pixels[:, : module.ARENA[0], :3].astype(int)
+    assert ((arena[..., 0] > 150) & (arena[..., 2] < 140)).any()
+    assert pixels[600, module.ARENA[0] + 6, :3].tolist() == list(module.PANEL)
+    paused = module.Neuroevolution()
+    render_frames(paused, frames=12, size=(module.W, module.H), events=[(1, KeyPress(ord(" ")))])
+    assert paused.paused and paused.world.time <= 2 / 60
 
 
 def test_logo_draws_the_ember():

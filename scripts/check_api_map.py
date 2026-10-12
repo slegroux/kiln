@@ -38,6 +38,7 @@ AGENT_ATTRIBUTES = {
     "Field": ("shape", "extent", "cell", "edge"),
     "FlowField": ("shape", "extent", "cell", "edge"),
     "Genome": ("pop",),
+    "Brains": ("layers", "activation", "output"),
     "Tree": ("pop", "root"),
 }
 

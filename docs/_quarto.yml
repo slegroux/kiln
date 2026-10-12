@@ -249,6 +249,21 @@ quartodoc:
           package: kiln
         - name: agents.die
           package: kiln
+    - title: Brains and generations
+      desc: Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
+      contents:
+        - name: agents.Brains
+          package: kiln
+        - name: agents.Activation
+          package: kiln
+        - name: agents.rays
+          package: kiln
+        - name: agents.drive
+          package: kiln
+        - name: agents.next_generation
+          package: kiln
+        - name: agents.Selection
+          package: kiln
     - title: Behaviour trees
       desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
       contents:
