@@ -7,6 +7,7 @@ points per second), and any columns after them are spare weights for a brain::
     genome = agents.Genome(pop, {"size": (2, 9), "speed": (20, 90), "sight": (10, 80)})
     genome.randomize(rng)
     pop.step(dt, max_speed=genome.trait("speed"))
+    big = genome["size"] > 0.8  # a gene itself is in [0, 1]: a view of its column
 
 The genes are a population field like any other, so they follow their agents through
 ``spawn`` and ``kill``, and ``agents.reproduce`` hands them down, mutated. Genes as fixed
@@ -16,18 +17,19 @@ John Holland's genetic algorithms (*Adaptation in Natural and Artificial Systems
 
 from __future__ import annotations
 
-import enum
 import math
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from kiln.agents._modes import Mode
+
 if TYPE_CHECKING:
     from kiln.agents.population import Population
 
 
-class Crossover(enum.StrEnum):
+class Crossover(Mode):
     """How a child's genes are mixed from two parents.
 
     Attributes:
@@ -41,20 +43,22 @@ class Crossover(enum.StrEnum):
 class Genome:
     """The genes of every agent of a population, and the traits they map to.
 
-    It adds a ``genome`` field to the population, an (n, size) float64 array of genes in
-    [0, 1], or adopts one the population was made with (``Population(n,
-    genome=np.zeros((n, size)))``). New agents spawned without genes start with all
-    zeros; ``agents.reproduce`` gives children their parent's genes, mutated.
+    It adds a ``genome`` field to the population (``pop.add_field``), an (n, gene_count)
+    float64 array of genes in [0, 1], or adopts one the population was made with
+    (``Population(n, genome=np.zeros((n, gene_count)))``). New agents spawned without
+    genes start with all zeros; ``agents.reproduce`` gives children their parent's genes,
+    mutated.
 
     Each named gene maps to a trait through its range: ``lo + gene * (hi - lo)``, so a
-    gene of 0 gives ``lo`` and 1 gives ``hi`` (a range can run downward). The columns
-    after the named genes are ``weights``, for a brain to read.
+    gene of 0 gives ``lo`` and 1 gives ``hi`` (a range can run downward). ``genome[name]``
+    is the gene itself, a writable view of its column, and ``genome.trait(name)`` the
+    trait. The columns after the named genes are ``weights``, for a brain to read.
 
     Args:
         pop: The population whose agents carry the genes.
         genes: The named genes in column order, each with the ``(lo, hi)`` range of its
             trait: ``{"size": (2, 9), "speed": (20, 90)}``.
-        weights: How many more genes to keep after the named ones, for a brain's
+        weight_count: How many more genes to keep after the named ones, for a brain's
             weights. 0 for none.
 
     Attributes:
@@ -62,12 +66,17 @@ class Genome:
 
     Raises:
         ValueError: If there are no genes at all, a range is not two finite numbers,
-            ``weights`` is negative, or the population has a ``genome`` field of another
-            shape or a non-float dtype.
+            ``weight_count`` is negative, the population has a ``genome`` field of
+            another shape or a non-float dtype, or ``pop.genome`` is an attribute that is
+            not a field. The population is left as it was.
     """
 
     def __init__(
-        self, pop: Population, genes: Mapping[str, tuple[float, float]], *, weights: int = 0
+        self,
+        pop: Population,
+        genes: Mapping[str, tuple[float, float]],
+        *,
+        weight_count: int = 0,
     ):
         ranges = {}
         for name, span in genes.items():
@@ -75,29 +84,29 @@ class Genome:
             if not (math.isfinite(lo) and math.isfinite(hi)):
                 raise ValueError(f"the range of {name!r} must be two finite numbers, got {span}")
             ranges[str(name)] = (lo, hi)
-        weights = int(weights)
-        if weights < 0:
-            raise ValueError(f"weights must be 0 or more, got {weights}")
-        size = len(ranges) + weights
-        if size == 0:
+        weight_count = int(weight_count)
+        if weight_count < 0:
+            raise ValueError(f"weight_count must be 0 or more, got {weight_count}")
+        count = len(ranges) + weight_count
+        if count == 0:
             raise ValueError("a genome needs at least one gene or weight")
-        self.pop = pop
-        self._ranges = ranges
-        self._column = {name: i for i, name in enumerate(ranges)}
-        self._size = size
-        shape = (len(pop), size)
-        have = getattr(pop, "genome", None)
-        if have is not None:
+        shape = (len(pop), count)
+        if pop.has_field("genome"):
+            have = pop.genome
             if have.shape != shape or have.dtype.kind != "f":
                 raise ValueError(
                     f"pop.genome is {have.dtype} of shape {have.shape}; this genome needs "
                     f"float genes of shape {shape}"
                 )
         else:
-            pop._attach("genome", np.zeros(shape))
+            pop.add_field("genome", np.zeros(shape))  # raises if pop.genome is taken
+        self.pop = pop
+        self._ranges = ranges
+        self._column = {name: i for i, name in enumerate(ranges)}
+        self._count = count
 
     def __repr__(self) -> str:
-        extra = self.size - len(self._ranges)
+        extra = self._count - len(self._ranges)
         spare = f" + {extra} weights" if extra else ""
         return f"<Genome {list(self._ranges)}{spare} of {len(self.pop)} agents>"
 
@@ -112,13 +121,18 @@ class Genome:
         return dict(self._ranges)
 
     @property
-    def size(self) -> int:
+    def gene_count(self) -> int:
         """The number of genes per agent: the named ones plus the weights."""
-        return self._size
+        return self._count
+
+    @property
+    def weight_count(self) -> int:
+        """The number of genes after the named ones, kept for a brain's weights."""
+        return self._count - len(self._ranges)
 
     @property
     def weights(self) -> np.ndarray:
-        """The genes after the named ones, an (n, weights) view of ``pop.genome``."""
+        """The genes after the named ones, an (n, weight_count) view of ``pop.genome``."""
         return self.pop.genome[:, len(self._ranges) :]
 
     def _index(self, name: str) -> int:
@@ -126,16 +140,29 @@ class Genome:
             raise ValueError(f"{name!r} is not a gene of this genome: {list(self._ranges)}")
         return self._column[name]
 
-    def gene(self, name: str) -> np.ndarray:
-        """Every agent's value of one gene, in [0, 1]: an (n,) view of its column.
+    def __contains__(self, name: object) -> bool:
+        return name in self._column
 
-        Args:
-            name: One of ``names``.
+    def __getitem__(self, name: str) -> np.ndarray:
+        """``genome[name]``: every agent's value of one gene, in [0, 1].
+
+        It is a view of the gene's column of ``pop.genome``, so writing into it changes
+        the genes: ``genome["speed"][:10] = 1.0``.
 
         Raises:
-            ValueError: If ``name`` is not a gene of this genome.
+            KeyError: If ``name`` is not one of ``names``.
         """
-        return self.pop.genome[:, self._index(name)]
+        if name not in self._column:
+            raise KeyError(f"{name!r} is not a gene of this genome: {list(self._ranges)}")
+        return self.pop.genome[:, self._column[name]]
+
+    def __setitem__(self, name: str, value) -> None:
+        """``genome[name] = value``: sets one gene for every agent, one value or (n,).
+
+        Raises:
+            KeyError: If ``name`` is not one of ``names``.
+        """
+        self[name][:] = value
 
     def trait(self, name: str) -> np.ndarray:
         """Every agent's trait from one gene, mapped through its range: an (n,) array.

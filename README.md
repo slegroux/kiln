@@ -274,6 +274,14 @@ uv sync
 uv run pytest -q
 ```
 
+The long seeded simulation runs of `kiln.agents` (the Meadow's population bands and its
+hunters' selection, and the river selection test, 10k-20k steps each) are marked `sim` and
+skipped unless asked for, also under CI's `-m "not gpu"`. Run them on demand:
+
+```bash
+uv run pytest -m sim
+```
+
 `uv sync` installs the `dev` group with the package: pytest, ruff, and the two packages the
 docs-helper tests use (`ipython` and `imageio-ffmpeg`). Building the docs site needs the
 `docs` group as well (see [Documentation](#documentation)).

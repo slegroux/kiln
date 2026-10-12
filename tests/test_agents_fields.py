@@ -97,7 +97,9 @@ def test_rates_cap_and_edge_are_checked_when_set():
     assert food.diffuse == 3.0 and isinstance(food.diffuse, float)
     food.edge = "closed"
     assert food.edge is agents.FieldEdge.CLOSED
-    with pytest.raises(ValueError, match="bounce"):
+    with pytest.raises(
+        ValueError, match="'bounce' is not a FieldEdge: use one of 'wrap', 'closed'"
+    ):
         food.edge = "bounce"
     with pytest.raises(ValueError, match="bounce"):
         agents.FlowField((4, 4), (4.0, 4.0), edge="bounce")

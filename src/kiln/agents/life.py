@@ -36,12 +36,14 @@ if TYPE_CHECKING:
 
 
 def _energy(pop: Population, what: str) -> np.ndarray:
-    energy = getattr(pop, "energy", None)
-    if energy is None:
+    if not pop.has_field("energy"):
         raise ValueError(
             f"{what} needs an energy field: make the population with "
             "Population(n, energy=np.ones(n), ...)"
         )
+    energy = pop.energy
+    if energy.dtype.kind != "f":
+        raise ValueError(f"{what} needs a float energy field, not {energy.dtype}")
     return energy
 
 
@@ -103,24 +105,38 @@ def reproduce(
     mutation: float = 0.05,
     sigma: float = 0.1,
     crossover: Crossover | str | None = None,
+    mates: ArrayLike | None = None,
     spread: float = 0.0,
 ) -> np.ndarray:
     """Each agent the mask picks has one child, and gives it a share of its energy.
 
     The child gets ``share`` of its parent's energy and the parent keeps the rest, so
-    their energies add up to the parent's before. The child is spawned at the end of the
-    population (``pop.spawn``) near its parent, of its kind and moving with its velocity;
-    its other fields start at zero, as with ``spawn``, so set them from the returned
-    indices. Spawning clears ``pop.senses``.
+    their energies add up to the parent's before. The energy is split as it is: a parent
+    at 0 or below has a child at 0 or below, which the usual ``energy <= 0`` death rule
+    takes at once, so pick parents with energy to spare. The child is spawned at the end
+    of the population (``pop.spawn``) near its parent, of its kind and moving with its
+    velocity; its other fields start at zero, as with ``spawn``, so set them from the
+    returned indices. Spawning clears ``pop.senses``.
 
     When the population carries genes (a ``Genome``'s ``genome`` field), the child
     inherits its parent's, mutated: each gene, with odds ``mutation``, moves by a normal
-    step of ``sigma`` and is reflected back into [0, 1]. With a ``crossover``, the
-    genes are first mixed with the parent's mate: its nearest neighbour of its own kind
-    in ``pop.senses``, who pays nothing. A parent with no such neighbour breeds alone.
+    step of ``sigma`` and is reflected back into [0, 1]. With a ``crossover``, the genes
+    are first mixed with the parent's mate, who pays nothing. The mate is its nearest
+    neighbour of its own kind as seen at the last ``pop.sense``
+    (``pop.senses.nearest_of``): one in its field of view, if the sense had one, and of
+    the kind and at the place it had then. A parent with no such neighbour breeds alone.
+
+    ``spawn``, ``kill`` and ``die`` clear ``pop.senses``, so a crossover after any of them
+    in the same step needs the mates chosen before. Keep their ids, and turn them back
+    into indices once the dead are gone (a dead mate's ``-1`` means breeding alone)::
+
+        near = pop.senses.nearest_of("grazer")[0]
+        mate = np.where(near >= 0, pop.id[near], -1)[~dead]
+        agents.die(pop, dead)
+        agents.reproduce(pop, ready, rng=rng, crossover="uniform", mates=pop.index_of(mate))
 
     Args:
-        pop: A population with an ``energy`` field.
+        pop: A population with a float ``energy`` field.
         mask: The parents: a boolean mask of ``len(pop)``, or their indices.
         rng: The random generator for the positions and the genes.
         share: The fraction of a parent's energy its child gets, between 0 and 1.
@@ -129,6 +145,9 @@ def reproduce(
             units (the whole range is 1).
         crossover: How the genes are mixed with the mate's, a ``Crossover``; None for no
             mate.
+        mates: Each agent's mate, as one index per agent of the population, (n,), of
+            which the parents' are used; -1 for none. None takes the mates from
+            ``pop.senses``. Needs a ``crossover``.
         spread: How far from the parent the child appears: the standard deviation of
             its offset on each axis, in world units. 0 puts it on its parent.
 
@@ -136,9 +155,12 @@ def reproduce(
         The children's indices, at the end of the population.
 
     Raises:
-        ValueError: If the population has no ``energy`` field, ``share``, ``mutation``,
-            ``sigma`` or ``spread`` is out of range, ``crossover`` is not a
-            ``Crossover``, or a crossover is asked for without current ``pop.senses``.
+        ValueError: If the population has no float ``energy`` field, its ``genome`` field
+            is not float, ``share``, ``mutation``, ``sigma`` or ``spread`` is out of
+            range, ``crossover`` is not a ``Crossover``, ``mates`` is not one index per
+            agent or comes without a ``crossover``, or a crossover of genes needs mates
+            from ``pop.senses`` and there are none. Nothing is changed then.
+        IndexError: If a parent's index or a mate's index is out of range.
     """
     energy = _energy(pop, "reproduce")
     if not 0 < share < 1:
@@ -146,10 +168,28 @@ def reproduce(
     if not 0 <= spread < np.inf:
         raise ValueError(f"spread must be finite and 0 or more, got {spread!r}")
     how = None if crossover is None else Crossover(crossover)
-    genes = getattr(pop, "genome", None)
     check_mutation(mutation, sigma)
-    if how is not None and pop.senses is None:
-        raise ValueError("crossover finds mates in pop.senses: call pop.sense first")
+    genes = pop.genome if pop.has_field("genome") else None
+    if genes is not None and genes.dtype.kind != "f":
+        raise ValueError(
+            f"reproduce mutates genes in [0, 1]: pop.genome must be float, not {genes.dtype}"
+        )
+    if mates is not None:
+        if how is None:
+            raise ValueError("mates are for a crossover: give crossover= too")
+        mates = np.asarray(mates)
+        if mates.shape != (len(pop),) or (mates.size and mates.dtype.kind not in "iu"):
+            raise ValueError(
+                f"mates takes one index per agent ({len(pop)},), -1 for none, got {mates!r}"
+            )
+        if mates.size and (mates.min() < -1 or mates.max() >= len(pop)):
+            raise IndexError(f"mate indices must be -1 to {len(pop) - 1}")
+    elif how is not None and genes is not None and pop.senses is None:
+        raise ValueError(
+            "crossover finds mates in pop.senses, which spawn, kill and die clear: call "
+            "pop.sense after them, or choose the mates before and pass mates= (see "
+            "reproduce)"
+        )
     parents = _indices(pop, mask)
     k = len(parents)
     if k == 0:
@@ -164,11 +204,14 @@ def reproduce(
     if genes is not None:
         child = genes[parents].copy()
         if how is not None:
-            mate = np.full(k, -1)
-            kinds = pop.kind[parents]
-            for kind in np.unique(kinds):
-                found = pop.senses.nearest_of(pop.kinds[kind])[0][parents]
-                mate = np.where(kinds == kind, found, mate)
+            if mates is not None:
+                mate = mates[parents].astype(np.intp)
+            else:
+                mate = np.full(k, -1)
+                kinds = pop.kind[parents]
+                for kind in np.unique(kinds):
+                    found = pop.senses.nearest_of(pop.kinds[kind])[0][parents]
+                    mate = np.where(kinds == kind, found, mate)
             paired = mate >= 0
             child[paired] = cross(child[paired], genes[mate[paired]], how, rng)
         values["genome"] = mutate(child, mutation, sigma, rng)
@@ -183,14 +226,16 @@ def die(
     Each body adds ``amount`` to ``leave`` where it died (``Field.deposit``), so the dead
     feed the living: what a body is worth is the sketch's choice, such as its size. The
     agents are removed with ``pop.kill``, which keeps the survivors in order and clears
-    ``pop.senses``.
+    ``pop.senses``: a crossover later in the step needs its mates chosen before (see
+    ``reproduce``).
 
     Args:
         pop: The population.
         mask: The agents to kill: a boolean mask of ``len(pop)``, or their indices.
         leave: The field their bodies go into; None to leave nothing.
         amount: What each body adds to ``leave``: one for all, or one per agent of the
-            population, (n,), of which the dead ones' are used. Finite, 0 or more.
+            population, (n,), of which the dead ones' are used. Finite, 0 or more;
+            checked even with no ``leave``.
 
     Returns:
         Where they died: a (k, dim) array of the dead agents' positions.
@@ -201,10 +246,9 @@ def die(
         IndexError: If an index is out of range.
     """
     dead = _indices(pop, mask)
+    body = _per_agent("amount", amount, len(pop))
     where = pop.pos[dead]
-    if leave is not None:
-        body = _per_agent("amount", amount, len(pop))
-        if len(dead):
-            leave.deposit(where, body[dead] if body.ndim else body)
+    if leave is not None and len(dead):
+        leave.deposit(where, body[dead] if body.ndim else body)
     pop.kill(dead)
     return where

@@ -1,18 +1,15 @@
 """kiln.agents life cycle: genomes, metabolism, reproduction, death and selection.
 
-All of it is numpy: nothing here opens a window.
+All of it is numpy: nothing here opens a window. The river run (20k steps) is marked
+``sim`` and left out of the default run and of CI's; run it, with the Meadow's runs in
+``test_meadow.py``, with ``uv run pytest -m sim``.
 """
-
-import importlib.util
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from kiln import agents
 
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 GENES = {"size": (2.0, 9.0), "speed": (20.0, 90.0), "sight": (80.0, 10.0)}
 
 
@@ -26,30 +23,35 @@ def population(n=6, **fields):
 
 def test_a_genome_adds_genes_to_the_population_and_maps_them_to_traits():
     pop = population(4)
-    genome = agents.Genome(pop, GENES, weights=3)
+    genome = agents.Genome(pop, GENES, weight_count=3)
+    assert pop.has_field("genome")
     assert pop.genome.shape == (4, 6) and pop.genome.dtype == np.float64
     assert not pop.genome.any()  # zeros until randomized
-    assert genome.names == ("size", "speed", "sight") and genome.size == 6
+    assert genome.names == ("size", "speed", "sight")
+    assert genome.gene_count == 6 and genome.weight_count == 3
     assert genome.ranges == GENES and genome.ranges is not genome._ranges
     pop.genome[:, :3] = [[0.0, 0.5, 1.0]] * 4
     assert genome.trait("size").tolist() == [2.0] * 4
     assert genome.trait("speed").tolist() == [55.0] * 4
     assert genome.trait("sight").tolist() == [10.0] * 4  # a range can run downward
-    assert genome.gene("speed").tolist() == [0.5] * 4
-    genome.gene("speed")[0] = 0.25  # a view of the column
+    assert genome["speed"].tolist() == [0.5] * 4
+    genome["speed"][0] = 0.25  # a view of the column
     assert pop.genome[0, 1] == 0.25
+    genome["size"] = 0.75  # one value for every agent
+    assert pop.genome[:, 0].tolist() == [0.75] * 4
+    assert "speed" in genome and "colour" not in genome
     assert genome.weights.shape == (4, 3) and np.shares_memory(genome.weights, pop.genome)
     assert "3 weights of 4 agents" in repr(genome)
 
 
 def test_randomize_draws_every_gene_uniformly_from_the_generator():
     pop = population(2000)
-    genome = agents.Genome(pop, GENES, weights=2)
+    genome = agents.Genome(pop, GENES, weight_count=2)
     genome.randomize(np.random.default_rng(1))
     assert 0.0 <= pop.genome.min() and pop.genome.max() < 1.0
     assert np.allclose(pop.genome.mean(axis=0), 0.5, atol=0.02)
     again = population(2000)
-    agents.Genome(again, GENES, weights=2).randomize(np.random.default_rng(1))
+    agents.Genome(again, GENES, weight_count=2).randomize(np.random.default_rng(1))
     assert np.array_equal(again.genome, pop.genome)
 
 
@@ -76,30 +78,43 @@ def test_a_genome_adopts_a_genome_field_the_population_was_made_with():
         agents.Genome(population(3, genome=np.zeros((3, 1), np.int64)), {"size": (0, 1)})
 
 
+def test_a_genome_wont_take_over_a_plain_attribute_and_changes_nothing():
+    pop = population(3)
+    pop.genome = np.zeros((3, 1))  # a plain attribute, which kill would not keep in step
+    with pytest.raises(ValueError, match="not a field"):
+        agents.Genome(pop, {"size": (0, 1)})
+    assert not pop.has_field("genome") and pop.genome.shape == (3, 1)
+
+
 @pytest.mark.parametrize(
-    "genes, weights, match",
+    "genes, weight_count, match",
     [
         ({}, 0, "at least one"),
         ({"size": (0, np.inf)}, 0, "finite"),
-        ({"size": (0, 1)}, -1, "weights"),
+        ({"size": (0, 1)}, -1, "weight_count"),
     ],
 )
-def test_bad_genomes_raise(genes, weights, match):
+def test_bad_genomes_raise_and_add_no_field(genes, weight_count, match):
+    pop = population(2)
     with pytest.raises(ValueError, match=match):
-        agents.Genome(population(2), genes, weights=weights)
+        agents.Genome(pop, genes, weight_count=weight_count)
+    assert not pop.has_field("genome")
 
 
 def test_an_unknown_gene_raises():
     genome = agents.Genome(population(2), GENES)
-    for read in (genome.trait, genome.gene):
-        with pytest.raises(ValueError, match="not a gene"):
-            read("colour")
+    with pytest.raises(ValueError, match="not a gene"):
+        genome.trait("colour")
+    with pytest.raises(KeyError, match="not a gene"):
+        genome["colour"]
+    with pytest.raises(KeyError, match="not a gene"):
+        genome["colour"] = 0.5
 
 
 def test_a_genome_only_weights_has_no_named_genes():
     pop = population(2)
-    genome = agents.Genome(pop, {}, weights=5)
-    assert genome.names == () and genome.weights.shape == (2, 5)
+    genome = agents.Genome(pop, {}, weight_count=5)
+    assert genome.names == () and genome.weights.shape == (2, 5) and genome.gene_count == 5
 
 
 # Metabolism.
@@ -133,6 +148,28 @@ def test_the_life_cycle_needs_an_energy_field():
         agents.metabolize(pop, 0.1, 1.0)
     with pytest.raises(ValueError, match="energy field"):
         agents.reproduce(pop, np.ones(3, bool), rng=rng)
+
+
+def test_a_plain_attribute_or_an_int_field_is_refused_and_nothing_changes():
+    rng = np.random.default_rng(0)
+    pop = agents.Population(3)
+    pop.energy = np.full(3, 4.0)  # a plain attribute, not a field
+    with pytest.raises(ValueError, match="energy field"):
+        agents.metabolize(pop, 0.1, 1.0)
+    with pytest.raises(ValueError, match="energy field"):
+        agents.reproduce(pop, [0], rng=rng)
+    assert pop.energy.tolist() == [4.0] * 3 and len(pop) == 3
+    whole = agents.Population(3, energy=np.full(3, 4))
+    with pytest.raises(ValueError, match="float energy"):
+        agents.metabolize(whole, 0.1, 1.0)
+    with pytest.raises(ValueError, match="float energy"):
+        agents.reproduce(whole, [0], rng=rng)
+    assert whole.energy.tolist() == [4] * 3 and len(whole) == 3
+    # An int genome would silently stop mutation: reproduce refuses it before anything.
+    pop = population(3, genome=np.zeros((3, 2), np.int64))
+    with pytest.raises(ValueError, match="must be float"):
+        agents.reproduce(pop, [0, 1], rng=rng, mutation=1.0)
+    assert len(pop) == 3 and (pop.energy == 1.0).all()
 
 
 # Reproduction.
@@ -222,8 +259,72 @@ def test_crossover_needs_senses_and_a_crossover():
     with pytest.raises(ValueError, match="pop.sense"):
         agents.reproduce(pop, np.ones(4, bool), rng=rng, crossover="uniform")
     pop.sense(1.0)
-    with pytest.raises(ValueError, match="one_point"):
+    with pytest.raises(ValueError, match="'one_point' is not a Crossover: use one of 'uniform'"):
         agents.reproduce(pop, np.ones(4, bool), rng=rng, crossover="one_point")
+    assert len(pop) == 4 and (pop.energy == 1.0).all()
+
+
+def test_crossover_without_genes_needs_no_senses():
+    pop = population(4)
+    children = agents.reproduce(pop, [0, 1], rng=np.random.default_rng(8), crossover="uniform")
+    assert children.tolist() == [4, 5]
+
+
+def die_then_breed(n=6):
+    """Pairs of agents 1 apart, 100 apart from the next pair; the left one has all zeros."""
+    pos = np.zeros((n, 2))
+    pos[:, 0] = np.repeat(np.arange(n // 2) * 100.0, 2) + np.tile([0.0, 1.0], n // 2)
+    pop = population(n, pos=pos, genome=np.zeros((n, 16)))
+    pop.genome[1::2] = 1.0
+    pop.sense(10.0)
+    return pop
+
+
+def test_die_then_reproduce_with_crossover_raises_and_says_the_order():
+    pop = die_then_breed()
+    agents.die(pop, [5])  # clears pop.senses
+    with pytest.raises(ValueError, match="spawn, kill and die clear.*mates="):
+        agents.reproduce(pop, [0, 2], rng=np.random.default_rng(9), crossover="uniform")
+    assert len(pop) == 5 and (pop.energy == 1.0).all()
+
+
+def test_mates_chosen_before_die_cross_after_it():
+    rng = np.random.default_rng(9)
+    pop = die_then_breed()
+    dead = np.zeros(6, bool)
+    dead[[3, 4]] = True  # the second pair's mate dies, and the third pair's parent
+    near = pop.senses.nearest_of("grazer")[0]
+    mate = np.where(near >= 0, pop.id[near], -1)[~dead]
+    agents.die(pop, dead)
+    assert pop.senses is None
+    mates = pop.index_of(mate)
+    assert mates.tolist() == [1, 0, -1, -1]  # a dead mate is -1
+    children = agents.reproduce(
+        pop, [0, 2, 3], rng=rng, mutation=0.0, crossover="uniform", mates=mates
+    )
+    mixed, alone, orphan = pop.genome[children]
+    assert 0 < mixed.mean() < 1 and set(mixed.tolist()) == {0.0, 1.0}  # crossed with 1
+    assert not alone.any()  # agent 2's mate died: it breeds alone, all zeros
+    assert orphan.all()  # agent 3 (the third pair's right one) had no mate: all ones
+
+
+@pytest.mark.parametrize(
+    "mates, crossover, error, match",
+    [
+        ([1, 0, 3, 2, 5, 4], None, ValueError, "give crossover="),
+        ([1, 0, 3], "uniform", ValueError, "one index per agent"),
+        (np.ones(6), "uniform", ValueError, "one index per agent"),
+        ([1, 0, 3, 2, 5, 6], "uniform", IndexError, "-1 to 5"),
+        ([1, 0, 3, 2, 5, -2], "uniform", IndexError, "-1 to 5"),
+    ],
+)
+def test_bad_mates_raise_and_change_nothing(mates, crossover, error, match):
+    pop = die_then_breed()
+    with pytest.raises(error, match=match):
+        agents.reproduce(
+            pop, [0, 2], rng=np.random.default_rng(0), crossover=crossover, mates=mates
+        )
+    assert len(pop) == 6 and (pop.energy == 1.0).all()
 
 
 @pytest.mark.parametrize(
@@ -277,51 +378,12 @@ def test_bad_deaths_raise_and_kill_nobody():
         agents.die(pop, [True, False])
     with pytest.raises(IndexError):
         agents.die(pop, [3])
+    with pytest.raises(ValueError, match="0 or more"):
+        agents.die(pop, [0], amount=-1.0)  # checked even with no field to leave it in
     assert len(pop) == 3 and not food.values.any()
 
 
 # Whole runs, seeded and headless.
-
-
-def load_example(filename):
-    """Imports an example file without running it; its helpers sit next to it."""
-    if str(EXAMPLES) not in sys.path:
-        sys.path.insert(0, str(EXAMPLES))
-    spec = importlib.util.spec_from_file_location("example_" + filename[:2], EXAMPLES / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize(
-    "hunters, steps", [(False, 20_000), (True, 14_000)], ids=["grazers", "with-hunters"]
-)
-def test_the_meadow_neither_dies_out_nor_explodes(hunters, steps):
-    meadow = load_example("23_ecosystem.py")
-    world = meadow.World(seed=23)
-    counts = np.empty((steps, 2), np.int64)
-    for i in range(steps):
-        if hunters and i == 2_000:
-            world.let_hunters_in()
-            speed = world.genome.gene("speed").mean()
-        world.step(1 / 60)
-        hunter = world.pop.kind == meadow.HUNTER
-        counts[i] = len(world.pop) - hunter.sum(), hunter.sum()
-    print(
-        f"\ngrazers min {counts[:, 0].min()} max {counts[:, 0].max()}; hunters max "
-        f"{counts[:, 1].max()}; born {world.born}, died {world.died}, eaten {world.eaten}"
-    )
-    assert 200 <= counts.sum(axis=1).min() and counts.sum(axis=1).max() <= 8_000
-    assert 200 <= counts[:, 0].min()  # the grazers alone never die out
-    assert world.born > 2 * meadow.N_GRAZERS  # generations came and went
-    if hunters:
-        assert world.eaten > 0 and counts[2_000:, 1].min() > 0
-        assert counts[:, 1].max() <= meadow.HUNTER_ROOM + meadow.N_HUNTERS
-        # Hunters select for speed: the grazers that are left are faster.
-        faster = world.genome.gene("speed")[world.pop.kind == meadow.GRAZER].mean() - speed
-        print(f"grazers' speed gene +{faster:.3f} under hunters")
-        assert faster >= 0.1
 
 
 def drift(current, steps=20_000, seed=11):
@@ -345,7 +407,7 @@ def drift(current, steps=20_000, seed=11):
     )
     genome = agents.Genome(pop, {"speed": (0.0, 100.0)})
     genome.randomize(rng)
-    start = genome.gene("speed").mean()
+    start = genome["speed"].mean()
     sizes = []
     dt = 1 / 60
     for _ in range(steps):
@@ -361,11 +423,11 @@ def drift(current, steps=20_000, seed=11):
         agents.die(pop, pop.energy <= 0)
         agents.reproduce(pop, pop.energy > 2.0, rng=rng, mutation=0.05, sigma=0.05, spread=1.0)
         sizes.append(len(pop))
-    return start, genome.gene("speed").mean(), min(sizes), max(sizes)
+    return start, genome["speed"].mean(), min(sizes), max(sizes)
 
 
-@pytest.mark.slow
-def test_selection_raises_the_speed_gene_when_only_fast_agents_reach_the_food():
+@pytest.mark.sim
+def test_selection_raises_the_speed_gene_when_only_fast_agents_hold_their_place():
     start, end, smallest, largest = drift(current=60.0)
     print(
         f"\nspeed gene {start:.3f} -> {end:.3f} (+{end - start:.3f}); "

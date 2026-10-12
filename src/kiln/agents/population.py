@@ -59,7 +59,8 @@ class Population:
         **fields: Starting values, each with a first axis of ``n`` and any shape and
             dtype after it (a scalar fills an (n,) array). ``pos`` and ``vel`` default to
             zeros of shape (n, dim). ``kind`` defaults to the first kind; it takes kind
-            indices, a kind name for all agents, or a name per agent.
+            indices, a kind name for all agents, or a name per agent. ``add_field``
+            adds a field later.
 
     Attributes:
         pos: (n, dim) float64 positions.
@@ -142,16 +143,50 @@ class Population:
         if taken and name not in _BUILT_IN:
             raise ValueError(f"{name!r} is a Population attribute, not free for a field")
 
-    def _attach(self, name: str, value: np.ndarray) -> None:
-        """Adds a field after construction, for parts such as ``Genome`` that own one."""
+    def add_field(self, name: str, value: ArrayLike) -> None:
+        """Adds a field after the population was made, as if it had been given to it then.
+
+        Parts that keep their own per-agent state use it (a ``Genome`` adds ``genome``),
+        and so can a sketch that grows a field later::
+
+            pop.add_field("age", np.zeros(len(pop)))
+
+        From then on the field is like any other: ``spawn`` and ``kill`` grow and shrink
+        it with the agents. The array is taken as it is, through ``np.asarray``, without
+        a copy, so ``value`` itself becomes the field until the next ``spawn`` or
+        ``kill`` replaces it with a new array.
+
+        Args:
+            name: The field's name: an identifier not starting with ``_``, and not
+                already a field or another attribute of the population.
+            value: The values, with a first axis of ``len(pop)`` and any shape and dtype
+                after it; a scalar fills an (n,) array.
+
+        Raises:
+            ValueError: If the name is reserved or taken, or ``value`` does not have one
+                row per agent.
+        """
         self._check_name(name)
         if name in self._shapes:
             raise ValueError(f"the population already has a field {name!r}")
-        if value.ndim == 0 or len(value) != len(self):
+        if name in self.__dict__:
+            raise ValueError(f"pop.{name} is already an attribute that is not a field")
+        value = np.asarray(value)
+        if value.ndim == 0:
+            value = np.full(len(self), value)
+        if len(value) != len(self):
             raise ValueError(f"{name} needs a first axis of {len(self)} agents, got {value.shape}")
         self._shapes[name] = value.shape[1:]
         self._dtypes[name] = value.dtype
         object.__setattr__(self, name, value)
+
+    def has_field(self, name: str) -> bool:
+        """Whether ``name`` is a field: ``pos``, ``vel``, ``kind`` or one the sketch added.
+
+        Fields are the per-agent arrays that ``spawn`` and ``kill`` keep in step with the
+        agents. A plain attribute set on the population is not one.
+        """
+        return name in self._shapes
 
     def _kinds_of(self, kind, k: int) -> np.ndarray:
         """Kind indices for ``k`` agents, from indices, one name or a name per agent."""

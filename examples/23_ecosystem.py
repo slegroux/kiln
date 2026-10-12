@@ -12,11 +12,11 @@ parent's genes, mutated. One that starves or grows old dies (``agents.die``), an
 feeds the moss. Nobody chooses the traits: the ones that keep grazers fed spread, and the
 histograms at the right show them drifting from where they started.
 
-Press H to let hunters in: a second kind, in the same population, with the same genes
-scaled up. They chase the grazers they see and eat the smaller ones they catch, and
-breed and starve by the same rules, as far as their territories allow. Grazers that see
-a hunter run from it, so with hunters about, size and speed pay their way: watch them
-climb.
+Press P to let predators in: hunters, a second kind in the same population, with the
+same genes scaled up. They chase the grazers they see and eat the smaller ones they
+catch, and breed and starve by the same rules, breeding less as their numbers near a
+cap. Grazers that see a hunter run from it, so with hunters about, size and speed pay
+their way: watch them climb.
 
 The meadow is walled (``FieldEdge.CLOSED``, with ``agents.contain``) rather than wrapped,
 because ``pop.sense`` does not wrap: in a walled world a hunter sees everything near it,
@@ -26,7 +26,7 @@ Each grazer is drawn as big as it is and coloured by its speed, from deep amber 
 to pale gold for fast, with a faint whisker as long as its sight. The steps run at a
 fixed 60 a second through ``kiln.fixed_steps``, so it lives the same at any frame rate.
 
-Keys    h hunters in or out   space pause   c caption   esc quit
+Keys    p hunters in or out   space pause   h caption   esc quit
 
 Run: uv run python examples/23_ecosystem.py [--frames N]
 """
@@ -67,8 +67,11 @@ SPACE = 9.0  # how close grazers come to each other
 FEAR = 3.0  # how hard a grazer runs from a hunter it sees
 
 # Hunters: bigger and hungrier, and their traits are the grazers' scaled up.
-N_HUNTERS = 12  # let in at a time
-HUNTER_ROOM = 40  # the most hunters the meadow has territories for
+N_HUNTERS = 36  # let in at a time: a pack nearly as big as the meadow feeds
+# The most hunters the meadow feeds. A hunter ready to breed does so with odds
+# 1 - hunters / HUNTER_CAP: a logistic birth rule, like the shoal's CAP in example 17, so
+# the pack levels off below the cap instead of booming and crashing.
+HUNTER_CAP = 40
 HUNTER_SIZE, HUNTER_SPEED, HUNTER_SIGHT = 1.8, 1.05, 1.6
 CHASE = 3.0
 MEAT = 0.5  # energy a hunter gets from a grazer, per point of the grazer's size
@@ -84,14 +87,14 @@ PANEL = (22, 19, 17)
 MOSS = (96, 148, 92)  # the colour of a thick patch
 GOLD = (212, 162, 72)
 BINS = 24  # bars per histogram
-CENTRES = (np.arange(BINS) + 0.5) / BINS
+CENTERS = (np.arange(BINS) + 0.5) / BINS
 HISTORY, HISTORY_EVERY = 240, 30  # points on the population chart, steps between them
 LEGEND = (
     "radius: size",
     "colour: speed",
     "whisker: sight",
     "red dashes: at the start",
-    "h hunters  space pause",
+    "p hunters  space pause",
 )
 
 
@@ -164,7 +167,7 @@ class World:
             kind="hunter",
             pos=side,
             energy=HUNTER_BREED * GENES["size"][1] * 0.5,
-            genome=self.rng.random((k, self.genome.size)),
+            genome=self.rng.random((k, self.genome.gene_count)),
             lifespan=self.rng.exponential(LIFESPAN * 2, k),
         )
 
@@ -231,9 +234,12 @@ class World:
         pop.energy[grazer] += self.moss.take(pop.pos[grazer], bite)
         caught = np.zeros(len(pop), bool)
         if hunter.any():
-            prey, dist = pop.senses.nearest_of("grazer")
-            # A hunter catches a grazer it touches, if the grazer is smaller than it.
-            other = size[np.maximum(prey, 0)]
+            # A hunter catches a grazer it touches, if the grazer is smaller than it: the
+            # nearest it sensed, at the distance between them now that both have moved.
+            prey = pop.senses.nearest_of("grazer")[0]
+            near = np.maximum(prey, 0)
+            dist = np.where(prey >= 0, np.linalg.norm(pop.pos[near] - pop.pos, axis=1), np.inf)
+            other = size[near]
             reach = hunter & (pop.full <= 0) & (dist < size + other) & (other < size)
             hunters = np.flatnonzero(reach)
             eaten, first = np.unique(prey[hunters], return_index=True)
@@ -257,8 +263,8 @@ class World:
         # Breed with energy to spare.
         size, hunter = size[~dead], hunter[~dead]
         ready = pop.energy > np.where(hunter, HUNTER_BREED, BREED) * size
-        # Each hunter keeps a territory: the fewer free, the fewer hunter births.
-        room = 1.0 - hunter.sum() / HUNTER_ROOM
+        # Hunters breed less as they near their cap (the logistic rule above).
+        room = 1.0 - hunter.sum() / HUNTER_CAP
         ready &= ~hunter | (self.rng.random(len(pop)) < room)
         children = agents.reproduce(
             pop, ready, rng=self.rng, share=SHARE, mutation=MUTATION, sigma=SIGMA, spread=3.0
@@ -311,7 +317,7 @@ class Ecosystem(kiln.App):
         kiln.set_line_width(1)
         kiln.draw_lines(pop.pos[grazer], tips[grazer], (*ASH, 44))
         # Grazers: as big as they are, deep amber when slow and pale gold when fast.
-        fast = world.genome.gene("speed")
+        fast = world.genome["speed"]
         kiln.draw_circles(pop.pos[grazer], size[grazer], with_alpha(swift(fast[grazer]), 240))
         if hunter.any():
             # Hunters: red coals in a glow, brighter while hungry.
@@ -336,7 +342,7 @@ class Ecosystem(kiln.App):
                 "Meadow",
                 f"{int(grazer.sum()):,} grazers, {hunters} hunters: genes for size, speed and "
                 "sight, handed down with mutation",
-                "after Holland (1975) and Yaeger's PolyWorld (1994)",
+                "after John Holland (1975) and Larry Yaeger's PolyWorld (1994)",
             )
 
     def draw_panel(self):
@@ -359,8 +365,8 @@ class Ecosystem(kiln.App):
         for column, (name, (lo, hi)) in enumerate(GENES.items()):
             unit = "pt/s" if name == "speed" else "pt"
             label(x, y, name.upper(), f"{lo:g}-{hi:g} {unit}")
-            colour = with_alpha(swift(CENTRES), 230) if name == "speed" else (*ASH, 150)
-            histogram(x, y + 12, w, 70, genes[:, column], start[:, column], colour)
+            color = with_alpha(swift(CENTERS), 230) if name == "speed" else (*ASH, 150)
+            histogram(x, y + 12, w, 70, genes[:, column], start[:, column], color)
             y += 130
         kiln.set_color(*ASH, 130)
         for i, line in enumerate(LEGEND):
@@ -376,10 +382,10 @@ class Ecosystem(kiln.App):
         counts = self.history * (1, 10)
         top = max(counts.max(), 1.0)
         t = np.linspace(x, x + w, HISTORY)[-len(counts) :]
-        for series, colour in ((counts[:, 0], GOLD), (counts[:, 1], EMBER)):
+        for series, color in ((counts[:, 0], GOLD), (counts[:, 1], EMBER)):
             pts = np.column_stack([t, y + h - series / top * (h - 4)])
             kiln.set_line_width(1.5)
-            kiln.draw_lines(pts[:-1], pts[1:], (*colour, 230))
+            kiln.draw_lines(pts[:-1], pts[1:], (*color, 230))
         grazers, hunters = self.history[-1]
         kiln.set_color(*GOLD)
         kiln.draw_bitmap_string(f"{int(grazers):,} grazers", x, y + h + 16)
@@ -389,9 +395,9 @@ class Ecosystem(kiln.App):
     def key_pressed(self, key):
         if key == ord(" "):
             self.paused = not self.paused
-        elif key == ord("c"):
-            self.caption = not self.caption
         elif key == ord("h"):
+            self.caption = not self.caption
+        elif key == ord("p"):
             if self.world.hunting:
                 self.world.drive_hunters_out()
             else:
@@ -411,7 +417,7 @@ def label(x, y, name, detail):
     kiln.draw_bitmap_string(detail, x + W - WORLD[0] - 48 - 8 * len(detail), y)
 
 
-def histogram(x, y, w, h, genes, start, colour):
+def histogram(x, y, w, h, genes, start, color):
     """Bars of the genes now, dashes where they started, and a mark under each mean."""
     now = np.histogram(genes, BINS, (0.0, 1.0))[0]
     was = np.histogram(start, BINS, (0.0, 1.0))[0]
@@ -420,7 +426,7 @@ def histogram(x, y, w, h, genes, start, colour):
     left = x + np.arange(BINS) * step
     tall = now / top * h
     corner = np.column_stack([left, y + h - tall])
-    kiln.draw_rectangles(corner, np.column_stack([np.full(BINS, step - 1), tall]), colour)
+    kiln.draw_rectangles(corner, np.column_stack([np.full(BINS, step - 1), tall]), color)
     ghost = np.column_stack([left, y + h - was / top * h])
     kiln.set_line_width(1.5)
     kiln.draw_lines(ghost, ghost + (step - 1, 0), (*EMBER, 170))

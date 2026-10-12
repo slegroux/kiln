@@ -556,6 +556,8 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Population.index_of` | Turns stable ids into current indices; `-1` for an agent that has died. |
 | none | `kiln.agents.Population.write` | `pop.write(ids, **intent)` sets intent fields from any thread, through `kiln.call_soon`; they land at the start of the next frame. |
 | none | `kiln.agents.Population.intent_age` | `pop.intent_age(field)` is the seconds, on Kiln's clock, since each agent's last `write` of an intent field; `inf` if never. |
+| none | `kiln.agents.Population.add_field` | `pop.add_field(name, value)` adds a field after construction, taking the array as it is (no copy); `spawn` and `kill` keep it in step from then on. |
+| none | `kiln.agents.Population.has_field` | `pop.has_field(name)` is whether `name` is a field (`pos`, `vel`, `kind` or the sketch's own), not a plain attribute. |
 | none | `kiln.agents.Population.step` | `pop.step(dt, max_speed)` caps each speed (one limit, or one per agent) and moves every agent: `pos += vel * dt`. |
 | none | `kiln.agents.Senses` | What every agent perceives within a radius: neighbour count, nearest neighbour, nearest of each kind. |
 | none | `kiln.agents.Senses.radius` | The radius the neighbours were sensed within. |
@@ -604,19 +606,19 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.FlowField.edge` | What happens at the edges of the world, a `FieldEdge`. |
 | none | `kiln.agents.FlowField.fill_noise` | `flow.fill_noise(scale, t=0)` fills it, in place, with unit vectors turning smoothly with `signed_noise`. |
 | none | `kiln.agents.FlowField.sample` | `flow.sample(pos)` is the flow at each position, interpolated bilinearly. |
-| none | `kiln.agents.Genome` | Genes in [0, 1] for every agent, a `genome` field of the population that follows spawn and kill, mapped to traits through ranges. `Genome(pop, genes, *, weights=0)`, with `genes={"size": (2, 9), ...}`. |
+| none | `kiln.agents.Genome` | Genes in [0, 1] for every agent, a `genome` field of the population that follows spawn and kill, mapped to traits through ranges. `Genome(pop, genes, *, weight_count=0)`, with `genes={"size": (2, 9), ...}`; `genome["speed"]` is one gene, a writable view of its column, in [0, 1]. |
 | none | `kiln.agents.Genome.pop` | The population whose agents carry the genes. |
 | none | `kiln.agents.Genome.names` | The named genes, in column order. |
 | none | `kiln.agents.Genome.ranges` | Each named gene's trait range, `{name: (lo, hi)}`. |
-| none | `kiln.agents.Genome.size` | Genes per agent: the named ones plus the weights. |
-| none | `kiln.agents.Genome.weights` | `(n, weights)` view of the genes after the named ones, for a brain. |
-| none | `kiln.agents.Genome.gene` | `genome.gene(name)` is every agent's value of one gene, in [0, 1]. |
+| none | `kiln.agents.Genome.gene_count` | Genes per agent: the named ones plus the weights. |
+| none | `kiln.agents.Genome.weight_count` | How many genes follow the named ones, kept for a brain's weights. |
+| none | `kiln.agents.Genome.weights` | `(n, weight_count)` view of the genes after the named ones, for a brain. |
 | none | `kiln.agents.Genome.trait` | `genome.trait(name)` is every agent's trait, `lo + gene * (hi - lo)`. |
 | none | `kiln.agents.Genome.randomize` | `genome.randomize(rng)` gives every agent fresh uniform genes. |
 | none | `kiln.agents.Crossover` | How `reproduce` mixes a child's genes from its parent and a mate. |
 | none | `kiln.agents.Crossover.UNIFORM` | Each gene from one parent or the other, at even odds. |
 | none | `kiln.agents.metabolize` | `metabolize(pop, dt, cost)` takes the cost of living out of every agent's `energy`: `energy -= cost * dt`. |
-| none | `kiln.agents.reproduce` | `reproduce(pop, mask, *, rng, share=0.5, mutation=0.05, sigma=0.1, crossover=None, spread=0)` gives each picked agent a child with a share of its energy and its genes, mutated; energy is conserved. Returns the children's indices. |
+| none | `kiln.agents.reproduce` | `reproduce(pop, mask, *, rng, share=0.5, mutation=0.05, sigma=0.1, crossover=None, mates=None, spread=0)` gives each picked agent a child with a share of its energy and its genes, mutated (and crossed with a mate's: its nearest of its kind at the last `sense`, or one per agent given in `mates`); energy is conserved. Returns the children's indices. |
 | none | `kiln.agents.die` | `die(pop, mask, *, leave=None, amount=1.0)` kills agents and deposits their bodies in a field; returns where they died. |
 | none | `kiln.agents.Status` | `FAILURE`, `SUCCESS` and `RUNNING`: what a tree node returns for an agent. |
 | none | `kiln.agents.Sequence` | A tree node that runs its children in order while they succeed. `memory=True` resumes at the running child. |

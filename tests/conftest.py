@@ -1,6 +1,9 @@
 """Shared test setup."""
 
+import importlib.util
 import os
+import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -9,6 +12,31 @@ import pytest
 os.environ.setdefault("KILN_BACKGROUND", "1")
 
 PINNED_FPS = 60.0
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+def load_example(filename: str):
+    """Imports an example file without running it; its helpers (``_common``) sit next to it."""
+    if str(EXAMPLES) not in sys.path:
+        sys.path.insert(0, str(EXAMPLES))
+    spec = importlib.util.spec_from_file_location("example_" + filename[:2], EXAMPLES / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def pytest_collection_modifyitems(config, items):
+    """Leaves out the ``sim`` tests unless the ``-m`` expression names them (``-m sim``).
+
+    A hook rather than ``-m "not sim"`` in addopts, because a ``-m`` on the command line
+    (CI's ``-m "not gpu"``) replaces the one in addopts instead of adding to it.
+    """
+    if "sim" in config.getoption("markexpr", ""):
+        return
+    sims = [item for item in items if item.get_closest_marker("sim")]
+    if sims:
+        config.hook.pytest_deselected(items=sims)
+        items[:] = [item for item in items if not item.get_closest_marker("sim")]
 
 
 @pytest.fixture

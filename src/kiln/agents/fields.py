@@ -32,16 +32,16 @@ The maths is numpy on the CPU; only ``Field.draw`` needs a window.
 
 from __future__ import annotations
 
-import enum
 import math
 
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents._modes import Mode
 from kiln.math import signed_noise
 
 
-class FieldEdge(enum.StrEnum):
+class FieldEdge(Mode):
     """What a ``Field`` or ``FlowField`` does at the edges of its world.
 
     Attributes:
