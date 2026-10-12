@@ -10,6 +10,7 @@ renderer this one
 - shows each section page as one sidebar entry, not a section holding one link.
 """
 
+import json
 from pathlib import Path
 
 from plum import dispatch
@@ -35,13 +36,23 @@ class Renderer(MdRenderer):
             return super().render(el)
         # The title goes in front matter so Quarto shows it once and the <title> reads
         # "<Section> - Kiln"; the names then sit at level 2.
-        head = f'---\ntitle: "{el.summary.name}"\n---\n\n{el.summary.desc}'
+        head = f"---\ntitle: {json.dumps(el.summary.name)}\n---\n\n{el.summary.desc}"
         with self._increment_header():
             body = [self.render(item) for item in el.contents]
         return "\n\n".join([head, *body])
 
     @dispatch
-    def summarize(self, el: layout.Section):
+    def summarize(
+        self, el: layout.Doc, path: str | None = None, shorten: bool = False
+    ):
+        # A class's attributes are not given headings of their own, so a link to one
+        # would point at an anchor that does not exist: show them as plain text.
+        if el.obj.is_attribute:
+            return self._summary_row(f"`{el.name}`", self.summarize(el.obj))
+        return super().summarize(el, path, shorten)
+
+    @dispatch
+    def summarize(self, el: layout.Section):  # noqa: F811 (plum overload)
         pages = [c for c in el.contents if isinstance(c, layout.Page) and c.summary]
         if len(pages) != 1 or len(el.contents) != 1:
             return super().summarize(el)
@@ -59,11 +70,13 @@ def _titled_index(self, blueprint):
     """Give the index its title in front matter too."""
     path = Path(_write_index(self, blueprint))
     text = path.read_text()
-    path.write_text(f'---\ntitle: "{self.title}"\n---\n' + text.split("\n", 1)[1])
+    path.write_text(f"---\ntitle: {json.dumps(self.title)}\n---\n" + text.split("\n", 1)[1])
     return str(path)
 
 
-Builder.write_index = _titled_index
+if not getattr(Builder.write_index, "_kiln", False):  # not twice if reloaded
+    _titled_index._kiln = True
+    Builder.write_index = _titled_index
 
 _generate_sidebar = Builder._generate_sidebar
 
@@ -82,4 +95,6 @@ def _flat_sidebar(self, blueprint, options=None):
     return side
 
 
-Builder._generate_sidebar = _flat_sidebar
+if not getattr(Builder._generate_sidebar, "_kiln", False):
+    _flat_sidebar._kiln = True
+    Builder._generate_sidebar = _flat_sidebar

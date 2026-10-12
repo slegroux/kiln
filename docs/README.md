@@ -37,7 +37,10 @@ Each `quartodoc:` section in `_quarto.yml` is one page (`kind: page` with a `sum
 and the section's names), so the reference is about 20 pages and not one per name.
 `_renderer.py` writes the page title once, an index that links every name, and one
 sidebar entry per page. A new section needs a `kind: page` with a short `path:`.
-Every name keeps the anchor `<page>.html#kiln.<name>`.
+Every name keeps the anchor `<page>.html#kiln.<name>`. A name is listed on one page only
+(`Vbo`'s instancing methods are `exclude:`d from the class and live on Instancing).
+Editing a docstring re-renders its whole section page. `_renderer.py` patches two
+private quartodoc methods, so quartodoc is pinned to 0.11.x; `tests/test_docs_reference.py` checks them.
 
 ## Adding a tutorial
 

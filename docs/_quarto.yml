@@ -440,11 +440,12 @@ quartodoc:
           path: mesh-and-vbo
           summary:
             name: Mesh and Vbo
-            desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU.
+            desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU. Instanced drawing is on the [Instancing](instancing.qmd) page.
           contents:
             - Mesh
             - PrimitiveMode
-            - Vbo
+            - name: Vbo
+              exclude: [set_attribute, draw_instanced, draw_elements_instanced, get_num_instances]
             - BufferUsage
     - title: Instancing
       desc: One shape drawn many times in one call, each copy with its own attributes.
