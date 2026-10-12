@@ -94,6 +94,12 @@ PANELS = {
         "a raw `Shader` that draws them from the position texture (hover to stir)",
         [("GPGPU particles", "gpgpu")],
     ),
+    "p_agents": Panel(
+        "`kiln.agents`: a flock of 199 and a predator in one `Population`, steered by "
+        "separate, align, cohere, flee and seek; a behaviour tree decides for all of them "
+        "(hover to see it)",
+        [("Agents: a flock that decides", "agents")],
+    ),
     "p_sound": Panel(
         "silent until clicked: a `Synth` note (x sets the pitch) and a `Pluck`, with "
         "`get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]`",

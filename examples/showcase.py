@@ -49,6 +49,7 @@ from kiln import (
     TextureFilter,
     TextureFormat,
     TextureWrap,
+    agents,
 )
 
 # The panels in grid order, as (title, the Showcase method that draws it). A new
@@ -73,6 +74,7 @@ PANELS = [
     ("kiln.Gui", "p_gui"),
     ("instancing", "p_instancing"),
     ("GPGPU particles", "p_gpgpu"),
+    ("agents", "p_agents"),
     ("sound", "p_sound"),  # wide: it spans the window under the grid
 ]
 
@@ -278,6 +280,48 @@ void main() {
 """
 
 
+# Agents: a flock and its predator in one kiln.agents Population, and one behaviour tree
+# that decides for all of them each step.
+WORLD = (298, 198)  # the agents' box in their panel, in points; it wraps round
+FLOCK_N = 199  # prey; one predator makes 200
+PREY = 0  # the index of "prey" in the population's kinds
+FLOCK, BOLT, CHASE, PROWL = range(4)  # what an agent is doing: the tree sets it
+SPEEDS = np.array([42.0, 80.0, 70.0, 34.0])  # top speed in each mode, points a second
+SIGHT, FEAR = 60.0, 38.0  # how far the agents see, and how close the predator scares
+
+
+@agents.condition
+def predator_near(pop, idx):
+    return (pop.kind[idx] == PREY) & (pop.senses.nearest_of("predator")[1][idx] < FEAR)
+
+
+@agents.condition
+def prey_in_sight(pop, idx):
+    senses: agents.Senses = pop.senses  # this step's neighbours, found once by pop.sense
+    return np.isfinite(senses.nearest_of("prey")[1][idx])
+
+
+def set_mode(mode):
+    """A leaf that puts every agent reaching it in ``mode``, named after the mode."""
+
+    def act(pop, idx):
+        pop.mode[idx] = mode
+        return agents.Status.RUNNING
+
+    act.__name__ = ("flock", "bolt", "hunt", "prowl")[mode]
+    return agents.leaf(act)
+
+
+BRAIN = agents.Selector(
+    agents.Sequence(predator_near, set_mode(BOLT), name="scared: bolt"),
+    agents.Sequence(agents.is_kind("prey", name="is prey"), set_mode(FLOCK), name="prey: flock"),
+    agents.Sequence(prey_in_sight, set_mode(CHASE), name="sees prey: hunt"),
+    set_mode(PROWL),
+    name="flock and predator",
+)
+TREE_SCALE = 0.72  # the tree's panel, shrunk to fit inside the agents panel
+
+
 def origin(i):
     """Top-left corner of panel ``i`` on the canvas."""
     if i == SOUND:
@@ -394,6 +438,7 @@ class Showcase(kiln.App):
         gx, gy = np.meshgrid(np.arange(14), np.arange(9))
         self.grid = np.column_stack([gx.ravel(), gy.ravel()]).astype(float)
         self.setup_gpu_objects()
+        self.setup_agents()
         # A control panel, drawn by Kiln on top of everything; Tab shows it.
         self.gui = kiln.Gui("Showcase", x=W - 276, y=HEADER + GAP)
         self.gui.visible = False
@@ -414,6 +459,46 @@ class Showcase(kiln.App):
         self.tuner_height = self.tuner.height  # unfolded, in points
         self.tuner_fits = None  # whether the unfolded Gui fits beside the rose, at this scale
         self.pin_tuner()  # sets self.rose (its centre and radius in the panel) and self.readout
+
+    def setup_agents(self):
+        """The agents panel's flock and predator, and the tree that decides for them."""
+        self.agent_rng = np.random.default_rng(11)
+        n = FLOCK_N + 1
+        heading = self.agent_rng.uniform(0, math.tau, n)
+        self.flock = agents.Population(
+            n,
+            kinds=("prey", "predator"),
+            kind=[PREY] * FLOCK_N + [1],
+            pos=self.agent_rng.uniform((0, 0), WORLD, (n, 2)),
+            vel=np.column_stack([np.cos(heading), np.sin(heading)]) * SPEEDS[FLOCK],
+            mode=np.zeros(n, np.int8),
+        )
+        self.brain = agents.Tree(self.flock, BRAIN)
+        for _ in range(240):  # let the flock form before the first frame
+            self.step_agents(1 / 60)
+
+    def step_agents(self, dt):
+        """Sense, decide, steer, move: one step of the flock and its predator."""
+        pop, rng = self.flock, self.agent_rng
+        pop.sense(SIGHT)  # once per step: the tree and the forces read it
+        self.brain.tick()  # every agent picks its mode
+        hunter = pop.senses.nearest_of("predator")[0]
+        quarry = pop.senses.nearest_of("prey")[0]
+        forces = np.select(
+            [pop.mode[:, None] == mode for mode in (FLOCK, BOLT, CHASE)],
+            [
+                2.5 * agents.separate(pop, 8)
+                + 1.2 * agents.align(pop, 30)
+                + 0.8 * agents.cohere(pop, 30)
+                + agents.wander(pop, 40, rng),
+                3.0 * agents.flee(pop, pop.pos[hunter], SPEEDS[BOLT]),
+                2.0 * agents.seek(pop, pop.pos[quarry], SPEEDS[CHASE]),
+            ],
+            agents.wander(pop, 60, rng) + agents.arrive(pop, np.divide(WORLD, 2), 34, 80),
+        )
+        pop.vel += forces * dt
+        pop.step(dt, SPEEDS[pop.mode])
+        pop.pos %= WORLD
 
     def setup_gpu_objects(self):
         """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
@@ -545,6 +630,9 @@ class Showcase(kiln.App):
         self.refit()
         self.update_fbo()
         self.update_gpgpu()
+        if not self.paused:
+            for dt in kiln.fixed_steps(60):
+                self.step_agents(dt)
         if not self.paused:
             self.rose_angle += dt * self.spin.value
         self.burst = max(0.0, self.burst - dt * 1.5)
@@ -1530,6 +1618,40 @@ class Showcase(kiln.App):
         kiln.enable_alpha_blending()
         text(f"{STATE[0] * STATE[1]:,}", 254, 22, GOLD)
         text("hover: stir   RGBA32F ping-pong", 12, 244)
+
+    # --- 20 agents --------------------------------------------------------
+
+    def p_agents(self, mx, my, hover):
+        pop = self.flock
+        prey = pop.kind == PREY
+        kiln.push_matrix()
+        kiln.translate(6, 32)
+        bolting = (pop.mode == BOLT)[:, None]
+        colours = np.where(bolting, (*GOLD, 255), (*TEAL, 230))[prey]
+        kiln.set_line_width(1.2)
+        kiln.draw_lines(
+            pop.pos[prey] - pop.vel[prey] * 0.16, pop.pos[prey], colours * (1, 1, 1, 0.6)
+        )
+        kiln.draw_circles(pop.pos[prey], 1.8, colours)
+        hunter = pop.pos[~prey][0]
+        kiln.no_fill()
+        kiln.set_line_width(1)
+        kiln.set_color(*EMBER, 70)
+        kiln.draw_circle(*hunter, FEAR)  # how close it scares the flock
+        kiln.fill()
+        kiln.set_color(*EMBER)
+        kiln.draw_circle(*hunter, 4.5)
+        kiln.pop_matrix()
+        if hover:  # the tree that decided, with how many agents took each branch
+            kiln.set_color(*PANEL, 150)
+            kiln.draw_rectangle(4, 30, PW - 8, 206)
+            kiln.push_matrix()
+            kiln.translate(10, 34)
+            kiln.scale(TREE_SCALE)
+            self.brain.draw(0, 0)
+            kiln.pop_matrix()
+        text(f"{len(pop)}", 270, 22, GOLD)
+        text("hover: the behaviour tree", 12, 244)
 
     # --- 21 sound ----------------------------------------------------------
 

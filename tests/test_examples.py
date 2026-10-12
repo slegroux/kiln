@@ -752,3 +752,32 @@ def test_showcase_instancing_panel_takes_two_draw_calls(pinned_clock):
         return seen[-1]
 
     assert draws("p_instancing") - draws(None) == 2
+
+
+def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock):
+    from kiln import agents
+
+    module = load("showcase.py")
+    app = module.Showcase()
+    x, y = module.origin(module.slot("p_agents"))
+    events = [(0, MouseEnter()), (8, MouseMove(x + 150, y + 130))]
+    frames, modes, trees = [], set(), []
+    tree_draw = agents.Tree.draw
+
+    def draw_tree(tree, *at):
+        trees.append(len(frames))  # the frame it was drawn in
+        tree_draw(tree, *at)
+
+    def seen(pixels):
+        frames.append(panel_pixels(module, pixels, "p_agents"))
+        modes.update(app.flock.mode.tolist())
+
+    with mock.patch.object(agents.Tree, "draw", draw_tree):
+        render_frames(app, frames=10, size=(module.W, module.H), events=events, on_frame=seen)
+    assert len(app.flock) == 200
+    assert {module.FLOCK, module.BOLT, module.CHASE} <= modes  # the tree sends them all ways
+    failure, success, running = app.brain.counts[0]
+    assert running == 200  # every agent reached the root, and is doing something
+    assert np.abs(frames[4] - frames[2]).max() > 50  # the flock moves
+    assert app.hover == module.slot("p_agents")
+    assert trees == [8, 9]  # the tree is drawn while the panel is hovered, only
