@@ -115,7 +115,7 @@ STOP_S = 0.002  # a sound whose pitch falls to min_freq fades out over this
 SFX_GAIN = 0.2  # a square at full envelope and volume 1 peaks near -7 dBFS (noise -2)
 # What a sound costs the audio thread, as a share of one analog Synth voice (measured,
 # with a margin: tests/test_sound_pluck_sfx.py checks it).
-COST = 0.15
+COST = 0.2
 
 # State slots, from o + X.
 X = drums.X
