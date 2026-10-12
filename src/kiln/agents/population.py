@@ -142,6 +142,17 @@ class Population:
         if taken and name not in _BUILT_IN:
             raise ValueError(f"{name!r} is a Population attribute, not free for a field")
 
+    def _attach(self, name: str, value: np.ndarray) -> None:
+        """Adds a field after construction, for parts such as ``Genome`` that own one."""
+        self._check_name(name)
+        if name in self._shapes:
+            raise ValueError(f"the population already has a field {name!r}")
+        if value.ndim == 0 or len(value) != len(self):
+            raise ValueError(f"{name} needs a first axis of {len(self)} agents, got {value.shape}")
+        self._shapes[name] = value.shape[1:]
+        self._dtypes[name] = value.dtype
+        object.__setattr__(self, name, value)
+
     def _kinds_of(self, kind, k: int) -> np.ndarray:
         """Kind indices for ``k`` agents, from indices, one name or a name per agent."""
         value = np.asarray(kind)

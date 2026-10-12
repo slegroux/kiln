@@ -216,6 +216,7 @@ def test_vbo_matches_mesh():
         "09_gui.py",
         "16_flocking.py",
         "17_predators.py",
+        "23_ecosystem.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -351,6 +352,29 @@ def test_a_minnow_feeds_only_one_ember(pinned_clock):
     assert app.eaten == before + 1
     assert (pop.kind == module.PREY).sum() == 0
     assert (pop.full > 0).sum() == 1  # only one of the two embers ate
+
+
+def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_clock):
+    module = load("23_ecosystem.py")
+    app = module.Ecosystem()
+    events = [(10, KeyPress(ord("h")))]
+    pixels = render_frames(app, frames=41, size=(module.W, module.H), events=events)
+    world = app.world
+    assert world.steps == 40  # one 60 Hz step per pinned frame, after the first
+    hunters = world.pop.kind == module.HUNTER
+    assert world.hunting and hunters.sum() == module.N_HUNTERS
+    assert len(world.pop) > module.N_GRAZERS  # the grazers started breeding
+    # The meadow is green where the moss is thick, the panel is dark, and grazers are gold.
+    meadow = pixels[: module.H - 80, : module.WORLD[0], :3].astype(int)
+    assert (meadow[..., 1] > meadow[..., 0] + 20).mean() > 0.1
+    assert (meadow[..., 0] > 150).any()
+    panel = pixels[300, module.WORLD[0] + 6, :3]
+    assert panel.tolist() == list(module.PANEL)
+    # H again drives them out, and they stay out.
+    out = module.Ecosystem()
+    events = [(2, KeyPress(ord("h"))), (5, KeyPress(ord("h")))]
+    render_frames(out, frames=20, size=(module.W, module.H), events=events)
+    assert not out.world.hunting and not (out.world.pop.kind == module.HUNTER).any()
 
 
 def test_logo_draws_the_ember():

@@ -37,6 +37,7 @@ AGENT_ATTRIBUTES = {
     "Senses": ("radius", "fov"),
     "Field": ("shape", "extent", "cell", "edge"),
     "FlowField": ("shape", "extent", "cell", "edge"),
+    "Genome": ("pop",),
     "Tree": ("pop", "root"),
 }
 

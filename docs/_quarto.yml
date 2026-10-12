@@ -236,6 +236,19 @@ quartodoc:
           package: kiln
         - name: agents.FieldEdge
           package: kiln
+    - title: Life and evolution
+      desc: Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
+      contents:
+        - name: agents.Genome
+          package: kiln
+        - name: agents.Crossover
+          package: kiln
+        - name: agents.metabolize
+          package: kiln
+        - name: agents.reproduce
+          package: kiln
+        - name: agents.die
+          package: kiln
     - title: Behaviour trees
       desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
       contents:
