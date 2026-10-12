@@ -30,7 +30,8 @@
 # (scripts/docs_server.py, which serves the byte ranges Safari needs for video)
 # starts in the background when the port is free; it lasts until logout or
 # reboot, and the next publish restarts it.
-# The page /published.txt says which branch and commit is being shown.
+# The page /published.txt says which branch and commit is being shown. A _site missing
+# any page's HTML is never published, since it would replace the shared site.
 set -euo pipefail
 
 self=$0
@@ -265,6 +266,21 @@ esac
 
 if [[ ! -f $site/index.html ]]; then
   print -u2 "No rendered docs in $site; run with --render, or render first."
+  exit 1
+fi
+
+# Every checkout publishes to the same folder with rsync --delete, so a partial _site
+# (a page rendered by hand with `quarto render page.qmd`) would replace the whole site.
+# Refuse unless every page has its HTML.
+missing=()
+for qmd in "$docs"/**/*.qmd(N.); do
+  rel=${qmd#$docs/}
+  [[ $rel == _site/* || $rel == _freeze/* || $rel == .quarto/* || ${rel:t} == _* ]] && continue
+  [[ -f $site/${rel%.qmd}.html ]] || missing+=("$rel")
+done
+if (( ${#missing} )); then
+  print -u2 "Not publishing: $site is missing ${#missing} page(s), e.g. ${missing[1,5]}."
+  print -u2 "Publishing it would replace the shared site with a partial one. Run with --render."
   exit 1
 fi
 
