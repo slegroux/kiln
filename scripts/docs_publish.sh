@@ -82,13 +82,14 @@ min_quarto=1.7
 require_quarto() {
   local v
   autoload -Uz is-at-least
-  v=$(quarto --version 2>/dev/null) || { print -u2 "Not rendering: quarto is not installed (need $min_quarto or later)."; exit 1; }
+  v=$(quarto --version 2>/dev/null) && [[ -n $v ]] || { print -u2 "Not rendering: quarto is not installed (need $min_quarto or later)."; exit 1; }
   if ! is-at-least $min_quarto $v; then
     print -u2 "Not rendering: quarto $v is older than $min_quarto. Install the latest from https://quarto.org/docs/download/"
     exit 1
   fi
 }
-[[ $mode == publish ]] || require_quarto
+# A dry run renders nothing, so any Quarto will do for it.
+[[ $mode == publish ]] || (( dry_run )) || require_quarto
 
 # The stamp takes the time the page render *started*, so a site-wide edit made while a
 # long render runs is still newer than the stamp next time. quartodoc runs first and
