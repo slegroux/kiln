@@ -423,7 +423,7 @@ class Field(_Grid):
         return got
 
     def step(self, dt: float) -> None:
-        """Advances the field by ``dt`` seconds: diffuse, then decay and regrow.
+        """Advances the field by ``dt`` seconds: diffusion, then decay and regrowth.
 
         Args:
             dt: The step length in seconds, 0 or more.
@@ -446,8 +446,8 @@ class Field(_Grid):
                 lap_x = before_x + after_x - 2 * v
                 lap_y = before_y + after_y - 2 * v
                 v += rx * lap_x + ry * lap_y
-        # dv/dt = regrow * (cap - v) - decay * v, solved exactly: v relaxes toward
-        # cap * regrow / (regrow + decay) at the rate regrow + decay.
+        # dv/dt = regrowth * (cap - v) - decay * v, solved exactly: v relaxes toward
+        # cap * regrowth / (regrowth + decay) at the rate regrowth + decay.
         # A cap per cell gives each cell its own settling point.
         relax = self._regrow + self._decay
         if relax > 0:

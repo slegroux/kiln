@@ -5,7 +5,9 @@ mechanically and lists the rest as deferred, each with the slice that will take 
 ``uv run python scripts/rename_api.py``:
 
 - with no flags it rewrites the ``.py`` files under ``src``, ``tests``, ``examples``,
-  ``scripts`` and ``bench`` with libcst, definitions in ``src/kiln`` included;
+  ``scripts`` and ``bench`` with libcst, definitions in ``src/kiln`` included, then runs
+  ``ruff check --fix`` and ``ruff format`` on the files it changed; give paths to rewrite only
+  those files or directories (another branch's or repo's code, say);
 - ``--check`` rewrites nothing, reports every old name still in the code for the rows applied so
   far, and exits 1 if there is one;
 - ``--rows`` prints the classification: every row of the spec, applied now or deferred (and to
@@ -17,16 +19,38 @@ Kinds of applied rows:
 
 - ``name``: an identifier renamed everywhere it appears (function, class, method, property,
   keyword, parameter, import, attribute), in ``__all__`` and other strings that are exactly the
-  old name, and inside double-backtick spans in strings (docstrings).
+  old name, and as a whole word in strings and comments.
 - ``member``: an enum member, ``Key.ESC`` -> ``Key.ESCAPE``.
 - ``property``: a getter method that becomes a read-only property: ``x.get_texture()`` ->
   ``x.texture``, and the definition gains ``@property``.
-- ``hinted``: a method whose old name another class also uses for something else; it is renamed
-  only on receivers whose source matches a hint (``vbo.set_attribute`` but not
-  ``mesh.set_attribute``), and in its own class.
-- ``degrees``: ``rotate_deg(d)`` -> ``rotate(math.radians(d))``, importing ``math``.
-- ``drop``: a call statement deleted (``set_circle_resolution(n)``, a no-op).
-- ``is_kind``: ``is_kind(name=k)`` -> ``is_kind(k)`` (the keyword now names the node).
+- ``hinted``: a member whose old name another class also uses for something else. It is renamed
+  on receivers with an identifier that matches the hint (``vbo.set_attribute``, ``audio_stream
+  .setup``, but not ``mesh.set_attribute`` or ``upstream.setup``), as a keyword of a call to its
+  class (``Field(diffuse=...)``), and inside its own class (``self.diffuse``, parameters,
+  strings). Other receivers are left as they are and listed as notes.
+- ``degrees``: ``rotate_deg(d)`` -> ``rotate(math.radians(d))``, importing ``math``; the old
+  definition is deleted.
+- ``drop``: a call statement deleted (``set_circle_resolution(n)``, a no-op), with its
+  definition, imports and ``__all__`` entry.
+- ``is_kind``: ``is_kind(name=k)`` -> ``is_kind(k)`` (the keyword now names the node), only when
+  the call has no positional argument and no ``kind=``.
+- ``module``: ``from kiln.window import X`` -> ``from kiln._window import X``.
+
+What it reports instead of rewriting (each one exits 1, and the file is still written unless
+it says otherwise):
+
+- a renamed function whose new name a local already binds (``rect = ...; draw_rectangle(*rect)``
+  would become ``rect(*rect)``): the file is **not** written;
+- ``getattr``/``hasattr``/``setattr`` with a string that names a getter that became a property
+  (``getattr(img, "get_texture")()`` must become ``img.texture`` by hand);
+- two definitions of one name in a block after the rename (``rotate_rad`` and ``rotate_z_rad``
+  both become ``rotate``): merge them by hand;
+- a file that does not parse or that the rewrite cannot build: the file is not written.
+
+Hand fixes that stay hand fixes (the ``2b-1`` slice report lists them): the merge of the two
+``reset_matrix`` definitions into ``reset_matrix(m=None)``, the ``_as_texture`` lookup in
+``shader.py`` (reported above), and prose that names an old method in plain words
+(``SoundStream().setup()`` in a code string, ``set_*_data`` in a message).
 """
 
 # ruff: noqa: N802  (libcst visitor methods are named after node classes)
@@ -35,8 +59,9 @@ from __future__ import annotations
 
 import argparse
 import re
+import subprocess
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import libcst as cst
@@ -44,11 +69,26 @@ import libcst.matchers as m
 import yaml
 from libcst.codemod import CodemodContext
 from libcst.codemod.visitors import AddImportsVisitor
+from libcst.metadata import (
+    BuiltinAssignment,
+    MetadataWrapper,
+    PositionProvider,
+    ScopeProvider,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 SPEC = ROOT / "docs" / "naming.yml"
 DIRS = ("src", "tests", "examples", "scripts", "bench")
 SELF = Path(__file__).resolve()
+# files left alone: this script, and its tests' fixtures (old names on purpose)
+SKIP = {SELF, ROOT / "tests" / "test_rename_api.py"}
+# a line that names an old name on purpose (``App``'s guard against ``drag_event``) ends with
+# this comment: the rewrite leaves the line's nodes alone and the check skips them
+KEEP = re.compile(r"#\s*rename_api:\s*keep\b")
+
+
+def keep_lines(src: str) -> set[int]:
+    return {i for i, line in enumerate(src.splitlines(), 1) if KEEP.search(line)}
 
 
 @dataclass(frozen=True)
@@ -60,7 +100,7 @@ class Rule:
     old: str
     new: str
     cls: str | None = None  # the class that owns a method, for hinted rows
-    hint: str | None = None  # a regex the receiver's source must match, for hinted rows
+    hint: str | None = None  # a regex one identifier of the receiver must match, for hinted rows
 
 
 # --- the rows applied now (slice 2b-1: pure one-to-one renames) -----------------------------
@@ -119,9 +159,6 @@ NAMES = {
     "Vbo.update_normal_data": "Vbo.write_normals",
     "Vbo.update_index_data": "Vbo.write_indices",
     "Vbo.update_attribute_data": "Vbo.write_attribute",
-    # agents (the property and the constructor keyword)
-    "Field.diffuse": "Field.diffusion",
-    "Field.regrow": "Field.regrowth",
     # testing
     "Scroll": "MouseScroll",
 }
@@ -139,19 +176,26 @@ PROPERTIES = {
     "Vbo.get_num_indices": "Vbo.index_count",
     "Vbo.get_num_instances": "Vbo.instance_count",
 }
-# Old names another class uses too: renamed on receivers that match the hint, and in the class.
+# Old names another class or plain code uses too (a material's ``diffuse``): renamed on
+# receivers with an identifier that matches the hint, in calls to the class, and in the class.
+# A Field's hint takes the names the docs and tests give fields (``food``, ``trail``).
 HINTED = {
-    "Vbo.set_attribute": ("Vbo.upload_attribute", r"(?i)vbo"),
-    "SoundStream.setup": ("SoundStream.open", r"(?i)stream"),
+    "Vbo.set_attribute": ("Vbo.upload_attribute", r"vbos?"),
+    "SoundStream.setup": ("SoundStream.open", r"streams?"),
+    "Field.diffuse": ("Field.diffusion", r"fields?|food|trails?"),
+    "Field.regrow": ("Field.regrowth", r"fields?|food|trails?"),
 }
 DEGREES = {"rotate_deg": "rotate", "rotate_z_deg": "rotate"}
 # Old names that are also plain words or other things' names: not rewritten in strings and
-# comments (``"Scroll."`` in prose, a GLSL ``diffuse`` variable).
+# comments (``"Scroll."`` in prose, a GLSL ``diffuse`` variable) except inside backticks, and
+# as exact strings only in ``__all__``.
 AMBIGUOUS_WORDS = {"Scroll", "Rectangle", "diffuse", "regrow"}
 WORD = re.compile(r"\b\w+\b(?:\(\))?")
-QUOTED = re.compile(r"(`(?:[\w.]*\.)?)(" + "|".join(AMBIGUOUS_WORDS) + r")\b")
+QUOTED = re.compile(r"(`(?:[\w.]*\.)?)(" + "|".join(sorted(AMBIGUOUS_WORDS)) + r")\b")
 DROPPED = {"set_circle_resolution"}
 IS_KIND = "is_kind"
+MODULES = {"kiln.window": "kiln._window"}  # modules moved: ``from kiln.window import X``
+REFLECTION = {"getattr", "hasattr", "setattr", "delattr"}
 
 # --- the rows deferred to later slices -----------------------------------------------------
 
@@ -238,25 +282,75 @@ def _source(node: cst.CSTNode) -> str:
 
 
 def _hinted(rule: Rule, receiver: cst.BaseExpression, classes: list[str]) -> bool:
-    """Tells whether a hinted method's receiver is its class: by the hint, or ``self`` inside it."""
+    """Tells whether a hinted member's receiver is its class.
+
+    ``self`` counts inside the class; otherwise one word of the receiver's source, split at
+    dots, underscores, digits and camel case, must match the hint whole (``audio_stream``,
+    ``SoundStream()`` and ``self.vbo2`` match, ``upstream`` does not).
+    """
     if isinstance(receiver, cst.Name) and receiver.value == "self":
         return bool(classes) and classes[-1] == rule.cls
-    return re.search(rule.hint, _source(receiver)) is not None
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", _source(receiver))
+    return any(re.fullmatch(rule.hint, w, re.IGNORECASE) for w in words)
+
+
+def _call_name(func: cst.BaseExpression) -> str | None:
+    if isinstance(func, cst.Attribute):
+        return func.attr.value
+    return getattr(func, "value", None)
+
+
+def _dotted(node: cst.BaseExpression | None) -> str:
+    return _source(node) if node is not None else ""
+
+
+def _is_all(node: cst.Assign) -> bool:
+    return any(m.matches(t.target, m.Name("__all__")) for t in node.targets)
+
+
+@dataclass
+class Outcome:
+    """What a rewrite produced: the code, the problems that need a hand fix, the notes."""
+
+    code: str
+    errors: list[str] = field(default_factory=list)  # each one makes the run exit 1
+    notes: list[str] = field(default_factory=list)  # left as is on purpose, worth a look
+    write: bool = True  # False when the code must not be written (a collision, a failure)
 
 
 class Renamer(cst.CSTTransformer):
-    def __init__(self, context: CodemodContext):
+    METADATA_DEPENDENCIES = (PositionProvider,)
+
+    def __init__(self, context: CodemodContext, keep: set[int] = frozenset()):
         super().__init__()
         self.context = context
+        self.keep = keep
         self.names = {r.old: r.new for r in rules() if r.kind == "name"}
         self.members = {(r.cls, r.old): r.new for r in rules() if r.kind == "member"}
         self.props = {r.old: r.new for r in rules() if r.kind == "property"}
         self.hinted = {r.old: r for r in rules() if r.kind == "hinted"}
         self.classes: list[str] = []
+        self.attrs: set[int] = set()  # ids of the Names that are an Attribute's attr
+        self.in_all = 0
+        self.errors: list[str] = []
+        self.notes: list[str] = []
         # old names rewritten as words in strings and comments: messages, docstrings, examples
         self.words = {o: n for o, n in self.names.items() if o not in AMBIGUOUS_WORDS}
         self.words.update({f"{o}()": n for o, n in self.props.items()})
         self.words.update(self.props)
+
+    def _line(self, node: cst.CSTNode) -> int:
+        return self.get_metadata(PositionProvider, node).start.line
+
+    def on_leave(self, original, updated):
+        out = super().on_leave(original, updated)
+        pos = self.get_metadata(PositionProvider, original, None) if self.keep else None
+        if pos and pos.start.line == pos.end.line and pos.start.line in self.keep:
+            return original  # a ``# rename_api: keep`` line
+        return out
+
+    def _in_class(self, rule: Rule) -> bool:
+        return bool(self.classes) and self.classes[-1] == rule.cls
 
     # classes, so a definition knows its owner
     def visit_ClassDef(self, node):
@@ -267,9 +361,18 @@ class Renamer(cst.CSTTransformer):
         return updated
 
     # plain names: functions, classes, parameters, keywords, locals
+    def visit_Attribute(self, node):
+        self.attrs.add(id(node.attr))
+
     def leave_Name(self, original, updated):
         new = self.names.get(updated.value)
-        return updated.with_changes(value=new) if new else updated
+        if new:
+            return updated.with_changes(value=new)
+        rule = self.hinted.get(updated.value)
+        if rule and id(original) not in self.attrs and self._in_class(rule):
+            # inside the class: parameters, locals, ``@diffuse.setter``
+            return updated.with_changes(value=rule.new)
+        return updated
 
     def leave_Attribute(self, original, updated):
         attr = updated.attr.value
@@ -280,18 +383,32 @@ class Renamer(cst.CSTTransformer):
         if (owner, attr) in self.members:
             return updated.with_changes(attr=cst.Name(self.members[(owner, attr)]))
         rule = self.hinted.get(attr)
-        if rule and _hinted(rule, value, self.classes):
-            return updated.with_changes(attr=cst.Name(rule.new))
+        if rule:
+            if _hinted(rule, value, self.classes):
+                return updated.with_changes(attr=cst.Name(rule.new))
+            if not m.matches(value, m.Name("self") | m.Call(func=m.Name("super"))):
+                self.notes.append(
+                    f"{self._line(original)}: {_source(original)} left as is "
+                    f"(the receiver does not look like a {rule.cls})"
+                )
         return updated
 
     def leave_Call(self, original, updated):
         func = updated.func
+        name = _call_name(func)
+        # getattr(img, "get_texture") would now read the property: report it
+        if name in REFLECTION and len(original.args) >= 2:
+            arg = original.args[1].value
+            if isinstance(arg, cst.SimpleString) and arg.evaluated_value in self.props:
+                self.errors.append(
+                    f"{self._line(original)}: {name}(..., {arg.value}) names a getter that is "
+                    f"now the property {self.props[arg.evaluated_value]}: rewrite it by hand"
+                )
         # x.get_texture() -> x.texture
         if isinstance(func, cst.Attribute) and func.attr.value in self.props and not updated.args:
             return func.with_changes(attr=cst.Name(self.props[func.attr.value]))
-        name = func.attr.value if isinstance(func, cst.Attribute) else getattr(func, "value", None)
         # rotate_deg(d) -> rotate(math.radians(d))
-        if name in DEGREES and len(updated.args) == 1:
+        if name in DEGREES and len(updated.args) == 1 and not updated.args[0].keyword:
             AddImportsVisitor.add_needed_import(self.context, "math")
             radians = cst.parse_expression("math.radians(x)").with_changes(
                 args=[updated.args[0].with_changes(comma=cst.MaybeSentinel.DEFAULT)]
@@ -302,14 +419,26 @@ class Renamer(cst.CSTTransformer):
                 else cst.Name(DEGREES[name])
             )
             return updated.with_changes(func=new_func, args=[cst.Arg(radians)])
-        # is_kind(name=k) -> is_kind(k)
-        if name == IS_KIND and not any(a.keyword is None for a in updated.args):
-            args = [
-                a.with_changes(keyword=None, equal=cst.MaybeSentinel.DEFAULT)
-                if a.keyword and a.keyword.value == "name"
-                else a
-                for a in updated.args
-            ]
+        # is_kind(name=k) -> is_kind(k); not is_kind(k, name=n) or is_kind(kind=k, name=n)
+        if name == IS_KIND:
+            keywords = {a.keyword.value for a in updated.args if a.keyword}
+            positional = any(a.keyword is None and not a.star for a in updated.args)
+            if "name" in keywords and "kind" not in keywords and not positional:
+                first = next(a for a in updated.args if a.keyword and a.keyword.value == "name")
+                rest = [a for a in updated.args if a is not first]
+                first = first.with_changes(
+                    keyword=None, equal=cst.MaybeSentinel.DEFAULT, comma=cst.MaybeSentinel.DEFAULT
+                )
+                args = [first, *(a.with_changes(comma=cst.MaybeSentinel.DEFAULT) for a in rest)]
+                return updated.with_changes(args=args)
+        # Field(diffuse=...) -> Field(diffusion=...)
+        if any(r.cls == name for r in self.hinted.values()):
+            args = []
+            for a in updated.args:
+                rule = self.hinted.get(a.keyword.value) if a.keyword else None
+                if rule and rule.cls == name:
+                    a = a.with_changes(keyword=cst.Name(rule.new))
+                args.append(a)
             return updated.with_changes(args=args)
         return updated
 
@@ -317,7 +446,9 @@ class Renamer(cst.CSTTransformer):
     def leave_FunctionDef(self, original, updated):
         name = updated.name.value
         owner = self.classes[-1] if self.classes else None
-        rule = self.hinted.get(name)
+        if owner is None and name in DROPPED | set(DEGREES):
+            return cst.RemoveFromParent()  # the removed function itself
+        rule = self.hinted.get(original.name.value)
         if rule and owner == rule.cls:
             return updated.with_changes(name=cst.Name(rule.new))
         if name in self.props and owner:
@@ -327,7 +458,14 @@ class Renamer(cst.CSTTransformer):
             )
         return updated
 
+    def visit_Assign(self, node):
+        self.in_all += _is_all(node)
+
     def leave_Assign(self, original, updated):
+        if _is_all(original):
+            self.in_all -= 1
+            if isinstance(updated.value, (cst.List, cst.Tuple)):
+                return updated.with_changes(value=self._all(updated.value))
         # enum members: ``ESC = 27`` inside ``class Key``
         owner = self.classes[-1] if self.classes else None
         targets = []
@@ -338,7 +476,67 @@ class Renamer(cst.CSTTransformer):
             targets.append(t)
         return updated.with_changes(targets=targets)
 
-    # strings: exactly an old name (``__all__``, getattr), or ``old`` spans in docstrings
+    def _all(self, seq: cst.List | cst.Tuple) -> cst.List | cst.Tuple:
+        """``__all__``: removed names dropped, a degrees name renamed, repeats dropped."""
+        elements, seen = [], set()
+        for el in seq.elements:
+            if isinstance(el.value, cst.SimpleString):
+                value = el.value.evaluated_value
+                if value in DROPPED:
+                    continue
+                if value in DEGREES:
+                    value = DEGREES[value]
+                    el = el.with_changes(value=cst.SimpleString(f'"{value}"'))
+                if value in seen:
+                    continue
+                seen.add(value)
+            elements.append(el)
+        return seq.with_changes(elements=elements)
+
+    # imports: a dropped name goes, a degrees name is renamed, repeats go, moved modules
+    def leave_ImportFrom(self, original, updated):
+        module = _dotted(updated.module)
+        if module in MODULES:
+            updated = updated.with_changes(module=cst.parse_expression(MODULES[module]))
+        elif (
+            not updated.relative
+            and module == "kiln"
+            and not isinstance(updated.names, cst.ImportStar)
+        ):
+            aliases = []
+            for a in updated.names:
+                full = f"kiln.{_dotted(a.name)}"
+                if full in MODULES:  # from kiln import window -> from kiln import _window as window
+                    asname = a.asname or cst.AsName(name=cst.Name(_dotted(a.name)))
+                    a = a.with_changes(
+                        name=cst.Name(MODULES[full].split(".")[-1]),
+                        asname=asname,
+                    )
+                aliases.append(a)
+            updated = updated.with_changes(names=aliases)
+        if isinstance(updated.names, cst.ImportStar):
+            return updated
+        aliases, seen = [], set()
+        for a in updated.names:
+            name = _dotted(a.name)
+            if name in DROPPED:
+                continue
+            if name in DEGREES:
+                name = DEGREES[name]
+                a = a.with_changes(name=cst.Name(name))
+            key = (name, _dotted(a.asname.name) if a.asname else None)
+            if key in seen:
+                continue
+            seen.add(key)
+            aliases.append(a)
+        if not aliases:
+            return cst.RemoveFromParent()
+        last = aliases[-1]
+        if updated.rpar is None:  # no parentheses: no trailing comma
+            aliases[-1] = last.with_changes(comma=cst.MaybeSentinel.DEFAULT)
+        return updated.with_changes(names=aliases)
+
+    # strings: exactly an old name (``__all__``, getattr), or old names as words in prose
     def leave_SimpleString(self, original, updated):
         raw = updated.value
         prefix = re.match(r"^[a-zA-Z]*", raw).group(0)
@@ -348,7 +546,16 @@ class Renamer(cst.CSTTransformer):
         q = quote[:3] if quote[:3] in ('"""', "'''") else quote[:1]
         body = quote[len(q) : -len(q)]
         if body in self.names and "." not in body:
-            return updated.with_changes(value=f"{prefix}{q}{self.names[body]}{q}")
+            if body not in AMBIGUOUS_WORDS or self.in_all:
+                return updated.with_changes(value=f"{prefix}{q}{self.names[body]}{q}")
+            return updated  # ``set_uniform("Rectangle")``: not ours
+        rule = self.hinted.get(body)
+        if rule:  # ``self._rate("diffuse", rate)`` inside Field; elsewhere not ours
+            if self._in_class(rule):
+                return updated.with_changes(value=f"{prefix}{q}{rule.new}{q}")
+            return updated
+        if body in self.props:
+            return updated  # a reflective lookup: leave_Call reports it
         new_body = self._words(body)
         if new_body != body:
             return updated.with_changes(value=f"{prefix}{q}{new_body}{q}")
@@ -362,10 +569,21 @@ class Renamer(cst.CSTTransformer):
 
     def _words(self, text: str) -> str:
         text = WORD.sub(lambda w: self._word(w.group(0)), text)
-        for key, (new, _) in HINTED.items():  # ``SoundStream.setup`` in prose, qualified only
+        for key, (new, _) in HINTED.items():  # ``SoundStream.setup`` in prose, qualified
             text = re.sub(rf"\b{re.escape(key)}\b", new, text)
-        # an ambiguous old name is rewritten only as code: ``Rectangle``, ``Field.diffuse``
-        return QUOTED.sub(lambda w: w.group(1) + self.names[w.group(2)], text)
+            rule = self.hinted[key.split(".")[1]]
+            if self._in_class(rule):  # and as a plain word inside its class's own docstrings
+                text = re.sub(rf"(?<![\w.]){rule.old}\b", rule.new, text)
+        # an ambiguous old name is rewritten only as code: ``Rectangle``, and ``diffuse``
+        # inside class Field (``Field.diffuse`` is qualified, above)
+        return QUOTED.sub(self._quoted, text)
+
+    def _quoted(self, w: re.Match) -> str:
+        old = w.group(2)
+        if old in self.names:
+            return w.group(1) + self.names[old]
+        rule = self.hinted[old]
+        return w.group(1) + rule.new if self._in_class(rule) else w.group(0)
 
     def _word(self, token: str) -> str:
         if token in self.words:
@@ -374,33 +592,120 @@ class Renamer(cst.CSTTransformer):
             return self.words[token[:-2]] + "()"
         return token
 
-    # dropped calls: delete ``set_circle_resolution(n)`` statements
+    # dropped calls and collapsed aliases: delete ``set_circle_resolution(n)`` statements and
+    # ``upload_attribute = upload_attribute`` (was ``set_attribute_data = set_attribute``)
     def leave_SimpleStatementLine(self, original, updated):
         body = updated.body
         if len(body) == 1 and m.matches(body[0], m.Expr(m.Call())):
-            func = body[0].value.func
-            name = (
-                func.attr.value if isinstance(func, cst.Attribute) else getattr(func, "value", "")
-            )
-            if name in DROPPED:
+            if _call_name(body[0].value.func) in DROPPED:
                 return cst.RemoveFromParent()
+        if len(body) == 1 and isinstance(body[0], cst.Assign) and len(body[0].targets) == 1:
+            tgt, value = body[0].targets[0].target, body[0].value
+            if isinstance(tgt, cst.Name) and isinstance(value, cst.Name):
+                if tgt.value == value.value and _source(original) != _source(updated):
+                    return cst.RemoveFromParent()
         return updated
 
 
-def rewrite(path: Path) -> bool:
-    src = path.read_text()
+class Collisions(cst.CSTVisitor):
+    """Finds the renames whose new name a local already binds: ``rect`` in ``rect(*rect)``."""
+
+    METADATA_DEPENDENCIES = (ScopeProvider, PositionProvider)
+
+    def __init__(self):
+        super().__init__()
+        self.names = {r.old: r.new for r in rules() if r.kind == "name"} | DEGREES
+        self.skip: set[int] = set()
+        self.found: list[str] = []
+
+    def visit_Attribute(self, node):
+        self.skip.add(id(node.attr))
+
+    def visit_Arg(self, node):
+        if node.keyword is not None:
+            self.skip.add(id(node.keyword))
+
+    def visit_Name(self, node):
+        new = self.names.get(node.value)
+        if not new or id(node) in self.skip:
+            return
+        scope = self.get_metadata(ScopeProvider, node, None)
+        if scope is None or new not in scope:
+            return
+        binders = [
+            a
+            for a in scope[new]
+            if not isinstance(a, BuiltinAssignment)
+            and not isinstance(getattr(a, "node", None), (cst.Import, cst.ImportFrom))
+        ]
+        if binders:
+            line = self.get_metadata(PositionProvider, node).start.line
+            self.found.append(
+                f"{line}: {node.value} -> {new} collides with a local {new}: rename it by hand"
+            )
+
+
+class Duplicates(cst.CSTVisitor):
+    """Finds two definitions of one new name in a block: ``rotate_rad`` and ``rotate_z_rad``."""
+
+    METADATA_DEPENDENCIES = (PositionProvider,)
+    NEW = {r.new for r in rules() if r.kind in ("name", "property", "hinted")} | set(
+        DEGREES.values()
+    )
+
+    def __init__(self):
+        super().__init__()
+        self.found: list[str] = []
+
+    def _block(self, body):
+        seen = set()
+        for stmt in body:
+            if not isinstance(stmt, cst.FunctionDef) or stmt.name.value not in self.NEW:
+                continue
+            if any(m.matches(d.decorator, m.Attribute(attr=m.Name())) for d in stmt.decorators):
+                continue  # ``@x.setter``
+            if stmt.name.value in seen:
+                line = self.get_metadata(PositionProvider, stmt).start.line
+                self.found.append(
+                    f"{line}: a second definition of {stmt.name.value}: merge them by hand"
+                )
+            seen.add(stmt.name.value)
+
+    def visit_Module(self, node):
+        self._block(node.body)
+
+    def visit_IndentedBlock(self, node):
+        self._block(node.body)
+
+
+def rewrite_source(src: str) -> Outcome:
+    """Rewrites one file's source; problems come back as ``line: message`` strings."""
     try:
-        tree = cst.parse_module(src)
+        wrapper = MetadataWrapper(cst.parse_module(src))
     except cst.ParserSyntaxError as e:
-        print(f"skip (syntax): {path}: {e}", file=sys.stderr)
-        return False
+        return Outcome(src, [f"does not parse, skipped: {e}"], write=False)
+    collisions = Collisions()
+    wrapper.visit(collisions)
+    if collisions.found:
+        return Outcome(src, [*collisions.found, "not rewritten"], write=False)
     context = CodemodContext()
-    tree = tree.visit(Renamer(context))
-    tree = AddImportsVisitor(context).transform_module(tree)
-    if tree.code != src:
-        path.write_text(tree.code)
-        return True
-    return False
+    renamer = Renamer(context, keep_lines(src))
+    try:
+        tree = wrapper.visit(renamer)
+        tree = AddImportsVisitor(context).transform_module(tree)
+        code = tree.code
+        duplicates = Duplicates()
+        MetadataWrapper(cst.parse_module(code)).visit(duplicates)
+    except Exception as e:  # noqa: BLE001  (one file's failure is reported, the run goes on)
+        return Outcome(src, [f"rewrite failed, skipped: {type(e).__name__}: {e}"], write=False)
+    return Outcome(code, renamer.errors + duplicates.found, renamer.notes)
+
+
+def rewrite(path: Path) -> Outcome:
+    out = rewrite_source(path.read_text())
+    if out.write and out.code != path.read_text():
+        path.write_text(out.code)
+    return out
 
 
 # --- the check -----------------------------------------------------------------------------
@@ -409,7 +714,7 @@ def rewrite(path: Path) -> bool:
 class Finder(cst.CSTVisitor):
     """Collects every remaining use of an applied old name, as (line, name)."""
 
-    METADATA_DEPENDENCIES = (cst.metadata.PositionProvider,)
+    METADATA_DEPENDENCIES = (PositionProvider,)
 
     def __init__(self):
         super().__init__()
@@ -420,9 +725,15 @@ class Finder(cst.CSTVisitor):
         self.members = {(r.cls, r.old) for r in rs if r.kind == "member"}
         self.hinted = {r.old: r for r in rs if r.kind == "hinted"}
         self.classes: list[str] = []
+        self.attrs: set[int] = set()
+        self.in_all = 0
+        self.keep: set[int] = set()
 
     def _add(self, node, name):
-        self.found.append((self.get_metadata(cst.metadata.PositionProvider, node).start.line, name))
+        line = self.get_metadata(PositionProvider, node).start.line
+        if line in self.keep:
+            return
+        self.found.append((self.get_metadata(PositionProvider, node).start.line, name))
 
     def visit_ClassDef(self, node):
         self.classes.append(node.name.value)
@@ -430,11 +741,21 @@ class Finder(cst.CSTVisitor):
     def leave_ClassDef(self, node):
         self.classes.pop()
 
+    def visit_Assign(self, node):
+        self.in_all += _is_all(node)
+
+    def leave_Assign(self, node):
+        self.in_all -= _is_all(node)
+
     def visit_Name(self, node):
         if node.value in self.names:
             self._add(node, node.value)
+        rule = self.hinted.get(node.value)
+        if rule and id(node) not in self.attrs and self.classes and self.classes[-1] == rule.cls:
+            self._add(node, f"{rule.cls}.{node.value}")
 
     def visit_Attribute(self, node):
+        self.attrs.add(id(node.attr))
         attr, value = node.attr.value, node.value
         owner = (
             value.attr.value if isinstance(value, cst.Attribute) else getattr(value, "value", None)
@@ -456,39 +777,77 @@ class Finder(cst.CSTVisitor):
         if rule and owner == rule.cls:
             self._add(node, f"{rule.cls}.{name}")
 
+    def visit_ImportFrom(self, node):
+        if _dotted(node.module) in MODULES:
+            self._add(node, _dotted(node.module))
+
     def visit_Call(self, node):
-        func = node.func
-        name = func.attr.value if isinstance(func, cst.Attribute) else getattr(func, "value", None)
-        if name == IS_KIND and any(a.keyword and a.keyword.value == "name" for a in node.args):
-            if not any(a.keyword is None for a in node.args):
+        name = _call_name(node.func)
+        if name == IS_KIND:
+            keywords = {a.keyword.value for a in node.args if a.keyword}
+            positional = any(a.keyword is None and not a.star for a in node.args)
+            if "name" in keywords and "kind" not in keywords and not positional:
                 self._add(node, "is_kind(name=)")
+        for a in node.args:
+            rule = self.hinted.get(a.keyword.value) if a.keyword else None
+            if rule and rule.cls == name:
+                self._add(a, f"{rule.cls}({a.keyword.value}=)")
 
     def visit_SimpleString(self, node):
         body = node.evaluated_value
-        if isinstance(body, str) and body in self.names:
+        if not isinstance(body, str):
+            return
+        if body in self.names and (body not in AMBIGUOUS_WORDS or self.in_all):
             self._add(node, body)
+        elif body in self.props:  # getattr(x, "get_texture")
+            self._add(node, f'"{body}"')
+        # a removed name in prose (``kiln.rotate_deg(angle)`` in a docstring example): the word
+        # pass cannot rewrite it, since the call changes shape
+        for word in sorted(set(re.findall(r"\w+", body)) & (set(DEGREES) | DROPPED)):
+            if body != word:
+                self._add(node, f"{word} (in prose)")
 
 
 def check(paths: list[Path]) -> int:
     total = 0
     for path in paths:
-        if path == SELF:
+        if path in SKIP:
             continue
-        tree = cst.metadata.MetadataWrapper(cst.parse_module(path.read_text()))
+        try:
+            tree = MetadataWrapper(cst.parse_module(path.read_text()))
+        except cst.ParserSyntaxError as e:
+            print(f"{_rel(path)}: does not parse: {e}")
+            total += 1
+            continue
         finder = Finder()
+        finder.keep = keep_lines(path.read_text())
         tree.visit(finder)
+        duplicates = Duplicates()
+        tree.visit(duplicates)
         for line, name in finder.found:
-            print(f"{path.relative_to(ROOT)}:{line}: {name}")
-        total += len(finder.found)
+            print(f"{_rel(path)}:{line}: {name}")
+        for problem in duplicates.found:
+            print(f"{_rel(path)}:{problem}")
+        total += len(finder.found) + len(duplicates.found)
     print(f"{total} old names")
     return 1 if total else 0
 
 
-def files() -> list[Path]:
+def _rel(path: Path) -> str:
+    try:
+        return str(path.resolve().relative_to(ROOT))
+    except ValueError:
+        return str(path)
+
+
+def files(roots: list[Path] | None = None) -> list[Path]:
     out = []
-    for d in DIRS:
-        out += sorted(p for p in (ROOT / d).rglob("*.py") if "__pycache__" not in p.parts)
-    return [p for p in out if p != SELF]
+    for d in roots or [ROOT / d for d in DIRS]:
+        if d.is_file():
+            out.append(d.resolve())
+            continue
+        out += sorted(p.resolve() for p in d.rglob("*.py") if "__pycache__" not in p.parts)
+    return [p for p in out if p not in SKIP]
 
 
 def doc_names() -> dict[str, str]:
@@ -510,9 +869,13 @@ def doc_names() -> dict[str, str]:
 QUARTO = ROOT / "docs" / "_quarto.yml"
 QUARTO_ENTRY = re.compile(r"^(\s+- (?:name: )?)([\w.]+)(\s*)$")
 QUARTO_EXCLUDE = re.compile(r"^(\s+exclude: \[)([^\]]*)(\].*)$")
-MEMBER_NAMES = {
-    k.split(".")[-1]: v.split(".")[-1] for k, v in {**NAMES, **PROPERTIES}.items() if "." in k
-} | {k.split(".")[-1]: v[0].split(".")[-1] for k, v in HINTED.items()}
+# (class, member) -> new member, for ``exclude:`` lists; the class by its old and new name
+MEMBER_NAMES = {}
+for _key, _new in [*NAMES.items(), *PROPERTIES.items(), *((k, v[0]) for k, v in HINTED.items())]:
+    if "." in _key:
+        _cls, _member = _key.split(".")
+        for _c in {_cls, NAMES.get(_cls, _cls)}:
+            MEMBER_NAMES[(_c, _member)] = _new.split(".")[-1]
 
 
 def rewrite_quarto(text: str) -> str:
@@ -522,7 +885,7 @@ def rewrite_quarto(text: str) -> str:
     code; the docs pages wait for item 4.
     """
     names = doc_names()
-    lines, seen, block = [], set(), False
+    lines, seen, block, entry = [], set(), False, None
     for line in text.split("\n"):
         block = block or line.startswith("quartodoc:")
         mt = QUARTO_ENTRY.match(line) if block else None
@@ -532,6 +895,7 @@ def rewrite_quarto(text: str) -> str:
                 if mt.group(2).startswith(("testing.", "agents."))
                 else ("", "", mt.group(2))
             )
+            entry = bare
             new = names.get(bare, bare)
             new = f"{ns}.{new}" if ns and new else new
             if not new or new in seen:
@@ -539,18 +903,31 @@ def rewrite_quarto(text: str) -> str:
             seen.add(new)
             line = mt.group(1) + new + mt.group(3)
         if block and (ex := QUARTO_EXCLUDE.match(line)):
-            # ``exclude: [set_attribute, ...]`` on a class: its members by their bare names
+            # ``exclude: [set_attribute, ...]`` under ``- name: Vbo``: that class's members
             members = [m.strip() for m in ex.group(2).split(",")]
-            members = [MEMBER_NAMES.get(m, m) for m in members]
+            members = [MEMBER_NAMES.get((entry, m), m) for m in members]
             line = ex.group(1) + ", ".join(dict.fromkeys(filter(None, members))) + ex.group(3)
         lines.append(line)
     return "\n".join(lines)
 
 
+def ruff(paths: list[Path]) -> None:
+    """Lints and formats the rewritten files: sorted imports, wrapped lines."""
+    if not paths:
+        return
+    args = [str(p) for p in paths]
+    for cmd in (["check", "--fix", "--quiet"], ["format", "--quiet"]):
+        done = subprocess.run([sys.executable, "-m", "ruff", *cmd, *args], check=False)
+        if done.returncode:
+            print(f"ruff {cmd[0]} left problems (above): fix them by hand")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("paths", nargs="*", type=Path, help="files or dirs (default: the repo)")
     parser.add_argument("--check", action="store_true", help="report old names; rewrite nothing")
     parser.add_argument("--rows", action="store_true", help="print the row classification")
+    parser.add_argument("--no-ruff", action="store_true", help="skip ruff on rewritten files")
     args = parser.parse_args(argv)
     spec = load_spec()
     applied, unchanged, deferred = classify(spec)
@@ -564,20 +941,34 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {key} -> {spec[key]}")
         print(f"unchanged: {len(unchanged)}")
         return 0
+    quarto = QUARTO if not args.paths else None
     if args.check:
-        stale = rewrite_quarto(QUARTO.read_text()) != QUARTO.read_text()
+        stale = bool(quarto) and rewrite_quarto(quarto.read_text()) != quarto.read_text()
         if stale:
-            print(f"{QUARTO.relative_to(ROOT)}: old names in the quartodoc sections")
-        return check(files()) or int(stale)
-    changed = [p for p in files() if rewrite(p)]
-    quarto = rewrite_quarto(QUARTO.read_text())
-    if quarto != QUARTO.read_text():
-        QUARTO.write_text(quarto)
-        changed.append(QUARTO)
+            print(f"{_rel(quarto)}: old names in the quartodoc sections")
+        return check(files(args.paths)) or int(stale)
+    changed, errors = [], 0
+    for p in files(args.paths):
+        before = p.read_text()
+        out = rewrite(p)
+        for note in out.notes:
+            print(f"note: {_rel(p)}:{note}")
+        for error in out.errors:
+            print(f"error: {_rel(p)}:{error}")
+        errors += len(out.errors)
+        if p.read_text() != before:
+            changed.append(p)
+    if not args.no_ruff:
+        ruff(changed)
+    if quarto:
+        text = rewrite_quarto(quarto.read_text())
+        if text != quarto.read_text():
+            quarto.write_text(text)
+            changed.append(quarto)
     for p in changed:
-        print(f"rewrote {p.relative_to(ROOT)}")
-    print(f"{len(changed)} files rewritten")
-    return 0
+        print(f"rewrote {_rel(p)}")
+    print(f"{len(changed)} files rewritten, {errors} problems to fix by hand")
+    return 1 if errors else 0
 
 
 if __name__ == "__main__":
