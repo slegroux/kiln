@@ -1,8 +1,9 @@
 """p5.js, Processing and py5 are named only on their own page and where it is linked from.
 
-Allowed: the page (``docs/p5js-to-kiln.qmd``), its checker and its tests, this file, and one
-pointer line each in ``README.md``, ``docs/index.qmd`` and the navbar menu of
-``docs/_quarto.yml``. Every other tracked text file fails on a mention: code, examples,
+Allowed: the page (``docs/p5js-to-kiln.qmd``), its checker and its tests, this file, and
+pointer lines in ``README.md``, ``docs/index.qmd``, ``docs/getting-started.qmd`` and the navbar
+menu of ``docs/_quarto.yml``: there, every line that names p5.js must also link to its page.
+Every other tracked text file fails on a mention: code, examples,
 scripts, benchmarks, docs sources, CI workflows, ``pyproject.toml``. Rendered output
 (``docs/_freeze``, ``docs/_site``, ``docs/.quarto``, ``docs/reference``) and binary files are
 not scanned. No GPU needed, so CI runs it.
@@ -44,8 +45,8 @@ ALLOWED = {
     "tests/test_p5_map.py",
     "tests/test_p5_mentions.py",
 }
-# One line each, and it must link to the page.
-POINTERS = {"README.md", "docs/index.qmd", "docs/_quarto.yml"}
+# Pointer files: every line that names p5.js must link to the page.
+POINTERS = {"README.md", "docs/index.qmd", "docs/getting-started.qmd", "docs/_quarto.yml"}
 PAGE_LINK = "p5js-to-kiln.qmd"
 
 MENTION = re.compile(
@@ -94,8 +95,8 @@ def _violations(files: dict[str, str]) -> list[str]:
         if path in ALLOWED:
             continue
         lines = [(n, line) for n, line in enumerate(text.splitlines(), 1) if MENTION.search(line)]
-        if path in POINTERS and len(lines) == 1 and PAGE_LINK in lines[0][1]:
-            continue
+        if path in POINTERS:
+            lines = [(n, line) for n, line in lines if PAGE_LINK not in line]
         found += [f"{path}:{n}: {line.strip()}" for n, line in lines]
     return found
 
@@ -116,18 +117,22 @@ def test_a_mention_in_a_config_file_fails():
     assert _violations(files) == ['pyproject.toml:1: keywords = ["creative coding", "P5.js"]']
 
 
-def test_a_second_pointer_line_or_one_without_the_link_fails():
+def test_a_pointer_line_must_link_to_the_page():
     link = "Coming from [p5.js](p5js-to-kiln.qmd)?\n"
     assert _violations({"docs/index.qmd": link}) == []
-    assert len(_violations({"docs/index.qmd": link + "Processing users, too.\n"})) == 2
+    assert _violations({"docs/getting-started.qmd": link + link}) == []
+    assert _violations({"docs/index.qmd": link + "Processing users, too.\n"}) == [
+        "docs/index.qmd:2: Processing users, too."
+    ]
     assert _violations({"README.md": "Coming from p5.js?\n"}) == ["README.md:1: Coming from p5.js?"]
+    assert _violations({"docs/gallery.qmd": link}) == ["docs/gallery.qmd:1: " + link.strip()]
 
 
 def test_the_navbar_menu_line_is_a_pointer():
     menu = "          - { text: p5.js, href: p5js-to-kiln.qmd }\n"
     assert _violations({"docs/_quarto.yml": menu}) == []
     split = "          - text: p5.js\n            href: p5js-to-kiln.qmd\n"
-    assert len(_violations({"docs/_quarto.yml": split})) == 2
+    assert len(_violations({"docs/_quarto.yml": split})) == 1
 
 
 def test_the_pattern_matches_the_names_and_not_ordinary_words():

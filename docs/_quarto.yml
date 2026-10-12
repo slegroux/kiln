@@ -67,9 +67,9 @@ website:
           - text: Performance
             href: tutorials/performance.qmd
       - text: Gallery
-        href: gallery.qmd
-      - text: Remixes
-        href: remixes.qmd
+        menu:
+          - { text: Showcase and examples, href: gallery.qmd }
+          - { text: Remixes, href: remixes.qmd }
       - text: Coming from
         menu:
           - { text: openFrameworks, href: of-to-kiln.qmd }
