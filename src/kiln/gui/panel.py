@@ -21,9 +21,11 @@ from kiln.gui.widgets import (
     Folder,
     Fonts,
     Graph,
+    Keyboard,
     Knobs,
     Label,
     Meter,
+    Pads,
     RangeSlider,
     Scope,
     Segmented,
@@ -37,6 +39,7 @@ from kiln.gui.widgets import (
     chevron,
     ease,
     lerp,
+    note_number,
     rounded,
 )
 
@@ -748,6 +751,110 @@ class Gui:
         if not callable(fn):
             raise TypeError(f"scope {name!r}: fn must be callable, got {fn!r}")
         self._add(Scope(name, fn, tip))
+
+    def keyboard(
+        self,
+        name: str,
+        low: str | int = "C3",
+        octaves: int = 2,
+        *,
+        on_note: Callable[[int, float], None] | None = None,
+        on_release: Callable[[int], None] | None = None,
+        tip: str | None = None,
+    ) -> None:
+        """Adds a piano strip: white and black keys, lit while held.
+
+        Notes are MIDI numbers, and note names follow the convention C4 = 60
+        (so ``"A4"`` is 69). A press calls ``on_note(note, velocity)``, the
+        velocity in (0, 1] from where the press landed on the key (lower is
+        louder, as on a real key); letting go calls ``on_release(note)``.
+        Dragging across keys releases the old note and plays the new one. A
+        release off the strip still releases, and hiding the panel, removing it
+        or losing the window releases every held note, so nothing hangs.
+
+        Clicking the strip focuses it (an accent ring shows). While focused, the
+        computer keyboard plays: A W S E D F T G Y H U J K are the keys from the
+        lowest C of the strip up to the next, and Z and X move that octave down
+        and up. Esc, Tab or a click elsewhere ends the focus; no other key
+        reaches the App meanwhile except the ones the strip does not use.
+
+        It holds no Parameter, so presets skip it, and a press on it never reaches
+        the App. With ``kiln.sound``, turn the number into Hz for a synth,
+        ``440 * 2 ** ((note - 69) / 12)``: ``synth.note_on(kiln.sound.note_to_freq(note),
+        velocity)`` does it.
+
+        Args:
+            name: Names the row (it is not drawn).
+            low: The lowest key: a note name (``"C3"``, ``"F#2"``, ``"Bb1"``) or a
+                MIDI number.
+            octaves: How many octaves of keys, at least 1.
+            on_note: Called with ``(note, velocity)`` as a key goes down.
+            on_release: Called with ``(note)`` as it comes up.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            ValueError: ``low`` is not a note, ``octaves`` is less than 1, or the
+                strip goes past MIDI note 127.
+            TypeError: A callback is not callable.
+        """
+        first = note_number(low)
+        if isinstance(octaves, bool) or not isinstance(octaves, int) or octaves < 1:
+            raise ValueError(f"keyboard {name!r}: octaves must be a whole number of at least 1")
+        if first + 12 * octaves > 128:
+            raise ValueError(f"keyboard {name!r}: {octaves} octaves from {low!r} pass note 127")
+        self._check_callbacks("keyboard", name, on_note, on_release)
+        self._add(Keyboard(name, first, octaves, on_note, on_release, tip))
+
+    def pads(
+        self,
+        name: str,
+        rows: int = 4,
+        cols: int = 4,
+        *,
+        base: int = 36,
+        on_note: Callable[[int, float], None] | None = None,
+        on_release: Callable[[int], None] | None = None,
+        tip: str | None = None,
+    ) -> None:
+        """Adds a grid of square pads, lit while held.
+
+        Pad ``i``, counted row by row from the top left, plays ``base + i``: a
+        press calls ``on_note(base + i, velocity)``, the velocity in (0, 1] from
+        how far down the pad it landed (lower is louder), and letting go, anywhere,
+        calls ``on_release(base + i)``. Hiding the panel or losing the window
+        releases a held pad. Pads map naturally to drums: with ``kiln.sound``,
+        ``drum.hit(velocity)``. They hold no Parameter, and a press on them never
+        reaches the App.
+
+        Args:
+            name: Names the row (it is not drawn).
+            rows: Pad rows, at least 1.
+            cols: Pad columns, at least 1.
+            base: The note of the top-left pad (36 is C2, a kick drum's usual note).
+            on_note: Called with ``(note, velocity)``.
+            on_release: Called with ``(note)``.
+            tip: A tooltip shown after about 0.6 s of hover.
+
+        Raises:
+            ValueError: ``rows`` or ``cols`` is less than 1, or the grid goes past
+                MIDI note 127 from ``base``.
+            TypeError: A callback is not callable.
+        """
+        for label, count in (("rows", rows), ("cols", cols)):
+            if isinstance(count, bool) or not isinstance(count, int) or count < 1:
+                raise ValueError(f"pads {name!r}: {label} must be a whole number of at least 1")
+        first = note_number(base)
+        if first + rows * cols > 128:
+            raise ValueError(f"pads {name!r}: {rows * cols} pads from note {base} pass note 127")
+        self._check_callbacks("pads", name, on_note, on_release)
+        width = self.width - 2 * theme.PAD
+        self._add(Pads(name, rows, cols, first, on_note, on_release, width, tip))
+
+    @staticmethod
+    def _check_callbacks(kind: str, name: str, *callbacks) -> None:
+        for fn in callbacks:
+            if fn is not None and not callable(fn):
+                raise TypeError(f"{kind} {name!r}: a callback must be callable, got {fn!r}")
 
     def save(self, path: str | Path) -> None:
         """Writes every control's value to a JSON file, keyed by path.
