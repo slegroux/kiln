@@ -155,6 +155,9 @@ quartodoc_keep_unchanged() {
     for f in _sidebar.yml objects.json; do
       [[ -f $docs/$f ]] && cp -p "$docs/$f" "$before/$f"
     done
+    # quartodoc never deletes pages it no longer writes (old per-name pages), so
+    # clear them first; the copy above restores the timestamps of identical ones.
+    rm -f "$docs"/reference/*.qmd(N)
     (cd "$docs" && uv run quartodoc build)
     local new old
     for new in "$docs"/reference/*(N.) "$docs/_sidebar.yml" "$docs/objects.json"; do
