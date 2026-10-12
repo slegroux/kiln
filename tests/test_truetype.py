@@ -1,4 +1,4 @@
-"""TrueTypeFont: metrics against Pillow, ink inside its bounds at 1x and 2x, one shared atlas."""
+"""Font: metrics against Pillow, ink inside its bounds at 1x and 2x, one shared atlas."""
 
 import gc
 import math
@@ -50,7 +50,7 @@ def ink_box(pixels, ratio, threshold=0):
 
 @pytest.fixture(scope="module")
 def font():
-    return kiln.TrueTypeFont("Inter", 14)
+    return kiln.Font("Inter", 14)
 
 
 def alone(font, text, x, y, size=(256, 96), pixel_ratio=1):
@@ -74,16 +74,16 @@ def lit_rows(channel, threshold=128):
 @pytest.mark.parametrize("name", list(BUNDLED_FONTS))
 @pytest.mark.parametrize("size", [9, 14, 31.5])
 def test_string_width_equals_pillow_getlength(name, size):
-    font = kiln.TrueTypeFont(name, size)
+    font = kiln.Font(name, size)
     pillow = ImageFont.truetype(str(font.path), size)
     for text in TEXTS + ["".join(chr(c) for c in range(33, 127))]:
         width = pillow.getlength(text, features=truetype._NO_LIGATURES)
-        assert font.string_width(text) == pytest.approx(width, abs=1.0)
+        assert font.text_width(text) == pytest.approx(width, abs=1.0)
 
 
 def test_kerning_is_measured_without_ligatures():
     """A ligature (fi as one glyph) isn't kerning: draw_string draws f and i apart."""
-    font = kiln.TrueTypeFont("Inter", 14)
+    font = kiln.Font("Inter", 14)
     real = font._metric
 
     class Ligatures:
@@ -92,7 +92,7 @@ def test_kerning_is_measured_without_ligatures():
             return real.getlength(text) - (3.0 if joined else 0.0)
 
     font._metric = Ligatures()
-    kerned = font.string_width("fi")
+    kerned = font.text_width("fi")
     font._metric = real
     assert truetype._NO_LIGATURES == ["-liga", "-calt"]  # Pillow here has libraqm
     assert kerned == pytest.approx(real.getlength("fi"), abs=1e-6)
@@ -100,44 +100,44 @@ def test_kerning_is_measured_without_ligatures():
 
 def test_kerning_pulls_pairs_together(font):
     pillow = ImageFont.truetype(str(font.path), 14)
-    av = font.string_width("AV")
-    assert av < font.string_width("A") + font.string_width("V") - 0.5
+    av = font.text_width("AV")
+    assert av < font.text_width("A") + font.text_width("V") - 0.5
     assert av == pytest.approx(pillow.getlength("AV"), abs=1e-6)
 
 
 def test_metrics_need_no_window_and_scale_with_size(font):
-    big = kiln.TrueTypeFont("Inter", 28)
-    assert big.string_width("Kiln") == pytest.approx(2 * font.string_width("Kiln"), abs=0.5)
+    big = kiln.Font("Inter", 28)
+    assert big.text_width("Kiln") == pytest.approx(2 * font.text_width("Kiln"), abs=0.5)
     assert big.line_height == pytest.approx(2 * font.line_height, abs=0.1)
-    assert font.ascender_height > 0 > font.descender_height
-    assert font.line_height == pytest.approx(font.ascender_height - font.descender_height)
+    assert font.ascent > 0 > font.descent
+    assert font.line_height == pytest.approx(font.ascent - font.descent)
     # Inter's hhea: ascender 0.96875 em, descender -0.2421875 em (to 1/16 pt).
-    assert font.ascender_height == pytest.approx(0.96875 * 14, abs=1 / 16)
-    assert font.descender_height == pytest.approx(-0.2421875 * 14, abs=1 / 16)
+    assert font.ascent == pytest.approx(0.96875 * 14, abs=1 / 16)
+    assert font.descent == pytest.approx(-0.2421875 * 14, abs=1 / 16)
 
 
 def test_several_lines_measure_the_widest_and_stack_by_line_height(font):
-    assert font.string_width("ab\nabcdef\nabc") == pytest.approx(font.string_width("abcdef"))
-    one = font.string_bounding_box("H", 10, 50)
-    two = font.string_bounding_box("H\nH", 10, 50)
+    assert font.text_width("ab\nabcdef\nabc") == pytest.approx(font.text_width("abcdef"))
+    one = font.text_bounds("H", 10, 50)
+    two = font.text_bounds("H\nH", 10, 50)
     assert two.y == pytest.approx(one.y)
     assert two.height == pytest.approx(one.height + font.line_height)
 
 
 def test_bounding_box_of_nothing_is_empty_at_the_pen(font):
-    assert font.string_bounding_box("", 12, 30) == kiln.Rectangle(12, 30, 0, 0)
-    assert font.string_bounding_box("   ", 12, 30) == (12, 30, 0, 0)
+    assert font.text_bounds("", 12, 30) == kiln.Rect(12, 30, 0, 0)
+    assert font.text_bounds("   ", 12, 30) == (12, 30, 0, 0)
 
 
 def test_tab_is_four_spaces_and_unknown_characters_are_question_marks(font):
-    assert font.string_width("a\tb") == pytest.approx(font.string_width("a    b"), abs=0.01)
-    assert font.string_width("日本") == pytest.approx(font.string_width("??"))
-    assert font.string_width(3.5) == pytest.approx(font.string_width("3.5"))
+    assert font.text_width("a\tb") == pytest.approx(font.text_width("a    b"), abs=0.01)
+    assert font.text_width("日本") == pytest.approx(font.text_width("??"))
+    assert font.text_width(3.5) == pytest.approx(font.text_width("3.5"))
 
 
 @pytest.mark.parametrize("value", [0, -3, math.inf, math.nan])
 def test_line_height_must_be_positive_and_finite(value):
-    font = kiln.TrueTypeFont("Inter", 14)
+    font = kiln.Font("Inter", 14)
     with pytest.raises(ValueError, match="line_height"):
         font.line_height = value
     assert font.line_height == pytest.approx(14 * 1.2109375, abs=1 / 16)
@@ -145,19 +145,19 @@ def test_line_height_must_be_positive_and_finite(value):
 
 def test_unknown_fonts_and_bad_sizes_raise():
     with pytest.raises(FileNotFoundError, match="Inter SemiBold"):
-        kiln.TrueTypeFont("Helvetica Neue Ultra", 12)
+        kiln.Font("Helvetica Neue Ultra", 12)
     with pytest.raises(ValueError, match="positive"):
-        kiln.TrueTypeFont("Inter", 0)
+        kiln.Font("Inter", 0)
     with pytest.raises(ValueError, match="positive"):
-        kiln.TrueTypeFont("Inter", math.inf)
+        kiln.Font("Inter", math.inf)
 
 
 def test_a_font_loads_from_a_file_path():
     path = BUNDLED_FONTS["Inter Medium"]
-    medium = kiln.TrueTypeFont("Inter Medium", 12)
-    by_path = kiln.TrueTypeFont(medium.path, 12)
+    medium = kiln.Font("Inter Medium", 12)
+    by_path = kiln.Font(medium.path, 12)
     assert by_path.path.name == path
-    assert by_path.string_width("Kiln") == medium.string_width("Kiln")
+    assert by_path.text_width("Kiln") == medium.text_width("Kiln")
 
 
 # --- drawing ----------------------------------------------------------------------
@@ -173,7 +173,7 @@ def test_ink_lands_inside_its_bounds(font, ratio, x, y):
     for text in TEXTS + ["two\nlines g"]:
         pixels, _ = render(draw, pixel_ratio=ratio)
         left, top, right, bottom = ink_box(pixels, ratio)
-        box = font.string_bounding_box(text, x, y)
+        box = font.text_bounds(text, x, y)
         # Every lit pixel's centre is inside the box, give or take the
         # anti-aliased edge (half a device pixel) and the snap of the line and
         # of each glyph to whole device pixels (up to one): 1.5 device pixels.
@@ -212,7 +212,7 @@ STYLES = [("Inter", 12), ("Inter Medium", 12), ("Inter SemiBold", 13), ("Inter S
 
 @pytest.mark.parametrize("ratio", [1, 2])
 def test_four_fonts_interleaved_are_one_segment_and_one_draw_call(ratio):
-    fonts = [kiln.TrueTypeFont(name, size) for name, size in STYLES]
+    fonts = [kiln.Font(name, size) for name, size in STYLES]
 
     def draw(app):
         for row in range(10):
@@ -228,7 +228,7 @@ def test_four_fonts_interleaved_are_one_segment_and_one_draw_call(ratio):
 
 
 def test_fonts_of_one_file_and_size_share_their_glyphs():
-    a, b = kiln.TrueTypeFont("Inter", 12), kiln.TrueTypeFont("Inter", 12)
+    a, b = kiln.Font("Inter", 12), kiln.Font("Inter", 12)
 
     def draw(app):
         a.draw_string("a", 10, 20)
@@ -243,9 +243,9 @@ def test_fonts_of_one_file_and_size_share_their_glyphs():
 def test_a_growing_atlas_keeps_the_text_drawn_before_and_after(monkeypatch):
     """Fonts packed mid-frame grow the page; text recorded earlier still draws right."""
     monkeypatch.setattr(truetype, "_PAGE_START", 64)
-    probe = kiln.TrueTypeFont("Inter SemiBold", 13)
-    others = [kiln.TrueTypeFont("Inter", size) for size in (9, 11, 16, 20, 24)]
-    xs = [110 + sum(f.string_width("Ag") + 8 for f in others[:i]) for i in range(len(others))]
+    probe = kiln.Font("Inter SemiBold", 13)
+    others = [kiln.Font("Inter", size) for size in (9, 11, 16, 20, 24)]
+    xs = [110 + sum(f.text_width("Ag") + 8 for f in others[:i]) for i in range(len(others))]
     xs = [round(x) for x in xs]
 
     def draw(app):
@@ -269,7 +269,7 @@ def test_a_growing_atlas_keeps_the_text_drawn_before_and_after(monkeypatch):
     assert np.array_equal(pixels[50:96, :100], expected[0:46, :100])  # and after
     for x, font in zip(xs, others, strict=True):
         ref = alone(font, "Ag", x, 60, size=size)
-        right = x + round(font.string_width("Ag")) + 4
+        right = x + round(font.text_width("Ag")) + 4
         assert lit_rows(ref[..., 0]) >= 5
         assert np.array_equal(pixels[:, x - 2 : right], ref[:, x - 2 : right])
 
@@ -277,7 +277,7 @@ def test_a_growing_atlas_keeps_the_text_drawn_before_and_after(monkeypatch):
 def test_fonts_past_the_largest_page_start_another_page(monkeypatch):
     monkeypatch.setattr(truetype, "_PAGE_START", 64)
     monkeypatch.setattr(truetype, "_MAX_SIDE", 128)
-    fonts = [kiln.TrueTypeFont("Inter", size) for size in (10, 12, 14, 16)]
+    fonts = [kiln.Font("Inter", size) for size in (10, 12, 14, 16)]
 
     def draw(app):
         kiln.set_color(255)
@@ -301,7 +301,7 @@ def test_an_atlas_starts_over_after_its_last_page(monkeypatch):
     monkeypatch.setattr(truetype, "_PAGE_START", 64)
     monkeypatch.setattr(truetype, "_MAX_SIDE", 128)
     monkeypatch.setattr(truetype, "_PAGES", 2)
-    fonts = [kiln.TrueTypeFont("Inter", 8 + i) for i in range(6)]
+    fonts = [kiln.Font("Inter", 8 + i) for i in range(6)]
 
     def draw(app):
         kiln.set_color(255)
@@ -320,7 +320,7 @@ def test_an_atlas_starts_over_after_its_last_page(monkeypatch):
 
 def test_a_font_too_big_for_the_largest_page_raises_clearly(monkeypatch):
     monkeypatch.setattr(truetype, "_MAX_SIDE", 64)
-    font = kiln.TrueTypeFont("Inter", 40)
+    font = kiln.Font("Inter", 40)
 
     def draw(app):
         with pytest.raises(ValueError, match="smaller size"):
@@ -331,7 +331,7 @@ def test_a_font_too_big_for_the_largest_page_raises_clearly(monkeypatch):
 
 def test_a_font_with_no_ink_raises_clearly(monkeypatch):
     monkeypatch.setattr(truetype, "_glyph", lambda font, ch, scale: None)
-    font = kiln.TrueTypeFont("Inter", 14)
+    font = kiln.Font("Inter", 14)
 
     def draw(app):
         with pytest.raises(ValueError, match="draws nothing"):
@@ -351,10 +351,10 @@ def test_500_frames_of_fonts_created_and_dropped_build_nothing_new():
         if n % 2 == 0:
             size = sizes[n % len(sizes)]  # every style at seven sizes too
         seen.add((name, size))
-        font = kiln.TrueTypeFont(name, size)
+        font = kiln.Font(name, size)
         kiln.set_color(255)
         font.draw_string(f"frame {n}", 10, 30)
-        kiln.draw_circle(100, 60, 8)  # a shape between texts: segments come and go
+        kiln.circle(100, 60, 8)  # a shape between texts: segments come and go
         font.draw_string(f"{n * 0.37:.2f} fps", 10, 70)
         del font
         if n in (60, 499):  # every (style, size) has been drawn by frame 56
@@ -407,7 +407,7 @@ def test_scaled_text_is_placed_exactly_not_snapped(font):
     # A tenth of a point moves scaled text a little: no snapping.
     assert not np.array_equal(shifted(font, 0.1, scale), shifted(font, 0.0, scale))
     left, top, right, bottom = ink_box(shifted(font, 0.0, scale), 2)
-    box = font.string_bounding_box("Kiln", 20, 30)
+    box = font.text_bounds("Kiln", 20, 30)
     slack = 1.0  # half a device pixel of fringe at 2x, both sides
     assert left == pytest.approx(10 + 1.5 * box.x, abs=slack)
     assert top == pytest.approx(10 + 1.5 * box.y, abs=slack)
@@ -417,13 +417,13 @@ def test_scaled_text_is_placed_exactly_not_snapped(font):
 
 def test_rotated_text_is_placed_exactly_not_snapped(font):
     def turn():
-        kiln.rotate_deg(10)
+        kiln.rotate(math.radians(10))
 
     assert not np.array_equal(shifted(font, 0.1, turn), shifted(font, 0.0, turn))
 
 
 def test_every_line_snaps_to_whole_pixels():
-    font = kiln.TrueTypeFont("Inter", 13)  # line_height 15.74: a fractional step
+    font = kiln.Font("Inter", 13)  # line_height 15.74: a fractional step
     assert font.line_height % 1 > 0.5
 
     pixels = shifted(font, 0, lambda: None, text="H\nH", ratio=2)[..., 0]
@@ -444,7 +444,7 @@ def test_the_atlas_is_rasterized_again_for_another_pixel_ratio(font):
             kiln.set_color(255)
             font.draw_string("H", 20, 50)
             glyphs = font._atlases[ratio]
-            app.atlas = (glyphs.places["H"][3], glyphs.renderer, glyphs.texture.is_allocated())
+            app.atlas = (glyphs.places["H"][3], glyphs.renderer, glyphs.texture.allocated)
 
         pixels, app = render(draw, pixel_ratio=ratio)
         lit = np.nonzero(pixels[..., 0] > 128)[0]
@@ -461,7 +461,7 @@ def test_the_atlas_is_rasterized_again_for_another_pixel_ratio(font):
 
 
 def test_setting_line_height_spaces_the_lines():
-    font = kiln.TrueTypeFont("Inter", 14)
+    font = kiln.Font("Inter", 14)
 
     def draw(app):
         kiln.set_color(255)
@@ -515,13 +515,13 @@ def test_text_follows_the_matrix(font):
     def draw(app):
         kiln.set_color(255)
         kiln.translate(128, 48)
-        kiln.rotate_deg(90)
+        kiln.rotate(math.radians(90))
         font.draw_string("IIIIII", 0, 0)
 
     pixels, _ = render(draw)
     left, top, right, bottom = ink_box(pixels, 1, threshold=64)
     # Turned a quarter, the line runs down from (128, 48) and its glyphs rise to the right.
-    assert top == pytest.approx(48, abs=2) and bottom > 48 + 0.8 * font.string_width("IIIIII")
+    assert top == pytest.approx(48, abs=2) and bottom > 48 + 0.8 * font.text_width("IIIIII")
     assert right - left < font.line_height and left >= 128 - 1
 
 
@@ -538,7 +538,7 @@ def test_light_text_over_light_backgrounds_has_no_dark_fringe(font, target):
     def text():
         kiln.set_color(255)
         kiln.push_matrix()
-        kiln.rotate_deg(3)
+        kiln.rotate(math.radians(3))
         font.draw_string("Fringe? none", 20.3, 40.6)
         kiln.pop_matrix()
 
@@ -565,11 +565,11 @@ def fbo_mask(font, text, x, y):
         kiln.clear(0, 0)
         kiln.set_color(255)
         font.draw_string(text, x, y)
-    return fbo.read_to_pixels()[..., 3]
+    return fbo.read()[..., 3]
 
 
 def test_text_in_an_fbo_is_rasterized_at_one_pixel_per_unit():
-    font = kiln.TrueTypeFont("Inter", 14)  # fresh: no rasterization at any ratio yet
+    font = kiln.Font("Inter", 14)  # fresh: no rasterization at any ratio yet
 
     def draw(app):
         app.mask = fbo_mask(font, "Kiln", 10, 40)
@@ -584,7 +584,7 @@ def test_text_in_an_fbo_is_rasterized_at_one_pixel_per_unit():
 
 
 def test_a_2x_screen_and_a_1x_fbo_in_one_frame_get_their_own_rasterizations():
-    font = kiln.TrueTypeFont("Inter", 14)
+    font = kiln.Font("Inter", 14)
 
     def draw(app):
         kiln.set_color(255)
@@ -607,7 +607,7 @@ def test_a_2x_screen_and_a_1x_fbo_in_one_frame_get_their_own_rasterizations():
 
 def test_a_window_whose_ratio_changes_rasterizes_again():
     """As when a window moves from a 1x display to a Retina one."""
-    font = kiln.TrueTypeFont("Inter", 14)
+    font = kiln.Font("Inter", 14)
 
     class Moves(kiln.App):
         def update(self):
@@ -627,7 +627,7 @@ def test_a_window_whose_ratio_changes_rasterizes_again():
 
 
 def test_fractional_ratios_are_rounded_and_few_are_kept():
-    font = kiln.TrueTypeFont("Inter", 12)
+    font = kiln.Font("Inter", 12)
     # A 150% display: the ratio drifts with the window's width.
     widths = [300, 301, 299, 300, 400, 500, 250, 300]
 

@@ -126,7 +126,7 @@ def _rgba(pixels: np.ndarray, format: TextureFormat) -> np.ndarray:
         pixels = pixels[:, :, None]
     if pixels.ndim != 3 or pixels.shape[2] not in (1, 2, 3, 4) or 0 in pixels.shape:
         raise ValueError(
-            f"load_data() needs (h, w) or (h, w, 1|2|3|4) pixels, got shape {pixels.shape}"
+            f"upload() needs (h, w) or (h, w, 1|2|3|4) pixels, got shape {pixels.shape}"
         )
     if pixels.dtype == np.uint8:
         floats = format != TextureFormat.RGBA8
@@ -135,7 +135,7 @@ def _rgba(pixels: np.ndarray, format: TextureFormat) -> np.ndarray:
     elif np.issubdtype(pixels.dtype, np.floating):
         floats = True
     else:
-        raise TypeError(f"load_data() needs uint8 or float pixels, got {pixels.dtype}")
+        raise TypeError(f"upload() needs uint8 or float pixels, got {pixels.dtype}")
     channels = pixels.shape[2]
     if channels != 4:
         rgba = np.empty((*pixels.shape[:2], 4), pixels.dtype)
@@ -197,7 +197,7 @@ class Texture:
     Attributes:
         width: Width in pixels: 0 until allocated, and again after
             ``release``. A texture whose window has closed keeps its size
-            (as oF's does), though ``is_allocated`` is then False.
+            (as oF's does), though ``allocated`` is then False.
         height: Height in pixels, like ``width``.
         format: The TextureFormat.
     """
@@ -295,7 +295,7 @@ class Texture:
         self._uv_max = (-1.0, -1.0) if exact else ((width - 0.5) / sw, (height - 0.5) / sh)
         return reused
 
-    def load_data(self, pixels: np.ndarray) -> None:
+    def upload(self, pixels: np.ndarray) -> None:
         """Uploads pixels, allocating the texture first if it isn't, or is another size.
 
         Equivalent to ofTexture::loadData.
@@ -330,7 +330,7 @@ class Texture:
         if self._mipmaps:
             image.mipmaps()
 
-    def read_to_pixels(self) -> np.ndarray:
+    def read(self) -> np.ndarray:
         """Returns the texture's pixels as a numpy array. Equivalent to ofTexture::readToPixels.
 
         Reads only the texture's own pixels, not the spare area of the (pooled)
@@ -347,7 +347,7 @@ class Texture:
         """
         r = _state.renderer
         if self._renderer is not r:
-            self._unusable("read_to_pixels", r)
+            self._unusable("read", r)
             return np.zeros((0, 0, 4), np.uint8)
         raw = self._slot.image.read(size=(self.width, self.height), offset=(0, 0))
         return np.frombuffer(raw, _DTYPE[self.format]).reshape(self.height, self.width, 4).copy()
@@ -420,7 +420,7 @@ class Texture:
         filtering shimmer and alias; with mipmaps it stays smooth. The
         minification filter becomes ``LINEAR_MIPMAP_LINEAR`` (or
         ``NEAREST_MIPMAP_NEAREST`` if it was ``NEAREST``). Kiln then rebuilds
-        the copies after every ``load_data``, and the texture gets a GPU image
+        the copies after every ``upload``, and the texture gets a GPU image
         of exactly its size plus a third more memory. Enabling them moves the pixels to
         another pooled image, which reads them back from the GPU: do it once, in ``setup``.
         """
@@ -436,11 +436,11 @@ class Texture:
         """Rebuilds the mipmaps from the current pixels. Equivalent to ofTexture::generateMipmap.
 
         Turns mipmaps on first if they aren't. Needed only after the pixels
-        changed some other way; ``load_data`` already does it.
+        changed some other way; ``upload`` already does it.
         """
         if not self._mipmaps:
             self.enable_mipmaps()
-        elif self.is_allocated():
+        elif self.allocated:
             self._renderer.flush_if_used(self)
             self._slot.image.mipmaps()
 
@@ -453,14 +453,15 @@ class Texture:
         new = {**self._sampler, **sampler}
         if new == self._sampler and mipmaps == self._mipmaps:
             return
-        keep = self.is_allocated()
-        pixels = self.read_to_pixels() if keep else None
+        keep = self.allocated
+        pixels = self.read() if keep else None
         self._sampler, self._mipmaps = new, mipmaps
         if keep:
             self._store(self.width, self.height, self.format)  # releases the old image first
             self._write(pixels)
 
-    def is_allocated(self) -> bool:
+    @property
+    def allocated(self) -> bool:
         """Returns whether the texture is ready to draw. Equivalent to ofTexture::isAllocated.
 
         Returns:
@@ -472,7 +473,7 @@ class Texture:
         """Draws the texture as a quad, tinted by the current colour. Equivalent to ofTexture::draw.
 
         (x, y) is the top-left corner, or the centre after
-        ``set_rect_mode(RectMode.CENTER)``, then moved by the anchor (see
+        ``rect_mode(RectMode.CENTER)``, then moved by the anchor (see
         ``set_anchor_percent``), as in oF. The current transform applies. The
         tint multiplies every pixel, so ``set_color(255)`` (the default)
         draws the texture as it is and ``set_color(255, 128)`` at half
@@ -623,7 +624,7 @@ class Texture:
             pass  # the App has shut down: nothing to restore, and don't mask the original error
 
     # How messages name the object (an Fbo's texture names the Fbo), and what allocates it.
-    _who, _noun, _allocate = "Texture", "texture", "allocate() or load_data()"
+    _who, _noun, _allocate = "Texture", "texture", "allocate() or upload()"
 
     def _unusable(self, call: str, renderer) -> None:
         """Raises for a closed window or no App; warns for an unallocated texture."""

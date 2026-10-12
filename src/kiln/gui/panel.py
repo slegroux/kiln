@@ -11,7 +11,7 @@ from pathlib import Path
 from kiln import _state
 from kiln.color import Color
 from kiln.events import Key, MouseButton
-from kiln.graphics import draw_circle, draw_rectangle, fill, no_fill, set_color, set_line_width
+from kiln.graphics import circle, fill, no_fill, rect, set_color, set_line_width
 from kiln.gui import theme
 from kiln.gui.parameter import GridParameter, Parameter, choice_kind
 from kiln.gui.widgets import (
@@ -55,7 +55,7 @@ class Gui:
             self.radius = self.gui.slider("radius", 80.0, 10.0, 200.0)
 
         def draw(self):
-            kiln.draw_circle(320, 240, self.radius)
+            kiln.circle(320, 240, self.radius)
 
     There is no ``draw`` call: every panel is drawn after
     ``App.draw``, on top, on the window (even if an Fbo was left begun), with
@@ -714,7 +714,7 @@ class Gui:
         ``log=False`` makes every group the same size. The caps stay
         ``theme.SPECTRUM_HOLD`` seconds, then fall at ``theme.SPECTRUM_FALL``
         per second, timed by the frame clock. The bars are one
-        ``draw_rectangles`` call and the caps another. Read-only: a click on it
+        ``rects`` call and the caps another. Read-only: a click on it
         never reaches the App.
 
         Args:
@@ -748,7 +748,7 @@ class Gui:
         [-1, 1] (a list or a numpy array); a value outside is clamped and NaN or
         infinity reads as 0. The first sample is at the left and the last at the
         right, over a faint centre line, and an empty array draws the centre
-        line alone. The wave is one ``draw_lines`` call however many samples it
+        line alone. The wave is one ``lines`` call however many samples it
         has. Read-only: a click on it never reaches the App.
 
         Args:
@@ -1097,7 +1097,7 @@ class Gui:
         set_color(theme.GRIP)
         for i in range(3):
             for j in range(2):
-                draw_circle(x + theme.GRIP_X + j * 4, y + theme.GRIP_Y + i * 4, 1.1)
+                circle(x + theme.GRIP_X + j * 4, y + theme.GRIP_Y + i * 4, 1.1)
         chevron(
             x + w - theme.CHEVRON_INSET,
             y + theme.HEADER / 2,
@@ -1107,7 +1107,7 @@ class Gui:
         shown = self._shown()
         if not self.collapsed and shown:
             set_color(theme.DIVIDER)
-            draw_rectangle(x + 1, y + theme.HEADER - 1, w - 2, 1)
+            rect(x + 1, y + theme.HEADER - 1, w - 2, 1)
             for row in shown:
                 row.draw_shapes(fonts, self._accent, row is hovered)
             for row in shown:

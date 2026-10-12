@@ -110,12 +110,12 @@ class SequencerExample(kiln.App):
             if beat - age < 0:
                 continue
             kiln.set_color(*EMBER, int(220 * (1.0 - t / 2.0)))
-            kiln.draw_circle(cx, cy, 90 + 160 * t)
+            kiln.circle(cx, cy, 90 + 160 * t)
         kiln.fill()
 
         # The core: thumps on the beat.
         kiln.set_color(kiln.Color.from_hsb(10 + 25 * pulse, 220, 120 + 135 * pulse))
-        kiln.draw_circle(cx, cy, 60 + 50 * pulse)
+        kiln.circle(cx, cy, 60 + 50 * pulse)
 
         # The step lights: 16 sixteenth notes, the one being heard lit.
         step = int(beat * self.seq.steps_per_beat) % 16
@@ -132,13 +132,13 @@ class SequencerExample(kiln.App):
                 kiln.set_color(70, 70, 100)
             else:
                 kiln.set_color(40, 36, 52)
-            kiln.draw_rectangle(x + 2, y, size - 4, size - 4)
+            kiln.rect(x + 2, y, size - 4, size - 4)
 
         opening = kiln.map(self.bass.cutoff, 150.0, 2400.0, 0.0, 1.0, clamp=True)
         kiln.set_color(255, 255, 255, 50)
-        kiln.draw_rectangle(x0, height * 0.92, 16 * size, 6)
+        kiln.rect(x0, height * 0.92, 16 * size, 6)
         kiln.set_color(*EMBER, 200)
-        kiln.draw_rectangle(x0, height * 0.92, 16 * size * opening, 6)
+        kiln.rect(x0, height * 0.92, 16 * size * opening, 6)
         kiln.draw_bitmap_string_highlight(
             f"bar {self.seq.bar + 1}  beat {math.floor(beat) % 4 + 1}   swing {self.seq.swing:.2f}"
             "\nmouse x: swing   space: stop / start",

@@ -33,7 +33,7 @@ def test_zero_width_outline_draws_nothing(width):
         kiln.set_color(*RED)
         kiln.no_fill()
         kiln.set_line_width(width)
-        kiln.draw_circle(64, 64, 20)
+        kiln.circle(64, 64, 20)
         widths.append(_state.renderer.style.line_width)
 
     widths = []
@@ -46,7 +46,7 @@ def test_zero_width_does_not_affect_fill():
     def draw():
         kiln.set_color(*RED)
         kiln.set_line_width(0)
-        kiln.draw_circle(64, 64, 20)
+        kiln.circle(64, 64, 20)
 
     assert tuple(render(draw)[64, 64, :3]) == RED
 
@@ -79,7 +79,7 @@ def test_thin_ring_has_no_gaps(width):
         kiln.set_color(255)
         kiln.no_fill()
         kiln.set_line_width(width)
-        kiln.draw_circle(cx, cy, radius)
+        kiln.circle(cx, cy, radius)
 
     coverage = render(draw)[..., 0].astype(float) / 255
     angles = np.linspace(0, 2 * np.pi, 720, endpoint=False)[:, None]
@@ -103,7 +103,7 @@ def test_stroke_width_ignores_scale(matrix):
         kiln.set_color(*RED)
         kiln.no_fill()
         kiln.set_line_width(2)
-        kiln.draw_circle(6.4, 6.4, 4)  # 64, 64 and radius 40 on screen
+        kiln.circle(6.4, 6.4, 4)  # 64, 64 and radius 40 on screen
 
     red = render(draw)[64, :, 0].astype(int)
     assert red[104] >= 250  # on the outline

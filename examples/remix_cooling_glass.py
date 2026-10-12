@@ -94,7 +94,7 @@ class Remix(kiln.App):
         for _ in range(PREWARM):  # let the first pour settle into slag before showing it
             self.step(1 / 60)
         self.image = kiln.Image.from_pixels(self.colours())
-        self.image.get_texture().set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        self.image.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
         self.bloom = kiln.Image.from_pixels(self.glow())
         # Darkens the edges, most behind the caption, so the eye stays in the slab.
         v = np.hypot((self.xx - GW / 2) / (GW * 0.62), (self.yy - GH / 2) / (GH * 0.62))

@@ -902,7 +902,7 @@ class Shader:
             def draw(self):
                 self.glow["tint"] = kiln.Color(255, 120, 40)
                 with self.glow:
-                    kiln.draw_circle(200, 150, 80)
+                    kiln.circle(200, 150, 80)
 
     **Raw programs.** ``Shader(vertex=..., fragment=...)`` (or ``load``) is
     the other mode, like ``ofShader::load``: a whole vertex and fragment
@@ -921,7 +921,7 @@ class Shader:
         | in vec2 texcoord;  | 3        | tex_coords, 0-1; (0, 0) without            |
 
     Any other input is a *named attribute*: ``in float age;`` reads the
-    Vbo's (or Mesh's) ``set_attribute("age", ...)`` values. Kiln gives named
+    Vbo's ``upload_attribute("age", ...)`` (or Mesh's ``set_attribute``) values. Kiln gives named
     inputs the locations from 4 up, in declaration order (or the ``layout``
     location 4-15 you write); each is a ``float``, ``vec2``-``vec4``, ``int``,
     ``ivec2``-``ivec4``, ``uint`` or ``uvec2``-``uvec4``, with data of the same
@@ -1152,7 +1152,8 @@ class Shader:
             raise
         self._renderer = renderer
 
-    def is_loaded(self) -> bool:
+    @property
+    def loaded(self) -> bool:
         """Returns whether a material or raw program is loaded. Equivalent to ofShader::isLoaded.
 
         Returns:
@@ -1341,7 +1342,7 @@ class Shader:
         Kiln stores around them; ``textureLod``, ``texelFetch`` (texel (0, 0)
         at the top-left, clamped) and ``textureSize`` see only its pixels too.
         Other lookups raise ShaderError at load. Accepts a Texture or anything with
-        ``get_texture()``, such as an Image (or an Fbo). Kiln gives each
+        ``texture``, such as an Image (or an Fbo). Kiln gives each
         sampler its own texture unit, so ``unit`` is optional; when given
         (oF code), it only has to differ between samplers. Changing or
         releasing the texture after drawing keeps earlier draws, as for any
@@ -1455,7 +1456,7 @@ def _check_window(texture, name: str) -> None:
 def _is_texture(value) -> bool:
     from kiln.graphics.texture import Texture
 
-    return isinstance(value, Texture) or hasattr(value, "get_texture")
+    return isinstance(value, Texture) or hasattr(type(value), "texture")
 
 
 def _as_texture(value):
@@ -1463,13 +1464,12 @@ def _as_texture(value):
 
     if isinstance(value, Texture):
         return value
-    get = getattr(value, "get_texture", None)
-    if get is None:
+    if not hasattr(type(value), "texture"):
         raise TypeError(
             "Shader.set_uniform_texture() needs a Texture, or an Image or Fbo "
-            f"(anything with get_texture()), got {type(value).__name__}"
+            f"(anything with a texture property), got {type(value).__name__}"
         )
-    return _as_texture(get())
+    return _as_texture(value.texture)
 
 
 def _pack(name: str, declared: tuple, values: tuple) -> bytes:

@@ -387,13 +387,13 @@ class GuiLayer:
         if popup is not None:
             if popup.key(event):
                 return True
-            if event.key == Key.ESC:
+            if event.key == Key.ESCAPE:
                 self.close_popup()
                 return True
             return event.key != Key.TAB
         focus = self._focus
         if focus is None:
-            if event.key != Key.ESC:
+            if event.key != Key.ESCAPE:
                 return False
             pickers = [
                 row
@@ -473,7 +473,7 @@ class GuiLayer:
         self.tip_shown = text
         value_font = self.fonts.value
         if text != self._tip_text:
-            self._tip_text, self._tip_width = text, value_font.string_width(text)
+            self._tip_text, self._tip_width = text, value_font.text_width(text)
         width = self._tip_width + 2 * theme.TIP_PAD
         height = theme.TIP_HEIGHT
         screen_w, screen_h = window.renderer.size

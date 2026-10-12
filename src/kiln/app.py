@@ -2,8 +2,8 @@
 
 import sys
 
-from kiln.events import DragInfo, KeyEvent, MouseEvent
-from kiln.window import GlfwWindow
+from kiln._window import GlfwWindow
+from kiln.events import DropInfo, KeyEvent, MouseEvent
 
 
 class App:
@@ -203,7 +203,7 @@ class App:
             h: New window height in points.
         """
 
-    def drag_event(self, info: DragInfo) -> None:
+    def files_dropped(self, info: DropInfo) -> None:
         """Called when files are dropped on the window. Equivalent to ofBaseApp::dragEvent.
 
         Args:

@@ -41,7 +41,7 @@ def glow(x, y, r, color, strength=1.0, layers=6):
     radii = r * (0.35 + 0.65 * (k + 1) / layers) ** 1.6
     colors = np.tile(np.array(color[:3], dtype=float), (layers, 1))
     alpha = strength * 9 / (k + 1)
-    kiln.draw_circles(np.tile((x, y), (layers, 1)), radii, np.column_stack([colors, alpha]))
+    kiln.circles(np.tile((x, y), (layers, 1)), radii, np.column_stack([colors, alpha]))
 
 
 class Medusa:
@@ -95,9 +95,9 @@ class Medusa:
         kiln.push_matrix()
         kiln.translate(self.x, self.y)
         # Lean into the direction of travel.
-        kiln.rotate_rad(kiln.clamp(math.atan2(self.vx, -self.vy) * 0.6, -0.6, 0.6))
+        kiln.rotate(kiln.clamp(math.atan2(self.vx, -self.vy) * 0.6, -0.6, 0.6))
 
-        # Tentacles: every segment of every tentacle in one draw_lines call,
+        # Tentacles: every segment of every tentacle in one lines call,
         # fading with length.
         segs = 28
         k = np.arange(self.tentacles)[:, None]
@@ -116,13 +116,13 @@ class Medusa:
              150 * fade]
         )  # fmt: skip
         kiln.set_line_width(1.1)
-        kiln.draw_lines(p1, p2, colors)
+        kiln.lines(p1, p2, colors)
 
         # Oral arms: four frilled Catmull-Rom curves under the bell.
         kiln.no_fill()
         kiln.set_line_width(2.2)
         kiln.set_color(pale.r, pale.g, pale.b, 90)
-        kiln.set_curve_resolution(5)  # nine short stretches per arm: 5 points each is plenty
+        kiln.curve_resolution(5)  # nine short stretches per arm: 5 points each is plenty
         for arm in range(4):
             off = (arm - 1.5) * w * 0.18
             kiln.begin_shape()
@@ -157,7 +157,7 @@ class Medusa:
         canal = np.linspace(-0.8, 0.8, 9)
         tips = np.column_stack([w * canal, np.full_like(canal, 2)])
         kiln.set_line_width(0.8)
-        kiln.draw_lines(np.tile((0.0, -h * 0.9), (9, 1)), tips, (pale.r, pale.g, pale.b, 70))
+        kiln.lines(np.tile((0.0, -h * 0.9), (9, 1)), tips, (pale.r, pale.g, pale.b, 70))
         kiln.set_line_width(1.2)
         kiln.set_color(255, 220, 200, 120)
         for g in range(4):
@@ -191,7 +191,7 @@ class Radiolarian:
 
         kiln.push_matrix()
         kiln.translate(x, y)
-        kiln.rotate_rad(t * self.spin * (1 + 3 * near))
+        kiln.rotate(t * self.spin * (1 + 3 * near))
         kiln.scale(1 + 0.04 * math.sin(t * 0.8 + self.seed))
 
         # The shell with two rings of holes, filled faintly, then outlined.
@@ -211,20 +211,20 @@ class Radiolarian:
         kiln.no_fill()
         kiln.set_line_width(1.2)
         kiln.set_color(tint.r, tint.g, tint.b, 120)
-        kiln.draw_circle(0, 0, r)
+        kiln.circle(0, 0, r)
         for hx, hy, hr in centres:
-            kiln.draw_circle(hx, hy, hr)
+            kiln.circle(hx, hy, hr)
 
         # Spines with beaded tips.
         a = np.linspace(0, math.tau, self.spines, endpoint=False)
         unit = np.column_stack([np.cos(a), np.sin(a)])
         reach = r * (1.5 + 0.25 * np.sin(a * 3 + t))
         kiln.set_line_width(1)
-        kiln.draw_lines(unit * r, unit * reach[:, None], (tint.r, tint.g, tint.b, 130))
-        kiln.draw_circles(unit * reach[:, None], 1.8, (255, 240, 220, 200))
+        kiln.lines(unit * r, unit * reach[:, None], (tint.r, tint.g, tint.b, 130))
+        kiln.circles(unit * reach[:, None], 1.8, (255, 240, 220, 200))
 
         # An inner star turning the other way.
-        kiln.rotate_rad(-t * self.spin * 3)
+        kiln.rotate(-t * self.spin * 3)
         kiln.fill()
         kiln.set_color(255, 230, 200, 70)
         kiln.begin_shape()
@@ -320,7 +320,7 @@ class Abyss(kiln.App):
         # Water: redraw the gradient translucently, so the past fades, not vanishes.
         kiln.enable_alpha_blending()
         alpha = 60 if self.trails else 255
-        kiln.draw_rectangles(
+        kiln.rects(
             self.band_xy, self.band_size, np.column_stack([self.band_rgb, np.full(40, alpha)])
         )
 
@@ -335,7 +335,7 @@ class Abyss(kiln.App):
             kiln.vertices([(x - 18, -10), (x + 18, -10), (x + spread * 3, H), (x - spread * 2, H)])
             kiln.end_shape(True)
 
-        kiln.draw_circles(self.snow, self.snow_size, (200, 210, 230, 70))
+        kiln.circles(self.snow, self.snow_size, (200, 210, 230, 70))
 
         for r in self.radiolaria:
             r.draw(t, mouse)
@@ -343,12 +343,12 @@ class Abyss(kiln.App):
         # Plankton: dim specks that flare white-blue when excited.
         e = self.excite
         colors = np.column_stack([60 + 195 * e, 160 + 95 * e, np.full_like(e, 255), 22 + 200 * e])
-        kiln.draw_circles(self.plankton, 0.9 + 1.6 * e, colors)
+        kiln.circles(self.plankton, 0.9 + 1.6 * e, colors)
         lit = e > 0.25
         if lit.any():
             halo = np.column_stack([np.full(lit.sum(), 80), np.full(lit.sum(), 200),
                                     np.full(lit.sum(), 255), 30 * e[lit]])  # fmt: skip
-            kiln.draw_circles(self.plankton[lit], 7 * e[lit], halo)
+            kiln.circles(self.plankton[lit], 7 * e[lit], halo)
 
         for m in sorted(self.medusae, key=lambda m: m.size):  # small ones behind
             m.draw(t)

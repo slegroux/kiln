@@ -239,7 +239,7 @@ def test_a_focused_strip_plays_from_the_computer_keyboard_and_esc_ends_it_withou
     app = Typed()
     events = press(0, C3_X, WHITE_Y) + [(1, MouseRelease())]
     events += key(3, ord("a")) + key(7, ord("w")) + key(11, ord("k"))
-    events += key(15, Key.ESC)
+    events += key(15, Key.ESCAPE)
     events += key(19, ord("a"))  # no longer focused: the App's
     run(app, events, frames=24)
     assert app.layer.focus is None

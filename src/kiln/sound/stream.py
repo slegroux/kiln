@@ -9,7 +9,7 @@ from kiln.sound import _shared
 # docs render with kiln.sound.offline.render instead.
 OFFLINE_ENV = "KILN_AUDIO"
 
-_device: int | str | None = None  # what the last setup asked for
+_device: int | str | None = None  # what the last open asked for
 
 
 def _offline() -> bool:
@@ -88,10 +88,10 @@ class SoundStream:
     """The audio device stream.
 
     Optional: the first instrument opens the default device with the default
-    settings on its own. Call ``setup`` to choose other settings or another
-    device. Kiln has one stream: ``setup`` replaces the one already open, and
+    settings on its own. Call ``open`` to choose other settings or another
+    device. Kiln has one stream: ``open`` replaces the one already open, and
     every ``SoundStream`` object reports its settings. After ``close``, existing
-    instruments are silent until ``setup`` (or a new instrument) opens it again.
+    instruments are silent until ``open`` (or a new instrument) opens it again.
 
     If the device goes away while playing (headphones pulled, a Bluetooth speaker
     switched off), Kiln reopens the stream on its own within about a second, on
@@ -100,12 +100,12 @@ class SoundStream:
     There is no ``audioOut`` callback: sound comes from instruments, which run in
     compiled code on the audio thread, so a busy ``draw()`` never interrupts it.
 
-    Under ``KILN_AUDIO=offline`` nothing opens the device: ``setup`` only
+    Under ``KILN_AUDIO=offline`` nothing opens the device: ``open`` only
     records the settings, and ``kiln.sound.offline.render`` renders the sound
     into an array with them.
 
         stream = kiln.SoundStream()
-        stream.setup(sample_rate=48000, buffer_size=256)
+        stream.open(sample_rate=48000, buffer_size=256)
 
     Attributes:
         sample_rate: Samples per second, per channel.
@@ -135,7 +135,7 @@ class SoundStream:
     def device(self) -> int | str | None:
         return _device
 
-    def setup(
+    def open(
         self,
         sample_rate: int = 48000,
         buffer_size: int = 256,

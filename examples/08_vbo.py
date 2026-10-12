@@ -166,7 +166,7 @@ class VboExample(kiln.App):
             f"{kiln.get_frame_rate():.0f} fps\n"
             "Hold any key for Vbo mode.\n"
             f"Current mode: {'Vbo' if use_vbo else 'Mesh'}\n"
-            f"{GRID * GRID} copies of {self.mesh.get_num_vertices()} vertices",
+            f"{GRID * GRID} copies of {self.mesh.vertex_count} vertices",
             10,
             HUD_Y,
         )

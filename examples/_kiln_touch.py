@@ -85,7 +85,7 @@ def fade(width: float, height: float, amount: float, ground=CLAY) -> None:
     kiln.enable_alpha_blending()
     kiln.fill()
     kiln.set_color(*ground, amount)
-    kiln.draw_rectangle(0, 0, width, height)
+    kiln.rect(0, 0, width, height)
     kiln.pop_style()
 
 

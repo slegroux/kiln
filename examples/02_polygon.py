@@ -49,7 +49,7 @@ class PolygonExample(kiln.App):
         kiln.set_hex_color(0xE0BE21)
 
         # (a) a star with the default odd winding rule
-        kiln.set_poly_mode(kiln.PolyWindingMode.ODD)
+        kiln.winding(kiln.PolyWindingMode.ODD)
         kiln.begin_shape()
         for x, y in [(200, 135), (15, 135), (165, 25), (105, 200), (50, 25)]:
             kiln.vertex(x, y)
@@ -57,7 +57,7 @@ class PolygonExample(kiln.App):
 
         # (b) the same star with the nonzero winding rule
         kiln.set_hex_color(0xB5DE10)
-        kiln.set_poly_mode(kiln.PolyWindingMode.NONZERO)
+        kiln.winding(kiln.PolyWindingMode.NONZERO)
         kiln.begin_shape()
         for x, y in [(400, 135), (215, 135), (365, 25), (305, 200), (250, 25)]:
             kiln.vertex(x, y)
@@ -84,7 +84,7 @@ class PolygonExample(kiln.App):
 
         # (d) a polygon of random points: lots of self-intersection
         kiln.set_hex_color(0x0CB0B6)
-        kiln.set_poly_mode(kiln.PolyWindingMode.ODD)
+        kiln.winding(kiln.PolyWindingMode.ODD)
         kiln.begin_shape()
         for _ in range(10):
             kiln.vertex(kiln.random(650, 850), kiln.random(20, 200))
@@ -95,7 +95,7 @@ class PolygonExample(kiln.App):
         kiln.translate(100, 300)
         kiln.set_hex_color(0xFF2220)
         kiln.fill()
-        kiln.set_poly_mode(kiln.PolyWindingMode.ODD)
+        kiln.winding(kiln.PolyWindingMode.ODD)
         kiln.begin_shape()
         angle_step = math.tau / (100.0 + math.sin(kiln.get_elapsed_time() / 5.0) * 60)
         radius = 0.0
@@ -134,7 +134,7 @@ class PolygonExample(kiln.App):
         kiln.set_color(0, 0, 0, 80)
         for h in self.handles:
             kiln.fill() if h.over else kiln.no_fill()
-            kiln.draw_circle(h.x, h.y, 4)
+            kiln.circle(h.x, h.y, 4)
         kiln.disable_alpha_blending()
 
         # (g) a bezier whose control points move
@@ -154,13 +154,13 @@ class PolygonExample(kiln.App):
         kiln.enable_alpha_blending()
         kiln.set_color(0, 0, 0, 40)
         for x, y in [(x0, y0), (x1, y1), (x2, y2), (x3, y3)]:
-            kiln.draw_circle(x, y, 4)
+            kiln.circle(x, y, 4)
         kiln.disable_alpha_blending()
 
         # (h) next_contour makes a hole
         kiln.fill()
         kiln.set_hex_color(0xD3FFD3)
-        kiln.draw_rectangle(80, 480, 140, 70)
+        kiln.rect(80, 480, 140, 70)
         kiln.set_hex_color(0xFF00FF)
         kiln.begin_shape()
         for x, y in [(100, 500), (180, 550), (100, 600)]:
@@ -178,7 +178,7 @@ class PolygonExample(kiln.App):
             kiln.PolyWindingMode.NONZERO,
             kiln.PolyWindingMode.ABS_GEQ_TWO,
         ):
-            kiln.set_poly_mode(mode)
+            kiln.winding(mode)
             kiln.begin_shape()
             for x, y in [(300, 500), (380, 550), (300, 600)]:
                 kiln.vertex(x, y)

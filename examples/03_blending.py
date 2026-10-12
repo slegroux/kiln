@@ -5,7 +5,7 @@ https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/b
 Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
 The original draws a rainbow image and TrueType text. This port predates
-kiln.Image and kiln.TrueTypeFont, so the rainbow is drawn from rectangles and
+kiln.Image and kiln.Font, so the rainbow is drawn from rectangles and
 the text is bitmap text.
 Press 1 to 5 to switch between alpha, add, multiply, subtract and screen.
 
@@ -53,7 +53,7 @@ class BlendingExample(kiln.App):
         kiln.fill()
         for i in range(7):
             kiln.set_color(kiln.Color.from_hsb(i * 36, 220, 255))
-            kiln.draw_rectangle(x, y + i * 36, 256, 36)
+            kiln.rect(x, y + i * 36, 256, 36)
 
     def key_pressed(self, key):
         if key in MODES:

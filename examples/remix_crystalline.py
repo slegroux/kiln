@@ -305,12 +305,12 @@ class Remix(kiln.App):
         with self.halos:
             kiln.scale(SS)
             kiln.enable_alpha_blending()
-            kiln.draw_circles(self.pos[i], self.rad[i] * 6.5, (*HALO, 9))
+            kiln.circles(self.pos[i], self.rad[i] * 6.5, (*HALO, 9))
         n = len(i)
         with self.bodies:  # the crystal's body, deep, under its needles
             kiln.scale(SS)
             kiln.enable_alpha_blending()
-            kiln.draw_circles(
+            kiln.circles(
                 self.pos[i], self.rad[i] * 1.7, np.column_stack([rgb * 0.62, np.full(n, 255)])
             )
         with self.crystals:
@@ -320,10 +320,8 @@ class Remix(kiln.App):
             p = self.parent[i]
             pale = np.minimum(rgb * 1.1 + 24, 255)
             kiln.set_line_width(1.3)
-            kiln.draw_lines(self.pos[p], self.pos[i], np.column_stack([pale, np.full(n, 230)]))
-            kiln.draw_circles(
-                self.pos[i], self.rad[i] * 0.5, np.column_stack([rgb, np.full(n, 255)])
-            )
+            kiln.lines(self.pos[p], self.pos[i], np.column_stack([pale, np.full(n, 230)]))
+            kiln.circles(self.pos[i], self.rad[i] * 0.5, np.column_stack([rgb, np.full(n, 255)]))
 
     def update(self):
         dt = min(kiln.get_last_frame_time(), 1 / 20)
@@ -340,7 +338,7 @@ class Remix(kiln.App):
         self.flush()
         kiln.set_color(255)
         with self.ground:
-            kiln.draw_rectangle(0, 0, W, H)
+            kiln.rect(0, 0, W, H)
         melt = np.clip((self.clock - GROW_SECONDS - REST_SECONDS) / MELT_SECONDS, 0, 1)
         kiln.set_color(255, 255 * (1 - melt))
         self.halos.draw(0, 0, W, H)
@@ -360,8 +358,8 @@ class Remix(kiln.App):
         if len(hot):
             t = 1 - age[hot] / HOT_SECONDS
             rgb = HEAT_LUT[(t * 255).astype(np.int32)]
-            kiln.draw_circles(self.pos[hot], self.rad[hot] * 2.6, np.column_stack([rgb, 26 * t]))
-            kiln.draw_circles(self.pos[hot], self.rad[hot], np.column_stack([rgb, 170 * t**1.5]))
+            kiln.circles(self.pos[hot], self.rad[hot] * 2.6, np.column_stack([rgb, 26 * t]))
+            kiln.circles(self.pos[hot], self.rad[hot], np.column_stack([rgb, 170 * t**1.5]))
         kiln.enable_alpha_blending()
         if self.caption:
             caption(

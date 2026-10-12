@@ -188,9 +188,9 @@ class Neuroevolution(kiln.App):
         kiln.enable_alpha_blending()
         kiln.enable_blend_mode(BlendMode.ADD)
         food = pop.pos[world.food]
-        kiln.draw_circles(food, np.full(len(food), 7.0), (*FOOD_COLOR, 40))
+        kiln.circles(food, np.full(len(food), 7.0), (*FOOD_COLOR, 40))
         kiln.enable_alpha_blending()
-        kiln.draw_circles(food, np.full(len(food), 3.0), (*FOOD_COLOR, 230))
+        kiln.circles(food, np.full(len(food), 3.0), (*FOOD_COLOR, 230))
         # The best forager so far this generation, with its rays: green toward food,
         # red toward hunters, as long as they reach and as bright as what they see.
         best = int(np.argmax(world.score))
@@ -198,13 +198,13 @@ class Neuroevolution(kiln.App):
         sees = world.inputs[best]
         start = np.repeat(pop.pos[best][None], RAYS, axis=0)
         kiln.set_line_width(1)
-        kiln.draw_lines(start, start + ways * REACH, (*ASH, 26))
+        kiln.lines(start, start + ways * REACH, (*ASH, 26))
         for block, color in ((sees[:RAYS], FOOD_COLOR), (sees[RAYS:], EMBER)):
             hit = block > 0
             if hit.any():
                 ends = start[hit] + ways[hit] * (REACH * (1 - block[hit]))[:, None]
                 kiln.set_line_width(2)
-                kiln.draw_lines(start[hit], ends, with_alpha(np.tile(color, (hit.sum(), 1)), 200))
+                kiln.lines(start[hit], ends, with_alpha(np.tile(color, (hit.sum(), 1)), 200))
         # Foragers: a short tail along their heading, and a body as gold as their score.
         v = pop.vel[f]
         tail = pop.pos[f] - v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-9) * 7
@@ -212,29 +212,29 @@ class Neuroevolution(kiln.App):
         shade = np.clip(world.score / top, 0, 1)
         colors = glaze("gold", 1.0 - shade)
         kiln.set_line_width(2)
-        kiln.draw_lines(tail, pop.pos[f], with_alpha(colors, 120))
-        kiln.draw_circles(pop.pos[f], 3.2 + 1.5 * shade, with_alpha(colors, 235))
+        kiln.lines(tail, pop.pos[f], with_alpha(colors, 120))
+        kiln.circles(pop.pos[f], 3.2 + 1.5 * shade, with_alpha(colors, 235))
         kiln.set_color(*ASH, 220)
         kiln.set_line_width(1.5)
         kiln.no_fill()
-        kiln.draw_circle(*pop.pos[best], 9)
+        kiln.circle(*pop.pos[best], 9)
         kiln.fill()
         # Hunters: red coals in a glow, dimmer while they rest after a catch.
         at = pop.pos[world.hunter]
         awake = pop.rest[world.hunter] <= 0
         kiln.enable_blend_mode(BlendMode.ADD)
         for grow, alpha in ((3.0, 18), (1.8, 40)):
-            kiln.draw_circles(at, 8 * grow, with_alpha(heat(0.3 + 0.1 * awake), alpha))
+            kiln.circles(at, 8 * grow, with_alpha(heat(0.3 + 0.1 * awake), alpha))
         kiln.enable_alpha_blending()
-        kiln.draw_circles(at, 8, with_alpha(heat(0.38), 255))
-        kiln.draw_circles(at, 3.6, with_alpha(heat(0.5 + 0.25 * awake), 255))
+        kiln.circles(at, 8, with_alpha(heat(0.38), 255))
+        kiln.circles(at, 3.6, with_alpha(heat(0.5 + 0.25 * awake), 255))
         kiln.pop_style()
         self.draw_panel()
         if self.caption:
             kiln.push_style()
             kiln.enable_alpha_blending()
             kiln.set_color(*CLAY, 200)
-            kiln.draw_rectangle(0, H - 76, ARENA[0], 76)
+            kiln.rect(0, H - 76, ARENA[0], 76)
             kiln.pop_style()
             caption(
                 "Neuroevolution",
@@ -250,15 +250,15 @@ class Neuroevolution(kiln.App):
         kiln.push_style()
         kiln.enable_alpha_blending()
         kiln.set_color(*PANEL)
-        kiln.draw_rectangle(ARENA[0], 0, W - ARENA[0], H)
+        kiln.rect(ARENA[0], 0, W - ARENA[0], H)
         kiln.set_color(*ASH, 40)
-        kiln.draw_line(ARENA[0], 0, ARENA[0], H)
+        kiln.line(ARENA[0], 0, ARENA[0], H)
         kiln.set_color(*ASH, 220)
         kiln.draw_bitmap_string(f"GENERATION {world.generation + 1}", x, 32)
         kiln.set_color(*ASH, 40)
-        kiln.draw_rectangle(x, 44, w, 4)
+        kiln.rect(x, 44, w, 4)
         kiln.set_color(*EMBER, 220)
-        kiln.draw_rectangle(x, 44, w * world.time / GENERATION, 4)
+        kiln.rect(x, 44, w * world.time / GENERATION, 4)
         kiln.set_color(*ASH, 130)
         now = f"this one: best {world.score.max():g}, mean {world.score.mean():.1f}"
         kiln.draw_bitmap_string(now, x, 68)
@@ -286,7 +286,7 @@ class Neuroevolution(kiln.App):
     def draw_graph(self, x, y, w, h):
         """The best (gold) and mean (ash) score of every generation that has ended."""
         kiln.set_color(*ASH, 24)
-        kiln.draw_rectangle(x, y, w, h)
+        kiln.rect(x, y, w, h)
         history = np.array(self.world.history).reshape(-1, 2)
         if len(history) < 2:
             kiln.set_color(*ASH, 110)
@@ -297,11 +297,11 @@ class Neuroevolution(kiln.App):
         t = np.linspace(x, x + w, len(history))
         kiln.set_color(*ASH, 50)
         zero = y + h - (0 - low) / (top - low) * h
-        kiln.draw_line(x, zero, x + w, zero)
+        kiln.line(x, zero, x + w, zero)
         for series, color in ((history[:, 1], (*ASH, 170)), (history[:, 0], (*GOLD, 240))):
             pts = np.column_stack([t, y + h - (series - low) / (top - low) * h])
             kiln.set_line_width(2)
-            kiln.draw_lines(pts[:-1], pts[1:], color)
+            kiln.lines(pts[:-1], pts[1:], color)
         kiln.set_color(*ASH, 110)
         kiln.draw_bitmap_string(f"{top / 1.1:.0f}", x + w - 24, y + 14)
         done = f"{len(history)} generations"

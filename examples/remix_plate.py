@@ -259,9 +259,9 @@ class Remix(kiln.App):
                 p2 = kaleidoscope(pts[1:])
                 width = 2.4 if rho > 0.96 else 1.6
                 kiln.set_line_width(width * 3)
-                kiln.draw_lines(p1, p2, with_alpha(glaze("cobalt", 0.3), 30))
+                kiln.lines(p1, p2, with_alpha(glaze("cobalt", 0.3), 30))
                 kiln.set_line_width(width)
-                kiln.draw_lines(p1, p2, with_alpha(glaze("cobalt", 0.8), 210))
+                kiln.lines(p1, p2, with_alpha(glaze("cobalt", 0.8), 210))
 
     def stroke(self, a: np.ndarray, b: np.ndarray, slow: float, ink: str, size: float):
         """Paints a brush stroke from ``a`` to ``b`` (points from the centre), all 24 copies.
@@ -281,16 +281,14 @@ class Remix(kiln.App):
         p2 = kaleidoscope(b + offsets)
         copies = len(MIRRORS)
         kiln.set_line_width(size * 1.7)  # the wash that bleeds under the glaze
-        kiln.draw_lines(
-            kaleidoscope(a[None]), kaleidoscope(b[None]), with_alpha(glaze(ink, 0.2), 11)
-        )
+        kiln.lines(kaleidoscope(a[None]), kaleidoscope(b[None]), with_alpha(glaze(ink, 0.2), 11))
         bristle = self.rng.uniform(20, 95, BRISTLES)  # each bristle carries its own ink
         alpha = np.tile(bristle, copies) * (0.55 + 0.6 * slow)
         kiln.set_line_width(1.2)
         ink_rgb = np.repeat(glaze(ink, 0.5 + 0.45 * slow), len(alpha), axis=0)
-        kiln.draw_lines(p1, p2, with_alpha(ink_rgb, alpha))
+        kiln.lines(p1, p2, with_alpha(ink_rgb, alpha))
         if slow > 0.45 and size > 4:  # the ink pools where the brush lingers
-            kiln.draw_circles(
+            kiln.circles(
                 kaleidoscope(b[None]), size * 0.5, with_alpha(glaze(ink, 0.95), 28 * (slow - 0.4))
             )
 
@@ -329,7 +327,7 @@ class Remix(kiln.App):
         if self.warmth > 0.01:  # fresh from the kiln: the plate glows as it cools
             w = self.warmth
             k = np.arange(8)
-            kiln.draw_circles(
+            kiln.circles(
                 np.tile((CX, CY), (8, 1)),
                 R * (1.01 + 0.035 * k),
                 with_alpha(np.repeat(heat(0.3 + 0.3 * w), 8, axis=0), 22 * w / (1 + k * 0.5)),
@@ -339,9 +337,9 @@ class Remix(kiln.App):
             a = float(np.clip((w - 0.08) * 2.2, 0, 1))
             centre = np.array([[CX, CY]])
             kiln.enable_blend_mode(BlendMode.MULTIPLY)
-            kiln.draw_circles(centre, R, with_alpha(glow / glow.max() * 255, 255 * a))
+            kiln.circles(centre, R, with_alpha(glow / glow.max() * 255, 255 * a))
             kiln.enable_blend_mode(BlendMode.ADD)
-            kiln.draw_circles(centre, R, with_alpha(glow, 120 * a))
+            kiln.circles(centre, R, with_alpha(glow, 120 * a))
         kiln.enable_alpha_blending()
         if self.caption:
             caption(

@@ -155,7 +155,7 @@ class Picker(kiln.App):
 def test_esc_closes_a_picker_and_never_quits(quits):
     app = Picker(quits)
     events = [(0, MousePress(x=100, y=ROW_Y)), (1, MouseRelease())]
-    events += [(3, KeyPress(Key.ESC)), (4, KeyRelease(Key.ESC))]
+    events += [(3, KeyPress(Key.ESCAPE)), (4, KeyRelease(Key.ESCAPE))]
     run(app, events, 10)
     assert not app.gui._rows[0].open
     assert app.frames == 10 and app.keys == []  # consumed: not a quit, not the sketch's
@@ -163,8 +163,8 @@ def test_esc_closes_a_picker_and_never_quits(quits):
 
 def test_esc_with_escape_quits_off_and_no_picker_reaches_the_sketch():
     app = Picker(False)
-    run(app, [(2, KeyPress(Key.ESC)), (3, KeyRelease(Key.ESC))], 8)
-    assert app.frames == 8 and app.keys == [Key.ESC]
+    run(app, [(2, KeyPress(Key.ESCAPE)), (3, KeyRelease(Key.ESCAPE))], 8)
+    assert app.frames == 8 and app.keys == [Key.ESCAPE]
 
 
 # --- a preset flag ----------------------------------------------------------------------------

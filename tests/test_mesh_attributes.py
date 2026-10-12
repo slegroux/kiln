@@ -168,7 +168,7 @@ def point_grid(n=16):
 
 
 @gpu
-@pytest.mark.parametrize("source", ["mesh", "vbo", "set_attribute_data"])
+@pytest.mark.parametrize("source", ["mesh", "vbo", "upload_attribute"])
 def test_named_attributes_reach_the_shader_by_name_with_their_components_and_dtypes(source):
     ij, xyz, attributes = point_grid()
 
@@ -184,7 +184,7 @@ def test_named_attributes_reach_the_shader_by_name_with_their_components_and_dty
         else:
             app.geometry = kiln.Vbo(vertices=xyz, mode=points)
             for name, data in attributes.items():
-                app.geometry.set_attribute_data(name, data)
+                app.geometry.upload_attribute(name, data)
 
     frames = []
 
@@ -290,7 +290,7 @@ def test_a_declared_attribute_the_vbo_lacks_or_mistypes_raises_at_the_draw():
                 errors.append(str(caught.value))
 
     render(draw, setup)
-    assert "in vec3 tint" in errors[0] and "set_attribute" in errors[0]
+    assert "in vec3 tint" in errors[0] and "upload_attribute" in errors[0]
     assert "the Vbo has no tint" in errors[0]
     assert "drift" in errors[1] and "vec2" in errors[1] and "3 components" in errors[1]
     assert "id" in errors[2] and "int" in errors[2] and "float" in errors[2]
@@ -319,20 +319,20 @@ def test_normals_and_attributes_update_in_place_and_can_be_replaced():
     def setup(app):
         app.shader = kiln.Shader(vertex=UPDATE_VERT, fragment=POINTS_FRAG)
         app.vbo = kiln.Vbo(vertices=xyz, mode=kiln.PrimitiveMode.POINTS)
-        app.vbo.set_normal_data(np.tile((0.0, 0.0, 0.2), (16, 1)))
-        app.vbo.set_attribute("age", np.full(16, 0.1))
-        app.vbo.set_attribute("spare", np.zeros((16, 2), np.int32))
+        app.vbo.upload_normals(np.tile((0.0, 0.0, 0.2), (16, 1)))
+        app.vbo.upload_attribute("age", np.full(16, 0.1))
+        app.vbo.upload_attribute("spare", np.zeros((16, 2), np.int32))
 
     def draw(app):
         seen["before"] = app.vbo.uploads
-        app.vbo.update_attribute_data("age", [0.9, 0.9], offset=2)
-        app.vbo.update_normal_data([(0.0, 0.0, 0.6)], offset=5)
+        app.vbo.write_attribute("age", [0.9, 0.9], offset=2)
+        app.vbo.write_normals([(0.0, 0.0, 0.6)], offset=5)
         with pytest.raises(ValueError, match="holds 1f values, not 2f"):
-            app.vbo.update_attribute_data("age", np.zeros((1, 2)))
+            app.vbo.write_attribute("age", np.zeros((1, 2)))
         with pytest.raises(ValueError, match="has no nope"):
-            app.vbo.update_attribute_data("nope", [1.0])
+            app.vbo.write_attribute("nope", [1.0])
         with pytest.raises(ValueError, match=r"\[15, 17\) is outside the Vbo's 16 age"):
-            app.vbo.update_attribute_data("age", [1.0, 1.0], offset=15)
+            app.vbo.write_attribute("age", [1.0, 1.0], offset=15)
         seen["uploads"] = app.vbo.uploads
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")  # "spare" isn't read
@@ -354,7 +354,7 @@ def test_normals_and_attributes_update_in_place_and_can_be_replaced():
     errors = []
 
     def replace(app):
-        app.vbo.set_attribute("age", np.ones((16, 2)))
+        app.vbo.upload_attribute("age", np.ones((16, 2)))
         assert app.vbo.has_normals() and app.vbo.get_attribute_names() == ["age", "spare"]
         with app.shader, pytest.raises(ValueError, match="has 2 components") as caught:
             app.vbo.draw()
@@ -492,7 +492,7 @@ def test_vbo_set_mesh_keeps_its_attribute_formats_when_it_fails():
     vbo = kiln.Vbo()
     mesh = kiln.Mesh(vertices=[(0, 0), (1, 0)], attributes={"age": [1.0, 2.0]})
     with pytest.raises(RuntimeError, match="running App"):
-        vbo.set_mesh(mesh)  # no App: it fails after reading the mesh's attributes
+        vbo.upload_mesh(mesh)  # no App: it fails after reading the mesh's attributes
     assert vbo._formats == {}
 
 
@@ -528,7 +528,7 @@ def test_obj_loads_positions_uv_normals_and_triangulated_faces(tmp_path):
     assert mesh.load(path) is True
     vertices = mesh.get_vertices()
     # Corners with uv and without (the second face) are separate vertices.
-    assert len(vertices) == 7 and mesh.get_num_indices() == 9
+    assert len(vertices) == 7 and mesh.index_count == 9
     triangles = vertices[mesh.get_indices()].reshape(-1, 3, 3)
     assert triangles[1].tolist() == [[0, 0, 0], [1, 1, 0], [0, 1, 0.5]]  # fan of the quad
     assert triangles[2].tolist() == [[0, 0, 0], [1, 1, 0], [0, 1, 0.5]]  # negative indices

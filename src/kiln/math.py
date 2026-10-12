@@ -55,7 +55,7 @@ def random_uniform(low: float = 0.0, high: float = 1.0) -> float:
     return _rng.uniform(low, high)
 
 
-def seed_random(seed: int) -> None:
+def random_seed(seed: int) -> None:
     """Seeds the random generator, making ``random`` calls repeatable. Equivalent to ofSeedRandom.
 
     Args:
@@ -697,7 +697,7 @@ def is_power_of_two(n: int) -> bool:
     return n > 0 and (n & (n - 1)) == 0
 
 
-def next_pow2(n: int) -> int:
+def next_power_of_two(n: int) -> int:
     """Returns the smallest power of two that is at least ``n``. Equivalent to ofNextPow2.
 
     Args:

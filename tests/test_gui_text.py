@@ -104,7 +104,7 @@ def test_backspace_delete_and_the_caret_keys_edit_where_the_caret_is():
     events = click(0) + keys(2, *"kiln 2", Key.BACKSPACE)  # "kiln "
     events += keys(20, Key.LEFT, Key.LEFT, "X")  # "kilXn "
     events += keys(30, Key.RIGHT, "Y")  # "kilXnY "
-    events += keys(40, Key.HOME, Key.DEL, Key.END, "!")  # "ilXnY !"
+    events += keys(40, Key.HOME, Key.DELETE, Key.END, "!")  # "ilXnY !"
     run(app, events)
     assert app.changes[6] == "kiln "
     assert app.caption.value == "ilXnY !"
@@ -131,7 +131,7 @@ def test_a_click_puts_the_caret_at_the_nearest_character():
 
     app = Measure("kiln")
     run(app, [(0, AWAY)])
-    ki = TEXT_X + font.string_width("ki")
+    ki = TEXT_X + font.text_width("ki")
     app = Text("kiln")
     run(app, click(0, x=ki + 1) + keys(2, "_"))
     assert app.caption.value == "ki_ln"
@@ -148,16 +148,16 @@ def test_long_text_scrolls_to_keep_the_caret_in_view():
     shown, caret_x = field._shown
     room = field._field()[2] - 2 * theme.FIELD_TEXT_X
     assert app.caption.value.endswith(shown) and shown.endswith("over!")
-    assert font.string_width(shown) <= room and caret_x <= room
+    assert font.text_width(shown) <= room and caret_x <= room
     app = Text(app.caption.value)
-    run(app, click(0, x=250) + keys(2, Key.END, Key.ESC), frames=8)
+    run(app, click(0, x=250) + keys(2, Key.END, Key.ESCAPE), frames=8)
     assert app.caption.value.startswith(app.field._shown[0])  # unfocused: the start again
 
 
 # --- ending the editing ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("end", [Key.ESC, Key.RETURN])
+@pytest.mark.parametrize("end", [Key.ESCAPE, Key.RETURN])
 def test_esc_or_return_end_editing_and_the_window_stays_open(end):
     app = Count()
     run(app, click(0) + keys(2, "a", end, "b"), frames=12)
@@ -186,7 +186,7 @@ def test_a_click_elsewhere_ends_editing():
 
 def test_with_no_field_focused_esc_quits_and_tab_hides_the_panels():
     app = Count()
-    run(app, keys(0, Key.TAB, Key.ESC), frames=10)
+    run(app, keys(0, Key.TAB, Key.ESCAPE), frames=10)
     assert not app.gui.visible and app.frames == 3
 
 
@@ -227,7 +227,7 @@ def test_the_caret_blinks_on_the_frame_clock_and_shows_after_a_key(pinned_clock)
     shown = run(Text(), click(0), frames=20, with_gui=True)
     hidden = run(Text(), click(0), frames=45, with_gui=True)
     typed = run(Text(), click(0) + keys(40, Key.BACKSPACE), frames=45, with_gui=True)
-    unfocused = run(Text(), click(0) + keys(2, Key.ESC), frames=20, with_gui=True)
+    unfocused = run(Text(), click(0) + keys(2, Key.ESCAPE), frames=20, with_gui=True)
     assert caret_lit(shown) and not caret_lit(hidden)
     assert caret_lit(typed)  # a key restarts the blink
     assert not caret_lit(unfocused)

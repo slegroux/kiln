@@ -132,7 +132,7 @@ def test_spectrum_follows_the_running_device_stream(monkeypatch):
 
     kiln.set_sound_volume(0.0)
     stream = kiln.SoundStream()
-    stream.setup(sample_rate=48000, buffer_size=256)
+    stream.open(sample_rate=48000, buffer_size=256)
     try:
         synth = kiln.Synth()
         synth.cutoff = 8000
@@ -300,7 +300,7 @@ def test_device_data_is_at_most_a_buffer_and_a_frame_old(monkeypatch):
 
     kiln.set_sound_volume(0.0)
     stream = kiln.SoundStream()
-    stream.setup(sample_rate=48000, buffer_size=256)
+    stream.open(sample_rate=48000, buffer_size=256)
     try:
         synth = kiln.Synth()
         synth.note_on(220)

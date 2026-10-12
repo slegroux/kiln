@@ -10,7 +10,7 @@ Three measurements, all on the default output device at gain 0 (silent):
    from the cache (``NUMBA_DEBUG_CACHE`` reports no compilation). The device's own
    share (``Pa_Initialize``, and opening the stream to its first buffer) is
    reported apart: a Bluetooth device alone can take a second or two.
-2. Lost buffers: a real Kiln window draws 10k ``draw_circle`` per frame at a
+2. Lost buffers: a real Kiln window draws 10k ``circle`` per frame at a
    60 fps target for ``--seconds`` while a Synth plays notes and its cutoff moves
    every frame. Buffers rendered by the kernel are counted against the stream
    clock, because macOS PortAudio reports no underflows even when it loses them.
@@ -54,7 +54,7 @@ import time
 import numpy as np
 
 import kiln
-from kiln.window import GlfwWindow
+from kiln._window import GlfwWindow
 
 GATE_LOST = 0.0
 GATE_P99_MS = 11.0
@@ -82,7 +82,7 @@ while not ring.any():
 total = time.perf_counter() - t0
 # The device's share of it, measured again after the timing above: reopening the stream.
 t = time.perf_counter()
-kiln.SoundStream().setup()
+kiln.SoundStream().open()
 while _shared.block[_shared.H_CALLS] < 1:
     time.sleep(0.0005)
 print(json.dumps({"total": total, "open": time.perf_counter() - t}))
@@ -178,7 +178,7 @@ def init_time() -> float:
 
 
 class Load(kiln.App):
-    """10k draw_circle per frame, with a synth played and modulated from update()."""
+    """10k circle per frame, with a synth played and modulated from update()."""
 
     def __init__(self, seconds: float):
         from kiln.sound import _engine, _shared
@@ -239,7 +239,7 @@ class Load(kiln.App):
         kiln.background(10, 10, 20)
         kiln.set_color(255, 160, 60)
         for (x, y), r in zip(self.points, self.radii, strict=True):
-            kiln.draw_circle(x, y, r)
+            kiln.circle(x, y, r)
 
 
 def run_load(seconds: float) -> dict:
@@ -247,9 +247,9 @@ def run_load(seconds: float) -> dict:
 
     block = _shared.block
     kiln.set_sound_volume(0.0)
-    kiln.SoundStream().setup(sample_rate=48000, buffer_size=BUFFER)
+    kiln.SoundStream().open(sample_rate=48000, buffer_size=BUFFER)
     app = Load(seconds)
-    window = GlfwWindow(*SIZE, title="bench: sound under 10k draw_circle", vsync=False)
+    window = GlfwWindow(*SIZE, title="bench: sound under 10k circle", vsync=False)
     try:
         window.loop(app)
     finally:
@@ -350,7 +350,7 @@ def main():
     )
     print(f"device: {r['device']} (device losses during the run: {r['device_losses']})")
     print(
-        f"draw: {CIRCLES} draw_circle per frame, {r['fps']:.1f} fps (target {FPS}),"
+        f"draw: {CIRCLES} circle per frame, {r['fps']:.1f} fps (target {FPS}),"
         f" frame median {r['frame_median_ms']:.1f} ms, p90 {r['frame_p90_ms']:.1f} ms"
     )
     print(

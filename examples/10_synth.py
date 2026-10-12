@@ -49,11 +49,11 @@ class SynthExample(kiln.App):
         kiln.set_color(255, 255, 255, 30)
         for octave in range(5):
             x = width * octave / 4
-            kiln.draw_line(x, 0, x, height)
+            kiln.line(x, 0, x, height)
 
         radius = 40 if self.playing else 16
         kiln.set_color(kiln.Color.from_hsb(20 + 30 * brightness, 200, 255, 220))
-        kiln.draw_circle(self.mouse_x, self.mouse_y, radius)
+        kiln.circle(self.mouse_x, self.mouse_y, radius)
         kiln.draw_bitmap_string_highlight(
             f"pitch {self.pitch():6.1f} Hz   cutoff {self.cutoff():6.0f} Hz\n"
             "hold the mouse button to play",

@@ -84,11 +84,11 @@ class NoiseFieldExample(kiln.App):
             end = start + np.column_stack(
                 [kiln.lerp(-WIND_SPEED, WIND_SPEED, u), kiln.lerp(-WIND_SPEED, WIND_SPEED, v)]
             )
-            kiln.draw_lines(start, end, (0, 0, 0))
-            kiln.draw_circles(self.points, 2, kiln.Color.RED)
+            kiln.lines(start, end, (0, 0, 0))
+            kiln.circles(self.points, 2, kiln.Color.RED)
         else:
             # A little ink per frame, so the paths build up.
-            kiln.draw_circles(self.points, 0.75, (0, 0, 0, 40))
+            kiln.circles(self.points, 0.75, (0, 0, 0, 40))
 
         kiln.draw_bitmap_string_highlight(
             "click to reset\nhit any key for debug", 10, 10, kiln.Color.WHITE, kiln.Color.BLACK

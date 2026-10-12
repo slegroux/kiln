@@ -1,6 +1,6 @@
 """Process-wide state shared by the window, the renderer and the drawing functions.
 
-Kiln mirrors openFrameworks' global-function style: ``kiln.draw_circle`` and
+Kiln mirrors openFrameworks' global-function style: ``kiln.circle`` and
 friends find the current renderer here instead of taking it as an argument.
 The window sets these attributes when it opens and resets them when it closes.
 """

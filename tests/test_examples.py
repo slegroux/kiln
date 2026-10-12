@@ -19,7 +19,7 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
 
@@ -468,7 +468,7 @@ def test_showcase_reacts_to_input():
     sx, sy = module.origin(module.slot("p_style"))
     events = [
         (0, MouseEnter()),
-        (1, Scroll(0, 6)),
+        (1, MouseScroll(0, 6)),
         (2, KeyPress(ord("b"))),
         (3, MousePress(x=sx + 174, y=sy + 16)),  # on the style panel: next style
         (4, MouseMove(sx + 234, sy + 46)),

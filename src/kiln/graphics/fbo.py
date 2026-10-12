@@ -19,10 +19,10 @@ from kiln.graphics.texture import (
 
 
 class _FboTexture(Texture):
-    """The texture view of an Fbo's pixels, returned by ``Fbo.get_texture``.
+    """The texture view of an Fbo's pixels, returned by ``Fbo.texture``.
 
     It draws like any Texture. The pixels belong to the Fbo: allocating or
-    releasing the texture allocates or releases the Fbo, and ``load_data``
+    releasing the texture allocates or releases the Fbo, and ``upload``
     writes into the Fbo (same size only). Fbo images are stored bottom row
     first, as GL renders them, so the texture coordinates are flipped and
     pixel transfers flip rows. Its pixels are premultiplied colour, which the
@@ -77,15 +77,15 @@ class _FboTexture(Texture):
         """Allocates the Fbo this texture belongs to. See ``Fbo.allocate``."""
         self._fbo.allocate(width, height, format)
 
-    def load_data(self, pixels: np.ndarray) -> None:
+    def upload(self, pixels: np.ndarray) -> None:
         """Writes pixels into the Fbo, top row first. Equivalent to ofTexture::loadData.
 
         Straight-alpha pixels, as for any texture: an ``RGBA8`` Fbo stores
-        them premultiplied, so ``read_to_pixels`` gives them back (within
+        them premultiplied, so ``read`` gives them back (within
         rounding at low alpha). A float Fbo stores them as given.
 
         Args:
-            pixels: An array as ``Texture.load_data`` takes, of the Fbo's size.
+            pixels: An array as ``Texture.upload`` takes, of the Fbo's size.
 
         Raises:
             ValueError: The pixels are another size than the Fbo, or the array
@@ -96,10 +96,10 @@ class _FboTexture(Texture):
         fbo = self._fbo
         data = _rgba(pixels, self.format)
         h, w = data.shape[:2]
-        fbo._check_usable("get_texture().load_data")
+        fbo._check_usable("texture.upload")
         if (w, h) != (fbo.width, fbo.height):
             raise ValueError(
-                f"load_data() into an Fbo's texture needs {fbo.width}x{fbo.height} pixels, "
+                f"upload() into an Fbo's texture needs {fbo.width}x{fbo.height} pixels, "
                 f"got {w}x{h}; allocate the Fbo at the new size first"
             )
         fbo._flush_if_used()
@@ -107,9 +107,9 @@ class _FboTexture(Texture):
             data = premultiply_rgba8(data)
         self._slot.image.write(np.ascontiguousarray(data[::-1]), size=(w, h), offset=(0, 0))
 
-    def read_to_pixels(self) -> np.ndarray:
-        """Returns the Fbo's pixels. See ``Fbo.read_to_pixels``."""
-        return self._fbo.read_to_pixels()
+    def read(self) -> np.ndarray:
+        """Returns the Fbo's pixels. See ``Fbo.read``."""
+        return self._fbo.read()
 
     def _reconfigure(self, sampler: dict, mipmaps: bool) -> None:
         """Changes the filters or wrap modes in place: an Fbo keeps its exact-size image.
@@ -121,14 +121,14 @@ class _FboTexture(Texture):
             raise ValueError(
                 "an Fbo's texture has no mipmaps: Kiln would have to rebuild them after every "
                 "pass. Allocate the Fbo at the size you draw it, or copy it once into a "
-                "Texture with mipmaps (texture.load_data(fbo.read_to_pixels()))"
+                "Texture with mipmaps (texture.upload(fbo.read()))"
             )
         fbo = self._fbo
         new = {**fbo._sampler, **sampler}
         if new == fbo._sampler:
             return
         fbo._sampler = new
-        if fbo.is_allocated():
+        if fbo.allocated:
             fbo._resample()
 
     def release(self) -> None:
@@ -143,20 +143,20 @@ class Fbo:
     """An offscreen image to draw into, then draw or sample. Equivalent to ofFbo.
 
     Draw into it between ``begin()`` and ``end()``, or in a ``with fbo:``
-    block, then show it with ``draw`` or use ``get_texture()`` anywhere a
+    block, then show it with ``draw`` or use ``texture`` anywhere a
     Texture goes. Drawing into an Fbo and drawing it to the screen in the
     same frame just works, in the order you wrote it.
 
         fbo = kiln.Fbo(200, 200)          # in setup
         with fbo:                          # in draw (or update, or setup)
             kiln.clear(0)
-            kiln.draw_circle(100, 100, 80)
+            kiln.circle(100, 100, 80)
         fbo.draw(0, 0)
         fbo.draw(200, 0, 100, 100)         # reuse it, scaled
 
     Inside the Fbo, the origin is its top-left corner, y points down and one
     unit is one of its pixels, whatever the window's pixel ratio: a 200 x 200
-    Fbo is 200 x 200 pixels on any display, and ``read_to_pixels`` returns
+    Fbo is 200 x 200 pixels on any display, and ``read`` returns
     exactly that. ``draw`` defaults to its size in points, so on a 2x display
     it is magnified like a Texture; allocate it at twice the size and draw it
     at half size for Retina-crisp results.
@@ -169,7 +169,7 @@ class Fbo:
     Blended drawing stores premultiplied colour (colour times alpha) in the
     Fbo, which is what blending computes. Kiln knows, so a semi-transparent
     shape drawn into a transparent Fbo looks the same once the Fbo is drawn
-    as drawn directly, and ``read_to_pixels`` of an ``RGBA8`` Fbo returns
+    as drawn directly, and ``read`` of an ``RGBA8`` Fbo returns
     straight alpha, ready for a PNG. Float Fbos read back their stored,
     premultiplied values. For data rather than pictures (simulations), keep
     alpha at 255 or draw with ``BlendMode.DISABLED``, which stores and copies
@@ -215,7 +215,7 @@ class Fbo:
         # The texture's state lives here, so it survives its view (see _FboTexture).
         self._sampler = dict(_DEFAULT_SAMPLER)
         self._anchor = None
-        # The view get_texture() returns, held weakly: a strong reference would
+        # The view texture returns, held weakly: a strong reference would
         # make a cycle (the view holds the Fbo), freed only by the cyclic GC.
         self._texture_ref = None
         if width and height:
@@ -258,7 +258,7 @@ class Fbo:
         return isinstance(texture, _FboTexture) and texture._fbo is self
 
     def _live_texture(self):
-        """Returns the view get_texture() made if someone still holds it, else None."""
+        """Returns the view texture made if someone still holds it, else None."""
         ref = self._texture_ref
         return None if ref is None else ref()
 
@@ -276,7 +276,8 @@ class Fbo:
         slot.key = (size, zformat, tuple(sorted(sampler.items())), levels)
         self._renderer.pipelines.release_sampling(slot._key)
 
-    def is_allocated(self) -> bool:
+    @property
+    def allocated(self) -> bool:
         """Returns whether the Fbo can be drawn into. Equivalent to ofFbo::isAllocated.
 
         Returns:
@@ -389,7 +390,7 @@ class Fbo:
         """Draws the Fbo's pixels as a textured quad. Equivalent to ofFbo::draw.
 
         It draws like ``Texture.draw``: tinted by the current colour, placed
-        by ``RectMode`` and the anchor set on ``get_texture()``, and
+        by ``RectMode`` and the anchor set on ``texture``, and
         transformed; ``w`` and ``h`` default to the Fbo's size, in points. A
         negative ``w`` or ``h`` mirrors it (``x`` becomes its right edge).
 
@@ -403,9 +404,10 @@ class Fbo:
             ValueError: The Fbo is the one being drawn into (a feedback loop).
             RuntimeError: No App is running, or the Fbo's window has closed.
         """
-        self.get_texture().draw(x, y, w, h)
+        self.texture.draw(x, y, w, h)
 
-    def get_texture(self) -> Texture:
+    @property
+    def texture(self) -> Texture:
         """Returns the Fbo's pixels as a Texture. Equivalent to ofFbo::getTexture.
 
         The same object for as long as anything holds it, and it stays valid
@@ -422,7 +424,7 @@ class Fbo:
             self._texture_ref = weakref.ref(texture)
         return texture
 
-    def read_to_pixels(self) -> np.ndarray:
+    def read(self) -> np.ndarray:
         """Returns the Fbo's pixels, top row first. Equivalent to ofFbo::readToPixels.
 
         Draws into the Fbo made earlier in the frame are rendered first.
@@ -441,12 +443,12 @@ class Fbo:
         """
         if self._slot is None and _state.renderer is not _state.NOT_RUNNING:
             warnings.warn(
-                "Fbo.read_to_pixels(): the Fbo is not allocated; call allocate() first",
+                "Fbo.read(): the Fbo is not allocated; call allocate() first",
                 RuntimeWarning,
                 stacklevel=2,
             )
             return np.zeros((0, 0, 4), np.uint8)
-        self._check_usable("read_to_pixels")
+        self._check_usable("read")
         self._flush_if_used()
         w, h = self.width, self.height
         data = self._slot.image.read(size=(w, h), offset=(0, 0))

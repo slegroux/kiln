@@ -9,8 +9,8 @@ import pytest
 
 import kiln
 from kiln import _state, utils
+from kiln._window import GlfwWindow
 from kiln.testing import MouseMove, render_frames
-from kiln.window import GlfwWindow
 
 
 def pin_clock(monkeypatch, at):

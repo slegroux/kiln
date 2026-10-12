@@ -307,8 +307,8 @@ class Remix(kiln.App):
         pos, vel = seed_state(np.random.default_rng(1300), self.w, self.h)
         self.pos = [kiln.Fbo(SIDE, SIDE, f32), kiln.Fbo(SIDE, SIDE, f32)]
         self.vel = [kiln.Fbo(SIDE, SIDE, f32), kiln.Fbo(SIDE, SIDE, f32)]
-        self.pos[0].get_texture().load_data(pos)
-        self.vel[0].get_texture().load_data(vel)
+        self.pos[0].texture.upload(pos)
+        self.vel[0].texture.upload(vel)
         self.draught = kiln.Fbo(*DRAUGHT_GRID, TextureFormat.RGBA16F)
         self.draught_step = kiln.Shader(DRAUGHT)
         self.draught_step["canvas"] = (self.w, self.h)
@@ -337,26 +337,26 @@ class Remix(kiln.App):
         self.draught_step["frame"] = float(self.frame)
         with self.draught, self.draught_step:
             kiln.enable_blend_mode(BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, *DRAUGHT_GRID)
+            kiln.rect(0, 0, *DRAUGHT_GRID)
         # Velocities first, from the old positions...
         self.vel_step["pos"], self.vel_step["vel"] = self.pos[0], self.vel[0]
         self.vel_step["draught"] = self.draught
         with self.vel[1], self.vel_step:
             kiln.enable_blend_mode(BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, SIDE, SIDE)
+            kiln.rect(0, 0, SIDE, SIDE)
         self.vel.reverse()
         # ...then positions and temperatures, from the new velocities.
         self.pos_step["pos"], self.pos_step["vel"] = self.pos[0], self.vel[0]
         with self.pos[1], self.pos_step:
             kiln.enable_blend_mode(BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, SIDE, SIDE)
+            kiln.rect(0, 0, SIDE, SIDE)
         self.pos.reverse()
         self.frame += 1
 
         with self.canvas:
             kiln.enable_alpha_blending()
             kiln.set_color(0, 0, 0, FADE)
-            kiln.draw_rectangle(0, 0, self.w * SS, self.h * SS)
+            kiln.rect(0, 0, self.w * SS, self.h * SS)
             kiln.enable_blend_mode(BlendMode.ADD)
             kiln.scale(SS)
             self.sparks["pos"], self.sparks["vel"] = self.pos[0], self.vel[0]

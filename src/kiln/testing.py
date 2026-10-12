@@ -11,9 +11,9 @@ from types import SimpleNamespace
 import numpy as np
 
 from kiln import _state, utils
+from kiln._window import GlfwWindow
 from kiln.app import App
 from kiln.events import MouseButton
-from kiln.window import GlfwWindow
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,7 @@ class MouseRelease:
 
 
 @dataclass(frozen=True)
-class Scroll:
+class MouseScroll:
     """Scripted scroll for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
 
     Args:
@@ -293,7 +293,7 @@ def render_frames(
         events: Scripted input, a sequence of ``(frame, event)`` pairs where
             ``event`` is a typed event (``MouseMove(x, y)``,
             ``MousePress(button, x=None, y=None)``, ``MouseRelease``,
-            ``Scroll(scroll_x, scroll_y)``, ``MouseEnter()``, ``MouseExit()``,
+            ``MouseScroll(scroll_x, scroll_y)``, ``MouseEnter()``, ``MouseExit()``,
             ``KeyPress(key)``, ``KeyRelease(key)``,
             ``Drop(files)``), or the older ``(frame, name, *args)`` tuples.
             Each fires through the same dispatch as real input, right before
@@ -355,7 +355,7 @@ __all__ = [
     "MouseMove",
     "MousePress",
     "MouseRelease",
-    "Scroll",
+    "MouseScroll",
     "drain_calls",
     "pinned_clock",
     "render_frames",

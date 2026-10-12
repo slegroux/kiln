@@ -96,13 +96,13 @@ class Chain:
             b = (x1 - nx * w1, y1 - ny * w1)
             c = (x2 - nx * w2, y2 - ny * w2)
             e = (x2 + nx * w2, y2 + ny * w2)
-            kiln.draw_triangle(*a, *b, *c)
-            kiln.draw_triangle(*a, *c, *e)
+            kiln.triangle(*a, *b, *c)
+            kiln.triangle(*a, *c, *e)
         if glow is not None:
             marks = p[2::4]
             lit = np.arange(len(marks)) / max(len(marks), 1) < glow
             colors = np.where(lit[:, None], (*GOLD, 255), (120, 60, 40, 200))
-            kiln.draw_rectangles(marks - 1.5, 3, colors)
+            kiln.rects(marks - 1.5, 3, colors)
 
 
 class Cloth:
@@ -295,7 +295,7 @@ class Pilgrim(kiln.App):
         t = self.t
         cx, cy = self.cam
         kiln.enable_alpha_blending()
-        kiln.draw_rectangles(self.band_xy, self.band_size, self.band_rgb)
+        kiln.rects(self.band_xy, self.band_size, self.band_rgb)
 
         # The sun, low and huge, and the mountain with its beam.
         kiln.enable_blend_mode(BlendMode.ADD)
@@ -304,7 +304,7 @@ class Pilgrim(kiln.App):
         my = H * 0.30 - cy * 0.04
         kiln.set_color(255, 240, 210, 26)
         for k in range(6):
-            kiln.draw_rectangle(mx - 1 - k * 1.5, my - 900, 2 + k * 3, 900)
+            kiln.rect(mx - 1 - k * 1.5, my - 900, 2 + k * 3, 900)
         self.halo(mx, my, 40, (255, 240, 200), 1.0 + 0.3 * math.sin(t * 2))
         kiln.enable_alpha_blending()
         kiln.set_color(178, 116, 132)
@@ -317,7 +317,7 @@ class Pilgrim(kiln.App):
             self.dunes(*layer)
         kiln.enable_blend_mode(BlendMode.ADD)
         far = self.sand[:, 2] < 0.8
-        kiln.draw_circles(self.sand[far, :2], 0.6 * self.sand[far, 2], (255, 220, 170, 40))
+        kiln.circles(self.sand[far, :2], 0.6 * self.sand[far, 2], (255, 220, 170, 40))
         kiln.enable_alpha_blending()
 
         self.dunes(1.0, None, None, None, None, GROUND_COLOR)
@@ -349,11 +349,11 @@ class Pilgrim(kiln.App):
             f = age / (1.1 * strength)
             kiln.set_line_width(3 * (1 - f) + 0.5)
             kiln.set_color(*GOLD, 220 * (1 - f))
-            kiln.draw_circle(x - cx, y - cy, age * 420)
+            kiln.circle(x - cx, y - cy, age * 420)
         kiln.fill()
         if len(self.spray):
             sp = self.spray
-            kiln.draw_circles(
+            kiln.circles(
                 sp[:, :2] - (cx, cy), 1.4,
                 np.column_stack([np.full((len(sp), 3), (255, 214, 160)), 200 * sp[:, 4]]),
             )  # fmt: skip
@@ -362,7 +362,7 @@ class Pilgrim(kiln.App):
         self.dunes(*FOREGROUND)
         kiln.enable_blend_mode(BlendMode.ADD)
         near = ~far
-        kiln.draw_circles(self.sand[near, :2], 0.8 * self.sand[near, 2], (255, 226, 180, 70))
+        kiln.circles(self.sand[near, :2], 0.8 * self.sand[near, 2], (255, 226, 180, 70))
         kiln.enable_alpha_blending()
 
         if self.title:
@@ -380,7 +380,7 @@ class Pilgrim(kiln.App):
         radii = r * ((k + 1) / 7) ** 1.5
         alpha = strength * 14 / (k + 1)
         colors = np.column_stack([np.tile(np.array(color, dtype=float), (7, 1)), alpha])
-        kiln.draw_circles(np.tile((x, y), (7, 1)), radii, colors)
+        kiln.circles(np.tile((x, y), (7, 1)), radii, colors)
 
     def dunes(self, p, base, amp, freq, seed, color):
         """One dune layer as a filled shape, with its sunlit slopes picked out."""
@@ -406,7 +406,7 @@ class Pilgrim(kiln.App):
             [np.full_like(lit, 255), 236 - 30 * shade, 200 - 60 * shade, 130 * lit + 50 * shade]
         )
         kiln.set_line_width(2)
-        kiln.draw_lines(pts[:-1], pts[1:], colors)
+        kiln.lines(pts[:-1], pts[1:], colors)
 
     def glitter(self):
         """Sand that sparkles: random glints just under the walkable crest."""
@@ -416,7 +416,7 @@ class Pilgrim(kiln.App):
         sy = ground_y(sx + self.cam[0]) - self.cam[1] + 3 + depth
         alpha = self.rng.uniform(80, 255, n) * np.exp(-depth / 60)
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.draw_circles(
+        kiln.circles(
             np.column_stack([sx, sy]), self.rng.uniform(0.4, 1.3, n),
             np.column_stack([np.full((n, 3), (255, 250, 230)), alpha]),
         )  # fmt: skip
@@ -429,15 +429,15 @@ class Pilgrim(kiln.App):
             self.halo(x, y, 46, GOLD, 1.0)
             kiln.push_matrix()
             kiln.translate(x, y)
-            kiln.rotate_rad(self.t * 0.6)
+            kiln.rotate(self.t * 0.6)
             kiln.set_line_width(2)
             kiln.set_color(*GOLD, 230)
             for _ in range(3):
-                kiln.rotate_deg(120)
-                kiln.draw_line(0, 0, 0, -12)
-                kiln.draw_circle(0, -14, 2.5)
+                kiln.rotate(math.radians(120))
+                kiln.line(0, 0, 0, -12)
+                kiln.circle(0, -14, 2.5)
             kiln.no_fill()
-            kiln.draw_circle(0, 0, 18)
+            kiln.circle(0, 0, 18)
             kiln.fill()
             kiln.pop_matrix()
             kiln.enable_alpha_blending()
@@ -455,8 +455,8 @@ class Pilgrim(kiln.App):
 
         kiln.set_line_width(2)
         kiln.set_color(40, 20, 24)
-        kiln.draw_line(-3, -6, -3 + stride, 0)
-        kiln.draw_line(3, -6, 3 - stride, 0)
+        kiln.line(-3, -6, -3 + stride, 0)
+        kiln.line(3, -6, 3 - stride, 0)
 
         # The robe, its gold hem, the hood and the bright slit of the eyes.
         kiln.set_color(*CLOTH)
@@ -464,10 +464,10 @@ class Pilgrim(kiln.App):
         kiln.vertices([(0, -36), (11 + sway, -4), (6, -1), (0, -4), (-6, -1), (-11 + sway, -4)])
         kiln.end_shape(True)
         kiln.set_color(*GOLD)
-        kiln.draw_line(-10 + sway, -6, 10 + sway, -6)
+        kiln.line(-10 + sway, -6, 10 + sway, -6)
         kiln.set_color(130, 30, 34)
-        kiln.draw_triangle(-6, -32, 6, -32, 2, -46)
-        kiln.draw_circle(0, -32, 6.5)
+        kiln.triangle(-6, -32, 6, -32, 2, -46)
+        kiln.circle(0, -32, 6.5)
         kiln.set_color(28, 16, 20)
         kiln.draw_ellipse(1.5, -32, 7, 8)
         kiln.set_color(255, 250, 235)

@@ -134,11 +134,11 @@ def test_colour_is_respected():
 def test_text_order_with_circles():
     def draw():
         kiln.set_color(255, 0, 0)
-        kiln.draw_circle(20, 36, 20)
+        kiln.circle(20, 36, 20)
         kiln.set_color(255)
         kiln.draw_bitmap_string("A", 16, 40)
         kiln.set_color(0, 0, 255)
-        kiln.draw_circle(60, 36, 20)
+        kiln.circle(60, 36, 20)
         kiln.set_color(255)
         kiln.draw_bitmap_string("A", 56, 40)
 
@@ -158,7 +158,7 @@ def test_text_below_later_circle():
         kiln.set_color(255)
         kiln.draw_bitmap_string("A", 16, 40)
         kiln.set_color(0, 255, 0)
-        kiln.draw_circle(20, 36, 12)
+        kiln.circle(20, 36, 12)
 
     pixels = render(draw)
     assert tuple(pixels[36, 20, :3]) == (0, 255, 0)

@@ -40,11 +40,11 @@ _ACCESS = {
     BufferUsage.STREAM: "stream_draw",
 }
 _UPDATE_METHODS = {
-    "vertices": "update_vertex_data",
-    "colors": "update_color_data",
-    "tex_coords": "update_tex_coord_data",
-    "normals": "update_normal_data",
-    "indices": "update_index_data",
+    "vertices": "write_vertices",
+    "colors": "write_colors",
+    "tex_coords": "write_tex_coords",
+    "normals": "write_normals",
+    "indices": "write_indices",
 }
 _ATTRIBUTES = tuple(_VBO_STRIDE)  # vertices, colors, tex_coords, normals, indices
 _MAX_INDEX = 2**32 - 1
@@ -172,7 +172,7 @@ class Vbo:
 
     For raw shaders (``Shader.load``) a Vbo also holds normals and *named
     attributes*, per-vertex values of your own (``attributes={"age": ages}``
-    or ``set_attribute("age", ages)``), which reach the vertex inputs of the
+    or ``upload_attribute("age", ages)``), which reach the vertex inputs of the
     same name: ``in vec3 normal;``, ``in float age;``. Kiln's own drawing
     ignores them, and z.
 
@@ -187,13 +187,13 @@ class Vbo:
             swarm.draw()                   # len(xy) fish; or draw(instances=n)
 
     Rewriting per-instance data every frame is cheap, even after a draw in
-    the same frame: a whole rewrite (``set_attribute``, or an
-    ``update_attribute_data`` of all of it) goes into another copy of the
+    the same frame: a whole rewrite (``upload_attribute``, or an
+    ``write_attribute`` of all of it) goes into another copy of the
     buffer while the earlier draw keeps reading its own, so nothing waits
     for the GPU (within the two limits above).
 
     Args:
-        mesh: Optional Mesh to copy (see ``set_mesh``); its mode becomes the
+        mesh: Optional Mesh to copy (see ``upload_mesh``); its mode becomes the
             Vbo's.
         vertices: Optional (n, 2) or (n, 3) array of positions.
         colors: Optional (n, 3) or (n, 4) array, 0-255.
@@ -203,9 +203,9 @@ class Vbo:
         usage: A ``BufferUsage`` hint.
         normals: Optional (n, 3) array of normals.
         attributes: Optional named per-vertex attributes, ``{name: array}``
-            (see ``set_attribute``).
+            (see ``upload_attribute``).
         instance_attributes: Optional named per-instance attributes, ``{name:
-            array}``, one row per instance (``set_attribute(..., divisor=1)``).
+            array}``, one row per instance (``upload_attribute(..., divisor=1)``).
 
     Attributes:
         mode: The default PrimitiveMode of ``draw``.
@@ -293,7 +293,7 @@ class Vbo:
             self._formats[key] = layout
         return arrays
 
-    def set_mesh(self, mesh: Mesh, usage: BufferUsage | None = None) -> None:
+    def upload_mesh(self, mesh: Mesh, usage: BufferUsage | None = None) -> None:
         """Replaces everything with a Mesh's data and mode. Equivalent to ofVbo::setMesh.
 
         Args:
@@ -315,7 +315,7 @@ class Vbo:
             self._formats = formats  # _mesh_arrays replaced them
             raise
 
-    def set_vertex_data(self, vertices: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_vertices(self, vertices: ArrayLike, usage: BufferUsage | None = None) -> None:
         """Replaces the vertex positions. Equivalent to ofVbo::setVertexData.
 
         Args:
@@ -328,7 +328,7 @@ class Vbo:
         """
         self._set("vertices", vertices, usage)
 
-    def set_color_data(self, colors: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_colors(self, colors: ArrayLike, usage: BufferUsage | None = None) -> None:
         """Replaces the vertex colours. Equivalent to ofVbo::setColorData.
 
         Args:
@@ -342,7 +342,7 @@ class Vbo:
         """
         self._set("colors", colors, usage)
 
-    def set_tex_coord_data(self, tex_coords: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_tex_coords(self, tex_coords: ArrayLike, usage: BufferUsage | None = None) -> None:
         """Replaces the texture coordinates. Equivalent to ofVbo::setTexCoordData.
 
         Args:
@@ -355,7 +355,7 @@ class Vbo:
         """
         self._set("tex_coords", tex_coords, usage)
 
-    def set_normal_data(self, normals: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_normals(self, normals: ArrayLike, usage: BufferUsage | None = None) -> None:
         """Replaces the normals. Equivalent to ofVbo::setNormalData.
 
         A raw shader reads them as ``in vec3 normal;``; Kiln's 2D drawing ignores them.
@@ -370,7 +370,7 @@ class Vbo:
         """
         self._set("normals", normals, usage)
 
-    def set_attribute(
+    def upload_attribute(
         self,
         name: str,
         data: ArrayLike,
@@ -385,7 +385,7 @@ class Vbo:
         by name, and gives each named input a location from 4 up. Setting a
         name again replaces it (with another size or type if you like); a
         rewrite of the same size is cheap even after a draw in the same frame
-        (see the class docstring). ``set_attribute_data`` is the same method
+        (see the class docstring). ``upload_attribute`` is the same method
         under oF's name.
 
         Args:
@@ -414,9 +414,7 @@ class Vbo:
             self._formats = formats
             raise
 
-    set_attribute_data = set_attribute
-
-    def update_attribute_data(self, name: str, data: ArrayLike, offset: int = 0) -> None:
+    def write_attribute(self, name: str, data: ArrayLike, offset: int = 0) -> None:
         """Overwrites some values of a named attribute. Equivalent to ofVbo::updateAttributeData.
 
         Args:
@@ -433,12 +431,12 @@ class Vbo:
         key, array, layout = _named(name, data, int(_per_instance(have)))
         if have and layout != have:
             raise ValueError(
-                f"Vbo.update_attribute_data(): {name} holds {have.split()[0]} values, not "
-                f"{layout.split()[0]}; use set_attribute to change its type"
+                f"Vbo.write_attribute(): {name} holds {have.split()[0]} values, not "
+                f"{layout.split()[0]}; use upload_attribute to change its type"
             )
-        self._update(key, array, offset, f"update_attribute_data({name!r})")
+        self._update(key, array, offset, f"write_attribute({name!r})")
 
-    def set_index_data(self, indices: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_indices(self, indices: ArrayLike, usage: BufferUsage | None = None) -> None:
         """Replaces the indices. Equivalent to ofVbo::setIndexData.
 
         Args:
@@ -476,7 +474,7 @@ class Vbo:
         """Gives the Vbo ``arrays`` (buffer name -> converted array), replacing those buffers.
 
         ``_formats`` already has the named attributes' formats; ``replace_all``
-        drops every buffer not in ``arrays`` (``set_mesh``).
+        drops every buffer not in ``arrays`` (``upload_mesh``).
         """
         r = self._live("set_*_data")
         counts = dict.fromkeys(_ATTRIBUTES, 0) if replace_all else dict(self._counts)
@@ -556,7 +554,7 @@ class Vbo:
 
     # --- Partial updates --------------------------------------------------------------
 
-    def update_vertex_data(self, vertices: ArrayLike, offset: int = 0) -> None:
+    def write_vertices(self, vertices: ArrayLike, offset: int = 0) -> None:
         """Overwrites some vertex positions in place. Equivalent to ofVbo::updateVertexData.
 
         Only the bytes of ``vertices`` are uploaded. See the class docstring for
@@ -573,7 +571,7 @@ class Vbo:
         """
         self._update("vertices", vertices, offset)
 
-    def update_color_data(self, colors: ArrayLike, offset: int = 0) -> None:
+    def write_colors(self, colors: ArrayLike, offset: int = 0) -> None:
         """Overwrites some vertex colours in place. Equivalent to ofVbo::updateColorData.
 
         Args:
@@ -586,7 +584,7 @@ class Vbo:
         """
         self._update("colors", colors, offset)
 
-    def update_tex_coord_data(self, tex_coords: ArrayLike, offset: int = 0) -> None:
+    def write_tex_coords(self, tex_coords: ArrayLike, offset: int = 0) -> None:
         """Overwrites some texture coordinates in place. Equivalent to ofVbo::updateTexCoordData.
 
         Args:
@@ -599,7 +597,7 @@ class Vbo:
         """
         self._update("tex_coords", tex_coords, offset)
 
-    def update_normal_data(self, normals: ArrayLike, offset: int = 0) -> None:
+    def write_normals(self, normals: ArrayLike, offset: int = 0) -> None:
         """Overwrites some normals in place. Equivalent to ofVbo::updateNormalData.
 
         Args:
@@ -612,7 +610,7 @@ class Vbo:
         """
         self._update("normals", normals, offset)
 
-    def update_index_data(self, indices: ArrayLike, offset: int = 0) -> None:
+    def write_indices(self, indices: ArrayLike, offset: int = 0) -> None:
         """Overwrites some indices in place. Equivalent to ofVbo::updateIndexData.
 
         Args:
@@ -654,11 +652,13 @@ class Vbo:
 
     # --- Queries ------------------------------------------------------------------------
 
-    def get_num_vertices(self) -> int:
+    @property
+    def vertex_count(self) -> int:
         """Returns how many vertices there are. Equivalent to ofVbo::getNumVertices."""
         return self._counts["vertices"]
 
-    def get_num_indices(self) -> int:
+    @property
+    def index_count(self) -> int:
         """Returns how many indices there are. Equivalent to ofVbo::getNumIndices."""
         return self._counts["indices"]
 
@@ -686,7 +686,8 @@ class Vbo:
         """Returns the names of the Vbo's named attributes, in the order set. Kiln-specific."""
         return [k[1:] for k in self._formats if self._counts.get(k)]
 
-    def get_num_instances(self) -> int:
+    @property
+    def instance_count(self) -> int:
         """Returns how many instances a draw can have. Kiln-specific, no oF equivalent.
 
         Returns:
@@ -874,7 +875,7 @@ class Vbo:
                 built_in = ", ".join(RAW_ATTRIBUTES)
                 raise ValueError(
                     f"the raw shader reads `in {gltype} {name};` but the {noun} has no {name}: "
-                    f"give it one with set_attribute({name!r}, values) (Kiln's own inputs are "
+                    f"give it one with upload_attribute({name!r}, values) (Kiln's own inputs are "
                     f"{built_in})"
                 )
             kind, components = RAW_INPUT_TYPES[gltype]

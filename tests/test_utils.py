@@ -169,7 +169,7 @@ def test_escape_quits_can_be_set_before_the_window_exists():
             def update(self):
                 seen.append(kiln.get_frame_num())
 
-        render_frames(Esc(), frames=3, events=[(1, "key_press", kiln.Key.ESC)])
+        render_frames(Esc(), frames=3, events=[(1, "key_press", kiln.Key.ESCAPE)])
         assert seen == [0, 1, 2]
     finally:
         kiln.set_escape_quits_app(True)

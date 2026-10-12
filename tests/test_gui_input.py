@@ -14,6 +14,7 @@ Tests that depend on time take the ``pinned_clock`` fixture (``conftest.py``): e
 frame lasts exactly 1/60 s, so fades and double-clicks don't depend on the machine's load.
 """
 
+import math
 import sys
 import warnings
 from pathlib import Path
@@ -33,7 +34,7 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
 
@@ -68,12 +69,12 @@ class NoGuiSketch(kiln.App):
         with self.fbo:
             kiln.set_color(255, 200, 80)
             for x, y in self.marks:
-                kiln.draw_circle(x % 120, y % 80, 6)
+                kiln.circle(x % 120, y % 80, 6)
         kiln.set_color(255)
         self.fbo.draw(260, 200)
         kiln.push_matrix()
         kiln.translate(200, 150)
-        kiln.rotate_deg(12)
+        kiln.rotate(math.radians(12))
         kiln.set_color(255, 122, 69, 200)
         kiln.draw_rect_rounded(-60, -30, 120, 60, 10)
         kiln.pop_matrix()
@@ -81,7 +82,7 @@ class NoGuiSketch(kiln.App):
         kiln.set_line_width(2)
         kiln.set_color(120, 200, 255)
         for x, y in self.marks:
-            kiln.draw_circle(x, y, 14)
+            kiln.circle(x, y, 14)
         kiln.fill()
         kiln.set_color(230)
         kiln.draw_bitmap_string(f"{len(self.log)} events", 10, 290)
@@ -281,18 +282,18 @@ def test_a_scroll_over_a_panel_is_the_panels():
     app = Sketch()
     events = [
         (0, MouseMove(ROW_X0 + 10, ROW_Y)),
-        (1, Scroll(0, 1)),  # over the slider
+        (1, MouseScroll(0, 1)),  # over the slider
         (2, MouseMove(100, HEADER_Y)),
-        (3, Scroll(0, 2)),  # over the header
+        (3, MouseScroll(0, 2)),  # over the header
         (4, MouseMove(300, 250)),
-        (5, Scroll(0, 3)),  # outside: the App's
+        (5, MouseScroll(0, 3)),  # outside: the App's
         (6, MousePress(x=ROW_X0 + 10, y=ROW_Y)),
         (7, MouseMove(300, 250)),
-        (8, Scroll(0, 4)),  # outside, but the panel holds the pointer
+        (8, MouseScroll(0, 4)),  # outside, but the panel holds the pointer
         (9, MouseRelease()),
         (10, KeyPress(kiln.Key.TAB)),
         (11, MouseMove(ROW_X0 + 10, ROW_Y)),
-        (12, Scroll(0, 5)),  # where the hidden panel was
+        (12, MouseScroll(0, 5)),  # where the hidden panel was
     ]
     run(app, events)
     assert [e for e in app.log if e.startswith("scrolled")] == [
@@ -363,12 +364,12 @@ def test_esc_still_quits_with_a_panel_and_a_consuming_layer_keeps_it(monkeypatch
     def frames_run(app):
         count = []
         app.update = lambda: count.append(kiln.get_frame_num())
-        run(app, [(2, KeyPress(kiln.Key.ESC))], frames=6)
+        run(app, [(2, KeyPress(kiln.Key.ESCAPE))], frames=6)
         return len(count), [e for e in app.log if e.startswith("key")]
 
     assert frames_run(Sketch()) == (3, ["key 27"])  # quits after frame 2, App saw the key
     # The layer sees keys before the Esc check: one it consumes neither quits nor reaches the App.
-    monkeypatch.setattr(GuiLayer, "key", lambda self, event, pressed: event.key == kiln.Key.ESC)
+    monkeypatch.setattr(GuiLayer, "key", lambda self, event, pressed: event.key == kiln.Key.ESCAPE)
     assert frames_run(Sketch()) == (6, [])
 
 
@@ -647,7 +648,7 @@ class Painting(kiln.App):
             kiln.background(*BG)
             for i in range(0, SIZE[0], 10):
                 kiln.set_color(60 + i % 160, 200 - i % 120, 90)
-                kiln.draw_rectangle(i, 0, 5, SIZE[1])
+                kiln.rect(i, 0, 5, SIZE[1])
 
 
 def paint(app, events, frames=12, **kwargs):
@@ -841,7 +842,7 @@ def test_a_six_slider_panel_is_two_draws_within_the_budget(last, monkeypatch):
             kiln.background(*BG)
             kiln.set_color(255, 122, 69)
             if last == "circle":
-                kiln.draw_circle(300, 200, 50)
+                kiln.circle(300, 200, 50)
             else:
                 kiln.begin_shape()
                 kiln.vertices([(250, 150), (350, 150), (300, 250)])

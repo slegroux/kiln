@@ -229,18 +229,18 @@ class Remix(kiln.App):
         with self.canvas:
             kiln.enable_alpha_blending()
             kiln.set_color(0, 0, 0, 255 * THIN)
-            kiln.draw_rectangle(0, 0, W, H)
+            kiln.rect(0, 0, W, H)
             kiln.enable_blend_mode(BlendMode.ADD)
-            for lo, hi in ((0.0, 1.4), (1.4, 2.0), (2.0, 9.0)):  # draw_lines has one width
+            for lo, hi in ((0.0, 1.4), (1.4, 2.0), (2.0, 9.0)):  # lines has one width
                 sel = (width >= lo) & (width < hi)
                 kiln.set_line_width((lo + min(hi, 3.0)) / 2)
-                kiln.draw_lines(old[sel], p[sel], self.colours[sel])
+                kiln.lines(old[sel], p[sel], self.colours[sel])
             # Drops that reached their stop leave a bead, and start again on the shoulder.
             done = (p[:, 1] >= self.stop) | (p[:, 0] < -20) | (p[:, 0] > W + 20)
             if done.any():
                 beads = done & (p[:, 1] >= self.stop)
                 r = self.size[beads] * 1.2
-                kiln.draw_circles(p[beads], r, (DEPOSIT * 255, 0, 0, 255))
+                kiln.circles(p[beads], r, (DEPOSIT * 255, 0, 0, 255))
                 k = int(done.sum())
                 p[done] = np.column_stack(
                     [self.rng.uniform(0, W, k), self.rng.uniform(-10, H * DIP, k)]

@@ -33,7 +33,7 @@ class BlendMode(IntEnum):
 
 
 class RectMode(IntEnum):
-    """How ``draw_rectangle`` and ``draw_rect_rounded`` read their x, y. Equivalent to ofRectMode.
+    """How ``rect`` and ``draw_rect_rounded`` read their x, y. Equivalent to ofRectMode.
 
     Values match openFrameworks' OF_RECTMODE_* constants. Ellipses and circles
     are always centred on (x, y) whatever the rect mode, as in oF.
@@ -78,7 +78,7 @@ class PolyWindingMode(IntEnum):
 class Style:
     """The current drawing style. Equivalent to ofStyle.
 
-    ``get_style`` returns a copy and ``set_style`` applies one, so a style can
+    ``current_style`` returns a copy and ``set_style`` applies one, so a style can
     be kept, compared and restored. A style is plain data: edit a copy's
     fields, then ``set_style`` it. ``push_style`` and ``pop_style`` save and
     restore every field (through ``copy``).

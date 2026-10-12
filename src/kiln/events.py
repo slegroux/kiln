@@ -17,10 +17,10 @@ class Key(enum.IntEnum):
     """
 
     RETURN = 13
-    ESC = 27
+    ESCAPE = 27
     TAB = 9
     BACKSPACE = 8
-    DEL = 127
+    DELETE = 127
     SPACE = 32
     SHIFT = 0x1
     CONTROL = 0x2
@@ -113,7 +113,7 @@ class MouseEvent:
 
 
 @dataclass
-class DragInfo:
+class DropInfo:
     """Files dropped on the window. Equivalent to ofDragInfo.
 
     Attributes:
@@ -128,10 +128,10 @@ class DragInfo:
 _SPECIAL_KEYS = {
     glfw.KEY_ENTER: Key.RETURN,
     glfw.KEY_KP_ENTER: Key.RETURN,
-    glfw.KEY_ESCAPE: Key.ESC,
+    glfw.KEY_ESCAPE: Key.ESCAPE,
     glfw.KEY_TAB: Key.TAB,
     glfw.KEY_BACKSPACE: Key.BACKSPACE,
-    glfw.KEY_DELETE: Key.DEL,
+    glfw.KEY_DELETE: Key.DELETE,
     glfw.KEY_LEFT_SHIFT: Key.LEFT_SHIFT,
     glfw.KEY_RIGHT_SHIFT: Key.RIGHT_SHIFT,
     glfw.KEY_LEFT_CONTROL: Key.LEFT_CONTROL,

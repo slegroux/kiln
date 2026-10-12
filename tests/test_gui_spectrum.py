@@ -208,13 +208,13 @@ def test_a_higher_bar_takes_the_cap_at_once(pinned_clock):
 
 def test_bars_and_caps_are_one_bulk_call_each(pinned_clock, monkeypatch):
     calls = []
-    original = widgets.draw_rectangles
+    original = widgets.rects
 
     def counting(xy, size, color=None):
         calls.append(len(xy))
         original(xy, size, color)
 
-    monkeypatch.setattr(widgets, "draw_rectangles", counting)
+    monkeypatch.setattr(widgets, "rects", counting)
     app = Displays()
     app.spectrum = list(np.linspace(0, 1, 64))
     app.kwargs = {}
@@ -227,13 +227,13 @@ def test_bars_and_caps_are_one_bulk_call_each(pinned_clock, monkeypatch):
 
 def test_the_scope_is_one_draw_lines_call_however_long_the_wave(pinned_clock, monkeypatch):
     calls = []
-    original = widgets.draw_lines
+    original = widgets.lines
 
     def counting(p1, p2, color=None):
         calls.append(len(p1))
         original(p1, p2, color)
 
-    monkeypatch.setattr(widgets, "draw_lines", counting)
+    monkeypatch.setattr(widgets, "lines", counting)
     app = Displays()
     app.wave = np.sin(np.linspace(0, 20, 1024))
     run(app, frames=6)
@@ -258,7 +258,7 @@ def test_the_scope_draws_the_wave_over_a_centre_line(pinned_clock):
 
 def test_a_scope_of_one_sample_or_none_draws_the_centre_line_only(pinned_clock, monkeypatch):
     calls = []
-    monkeypatch.setattr(widgets, "draw_lines", lambda *a, **k: calls.append(1))
+    monkeypatch.setattr(widgets, "lines", lambda *a, **k: calls.append(1))
     for wave in ([], [0.5]):
         app = Displays()
         app.wave = wave

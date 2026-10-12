@@ -37,7 +37,7 @@ def red(pixels):
 # (name, draw call, inside probes (filled and outline wise), outside probes)
 SHAPES = {
     "ellipse": (lambda: kiln.draw_ellipse(64, 64, 80, 40), (64, 64), (64 + 38, 64), (64 + 44, 64)),
-    "rect": (lambda: kiln.draw_rectangle(24, 34, 80, 60), (64, 64), (24 + 1, 64), (24 - 4, 64)),
+    "rect": (lambda: kiln.rect(24, 34, 80, 60), (64, 64), (24 + 1, 64), (24 - 4, 64)),
     "rounded": (
         lambda: kiln.draw_rect_rounded(24, 34, 80, 60, 15),
         (64, 64),
@@ -45,7 +45,7 @@ SHAPES = {
         (24 - 4, 64),
     ),
     "triangle": (
-        lambda: kiln.draw_triangle(24, 100, 104, 100, 64, 24),
+        lambda: kiln.triangle(24, 100, 104, 100, 64, 24),
         (64, 80),
         (64, 99),
         (64, 20),
@@ -88,7 +88,7 @@ def test_rect_outline_corners_are_sharp():
         kiln.set_color(*RED)
         kiln.no_fill()
         kiln.set_line_width(8)
-        kiln.draw_rectangle(30, 30, 60, 60)
+        kiln.rect(30, 30, 60, 60)
 
     pixels = render(draw)
     assert pixels[27, 27, 0] >= 250  # outer corner pixel of the mitred stroke
@@ -100,13 +100,13 @@ def test_line_width_zero_draws_nothing_and_default_is_one():
     def draw_zero():
         kiln.set_color(*RED)
         kiln.set_line_width(0)
-        kiln.draw_line(10, 64, 100, 64)
+        kiln.line(10, 64, 100, 64)
 
     assert red(render(draw_zero)).max() == 0
 
     def draw_default():
         kiln.set_color(*RED)
-        kiln.draw_line(10, 64.5, 100, 64.5)
+        kiln.line(10, 64.5, 100, 64.5)
 
     pixels = render(draw_default)
     assert red(pixels)[:, 50].sum() == pytest.approx(1.0, abs=0.05)
@@ -117,13 +117,13 @@ def test_rect_mode_corner_vs_center():
 
     def corner():
         kiln.set_color(*RED)
-        kiln.draw_rectangle(40, 40, 40, 20)
+        kiln.rect(40, 40, 40, 20)
 
     def centre():
-        kiln.set_rect_mode(kiln.RectMode.CENTER)
+        kiln.rect_mode(kiln.RectMode.CENTER)
         assert kiln.get_rect_mode() == kiln.RectMode.CENTER
         kiln.set_color(*RED)
-        kiln.draw_rectangle(40, 40, 40, 20)
+        kiln.rect(40, 40, 40, 20)
 
     a = red(render(corner)) > 0.5
     b = red(render(centre)) > 0.5
@@ -133,7 +133,7 @@ def test_rect_mode_corner_vs_center():
 
 def test_ellipse_and_circle_ignore_rect_mode_rounded_follows_it():
     def draw():
-        kiln.set_rect_mode(kiln.RectMode.CENTER)
+        kiln.rect_mode(kiln.RectMode.CENTER)
         kiln.set_color(*RED)
         kiln.draw_ellipse(32, 32, 40, 20)
         kiln.draw_rect_rounded(96, 96, 40, 40, 5)
@@ -192,7 +192,7 @@ def test_diagonal_line_covers_its_pixels_and_nothing_else():
     def draw():
         kiln.set_color(*RED)
         kiln.set_line_width(width)
-        kiln.draw_line(*p1, *p2)
+        kiln.line(*p1, *p2)
 
     cov = red(render(draw))
     a, b = np.array(p1), np.array(p2)
@@ -216,12 +216,12 @@ def test_line_draws_under_fill_and_no_fill_alike():
     def f():
         kiln.set_color(*RED)
         kiln.fill()
-        kiln.draw_line(10, 64, 100, 64)
+        kiln.line(10, 64, 100, 64)
 
     def nf():
         kiln.set_color(*RED)
         kiln.no_fill()
-        kiln.draw_line(10, 64, 100, 64)
+        kiln.line(10, 64, 100, 64)
 
     assert (render(f) == render(nf)).all() and render(f).max() > 0
 
@@ -275,7 +275,7 @@ def test_ellipse_stroke_uniform_all_round(rx, ry):
 def test_triangle_either_winding_fills(pts):
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_triangle(*pts[0], *pts[1], *pts[2])
+        kiln.triangle(*pts[0], *pts[1], *pts[2])
 
     pixels = render(draw)
     assert rgb(pixels, 64, 70) == RED
@@ -288,7 +288,7 @@ def test_triangle_outline_and_transform():
         kiln.set_color(*RED)
         kiln.no_fill()
         kiln.set_line_width(2)
-        kiln.draw_triangle(20, 100, 108, 100, 64, 20)
+        kiln.triangle(20, 100, 108, 100, 64, 20)
 
     pixels = render(draw)
     assert rgb(pixels, 64, 80) == BG
@@ -299,18 +299,18 @@ def test_interleaved_kinds_keep_draw_order():
     def draw():
         kiln.fill()
         kiln.set_color(255, 0, 0)
-        kiln.draw_rectangle(10, 10, 60, 60)
+        kiln.rect(10, 10, 60, 60)
         kiln.set_color(0, 255, 0)
-        kiln.draw_circle(40, 40, 20)
+        kiln.circle(40, 40, 20)
         kiln.set_color(0, 0, 255)
         kiln.draw_ellipse(40, 40, 24, 24)
         kiln.set_color(255, 255, 0)
-        kiln.draw_triangle(30, 30, 50, 30, 40, 50)
+        kiln.triangle(30, 30, 50, 30, 40, 50)
         kiln.set_color(255, 0, 255)
         kiln.draw_rect_rounded(35, 35, 10, 10, 3)
         kiln.set_color(0, 255, 255)
         kiln.set_line_width(3)
-        kiln.draw_line(10, 40, 70, 40)
+        kiln.line(10, 40, 70, 40)
 
     pixels = render(draw)
     assert rgb(pixels, 12, 12) == (255, 0, 0)
@@ -323,10 +323,9 @@ def test_interleaved_kinds_keep_draw_order():
 def test_resolution_setters_are_noops():
     class A(kiln.App):
         def draw(self):
-            kiln.set_circle_resolution(8)
-            kiln.set_curve_resolution(4)
+            kiln.curve_resolution(4)
             kiln.set_color(*RED)
-            kiln.draw_circle(64, 64, 30)
+            kiln.circle(64, 64, 30)
 
     pixels = render_frames(A(), frames=1, size=(128, 128))
     assert pixels[64, 64 + 29, 0] > 250
@@ -336,9 +335,9 @@ def test_degenerate_shapes_do_not_crash_or_fill_everything():
     def draw():
         kiln.set_color(*RED)
         kiln.draw_ellipse(64, 64, 0, 0)
-        kiln.draw_rectangle(10, 10, 0, 0)
-        kiln.draw_triangle(5, 5, 50, 50, 95, 95)  # collinear
-        kiln.draw_line(30, 30, 30, 30)
+        kiln.rect(10, 10, 0, 0)
+        kiln.triangle(5, 5, 50, 50, 95, 95)  # collinear
+        kiln.line(30, 30, 30, 30)
         kiln.draw_ellipse(100, 100, 30, 30)  # circle-like ellipse
 
     pixels = render(draw)
@@ -453,7 +452,7 @@ def test_long_diagonal_sliver_triangle(winding):
 
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_triangle(*a, *b, *c)
+        kiln.triangle(*a, *b, *c)
 
     cov = red(render(draw, size=(256, 256)))
     assert cov.sum() == pytest.approx(1200.0, rel=0.02)
@@ -487,7 +486,7 @@ def test_line_ink_is_length_times_width(p1, p2, width):
     def draw():
         kiln.set_color(*RED)
         kiln.set_line_width(width)
-        kiln.draw_line(*p1, *p2)
+        kiln.line(*p1, *p2)
 
     ink = red(render(draw)).sum()
     assert ink == pytest.approx(np.hypot(p2[0] - p1[0], p2[1] - p1[1]) * width, rel=0.02)

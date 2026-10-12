@@ -13,7 +13,7 @@ import numpy as np
 from kiln import _state
 from kiln.color import Color
 from kiln.graphics import matrix as _m
-from kiln.graphics.bulk import draw_circles, draw_ellipses, draw_lines, draw_rectangles
+from kiln.graphics.bulk import circles, draw_ellipses, lines, rects
 from kiln.graphics.renderer import (
     KIND_CIRCLE,
     KIND_ELLIPSE,
@@ -27,15 +27,15 @@ from kiln.graphics.renderer import (
 )
 from kiln.graphics.shape import (
     begin_shape,
+    bezier,
     bezier_vertex,
+    curve,
     curve_vertex,
-    draw_bezier,
-    draw_curve,
     end_shape,
     next_contour,
-    set_poly_mode,
     vertex,
     vertices,
+    winding,
 )
 from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 
@@ -341,7 +341,7 @@ def disable_alpha_blending() -> None:
     """Turns blending off: shapes replace what is drawn. Equivalent to ofDisableAlphaBlending.
 
     Same as ``disable_blend_mode``. openFrameworks has no function that
-    returns the current blend mode; read ``get_style().blend_mode``.
+    returns the current blend mode; read ``current_style().blend_mode``.
     """
     _state.renderer.set_blend_mode(BlendMode.DISABLED)
 
@@ -363,7 +363,7 @@ def disable_blend_mode() -> None:
     _state.renderer.set_blend_mode(BlendMode.DISABLED)
 
 
-def draw_circle(x: float, y: float, radius: float) -> None:
+def circle(x: float, y: float, radius: float) -> None:
     """Draws a circle centred on (x, y). Equivalent to ofDrawCircle.
 
     Filled or outlined according to ``fill``/``no_fill``, and outlined on top
@@ -438,11 +438,11 @@ def draw_ellipse(x: float, y: float, w: float, h: float) -> None:
     )
 
 
-def draw_rectangle(x: float, y: float, w: float, h: float) -> None:
+def rect(x: float, y: float, w: float, h: float) -> None:
     """Draws a rectangle. Equivalent to ofDrawRectangle.
 
     (x, y) is the top-left corner, or the centre after
-    ``set_rect_mode(RectMode.CENTER)``. Outlines have sharp (mitred) corners.
+    ``rect_mode(RectMode.CENTER)``. Outlines have sharp (mitred) corners.
     A negative ``w`` or ``h`` extends the rectangle the other way.
 
     Args:
@@ -485,7 +485,7 @@ def draw_rect_rounded(x: float, y: float, w: float, h: float, r: float) -> None:
     """Draws a rectangle with all four corners rounded by radius ``r``.
 
     Equivalent to ofDrawRectRounded(x, y, w, h, r). It follows the rect mode,
-    like ``draw_rectangle``. The radius is clamped to half the shorter side,
+    like ``rect``. The radius is clamped to half the shorter side,
     and a negative radius counts as 0 (a sharp corner).
     For a different radius per corner use ``draw_rect_rounded_corners``.
 
@@ -585,7 +585,7 @@ def draw_rect_rounded_corners(
     )
 
 
-def draw_line(x1: float, y1: float, x2: float, y2: float) -> None:
+def line(x1: float, y1: float, x2: float, y2: float) -> None:
     """Draws a line segment from (x1, y1) to (x2, y2). Equivalent to ofDrawLine.
 
     Lines are always stroked with ``set_line_width`` points (1 by default),
@@ -621,7 +621,7 @@ def draw_line(x1: float, y1: float, x2: float, y2: float) -> None:
     )
 
 
-def draw_triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -> None:
+def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -> None:
     """Draws a triangle through three points. Equivalent to ofDrawTriangle.
 
     Either winding works. Outline corners are rounded (the stroke is the
@@ -660,10 +660,10 @@ def draw_triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: flo
     )
 
 
-def set_rect_mode(mode: RectMode) -> None:
+def rect_mode(mode: RectMode) -> None:
     """Sets how rectangle coordinates are read. Equivalent to ofSetRectMode.
 
-    Affects ``draw_rectangle``, ``draw_rect_rounded`` and
+    Affects ``rect``, ``draw_rect_rounded`` and
     ``draw_rect_rounded_corners``; ellipses and circles are always centred.
 
     Args:
@@ -681,22 +681,11 @@ def get_rect_mode() -> RectMode:
     return _state.renderer.style.rect_mode
 
 
-def set_circle_resolution(n: int) -> None:
-    """Accepted for oF parity; has no effect. Equivalent to ofSetCircleResolution.
-
-    Kiln draws circles and ellipses as signed distance fields, which are
-    smooth at any size, so there is no segment count to set.
-
-    Args:
-        n: Ignored.
-    """
-
-
-def set_curve_resolution(n: int) -> None:
+def curve_resolution(n: int) -> None:
     """Sets how many points make up each curve. Equivalent to ofSetCurveResolution.
 
     Used by ``curve_vertex`` (points per stretch), ``bezier_vertex``,
-    ``draw_curve`` and ``draw_bezier``. The default is 20, as in oF. Rounded
+    ``curve`` and ``bezier``. The default is 20, as in oF. Rounded
     rectangles are signed distance fields and are smooth whatever the value.
 
     Args:
@@ -753,49 +742,18 @@ def translate(x: float, y: float, z: float = 0.0) -> None:
     r.matrix = _m.then_translate(r.matrix, x, y)
 
 
-def rotate_rad(radians: float) -> None:
+def rotate(radians: float) -> None:
     """Rotates the coordinate system around the origin, in radians. Equivalent to ofRotateRad.
 
     As in oF, a positive angle turns clockwise on screen, because y points down:
-    after ``rotate_deg(90)`` a circle drawn at (50, 0) lands at (0, 50), below
-    the origin.
+    after ``rotate(math.radians(90))`` a circle drawn at (50, 0) lands at (0, 50),
+    below the origin. To rotate around a point, ``translate`` there first.
 
     Args:
-        radians: Angle in radians.
+        radians: Angle in radians (``math.radians`` converts degrees).
     """
     r = _state.renderer
     r.matrix = _m.then_rotate(r.matrix, radians)
-
-
-def rotate_deg(degrees: float) -> None:
-    """Rotates the coordinate system around the origin, in degrees. Equivalent to ofRotateDeg.
-
-    Positive is clockwise on screen (see ``rotate_rad``). To rotate around a
-    point, ``translate`` there first.
-
-    Args:
-        degrees: Angle in degrees.
-    """
-    r = _state.renderer
-    r.matrix = _m.then_rotate(r.matrix, math.radians(degrees))
-
-
-def rotate_z_rad(radians: float) -> None:
-    """Same as ``rotate_rad``. Equivalent to ofRotateZRad.
-
-    Args:
-        radians: Angle in radians.
-    """
-    rotate_rad(radians)
-
-
-def rotate_z_deg(degrees: float) -> None:
-    """Same as ``rotate_deg``. Equivalent to ofRotateZDeg.
-
-    Args:
-        degrees: Angle in degrees.
-    """
-    rotate_deg(degrees)
 
 
 def scale(x: float, y: float | None = None) -> None:
@@ -813,52 +771,48 @@ def scale(x: float, y: float | None = None) -> None:
     r.matrix = _m.then_scale(r.matrix, x, x if y is None else y)
 
 
-def load_identity_matrix() -> None:
-    """Resets the transform to identity. Equivalent to ofLoadIdentityMatrix.
+def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> None:
+    """Resets the transform to identity, or replaces it with ``m``.
 
-    The push stack is kept, so a later ``pop_matrix`` still restores.
+    Equivalent to ofLoadIdentityMatrix and ofLoadMatrix. The push stack is
+    kept, so a later ``pop_matrix`` still restores.
+
+    Args:
+        m: None for the identity, or a 3x3 (last row 0, 0, 1) or 2x3 array-like,
+            column-vector convention, as returned by ``current_matrix``.
+
+    Raises:
+        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
     """
-    _state.renderer.matrix = _m.IDENTITY
+    _state.renderer.matrix = _m.IDENTITY if m is None else _m.from_array(m)
 
 
-def get_current_matrix() -> np.ndarray:
+def current_matrix() -> np.ndarray:
     """Returns the current transform. Equivalent to ofGetCurrentMatrix(OF_MATRIX_MODELVIEW).
 
     Returns:
         A new 3x3 float64 numpy array in the column-vector convention,
         ``[[m00, m01, tx], [m10, m11, ty], [0, 0, 1]]``: a point (x, y) is
         placed at ``(M @ [x, y, 1])[:2]``. Editing it does not change the
-        transform; pass it to ``load_matrix``.
+        transform; pass it to ``reset_matrix``.
     """
     return _m.to_array(_state.renderer.matrix)
 
 
-def mult_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
+def apply_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
     """Applies a matrix inside the current coordinate system. Equivalent to ofMultMatrix.
 
     The current transform becomes ``current @ m``, like ``translate`` and friends.
 
     Args:
         m: A 3x3 (last row 0, 0, 1) or 2x3 array-like, column-vector convention,
-            as returned by ``get_current_matrix``.
+            as returned by ``current_matrix``.
 
     Raises:
         ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
     """
     r = _state.renderer
     r.matrix = _m.multiply(r.matrix, _m.from_array(m))
-
-
-def load_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
-    """Replaces the current transform. Equivalent to ofLoadMatrix.
-
-    Args:
-        m: A 3x3 (last row 0, 0, 1) or 2x3 array-like, column-vector convention.
-
-    Raises:
-        ValueError: ``m`` is not an affine 3x3 or 2x3 matrix.
-    """
-    _state.renderer.matrix = _m.from_array(m)
 
 
 def push_style() -> None:
@@ -886,7 +840,7 @@ def pop_style() -> None:
     r.restore_style(r.style_stack.pop())
 
 
-def get_style() -> Style:
+def current_style() -> Style:
     """Returns a copy of the current drawing style. Equivalent to ofGetStyle.
 
     Returns:
@@ -904,11 +858,11 @@ def set_style(style: Style) -> None:
     ``kiln.Color`` or an (r, g, b[, a]) iterable), and ``stroke_color`` too
     or None (no stroke colour), ``line_width`` is clamped to
     0 or more and ``curve_resolution`` to 1 or more, as ``set_line_width`` and
-    ``set_curve_resolution`` do, and a plain int ``rect_mode``, ``blend_mode``
+    ``curve_resolution`` do, and a plain int ``rect_mode``, ``blend_mode``
     or ``poly_mode`` becomes its enum member.
 
     Args:
-        style: A ``Style``, typically from ``get_style``. It is copied.
+        style: A ``Style``, typically from ``current_style``. It is copied.
 
     Raises:
         ValueError: A mode is not a member of its enum.
@@ -1088,33 +1042,32 @@ __all__ = [
     "curve_vertex",
     "disable_alpha_blending",
     "disable_blend_mode",
-    "draw_bezier",
+    "bezier",
     "draw_bitmap_string",
     "draw_bitmap_string_highlight",
-    "draw_circle",
-    "draw_circles",
-    "draw_curve",
+    "circle",
+    "circles",
+    "curve",
     "draw_ellipse",
     "draw_ellipses",
-    "draw_line",
-    "draw_lines",
+    "line",
+    "lines",
     "draw_rect_rounded",
     "draw_rect_rounded_corners",
-    "draw_rectangle",
-    "draw_rectangles",
-    "draw_triangle",
+    "rect",
+    "rects",
+    "triangle",
     "enable_alpha_blending",
     "enable_blend_mode",
     "end_shape",
     "fill",
     "get_background_auto",
     "get_background_color",
-    "get_current_matrix",
+    "current_matrix",
     "get_rect_mode",
-    "get_style",
-    "load_identity_matrix",
-    "load_matrix",
-    "mult_matrix",
+    "current_style",
+    "reset_matrix",
+    "apply_matrix",
     "next_contour",
     "no_fill",
     "no_stroke",
@@ -1122,20 +1075,16 @@ __all__ = [
     "pop_style",
     "push_matrix",
     "push_style",
-    "rotate_deg",
-    "rotate_rad",
-    "rotate_z_deg",
-    "rotate_z_rad",
+    "rotate",
     "scale",
     "set_background_auto",
     "set_background_color",
-    "set_circle_resolution",
     "set_color",
-    "set_curve_resolution",
+    "curve_resolution",
     "set_hex_color",
     "set_line_width",
-    "set_poly_mode",
-    "set_rect_mode",
+    "winding",
+    "rect_mode",
     "set_stroke_color",
     "set_style",
     "translate",

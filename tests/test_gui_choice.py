@@ -273,7 +273,9 @@ def test_esc_closes_it_and_the_window_stays_open():
 
     app = Count()
     run(
-        app, click(0, 200, PALETTE_Y) + [(3, KeyPress(Key.ESC)), (4, KeyRelease(Key.ESC))], frames=8
+        app,
+        click(0, 200, PALETTE_Y) + [(3, KeyPress(Key.ESCAPE)), (4, KeyRelease(Key.ESCAPE))],
+        frames=8,
     )
     assert app.layer.popup is None and app.palette.value == "Ember"
     assert len(frames) == 8 and app.log == []

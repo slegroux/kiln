@@ -5,6 +5,7 @@ import pytest
 
 import kiln
 from kiln import Key, MouseButton
+from kiln._window import GlfwWindow
 from kiln.testing import (
     KeyPress,
     KeyRelease,
@@ -13,10 +14,9 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
-from kiln.window import GlfwWindow
 
 pytestmark = pytest.mark.gpu
 
@@ -55,8 +55,8 @@ class Recorder(kiln.App):
     def window_resized(self, w, h):
         self.calls.append(("window_resized", w, h))
 
-    def drag_event(self, info):
-        self.calls.append(("drag_event", info))
+    def files_dropped(self, info):
+        self.calls.append(("files_dropped", info))
 
 
 @pytest.fixture
@@ -133,7 +133,7 @@ def test_file_drop(win):
     win.app.calls.clear()
     win._on_drop(win._handle, ["/a.png", "/b.txt"])
     ((name, info),) = win.app.calls
-    assert name == "drag_event"
+    assert name == "files_dropped"
     assert info.files == ["/a.png", "/b.txt"]
     assert info.position == (9, 10)
 
@@ -189,12 +189,12 @@ def test_special_keys_and_state(win):
 def test_escape_exits_unless_disabled(win):
     press(win, glfw.KEY_ESCAPE)
     assert win.should_close()
-    assert win.app.calls == [("key_pressed", Key.ESC)]
+    assert win.app.calls == [("key_pressed", Key.ESCAPE)]
     glfw.set_window_should_close(win._handle, False)
     kiln.set_escape_quits_app(False)
     press(win, glfw.KEY_ESCAPE)
     assert not win.should_close()
-    assert win.app.calls[-1] == ("key_pressed", Key.ESC)
+    assert win.app.calls[-1] == ("key_pressed", Key.ESCAPE)
 
 
 def test_event_overloads_default_to_scalar_callbacks(win):
@@ -338,7 +338,7 @@ def test_typed_events_match_the_tuple_form():
     typed = [
         (0, MouseMove(5, 6)),
         (0, MousePress(MouseButton.RIGHT, 7, 8)),
-        (1, Scroll(0, 2)),
+        (1, MouseScroll(0, 2)),
         (1, KeyPress(ord("x"))),
         (1, KeyRelease(ord("x"))),
         (2, MouseRelease(MouseButton.RIGHT)),

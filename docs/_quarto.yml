@@ -179,21 +179,20 @@ quartodoc:
             - get_background_color
             - clear
             - clear_alpha
-            - draw_circle
+            - circle
             - draw_ellipse
-            - draw_rectangle
+            - rect
             - draw_rect_rounded
             - draw_rect_rounded_corners
-            - draw_line
-            - draw_triangle
-            - draw_circles
+            - line
+            - triangle
+            - circles
             - draw_ellipses
-            - draw_rectangles
-            - draw_lines
-            - set_rect_mode
+            - rects
+            - lines
+            - rect_mode
             - get_rect_mode
-            - set_circle_resolution
-            - set_curve_resolution
+            - curve_resolution
     - title: Text
       desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
       contents:
@@ -203,8 +202,8 @@ quartodoc:
             name: Text
             desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
           contents:
-            - TrueTypeFont
-            - Rectangle
+            - Font
+            - Rect
             - draw_bitmap_string
             - draw_bitmap_string_highlight
     - title: Transforms
@@ -219,15 +218,11 @@ quartodoc:
             - push_matrix
             - pop_matrix
             - translate
-            - rotate_deg
-            - rotate_rad
-            - rotate_z_deg
-            - rotate_z_rad
+            - rotate
             - scale
-            - load_identity_matrix
-            - get_current_matrix
-            - mult_matrix
-            - load_matrix
+            - reset_matrix
+            - current_matrix
+            - apply_matrix
     - title: Style stack
       desc: Saving and restoring fill, stroke and the other drawing style.
       contents:
@@ -239,7 +234,7 @@ quartodoc:
           contents:
             - push_style
             - pop_style
-            - get_style
+            - current_style
             - set_style
     - title: Events
       desc: Keys, mouse and files, and the polling functions.
@@ -254,7 +249,7 @@ quartodoc:
             - MouseButton
             - KeyEvent
             - MouseEvent
-            - DragInfo
+            - DropInfo
             - get_mouse_x
             - get_mouse_y
             - get_previous_mouse_x
@@ -414,7 +409,7 @@ quartodoc:
               package: kiln
             - name: testing.MouseRelease
               package: kiln
-            - name: testing.Scroll
+            - name: testing.MouseScroll
               package: kiln
             - name: testing.MouseEnter
               package: kiln
@@ -449,7 +444,7 @@ quartodoc:
             - random
             - random_uniform
             - random_gaussian
-            - seed_random
+            - random_seed
             - noise
             - signed_noise
             - map
@@ -464,7 +459,7 @@ quartodoc:
             - in_range
             - sign
             - is_power_of_two
-            - next_pow2
+            - next_power_of_two
     - title: Time and window
       desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
       contents:
@@ -507,9 +502,9 @@ quartodoc:
             - curve_vertex
             - bezier_vertex
             - next_contour
-            - draw_bezier
-            - draw_curve
-            - set_poly_mode
+            - bezier
+            - curve
+            - winding
             - PolyWindingMode
     - title: Images and textures
       desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
@@ -548,7 +543,7 @@ quartodoc:
             - Mesh
             - PrimitiveMode
             - name: Vbo
-              exclude: [set_attribute, draw_instanced, draw_elements_instanced, get_num_instances]
+              exclude: [upload_attribute, draw_instanced, draw_elements_instanced, instance_count]
             - BufferUsage
     - title: Instancing
       desc: One shape drawn many times in one call, each copy with its own attributes.
@@ -559,10 +554,10 @@ quartodoc:
             name: Instancing
             desc: One shape drawn many times in one call, each copy with its own attributes.
           contents:
-            - Vbo.set_attribute
+            - Vbo.upload_attribute
             - Vbo.draw_instanced
             - Vbo.draw_elements_instanced
-            - Vbo.get_num_instances
+            - Vbo.instance_count
     - title: Shader
       desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
       contents:

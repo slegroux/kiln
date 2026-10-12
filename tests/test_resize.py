@@ -9,8 +9,8 @@ import pytest
 
 import kiln
 from kiln import _state
+from kiln._window import GlfwWindow
 from kiln.graphics import renderer as renderer_module
-from kiln.window import GlfwWindow
 
 pytestmark = pytest.mark.gpu
 
@@ -22,7 +22,7 @@ class Disc(kiln.App):
         kiln.background(0)
         kiln.set_color(255, 0, 0)
         w, h = _state.renderer.size  # the simulated size, not the real window's
-        kiln.draw_circle(w / 2, h / 2, 10)
+        kiln.circle(w / 2, h / 2, 10)
 
 
 def count_rebuilds(monkeypatch):
@@ -113,7 +113,7 @@ def test_an_oversized_target_shrinks_later_and_keeps_the_picture(monkeypatch):
         def draw(self):
             if kiln.get_frame_num() == 1:
                 kiln.set_color(255, 0, 0)
-                kiln.draw_rectangle(5, 5, 10, 10)  # drawn once, kept by the trails
+                kiln.rect(5, 5, 10, 10)  # drawn once, kept by the trails
             kept.append(_state.renderer.target.size)
 
     window = GlfwWindow(600, 400, visible=False, vsync=False, pixel_ratio=1.0)
@@ -133,7 +133,7 @@ def scene():
     """Draws with the mesh, SDF, alpha-clear and blend pipelines, in an 80 x 60 frame."""
     kiln.background(10, 20, 30)
     kiln.set_color(255, 0, 0)
-    kiln.draw_circle(20, 20, 12)
+    kiln.circle(20, 20, 12)
     kiln.no_fill()
     kiln.set_line_width(3)
     kiln.set_color(0, 255, 0)

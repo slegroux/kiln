@@ -36,7 +36,7 @@ def rgb(pixels, x, y):
 def test_filled_circle_centre_and_outside():
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_circle(64, 64, 20)
+        kiln.circle(64, 64, 20)
 
     pixels = render(draw)
     assert rgb(pixels, 64, 64) == RED
@@ -51,7 +51,7 @@ def test_stroke_only_circle():
         kiln.set_color(*RED)
         kiln.no_fill()
         kiln.set_line_width(4)
-        kiln.draw_circle(64, 64, 20)
+        kiln.circle(64, 64, 20)
 
     pixels = render(draw)
     assert rgb(pixels, 64, 64) == BG
@@ -64,7 +64,7 @@ def test_fill_restores_after_no_fill():
         kiln.set_color(*RED)
         kiln.no_fill()
         kiln.fill()
-        kiln.draw_circle(64, 64, 20)
+        kiln.circle(64, 64, 20)
 
     assert rgb(render(draw), 64, 64) == RED
 
@@ -72,7 +72,7 @@ def test_fill_restores_after_no_fill():
 def test_edge_is_antialiased():
     def draw():
         kiln.set_color(255)
-        kiln.draw_circle(64, 64, 30.25)
+        kiln.circle(64, 64, 30.25)
 
     red = render(draw)[..., 0].astype(int)
     partial = (red > 0) & (red < 255)
@@ -83,11 +83,11 @@ def test_edge_is_antialiased():
 def test_set_color_forms_and_alpha():
     def draw():
         kiln.set_color(255, 128)  # gray + alpha
-        kiln.draw_circle(32, 32, 10)
+        kiln.circle(32, 32, 10)
         kiln.set_color((0, 0, 255))  # iterable
-        kiln.draw_circle(96, 32, 10)
+        kiln.circle(96, 32, 10)
         kiln.set_color(200)  # gray
-        kiln.draw_circle(32, 96, 10)
+        kiln.circle(32, 96, 10)
 
     pixels = render(draw)
     assert all(abs(c - 128) <= 1 for c in rgb(pixels, 32, 32))
@@ -98,9 +98,9 @@ def test_set_color_forms_and_alpha():
 def test_later_circles_draw_on_top():
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_circle(64, 64, 20)
+        kiln.circle(64, 64, 20)
         kiln.set_color(0, 0, 255)
-        kiln.draw_circle(64, 64, 10)
+        kiln.circle(64, 64, 10)
 
     pixels = render(draw)
     assert rgb(pixels, 64, 64) == (0, 0, 255)
@@ -111,9 +111,9 @@ def test_batch_grows_past_initial_capacity():
     def draw():
         kiln.set_color(0, 255, 0)
         for i in range(3000):
-            kiln.draw_circle(i % 128, (i // 128) * 5, 2)
+            kiln.circle(i % 128, (i // 128) * 5, 2)
         kiln.set_color(*RED)
-        kiln.draw_circle(100, 120, 4)
+        kiln.circle(100, 120, 4)
 
     pixels = render(draw)
     assert rgb(pixels, 100, 120) == RED
@@ -123,13 +123,13 @@ def test_batch_grows_past_initial_capacity():
 def test_segments_keep_order_across_blend_modes():
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_circle(40, 64, 20)
+        kiln.circle(40, 64, 20)
         kiln.disable_blend_mode()
         kiln.set_color(0, 255, 0, 128)
-        kiln.draw_circle(88, 64, 20)
+        kiln.circle(88, 64, 20)
         kiln.enable_blend_mode(BlendMode.ALPHA)
         kiln.set_color(0, 0, 255)
-        kiln.draw_circle(40, 64, 10)
+        kiln.circle(40, 64, 10)
         segments.extend(tuple(seg[:3]) for seg in _state.renderer.segments)
 
     segments = []
@@ -147,7 +147,7 @@ def test_segments_keep_order_across_blend_modes():
 def test_pixel_ratio_maps_points_to_pixels():
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_circle(32, 32, 10)
+        kiln.circle(32, 32, 10)
 
     pixels = render(draw, size=(64, 64), pixel_ratio=2)
     assert pixels.shape == (128, 128, 4)
@@ -163,7 +163,7 @@ def test_style_persists_across_frames():
 
         def draw(self):
             kiln.background(*BG)
-            kiln.draw_circle(64, 64, 20)
+            kiln.circle(64, 64, 20)
 
     pixels = render_frames(TwoFrames(), frames=2, size=(128, 128))
     assert rgb(pixels, 64, 64) == RED
@@ -172,7 +172,7 @@ def test_style_persists_across_frames():
 def test_background_erases_earlier_draws():
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_circle(64, 64, 20)
+        kiln.circle(64, 64, 20)
         kiln.background(0, 0, 80)
 
     assert rgb(render(draw), 64, 64) == (0, 0, 80)
@@ -184,7 +184,7 @@ def test_circle_record_layout():
         kiln.set_color(255, 0, 0, 255)
         kiln.no_fill()
         kiln.set_line_width(3)
-        kiln.draw_circle(10, 20, 5)
+        kiln.circle(10, 20, 5)
         records.append(list(renderer.instances))
 
     records = []
@@ -196,7 +196,7 @@ def test_circle_record_layout():
 
 def test_filled_record_marks_fill_with_negative_stroke():
     def draw():
-        kiln.draw_circle(10, 20, 5)
+        kiln.circle(10, 20, 5)
         records.append(list(_state.renderer.instances))
 
     records = []
@@ -208,7 +208,7 @@ def test_filled_record_marks_fill_with_negative_stroke():
 def test_orientation_origin_top_left_y_down():
     def draw():
         kiln.set_color(*RED)
-        kiln.draw_circle(24, 16, 6)  # near the top-left corner
+        kiln.circle(24, 16, 6)  # near the top-left corner
 
     pixels = render(draw, size=(128, 96))
     assert rgb(pixels, 24, 16) == RED
@@ -220,9 +220,9 @@ def test_orientation_origin_top_left_y_down():
 def test_alpha_blending_keeps_target_opaque():
     def draw():
         kiln.set_color(255, 0, 0, 100)
-        kiln.draw_circle(64, 64, 30)
+        kiln.circle(64, 64, 30)
         kiln.set_color(0, 0, 255, 60)
-        kiln.draw_circle(64, 64, 20)
+        kiln.circle(64, 64, 20)
 
     pixels = render(draw)
     assert (pixels[..., 3] == 255).all()  # centre, AA edges and background alike
@@ -235,4 +235,4 @@ def test_alpha_blending_keeps_target_opaque():
 
 def test_drawing_outside_app_raises():
     with pytest.raises(RuntimeError, match="running App"):
-        kiln.draw_circle(0, 0, 1)
+        kiln.circle(0, 0, 1)

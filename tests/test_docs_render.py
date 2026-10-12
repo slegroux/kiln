@@ -48,7 +48,7 @@ class Clocked(kiln.App):
             )
         )
         with self.shader:
-            kiln.draw_circle(40, 30, 20)
+            kiln.circle(40, 30, 20)
 
 
 def test_the_pinned_clock_follows_the_frame_number(render_module):

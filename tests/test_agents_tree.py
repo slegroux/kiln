@@ -1,5 +1,7 @@
 """The vectorized behaviour tree: composites, memory, halt, and agreement with py_trees."""
 
+import math
+
 import numpy as np
 import py_trees
 import pytest
@@ -735,10 +737,14 @@ class Scene(kiln.App):
             kiln.set_color(10, 200, 30, 128)
             kiln.enable_blend_mode(kiln.BlendMode.ADD)
             kiln.translate(0, 0)
-            before = (kiln.get_style(), _state.renderer.matrix, len(_state.renderer.style_stack))
+            before = (
+                kiln.current_style(),
+                _state.renderer.matrix,
+                len(_state.renderer.style_stack),
+            )
             self.tree.draw(40, 30)
             self.after = (
-                kiln.get_style(),
+                kiln.current_style(),
                 _state.renderer.matrix,
                 len(_state.renderer.style_stack),
             )
@@ -747,7 +753,7 @@ class Scene(kiln.App):
             # Drawn after the overlay with whatever colour and blend it left behind.
             kiln.set_color(10, 200, 30, 128)
             kiln.enable_blend_mode(kiln.BlendMode.ADD)
-            kiln.draw_rectangle(560, 250, 60, 60)
+            kiln.rect(560, 250, 60, 60)
 
 
 def overlay_leaf(status):
@@ -940,14 +946,14 @@ class Distorted(kiln.App):
 
     @staticmethod
     def state():
-        return (kiln.get_style(), _state.renderer.matrix, len(_state.renderer.style_stack))
+        return (kiln.current_style(), _state.renderer.matrix, len(_state.renderer.style_stack))
 
     def draw(self):
         kiln.background(*GROUND)
         self.tree.tick()
         kiln.push_matrix()
         kiln.translate(300, 100)
-        kiln.rotate_deg(12)
+        kiln.rotate(math.radians(12))
         kiln.scale(1.25, 1.25)
         kiln.set_color(10, 200, 30, 128)
         kiln.enable_blend_mode(kiln.BlendMode.MULTIPLY)

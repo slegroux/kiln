@@ -270,14 +270,14 @@ class Predators(kiln.App):
         with self.trails:
             kiln.enable_alpha_blending()
             kiln.set_color(0, 0, 0, FADE)
-            kiln.draw_rectangle(0, 0, W, H)
+            kiln.rect(0, 0, W, H)
             kiln.enable_blend_mode(BlendMode.ADD)
             kiln.set_line_width(1.4)
-            kiln.draw_lines(
+            kiln.lines(
                 pop.pos[prey] - pop.vel[prey] * 0.07, pop.pos[prey], with_alpha(fish[prey], 95)
             )
             kiln.set_line_width(3.0)
-            kiln.draw_lines(
+            kiln.lines(
                 pop.pos[ember] - pop.vel[ember] * 0.22,
                 pop.pos[ember],
                 with_alpha(heat(0.3 * glow[ember]), 150),
@@ -290,18 +290,18 @@ class Predators(kiln.App):
         hunting = np.flatnonzero(mode == HUNT)
         if hunting.size:
             kiln.set_line_width(1)
-            kiln.draw_lines(pop.pos[hunting], pop.target[hunting], with_alpha(heat(0.45), 60))
+            kiln.lines(pop.pos[hunting], pop.target[hunting], with_alpha(heat(0.45), 60))
         # Minnows: a faint halo, then the glint, bigger while newborn.
         newborn = np.exp(-pop.age[prey] * 2.5)
-        kiln.draw_circles(pop.pos[prey], 4.5, with_alpha(fish[prey], 9))
+        kiln.circles(pop.pos[prey], 4.5, with_alpha(fish[prey], 9))
         kiln.enable_alpha_blending()
-        kiln.draw_circles(pop.pos[prey], 1.3 + 2.2 * newborn, with_alpha(fish[prey], 255))
+        kiln.circles(pop.pos[prey], 1.3 + 2.2 * newborn, with_alpha(fish[prey], 255))
         # Embers: a corona of three halos around a bright core.
         kiln.enable_blend_mode(BlendMode.ADD)
         for radius, alpha in ((30, 12), (17, 26), (8, 70)):
-            kiln.draw_circles(pop.pos[ember], radius, with_alpha(heat(0.5 * glow[ember]), alpha))
+            kiln.circles(pop.pos[ember], radius, with_alpha(heat(0.5 * glow[ember]), alpha))
         kiln.enable_alpha_blending()
-        kiln.draw_circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
+        kiln.circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
         self.draw_bursts()
         self.draw_goal()
         kiln.pop_style()
@@ -323,7 +323,7 @@ class Predators(kiln.App):
         for x, y, born in self.bursts:
             age = (self.time - born) / 0.7
             kiln.set_color(*heat(0.9 - 0.5 * age)[0], 200 * (1 - age))
-            kiln.draw_circle(x, y, 4 + 30 * age)
+            kiln.circle(x, y, 4 + 30 * age)
         kiln.fill()
 
     def draw_goal(self):
@@ -339,9 +339,9 @@ class Predators(kiln.App):
         kiln.no_fill()
         kiln.set_line_width(1.5)
         kiln.set_color(*ASH, 150 * life)
-        kiln.draw_circle(*pop.goal[i], 10 + 26 * life)
+        kiln.circle(*pop.goal[i], 10 + 26 * life)
         kiln.set_color(*EMBER, 255 * life)
-        kiln.draw_circle(*pop.goal[i], 3)
+        kiln.circle(*pop.goal[i], 3)
         kiln.fill()
 
     def mouse_pressed(self, x, y, button):

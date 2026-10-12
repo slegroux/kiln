@@ -128,13 +128,13 @@ def _append(block: np.ndarray) -> None:
     r.append_records(block)
 
 
-def draw_circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) -> None:
+def circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many circles in one call. Kiln-specific, no oF equivalent.
 
-    The result is identical to calling ``draw_circle`` for each row, in order,
+    The result is identical to calling ``circle`` for each row, in order,
     but is built with numpy and is far faster beyond a few thousand shapes.
     Fill, stroke colour, line width, blend mode and the current matrix apply
-    as for ``draw_circle``.
+    as for ``circle``.
 
     With a stroke colour set, each filled shape adds a second record, so the
     call builds about 4x slower than without a stroke.
@@ -181,7 +181,7 @@ def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None
             it could also mean one diameter each.
         color: None for the current colour, one colour, or an array of shape
             (n, 3) or (n, 4), 0-255: the fill colour, or the outline's under
-            ``no_fill``, as for ``draw_circles``.
+            ``no_fill``, as for ``circles``.
 
     Raises:
         ValueError: If an argument has the wrong shape or is None.
@@ -196,11 +196,11 @@ def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None
     _append(block)
 
 
-def draw_rectangles(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
+def rects(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many rectangles in one call. Kiln-specific, no oF equivalent.
 
-    Identical to calling ``draw_rectangle`` for each row, in order. ``xy`` is
-    each top-left corner, or each centre after ``set_rect_mode(RectMode.CENTER)``.
+    Identical to calling ``rect`` for each row, in order. ``xy`` is
+    each top-left corner, or each centre after ``rect_mode(RectMode.CENTER)``.
 
     With a stroke colour set, each filled shape adds a second record, so the
     call builds about 4x slower than without a stroke.
@@ -214,7 +214,7 @@ def draw_rectangles(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = No
             it could also mean one side each.
         color: None for the current colour, one colour, or an array of shape
             (n, 3) or (n, 4), 0-255: the fill colour, or the outline's under
-            ``no_fill``, as for ``draw_circles``.
+            ``no_fill``, as for ``circles``.
 
     Raises:
         ValueError: If an argument has the wrong shape or is None.
@@ -231,10 +231,10 @@ def draw_rectangles(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = No
     _append(block)
 
 
-def draw_lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
+def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many line segments in one call. Kiln-specific, no oF equivalent.
 
-    Identical to calling ``draw_line`` for each pair, in order: always stroked
+    Identical to calling ``line`` for each pair, in order: always stroked
     with the line width, with flat ends. To draw an array of segments of shape
     (n, 2, 2), pass ``segments[:, 0]`` and ``segments[:, 1]``.
 
@@ -242,7 +242,7 @@ def draw_lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> 
         p1: Start points, an array of shape (n, 2).
         p2: End points, an array of shape (n, 2).
         color: None for the current line colour (the stroke colour if one
-            is set, as for ``draw_line``), one colour, or an array of shape
+            is set, as for ``line``), one colour, or an array of shape
             (n, 3) or (n, 4), 0-255.
 
     Raises:

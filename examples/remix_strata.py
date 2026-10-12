@@ -179,9 +179,7 @@ class Remix(kiln.App):
         rows = 24
         ys = np.linspace(0, 160 * k, rows, endpoint=False)
         warm = with_alpha(heat(np.full(rows, 0.22)), 60 * (1 - ys / (160 * k)) ** 2)
-        kiln.draw_rectangles(
-            np.column_stack([np.zeros(rows), ys]), [[self.section, 160 * k / rows]], warm
-        )
+        kiln.rects(np.column_stack([np.zeros(rows), ys]), [[self.section, 160 * k / rows]], warm)
 
         self.draw_bands(pts)
 
@@ -189,17 +187,17 @@ class Remix(kiln.App):
         p1 = pts[:, :-1].reshape(-1, 2)
         p2 = pts[:, 1:].reshape(-1, 2)
         kiln.set_line_width(0.8)
-        kiln.draw_lines(p1, p2, (*CLAY, 150))
+        kiln.lines(p1, p2, (*CLAY, 150))
         gloss = np.array([0, 1.8 * k])  # the glassy lip just under each boundary
         kiln.set_line_width(0.7)
-        kiln.draw_lines(p1 + gloss, p2 + gloss, (*ASH, 45))
+        kiln.lines(p1 + gloss, p2 + gloss, (*ASH, 45))
         self.draw_seam(pts[SEAM], seam_sum)
 
         # The board the test tiles hang on.
         kiln.set_color(*(np.array(CLAY) * 0.75))
-        kiln.draw_rectangle(self.section, 0, self.w - self.section, self.h)
+        kiln.rect(self.section, 0, self.w - self.section, self.h)
         kiln.set_line_width(1)
-        kiln.draw_line(
+        kiln.line(
             self.section,
             0,
             self.section,
@@ -244,18 +242,18 @@ class Remix(kiln.App):
         with self.glow:
             kiln.enable_alpha_blending()
             kiln.set_color(0, 0, 0, 30)
-            kiln.draw_rectangle(0, 0, self.w, self.h)
+            kiln.rect(0, 0, self.w, self.h)
             kiln.enable_blend_mode(BlendMode.ADD)
             kiln.set_line_width(7 * self.k)
-            kiln.draw_lines(p1, p2, with_alpha(rgb, 26))
+            kiln.lines(p1, p2, with_alpha(rgb, 26))
             kiln.set_line_width(2.4 * self.k)
-            kiln.draw_lines(p1, p2, with_alpha(rgb, 70))
+            kiln.lines(p1, p2, with_alpha(rgb, 70))
         kiln.enable_blend_mode(BlendMode.ADD)
         kiln.set_color(255)
         self.glow.draw(0, 0, self.w, self.h)
         kiln.enable_alpha_blending()
         kiln.set_line_width(1.3 * self.k)
-        kiln.draw_lines(p1, p2, with_alpha(rgb, 240))
+        kiln.lines(p1, p2, with_alpha(rgb, 240))
 
     def ramp(self, name, t):
         """A glaze's colour at each ``t`` (0-1), read from its lookup table."""
@@ -288,7 +286,7 @@ class Remix(kiln.App):
             kiln.set_color(*self.ramp("tenmoku", 0.5))
             self.silhouette(i, xs, level, ty + th)
             kiln.set_line_width(1.6 * k)
-            kiln.draw_lines(
+            kiln.lines(
                 np.column_stack([xs[:-1], level[:-1]]),
                 np.column_stack([xs[1:], level[1:]]),
                 with_alpha(heat(temp[:-1]), 255),
@@ -297,14 +295,14 @@ class Remix(kiln.App):
             kiln.set_color(*self.ramp(name, 0.25 + 0.5 * weight))
             self.silhouette(i, xs, level, ty + th)
             kiln.set_line_width(1)
-            kiln.draw_lines(
+            kiln.lines(
                 np.column_stack([xs[:-1], level[:-1]]),
                 np.column_stack([xs[1:], level[1:]]),
                 (*self.ramp(name, 0.95), 200),
             )
             # The weight: an ember bar along the foot of the tile.
             kiln.set_color(*EMBER, 220)
-            kiln.draw_rectangle(tx, ty + th - 3 * k, tw * weight, 3 * k)
+            kiln.rect(tx, ty + th - 3 * k, tw * weight, 3 * k)
 
     def silhouette(self, i, xs, level, floor):
         """Fills the area under a curve, down to ``floor``, in the current colour."""

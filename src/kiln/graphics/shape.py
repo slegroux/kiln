@@ -147,7 +147,7 @@ def end_shape(close: bool = False) -> None:
     """Finishes the shape and draws it. Equivalent to ofEndShape.
 
     Under ``fill()`` the shape is filled (every contour is implicitly closed)
-    following the current ``set_poly_mode`` rule. Under ``no_fill()`` it is
+    following the current ``winding`` rule. Under ``no_fill()`` it is
     outlined ``set_line_width`` points wide with mitred corners; ``close``
     joins the last contour's end back to its start. With a stroke colour set
     (``set_stroke_color``) the outline is in that colour, and a filled shape
@@ -225,7 +225,7 @@ def curve_vertex(x: float, y: float, z: float = 0.0) -> None:
 
     As in oF, the curve passes through every curve point except the first and
     the last, which only steer its start and end: four curve points draw the
-    stretch between the second and the third. ``set_curve_resolution`` sets
+    stretch between the second and the third. ``curve_resolution`` sets
     the number of points per stretch. A ``vertex`` or ``bezier_vertex`` ends
     the curve.
 
@@ -248,7 +248,7 @@ def bezier_vertex(cx1: float, cy1: float, cx2: float, cy2: float, x: float, y: f
     (cx1, cy1) and (cx2, cy2) are the control points: the curve leaves the
     last point towards the first and arrives at (x, y) from the second. As in
     oF, it needs a previous point in the contour (start with ``vertex``) and
-    is ignored otherwise. ``set_curve_resolution`` sets its number of points.
+    is ignored otherwise. ``curve_resolution`` sets its number of points.
 
     Args:
         cx1: First control point x.
@@ -264,7 +264,7 @@ def bezier_vertex(cx1: float, cy1: float, cx2: float, cy2: float, x: float, y: f
         _bezier(s.points, cx1, cy1, cx2, cy2, x, y, _state.renderer.style.curve_resolution)
 
 
-def draw_bezier(
+def bezier(
     x0: float, y0: float, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float
 ) -> None:
     """Draws a cubic bezier from (x0, y0) to (x3, y3). Equivalent to ofDrawBezier.
@@ -288,7 +288,7 @@ def draw_bezier(
     _draw([(points, False)])
 
 
-def draw_curve(
+def curve(
     x0: float, y0: float, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float
 ) -> None:
     """Draws a Catmull-Rom curve from (x1, y1) to (x2, y2). Equivalent to ofDrawCurve.
@@ -314,7 +314,7 @@ def draw_curve(
     _draw([(points, False)])
 
 
-def set_poly_mode(mode: PolyWindingMode) -> None:
+def winding(mode: PolyWindingMode) -> None:
     """Sets the winding rule that decides what a custom shape fills. Equivalent to ofSetPolyMode.
 
     Matters where contours overlap, touch or cross themselves. The default,
@@ -343,11 +343,11 @@ __all__ = [
     "begin_shape",
     "bezier_vertex",
     "curve_vertex",
-    "draw_bezier",
-    "draw_curve",
+    "bezier",
+    "curve",
     "end_shape",
     "next_contour",
-    "set_poly_mode",
+    "winding",
     "vertex",
     "vertices",
 ]

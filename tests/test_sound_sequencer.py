@@ -510,7 +510,7 @@ def device(monkeypatch):
     monkeypatch.delenv("KILN_AUDIO", raising=False)
     kiln.set_sound_volume(0.0)
     stream = kiln.SoundStream()
-    stream.setup(sample_rate=SR, buffer_size=BUFFER)
+    stream.open(sample_rate=SR, buffer_size=BUFFER)
     yield stream
     stream.close()
     kiln.set_sound_volume(1.0)

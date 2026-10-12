@@ -2,9 +2,9 @@
 
 Five layers, each aimed at a different cost in the pipeline:
 
-1. galaxy     up to millions of particles: numpy physics and one draw_circles
+1. galaxy     up to millions of particles: numpy physics and one circles
 2. plexus     ~900 noise-driven nodes; every pair closer than 80 points is
-              linked, thousands of segments in one draw_lines call
+              linked, thousands of segments in one lines call
 3. rain       thousands of bitmap glyphs, one draw_bitmap_string per column
 4. fractal    a Pythagoras tree: thousands of immediate-mode push_matrix /
               rotate / scale / draw_rect_rounded calls from Python
@@ -191,7 +191,7 @@ class Supernova(kiln.App):
         if self.trails:
             kiln.enable_alpha_blending()
             kiln.set_color(4, 4, 10, 60)
-            kiln.draw_rectangle(0, 0, *kiln.get_window_size())
+            kiln.rect(0, 0, *kiln.get_window_size())
         else:
             kiln.background(4, 4, 10)
 
@@ -224,7 +224,7 @@ class Supernova(kiln.App):
         idx = np.minimum(np.sqrt(speed2) * (255 / 260), 255).astype(np.int32)
         colors = LUT[idx]
         colors[:, 3] = np.clip(6e6 / self.n, 8, 70)  # dimmer as the crowd grows
-        kiln.draw_circles(self.pos, 1.1, colors)
+        kiln.circles(self.pos, 1.1, colors)
         self.counts["galaxy"] = self.n
 
     def draw_plexus(self):
@@ -247,8 +247,8 @@ class Supernova(kiln.App):
         )
         kiln.enable_blend_mode(BlendMode.ADD)
         kiln.set_line_width(1)
-        kiln.draw_lines(pts[i], pts[j], colors)
-        kiln.draw_circles(pts, 1.8, (180, 220, 255, 200))
+        kiln.lines(pts[i], pts[j], colors)
+        kiln.circles(pts, 1.8, (180, 220, 255, 200))
         self.counts["plexus"] = len(i) + n
 
     def draw_fractal(self):
@@ -272,12 +272,12 @@ class Supernova(kiln.App):
         left, right = size * math.cos(a), size * math.sin(a)
         kiln.push_matrix()
         kiln.translate(0, -size)
-        kiln.rotate_rad(-a)
+        kiln.rotate(-a)
         self.tree(left, depth - 1, lean)
         kiln.pop_matrix()
         kiln.push_matrix()
         kiln.translate(left * math.cos(a), -size - left * math.sin(a))
-        kiln.rotate_rad(math.pi / 2 - a)
+        kiln.rotate(math.pi / 2 - a)
         self.tree(right, depth - 1, lean)
         kiln.pop_matrix()
 
@@ -288,7 +288,7 @@ class Supernova(kiln.App):
         r = 150 * np.cos(k * th + self.t * 0.6) * (1 + 0.15 * np.sin(self.t * 2 + th * 5))
         pts = np.column_stack([230 + r * np.cos(th), H - 230 + r * np.sin(th)])
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_poly_mode(PolyWindingMode.NONZERO)
+        kiln.winding(PolyWindingMode.NONZERO)
         kiln.set_color(255, 90, 140, 110)
         kiln.begin_shape()
         kiln.vertices(pts)
@@ -296,7 +296,7 @@ class Supernova(kiln.App):
         kiln.no_fill()
         kiln.set_line_width(1)
         kiln.set_color(255, 220, 160, 160)
-        kiln.set_poly_mode(PolyWindingMode.ODD)
+        kiln.winding(PolyWindingMode.ODD)
         kiln.begin_shape()
         kiln.vertices(pts)
         kiln.end_shape(True)
@@ -335,14 +335,14 @@ class Supernova(kiln.App):
         gx, gy, gw, gh = 24, 262, 336, 70
         budget = 1000 / TARGET_FPS
         kiln.set_color(255, 255, 255, 40)
-        kiln.draw_line(gx, gy - gh * budget / 50, gx + gw, gy - gh * budget / 50)
+        kiln.line(gx, gy - gh * budget / 50, gx + gw, gy - gh * budget / 50)
         xs = gx + np.arange(len(self.frame_ms)) * gw / (len(self.frame_ms) - 1)
         ys = gy - np.clip(self.frame_ms, 0, 50) / 50 * gh
         pts = np.column_stack([xs, ys])
         over = self.frame_ms[1:] > budget * 1.1
         colors = np.where(over[:, None], (255, 110, 90, 255), (140, 255, 170, 255))
         kiln.set_line_width(1.5)
-        kiln.draw_lines(pts[:-1], pts[1:], colors)
+        kiln.lines(pts[:-1], pts[1:], colors)
 
     # --- input ---------------------------------------------------------------
 

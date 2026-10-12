@@ -74,10 +74,10 @@ class _Column:
 
 # The vertex inputs a raw shader gets from a mesh's own data, and the methods that set them.
 _BUILT_IN_INPUTS = {
-    "position": "set_vertices (Mesh) or set_vertex_data (Vbo)",
-    "color": "set_colors (Mesh) or set_color_data (Vbo)",
-    "normal": "set_normals (Mesh) or set_normal_data (Vbo)",
-    "texcoord": "set_tex_coords (Mesh) or set_tex_coord_data (Vbo)",
+    "position": "set_vertices (Mesh) or upload_vertices (Vbo)",
+    "color": "set_colors (Mesh) or upload_colors (Vbo)",
+    "normal": "set_normals (Mesh) or upload_normals (Vbo)",
+    "texcoord": "set_tex_coords (Mesh) or upload_tex_coords (Vbo)",
 }
 _GLSL_NAME = re.compile(r"[A-Za-z_]\w*\Z")
 
@@ -457,11 +457,13 @@ class Mesh:
 
     # --- Queries -----------------------------------------------------------------
 
-    def get_num_vertices(self) -> int:
+    @property
+    def vertex_count(self) -> int:
         """Returns how many vertices there are. Equivalent to ofMesh::getNumVertices."""
         return len(self._vertices)
 
-    def get_num_indices(self) -> int:
+    @property
+    def index_count(self) -> int:
         """Returns how many indices there are. Equivalent to ofMesh::getNumIndices."""
         return len(self._indices)
 
@@ -590,7 +592,7 @@ class Mesh:
         return colors * (np.float32(1 / 255) * np.array(rgba, np.float32))
 
     def _draw(self, wireframe: bool) -> None:
-        n = self.get_num_vertices()
+        n = self.vertex_count
         if n == 0:
             return
         r = _state.renderer
@@ -636,12 +638,12 @@ class Mesh:
         if not wireframe or self.mode not in _TRIANGLE_MODES:
             vbo.draw()
             return
-        vbo.set_index_data(_edges(_triangles(seq, self.mode)))
+        vbo.upload_indices(_edges(_triangles(seq, self.mode)))
         vbo.draw(PrimitiveMode.LINES)
 
     def _draw_triangles(self, r, tris: np.ndarray, colors) -> None:
         tris = tris.ravel()
-        n = self.get_num_vertices()
+        n = self.vertex_count
         tex = r.bound_texture
         if tex is not None and (tex._slot is None or tex._renderer is not r):
             tex = None

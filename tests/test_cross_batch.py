@@ -25,7 +25,7 @@ class _Outline(kiln.App):
                 kiln.vertex(x, y)
             kiln.end_shape(close=True)
         else:
-            kiln.draw_rectangle(10, 20, 20, 60)
+            kiln.rect(10, 20, 20, 60)
 
 
 def _edge_ink(pixels, ratio):

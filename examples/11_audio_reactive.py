@@ -92,7 +92,7 @@ class AudioReactiveExample(kiln.App):
     def use_microphone(self):
         if not self.stream_has_input:
             try:
-                kiln.SoundStream().setup(input_channels=1)  # the microphone feeds the analysis
+                kiln.SoundStream().open(input_channels=1)  # the microphone feeds the analysis
             except (ValueError, RuntimeError) as error:
                 self.message = f"no microphone: {error}"
                 self.mic = False
@@ -175,7 +175,7 @@ class AudioReactiveExample(kiln.App):
             reach = size * (0.35 + 0.22 * i) * (1.0 + 0.9 * loud * (i + 1) / 6)
             kiln.set_line_width(2 + 3 * loud)
             kiln.set_color(*kiln.Color.from_hsb(8 + 22 * i, 190, 255, 200 - 28 * i))
-            kiln.draw_circle(cx, cy, reach)
+            kiln.circle(cx, cy, reach)
         kiln.fill()
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         for scale, color in (
@@ -184,7 +184,7 @@ class AudioReactiveExample(kiln.App):
             (0.3, (255, 180, 110, 200)),
         ):
             kiln.set_color(*color)
-            kiln.draw_circle(cx, cy, size * (0.25 + 0.75 * loud) * scale)
+            kiln.circle(cx, cy, size * (0.25 + 0.75 * loud) * scale)
         kiln.enable_alpha_blending()
 
     def draw_scope(self, width, cy, amplitude):
@@ -194,7 +194,7 @@ class AudioReactiveExample(kiln.App):
         points = np.column_stack([x, y])
         kiln.set_line_width(2.5)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        kiln.draw_lines(points[:-1], points[1:], (120, 230, 255, 230))
+        kiln.lines(points[:-1], points[1:], (120, 230, 255, 230))
         kiln.enable_alpha_blending()
 
     def draw_bars(self, width, top, base, tall):
@@ -204,19 +204,19 @@ class AudioReactiveExample(kiln.App):
         heights = tall * self.bands**1.2
         size = np.column_stack([np.full(N_BANDS, slot * 0.76), np.maximum(heights, 2.0)])
         bright = 120 + 135 * self.bands
-        kiln.draw_rectangles(
+        kiln.rects(
             np.column_stack([x, base - size[:, 1]]), size, np.column_stack([self.colors, bright])
         )
         # The reflection: the same bars, shorter and faint, hanging below the base.
         mirror = np.column_stack([np.full(N_BANDS, slot * 0.76), 0.35 * size[:, 1]])
-        kiln.draw_rectangles(
+        kiln.rects(
             np.column_stack([x, np.full(N_BANDS, base + 4.0)]),
             mirror,
             np.column_stack([self.colors, 55 * np.ones(N_BANDS)]),
         )
         # Peak caps fall slowly after each bar.
         caps = base - tall * self.peaks**1.2 - 5
-        kiln.draw_rectangles(
+        kiln.rects(
             np.column_stack([x, caps]),
             np.column_stack([np.full(N_BANDS, slot * 0.76), np.full(N_BANDS, 3.0)]),
             (255, 255, 255, 190),

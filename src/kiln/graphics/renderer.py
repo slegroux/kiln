@@ -69,7 +69,7 @@ uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
 segment sets ``kiln_base`` to its first record, so no buffer is rewritten between
 draws (GL 4.1 has no base instance, and rewriting a buffer that an earlier draw
 in the same frame still reads stalls the GPU on macOS). A mid-frame flush
-(``load_data`` or ``release`` of a drawn texture, ``clear_alpha``) uploads only
+(``upload`` or ``release`` of a drawn texture, ``clear_alpha``) uploads only
 the records added since the last upload, at their own rows: the frame keeps
 an upload watermark, reset by ``begin_frame``, so records and mesh vertices
 already drawn are never overwritten within a frame.
@@ -77,7 +77,7 @@ already drawn are never overwritten within a frame.
 Mesh batch
 ----------
 
-Custom shapes (``end_shape``, ``draw_bezier``, ``draw_curve``) are tessellated
+Custom shapes (``end_shape``, ``bezier``, ``curve``) are tessellated
 on the CPU into triangles already in window points, 8 floats per vertex:
 ``[x y coverage stroke_px r g b a]``, colour straight alpha. ``coverage`` is 1
 inside and ramps to 0 across the one-pixel anti-aliasing fringe.
@@ -680,7 +680,7 @@ class TexturePool:
                     f"Kiln has freed {self._bytes_dropped} pooled textures to stay under "
                     f"{_POOL_BYTES >> 20} MB: textures are being created faster than they can "
                     "be reused, and each new one costs a pipeline build. Keep a Texture and "
-                    "load_data() into it instead. (Warned once.)",
+                    "upload() into it instead. (Warned once.)",
                     RuntimeWarning,
                     stacklevel=4,
                 )
@@ -1103,7 +1103,7 @@ class Renderer2D:
         pipelines: The PipelineCache every segment's pipeline comes from.
         textures: The TexturePool that Textures store their pixels in.
         vbos: The VboPool that Vbos keep their buffers in.
-        font_atlases: The glyph atlases every TrueTypeFont shares, by pixel
+        font_atlases: The glyph atlases every Font shares, by pixel
             ratio (see ``truetype.py``).
         vbo_draws: This frame's Vbo draw records not rendered yet.
         draw_calls: Draws issued so far this frame (after the frame: in it).
@@ -2513,7 +2513,7 @@ class Renderer2D:
         Returns:
             An (h, w, 4) RGBA array in pixels, top row first: uint8, or float32
             from a float Fbo. From an 8-bit Fbo the colour is straight alpha,
-            as ``Fbo.read_to_pixels`` returns it; from a float Fbo it is the
+            as ``Fbo.read`` returns it; from a float Fbo it is the
             stored, premultiplied value.
 
         Raises:
@@ -2536,7 +2536,7 @@ class Renderer2D:
         dtype = np.float32 if image.format.endswith("float") else np.uint8
         pixels = np.frombuffer(data, dtype=dtype).reshape(y1 - y0, x1 - x0, 4)[::-1]
         if fbo is not None and dtype is np.uint8:
-            return unpremultiply_rgba8(pixels)  # as Fbo.read_to_pixels: straight alpha
+            return unpremultiply_rgba8(pixels)  # as Fbo.read: straight alpha
         return pixels.copy()
 
     def read_pixels(self, overlay: bool = False) -> np.ndarray:

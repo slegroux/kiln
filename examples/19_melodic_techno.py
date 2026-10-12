@@ -404,7 +404,6 @@ class MelodicTechno(kiln.App):
     def setup(self):
         kiln.set_frame_rate(60)
         kiln.set_background_auto(False)
-        kiln.set_circle_resolution(64)
         self.track = Track()
         self.bands = np.zeros(N_BANDS)
         # Lows red, through amber and green, to violet highs: one colour per band.
@@ -433,7 +432,7 @@ class MelodicTechno(kiln.App):
             kiln.background(*BACKGROUND)
         kiln.enable_alpha_blending()
         kiln.set_color(*BACKGROUND, 70)  # a translucent wipe: what moves leaves a trail
-        kiln.draw_rectangle(0, 0, width, height)
+        kiln.rect(0, 0, width, height)
 
         track = self.track
         beat = track.beat
@@ -468,9 +467,9 @@ class MelodicTechno(kiln.App):
         for i in range(14):
             t = 1.0 - i / 14
             kiln.set_color(r, g, b, int((6 + 16 * pulse) * (1.2 - t)))
-            kiln.draw_circle(cx, cy, reach * t)
+            kiln.circle(cx, cy, reach * t)
         kiln.set_color(255, 225, 190, int(90 + 165 * pulse))
-        kiln.draw_circle(cx, cy, radius * 0.18 * (1.0 + 0.8 * pulse))
+        kiln.circle(cx, cy, radius * 0.18 * (1.0 + 0.8 * pulse))
         kiln.enable_alpha_blending()
 
     def draw_rays(self, cx, cy, inner, reach, pulse):
@@ -489,7 +488,7 @@ class MelodicTechno(kiln.App):
         kiln.set_line_width(3)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         for start, end, colors in segments:
-            kiln.draw_lines(start, end, colors)
+            kiln.lines(start, end, colors)
         kiln.enable_alpha_blending()
 
     def draw_arp(self, cx, cy, radius, step):
@@ -510,7 +509,7 @@ class MelodicTechno(kiln.App):
         kiln.no_fill()
         kiln.set_line_width(1)
         kiln.set_color(255, 255, 255, 18)
-        kiln.draw_circle(cx, cy, radius * 0.85)
+        kiln.circle(cx, cy, radius * 0.85)
         kiln.fill()
         heard = step % STEPS_PER_BAR
         # Ice blue on dark, blended normally (not added), so the lit note keeps its
@@ -520,24 +519,24 @@ class MelodicTechno(kiln.App):
         played = [p for p in points if p is not None and p[2] <= heard]
         for a, b in zip(played, played[1:], strict=False):
             kiln.set_color(110, 190, 255, int(40 + 110 * opening))
-            kiln.draw_line(a[0], a[1], b[0], b[1])
+            kiln.line(a[0], a[1], b[0], b[1])
         for p in points:
             if p is None:
                 continue
             x, y, i = p
             if i == heard:
                 kiln.set_color(90, 170, 255, glow // 3)
-                kiln.draw_circle(x, y, 20 + 14 * opening)
+                kiln.circle(x, y, 20 + 14 * opening)
                 kiln.set_color(150, 210, 255, glow)
-                kiln.draw_circle(x, y, 10 + 4 * opening)
+                kiln.circle(x, y, 10 + 4 * opening)
                 kiln.set_color(235, 245, 255, 230)
-                kiln.draw_circle(x, y, 4)
+                kiln.circle(x, y, 4)
             elif i < heard:
                 kiln.set_color(110, 190, 255, int(80 + 120 * opening))
-                kiln.draw_circle(x, y, 4.5)
+                kiln.circle(x, y, 4.5)
             else:
                 kiln.set_color(255, 255, 255, 40)
-                kiln.draw_circle(x, y, 3)
+                kiln.circle(x, y, 3)
 
     def draw_timeline(self, width, height):
         """The arrangement, a block per section, with the playhead."""
@@ -546,12 +545,12 @@ class MelodicTechno(kiln.App):
         for name, first, bars in track.sections:
             x = x0 + w * first / track.bars
             kiln.set_color(*SECTION_COLORS[name], 110)
-            kiln.draw_rectangle(x + 1, y, w * bars / track.bars - 2, h)
+            kiln.rect(x + 1, y, w * bars / track.bars - 2, h)
             kiln.set_color(230, 230, 240)
             kiln.draw_bitmap_string(name, x + 4, y + h + 14)
         head = x0 + w * track.beat / track.beats
         kiln.set_color(255, 255, 255)
-        kiln.draw_rectangle(head - 1, y - 6, 3, h + 12)
+        kiln.rect(head - 1, y - 6, 3, h + 12)
 
 
 if __name__ == "__main__":

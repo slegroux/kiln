@@ -98,7 +98,7 @@ def save_screen(path: str | PathLike) -> bool:
     r = _state.renderer
     fbo = r.current_target
     if fbo is not None:
-        return _save_pixels(path, fbo.read_to_pixels(), "save_screen()")
+        return _save_pixels(path, fbo.read(), "save_screen()")
     r.flush()
     return _save_pixels(path, r.read_pixels(), "save_screen()")
 
@@ -175,7 +175,7 @@ class Image:
             if texture.format != wanted:
                 texture.release()
                 texture.format = wanted
-            texture.load_data(pixels)
+            texture.upload(pixels)
 
     def get_pixels(self) -> np.ndarray:
         """Returns the image's pixels for reading or editing. Equivalent to ofImage::getPixels.
@@ -304,7 +304,8 @@ class Image:
         """Height in pixels, 0 before loading. Equivalent to ofImage::getHeight."""
         return 0 if self._pixels is None else self._pixels.shape[0]
 
-    def is_allocated(self) -> bool:
+    @property
+    def allocated(self) -> bool:
         """Returns whether the image holds pixels. Equivalent to ofImage::isAllocated.
 
         Returns:
@@ -312,7 +313,8 @@ class Image:
         """
         return self._pixels is not None
 
-    def get_texture(self) -> Texture:
+    @property
+    def texture(self) -> Texture:
         """Returns the texture the image draws with. Equivalent to ofImage::getTexture.
 
         The texture is uploaded first if the open window doesn't have it yet.
@@ -328,7 +330,7 @@ class Image:
         """Draws the image, tinted by the current colour. Equivalent to ofImage::draw.
 
         (x, y) is the top-left corner, or the centre after
-        ``set_rect_mode(RectMode.CENTER)``, then moved by the anchor, as in
+        ``rect_mode(RectMode.CENTER)``, then moved by the anchor, as in
         oF. The current transform applies. Drawing an image that isn't loaded
         warns and draws nothing, as in oF.
 
@@ -395,7 +397,7 @@ class Image:
         """
         if self._unloaded("bind"):
             return
-        self.get_texture().bind()
+        self.texture.bind()
 
     def _unloaded(self, call: str) -> bool:
         """Warns, naming the Image, if it holds no pixels; returns whether it does not."""
@@ -413,7 +415,7 @@ class Image:
 
         Draws of it made earlier in the frame are kept. The texture's GPU
         image goes back to the pool (see ``Texture.release``). Afterwards the
-        image is empty (``width`` 0, ``is_allocated`` False) until it is
+        image is empty (``width`` 0, ``allocated`` False) until it is
         loaded or set again.
         """
         self._pixels = None
@@ -425,7 +427,7 @@ class Image:
 
     def __enter__(self) -> "Image":
         if not self._unloaded("bind"):
-            self.get_texture().__enter__()
+            self.texture.__enter__()
         return self
 
     def __exit__(self, *exc) -> None:

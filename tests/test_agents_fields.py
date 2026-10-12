@@ -16,7 +16,7 @@ def test_a_field_starts_empty_and_names_its_cells():
     food = agents.Field((8, 4), extent=(80.0, 20.0))
     assert food.values.shape == (8, 4) and not food.values.any()
     assert food.shape == (8, 4) and food.extent == (80.0, 20.0) and food.cell == (10.0, 5.0)
-    assert food.cap is None and food.diffuse == food.decay == food.regrow == 0.0
+    assert food.cap is None and food.diffusion == food.decay == food.regrowth == 0.0
     assert "8x4 over 80x20" in repr(food)
 
 
@@ -27,10 +27,10 @@ def test_a_field_starts_empty_and_names_its_cells():
         (((4, 4, 4), (10, 10)), {}, "two cell counts"),
         (((4, 4), (10, 0)), {}, "extent"),
         (((4, 4), (10, np.inf)), {}, "extent"),
-        (((4, 4), (10, 10)), {"diffuse": -1.0}, "diffuse"),
+        (((4, 4), (10, 10)), {"diffusion": -1.0}, "diffusion"),
         (((4, 4), (10, 10)), {"decay": np.nan}, "decay"),
         (((4, 4), (10, 10)), {"cap": 0.0}, "cap"),
-        (((4, 4), (10, 10)), {"regrow": 0.1}, "give it a cap"),
+        (((4, 4), (10, 10)), {"regrowth": 0.1}, "give it a cap"),
     ],
 )
 def test_bad_fields_raise(args, kwargs, match):
@@ -52,7 +52,7 @@ def test_positions_must_be_2d_and_amounts_not_negative():
 
 @pytest.mark.parametrize("amount", [np.nan, np.inf, [0.1, np.nan]])
 def test_nan_or_infinite_amounts_raise_and_leave_the_field_as_it_was(amount):
-    food = agents.Field((4, 4), extent=(4.0, 4.0), diffuse=1.0)
+    food = agents.Field((4, 4), extent=(4.0, 4.0), diffusion=1.0)
     food.values[:] = 1.0
     for change in (food.deposit, food.take):
         with pytest.raises(ValueError, match="finite and 0 or more"):
@@ -77,24 +77,24 @@ def test_positions_must_be_finite(bad):
 
 def test_rates_cap_and_edge_are_checked_when_set():
     food = agents.Field((4, 4), extent=(4.0, 4.0))
-    with pytest.raises(ValueError, match="diffuse"):
-        food.diffuse = -1.0
+    with pytest.raises(ValueError, match="diffusion"):
+        food.diffusion = -1.0
     with pytest.raises(ValueError, match="decay"):
         food.decay = np.nan
     with pytest.raises(ValueError, match="give it a cap"):
-        food.regrow = 0.1
+        food.regrowth = 0.1
     food.cap = 2.0
-    food.regrow = 0.1
-    with pytest.raises(ValueError, match="regrow to 0 first"):
+    food.regrowth = 0.1
+    with pytest.raises(ValueError, match="regrowth to 0 first"):
         food.cap = None
     for cap in (0.0, -1.0, np.inf):
         with pytest.raises(ValueError, match="cap"):
             food.cap = cap
-    assert (food.diffuse, food.decay, food.regrow, food.cap) == (0.0, 0.0, 0.1, 2.0)
-    food.regrow = 0
+    assert (food.diffusion, food.decay, food.regrowth, food.cap) == (0.0, 0.0, 0.1, 2.0)
+    food.regrowth = 0
     food.cap = None
-    food.diffuse = 3  # an int is fine, and kept as a float
-    assert food.diffuse == 3.0 and isinstance(food.diffuse, float)
+    food.diffusion = 3  # an int is fine, and kept as a float
+    assert food.diffusion == 3.0 and isinstance(food.diffusion, float)
     food.edge = "closed"
     assert food.edge is agents.FieldEdge.CLOSED
     with pytest.raises(
@@ -107,7 +107,7 @@ def test_rates_cap_and_edge_are_checked_when_set():
 
 def test_diffusion_without_decay_conserves_the_total():
     rng = np.random.default_rng(0)
-    trail = agents.Field((64, 48), extent=(640.0, 480.0), diffuse=300.0)
+    trail = agents.Field((64, 48), extent=(640.0, 480.0), diffusion=300.0)
     trail.deposit(rng.uniform(0, 640, (500, 2)) * [1, 0.75], rng.uniform(0, 0.004, 500))
     trail.deposit(np.array([[2.0, 3.0], [639.0, 479.0]]), 0.5)  # spreads across the edges
     total = trail.values.sum()
@@ -121,7 +121,7 @@ def test_diffusion_without_decay_conserves_the_total():
 
 def test_diffusion_spreads_a_spot_by_the_square_root_of_time():
     # A spot spreads into a Gaussian of variance 2 * diffuse * t along each axis.
-    spot = agents.Field((200, 200), extent=(200.0, 200.0), diffuse=5.0)
+    spot = agents.Field((200, 200), extent=(200.0, 200.0), diffusion=5.0)
     spot.values[100, 100] = 1.0
     for _ in range(100):
         spot.step(0.1)
@@ -134,7 +134,7 @@ def test_diffusion_spreads_a_spot_by_the_square_root_of_time():
 
 
 def test_a_large_step_stays_stable_by_taking_substeps():
-    field = agents.Field((32, 32), extent=(32.0, 32.0), diffuse=50.0)
+    field = agents.Field((32, 32), extent=(32.0, 32.0), diffusion=50.0)
     field.values[::2, ::2] = 1.0  # a checkerboard-like pattern, the unstable mode
     field.step(1.0)  # rates of 100 per axis: hundreds of substeps
     assert np.isfinite(field.values).all() and field.values.min() >= 0.0
@@ -142,7 +142,7 @@ def test_a_large_step_stays_stable_by_taking_substeps():
 
 
 def test_decay_halves_the_field_after_its_half_life():
-    smell = agents.Field((16, 16), extent=(16.0, 16.0), diffuse=2.0, decay=0.5)
+    smell = agents.Field((16, 16), extent=(16.0, 16.0), diffusion=2.0, decay=0.5)
     smell.values[4:8, 4:8] = 1.0
     total = smell.values.sum()
     half_life = math.log(2) / smell.decay
@@ -158,7 +158,7 @@ def test_decay_halves_the_field_after_its_half_life():
 def test_decay_and_regrow_together_are_exact_for_any_step():
     rng = np.random.default_rng(8)
     start = rng.uniform(0, 2, (6, 6))
-    one, many = (agents.Field((6, 6), (6.0, 6.0), decay=0.3, regrow=0.2, cap=2.0) for _ in "ab")
+    one, many = (agents.Field((6, 6), (6.0, 6.0), decay=0.3, regrowth=0.2, cap=2.0) for _ in "ab")
     one.values[:] = start
     many.values[:] = start
     one.step(5.0)
@@ -171,7 +171,7 @@ def test_decay_and_regrow_together_are_exact_for_any_step():
 
 
 def test_regrow_moves_toward_the_cap_and_deposits_stop_at_it():
-    grass = agents.Field((4, 4), extent=(4.0, 4.0), regrow=0.2, cap=2.0)
+    grass = agents.Field((4, 4), extent=(4.0, 4.0), regrowth=0.2, cap=2.0)
     grass.values[:] = 0.5
     for _ in range(600):
         grass.step(1 / 60)  # ten seconds
@@ -208,7 +208,7 @@ def test_regrow_relaxes_each_cell_toward_its_own_cap_from_below_and_above():
     cap = rng.uniform(0, 2, (6, 6))
     cap[0] = 0.0  # a barren row
     start = rng.uniform(0, 3, (6, 6))  # some cells above their cap
-    one, many = (agents.Field((6, 6), (6.0, 6.0), decay=0.3, regrow=0.2, cap=cap) for _ in "ab")
+    one, many = (agents.Field((6, 6), (6.0, 6.0), decay=0.3, regrowth=0.2, cap=cap) for _ in "ab")
     one.values[:] = start
     many.values[:] = start
     one.step(5.0)
@@ -218,7 +218,7 @@ def test_regrow_relaxes_each_cell_toward_its_own_cap_from_below_and_above():
     settle = cap * 0.2 / 0.5
     np.testing.assert_allclose(one.values, settle + (start - settle) * math.exp(-0.5 * 5.0))
     # Food left on barren ground fades at the regrow rate, not at once.
-    grass = agents.Field((4, 4), (4.0, 4.0), regrow=0.5, cap=np.zeros((4, 4)))
+    grass = agents.Field((4, 4), (4.0, 4.0), regrowth=0.5, cap=np.zeros((4, 4)))
     grass.values[2, 2] = 1.0
     grass.step(1.0)
     assert grass.values[2, 2] == pytest.approx(math.exp(-0.5))
@@ -243,19 +243,19 @@ def test_a_cap_per_cell_is_checked_and_kept_as_a_read_only_copy():
         with pytest.raises(ValueError, match=match):
             food.cap = bad
     assert (food.cap == 2.0).all()
-    food.regrow = 0.1
+    food.regrowth = 0.1
     food.cap = np.zeros((4, 3))  # a cap per cell may be 0 everywhere; one number may not
     with pytest.raises(ValueError, match="above 0"):
         food.cap = 0.0
     with pytest.raises(ValueError, match="shape"):
-        agents.Field((4, 3), (4.0, 3.0), regrow=0.1, cap=np.ones((2, 2)))
+        agents.Field((4, 3), (4.0, 3.0), regrowth=0.1, cap=np.ones((2, 2)))
 
 
 @pytest.mark.parametrize("edge", ["wrap", "closed"])
 def test_a_scalar_cap_and_a_uniform_cap_per_cell_agree(edge):
     rng = np.random.default_rng(4)
     fields = [
-        agents.Field((16, 12), (160.0, 120.0), diffuse=200.0, regrow=0.3, cap=cap, edge=edge)
+        agents.Field((16, 12), (160.0, 120.0), diffusion=200.0, regrowth=0.3, cap=cap, edge=edge)
         for cap in (1.5, np.full((16, 12), 1.5))
     ]
     pos = rng.uniform(-20, 180, (200, 2))  # some outside the world: wrapped or clamped
@@ -271,7 +271,7 @@ def test_a_scalar_cap_and_a_uniform_cap_per_cell_agree(edge):
         np.testing.assert_array_equal(fields[0].values, fields[1].values)
     # With no regrowth, diffusion still conserves the total whatever the edge.
     total = fields[1].values.sum()
-    fields[1].regrow = 0.0
+    fields[1].regrowth = 0.0
     fields[1].step(0.5)
     assert fields[1].values.sum() == pytest.approx(total, rel=1e-12)
 
@@ -383,7 +383,7 @@ def test_agents_in_a_short_cell_share_what_it_holds():
 
 def test_closed_diffusion_conserves_the_total_and_nothing_crosses_an_edge():
     rng = np.random.default_rng(9)
-    closed = agents.Field((40, 30), extent=(400.0, 300.0), diffuse=300.0, edge="closed")
+    closed = agents.Field((40, 30), extent=(400.0, 300.0), diffusion=300.0, edge="closed")
     corners = np.array([[0.0, 0.0], [400.0, 300.0], [0.0, 300.0], [400.0, 0.0], [-5, 150]])
     closed.deposit(corners, 0.5)
     closed.deposit(rng.uniform(0, 1, (500, 2)) * [400, 300], rng.uniform(0, 0.004, 500))
@@ -394,7 +394,7 @@ def test_closed_diffusion_conserves_the_total_and_nothing_crosses_an_edge():
     assert closed.values.min() >= 0.0
 
     spot = {
-        e: agents.Field((40, 30), (400.0, 300.0), diffuse=300.0, edge=e) for e in agents.FieldEdge
+        e: agents.Field((40, 30), (400.0, 300.0), diffusion=300.0, edge=e) for e in agents.FieldEdge
     }
     for field in spot.values():
         field.values[0, 15] = 1.0
@@ -406,7 +406,7 @@ def test_closed_diffusion_conserves_the_total_and_nothing_crosses_an_edge():
 
 
 def test_closed_diffusion_evens_out_to_the_mean():
-    field = agents.Field((8, 8), extent=(8.0, 8.0), diffuse=2.0, edge=agents.FieldEdge.CLOSED)
+    field = agents.Field((8, 8), extent=(8.0, 8.0), diffusion=2.0, edge=agents.FieldEdge.CLOSED)
     field.values[0, 0] = 64.0
     for _ in range(200):
         field.step(0.5)

@@ -12,7 +12,7 @@ import zengl
 from kiln import _state
 from kiln.events import (
     MODIFIER_KEYS,
-    DragInfo,
+    DropInfo,
     Key,
     KeyEvent,
     MouseButton,
@@ -294,7 +294,7 @@ class GlfwWindow:
         self.modifiers = event.modifiers
         if self.gui_layer.key(event, pressed):
             return
-        if pressed and code == Key.ESC and self.escape_quits:
+        if pressed and code == Key.ESCAPE and self.escape_quits:
             glfw.set_window_should_close(self._handle, True)
         if self.app is not None:
             if pressed:
@@ -362,7 +362,7 @@ class GlfwWindow:
 
     def _on_drop(self, handle, paths: list[str]) -> None:
         if self.app is not None:
-            self.app.drag_event(DragInfo(list(paths), (self.mouse_x, self.mouse_y)))
+            self.app.files_dropped(DropInfo(list(paths), (self.mouse_x, self.mouse_y)))
 
     def _on_window_size(self, handle, width: int, height: int) -> None:
         self._resized = True

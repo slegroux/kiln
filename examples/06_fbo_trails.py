@@ -79,7 +79,7 @@ class FboTrailsExample(kiln.App):
         # 1 - Fade: a see-through black rectangle the size of the Fbo.
         kiln.fill()
         kiln.set_color(0, 0, 0, self.fade)
-        kiln.draw_rectangle(0, 0, SIDE, SIDE)
+        kiln.rect(0, 0, SIDE, SIDE)
 
         # 2 - Draw: a cube turning about an axis, in a colour that drifts with time.
         kiln.set_color(kiln.Color.from_hsb((t * 40) % 255, 150, 255))
@@ -88,13 +88,13 @@ class FboTrailsExample(kiln.App):
         xy = p[:, :2] * scale[:, None] + SIDE / 2
         a, b = np.array(EDGES).T
         kiln.set_line_width(2)
-        kiln.draw_lines(xy[a], xy[b])
+        kiln.lines(xy[a], xy[b])
 
         # A circle at the mouse; the left Fbo is at x = GAP, the right one beside it.
-        kiln.draw_circle(kiln.get_mouse_x() % (SIDE + GAP), kiln.get_mouse_y() - TOP, 8)
+        kiln.circle(kiln.get_mouse_x() % (SIDE + GAP), kiln.get_mouse_y() - TOP, 8)
 
         # A bar sweeps along the bottom, wrapping at the edge.
-        kiln.draw_rectangle((t * 125) % SIDE, SIDE - 30, 3, 30)
+        kiln.rect((t * 125) % SIDE, SIDE - 30, 3, 30)
 
     def draw(self):
         kiln.background(0)

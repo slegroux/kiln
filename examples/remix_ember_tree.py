@@ -221,12 +221,12 @@ class Remix(kiln.App):
             if width(k) >= 2.5:
                 xy, r, f = self.wood(k)
                 g = (1 - f) ** 1.3
-                kiln.draw_circles(xy, r, BARK * g[:, None] + CHAR * (1 - g[:, None]))
+                kiln.circles(xy, r, BARK * g[:, None] + CHAR * (1 - g[:, None]))
             else:
                 f = k / DEPTH
                 g = (1 - f) ** 1.3
                 kiln.set_line_width(max(0.7, width(k)))
-                kiln.draw_lines(start, end, (*(BARK * g + CHAR * (1 - g)), 255))
+                kiln.lines(start, end, (*(BARK * g + CHAR * (1 - g)), 255))
         # The cracks in the char still glow.
         kiln.enable_blend_mode(BlendMode.ADD)
         for k, c in enumerate(self.cracks):
@@ -241,7 +241,7 @@ class Remix(kiln.App):
             half = way * (c["len"] * r)[..., None]
             glow = np.clip(kiln.noise(c["seed"], self.t * 0.5) * 1.8 - 0.7, 0, 1).ravel()
             kiln.set_line_width(max(0.7, width(k) * 0.045))
-            kiln.draw_lines(
+            kiln.lines(
                 (centre - half).reshape(-1, 2),
                 (centre + half).reshape(-1, 2),
                 with_alpha(ramp(0.2 + 0.55 * glow), 255 * glow**0.7),
@@ -255,21 +255,21 @@ class Remix(kiln.App):
         crust = np.clip(1.4 - 2.2 * self.coal_depth, 0, 1)[:, None] * 0.75  # ash on top
         rgb = rgb * (1 - crust) + np.array((38, 32, 30)) * crust
         kiln.enable_alpha_blending()
-        kiln.draw_circles(self.coals, self.coal_r, with_alpha(rgb, 255))
+        kiln.circles(self.coals, self.coal_r, with_alpha(rgb, 255))
         kiln.enable_blend_mode(BlendMode.ADD)
         hot = t > 0.45
-        kiln.draw_circles(self.coals[hot], self.coal_r[hot] * 3, with_alpha(rgb[hot], 10))
+        kiln.circles(self.coals[hot], self.coal_r[hot] * 3, with_alpha(rgb[hot], 10))
 
     def draw_embers(self):
         tips = self.levels[-1][1]
         h = self.tip_heat
         hot = h > 0.3  # only embers with some heat in them throw a halo
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.draw_circles(
+        kiln.circles(
             tips[hot], 2 + 7 * h[hot] ** 2, with_alpha(ramp(h[hot] * 0.7), 4 + 14 * h[hot] ** 3)
         )
         kiln.enable_alpha_blending()
-        kiln.draw_circles(tips, 0.8 + 1.4 * h, with_alpha(ramp(h * 0.95), 255))
+        kiln.circles(tips, 0.8 + 1.4 * h, with_alpha(ramp(h * 0.95), 255))
 
     def draw(self):
         kiln.set_color(255)
@@ -279,12 +279,12 @@ class Remix(kiln.App):
         with self.canvas:
             kiln.enable_alpha_blending()
             kiln.set_color(0, 0, 0, SPARK_FADE)
-            kiln.draw_rectangle(0, 0, W, H)
+            kiln.rect(0, 0, W, H)
             if live.any():
                 kiln.enable_blend_mode(BlendMode.ADD)
                 kiln.set_line_width(1.6)
                 p, v, temp = self.pos[live], self.vel[live], self.temp[live]
-                kiln.draw_lines(p, p - v * 0.022, with_alpha(ramp(temp), 255 * np.sqrt(temp)))
+                kiln.lines(p, p - v * 0.022, with_alpha(ramp(temp), 255 * np.sqrt(temp)))
 
         self.draw_tree()
         self.draw_coals()

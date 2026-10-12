@@ -53,7 +53,7 @@ def test_builders_and_numpy_setters_agree():
         tex_coords=[(0, 0), (1, 0)],
         indices=[0, 1, 2, 0, 2, 3],
     )
-    assert a.get_num_vertices() == b.get_num_vertices() == 4
+    assert a.vertex_count == b.vertex_count == 4
     assert a.has_colors() and a.has_tex_coords() and a.has_indices()
     np.testing.assert_array_equal(a.get_vertices(), b.get_vertices())
     np.testing.assert_array_equal(a.get_colors(), b.get_colors())
@@ -66,9 +66,9 @@ def test_builders_and_numpy_setters_agree():
     ]
     assert a.get_vertices().shape == (4, 3)
     a.add_vertices([(1, 2, 3)])
-    assert a.get_num_vertices() == 5 and a.get_vertices()[4].tolist() == [1, 2, 3]
+    assert a.vertex_count == 5 and a.get_vertices()[4].tolist() == [1, 2, 3]
     a.clear()
-    assert a.get_num_vertices() == 0 and not a.has_colors() and not a.has_indices()
+    assert a.vertex_count == 0 and not a.has_colors() and not a.has_indices()
 
 
 def test_primitive_mode_has_of_values():
@@ -115,7 +115,7 @@ def test_an_indexed_quad_equals_draw_rectangle():
 
     def rect(app):
         kiln.set_color(200, 100, 50)
-        kiln.draw_rectangle(10, 10, 40, 30)
+        kiln.rect(10, 10, 40, 30)
 
     a = render(mesh).astype(int)
     b = render(rect).astype(int)
@@ -178,13 +178,13 @@ def test_mesh_follows_the_transform():
 def test_mesh_draw_order_with_circles_is_preserved():
     def draw(app):
         kiln.set_color(255, 0, 0)
-        kiln.draw_circle(32, 32, 20)
+        kiln.circle(32, 32, 20)
         kiln.set_color(0, 0, 255)
         kiln.Mesh(
             vertices=[(0, 20), (64, 20), (64, 44), (0, 44)], indices=[0, 1, 2, 0, 2, 3]
         ).draw()
         kiln.set_color(0, 255, 0)
-        kiln.draw_circle(32, 32, 6)
+        kiln.circle(32, 32, 6)
         r = _state.renderer
         draw.batches = [seg[0] for seg in r.segments]
 
@@ -210,7 +210,7 @@ def checker():
 
 def make_texture(app):
     app.texture = kiln.Texture()
-    app.texture.load_data(checker())
+    app.texture.upload(checker())
 
 
 def textured_quad():
@@ -251,7 +251,7 @@ def test_with_texture_and_with_image_bind_and_unbind(tmp_path):
             textured_quad().draw()
         assert _state.renderer.bound_texture is None
         with app.image:
-            assert _state.renderer.bound_texture is app.image.get_texture()
+            assert _state.renderer.bound_texture is app.image.texture
         assert _state.renderer.bound_texture is None
 
     def setup(app):
@@ -270,7 +270,7 @@ def test_texture_uv_is_normalised_whatever_the_pool_image_size():
 
     def setup(app):
         app.texture = kiln.Texture()
-        app.texture.load_data(pixels)
+        app.texture.upload(pixels)
 
     def draw(app):
         app.texture.bind()
@@ -292,7 +292,7 @@ def test_textured_mesh_matches_image_draw_at_one_to_one(tmp_path):
 
     def setup(app):
         app.texture = kiln.Texture()
-        app.texture.load_data(pixels)
+        app.texture.upload(pixels)
 
     def mesh(app):
         app.texture.bind()
@@ -329,7 +329,7 @@ def quadrant_texture(app, wrap=None, mipmaps=False):
     if mipmaps:
         app.texture.enable_mipmaps()
         app.texture.set_texture_min_mag_filter("nearest")
-    app.texture.load_data(quadrants())
+    app.texture.upload(quadrants())
 
 
 def uv_quad(x0, x1, u_max, y0=0, y1=64):
@@ -386,10 +386,10 @@ def test_a_pooled_texture_on_a_mesh_does_not_bleed_past_its_edge():
     def setup(app):
         # Leave green in a pooled slot, then reuse it for a smaller red texture.
         big = kiln.Texture()
-        big.load_data(np.tile(np.array([0, 255, 0, 255], np.uint8), (16, 16, 1)))
+        big.upload(np.tile(np.array([0, 255, 0, 255], np.uint8), (16, 16, 1)))
         big.release()
         app.texture = kiln.Texture()
-        app.texture.load_data(np.tile(np.array([255, 0, 0, 255], np.uint8), (5, 5, 1)))
+        app.texture.upload(np.tile(np.array([255, 0, 0, 255], np.uint8), (5, 5, 1)))
 
     def draw(app):
         with app.texture:
@@ -445,13 +445,13 @@ def test_nested_with_restores_the_outer_binding():
         with app.image:
             with app.texture:
                 assert _state.renderer.bound_texture is app.texture
-            assert _state.renderer.bound_texture is app.image.get_texture()
+            assert _state.renderer.bound_texture is app.image.texture
         assert _state.renderer.bound_texture is None
 
     def setup(app):
         make_texture(app)
         app.other = kiln.Texture()
-        app.other.load_data(checker())
+        app.other.upload(checker())
         app.image = kiln.Image.from_pixels(checker())
 
     render(draw, setup)
@@ -560,7 +560,7 @@ def test_pipeline_builds_stay_flat_over_300_frames():
         app.texture.bind()
         textured_quad().draw()
         app.texture.unbind()
-        kiln.draw_circle(10, 10, 5)
+        kiln.circle(10, 10, 5)
         r = _state.renderer
         if kiln.get_frame_num() in (2, 299):
             counts.append((len(r.pipelines), r.pipelines.builds, len(r.ctx.gc())))

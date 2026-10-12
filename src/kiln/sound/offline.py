@@ -27,7 +27,7 @@ def render(seconds: float) -> np.ndarray:
 
     Returns:
         A ``(frames, channels)`` float32 array, with the stream's sample rate
-        and output channels (48000 Hz and 2 unless ``SoundStream.setup`` chose
+        and output channels (48000 Hz and 2 unless ``SoundStream.open`` chose
         others).
 
     Raises:

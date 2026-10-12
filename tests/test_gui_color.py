@@ -36,7 +36,7 @@ class Picker(kiln.App):
     def draw(self):
         kiln.background(*BG)
         kiln.set_color(self.color)
-        kiln.draw_rectangle(300, 100, 60, 60)
+        kiln.rect(300, 100, 60, 60)
 
 
 def run(app, events, frames=None, **kwargs):
@@ -299,7 +299,7 @@ class Counting(Picker):
 
 
 def esc(frame):
-    return [(frame, KeyPress(Key.ESC)), (frame + 1, KeyRelease(Key.ESC))]
+    return [(frame, KeyPress(Key.ESCAPE)), (frame + 1, KeyRelease(Key.ESCAPE))]
 
 
 def test_esc_closes_an_open_picker_and_does_not_quit():

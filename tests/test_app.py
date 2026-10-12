@@ -8,9 +8,9 @@ import pytest
 
 import kiln
 from kiln import _state
-from kiln import window as kiln_window
+from kiln import _window as kiln_window
+from kiln._window import GlfwWindow
 from kiln.testing import render_frames
-from kiln.window import GlfwWindow
 
 pytestmark = pytest.mark.gpu
 

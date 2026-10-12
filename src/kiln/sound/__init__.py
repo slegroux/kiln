@@ -2,7 +2,7 @@
 
 Needs the optional "sound" extra (``pip install "kiln-gl[sound]"``). Importing
 this package loads neither Numba nor PortAudio; the first instrument, the first
-``SoundStream.setup`` or the first ``offline.render`` does.
+``SoundStream.open`` or the first ``offline.render`` does.
 """
 
 from kiln.sound import offline

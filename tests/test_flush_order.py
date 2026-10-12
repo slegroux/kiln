@@ -48,19 +48,19 @@ class FlushSketch(kiln.App):
     def flush_cause(self, fbo):
         vbo = self.vbo
         if self.cause == "partial":
-            vbo.update_vertex_data([(16.5, 0.5)], offset=0)
+            vbo.write_vertices([(16.5, 0.5)], offset=0)
         elif self.cause == "resize":
-            vbo.set_vertex_data([(i + 0.5, 0.5) for i in range(24)])
+            vbo.upload_vertices([(i + 0.5, 0.5) for i in range(24)])
         elif self.cause == "read":
             if fbo is None:
                 image = kiln.Image()
                 image.grab_screen(0, 0, 64, 64)
                 self.reads.append(image.get_pixels()[..., :3].copy())
             else:
-                self.reads.append(fbo.read_to_pixels()[..., :3].copy())
+                self.reads.append(fbo.read()[..., :3].copy())
         elif self.cause == "generations":
             for _ in range(renderer_module._MAX_GENERATIONS):
-                vbo.set_vertex_data(POINTS)
+                vbo.upload_vertices(POINTS)
                 kiln.push_matrix()
                 kiln.translate(0, ROW_VBO_BEFORE)
                 vbo.draw()
@@ -68,7 +68,7 @@ class FlushSketch(kiln.App):
 
     def pass_draws(self, fbo):
         kiln.set_color(255)
-        kiln.draw_rectangle(0, ROW_BEFORE_CLEAR, 64, 2)
+        kiln.rect(0, ROW_BEFORE_CLEAR, 64, 2)
         self.apply_clear(fbo)
         kiln.set_color(255)
         kiln.push_matrix()
@@ -82,7 +82,7 @@ class FlushSketch(kiln.App):
         kiln.translate(0, ROW_VBO_AFTER)
         self.vbo.draw()
         kiln.pop_matrix()
-        kiln.draw_rectangle(0, ROW_AFTER, 64, 2)
+        kiln.rect(0, ROW_AFTER, 64, 2)
 
     def draw(self):
         # Each frame starts from the same data, in a buffer of the small size class.
@@ -90,7 +90,7 @@ class FlushSketch(kiln.App):
             self.vbo.release()
             self.vbo = kiln.Vbo(vertices=POINTS, mode=kiln.PrimitiveMode.POINTS)
         else:
-            self.vbo.set_vertex_data(POINTS)
+            self.vbo.upload_vertices(POINTS)
         kiln.set_color(255)
         if self.target == "window":
             self.pass_draws(None)
@@ -103,15 +103,15 @@ class FlushSketch(kiln.App):
             outer, inner = self.outer, self.inner
             with outer:
                 kiln.set_color(255)
-                kiln.draw_rectangle(0, ROW_BEFORE_CLEAR, 64, 2)
+                kiln.rect(0, ROW_BEFORE_CLEAR, 64, 2)
                 self.apply_clear(outer)
                 kiln.set_color(255)
-                kiln.draw_rectangle(0, ROW_OUTER_AFTER_CLEAR, 32, 2)
+                kiln.rect(0, ROW_OUTER_AFTER_CLEAR, 32, 2)
                 with inner:
                     self.pass_draws(inner)
                 kiln.set_color(255)
                 inner.draw(32, 0)
-                kiln.draw_rectangle(0, ROW_OUTER_AFTER_INNER, 32, 2)
+                kiln.rect(0, ROW_OUTER_AFTER_INNER, 32, 2)
             kiln.set_color(255)
             outer.draw(0, 0)
 

@@ -136,7 +136,7 @@ class DrumsExample(kiln.App):
         self.draw_sun()
         for x, y, _, _, life, hue in self.sparks:
             kiln.set_color(kiln.Color.from_hsb(hue, 120, 255, int(230 * life)))
-            kiln.draw_circle(x, y, 1.5 + 2.0 * life)
+            kiln.circle(x, y, 1.5 + 2.0 * life)
         kiln.enable_blend_mode(kiln.BlendMode.ALPHA)
         self.draw_grid()
         stopped = "" if self.seq.playing else "   (stopped)"
@@ -159,18 +159,18 @@ class DrumsExample(kiln.App):
         for age, strength in self.waves:
             alpha = int(110 * strength * (1 - age / WAVE_S))
             kiln.set_color(kiln.Color.from_hsb(HUES[7], 110, 255, alpha))
-            kiln.draw_circle(SUN_X, SUN_Y, 80 + 110 * age / WAVE_S)
+            kiln.circle(SUN_X, SUN_Y, 80 + 110 * age / WAVE_S)
         # The kick's halo: rings that open with each beat.
         for k in range(5):
             alpha = int((0.12 + 0.5 * pump) * 255 * (1 - k / 5))
             kiln.set_color(kiln.Color.from_hsb(10 + 6 * k, 200, 255, alpha))
-            kiln.draw_circle(SUN_X, SUN_Y, 62 + 22 * pump + k * (9 + 16 * pump))
+            kiln.circle(SUN_X, SUN_Y, 62 + 22 * pump + k * (9 + 16 * pump))
         kiln.fill()
         # The sun: soft layers, brightest at the core.
         for k in range(6):
             radius = (58 + 26 * pump) * (1 - k / 7)
             kiln.set_color(kiln.Color.from_hsb(14 + 5 * k, 220 - 25 * k, 255, 40 + 20 * k))
-            kiln.draw_circle(SUN_X, SUN_Y, radius)
+            kiln.circle(SUN_X, SUN_Y, radius)
 
     def draw_spectrum(self) -> None:
         # A quiet horizon behind everything: short, faint bars along the bottom edge.

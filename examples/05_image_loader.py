@@ -94,13 +94,13 @@ class ImageLoaderExample(kiln.App):
         kiln.push_matrix()
         kiln.translate(HALFTONE_X, JAR_Y)
         colours = self.cell_colours if self.coloured else INK
-        kiln.draw_circles(self.centres, self.radii, colours)
+        kiln.circles(self.centres, self.radii, colours)
         kiln.pop_matrix()
 
         # Transparency: the jar fades in and out over a striped card.
         kiln.set_color(*INK)
         for i in range(8):
-            kiln.draw_rectangle(850, 450 + i * 28, 150, 14)
+            kiln.rect(850, 450 + i * 28, 150, 14)
         kiln.set_color(255, 255, 255, 127 + 127 * math.sin(t * 1.3))
         self.jar.draw(850, 450, 150, 215)
 
@@ -115,8 +115,8 @@ class ImageLoaderExample(kiln.App):
         kiln.no_fill()
         kiln.set_line_width(2)
         kiln.set_color(200, 50, 50)
-        kiln.draw_rectangle(850, 262, LOUPE, LOUPE)
-        kiln.draw_rectangle(JAR_X + sx - LOOP / 2, JAR_Y + sy - LOOP / 2, LOOP, LOOP)
+        kiln.rect(850, 262, LOUPE, LOUPE)
+        kiln.rect(JAR_X + sx - LOOP / 2, JAR_Y + sy - LOOP / 2, LOOP, LOOP)
         kiln.fill()
         kiln.set_line_width(1)
 

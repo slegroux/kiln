@@ -219,11 +219,11 @@ class Remix(kiln.App):
         with self.canvas:
             kiln.enable_alpha_blending()
             kiln.set_color(0, 0, 0, FADE)
-            kiln.draw_rectangle(0, 0, W * SS, H * SS)
+            kiln.rect(0, 0, W * SS, H * SS)
             kiln.enable_blend_mode(BlendMode.ADD)
             kiln.scale(SS)
             kiln.set_line_width(1.1)
-            kiln.draw_lines(xy[:-1], xy[1:], colours)
+            kiln.lines(xy[:-1], xy[1:], colours)
 
     def draw(self):
         if not self.paused:
@@ -238,7 +238,7 @@ class Remix(kiln.App):
             x, y = self.head
             for r, a in ((26, 10), (12, 28), (5, 90), (2.2, 255)):
                 kiln.set_color(*heat(0.75 + 0.25 * (r < 6))[0], a)
-                kiln.draw_circle(x, y, r)
+                kiln.circle(x, y, r)
             kiln.enable_alpha_blending()
         if self.caption:
             frac = Fraction(f.target).limit_denominator(6)

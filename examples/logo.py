@@ -42,7 +42,7 @@ def glow(x, y, r, color, strength):
     kiln.enable_blend_mode(kiln.BlendMode.ADD)
     for i in range(steps, 0, -1):
         kiln.set_color(*color, int(26 * strength))
-        kiln.draw_circle(x, y, r * (0.35 + 0.65 * i / steps))
+        kiln.circle(x, y, r * (0.35 + 0.65 * i / steps))
     kiln.enable_alpha_blending()
 
 
@@ -60,7 +60,7 @@ class LogoExample(kiln.App):
         vault(100, 174, 86, 96, BG)  # the mouth
         glow(100, 144, 44, GOLD, 0.8 + 0.5 * flicker)
         kiln.set_color(*GOLD)
-        kiln.draw_circle(100, 144, 12.5 + 1.5 * flicker)  # the ember
+        kiln.circle(100, 144, 12.5 + 1.5 * flicker)  # the ember
         kiln.set_color(*CREAM)
         kiln.draw_rect_rounded(5, 174, 190, 12, 6)  # the hearth
         kiln.pop_matrix()

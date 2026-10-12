@@ -322,7 +322,7 @@ class Parameter:
     Parameter are fine values.
 
     A number Parameter reads like the number it holds, so
-    ``kiln.draw_circle(x, y, radius)`` works without ``.value``. Arithmetic with
+    ``kiln.circle(x, y, radius)`` works without ``.value``. Arithmetic with
     numbers (on either side), unary ``-``/``+``/``abs``, ``round``, comparisons,
     ``float()``, ``int()`` and ``bool()`` all use the current value and give a
     plain number (or bool), never a Parameter. An int Parameter also works as an

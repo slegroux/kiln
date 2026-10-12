@@ -106,7 +106,7 @@ class _CircleApp(kiln.App):
     def draw(self):
         kiln.background(self.bg)
         kiln.set_color(self.fg)
-        kiln.draw_circle(32, 32, 20)
+        kiln.circle(32, 32, 20)
 
 
 def test_color_object_reaches_the_screen():
@@ -120,7 +120,7 @@ def test_hex_color_reaches_the_screen():
         def draw(self):
             kiln.background(0)
             kiln.set_hex_color(0x40A0E0)
-            kiln.draw_circle(32, 32, 20)
+            kiln.circle(32, 32, 20)
 
     pixels = render_frames(HexApp(), size=(64, 64))
     assert tuple(pixels[32, 32]) == (0x40, 0xA0, 0xE0, 255)

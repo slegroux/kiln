@@ -33,7 +33,7 @@ class Panel(kiln.App):
         kiln.background(10, 10, 20)
         kiln.set_color(255, 160, 60)
         for i in range(30):
-            kiln.draw_circle(40 + i * 8, 600, 6)
+            kiln.circle(40 + i * 8, 600, 6)
         if self.gui is not None:
             self.counts.append(len(_state.renderer.ctx.gc()))
 

@@ -91,13 +91,13 @@ def test_a_nan_reads_as_the_minimum(pinned_clock):
 
 def test_the_graph_line_is_one_bulk_call_however_long_the_history(pinned_clock, monkeypatch):
     calls = []
-    original = widgets.draw_lines
+    original = widgets.lines
 
     def counting(p1, p2, color=None):
         calls.append(len(p1))
         original(p1, p2, color)
 
-    monkeypatch.setattr(widgets, "draw_lines", counting)
+    monkeypatch.setattr(widgets, "lines", counting)
     app = Monitors()
     app.signal = [i % 7 / 7 for i in range(400)]
     run(app, frames=300)

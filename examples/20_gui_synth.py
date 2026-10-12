@@ -173,7 +173,7 @@ class GuiSynthExample(kiln.App):
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         for scale, alpha in ((1.0, 14), (0.7, 22), (0.4, 34)):
             kiln.set_color(EMBER[0], EMBER[1], EMBER[2], alpha)
-            kiln.draw_circle(SCOPE_X + (WIDTH - SCOPE_X) / 2, 300, (120 + 200 * loud) * scale)
+            kiln.circle(SCOPE_X + (WIDTH - SCOPE_X) / 2, 300, (120 + 200 * loud) * scale)
         kiln.enable_alpha_blending()
 
     def draw_bars(self):
@@ -183,13 +183,13 @@ class GuiSynthExample(kiln.App):
         x = left + np.arange(N_BANDS) * slot + slot * 0.12
         heights = np.maximum(tall * self.bands**1.1, 2.0)
         size = np.column_stack([np.full(N_BANDS, slot * 0.76), heights])
-        kiln.draw_rectangles(
+        kiln.rects(
             np.column_stack([x, base - heights]),
             size,
             np.column_stack([self.colors, 110 + 145 * self.bands]),
         )
         caps = base - tall * self.peaks**1.1 - 5
-        kiln.draw_rectangles(
+        kiln.rects(
             np.column_stack([x, caps]),
             np.column_stack([np.full(N_BANDS, slot * 0.76), np.full(N_BANDS, 3.0)]),
             (255, 255, 255, 170),
@@ -202,7 +202,7 @@ class GuiSynthExample(kiln.App):
         points = np.column_stack([xs, ys])
         kiln.set_line_width(2.5)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        kiln.draw_lines(points[:-1], points[1:], (120, 230, 255, 230))
+        kiln.lines(points[:-1], points[1:], (120, 230, 255, 230))
         kiln.enable_alpha_blending()
 
     def draw_keys(self):

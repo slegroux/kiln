@@ -13,7 +13,7 @@ import pytest
 os.environ.setdefault("KILN_BACKGROUND", "1")
 
 # Instruments never open the audio device in tests: they render offline
-# (kiln.sound.offline.render). Device tests open it explicitly with SoundStream.setup.
+# (kiln.sound.offline.render). Device tests open it explicitly with SoundStream.open.
 os.environ.setdefault("KILN_AUDIO", "offline")
 
 

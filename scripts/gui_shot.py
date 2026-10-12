@@ -47,9 +47,9 @@ class Sketch(kiln.App):
         kiln.set_color(255, 122, 69, 150)
         for k in range(3):
             a = t + k * 2.1
-            kiln.draw_circle(150 + 110 * math.cos(a), 110 + 60 * math.sin(a * 1.3), 7)
+            kiln.circle(150 + 110 * math.cos(a), 110 + 60 * math.sin(a * 1.3), 7)
         kiln.set_color(120, 200, 255, 120)
-        kiln.draw_circle(150 + 100 * math.cos(-t), 140 + 20 * math.sin(t), 5)
+        kiln.circle(150 + 100 * math.cos(-t), 140 + 20 * math.sin(t), 5)
 
 
 class Widgets(Sketch):

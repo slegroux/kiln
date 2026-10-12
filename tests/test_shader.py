@@ -1,6 +1,7 @@
 """Shader materials: shade() on every kind of drawing, uniforms, textures, errors, caching."""
 
 import gc
+import math
 import warnings
 
 import numpy as np
@@ -68,7 +69,7 @@ def with_shader(source, fn):
 
 def test_a_gradient_material_on_a_circle_keeps_its_anti_aliased_edge():
     def circle(app):
-        kiln.draw_circle(32.3, 31.7, 20)
+        kiln.circle(32.3, 31.7, 20)
 
     plain, _ = render(circle)
     shaded, _ = render(*with_shader(GRADIENT, circle))
@@ -92,9 +93,9 @@ def test_material_uv_spans_each_shape_kind_top_left_to_bottom_right():
     uv = "vec4 shade(Material m) { return vec4(m.uv, 0.0, 1.0); }"
 
     def shapes(app):
-        kiln.draw_rectangle(4, 4, 40, 20)
+        kiln.rect(4, 4, 40, 20)
         kiln.draw_ellipse(80, 14, 40, 20)
-        kiln.draw_triangle(4, 40, 44, 40, 4, 60)
+        kiln.triangle(4, 40, 44, 40, 4, 60)
 
     pixels, _ = render(*with_shader(uv, shapes), size=(128, 64))
     # Rectangle 4..44 x 4..24: pixel (x, y) has uv ((x + .5 - 4) / 40, (y + .5 - 4) / 20).
@@ -116,7 +117,7 @@ def test_materials_apply_to_custom_shapes_text_and_images():
     def setup(app):
         app.shader = kiln.Shader(orange)
         app.texture = kiln.Texture()
-        app.texture.load_data(texture_pixels)
+        app.texture.upload(texture_pixels)
 
     def draw(app):
         with app.shader:
@@ -155,7 +156,7 @@ def test_an_image_material_sees_the_tinted_texel_and_uv_over_its_pixels():
     def setup(app):
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
-        app.texture.load_data(pixels4)
+        app.texture.upload(pixels4)
 
     def draw(app):
         kiln.set_color(255, 255, 255)
@@ -189,7 +190,7 @@ def test_material_position_resolution_time_and_mouse():
         with app.shader:
             for which, x in enumerate((0, 20, 40, 60)):
                 app.shader["which"] = which
-                kiln.draw_rectangle(x, 0, 16, 48)
+                kiln.rect(x, 0, 16, 48)
 
     def setup(app):
         kiln.set_frame_rate(30)
@@ -213,7 +214,7 @@ def test_disabled_blending_writes_the_material_colour_with_crisp_edges():
     def draw(app):
         kiln.disable_blend_mode()
         with app.shader:
-            kiln.draw_circle(32.3, 31.7, 20)
+            kiln.circle(32.3, 31.7, 20)
 
     pixels, _ = render(draw, lambda app: setattr(app, "shader", kiln.Shader(material)))
     values = {tuple(p) for p in pixels.reshape(-1, 4)}
@@ -288,7 +289,7 @@ def test_uniforms_of_every_type_and_arity_reach_the_gpu():
             for which, (name, values, _) in enumerate(UNIFORMS):
                 app.shader.set_uniform(name, *values)
                 app.shader["which"] = which
-                kiln.draw_rectangle(which * 8, 0, 8, 8)
+                kiln.rect(which * 8, 0, 8, 8)
 
     pixels, app = render(
         draw, lambda app: setattr(app, "shader", kiln.Shader(PROBE)), size=(112, 8)
@@ -304,7 +305,7 @@ def test_flat_matrix_values_are_glsl_column_order_and_reads_give_them_back():
         with app.shader:
             app.shader["which"] = 11
             app.shader.set_uniform("m3", *np.ravel(M3.T))  # columns, as GLSL lists them
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
             app.values = (app.shader["m3"], app.shader["v2"], app.shader["b1"], app.shader["which"])
 
     def setup(app):
@@ -360,11 +361,11 @@ def test_changing_a_uniform_between_two_draws_gives_each_draw_its_value():
     def draw(app):
         with app.shader:
             app.shader["c"] = (1.0, 0.0, 0.0)
-            kiln.draw_rectangle(0, 0, 16, 16)
+            kiln.rect(0, 0, 16, 16)
             app.shader["c"] = (0.0, 1.0, 0.0)
-            kiln.draw_rectangle(16, 0, 16, 16)
+            kiln.rect(16, 0, 16, 16)
             app.shader["c"] = (0.0, 1.0, 0.0)  # unchanged: no new draw
-            kiln.draw_rectangle(32, 0, 16, 16)
+            kiln.rect(32, 0, 16, 16)
 
     pixels, app = render(
         draw, lambda app: setattr(app, "shader", kiln.Shader(material)), size=(48, 16)
@@ -382,7 +383,7 @@ def test_uniforms_set_outside_begin_and_kept_across_frames():
         if kiln.get_frame_num() == 0:
             app.shader["k"] = 0.5
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
 
     pixels, _ = render(draw, lambda app: setattr(app, "shader", kiln.Shader(material)), frames=3)
     assert pixels[4, 4, 0] == 128
@@ -408,15 +409,15 @@ def test_a_material_texture_samples_its_own_pixels_in_uv_order(tmp_path):
     def setup(app):
         app.shader = kiln.Shader(SAMPLE)
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD)
+        app.texture.upload(QUAD)
         app.image = kiln.Image(path)
 
     def draw(app):
         with app.shader:
             app.shader.set_uniform_texture("photo", app.texture, 1)
-            kiln.draw_rectangle(0, 0, 64, 64)
-            app.shader["photo"] = app.image  # an Image (anything with get_texture)
-            kiln.draw_circle(96, 32, 32)
+            kiln.rect(0, 0, 64, 64)
+            app.shader["photo"] = app.image  # an Image (anything with texture)
+            kiln.circle(96, 32, 32)
 
     pixels, app = render(draw, setup, size=(128, 64))
     # Each quarter's corner is that texel, clamped at the edges as clamp_to_edge.
@@ -444,14 +445,14 @@ def test_material_textures_on_text_meshes_and_images_and_two_samplers():
     def setup(app):
         app.shader = kiln.Shader(material)
         app.ta, app.tb = kiln.Texture(), kiln.Texture()
-        app.ta.load_data(QUAD)
-        app.tb.load_data(QUAD)
+        app.ta.upload(QUAD)
+        app.tb.upload(QUAD)
         app.shader["a"] = app.ta
         app.shader["b"] = app.tb
 
     def draw(app):
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
             app.ta.draw(8, 0, 8, 8)
             kiln.begin_shape()
             kiln.vertices([(16, 0), (24, 0), (24, 8), (16, 8)])
@@ -488,14 +489,14 @@ def test_reloading_a_bound_texture_keeps_earlier_draws():
     def setup(app):
         app.shader = kiln.Shader(SAMPLE)
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD[:1, :1])  # red
+        app.texture.upload(QUAD[:1, :1])  # red
         app.shader["photo"] = app.texture
 
     def draw(app):
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
-            app.texture.load_data(np.full((3, 3, 4), (0, 0, 255, 255), np.uint8))  # blue
-            kiln.draw_rectangle(8, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
+            app.texture.upload(np.full((3, 3, 4), (0, 0, 255, 255), np.uint8))  # blue
+            kiln.rect(8, 0, 8, 8)
 
     pixels, _ = render(draw, setup, size=(16, 8))
     assert np.array_equal(pixels[4, 4, :3], [255, 0, 0])
@@ -558,7 +559,7 @@ def test_load_material_file_names_the_file_and_version_lines_are_ignored(tmp_pat
 
     def draw(app):
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
 
     pixels, app = render(draw, setup, size=(8, 8))
     assert np.array_equal(pixels[4, 4, :3], [0, 255, 0])
@@ -568,14 +569,14 @@ def test_load_material_file_names_the_file_and_version_lines_are_ignored(tmp_pat
 def test_a_material_loaded_before_the_app_compiles_at_first_begin():
     shader = kiln.Shader(GRADIENT)  # no window yet: nothing compiled
     broken = kiln.Shader("vec4 shade(Material m) { return nope; }")
-    assert shader.is_loaded() and broken.is_loaded()
+    assert shader.loaded and broken.loaded
 
     def draw(app):
         with shader:
-            kiln.draw_circle(32, 32, 20)
+            kiln.circle(32, 32, 20)
         with pytest.raises(kiln.ShaderError):
             broken.begin()
-        app.unloaded = not broken.is_loaded()
+        app.unloaded = not broken.loaded
 
     pixels, app = render(draw)
     assert pixels[32, 20, 0] > 150 and app.unloaded
@@ -613,7 +614,7 @@ def test_a_frame_left_inside_begin_warns_and_ends_the_shader():
     def draw(app):
         if kiln.get_frame_num() == 0:
             app.shader.begin()
-        kiln.draw_rectangle(0, 0, 8, 8)
+        kiln.rect(0, 0, 8, 8)
 
     with pytest.warns(RuntimeWarning, match="between Shader.begin"):
         pixels, _ = render(
@@ -628,7 +629,7 @@ def test_a_frame_left_inside_begin_warns_and_ends_the_shader():
 def test_a_thousand_shapes_with_one_shader_are_one_draw():
     def draw(app):
         for i in range(1000):
-            kiln.draw_circle(i % 64, i // 16, 2)
+            kiln.circle(i % 64, i // 16, 2)
 
     _, app = render(*with_shader(GRADIENT, draw))
     assert app.renderer.draw_calls == 1
@@ -644,7 +645,7 @@ def test_pipeline_builds_stay_flat_over_300_frames_of_changing_uniforms():
     def setup(app):
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD)
+        app.texture.upload(QUAD)
         app.shader["photo"] = app.texture
 
     def draw(app):
@@ -652,10 +653,10 @@ def test_pipeline_builds_stay_flat_over_300_frames_of_changing_uniforms():
         with app.shader:
             for i in range(3):
                 app.shader["k"] = (kiln.get_frame_num() + i) / 300
-                kiln.draw_circle(10 + 20 * i, 10, 8)
+                kiln.circle(10 + 20 * i, 10, 8)
                 app.texture.draw(10 + 20 * i, 30, 10, 10)
-                kiln.draw_curve(0, 60, 10, 50, 50, 50, 60, 60)
-        kiln.draw_circle(40, 40, 4)  # and the built-in material
+                kiln.curve(0, 60, 10, 50, 50, 50, 60, 60)
+        kiln.circle(40, 40, 4)  # and the built-in material
         counts.append(
             (len(r.pipelines), r.pipelines.builds, r.pipelines.source_builds, len(r.ctx.gc()))
         )
@@ -675,15 +676,15 @@ def test_a_shader_released_while_cached_is_cleaned_up():
             app.temp = kiln.Shader(GRADIENT)
         if frame < 2:
             with app.shader:
-                kiln.draw_circle(32, 32, 10)
-                kiln.draw_curve(0, 60, 10, 50, 50, 50, 60, 60)
+                kiln.circle(32, 32, 10)
+                kiln.curve(0, 60, 10, 50, 50, 50, 60, 60)
             with app.temp:
-                kiln.draw_circle(10, 10, 10)
+                kiln.circle(10, 10, 10)
         if frame == 1:
             app.cached = (len(r.pipelines), len(r.pipelines._templates))
             app.shader.release()  # mid-frame: its draws are kept
             app.after_release = (len(r.pipelines), len(r.pipelines._templates))
-            assert not app.shader.is_loaded()
+            assert not app.shader.loaded
             app.temp = None  # dropped without release: freed at the next frame start
             gc.collect()
         if frame == 2:
@@ -705,11 +706,11 @@ def test_released_draws_are_kept_and_reloading_replaces_the_material():
 
     def draw(app):
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
         app.shader.release()
         app.shader.load_material(blue)
         with app.shader:
-            kiln.draw_rectangle(8, 0, 8, 8)
+            kiln.rect(8, 0, 8, 8)
         app.shader.load_material(red)
 
     pixels, _ = render(draw, lambda app: setattr(app, "shader", kiln.Shader(red)), size=(16, 8))
@@ -724,10 +725,10 @@ def test_a_texture_dropped_from_the_pool_releases_the_material_pipelines_that_bi
     def draw(app):
         r = app.renderer
         texture = kiln.Texture()
-        texture.load_data(QUAD)
+        texture.upload(QUAD)
         app.shader["photo"] = texture
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
         slot = texture._slot
         r.flush()
         texture.release()
@@ -746,7 +747,7 @@ OPAQUE = "vec4 shade(Material m) { return vec4(1.0); }"
 def _rotated_mesh(app):
     kiln.push_matrix()
     kiln.translate(32, 32)
-    kiln.rotate_deg(17)
+    kiln.rotate(math.radians(17))
     kiln.begin_shape()
     kiln.vertices([(-20, -20), (20, -20), (20, 20), (-20, 20)])
     kiln.end_shape()
@@ -756,7 +757,7 @@ def _rotated_mesh(app):
 def _rotated_texture(app):
     kiln.push_matrix()
     kiln.translate(32, 32)
-    kiln.rotate_deg(17)
+    kiln.rotate(math.radians(17))
     app.white.draw(-20, -20, 40, 40)
     kiln.pop_matrix()
 
@@ -764,7 +765,7 @@ def _rotated_texture(app):
 def _rotated_textured_mesh(app):
     kiln.push_matrix()
     kiln.translate(32, 32)
-    kiln.rotate_deg(17)
+    kiln.rotate(math.radians(17))
     with app.white:
         kiln.Mesh(
             vertices=[(-20, -20), (20, -20), (20, 20), (-20, 20)],
@@ -783,7 +784,7 @@ def _rotated_textured_mesh(app):
 def test_an_opaque_material_keeps_the_anti_aliased_edge_of_meshes_and_images(shape, pixel_ratio):
     def setup(app, material=None):
         app.white = kiln.Texture()
-        app.white.load_data(np.full((8, 8, 4), 255, np.uint8))
+        app.white.upload(np.full((8, 8, 4), 255, np.uint8))
         if material:
             app.shader = kiln.Shader(material)
 
@@ -832,12 +833,12 @@ def test_texture_lookups_on_a_material_sampler_read_its_own_pixels(expression, e
     def setup(app):
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD)
+        app.texture.upload(QUAD)
         app.shader["photo"] = app.texture
 
     def draw(app):
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
 
     pixels, app = render(draw, setup, size=(8, 8))
     assert app.texture._slot.image.size[0] > 2, "the texture shares a larger image"
@@ -861,7 +862,7 @@ def test_an_unbound_sampler_reads_transparent_black():
 
     def draw(app):
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
 
     pixels, _ = render(draw, setup)
     assert np.array_equal(pixels[4, 4], [64, 64, 64, 255])
@@ -873,12 +874,12 @@ def test_a_texture_from_a_closed_window_raises_in_a_material():
 
     def first(app):
         old["texture"] = kiln.Texture()
-        old["texture"].load_data(QUAD)
+        old["texture"].upload(QUAD)
         shader["photo"] = old["texture"]
 
     def draw_with_it(app):
         with shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
 
     render(draw_with_it, first, size=(8, 8))
     errors = []
@@ -886,14 +887,14 @@ def test_a_texture_from_a_closed_window_raises_in_a_material():
     def second(app):
         # A new texture would take the dead one's GL name: it must not be sampled instead.
         app.live = kiln.Texture()
-        app.live.load_data(np.full((2, 2, 4), (0, 255, 255, 255), np.uint8))
+        app.live.upload(np.full((2, 2, 4), (0, 255, 255, 255), np.uint8))
         with pytest.raises(RuntimeError, match="belongs to a window that has closed"):
             shader.set_uniform_texture("photo", old["texture"])
 
     def draw_again(app):
         try:
             with shader:
-                kiln.draw_rectangle(0, 0, 8, 8)
+                kiln.rect(0, 0, 8, 8)
         except RuntimeError as error:
             errors.append(str(error))
 
@@ -930,12 +931,12 @@ def test_a_materials_defines_and_names_dont_reach_kilns_code(declaration):
     def setup(app):
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD)
+        app.texture.upload(QUAD)
 
     def draw(app):
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
-            kiln.draw_line(8, 4.5, 16, 4.5)
+            kiln.rect(0, 0, 8, 8)
+            kiln.line(8, 4.5, 16, 4.5)
             kiln.begin_shape()
             kiln.vertices([(16, 0), (24, 0), (24, 8), (16, 8)])
             kiln.end_shape()
@@ -959,12 +960,12 @@ def test_a_commented_out_sampler_line_doesnt_hide_the_real_one():
         def setup(app, material=material):
             app.shader = kiln.Shader(material)
             app.texture = kiln.Texture()
-            app.texture.load_data(QUAD)
+            app.texture.upload(QUAD)
             app.shader["photo"] = app.texture
 
         def draw(app):
             with app.shader:
-                kiln.draw_rectangle(0, 0, 8, 8)
+                kiln.rect(0, 0, 8, 8)
 
         pixels, _ = render(draw, setup, size=(8, 8))
         assert np.array_equal(pixels[0, 0, :3], [255, 0, 0]), comment
@@ -973,7 +974,7 @@ def test_a_commented_out_sampler_line_doesnt_hide_the_real_one():
 def test_shade_may_take_a_const_material():
     def draw(app):
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
 
     for signature in ("const Material m", "const in Material m", "in Material m"):
         material = f"vec4 shade({signature}) {{ return vec4(0.0, 1.0, 0.0, 1.0); }}"
@@ -1015,13 +1016,13 @@ def test_a_failed_reload_keeps_the_working_material():
     def draw(app):
         with pytest.raises(kiln.ShaderError, match="nope"):
             app.shader.load_material(broken)
-        assert app.shader.is_loaded()
+        assert app.shader.loaded
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
             # Loading while active would silently end the shader: it raises instead.
             with pytest.raises(RuntimeError, match="the shader is active"):
                 app.shader.load_material(red)
-            kiln.draw_rectangle(8, 0, 8, 8)  # still drawn with the material
+            kiln.rect(8, 0, 8, 8)  # still drawn with the material
         app.templates = len(app.renderer.pipelines._templates)
 
     pixels, app = render(draw, lambda app: setattr(app, "shader", kiln.Shader(red)), size=(16, 8))
@@ -1038,7 +1039,7 @@ def test_a_material_and_the_built_in_shaders_read_the_same_premultiplied_flag():
 
     def setup(app):
         app.texture = kiln.Texture()
-        app.texture.load_data(data)
+        app.texture.upload(data)
         app.texture._slot.premultiplied = True
         app.shader = kiln.Shader(SAMPLE)
         app.shader["photo"] = app.texture
@@ -1047,7 +1048,7 @@ def test_a_material_and_the_built_in_shaders_read_the_same_premultiplied_flag():
         kiln.set_color(255)
         app.texture.draw(0, 0)
         with app.shader:
-            kiln.draw_rectangle(4, 0, 4, 4)
+            kiln.rect(4, 0, 4, 4)
 
     pixels, _ = render(draw, setup, size=(8, 4))
     plain, material = pixels[2, 2].astype(int), pixels[2, 6].astype(int)
@@ -1100,7 +1101,7 @@ def test_a_broken_material_still_raises_at_load_and_never_reaches_the_vbo_varian
 def _every_kind(app):
     """One 8x8 square per material kind, left to right: SDF, MESH, TEX, TMESH, VBO, in red."""
     kiln.set_color(255, 0, 0)
-    kiln.draw_rectangle(0, 0, 8, 8)
+    kiln.rect(0, 0, 8, 8)
     kiln.begin_shape()
     kiln.vertices([(8, 0), (16, 0), (16, 8), (8, 8)])
     kiln.end_shape()
@@ -1113,7 +1114,7 @@ def _every_kind(app):
 def _every_kind_setup(source, **uniforms):
     def setup(app):
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD)
+        app.texture.upload(QUAD)
         app.mesh = _quad_mesh(24, 0, 8, 8)
         app.vbo = kiln.Vbo(
             vertices=[(32, 0), (40, 0), (40, 8), (32, 8)], indices=[0, 1, 2, 0, 2, 3]
@@ -1172,7 +1173,7 @@ def test_a_material_sampler_named_like_a_built_in_one_loads_and_samples_on_every
 
     def bound(app):
         app.blue = kiln.Texture()
-        app.blue.load_data(blue)
+        app.blue.upload(blue)
         return app.blue
 
     source = (
@@ -1233,7 +1234,7 @@ def test_a_material_on_a_textured_mesh_sees_its_texel_tint_and_uv():
     def setup(app):
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD)  # 2x2, inside a larger pooled image
+        app.texture.upload(QUAD)  # 2x2, inside a larger pooled image
         app.mesh = _quad_mesh(0, 0, 40, 40)
         app.small = _quad_mesh(44, 0, 20, 20)
 
@@ -1263,7 +1264,7 @@ def test_a_repeat_texture_tiles_inside_a_material():
     def setup(app):
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
-        app.texture.load_data(np.repeat(np.repeat(QUAD, 4, 0), 4, 1))  # 8x8, four colours
+        app.texture.upload(np.repeat(np.repeat(QUAD, 4, 0), 4, 1))  # 8x8, four colours
         app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
         app.texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
         app.shader["photo"] = app.texture
@@ -1271,11 +1272,11 @@ def test_a_repeat_texture_tiles_inside_a_material():
     def draw(app):
         with app.shader:
             app.shader["at"] = (1.25, 1.25)
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
             app.shader["at"] = (0.25, 0.25)
-            kiln.draw_rectangle(8, 0, 8, 8)
+            kiln.rect(8, 0, 8, 8)
             app.shader["at"] = (1.75, 0.25)
-            kiln.draw_rectangle(16, 0, 8, 8)
+            kiln.rect(16, 0, 8, 8)
 
     pixels, _ = render(draw, setup, size=(24, 8))
     assert tuple(pixels[4, 4]) == tuple(pixels[4, 12]) == (255, 0, 0, 255)
@@ -1287,7 +1288,7 @@ def test_material_uv_runs_top_left_first_on_wrapped_and_fbo_textures():
         app.shader = kiln.Shader(UV)
         app.wrapped = kiln.Texture()
         app.wrapped.set_texture_wrap(kiln.TextureWrap.REPEAT)
-        app.wrapped.load_data(QUAD)
+        app.wrapped.upload(QUAD)
         app.fbo = kiln.Fbo(2, 2)
 
     def draw(app):
@@ -1295,7 +1296,7 @@ def test_material_uv_runs_top_left_first_on_wrapped_and_fbo_textures():
         with app.shader:
             app.wrapped.draw(0, 0, 40, 40)
             app.fbo.draw(44, 0, 20, 20)
-            with app.fbo.get_texture():
+            with app.fbo.texture:
                 _quad_mesh(0, 44, 20, 20).draw()
 
     pixels, _ = render(draw, setup)
@@ -1323,16 +1324,16 @@ def test_texture_lod_reads_a_mipmapped_images_level_one():
     def setup(app):
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
-        app.texture.load_data(image)
+        app.texture.upload(image)
         app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST_MIPMAP_NEAREST)
         app.shader["photo"] = app.texture
 
     def draw(app):
         with app.shader:
             app.shader["lod"] = 0.0
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
             app.shader["lod"] = 1.0
-            kiln.draw_rectangle(8, 0, 8, 8)
+            kiln.rect(8, 0, 8, 8)
 
     pixels, _ = render(draw, setup, size=(16, 8))
     assert tuple(pixels[4, 4, :3]) == (255, 255, 255)  # level 0: the white texel
@@ -1353,12 +1354,12 @@ def test_a_material_inside_an_fbo_has_the_fbos_position_and_resolution_at_pixel_
         app.shader = kiln.Shader(material)
         app.fbo = kiln.Fbo(100, 60)
         app.texture = kiln.Texture()
-        app.texture.load_data(np.full((2, 2, 4), 255, np.uint8))
+        app.texture.upload(np.full((2, 2, 4), 255, np.uint8))
 
     def draw(app):
         with app.fbo, app.shader:
             app.shader["which"] = 0
-            kiln.draw_rectangle(0, 0, 50, 60)
+            kiln.rect(0, 0, 50, 60)
             app.texture.draw(50, 0, 25, 30)
             with app.texture:
                 _quad_mesh(50, 30, 25, 30).draw()
@@ -1366,7 +1367,7 @@ def test_a_material_inside_an_fbo_has_the_fbos_position_and_resolution_at_pixel_
             kiln.begin_shape()
             kiln.vertices([(75, 0), (100, 0), (100, 60), (75, 60)])
             kiln.end_shape()
-        app.read = app.fbo.read_to_pixels()
+        app.read = app.fbo.read()
 
     _, app = render(draw, setup, pixel_ratio=2)
     read = app.read.astype(int)
@@ -1386,14 +1387,14 @@ def test_texel_fetch_on_an_fbo_texture_reads_its_top_left_first():
     def setup(app):
         app.shader = kiln.Shader(material)
         app.fbo = kiln.Fbo(2, 2)
-        app.fbo.get_texture().load_data(QUAD)
+        app.fbo.texture.upload(QUAD)
         app.shader["photo"] = app.fbo
 
     def draw(app):
         with app.shader:
             for i, at in enumerate([(0, 0), (1, 0), (0, 1), (1, 1)]):
                 app.shader["at"] = at
-                kiln.draw_rectangle(8 * i, 0, 8, 8)
+                kiln.rect(8 * i, 0, 8, 8)
 
     pixels, _ = render(draw, setup, size=(32, 8))
     for i, color in enumerate([(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]):
@@ -1416,12 +1417,12 @@ def test_a_material_samples_an_fbo_texture_as_straight_alpha():
         with app.fbo:
             kiln.clear(0)
             kiln.set_color(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
         kiln.set_color(255)
         with app.shader:
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
             kiln.enable_blend_mode(kiln.BlendMode.DISABLED)  # data passes read it as stored
-            kiln.draw_rectangle(8, 0, 8, 8)
+            kiln.rect(8, 0, 8, 8)
 
     pixels, _ = render(draw, setup, size=(16, 8))
     assert np.abs(pixels[4, 4].astype(int) - (255, 127, 127, 255)).max() <= 1  # as drawn directly
@@ -1440,10 +1441,10 @@ def test_a_shader_sampling_the_fbo_being_drawn_into_raises():
         app.shader["photo"] = app.fbo  # fine outside it
         with app.fbo:
             with app.shader, pytest.raises(ValueError, match="feedback loop"):
-                kiln.draw_rectangle(0, 0, 4, 4)
+                kiln.rect(0, 0, 4, 4)
         app.other = kiln.Fbo(8, 8)
         with app.other, app.shader:
-            kiln.draw_rectangle(0, 0, 4, 4)  # another Fbo may sample it
+            kiln.rect(0, 0, 4, 4)  # another Fbo may sample it
         app.state = _state.renderer.target_stack
 
     _, app = render(draw, setup)
@@ -1500,7 +1501,7 @@ def test_a_raw_shader_draws_a_known_triangle():
 
     def place():
         kiln.translate(32, 32)
-        kiln.rotate_deg(20)
+        kiln.rotate(math.radians(20))
         kiln.scale(0.9, 1.1)
         kiln.translate(-32, -32)
         kiln.set_color(255, 255, 255, 255)
@@ -1570,8 +1571,8 @@ def test_raw_ping_pong_steps_of_x_plus_v_match_a_numpy_reference(step):
         f32 = kiln.TextureFormat.RGBA32F
         app.state = [kiln.Fbo(w, h, f32), kiln.Fbo(w, h, f32)]
         app.velocity = kiln.Fbo(w, h, f32)
-        app.state[0].get_texture().load_data(x0)
-        app.velocity.get_texture().load_data(v)
+        app.state[0].texture.upload(x0)
+        app.velocity.texture.upload(v)
         if step == "raw":
             app.step = kiln.Shader(vertex=FLAT_VERT, fragment=raw_step)
             app.quad = kiln.Vbo(
@@ -1593,9 +1594,9 @@ def test_raw_ping_pong_steps_of_x_plus_v_match_a_numpy_reference(step):
                 if step == "raw":
                     app.quad.draw()
                 else:
-                    kiln.draw_rectangle(0, 0, w, h)
+                    kiln.rect(0, 0, w, h)
             app.state.reverse()
-            app.steps.append(app.state[0].read_to_pixels())
+            app.steps.append(app.state[0].read())
 
     _, app = render(draw, setup, frames=2)
     reference = x0.copy()
@@ -1625,13 +1626,13 @@ def test_a_raw_shader_into_an_fbo_at_pixel_ratio_2():
             app.vbo.draw()
         with app.raw_fbo, app.shader:
             app.vbo.draw()
-        app.raw = app.raw_fbo.read_to_pixels()
-        app.builtin = app.builtin_fbo.read_to_pixels()
+        app.raw = app.raw_fbo.read()
+        app.builtin = app.builtin_fbo.read()
         with app.raw_fbo:
             kiln.clear(0)
             with app.builtins:
                 app.quad.draw()
-        app.inside = app.raw_fbo.read_to_pixels()
+        app.inside = app.raw_fbo.read()
         with app.builtins:
             app.quad.draw()  # and in the window, at the window's density
 
@@ -1662,7 +1663,7 @@ def test_raw_shader_blend_modes_match_the_built_in_drawing(mode):
 
     def scene(app, raw):
         kiln.set_color(90, 160, 220)
-        kiln.draw_rectangle(0, 0, 32, 64)
+        kiln.rect(0, 0, 32, 64)
         kiln.enable_blend_mode(mode)
         kiln.set_color(204, 102, 51, 128)
         if raw:
@@ -1747,11 +1748,11 @@ def test_a_raw_shader_sampling_the_fbo_being_drawn_into_raises():
 def test_raw_texture_lookups_read_a_textures_own_pixels_top_left_first_as_stored():
     def setup(app):
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD)  # pooled: its pixels sit in a larger image
+        app.texture.upload(QUAD)  # pooled: its pixels sit in a larger image
         app.fbo = kiln.Fbo(2, 2)
         with app.fbo:
             kiln.set_color(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
-            kiln.draw_rectangle(0, 0, 2, 2)
+            kiln.rect(0, 0, 2, 2)
         app.shader = flat(
             "ivec2 p = ivec2(gl_FragCoord.xy) / 8 % 2;"
             " fragColor = which == 0 ? texelFetch(photo, ivec2(p.x, 1 - p.y), 0)"
@@ -1807,7 +1808,7 @@ def test_raw_built_in_uniforms_and_the_split_matrices():
 
     def draw(app, shader):
         kiln.translate(40, 8)
-        kiln.rotate_deg(30)
+        kiln.rotate(math.radians(30))
         kiln.scale(0.5)
         with getattr(app, shader):
             app.vbo.draw()
@@ -1890,14 +1891,14 @@ def test_a_shader_is_a_material_or_a_raw_program_not_both():
     def draw(app):
         with app.shader:
             for call in (
-                lambda: kiln.draw_circle(10, 10, 5),
+                lambda: kiln.circle(10, 10, 5),
                 lambda: kiln.draw_bitmap_string("hi", 4, 20),
-                lambda: kiln.draw_curve(0, 0, 10, 10, 20, 0, 30, 10),
+                lambda: kiln.curve(0, 0, 10, 10, 20, 0, 30, 10),
             ):
                 with pytest.raises(RuntimeError, match="raw shader") as caught:
                     call()
                 errors.append(str(caught.value))
-        kiln.draw_circle(32, 32, 10)  # after end: built in again
+        kiln.circle(32, 32, 10)  # after end: built in again
 
     pixels, _ = render(draw, setup)
     assert len(errors) == 3 and "Vbos and Meshes" in errors[0]
@@ -1934,7 +1935,7 @@ def test_a_raw_shader_draws_a_mesh_as_its_vbo_would():
 def test_a_texture_bound_with_bind_warns_once_under_a_raw_shader():
     def setup(app):
         app.texture = kiln.Texture()
-        app.texture.load_data(QUAD)
+        app.texture.upload(QUAD)
         app.vbo = kiln.Vbo(vertices=TRIANGLE)
         app.shader = raw_shader()
 
@@ -1965,7 +1966,7 @@ def test_raw_load_takes_sources_or_files_and_reloads(tmp_path):
 
     pixels, app = render(draw, setup)
     assert pixels[8, 8, :3].tolist() == [255, 0, 0]
-    assert app.shader.is_loaded()
+    assert app.shader.loaded
     with pytest.raises(FileNotFoundError):
         app.shader.load("missing.vert", "missing.frag")
 
@@ -2016,7 +2017,7 @@ def test_raw_gpgpu_250k_particles_step_and_draw_within_a_frame():
         def setup(self):
             f32 = kiln.TextureFormat.RGBA32F
             self.state = [kiln.Fbo(side, side, f32), kiln.Fbo(side, side, f32)]
-            self.state[0].get_texture().load_data(state)
+            self.state[0].texture.upload(state)
             self.step = kiln.Shader(PARTICLES_STEP)
             self.render = kiln.Shader(vertex=PARTICLES_VERT, fragment=PARTICLES_FRAG)
             self.points = kiln.Vbo(
@@ -2030,7 +2031,7 @@ def test_raw_gpgpu_250k_particles_step_and_draw_within_a_frame():
             self.step["state"] = src
             with dst, self.step:
                 kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
-                kiln.draw_rectangle(0, 0, side, side)
+                kiln.rect(0, 0, side, side)
             self.state.reverse()
             kiln.enable_blend_mode(kiln.BlendMode.ADD)
             self.render["state"] = self.state[0]
@@ -2168,7 +2169,7 @@ def test_raw_vertex_id_maps_to_texels_row_by_row_and_padding_texels_draw_nothing
         texels[:n, :2] = points + 0.5
         texels[n:, :2] = 60.5  # the padding texels, which no vertex reads
         app.state = kiln.Fbo(w, h, kiln.TextureFormat.RGBA32F)
-        app.state.get_texture().load_data(texels.reshape(h, w, 4))
+        app.state.texture.upload(texels.reshape(h, w, 4))
         app.shader = kiln.Shader(
             vertex=vertex, fragment="out vec4 c;\nvoid main() { c = vec4(1.0); }"
         )
@@ -2190,7 +2191,7 @@ def test_raw_unpremultiply_gives_back_straight_alpha_for_an_fbo_under_alpha_blen
         app.fbo = kiln.Fbo(8, 8)
         with app.fbo:
             kiln.set_color(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
-            kiln.draw_rectangle(0, 0, 8, 8)
+            kiln.rect(0, 0, 8, 8)
         decl = "uniform sampler2D photo; uniform vec2 resolution;"
         uv = "gl_FragCoord.xy / resolution"
         app.raw = flat(f"fragColor = texture(photo, {uv});", decl)
@@ -2232,7 +2233,7 @@ def test_raw_unpremultiply_is_in_the_vertex_stage_too():
         app.fbo = kiln.Fbo(2, 2)
         with app.fbo:
             kiln.set_color(0, 0, 255, 128)
-            kiln.draw_rectangle(0, 0, 2, 2)
+            kiln.rect(0, 0, 2, 2)
         app.shader = kiln.Shader(vertex=vertex, fragment=fragment)
         app.vbo = kiln.Vbo(vertices=[(0, 0)], mode=kiln.PrimitiveMode.POINTS)
 

@@ -397,7 +397,7 @@ def drift(current, steps=20_000, seed=11):
     """
     rng = np.random.default_rng(seed)
     extent = np.array([400.0, 200.0])
-    food = agents.Field((50, 24), extent, regrow=0.5, cap=1.0, edge=agents.FieldEdge.CLOSED)
+    food = agents.Field((50, 24), extent, regrowth=0.5, cap=1.0, edge=agents.FieldEdge.CLOSED)
     source = np.zeros(food.shape)
     source[:12] = 1.0  # the first 96 units of the river
     food.values[:] = source

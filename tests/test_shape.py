@@ -101,11 +101,11 @@ def test_circle_drawn_after_the_shape_covers_it():
 
     def draw():
         kiln.set_color(*BLUE)
-        kiln.draw_circle(30, 64, 12)
+        kiln.circle(30, 64, 12)
         kiln.set_color(*RED)
         shape([(20, 40), (108, 40), (108, 88), (20, 88)])  # covers the first circle
         kiln.set_color(*BLUE)
-        kiln.draw_circle(90, 64, 12)  # on top of the shape
+        kiln.circle(90, 64, 12)  # on top of the shape
         seen.append([tuple(s[:2]) for s in _state.renderer.segments])
 
     pixels = render(draw)
@@ -129,7 +129,7 @@ def test_bezier_passes_through_its_end_points_and_follows_the_curve():
     def draw():
         kiln.no_fill()
         kiln.set_line_width(3)
-        kiln.draw_bezier(*p[0], *p[1], *p[2], *p[3])
+        kiln.bezier(*p[0], *p[1], *p[2], *p[3])
 
     pixels = render(draw)
     for t in (0.02, 0.25, 0.5, 0.75, 0.98):
@@ -144,7 +144,7 @@ def test_curve_passes_through_its_inner_points_only():
     def draw():
         kiln.no_fill()
         kiln.set_line_width(3)
-        kiln.draw_curve(5, 120, 20, 64, 108, 64, 123, 5)
+        kiln.curve(5, 120, 20, 64, 108, 64, 123, 5)
 
     pixels = render(draw)
     assert pixels[64, 21, 0] >= 200
@@ -183,9 +183,9 @@ def test_curve_resolution_changes_the_vertex_count():
     def draw():
         kiln.no_fill()
         for res in (4, 40):
-            kiln.set_curve_resolution(res)
+            kiln.curve_resolution(res)
             before = _state.renderer._mesh_len()
-            kiln.draw_bezier(10, 110, 30, 10, 100, 10, 118, 110)
+            kiln.bezier(10, 110, 30, 10, 100, 10, 118, 110)
             counts.append(_state.renderer._mesh_len() - before)
 
     render(draw)
@@ -194,12 +194,12 @@ def test_curve_resolution_changes_the_vertex_count():
 
 def test_curve_resolution_is_part_of_the_style():
     def draw():
-        assert kiln.get_style().curve_resolution == 20  # oF's default
+        assert kiln.current_style().curve_resolution == 20  # oF's default
         kiln.push_style()
-        kiln.set_curve_resolution(3)
-        kiln.set_poly_mode(PolyWindingMode.NONZERO)
+        kiln.curve_resolution(3)
+        kiln.winding(PolyWindingMode.NONZERO)
         kiln.pop_style()
-        style = kiln.get_style()
+        style = kiln.current_style()
         assert (style.curve_resolution, style.poly_mode) == (20, PolyWindingMode.ODD)
 
     render(draw)
@@ -256,7 +256,7 @@ def two_squares(mode, close=True):
         kiln.no_fill()
         kiln.set_line_width(2)
         kiln.set_color(255, 0, 0)
-        kiln.set_poly_mode(mode)
+        kiln.winding(mode)
         kiln.begin_shape()
         kiln.vertices(SQUARE_A)
         kiln.next_contour(True)
@@ -305,7 +305,7 @@ def test_outlines_that_bound_the_fill_whole_keep_their_open_ends():
             kiln.no_fill()
             kiln.set_line_width(2)
             kiln.set_color(255, 0, 0)
-            kiln.set_poly_mode(mode)
+            kiln.winding(mode)
             shape(L_SHAPE, close=False)
 
         return fn
@@ -333,7 +333,7 @@ def test_winding_outline_of_a_long_self_crossing_contour():
             kiln.no_fill()
             kiln.set_line_width(2)
             kiln.set_color(255, 0, 0)
-            kiln.set_poly_mode(mode)
+            kiln.winding(mode)
             shape(dense)
 
         return fn
@@ -432,7 +432,7 @@ def test_fringe_aa_gives_intermediate_edge_values_like_the_sdf_triangle():
 
     def sdf():
         kiln.set_color(255, 255, 255)
-        kiln.draw_triangle(*tri[0], *tri[1], *tri[2])
+        kiln.triangle(*tri[0], *tri[1], *tri[2])
 
     m = render(mesh)[..., 0].astype(int)
     s = render(sdf)[..., 0].astype(int)
@@ -451,7 +451,7 @@ def test_polygon_matches_draw_rectangle_on_a_retina_target():
 
     def sdf():
         kiln.set_color(255, 255, 255)
-        kiln.draw_rectangle(20.25, 30.5, 80.5, 59.75)
+        kiln.rect(20.25, 30.5, 80.5, 59.75)
 
     m = render(mesh, pixel_ratio=2)[..., 0].astype(int)
     s = render(sdf, pixel_ratio=2)[..., 0].astype(int)
@@ -468,7 +468,7 @@ def test_polygon_matches_draw_rectangle_on_a_retina_target():
 def test_odd_and_nonzero_on_a_self_crossing_star():
     def draw(mode):
         def fn():
-            kiln.set_poly_mode(mode)
+            kiln.winding(mode)
             kiln.set_color(*RED)
             shape(star_points(64, 68, 60))
 
@@ -502,7 +502,7 @@ B = [(48, 10), (118, 10), (118, 80), (48, 80)]
 )
 def test_winding_rules_on_overlapping_contours(mode, b_reversed, only_a, overlap):
     def draw():
-        kiln.set_poly_mode(mode)
+        kiln.winding(mode)
         kiln.set_color(*RED)
         kiln.begin_shape()
         kiln.vertices(A)
@@ -575,7 +575,7 @@ def test_random_self_crossing_fills_match_the_winding_rule():
             mode, contours = trials[self.frame]
             self.frame += 1
             kiln.background(0)
-            kiln.set_poly_mode(mode)
+            kiln.winding(mode)
             kiln.begin_shape()
             for k, c in enumerate(contours):
                 if k:
@@ -637,7 +637,7 @@ def _fill_trials(trials, size):
             mode, contours = trials[self.frame]
             self.frame += 1
             kiln.background(0)
-            kiln.set_poly_mode(mode)
+            kiln.winding(mode)
             kiln.begin_shape()
             for k, c in enumerate(contours):
                 if k:
@@ -760,7 +760,7 @@ def test_squares_sharing_an_edge_leave_no_seam():
         def fn():
             kiln.set_color(255, 255, 255)
             kiln.translate(64.5, 64)
-            kiln.rotate_z_deg(angle)
+            kiln.rotate(math.radians(angle))
             kiln.begin_shape()
             kiln.vertices([(-44, -34), (0, -34), (0, 34), (-44, 34)])
             kiln.next_contour()
@@ -779,7 +779,7 @@ def test_squares_sharing_an_edge_leave_no_seam():
 def test_a_duplicated_contour_fills_once_under_nonzero():
     def draw(copies):
         def fn():
-            kiln.set_poly_mode(PolyWindingMode.NONZERO)
+            kiln.winding(PolyWindingMode.NONZERO)
             kiln.set_color(255, 0, 0, 128)
             kiln.begin_shape()
             for k in range(copies):
@@ -1063,7 +1063,7 @@ def test_many_mesh_segments_flush_within_budget():
             for i in range(250):
                 x = (i * 7) % 256
                 y = (i * 3) % 256
-                kiln.draw_circle(x, y, 4)
+                kiln.circle(x, y, 4)
                 shape([(x, y), (x + 8, y), (x + 8, y + 6), (x + 4, y + 9), (x, y + 6)])
             assert len(_state.renderer.segments) == 500
 

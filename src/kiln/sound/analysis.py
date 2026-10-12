@@ -145,7 +145,7 @@ def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
 
         bands = kiln.get_spectrum(32)
         for i, level in enumerate(bands):
-            kiln.draw_rectangle(i * 20, 400, 16, -level * 300)
+            kiln.rect(i * 20, 400, 16, -level * 300)
 
     How it is measured:
 
@@ -170,7 +170,7 @@ def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
     Args:
         n_bands: How many bands to return, 1 to 1024.
         source: ``"output"`` for the sound Kiln plays, or ``"input"`` for the
-            microphone (the stream needs ``SoundStream.setup(input_channels=1)``;
+            microphone (the stream needs ``SoundStream.open(input_channels=1)``;
             without one, the spectrum is all 0).
 
     Returns:
@@ -211,7 +211,7 @@ def get_level(source: str = "output") -> float:
 
     Args:
         source: ``"output"`` for the sound Kiln plays, or ``"input"`` for the
-            microphone (needs ``SoundStream.setup(input_channels=1)``).
+            microphone (needs ``SoundStream.open(input_channels=1)``).
 
     Returns:
         The level, from 0 to 1.
@@ -242,7 +242,7 @@ def get_waveform(n: int = 512, source: str = "output") -> np.ndarray:
     Args:
         n: How many samples to return, 2 to 2048.
         source: ``"output"`` for the sound Kiln plays, or ``"input"`` for the
-            microphone (needs ``SoundStream.setup(input_channels=1)``).
+            microphone (needs ``SoundStream.open(input_channels=1)``).
 
     Returns:
         A float64 array of ``n`` samples.

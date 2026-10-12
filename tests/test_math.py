@@ -58,9 +58,9 @@ def test_noise_returns_python_float_for_scalars():
 
 
 def test_seed_random_repeats_and_ranges():
-    kiln.seed_random(7)
+    kiln.random_seed(7)
     a = [kiln.random(10) for _ in range(5)] + [kiln.random(-2, 2) for _ in range(5)]
-    kiln.seed_random(7)
+    kiln.random_seed(7)
     b = [kiln.random(10) for _ in range(5)] + [kiln.random(-2, 2) for _ in range(5)]
     assert a == b
     assert all(0 <= v < 10 for v in a[:5])
@@ -68,7 +68,7 @@ def test_seed_random_repeats_and_ranges():
 
 
 def test_random_uniform_and_gaussian():
-    kiln.seed_random(1)
+    kiln.random_seed(1)
     u = [kiln.random_uniform() for _ in range(500)]
     assert all(0 <= v <= 1 for v in u)
     g = np.array([kiln.random_gaussian(5, 2) for _ in range(5000)])
@@ -116,7 +116,15 @@ def test_powers_of_two():
     assert [kiln.is_power_of_two(n) for n in (0, 1, 2, 3, 64, 100)] == [
         False, True, True, False, True, False,
     ]  # fmt: skip
-    assert [kiln.next_pow2(n) for n in (0, 1, 2, 3, 17, 64, 65)] == [1, 1, 2, 4, 32, 64, 128]
+    assert [kiln.next_power_of_two(n) for n in (0, 1, 2, 3, 17, 64, 65)] == [
+        1,
+        1,
+        2,
+        4,
+        32,
+        64,
+        128,
+    ]
 
 
 # Reference values from oF's ofNoise.h (_slang_library_noise1..4), compiled with clang++ at
