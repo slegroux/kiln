@@ -481,6 +481,7 @@ behaviour differences below.
 | STK `Instrmnt::noteOn` | `kiln.Instrument.note_on` | `note_on(freq, velocity=1.0)`. |
 | STK `Instrmnt::noteOff` | `kiln.Instrument.note_off` | `note_off(freq=None, velocity=0.0)`. |
 | STK `Instrmnt::controlChange` | `kiln.Instrument.control_change` | Controls have names, not MIDI numbers, and are attributes too. |
+| STK `Plucked` | `kiln.Pluck` | Ported from STK's Plucked (Karplus-Strong), with `decay`, `brightness` and `pick` controls, tuned exactly; polyphonic (6 strings by default). |
 
 ### GUI
 
@@ -586,6 +587,9 @@ These have no oF counterpart.
 | none | `kiln.Master` | The class of `kiln.master`. |
 | none | `kiln.master.gain` | The mix's gain in dB just before the limiter, -24 to +24 (default 0): push a mix into the limiter. |
 | none | `kiln.Limiter` | The always-on lookahead brickwall limiter on the output (`kiln.master.limiter`). |
+| none | `kiln.Sfx` | Retro game sound effects, after DrPetter's sfxr: a one-shot whose controls are sfxr's parameter set, in seconds, Hz and octaves. |
+| none | `kiln.Sfx.play` | `play(preset="random", seed=None)`: rolls a sound from one of sfxr's generators (coin, jump, hit, laser, powerup, blip, explosion, random) and plays it; the same seed is the same sound. |
+| none | `kiln.Sfx.hit` | Plays the current sound again, at `tune`. |
 
 ## Behaviour differences
 
@@ -1007,6 +1011,10 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   `kiln.Sequencer` schedules about 0.1 s ahead from the main thread, and every note
   starts on its exact sample. Steps missed by a main thread stalled for longer are
   skipped rather than played late in a burst.
+- **Sfx controls are queued with the notes.** An `Sfx`'s controls travel in order
+  with its hits, so `sfx.tune = 440; sfx.hit(); sfx.tune = 880; sfx.hit()` in one
+  frame plays both pitches; other instruments' controls apply to every note at the
+  next buffer. A sound effect reads its whole parameter set at the hit.
 - **Choices are names.** Controls that pick an option, such as `synth.filter_type`
   or `synth.osc1_wave`, take and return a name (`"ladder"`, `"saw"`) and only a name,
   not a number: names read better than STK's numbered control changes.

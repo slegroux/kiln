@@ -1,0 +1,236 @@
+---
+title: "Plucks and sound effects"
+---
+
+```{python}
+#| echo: false
+import sys
+sys.path.insert(0, "..")
+from _render import record, save_frame, sound_page, wait
+sound_page("sfx")
+```
+
+Two instruments for games and toys. `kiln.Pluck` is a plucked string: every note
+rings like a guitar's and fades on its own. `kiln.Sfx` makes retro game sounds, the
+coins, jumps and lasers of 8-bit games, from about twenty numbers, the way DrPetter's
+sfxr does, and rolls new ones for you from a seed.
+
+You need the sound extra: `pip install "kiln-gl[sound]"`. As on the
+[Sound](sound.qmd) page, the examples are recorded with `with record():` and
+`wait(seconds)`, and each recording is raised to a comfortable listening level.
+
+## Pluck a string
+
+A `Pluck` is played like any instrument, with `note_on(freq)`. The string rings and
+dies away by itself, so you don't need a `note_off`:
+
+```{python}
+import kiln
+
+with record():
+    guitar = kiln.Pluck()
+    for note in ("E3", "G3", "A3", "B3", "D4", "E4"):
+        guitar.note_on(kiln.sound.note_to_freq(note))
+        wait(0.25)
+    wait(1.5)
+```
+
+It is the Karplus-Strong string, ported from STK's `Plucked`: a loop exactly one
+period long, which the pick fills with a burst of noise and which loses a little of
+its high end each time round. That is why the start is bright and twangy and the
+tail is pure. Each note is tuned to the exact pitch, low or high.
+
+A `Pluck` rings six strings at once, like a guitar, so notes played together make a
+chord. Here is a strum, then a fingerpicked pattern:
+
+```{python}
+import kiln
+
+hz = kiln.sound.note_to_freq
+with record():
+    guitar = kiln.Pluck()
+    for note in ("A2", "E3", "A3", "C4", "E4"):      # strum: 30 ms apart
+        guitar.note_on(hz(note))
+        wait(0.03)
+    wait(1.2)
+    for note in ("A2", "A3", "E3", "C4", "A3", "C4", "E3", "C4"):
+        guitar.note_on(hz(note))
+        wait(0.2)
+    wait(1.0)
+```
+
+## Decay, brightness and the pick
+
+Three controls shape the string:
+
+- `decay`: how long it rings, the time to fall 60 dB (2 seconds by default);
+- `brightness`: 0 is a dull nylon thump, 1 a bright, wiry ring;
+- `pick`: where along the string it is plucked, from 0 (at the bridge: thin) to
+  0.5 (the middle: hollow and soft).
+
+The same chord three ways: short and dark, the default, then long and bright with a
+pick near the bridge:
+
+```{python}
+import kiln
+
+hz = kiln.sound.note_to_freq
+with record():
+    guitar = kiln.Pluck()
+    for decay, brightness, pick in ((0.4, 0.0, 0.3), (2.0, 0.5, 0.13), (4.0, 1.0, 0.04)):
+        guitar.decay, guitar.brightness, guitar.pick = decay, brightness, pick
+        for note in ("D3", "A3", "D4", "F#4"):
+            guitar.note_on(hz(note))
+            wait(0.04)
+        wait(1.1)
+        guitar.note_off()
+        wait(0.1)
+```
+
+`note_off()` damps the strings, like a palm laid on them: they fall silent in about
+80 ms. Pluck and damp quickly and you get a muted, chugging riff.
+
+## Sound effects
+
+An `Sfx` plays a game sound. `play(preset)` rolls one from a preset, the way sfxr's
+buttons do: `"coin"`, `"jump"`, `"hit"`, `"laser"`, `"powerup"`, `"blip"`,
+`"explosion"` and `"random"`. Here they are, in that order:
+
+```{python}
+import kiln
+
+with record():
+    sfx = kiln.Sfx()
+    for preset in ("coin", "jump", "hit", "laser", "powerup", "blip", "explosion"):
+        sfx.play(preset, seed=3)
+        wait(0.6)
+    wait(0.3)
+```
+
+Every sound plays once and stops, like a drum: an `Sfx` is a one-shot. Each one is a
+waveform (`"square"`, `"saw"`, `"sine"` or `"noise"`) whose pitch starts at `tune`,
+then slides, wobbles or jumps, shaped by a quick envelope and a filter that can
+sweep. Its oscillators are band-limited, so a high laser stays clean instead of
+fizzing with aliases, as the originals did.
+
+## Seeds
+
+A preset is a recipe with some randomness in it, so every `play("laser")` is a new
+laser. Give it a seed and you always get the same one. That is how a game gives each
+event its own sound:
+
+```{python}
+import kiln
+
+with record():
+    sfx = kiln.Sfx()
+    for seed in (1, 1, 2, 2, 3, 3):        # each laser twice: the same sound
+        sfx.play("laser", seed=seed)
+        wait(0.35)
+    wait(0.2)
+```
+
+`"random"` can be anything at all: sfxr's "randomize" button. Some seeds are
+gems, so keep the ones you like:
+
+```{python}
+import kiln
+
+with record():
+    sfx = kiln.Sfx()
+    for seed in (4, 9, 12, 21):
+        sfx.play("random", seed=seed)
+        wait(1.0)
+```
+
+## Tweak a sound
+
+The parameters are attributes, in seconds, Hz and octaves: `tune` (where the pitch
+starts), `slide` (octaves per second), `attack`, `sustain`, `punch`, `decay`,
+`vibrato_depth`, `arp` (a jump in pitch), `cutoff`, `resonance` and more; the
+`kiln.Sfx` reference lists them all. After a `play`, they hold that preset's
+values. Change any of them and `hit()` plays the sound again:
+
+```{python}
+import kiln
+
+with record():
+    sfx = kiln.Sfx()
+    sfx.play("jump", seed=3)
+    wait(0.5)
+    sfx.slide *= 2              # a steeper jump
+    sfx.hit()
+    wait(0.5)
+    sfx.tune /= 2               # an octave lower
+    sfx.wave = "saw"
+    sfx.hit()
+    wait(0.5)
+```
+
+Controls you set before a `hit()` are the ones it plays with, even several hits in
+one frame. `note_on(freq)` plays the sound transposed so it starts at `freq`, and
+`kiln.Sequencer` plays an `Sfx` in a pattern at its `tune`, like a drum.
+
+## In a game
+
+`examples/13_sfx.py` puts both together. Five glowing balls bounce on a string and
+pluck it, each at its own note of A minor pentatonic. They fall from heights chosen
+so that their bounces keep time, so together they play a looping melody, like a music
+box. Balls that fly through a coin collect it, with a coin sound; click to add a
+ball or pop one, and press space to fire a laser at the mouse:
+
+```{python}
+#| echo: false
+import importlib.util
+from pathlib import Path
+
+examples = Path("../../examples").resolve()
+sys.path.insert(0, str(examples))
+spec = importlib.util.spec_from_file_location("ex13", examples / "13_sfx.py")
+ex13 = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ex13)
+from kiln.testing import KeyPress, MouseMove
+save_frame(
+    ex13.SfxExample(),
+    "sfx-example",
+    frames=40,
+    size=(1024, 768),
+    events=[(10, MouseMove(760, 230)), (37, KeyPress(ord(" ")))],
+)
+```
+
+Run it with `uv run python examples/13_sfx.py`.
+
+## Try this
+
+Make a little instrument: a click plucks a note whose pitch follows the mouse's x,
+and a click in the top half of the window also plays a coin.
+
+```python
+import kiln
+
+class Toy(kiln.App):
+    def setup(self):
+        self.guitar = kiln.Pluck()
+        self.coin = kiln.Sfx()
+
+    def mouse_pressed(self, x, y, button):
+        midi = 40 + int(36 * x / kiln.get_width())   # E2 .. E5
+        self.guitar.note_on(kiln.sound.note_to_freq(midi))
+        if y < kiln.get_height() / 2:
+            self.coin.play("coin", seed=7)
+
+kiln.run(Toy(), 800, 600)
+```
+
+Then snap the pitch to a scale, so every click sounds good, or give each corner of
+the window its own `"random"` seed.
+
+## Where they come from
+
+`kiln.Pluck` is ported from the Synthesis ToolKit's `Plucked` (Perry Cook and Gary
+Scavone), with the pick position of Jaffe and Smith's "Extensions of the
+Karplus-Strong plucked-string algorithm" (*Computer Music Journal*, 1983).
+`kiln.Sfx` ports the sound model and the preset generators of sfxr by Tomas
+Pettersson (DrPetter, 2007, MIT licence). `kiln.sound.dsp.delay` and
+`kiln.sound.dsp.sfxr` have the details.

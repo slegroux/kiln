@@ -34,8 +34,8 @@ in parallel never collide:
     |------------|-------|--------|------------------------------------------------------|
     | saw        | 0     | item 1 | retired by item 3; the value stays reserved          |
     | analog     | 1     | item 3 | the classic analog voice (``Synth``), below          |
-    | pluck      | 2     | item 5 | Karplus-Strong (reserved)                            |
-    | sfx        | 3     | item 5 | sfxr (reserved)                                      |
+    | pluck      | 2     | item 5 | Karplus-Strong (``Pluck``): ``dsp.delay``, below     |
+    | sfx        | 3     | item 5 | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
     | drums      | 4..11 | item 12| kick, snare, clap, hihat, tom, rimshot, cowbell,     |
     |            |       |        | cymbal: one-shots from ``dsp.drums``, below          |
     | user       | 16+   | item 4 | ``@kiln.voice`` kinds (reserved)                     |
@@ -104,6 +104,22 @@ choke group (``D_CHOKE``: the closed hi-hat chokes the open one). Drums take a
 cheaper path than the analog voice (the stream rate; only the square-wave banks run
 faster, at four times it), and the budget counts each drum voice at its measured share of an analog
 voice (``drums.COST``, 0.05 to 0.5), so a whole kit costs about 1.4 voices.
+
+The pluck and sfx kinds
+-----------------------
+
+Both keep ``dsp.drums``' state header (fade, level, gain, volume), so the budget fades
+and weighs them as it does drums, and each has a delay line in its voice's row of
+voice memory (``_memory``): the string's loop, the sfx comb.
+
+- **Pluck** (``dsp.delay.pluck_start``, ``pluck_render``; STK's Plucked): a held note,
+  released by ``note_off``, which damps the string. Its controls at ``P_CTRL + K_*``
+  are read at the pluck. With ``polyphony=1`` a new note re-plucks (no legato): the
+  old one is released and damps. The budget counts it at ``delay.PLUCK_COST``.
+- **Sfx** (``dsp.sfxr``): a one-shot like a drum (gate 0, never waits, its own
+  ``polyphony`` hits at once, no choke group), reading its parameters at
+  ``P_CTRL + SFX_*`` once, at the hit; ``Sfx`` writes them through the event queue,
+  so each hit gets the parameters queued before it. Counted at ``sfxr.COST``.
 
 Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges):
 
@@ -248,9 +264,14 @@ from kiln.sound._shared import (
     H_STEALS,
     H_T0,
     H_TLAST,
+    K_BRIGHTNESS,
+    K_DECAY,
+    K_PICK,
     KIND_ANALOG,
     KIND_CYMBAL,
     KIND_KICK,
+    KIND_PLUCK,
+    KIND_SFX,
     LAYOUT_ID,
     LIM_MEM_OFF,
     LIM_OFF,
@@ -286,12 +307,14 @@ from kiln.sound._shared import (
     V_KIND,
     V_STATE,
     V_VELOCITY,
+    VOICE_MEM_LEN,
+    VOICE_MEM_OFF,
     VOICE_OFF,
     VOICE_W,
     WORK_L,
     WORK_R,
 )
-from kiln.sound.dsp import drums, env, lfo, osc
+from kiln.sound.dsp import delay, drums, env, lfo, osc, sfxr
 from kiln.sound.dsp import filter as flt
 
 # Events applied per buffer at most, from the queue and from the schedule: a burst beyond
@@ -386,6 +409,9 @@ ADMIT_SLACK = 8
 SILENT = 10.0 ** (-90.0 / 20.0)
 CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
 assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
+assert V_STATE + delay.PLUCK_SLOTS <= VOICE_W, (V_STATE, delay.PLUCK_SLOTS, VOICE_W)
+assert V_STATE + sfxr.SLOTS <= VOICE_W, (V_STATE, sfxr.SLOTS, VOICE_W)
+assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 
 
@@ -689,6 +715,24 @@ def _is_drum(kind):
 
 
 @njit(**_JIT)
+def _one_shot(kind):
+    """Kinds that play through once, from their gate at 0: drums and sfx."""
+    return _is_drum(kind) or kind == KIND_SFX
+
+
+@njit(**_JIT)
+def _has_header(kind):
+    """Kinds whose state starts with ``dsp.drums``' header (fade, level, gain, volume)."""
+    return _is_drum(kind) or kind == KIND_PLUCK or kind == KIND_SFX
+
+
+@njit(**_JIT)
+def _memory(v):
+    """Block offset of voice ``v``'s row of voice memory."""
+    return VOICE_MEM_OFF + ((v - VOICE_OFF) // VOICE_W) * VOICE_MEM_LEN
+
+
+@njit(**_JIT)
 def _start_drum(block, v, p):
     c = p + P_CTRL
     seed = block[H_FRAMES] * 977.0 + v + block[H_NOTES_ON] * 7919.0
@@ -720,6 +764,33 @@ def _start(block, v, p):
         _start_analog(block, v, p)
     elif _is_drum(kind):
         _start_drum(block, v, p)
+    elif kind == KIND_PLUCK:
+        c = p + P_CTRL
+        delay.pluck_start(
+            block,
+            v + V_STATE,
+            _memory(v),
+            VOICE_MEM_LEN,
+            block[H_SR],
+            block[H_FRAMES] * 977.0 + v + block[H_NOTES_ON] * 7919.0,
+            block[v + V_FREQ],
+            block[v + V_VELOCITY],
+            block[c + K_DECAY],
+            block[c + K_BRIGHTNESS],
+            block[c + K_PICK],
+            block[p + P_VOLUME],
+        )
+    elif kind == KIND_SFX:
+        sfxr.start(
+            block,
+            v + V_STATE,
+            _memory(v),
+            p + P_CTRL,
+            block[H_SR],
+            block[v + V_FREQ],
+            block[v + V_VELOCITY],
+            block[p + P_VOLUME],
+        )
 
 
 @njit(**_JIT)
@@ -734,7 +805,7 @@ def _fade(block, v):
         if block[v + V_STATE + S_FADE] == 0.0:
             block[v + V_STATE + S_FADE] = 1.0
             block[v + V_STATE + S_FADE_N] = samples
-    elif _is_drum(kind):
+    elif _has_header(kind):
         drums.fade(block, v + V_STATE, samples)
     else:
         block[v + V_ACTIVE] = 0.0  # a kind without a fade stops
@@ -746,13 +817,19 @@ def _fading(block, v):
     kind = int(block[v + V_KIND])
     if kind == KIND_ANALOG:
         return block[v + V_STATE + S_FADE] != 0.0
-    return _is_drum(kind) and drums.fading(block, v + V_STATE)
+    return _has_header(kind) and drums.fading(block, v + V_STATE)
 
 
 @njit(**_JIT)
 def _cost(kind):
     """What a voice of ``kind`` costs against the budget, in analog voices."""
-    return drums.COST[kind - KIND_KICK] if _is_drum(kind) else 1.0
+    if _is_drum(kind):
+        return drums.COST[kind - KIND_KICK]
+    if kind == KIND_PLUCK:
+        return delay.PLUCK_COST
+    if kind == KIND_SFX:
+        return sfxr.COST
+    return 1.0
 
 
 @njit(**_JIT)
@@ -762,7 +839,7 @@ def _loudness(block, v):
     if kind == KIND_ANALOG:
         s = v + V_STATE
         return block[s + S_AMP] * block[s + S_VEL] * block[s + S_VOL] * VOICE_GAIN
-    if _is_drum(kind):
+    if _has_header(kind):
         return drums.loudness(block, v + V_STATE)
     return block[v + V_VELOCITY]
 
@@ -910,13 +987,13 @@ def _free_voice(block):
 
 @njit(**_JIT)
 def _choke(block, slot, p, gen, poly):
-    """Makes way for a drum hit on instrument ``slot``: never waits.
+    """Makes way for a one-shot (a drum hit, a sound effect) on instrument ``slot``: never waits.
 
     Fades out, over ``CHOKE_S``, the hits of other instruments in its choke group and
     its own oldest hits beyond ``poly``, even one that started on this very sample: it
     is heard as the start of the new hit, which then lands on time.
     """
-    group = block[p + P_CTRL + D_CHOKE]
+    group = block[p + P_CTRL + D_CHOKE] if _is_drum(int(block[p + P_KIND])) else 0.0
     samples = CHOKE_S * block[H_SR]
     if group > 0.0:
         for k in range(MAX_VOICES):
@@ -971,7 +1048,7 @@ def _note_on(block, slot, p, freq, velocity, started):
     poly = max(1, int(block[p + P_POLYPHONY]))
     age = -started * AGE_STEP
     kind = int(block[p + P_KIND])
-    drum = _is_drum(kind)
+    drum = _one_shot(kind)  # drums and sfx: one-shots that never wait
     # 1. Check: one pass, changing nothing.
     total = 0.0  # cost of the voices sounding and not fading, fresh ones included
     own = 0  # this instrument's voices sounding and not fading
@@ -999,7 +1076,7 @@ def _note_on(block, slot, p, freq, velocity, started):
     steal = 0
     make_room = False
     if not drum:
-        if poly == 1 and newest >= 0:  # legato: retune the held note, no new voice
+        if poly == 1 and newest >= 0 and kind == KIND_ANALOG:  # legato: retune the held note
             if _fresh(block, newest):
                 return False
             block[newest + V_FREQ] = freq
@@ -1038,7 +1115,7 @@ def _note_on(block, slot, p, freq, velocity, started):
     block[v + V_GEN] = gen
     block[v + V_FREQ] = freq
     block[v + V_VELOCITY] = velocity
-    block[v + V_GATE] = 0.0 if drum else 1.0  # a drum hit is a one-shot: nothing to release
+    block[v + V_GATE] = 0.0 if drum else 1.0  # a one-shot: nothing to release
     block[v + V_AGE] = age
     _start(block, v, p)
     block[H_NOTES_ON] += 1.0
@@ -1474,6 +1551,35 @@ def mix(block, out, inp, frames, now, dac):
                     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
                     level = drums.render(
                         block, v + V_STATE, SCRATCH_OFF, n, block[p + P_VOLUME], k_glide
+                    )
+                    if level < SILENT:
+                        block[v + V_ACTIVE] = 0.0
+                elif kind == KIND_PLUCK:
+                    p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
+                    level = delay.pluck_render(
+                        block,
+                        v + V_STATE,
+                        _memory(v),
+                        VOICE_MEM_LEN,
+                        SCRATCH_OFF,
+                        n,
+                        block[v + V_GATE],
+                        block[p + P_VOLUME],
+                        k_glide,
+                    )
+                    if level < SILENT:
+                        block[v + V_ACTIVE] = 0.0
+                elif kind == KIND_SFX:
+                    p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
+                    level = sfxr.render(
+                        block,
+                        v + V_STATE,
+                        _memory(v),
+                        SCRATCH_OFF,
+                        n,
+                        sr,
+                        block[p + P_VOLUME],
+                        k_glide,
                     )
                     if level < SILENT:
                         block[v + V_ACTIVE] = 0.0

@@ -33,6 +33,7 @@ kernel:
     | limiter memory| [5, LIM_LEN]       | audio      | lookahead delay L/R, min deque, box  |
     | functions     | [FN_SLOTS]         | Python     | addresses the kernel calls (FN_*)    |
     | effect memory | [FX_MEM_LEN]       | audio      | delay lines and reverb tanks         |
+    | voice memory  | [MAX_VOICES, 4096] | audio      | each voice's own line (pluck, sfx)   |
 
 Owner: the regions from "effect params" on are item 11's (effects, the stereo
 buses and the master limiter: ``dsp.fx``, ``effects`` and the bus section of
@@ -290,6 +291,11 @@ CTRL_LOG_W = 4
 # The largest buffer the kernel mixes in one pass; longer buffers are mixed in chunks.
 MAX_FRAMES = 4096
 
+# Voice memory: a delay line per voice row, too long for the voice record (item 5: the
+# plucked string's loop, sfx's phaser comb). A power of two, so indices wrap with a mask;
+# a string's period fits down to VOICE_MEM_LEN / sample rate (11.7 Hz at 48 kHz).
+VOICE_MEM_LEN = 4096
+
 # Effects (item 11): slots, chains, buses, the master limiter, effect memory.
 FX_SLOTS = 64  # effects alive at once
 FX_PARAMS = 16
@@ -400,7 +406,8 @@ LIM_OFF = MASTER_R + MAX_FRAMES
 LIM_MEM_OFF = LIM_OFF + LIM_W
 FN_OFF = LIM_MEM_OFF + 5 * LIM_LEN
 FX_MEM_OFF = FN_OFF + FN_SLOTS
-BLOCK_LEN = FX_MEM_OFF + FX_MEM_LEN
+VOICE_MEM_OFF = FX_MEM_OFF + FX_MEM_LEN  # voice k's line is row k (VOICE_MEM_LEN slots)
+BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
 
 # Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
 KIND_SAW = 0
@@ -462,6 +469,38 @@ D_DROP = 6
 D_DROP_TIME = 7
 D_CHOKE = 8  # choke group: a hit fades the other instruments' hits in its group (0: none)
 
+# The pluck kind's controls (kiln.Pluck), at P_CTRL + K_*.
+K_DECAY = 0
+K_BRIGHTNESS = 1
+K_PICK = 2
+
+# The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
+# Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.
+SFX_WAVE = 0
+SFX_ATTACK = 1
+SFX_SUSTAIN = 2
+SFX_PUNCH = 3
+SFX_DECAY = 4
+SFX_TUNE = 5
+SFX_MIN_FREQ = 6
+SFX_SLIDE = 7
+SFX_DELTA_SLIDE = 8
+SFX_VIBRATO_DEPTH = 9
+SFX_VIBRATO_RATE = 10
+SFX_ARP = 11
+SFX_ARP_TIME = 12
+SFX_PULSE_WIDTH = 13
+SFX_PULSE_WIDTH_SWEEP = 14
+SFX_REPEAT = 15
+SFX_PHASER_DELAY = 16
+SFX_PHASER_SWEEP = 17
+SFX_CUTOFF = 18
+SFX_CUTOFF_SWEEP = 19
+SFX_RESONANCE = 20
+SFX_HP_CUTOFF = 21
+SFX_HP_SWEEP = 22
+SFX_CONTROLS = 23
+
 # Control glide time constant, seconds.
 GLIDE_S = 0.005
 
@@ -501,7 +540,7 @@ STALE_MESSAGE = (
 )
 
 # Every page is touched now, at import, so the audio thread never takes a page fault on
-# first use (36 MB; effect memory is the bulk of it).
+# first use (44 MB; effect memory is the bulk of it, voice memory 8 MB).
 block = np.empty(BLOCK_LEN, dtype=np.float64)
 block.fill(0.0)
 block[H_SR] = DEFAULT_SAMPLE_RATE

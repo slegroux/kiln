@@ -630,13 +630,15 @@ def test_the_sequencer_example_pulses_with_its_beat():
     assert pixels[..., :3].any()
     # Two seconds at 122 BPM: the clock draw() reads moves 122/60 beats a second.
     assert beats == sorted(beats) and abs(beats[-1] - 119 / 60 * 122 / 60) < 0.01
-    # Every beat is a kick: the sound jumps right on it.
-    sound = np.concatenate(audio)
+    # Every beat is a kick: the sound jumps right on it. Its level (RMS over 10 ms), not
+    # its peak: the bass and arp under beat 3 start at random analog phases, set by the
+    # sample clock, so their peaks there vary with what the tests before rendered.
+    sound = np.concatenate(audio).astype(np.float64)
     beat_len = 60 / 122 * SR
     for k in range(1, 4):
         at = int(round(k * beat_len))
-        before = np.abs(sound[at - 480 : at]).max()
-        after = np.abs(sound[at : at + 480]).max()
+        before = np.sqrt(np.mean(sound[at - 480 : at] ** 2))
+        after = np.sqrt(np.mean(sound[at : at + 480] ** 2))
         assert after > 2 * before, k
     render(0.5)
 
