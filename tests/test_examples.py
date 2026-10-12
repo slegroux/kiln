@@ -579,7 +579,7 @@ def test_showcase_text_and_gui_panels():
     assert (app.tuner.x, app.tuner.y) == (gx + module.TUNER[0], gy + module.TUNER[1])
 
 
-@pytest.mark.parametrize("size", [(1598, 1128), (1470, 900), (1200, 847)])
+@pytest.mark.parametrize("size", [(1598, 1286), (1470, 900), (1200, 847)])
 def test_the_rose_gui_stays_in_its_panel_at_any_window_size(size):
     """A Gui keeps its size in points as the canvas scales down: it never covers the rose."""
     module = load("showcase.py")

@@ -11,6 +11,13 @@ from kiln.testing import MouseMove
 sound_page("audio-reactive")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("audio-reactive")
+```
+
 A sketch can listen to itself. Three functions read the sound that Kiln is playing
 (or your microphone) and hand it to `draw()` as plain numbers:
 

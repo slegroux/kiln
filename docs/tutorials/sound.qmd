@@ -10,6 +10,13 @@ from _render import record, record_app, sound_page, wait
 sound_page("sound")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("sound")
+```
+
 Kiln sketches can make sound. You play an **instrument** from Python, with notes
 and knobs, and Kiln turns that into sound in compiled code on its own thread. Your
 `draw()` can be as busy as it likes: the sound never stutters.

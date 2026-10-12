@@ -6,7 +6,7 @@ instead of a wavetable:
 
 - PolyBLEP (band-limited step) for the jumps of the saw and the pulse:
   Välimäki and Huovilainen, "Antialiasing oscillators in subtractive
-  synthesis", IEEE Signal Processing Magazine, 2007 (the two-sample residual).
+  synthesis", IEEE Signal Process. Mag., 2007 (the two-sample residual).
 - PolyBLAMP (band-limited ramp) for the slope changes of the triangle:
   Esqueda, Välimäki and Bilbao, "Rounding corners with BLAMP", DAFx 2016. The
   two-sample BLAMP residual used here is the integral of the BLEP one,

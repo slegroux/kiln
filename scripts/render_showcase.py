@@ -97,7 +97,7 @@ def script() -> tuple[list, int]:
     events += [
         (169, MouseMove(sound_x + 420, sound_y + 60)),
         (171, MousePress(x=sound_x + 420, y=sound_y + 60)),
-        (173, MouseRelease()),
+        (193, MouseRelease()),
     ]
     return events, 194
 
@@ -124,10 +124,12 @@ def main() -> None:
     for old in OUT.parent.glob("showcase-*.jpg"):  # a panel no tutorial shows any more
         old.unlink()
     scale = image.width / showcase.W  # the render's pixel ratio
-    size = (CROP_WIDTH, round(CROP_WIDTH * showcase.PH / showcase.PW))
     for name in used_panels():
-        x, y = showcase.origin(showcase.slot(name))
-        box = [round(v * scale) for v in (x, y, x + showcase.PW, y + showcase.PH)]
+        i = showcase.slot(name)
+        x, y = showcase.origin(i)
+        h = showcase.panel_size(i)[1]  # the wide sound panel is cropped to its left end
+        size = (CROP_WIDTH, round(CROP_WIDTH * h / showcase.PW))
+        box = [round(v * scale) for v in (x, y, x + showcase.PW, y + h)]
         crop = image.crop(box).resize(size, Image.Resampling.LANCZOS)
         path = OUT.parent / crop_name(number(name))
         crop.save(path, quality=CROP_QUALITY, optimize=True)
