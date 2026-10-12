@@ -217,6 +217,16 @@ quartodoc:
           package: kiln
         - name: agents.follow
           package: kiln
+        - name: agents.pursue
+          package: kiln
+        - name: agents.evade
+          package: kiln
+        - name: agents.follow_path
+          package: kiln
+        - name: agents.contain
+          package: kiln
+        - name: agents.avoid
+          package: kiln
     - title: Fields
       desc: Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
       contents:

@@ -550,7 +550,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Population.intent` | The names of the intent fields: the ones set from outside the simulation with `write`. |
 | none | `kiln.agents.Population.dim` | The number of dimensions. |
 | none | `kiln.agents.Population.senses` | What the agents perceived at the last `sense`; `None` before the first and after a spawn or kill. |
-| none | `kiln.agents.Population.sense` | `pop.sense(radius)` finds every agent's neighbours once per simulation step and fills `pop.senses`. |
+| none | `kiln.agents.Population.sense` | `pop.sense(radius, fov=None)` finds every agent's neighbours once per simulation step and fills `pop.senses`; `fov` (radians) limits them to a view cone around each heading. |
 | none | `kiln.agents.Population.spawn` | `pop.spawn(k, kind=None, **values)` adds `k` agents at the end, with new ids; returns their indices. |
 | none | `kiln.agents.Population.kill` | `pop.kill(mask)` removes agents (a boolean mask or indices) and closes the gaps, keeping the survivors in order. |
 | none | `kiln.agents.Population.index_of` | Turns stable ids into current indices; `-1` for an agent that has died. |
@@ -559,6 +559,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Population.step` | `pop.step(dt, max_speed)` caps each speed (one limit, or one per agent) and moves every agent: `pos += vel * dt`. |
 | none | `kiln.agents.Senses` | What every agent perceives within a radius: neighbour count, nearest neighbour, nearest of each kind. |
 | none | `kiln.agents.Senses.radius` | The radius the neighbours were sensed within. |
+| none | `kiln.agents.Senses.fov` | The width of the view cone in radians, or `None` for all around. |
 | none | `kiln.agents.Senses.count` | `(n,)` how many neighbours each agent has. |
 | none | `kiln.agents.Senses.nearest` | `(n,)` index of each agent's nearest neighbour; `-1` for none. |
 | none | `kiln.agents.Senses.nearest_dist` | `(n,)` distance to the nearest neighbour; `inf` for none. |
@@ -571,6 +572,11 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.align` | Steers toward the mean velocity of the neighbours. |
 | none | `kiln.agents.cohere` | Steers toward the centre of the neighbours. |
 | none | `kiln.agents.follow` | Steering force along a `FlowField`, at full speed. |
+| none | `kiln.agents.pursue` | Steering force toward where a moving target will be: `pursue(pop, target, target_vel, max_speed)`. |
+| none | `kiln.agents.evade` | Steering force away from where a moving threat will be, within a radius. |
+| none | `kiln.agents.follow_path` | Steering force along a path of points, keeping within `radius` of it; `closed=True` loops it. |
+| none | `kiln.agents.contain` | Steering force that turns agents back from the walls of a box, within a margin. |
+| none | `kiln.agents.avoid` | Steering force round the round obstacles ahead, looking `look_ahead` seconds along the velocity. |
 | none | `kiln.agents.Field` | Amounts on a grid over the world (food, pheromone, heat) that agents deposit, sample and take; wraps around its edges. `Field(shape, extent, *, diffuse=0, decay=0, regrow=0, cap=None)`. |
 | none | `kiln.agents.Field.values` | `(nx, ny)` amount in each cell; edit it in place. |
 | none | `kiln.agents.Field.shape` | `(nx, ny)`, the number of cells across and down. |
