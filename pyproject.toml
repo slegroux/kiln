@@ -48,6 +48,7 @@ dev = [
     "py-trees>=2.6.0",
     "pytest",
     "pytest-timeout>=2.4.0",
+    "pyyaml>=6.0",  # tests/test_docs_themes.py reads docs/_quarto.yml
     "ruff",
 ]
 docs = [

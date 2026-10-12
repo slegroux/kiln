@@ -1115,6 +1115,7 @@ dev = [
     { name = "py-trees" },
     { name = "pytest" },
     { name = "pytest-timeout" },
+    { name = "pyyaml" },
     { name = "ruff" },
 ]
 docs = [
@@ -1144,6 +1145,7 @@ dev = [
     { name = "py-trees", specifier = ">=2.6.0" },
     { name = "pytest" },
     { name = "pytest-timeout", specifier = ">=2.4.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "ruff" },
 ]
 docs = [
