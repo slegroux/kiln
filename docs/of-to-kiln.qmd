@@ -232,8 +232,8 @@ Kiln name in full; it is generated from the docstrings.
 | `ofSetHexColor` | `kiln.set_hex_color` | |
 | `ofFill` | `kiln.fill` | With a stroke colour set, shapes are filled and then outlined. |
 | `ofNoFill` | `kiln.no_fill` | Outlines in the stroke colour when one is set, else in the `set_color` colour as in oF. |
-| none (Processing's `stroke`) | `kiln.set_stroke_color` | Outlines shapes in a second colour, on top of their fill. Same forms as `set_color`. |
-| none (Processing's `noStroke`) | `kiln.no_stroke` | Back to oF's one colour per shape, the default. |
+| none | `kiln.set_stroke_color` | Outlines shapes in a second colour, on top of their fill. Same forms as `set_color`. |
+| none | `kiln.no_stroke` | Back to oF's one colour per shape, the default. |
 | `ofSetLineWidth` | `kiln.set_line_width` | Points on screen, under any transform. Also the stroke colour's width. |
 | `ofSetRectMode` | `kiln.set_rect_mode` | |
 | `ofGetRectMode` | `kiln.get_rect_mode` | |
@@ -613,7 +613,7 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **`draw_bezier` and `draw_curve` follow `fill()`**, as in oF. Call `no_fill()` first
   for a curve line.
 - **Fill and stroke together.** oF fills a shape *or* outlines it, in the one `ofSetColor`
-  colour. Kiln adds Processing's second colour: after `set_stroke_color(c)`, `fill()` shapes
+  colour. Kiln adds a second colour: after `set_stroke_color(c)`, `fill()` shapes
   are filled in the `set_color` colour and then outlined in `c`, `set_line_width` points
   wide; `no_fill()` shapes are outlined in `c` only. It works for every shape, custom
   shapes and bulk calls, under materials, blend modes, transforms and inside an Fbo.
@@ -628,15 +628,15 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   filled shape is a fill record and a stroke record, as in the single-shape calls; the
   bulk path already copies them with numpy, so there is no cheaper form.
 - **`no_fill()` with `no_stroke()` outlines in the `set_color` colour**, as oF's `ofNoFill`
-  does, where Processing draws nothing. *Why:* `no_stroke()` means "back to oF's one
+  does, rather than drawing nothing. *Why:* `no_stroke()` means "back to oF's one
   colour", so oF sketches behave as before.
 - **Lines take the stroke colour once one is set** (`draw_line`, `draw_lines`, and the outlines
-  of `draw_bezier` and `draw_curve`), as in Processing. Text, images, meshes and Vbos keep the
-  `set_color` colour. *Why:* a line is a stroke; text is filled, as Processing's is.
+  of `draw_bezier` and `draw_curve`). Text, images, meshes and Vbos keep the
+  `set_color` colour. *Why:* a line is a stroke; text is filled.
 - **A translucent stroke shows the fill through its inner half.** The stroke is centred on
-  the outline, as every Kiln stroke is, and drawn over the fill, as in Processing and SVG.
+  the outline, as every Kiln stroke is, and drawn over the fill, as in SVG.
   Blend modes apply to the fill and then to the stroke, so under `BlendMode.ADD` the inner
-  half adds both. *Why:* the same model as Processing and SVG, and the same geometry as a
+  half adds both. *Why:* the same model as SVG, and the same geometry as a
   `no_fill()` outline.
 - **A colour passed to a bulk call is each shape's own colour:** its fill, or its outline
   under `no_fill()` (in place of the stroke colour), and a line's colour in `draw_lines`.

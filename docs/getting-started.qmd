@@ -226,4 +226,4 @@ The [Gallery](gallery.qmd) runs the examples: a showcase of the whole API, four 
 scenes and nine ports of openFrameworks examples. Nine [remixes](remixes.qmd) of well-loved
 sketches have a page of their own, and every function is listed in the
 [Reference](reference/index.qmd). If you know openFrameworks,
-[Coming from oF](of-to-kiln.qmd) maps its names to Kiln's.
+[Coming from openFrameworks](of-to-kiln.qmd) maps its names to Kiln's.
