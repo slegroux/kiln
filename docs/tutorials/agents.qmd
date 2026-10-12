@@ -131,7 +131,7 @@ hunters and whatever listens to them from outside share one model.
 
 ## A population is arrays
 
-A [`Population`](../reference/agents.Population.qmd) holds the agents. `pos` and `vel` are always there. Give it fields with
+A [`Population`](../reference/agents.qmd#kiln.agents.Population) holds the agents. `pos` and `vel` are always there. Give it fields with
 keyword arguments, and any field is an array with one row per agent.
 
 ```{python}
@@ -166,7 +166,7 @@ print("rows of ids 0, 1 and 299:", pop.index_of([0, 1, 299]))  # -1 if the agent
 
 ## Senses: look once per step
 
-`pop.sense(radius)` finds every agent's neighbours within `radius` ([`Senses`](../reference/agents.Senses.qmd)), using a grid. Ten thousand agents spread over a 1280 by 800 window cost about 7 ms at a
+`pop.sense(radius)` finds every agent's neighbours within `radius` ([`Senses`](../reference/agents.qmd#kiln.agents.Senses)), using a grid. Ten thousand agents spread over a 1280 by 800 window cost about 7 ms at a
 radius of 40 and about 2 ms at 20, and fewer agents or a smaller radius cost much less.
 The cost grows with how many neighbours each agent has. Call it once at the top of each step.
 Then `pop.senses` holds the answers as arrays.
@@ -275,7 +275,7 @@ generator.
 
 ## The tree: decide for every agent
 
-A force says how to move. A **behaviour tree** ([`Tree`](../reference/agents.Tree.qmd)) says what to do now. It is built from two
+A force says how to move. A **behaviour tree** ([`Tree`](../reference/behaviour-trees.qmd#kiln.agents.Tree)) says what to do now. It is built from two
 kinds of composite node and from leaves you write.
 
 - A `Sequence` runs its children in order and stops at the first that fails or is

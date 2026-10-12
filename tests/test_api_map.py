@@ -1,6 +1,7 @@
 """The oF name table and the quartodoc sections cover the whole public API."""
 
 import importlib.util
+import re
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_api_map.py"
@@ -104,11 +105,11 @@ def test_checker_requires_every_agents_name_and_member_in_the_table(tmp_path, ca
 def test_checker_requires_every_agents_class_in_a_quartodoc_section(tmp_path, capsys, monkeypatch):
     module = _load()
     config = tmp_path / "_quarto.yml"
-    config.write_text(
-        module.QUARTO.read_text().replace(
-            "        - name: agents.Tree\n          package: kiln\n", ""
-        )
-    )
+    original = module.QUARTO.read_text()
+    # Whatever the nesting, drop the agents.Tree entry and its package line.
+    without_tree = re.sub(r"\n[ ]+- name: agents\.Tree\n[ ]+package: kiln\n", "\n", original)
+    assert without_tree != original, "the agents.Tree entry was not found in _quarto.yml"
+    config.write_text(without_tree)
     monkeypatch.setattr(module, "QUARTO", config)
 
     assert module.main() == 1

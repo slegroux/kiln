@@ -1140,7 +1140,7 @@ docs = [
     { name = "imageio-ffmpeg", specifier = ">=0.6.0" },
     { name = "ipython", specifier = ">=9.17.1" },
     { name = "jupyter", specifier = ">=1.1.1" },
-    { name = "quartodoc", specifier = ">=0.11.1" },
+    { name = "quartodoc", specifier = ">=0.11.1,<0.12" },
 ]
 
 [[package]]

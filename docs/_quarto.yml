@@ -102,6 +102,8 @@ quartodoc:
   package: kiln
   parser: google
   style: pkgdown
+  renderer:
+    style: _renderer.py
   dir: reference
   sidebar: _sidebar.yml
   title: Reference
@@ -109,250 +111,375 @@ quartodoc:
     - title: App
       desc: The sketch lifecycle and the window.
       contents:
-        - App
-        - run
+        - kind: page
+          path: app
+          summary:
+            name: App
+            desc: The sketch lifecycle and the window.
+          contents:
+            - App
+            - run
     - title: Drawing
       desc: Immediate-mode 2D drawing and style.
       contents:
-        - background
-        - set_color
-        - fill
-        - no_fill
-        - set_line_width
-        - set_stroke_color
-        - no_stroke
-        - enable_blend_mode
-        - disable_blend_mode
-        - enable_alpha_blending
-        - disable_alpha_blending
-        - set_background_auto
-        - get_background_auto
-        - set_background_color
-        - get_background_color
-        - clear
-        - clear_alpha
-        - draw_circle
-        - draw_ellipse
-        - draw_rectangle
-        - draw_rect_rounded
-        - draw_rect_rounded_corners
-        - draw_line
-        - draw_triangle
-        - draw_circles
-        - draw_ellipses
-        - draw_rectangles
-        - draw_lines
-        - set_rect_mode
-        - get_rect_mode
-        - set_circle_resolution
-        - set_curve_resolution
+        - kind: page
+          path: drawing
+          summary:
+            name: Drawing
+            desc: Immediate-mode 2D drawing and style.
+          contents:
+            - background
+            - set_color
+            - fill
+            - no_fill
+            - set_line_width
+            - set_stroke_color
+            - no_stroke
+            - enable_blend_mode
+            - disable_blend_mode
+            - enable_alpha_blending
+            - disable_alpha_blending
+            - set_background_auto
+            - get_background_auto
+            - set_background_color
+            - get_background_color
+            - clear
+            - clear_alpha
+            - draw_circle
+            - draw_ellipse
+            - draw_rectangle
+            - draw_rect_rounded
+            - draw_rect_rounded_corners
+            - draw_line
+            - draw_triangle
+            - draw_circles
+            - draw_ellipses
+            - draw_rectangles
+            - draw_lines
+            - set_rect_mode
+            - get_rect_mode
+            - set_circle_resolution
+            - set_curve_resolution
     - title: Text
       desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
       contents:
-        - TrueTypeFont
-        - Rectangle
-        - draw_bitmap_string
-        - draw_bitmap_string_highlight
+        - kind: page
+          path: text
+          summary:
+            name: Text
+            desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
+          contents:
+            - TrueTypeFont
+            - Rectangle
+            - draw_bitmap_string
+            - draw_bitmap_string_highlight
     - title: Transforms
       desc: Moving, turning and scaling the coordinate system.
       contents:
-        - push_matrix
-        - pop_matrix
-        - translate
-        - rotate_deg
-        - rotate_rad
-        - rotate_z_deg
-        - rotate_z_rad
-        - scale
-        - load_identity_matrix
-        - get_current_matrix
-        - mult_matrix
-        - load_matrix
+        - kind: page
+          path: transforms
+          summary:
+            name: Transforms
+            desc: Moving, turning and scaling the coordinate system.
+          contents:
+            - push_matrix
+            - pop_matrix
+            - translate
+            - rotate_deg
+            - rotate_rad
+            - rotate_z_deg
+            - rotate_z_rad
+            - scale
+            - load_identity_matrix
+            - get_current_matrix
+            - mult_matrix
+            - load_matrix
     - title: Style stack
+      desc: Saving and restoring fill, stroke and the other drawing style.
       contents:
-        - push_style
-        - pop_style
-        - get_style
-        - set_style
+        - kind: page
+          path: style-stack
+          summary:
+            name: Style stack
+            desc: Saving and restoring fill, stroke and the other drawing style.
+          contents:
+            - push_style
+            - pop_style
+            - get_style
+            - set_style
     - title: Events
       desc: Keys, mouse and files, and the polling functions.
       contents:
-        - Key
-        - MouseButton
-        - KeyEvent
-        - MouseEvent
-        - DragInfo
-        - get_mouse_x
-        - get_mouse_y
-        - get_previous_mouse_x
-        - get_previous_mouse_y
-        - get_mouse_pressed
-        - get_key_pressed
-        - set_escape_quits_app
+        - kind: page
+          path: events
+          summary:
+            name: Events
+            desc: Keys, mouse and files, and the polling functions.
+          contents:
+            - Key
+            - MouseButton
+            - KeyEvent
+            - MouseEvent
+            - DragInfo
+            - get_mouse_x
+            - get_mouse_y
+            - get_previous_mouse_x
+            - get_previous_mouse_y
+            - get_mouse_pressed
+            - get_key_pressed
+            - set_escape_quits_app
     - title: Style types
+      desc: The types a style is made of.
       contents:
-        - BlendMode
-        - RectMode
-        - Style
+        - kind: page
+          path: style-types
+          summary:
+            name: Style types
+            desc: The types a style is made of.
+          contents:
+            - BlendMode
+            - RectMode
+            - Style
     - title: Agents
       desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree. Import with `from kiln import agents`.
       contents:
-        - name: agents.Population
-          package: kiln
-        - name: agents.Senses
-          package: kiln
-        - name: agents.seek
-          package: kiln
-        - name: agents.arrive
-          package: kiln
-        - name: agents.flee
-          package: kiln
-        - name: agents.wander
-          package: kiln
-        - name: agents.separate
-          package: kiln
-        - name: agents.align
-          package: kiln
-        - name: agents.cohere
-          package: kiln
+        - kind: page
+          path: agents
+          summary:
+            name: Agents
+            desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree. Import with `from kiln import agents`.
+          contents:
+            - name: agents.Population
+              package: kiln
+            - name: agents.Senses
+              package: kiln
+            - name: agents.seek
+              package: kiln
+            - name: agents.arrive
+              package: kiln
+            - name: agents.flee
+              package: kiln
+            - name: agents.wander
+              package: kiln
+            - name: agents.separate
+              package: kiln
+            - name: agents.align
+              package: kiln
+            - name: agents.cohere
+              package: kiln
     - title: Behaviour trees
       desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
       contents:
-        - name: agents.Tree
-          package: kiln
-        - name: agents.Sequence
-          package: kiln
-        - name: agents.Selector
-          package: kiln
-        - name: agents.leaf
-          package: kiln
-        - name: agents.condition
-          package: kiln
-        - name: agents.is_kind
-          package: kiln
-        - name: agents.Status
-          package: kiln
+        - kind: page
+          path: behaviour-trees
+          summary:
+            name: Behaviour trees
+            desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
+          contents:
+            - name: agents.Tree
+              package: kiln
+            - name: agents.Sequence
+              package: kiln
+            - name: agents.Selector
+              package: kiln
+            - name: agents.leaf
+              package: kiln
+            - name: agents.condition
+              package: kiln
+            - name: agents.is_kind
+              package: kiln
+            - name: agents.Status
+              package: kiln
     - title: Testing
+      desc: Rendering frames and feeding events to a sketch in tests.
       contents:
-        - name: testing.render_frames
-          package: kiln
-        - name: testing.drain_calls
-          package: kiln
-        - name: testing.pinned_clock
-          package: kiln
-        - name: testing.MouseMove
-          package: kiln
-        - name: testing.MousePress
-          package: kiln
-        - name: testing.MouseRelease
-          package: kiln
-        - name: testing.Scroll
-          package: kiln
-        - name: testing.MouseEnter
-          package: kiln
-        - name: testing.MouseExit
-          package: kiln
-        - name: testing.KeyPress
-          package: kiln
-        - name: testing.KeyRelease
-          package: kiln
-        - name: testing.Drop
-          package: kiln
+        - kind: page
+          path: testing
+          summary:
+            name: Testing
+            desc: Rendering frames and feeding events to a sketch in tests.
+          contents:
+            - name: testing.render_frames
+              package: kiln
+            - name: testing.drain_calls
+              package: kiln
+            - name: testing.pinned_clock
+              package: kiln
+            - name: testing.MouseMove
+              package: kiln
+            - name: testing.MousePress
+              package: kiln
+            - name: testing.MouseRelease
+              package: kiln
+            - name: testing.Scroll
+              package: kiln
+            - name: testing.MouseEnter
+              package: kiln
+            - name: testing.MouseExit
+              package: kiln
+            - name: testing.KeyPress
+              package: kiln
+            - name: testing.KeyRelease
+              package: kiln
+            - name: testing.Drop
+              package: kiln
     - title: Color
       desc: The Color class.
       contents:
-        - Color
-        - set_hex_color
+        - kind: page
+          path: color
+          summary:
+            name: Color
+            desc: The Color class.
+          contents:
+            - Color
+            - set_hex_color
     - title: Math
       desc: Random numbers, simplex noise and number helpers.
       contents:
-        - random
-        - random_uniform
-        - random_gaussian
-        - seed_random
-        - noise
-        - signed_noise
-        - map
-        - clamp
-        - lerp
-        - dist
-        - dist_squared
-        - deg_to_rad
-        - rad_to_deg
-        - wrap
-        - normalize
-        - in_range
-        - sign
-        - is_power_of_two
-        - next_pow2
+        - kind: page
+          path: math
+          summary:
+            name: Math
+            desc: Random numbers, simplex noise and number helpers.
+          contents:
+            - random
+            - random_uniform
+            - random_gaussian
+            - seed_random
+            - noise
+            - signed_noise
+            - map
+            - clamp
+            - lerp
+            - dist
+            - dist_squared
+            - deg_to_rad
+            - rad_to_deg
+            - wrap
+            - normalize
+            - in_range
+            - sign
+            - is_power_of_two
+            - next_pow2
     - title: Time and window
       desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
       contents:
-        - get_elapsed_time
-        - get_elapsed_time_millis
-        - reset_elapsed_time_counter
-        - fixed_steps
-        - call_soon
-        - get_frame_num
-        - get_frame_rate
-        - set_frame_rate
-        - get_last_frame_time
-        - get_width
-        - get_height
-        - get_window_size
-        - set_window_title
-        - set_fullscreen
-        - toggle_fullscreen
-        - set_vertical_sync
-        - exit
+        - kind: page
+          path: time-and-window
+          summary:
+            name: Time and window
+            desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
+          contents:
+            - get_elapsed_time
+            - get_elapsed_time_millis
+            - reset_elapsed_time_counter
+            - fixed_steps
+            - call_soon
+            - get_frame_num
+            - get_frame_rate
+            - set_frame_rate
+            - get_last_frame_time
+            - get_width
+            - get_height
+            - get_window_size
+            - set_window_title
+            - set_fullscreen
+            - toggle_fullscreen
+            - set_vertical_sync
+            - exit
     - title: Custom shapes
       desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
       contents:
-        - begin_shape
-        - end_shape
-        - vertex
-        - vertices
-        - curve_vertex
-        - bezier_vertex
-        - next_contour
-        - draw_bezier
-        - draw_curve
-        - set_poly_mode
-        - PolyWindingMode
+        - kind: page
+          path: custom-shapes
+          summary:
+            name: Custom shapes
+            desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
+          contents:
+            - begin_shape
+            - end_shape
+            - vertex
+            - vertices
+            - curve_vertex
+            - bezier_vertex
+            - next_contour
+            - draw_bezier
+            - draw_curve
+            - set_poly_mode
+            - PolyWindingMode
     - title: Images and textures
       desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
       contents:
-        - Image
-        - Texture
-        - TextureFormat
-        - TextureFilter
-        - TextureWrap
-        - save_screen
+        - kind: page
+          path: images-and-textures
+          summary:
+            name: Images and textures
+            desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
+          contents:
+            - Image
+            - Texture
+            - TextureFormat
+            - TextureFilter
+            - TextureWrap
+            - save_screen
     - title: Fbo
       desc: Drawing offscreen into an Fbo and reusing it as a texture.
       contents:
-        - Fbo
+        - kind: page
+          path: fbo
+          summary:
+            name: Fbo
+            desc: Drawing offscreen into an Fbo and reusing it as a texture.
+          contents:
+            - Fbo
     - title: Mesh and Vbo
       desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU.
       contents:
-        - Mesh
-        - PrimitiveMode
-        - Vbo
-        - BufferUsage
+        - kind: page
+          path: mesh-and-vbo
+          summary:
+            name: Mesh and Vbo
+            desc: Vertices, colours, texture coordinates, normals and attributes drawn in one call, .obj and .ply loading, and geometry kept on the GPU. Instanced drawing is on the [Instancing](instancing.qmd) page.
+          contents:
+            - Mesh
+            - PrimitiveMode
+            - name: Vbo
+              exclude: [set_attribute, draw_instanced, draw_elements_instanced, get_num_instances]
+            - BufferUsage
     - title: Instancing
       desc: One shape drawn many times in one call, each copy with its own attributes.
       contents:
-        - Vbo.set_attribute
-        - Vbo.draw_instanced
-        - Vbo.draw_elements_instanced
-        - Vbo.get_num_instances
+        - kind: page
+          path: instancing
+          summary:
+            name: Instancing
+            desc: One shape drawn many times in one call, each copy with its own attributes.
+          contents:
+            - Vbo.set_attribute
+            - Vbo.draw_instanced
+            - Vbo.draw_elements_instanced
+            - Vbo.get_num_instances
     - title: Shader
       desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
       contents:
-        - Shader
-        - ShaderError
+        - kind: page
+          path: shader
+          summary:
+            name: Shader
+            desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
+          contents:
+            - Shader
+            - ShaderError
     - title: GUI
       desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
       contents:
-        - Gui
-        - Parameter
+        - kind: page
+          path: gui
+          summary:
+            name: GUI
+            desc: Control panels drawn by Kiln on top of the sketch, and the Parameters their controls edit.
+          contents:
+            - Gui
+            - Parameter
+
