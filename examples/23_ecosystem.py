@@ -1,7 +1,8 @@
 """Meadow: grazers live, breed and die on a field of moss, and their traits drift.
 
 The moss is an ``agents.Field`` that grows back where it was eaten and creeps a little.
-It grows thickest on fertile patches, which wander slowly with the seasons. Every grazer
+Its cap is a fertility map, one per cell (``cap=fertility``), so it grows thickest on
+fertile patches, which wander slowly with the seasons. Every grazer
 carries genes (an ``agents.Genome``) for three traits: its size, its top speed and how
 far it sees. It looks for thicker moss half a sight and a sight away, crosses bare ground
 fast and slows to graze where the moss is thick, eating a share of what is under it,
@@ -103,23 +104,24 @@ class World:
 
     def __init__(self, seed=23, grazers=N_GRAZERS):
         self.rng = np.random.default_rng(seed)
-        self.moss = agents.Field(
-            (WORLD[0] // CELL, WORLD[1] // CELL),
-            WORLD,
-            diffuse=CREEP,
-            regrow=REGROW,
-            cap=1.0,
-            edge=agents.FieldEdge.CLOSED,
-        )
-        # How fertile the ground is: the moss grows back up to it. The fertile patches
+        # How fertile the ground is: the moss's cap, cell by cell, which it grows back up
+        # to (or fades down to, where a body fed barren ground). The fertile patches
         # wander with the seasons, so the grazers must keep finding new ones.
-        nx, ny = self.moss.shape
+        nx, ny = WORLD[0] // CELL, WORLD[1] // CELL
         x = (np.arange(nx)[:, None] + 0.5) * CELL * PATCHES + seed
         y = (np.arange(ny)[None, :] + 0.5) * CELL * PATCHES
         self._xy = np.broadcast_arrays(x, y)
-        self.fertile = np.empty(self.moss.shape)
+        self.fertile = np.empty((nx, ny))
         self.time = 0.0
         self.seasons()
+        self.moss = agents.Field(
+            (nx, ny),
+            WORLD,
+            diffuse=CREEP,
+            regrow=REGROW,
+            cap=self.fertile,
+            edge=agents.FieldEdge.CLOSED,
+        )
         self.moss.values[:] = self.fertile
         heading = self.rng.uniform(0, 2 * np.pi, grazers)
         self.pop = agents.Population(
@@ -228,7 +230,7 @@ class World:
         self.moss.step(dt)
         if self.steps % 10 == 0:
             self.seasons()
-        np.minimum(self.moss.values, self.fertile, out=self.moss.values)
+            self.moss.cap = self.fertile  # the field keeps a copy, so give it the new one
         # Eat: grazers bite the moss, hunters catch the grazers they reach.
         bite = BITE * size[grazer] * self.moss.sample(pop.pos[grazer]) * dt
         pop.energy[grazer] += self.moss.take(pop.pos[grazer], bite)

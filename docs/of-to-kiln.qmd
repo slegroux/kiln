@@ -588,7 +588,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Field.diffuse` | How fast it spreads, in world units squared per second. |
 | none | `kiln.agents.Field.decay` | How fast it fades, per second. |
 | none | `kiln.agents.Field.regrow` | How fast it grows back toward `cap`, per second. |
-| none | `kiln.agents.Field.cap` | The most a cell holds, or `None`. |
+| none | `kiln.agents.Field.cap` | The most a cell holds: one number, an `(nx, ny)` array with one per cell (a fertility map; barren cells may be 0), or `None`. |
 | none | `kiln.agents.Field.deposit` | `field.deposit(pos, amount)` adds amounts, split bilinearly between the four nearest cells. |
 | none | `kiln.agents.Field.sample` | `field.sample(pos)` is the field at each position, interpolated bilinearly. |
 | none | `kiln.agents.Field.gradient` | `field.gradient(pos)` is the `(n, 2)` slope at each position: which way it rises. |

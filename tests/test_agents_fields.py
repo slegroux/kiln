@@ -191,6 +191,91 @@ def test_a_deposit_clips_only_the_cells_it_reaches():
     assert food.values[3, 3] == 1.0
 
 
+def test_a_cap_per_cell_caps_each_deposit_at_its_own_cell():
+    cap = np.ones((4, 4))
+    cap[0, 0] = 0.5
+    cap[1, 1] = 0.0  # barren
+    food = agents.Field((4, 4), extent=(4.0, 4.0), cap=cap)
+    food.values[3, 3] = 5.0  # set by hand, above its cap
+    food.deposit(np.array([[0.5, 0.5], [1.5, 1.5], [2.5, 2.5]]), 0.8)  # cell centres
+    assert food.values[0, 0] == 0.5 and food.values[1, 1] == 0.0
+    assert food.values[2, 2] == 0.8  # under its cap of 1
+    assert food.values[3, 3] == 5.0  # not reached, so left as it was
+
+
+def test_regrow_relaxes_each_cell_toward_its_own_cap_from_below_and_above():
+    rng = np.random.default_rng(3)
+    cap = rng.uniform(0, 2, (6, 6))
+    cap[0] = 0.0  # a barren row
+    start = rng.uniform(0, 3, (6, 6))  # some cells above their cap
+    one, many = (agents.Field((6, 6), (6.0, 6.0), decay=0.3, regrow=0.2, cap=cap) for _ in "ab")
+    one.values[:] = start
+    many.values[:] = start
+    one.step(5.0)
+    for _ in range(500):
+        many.step(0.01)
+    np.testing.assert_allclose(one.values, many.values, rtol=1e-12)
+    settle = cap * 0.2 / 0.5
+    np.testing.assert_allclose(one.values, settle + (start - settle) * math.exp(-0.5 * 5.0))
+    # Food left on barren ground fades at the regrow rate, not at once.
+    grass = agents.Field((4, 4), (4.0, 4.0), regrow=0.5, cap=np.zeros((4, 4)))
+    grass.values[2, 2] = 1.0
+    grass.step(1.0)
+    assert grass.values[2, 2] == pytest.approx(math.exp(-0.5))
+
+
+def test_a_cap_per_cell_is_checked_and_kept_as_a_read_only_copy():
+    food = agents.Field((4, 3), extent=(4.0, 3.0))
+    fertile = np.full((4, 3), 2.0)
+    food.cap = fertile
+    assert food.cap.shape == (4, 3) and food.cap.dtype == np.float64
+    fertile[:] = 9.0  # the field kept a copy
+    assert (food.cap == 2.0).all()
+    with pytest.raises(ValueError, match="read-only"):
+        food.cap[0, 0] = 1.0
+    for bad, match in [
+        (np.ones((3, 4)), r"shape \(4, 3\)"),
+        (np.ones(12), "shape"),
+        (np.full((4, 3), -0.1), "0 or more"),
+        (np.full((4, 3), np.nan), "0 or more"),
+        (np.full((4, 3), np.inf), "finite"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            food.cap = bad
+    assert (food.cap == 2.0).all()
+    food.regrow = 0.1
+    food.cap = np.zeros((4, 3))  # a cap per cell may be 0 everywhere; one number may not
+    with pytest.raises(ValueError, match="above 0"):
+        food.cap = 0.0
+    with pytest.raises(ValueError, match="shape"):
+        agents.Field((4, 3), (4.0, 3.0), regrow=0.1, cap=np.ones((2, 2)))
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_a_scalar_cap_and_a_uniform_cap_per_cell_agree(edge):
+    rng = np.random.default_rng(4)
+    fields = [
+        agents.Field((16, 12), (160.0, 120.0), diffuse=200.0, regrow=0.3, cap=cap, edge=edge)
+        for cap in (1.5, np.full((16, 12), 1.5))
+    ]
+    pos = rng.uniform(-20, 180, (200, 2))  # some outside the world: wrapped or clamped
+    for field in fields:
+        field.values[:] = 0.4
+    for _ in range(30):
+        got = []
+        for field in fields:
+            field.deposit(pos, 0.05)
+            got.append(field.take(pos[::3], 0.02))
+            field.step(1 / 60)
+        np.testing.assert_array_equal(got[0], got[1])
+        np.testing.assert_array_equal(fields[0].values, fields[1].values)
+    # With no regrowth, diffusion still conserves the total whatever the edge.
+    total = fields[1].values.sum()
+    fields[1].regrow = 0.0
+    fields[1].step(0.5)
+    assert fields[1].values.sum() == pytest.approx(total, rel=1e-12)
+
+
 def test_bilinear_sampling_of_a_linear_ramp_is_exact():
     field = agents.Field((20, 10), extent=(200.0, 50.0))
     i, j = np.meshgrid(np.arange(20), np.arange(10), indexing="ij")
@@ -440,6 +525,16 @@ def test_a_field_draws_its_second_index_downward():
     assert abs(column[252, 0] - 255) <= 8 and abs(column[252, 1] - 120) <= 8
     assert (np.diff(column[8:248, 0]) >= -1).all()  # brighter downward
     assert not pixels[:, 200, :3].any()  # right of the field: untouched
+
+
+@pytest.mark.gpu
+def test_a_field_with_a_cap_per_cell_draws_to_the_largest_cap():
+    cap = np.full((64, 32), 0.5)
+    cap[-1] = 2.0
+    field = agents.Field((64, 32), extent=(256.0, 128.0), cap=cap)
+    field.values[:] = 1.0  # half of the largest cap: half opaque
+    pixels = render_frames(FieldScene(field), size=(256, 256))
+    assert abs(int(pixels[64, 128, 0]) - 128) <= 8
 
 
 @pytest.mark.gpu

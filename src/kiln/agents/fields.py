@@ -172,12 +172,18 @@ class Field(_Grid):
       changes the total, whatever the edge.
     - **decay** fades every cell by ``exp(-decay * dt)``: the total halves every
       ``ln 2 / decay`` seconds.
-    - **regrow** moves every cell toward ``cap`` by ``1 - exp(-regrow * dt)`` of the
-      gap, so an eaten patch grows back, fast at first and slower as it fills.
+    - **regrow** moves every cell toward its ``cap`` by ``1 - exp(-regrow * dt)`` of
+      the gap, so an eaten patch grows back, fast at first and slower as it fills.
 
     Decay and regrowth together are solved exactly, so one step of ``dt`` gives the same
     field as ten steps of ``dt / 10``; a cell left alone settles at ``cap * regrow /
     (regrow + decay)``.
+
+    ``cap`` can be one number for every cell or one per cell, an (nx, ny) array: a
+    fertility map, on which barren cells (cap 0) hold nothing for long. A deposit there
+    is cut to the cell's cap, and regrowth relaxes each cell toward its own cap, from
+    above as well as from below, so food left on barren ground fades at the ``regrow``
+    rate rather than at once.
 
     **Cost.** Diffusion takes ``ceil(diffuse * dt * (1 / cell[0]**2 + 1 / cell[1]**2) /
     0.25)`` substeps, each one pass over the grid (about 0.2 ms at 256 x 256). At 60
@@ -196,8 +202,9 @@ class Field(_Grid):
         decay: How fast it fades, per second. 0 for never.
         regrow: How fast it grows back toward ``cap``, per second. 0 for never; needs
             a ``cap``.
-        cap: The most a cell holds. A deposit past it is lost, and regrowth stops
-            there. None for no limit.
+        cap: The most a cell holds: one number above 0, or an (nx, ny) array of
+            numbers 0 or more, one per cell. A deposit past it is lost, and regrowth
+            stops there. None for no limit.
         edge: What happens at the edges of the world: ``FieldEdge.WRAP`` (the default)
             or ``FieldEdge.CLOSED``.
 
@@ -207,8 +214,9 @@ class Field(_Grid):
 
     Raises:
         ValueError: If the shape or extent is not a 2D grid over a world of some size, a
-            rate is negative or not finite, ``cap`` is not above 0, ``regrow`` has no
-            ``cap``, or ``edge`` is not a ``FieldEdge``.
+            rate is negative or not finite, ``cap`` is not a number above 0 or an
+            (nx, ny) array of finite numbers 0 or more, ``regrow`` has no ``cap``, or
+            ``edge`` is not a ``FieldEdge``.
     """
 
     def __init__(
@@ -219,7 +227,7 @@ class Field(_Grid):
         diffuse: float = 0.0,
         decay: float = 0.0,
         regrow: float = 0.0,
-        cap: float | None = None,
+        cap: float | ArrayLike | None = None,
         edge: FieldEdge | str = FieldEdge.WRAP,
     ):
         super().__init__(shape, extent, edge)
@@ -268,20 +276,36 @@ class Field(_Grid):
         self._regrow = rate
 
     @property
-    def cap(self) -> float | None:
-        """The most a cell holds, or None for no limit. Regrowth needs one."""
+    def cap(self) -> float | np.ndarray | None:
+        """The most a cell holds, or None for no limit. Regrowth needs one.
+
+        One number for every cell, or one per cell: an (nx, ny) float64 array, a
+        read-only copy of the one given. To change a per-cell cap, assign a new array
+        (``food.cap = fertility``), which is checked again.
+        """
         return self._cap
 
     @cap.setter
-    def cap(self, cap: float | None) -> None:
+    def cap(self, cap: float | ArrayLike | None) -> None:
         if cap is None:
             if getattr(self, "_regrow", 0.0):
                 raise ValueError("regrow grows a field back toward its cap: set regrow to 0 first")
             self._cap = None
             return
-        cap = float(cap)
-        if not 0 < cap < math.inf:
-            raise ValueError(f"cap must be finite and above 0, or None, got {cap!r}")
+        if np.ndim(cap) == 0:
+            cap = float(cap)
+            if not 0 < cap < math.inf:
+                raise ValueError(f"cap must be finite and above 0, or None, got {cap!r}")
+            self._cap = cap
+            return
+        cap = np.array(cap, np.float64)
+        if cap.shape != self.shape:
+            raise ValueError(
+                f"a cap per cell needs the field's shape {self.shape}, got {cap.shape}"
+            )
+        if not (np.isfinite(cap).all() and (cap >= 0).all()):  # NaN fails both
+            raise ValueError("a cap per cell must be finite and 0 or more in every cell")
+        cap.flags.writeable = False
         self._cap = cap
 
     @property
@@ -299,8 +323,8 @@ class Field(_Grid):
 
         The split is bilinear, so an agent moving smoothly leaves a smooth trail, and the
         cells gain exactly ``amount`` in all, less what a ``cap`` cuts off: a cell that
-        a deposit takes past ``cap`` is set to ``cap``. Cells the deposit doesn't reach
-        are left as they are, even above ``cap``.
+        a deposit takes past its cap is set to its cap. Cells the deposit doesn't reach
+        are left as they are, even above their cap.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -318,7 +342,8 @@ class Field(_Grid):
         flat += np.bincount(index.ravel(), added.ravel(), flat.size)
         if self._cap is not None:
             touched = index.ravel()[added.ravel() > 0]
-            flat[touched] = np.minimum(flat[touched], self._cap)
+            cap = self._cap if np.ndim(self._cap) == 0 else self._cap.reshape(-1)[touched]
+            flat[touched] = np.minimum(flat[touched], cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.
@@ -421,11 +446,12 @@ class Field(_Grid):
                 v += rx * lap_x + ry * lap_y
         # dv/dt = regrow * (cap - v) - decay * v, solved exactly: v relaxes toward
         # cap * regrow / (regrow + decay) at the rate regrow + decay.
+        # A cap per cell gives each cell its own settling point.
         relax = self._regrow + self._decay
         if relax > 0:
-            settle = self._cap * self._regrow / relax if self._regrow else 0.0
             keep = math.exp(-relax * dt)
-            if settle:
+            if self._regrow:
+                settle = self._cap * (self._regrow / relax)
                 v -= settle
                 v *= keep
                 v += settle
@@ -458,8 +484,8 @@ class Field(_Grid):
             y: Top (or centre) y.
             w: Drawn width; defaults to the world's width.
             h: Drawn height; defaults to the world's height.
-            scale: The amount drawn fully opaque; defaults to ``cap``, or to the field's
-                largest value when it has no cap.
+            scale: The amount drawn fully opaque; defaults to ``cap`` (the largest, for
+                a cap per cell), or to the field's largest value when it has no cap.
 
         Raises:
             RuntimeError: If no App is running.
@@ -467,7 +493,7 @@ class Field(_Grid):
         from kiln.graphics.image import Image
 
         if scale is None:
-            scale = self._cap if self._cap is not None else float(self._values.max())
+            scale = float(np.max(self._cap if self._cap is not None else self._values))
         pixels = np.empty((self.shape[1], self.shape[0], 2), np.uint8)
         pixels[..., 0] = 255
         level = self._values.T * (255.0 / scale) if scale > 0 else np.zeros(pixels.shape[:2])
