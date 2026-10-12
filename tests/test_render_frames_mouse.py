@@ -6,10 +6,13 @@ and the panel drew two more segments.
 """
 
 import glfw
+import pytest
 
 import kiln
 from kiln.graphics.renderer import SDF, TEX, Renderer2D
 from kiln.testing import MouseMove, render_frames
+
+pytestmark = pytest.mark.gpu
 
 OVER_THE_FIRST_ROW = (60.0, 70.0)  # inside a default panel's first row
 
