@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("instancing", fps=30)
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("instancing")
+```
+
 Four thousand creatures, each with its own colour, size, speed and wriggle, drawn with
 **one** command to the GPU. The trick is *instancing*: you give the GPU one shape, and a
 table with one row per copy, and it draws the shape once for every row. Your vertex shader

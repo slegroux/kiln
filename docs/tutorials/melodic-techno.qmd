@@ -20,6 +20,13 @@ example = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(example)
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("melodic-techno")
+```
+
 The pages before this one each gave you a piece: a [synth](sound.qmd), a
 [sequencer](sequencer.qmd), [drums](drums.qmd), [effects](effects.qmd) and
 [visuals that listen](audio-reactive.qmd). This page puts them together into a

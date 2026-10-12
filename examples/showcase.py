@@ -1,13 +1,16 @@
-"""Every Kiln feature in one live window: nineteen panels you can poke at.
+"""Every Kiln feature in one live window: twenty panels and a sound row you can poke at.
 
 Each panel exercises one part of the API and reacts to the mouse while it is
 over it. The header, the status bar and the pointer layer cover the app,
 window, time and input functions. This is Kiln's own feature map rather than
 a port: when a feature lands, it gets a place here too, and the grid makes
-room for it. Panels 13 to 16 are the GPU objects: images and textures, an Fbo,
+room for it. Panels 12 to 15 are the GPU objects: images and textures, an Fbo,
 a Shader material, and a Mesh against a Vbo. Then come TrueType text and a
-kiln.Gui of its own, pinned inside its panel. The wide panel along the bottom is
-sound: silent until you click it (it needs the sound extra, kiln-gl[sound]). The
+kiln.Gui of its own, pinned inside its panel; instancing (thousands of arrows in
+one draw); GPGPU particles stepped in float Fbos; and kiln.agents, a flock and
+its predator deciding with one behaviour tree, the flock grazing a moss Field,
+breeding and dying. The wide panel along the bottom is sound: silent until you
+click it (it needs the sound extra, kiln-gl[sound]). The
 Rose Gui is pinned: it snaps back if its header is dragged, and Tab never hides it
 (a Tab mid-drag ends the drag). In a window too small for it to fit beside the rose
 it starts folded, and its chevron unfolds it.
@@ -15,8 +18,9 @@ it starts folded, and its chevron unfolds it.
 Mouse   hover a panel to steer it, click for ripples, drag to paint,
         scroll to grow the tree, click the style panel to change style,
         hover the text panel to wrap and wave its type, work the rose's
-        controls (slider, choice, button) in the GUI panel,
-        click the sound panel to play a note (x sets the pitch),
+        controls (slider, choice, button) in the GUI panel, hover the
+        particles to stir them and the agents to see their behaviour tree,
+        click the sound panel to play a note (x sets the pitch) and a bar of drums,
         drop a file on the window
 Keys    space pause   t trails   c clear trails   b background colour
         1 / 2 / 3 / 0  30 / 60 / 120 fps / uncapped   v vsync
@@ -49,13 +53,13 @@ from kiln import (
     TextureFilter,
     TextureFormat,
     TextureWrap,
+    agents,
 )
 
 # The panels in grid order, as (title, the Showcase method that draws it). A new
 # feature's panel goes on the end; the grid and the window grow to fit it.
 PANELS = [
     ("primitives", "p_primitives"),
-    ("rect mode", "p_rect_mode"),
     ("color", "p_color"),
     ("blend modes", "p_blend"),
     ("transforms", "p_transforms"),
@@ -72,12 +76,16 @@ PANELS = [
     ("Mesh & Vbo", "p_mesh"),
     ("TrueType text", "p_text"),
     ("kiln.Gui", "p_gui"),
+    ("instancing", "p_instancing"),
+    ("GPGPU particles", "p_gpgpu"),
+    ("agents", "p_agents"),
     ("sound", "p_sound"),  # wide: it spans the window under the grid
 ]
 
 # The design canvas, derived from the panel count: a near-square grid that
 # grows a column before it grows a row, since screens are wide (16 panels: 4 x 4;
-# 17 to 20: 5 x 4). A smaller, bigger or fullscreen window scales it to fit.
+# 17 to 20: 5 x 4). A smaller, bigger or fullscreen window scales it to fit. Keep the
+# grid full: tests/test_showcase_coverage.py fails while a row has empty cells (20 now).
 HEADER, FOOTER, GAP = 48, 40, 8
 PW, PH = 310, 250
 SOUND = len(PANELS) - 1  # the index of the wide sound panel under the grid
@@ -87,6 +95,12 @@ ROWS = math.ceil(SOUND / COLS)
 W = GAP + COLS * (PW + GAP)  # 1598 for 5 columns
 H = HEADER + FOOTER + GAP + ROWS * (PH + GAP) + SOUND_H + GAP  # 1286 for 4 rows
 LOW_NOTE, NOTES = 48, 25  # the sound panel's x runs over two octaves of MIDI notes, C3 to C5
+# A click also plays one bar of drums: a row of 16 steps each (X is an accent), then a bar
+# of rest, during which the groove stops. The grid of steps is drawn, with its playhead.
+GROOVE = [("kick", "X...x...X...x..."), ("snare", "....x.......x..x"), ("hat", "x.x.x.x.x.x.x.xX")]
+GROOVE_BPM = 122
+STEP_X, STEP_W = 56, 8.5  # the step grid's left edge and step width, in the sound panel
+SPECTRUM_X = 210  # the spectrum's left edge, right of the step grid
 BANDS = 64
 
 BG = (18, 16, 20)
@@ -174,6 +188,161 @@ vec4 shade(Material m) {
 """
 # A typo (speeed), to show that a bad source raises ShaderError rather than drawing nothing.
 BROKEN = MATERIAL.replace("m.time * speed", "m.time * speeed")
+
+# Instancing: one arrow, drawn once per row of its per-instance attributes, in one call.
+RINGS, PER_RING = 8, 256  # the instancing panel's arrows: 2,048 on 8 orbits
+ARROW = np.array([(1.0, 0.0), (-0.7, 0.65), (-0.25, 0.0), (1.0, 0.0), (-0.25, 0.0), (-0.7, -0.65)])
+ARROW_VERTEX = """
+in vec4 position;
+in vec2 center;  // per instance from here on
+in float angle;
+in float size;
+in vec4 tint;
+uniform mat4 modelViewProjectionMatrix;
+out vec4 v_color;
+void main() {
+    float c = cos(angle), s = sin(angle);
+    vec2 p = mat2(c, s, -s, c) * position.xy * size + center;
+    v_color = tint;
+    gl_Position = modelViewProjectionMatrix * vec4(p, 0.0, 1.0);
+}
+"""
+ARROW_FRAGMENT = """
+in vec4 v_color;
+out vec4 fragColor;
+void main() { fragColor = v_color; }
+"""
+
+# GPGPU: the particles live in a float texture, one pixel each (x, y, vx, vy), and a
+# material steps them all at once into a second Fbo; then the two swap (ping-pong).
+FIELD = (290, 198)  # the particles' box in the GPGPU panel, in points
+STATE = (128, 64)  # the state texture: 8,192 particles
+CURL = """
+vec2 hash2(vec2 p) {
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453) * 2.0 - 1.0;
+}
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(dot(hash2(i), f), dot(hash2(i + vec2(1, 0)), f - vec2(1, 0)), u.x),
+               mix(dot(hash2(i + vec2(0, 1)), f - vec2(0, 1)),
+                   dot(hash2(i + vec2(1, 1)), f - vec2(1, 1)), u.x), u.y);
+}
+float potential(vec2 p, float t) {
+    return noise(p + vec2(0.0, t)) + 0.5 * noise(p * 2.3 - vec2(t, 0.0));
+}
+vec2 curl(vec2 p, float t) {
+    const float e = 0.01;
+    float dx = potential(p + vec2(e, 0.0), t) - potential(p - vec2(e, 0.0), t);
+    float dy = potential(p + vec2(0.0, e), t) - potential(p - vec2(0.0, e), t);
+    return vec2(dy, -dx) / (2.0 * e);
+}
+"""
+FLOW = (
+    CURL
+    + """
+uniform sampler2D state;
+uniform vec2 field;
+uniform float frame;
+uniform vec3 stir;  // the mouse in the field, and 1 while it is there
+float random(vec2 id, float salt) {
+    return fract(sin(dot(id + salt, vec2(12.9898, 78.233))) * 43758.5453);
+}
+vec4 shade(Material m) {
+    vec2 id = floor(m.position);
+    vec4 s = texelFetch(state, ivec2(id), 0);
+    vec2 v = mix(s.zw, 0.8 * curl(s.xy / field.y * 2.4, frame * 0.004), 0.08);
+    vec2 d = s.xy - stir.xy;
+    float near = stir.z * exp(-dot(d, d) / 900.0);  // about 30 points round the mouse
+    v += near * (vec2(-d.y, d.x) * 0.08 + d * 0.03);  // a swirl, and outwards
+    vec2 x = s.xy + v;
+    bool outside = any(lessThan(x, vec2(0.0))) || any(greaterThan(x, field));
+    if (outside || random(id, frame) < 0.002) {  // respawn somewhere new
+        x = vec2(random(id, frame + 1.0), random(id, frame + 2.0)) * field;
+        v = vec2(0.0);
+    }
+    return vec4(x, v);
+}
+"""
+)
+# A raw shader draws the particles: point gl_VertexID reads its own pixel of the state.
+GLOW_VERTEX = """
+uniform sampler2D state;
+uniform mat4 modelViewProjectionMatrix;
+uniform float pixelRatio;
+out vec3 v_color;
+void main() {
+    ivec2 size = textureSize(state, 0);
+    vec4 s = texelFetch(state, ivec2(gl_VertexID % size.x, gl_VertexID / size.x), 0);
+    float speed = length(s.zw);
+    v_color = mix(vec3(0.25, 0.78, 0.75), vec3(1.0, 0.42, 0.32), smoothstep(0.2, 1.2, speed));
+    v_color += vec3(1.0, 0.8, 0.4) * smoothstep(1.2, 2.2, speed);
+    gl_Position = modelViewProjectionMatrix * vec4(s.xy, 0.0, 1.0);
+    gl_PointSize = 1.6 * pixelRatio;
+}
+"""
+GLOW_FRAGMENT = """
+in vec3 v_color;
+out vec4 fragColor;
+void main() {
+    float d = length(gl_PointCoord - 0.5) * 2.0;
+    fragColor = vec4(v_color, 0.55 * max(1.0 - d * d, 0.0));
+}
+"""
+
+
+# Agents: a flock and its predator in one kiln.agents Population, and one behaviour tree
+# that decides for all of them each step. The flock grazes a moss Field and lives off it:
+# it pays for living, has children with energy to spare and dies hungry or caught.
+WORLD = (298, 198)  # the agents' box in their panel, in points; it wraps round
+FLOCK_N = 199  # prey; one predator makes 200
+ROOM = FLOCK_N + 1  # the most the panel holds: children fill the places of the dead
+PREY = 0  # the index of "prey" in the population's kinds
+FLOCK, BOLT, CHASE, PROWL = range(4)  # what an agent is doing: the tree sets it
+SPEEDS = np.array([42.0, 80.0, 70.0, 34.0])  # top speed in each mode, points a second
+SIGHT, FEAR = 60.0, 38.0  # how far the agents see, and how close the predator scares
+MOSS_CELLS = (50, 33)  # the moss Field's grid over WORLD: about 6 points a cell
+REGROW = 0.12  # how fast the moss grows back, per second
+BITE = 0.6  # moss a prey eats a second, from the cell under it (a full cell holds 1)
+LIVE = 0.25  # energy a prey burns a second
+BREED = 1.2  # energy a prey needs to have a child, which takes half
+REMAINS = 0.3  # moss a prey that starves leaves
+CATCH = 4.0  # how close the predator comes to catch the prey it hunts
+MOSS = (78, 128, 80, 96)  # faint: the flock reads over it
+
+
+@agents.condition
+def predator_near(pop, idx):
+    return (pop.kind[idx] == PREY) & (pop.senses.nearest_of("predator")[1][idx] < FEAR)
+
+
+@agents.condition
+def prey_in_sight(pop, idx):
+    senses: agents.Senses = pop.senses  # this step's neighbours, found once by pop.sense
+    return np.isfinite(senses.nearest_of("prey")[1][idx])
+
+
+def set_mode(mode):
+    """A leaf that puts every agent reaching it in ``mode``, named after the mode."""
+
+    def act(pop, idx):
+        pop.mode[idx] = mode
+        return agents.Status.RUNNING
+
+    act.__name__ = ("flock", "bolt", "hunt", "prowl")[mode]
+    return agents.leaf(act)
+
+
+BRAIN = agents.Selector(
+    agents.Sequence(predator_near, set_mode(BOLT), name="scared: bolt"),
+    agents.Sequence(
+        agents.is_kind("prey", name="is prey"), set_mode(FLOCK), name="prey: flock, graze"
+    ),
+    agents.Sequence(prey_in_sight, set_mode(CHASE), name="sees prey: hunt"),
+    set_mode(PROWL),
+    name="flock and predator",
+)
+TREE_SCALE = 0.72  # the tree's panel, shrunk to fit inside the agents panel
 
 
 def origin(i):
@@ -283,6 +452,7 @@ class Showcase(kiln.App):
         self.sound_missing = importlib.util.find_spec("numba") is None
         self.sound_on = False
         self.synth = self.pluck = None
+        self.groove = None  # the Sequencer, made on the first click
         self.note = None  # the last note played, as a MIDI number
         self.panels = [(title, getattr(self, name)) for title, name in PANELS]
         n = 420
@@ -292,6 +462,7 @@ class Showcase(kiln.App):
         gx, gy = np.meshgrid(np.arange(14), np.arange(9))
         self.grid = np.column_stack([gx.ravel(), gy.ravel()]).astype(float)
         self.setup_gpu_objects()
+        self.setup_agents()
         # A control panel, drawn by Kiln on top of everything; Tab shows it.
         self.gui = kiln.Gui("Showcase", x=W - 276, y=HEADER + GAP)
         self.gui.visible = False
@@ -313,8 +484,75 @@ class Showcase(kiln.App):
         self.tuner_fits = None  # whether the unfolded Gui fits beside the rose, at this scale
         self.pin_tuner()  # sets self.rose (its centre and radius in the panel) and self.readout
 
+    def setup_agents(self):
+        """The agents panel's flock and predator, their moss, and the tree that decides."""
+        self.agent_rng = np.random.default_rng(11)
+        n = FLOCK_N + 1
+        heading = self.agent_rng.uniform(0, math.tau, n)
+        self.flock = agents.Population(
+            n,
+            kinds=("prey", "predator"),
+            kind=[PREY] * FLOCK_N + [1],
+            pos=self.agent_rng.uniform((0, 0), WORLD, (n, 2)),
+            vel=np.column_stack([np.cos(heading), np.sin(heading)]) * SPEEDS[FLOCK],
+            mode=np.zeros(n, np.int8),
+            energy=self.agent_rng.uniform(0.4, 1.0, n),
+        )
+        self.brain = agents.Tree(self.flock, BRAIN)
+        # Moss grows back toward a patchy cap, thick in some places and thin in others.
+        cx, cy = np.meshgrid(*(np.arange(c) * 0.12 for c in MOSS_CELLS), indexing="ij")
+        patches = np.clip(1.6 * kiln.noise(cx, cy) - 0.35, 0.05, 1.0)
+        self.moss = agents.Field(
+            MOSS_CELLS, WORLD, regrow=REGROW, cap=patches, edge=agents.FieldEdge.WRAP
+        )  # the moss wraps round, as the world does
+        self.moss.values[:] = patches
+        for _ in range(240):  # let the flock form before the first frame
+            self.step_agents(1 / 60)
+
+    def step_agents(self, dt):
+        """Sense, decide, steer, move, eat, live: one step of the flock and its predator."""
+        pop, rng, moss = self.flock, self.agent_rng, self.moss
+        pop.sense(SIGHT)  # once per step: the tree and the forces read it
+        self.brain.tick()  # every agent picks its mode
+        hunter = pop.senses.nearest_of("predator")[0]
+        quarry = pop.senses.nearest_of("prey")[0]
+        # Flocking prey graze: a hungry one heads up the moss's slope, toward thicker moss.
+        hungry = np.clip(1 - pop.energy / BREED, 0, 1) * (pop.mode == FLOCK)
+        slope = np.zeros_like(pop.pos)
+        slope[hungry > 0] = moss.gradient(pop.pos[hungry > 0])
+        hungry *= np.abs(slope).max(axis=1) > 1e-4  # on even moss, just flock
+        forces = np.select(
+            [pop.mode[:, None] == mode for mode in (FLOCK, BOLT, CHASE)],
+            [
+                2.5 * agents.separate(pop, 8)
+                + 1.2 * agents.align(pop, 30)
+                + 0.8 * agents.cohere(pop, 30)
+                + agents.wander(pop, 40, rng)
+                + hungry[:, None] * agents.seek(pop, pop.pos + slope, SPEEDS[FLOCK]),
+                3.0 * agents.evade(pop, pop.pos[hunter], pop.vel[hunter], SPEEDS[BOLT]),
+                2.0 * agents.pursue(pop, pop.pos[quarry], pop.vel[quarry], SPEEDS[CHASE]),
+            ],
+            agents.wander(pop, 60, rng) + agents.arrive(pop, np.divide(WORLD, 2), 34, 80),
+        )
+        pop.vel += forces * dt
+        pop.step(dt, SPEEDS[pop.mode])
+        pop.pos %= WORLD
+        # Eat, pay for living, die hungry or caught, and fill the room the dead leave.
+        prey = pop.kind == PREY
+        pop.energy[prey] += moss.take(pop.pos[prey], BITE * dt)
+        moss.step(dt)
+        agents.metabolize(pop, dt, LIVE * prey)  # the predator lives on: it never tires
+        caught = np.zeros(len(pop), bool)
+        chaser = np.flatnonzero(~prey & (pop.mode == CHASE) & (quarry >= 0))
+        near = np.linalg.norm(pop.pos[quarry[chaser]] - pop.pos[chaser], axis=1) < CATCH
+        caught[quarry[chaser][near]] = True
+        dead = caught | (prey & (pop.energy <= 0))
+        agents.die(pop, dead, leave=moss, amount=np.where(caught, 0.0, REMAINS))
+        ready = np.flatnonzero((pop.kind == PREY) & (pop.energy > BREED))
+        agents.reproduce(pop, ready[: max(ROOM - len(pop), 0)], rng=rng, spread=2.0)
+
     def setup_gpu_objects(self):
-        """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
+        """Builds what panels 12 to 15 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
         self.jar = kiln.Image(JAR)
         self.filter_index = self.wrap_index = 0
         self.shot = "s saves a screenshot"
@@ -368,6 +606,59 @@ class Showcase(kiln.App):
             mode=PrimitiveMode.LINE_STRIP,
             usage=BufferUsage.STREAM,
         )
+        self.setup_gpgpu()
+        self.setup_instancing()
+
+    def setup_instancing(self):
+        """The instancing panel: one arrow in a Vbo, and a row of attributes per copy."""
+        ring = np.repeat(np.arange(RINGS), PER_RING)
+        n = len(ring)
+        self.orbit = 14 + 10.5 * ring  # each arrow's orbit, and its own speed round it
+        along = np.tile(np.arange(PER_RING), RINGS) * math.tau / PER_RING
+        self.orbit_start = along + ring * 0.4
+        self.orbit_speed = (0.3 + 0.04 * ring) * np.where(ring % 2, -1.0, 1.0)
+        hue = (200 + 10 * ring + 22 * np.sin(along)) % 255  # its own colour
+        tint = [list(Color.from_hsb(h, 170, 255, 230)) for h in hue]
+        self.arrow_shader = kiln.Shader(vertex=ARROW_VERTEX, fragment=ARROW_FRAGMENT)
+        self.arrows = kiln.Vbo(
+            vertices=ARROW,
+            instance_attributes={
+                "center": np.zeros((n, 2)),
+                "angle": np.zeros(n),
+                "size": np.full(n, 3.4),
+                "tint": np.array(tint) / 255,
+            },
+        )
+
+    def setup_gpgpu(self):
+        """The GPGPU panel's two RGBA32F state Fbos, its step material and its point shader."""
+        rng = np.random.default_rng(5)
+        state = np.zeros((STATE[1], STATE[0], 4), np.float32)
+        state[..., :2] = rng.uniform((0, 0), FIELD, (STATE[1], STATE[0], 2))
+        f32 = TextureFormat.RGBA32F
+        self.state = [kiln.Fbo(*STATE, f32), kiln.Fbo(*STATE, f32)]
+        self.state[0].get_texture().load_data(state)
+        self.flow = kiln.Shader(FLOW)
+        self.flow["field"] = FIELD
+        self.flow["stir"] = (0.0, 0.0, 0.0)
+        self.particles = kiln.Vbo(
+            vertices=np.zeros((STATE[0] * STATE[1], 2)), mode=PrimitiveMode.POINTS
+        )
+        self.glow = kiln.Shader(vertex=GLOW_VERTEX, fragment=GLOW_FRAGMENT)
+        self.flow_frame = 0
+        for _ in range(60):  # let the streams form before the first frame
+            self.step_gpgpu()
+
+    def step_gpgpu(self):
+        """One step of every particle: read one state Fbo, write the other, swap them."""
+        src, dst = self.state
+        self.flow["state"] = src
+        self.flow["frame"] = self.flow_frame
+        with dst, self.flow:
+            kiln.enable_blend_mode(BlendMode.DISABLED)  # written as is: these are not colours
+            kiln.draw_rectangle(0, 0, *STATE)
+        self.state.reverse()
+        self.flow_frame += 1
 
     def update(self):
         dt = min(kiln.get_last_frame_time(), 0.1)
@@ -385,6 +676,12 @@ class Showcase(kiln.App):
 
         self.refit()
         self.update_fbo()
+        self.update_gpgpu()
+        if self.groove is not None and self.groove.playing and self.groove.bar >= 1:
+            self.groove.stop()  # one bar: the rest bar is playing, so nothing is cut short
+        if not self.paused:
+            for step in kiln.fixed_steps(60):  # not dt: the timers below use the frame's
+                self.step_agents(step)
         if not self.paused:
             self.rose_angle += dt * self.spin.value
         self.burst = max(0.0, self.burst - dt * 1.5)
@@ -417,6 +714,16 @@ class Showcase(kiln.App):
             if inside:
                 kiln.set_color(*GOLD)
                 kiln.draw_circle(mx, my, 5)
+
+    def update_gpgpu(self):
+        """Steps the GPGPU panel's particles 60 times a second; the mouse stirs them."""
+        gp = slot("p_gpgpu")
+        px, py = origin(gp)
+        mx, my = self.cx - px - 10, self.cy - py - 32
+        self.flow["stir"] = (mx, my, 1.0 if self.hover == gp else 0.0)
+        if not self.paused:
+            for _ in kiln.fixed_steps(60):
+                self.step_gpgpu()
 
     def draw(self):
         auto = kiln.get_background_auto()
@@ -614,44 +921,28 @@ class Showcase(kiln.App):
         for j in range(9):
             kiln.set_line_width(0.5 + j * 0.7)
             kiln.set_color(*INK, 120 + j * 15)
-            x = 18 + j * 32
-            kiln.draw_line(x, 228, x + 20 + 10 * math.sin(t + j), 180)
-        text("fill + stroke / no_fill   width 0.5-6", 12, 244)
+            x = 14 + j * 19
+            kiln.draw_line(x, 228, x + 10 + 6 * math.sin(t + j), 176)
+        text("fill, stroke, widths", 12, 244)
 
-    # --- 02 rect mode ------------------------------------------------------
-
-    def p_rect_mode(self, mx, my, hover):
-        ax, ay = 75, 110
+        # Rect modes: one anchor (the mouse, there), a CORNER and a CENTER rectangle. The
+        # anchor stays where both fit: right of the strokes, inside the panel, above the labels.
+        ax, ay = (mx, my) if hover and mx > 196 and 168 < my < 232 else (246, 198)
+        ax, ay = kiln.clamp(ax, 206, PW - 50), kiln.clamp(ay, 181, 204)
         kiln.no_fill()
         kiln.set_line_width(2)
-        kiln.set_rect_mode(RectMode.CORNER)
         kiln.set_color(*GOLD)
-        kiln.draw_rectangle(ax, ay, 60, 40)
+        kiln.draw_rectangle(ax, ay, 44, 26)
         kiln.set_rect_mode(RectMode.CENTER)
         kiln.set_color(*TEAL)
-        kiln.draw_rectangle(ax, ay, 60, 40)
+        kiln.draw_rectangle(ax, ay, 44, 26)
         kiln.set_color(*EMBER)
-        kiln.draw_line(ax - 8, ay, ax + 8, ay)
-        kiln.draw_line(ax, ay - 8, ax, ay + 8)
-        text("CORNER", 20, 180, GOLD)
-        text("CENTER", 20, 194, TEAL)
+        kiln.draw_line(ax - 6, ay, ax + 6, ay)
+        kiln.draw_line(ax, ay - 6, ax, ay + 6)
+        text(RectMode.CORNER.name, 196, 244, GOLD)
+        text(kiln.get_rect_mode().name, 252, 244, TEAL)
 
-        # Squares spin about their centres in CENTER mode, and grow near the mouse.
-        kiln.fill()
-        for gx in range(4):
-            for gy in range(4):
-                px, py = 170 + gx * 36, 60 + gy * 36
-                d = kiln.dist(px, py, mx, my) if hover else 120
-                size = kiln.map(d, 0, 110, 32, 14, clamp=True)
-                kiln.push_matrix()
-                kiln.translate(px, py)
-                kiln.rotate_deg(self.t * 50 + (gx + gy) * 15)
-                kiln.set_color(Color.from_hsb(130 + gx * 8 + gy * 8, 150, 230, 220))
-                kiln.draw_rect_rounded(0, 0, size, size, 4)
-                kiln.pop_matrix()
-        text(f"get_rect_mode() {kiln.get_rect_mode().name}", 12, 244)
-
-    # --- 03 color ----------------------------------------------------------
+    # --- 02 color ----------------------------------------------------------
 
     def p_color(self, mx, my, hover):
         shift = (mx / PW * 255) if hover else self.t * 20
@@ -721,7 +1012,7 @@ class Showcase(kiln.App):
         )
         text("hover: x hue  y lerp", 12, 244)
 
-    # --- 04 blend modes ----------------------------------------------------
+    # --- 03 blend modes ----------------------------------------------------
 
     def p_blend(self, mx, my, hover):
         # When the mouse is over a cell, the red disc follows it in every cell.
@@ -753,7 +1044,7 @@ class Showcase(kiln.App):
             kiln.enable_alpha_blending()
             text(mode.name, x0 + 4, y0 + 102)
 
-    # --- 05 transforms -----------------------------------------------------
+    # --- 04 transforms -----------------------------------------------------
 
     def branch(self, length, depth, spread):
         kiln.set_line_width(max(depth * 0.45, 0.5))
@@ -811,7 +1102,7 @@ class Showcase(kiln.App):
         text(f"[{m[0, 0]:.2f} {m[0, 1]:+.2f} {m[0, 2]:.0f}]", 168, 220)
         text(f"depth {self.depth} (scroll)", 168, 240)
 
-    # --- 06 style stack ----------------------------------------------------
+    # --- 05 style stack ----------------------------------------------------
 
     def nest(self, level):
         kiln.push_style()
@@ -852,7 +1143,7 @@ class Showcase(kiln.App):
         )
         text("click: set_style", 168, 186)
 
-    # --- 07 shapes & winding -----------------------------------------------
+    # --- 06 shapes & winding -----------------------------------------------
 
     def p_winding(self, mx, my, hover):
         # Three overlapping contours; the third runs the other way, so NEGATIVE
@@ -906,7 +1197,7 @@ class Showcase(kiln.App):
             kiln.end_shape(close)
         text("hole   union    open/closed", 20, 244)
 
-    # --- 08 curves ---------------------------------------------------------
+    # --- 07 curves ---------------------------------------------------------
 
     def p_curves(self, mx, my, hover):
         res = int(kiln.map(mx, 0, PW, 1, 24, clamp=True)) if hover else 20
@@ -959,7 +1250,7 @@ class Showcase(kiln.App):
         kiln.draw_curve(0, 150, 20, 222, 290, 222, 310, 160 + 50 * math.sin(self.t))
         text("hover x: curve resolution", 12, 244)
 
-    # --- 09 bulk numpy draws -----------------------------------------------
+    # --- 08 bulk numpy draws -----------------------------------------------
 
     def p_bulk(self, mx, my, hover):
         # draw_circles: a phyllotaxis spiral that shies away from the mouse.
@@ -1005,7 +1296,7 @@ class Showcase(kiln.App):
         kiln.draw_rectangles(corners, bars, colors)
         text(f"{n + m + k + b} shapes in 4 calls", 12, 244)
 
-    # --- 10 noise & random -------------------------------------------------
+    # --- 09 noise & random -------------------------------------------------
 
     def p_noise(self, mx, my, hover):
         # 3D noise over a whole grid at once (numpy arrays in, array out).
@@ -1040,7 +1331,7 @@ class Showcase(kiln.App):
         kiln.end_shape()
         text("noise / signed_noise   seed 7", 12, 244)
 
-    # --- 11 math helpers ---------------------------------------------------
+    # --- 10 math helpers ---------------------------------------------------
 
     def p_math(self, mx, my, hover):
         x0, x1 = 92, 296
@@ -1094,7 +1385,7 @@ class Showcase(kiln.App):
         pow2 = "yes" if kiln.is_power_of_two(n) else "no"
         text(f"n {n:3d}  next_pow2 {kiln.next_pow2(n):3d}  pow2 {pow2}", 12, 244)
 
-    # --- 12 input & events -------------------------------------------------
+    # --- 11 input & events -------------------------------------------------
 
     def p_input(self, mx, my, hover):
         text(f"mouse_x/y      {self.mouse_x:6.1f} {self.mouse_y:6.1f}", 12, 44, INK)
@@ -1162,7 +1453,7 @@ class Showcase(kiln.App):
 
     # --- events ------------------------------------------------------------
 
-    # --- 13 images & textures ----------------------------------------------
+    # --- 12 images & textures ----------------------------------------------
 
     def p_images(self, mx, my, hover):
         # The jar as an Image, with a loupe (draw_subsection) that follows the mouse.
@@ -1200,14 +1491,14 @@ class Showcase(kiln.App):
         text(self.shot, 12, 244)
         text("n filter  e wrap", 12, 228)
 
-    # --- 14 offscreen Fbo --------------------------------------------------
+    # --- 13 offscreen Fbo --------------------------------------------------
 
     def p_fbo(self, mx, my, hover):
         kiln.set_color(255)
         self.fbo.draw(10, 36)
         text(f"{TextureFormat.RGBA16F.name} Fbo trails", 12, 244)
 
-    # --- 15 shader material ------------------------------------------------
+    # --- 14 shader material ------------------------------------------------
 
     def p_shader(self, mx, my, hover):
         self.material["speed"] = 4.0 + (10 * mx / PW if hover else 0)
@@ -1221,7 +1512,7 @@ class Showcase(kiln.App):
         text(self.shader_error, 12, 224, EMBER)
         text("hover: x speed", 12, 244)
 
-    # --- 16 mesh & vbo -----------------------------------------------------
+    # --- 15 mesh & vbo -----------------------------------------------------
 
     def p_mesh(self, mx, my, hover):
         spin = self.t * (1 + 3 * kiln.clamp(mx / PW, 0, 1) if hover else 1)
@@ -1248,7 +1539,7 @@ class Showcase(kiln.App):
         text(f"{self.ribbon.usage.name}", 140, 182)
         text(f"{self.wave.mode.name}, {self.wave.usage.name}", 12, 244)
 
-    # --- 17 TrueType text --------------------------------------------------
+    # --- 16 TrueType text --------------------------------------------------
 
     def p_text(self, mx, my, hover):
         # One big word, with its ink box (string_bounding_box), baseline and
@@ -1310,7 +1601,7 @@ class Showcase(kiln.App):
             pen += w
         text("hover: x wraps  y waves", 12, 244)
 
-    # --- 18 kiln.Gui -------------------------------------------------------
+    # --- 17 kiln.Gui -------------------------------------------------------
 
     def p_gui(self, mx, my, hover):
         # The panel's own Gui (self.tuner, drawn by Kiln on top) tunes this rose.
@@ -1344,7 +1635,82 @@ class Showcase(kiln.App):
         )
         text(caption, 12, CAPTION_Y)
 
-    # --- 19 sound ----------------------------------------------------------
+    # --- 18 instancing ----------------------------------------------------
+
+    def p_instancing(self, mx, my, hover):
+        # Each arrow orbits at its own speed, pointing the way it goes; near the mouse
+        # they turn to it and grow. New rows go to the Vbo with set_attribute.
+        a = self.orbit_start + self.t * self.orbit_speed
+        r, way = self.orbit, np.sign(self.orbit_speed)
+        at = np.column_stack([155 + 1.45 * r * np.cos(a), 131 + 0.98 * r * np.sin(a)])
+        angle = np.arctan2(way * 0.98 * np.cos(a), -way * 1.45 * np.sin(a))
+        size = np.full(len(a), 3.4)
+        if hover:
+            d = at - (mx, my)
+            near = np.exp(-(d**2).sum(axis=1) / 1600)  # about 40 points round the mouse
+            turn = (np.arctan2(-d[:, 1], -d[:, 0]) - angle + math.pi) % math.tau - math.pi
+            angle = angle + near * turn
+            size += 2.4 * near
+        self.arrows.set_attribute("center", at, divisor=1)
+        self.arrows.set_attribute("angle", angle, divisor=1)
+        self.arrows.set_attribute("size", size, divisor=1)
+        n = self.arrows.get_num_instances()
+        with self.arrow_shader:  # one draw call for every arrow
+            self.arrows.draw_instanced(PrimitiveMode.TRIANGLES, 0, len(ARROW), n)
+        text(f"{n:,}", 254, 22, GOLD)
+        text("1 draw: per-instance orbit, colour", 12, 244)
+
+    # --- 19 GPGPU particles -----------------------------------------------
+
+    def p_gpgpu(self, mx, my, hover):
+        kiln.push_matrix()
+        kiln.translate(10, 32)
+        kiln.enable_blend_mode(BlendMode.ADD)
+        self.glow["state"] = self.state[0]
+        with self.glow:
+            self.particles.draw()  # 8,192 points, placed by the shader
+        kiln.pop_matrix()
+        kiln.enable_alpha_blending()
+        text(f"{STATE[0] * STATE[1]:,}", 254, 22, GOLD)
+        text("hover: stir   RGBA32F ping-pong", 12, 244)
+
+    # --- 20 agents --------------------------------------------------------
+
+    def p_agents(self, mx, my, hover):
+        pop = self.flock
+        prey = pop.kind == PREY
+        kiln.push_matrix()
+        kiln.translate(6, 32)
+        kiln.set_color(*MOSS)
+        self.moss.draw(0, 0, scale=1.0)  # one texture: thick moss green, grazed moss dark
+        bolting = (pop.mode == BOLT)[:, None]
+        colours = np.where(bolting, (*GOLD, 255), (*TEAL, 230))[prey]
+        kiln.set_line_width(1.2)
+        kiln.draw_lines(
+            pop.pos[prey] - pop.vel[prey] * 0.16, pop.pos[prey], colours * (1, 1, 1, 0.6)
+        )
+        kiln.draw_circles(pop.pos[prey], 1.8, colours)
+        hunter = pop.pos[~prey][0]
+        kiln.no_fill()
+        kiln.set_line_width(1)
+        kiln.set_color(*EMBER, 70)
+        kiln.draw_circle(*hunter, FEAR)  # how close it scares the flock
+        kiln.fill()
+        kiln.set_color(*EMBER)
+        kiln.draw_circle(*hunter, 4.5)
+        kiln.pop_matrix()
+        if hover:  # the tree that decided, with how many agents took each branch
+            kiln.set_color(*PANEL, 150)
+            kiln.draw_rectangle(4, 30, PW - 8, 206)
+            kiln.push_matrix()
+            kiln.translate(10, 34)
+            kiln.scale(TREE_SCALE)
+            self.brain.draw(0, 0)
+            kiln.pop_matrix()
+        text(f"{len(pop)}", 270, 22, GOLD)
+        text("hover: the behaviour tree", 12, 244)
+
+    # --- 21 sound ----------------------------------------------------------
 
     def note_at(self, x):
         """The MIDI note under panel x: C3 at the left edge to C5 at the right."""
@@ -1365,18 +1731,38 @@ class Showcase(kiln.App):
                 self.sound_missing = True
                 return
             self.synth.volume = 0.8
+            self.groove = self.make_groove()
         self.sound_on = True
         self.note = note
         self.synth.note_off()  # one held note at a time
         self.synth.note_on(kiln.sound.note_to_freq(note))
         self.pluck.note_on(kiln.sound.note_to_freq(note + 12))
+        self.groove.stop()
+        self.groove.start()  # from the first step, at every click
+
+    def make_groove(self):
+        """A Kick, a Snare and a HiHat in a Sequencer, and a plate Reverb on the master."""
+        groove = kiln.Sequencer(bpm=GROOVE_BPM)
+        drums = {"kick": kiln.Kick(), "snare": kiln.Snare(), "hat": kiln.HiHat()}
+        drums["hat"].volume = 0.5
+        for name, steps in GROOVE:
+            groove.pattern(drums[name], steps + "." * 16)  # one bar, then a bar of rest
+        # kiln.master.fx becomes this one Reverb, replacing any master effects; it stays on.
+        kiln.master.fx = [kiln.Reverb(size=0.5, decay=1.2, mix=0.18)]
+        return groove
+
+    def groove_step(self):
+        """The step of the groove being heard, 0 to 15, or None when it is not playing."""
+        if self.groove is None or not self.groove.playing or self.groove.beat >= 4:
+            return None
+        return int(self.groove.beat * self.groove.steps_per_beat)
 
     def p_sound(self, mx, my, hover):
         pw, base = W - 2 * GAP, 122
         if self.sound_missing:
             text('install "kiln-gl[sound]" to hear this panel', 140, 22, EMBER)
         else:
-            text("click: a Synth note (x is the pitch) and a Pluck above it", 140, 22)
+            text("click: a Synth note (x is the pitch), a Pluck above it and a groove", 140, 22)
         # The keys: two octaves, the black ones darker, the played note lit.
         for k in range(NOTES):
             black = (LOW_NOTE + k) % 12 in (1, 3, 6, 8, 10)
@@ -1389,14 +1775,27 @@ class Showcase(kiln.App):
             kiln.set_color(*GOLD)
             x = 10 + (note - LOW_NOTE + 0.5) * (pw - 20) / NOTES
             kiln.draw_triangle(x - 5, 62, x + 5, 62, x, 54)
+        # The groove's steps, a row per drum, and the playhead on the step being heard.
+        step = self.groove_step()
+        if step is not None:
+            kiln.set_color(*INK, 40)
+            kiln.draw_rect_rounded(STEP_X + step * STEP_W - 1.5, 66, STEP_W + 1, 58, 2)
+        for row, ((name, steps), ink) in enumerate(zip(GROOVE, (EMBER, GOLD, TEAL), strict=True)):
+            y = 70 + row * 18
+            text(name, 12, y + 11, INK if step is not None else DIM)
+            for k, hit in enumerate(steps):
+                on = hit != "."
+                alpha = 255 if on and k == step else 150 if hit == "X" else 110 if on else 255
+                kiln.set_color(*(ink if on else (54, 50, 60)), alpha)
+                kiln.draw_rect_rounded(STEP_X + k * STEP_W, y, STEP_W - 1.5, 14, 2)
         # The spectrum and the level: live once something has played, flat before.
         bands = kiln.get_spectrum(BANDS) if self.sound_on else np.zeros(BANDS)
         level = kiln.get_level() if self.sound_on else 0.0
-        bw = (pw - 120) / BANDS
+        bw = (pw - 120 - SPECTRUM_X) / BANDS
         heights = 2 + bands * 54
         kiln.set_color(*TEAL)
         kiln.draw_rectangles(
-            np.column_stack([10 + np.arange(BANDS) * bw, base - heights]),
+            np.column_stack([SPECTRUM_X + np.arange(BANDS) * bw, base - heights]),
             np.column_stack([np.full(BANDS, bw - 1.5), heights]),
             np.column_stack([100 + 155 * bands, 200 - 60 * bands, 190 - 100 * bands]),
         )
@@ -1407,7 +1806,8 @@ class Showcase(kiln.App):
         meter = kiln.clamp(level * 2, 0, 1) * 52
         kiln.draw_rectangle(mx0, 122 - meter, 24, meter)
         text(f"{level:.2f}", mx0 - 4, 140, INK if self.sound_on else DIM)
-        text("get_spectrum", 12, 140)
+        text("Sequencer + Reverb", 12, 140)
+        text("get_spectrum", SPECTRUM_X + 2, 140)
         text("get_level", mx0 - 100, 140)
 
     def key_pressed_event(self, event: kiln.KeyEvent):

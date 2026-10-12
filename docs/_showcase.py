@@ -28,10 +28,10 @@ class Panel(NamedTuple):
 # under docs/tutorials/), and how to try it. The panel numbers follow the showcase's own order.
 PANELS = {
     "p_primitives": Panel(
-        "circles, ellipses, rectangles, triangles, fill, stroke and lines",
+        "circles, ellipses, rectangles, triangles, fill, stroke and lines; "
+        "`RectMode.CORNER` and `CENTER`",
         [("Shapes", "shapes")],
     ),
-    "p_rect_mode": Panel("`RectMode.CORNER` and `CENTER`", [("Shapes", "shapes")]),
     "p_color": Panel("every `set_color` form, HSB, hex, named colours", [("Color", "color")]),
     "p_blend": Panel(
         "the six `BlendMode`s over a two-tone ground", [("Blending and trails", "blending")]
@@ -84,10 +84,39 @@ PANELS = {
         [("GUI", "gui")],
         "use the controls in",
     ),
+    "p_instancing": Panel(
+        "2,048 arrows in one instanced draw, each with its own colour and orbit "
+        "(`Vbo.set_attribute`, `draw_instanced`); hover to turn them to the mouse",
+        [("Instancing", "instancing")],
+    ),
+    "p_gpgpu": Panel(
+        "8,192 particles stepped on the GPU: ping-pong `RGBA32F` Fbos, a step material and "
+        "a raw `Shader` that draws them from the position texture (hover to stir)",
+        [("GPGPU particles", "gpgpu")],
+    ),
+    "p_agents": Panel(
+        "`kiln.agents`: a flock of about 200 and a predator in one `Population`, steered by "
+        "separate, align, cohere, evade and pursue; the prey graze a moss `Field`, pay for "
+        "living (`metabolize`), breed (`reproduce`) and `die`, and a behaviour tree decides "
+        "for all of them (hover to see it)",
+        [
+            ("Agents: a flock that decides", "agents"),
+            ("Ecosystems: fields, life and evolved brains", "ecosystems"),
+        ],
+    ),
     "p_sound": Panel(
-        "silent until clicked: a `Synth` note (x sets the pitch) and a `Pluck`, with "
-        "`get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]`",
-        [("Sound", "sound"), ("Audio-reactive", "audio-reactive")],
+        "silent until clicked: a `Synth` note (x sets the pitch), a `Pluck`, and a bar of "
+        "`Kick`, `Snare` and `HiHat` in a `Sequencer` with its playhead and a `Reverb` on "
+        "the master, with `get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]`",
+        [
+            ("Sound", "sound"),
+            ("Plucks and sound effects", "sfx"),
+            ("Drums", "drums"),
+            ("Sequencer", "sequencer"),
+            ("Effects", "effects"),
+            ("Audio-reactive", "audio-reactive"),
+            ("Making a track", "melodic-techno"),
+        ],
         "click",
     ),
 }
