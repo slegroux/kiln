@@ -1,12 +1,14 @@
-"""Every Kiln feature in one live window: nineteen panels you can poke at.
+"""Every Kiln feature in one live window: twenty panels and a sound row you can poke at.
 
 Each panel exercises one part of the API and reacts to the mouse while it is
 over it. The header, the status bar and the pointer layer cover the app,
 window, time and input functions. This is Kiln's own feature map rather than
 a port: when a feature lands, it gets a place here too, and the grid makes
-room for it. Panels 13 to 16 are the GPU objects: images and textures, an Fbo,
+room for it. Panels 12 to 15 are the GPU objects: images and textures, an Fbo,
 a Shader material, and a Mesh against a Vbo. Then come TrueType text and a
-kiln.Gui of its own, pinned inside its panel. The wide panel along the bottom is
+kiln.Gui of its own, pinned inside its panel; instancing (thousands of arrows in
+one draw); GPGPU particles stepped in float Fbos; and kiln.agents, a flock and
+its predator deciding with one behaviour tree. The wide panel along the bottom is
 sound: silent until you click it (it needs the sound extra, kiln-gl[sound]). The
 Rose Gui is pinned: it snaps back if its header is dragged, and Tab never hides it
 (a Tab mid-drag ends the drag). In a window too small for it to fit beside the rose
@@ -15,8 +17,9 @@ it starts folded, and its chevron unfolds it.
 Mouse   hover a panel to steer it, click for ripples, drag to paint,
         scroll to grow the tree, click the style panel to change style,
         hover the text panel to wrap and wave its type, work the rose's
-        controls (slider, choice, button) in the GUI panel,
-        click the sound panel to play a note (x sets the pitch),
+        controls (slider, choice, button) in the GUI panel, hover the
+        particles to stir them and the agents to see their behaviour tree,
+        click the sound panel to play a note (x sets the pitch) and a bar of drums,
         drop a file on the window
 Keys    space pause   t trails   c clear trails   b background colour
         1 / 2 / 3 / 0  30 / 60 / 120 fps / uncapped   v vsync
@@ -80,7 +83,8 @@ PANELS = [
 
 # The design canvas, derived from the panel count: a near-square grid that
 # grows a column before it grows a row, since screens are wide (16 panels: 4 x 4;
-# 17 to 20: 5 x 4). A smaller, bigger or fullscreen window scales it to fit.
+# 17 to 20: 5 x 4). A smaller, bigger or fullscreen window scales it to fit. Keep the
+# grid full: tests/test_showcase_coverage.py fails while a row has empty cells (20 now).
 HEADER, FOOTER, GAP = 48, 40, 8
 PW, PH = 310, 250
 SOUND = len(PANELS) - 1  # the index of the wide sound panel under the grid
