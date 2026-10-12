@@ -71,6 +71,7 @@ PANELS = [
     ("Mesh & Vbo", "p_mesh"),
     ("TrueType text", "p_text"),
     ("kiln.Gui", "p_gui"),
+    ("GPGPU particles", "p_gpgpu"),
     ("sound", "p_sound"),  # wide: it spans the window under the grid
 ]
 
@@ -173,6 +174,83 @@ vec4 shade(Material m) {
 """
 # A typo (speeed), to show that a bad source raises ShaderError rather than drawing nothing.
 BROKEN = MATERIAL.replace("m.time * speed", "m.time * speeed")
+
+# GPGPU: the particles live in a float texture, one pixel each (x, y, vx, vy), and a
+# material steps them all at once into a second Fbo; then the two swap (ping-pong).
+FIELD = (290, 198)  # the particles' box in the GPGPU panel, in points
+STATE = (128, 64)  # the state texture: 8,192 particles
+CURL = """
+vec2 hash2(vec2 p) {
+    p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+    return fract(sin(p) * 43758.5453) * 2.0 - 1.0;
+}
+float noise(vec2 p) {
+    vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(dot(hash2(i), f), dot(hash2(i + vec2(1, 0)), f - vec2(1, 0)), u.x),
+               mix(dot(hash2(i + vec2(0, 1)), f - vec2(0, 1)),
+                   dot(hash2(i + vec2(1, 1)), f - vec2(1, 1)), u.x), u.y);
+}
+float potential(vec2 p, float t) {
+    return noise(p + vec2(0.0, t)) + 0.5 * noise(p * 2.3 - vec2(t, 0.0));
+}
+vec2 curl(vec2 p, float t) {
+    const float e = 0.01;
+    float dx = potential(p + vec2(e, 0.0), t) - potential(p - vec2(e, 0.0), t);
+    float dy = potential(p + vec2(0.0, e), t) - potential(p - vec2(0.0, e), t);
+    return vec2(dy, -dx) / (2.0 * e);
+}
+"""
+FLOW = (
+    CURL
+    + """
+uniform sampler2D state;
+uniform vec2 field;
+uniform float frame;
+uniform vec3 stir;  // the mouse in the field, and 1 while it is there
+float random(vec2 id, float salt) {
+    return fract(sin(dot(id + salt, vec2(12.9898, 78.233))) * 43758.5453);
+}
+vec4 shade(Material m) {
+    vec2 id = floor(m.position);
+    vec4 s = texelFetch(state, ivec2(id), 0);
+    vec2 v = mix(s.zw, 0.8 * curl(s.xy / field.y * 2.4, frame * 0.004), 0.08);
+    vec2 d = s.xy - stir.xy;
+    float near = stir.z * exp(-dot(d, d) / 900.0);  // about 30 points round the mouse
+    v += near * (vec2(-d.y, d.x) * 0.08 + d * 0.03);  // a swirl, and outwards
+    vec2 x = s.xy + v;
+    bool outside = any(lessThan(x, vec2(0.0))) || any(greaterThan(x, field));
+    if (outside || random(id, frame) < 0.002) {  // respawn somewhere new
+        x = vec2(random(id, frame + 1.0), random(id, frame + 2.0)) * field;
+        v = vec2(0.0);
+    }
+    return vec4(x, v);
+}
+"""
+)
+# A raw shader draws the particles: point gl_VertexID reads its own pixel of the state.
+GLOW_VERTEX = """
+uniform sampler2D state;
+uniform mat4 modelViewProjectionMatrix;
+uniform float pixelRatio;
+out vec3 v_color;
+void main() {
+    ivec2 size = textureSize(state, 0);
+    vec4 s = texelFetch(state, ivec2(gl_VertexID % size.x, gl_VertexID / size.x), 0);
+    float speed = length(s.zw);
+    v_color = mix(vec3(0.25, 0.78, 0.75), vec3(1.0, 0.42, 0.32), smoothstep(0.2, 1.2, speed));
+    v_color += vec3(1.0, 0.8, 0.4) * smoothstep(1.2, 2.2, speed);
+    gl_Position = modelViewProjectionMatrix * vec4(s.xy, 0.0, 1.0);
+    gl_PointSize = 1.6 * pixelRatio;
+}
+"""
+GLOW_FRAGMENT = """
+in vec3 v_color;
+out vec4 fragColor;
+void main() {
+    float d = length(gl_PointCoord - 0.5) * 2.0;
+    fragColor = vec4(v_color, 0.55 * max(1.0 - d * d, 0.0));
+}
+"""
 
 
 def origin(i):
@@ -367,6 +445,37 @@ class Showcase(kiln.App):
             mode=PrimitiveMode.LINE_STRIP,
             usage=BufferUsage.STREAM,
         )
+        self.setup_gpgpu()
+
+    def setup_gpgpu(self):
+        """The GPGPU panel's two RGBA32F state Fbos, its step material and its point shader."""
+        rng = np.random.default_rng(5)
+        state = np.zeros((STATE[1], STATE[0], 4), np.float32)
+        state[..., :2] = rng.uniform((0, 0), FIELD, (STATE[1], STATE[0], 2))
+        f32 = TextureFormat.RGBA32F
+        self.state = [kiln.Fbo(*STATE, f32), kiln.Fbo(*STATE, f32)]
+        self.state[0].get_texture().load_data(state)
+        self.flow = kiln.Shader(FLOW)
+        self.flow["field"] = FIELD
+        self.flow["stir"] = (0.0, 0.0, 0.0)
+        self.particles = kiln.Vbo(
+            vertices=np.zeros((STATE[0] * STATE[1], 2)), mode=PrimitiveMode.POINTS
+        )
+        self.glow = kiln.Shader(vertex=GLOW_VERTEX, fragment=GLOW_FRAGMENT)
+        self.flow_frame = 0
+        for _ in range(60):  # let the streams form before the first frame
+            self.step_gpgpu()
+
+    def step_gpgpu(self):
+        """One step of every particle: read one state Fbo, write the other, swap them."""
+        src, dst = self.state
+        self.flow["state"] = src
+        self.flow["frame"] = self.flow_frame
+        with dst, self.flow:
+            kiln.enable_blend_mode(BlendMode.DISABLED)  # written as is: these are not colours
+            kiln.draw_rectangle(0, 0, *STATE)
+        self.state.reverse()
+        self.flow_frame += 1
 
     def update(self):
         dt = min(kiln.get_last_frame_time(), 0.1)
@@ -384,6 +493,7 @@ class Showcase(kiln.App):
 
         self.refit()
         self.update_fbo()
+        self.update_gpgpu()
         if not self.paused:
             self.rose_angle += dt * self.spin.value
         self.burst = max(0.0, self.burst - dt * 1.5)
@@ -416,6 +526,16 @@ class Showcase(kiln.App):
             if inside:
                 kiln.set_color(*GOLD)
                 kiln.draw_circle(mx, my, 5)
+
+    def update_gpgpu(self):
+        """Steps the GPGPU panel's particles 60 times a second; the mouse stirs them."""
+        gp = slot("p_gpgpu")
+        px, py = origin(gp)
+        mx, my = self.cx - px - 10, self.cy - py - 32
+        self.flow["stir"] = (mx, my, 1.0 if self.hover == gp else 0.0)
+        if not self.paused:
+            for _ in kiln.fixed_steps(60):
+                self.step_gpgpu()
 
     def draw(self):
         auto = kiln.get_background_auto()
@@ -1324,6 +1444,20 @@ class Showcase(kiln.App):
             else "folded to fit; its chevron opens it"
         )
         text(caption, 12, CAPTION_Y)
+
+    # --- 18 GPGPU particles -----------------------------------------------
+
+    def p_gpgpu(self, mx, my, hover):
+        kiln.push_matrix()
+        kiln.translate(10, 32)
+        kiln.enable_blend_mode(BlendMode.ADD)
+        self.glow["state"] = self.state[0]
+        with self.glow:
+            self.particles.draw()  # 8,192 points, placed by the shader
+        kiln.pop_matrix()
+        kiln.enable_alpha_blending()
+        text(f"{STATE[0] * STATE[1]:,}", 254, 22, GOLD)
+        text("hover: stir   RGBA32F ping-pong", 12, 244)
 
     # --- 21 sound ----------------------------------------------------------
 

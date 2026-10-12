@@ -706,3 +706,26 @@ def test_gui_synth_example_keys_play_and_the_panel_drives_the_synth():
     app.gui._params["wave"].value = "pulse"
     assert app.synth.cutoff == 777.0 and app.synth.osc2_wave == "pulse"
     assert note_to_freq(60) == pytest.approx(261.6256, abs=1e-3)
+
+
+def panel_pixels(module, pixels, name):
+    """The pixels of one showcase panel, from a render at the design size and ratio 1."""
+    x, y = module.origin(module.slot(name))
+    w, h = module.panel_size(module.slot(name))
+    return pixels[y : y + h, x : x + w].astype(int)
+
+
+def test_showcase_gpgpu_particles_move_and_the_mouse_stirs_them(pinned_clock):
+    module = load("showcase.py")
+    app = module.Showcase()
+    x, y = module.origin(module.slot("p_gpgpu"))
+    events = [(0, MouseEnter()), (6, MouseMove(x + 150, y + 130))]
+    frames = []
+    render_frames(app, frames=8, size=(module.W, module.H), events=events, on_frame=frames.append)
+    before, after = (panel_pixels(module, frames[i], "p_gpgpu") for i in (2, 5))
+    assert np.abs(after - before).max() > 50  # the particles moved
+    assert [(f.width, f.height, f.format) for f in app.state] == [
+        (*module.STATE, kiln.TextureFormat.RGBA32F)
+    ] * 2
+    assert app.hover == module.slot("p_gpgpu")
+    assert app.flow["stir"] == pytest.approx((150 - 10, 130 - 32, 1.0))  # in the field

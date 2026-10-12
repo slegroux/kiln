@@ -84,6 +84,11 @@ PANELS = {
         [("GUI", "gui")],
         "use the controls in",
     ),
+    "p_gpgpu": Panel(
+        "8,192 particles stepped on the GPU: ping-pong `RGBA32F` Fbos, a step material and "
+        "a raw `Shader` that draws them from the position texture (hover to stir)",
+        [("GPGPU particles", "gpgpu")],
+    ),
     "p_sound": Panel(
         "silent until clicked: a `Synth` note (x sets the pitch) and a `Pluck`, with "
         "`get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]`",
