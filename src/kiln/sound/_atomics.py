@@ -30,8 +30,6 @@ def fence(typingctx):
 
     Returns:
         Nothing; orders every load and store before it against every one after it.
-
-    Kiln-specific, no oF equivalent.
     """
     sig = types.void()
 

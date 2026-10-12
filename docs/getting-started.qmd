@@ -203,6 +203,36 @@ def draw():
 show(draw)
 ```
 
+## Your first sound
+
+Kiln can play sound too. It is an optional extra, so install it once:
+
+```bash
+pip install "kiln-gl[sound]"     # or: uv add "kiln-gl[sound]"
+```
+
+Then make an instrument and play a note:
+
+```python
+import kiln
+
+class Sketch(kiln.App):
+    def setup(self):
+        self.synth = kiln.Synth()   # opens the default audio device
+        self.synth.note_on(220)     # an A
+
+    def draw(self):
+        kiln.background(20)
+
+kiln.run(Sketch(), 400, 300)
+```
+
+Creating the first instrument opens your Mac's default output device, so there is nothing
+to configure. The very first run compiles the sound engine, which takes about 10 seconds;
+the result is cached on disk, so every run after that starts at once. Keep the instrument
+on `self`, or it is gone when `setup` returns. The [Sound tutorial](tutorials/sound.qmd)
+goes on from here.
+
 ## What's next
 
 You now have the lifecycle, a coordinate system, colour, fill and outline (and, with
@@ -221,6 +251,10 @@ You now have the lifecycle, a coordinate system, colour, fill and outline (and, 
 - [Meshes](tutorials/meshes.qmd) (and `Vbo`s), [shaders](tutorials/shaders.qmd),
   [GPGPU particles](tutorials/gpgpu.qmd) and [instancing](tutorials/instancing.qmd) put the
   GPU to work.
+- [Sound](tutorials/sound.qmd) plays instruments from Python; then
+  [audio-reactive visuals](tutorials/audio-reactive.qmd), a [sequencer](tutorials/sequencer.qmd),
+  [drums](tutorials/drums.qmd), [effects](tutorials/effects.qmd) and
+  [a whole track](tutorials/melodic-techno.qmd).
 
 The [Gallery](gallery.qmd) runs the examples: a showcase of the whole API, four original
 scenes and nine ports of openFrameworks examples. Nine [remixes](remixes.qmd) of well-loved

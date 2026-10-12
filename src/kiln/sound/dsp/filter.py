@@ -213,7 +213,7 @@ def ladder(st, o, x, g, k):
 def one_pole(st, o, x, pole):
     """A one-pole low-pass, ``y = (1 - pole) x + pole y[-1]``. One slot.
 
-    Equivalent to STK's OnePole (``setPole``), with unity gain at DC.
+    Modelled on STK's OnePole (``setPole``), with unity gain at DC.
     """
     y = (1.0 - pole) * x + pole * st[o]
     st[o] = y
@@ -224,7 +224,7 @@ def one_pole(st, o, x, pole):
 def dc_block(st, o, x, pole):
     """A DC blocker, ``y = x - x[-1] + pole y[-1]``. Two slots.
 
-    Equivalent to STK's PoleZero with ``setBlockZero(pole)``. A pole of
+    Modelled on STK's PoleZero with ``setBlockZero(pole)``. A pole of
     ``exp(-2 pi 10 / sr)`` puts the corner at 10 Hz.
     """
     y = x - st[o] + pole * st[o + 1]

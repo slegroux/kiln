@@ -139,7 +139,7 @@ def _release(key, values: np.ndarray, pos: int, sample_rate: float) -> np.ndarra
 def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
     """Returns the loudness of ``n_bands`` pitch bands of the sound, each from 0 to 1.
 
-    Equivalent to ofSoundGetSpectrum, but returns ready-to-draw log bands in decibels, not raw
+    Returns ready-to-draw log bands in decibels, not raw
     linear FFT bins. Call it in ``draw()`` and size circles or
     bars by the values:
 
@@ -200,7 +200,6 @@ def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
 def get_level(source: str = "output") -> float:
     """Returns how loud the sound is right now, from 0 to 1.
 
-    Kiln-specific, no oF equivalent (oF code computes the RMS of its own buffer).
     The level is the RMS (root mean square) of the newest 1024 samples (21 ms
     at 48 kHz), so a sine of peak 0.5 (-6 dBFS) reads 0.354 and a full-scale
     square wave reads 1.0. It is linear in amplitude, not decibels: quiet
@@ -230,7 +229,6 @@ def get_level(source: str = "output") -> float:
 def get_waveform(n: int = 512, source: str = "output") -> np.ndarray:
     """Returns ``n`` of the newest samples of the sound, for drawing an oscilloscope line.
 
-    Kiln-specific, no oF equivalent (in oF you keep the buffer of ``audioOut``).
     The samples run from -1 to 1, oldest first, and are not smoothed. To keep a
     steady picture, the line starts at the first rising zero crossing (the wave
     going from below zero to above it) within the newest ``2 * n`` samples, as an
