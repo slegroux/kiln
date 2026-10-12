@@ -10,6 +10,13 @@ from _render import record, sound_page, wait
 sound_page("effects")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("effects")
+```
+
 Effects turn a plain synth into a sound with a place and a character: echoes that
 bounce from left to right, a plate reverb's shimmering tail, the wide chorus of a
 1980s Juno, a flanger's whoosh, a phaser's swirl, warm or fuzzy drive, lo-fi crunch.

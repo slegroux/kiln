@@ -19,7 +19,8 @@ Kinds of applied rows:
 
 - ``name``: an identifier renamed everywhere it appears (function, class, method, property,
   keyword, parameter, import, attribute), in ``__all__`` and other strings that are exactly the
-  old name, and as a whole word in strings and comments.
+  old name, and as a whole word in strings and comments. A list or set of strings, or a dict's
+  string keys, counts as a list of names like ``__all__`` (a coverage test's exemption list).
 - ``member``: an enum member, ``Key.ESC`` -> ``Key.ESCAPE``.
 - ``property``: a getter method that becomes a read-only property: ``x.get_texture()`` ->
   ``x.texture``, and the definition gains ``@property``.
@@ -225,7 +226,7 @@ HINTED = {
 DEGREES = {"rotate_deg": "rotate", "rotate_z_deg": "rotate"}
 # Old names that are also plain words or other things' names: not rewritten in strings and
 # comments (``"Scroll."`` in prose, a GLSL ``diffuse`` variable) except inside backticks, and
-# as exact strings only in ``__all__``.
+# as exact strings only in ``__all__`` and other lists of names (``_name_strings``).
 AMBIGUOUS_WORDS = {"Scroll", "Rectangle", "diffuse", "regrow"}
 WORD = re.compile(r"\b\w+\b(?:\(\))?")
 QUOTED = re.compile(r"(`(?:[\w.]*\.)?)(" + "|".join(sorted(AMBIGUOUS_WORDS)) + r")\b")
@@ -472,6 +473,19 @@ def _is_all(node: cst.Assign) -> bool:
     return any(m.matches(t.target, m.Name("__all__")) for t in node.targets)
 
 
+def _name_strings(node: cst.List | cst.Set | cst.Dict) -> set[int]:
+    """The ids of a list's or set's string elements, or of a dict's string keys.
+
+    Such a collection is read as a list of public names, like ``__all__``: the exemption list
+    of a coverage test (``elsewhere = {"FlowField": "..."}``) or a set of names to skip.
+    """
+    if isinstance(node, cst.Dict):
+        parts = [el.key for el in node.elements if isinstance(el, cst.DictElement)]
+    else:
+        parts = [el.value for el in node.elements if isinstance(el, cst.Element)]
+    return {id(p) for p in parts if isinstance(p, cst.SimpleString)}
+
+
 class Bindings(cst.CSTVisitor):
     """The names a file binds to Kiln by import: ``{"utils": "kiln.utils", "k": "kiln"}``.
 
@@ -609,6 +623,7 @@ class Renamer(cst.CSTTransformer):
         self.classes: list[str] = []
         self.attrs: set[int] = set()  # ids of the Names that are an Attribute's attr
         self.in_all = 0
+        self.name_strings: set[int] = set()  # ids of strings in a list of names (_name_strings)
         self.errors: list[str] = []
         self.notes: list[str] = []
         # old names rewritten as words in strings and comments: messages, docstrings, examples
@@ -958,6 +973,15 @@ class Renamer(cst.CSTTransformer):
     def visit_Assign(self, node):
         self.in_all += _is_all(node)
 
+    def visit_List(self, node):
+        self.name_strings |= _name_strings(node)
+
+    def visit_Set(self, node):
+        self.name_strings |= _name_strings(node)
+
+    def visit_Dict(self, node):
+        self.name_strings |= _name_strings(node)
+
     def leave_Assign(self, original, updated):
         if _is_all(original):
             self.in_all -= 1
@@ -1044,7 +1068,7 @@ class Renamer(cst.CSTTransformer):
         q = quote[:3] if quote[:3] in ('"""', "'''") else quote[:1]
         body = quote[len(q) : -len(q)]
         if body in self.names and "." not in body:
-            if body not in AMBIGUOUS_WORDS or self.in_all:
+            if body not in AMBIGUOUS_WORDS or self.in_all or id(original) in self.name_strings:
                 return updated.with_changes(value=f"{prefix}{q}{self.names[body]}{q}")
             return updated  # ``set_uniform("Rectangle")``: not ours
         rule = self.hinted.get(body)
@@ -1691,6 +1715,7 @@ class Finder(cst.CSTVisitor):
         self.classes: list[str] = []
         self.attrs: set[int] = set()
         self.in_all = 0
+        self.name_strings: set[int] = set()
         self.keep: set[int] = set()
         self.apps: list[bool] = []
         self.app_classes: set[str] = set()
@@ -1717,6 +1742,15 @@ class Finder(cst.CSTVisitor):
 
     def leave_Assign(self, node):
         self.in_all -= _is_all(node)
+
+    def visit_List(self, node):
+        self.name_strings |= _name_strings(node)
+
+    def visit_Set(self, node):
+        self.name_strings |= _name_strings(node)
+
+    def visit_Dict(self, node):
+        self.name_strings |= _name_strings(node)
 
     def visit_Name(self, node):
         if node.value in self.names:
@@ -1792,7 +1826,8 @@ class Finder(cst.CSTVisitor):
         body = node.evaluated_value
         if not isinstance(body, str):
             return
-        if body in self.names and (body not in AMBIGUOUS_WORDS or self.in_all):
+        named = self.in_all or id(node) in self.name_strings
+        if body in self.names and (body not in AMBIGUOUS_WORDS or named):
             self._add(node, body)
         elif body in self.props or body in LIVE_ALL:  # getattr(x, "get_texture")
             self._add(node, f'"{body}"')

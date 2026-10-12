@@ -10,6 +10,13 @@ from _render import record, save_frame, sound_page, wait
 sound_page("sfx")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("sfx")
+```
+
 Two instruments for games and toys. `kiln.Pluck` is a synth pluck, the short, bright
 note of melodic techno and trance: every note snaps and fades on its own. `kiln.Sfx` makes retro game sounds, the
 coins, jumps and lasers of 8-bit games, from about twenty numbers, the way DrPetter's

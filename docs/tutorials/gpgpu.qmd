@@ -10,6 +10,13 @@ from _render import compact_video, show, show_video
 compact_video("gpgpu", fps=30)
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("gpgpu")
+```
+
 A quarter of a million particles, each following its own path through a swirling flow,
 every frame, in about a millisecond. Python can't loop over that many things sixty times a
 second, and it doesn't have to: the GPU can move them all at once, if we store the

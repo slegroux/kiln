@@ -648,21 +648,43 @@ def test_the_rose_gui_stays_in_its_panel_at_any_window_size(size):
 
 
 def test_showcase_names_every_public_api():
-    """Every name in kiln.__all__ appears in the showcase (run: through run_example)."""
+    """Every name in kiln.__all__ and kiln.agents appears in the showcase (run: run_example)."""
     import ast
 
     import kiln
+    from kiln import agents
 
     # Real uses only: names in code, not in strings, comments or docstrings.
     tree = ast.parse((EXAMPLES / "showcase.py").read_text())
     used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-    # The sound panel plays a Synth and a Pluck and draws the spectrum and the level; the
-    # other sound names are the sound tutorials' and examples' to show.
+    # The sound panel plays a Synth, a Pluck and a groove (Kick, Snare and HiHat in a
+    # Sequencer, a Reverb on the master) and draws the spectrum and the level; the other
+    # sound names are the sound tutorials' and examples' to show.
     sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES}
-    sound -= {"Synth", "Pluck", "master"}
+    sound -= {"Synth", "Pluck", "Kick", "Snare", "HiHat", "Sequencer", "Reverb", "master"}
     names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES]
-    missing = [name for name in names if name != "run" and name not in used | sound]
+    names += agents.__all__  # the agents panel: a flock grazing moss, a predator and their tree
+    # The agents names the panel has no place for, each with where it is shown instead.
+    neuroevolution = "evolution and brains: examples/24_neuroevolution.py"
+    elsewhere = {
+        "Genome": "genes and traits: examples/23_ecosystem.py and 24_neuroevolution.py",
+        "Crossover": neuroevolution,
+        "Selection": neuroevolution,
+        "next_generation": neuroevolution,
+        "Brains": neuroevolution,
+        "Activation": neuroevolution,
+        "drive": neuroevolution,
+        "rays": neuroevolution,
+        "ray_directions": neuroevolution,
+        "flee": "the panel's prey evade, flee's predictive form: examples/16, 17 and 23",
+        "contain": "walls; the panel's world wraps: examples/23_ecosystem.py",
+        "avoid": "obstacles; the panel has none: the agents reference page",
+        "follow": "flow fields; the panel has none: the agents reference page",
+        "FlowField": "flow fields; the panel has none: the fields reference page",
+        "follow_path": "paths; the panel has none: the agents reference page",
+    }
+    missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
 
 
@@ -713,6 +735,33 @@ def test_showcase_sound_panel_plays_on_click():
     assert max(heard[-10:]) < 1e-3
 
 
+def test_showcase_sound_panel_click_plays_one_bar_of_groove_with_its_playhead():
+    from kiln.sound.offline import render
+
+    module = load_example("showcase.py")
+    app = module.Showcase()
+    x, y = module.origin(module.SOUND)
+    events = [(0, MouseEnter()), (1, MouseMove(x + 400, y + 60))]
+    events += [(3, MousePress(x=x + 400, y=y + 60)), (4, MouseRelease())]
+    heard, steps, master = [], [], []
+
+    def on_frame(_pixels):
+        heard.append(float(np.abs(render(1 / 60)).max()))
+        steps.append(app.groove_step())
+        if len(heard) == 10:
+            master.extend(type(fx).__name__ for fx in kiln.master.fx)
+
+    render_frames(app, frames=200, size=(module.W, module.H), events=events, on_frame=on_frame)
+    assert max(heard[:3]) == 0.0 and steps[:3] == [None] * 3  # silent until the click
+    played = [s for s in steps if s is not None]
+    assert played == sorted(played) and {0, 4, 8, 12, 15} <= set(played)  # the playhead
+    # A bar at 122 bpm is about 1.97 s (118 frames): the snare on step 12 is heard at
+    # about 1.5 s, long after the click's synth note was released.
+    assert max(heard[90:100]) > 0.05
+    assert master == ["Reverb"]
+    assert not app.groove.playing and steps[-1] is None  # one bar, then it stops
+
+
 def test_showcase_gpu_keys():
     module = load_example("showcase.py")
     app = module.Showcase()
@@ -744,3 +793,95 @@ def test_gui_synth_example_keys_play_and_the_panel_drives_the_synth():
     app.gui._params["wave"].value = "pulse"
     assert app.synth.cutoff == 777.0 and app.synth.osc2_wave == "pulse"
     assert note_to_freq(60) == pytest.approx(261.6256, abs=1e-3)
+
+
+def panel_pixels(module, pixels, name):
+    """The pixels of one showcase panel, from a render at the design size and ratio 1."""
+    x, y = module.origin(module.slot(name))
+    w, h = module.panel_size(module.slot(name))
+    return pixels[y : y + h, x : x + w].astype(int)
+
+
+def test_showcase_gpgpu_particles_move_and_the_mouse_stirs_them(pinned_clock):
+    module = load_example("showcase.py")
+    app = module.Showcase()
+    x, y = module.origin(module.slot("p_gpgpu"))
+    events = [(0, MouseEnter()), (6, MouseMove(x + 150, y + 130))]
+    frames = []
+    render_frames(app, frames=8, size=(module.W, module.H), events=events, on_frame=frames.append)
+    before, after = (panel_pixels(module, frames[i], "p_gpgpu") for i in (2, 5))
+    assert np.abs(after - before).max() > 50  # the particles moved
+    assert [(f.width, f.height, f.format) for f in app.state] == [
+        (*module.STATE, kiln.TextureFormat.RGBA32F)
+    ] * 2
+    assert app.hover == module.slot("p_gpgpu")
+    assert app.flow["stir"] == pytest.approx((150 - 10, 130 - 32, 1.0))  # in the field
+
+
+def test_showcase_instancing_panel_takes_two_draw_calls(pinned_clock):
+    """Every arrow in one instanced draw, and the panel's labels in one more."""
+    from kiln import _state
+
+    module = load_example("showcase.py")
+
+    class OnePanel(module.Showcase):
+        body = None  # the panel drawn, alone; None draws nothing
+
+        def draw(self):
+            if self.body:
+                getattr(self, self.body)(150, 130, True)
+
+    def draws(body):
+        app, seen = OnePanel(), []
+        app.body = body
+        on_frame = lambda _: seen.append(_state.renderer.draw_calls)  # noqa: E731
+        render_frames(app, frames=3, size=(module.W, module.H), on_frame=on_frame)
+        return seen[-1]
+
+    assert draws("p_instancing") - draws(None) == 2
+
+
+def test_showcase_frame_timers_run_on_the_frame_time():
+    """The agents' fixed steps leave the frame's dt alone: the rose turns at spin a second."""
+    from kiln.testing import pinned_clock
+
+    module = load_example("showcase.py")
+    app = module.Showcase()
+    with pinned_clock(30):  # two fixed 1/60 s steps a frame, each frame 1/30 s
+        render_frames(app, frames=20, size=(module.W, module.H))
+    assert app.rose_angle == pytest.approx(19 * app.spin.value / 30)  # frame 0 has no dt
+
+
+def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock):
+    from kiln import agents
+
+    module = load_example("showcase.py")
+    app = module.Showcase()
+    x, y = module.origin(module.slot("p_agents"))
+    events = [(0, MouseEnter()), (8, MouseMove(x + 150, y + 130))]
+    frames, modes, trees = [], set(), []
+    tree_draw = agents.Tree.draw
+
+    def draw_tree(tree, *at):
+        trees.append(len(frames))  # the frame it was drawn in
+        tree_draw(tree, *at)
+
+    def seen(pixels):
+        frames.append(panel_pixels(module, pixels, "p_agents"))
+        modes.update(app.flock.mode.tolist())
+
+    with mock.patch.object(agents.Tree, "draw", draw_tree):
+        render_frames(app, frames=10, size=(module.W, module.H), events=events, on_frame=seen)
+    assert {module.FLOCK, module.BOLT, module.CHASE} <= modes  # the tree sends them all ways
+    failure, success, running = app.brain.counts[0]
+    assert failure == success == 0 < running  # every agent reached the root, and is doing something
+    assert np.abs(frames[4] - frames[2]).max() > 50  # the flock moves
+    assert app.hover == module.slot("p_agents")
+    assert trees == [8, 9]  # the tree is drawn while the panel is hovered, only
+    # Life: ten seconds on, prey have died and been born, and about 200 live.
+    for _ in range(600):
+        app.step_agents(1 / 60)
+    pop = app.flock
+    assert 150 < len(pop) <= module.ROOM and (pop.kind != module.PREY).sum() == 1
+    assert pop.id.max() >= module.ROOM  # prey were born (ids are never reused), so some died
+    assert (app.moss.values < app.moss.cap - 0.1).any()  # the flock grazed the moss down

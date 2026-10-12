@@ -957,3 +957,22 @@ def test_check_flags_old_scope_calls_and_definitions(codemod, tmp_path, capsys):
     assert "a.py:1: push_style" in out
     assert "a.py:2: fbo.end()" in out
     assert "a.py:5: Fbo.begin" in out
+
+
+def test_a_list_of_name_strings_is_read_like_all(codemod, tmp_path, capsys):
+    """A coverage test's exemption list: ambiguous names are renamed there, as in ``__all__``."""
+    src = """
+    elsewhere = {"Rectangle": "the shapes page", "flee": "examples/16"}
+    skip = {"Scroll", "draw_circle"}
+    label = "Scroll"
+    """
+    out = run(codemod, src)
+    assert 'elsewhere = {"Rect": "the shapes page", "flee": "examples/16"}' in out.code
+    assert 'skip = {"MouseScroll", "circle"}' in out.code
+    assert 'label = "Scroll"' in out.code
+    f = tmp_path / "a.py"
+    f.write_text(textwrap.dedent(src))
+    assert codemod.check([f]) == 1
+    found = capsys.readouterr().out
+    assert "a.py:2: Rectangle" in found and "a.py:3: Scroll" in found
+    assert "a.py:4:" not in found
