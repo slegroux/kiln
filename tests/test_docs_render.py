@@ -112,3 +112,26 @@ def test_show_video_writes_the_same_h264_file_every_time(render_module, tmp_path
     ).stderr
     assert "h264" in info and "yuv420p" in info and "80x60" in info and "10 fps" in info
     assert not list(tmp_path.glob("media/*.gif"))
+
+
+class Counter(kiln.App):
+    """Paints each frame a grey level of ten times its frame number."""
+
+    def draw(self):
+        kiln.background(kiln.get_frame_num() * 10)
+
+
+def test_show_video_starts_late_keeps_every_nth_frame_and_passes_crf(
+    render_module, tmp_path, monkeypatch
+):
+    monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
+    encoded = {}
+
+    def encode(images, fps, path, audio=None, crf=25):
+        encoded.update(levels=[im.getpixel((0, 0))[0] for im in images], fps=fps, crf=crf)
+        path.write_bytes(b"")
+
+    monkeypatch.setattr(render_module, "_encode_mp4", encode)
+    render_module.compact_video("page", fps=10)
+    render_module.show_video(Counter(), frames=4, size=(40, 30), start=2, every=3, crf=30)
+    assert encoded == {"levels": [20, 50, 80, 110], "fps": 10, "crf": 30}
