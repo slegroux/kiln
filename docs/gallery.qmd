@@ -32,7 +32,7 @@ SIZE = (1024, 768)
 compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
-Kiln's examples live in `examples/`: a showcase of the whole API, two original scenes,
+Kiln's examples live in `examples/`: a showcase of the whole API, four original scenes,
 a stress scene, nine sketches that began as openFrameworks examples, and nine remixes
 (on [their own page](remixes.qmd)). Every one runs with
 
@@ -91,8 +91,8 @@ that opens its tutorials.
 
 ## Scenes
 
-Two pieces made for Kiln, to show what its pieces do together. Each video is a few
-seconds of the real example, driven by scripted input.
+Four pieces made for Kiln, to show what its pieces do together. Each picture or video is
+the real example, driven by scripted input.
 
 ### Abyss
 
@@ -158,6 +158,60 @@ fly) and right-click to sing.
 
 Run it with `uv run python examples/pilgrim.py`. Source:
 [`examples/pilgrim.py`](https://github.com/slegroux/kiln/blob/main/examples/pilgrim.py).
+
+### Embers in a draught
+
+Two thousand sparks flock over the kiln floor, after Craig Reynolds' boids (1987): each keeps
+clear of its neighbours, flies the way they fly and stays with them, and a slow draught bends
+the flocks into ribbons. A spark glows hotter the more neighbours crowd it, and white-hot
+when it runs. The mouse is a threat: every spark that finds it within reach flees, because
+each spark's decision is a two-branch behaviour tree, *flee the mouse, else flock*, drawn on
+screen by `tree.draw`.
+
+```{python}
+#| echo: false
+import math
+
+events = [(i, MouseMove(640 + 380 * math.cos(i / 50), 400 + 250 * math.sin(i / 50))) for i in range(100, 420)]
+show(example("16_flocking.py").Flocking(), frames=420, size=(1280, 800), events=events, jpeg_quality=82, width=640)
+```
+
+The techniques: [agents](tutorials/agents.qmd) (a `Population`, `separate`, `align` and
+`cohere`, and a `Tree`), [offscreen drawing](tutorials/offscreen.qmd) for the fading float
+trails, [additive blending](tutorials/blending.qmd) for the glow, and a
+[fixed step](tutorials/interaction.qmd#a-fixed-simulation-step), so the flight is the same
+at any frame rate.
+
+**Controls.** Move the mouse near the sparks. `space` pauses, `t` hides the tree, `h` hides
+the caption, `esc` quits.
+
+Run it with `uv run python examples/16_flocking.py`. Source:
+[`examples/16_flocking.py`](https://github.com/slegroux/kiln/blob/main/examples/16_flocking.py).
+
+### Shoal
+
+A shoal of minnows and the embers that hunt it, in one population of two kinds and one
+behaviour tree. The minnows school and bolt from the nearest ember; an ember chases the
+nearest minnow, eats it and rests, and the shoal breeds back. A click is the outside world's
+say: it writes a `goal` that every ember without prey in sight goes to, until the goal
+goes stale. The panel is the tree, with how many agents each node returned `SUCCESS`,
+`RUNNING` and `FAILURE` for. It is an original piece.
+
+```{python}
+#| echo: false
+events = [(0, MouseMove(300, 480)), (300, MousePress(x=300, y=480)), (301, MouseRelease())]
+show(example("17_predators.py").Predators(), frames=330, size=(1280, 800), events=events, jpeg_quality=82, width=640)
+```
+
+The techniques: [agents](tutorials/agents.qmd) with a `kinds` column and `is_kind` branches,
+`senses.nearest_of` to flee and to chase, a speed limit per agent, `kill` and `spawn` with the
+tree following each agent by its id, and an intent field written from a click.
+
+**Controls.** Click to call the embers to a spot. `space` pauses, `t` hides the tree, `h` hides
+the caption, `esc` quits.
+
+Run it with `uv run python examples/17_predators.py`. Source:
+[`examples/17_predators.py`](https://github.com/slegroux/kiln/blob/main/examples/17_predators.py).
 
 ### Stress
 

@@ -51,6 +51,46 @@ show(draw, size=(600, 400))
 That is the whole sketch: 400 translucent circles, each with its own colour, size
 and alpha.
 
+## Why Kiln
+
+**The creative-coding framework your agents can see.** A coding agent can write a Kiln
+sketch, run it, look at what it drew and fix it, without you in the loop. Three things make
+that work, and they help you as much as the agent.
+
+**A sketch renders to an array.** `kiln.testing.render_frames` runs any `App` in a hidden
+window, with scripted mouse and keyboard input, and returns the last frame as a numpy array
+(every frame through `on_frame`). An agent, a test or a notebook on a Mac with a display
+session gets pixels back. This sketch draws a disc wherever the mouse is;
+the script moves the mouse at frame 10 and reads the pixel under it at the end:
+
+```{python}
+import kiln
+from kiln.testing import MouseMove, render_frames
+
+class Follow(kiln.App):
+    def draw(self):
+        kiln.background(18, 16, 28)
+        kiln.set_color(255, 122, 69)
+        kiln.draw_circle(self.mouse_x, self.mouse_y, 40)
+
+frame = render_frames(Follow(), frames=30, size=(400, 300), events=[(10, MouseMove(200, 150))])
+frame.shape, frame[150, 200]
+```
+
+The frame is 300 rows of 400 RGBA pixels, and the pixel at the mouse is the disc's orange:
+the sketch saw the mouse move and drew where it went, with no one at the window.
+
+Every example takes `--frames N` to run N frames and exit. A [shader](tutorials/shaders.qmd)
+that fails to compile raises an error that names the lines of your own GLSL.
+
+**Arrays in, arrays out.** The bulk draw calls take numpy arrays and an image's
+[pixels](tutorials/pixels.qmd) are an array you edit in place, so anything in Python that
+produces arrays, from PyTorch or MLX to a data frame, can feed a sketch from the same file.
+
+**One obvious way.** One name per concept, a public API of two namespaces (`kiln` and
+`kiln.testing`), names a model already knows, and docs whose every code cell is executed
+(this one included), so the examples an agent learns from are known to run.
+
 ## What it does
 
 Shapes with a fill and a stroke of their own colour, custom paths, transforms, blending,
@@ -70,10 +110,11 @@ puts the GPU in reach:
 - **Instancing and GPGPU.** Draw one shape [thousands of times](tutorials/instancing.qmd) in
   one call, and simulate [a quarter of a million particles](tutorials/gpgpu.qmd) on the GPU.
 
-The [Gallery](gallery.qmd) shows the examples running: the showcase above, two original
-scenes (*Abyss*, after Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), and
-nine ports of openFrameworks examples; nine [remixes](remixes.qmd) of well-loved sketches,
-read through the kiln, have a page of their own. The [Performance](tutorials/performance.qmd) page
+The [Gallery](gallery.qmd) shows the examples running: the showcase above, four original
+scenes (*Abyss*, after Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two
+agent scenes), and nine ports of openFrameworks examples; nine [remixes](remixes.qmd) of
+well-loved sketches, read through the kiln, have a page of their own. The
+[Performance](tutorials/performance.qmd) page
 has a stress scene that drives all of it as hard as it goes. Coming from
 [openFrameworks](of-to-kiln.qmd) or [p5.js](p5js-to-kiln.qmd)? A page for each maps its names to Kiln's.
 

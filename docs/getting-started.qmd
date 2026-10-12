@@ -222,7 +222,7 @@ You now have the lifecycle, a coordinate system, colour, fill and outline (and, 
   [GPGPU particles](tutorials/gpgpu.qmd) and [instancing](tutorials/instancing.qmd) put the
   GPU to work.
 
-The [Gallery](gallery.qmd) runs the examples: a showcase of the whole API, two original
+The [Gallery](gallery.qmd) runs the examples: a showcase of the whole API, four original
 scenes and nine ports of openFrameworks examples. Nine [remixes](remixes.qmd) of well-loved
 sketches have a page of their own, and every function is listed in the
 [Reference](reference/index.qmd). If you know openFrameworks,

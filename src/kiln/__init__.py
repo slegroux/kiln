@@ -117,7 +117,9 @@ from kiln.math import (
     wrap,
 )
 from kiln.utils import (
+    call_soon,
     exit,
+    fixed_steps,
     get_elapsed_time,
     get_elapsed_time_millis,
     get_frame_num,
@@ -192,7 +194,9 @@ __all__ = [
     "enable_alpha_blending",
     "enable_blend_mode",
     "end_shape",
+    "call_soon",
     "exit",
+    "fixed_steps",
     "fill",
     "get_background_auto",
     "get_background_color",

@@ -354,10 +354,11 @@ class Showcase(kiln.App):
             self.fps.value = f"{kiln.get_frame_rate():.0f}"
         if not self.paused:
             self.t += dt * self.speed.value
-            for _ in range(60):
-                b = round(kiln.random_gaussian(15, 5))
-                if 0 <= b < len(self.hist):
-                    self.hist[b] += 1
+            for _ in kiln.fixed_steps(60):  # 60 steps a second at any frame rate
+                for _ in range(60):
+                    b = round(kiln.random_gaussian(15, 5))
+                    if 0 <= b < len(self.hist):
+                        self.hist[b] += 1
             if self.hist.max() > 400:
                 self.hist *= 0.5
 
@@ -1355,7 +1356,7 @@ class Showcase(kiln.App):
         elif key == ord("w"):
             kiln.set_fullscreen(False)
         elif key == ord("r"):
-            kiln.reset_elapsed_time_counter()
+            kiln.call_soon(kiln.reset_elapsed_time_counter)  # at the top of the next frame
         elif key == ord("n"):
             self.filter_index = (self.filter_index + 1) % len(FILTERS)
         elif key == ord("e"):
