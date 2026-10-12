@@ -34,6 +34,8 @@ from kiln.sound._shared import (
     A_OSC2_LEVEL,
     A_OSC2_WAVE,
     A_PITCH_ENV_AMOUNT,
+    A_PLUCK_BRIGHTNESS,
+    A_PLUCK_DECAY,
     A_PULSE_WIDTH,
     A_RELEASE,
     A_RESONANCE,
@@ -42,11 +44,7 @@ from kiln.sound._shared import (
     EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
-    K_BRIGHTNESS,
-    K_DECAY,
-    K_PICK,
     KIND_ANALOG,
-    KIND_PLUCK,
     KIND_SFX,
     MAX_INSTR,
     P_ACTIVE,
@@ -121,6 +119,10 @@ class _Control:
         if math.isnan(value):
             raise ValueError(f"{self.name} cannot be NaN")
         return value
+
+    def writes(self, value: float) -> list[tuple[int, float]]:
+        """The (parameter index, number) pairs a write of ``value`` stores."""
+        return [(self.index, value)]
 
 
 class _Choice(_Control):
@@ -353,7 +355,8 @@ class Instrument(Bindable):
             ValueError: ``name`` is not a control of this instrument, or ``value`` is NaN.
         """
         control, value = self._checked_control(name, value)
-        _shared.block[_shared.param(self._slot, control.index)] = value
+        for index, number in control.writes(value):
+            _shared.block[_shared.param(self._slot, index)] = number
         _shared.publish()
 
     def _control(self, name: str) -> _Control:
@@ -382,7 +385,8 @@ class Instrument(Bindable):
     def _control_at(self, at: float, name: str, value: float) -> None:
         """``control_change`` on sample ``at`` of the stream clock; 0 is the next buffer."""
         control, value = self._checked_control(name, value)
-        self._push(EV_CONTROL, float(control.index), value, float(at))
+        for index, number in control.writes(value):
+            self._push(EV_CONTROL, float(index), number, float(at))
 
     def __del__(self) -> None:
         slot = getattr(self, "_slot", None)
@@ -443,7 +447,8 @@ class Synth(Instrument):
         drive: Filter input level, 0 to 1 (default 0.2): from warm to fuzzy.
         attack: Amp envelope attack, seconds, 0 to 20 (default 0.005).
         decay: Amp envelope decay to the sustain level, seconds, 0 to 20 (default 0.3).
-        sustain: Amp level while the note is held, 0 to 1 (default 1).
+        sustain: Amp level while the note is held, 0 to 1 (default 1). At 0 the
+            voice frees itself once it falls silent, so a later `note_off` does nothing.
         release: Amp envelope release after ``note_off``, seconds, 0 to 20 (default 0.15).
         filter_attack: Filter envelope attack, seconds, 0 to 20 (default 0.005).
         filter_decay: Filter envelope decay, seconds, 0 to 20 (default 0.4).
@@ -503,45 +508,122 @@ class Synth(Instrument):
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
 
 
-class Pluck(Instrument):
-    """A plucked string: each note plucks, rings and fades like a guitar's.
+class _Macro(_Control):
+    """A control that turns several of the analog voice's knobs at once.
 
-    Ported from STK's Plucked (Perry Cook and Gary Scavone): the Karplus-Strong
-    string, a loop one period long that a pick fills with noise and a filter
-    darkens as it rings (``kiln.sound.dsp.delay``). The pitch is exact, at any
-    note, and the string falls 60 dB in ``decay`` seconds while it is held;
-    ``note_off`` damps it, as a palm on the strings does (60 dB in 80 ms).
-
-        guitar = kiln.Pluck()
-        for freq in (196.0, 247.0, 294.0):   # G, B, D: a chord, strummed
-            guitar.note_on(freq)
-        guitar.note_off()                     # a palm mute
-
-    It holds ``polyphony`` strings at once (6 by default, a guitar's): a seventh
-    note damps the oldest. With ``polyphony=1`` every note re-plucks the one string.
-    A pluck costs about a twentieth of a ``Synth`` voice, so a big chord is cheap.
-
-    Args:
-        polyphony: Strings that ring at once, 1 to 16 (default 6).
-
-    Attributes:
-        decay: Time for a held note to fall 60 dB, seconds, 0.05 to 20 (default 2).
-        brightness: Tone, 0 (a dull, nylon thump) to 1 (a bright, wiry ring);
-            default 0.5. Bright strings keep their high harmonics longer.
-        pick: Where the string is plucked, as a share of its length from the bridge,
-            0 to 0.5 (default 0.13). Near 0.5 is hollow and soft, near 0 thin and
-            twangy: the harmonics with a node at the pick are missing.
-        volume: Output level, 0 to 1 (default 0.5).
+    It stores its own value (beside the analog controls, where the kernel does not
+    look) and writes what ``spread(value)`` returns: ``(analog control, number)``
+    pairs, clamped to the range of the control they set.
     """
 
-    _KIND = KIND_PLUCK
+    def __init__(self, index: int, default: float, low: float, high: float, doc: str, spread):
+        super().__init__(index, default, low, high, doc)
+        self.spread = spread
 
-    decay = _Control(P_CTRL + K_DECAY, 2.0, 0.05, 20.0, "Time to fall 60 dB, seconds.")
-    brightness = _Control(P_CTRL + K_BRIGHTNESS, 0.5, 0.0, 1.0, "Tone, dull to bright.")
-    pick = _Control(P_CTRL + K_PICK, 0.13, 0.0, 0.5, "Pick position, share of the string.")
+    def writes(self, value: float) -> list[tuple[int, float]]:
+        return [(self.index, value)] + [
+            (P_CTRL + a, min(max(x, lo), hi)) for a, x, lo, hi in self.spread(value)
+        ]
+
+
+def _pluck_decay(decay: float) -> list[tuple[int, float, float, float]]:
+    """The amp and filter decays for a pluck that falls 40 dB in ``decay`` seconds.
+
+    The amp envelope's exponential reaches zero at twice the time it takes to fall
+    40 dB. The filter closes faster, in about a third of the time and in 80 to 450 ms:
+    the snap that makes the note.
+    """
+    return [
+        (A_DECAY, 2.0 * decay, 0.0, 20.0),
+        (A_FILTER_DECAY, 0.06 + 0.25 * decay, 0.08, 0.45),
+    ]
+
+
+def _pluck_brightness(brightness: float) -> list[tuple[int, float, float, float]]:
+    """The filter's resting cutoff (120 Hz to 1 kHz) and its envelope's reach
+    (2 to 5 octaves): dull notes barely open the filter, bright ones fling it wide."""
+    return [
+        (A_CUTOFF, 120.0 * 2.0 ** (3.06 * brightness), 20.0, 20000.0),
+        (A_FILTER_ENV_AMOUNT, 2.0 + 3.0 * brightness, -8.0, 8.0),
+    ]
+
+
+class Pluck(Instrument):
+    """A synth pluck: the short, bright, filter-snapped note of melodic techno and trance.
+
+    The analog voice with a pluck patch fixed in place: two saws a few cents apart
+    and a square sub an octave down, through a resonant 24 dB ladder low-pass with
+    a touch of drive. Each note opens the filter wide and snaps it shut within a
+    couple of hundred milliseconds, while the amp envelope (no sustain) lets the
+    note fade away on its own, so a note needs no ``note_off``; ``note_off`` damps
+    it in 80 ms.
+
+        lead = kiln.Pluck()
+        lead.decay = 0.4
+        lead.fx = [kiln.Delay(time=0.28, ping_pong=True), kiln.Reverb()]
+        for freq in (220.0, 261.6, 329.6, 440.0):   # an A minor arpeggio
+            lead.note_on(freq)
+
+    It holds ``polyphony`` notes at once (6 by default): a seventh damps the oldest.
+    With ``polyphony=1`` every note plucks again instead of gliding. A pluck is an
+    analog voice, so it costs one voice of the voice budget, and a six-note chord
+    costs six of the 24. Its patch is not editable; for another sound, use ``Synth``.
+
+    Args:
+        polyphony: Notes that ring at once, 1 to 16 (default 6).
+
+    Attributes:
+        decay: Time for a note to fall 40 dB, seconds, 0.05 to 10 (default 0.5).
+            The filter's snap lengthens with it, from 80 to 450 ms.
+        brightness: Tone, 0 (a dull, rounded blip) to 1 (a bright, biting zap);
+            default 0.5. It sets how high the filter starts and how far it opens.
+        volume: Output level, 0 to 1 (default 0.8).
+    """
+
+    _KIND = KIND_ANALOG
+
+    # The patch, in analog controls (names as on Synth): everything but decay and brightness.
+    _PATCH = {
+        A_OSC1_WAVE: 2.0,  # saw
+        A_OSC2_WAVE: 2.0,
+        A_DETUNE: 9.0,
+        A_DRIFT: 3.0,
+        A_OSC1_LEVEL: 1.0,
+        A_OSC2_LEVEL: 0.85,
+        A_SUB_LEVEL: 0.35,
+        A_FILTER_TYPE: 3.0,  # ladder
+        A_RESONANCE: 0.35,
+        A_DRIVE: 0.45,
+        A_KEYTRACK: 0.7,
+        A_ATTACK: 0.001,
+        A_SUSTAIN: 0.0,
+        A_RELEASE: 0.08,
+        A_FILTER_ATTACK: 0.001,
+        A_FILTER_SUSTAIN: 0.0,
+        A_FILTER_RELEASE: 0.08,
+    }
+
+    decay = _Macro(
+        P_CTRL + A_PLUCK_DECAY, 0.5, 0.05, 10.0, "Time to fall 40 dB, seconds.", _pluck_decay
+    )
+    brightness = _Macro(
+        P_CTRL + A_PLUCK_BRIGHTNESS, 0.5, 0.0, 1.0, "Tone, dull to bright.", _pluck_brightness
+    )
 
     def __init__(self, polyphony: int = 6) -> None:
         super().__init__(polyphony)
+        block = _shared.block
+        block[_shared.param(self._slot, P_VOLUME)] = 0.8
+        for index, number in self._PATCH.items():
+            block[_shared.param(self._slot, P_CTRL + index)] = number
+        for control in (Pluck.decay, Pluck.brightness):
+            for index, number in control.writes(control.default):
+                block[_shared.param(self._slot, index)] = number
+
+    def _note_on_at(self, at: float, freq: float, velocity: float) -> None:
+        if self.polyphony == 1:
+            self._note_off_at(at, None)  # pluck again: the held note damps, none glides
+        super()._note_on_at(at, freq, velocity)
 
 
 class _Queued(_Control):

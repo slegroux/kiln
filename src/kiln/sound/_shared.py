@@ -33,7 +33,7 @@ kernel:
     | limiter memory| [5, LIM_LEN]       | audio      | lookahead delay L/R, min deque, box  |
     | functions     | [FN_SLOTS]         | Python     | addresses the kernel calls (FN_*)    |
     | effect memory | [FX_MEM_LEN]       | audio      | delay lines and reverb tanks         |
-    | voice memory  | [MAX_VOICES, 4096] | audio      | each voice's own line (pluck, sfx)   |
+    | voice memory  | [MAX_VOICES, 4096] | audio      | each voice's own line (sfx)   |
 
 Owner: the regions from "effect params" on are item 11's (effects, the stereo
 buses and the master limiter: ``dsp.fx``, ``effects`` and the bus section of
@@ -291,9 +291,8 @@ CTRL_LOG_W = 4
 # The largest buffer the kernel mixes in one pass; longer buffers are mixed in chunks.
 MAX_FRAMES = 4096
 
-# Voice memory: a delay line per voice row, too long for the voice record (item 5: the
-# plucked string's loop, sfx's phaser comb). A power of two, so indices wrap with a mask;
-# a string's period fits down to VOICE_MEM_LEN / sample rate (11.7 Hz at 48 kHz).
+# Voice memory: a delay line per voice row, too long for the voice record (sfx's
+# phaser comb). A power of two, so indices wrap with a mask.
 VOICE_MEM_LEN = 4096
 
 # Effects (item 11): slots, chains, buses, the master limiter, effect memory.
@@ -412,7 +411,7 @@ BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
 # Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
 KIND_SAW = 0
 KIND_ANALOG = 1
-KIND_PLUCK = 2
+# 2 was Pluck's own kind (item 5), removed by item 18: Pluck is an analog patch.
 KIND_SFX = 3
 KIND_KICK = 4  # the drums (item 12), KIND_KICK to KIND_CYMBAL; dsp.drums renders them
 KIND_SNARE = 5
@@ -469,10 +468,10 @@ D_DROP = 6
 D_DROP_TIME = 7
 D_CHOKE = 8  # choke group: a hit fades the other instruments' hits in its group (0: none)
 
-# The pluck kind's controls (kiln.Pluck), at P_CTRL + K_*.
-K_DECAY = 0
-K_BRIGHTNESS = 1
-K_PICK = 2
+# kiln.Pluck's own controls, stored beside the analog kind's and unused by the kernel
+# (it writes the analog controls they stand for; ``Pluck`` documents the mapping).
+A_PLUCK_DECAY = 31
+A_PLUCK_BRIGHTNESS = 32
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.
