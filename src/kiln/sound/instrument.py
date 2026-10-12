@@ -42,7 +42,12 @@ from kiln.sound._shared import (
     EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
+    K_BRIGHTNESS,
+    K_DECAY,
+    K_PICK,
     KIND_ANALOG,
+    KIND_PLUCK,
+    KIND_SFX,
     MAX_INSTR,
     P_ACTIVE,
     P_CTRL,
@@ -51,6 +56,29 @@ from kiln.sound._shared import (
     P_PAN,
     P_POLYPHONY,
     P_VOLUME,
+    SFX_ARP,
+    SFX_ARP_TIME,
+    SFX_ATTACK,
+    SFX_CUTOFF,
+    SFX_CUTOFF_SWEEP,
+    SFX_DECAY,
+    SFX_DELTA_SLIDE,
+    SFX_HP_CUTOFF,
+    SFX_HP_SWEEP,
+    SFX_MIN_FREQ,
+    SFX_PHASER_DELAY,
+    SFX_PHASER_SWEEP,
+    SFX_PULSE_WIDTH,
+    SFX_PULSE_WIDTH_SWEEP,
+    SFX_PUNCH,
+    SFX_REPEAT,
+    SFX_RESONANCE,
+    SFX_SLIDE,
+    SFX_SUSTAIN,
+    SFX_TUNE,
+    SFX_VIBRATO_DEPTH,
+    SFX_VIBRATO_RATE,
+    SFX_WAVE,
     SOUNDING_PER_INSTRUMENT,
 )
 from kiln.sound.stream import _ensure_output, _preload_output
@@ -63,6 +91,7 @@ MAX_AHEAD_S = 10.0  # how far ahead of the stream clock an event may be schedule
 WAVES = ("sine", "triangle", "saw", "pulse")
 FILTERS = ("lp", "bp", "hp", "ladder")
 LFO_SHAPES = ("sine", "triangle", "saw", "square", "sample_hold")
+SFX_WAVES = ("square", "saw", "sine", "noise")  # dsp.sfxr's numbering
 
 
 class _Control:
@@ -472,6 +501,218 @@ class Synth(Instrument):
     lfo_to_cutoff = _Control(P_CTRL + A_LFO_TO_CUTOFF, 0.0, -8.0, 8.0, "Wah, octaves.")
     lfo_to_pwm = _Control(P_CTRL + A_LFO_TO_PWM, 0.0, -0.45, 0.45, "Pulse-width modulation.")
     glide = _Control(P_CTRL + A_GLIDE, 0.0, 0.0, 10.0, "Portamento time, seconds.")
+
+
+class Pluck(Instrument):
+    """A plucked string: each note plucks, rings and fades like a guitar's.
+
+    Ported from STK's Plucked (Perry Cook and Gary Scavone): the Karplus-Strong
+    string, a loop one period long that a pick fills with noise and a filter
+    darkens as it rings (``kiln.sound.dsp.delay``). The pitch is exact, at any
+    note, and the string falls 60 dB in ``decay`` seconds while it is held;
+    ``note_off`` damps it, as a palm on the strings does (60 dB in 80 ms).
+
+        guitar = kiln.Pluck()
+        for freq in (196.0, 247.0, 294.0):   # G, B, D: a chord, strummed
+            guitar.note_on(freq)
+        guitar.note_off()                     # a palm mute
+
+    It holds ``polyphony`` strings at once (6 by default, a guitar's): a seventh
+    note damps the oldest. With ``polyphony=1`` every note re-plucks the one string.
+    A pluck costs about a twentieth of a ``Synth`` voice, so a big chord is cheap.
+
+    Args:
+        polyphony: Strings that ring at once, 1 to 16 (default 6).
+
+    Attributes:
+        decay: Time for a held note to fall 60 dB, seconds, 0.05 to 20 (default 2).
+        brightness: Tone, 0 (a dull, nylon thump) to 1 (a bright, wiry ring);
+            default 0.5. Bright strings keep their high harmonics longer.
+        pick: Where the string is plucked, as a share of its length from the bridge,
+            0 to 0.5 (default 0.13). Near 0.5 is hollow and soft, near 0 thin and
+            twangy: the harmonics with a node at the pick are missing.
+        volume: Output level, 0 to 1 (default 0.5).
+    """
+
+    _KIND = KIND_PLUCK
+
+    decay = _Control(P_CTRL + K_DECAY, 2.0, 0.05, 20.0, "Time to fall 60 dB, seconds.")
+    brightness = _Control(P_CTRL + K_BRIGHTNESS, 0.5, 0.0, 1.0, "Tone, dull to bright.")
+    pick = _Control(P_CTRL + K_PICK, 0.13, 0.0, 0.5, "Pick position, share of the string.")
+
+    def __init__(self, polyphony: int = 6) -> None:
+        super().__init__(polyphony)
+
+
+class _Queued(_Control):
+    """A control written in order with the notes, through the event queue.
+
+    It reads back as last set, at once; the audio thread applies it just before the
+    notes queued after it, so every hit sounds with the values set before it.
+    """
+
+    def __get__(self, instrument, owner=None):
+        if instrument is None:
+            return self
+        return instrument._values[self.index]
+
+
+class _QueuedChoice(_Choice):
+    """A ``_Queued`` control that picks one of a few named options."""
+
+    def __get__(self, instrument, owner=None):
+        if instrument is None:
+            return self
+        return self.choices[int(instrument._values[self.index])]
+
+
+def _sfx(index: int, default: float, low: float, high: float, doc: str) -> _Queued:
+    return _Queued(P_CTRL + index, default, low, high, doc)
+
+
+class Sfx(Instrument):
+    """Retro game sound effects, made from about twenty numbers, as DrPetter's sfxr makes them.
+
+    ``play(preset)`` rolls a new sound from one of sfxr's generators, a coin, a
+    jump, a hit, a laser, ..., and plays it. A seed makes it repeatable: the same
+    preset and seed are always the same sound, so a game can give each event its
+    own. ``hit()`` plays the current sound again.
+
+        sfx = kiln.Sfx()
+        sfx.play("coin", seed=3)     # the same coin every time
+        sfx.play("laser")            # a new laser every time
+        sfx.slide = -40.0            # tweak it: fall faster, 40 octaves a second
+        sfx.hit()
+
+    The sound is a waveform whose pitch starts at ``tune``, slides and wobbles,
+    shaped by an envelope (``attack``, ``sustain`` with its ``punch``, ``decay``) and
+    through a sweeping comb, low-pass and high-pass (``kiln.sound.dsp.sfxr`` has the
+    model). Each hit plays the envelope through and stops: an ``Sfx`` is a one-shot,
+    like a drum, so a ``Sequencer`` pattern plays it at ``tune`` with no
+    ``note_off``. ``note_on(freq)`` plays the sound transposed to start at ``freq``.
+
+    Every attribute below is a control: set it at any time, or use
+    ``control_change(name, value)``. Unlike other instruments' controls, these are
+    queued in order with the notes: the values set before a ``hit`` are the ones it
+    plays with, even several hits in one frame. A hit reads them once, at its start.
+
+    Args:
+        polyphony: Sounds that play at once, 1 to 16 (default 8): one more cuts the
+            oldest short.
+
+    Attributes:
+        wave: "square" (default), "saw", "sine" or "noise".
+        attack: Seconds the level takes to rise, 0 to 5 (default 0).
+        sustain: Seconds it holds, 0 to 5 (default 0.2).
+        punch: How far above full the sustain starts, falling to full, 0 to 1
+            (default 0; 1 starts at three times).
+        decay: Seconds it takes to fall to silence, 0 to 5 (default 0.36).
+        tune: Starting pitch, Hz, 20 to 12000 (default 321).
+        min_freq: A falling pitch stops the sound here, Hz, 0 to 12000 (default 0:
+            it never stops; the pitch rests at 3.5 Hz).
+        slide: Pitch slide, octaves per second, -700 to 700 (default 0).
+        delta_slide: How fast the slide itself changes, octaves per second per second,
+            -3000 to 3000 (default 0).
+        vibrato_depth: Vibrato, semitones, 0 to 12 (default 0).
+        vibrato_rate: Vibrato speed, Hz, 0 to 100 (default 0).
+        arp: A pitch jump, as a multiple of the pitch, 0.05 to 20 (default 1: none;
+            2 jumps an octave up), after ``arp_time``.
+        arp_time: Seconds before the jump, 0 to 1 (default 0: none).
+        pulse_width: The square's duty cycle, 0 to 0.5 (default 0.5: square; 0.1 is
+            thin and nasal).
+        pulse_width_sweep: How fast the duty cycle moves, per second, -3 to 3 (default 0).
+        repeat: Seconds after which the pitch, slide, duty and jump start over,
+            0 to 1 (default 0: never). The envelope runs on.
+        phaser_delay: A copy of the sound this many milliseconds late is added, 0 to
+            2.9 (default 0: none, the sound doubled): a comb, sfxr's "phaser".
+        phaser_sweep: How fast that delay moves, milliseconds per second, -125 to 125
+            (default 0).
+        cutoff: Resonant low-pass cutoff, Hz, 10 to 20000 (default 20000: off).
+        cutoff_sweep: Its sweep, octaves per second, -30 to 30 (default 0).
+        resonance: The low-pass's emphasis at the cutoff, 0 to 1 (default 0).
+        hp_cutoff: High-pass cutoff, Hz, 0 to 6000 (default 0: only DC is removed).
+        hp_sweep: Its sweep, octaves per second, -20 to 20 (default 0).
+        volume: Output level, 0 to 1 (default 0.5).
+    """
+
+    _KIND = KIND_SFX
+    _ONE_SHOT = True  # the Sequencer sends no note_off
+
+    wave = _QueuedChoice(P_CTRL + SFX_WAVE, SFX_WAVES, "square", "Waveform.")
+    attack = _sfx(SFX_ATTACK, 0.0, 0.0, 5.0, "Attack, seconds.")
+    sustain = _sfx(SFX_SUSTAIN, 0.204, 0.0, 5.0, "Sustain, seconds.")
+    punch = _sfx(SFX_PUNCH, 0.0, 0.0, 1.0, "Sustain punch.")
+    decay = _sfx(SFX_DECAY, 0.363, 0.0, 5.0, "Decay, seconds.")
+    tune = _sfx(SFX_TUNE, 321.0, 20.0, 12000.0, "Starting pitch, Hz.")
+    min_freq = _sfx(SFX_MIN_FREQ, 0.0, 0.0, 12000.0, "Pitch that stops a falling sound, Hz.")
+    slide = _sfx(SFX_SLIDE, 0.0, -700.0, 700.0, "Pitch slide, octaves per second.")
+    delta_slide = _sfx(SFX_DELTA_SLIDE, 0.0, -3000.0, 3000.0, "Slide change, octaves/s/s.")
+    vibrato_depth = _sfx(SFX_VIBRATO_DEPTH, 0.0, 0.0, 12.0, "Vibrato, semitones.")
+    vibrato_rate = _sfx(SFX_VIBRATO_RATE, 0.0, 0.0, 100.0, "Vibrato speed, Hz.")
+    arp = _sfx(SFX_ARP, 1.0, 0.05, 20.0, "Pitch jump, a multiple.")
+    arp_time = _sfx(SFX_ARP_TIME, 0.0, 0.0, 1.0, "Seconds before the jump.")
+    pulse_width = _sfx(SFX_PULSE_WIDTH, 0.5, 0.0, 0.5, "Square duty cycle.")
+    pulse_width_sweep = _sfx(SFX_PULSE_WIDTH_SWEEP, 0.0, -3.0, 3.0, "Duty sweep, per second.")
+    repeat = _sfx(SFX_REPEAT, 0.0, 0.0, 1.0, "Restart period, seconds.")
+    phaser_delay = _sfx(SFX_PHASER_DELAY, 0.0, 0.0, 2.9, "Comb delay, milliseconds.")
+    phaser_sweep = _sfx(SFX_PHASER_SWEEP, 0.0, -125.0, 125.0, "Comb sweep, ms per second.")
+    cutoff = _sfx(SFX_CUTOFF, 20000.0, 10.0, 20000.0, "Low-pass cutoff, Hz.")
+    cutoff_sweep = _sfx(SFX_CUTOFF_SWEEP, 0.0, -30.0, 30.0, "Low-pass sweep, octaves/s.")
+    resonance = _sfx(SFX_RESONANCE, 0.0, 0.0, 1.0, "Low-pass resonance.")
+    hp_cutoff = _sfx(SFX_HP_CUTOFF, 0.0, 0.0, 6000.0, "High-pass cutoff, Hz.")
+    hp_sweep = _sfx(SFX_HP_SWEEP, 0.0, -20.0, 20.0, "High-pass sweep, octaves/s.")
+
+    def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
+        self._values = {c.index: c.default for c in self._controls().values()}
+        super().__init__(polyphony)
+
+    def control_change(self, name: str, value) -> None:
+        """Sets a named control, in order with the notes: the next hit plays with it.
+
+        Args:
+            name: A control of this instrument, such as ``"slide"`` or ``"volume"``.
+            value: The new value, clamped to the control's range (or an option's name).
+
+        Raises:
+            ValueError: ``name`` is not a control of this instrument, or ``value`` is NaN.
+        """
+        control, number = self._checked_control(name, value)
+        if not isinstance(control, _Queued | _QueuedChoice):
+            super().control_change(name, value)
+            return
+        self._values[control.index] = number
+        self._push(EV_CONTROL, float(control.index), number, 0.0)
+
+    def hit(self, velocity: float = 1.0) -> None:
+        """Plays the current sound. The same as ``note_on(self.tune, velocity)``.
+
+        Args:
+            velocity: Loudness, 0 to 1 (clamped).
+        """
+        self.note_on(self.tune, velocity)
+
+    def play(self, preset: str = "random", seed: int | None = None) -> None:
+        """Rolls a sound from one of sfxr's generators, makes it the current sound, plays it.
+
+        Args:
+            preset: "coin", "jump", "hit", "laser", "powerup", "blip", "explosion",
+                or "random" (any sound at all, within 2 seconds).
+            seed: Any integer: the same preset and seed are always the same sound.
+                None (the default) rolls a new one every time.
+
+        Raises:
+            ValueError: An unknown preset.
+        """
+        from kiln.sound.dsp import sfxr
+
+        params = sfxr.generate(preset, seed)
+        for name, value in params.items():
+            if name == "wave":
+                value = SFX_WAVES[int(value)]
+            control = self._control(name)
+            if control.number(value) != self._values[control.index]:
+                self.control_change(name, value)
+        self.hit()
 
 
 def _check_polyphony(value) -> int:

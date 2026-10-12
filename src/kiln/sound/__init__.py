@@ -20,7 +20,7 @@ from kiln.sound.effects import (
     Reverb,
     master,
 )
-from kiln.sound.instrument import Instrument, Synth
+from kiln.sound.instrument import Instrument, Pluck, Sfx, Synth
 from kiln.sound.sequencer import Sequencer, note_to_freq
 from kiln.sound.stream import SoundStream
 
@@ -40,9 +40,11 @@ __all__ = [
     "Limiter",
     "Master",
     "Phaser",
+    "Pluck",
     "Reverb",
     "Rimshot",
     "Sequencer",
+    "Sfx",
     "Snare",
     "SoundStream",
     "Synth",
