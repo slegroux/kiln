@@ -18,7 +18,7 @@ Every control is one line in `setup`, and every control gives you back a `Parame
 a small object that reads like the value it holds. This page goes through them one at a
 time (sliders, [toggles, buttons and labels](#toggles-buttons-and-labels), a
 [colour picker](#colour), [XY pads and ranges](#xy-pads-and-ranges), [knobs](#knobs),
-[choices](#choices), [text fields](#text-fields), [monitors](#monitors) and
+[choices](#choices), [text fields](#text-fields), [monitors](#monitors), a [keyboard and pads](#keyboard-and-pads) and
 [folders](#folders)), then shows [how you work a panel](#using-the-panel), how
 it [saves and loads presets](#presets), and how it sits [with your sketch](#the-panel-and-your-sketch).
 It ends with [a sketch that uses most of them](#try-this).
@@ -38,6 +38,7 @@ It ends with [a sketch that uses most of them](#try-this).
 | `gui.choice(name, options, value=None)` | a `Parameter` holding the chosen string | `if shape == "rings":` |
 | `gui.text(name, value="")` | a text `Parameter` | `str(caption)` |
 | `gui.graph(name, fn, min, max)`, `gui.meter(name, fn)` | nothing; read `fn()` every frame | |
+| `gui.keyboard(name, low="C3", octaves=2)`, `gui.pads(name, rows=4, cols=4)` | nothing; call `on_note(note, velocity)` and `on_release(note)` | |
 | `with gui.folder(name):` | nothing; groups the controls made inside | |
 
 Anything that holds a tuple or a colour is used as a plain value: unpack it, or pass it
@@ -865,6 +866,71 @@ So for a full-screen performance on a big display, hide the panel with Tab. A hi
 (press Tab, or set `gui.visible = False`) costs nothing: it is not drawn, and its `graph`
 and `meter` functions are not called. The `bench/bench_2d.py --check` gate holds the panel
 under 1 ms in its small benchmark window, on an idle machine.
+
+## Keyboard and pads
+
+Two controls play notes. `gui.keyboard(name, low="C3", octaves=2)` is a piano strip and
+`gui.pads(name, rows=4, cols=4)` a grid of square pads. Neither holds a value, so
+neither returns a `Parameter` or is saved with presets. They call you back instead:
+`on_note(note, velocity)` when a key or pad goes down and `on_release(note)` when it
+comes up. Notes are MIDI numbers, with the convention that `"C4"` is 60 and `"A4"` is 69;
+`low` is a note name (`"C3"`, `"F#2"`) or a number. The velocity is in (0, 1] and comes
+from where you press: low on a key (or pad) is louder, as on a real key.
+
+- Press a key to play it. Drag along the strip and each key you cross is released and
+  the next played, a glissando. Let go anywhere and the note is released, and hiding the
+  panel or leaving the window releases every held note, so nothing hangs.
+- Pad `i`, counted row by row from the top left, plays `base + i` (`base=36` by default).
+  It is lit while you hold it.
+- Click the strip and it takes the computer keyboard (an accent ring shows). **A W S E D F
+  T G Y H U J K** play the keys from the strip's lowest C up to the next, **Z** and **X**
+  move the octave down and up, and a held key plays once. Esc, Tab or a click elsewhere
+  gives the keyboard back to the sketch.
+
+The panel makes no sound by itself. Use the callbacks to print the notes or draw
+something, as below. With `kiln.sound`, turn the number into a frequency in Hz,
+`440 * 2 ** ((note - 69) / 12)`, and play that: `synth.note_on(kiln.sound.note_to_freq(note),
+velocity)` does both. A pad maps naturally to a drum, `drum.hit(velocity)`.
+
+```{python}
+import kiln
+
+class Chord(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Keys", width=300)
+        self.held = {}  # note -> velocity
+        self.gui.keyboard("piano", "C3", 2, on_note=self.held.__setitem__,
+                          on_release=lambda note: self.held.pop(note, None))
+        self.gui.pads("drums", 2, 4, on_note=lambda n, v: print(n, round(v, 2)))
+
+    def draw(self):
+        kiln.background(18, 16, 24)
+        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        for note, velocity in self.held.items():
+            x, y = 380 + (note - 48) * 15, 160 + 60 * ((note % 12) % 2 - 0.5)
+            for r in (46, 30, 16):
+                kiln.set_color(255, 122, 69, 40 + 60 * velocity)
+                kiln.draw_circle(x, y, r * (0.5 + velocity))
+        kiln.disable_blend_mode()
+
+# Click the strip to focus it (frame 2), then play a C major chord from the computer keyboard.
+chord = [(f, KeyPress(ord(c))) for f, c in ((6, "a"), (7, "d"), (8, "g"), (9, "k"))]
+events = [(2, MouseMove(40, 120)), (2, MousePress(x=40, y=120)), (3, MouseRelease())] + chord
+show(Chord(), frames=14, size=(640, 300), pixel_ratio=2, events=events, with_gui=True)
+```
+
+Pads are the same idea with no gliding: the pad stays lit until you let go.
+
+```{python}
+class Hits(kiln.App):
+    def setup(self):
+        self.gui = kiln.Gui("Pads", width=260)
+        self.gui.pads("drums", 3, 4, base=36)
+
+# Hold the pad in the second row, third column (note 42).
+events = [(2, MouseMove(150, 135)), (2, MousePress(x=150, y=135))]
+show(Hits(), frames=6, size=(300, 260), pixel_ratio=2, events=events, with_gui=True)
+```
 
 ## Try this
 

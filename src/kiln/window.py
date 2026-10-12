@@ -223,6 +223,7 @@ class GlfwWindow:
         glfw.set_mouse_button_callback(self._handle, self._on_mouse_button)
         glfw.set_scroll_callback(self._handle, self._on_scroll)
         glfw.set_cursor_enter_callback(self._handle, self._on_cursor_enter)
+        glfw.set_window_focus_callback(self._handle, self._on_focus)
         glfw.set_drop_callback(self._handle, self._on_drop)
         glfw.set_window_size_callback(self._handle, self._on_window_size)
         glfw.set_framebuffer_size_callback(self._handle, self._on_resize)
@@ -343,6 +344,11 @@ class GlfwWindow:
                 return
             event = MouseEvent(self.mouse_x, self.mouse_y, -1, dx, dy, self.modifiers)
             self.app.mouse_scrolled_event(event)
+
+    def _on_focus(self, handle, focused: int) -> None:
+        # Losing the window ends every gesture, held note and focus: their releases may never come.
+        if not focused:
+            self.gui_layer.cancel()
 
     def _on_cursor_enter(self, handle, entered: int) -> None:
         if not entered:

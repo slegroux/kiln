@@ -8,6 +8,7 @@ two: ``draw_shapes`` and ``draw_text``.
 
 import colorsys
 import math
+import numbers
 from collections import deque
 
 import numpy as np
@@ -21,6 +22,7 @@ from kiln.graphics import (
     draw_lines,
     draw_rect_rounded,
     draw_rectangle,
+    draw_rectangles,
     fill,
     no_fill,
     set_color,
@@ -121,6 +123,7 @@ class Widget:
     - ``key(event) -> bool``: a key press while the widget has the keyboard focus
       (``gui._layer.focus = widget``); True consumes it, and its release too. Esc
       and Tab come here first, so a focused widget can keep them.
+    - ``key_up(event)``: the release of a key the focus took.
     - ``blur()``: the focus went elsewhere (a press off the widget, the panel hidden).
     - ``parameters()``: the Parameters the widget edits (presets save them by path).
     - ``draw_gradients()`` then ``draw_marks(accent)``: two more passes, after every
@@ -186,6 +189,9 @@ class Widget:
 
     def key(self, event) -> bool:
         return False
+
+    def key_up(self, event) -> None:
+        pass
 
     def blur(self) -> None:
         pass
@@ -1673,3 +1679,262 @@ class TextField(_Field):
         super().draw_text(fonts)
         fx, y, _, h = self._field()
         fonts.draw(fonts.value, self._shown[0], fx + theme.FIELD_TEXT_X, y + h / 2, theme.LABEL_INK)
+
+
+_NOTE_NAMES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+_BLACK = frozenset((1, 3, 6, 8, 10))
+# The computer-keyboard row, as semitones above the strip's C: A W S E D F T G Y H U J K.
+_TYPED = {char: semitone for semitone, char in enumerate("awsedftgyhujk")}
+
+
+def note_number(note) -> int:
+    """A MIDI note number from a note name (``"C4"`` is 60, ``"F#2"``, ``"Bb3"``) or a number.
+
+    Raises:
+        ValueError: The name is not a note, or the number is outside 0-127.
+        TypeError: ``note`` is neither a string nor an integer.
+    """
+    if isinstance(note, str):
+        name = note.strip()
+        pitch = _NOTE_NAMES.get(name[:1].upper())
+        accidental = name[1:2] if name[1:2] in ("#", "b") else ""
+        octave = name[1 + len(accidental) :]
+        try:
+            number = int(octave)
+        except ValueError:
+            number = None
+        if pitch is None or number is None:
+            raise ValueError(f"{note!r} is not a note name like 'C4' or 'F#2'")
+        value = 12 * (number + 1) + pitch + {"#": 1, "b": -1, "": 0}[accidental]
+    elif isinstance(note, numbers.Integral) and not isinstance(note, bool):
+        value = int(note)
+    else:
+        raise TypeError(f"a note is a name like 'C4' or a MIDI number, got {note!r}")
+    if not 0 <= value <= 127:
+        raise ValueError(f"note {note!r} is {value}, outside the MIDI range 0-127")
+    return value
+
+
+def _velocity(t: float) -> float:
+    """A velocity in (0, 1] from how far down a key or pad the press was (0 top, 1 bottom)."""
+    lo, extra = theme.VELOCITY
+    return lo + extra * min(1.0, max(0.0, t))
+
+
+class _Notes(Widget):
+    """What the keyboard and the pads share: callbacks, and the notes held.
+
+    A callback may raise: the note is released in the widget's state first.
+    """
+
+    cursor = "hand"
+    saved = False
+
+    def __init__(self, name: str, on_note, on_release, tip: str | None) -> None:
+        super().__init__(tip)
+        self.name = name
+        self.on_note, self.on_release = on_note, on_release
+
+    def _on(self, note: int, velocity: float) -> None:
+        if self.on_note is not None:
+            self.on_note(note, velocity)
+
+    def _off(self, note: int) -> None:
+        if self.on_release is not None:
+            self.on_release(note)
+
+
+class Keyboard(_Notes):
+    """A piano strip: white and black keys from ``low`` for ``octaves`` octaves.
+
+    A press plays the key under the pointer, with a velocity from how far down the
+    key it landed; dragging to another key releases the old note and plays the new
+    one; a release anywhere, the panel hiding or the window losing focus releases
+    it. While focused (a click focuses it), the computer keyboard plays too:
+    A W S E D F T G Y H U J K are the keys from the strip's lowest C up to the
+    next, and Z and X move that octave down and up. Esc or Tab end the focus.
+    """
+
+    height = theme.KEYBOARD_ROW
+
+    def __init__(self, name, low: int, octaves: int, on_note, on_release, tip=None) -> None:
+        super().__init__(name, on_note, on_release, tip)
+        self.low, self.octaves = low, octaves
+        self.notes = range(low, low + 12 * octaves)
+        # (note, black, left, width) in white-key units.
+        keys, whites = [], 0
+        black_w = theme.KEY_BLACK[0]
+        for note in self.notes:
+            if note % 12 in _BLACK:
+                keys.append((note, True, whites - black_w / 2, black_w))
+            else:
+                keys.append((note, False, whites, 1.0))
+                whites += 1
+        self.whites = max(whites, 1)
+        self._keys = [(n, b, min(max(left, 0.0), self.whites - w), w) for n, b, left, w in keys]
+        self.mouse: int | None = None  # the note the pointer holds
+        self.typed: dict[int, int | None] = {}  # key code -> its note (None: Z, X or out of range)
+        self.octave = 0  # the computer keyboard's octave shift
+
+    @property
+    def focused(self) -> bool:
+        return self.gui is not None and self.gui._layer.focus is self
+
+    @property
+    def held(self) -> set[int]:
+        """The notes sounding now: the pointer's and the computer keys'."""
+        held = {note for note in self.typed.values() if note is not None}
+        if self.mouse is not None:
+            held.add(self.mouse)
+        return held
+
+    def _hit(self, x: float, y: float):
+        """The (note, velocity) under (x, y), or None off the strip."""
+        rx, ry, rw, rh = self.rect
+        if not (rx <= x <= rx + rw and ry <= y <= ry + rh):
+            return None
+        u, v = (x - rx) / rw * self.whites, (y - ry) / rh
+        black_h = theme.KEY_BLACK[1]
+        if v <= black_h:
+            for note, black, left, width in self._keys:
+                if black and left <= u <= left + width:
+                    return note, _velocity(v / black_h)
+        whites = [k for k in self._keys if not k[1]]
+        if not whites:
+            return None
+        note = whites[min(int(u), len(whites) - 1)][0]
+        return note, _velocity(v)
+
+    def _play(self, hit) -> None:
+        self.mouse = None if hit is None else hit[0]
+        if hit is not None:
+            self._on(*hit)
+
+    def _stop_mouse(self) -> None:
+        note, self.mouse = self.mouse, None
+        if note is not None:
+            self._off(note)
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        self.gui._layer.focus = self
+        self._play(self._hit(x, y))
+
+    def drag(self, x: float, y: float, shift: bool) -> None:
+        hit = self._hit(x, y)
+        if (hit and hit[0]) != self.mouse:
+            self._stop_mouse()
+            self._play(hit)
+
+    def release(self, x: float, y: float) -> None:
+        self._stop_mouse()
+
+    def cancel(self) -> None:
+        self._stop_mouse()
+
+    def blur(self) -> None:
+        self._stop_mouse()
+        typed, self.typed = self.typed, {}
+        for note in typed.values():
+            if note is not None:
+                self._off(note)
+
+    def key(self, event) -> bool:
+        code = event.key
+        if code in (Key.ESC, Key.TAB):
+            self.gui._layer.focus = None
+            return True
+        if event.modifiers & _COMMAND_MODIFIERS or not 32 <= code <= 126:
+            return False
+        char = chr(code).lower()
+        if char not in _TYPED and char not in "zx":
+            return False
+        if code in self.typed:
+            return True  # a held key repeating: it plays once
+        if char in "zx":
+            self.octave = max(-5, min(5, self.octave + (1 if char == "x" else -1)))
+            self.typed[code] = None
+            return True
+        note = self.low - self.low % 12 + 12 * self.octave + _TYPED[char]
+        self.typed[code] = note if 0 <= note <= 127 else None
+        if self.typed[code] is not None:
+            self._on(note, theme.TYPED_VELOCITY)
+        return True
+
+    def key_up(self, event) -> None:
+        note = self.typed.pop(event.key, None)
+        if note is not None:
+            self._off(note)
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        x, y, w, h = self.rect
+        unit = w / self.whites
+        held = self.held
+        lit = (*accent, 255)
+        white = [(k[0], x + k[2] * unit, unit - theme.KEY_GAP) for k in self._keys if not k[1]]
+        black = [(k[0], x + k[2] * unit, k[3] * unit) for k in self._keys if k[1]]
+        for keys, top, height, rest in (
+            (white, y, h, theme.KEY_WHITE),
+            (black, y, h * theme.KEY_BLACK[1], theme.KEY_BLACK_FILL),
+        ):
+            if keys:
+                xy = np.array([(kx, top) for _, kx, _ in keys])
+                size = np.array([(kw, height) for _, _, kw in keys])
+                colors = np.array([lit if n in held else rest for n, _, _ in keys], float)
+                draw_rectangles(xy, size, colors)
+        if self.focused:
+            no_fill()
+            set_line_width(theme.KEY_RING)
+            inset = theme.KEY_RING / 2
+            rounded(x + inset, y + inset, w - 2 * inset, h - 2 * inset, 2, (*accent, 255))
+            fill()
+
+
+class Pads(_Notes):
+    """A grid of square pads: pad ``i`` (row by row from the top left) plays ``base + i``.
+
+    A press plays it, with a velocity from how far down the pad it landed; it is
+    lit until the button is released, wherever the pointer is by then.
+    """
+
+    def __init__(self, name, rows, cols, base, on_note, on_release, width, tip=None) -> None:
+        super().__init__(name, on_note, on_release, tip)
+        self.rows, self.cols, self.base = rows, cols, base
+        gap = theme.PAD_GAP
+        self.height = rows * (width - gap * (cols - 1)) / cols + gap * (rows - 1)
+        self.held: int | None = None  # the pad's index
+
+    def _cell(self) -> float:
+        return (self.rect[2] - theme.PAD_GAP * (self.cols - 1)) / self.cols
+
+    def _hit(self, x: float, y: float):
+        rx, ry, _, _ = self.rect
+        cell, gap = self._cell(), theme.PAD_GAP
+        col, dx = divmod(x - rx, cell + gap)
+        row, dy = divmod(y - ry, cell + gap)
+        if not (0 <= col < self.cols and 0 <= row < self.rows) or dx > cell or dy > cell:
+            return None
+        return int(row) * self.cols + int(col), _velocity(dy / cell)
+
+    def press(self, x: float, y: float, shift: bool) -> None:
+        hit = self._hit(x, y)
+        if hit is not None:
+            self.held = hit[0]
+            self._on(self.base + hit[0], hit[1])
+
+    def release(self, x: float, y: float) -> None:
+        self.cancel()
+
+    def cancel(self) -> None:
+        index, self.held = self.held, None
+        if index is not None:
+            self._off(self.base + index)
+
+    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+        x, y, _, _ = self.rect
+        cell, gap = self._cell(), theme.PAD_GAP
+        for i in range(self.rows * self.cols):
+            row, col = divmod(i, self.cols)
+            rgba = (*accent, theme.PAD_LIT) if i == self.held else (255, 255, 255, theme.PAD_FILL)
+            rounded(
+                x + col * (cell + gap), y + row * (cell + gap), cell, cell, theme.PAD_RADIUS, rgba
+            )
