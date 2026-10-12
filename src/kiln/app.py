@@ -1,9 +1,13 @@
 """The App base class and the run() entry point."""
 
 import sys
+from typing import TYPE_CHECKING
 
 from kiln._window import GlfwWindow
 from kiln.events import DropInfo, KeyEvent, MouseEvent
+
+# App attributes that moved onto the live objects in 0.2.0
+_MOVED = {"mouse_x": "kiln.mouse.x", "mouse_y": "kiln.mouse.y"}
 
 
 class App:
@@ -20,6 +24,15 @@ class App:
         # A renamed hook would silently never be called: fail at class creation instead.
         if "drag_event" in vars(cls):  # rename_api: keep
             raise TypeError("drag_event was renamed to files_dropped in 0.2.0")  # rename_api: keep
+
+    if not TYPE_CHECKING:  # hidden from type checkers, so they still flag a misspelt attribute
+
+        def __getattr__(self, name: str):
+            # Only called when the normal lookup fails: a sketch's own ``self.mouse_x`` still works.
+            moved = _MOVED.get(name)
+            if moved:
+                raise AttributeError(f"App.{name} was removed in 0.2.0: read {moved}")
+            raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def setup(self) -> None:
         """Called once, after the window opens. Equivalent to ofBaseApp::setup."""

@@ -310,6 +310,8 @@ def test_a_getter_call_becomes_an_attribute(codemod):
     out = run(
         codemod,
         """
+        from kiln import utils
+
         x = kiln.get_mouse_x() + kiln.get_previous_mouse_y()
         n = kiln.get_frame_num()
         w, h = kiln.get_window_size()
@@ -482,3 +484,199 @@ def test_live_rewrites_are_idempotent(codemod):
     out = codemod.rewrite_source(src)
     assert out.code == src
     assert out.errors == []
+
+
+# --- slice 2b-2 review fixes ------------------------------------------------------------------
+
+
+def test_a_gray_and_alpha_background_becomes_a_pair(codemod):
+    # ``window.background`` reads a 2-tuple as (gray, alpha), as set_background_color did
+    out = run(
+        codemod,
+        """
+        kiln.set_background_color(128, 100)
+        kiln.set_background_color(128, a=100)
+        """,
+    )
+    assert out.code.count("kiln.window.background = (128, 100)") == 2
+    assert out.errors == []
+
+
+def test_a_setter_in_a_one_line_suite_becomes_an_assignment(codemod):
+    out = run(
+        codemod,
+        """
+        if x: kiln.set_frame_rate(60)
+        if y: kiln.toggle_fullscreen(); kiln.set_window_title("t")
+        """,
+    )
+    assert "if x: kiln.clock.target_fps = 60" in out.code
+    assert (
+        "if y: kiln.window.fullscreen = not kiln.window.fullscreen; "
+        'kiln.window.title = "t"' in out.code
+    )
+    assert out.errors == []
+
+
+def test_membership_keeps_its_precedence(codemod):
+    out = run(
+        codemod,
+        """
+        x = -kiln.get_key_pressed(Key.UP)
+        if not kiln.get_key_pressed(Key.UP):
+            pass
+        n += kiln.get_key_pressed(27)
+        a = kiln.get_key_pressed(ord("a")) or kiln.get_mouse_pressed(kiln.MouseButton.LEFT)
+        """,
+    )
+    assert "x = -(Key.UP in kiln.keys)" in out.code
+    assert "if not Key.UP in kiln.keys:" in out.code  # ruff E713 makes it ``not in``
+    assert "n += (27 in kiln.keys)" in out.code
+    assert 'a = ord("a") in kiln.keys or kiln.MouseButton.LEFT in kiln.mouse.buttons' in out.code
+    assert out.errors == []
+    compile(out.code, "fixture", "exec")
+
+
+def test_a_pressed_argument_that_may_be_none_is_a_hand_fix(codemod):
+    # None meant "any": only a literal key or button becomes membership, and None the attribute
+    src = textwrap.dedent(
+        """
+        a = kiln.get_mouse_pressed(button)
+        b = kiln.get_key_pressed(K.UP if up else K.DOWN)
+        """
+    )
+    out = codemod.rewrite_source(src)
+    assert out.code == src
+    assert len(out.errors) == 2 and all("None there meant any" in e for e in out.errors)
+    assert run(codemod, "a = kiln.get_mouse_pressed(None)\n").code == "a = kiln.mouse.pressed\n"
+
+
+def test_a_bare_input_reading_imports_mic(codemod):
+    out = run(
+        codemod,
+        """
+        from kiln import get_level, get_spectrum
+
+        v = get_level(source="input")
+        s = get_spectrum(8)
+        """,
+    )
+    assert "v = mic.level()" in out.code and "s = master.spectrum(8)" in out.code
+    assert "mic" in out.code.split("\n\n")[0] and "master" in out.code.split("\n\n")[0]
+    assert out.errors == []
+    compile(out.code, "fixture", "exec")
+
+
+def test_an_aliased_live_import_is_reported_and_kept(codemod):
+    src = "from kiln import get_mouse_x as mx\n\nx = mx()\n"
+    out = codemod.rewrite_source(src)
+    assert out.code == src
+    assert any("import mouse and rewrite the calls by hand" in e for e in out.errors)
+
+
+def test_a_local_that_shadows_the_object_is_reported(codemod):
+    src = "from kiln import get_key_pressed\n\nkeys = []\nif get_key_pressed(1):\n    pass\n"
+    out = codemod.rewrite_source(src)
+    assert out.code == src and not out.write
+    assert any("collides with a local keys" in e for e in out.errors)
+
+
+def test_a_receiver_holds_the_objects_only_when_bound_from_kiln(codemod):
+    out = run(
+        codemod,
+        """
+        import kiln as k
+        from kiln import utils
+        from mypkg import events
+
+        w = utils.get_width()
+        x = k.get_mouse_x()
+        y = events.get_mouse_y()
+        l = sound.get_level()
+        """,
+    )
+    assert "w = utils.window.width" in out.code
+    assert "x = k.mouse.x" in out.code
+    assert "y = events.get_mouse_y()" in out.code
+    assert "l = sound.get_level()" in out.code
+    assert out.errors == []
+
+
+def test_old_homes_and_star_imports_are_hand_fixes(codemod, tmp_path, capsys):
+    src = textwrap.dedent(
+        """
+        import kiln.sound.stream as st
+        from kiln import *
+        from kiln.sound import analysis
+
+        l = analysis.get_level()
+        st.set_sound_volume(0.5)
+        x = get_mouse_x()
+        """
+    )
+    out = codemod.rewrite_source(src)
+    assert out.code == src
+    assert any("analysis.get_level is gone: use kiln.master.level" in e for e in out.errors)
+    assert any("st.set_sound_volume is gone: use kiln.master.volume" in e for e in out.errors)
+    assert any("from kiln import *" in e for e in out.errors)
+    path = tmp_path / "old.py"
+    path.write_text(src)
+    assert codemod.check([path]) == 1
+    found = capsys.readouterr().out
+    assert "get_level" in found and "set_sound_volume" in found
+    assert "get_mouse_x (from kiln import *)" in found
+
+
+def test_app_mouse_stores_are_reported_and_subclasses_followed(codemod):
+    out = run(
+        codemod,
+        """
+        import kiln
+        from other import App as OtherApp
+
+
+        class A(kiln.App):
+            def setup(self):
+                self.mouse_x = 3
+
+
+        class B(A):
+            def draw(self):
+                print(self.mouse_y)
+
+
+        class C(OtherApp):
+            def draw(self):
+                print(self.mouse_y)
+
+
+        def f(app):
+            return app.mouse_x
+        """,
+    )
+    assert "self.mouse_x = 3" in out.code
+    assert "print(kiln.mouse.y)" in out.code  # B subclasses an App of the file
+    assert "print(self.mouse_y)" in out.code  # not known to be an App: a note
+    assert "return app.mouse_x" in out.code
+    assert any("self.mouse_x is assigned in an App" in e for e in out.errors)
+    assert any("app.mouse_x reads App.mouse_x" in e for e in out.errors)
+    assert any("if C subclasses kiln.App" in n for n in out.notes)
+
+
+def test_monkeypatching_an_old_name_is_reported_and_kept(codemod):
+    src = "import kiln\n\nkiln.get_elapsed_time = lambda: 0.0\ndel kiln.get_frame_num\n"
+    out = codemod.rewrite_source(src)
+    assert out.code == src
+    assert len(out.errors) == 2 and all("a monkeypatch?" in e for e in out.errors)
+
+
+def test_check_flags_prose_on_a_module_and_the_old_window_module(codemod, tmp_path, capsys):
+    path = tmp_path / "old.py"
+    path.write_text(
+        'from kiln import window\n\nw = window.GlfwWindow\n"""Use kiln.utils.get_width() here."""\n'
+    )
+    assert codemod.check([path]) == 1
+    found = capsys.readouterr().out
+    assert "window.GlfwWindow (the old module)" in found
+    assert "get_width (in prose, on a module)" in found
+    assert any("kiln._window" in e for e in codemod.rewrite_source(path.read_text()).errors)

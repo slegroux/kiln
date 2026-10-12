@@ -119,7 +119,7 @@ def test_input_source_is_silent_without_a_microphone():
 
 def test_bad_arguments():
     with pytest.raises(ValueError, match="source"):
-        an.level("speaker")
+        an._level("speaker")
     with pytest.raises(ValueError, match="bands"):
         kiln.master.spectrum(0)
 
@@ -184,7 +184,7 @@ def test_waveform_of_silence_and_bad_sizes():
     with pytest.raises(ValueError, match="n must"):
         kiln.master.waveform(1)
     with pytest.raises(ValueError, match="source"):
-        an.waveform(64, "speaker")
+        an._waveform(64, "speaker")
 
 
 @pytest.mark.slow

@@ -1,7 +1,7 @@
-"""Reading the sound back to drive visuals: ``spectrum``, ``level`` and ``waveform``.
+"""Reading the sound back to drive visuals: the private ``_spectrum``, ``_level`` and ``_waveform``.
 
 Sketches call them as ``kiln.master.spectrum()`` (the mix) and ``kiln.mic.spectrum()``
-(the microphone). The audio thread copies every buffer it plays (and the first
+(the microphone), the one public way. The audio thread copies every buffer it plays (and the first
 microphone channel, when the stream has an input) into the analysis ring in
 ``_shared``. These readings run on the main thread, usually in ``draw()``: they
 read the newest samples from the ring, analyse them with NumPy and return numbers between 0 and
@@ -137,7 +137,7 @@ def _release(key, values: np.ndarray, pos: int, sample_rate: float) -> np.ndarra
     return values
 
 
-def spectrum(bands: int = 128, source: str = "output") -> np.ndarray:
+def _spectrum(bands: int = 128, source: str = "output") -> np.ndarray:
     """Returns the loudness of ``bands`` pitch bands of the sound, each from 0 to 1.
 
     Returns ready-to-draw log bands in decibels, not raw
@@ -198,7 +198,7 @@ def spectrum(bands: int = 128, source: str = "output") -> np.ndarray:
     return _release(("spectrum", source, bands), values, pos, sample_rate).copy()
 
 
-def level(source: str = "output") -> float:
+def _level(source: str = "output") -> float:
     """Returns how loud the sound is right now, from 0 to 1.
 
     The level is the RMS (root mean square) of the newest 1024 samples (21 ms
@@ -227,7 +227,7 @@ def level(source: str = "output") -> float:
     return float(_release(("level", source), rms, pos, sample_rate)[0])
 
 
-def waveform(n: int = 512, source: str = "output") -> np.ndarray:
+def _waveform(n: int = 512, source: str = "output") -> np.ndarray:
     """Returns ``n`` of the newest samples of the sound, for drawing an oscilloscope line.
 
     The samples run from -1 to 1, oldest first, and are not smoothed. To keep a

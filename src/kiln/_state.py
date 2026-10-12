@@ -136,13 +136,17 @@ def finish_frame() -> None:
 
 
 def reset() -> None:
-    """Forgets the current window, renderer and app."""
+    """Forgets the current window, renderer and app, and zeroes the frame counters."""
     global renderer, window, app, target_fps, next_deadline, escape_quits
+    global frame_num, frame_rate, last_frame_time
     for hook in tuple(reset_hooks):
         hook()
     renderer = NOT_RUNNING
     window = None
     app = None
+    frame_num = 0
+    frame_rate = 0.0
+    last_frame_time = 0.0
     target_fps = 0.0
     next_deadline = 0.0
     escape_quits = True

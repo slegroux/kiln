@@ -127,3 +127,97 @@ def test_window_properties_read_and_write_while_running():
         "vsync": False,
         "fullscreen": False,
     }
+
+
+@pytest.mark.gpu
+def test_window_background_takes_gray_alpha_and_refuses_strings():
+    from kiln.testing import render_frames
+
+    seen = {}
+
+    class Spy(kiln.App):
+        def setup(self):
+            for value in (128, (128, 100), (10, 20, 30), (10, 20, 30, 40), kiln.Color(1, 2, 3)):
+                kiln.window.background = value
+                seen[repr(value)] = tuple(round(c) for c in kiln.window.background)
+            for bad in ("red", (1, 2, 3, 4, 5), ()):
+                with pytest.raises(TypeError, match="takes a gray, \\(gray, alpha\\)"):
+                    kiln.window.background = bad
+            seen["title"] = kiln.window.title  # the title it opened with, cached
+
+    render_frames(Spy(), frames=1, size=(32, 32))
+    assert seen == {
+        "128": (128, 128, 128, 255),
+        "(128, 100)": (128, 128, 128, 100),
+        "(10, 20, 30)": (10, 20, 30, 255),
+        "(10, 20, 30, 40)": (10, 20, 30, 40),
+        repr(kiln.Color(1, 2, 3)): (1, 2, 3, 255),
+        "title": "kiln-test",
+    }
+
+
+@pytest.mark.gpu
+def test_a_run_leaves_the_clock_counters_at_zero():
+    from kiln.testing import render_frames
+
+    render_frames(kiln.App(), frames=3, size=(16, 16))
+    assert (kiln.clock.frame, kiln.clock.fps, kiln.clock.dt) == (0, 0.0, 0.0)
+
+
+def test_nan_is_refused_by_target_fps():
+    with pytest.raises(ValueError, match="NaN"):
+        kiln.clock.target_fps = float("nan")
+    assert kiln.clock.target_fps == 0.0
+
+
+def test_the_set_views_compose_into_frozensets_and_are_not_hashable():
+    assert kiln.keys & {1} == frozenset() and isinstance(kiln.keys | {1}, frozenset)
+    assert kiln.mouse.buttons | {MouseButton.LEFT} == frozenset({MouseButton.LEFT})
+    assert kiln.keys <= {1} and kiln.keys.isdisjoint({1})
+    with pytest.raises(TypeError):
+        hash(kiln.keys)
+
+
+@pytest.mark.gpu
+def test_iterating_the_views_gives_members():
+    from kiln.testing import KeyPress, MousePress, render_frames
+
+    seen = []
+
+    class Spy(kiln.App):
+        def update(self):
+            if kiln.clock.frame == 1:
+                seen.append((list(kiln.keys), list(kiln.mouse.buttons)))
+
+    render_frames(
+        Spy(),
+        frames=2,
+        size=(16, 16),
+        events=[(1, KeyPress(Key.LEFT)), (1, MousePress(MouseButton.RIGHT, 2, 2))],
+    )
+    [(keys, buttons)] = seen
+    assert keys == [Key.LEFT] and type(keys[0]) is Key
+    assert buttons == [MouseButton.RIGHT] and type(buttons[0]) is MouseButton
+
+
+def test_app_mouse_x_was_removed_with_a_pointer_to_kiln_mouse():
+    class Sketch(kiln.App):
+        pass
+
+    sketch = Sketch()
+    assert not hasattr(sketch, "mouse_x")
+    with pytest.raises(AttributeError, match="App.mouse_x was removed in 0.2.0: read kiln.mouse.x"):
+        sketch.mouse_x  # noqa: B018
+    with pytest.raises(AttributeError, match="'Sketch' object has no attribute 'other'"):
+        sketch.other  # noqa: B018
+    sketch.mouse_y = 3  # a sketch's own attribute of that name still works
+    assert sketch.mouse_y == 3
+
+
+def test_master_and_mic_have_a_repr():
+    assert repr(kiln.master) == "<kiln.master>" and repr(kiln.mic) == "<kiln.mic>"
+
+
+def test_nan_is_refused_by_the_master_volume():
+    with pytest.raises(ValueError, match="NaN"):
+        kiln.master.volume = float("nan")

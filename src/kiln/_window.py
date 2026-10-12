@@ -192,6 +192,7 @@ class GlfwWindow:
             glfw.make_context_current(self._handle)
             glfw.swap_interval(1 if vsync else 0)
             self.vsync = vsync
+            self.title = title  # GLFW reads a title back only from 3.4
             # zengl.init() loads GL for the current GL context and creates a
             # fresh zengl Context for this window; the previous window's zengl
             # Context, if any, is marked lost.

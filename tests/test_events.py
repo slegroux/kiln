@@ -329,8 +329,9 @@ def test_bad_simulated_event_raises():
 
 def test_the_old_event_tuples_are_refused():
     # ``(frame, name, *args)`` went in 0.2.0: the typed events are the one form
-    for events in ([(0, "mouse_move", 5, 6)], [(0, "mouse_press")], [(1, "key_press", 27)]):
-        with pytest.raises(ValueError, match="bad simulated event"):
+    olds = ([(0, "mouse_move", 5, 6)], [(0, "mouse_press")], [(1, "key_press", 27)])
+    for events in (*olds, [MouseMove(1, 2)], [(0, MouseMove(1, 2), 3)]):
+        with pytest.raises(ValueError, match=r"bad simulated event .*removed in 0\.2\.0"):
             render_frames(kiln.App(), frames=2, size=(8, 8), events=events)
 
 

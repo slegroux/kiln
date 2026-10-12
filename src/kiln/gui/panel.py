@@ -75,8 +75,8 @@ class Gui:
     panel's too (the control under the pointer may use it). Mouse moves always
     reach ``mouse_moved``. A click raises the panel above the others. Tab on
     its own shows or hides every panel, and still reaches ``key_pressed``.
-    Polling agrees: ``mouse.pressed`` is False while a panel holds the pointer, and
-    ``keys.pressed`` leaves out keys a focused text field or an open popup took.
+    Polling agrees: ``kiln.mouse.pressed`` is False while a panel holds the pointer, and
+    ``kiln.keys`` leaves out keys a focused text field or an open popup took.
 
     Drag the header to move the panel (it stays inside the window, even after a
     resize) and click the chevron to collapse it. Sliders: click to jump, drag

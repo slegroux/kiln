@@ -20,11 +20,11 @@ if TYPE_CHECKING:
 _windowed_rect: tuple[int, int, int, int] | None = None
 
 
-def _window():
+def _window(what: str = "kiln.window"):
     if _state.window is None:
         raise RuntimeError(
-            "This Kiln function needs a running App: call it from App.setup, "
-            "App.update or App.draw, inside kiln.run() or kiln.testing.render_frames()."
+            f"{what} needs a running App: use it in App.setup, App.update or App.draw, "
+            "inside kiln.run() or kiln.testing.render_frames()."
         )
     return _state.window
 
@@ -142,7 +142,10 @@ class Clock:
 
     @target_fps.setter
     def target_fps(self, fps: float) -> None:
-        _state.target_fps = max(float(fps), 0.0)
+        fps = float(fps)
+        if math.isnan(fps):
+            raise ValueError("clock.target_fps cannot be NaN")
+        _state.target_fps = max(fps, 0.0)
         _state.next_deadline = 0.0
 
     def reset(self) -> None:
@@ -241,11 +244,13 @@ class Window:
     @property
     def title(self) -> str:
         """The window title."""
-        return glfw.get_window_title(_window()._handle) or ""
+        return _window().title
 
     @title.setter
     def title(self, title: str) -> None:
-        glfw.set_window_title(_window()._handle, title)
+        window = _window()
+        glfw.set_window_title(window._handle, str(title))
+        window.title = str(title)  # kept: reading the title back needs GLFW 3.4
 
     @property
     def fullscreen(self) -> bool:
@@ -287,7 +292,8 @@ class Window:
 
         Setting it erases nothing: the colour applies from the next frame's
         automatic clear. It takes the colour forms ``background`` takes: a gray
-        level, ``(r, g, b[, a])`` or a ``Color``, channels 0-255.
+        level, ``(gray, alpha)``, ``(r, g, b[, a])`` or a ``Color``, channels 0-255.
+        Colour names and hex strings are not taken yet.
         """
         from kiln.color import Color
 
@@ -297,7 +303,22 @@ class Window:
     def background(self, color: "float | Iterable[float]") -> None:
         from kiln.graphics import _rgba
 
-        _window().renderer.set_background_color(_rgba(color, None, None, 255))
+        if isinstance(color, (str, bytes)):
+            raise TypeError(
+                f"window.background takes a gray, (gray, alpha), (r, g, b[, a]) or a Color, "
+                f"not the string {color!r}"
+            )
+        channels = tuple(color) if hasattr(color, "__iter__") else (color,)
+        if not 1 <= len(channels) <= 4:
+            raise TypeError(
+                "window.background takes a gray, (gray, alpha), (r, g, b[, a]) or a Color, "
+                f"not {len(channels)} channels"
+            )
+        if len(channels) <= 2:  # gray or (gray, alpha)
+            rgba = _rgba(channels[0], None, None, channels[1] if len(channels) == 2 else 255)
+        else:
+            rgba = _rgba(channels, None, None, 255)
+        _window().renderer.set_background_color(rgba)
 
     @property
     def auto_clear(self) -> bool:
@@ -349,4 +370,4 @@ def exit() -> None:
     Raises:
         RuntimeError: No App is running.
     """
-    _window().set_should_close()
+    _window("kiln.exit()").set_should_close()

@@ -153,7 +153,8 @@ def _steps(event) -> list[tuple[str, tuple]]:
     """Turns one typed event into ``(name, args)`` steps, raising ValueError if it is bad."""
     if not hasattr(event, "_steps"):
         raise ValueError(
-            f"an event is a typed event such as MouseMove(x, y) or KeyPress(key), not {event!r}"
+            f"an event is a typed event such as MouseMove(x, y) or KeyPress(key), not {event!r} "
+            "(the (frame, name, *args) tuples were removed in 0.2.0)"
         )
     return event._steps()
 
@@ -192,9 +193,8 @@ def pinned_clock(fps: float) -> Iterator[None]:
         assert (first == second).all()
 
     Inside the block, for an App that starts running there, every frame lasts
-    exactly ``1 / fps`` seconds: ``kiln.clock.time`` and
-    ``clock.time`` (and so ``Material.time``, a shader's
-    ``kiln_time``) read ``n / fps`` during frame n, ``clock.dt`` reads
+    exactly ``1 / fps`` seconds: ``kiln.clock.time`` (and so ``Material.time``, a shader's
+    ``kiln_time``) reads ``n / fps`` during frame n, ``clock.dt`` reads
     ``1 / fps`` from the first frame on, ``clock.fps`` reads ``fps``, and
     ``clock.fixed_steps(rate)`` gives exactly ``rate`` steps per second of pinned time
     (``fps / rate`` frames). Frames are not paced: ``clock.target_fps`` waits for
@@ -307,8 +307,11 @@ def render_frames(
         raise ValueError(f"render_frames needs at least 1 frame, got {frames}")
     schedule: dict[int, list] = {}
     for pair in events:
-        if len(pair) != 2:
-            raise ValueError(f"bad simulated event {pair!r}: give (frame, event) pairs")
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError(
+                f"bad simulated event {pair!r}: give (frame, event) pairs such as "
+                "(0, MouseMove(x, y)); the (frame, name, *args) tuples were removed in 0.2.0"
+            )
         frame, event = pair
         if not 0 <= frame < frames:
             raise ValueError(f"simulated event {pair!r} is outside {frames} frames")

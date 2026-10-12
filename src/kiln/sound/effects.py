@@ -14,7 +14,7 @@ the effects' slot numbers into a chain the audio thread swaps in whole.
 
 import itertools
 import math
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from kiln import _state
 from kiln.sound import _shared
@@ -75,6 +75,9 @@ from kiln.sound._shared import (
     RV_MIX,
     RV_SIZE,
 )
+
+if TYPE_CHECKING:
+    from numpy.typing import NDArray
 
 _generations = itertools.count(1)  # FXP_GEN values: never reused
 
@@ -617,20 +620,20 @@ class _Listened:
         """Returns how loud the sound is right now, from 0 to 1 (the RMS of the newest 21 ms).
 
         Linear in amplitude; a rise shows at once and a fall decays by 1/e every 0.12 s.
-        Call it once per frame. See ``kiln.sound.analysis.level`` for the details.
+        Call it once per frame. ``kiln.sound.analysis`` has the details.
 
         Raises:
             ImportError: The "sound" extra is not installed.
         """
         from kiln.sound import analysis
 
-        return analysis.level(self._source)
+        return analysis._level(self._source)
 
-    def spectrum(self, bands: int = 128):
+    def spectrum(self, bands: int = 128) -> "NDArray":
         """Returns the loudness of ``bands`` log-spaced pitch bands (40 Hz to 16 kHz), each 0 to 1.
 
         Decibels from -80 dB (0) to 0 dB (1), lowest pitch first, smoothed as ``level``.
-        Call it once per frame. See ``kiln.sound.analysis.spectrum`` for the details.
+        Call it once per frame. ``kiln.sound.analysis`` has the details.
 
         Args:
             bands: How many bands to return, 1 to 1024.
@@ -644,13 +647,13 @@ class _Listened:
         """
         from kiln.sound import analysis
 
-        return analysis.spectrum(bands, self._source)
+        return analysis._spectrum(bands, self._source)
 
-    def waveform(self, n: int = 512):
+    def waveform(self, n: int = 512) -> "NDArray":
         """Returns ``n`` of the newest samples (-1 to 1), for an oscilloscope line.
 
         The line starts at a rising zero crossing, so the picture holds still.
-        See ``kiln.sound.analysis.waveform`` for the details.
+        ``kiln.sound.analysis`` has the details.
 
         Args:
             n: How many samples to return, 2 to 2048.
@@ -664,7 +667,7 @@ class _Listened:
         """
         from kiln.sound import analysis
 
-        return analysis.waveform(n, self._source)
+        return analysis._waveform(n, self._source)
 
 
 class Mic(_Listened):
@@ -708,6 +711,9 @@ class Master(_Listened):
             blank ``level()``, ``spectrum()`` or ``waveform()``.
     """
 
+    def __repr__(self) -> str:
+        return "<kiln.master>"
+
     def __init__(self) -> None:
         self._fx: list = []
         self.limiter = Limiter()
@@ -728,10 +734,13 @@ class Master(_Listened):
 
     @volume.setter
     def volume(self, volume: float) -> None:
+        volume = float(volume)
+        if math.isnan(volume):
+            raise ValueError("master.volume cannot be NaN")
         _shared.require_sound_extra()
         from kiln.sound._atomics import publish
 
-        publish(_shared.block, _shared.H_OUT_GAIN, min(max(float(volume), 0.0), 1.0))
+        publish(_shared.block, _shared.H_OUT_GAIN, min(max(volume, 0.0), 1.0))
 
     @property
     def fx(self) -> list:

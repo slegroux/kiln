@@ -1,4 +1,4 @@
-"""Input events: key and mouse codes, event records and polling functions."""
+"""Input events: key and mouse codes, event records, the live ``kiln.mouse`` and ``kiln.keys``."""
 
 import enum
 from collections.abc import Iterator, Set
@@ -256,17 +256,31 @@ def _held_keys() -> frozenset[int]:
     return frozenset(window.keys_down - window.gui_layer.keys_taken)
 
 
+def _member(enum_cls, code: int) -> int:
+    """``code`` as a member of ``enum_cls`` when it has one (``Key.LEFT``), else the plain code."""
+    return enum_cls._value2member_map_.get(code, code)
+
+
 class MouseButtons(Set):
     """The mouse buttons held now, a live set view: ``MouseButton.LEFT in kiln.mouse.buttons``.
 
-    Empty before ``kiln.run`` and while a Gui panel holds the gesture.
+    Empty before ``kiln.run`` and while a Gui panel holds the gesture. It is a view,
+    not a value: it is not hashable, ``set(kiln.mouse.buttons)`` takes a snapshot, and
+    the set operators (``&``, ``|``, ``-``) give a frozenset.
     """
 
+    @classmethod
+    def _from_iterable(cls, it) -> frozenset:
+        return frozenset(it)
+
     def __contains__(self, button: object) -> bool:
-        return button in _held_buttons()
+        window = _state.window
+        if window is None or window.gui_layer.holds_pointer:
+            return False
+        return button in window.buttons_down
 
     def __iter__(self) -> Iterator[int]:
-        return iter(_held_buttons())
+        return (_member(MouseButton, b) for b in _held_buttons())
 
     def __len__(self) -> int:
         return len(_held_buttons())
@@ -329,14 +343,23 @@ class Keys(Set):
     """The keys held now, a live set view: ``Key.LEFT in kiln.keys``, ``ord("a") in kiln.keys``.
 
     Equivalent to ofGetKeyPressed. It holds Key members and character codes, leaving out
-    keys a Gui text field or an open popup took. Empty before ``kiln.run``.
+    keys a Gui text field or an open popup took. Empty before ``kiln.run``. It is a view,
+    not a value: it is not hashable, ``set(kiln.keys)`` takes a snapshot, and the set
+    operators (``&``, ``|``, ``-``) give a frozenset.
     """
 
+    @classmethod
+    def _from_iterable(cls, it) -> frozenset:
+        return frozenset(it)
+
     def __contains__(self, key: object) -> bool:
-        return key in _held_keys()
+        window = _state.window
+        if window is None:
+            return False
+        return key in window.keys_down and key not in window.gui_layer.keys_taken
 
     def __iter__(self) -> Iterator[int]:
-        return iter(_held_keys())
+        return (_member(Key, k) for k in _held_keys())
 
     def __len__(self) -> int:
         return len(_held_keys())
