@@ -841,6 +841,17 @@ def test_showcase_instancing_panel_takes_two_draw_calls(pinned_clock):
     assert draws("p_instancing") - draws(None) == 2
 
 
+def test_showcase_frame_timers_run_on_the_frame_time():
+    """The agents' fixed steps leave the frame's dt alone: the rose turns at spin a second."""
+    from kiln.testing import pinned_clock
+
+    module = load_example("showcase.py")
+    app = module.Showcase()
+    with pinned_clock(30):  # two fixed 1/60 s steps a frame, each frame 1/30 s
+        render_frames(app, frames=20, size=(module.W, module.H))
+    assert app.rose_angle == pytest.approx(19 * app.spin.value / 30)  # frame 0 has no dt
+
+
 def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock):
     from kiln import agents
 

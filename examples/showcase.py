@@ -552,7 +552,7 @@ class Showcase(kiln.App):
         agents.reproduce(pop, ready[: max(ROOM - len(pop), 0)], rng=rng, spread=2.0)
 
     def setup_gpu_objects(self):
-        """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
+        """Builds what panels 12 to 15 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
         self.jar = kiln.Image(JAR)
         self.filter_index = self.wrap_index = 0
         self.shot = "s saves a screenshot"
@@ -680,8 +680,8 @@ class Showcase(kiln.App):
         if self.groove is not None and self.groove.playing and self.groove.bar >= 1:
             self.groove.stop()  # one bar: the rest bar is playing, so nothing is cut short
         if not self.paused:
-            for dt in kiln.fixed_steps(60):
-                self.step_agents(dt)
+            for step in kiln.fixed_steps(60):  # not dt: the timers below use the frame's
+                self.step_agents(step)
         if not self.paused:
             self.rose_angle += dt * self.spin.value
         self.burst = max(0.0, self.burst - dt * 1.5)
@@ -925,8 +925,10 @@ class Showcase(kiln.App):
             kiln.draw_line(x, 228, x + 10 + 6 * math.sin(t + j), 176)
         text("fill, stroke, widths", 12, 244)
 
-        # Rect modes: one anchor (the mouse, there), a CORNER and a CENTER rectangle.
+        # Rect modes: one anchor (the mouse, there), a CORNER and a CENTER rectangle. The
+        # anchor stays where both fit: right of the strokes, inside the panel, above the labels.
         ax, ay = (mx, my) if hover and mx > 196 and 168 < my < 232 else (246, 198)
+        ax, ay = kiln.clamp(ax, 206, PW - 50), kiln.clamp(ay, 181, 204)
         kiln.no_fill()
         kiln.set_line_width(2)
         kiln.set_color(*GOLD)
@@ -1745,6 +1747,7 @@ class Showcase(kiln.App):
         drums["hat"].volume = 0.5
         for name, steps in GROOVE:
             groove.pattern(drums[name], steps + "." * 16)  # one bar, then a bar of rest
+        # kiln.master.fx becomes this one Reverb, replacing any master effects; it stays on.
         kiln.master.fx = [kiln.Reverb(size=0.5, decay=1.2, mix=0.18)]
         return groove
 
