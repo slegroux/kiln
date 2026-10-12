@@ -83,8 +83,8 @@ def fade(width: float, height: float, amount: float, ground=CLAY) -> None:
     """
     with kiln.style():
         kiln.enable_alpha_blending()
-        kiln.fill()
-        kiln.set_color(*ground, amount)
+        kiln.stroke(None)
+        kiln.fill(*ground, amount)
         kiln.rect(0, 0, width, height)
 
 
@@ -93,9 +93,9 @@ def caption(title: str, line: str, credit: str, x: float = 24, y: float | None =
     y = kiln.window.height - 52 if y is None else y
     with kiln.style():
         kiln.enable_alpha_blending()
-        kiln.set_color(*ASH, 230)
-        kiln.draw_bitmap_string(title.upper(), x, y, 2)
-        kiln.set_color(*ASH, 170)
-        kiln.draw_bitmap_string(line, x, y + 18)
-        kiln.set_color(*EMBER, 200)
-        kiln.draw_bitmap_string(credit, x, y + 32)
+        kiln.fill(*ASH, 230)
+        kiln.text(title.upper(), x, y, scale=2)
+        kiln.fill(*ASH, 170)
+        kiln.text(line, x, y + 18)
+        kiln.fill(*EMBER, 200)
+        kiln.text(credit, x, y + 32)

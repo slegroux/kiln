@@ -71,7 +71,7 @@ def circles_loop(n):
         radii = rng.uniform(1, 4, n).tolist()
 
         def draw():
-            kiln.set_color(255, 160, 60)
+            kiln.fill(255, 160, 60)
             for (x, y), r in zip(pts, radii, strict=True):
                 kiln.circle(x, y, r)
 
@@ -88,9 +88,9 @@ def stroked_circles_loop(n):
         draw = filled()
 
         def stroked():
-            kiln.set_stroke_color(40, 20, 10)
+            kiln.stroke(40, 20, 10)
             draw()
-            kiln.no_stroke()
+            kiln.stroke(None)
 
         return stroked
 
@@ -103,7 +103,7 @@ def rectangles_loop(n):
         rects = rng.uniform(0, (*SIZE, 12, 12), (n, 4)).tolist()
 
         def draw():
-            kiln.set_color(80, 200, 255)
+            kiln.fill(80, 200, 255)
             for x, y, w, h in rects:
                 kiln.rect(x, y, w, h)
 
@@ -120,7 +120,7 @@ def polygons_loop(n):
         offsets = [(8 * math.cos(a), 8 * math.sin(a)) for a in angles]
 
         def draw():
-            kiln.set_color(120, 255, 140)
+            kiln.fill(120, 255, 140)
             for cx, cy in centres:
                 with kiln.shape(close=True):
                     for dx, dy in offsets:
@@ -137,8 +137,8 @@ def glyphs(n):
         text = "\n".join([line] * (n // 50))
 
         def draw():
-            kiln.set_color(255, 255, 255)
-            kiln.draw_bitmap_string(text, 2, 12)
+            kiln.fill(255, 255, 255)
+            kiln.text(text, 2, 12)
 
         return draw
 
@@ -167,9 +167,9 @@ def stroked_circles_bulk(n):
         draw = filled()
 
         def stroked():
-            kiln.set_stroke_color(40, 20, 10)
+            kiln.stroke(40, 20, 10)
             draw()
-            kiln.no_stroke()
+            kiln.stroke(None)
 
         return stroked
 
@@ -184,13 +184,12 @@ def segments(n):
         pts = rng.uniform(20, (SIZE[0] - 20, SIZE[1] - 20), (n, 2)).tolist()
 
         def draw():
-            kiln.fill()
             for i, (x, y) in enumerate(pts):
                 if i % 2 == 0:
-                    kiln.set_color(255, 160, 60)
+                    kiln.fill(255, 160, 60)
                     kiln.circle(x, y, 6)
                 else:
-                    kiln.set_color(80, 200, 255)
+                    kiln.fill(80, 200, 255)
                     with kiln.shape(close=True):
                         kiln.vertex(x - 6, y - 6)
                         kiln.vertex(x + 6, y - 6)
@@ -285,7 +284,7 @@ def sprites(n, textures):
                     kiln.Image.from_pixels(soft_dot() // (k + 1)) for k in range(textures)
                 ]
             images = state["images"]
-            kiln.set_color(255, 200, 120)
+            kiln.tint(255, 200, 120)
             for i, (x, y) in enumerate(pts):
                 images[i % textures].draw(x - 4, y - 4, 8, 8)
 
@@ -309,7 +308,7 @@ def fbo_pass(n):
             with state["fbo"]:
                 kiln.clear(10, 10, 20, 255)
                 kiln.circles(xy, radius, (255, 160, 60))
-            kiln.set_color(255)
+            kiln.fill(255)
             state["fbo"].draw(0, 0)
 
         return draw
@@ -367,7 +366,7 @@ def static_vbo(vertices):
         def draw():
             if not state:
                 state["vbo"] = kiln.Vbo(vertices=xy, colors=colors)
-            kiln.set_color(255)
+            kiln.fill(255)
             state["vbo"].draw()
 
         return draw

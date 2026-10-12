@@ -440,9 +440,9 @@ def test_mipmapped_nearest_maps_to_nearest_mipmap_nearest():
 
 
 def scene():
-    kiln.set_color(255, 0, 0)
+    kiln.fill(255, 0, 0)
     kiln.rect(5, 6, 30, 20)
-    kiln.set_color(0, 128, 255)
+    kiln.fill(0, 128, 255)
     kiln.circle(40, 40, 12)
 
 
@@ -452,7 +452,7 @@ def test_grab_screen_equals_the_render_frames_crop(ratio):
         scene()
         app.grab = kiln.Image()
         app.grab.grab_screen(10, 12, 40, 30)
-        kiln.set_color(255)
+        kiln.fill(255)
 
     pixels, app = render(draw, pixel_ratio=ratio)
     k = int(ratio)
@@ -463,11 +463,11 @@ def test_grab_screen_equals_the_render_frames_crop(ratio):
 
 def test_grab_screen_includes_draws_made_so_far_but_not_later_ones():
     def draw(app):
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.rect(0, 0, 20, 20)
         app.grab = kiln.Image()
         app.grab.grab_screen(0, 0, 20, 20)
-        kiln.set_color(0, 255, 0)
+        kiln.fill(0, 255, 0)
         kiln.rect(0, 0, 20, 20)
 
     pixels, app = render(draw)
@@ -495,7 +495,7 @@ def test_a_grab_drawn_back_covers_what_was_grabbed_at_any_pixel_ratio():
         image = kiln.Image()
         image.grab_screen(0, 0, 32, 32)
         kiln.background(0)
-        kiln.set_color(255)
+        kiln.tint(255)
         image.draw(0, 0, 32, 32)
         app.expected = None
 

@@ -66,10 +66,11 @@ class FlushSketch(kiln.App):
                     vbo.draw()
 
     def pass_draws(self, fbo):
-        kiln.set_color(255)
+        kiln.fill(255)
         kiln.rect(0, ROW_BEFORE_CLEAR, 64, 2)
         self.apply_clear(fbo)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         with kiln.transform():
             kiln.translate(0, ROW_VBO_BEFORE)
             self.vbo.draw()
@@ -88,28 +89,28 @@ class FlushSketch(kiln.App):
             self.vbo = kiln.Vbo(vertices=POINTS, mode=kiln.PrimitiveMode.POINTS)
         else:
             self.vbo.upload_vertices(POINTS)
-        kiln.set_color(255)
+        kiln.fill(255)
         if self.target == "window":
             self.pass_draws(None)
         elif self.target == "fbo":
             with self.outer:
                 self.pass_draws(self.outer)
-            kiln.set_color(255)
+            kiln.tint(255)
             self.outer.draw(0, 0)
         else:
             outer, inner = self.outer, self.inner
             with outer:
-                kiln.set_color(255)
+                kiln.fill(255)
                 kiln.rect(0, ROW_BEFORE_CLEAR, 64, 2)
                 self.apply_clear(outer)
-                kiln.set_color(255)
+                kiln.fill(255)
                 kiln.rect(0, ROW_OUTER_AFTER_CLEAR, 32, 2)
                 with inner:
                     self.pass_draws(inner)
-                kiln.set_color(255)
+                kiln.fill(255)
                 inner.draw(32, 0)
                 kiln.rect(0, ROW_OUTER_AFTER_INNER, 32, 2)
-            kiln.set_color(255)
+            kiln.fill(255)
             outer.draw(0, 0)
 
 

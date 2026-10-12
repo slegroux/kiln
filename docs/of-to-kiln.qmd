@@ -235,6 +235,7 @@ Kiln name in full; it is generated from the docstrings.
 | none | `kiln.set_stroke_color` | Outlines shapes in a second colour, on top of their fill. Same forms as `set_color`. |
 | none | `kiln.no_stroke` | Back to oF's one colour per shape, the default. |
 | `ofSetLineWidth` | `kiln.set_line_width` | Points on screen, under any transform. Also the stroke colour's width. |
+| `ofSetColor` before `ofImage::draw` | `kiln.tint` | Multiplies images, textures, Fbos, meshes, Vbos and fields as they draw; white by default. |
 | `ofSetRectMode` | `kiln.set_rect_mode` | |
 | `ofGetRectMode` | `kiln.get_rect_mode` | |
 | `ofRectMode` | `kiln.RectMode` | `CORNER = 0`, `CENTER = 1`. |

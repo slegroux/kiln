@@ -158,33 +158,33 @@ class AudioReactiveExample(kiln.App):
         self.draw_scope(width, cy, 0.14 * height)
         self.draw_bars(width, 0.60 * height, 0.86 * height, 0.46 * height)
         label = "microphone" if self.mic else f"synth  cutoff {self.cutoff:5.0f} Hz"
-        kiln.draw_bitmap_string_highlight(
-            f"{label}   level {self.level:4.2f}\n"
-            "mouse: x transposes, y turns the filter   m: microphone"
-            + (f"\n{self.message}" if self.message else ""),
-            10,
-            10,
-            kiln.Color.WHITE,
-            kiln.Color(*BACKGROUND),
-        )
+        with kiln.style(fill=kiln.Color(*BACKGROUND)):
+            kiln.text(
+                f"{label}   level {self.level:4.2f}\n"
+                "mouse: x transposes, y turns the filter   m: microphone"
+                + (f"\n{self.message}" if self.message else ""),
+                10,
+                10,
+                background=kiln.Color.WHITE,
+            )
 
     def draw_heart(self, cx, cy, size):
         """Rings that ripple outward with the loudness, around a glowing core."""
         loud = min((MIC_GAIN if self.mic else SYNTH_GAIN) * self.level, 1.0)
-        kiln.no_fill()
+        kiln.fill(None)
         for i in range(6):
             reach = size * (0.35 + 0.22 * i) * (1.0 + 0.9 * loud * (i + 1) / 6)
-            kiln.set_line_width(2 + 3 * loud)
-            kiln.set_color(*kiln.Color.from_hsb(8 + 22 * i, 190, 255, 200 - 28 * i))
+            kiln.stroke(width=2 + 3 * loud)
+            kiln.stroke(*kiln.Color.from_hsb(8 + 22 * i, 190, 255, 200 - 28 * i))
             kiln.circle(cx, cy, reach)
-        kiln.fill()
+        kiln.stroke(None)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         for scale, color in (
             (1.0, (90, 25, 40, 90)),
             (0.6, (200, 70, 50, 120)),
             (0.3, (255, 180, 110, 200)),
         ):
-            kiln.set_color(*color)
+            kiln.fill(*color)
             kiln.circle(cx, cy, size * (0.25 + 0.75 * loud) * scale)
         kiln.enable_alpha_blending()
 
@@ -193,7 +193,7 @@ class AudioReactiveExample(kiln.App):
         x = np.linspace(0, width, N_WAVE)
         y = cy - amplitude * np.clip(self.wave * 3.0, -1.0, 1.0)
         points = np.column_stack([x, y])
-        kiln.set_line_width(2.5)
+        kiln.stroke(width=2.5)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         kiln.lines(points[:-1], points[1:], (120, 230, 255, 230))
         kiln.enable_alpha_blending()

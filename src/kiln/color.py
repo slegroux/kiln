@@ -1,20 +1,25 @@
 """Color: an RGBA colour with HSB, hex and interpolation, after openFrameworks' ofColor."""
 
+from collections.abc import Sequence
+
 import numpy as np
 
 
 class Color:
     """An RGBA colour with channels in 0-255. Equivalent to ofColor.
 
-    Channels are floats and are not clamped (see ``get_clamped``). A Color can
-    be passed anywhere a colour is accepted, such as ``set_color(c)`` and
+    Channels are floats and are not clamped (see ``clamp``). A Color can
+    be passed anywhere a colour is accepted, such as ``fill(c)`` and
     ``background(c)``, and iterates as (r, g, b, a). The named colours
     (``Color.RED`` and friends) hand out a fresh Color on every access, so
-    changing one, for example ``Color.RED.set_hue(10)``, never alters the
+    changing one, for example ``Color.RED.hue = 10``, never alters the
     constant.
 
+    ``Color("tomato")`` and ``Color("#ff6246")`` read a colour string (see ``fill``),
+    with an optional alpha as the second argument.
+
     Args:
-        r: Red, or the gray level when ``g`` and ``b`` are omitted.
+        r: Red, or the gray level when ``g`` and ``b`` are omitted, or a colour string.
         g: Green, or the alpha when only ``r`` and ``g`` are given.
         b: Blue.
         a: Alpha.
@@ -31,6 +36,10 @@ class Color:
     def __init__(
         self, r: float = 255.0, g: float | None = None, b: float | None = None, a: float = 255.0
     ) -> None:
+        if r.__class__ is str:
+            self.r, self.g, self.b, alpha = _parse_str(r)
+            self.a = float(alpha if g is None else g)
+            return
         if g is None:
             self.r = self.g = self.b = float(r)
         elif b is None:
@@ -56,27 +65,35 @@ class Color:
             The new Color.
         """
         c = cls(0.0, 0.0, 0.0, a)
-        c.set_hsb(hue, saturation, brightness, a)
+        c._set_hsb(hue, saturation, brightness)
         return c
 
     @classmethod
-    def from_hex(cls, hex_value: int, a: float = 255.0) -> "Color":
-        """Makes a Color from a 0xRRGGBB integer. Equivalent to ofColor::fromHex.
+    def from_hex(cls, hex_value: "int | str", a: float | None = None) -> "Color":
+        """Makes a Color from 0xRRGGBB or ``"#rrggbb[aa]"``. Equivalent to ofColor::fromHex.
 
         Args:
-            hex_value: The colour as 0xRRGGBB.
-            a: Alpha, 0-255.
+            hex_value: The colour as an integer 0xRRGGBB, or a string ``"#rrggbb"`` or
+                ``"#rrggbbaa"``.
+            a: Alpha, 0-255; None keeps the string's alpha (255 without one).
 
         Returns:
             The new Color.
+
+        Raises:
+            ValueError: The string is not ``"#rrggbb"`` or ``"#rrggbbaa"``.
         """
-        return cls((hex_value >> 16) & 255, (hex_value >> 8) & 255, hex_value & 255, a)
+        if isinstance(hex_value, str):
+            r, g, b, alpha = _hex(hex_value)
+            return cls(r, g, b, alpha if a is None else a)
+        v = hex_value
+        return cls((v >> 16) & 255, (v >> 8) & 255, v & 255, 255.0 if a is None else a)
 
-    def get_hex(self) -> int:
-        """Returns the colour as a 0xRRGGBB integer, alpha dropped. Equivalent to ofColor::getHex.
+    @property
+    def hex(self) -> int:
+        """The colour as a 0xRRGGBB integer, alpha dropped. Equivalent to ofColor::getHex.
 
-        Returns:
-            The channels rounded and clamped to 0-255, packed as 0xRRGGBB.
+        The channels are rounded and clamped to 0-255.
         """
         r, g, b = (min(max(round(v), 0), 255) for v in (self.r, self.g, self.b))
         return (r << 16) | (g << 8) | b
@@ -98,41 +115,7 @@ class Color:
             sector = (self.r - self.g) / delta + 4.0
         return sector / 6.0 * 255.0, sat, hi
 
-    def get_hue(self) -> float:
-        """Returns the hue, 0-255. Equivalent to ofColor::getHue.
-
-        Returns:
-            The hue.
-        """
-        return self._hsb()[0]
-
-    def get_saturation(self) -> float:
-        """Returns the HSB saturation, 0-255. Equivalent to ofColor::getSaturation.
-
-        Returns:
-            The saturation.
-        """
-        return self._hsb()[1]
-
-    def get_brightness(self) -> float:
-        """Returns the HSB brightness, 0-255. Equivalent to ofColor::getBrightness.
-
-        Returns:
-            The brightness, the largest of r, g and b.
-        """
-        return max(self.r, self.g, self.b)
-
-    def set_hsb(
-        self, hue: float, saturation: float, brightness: float, a: float | None = None
-    ) -> None:
-        """Sets the colour from hue, saturation and brightness. Equivalent to ofColor::setHsb.
-
-        Args:
-            hue: Hue, 0-255.
-            saturation: Saturation, 0-255.
-            brightness: Brightness, 0-255.
-            a: New alpha, or None to keep the current one.
-        """
+    def _set_hsb(self, hue: float, saturation: float, brightness: float) -> None:
         s = saturation / 255.0
         h6 = (hue / 255.0 * 6.0) % 6.0
         i = int(h6)
@@ -148,65 +131,52 @@ class Color:
             (t, p, brightness),
             (brightness, p, q),
         )[i]
-        if a is not None:
-            self.a = float(a)
 
-    def set_hue(self, hue: float) -> None:
-        """Changes the hue, keeping saturation and brightness. Equivalent to ofColor::setHue.
+    @property
+    def hue(self) -> float:
+        """The hue, 0-255; setting it keeps saturation and brightness. Equivalent to
+        ofColor::getHue and ofColor::setHue."""
+        return self._hsb()[0]
 
-        Args:
-            hue: Hue, 0-255.
-        """
+    @hue.setter
+    def hue(self, hue: float) -> None:
         _, s, b = self._hsb()
-        self.set_hsb(hue, s, b)
+        self._set_hsb(hue, s, b)
 
-    def set_saturation(self, saturation: float) -> None:
-        """Changes the saturation, keeping hue and brightness. Equivalent to ofColor::setSaturation.
+    @property
+    def saturation(self) -> float:
+        """The HSB saturation, 0-255; setting it keeps hue and brightness. Equivalent to
+        ofColor::getSaturation and ofColor::setSaturation."""
+        return self._hsb()[1]
 
-        Args:
-            saturation: Saturation, 0-255.
-        """
+    @saturation.setter
+    def saturation(self, saturation: float) -> None:
         h, _, b = self._hsb()
-        self.set_hsb(h, saturation, b)
+        self._set_hsb(h, saturation, b)
 
-    def set_brightness(self, brightness: float) -> None:
-        """Changes the brightness, keeping hue and saturation. Equivalent to ofColor::setBrightness.
+    @property
+    def brightness(self) -> float:
+        """The HSB brightness, 0-255, the largest of r, g and b; setting it keeps hue and
+        saturation. Equivalent to ofColor::getBrightness and ofColor::setBrightness."""
+        return max(self.r, self.g, self.b)
 
-        Args:
-            brightness: Brightness, 0-255.
-        """
+    @brightness.setter
+    def brightness(self, brightness: float) -> None:
         h, s, _ = self._hsb()
-        self.set_hsb(h, s, brightness)
+        self._set_hsb(h, s, brightness)
 
     def lerp(self, other: "Color", amount: float) -> "Color":
-        """Moves this colour toward ``other`` in place and returns it.
+        """Returns the colour ``amount`` of the way to ``other``, as a new Color.
 
-        Equivalent to ofColor::lerp, which changes the colour it is called on
-        and returns ``*this``. Use ``get_lerped`` for a new Color. Alpha is
-        interpolated too.
-
-        Args:
-            other: The colour at ``amount`` 1.
-            amount: Position between the two, 0 to 1 (not clamped).
-
-        Returns:
-            This Color, now interpolated.
-        """
-        self.r += (other.r - self.r) * amount
-        self.g += (other.g - self.g) * amount
-        self.b += (other.b - self.b) * amount
-        self.a += (other.a - self.a) * amount
-        return self
-
-    def get_lerped(self, other: "Color", amount: float) -> "Color":
-        """Returns the interpolated colour as a new Color. Equivalent to ofColor::getLerped.
+        Equivalent to ofColor::getLerped. Neither colour changes (unlike ofColor::lerp),
+        like ``kiln.lerp``. Alpha is interpolated too.
 
         Args:
             other: The colour at ``amount`` 1.
             amount: Position between the two, 0 to 1 (not clamped).
 
         Returns:
-            A new interpolated Color; neither input changes.
+            A new interpolated Color.
         """
         return Color(
             self.r + (other.r - self.r) * amount,
@@ -216,50 +186,20 @@ class Color:
         )
 
     def invert(self) -> "Color":
-        """Inverts r, g and b in place, leaving alpha. Equivalent to ofColor::invert.
-
-        Returns:
-            This Color.
-        """
-        self.r, self.g, self.b = 255.0 - self.r, 255.0 - self.g, 255.0 - self.b
-        return self
-
-    def get_inverted(self) -> "Color":
         """Returns the inverted colour as a new Color. Equivalent to ofColor::getInverted.
 
         Returns:
-            A Color with r, g and b inverted and the same alpha.
+            A Color with r, g and b inverted and the same alpha; this one does not change.
         """
         return Color(255.0 - self.r, 255.0 - self.g, 255.0 - self.b, self.a)
 
     def clamp(self) -> "Color":
-        """Clamps every channel to 0-255 in place. Equivalent to ofColor::clamp.
-
-        Returns:
-            This Color.
-        """
-        self.r, self.g, self.b, self.a = (min(max(v, 0.0), 255.0) for v in self)
-        return self
-
-    def get_clamped(self) -> "Color":
         """Returns a copy with every channel clamped to 0-255. Equivalent to ofColor::getClamped.
 
         Returns:
-            The clamped Color.
+            The clamped Color; this one does not change.
         """
         return Color(*(min(max(v, 0.0), 255.0) for v in self))
-
-    @staticmethod
-    def limit() -> float:
-        """Returns the largest channel value, 255. Equivalent to ofColor::limit.
-
-        As in oF this is a static query, not an instance operation; the old
-        in-place clamp is ``clamp``.
-
-        Returns:
-            255.0.
-        """
-        return 255.0
 
     def __iter__(self):
         yield self.r
@@ -333,3 +273,77 @@ _NAMED = {
 }
 for _name, _rgb in _NAMED.items():
     setattr(Color, _name, _Named(_rgb))
+
+
+_LOWER = {name.lower(): rgb for name, rgb in _NAMED.items()}
+_STRINGS: dict[str, tuple[float, float, float, float]] = {}
+
+
+def _hex(text: str) -> tuple[float, float, float, float]:
+    """``"#rrggbb"`` or ``"#rrggbbaa"`` as four 0-255 floats."""
+    digits = text[1:] if text[:1] == "#" else ""
+    if len(digits) in (6, 8):
+        try:
+            v = int(digits, 16)
+        except ValueError:
+            pass
+        else:
+            if len(digits) == 6:
+                v = (v << 8) | 255
+            return (float(v >> 24), float((v >> 16) & 255), float((v >> 8) & 255), float(v & 255))
+    raise ValueError(f'bad hex colour {text!r}: use "#rrggbb" or "#rrggbbaa"')
+
+
+def _parse_str(text: str) -> tuple[float, float, float, float]:
+    """A colour string, hex or a lower-case ``Color`` name, as four 0-255 floats (cached)."""
+    c = _STRINGS.get(text)
+    if c is None:
+        if text[:1] == "#":
+            c = _hex(text)
+        elif text in _LOWER:
+            c = (*map(float, _LOWER[text]), 255.0)
+        else:
+            raise ValueError(
+                f'unknown colour {text!r}: give "#rrggbb", "#rrggbbaa" or a name: '
+                + ", ".join(sorted(_LOWER))
+            )
+        if len(_STRINGS) < 1024:
+            _STRINGS[text] = c
+    return c
+
+
+def to_rgba255(r, g=None, b=None, a=None) -> tuple[float, float, float, float]:
+    """Any colour form ``fill`` takes, as four 0-255 numbers (not clamped).
+
+    The forms: ``(gray)``, ``(gray, alpha)``, ``(r, g, b[, a])``, ``(color[, alpha])`` where
+    ``color`` is a ``Color``, an iterable (r, g, b[, a]) or a colour string (``"#rrggbb"``,
+    ``"#rrggbbaa"``, or a lower-case ``Color`` name such as ``"tomato"``).
+
+    Raises:
+        TypeError: Not a colour.
+        ValueError: An unknown colour string, or an iterable without 3 or 4 channels.
+    """
+    if b is not None:
+        return (r, g, b, 255 if a is None else a)
+    alpha = g if g is not None else a
+    if r.__class__ is str:
+        c = _parse_str(r)
+        return c if alpha is None else (c[0], c[1], c[2], alpha)
+    if hasattr(r, "__iter__"):
+        c = tuple(r)
+        if len(c) == 4:
+            return c if alpha is None else (c[0], c[1], c[2], alpha)
+        if len(c) == 3:
+            return (c[0], c[1], c[2], 255 if alpha is None else alpha)
+        raise ValueError(f"a colour has 3 or 4 channels (r, g, b[, a]), got {len(c)}")
+    if hasattr(r, "__float__") and not isinstance(r, bool):  # a number, a gui Parameter
+        return (r, r, r, 255 if alpha is None else alpha)
+    raise TypeError(
+        f"not a colour: {r!r}; give a gray level, (r, g, b[, a]), a Color, "
+        '"#rrggbb" or a name such as "tomato"'
+    )
+
+
+ColorLike = Color | str | float | Sequence[float]
+"""What a colour argument accepts: a ``Color``, a colour string, a gray level, or
+(r, g, b[, a]) channels."""

@@ -227,11 +227,11 @@ def test_vbo_of_a_mesh_carries_its_normals_and_attributes_and_built_in_drawing_i
         seen["normals"] = app.vbo.has_normals()
         seen["age"] = app.vbo.has_attribute("age")
         seen["names"] = app.vbo.get_attribute_names()
-        kiln.set_color(200, 120, 40)
+        kiln.tint(200, 120, 40)
         app.vbo.draw()
 
     def draw_plain(app):
-        kiln.set_color(200, 120, 40)
+        kiln.tint(200, 120, 40)
         app.plain.draw()
 
     with_attributes, _ = render(draw, setup)

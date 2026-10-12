@@ -40,7 +40,7 @@ def near(actual, expected, tol=2):
 
 def test_alpha_blending_is_the_default():
     def draw():
-        seen.append(kiln.current_style().blend_mode)
+        seen.append(kiln.current_style().blend)
 
     seen = []
     render(draw)
@@ -49,7 +49,7 @@ def test_alpha_blending_is_the_default():
 
 def test_alpha_half_opacity_over_black():
     def draw():
-        kiln.set_color(255, 255, 255, 128)
+        kiln.fill(255, 255, 255, 128)
         kiln.circle(*C, 30)
 
     assert near(px(render(draw)), (128, 128, 128, 255))
@@ -58,7 +58,7 @@ def test_alpha_half_opacity_over_black():
 def test_add_two_half_red_circles_saturate():
     def draw():
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(128, 0, 0)
+        kiln.fill(128, 0, 0)
         kiln.circle(*C, 30)
         kiln.circle(*C, 30)
 
@@ -69,7 +69,7 @@ def test_add_two_half_red_circles_saturate():
 def test_add_respects_alpha():
     def draw():
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(255, 0, 0, 100)
+        kiln.fill(255, 0, 0, 100)
         kiln.circle(*C, 30)
 
     assert near(px(render(draw)), (100, 0, 0, 255))
@@ -79,7 +79,7 @@ def test_subtract():
     # dst - src * a, per ofEnableBlendMode(OF_BLENDMODE_SUBTRACT).
     def draw():
         kiln.enable_blend_mode(BlendMode.SUBTRACT)
-        kiln.set_color(100, 50, 250)
+        kiln.fill(100, 50, 250)
         kiln.circle(*C, 30)
 
     assert near(px(render(draw, bg=(200))), (100, 150, 0, 255))
@@ -90,7 +90,7 @@ def test_multiply():
     def draw():
         kiln.background(200, 100, 50)
         kiln.enable_blend_mode(BlendMode.MULTIPLY)
-        kiln.set_color(128, 255, 0)
+        kiln.fill(128, 255, 0)
         kiln.circle(*C, 30)
 
     assert near(px(render(draw)), (200 * 128 / 255, 100, 0, 255), tol=2)
@@ -101,7 +101,7 @@ def test_screen():
     def draw():
         kiln.background(100, 0, 0)
         kiln.enable_blend_mode(BlendMode.SCREEN)
-        kiln.set_color(128, 0, 0)
+        kiln.fill(128, 0, 0)
         kiln.circle(*C, 30)
 
     r, g, b, a = px(render(draw))
@@ -111,7 +111,7 @@ def test_screen():
 def test_multiply_has_no_halo_at_the_edge():
     def draw():
         kiln.enable_blend_mode(BlendMode.MULTIPLY)
-        kiln.set_color(200)
+        kiln.fill(200)
         kiln.circle(*C, 30)
 
     pixels = render(draw, bg=100)
@@ -128,7 +128,7 @@ def test_multiply_has_no_halo_at_the_edge():
 def test_modes_keep_the_target_opaque(mode):
     def draw():
         kiln.enable_blend_mode(mode)
-        kiln.set_color(255, 255, 255, 90)
+        kiln.fill(255, 255, 255, 90)
         kiln.circle(*C, 30)
 
     assert (render(draw, bg=80)[:, :, 3] == 255).all()
@@ -137,7 +137,7 @@ def test_modes_keep_the_target_opaque(mode):
 def test_disabled_writes_the_colour_unchanged():
     def draw():
         kiln.disable_blend_mode()
-        kiln.set_color(10, 200, 30, 128)
+        kiln.fill(10, 200, 30, 128)
         kiln.circle(*C, 30)
 
     pixels = render(draw, bg=90)
@@ -148,7 +148,7 @@ def test_disabled_writes_the_colour_unchanged():
 def test_disabled_circle_edge_is_a_hard_step():
     def draw():
         kiln.disable_blend_mode()
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.circle(*C, 30)
 
     reds = set(np.unique(render(draw)[:, :, 0]))
@@ -158,9 +158,9 @@ def test_disabled_circle_edge_is_a_hard_step():
 def test_alpha_blending_functions():
     def draw():
         kiln.disable_alpha_blending()
-        seen.append(kiln.current_style().blend_mode)
+        seen.append(kiln.current_style().blend)
         kiln.enable_alpha_blending()
-        seen.append(kiln.current_style().blend_mode)
+        seen.append(kiln.current_style().blend)
 
     seen = []
     render(draw)
@@ -171,9 +171,9 @@ def test_thin_outline_still_draws_under_disabled():
     # L-2: a 0.5 pt (or thinner) outline used to vanish under DISABLED.
     def draw():
         kiln.disable_blend_mode()
-        kiln.no_fill()
-        kiln.set_color(255, 0, 0)
-        kiln.set_line_width(width)
+        kiln.fill(None)
+        kiln.stroke(255, 0, 0)
+        kiln.stroke(width=width)
         kiln.circle(*C, 40)
 
     for width in (0.2, 0.5, 1.0):
@@ -190,8 +190,8 @@ def test_thin_line_draws_under_disabled_at_any_scale_and_on_pixel_boundaries(sca
     # The threshold is in pixels, and a line straddling two pixels exactly lights both.
     def draw():
         kiln.disable_blend_mode()
-        kiln.set_color(255, 0, 0)
-        kiln.set_line_width(width)
+        kiln.fill(255, 0, 0)
+        kiln.stroke(width=width)
         kiln.scale(scale)
         kiln.line(10 / scale, y / scale, 110 / scale, y / scale)
 
@@ -202,14 +202,14 @@ def test_thin_line_draws_under_disabled_at_any_scale_and_on_pixel_boundaries(sca
 
 def test_with_style_restores_blend_mode_with_a_segment_break():
     def draw():
-        kiln.set_color(128, 0, 0)
+        kiln.fill(128, 0, 0)
         kiln.circle(40, 64, 20)
         with kiln.style():
             kiln.enable_blend_mode(BlendMode.ADD)
             kiln.circle(40, 64, 20)
         kiln.circle(40, 64, 20)
         seen.append([tuple(s[:2]) for s in _state.renderer.segments])
-        seen.append(kiln.current_style().blend_mode)
+        seen.append(kiln.current_style().blend)
 
     seen = []
     pixels = render(draw)
@@ -235,7 +235,7 @@ class Accumulate(kiln.App):
     def draw(self):
         if self.frame == 0:
             kiln.background(0)
-            kiln.set_color(255, 0, 0)
+            kiln.fill(255, 0, 0)
             kiln.circle(*C, 20)
         self.frame += 1
 
@@ -266,9 +266,9 @@ class Trails(kiln.App):
         if kiln.clock.frame == 0:
             kiln.window.auto_clear = False
             kiln.background(0)
-            kiln.set_color(255)
+            kiln.fill(255)
             kiln.circle(*C, 20)
-        kiln.set_color(0, 0, 0, 32)
+        kiln.fill(0, 0, 0, 32)
         kiln.rect(0, 0, 128, 128)
 
 
@@ -287,7 +287,7 @@ def test_background_color_does_not_clear_but_feeds_the_auto_clear():
         def draw(self):
             if kiln.clock.frame == 0:
                 kiln.background(10)
-                kiln.set_color(255, 0, 0)
+                kiln.fill(255, 0, 0)
                 kiln.circle(*C, 20)
                 kiln.window.background = (0, 90, 0)
                 seen.append(tuple(kiln.window.background))
@@ -300,7 +300,7 @@ def test_background_color_does_not_clear_but_feeds_the_auto_clear():
 
 def test_clear_sets_alpha_and_keeps_background_colour():
     def draw():
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.circle(*C, 20)  # erased by the clear
         kiln.clear(0, 50, 100, 77)
         seen.append(tuple(kiln.window.background))
@@ -322,11 +322,11 @@ def test_clear_alpha_makes_pixels_opaque_and_keeps_earlier_draws():
     def draw():
         kiln.clear(20, 40, 60, 10)
         kiln.disable_blend_mode()
-        kiln.set_color(200, 0, 0, 50)
+        kiln.fill(200, 0, 0, 50)
         kiln.circle(*C, 20)
         kiln.clear_alpha()
         kiln.enable_alpha_blending()
-        kiln.set_color(0, 255, 0)
+        kiln.fill(0, 255, 0)
         kiln.circle(100, 100, 5)
 
     pixels = render(draw)

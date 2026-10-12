@@ -6,7 +6,7 @@ reads defaults before ``kiln.run``; ``kiln.window``'s properties need a running 
 
 import math
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterator
 from typing import TYPE_CHECKING, Final
 
 import glfw
@@ -14,7 +14,7 @@ import glfw
 from kiln import _state
 
 if TYPE_CHECKING:
-    from kiln.color import Color
+    from kiln.color import Color, ColorLike
 
 # Windowed position and size remembered while fullscreen: (x, y, w, h).
 _windowed_rect: tuple[int, int, int, int] | None = None
@@ -292,32 +292,30 @@ class Window:
 
         Setting it erases nothing: the colour applies from the next frame's
         automatic clear. It takes the colour forms ``background`` takes: a gray
-        level, ``(gray, alpha)``, ``(r, g, b[, a])`` or a ``Color``, channels 0-255.
-        Colour names and hex strings are not taken yet.
+        level, ``(gray, alpha)``, ``(r, g, b[, a])``, a ``Color``, or a colour
+        string (``"#rrggbb[aa]"`` or a name such as ``"tomato"``), channels 0-255.
         """
         from kiln.color import Color
 
         return Color(*(c * 255.0 for c in _window().renderer.bg_color))
 
     @background.setter
-    def background(self, color: "float | Iterable[float]") -> None:
+    def background(self, color: "ColorLike") -> None:
         from kiln.graphics import _rgba
 
-        if isinstance(color, (str, bytes)):
-            raise TypeError(
-                f"window.background takes a gray, (gray, alpha), (r, g, b[, a]) or a Color, "
-                f"not the string {color!r}"
-            )
-        channels = tuple(color) if hasattr(color, "__iter__") else (color,)
-        if not 1 <= len(channels) <= 4:
-            raise TypeError(
-                "window.background takes a gray, (gray, alpha), (r, g, b[, a]) or a Color, "
-                f"not {len(channels)} channels"
-            )
-        if len(channels) <= 2:  # gray or (gray, alpha)
-            rgba = _rgba(channels[0], None, None, channels[1] if len(channels) == 2 else 255)
+        if isinstance(color, str):
+            rgba = _rgba(color, None, None, None)
         else:
-            rgba = _rgba(channels, None, None, 255)
+            channels = tuple(color) if hasattr(color, "__iter__") else (color,)
+            if not 1 <= len(channels) <= 4:
+                raise TypeError(
+                    "window.background takes a gray, (gray, alpha), (r, g, b[, a]), a Color "
+                    f"or a colour string, not {len(channels)} channels"
+                )
+            if len(channels) <= 2:  # gray or (gray, alpha)
+                rgba = _rgba(channels[0], None, None, channels[1] if len(channels) == 2 else 255)
+            else:
+                rgba = _rgba(channels, None, None, 255)
         _window().renderer.set_background_color(rgba)
 
     @property

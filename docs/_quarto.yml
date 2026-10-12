@@ -163,12 +163,9 @@ quartodoc:
             desc: Immediate-mode 2D drawing and style.
           contents:
             - background
-            - set_color
             - fill
-            - no_fill
-            - set_line_width
-            - set_stroke_color
-            - no_stroke
+            - stroke
+            - tint
             - enable_blend_mode
             - disable_blend_mode
             - enable_alpha_blending
@@ -200,8 +197,7 @@ quartodoc:
           contents:
             - Font
             - Rect
-            - draw_bitmap_string
-            - draw_bitmap_string_highlight
+            - text
     - title: Transforms
       desc: Moving, turning and scaling the coordinate system.
       contents:
@@ -419,7 +415,6 @@ quartodoc:
             desc: The Color class.
           contents:
             - Color
-            - set_hex_color
     - title: Math
       desc: Random numbers, simplex noise and number helpers.
       contents:

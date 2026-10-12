@@ -217,18 +217,19 @@ class Remix(kiln.App):
         touch = self.finger()
         fade(self.w, self.h, 90)  # what turned last frame lingers a moment
         kiln.enable_alpha_blending()
-        kiln.fill()
 
         # The splash pan and the wheel head.
-        kiln.set_color(14, 9, 8)
+        kiln.fill(14, 9, 8)
         kiln.circle(self.cx, self.cy, self.rim * 1.42)
-        kiln.set_color(52, 46, 44, 255)
+        kiln.fill(52, 46, 44, 255)
         kiln.circle(self.cx, self.cy, self.rim * 1.20)
-        kiln.no_fill()
-        kiln.set_line_width(1)
+        kiln.fill(None)
+        kiln.stroke(52, 46, 44, 255)
+        kiln.stroke(width=1)
         radii = self.rim * np.linspace(0.3, 1.18, 12)
         kiln.circles(np.tile((self.cx, self.cy), (12, 1)), radii, (*ASH, 14))
-        kiln.fill()
+        kiln.fill(52, 46, 44, 255)
+        kiln.stroke(None)
         kiln.circles(self.spatter[:, :2], self.spatter[:, 2], (*SLIP, 150))
 
         # The wheel head's rim marks glow with its speed.
@@ -237,7 +238,7 @@ class Remix(kiln.App):
         u = np.column_stack([np.cos(a), np.sin(a)])
         centre = np.array([self.cx, self.cy])
         glow = heat(np.full(marks, 0.16 + 0.12 * abs(self.omega)))
-        kiln.set_line_width(1.4)
+        kiln.stroke(width=1.4)
         kiln.lines(
             centre + u * self.rim * 1.155, centre + u * self.rim * 1.185, with_alpha(glow, 150)
         )
@@ -245,9 +246,9 @@ class Remix(kiln.App):
         # The bowl: a floor disc, then the rings as one mesh, then the fine throwing lines.
         xy, light = self.rings(touch)
         rgb = self.colors(light)
-        kiln.set_color(*(CLAY_DARK + (CLAY_LIGHT - CLAY_DARK) * 0.46))
+        kiln.fill(*(CLAY_DARK + (CLAY_LIGHT - CLAY_DARK) * 0.46))
         kiln.circle(self.cx, self.cy, self.base[0] * 1.2)
-        kiln.set_color(255, 255, 255, 225)  # a little of the last turn shows through
+        kiln.tint(255, 255, 255, 225)  # a little of the last turn shows through
         self.bowl.upload_vertices(xy.reshape(-1, 2).astype(np.float32))
         self.bowl.upload_colors(rgb.reshape(-1, 3))
         self.bowl.draw()
@@ -255,10 +256,10 @@ class Remix(kiln.App):
         p1 = xy.reshape(-1, 2)
         p2 = np.roll(xy, -1, axis=1).reshape(-1, 2)
         groove = rgb.reshape(-1, 3) * 0.55
-        kiln.set_line_width(0.7)
+        kiln.stroke(width=0.7)
         kiln.lines(p1, p2, with_alpha(groove, 70))
         lit = light.reshape(-1) > 0.72
-        kiln.set_line_width(0.5)
+        kiln.stroke(width=0.5)
         kiln.lines(p1[lit], p2[lit], (*ASH, 60))
 
         if touch is not None:
@@ -268,7 +269,7 @@ class Remix(kiln.App):
         if len(self.drops):
             d = self.drops
             speed = np.hypot(d[:, 2], d[:, 3])
-            kiln.set_line_width(1.8)
+            kiln.stroke(width=1.8)
             kiln.lines(
                 d[:, :2],
                 d[:, :2] - d[:, 2:4] * 0.03,
@@ -302,15 +303,15 @@ class Remix(kiln.App):
         tangent = xy[i, (span + 1) % POINTS] - xy[i, (span - 1) % POINTS]
         normal = np.column_stack([tangent[:, 1], -tangent[:, 0]])
         normal /= np.linalg.norm(normal, axis=1, keepdims=True) + 1e-9
-        kiln.set_line_width(0.8)
+        kiln.stroke(width=0.8)
         kiln.lines(p - normal * 7 * self.k, p + normal * 7 * self.k, (*ASH, 120))
 
         pressing = kiln.mouse.pressed
-        kiln.no_fill()
-        kiln.set_line_width(1.2)
-        kiln.set_color(*ASH, 200 if pressing else 110)
+        kiln.fill(None)
+        kiln.stroke(width=1.2)
+        kiln.stroke(*ASH, 200 if pressing else 110)
         kiln.circle(*mouse, (9 if pressing else 13) * self.k)
-        kiln.fill()
+        kiln.stroke(None)
 
     def key_pressed(self, key):
         if key == ord(" "):

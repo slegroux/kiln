@@ -478,8 +478,8 @@ class Texture:
         (x, y) is the top-left corner, or the centre after
         ``rect_mode(RectMode.CENTER)``, then moved by the anchor (see
         ``set_anchor_percent``), as in oF. The current transform applies. The
-        tint multiplies every pixel, so ``set_color(255)`` (the default)
-        draws the texture as it is and ``set_color(255, 128)`` at half
+        tint multiplies every pixel, so ``tint(255)`` (the default)
+        draws the texture as it is and ``tint(255, 128)`` at half
         opacity. Drawing an unallocated texture warns and draws nothing.
 
         At a pixel ratio of 1, a draw at the texture's own size on whole
@@ -523,7 +523,7 @@ class Texture:
             else:
                 x -= ax
                 y -= ay
-        r.instances.extend((*r.matrix, x, y, x + w, y + h, *self._uv, *s._rgba, *self._uv_max))
+        r.instances.extend((*r.matrix, x, y, x + w, y + h, *self._uv, *s._tint_rgba, *self._uv_max))
 
     def draw_subsection(
         self,
@@ -581,7 +581,7 @@ class Texture:
         u0, v0, u1, v1 = self._uv
         ku, kv = (u1 - u0) / self.width, (v1 - v0) / self.height
         uv = (u0 + sx * ku, v0 + sy * kv, u0 + (sx + sw) * ku, v0 + (sy + sh) * kv)
-        r.instances.extend((*r.matrix, x, y, x + w, y + h, *uv, *s._rgba, *self._uv_max))
+        r.instances.extend((*r.matrix, x, y, x + w, y + h, *uv, *s._tint_rgba, *self._uv_max))
 
     def __enter__(self) -> "Texture":
         """Makes ``Mesh.draw`` sample this texture until the ``with`` block ends.

@@ -212,7 +212,7 @@ def test_the_current_matrix_colour_and_blend_apply_like_mesh():
         kiln.translate(20, 5)
         kiln.rotate(math.radians(15))
         kiln.scale(0.8, 1.1)
-        kiln.set_color(255, 180, 90, 200)
+        kiln.fill(255, 180, 90, 200)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         kiln.rect(0, 0, 64, 20)
 
@@ -338,11 +338,11 @@ def test_drawing_an_fbo_texture_into_that_fbo_raises_as_for_mesh():
 @gpu
 def test_draw_order_is_kept_against_shapes_and_meshes():
     def draw(app):
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.rect(0, 0, 64, 64)
-        kiln.set_color(0, 255, 0)
+        kiln.tint(0, 255, 0)
         app.vbo.draw()  # over the red
-        kiln.set_color(0, 0, 255)
+        kiln.fill(0, 0, 255)
         kiln.circle(12, 12, 6)  # over the green
 
     def setup(app):
@@ -360,7 +360,7 @@ def test_draw_order_is_kept_against_shapes_and_meshes():
 @gpu
 def test_draw_ranges_pick_vertices_and_indices():
     def draw(app):
-        kiln.set_color(255)
+        kiln.tint(255)
         app.vbo.draw(first=3, count=3)  # only the second triangle
         kiln.translate(0, 0)
 
@@ -376,7 +376,8 @@ def test_indices_reuse_vertices_and_draw_elements_takes_a_range():
     quad = [(4, 4), (28, 4), (28, 28), (4, 28)]
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         app.vbo.draw()
         kiln.translate(32, 32)
         app.vbo.draw_elements(count=3, offset=3)  # the second triangle only
@@ -392,11 +393,11 @@ def test_indices_reuse_vertices_and_draw_elements_takes_a_range():
 @gpu
 def test_a_quad_by_indices_equals_draw_rectangle():
     def a(app):
-        kiln.set_color(255, 128, 0)
+        kiln.fill(255, 128, 0)
         kiln.rect(10, 10, 30, 20)
 
     def b(app):
-        kiln.set_color(255, 128, 0)
+        kiln.tint(255, 128, 0)
         app.vbo.draw()
 
     def setup(app):
@@ -428,8 +429,8 @@ def test_every_mode_draws_its_probe(mode, probe):
         pts = [(10, 10), (10, 55), (55, 55)]
 
     def draw(app):
-        kiln.set_color(255)
-        kiln.set_line_width(5)
+        kiln.tint(255)
+        kiln.stroke(width=5)
         app.vbo.draw()
 
     def setup(app):
@@ -480,7 +481,7 @@ def test_a_partial_update_changes_only_that_range_and_uploads_only_those_bytes(b
         app.vbo = kiln.Vbo(vertices=SIX)
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
         vbo = app.vbo
         if kiln.clock.frame == 1:
             before = (vbo.uploads, vbo.uploaded_bytes)
@@ -539,10 +540,11 @@ def test_an_update_after_a_draw_in_the_same_frame_keeps_the_earlier_draw():
         app.vbo = kiln.Vbo(vertices=TRI)
 
     def draw(app):
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
+        kiln.tint(255, 0, 0)
         app.vbo.draw()
         app.vbo.write_vertices(np.array(TRI2[:1], np.float32) + np.array([20, 0.0]), offset=0)
-        kiln.set_color(0, 255, 0)
+        kiln.tint(0, 255, 0)
         app.vbo.draw()
 
     px = render(draw, setup)
@@ -612,7 +614,7 @@ def test_release_makes_it_empty_and_a_released_vbo_can_be_set_again():
         app.vbo.upload_vertices(TRI)
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.tint(255)
         app.vbo.draw()
 
     assert render(draw, setup)[12, 12, 0] == 255
@@ -624,7 +626,8 @@ def test_release_right_after_a_draw_keeps_the_drawing():
         app.vbo = kiln.Vbo(vertices=TRI)
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         app.vbo.draw()
         app.vbo.release()
 

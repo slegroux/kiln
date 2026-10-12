@@ -135,14 +135,15 @@ class Flocking(kiln.App):
         t = 0.2 + 0.6 * self.glow
         with self.trails:
             kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, FADE)
+            kiln.fill(0, 0, 0, FADE)
             kiln.rect(0, 0, W, H)
             kiln.enable_blend_mode(BlendMode.ADD)
-            kiln.set_line_width(1.6)
+            kiln.stroke(width=1.6)
             kiln.lines(pop.pos - pop.vel * STREAK, pop.pos, with_alpha(heat(t), 110))
         with kiln.style():
             kiln.enable_blend_mode(BlendMode.ADD)
-            kiln.set_color(255)
+            kiln.fill(255)
+            kiln.tint(255)
             self.trails.draw(0, 0, W, H)
             # A faint halo, then the spark itself, a little hotter than its trail.
             kiln.circles(pop.pos, 4.5, with_alpha(heat(t), 10 + 26 * self.glow))
@@ -150,9 +151,9 @@ class Flocking(kiln.App):
             kiln.circles(pop.pos, 1.3, with_alpha(heat(t + 0.2), 255))
         if np.isfinite(pop.threat[0]):
             with kiln.style():
-                kiln.no_fill()
-                kiln.set_line_width(1)
-                kiln.set_color(*ASH, 40)
+                kiln.fill(None)
+                kiln.stroke(width=1)
+                kiln.stroke(*ASH, 40)
                 kiln.circle(*pop.threat, FEAR)
         if self.show_tree:
             self.tree.draw(24, 24)

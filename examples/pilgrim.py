@@ -84,7 +84,7 @@ class Chain:
         """A tapering strip of SDF triangles; ``glow`` lights marks along it."""
         p = self.pos - cam
         n = len(p)
-        kiln.set_color(*color)
+        kiln.fill(*color)
         for i in range(n - 1):
             (x1, y1), (x2, y2) = p[i], p[i + 1]
             dx, dy = x2 - x1, y2 - y1
@@ -302,12 +302,12 @@ class Pilgrim(kiln.App):
         self.halo(W * 0.80, H * 0.48 - cy * 0.05, 260, (255, 190, 120), 1.2)
         mx = W * 0.70 - cx * 0.02
         my = H * 0.30 - cy * 0.04
-        kiln.set_color(255, 240, 210, 26)
+        kiln.fill(255, 240, 210, 26)
         for k in range(6):
             kiln.rect(mx - 1 - k * 1.5, my - 900, 2 + k * 3, 900)
         self.halo(mx, my, 40, (255, 240, 200), 1.0 + 0.3 * math.sin(t * 2))
         kiln.enable_alpha_blending()
-        kiln.set_color(178, 116, 132)
+        kiln.fill(178, 116, 132)
         with kiln.shape(close=True):
             kiln.vertices([(mx - 260, H * 0.62), (mx - 70, my + 70), (mx - 12, my + 6),
                            (mx, my), (mx + 16, my + 10), (mx + 90, my + 90),
@@ -344,13 +344,13 @@ class Pilgrim(kiln.App):
         self.draw_traveller()
 
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.no_fill()
+        kiln.fill(None)
         for x, y, age, strength in self.songs:
             f = age / (1.1 * strength)
-            kiln.set_line_width(3 * (1 - f) + 0.5)
-            kiln.set_color(*GOLD, 220 * (1 - f))
+            kiln.stroke(width=3 * (1 - f) + 0.5)
+            kiln.stroke(*GOLD, 220 * (1 - f))
             kiln.circle(x - cx, y - cy, age * 420)
-        kiln.fill()
+        kiln.stroke(None)
         if len(self.spray):
             sp = self.spray
             kiln.circles(
@@ -368,12 +368,10 @@ class Pilgrim(kiln.App):
         if self.title:
             fade = kiln.clamp(1 - (t - 6) / 3, 0, 1)
             if fade > 0:
-                kiln.set_color(255, 244, 228, 220 * fade)
-                kiln.draw_bitmap_string("P I L G R I M", W / 2 - 104, H * 0.22, 2)
-                kiln.set_color(255, 244, 228, 150 * fade)
-                kiln.draw_bitmap_string(
-                    "walk: arrows   fly: up   sing: space", W / 2 - 144, H * 0.22 + 28
-                )  # fmt: skip
+                kiln.fill(255, 244, 228, 220 * fade)
+                kiln.text("P I L G R I M", W / 2 - 104, H * 0.22, scale=2)
+                kiln.fill(255, 244, 228, 150 * fade)
+                kiln.text("walk: arrows   fly: up   sing: space", W / 2 - 144, H * 0.22 + 28)
 
     def halo(self, x, y, r, color, strength):
         k = np.arange(7)
@@ -390,7 +388,7 @@ class Pilgrim(kiln.App):
             sy = ground_y(wx) - self.cam[1]
         else:
             sy = base - amp * ridge(wx, freq, seed) - self.cam[1] * p
-        kiln.set_color(*color)
+        kiln.fill(*color)
         with kiln.shape(close=True):
             kiln.vertices(np.column_stack([sx, sy]))
             kiln.vertex(W + 24, H + 400)
@@ -404,7 +402,7 @@ class Pilgrim(kiln.App):
         colors = np.column_stack(
             [np.full_like(lit, 255), 236 - 30 * shade, 200 - 60 * shade, 130 * lit + 50 * shade]
         )
-        kiln.set_line_width(2)
+        kiln.stroke(width=2)
         kiln.lines(pts[:-1], pts[1:], colors)
 
     def glitter(self):
@@ -429,15 +427,17 @@ class Pilgrim(kiln.App):
             with kiln.transform():
                 kiln.translate(x, y)
                 kiln.rotate(self.t * 0.6)
-                kiln.set_line_width(2)
-                kiln.set_color(*GOLD, 230)
+                kiln.stroke(width=2)
+                kiln.fill(*GOLD, 230)
                 for _ in range(3):
                     kiln.rotate(math.radians(120))
                     kiln.line(0, 0, 0, -12)
                     kiln.circle(0, -14, 2.5)
-                kiln.no_fill()
+                kiln.fill(None)
+                kiln.stroke(*GOLD, 230)
                 kiln.circle(0, 0, 18)
-                kiln.fill()
+                kiln.fill(*GOLD, 230)
+                kiln.stroke(None)
             kiln.enable_alpha_blending()
 
     def draw_traveller(self):
@@ -451,25 +451,25 @@ class Pilgrim(kiln.App):
             stride = math.sin(me.walk) * (5 if me.on_ground else 2)
             sway = kiln.clamp(-me.vx * 0.012, -6, 6) * me.facing
 
-            kiln.set_line_width(2)
-            kiln.set_color(40, 20, 24)
+            kiln.stroke(width=2)
+            kiln.fill(40, 20, 24)
             kiln.line(-3, -6, -3 + stride, 0)
             kiln.line(3, -6, 3 - stride, 0)
 
             # The robe, its gold hem, the hood and the bright slit of the eyes.
-            kiln.set_color(*CLOTH)
+            kiln.fill(*CLOTH)
             with kiln.shape(close=True):
                 kiln.vertices(
                     [(0, -36), (11 + sway, -4), (6, -1), (0, -4), (-6, -1), (-11 + sway, -4)]
                 )
-            kiln.set_color(*GOLD)
+            kiln.fill(*GOLD)
             kiln.line(-10 + sway, -6, 10 + sway, -6)
-            kiln.set_color(130, 30, 34)
+            kiln.fill(130, 30, 34)
             kiln.triangle(-6, -32, 6, -32, 2, -46)
             kiln.circle(0, -32, 6.5)
-            kiln.set_color(28, 16, 20)
+            kiln.fill(28, 16, 20)
             kiln.draw_ellipse(1.5, -32, 7, 8)
-            kiln.set_color(255, 250, 235)
+            kiln.fill(255, 250, 235)
             kiln.draw_rect_rounded(1, -33, 4, 1.6, 0.8)
 
         if self.sing_start is not None:  # a glyph flickers over the head while singing

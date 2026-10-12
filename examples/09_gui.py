@@ -71,25 +71,27 @@ class GuiExample(kiln.App):
         r = self.radius.value
         # A soft halo of fading rings, then the circle itself.
         for i in range(12 if self.halo else 0, 0, -1):
-            kiln.set_color(self.color, 6)
+            kiln.fill(self.color, 6)
             kiln.circle(x, y, r + i * 6)
         if self.two:
-            kiln.set_color(self.color, 90)
+            kiln.fill(self.color, 90)
             self.polygon(x + r * 0.9, y - r * 0.35, r * 0.6)
-        kiln.set_color(self.color)
+        kiln.fill(self.color)
         if not self.filled:
-            kiln.no_fill()
-            kiln.set_line_width(3)
+            kiln.fill(None)
+            kiln.stroke(self.color)
+            kiln.stroke(width=3)
         self.polygon(x, y, r)
-        kiln.fill()
+        kiln.stroke(None)
         # A slow ring breathing around it.
         if self.ring:
             t = kiln.clock.time
-            kiln.no_fill()
-            kiln.set_line_width(1.5)
-            kiln.set_color(255, 255, 255, 60)
+            kiln.fill(None)
+            kiln.stroke(width=1.5)
+            kiln.stroke(255, 255, 255, 60)
             kiln.circle(x, y, r + 24 + self.wobble * math.sin(t * 2))
-            kiln.fill()
+            kiln.fill(255, 255, 255, 60)
+            kiln.stroke(None)
 
     def mouse_pressed(self, x, y, button):
         # Only clicks outside the panel get here.

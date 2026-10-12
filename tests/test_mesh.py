@@ -111,11 +111,11 @@ def test_bad_shapes_and_mismatched_attributes_raise():
 
 def test_an_indexed_quad_equals_draw_rectangle():
     def mesh(app):
-        kiln.set_color(200, 100, 50)
+        kiln.tint(200, 100, 50)
         kiln.Mesh(vertices=QUAD, indices=[0, 1, 2, 0, 2, 3]).draw()
 
     def rect(app):
-        kiln.set_color(200, 100, 50)
+        kiln.fill(200, 100, 50)
         kiln.rect(10, 10, 40, 30)
 
     a = render(mesh).astype(int)
@@ -129,7 +129,7 @@ def test_strip_and_fan_cover_their_shapes():
     fan = [(40, 50), (10, 40), (10, 60), (70, 60), (70, 40)]
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.tint(255)
         kiln.Mesh(vertices=strip, mode=kiln.PrimitiveMode.TRIANGLE_STRIP).draw()
         kiln.Mesh(vertices=fan, mode=kiln.PrimitiveMode.TRIANGLE_FAN).draw()
 
@@ -139,7 +139,7 @@ def test_strip_and_fan_cover_their_shapes():
     assert px[5, 5] == 0 and px[35, 40] == 0
 
 
-def test_vertex_colors_interpolate_and_multiply_the_current_color():
+def test_vertex_colors_interpolate_and_multiply_the_tint():
     tri = [(0, 0), (60, 0), (0, 60)]
 
     def draw(app):
@@ -151,16 +151,16 @@ def test_vertex_colors_interpolate_and_multiply_the_current_color():
     assert (centre > 60).all() and (centre < 140).all()
 
     def tinted(app):
-        kiln.set_color(255, 0, 0)  # keeps only red
+        kiln.tint(255, 0, 0)  # keeps only red
         draw(app)
 
     t = render(tinted).astype(int)
     assert t[3, 3, 0] > 200 and t[2, 52, 1:3].max() < 10 and t[52, 2, 1:3].max() < 10
 
 
-def test_translucent_current_color_fades_a_mesh():
+def test_translucent_tint_fades_a_mesh():
     def draw(app):
-        kiln.set_color(255, 128)
+        kiln.tint(255, 128)
         kiln.Mesh(vertices=[(0, 0), (64, 0), (0, 64)]).draw()
 
     assert abs(int(render(draw)[10, 10, 0]) - 128) <= 2
@@ -178,13 +178,13 @@ def test_mesh_follows_the_transform():
 
 def test_mesh_draw_order_with_circles_is_preserved():
     def draw(app):
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.circle(32, 32, 20)
-        kiln.set_color(0, 0, 255)
+        kiln.tint(0, 0, 255)
         kiln.Mesh(
             vertices=[(0, 20), (64, 20), (64, 44), (0, 44)], indices=[0, 1, 2, 0, 2, 3]
         ).draw()
-        kiln.set_color(0, 255, 0)
+        kiln.fill(0, 255, 0)
         kiln.circle(32, 32, 6)
         r = _state.renderer
         draw.batches = [seg[0] for seg in r.segments]
@@ -224,14 +224,14 @@ def textured_quad():
 
 def test_a_textured_mesh_samples_the_bound_texture_then_unbind_restores_plain():
     def draw(app):
-        kiln.set_color(255, 255, 0)
+        kiln.tint(255, 255, 0)
         with app.texture:
             textured_quad().draw()
         kiln.translate(0, 0)
-        kiln.Mesh(vertices=[(56, 56), (64, 56), (64, 64)]).draw()  # plain, in the current yellow
+        kiln.Mesh(vertices=[(56, 56), (64, 56), (64, 64)]).draw()  # plain, in the yellow tint
 
     px = render(draw, make_texture).astype(int)
-    # Corners sample the four texels, tinted by the yellow current colour (r, g kept, b zeroed).
+    # Corners sample the four texels, tinted by the yellow tint (r, g kept, b zeroed).
     assert px[2, 2, 0] > 240 and px[2, 2, 1] < 20  # top-left red
     assert px[2, 61, 1] > 240 and px[2, 61, 0] < 20  # top-right green
     assert px[61, 2, :3].max() < 20  # bottom-left blue is removed by the yellow tint
@@ -491,7 +491,7 @@ def test_with_exit_after_shutdown_does_not_mask_the_original_error():
 
 def test_lines_keep_a_constant_width_under_non_uniform_scale():
     def draw(app):
-        kiln.set_line_width(4)
+        kiln.stroke(width=4)
         kiln.scale(3, 1)
         kiln.Mesh(
             vertices=[(2, 10), (20, 10), (2, 30), (2, 50)], mode=kiln.PrimitiveMode.LINES
@@ -507,11 +507,11 @@ def test_line_strip_and_loop_close_or_not():
     pts = [(10, 10), (50, 10), (50, 50), (10, 50)]
 
     def strip(app):
-        kiln.set_line_width(3)
+        kiln.stroke(width=3)
         kiln.Mesh(vertices=pts, mode=kiln.PrimitiveMode.LINE_STRIP).draw()
 
     def loop(app):
-        kiln.set_line_width(3)
+        kiln.stroke(width=3)
         kiln.Mesh(vertices=pts, mode=kiln.PrimitiveMode.LINE_LOOP).draw()
 
     s = render(strip)[..., 0]
@@ -523,7 +523,7 @@ def test_line_strip_and_loop_close_or_not():
 
 def test_points_are_anti_aliased_dots_as_wide_as_the_line_width():
     def draw(app):
-        kiln.set_line_width(10)
+        kiln.stroke(width=10)
         kiln.scale(2, 1)  # dots stay round: only their centres move
         kiln.Mesh(vertices=[(16, 32)], mode=kiln.PrimitiveMode.POINTS).draw()
 
@@ -536,8 +536,8 @@ def test_points_are_anti_aliased_dots_as_wide_as_the_line_width():
 
 def test_wireframe_strokes_each_edge_once():
     def draw(app):
-        kiln.set_line_width(2)
-        kiln.set_color(255, 255, 255, 128)
+        kiln.stroke(width=2)
+        kiln.fill(255, 255, 255, 128)
         kiln.Mesh(vertices=QUAD, indices=[0, 1, 2, 0, 2, 3]).draw_wireframe()
         draw.records = len(_state.renderer.instances) // 20
 

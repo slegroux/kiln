@@ -57,8 +57,8 @@ def alone(font, text, x, y, size=(256, 96), pixel_ratio=1):
     """Renders one string, white on black, in a new window."""
 
     def draw(app):
-        kiln.set_color(255)
-        font.draw_string(text, x, y)
+        kiln.fill(255)
+        kiln.text(text, x, y, font=font)
 
     return render(draw, size=size, pixel_ratio=pixel_ratio)[0]
 
@@ -167,8 +167,8 @@ def test_a_font_loads_from_a_file_path():
 @pytest.mark.parametrize("x, y", [(20, 50), (20.37, 50.61)])
 def test_ink_lands_inside_its_bounds(font, ratio, x, y):
     def draw(app):
-        kiln.set_color(255)
-        font.draw_string(text, x, y)
+        kiln.fill(255)
+        kiln.text(text, x, y, font=font)
 
     for text in TEXTS + ["two\nlines g"]:
         pixels, _ = render(draw, pixel_ratio=ratio)
@@ -191,11 +191,11 @@ def test_a_thousand_glyphs_of_one_font_make_one_draw_call(font):
     text = "abcdefghijKLMNOPQRST"  # 20 glyphs, no spaces
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
         before = len(_state.renderer.instances)
         for i in range(50):
-            kiln.set_color(255, 5 * i, 0)  # colour changes don't split the run
-            font.draw_string(text, 4 + 90 * (i % 3), 12 + 6 * (i // 3))
+            kiln.fill(255, 5 * i, 0)  # colour changes don't split the run
+            kiln.text(text, 4 + 90 * (i % 3), 12 + 6 * (i // 3), font=font)
         app.records = (len(_state.renderer.instances) - before) // FLOATS_PER_INSTANCE
         app.segments = [tuple(s[:3]) for s in _state.renderer.segments]
 
@@ -217,7 +217,7 @@ def test_four_fonts_interleaved_are_one_segment_and_one_draw_call(ratio):
     def draw(app):
         for row in range(10):
             for i, font in enumerate(fonts):  # alternating fonts, widget by widget
-                font.draw_string(f"row {row}", 4 + 62 * i, 12 + 9 * row)
+                kiln.text(f"row {row}", 4 + 62 * i, 12 + 9 * row, font=font)
         app.segments = [tuple(s[:3]) for s in _state.renderer.segments]
         app.pages = {id(font._atlases[ratio].page) for font in fonts}
 
@@ -231,8 +231,8 @@ def test_fonts_of_one_file_and_size_share_their_glyphs():
     a, b = kiln.Font("Inter", 12), kiln.Font("Inter", 12)
 
     def draw(app):
-        a.draw_string("a", 10, 20)
-        b.draw_string("b", 10, 40)
+        kiln.text("a", 10, 20, font=a)
+        kiln.text("b", 10, 40, font=b)
         app.places = a._atlases[1.0].places is b._atlases[1.0].places
         app.fonts = len(_state.renderer.font_atlases[1.0].fonts)
 
@@ -249,13 +249,13 @@ def test_a_growing_atlas_keeps_the_text_drawn_before_and_after(monkeypatch):
     xs = [round(x) for x in xs]
 
     def draw(app):
-        kiln.set_color(255)
-        probe.draw_string("Kiln 42", 10, 30)
+        kiln.fill(255)
+        kiln.text("Kiln 42", 10, 30, font=probe)
         page = probe._atlases[1.0].page
         app.before = (page.gen, page.width, page.height)
         for x, font in zip(xs, others, strict=True):
-            font.draw_string("Ag", x, 60)
-        probe.draw_string("Kiln 42", 10, 80)
+            kiln.text("Ag", x, 60, font=font)
+        kiln.text("Kiln 42", 10, 80, font=probe)
         app.after = (page.gen, page.width, page.height)
         app.pages = len(_state.renderer.font_atlases[1.0].pages)
 
@@ -280,9 +280,9 @@ def test_fonts_past_the_largest_page_start_another_page(monkeypatch):
     fonts = [kiln.Font("Inter", size) for size in (10, 12, 14, 16)]
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
         for i, font in enumerate(fonts):
-            font.draw_string("Kiln", 10 + 60 * i, 40)
+            kiln.text("Kiln", 10 + 60 * i, 40, font=font)
         atlas = _state.renderer.font_atlases[1.0]
         app.pages = [(page.width, page.height) for page in atlas.pages]
         app.segments = len(_state.renderer.segments)
@@ -304,9 +304,9 @@ def test_an_atlas_starts_over_after_its_last_page(monkeypatch):
     fonts = [kiln.Font("Inter", 8 + i) for i in range(6)]
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
         for i, font in enumerate(fonts):
-            font.draw_string("Ki", 10 + 40 * i, 40)
+            kiln.text("Ki", 10 + 40 * i, 40, font=font)
         atlas = _state.renderer.font_atlases[1.0]
         app.pages, app.fonts = len(atlas.pages), len(atlas.fonts)
 
@@ -324,7 +324,7 @@ def test_a_font_too_big_for_the_largest_page_raises_clearly(monkeypatch):
 
     def draw(app):
         with pytest.raises(ValueError, match="smaller size"):
-            font.draw_string("Big", 10, 50)
+            kiln.text("Big", 10, 50, font=font)
 
     render(draw)
 
@@ -335,7 +335,7 @@ def test_a_font_with_no_ink_raises_clearly(monkeypatch):
 
     def draw(app):
         with pytest.raises(ValueError, match="draws nothing"):
-            font.draw_string("blank", 10, 50)
+            kiln.text("blank", 10, 50, font=font)
 
     render(draw)
 
@@ -352,10 +352,10 @@ def test_500_frames_of_fonts_created_and_dropped_build_nothing_new():
             size = sizes[n % len(sizes)]  # every style at seven sizes too
         seen.add((name, size))
         font = kiln.Font(name, size)
-        kiln.set_color(255)
-        font.draw_string(f"frame {n}", 10, 30)
+        kiln.fill(255)
+        kiln.text(f"frame {n}", 10, 30, font=font)
         kiln.circle(100, 60, 8)  # a shape between texts: segments come and go
-        font.draw_string(f"{n * 0.37:.2f} fps", 10, 70)
+        kiln.text(f"{n * 0.37:.2f} fps", 10, 70, font=font)
         del font
         if n in (60, 499):  # every (style, size) has been drawn by frame 56
             r = _state.renderer
@@ -376,9 +376,9 @@ def test_500_frames_of_fonts_created_and_dropped_build_nothing_new():
 def test_glyphs_snap_to_whole_pixels_on_an_untransformed_matrix(font):
     def at(x, y, shift=0.0):
         def draw(app):
-            kiln.set_color(255)
+            kiln.fill(255)
             kiln.translate(shift, 0)
-            font.draw_string("Kiln", x, y)
+            kiln.text("Kiln", x, y, font=font)
 
         return render(draw, pixel_ratio=2)[0]
 
@@ -392,9 +392,9 @@ def test_glyphs_snap_to_whole_pixels_on_an_untransformed_matrix(font):
 
 def shifted(font, dx, transform, text="Kiln", ratio=2):
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
         transform()
-        font.draw_string(text, 20 + dx, 30)
+        kiln.text(text, 20 + dx, 30, font=font)
 
     return render(draw, pixel_ratio=ratio)[0]
 
@@ -441,8 +441,8 @@ def test_the_atlas_is_rasterized_again_for_another_pixel_ratio(font):
     for ratio in (1, 2, 1):  # the second 1x run is a new window: a new atlas
 
         def draw(app, ratio=ratio):
-            kiln.set_color(255)
-            font.draw_string("H", 20, 50)
+            kiln.fill(255)
+            kiln.text("H", 20, 50, font=font)
             glyphs = font._atlases[ratio]
             app.atlas = (glyphs.places["H"][3], glyphs.renderer, glyphs.texture.allocated)
 
@@ -464,10 +464,10 @@ def test_setting_line_height_spaces_the_lines():
     font = kiln.Font("Inter", 14)
 
     def draw(app):
-        kiln.set_color(255)
-        font.draw_string("H\nH", 20, 30)  # laid out once with the default...
+        kiln.fill(255)
+        kiln.text("H\nH", 20, 30, font=font)  # laid out once with the default...
         font.line_height = 40
-        font.draw_string("H\nH", 60, 30)  # ...and again with the new spacing
+        kiln.text("H\nH", 60, 30, font=font)  # ...and again with the new spacing
 
     pixels, _ = render(draw)
     default = np.flatnonzero(pixels[:, 15:40, 0].max(axis=1) > 128)
@@ -482,7 +482,7 @@ def test_changing_text_does_not_grow_the_layout_cache(font):
 
     def draw(app):
         for i in range(_RUNS + 10):
-            font.draw_string(f"frame {i}", 10, 20)
+            kiln.text(f"frame {i}", 10, 20, font=font)
         app.runs = len(font._atlases[1.0].runs)
 
     _, app = render(draw)
@@ -491,8 +491,8 @@ def test_changing_text_does_not_grow_the_layout_cache(font):
 
 def test_text_is_tinted_by_the_current_colour(font):
     def draw(app):
-        kiln.set_color(255, 122, 69)
-        font.draw_string("Tint", 20, 50)
+        kiln.fill(255, 122, 69)
+        kiln.text("Tint", 20, 50, font=font)
 
     pixels, _ = render(draw)
     solid = pixels[pixels[..., 0] == 255]
@@ -503,8 +503,8 @@ def test_text_is_tinted_by_the_current_colour(font):
 def test_unknown_characters_draw_as_question_marks(font):
     def draw_text(text):
         def draw(app):
-            kiln.set_color(255)
-            font.draw_string(text, 20, 50)
+            kiln.fill(255)
+            kiln.text(text, 20, 50, font=font)
 
         return render(draw)[0]
 
@@ -513,10 +513,10 @@ def test_unknown_characters_draw_as_question_marks(font):
 
 def test_text_follows_the_matrix(font):
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
         kiln.translate(128, 48)
         kiln.rotate(math.radians(90))
-        font.draw_string("IIIIII", 0, 0)
+        kiln.text("IIIIII", 0, 0, font=font)
 
     pixels, _ = render(draw)
     left, top, right, bottom = ink_box(pixels, 1, threshold=64)
@@ -536,10 +536,10 @@ def test_light_text_over_light_backgrounds_has_no_dark_fringe(font, target):
     """
 
     def text():
-        kiln.set_color(255)
+        kiln.fill(255)
         with kiln.transform():
             kiln.rotate(math.radians(3))
-            font.draw_string("Fringe? none", 20.3, 40.6)
+            kiln.text("Fringe? none", 20.3, 40.6, font=font)
 
     def draw(app):
         if target == "screen":
@@ -549,7 +549,7 @@ def test_light_text_over_light_backgrounds_has_no_dark_fringe(font, target):
         with fbo:
             kiln.clear(200) if target == "opaque fbo" else kiln.clear(0, 0)
             text()
-        kiln.set_color(255)
+        kiln.tint(255)
         fbo.draw(0, 0)
 
     pixels, _ = render(draw, bg=200)
@@ -562,8 +562,8 @@ def fbo_mask(font, text, x, y):
     fbo = kiln.Fbo(128, 64)
     with fbo:
         kiln.clear(0, 0)
-        kiln.set_color(255)
-        font.draw_string(text, x, y)
+        kiln.fill(255)
+        kiln.text(text, x, y, font=font)
     return fbo.read()[..., 3]
 
 
@@ -586,8 +586,8 @@ def test_a_2x_screen_and_a_1x_fbo_in_one_frame_get_their_own_rasterizations():
     font = kiln.Font("Inter", 14)
 
     def draw(app):
-        kiln.set_color(255)
-        font.draw_string("H", 20, 50)  # the 2x screen
+        kiln.fill(255)
+        kiln.text("H", 20, 50, font=font)  # the 2x screen
         app.mask = fbo_mask(font, "H", 20, 50)  # a 1x Fbo
         app.ratios = sorted(font._atlases)
         app.bitmaps = {ratio: font._atlases[ratio].places["H"][3] for ratio in app.ratios}
@@ -615,8 +615,8 @@ def test_a_window_whose_ratio_changes_rasterizes_again():
 
         def draw(self):
             kiln.background(0)
-            kiln.set_color(255)
-            font.draw_string("Kiln", 20, 40)
+            kiln.fill(255)
+            kiln.text("Kiln", 20, 40, font=font)
             self.ratios = sorted(font._atlases)
 
     app = Moves()
@@ -637,7 +637,7 @@ def test_fractional_ratios_are_rounded_and_few_are_kept():
 
         def draw(self):
             kiln.background(0)
-            font.draw_string("Kiln", 10, 40)
+            kiln.text("Kiln", 10, 40, font=font)
             r = _state.renderer
             self.seen = getattr(self, "seen", []) + [sorted(r.font_atlases)]
             self.kept = (len(font._atlases), len(font._rasters), len(r.font_atlases))
@@ -654,7 +654,7 @@ def test_the_layout_cache_is_bounded_by_glyphs_too(font, monkeypatch):
 
     def draw(app):
         for i in range(40):
-            font.draw_string(f"{i}{line}", 0, 20)
+            kiln.text(f"{i}{line}", 0, 20, font=font)
         glyphs = font._atlases[1.0]
         app.cached = (len(glyphs.runs), glyphs.run_glyphs)
 
@@ -664,7 +664,7 @@ def test_the_layout_cache_is_bounded_by_glyphs_too(font, monkeypatch):
 
 def test_drawing_outside_an_app_raises(font):
     with pytest.raises(RuntimeError, match="running App"):
-        font.draw_string("no window", 0, 0)
+        kiln.text("no window", 0, 0, font=font)
 
 
 def test_charset_covers_ascii_and_the_gui_symbols():

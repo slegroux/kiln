@@ -218,18 +218,18 @@ class Remix(kiln.App):
         colours = np.column_stack([rgb, np.clip(alpha, 0, 1) * 255])
         with self.canvas:
             kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, FADE)
+            kiln.fill(0, 0, 0, FADE)
             kiln.rect(0, 0, W * SS, H * SS)
             kiln.enable_blend_mode(BlendMode.ADD)
             kiln.scale(SS)
-            kiln.set_line_width(1.1)
+            kiln.stroke(width=1.1)
             kiln.lines(xy[:-1], xy[1:], colours)
 
     def draw(self):
         if not self.paused:
             self.draw_figure()
         self.tenmoku["glow"] = float(self.figure.pen * (1 - min(1.0, self.figure.age)))
-        kiln.set_color(255)
+        kiln.tint(255)
         with self.tenmoku:
             self.canvas.draw(0, 0, W, H)
         f = self.figure
@@ -237,7 +237,7 @@ class Remix(kiln.App):
             kiln.enable_blend_mode(BlendMode.ADD)
             x, y = self.head
             for r, a in ((26, 10), (12, 28), (5, 90), (2.2, 255)):
-                kiln.set_color(*heat(0.75 + 0.25 * (r < 6))[0], a)
+                kiln.fill(*heat(0.75 + 0.25 * (r < 6))[0], a)
                 kiln.circle(x, y, r)
             kiln.enable_alpha_blending()
         if self.caption:

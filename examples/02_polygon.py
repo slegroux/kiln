@@ -45,8 +45,8 @@ class PolygonExample(kiln.App):
         self.handles = [Handle(x, y) for x, y in points]
 
     def draw(self):
-        kiln.fill()
-        kiln.set_hex_color(0xE0BE21)
+        kiln.stroke(None)
+        kiln.fill("#e0be21")
 
         # (a) a star with the default odd winding rule
         kiln.winding(kiln.PolyWindingMode.ODD)
@@ -55,7 +55,7 @@ class PolygonExample(kiln.App):
                 kiln.vertex(x, y)
 
         # (b) the same star with the nonzero winding rule
-        kiln.set_hex_color(0xB5DE10)
+        kiln.fill("#b5de10")
         kiln.winding(kiln.PolyWindingMode.NONZERO)
         with kiln.shape():
             for x, y in [(400, 135), (215, 135), (365, 25), (305, 200), (250, 25)]:
@@ -72,7 +72,7 @@ class PolygonExample(kiln.App):
         origin_x, origin_y = 525, 100
         angle = 0.0
 
-        kiln.set_hex_color(0xA16BCA)
+        kiln.fill("#a16bca")
         with kiln.shape():
             for i in range(n_star_pts):
                 r = inner_radius if i % 2 == 0 else outer_radius
@@ -80,7 +80,7 @@ class PolygonExample(kiln.App):
                 angle += angle_change
 
         # (d) a polygon of random points: lots of self-intersection
-        kiln.set_hex_color(0x0CB0B6)
+        kiln.fill("#0cb0b6")
         kiln.winding(kiln.PolyWindingMode.ODD)
         with kiln.shape():
             for _ in range(10):
@@ -89,8 +89,8 @@ class PolygonExample(kiln.App):
         # (e) a spiral that breathes with time
         with kiln.transform():
             kiln.translate(100, 300)
-            kiln.set_hex_color(0xFF2220)
-            kiln.fill()
+            kiln.fill("#ff2220")
+            kiln.fill("#ff2220")
             kiln.winding(kiln.PolyWindingMode.ODD)
             with kiln.shape(close=True):
                 angle_step = math.tau / (100.0 + math.sin(kiln.clock.time / 5.0) * 60)
@@ -103,7 +103,7 @@ class PolygonExample(kiln.App):
 
         # (f) a Catmull-Rom curve through the handles. The first and last
         # points are repeated so the curve passes through them.
-        kiln.set_hex_color(0x2BDBE6)
+        kiln.fill("#2bdbe6")
         with kiln.shape():
             last = len(self.handles) - 1
             for i, h in enumerate(self.handles):
@@ -119,15 +119,17 @@ class PolygonExample(kiln.App):
 
         # A faint outline of the same polygon, and the handles.
         kiln.enable_alpha_blending()
-        kiln.no_fill()
-        kiln.set_color(0, 0, 0, 40)
+        kiln.fill(None)
+        kiln.stroke(0, 0, 0, 40)
         with kiln.shape(close=True):
             for h in self.handles:
                 kiln.vertex(h.x, h.y)
 
-        kiln.set_color(0, 0, 0, 80)
+        handle = (0, 0, 0, 80)
         for h in self.handles:
-            kiln.fill() if h.over else kiln.no_fill()
+            # Filled when the mouse is over it, outlined otherwise.
+            kiln.fill(handle if h.over else None)
+            kiln.stroke(None if h.over else handle)
             kiln.circle(h.x, h.y, 4)
         kiln.disable_alpha_blending()
 
@@ -138,23 +140,22 @@ class PolygonExample(kiln.App):
         x2, y2 = 600 + 30 * math.cos(t * 2.0), 300 + 100 * math.sin(t)
         x3, y3 = 650, 300
 
-        kiln.fill()
-        kiln.set_hex_color(0xFF9933)
+        kiln.stroke(None)
+        kiln.fill("#ff9933")
         with kiln.shape():
             kiln.vertex(x0, y0)
             kiln.bezier_vertex(x1, y1, x2, y2, x3, y3)
 
         kiln.enable_alpha_blending()
-        kiln.set_color(0, 0, 0, 40)
+        kiln.fill(0, 0, 0, 40)
         for x, y in [(x0, y0), (x1, y1), (x2, y2), (x3, y3)]:
             kiln.circle(x, y, 4)
         kiln.disable_alpha_blending()
 
         # (h) next_contour makes a hole
-        kiln.fill()
-        kiln.set_hex_color(0xD3FFD3)
+        kiln.fill("#d3ffd3")
         kiln.rect(80, 480, 140, 70)
-        kiln.set_hex_color(0xFF00FF)
+        kiln.fill("#ff00ff")
         with kiln.shape(close=True):
             for x, y in [(100, 500), (180, 550), (100, 600)]:
                 kiln.vertex(x, y)
@@ -163,7 +164,8 @@ class PolygonExample(kiln.App):
                 kiln.vertex(x, y)
 
         # (i) winding rules combine contours, a little like CSG
-        kiln.no_fill()
+        kiln.fill(None)
+        kiln.stroke("#ff00ff")
         with kiln.transform():
             for mode in (
                 kiln.PolyWindingMode.ODD,
@@ -180,7 +182,7 @@ class PolygonExample(kiln.App):
                         kiln.vertex(340 + 30 * math.cos(a), 550 + 30 * math.sin(a))
                 kiln.translate(100, 0)
 
-        kiln.set_hex_color(0x000000)
+        kiln.stroke("#000000")
         labels = [
             ("(a) star\nwinding rule odd", 20, 210),
             ("(b) star\nwinding rule nonzero", 220, 210),
@@ -198,7 +200,8 @@ class PolygonExample(kiln.App):
             ),
         ]
         for text, x, y in labels:
-            kiln.draw_bitmap_string(text, x, y)
+            with kiln.style(fill="#000000"):
+                kiln.text(text, x, y)
 
     def mouse_moved(self, x, y):
         for h in self.handles:

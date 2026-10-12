@@ -469,7 +469,7 @@ class Field(_Grid):
         *,
         scale: float | None = None,
     ) -> None:
-        """Draws the field as a picture, one pixel per cell, in the current colour.
+        """Draws the field as a picture, one pixel per cell, in the tint colour (``kiln.tint``).
 
         Each cell is as opaque as its amount is to ``scale``: empty cells are clear and
         cells at ``scale`` or more are the full colour, so a field draws over the scene

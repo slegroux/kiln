@@ -46,22 +46,22 @@ class SynthExample(kiln.App):
         brightness = kiln.map(self.cutoff(), DARK_HZ, BRIGHT_HZ, 0.0, 1.0)
 
         # Octave lines: every doubling of pitch is the same distance apart.
-        kiln.set_color(255, 255, 255, 30)
+        kiln.fill(255, 255, 255, 30)
         for octave in range(5):
             x = width * octave / 4
             kiln.line(x, 0, x, height)
 
         radius = 40 if self.playing else 16
-        kiln.set_color(kiln.Color.from_hsb(20 + 30 * brightness, 200, 255, 220))
+        kiln.fill(kiln.Color.from_hsb(20 + 30 * brightness, 200, 255, 220))
         kiln.circle(kiln.mouse.x, kiln.mouse.y, radius)
-        kiln.draw_bitmap_string_highlight(
-            f"pitch {self.pitch():6.1f} Hz   cutoff {self.cutoff():6.0f} Hz\n"
-            "hold the mouse button to play",
-            10,
-            20,
-            kiln.Color.WHITE,
-            kiln.Color.BLACK,
-        )
+        with kiln.style(fill=kiln.Color.BLACK):
+            kiln.text(
+                f"pitch {self.pitch():6.1f} Hz   cutoff {self.cutoff():6.0f} Hz\n"
+                "hold the mouse button to play",
+                10,
+                20,
+                background=kiln.Color.WHITE,
+            )
 
     def mouse_pressed(self, x, y, button):
         self.synth.note_on(self.pitch())

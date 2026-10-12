@@ -90,9 +90,8 @@ class NoiseFieldExample(kiln.App):
             # A little ink per frame, so the paths build up.
             kiln.circles(self.points, 0.75, (0, 0, 0, 40))
 
-        kiln.draw_bitmap_string_highlight(
-            "click to reset\nhit any key for debug", 10, 10, kiln.Color.WHITE, kiln.Color.BLACK
-        )
+        with kiln.style(fill=kiln.Color.BLACK):
+            kiln.text("click to reset\nhit any key for debug", 10, 10, background=kiln.Color.WHITE)
 
     def key_pressed(self, key):
         self.debug_mode = not self.debug_mode

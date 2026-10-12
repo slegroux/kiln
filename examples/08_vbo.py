@@ -161,8 +161,8 @@ class VboExample(kiln.App):
                 self.shader["offset"] = (x, y)
                 shape.draw()
 
-        kiln.set_color(255)
-        kiln.draw_bitmap_string(
+        kiln.fill(255)
+        kiln.text(
             f"{kiln.clock.fps:.0f} fps\n"
             "Hold any key for Vbo mode.\n"
             f"Current mode: {'Vbo' if use_vbo else 'Mesh'}\n"

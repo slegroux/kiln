@@ -11,7 +11,7 @@ from pathlib import Path
 from kiln import _state
 from kiln.color import Color
 from kiln.events import Key, MouseButton
-from kiln.graphics import circle, fill, no_fill, rect, set_color, set_line_width
+from kiln.graphics import circle, fill, rect
 from kiln.gui import theme
 from kiln.gui.parameter import GridParameter, Parameter, choice_kind
 from kiln.gui.widgets import (
@@ -40,6 +40,7 @@ from kiln.gui.widgets import (
     ease,
     lerp,
     note_number,
+    outline,
     rounded,
 )
 
@@ -311,7 +312,7 @@ class Gui:
         The row shows the colour as a swatch and ``#RRGGBB``. Clicking it opens
         an HSV square, a hue bar and an alpha bar under it; clicking again
         closes them. The Parameter holds a ``kiln.Color``, so it goes straight into
-        ``set_color(param)`` and ``background(param)``. Assign a colour
+        ``fill(param)`` and ``background(param)``. Assign a colour
         (``param.value = kiln.Color(...)`` or a tuple of 0-255 channels) to change
         it; the picker follows. Don't change the Color in place: the Parameter
         will not notice.
@@ -1090,11 +1091,8 @@ class Gui:
                 (0, 0, 0, alpha),
             )
         rounded(x, y, w, h, radius, theme.PANEL_FILL)
-        no_fill()
-        set_line_width(1)
-        rounded(x + 0.5, y + 0.5, w - 1, h - 1, radius - 0.5, theme.HAIRLINE)
-        fill()
-        set_color(theme.GRIP)
+        outline(x + 0.5, y + 0.5, w - 1, h - 1, radius - 0.5, theme.HAIRLINE, 1)
+        fill(theme.GRIP)
         for i in range(3):
             for j in range(2):
                 circle(x + theme.GRIP_X + j * 4, y + theme.GRIP_Y + i * 4, 1.1)
@@ -1106,7 +1104,7 @@ class Gui:
         )
         shown = self._shown()
         if not self.collapsed and shown:
-            set_color(theme.DIVIDER)
+            fill(theme.DIVIDER)
             rect(x + 1, y + theme.HEADER - 1, w - 2, 1)
             for row in shown:
                 row.draw_shapes(fonts, self._accent, row is hovered)

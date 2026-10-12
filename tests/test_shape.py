@@ -64,7 +64,7 @@ def star_points(cx, cy, r, step=2):
 
 def test_concave_l_shape_probes_inside_and_outside():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         shape(L_SHAPE)
 
     pixels = render(draw)
@@ -82,7 +82,7 @@ def test_hole_contour_stays_empty(hole_reversed):
         hole = hole[::-1]
 
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         with kiln.shape(close=True):
             kiln.vertices([(24, 24), (104, 24), (104, 104), (24, 104)])
             kiln.next_contour(True)
@@ -115,11 +115,11 @@ def test_circle_drawn_after_the_shape_covers_it():
     seen = []
 
     def draw():
-        kiln.set_color(*BLUE)
+        kiln.fill(*BLUE)
         kiln.circle(30, 64, 12)
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         shape([(20, 40), (108, 40), (108, 88), (20, 88)])  # covers the first circle
-        kiln.set_color(*BLUE)
+        kiln.fill(*BLUE)
         kiln.circle(90, 64, 12)  # on top of the shape
         seen.append([tuple(s[:2]) for s in _state.renderer.segments])
 
@@ -142,8 +142,8 @@ def test_bezier_passes_through_its_end_points_and_follows_the_curve():
     p = [(10, 110), (30, 10), (100, 10), (118, 110)]
 
     def draw():
-        kiln.no_fill()
-        kiln.set_line_width(3)
+        kiln.fill(None)
+        kiln.stroke(255, width=3)
         kiln.bezier(*p[0], *p[1], *p[2], *p[3])
 
     pixels = render(draw)
@@ -157,8 +157,8 @@ def test_bezier_passes_through_its_end_points_and_follows_the_curve():
 
 def test_curve_passes_through_its_inner_points_only():
     def draw():
-        kiln.no_fill()
-        kiln.set_line_width(3)
+        kiln.fill(None)
+        kiln.stroke(255, width=3)
         kiln.curve(5, 120, 20, 64, 108, 64, 123, 5)
 
     pixels = render(draw)
@@ -173,8 +173,8 @@ def test_curve_vertices_pass_through_all_but_the_first_and_last():
     pts = [(10, 10), (20, 100), (60, 30), (100, 100), (118, 10)]
 
     def draw():
-        kiln.no_fill()
-        kiln.set_line_width(3)
+        kiln.fill(None)
+        kiln.stroke(255, width=3)
         with kiln.shape():
             for x, y in pts:
                 kiln.curve_vertex(x, y)
@@ -195,7 +195,8 @@ def test_curve_resolution_changes_the_vertex_count():
     counts = []
 
     def draw():
-        kiln.no_fill()
+        kiln.fill(None)
+        kiln.stroke(255)
         for res in (4, 40):
             kiln.curve_resolution(res)
             before = _state.renderer._mesh_len()
@@ -213,7 +214,7 @@ def test_curve_resolution_is_part_of_the_style():
             kiln.curve_resolution(3)
             kiln.winding(PolyWindingMode.NONZERO)
         style = kiln.current_style()
-        assert (style.curve_resolution, style.poly_mode) == (20, PolyWindingMode.ODD)
+        assert (style.curve_resolution, style.winding) == (20, PolyWindingMode.ODD)
 
     render(draw)
 
@@ -228,9 +229,9 @@ def column_widths(pixels, x):
 @pytest.mark.parametrize("factor", [1, 3])
 def test_stroke_width_is_constant_under_scale(factor):
     def draw():
-        kiln.no_fill()
-        kiln.set_line_width(4)
-        kiln.set_color(*RED)
+        kiln.fill(None)
+        kiln.stroke(width=4)
+        kiln.stroke(*RED)
         kiln.scale(factor)
         s = 1 / factor
         shape([(20 * s, 30 * s), (108 * s, 30 * s), (108 * s, 100 * s), (20 * s, 100 * s)])
@@ -247,8 +248,8 @@ def test_open_and_closed_outlines():
 
     def draw(close):
         def fn():
-            kiln.no_fill()
-            kiln.set_line_width(3)
+            kiln.fill(None)
+            kiln.stroke(255, width=3)
             shape(square, close)
 
         return fn
@@ -266,9 +267,9 @@ SQUARE_B = [(45, 45), (100, 45), (100, 100), (45, 100)]
 
 def two_squares(mode, close=True):
     def draw():
-        kiln.no_fill()
-        kiln.set_line_width(2)
-        kiln.set_color(255, 0, 0)
+        kiln.fill(None)
+        kiln.stroke(width=2)
+        kiln.stroke(255, 0, 0)
         kiln.winding(mode)
         with kiln.shape(close=close):
             kiln.vertices(SQUARE_A)
@@ -314,9 +315,9 @@ def test_odd_outline_strokes_every_contour_as_drawn():
 def test_outlines_that_bound_the_fill_whole_keep_their_open_ends():
     def draw(mode):
         def fn():
-            kiln.no_fill()
-            kiln.set_line_width(2)
-            kiln.set_color(255, 0, 0)
+            kiln.fill(None)
+            kiln.stroke(width=2)
+            kiln.stroke(255, 0, 0)
             kiln.winding(mode)
             shape(L_SHAPE, close=False)
 
@@ -342,9 +343,9 @@ def test_winding_outline_of_a_long_self_crossing_contour():
 
     def draw(mode):
         def fn():
-            kiln.no_fill()
-            kiln.set_line_width(2)
-            kiln.set_color(255, 0, 0)
+            kiln.fill(None)
+            kiln.stroke(width=2)
+            kiln.stroke(255, 0, 0)
             kiln.winding(mode)
             shape(dense)
 
@@ -366,8 +367,8 @@ def test_sharp_corner_bevels_instead_of_spiking():
     arm = 90
 
     def draw():
-        kiln.no_fill()
-        kiln.set_line_width(10)
+        kiln.fill(None)
+        kiln.stroke(255, width=10)
         a = (tip[0] - arm * math.sin(half), tip[1] + arm * math.cos(half))
         b = (tip[0] + arm * math.sin(half), tip[1] + arm * math.cos(half))
         shape([a, tip, b], close=False)
@@ -382,8 +383,8 @@ def test_sharp_corner_bevels_instead_of_spiking():
 
 def test_right_angle_corner_is_mitred():
     def draw():
-        kiln.no_fill()
-        kiln.set_line_width(10)
+        kiln.fill(None)
+        kiln.stroke(255, width=10)
         shape([(30, 100), (30, 30), (100, 30)], close=False)
 
     pixels = render(draw)
@@ -414,8 +415,8 @@ def test_random_strokes_cover_their_band_and_never_spike():
             points, closed = trials[self.frame]
             self.frame += 1
             kiln.background(0)
-            kiln.no_fill()
-            kiln.set_line_width(width)
+            kiln.fill(None)
+            kiln.stroke(255, width=width)
             with kiln.shape(close=closed):
                 kiln.vertices(points)
 
@@ -438,11 +439,11 @@ def test_fringe_aa_gives_intermediate_edge_values_like_the_sdf_triangle():
     tri = [(10, 118), (118, 100), (40, 8)]
 
     def mesh():
-        kiln.set_color(255, 255, 255)
+        kiln.fill(255, 255, 255)
         shape(tri)
 
     def sdf():
-        kiln.set_color(255, 255, 255)
+        kiln.fill(255, 255, 255)
         kiln.triangle(*tri[0], *tri[1], *tri[2])
 
     m = render(mesh)[..., 0].astype(int)
@@ -457,11 +458,11 @@ def test_fringe_aa_gives_intermediate_edge_values_like_the_sdf_triangle():
 
 def test_polygon_matches_draw_rectangle_on_a_retina_target():
     def mesh():
-        kiln.set_color(255, 255, 255)
+        kiln.fill(255, 255, 255)
         shape([(20.25, 30.5), (100.75, 30.5), (100.75, 90.25), (20.25, 90.25)])
 
     def sdf():
-        kiln.set_color(255, 255, 255)
+        kiln.fill(255, 255, 255)
         kiln.rect(20.25, 30.5, 80.5, 59.75)
 
     m = render(mesh, pixel_ratio=2)[..., 0].astype(int)
@@ -480,7 +481,7 @@ def test_odd_and_nonzero_on_a_self_crossing_star():
     def draw(mode):
         def fn():
             kiln.winding(mode)
-            kiln.set_color(*RED)
+            kiln.fill(*RED)
             shape(star_points(64, 68, 60))
 
         return fn
@@ -514,7 +515,7 @@ B = [(48, 10), (118, 10), (118, 80), (48, 80)]
 def test_winding_rules_on_overlapping_contours(mode, b_reversed, only_a, overlap):
     def draw():
         kiln.winding(mode)
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         with kiln.shape():
             kiln.vertices(A)
             kiln.next_contour()
@@ -766,7 +767,7 @@ def test_random_lattice_fills_match_an_exact_winding_reference():
 def test_squares_sharing_an_edge_leave_no_seam():
     def draw(angle):
         def fn():
-            kiln.set_color(255, 255, 255)
+            kiln.fill(255, 255, 255)
             kiln.translate(64.5, 64)
             kiln.rotate(math.radians(angle))
             with kiln.shape():
@@ -787,7 +788,7 @@ def test_a_duplicated_contour_fills_once_under_nonzero():
     def draw(copies):
         def fn():
             kiln.winding(PolyWindingMode.NONZERO)
-            kiln.set_color(255, 0, 0, 128)
+            kiln.fill(255, 0, 0, 128)
             with kiln.shape():
                 for k in range(copies):
                     if k:
@@ -811,7 +812,7 @@ def test_sub_pixel_sliver_keeps_its_brightness_as_it_moves():
 
         def draw(self):
             kiln.background(0)
-            kiln.set_color(255, 255, 255)
+            kiln.fill(255, 255, 255)
             y = 64 + offsets[self.frame]
             self.frame += 1
             shape([(10, y), (118, y), (118, y + 0.3), (10, y + 0.3)])
@@ -832,9 +833,10 @@ def test_thin_mesh_stroke_keeps_its_brightness_as_it_moves():
 
         def draw(self):
             kiln.background(0)
-            kiln.set_color(255, 255, 255)
-            kiln.no_fill()
-            kiln.set_line_width(0.4)
+            kiln.fill(255, 255, 255)
+            kiln.fill(None)
+            kiln.stroke(255, 255, 255)
+            kiln.stroke(width=0.4)
             y = 64 + offsets[self.frame]
             self.frame += 1
             shape([(10, y), (118, y)], close=False)
@@ -848,7 +850,7 @@ def test_thin_mesh_stroke_keeps_its_brightness_as_it_moves():
 
 def test_zero_area_fills_draw_nothing():
     def draw():
-        kiln.set_color(255, 255, 255)
+        kiln.fill(255, 255, 255)
         shape([(10, 10), (60, 60), (110, 110)])
         shape([(10, 120), (60, 120.0001), (110, 120)])
         with kiln.shape():  # a zero-area contour with a contact goes the general way
@@ -865,9 +867,9 @@ def test_zero_area_fills_draw_nothing():
 def test_thin_mesh_stroke_draws_with_blending_disabled():
     def draw():
         kiln.disable_blend_mode()
-        kiln.no_fill()
-        kiln.set_line_width(0.4)
-        kiln.set_color(255, 255, 255)
+        kiln.fill(None)
+        kiln.stroke(width=0.4)
+        kiln.stroke(255, 255, 255)
         shape([(10, 40.3), (118, 40.3)], close=False)
 
     pixels = render(draw)
@@ -907,10 +909,10 @@ def test_non_finite_vertices_are_dropped_without_warnings(points):
 
     def draw(points):
         def fn():
-            kiln.set_color(255, 255, 255)
+            kiln.fill(255, 255, 255)
             shape(points)
-            kiln.no_fill()
-            kiln.set_color(255, 0, 0)
+            kiln.fill(None)
+            kiln.stroke(255, 0, 0)
             shape(points)
 
         return fn
@@ -969,7 +971,7 @@ def test_small_stroke_fast_path_matches_the_general_path():
 def test_disabled_blending_writes_crisp_shapes():
     def draw():
         kiln.disable_blend_mode()
-        kiln.set_color(0, 255, 0, 128)
+        kiln.fill(0, 255, 0, 128)
         shape([(10, 118), (118, 100), (40, 8)])
 
     pixels = render(draw)
@@ -1026,9 +1028,10 @@ def test_degenerate_shapes_draw_nothing():
         shape([(10, 10)])
         shape([(10, 10), (50, 50)])
         shape([(10, 10), (10, 10), (10, 10)])
-        kiln.no_fill()
+        kiln.fill(None)
+        kiln.stroke(255)
         shape([(10, 10)])
-        kiln.set_line_width(0)
+        kiln.stroke(width=0)
         shape([(10, 10), (50, 50)])
         seen.append(len(_state.renderer.segments))
 
@@ -1061,7 +1064,7 @@ def test_many_mesh_segments_flush_within_budget():
 
         def draw(self):
             kiln.background(0)
-            kiln.set_color(255, 100, 50, 180)
+            kiln.fill(255, 100, 50, 180)
             for i in range(250):
                 x = (i * 7) % 256
                 y = (i * 3) % 256
@@ -1084,15 +1087,15 @@ POLY = [(12, 10), (80, 18), (70, 84), (40, 50), (14, 76)]
 def test_with_shape_close_draws_the_closed_outline():
     # The baseline was rendered with begin_shape() ... end_shape(close=True) before 2b-3.
     def draw():
-        kiln.no_fill()
-        kiln.set_line_width(4)
-        kiln.set_color(255, 80, 0)
+        kiln.fill(None)
+        kiln.stroke(width=4)
+        kiln.stroke(255, 80, 0)
         with kiln.shape(close=True):
             for x, y in POLY:
                 kiln.vertex(x, y)
-        kiln.fill()
-        kiln.set_color(0, 160, 255)
-        kiln.set_stroke_color(255, 255, 255)
+        kiln.stroke(None)
+        kiln.fill(0, 160, 255)
+        kiln.stroke(255, 255, 255)
         with kiln.shape(close=True):
             for x, y in POLY:
                 kiln.vertex(x + 100, y)
@@ -1103,7 +1106,7 @@ def test_with_shape_close_draws_the_closed_outline():
 
 def test_a_shape_block_that_raises_draws_nothing_and_the_next_shape_starts_empty():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         with pytest.raises(KeyError), kiln.shape(close=True):
             kiln.vertices(L_SHAPE)
             raise KeyError

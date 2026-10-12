@@ -243,17 +243,17 @@ class SfxExample(kiln.App):
         self.draw_coins()
         self.draw_balls()
         for x, y, _, _, life, hue in self.sparks:
-            kiln.set_color(kiln.Color.from_hsb(hue, 150, 255, int(220 * life)))
+            kiln.fill(kiln.Color.from_hsb(hue, 150, 255, int(220 * life)))
             kiln.circle(x, y, 1.2 + 2.5 * life)
         self.draw_beam()
         kiln.enable_blend_mode(kiln.BlendMode.ALPHA)
         self.draw_cannon()
-        kiln.set_color(255, 220, 120)
-        kiln.draw_bitmap_string(f"coins {self.score}", 24, 32)
-        kiln.set_color(255, 255, 255, 150)
-        kiln.draw_bitmap_string(self.message, 24, 52)
-        kiln.set_color(255, 255, 255, 90)
-        kiln.draw_bitmap_string(
+        kiln.fill(255, 220, 120)
+        kiln.text(f"coins {self.score}", 24, 32)
+        kiln.fill(255, 255, 255, 150)
+        kiln.text(self.message, 24, 52)
+        kiln.fill(255, 255, 255, 90)
+        kiln.text(
             "click: new ball / pop a ball    space: laser at the mouse    r: random sound",
             24,
             HEIGHT - 24,
@@ -264,16 +264,16 @@ class SfxExample(kiln.App):
             x = (i * 157.3) % WIDTH
             y = (i * 97.1) % (FLOOR - 60)
             twinkle = 0.5 + 0.5 * math.sin(self.time * (0.7 + i % 5 * 0.3) + i)
-            kiln.set_color(200, 210, 255, int(30 + 60 * twinkle))
+            kiln.fill(200, 210, 255, int(30 + 60 * twinkle))
             kiln.circle(x, y, 1.0 + (i % 3) * 0.4)
 
     def draw_string(self) -> None:
         """The floor string, shaken where each ball plucked it: a decaying standing wave."""
-        kiln.set_line_width(2)
-        kiln.no_fill()
+        kiln.stroke(width=2)
+        kiln.fill(None)
         for layer, alpha in ((6, 40), (2, 200)):
-            kiln.set_line_width(layer)
-            kiln.set_color(170, 160, 255, alpha)
+            kiln.stroke(width=layer)
+            kiln.stroke(170, 160, 255, alpha)
             with kiln.shape():
                 for i in range(0, WIDTH + 1, 8):
                     y = FLOOR
@@ -282,31 +282,31 @@ class SfxExample(kiln.App):
                         y += 20 * strength * reach * math.exp(-age / 0.35) * math.sin(age * 55)
                     kiln.vertex(i, y)
         for x0, age, hue, _ in self.waves:  # a glow at each pluck, in its ball's colour
-            kiln.fill()
-            kiln.set_color(kiln.Color.from_hsb(hue, 200, 255, int(120 * math.exp(-age / 0.3))))
+            kiln.stroke(None)
+            kiln.fill(kiln.Color.from_hsb(hue, 200, 255, int(120 * math.exp(-age / 0.3))))
             kiln.draw_ellipse(x0, FLOOR, 90 + 160 * age, 10)
-        kiln.fill()
+        kiln.stroke(None)
 
     def draw_coins(self) -> None:
         for x, y, phase in self.coins:
             spin = abs(math.cos(phase))  # a coin turning: its width breathes
-            kiln.set_color(255, 190, 60, 50)
+            kiln.fill(255, 190, 60, 50)
             kiln.circle(x, y, COIN_R + 8)
-            kiln.set_color(255, 200, 70)
+            kiln.fill(255, 200, 70)
             kiln.draw_ellipse(x, y, 2 * COIN_R * (0.2 + 0.8 * spin), 2 * COIN_R)
-            kiln.set_color(255, 240, 170)
+            kiln.fill(255, 240, 170)
             kiln.draw_ellipse(x, y, 2 * COIN_R * 0.45 * (0.2 + 0.8 * spin), COIN_R)
 
     def draw_balls(self) -> None:
         for ball in self.balls:
             for k, (tx, ty) in enumerate(ball.trail[1:]):  # a fading trail
-                kiln.set_color(kiln.Color.from_hsb(ball.hue, 200, 255, 26 - 2 * k))
+                kiln.fill(kiln.Color.from_hsb(ball.hue, 200, 255, 26 - 2 * k))
                 kiln.circle(tx, ty, ball.radius * (1 - k / 14))
-            kiln.set_color(kiln.Color.from_hsb(ball.hue, 200, 255, int(40 + 90 * ball.glow)))
+            kiln.fill(kiln.Color.from_hsb(ball.hue, 200, 255, int(40 + 90 * ball.glow)))
             kiln.circle(ball.x, ball.y, ball.radius * (1.6 + 0.8 * ball.glow))
-            kiln.set_color(kiln.Color.from_hsb(ball.hue, 170, 255))
+            kiln.fill(kiln.Color.from_hsb(ball.hue, 170, 255))
             kiln.circle(ball.x, ball.y, ball.radius)
-            kiln.set_color(255, 255, 255, 160)
+            kiln.fill(255, 255, 255, 160)
             r = ball.radius
             kiln.circle(ball.x - 0.3 * r, ball.y - 0.3 * r, 0.3 * r)
 
@@ -316,17 +316,17 @@ class SfxExample(kiln.App):
         x1, y1, x2, y2, age = self.beam
         fade = 1.0 - age / 0.25
         for width, alpha in ((14, 50), (6, 120), (2, 255)):
-            kiln.set_line_width(width)
-            kiln.set_color(255, 80, 120, int(alpha * fade))
+            kiln.stroke(width=width)
+            kiln.fill(255, 80, 120, int(alpha * fade))
             kiln.line(x1, y1, x2, y2)
 
     def draw_cannon(self) -> None:
         x0, y0 = WIDTH / 2, FLOOR - 18
         angle = math.atan2(min(kiln.mouse.y - y0, -1.0), kiln.mouse.x - x0)
-        kiln.set_line_width(8)
-        kiln.set_color(120, 110, 170)
+        kiln.stroke(width=8)
+        kiln.fill(120, 110, 170)
         kiln.line(x0, y0, x0 + 30 * math.cos(angle), y0 + 30 * math.sin(angle))
-        kiln.set_color(150, 140, 200)
+        kiln.fill(150, 140, 200)
         kiln.circle(x0, y0 + 4, 16)
 
 

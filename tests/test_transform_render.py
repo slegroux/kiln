@@ -35,7 +35,7 @@ def px(img, x, y):
 
 def test_translate():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         kiln.translate(40, 70)
         kiln.circle(10, 0, 5)
 
@@ -46,7 +46,7 @@ def test_translate():
 
 def test_translate_ignores_z():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         kiln.translate(40, 70, 999)
         kiln.circle(0, 0, 5)
 
@@ -55,7 +55,7 @@ def test_translate_ignores_z():
 
 def test_rotate_90_degrees_lands_below_origin():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         kiln.translate(64, 30)
         kiln.rotate(math.radians(90))
         kiln.circle(50, 0, 6)
@@ -67,7 +67,7 @@ def test_rotate_90_degrees_lands_below_origin():
 
 def test_rotate_takes_radians():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         kiln.translate(64, 30)
         kiln.rotate(np.pi / 2)
         kiln.circle(50, 0, 6)
@@ -77,7 +77,7 @@ def test_rotate_takes_radians():
 
 def test_rotate_negative_is_counterclockwise():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         kiln.translate(64, 90)
         kiln.rotate(math.radians(-90))
         kiln.circle(50, 0, 6)
@@ -87,7 +87,7 @@ def test_rotate_negative_is_counterclockwise():
 
 def test_scale_uniform_and_non_uniform():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         with kiln.transform():
             kiln.scale(2)
             kiln.circle(20, 20, 5)  # centre (40, 40), radius 10
@@ -105,7 +105,7 @@ def test_scale_uniform_and_non_uniform():
 
 def test_nested_transforms():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         with kiln.transform():
             kiln.translate(30, 0)
             with kiln.transform():
@@ -229,7 +229,7 @@ def test_transform_restores_through_a_return_and_draws_like_before():
 
     def draw():
         scoped()
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         kiln.circle(100, 20, 5)  # untransformed again
 
     img = render(draw)
@@ -243,39 +243,39 @@ def test_style_called_alone_applies_and_stays():
     class A(kiln.App):
         def draw(self):
             if kiln.clock.frame == 0:
-                kiln.style(color=(255, 0, 0), line_width=3, fill=False)
+                kiln.style(fill=None, stroke=(255, 0, 0), stroke_width=3)
             s = kiln.current_style()
-            seen.append((s.color, s.line_width, s.fill))
+            seen.append((s.fill, s.stroke, s.stroke_width))
 
     render_frames(A(), frames=2, size=(32, 32))
-    assert seen == [((255, 0, 0, 255), 3.0, False)] * 2
+    assert seen == [(None, (255, 0, 0, 255), 3.0)] * 2
 
 
 def test_style_under_with_restores_on_exit_even_on_an_exception():
     seen = []
 
     def draw():
-        kiln.set_color(0, 255, 0)
-        with kiln.style(color=(255, 0, 0), blend_mode=kiln.BlendMode.ADD) as scope:
+        kiln.fill(0, 255, 0)
+        with kiln.style(fill=(255, 0, 0), blend=kiln.BlendMode.ADD) as scope:
             seen.append(kiln.current_style())
-            kiln.set_line_width(7)
+            kiln.stroke(width=7)
         seen.append(kiln.current_style())
-        with pytest.raises(KeyError), kiln.style(fill=False):
+        with pytest.raises(KeyError), kiln.style(fill=None):
             raise KeyError
         seen.append(kiln.current_style())
         assert scope is not None
 
     render(draw)
     inside, after, after_raise = seen
-    assert inside.color == (255, 0, 0, 255) and inside.blend_mode == kiln.BlendMode.ADD
-    assert after.color == (0, 255, 0, 255) and after.line_width == 1.0
-    assert after.blend_mode == kiln.BlendMode.ALPHA
+    assert inside.fill == (255, 0, 0, 255) and inside.blend == kiln.BlendMode.ADD
+    assert after.fill == (0, 255, 0, 255) and after.stroke_width == 1.0
+    assert after.blend == kiln.BlendMode.ALPHA
     assert after_raise == after
 
 
 def test_style_rejects_an_unknown_setting():
     def draw():
-        with pytest.raises(TypeError, match="unknown settings"):
+        with pytest.raises(TypeError, match="unknown setting"):
             kiln.style(colour=(1, 2, 3))
 
     render(draw)
@@ -309,7 +309,7 @@ def test_transform_refuses_reentry_while_active():
 
 def test_style_scope_refuses_a_second_enter_or_exit():
     def draw():
-        scope = kiln.style(color=RED)
+        scope = kiln.style(fill=RED)
         with scope:
             with pytest.raises(RuntimeError, match="already entered"), scope:
                 pass
@@ -332,13 +332,13 @@ def test_a_scope_spanning_methods_uses_exit_stack():
         def draw(self):
             stack = self.stack = contextlib.ExitStack()
             stack.enter_context(kiln.transform())
-            stack.enter_context(kiln.style(color=RED))
+            stack.enter_context(kiln.style(fill=RED))
             kiln.translate(3, 4)
             self.finish()
 
         def finish(self):
             self.stack.close()
-            seen.append((_state.renderer.matrix, kiln.current_style().color))
+            seen.append((_state.renderer.matrix, kiln.current_style().fill))
 
     render_frames(A(), frames=1, size=(32, 32))
     assert seen == [((1.0, 0.0, 0.0, 1.0, 0.0, 0.0), (255, 255, 255, 255))]
@@ -358,27 +358,25 @@ def test_with_style_restores_colour_fill_width_blend():
     seen = []
 
     def draw():
-        kiln.set_color(10, 20, 30, 40)
-        kiln.no_fill()
-        kiln.set_line_width(3)
+        kiln.fill(None)
+        kiln.stroke(10, 20, 30, 40, width=3)
         kiln.enable_blend_mode(kiln.BlendMode.SCREEN)
         with kiln.style():
-            kiln.set_color(RED)
-            kiln.fill()
-            kiln.set_line_width(9)
+            kiln.fill(RED)
+            kiln.stroke(None, width=9)
             kiln.disable_blend_mode()
         s = kiln.current_style()
-        seen.append((s.color, s.fill, s.line_width, s.blend_mode))
+        seen.append((s.fill, s.stroke, s.stroke_width, s.blend))
 
     render(draw)
-    assert seen == [((10, 20, 30, 40), False, 3.0, kiln.BlendMode.SCREEN)]
+    assert seen == [(None, (10, 20, 30, 40), 3.0, kiln.BlendMode.SCREEN)]
 
 
 def test_with_style_restores_colour_in_pixels():
     def draw():
-        kiln.set_color(0, 0, 255)
+        kiln.fill(0, 0, 255)
         with kiln.style():
-            kiln.set_color(*RED)
+            kiln.fill(*RED)
             kiln.circle(30, 64, 10)
         kiln.circle(90, 64, 10)
 
@@ -391,7 +389,7 @@ def test_with_style_breaks_blend_segment():
     """After the with style() block the second circle is alpha-blended, not additive."""
 
     def draw():
-        kiln.set_color(100, 0, 0)
+        kiln.fill(100, 0, 0)
         kiln.circle(40, 64, 20)
         kiln.circle(40, 64, 20)  # alpha over a different red: just 100
         with kiln.style():
@@ -413,7 +411,7 @@ def test_style_copy_copies_every_field():
     sentinels = {f.name: object() for f in fields if f.init}
     style = kiln.Style(**sentinels)
     for f in fields:
-        if not f.init:  # private caches such as _rgba
+        if not f.init:  # private caches such as _fill_rgba
             sentinels[f.name] = object()
             setattr(style, f.name, sentinels[f.name])
     copied = style.copy()
@@ -425,12 +423,12 @@ def test_style_coerces_plain_int_modes():
     seen = []
 
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         st = kiln.current_style()
         st.rect_mode = 1
-        st.blend_mode = 2
+        st.blend = 2
         kiln.style(st)
-        seen.append((kiln.get_rect_mode(), kiln.current_style().blend_mode))
+        seen.append((kiln.get_rect_mode(), kiln.current_style().blend))
         kiln.rect(64, 64, 20, 20)
 
     img = render(draw)
@@ -443,13 +441,13 @@ def test_style_color_is_0_255_like_set_color():
     seen = []
 
     def draw():
-        kiln.set_color(128, 0, 0)
-        seen.append(kiln.current_style().color)
+        kiln.fill(128, 0, 0)
+        seen.append(kiln.current_style().fill)
         kiln.rect(0, 0, 64, 128)
         st = kiln.current_style()
-        st.color = kiln.Color(0, 128, 0)  # a Color works, alpha defaults to 255
+        st.fill = kiln.Color(0, 128, 0)  # a Color works, alpha defaults to 255
         kiln.style(st)
-        seen.append(kiln.current_style().color)
+        seen.append(kiln.current_style().fill)
         kiln.rect(64, 0, 64, 128)
 
     img = render(draw)
@@ -463,29 +461,30 @@ def test_style_clamps_and_coerces_like_the_setters():
 
     def draw():
         st = kiln.current_style()
-        st.line_width = -3
+        st.stroke_width = -3
         st.curve_resolution = 0
-        st.poly_mode = 1
-        st.color = (10, 20, 30)
+        st.winding = 1
+        st.fill = (10, 20, 30)
         kiln.style(st)
         seen.append(kiln.current_style())
-        st.blend_mode = 99
+        st.blend = 99
         with pytest.raises(ValueError):
             kiln.style(st)
 
     render(draw)
     st = seen[0]
-    assert (st.line_width, st.curve_resolution) == (0.0, 1)
-    assert type(st.poly_mode) is kiln.PolyWindingMode and st.poly_mode == 1
-    assert st.color == (10, 20, 30, 255)
+    assert (st.stroke_width, st.curve_resolution) == (0.0, 1)
+    assert type(st.winding) is kiln.PolyWindingMode and st.winding == 1
+    assert st.fill == (10, 20, 30, 255)
 
 
 def test_negative_style_line_width_does_not_fill_an_outline():
     def draw():
-        kiln.set_color(*RED)
-        kiln.no_fill()
+        kiln.fill(*RED)
+        kiln.fill(None)
+        kiln.stroke(*RED)
         st = kiln.current_style()
-        st.line_width = -1  # the record's fill marker, if it got through
+        st.stroke_width = -1  # the record's fill marker, if it got through
         kiln.style(st)
         kiln.rect(32, 32, 64, 64)
 
@@ -494,7 +493,7 @@ def test_negative_style_line_width_does_not_fill_an_outline():
 
 def test_rect_mode_compares_by_value():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         _state.renderer.style.rect_mode = 1  # a plain int, bypassing rect_mode
         kiln.rect(64, 64, 20, 20)
         kiln.draw_rect_rounded(30, 30, 20, 20, 2)
@@ -512,15 +511,14 @@ def test_style_persists_across_frames_like_of():
         def draw(self):
             if kiln.clock.frame == 0:
                 kiln.rect_mode(kiln.RectMode.CENTER)
-                kiln.set_color(1, 2, 3, 4)
-                kiln.no_fill()
-                kiln.set_line_width(7)
+                kiln.fill(None)
+                kiln.stroke(1, 2, 3, 4, width=7)
                 kiln.enable_blend_mode(kiln.BlendMode.SCREEN)
             s = kiln.current_style()
-            seen.append((s.rect_mode, s.color, s.fill, s.line_width, s.blend_mode))
+            seen.append((s.rect_mode, s.fill, s.stroke, s.stroke_width, s.blend))
 
     render_frames(A(), frames=2, size=(32, 32))
-    expected = (kiln.RectMode.CENTER, (1, 2, 3, 4), False, 7.0, kiln.BlendMode.SCREEN)
+    expected = (kiln.RectMode.CENTER, None, (1, 2, 3, 4), 7.0, kiln.BlendMode.SCREEN)
     assert seen == [expected, expected]
 
 
@@ -529,26 +527,26 @@ def test_style_applies_a_copy():
 
     def draw():
         s = kiln.current_style()
-        s.color = (255, 0, 0, 255)
-        assert kiln.current_style().color == (255, 255, 255, 255)
-        s.blend_mode = kiln.BlendMode.ADD
+        s.fill = (255, 0, 0, 255)
+        assert kiln.current_style().fill == (255, 255, 255, 255)
+        s.blend = kiln.BlendMode.ADD
         kiln.style(s)
-        s.color = (0, 0, 0, 255)  # later edits do not leak in
+        s.fill = (0, 0, 0, 255)  # later edits do not leak in
         seen.append(kiln.current_style())
 
     render(draw)
-    assert seen[0].color == (255, 0, 0, 255) and seen[0].blend_mode == kiln.BlendMode.ADD
+    assert seen[0].fill == (255, 0, 0, 255) and seen[0].blend == kiln.BlendMode.ADD
 
 
 def test_style_breaks_blend_segment():
     def draw():
-        kiln.set_color(100, 0, 0)
+        kiln.fill(100, 0, 0)
         s = kiln.current_style()
-        s.blend_mode = kiln.BlendMode.ADD
+        s.blend = kiln.BlendMode.ADD
         kiln.style(s)
         kiln.circle(64, 64, 20)
         kiln.circle(64, 64, 20)
-        kiln.style(kiln.Style(color=(100, 0, 0, 255)))
+        kiln.style(kiln.Style(fill=(100, 0, 0, 255)))
         kiln.circle(64, 64, 8)
 
     img = render(draw)
@@ -560,9 +558,10 @@ def test_stroke_width_is_constant_under_scale():
     """scale(4) with a 2 point outline gives a ~2 px ring, not ~8 px."""
 
     def draw():
-        kiln.set_color(255)
-        kiln.no_fill()
-        kiln.set_line_width(2)
+        kiln.fill(255)
+        kiln.fill(None)
+        kiln.stroke(255)
+        kiln.stroke(width=2)
         kiln.scale(4)
         kiln.circle(16, 16, 8)  # centre (64, 64), radius 32
 
@@ -575,7 +574,7 @@ def test_stroke_width_is_constant_under_scale():
 
 def test_orbit_positions_with_transform():
     def draw():
-        kiln.set_color(*RED)
+        kiln.fill(*RED)
         kiln.translate(64, 64)
         for i in range(4):
             with kiln.transform():
@@ -608,9 +607,10 @@ def _rect_outline(transform, width, pixel_ratio=1.0, bulk=False):
     seen = {}
 
     def draw():
-        kiln.set_color(*RED)
-        kiln.no_fill()
-        kiln.set_line_width(width)
+        kiln.fill(*RED)
+        kiln.fill(None)
+        kiln.stroke(*RED)
+        kiln.stroke(width=width)
         kiln.translate(128, 128)
         transform()
         seen["m"] = kiln.current_matrix()
@@ -669,9 +669,10 @@ def test_ellipse_and_circle_strokes_are_even_under_non_uniform_scale(transform):
     seen = {}
 
     def draw():
-        kiln.set_color(*RED)
-        kiln.no_fill()
-        kiln.set_line_width(4)
+        kiln.fill(*RED)
+        kiln.fill(None)
+        kiln.stroke(*RED)
+        kiln.stroke(width=4)
         kiln.translate(128, 128)
         transform()
         seen["m"] = kiln.current_matrix()
@@ -690,8 +691,8 @@ def test_line_width_is_constant_under_shear():
     seen = {}
 
     def draw():
-        kiln.set_color(*RED)
-        kiln.set_line_width(3)
+        kiln.fill(*RED)
+        kiln.stroke(width=3)
         kiln.translate(128, 128)
         kiln.scale(3, 1)
         kiln.rotate(math.radians(40))

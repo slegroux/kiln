@@ -105,25 +105,28 @@ def _block(n: int, kind: float, stroke: float, color: np.ndarray) -> np.ndarray:
 
 def _stroke() -> float:
     s = _state.renderer.style
-    return STROKE_FILL if s.fill else s.line_width
+    return STROKE_FILL if s._fill_rgba is not None else s.stroke_width
 
 
-def _current() -> tuple:
-    """The colour of a shape given none: its fill, or its outline under ``no_fill``."""
+def _current() -> tuple | None:
+    """The colour of a shape given none: its fill, or its outline under ``fill(None)``.
+
+    None when there is neither: nothing is drawn.
+    """
     s = _state.renderer.style
-    return s._rgba if s.fill else s._stroke_rgba or s._rgba
+    return s._fill_rgba if s._fill_rgba is not None else s._stroke_rgba
 
 
 def _append(block: np.ndarray) -> None:
     """Appends fill or outline records, each filled one followed by its stroke if one is set."""
     r = _state.renderer
     s = r.style
-    if s.fill and s._stroke_rgba is not None:
+    if s._fill_rgba is not None and s._stroke_rgba is not None:
         pairs = np.empty((len(block), 2, FLOATS_PER_INSTANCE), dtype=np.float32)
         pairs[:, 0] = block
         pairs[:, 1] = block
         pairs[:, 1, _COLOR] = s._stroke_rgba
-        pairs[:, 1, _STROKE] = s.line_width
+        pairs[:, 1, _STROKE] = s.stroke_width
         block = pairs.reshape(-1, FLOATS_PER_INSTANCE)
     r.append_records(block)
 
@@ -133,7 +136,7 @@ def circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) ->
 
     The result is identical to calling ``circle`` for each row, in order,
     but is built with numpy and is far faster beyond a few thousand shapes.
-    Fill, stroke colour, line width, blend mode and the current matrix apply
+    Fill, stroke, stroke width, blend mode and the current matrix apply
     as for ``circle``.
 
     With a stroke colour set, each filled shape adds a second record, so the
@@ -145,10 +148,10 @@ def circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) ->
             (n, 1) with one radius per circle.
         color: None for the current colour, one colour (a ``kiln.Color`` or
             tuple of 0-255 channels), or an array of shape (n, 3) or (n, 4)
-            with one colour per circle, 0-255 like ``set_color``. It is the
-            fill colour, or the outline's under ``no_fill`` (in place of the
-            stroke colour, if one is set); a stroke colour outlines filled
-            circles.
+            with one colour per circle, 0-255 like ``fill``. It is the
+            fill colour, or the outline's under ``fill(None)`` (in place of the
+            stroke colour); a stroke colour outlines filled circles. With
+            neither a fill nor a stroke, nothing is drawn.
 
     Raises:
         ValueError: If an argument has the wrong shape or is None.
@@ -156,7 +159,10 @@ def circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) ->
     xy = _points("xy", xy)
     n = len(xy)
     rad = _per_shape("radius", radius, n, allow_pairs=False)
-    col = _colors(color, n, _current())
+    current = _current()
+    if current is None:
+        return
+    col = _colors(color, n, current)
     block = _block(n, KIND_CIRCLE, _stroke(), col)
     block[:, 6:8] = xy
     block[:, 8] = rad[:, 0]
@@ -181,7 +187,7 @@ def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None
             it could also mean one diameter each.
         color: None for the current colour, one colour, or an array of shape
             (n, 3) or (n, 4), 0-255: the fill colour, or the outline's under
-            ``no_fill``, as for ``circles``.
+            ``fill(None)``, as for ``circles``.
 
     Raises:
         ValueError: If an argument has the wrong shape or is None.
@@ -189,7 +195,10 @@ def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None
     xy = _points("xy", xy)
     n = len(xy)
     half = _per_shape("size", size, n, allow_pairs=True) * 0.5
-    col = _colors(color, n, _current())
+    current = _current()
+    if current is None:
+        return
+    col = _colors(color, n, current)
     block = _block(n, KIND_ELLIPSE, _stroke(), col)
     block[:, 6:8] = xy
     block[:, 8:10] = half  # a single column broadcasts to rx and ry
@@ -214,7 +223,7 @@ def rects(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> Non
             it could also mean one side each.
         color: None for the current colour, one colour, or an array of shape
             (n, 3) or (n, 4), 0-255: the fill colour, or the outline's under
-            ``no_fill``, as for ``circles``.
+            ``fill(None)``, as for ``circles``.
 
     Raises:
         ValueError: If an argument has the wrong shape or is None.
@@ -224,7 +233,10 @@ def rects(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> Non
     wh = _per_shape("size", size, n, allow_pairs=True)
     half = wh * 0.5
     r = _state.renderer
-    col = _colors(color, n, _current())
+    current = _current()
+    if current is None:
+        return
+    col = _colors(color, n, current)
     block = _block(n, KIND_RECT, _stroke(), col)
     block[:, 6:8] = xy if r.style.rect_mode == RectMode.CENTER else xy + half
     block[:, 8:10] = half
@@ -235,15 +247,15 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many line segments in one call. Kiln-specific, no oF equivalent.
 
     Identical to calling ``line`` for each pair, in order: always stroked
-    with the line width, with flat ends. To draw an array of segments of shape
+    with the stroke width, with flat ends. To draw an array of segments of shape
     (n, 2, 2), pass ``segments[:, 0]`` and ``segments[:, 1]``.
 
     Args:
         p1: Start points, an array of shape (n, 2).
         p2: End points, an array of shape (n, 2).
-        color: None for the current line colour (the stroke colour if one
-            is set, as for ``line``), one colour, or an array of shape
-            (n, 3) or (n, 4), 0-255.
+        color: None for the current line colour (the stroke colour, else the
+            fill colour, as for ``line``; with neither, nothing is drawn), one
+            colour, or an array of shape (n, 3) or (n, 4), 0-255.
 
     Raises:
         ValueError: If an argument has the wrong shape or is None.
@@ -252,8 +264,11 @@ def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
     n = len(p1)
     p2 = _points("p2", p2, n)
     r = _state.renderer
-    col = _colors(color, n, r.style._stroke_rgba or r.style._rgba)
-    block = _block(n, KIND_LINE, r.style.line_width, col)
+    current = r.style._stroke_rgba or r.style._fill_rgba
+    if current is None:
+        return
+    col = _colors(color, n, current)
+    block = _block(n, KIND_LINE, r.style.stroke_width, col)
     block[:, 6:8] = p1
     block[:, 8:10] = p2
     r.append_records(block)

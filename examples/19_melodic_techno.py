@@ -431,7 +431,7 @@ class MelodicTechno(kiln.App):
         if kiln.clock.frame == 0:
             kiln.background(*BACKGROUND)
         kiln.enable_alpha_blending()
-        kiln.set_color(*BACKGROUND, 70)  # a translucent wipe: what moves leaves a trail
+        kiln.fill(*BACKGROUND, 70)  # a translucent wipe: what moves leaves a trail
         kiln.rect(0, 0, width, height)
 
         track = self.track
@@ -448,15 +448,15 @@ class MelodicTechno(kiln.App):
         self.draw_core(cx, cy, size * 0.12, pulse, section)
         self.draw_timeline(width, height)
         name = track.chord() or "-"
-        kiln.draw_bitmap_string_highlight(
-            f"melodic techno   122 BPM   A minor\n"
-            f"{section:9s}  bar {int(beat // 4) + 1:2d}/{track.bars}  beat {int(beat) % 4 + 1}"
-            f"   pad {name:2s}   arp filter {track.instruments['arp'].cutoff:4.0f} Hz",
-            16,
-            24,
-            kiln.Color(*BACKGROUND),
-            kiln.Color(230, 230, 240),
-        )
+        with kiln.style(fill=kiln.Color(230, 230, 240)):
+            kiln.text(
+                f"melodic techno   122 BPM   A minor\n"
+                f"{section:9s}  bar {int(beat // 4) + 1:2d}/{track.bars}  beat {int(beat) % 4 + 1}"
+                f"   pad {name:2s}   arp filter {track.instruments['arp'].cutoff:4.0f} Hz",
+                16,
+                24,
+                background=kiln.Color(*BACKGROUND),
+            )
 
     def draw_core(self, cx, cy, radius, pulse, section):
         """The kick: a glowing core that thumps on every kick and fades through the beat."""
@@ -466,9 +466,9 @@ class MelodicTechno(kiln.App):
         reach = radius * (0.75 + 0.5 * pulse)
         for i in range(14):
             t = 1.0 - i / 14
-            kiln.set_color(r, g, b, int((6 + 16 * pulse) * (1.2 - t)))
+            kiln.fill(r, g, b, int((6 + 16 * pulse) * (1.2 - t)))
             kiln.circle(cx, cy, reach * t)
-        kiln.set_color(255, 225, 190, int(90 + 165 * pulse))
+        kiln.fill(255, 225, 190, int(90 + 165 * pulse))
         kiln.circle(cx, cy, radius * 0.18 * (1.0 + 0.8 * pulse))
         kiln.enable_alpha_blending()
 
@@ -485,7 +485,7 @@ class MelodicTechno(kiln.App):
             start = np.column_stack([cx + dx * inner, cy + dy * inner])
             end = np.column_stack([cx + dx * lengths, cy + dy * lengths])
             segments.append((start, end, np.column_stack([self.colors, alpha])))
-        kiln.set_line_width(3)
+        kiln.stroke(width=3)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         for start, end, colors in segments:
             kiln.lines(start, end, colors)
@@ -506,36 +506,36 @@ class MelodicTechno(kiln.App):
             r = radius * (0.85 + 0.012 * (note - 57))
             points.append((cx + r * math.cos(angle), cy + r * math.sin(angle), i))
         # Faint guide ring, then the line through the bar's notes, then the notes.
-        kiln.no_fill()
-        kiln.set_line_width(1)
-        kiln.set_color(255, 255, 255, 18)
+        kiln.fill(None)
+        kiln.stroke(width=1)
+        kiln.stroke(255, 255, 255, 18)
         kiln.circle(cx, cy, radius * 0.85)
-        kiln.fill()
+        kiln.stroke(None)
         heard = step % STEPS_PER_BAR
         # Ice blue on dark, blended normally (not added), so the lit note keeps its
         # colour instead of burning white; the filter's opening brightens it.
         glow = int(70 + 150 * opening)
-        kiln.set_line_width(2)
+        kiln.stroke(width=2)
         played = [p for p in points if p is not None and p[2] <= heard]
         for a, b in zip(played, played[1:], strict=False):
-            kiln.set_color(110, 190, 255, int(40 + 110 * opening))
+            kiln.fill(110, 190, 255, int(40 + 110 * opening))
             kiln.line(a[0], a[1], b[0], b[1])
         for p in points:
             if p is None:
                 continue
             x, y, i = p
             if i == heard:
-                kiln.set_color(90, 170, 255, glow // 3)
+                kiln.fill(90, 170, 255, glow // 3)
                 kiln.circle(x, y, 20 + 14 * opening)
-                kiln.set_color(150, 210, 255, glow)
+                kiln.fill(150, 210, 255, glow)
                 kiln.circle(x, y, 10 + 4 * opening)
-                kiln.set_color(235, 245, 255, 230)
+                kiln.fill(235, 245, 255, 230)
                 kiln.circle(x, y, 4)
             elif i < heard:
-                kiln.set_color(110, 190, 255, int(80 + 120 * opening))
+                kiln.fill(110, 190, 255, int(80 + 120 * opening))
                 kiln.circle(x, y, 4.5)
             else:
-                kiln.set_color(255, 255, 255, 40)
+                kiln.fill(255, 255, 255, 40)
                 kiln.circle(x, y, 3)
 
     def draw_timeline(self, width, height):
@@ -544,12 +544,12 @@ class MelodicTechno(kiln.App):
         x0, y, w, h = 40, height - 46, width - 80, 14
         for name, first, bars in track.sections:
             x = x0 + w * first / track.bars
-            kiln.set_color(*SECTION_COLORS[name], 110)
+            kiln.fill(*SECTION_COLORS[name], 110)
             kiln.rect(x + 1, y, w * bars / track.bars - 2, h)
-            kiln.set_color(230, 230, 240)
-            kiln.draw_bitmap_string(name, x + 4, y + h + 14)
+            kiln.fill(230, 230, 240)
+            kiln.text(name, x + 4, y + h + 14)
         head = x0 + w * track.beat / track.beats
-        kiln.set_color(255, 255, 255)
+        kiln.fill(255, 255, 255)
         kiln.rect(head - 1, y - 6, 3, h + 12)
 
 

@@ -1,4 +1,4 @@
-"""Drawing style: colour, fill, line width, blend mode and custom-shape settings."""
+"""Drawing style: fill, stroke, tint, blend mode and custom-shape settings."""
 
 from dataclasses import dataclass, field
 from enum import IntEnum
@@ -80,6 +80,9 @@ class PolyWindingMode(IntEnum):
     ABS_GEQ_TWO = 4
 
 
+_RGBA = tuple[float, float, float, float]
+
+
 @dataclass(slots=True)
 class Style:
     """The current drawing style. Equivalent to ofStyle.
@@ -89,44 +92,46 @@ class Style:
     fields, then pass it to ``style``. ``with style():`` saves and restores
     every field (through ``copy``).
 
+    Shapes are filled in ``fill`` and then outlined in ``stroke``; lines take
+    ``stroke``, else ``fill``; text takes ``fill`` and is never outlined; an
+    ``Image``, ``Texture``, ``Fbo``, ``Mesh``, ``Vbo`` or ``Field`` ``.draw()``
+    takes ``tint``. A colour of None draws nothing.
+
     Attributes:
-        color: Draw colour as four numbers in 0-255 (r, g, b, a), like
-            ``set_color``, not clamped.
-        fill: Fill shapes when True, stroke their outlines when False.
-        line_width: Stroke width in points (>= 0) on screen, whatever the
-            current transform.
-        rect_mode: Whether rectangle coordinates are the corner or the centre.
-        blend_mode: How shapes blend with the target. Change it only through
+        fill: The fill colour as four numbers in 0-255 (r, g, b, a), not
+            clamped, or None for no fill. ``style()`` accepts every form
+            ``fill()`` does.
+        stroke: The outline colour the same way, or None (the default) for
+            no outline.
+        stroke_width: Outline and line width in points (>= 0) on screen,
+            whatever the current transform.
+        tint: The colour that multiplies images, textures, Fbos, meshes,
+            Vbos and fields as they are drawn, 0-255; white by default.
+        blend: How shapes blend with the target. Change it only through
             Renderer2D.set_blend_mode or Renderer2D.restore_style, which keep
             draw segments in order.
-        poly_mode: The winding rule that fills custom shapes.
+        rect_mode: Whether rectangle coordinates are the corner or the centre.
+        winding: The winding rule that fills custom shapes.
         curve_resolution: Points per curve_vertex stretch and per bezier (>= 1).
-        stroke_color: The outline colour as four numbers in 0-255, like
-            ``set_stroke_color``, or None (``no_stroke``, the default). When
-            set, shapes are outlined in it, on top of their fill under
-            ``fill``; when None, outlines are drawn in ``color`` and only
-            under ``no_fill``, as in oF.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.Style
 
-    color: tuple[float, float, float, float] = (255, 255, 255, 255)
-    fill: bool = True
-    line_width: float = 1.0
+    fill: _RGBA | None = (255, 255, 255, 255)
+    stroke: _RGBA | None = None
+    stroke_width: float = 1.0
+    tint: _RGBA = (255, 255, 255, 255)
+    blend: BlendMode = BlendMode.ALPHA
     rect_mode: RectMode = RectMode.CORNER
-    blend_mode: BlendMode = BlendMode.ALPHA
-    poly_mode: PolyWindingMode = PolyWindingMode.ODD
+    winding: PolyWindingMode = PolyWindingMode.ODD
     curve_resolution: int = 20
-    stroke_color: tuple[float, float, float, float] | None = None
-    # ``color`` as four floats in [0, 1], the form the draw records hold, kept
-    # by set_color and style() so the hot path never converts from 0-255.
-    _rgba: tuple[float, float, float, float] = field(
+    # The colours as four floats in [0, 1] (or None), the form the draw records hold, kept by
+    # fill/stroke/tint and style() so the hot path never converts from 0-255.
+    _fill_rgba: _RGBA | None = field(
         default=(1.0, 1.0, 1.0, 1.0), init=False, repr=False, compare=False
     )
-    # ``stroke_color`` the same way, or None, kept by set_stroke_color and style().
-    _stroke_rgba: tuple[float, float, float, float] | None = field(
-        default=None, init=False, repr=False, compare=False
-    )
+    _stroke_rgba: _RGBA | None = field(default=None, init=False, repr=False, compare=False)
+    _tint_rgba: _RGBA = field(default=(1.0, 1.0, 1.0, 1.0), init=False, repr=False, compare=False)
 
     def copy(self) -> "Style":
         """Returns an independent copy with every field. Kiln-specific, no oF equivalent.
@@ -140,15 +145,16 @@ class Style:
             A new Style equal to this one.
         """
         style = Style(
-            self.color,
             self.fill,
-            self.line_width,
+            self.stroke,
+            self.stroke_width,
+            self.tint,
+            self.blend,
             self.rect_mode,
-            self.blend_mode,
-            self.poly_mode,
+            self.winding,
             self.curve_resolution,
-            self.stroke_color,
         )
-        style._rgba = self._rgba
+        style._fill_rgba = self._fill_rgba
         style._stroke_rgba = self._stroke_rgba
+        style._tint_rgba = self._tint_rgba
         return style

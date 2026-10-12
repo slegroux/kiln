@@ -355,7 +355,7 @@ class Remix(kiln.App):
 
         with self.canvas:
             kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, FADE)
+            kiln.fill(0, 0, 0, FADE)
             kiln.rect(0, 0, self.w * SS, self.h * SS)
             kiln.enable_blend_mode(BlendMode.ADD)
             kiln.scale(SS)
@@ -385,7 +385,8 @@ class Remix(kiln.App):
         self.fireside["bellows_at"] = tuple(self.bellows[:2])
         self.fireside["flare"] = tuple(self.flare)
         self.fireside["clock"] = self.frame / 60.0
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         with self.fireside:
             self.canvas.draw(0, 0, self.w, self.h)
         if self.caption:

@@ -89,7 +89,7 @@ class Box(widgets.Popup):
         self.events.append("close")
 
     def draw_shapes(self, fonts):
-        kiln.set_color(*GREEN)
+        kiln.fill(*GREEN)
         kiln.rect(150, 150, 100, 100)
 
 

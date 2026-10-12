@@ -499,7 +499,7 @@ class FieldScene(kiln.App):
 
     def draw(self):
         kiln.background(0)
-        kiln.set_color(255, 120, 40)
+        kiln.tint(255, 120, 40)
         self.field.draw(**self.draw_args)
 
 

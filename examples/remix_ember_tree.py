@@ -216,7 +216,7 @@ class Remix(kiln.App):
     def draw_tree(self):
         """Bark to char: disc chains for the thick wood, a bulk line call per twig generation."""
         kiln.enable_alpha_blending()
-        kiln.fill()
+        kiln.fill(255)  # on: the discs and lines bring their own colours
         for k, (start, end, _) in enumerate(self.levels):
             if width(k) >= 2.5:
                 xy, r, f = self.wood(k)
@@ -225,7 +225,7 @@ class Remix(kiln.App):
             else:
                 f = k / DEPTH
                 g = (1 - f) ** 1.3
-                kiln.set_line_width(max(0.7, width(k)))
+                kiln.stroke(width=max(0.7, width(k)))
                 kiln.lines(start, end, (*(BARK * g + CHAR * (1 - g)), 255))
         # The cracks in the char still glow.
         kiln.enable_blend_mode(BlendMode.ADD)
@@ -240,7 +240,7 @@ class Remix(kiln.App):
             way = unit * np.cos(c["a"])[..., None] + perp * np.sin(c["a"])[..., None]
             half = way * (c["len"] * r)[..., None]
             glow = np.clip(kiln.noise(c["seed"], self.t * 0.5) * 1.8 - 0.7, 0, 1).ravel()
-            kiln.set_line_width(max(0.7, width(k) * 0.045))
+            kiln.stroke(width=max(0.7, width(k) * 0.045))
             kiln.lines(
                 (centre - half).reshape(-1, 2),
                 (centre + half).reshape(-1, 2),
@@ -272,17 +272,17 @@ class Remix(kiln.App):
         kiln.circles(tips, 0.8 + 1.4 * h, with_alpha(ramp(h * 0.95), 255))
 
     def draw(self):
-        kiln.set_color(255)
+        kiln.fill(255)
         self.backdrop.draw(0, 0, W, H)
 
         live = self.temp > 0
         with self.canvas:
             kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, SPARK_FADE)
+            kiln.fill(0, 0, 0, SPARK_FADE)
             kiln.rect(0, 0, W, H)
             if live.any():
                 kiln.enable_blend_mode(BlendMode.ADD)
-                kiln.set_line_width(1.6)
+                kiln.stroke(width=1.6)
                 p, v, temp = self.pos[live], self.vel[live], self.temp[live]
                 kiln.lines(p, p - v * 0.022, with_alpha(ramp(temp), 255 * np.sqrt(temp)))
 
@@ -290,7 +290,8 @@ class Remix(kiln.App):
         self.draw_coals()
         self.draw_embers()
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         self.canvas.draw(0, 0, W, H)
         kiln.enable_alpha_blending()  # the next frame's backdrop must not be added
 

@@ -190,7 +190,7 @@ class Supernova(kiln.App):
     def draw(self):
         if self.trails:
             kiln.enable_alpha_blending()
-            kiln.set_color(4, 4, 10, 60)
+            kiln.fill(4, 4, 10, 60)
             kiln.rect(0, 0, *kiln.window.size)
         else:
             kiln.background(4, 4, 10)
@@ -212,8 +212,8 @@ class Supernova(kiln.App):
         kiln.enable_blend_mode(BlendMode.ADD)
         glyphs = 0
         for i in range(self.columns):
-            kiln.set_color(40, 120 + (i * 37) % 100, 90, 70)
-            kiln.draw_bitmap_string(self.drop_text[i], i * 10, self.drop_y[i])
+            kiln.fill(40, 120 + (i * 37) % 100, 90, 70)
+            kiln.text(self.drop_text[i], i * 10, self.drop_y[i])
             glyphs += int(self.drop_len[i])
         self.counts["rain"] = glyphs
 
@@ -245,7 +245,7 @@ class Supernova(kiln.App):
             [np.full(len(i), 120), 160 + 90 * closeness, np.full(len(i), 255), 90 * closeness]
         )
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_line_width(1)
+        kiln.stroke(width=1)
         kiln.lines(pts[i], pts[j], colors)
         kiln.circles(pts, 1.8, (180, 220, 255, 200))
         self.counts["plexus"] = len(i) + n
@@ -262,7 +262,7 @@ class Supernova(kiln.App):
 
     def tree(self, size, depth, lean):
         self.squares += 1
-        kiln.set_color(TREE_COLORS[depth])
+        kiln.fill(TREE_COLORS[depth])
         kiln.draw_rect_rounded(0, -size, size, size, size * 0.12)
         if depth == 0:
             return
@@ -285,12 +285,12 @@ class Supernova(kiln.App):
         pts = np.column_stack([230 + r * np.cos(th), H - 230 + r * np.sin(th)])
         kiln.enable_blend_mode(BlendMode.ADD)
         kiln.winding(PolyWindingMode.NONZERO)
-        kiln.set_color(255, 90, 140, 110)
+        kiln.fill(255, 90, 140, 110)
         with kiln.shape(close=True):
             kiln.vertices(pts)
-        kiln.no_fill()
-        kiln.set_line_width(1)
-        kiln.set_color(255, 220, 160, 160)
+        kiln.fill(None)
+        kiln.stroke(width=1)
+        kiln.stroke(255, 220, 160, 160)
         kiln.winding(PolyWindingMode.ODD)
         with kiln.shape(close=True):
             kiln.vertices(pts)
@@ -298,44 +298,44 @@ class Supernova(kiln.App):
 
     def draw_hud(self):
         kiln.enable_alpha_blending()
-        kiln.fill()
-        kiln.set_color(8, 8, 16, 215)
+        kiln.stroke(None)
+        kiln.fill(8, 8, 16, 215)
         kiln.draw_rect_rounded(12, 12, 360, 262, 8)
         fps = kiln.clock.fps
         warn = (255, 110, 90) if fps < TARGET_FPS * 0.9 else (140, 255, 170)
-        kiln.set_color(*warn)
-        kiln.draw_bitmap_string(f"{fps:5.1f} fps", 24, 40, 2)
-        kiln.set_color(200, 196, 210)
-        kiln.draw_bitmap_string(f"frame {self.frame_ms[-1]:5.1f} ms", 200, 34)
+        kiln.fill(*warn)
+        kiln.text(f"{fps:5.1f} fps", 24, 40, scale=2)
+        kiln.fill(200, 196, 210)
+        kiln.text(f"frame {self.frame_ms[-1]:5.1f} ms", 200, 34)
         python = sum(self.timings.values()) + self.physics_ms
-        kiln.draw_bitmap_string(f"python {python:5.1f} ms", 200, 48)
-        kiln.draw_bitmap_string(f"physics {self.physics_ms:5.1f} ms", 200, 62)
+        kiln.text(f"python {python:5.1f} ms", 200, 48)
+        kiln.text(f"physics {self.physics_ms:5.1f} ms", 200, 62)
 
         y = 82
         for idx, name in enumerate(LAYERS):
             on = self.enabled[name]
-            kiln.set_color(*((255, 200, 120) if on else (90, 86, 100)))
-            kiln.draw_bitmap_string(
+            kiln.fill(*((255, 200, 120) if on else (90, 86, 100)))
+            kiln.text(
                 f"{idx + 1} {name:8s}{self.counts[name]:>10,}  {self.timings[name]:5.1f} ms", 24, y
             )
             y += 15
         total = sum(self.counts.values())
-        kiln.set_color(200, 196, 210)
-        kiln.draw_bitmap_string(f"  {'total':8s}{total:>10,}  shapes", 24, y + 2)
+        kiln.fill(200, 196, 210)
+        kiln.text(f"  {'total':8s}{total:>10,}  shapes", 24, y + 2)
         auto = f"auto: {self.auto_log}" if self.auto else "a: auto-ramp the galaxy"
-        kiln.draw_bitmap_string(auto, 24, y + 20)
+        kiln.text(auto, 24, y + 20)
 
         # Frame-time graph, with the 60 fps budget as a line.
         gx, gy, gw, gh = 24, 262, 336, 70
         budget = 1000 / TARGET_FPS
-        kiln.set_color(255, 255, 255, 40)
+        kiln.fill(255, 255, 255, 40)
         kiln.line(gx, gy - gh * budget / 50, gx + gw, gy - gh * budget / 50)
         xs = gx + np.arange(len(self.frame_ms)) * gw / (len(self.frame_ms) - 1)
         ys = gy - np.clip(self.frame_ms, 0, 50) / 50 * gh
         pts = np.column_stack([xs, ys])
         over = self.frame_ms[1:] > budget * 1.1
         colors = np.where(over[:, None], (255, 110, 90, 255), (140, 255, 170, 255))
-        kiln.set_line_width(1.5)
+        kiln.stroke(width=1.5)
         kiln.lines(pts[:-1], pts[1:], colors)
 
     # --- input ---------------------------------------------------------------

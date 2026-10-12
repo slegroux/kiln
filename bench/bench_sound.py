@@ -237,7 +237,7 @@ class Load(kiln.App):
     def draw(self):
         self.frame_starts.append(time.perf_counter())
         kiln.background(10, 10, 20)
-        kiln.set_color(255, 160, 60)
+        kiln.fill(255, 160, 60)
         for (x, y), r in zip(self.points, self.radii, strict=True):
             kiln.circle(x, y, r)
 

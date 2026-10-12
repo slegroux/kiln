@@ -46,13 +46,15 @@ def test_circles_match_immediate(fill):
     radius = sizes[:, 0]
 
     def setup():
-        (kiln.fill if fill else kiln.no_fill)()
-        kiln.set_line_width(2)
+        if not fill:  # the colours outline the circles
+            kiln.fill(None)
+            kiln.stroke(255)
+        kiln.stroke(width=2)
 
     def immediate():
         setup()
         for (x, y), r, c in zip(xy, radius, colors, strict=True):
-            kiln.set_color(c)
+            (kiln.fill if fill else kiln.stroke)(c)
             kiln.circle(x, y, r)
 
     def bulk():
@@ -67,7 +69,7 @@ def test_ellipses_match_immediate():
 
     def immediate():
         for (x, y), (w, h), c in zip(xy, sizes, colors, strict=True):
-            kiln.set_color(c)
+            kiln.fill(c)
             kiln.draw_ellipse(x, y, w, h)
 
     same(immediate, lambda: kiln.draw_ellipses(xy, sizes, colors))
@@ -80,12 +82,14 @@ def test_rectangles_match_immediate(mode, fill):
 
     def setup():
         kiln.rect_mode(mode)
-        (kiln.fill if fill else kiln.no_fill)()
+        if not fill:  # the colours outline the rectangles
+            kiln.fill(None)
+            kiln.stroke(255)
 
     def immediate():
         setup()
         for (x, y), (w, h), c in zip(xy, sizes, colors, strict=True):
-            kiln.set_color(c)
+            (kiln.fill if fill else kiln.stroke)(c)
             kiln.rect(x, y, w, h)
         kiln.rect_mode(kiln.RectMode.CORNER)
 
@@ -102,13 +106,13 @@ def test_lines_match_immediate():
     p2 = xy + (sizes - 6) * 6
 
     def immediate():
-        kiln.set_line_width(1.5)
+        kiln.stroke(width=1.5)
         for (x1, y1), (x2, y2), c in zip(xy, p2, colors, strict=True):
-            kiln.set_color(c)
+            kiln.fill(c)
             kiln.line(x1, y1, x2, y2)
 
     def bulk():
-        kiln.set_line_width(1.5)
+        kiln.stroke(width=1.5)
         kiln.lines(xy, p2, colors)
 
     same(immediate, bulk)
@@ -118,7 +122,7 @@ def test_rgb_colors_are_opaque_and_single_color_broadcasts():
     xy = np.array([[50.0, 50.0], [120.0, 50.0]])
 
     def immediate():
-        kiln.set_color(200, 100, 50)
+        kiln.fill(200, 100, 50)
         kiln.circle(50, 50, 10)
         kiln.circle(120, 50, 10)
 
@@ -128,11 +132,11 @@ def test_rgb_colors_are_opaque_and_single_color_broadcasts():
 
 def test_default_color_is_current_style_color():
     def immediate():
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.circle(50, 50, 10)
 
     def bulk():
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.circles(np.array([[50.0, 50.0]]), 10)
 
     same(immediate, bulk)
@@ -172,18 +176,18 @@ def test_transform_applies():
 
 def test_interleaving_preserves_order():
     def immediate():
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.circle(80, 80, 40)
-        kiln.set_color(0, 255, 0)
+        kiln.fill(0, 255, 0)
         kiln.circle(100, 80, 40)
-        kiln.set_color(0, 0, 255)
+        kiln.fill(0, 0, 255)
         kiln.circle(120, 80, 40)
 
     def bulk():
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         kiln.circle(80, 80, 40)
         kiln.circles(np.array([[100.0, 80.0]]), 40, (0, 255, 0))
-        kiln.set_color(0, 0, 255)
+        kiln.fill(0, 0, 255)
         kiln.circle(120, 80, 40)
 
     same(immediate, bulk)
@@ -194,7 +198,7 @@ def test_interleaving_preserves_order():
 def test_blend_mode_is_respected():
     def immediate():
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        kiln.set_color(100, 0, 0)
+        kiln.fill(100, 0, 0)
         kiln.circle(80, 80, 30)
         kiln.circle(100, 80, 30)
         kiln.enable_alpha_blending()

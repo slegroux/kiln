@@ -13,7 +13,7 @@ picks it (``infer``), and which protocol the Parameter speaks:
 - ``BOOL`` (bool): ``bool()``, ``int()`` and ``float()``; no arithmetic.
 - ``STR`` (str): ``str()`` and ``format()`` only.
 - ``TUPLE`` (color, xy, range): ``len()``, indexing and iteration, so
-  ``x, y = param`` and ``kiln.set_color(param)`` work; no arithmetic.
+  ``x, y = param`` and ``kiln.fill(param)`` work; no arithmetic.
 
 Every kind also gets ``==`` and ``!=`` against its value, ``bool()``, ``str()``,
 ``format()`` (so ``f"{param:.2f}"`` works) and ``__array__`` (so numpy reads

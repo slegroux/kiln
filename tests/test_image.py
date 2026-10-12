@@ -359,11 +359,11 @@ def test_the_current_colour_tints_the_image(tmp_path):
         app.image = kiln.Image(path)
 
     def draw(app):
-        kiln.set_color(128)
+        kiln.tint(128)
         app.image.draw(0, 0)
-        kiln.set_color(255, 0, 0)
+        kiln.tint(255, 0, 0)
         app.image.draw(10, 0)
-        kiln.set_color(255)
+        kiln.tint(255)
         app.image.draw(20, 0)
 
     pixels, _ = render(draw, setup)
@@ -383,7 +383,7 @@ def test_alpha_pngs_blend_over_what_is_drawn(tmp_path):
     def draw(app):
         kiln.background(0, 0, 255)
         app.image.draw(0, 0)
-        kiln.set_color(255, 128)  # the tint's alpha multiplies the image's
+        kiln.tint(255, 128)  # the tint's alpha multiplies the image's
         app.image.draw(10, 0)
 
     pixels, _ = render(draw, setup)
@@ -616,18 +616,18 @@ def test_many_sprites_beyond_one_records_row_still_draw_in_one_call(tmp_path):
 
 def test_images_circles_and_meshes_keep_their_draw_order():
     def draw(app):
-        kiln.set_color(255)
+        kiln.tint(255)
         app.red.draw(10, 10, 20, 20)  # 10..30
-        kiln.set_color(0, 255, 0)
+        kiln.fill(0, 255, 0)
         kiln.circle(20, 20, 4)  # over the image
-        kiln.set_color(255)
+        kiln.tint(255)
         app.blue.draw(18, 18, 4, 4)  # over the circle
-        kiln.set_color(255, 255, 0)
+        kiln.fill(255, 255, 0)
         with kiln.shape(close=True):  # a mesh over all of them
             kiln.vertex(24, 10)
             kiln.vertex(30, 10)
             kiln.vertex(30, 16)
-        kiln.set_color(255)
+        kiln.tint(255)
         app.red.draw(27, 11, 2, 2)  # over the mesh
         app.batches = [s[0] for s in _state.renderer.segments]
 

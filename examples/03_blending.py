@@ -38,21 +38,21 @@ class BlendingExample(kiln.App):
             (self.event_string, 100, 200),
             ("Press 1 - 5 to switch blend modes", 100, 100),
         ]:
-            kiln.set_hex_color(0xFFFFFF)
-            kiln.draw_bitmap_string(text, x - 2, y - 2, 3)
-            kiln.set_color(255, 122, 220)
-            kiln.draw_bitmap_string(text, x, y, 3)
+            kiln.fill("#ffffff")
+            kiln.text(text, x - 2, y - 2, scale=3)
+            kiln.fill(255, 122, 220)
+            kiln.text(text, x, y, scale=3)
 
-        kiln.set_color(255, 255, 255, 255)
+        kiln.fill(255, 255, 255, 255)
         kiln.enable_blend_mode(self.blend_mode)
         self.draw_rainbow(kiln.mouse.x, kiln.mouse.y)
         kiln.disable_blend_mode()
 
     def draw_rainbow(self, x, y):
         """Seven stripes of a 256 x 256 rainbow, standing in for rainbow.tiff."""
-        kiln.fill()
+        kiln.stroke(None)
         for i in range(7):
-            kiln.set_color(kiln.Color.from_hsb(i * 36, 220, 255))
+            kiln.fill(kiln.Color.from_hsb(i * 36, 220, 255))
             kiln.rect(x, y + i * 36, 256, 36)
 
     def key_pressed(self, key):

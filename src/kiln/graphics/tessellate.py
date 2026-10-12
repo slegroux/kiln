@@ -782,7 +782,7 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
 
 
 def outline(paths: list[tuple[np.ndarray, bool]], mode: int) -> list[tuple[np.ndarray, bool]]:
-    """The paths that a ``no_fill()`` shape outlines under a winding rule other than ODD.
+    """The paths that a shape's stroke outlines under a winding rule other than ODD.
 
     As oF's ofPath::getOutline does, the outline follows the boundary of the
     area ``fill`` would fill, so ``NONZERO`` outlines the union of overlapping

@@ -156,11 +156,11 @@ class ShaderExample(kiln.App):
             with self.shader:
                 self.grid.draw()
         else:
-            kiln.set_color(255)
+            kiln.tint(255)
             with self.jar:
                 self.grid.draw()
-        kiln.set_color(28, 30, 52)
-        kiln.draw_bitmap_string("'s' toggles shader\nmove the mouse to push the lines", 20, 24)
+        kiln.fill(28, 30, 52)
+        kiln.text("'s' toggles shader\nmove the mouse to push the lines", 20, 24)
 
     def key_pressed(self, key):
         if key == ord("s"):

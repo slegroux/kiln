@@ -77,17 +77,17 @@ class FboTrailsExample(kiln.App):
             kiln.clear(0, 0, 0, 255)  # no trails at all
 
         # 1 - Fade: a see-through black rectangle the size of the Fbo.
-        kiln.fill()
-        kiln.set_color(0, 0, 0, self.fade)
+        kiln.stroke(None)
+        kiln.fill(0, 0, 0, self.fade)
         kiln.rect(0, 0, SIDE, SIDE)
 
         # 2 - Draw: a cube turning about an axis, in a colour that drifts with time.
-        kiln.set_color(kiln.Color.from_hsb((t * 40) % 255, 150, 255))
+        kiln.fill(kiln.Color.from_hsb((t * 40) % 255, 150, 255))
         p = CUBE @ rotation((1, 0, 0.5), math.radians(t * 30)).T
         scale = 500 / (500 + p[:, 2])  # a little perspective
         xy = p[:, :2] * scale[:, None] + SIDE / 2
         a, b = np.array(EDGES).T
-        kiln.set_line_width(2)
+        kiln.stroke(width=2)
         kiln.lines(xy[a], xy[b])
 
         # A circle at the mouse; the left Fbo is at x = GAP, the right one beside it.
@@ -98,14 +98,13 @@ class FboTrailsExample(kiln.App):
 
     def draw(self):
         kiln.background(0)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         for i, fbo in enumerate(self.fbos):
             fbo.draw(GAP + i * (SIDE + GAP), TOP)
-        kiln.draw_bitmap_string("8-bit Fbo: dim trails stay", GAP + 4, TOP - 14)
-        kiln.draw_bitmap_string(
-            "float Fbo (RGBA32F): trails fade away", SIDE + 2 * GAP + 4, TOP - 14
-        )
-        kiln.draw_bitmap_string(
+        kiln.text("8-bit Fbo: dim trails stay", GAP + 4, TOP - 14)
+        kiln.text("float Fbo (RGBA32F): trails fade away", SIDE + 2 * GAP + 4, TOP - 14)
+        kiln.text(
             f"Current fade amount = {self.fade}\n"
             "Hold '1' for a fade of 1, '2' for 5, '3' for 15\n"
             "Hold 'c' to clear the Fbos every frame\n"

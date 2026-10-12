@@ -35,7 +35,7 @@ class Picker(kiln.App):
 
     def draw(self):
         kiln.background(*BG)
-        kiln.set_color(self.color)
+        kiln.fill(self.color)
         kiln.rect(300, 100, 60, 60)
 
 

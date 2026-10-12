@@ -943,7 +943,7 @@ class Shader:
         | mat4 modelViewMatrix             | the current transform (2D, as a mat4)       |
         | mat4 projectionMatrix            | drawing units to clip space, y down; z -> 0 |
         | mat4 textureMatrix               | the identity                                |
-        | vec4 globalColor                 | the current colour (set_color), 0-1         |
+        | vec4 globalColor                 | the tint (``tint``), 0-1                    |
         | vec2 resolution                  | the target's size in pixels (gl_FragCoord's) |
         | float pixelRatio                 | pixels per drawing unit (1 in an Fbo)       |
         | float time                       | seconds since the app started               |

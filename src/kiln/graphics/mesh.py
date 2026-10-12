@@ -102,17 +102,17 @@ class Mesh:
     Triangle modes are filled, with colours interpolated across each triangle
     and uv sampling the texture bound with ``with texture:``. Triangles are
     not anti-aliased (oF relies on MSAA). ``LINES``, ``LINE_STRIP`` and
-    ``LINE_LOOP`` are stroked ``set_line_width`` points wide
+    ``LINE_LOOP`` are stroked ``stroke(width=)`` points wide
     whatever the transform, and ``POINTS`` are anti-aliased dots as wide as
     the line width. ``draw_wireframe`` strokes the triangle edges. Wireframes
-    and line modes use the ``set_color`` colour, not the stroke colour.
+    and line modes use the ``tint`` colour, not the stroke colour.
     Vertices are in the current transform's local coordinates, applied when
     ``draw`` is called. z is stored but ignored in 2D. A mesh is cheap to
     redraw every frame (10,000 triangles take about a millisecond).
 
-    Colours are 0-255 like ``set_color``, and are multiplied by the current
-    colour when drawn, so ``set_color(255, 128)`` fades a mesh. A mesh with no
-    colours is drawn in the current colour. Texture coordinates are
+    Colours are 0-255 like ``fill``, and are multiplied by the ``tint`` when
+    drawn, so ``tint(255, 128)`` fades a mesh. A mesh with no colours is drawn
+    in the tint. Texture coordinates are
     normalised: (0, 0) is the texture's top-left corner and (1, 1) its
     bottom-right. A line or point mode with colours uses each segment's first
     vertex colour; strips and loops with colours have no mitred joins.
@@ -561,8 +561,8 @@ class Mesh:
     def draw_wireframe(self) -> None:
         """Strokes the edges of the mesh's triangles. Equivalent to ofMesh::drawWireframe.
 
-        Each edge is drawn once, ``set_line_width`` points wide whatever the
-        transform, in the ``set_color`` colour (not the stroke colour). Line
+        Each edge is drawn once, ``stroke(width=)`` points wide whatever the
+        transform, in the ``tint`` colour (not the stroke colour). Line
         and point modes draw as ``draw`` does.
 
         Raises:
@@ -602,7 +602,7 @@ class Mesh:
         if shader is not None and shader._raw:
             self._draw_raw(seq, wireframe)
             return
-        colors = self._tinted_colors(n, r.style._rgba)
+        colors = self._tinted_colors(n, r.style._tint_rgba)
         if mode in (
             PrimitiveMode.TRIANGLES,
             PrimitiveMode.TRIANGLE_STRIP,
@@ -675,7 +675,7 @@ class Mesh:
         block[:, 7] = 0.0 if slot is None else slot.premultiplied + 2.0 * slot.bottom_up
         packed = block.view(np.uint32)
         if colors is None:
-            packed[:, 4] = _pack(np.array(r.style._rgba, np.float32)[None])[0]
+            packed[:, 4] = _pack(np.array(r.style._tint_rgba, np.float32)[None])[0]
         else:
             packed[:, 4] = _pack(colors)[tris]
         if r.open_batch != TMESH or r.open_texture is not tex:
@@ -687,16 +687,20 @@ class Mesh:
         if len(edges) == 0:
             return
         xy = self.get_vertices()
-        col = np.array(r.style._rgba, np.float32)[None] if colors is None else colors[edges[:, 0]]
-        block = _block(len(edges), KIND_LINE, r.style.line_width, col)
+        col = (
+            np.array(r.style._tint_rgba, np.float32)[None]
+            if colors is None
+            else colors[edges[:, 0]]
+        )
+        block = _block(len(edges), KIND_LINE, r.style.stroke_width, col)
         block[:, 6:8] = xy[edges[:, 0], :2]
         block[:, 8:10] = xy[edges[:, 1], :2]
         r.append_records(block)
 
     def _draw_points(self, r, seq: np.ndarray, colors) -> None:
         xy = self.get_vertices()[seq, :2]
-        col = np.array(r.style._rgba, np.float32)[None] if colors is None else colors[seq]
-        radius = 0.5 * r.style.line_width
+        col = np.array(r.style._tint_rgba, np.float32)[None] if colors is None else colors[seq]
+        radius = 0.5 * r.style.stroke_width
         block = _block(len(seq), KIND_CIRCLE, STROKE_FILL, col)
         # Dots keep their size under any transform: only the centres are transformed.
         m00, m01, m10, m11, tx, ty = r.matrix
@@ -721,7 +725,7 @@ class Mesh:
         world[:, 0] = xy[:, 0] * m00 + xy[:, 1] * m01 + tx
         world[:, 1] = xy[:, 0] * m10 + xy[:, 1] * m11 + ty
         world = world[np.isfinite(world).all(axis=1)]
-        block = tessellate.stroke([(world, loop)], s.line_width, r.fringe(), s._rgba)
+        block = tessellate.stroke([(world, loop)], s.stroke_width, r.fringe(), s._tint_rgba)
         if block is not None:
             if r.open_batch != MESH:
                 r.open_segment(MESH)

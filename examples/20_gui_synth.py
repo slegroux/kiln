@@ -159,20 +159,20 @@ class GuiSynthExample(kiln.App):
         self.draw_bars()
         self.draw_scope()
         self.draw_keys()
-        kiln.draw_bitmap_string_highlight(
-            "click or drag the keys, or play  a w s e d f t g y h u j k",
-            SCOPE_X,
-            16,
-            kiln.Color.WHITE,
-            kiln.Color(*BACKGROUND),
-        )
+        with kiln.style(fill=kiln.Color(*BACKGROUND)):
+            kiln.text(
+                "click or drag the keys, or play  a w s e d f t g y h u j k",
+                SCOPE_X,
+                16,
+                background=kiln.Color.WHITE,
+            )
 
     def draw_glow(self):
         """A soft ember glow behind the sound that swells with the level."""
         loud = min(self.level * 10.0, 1.0)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         for scale, alpha in ((1.0, 14), (0.7, 22), (0.4, 34)):
-            kiln.set_color(EMBER[0], EMBER[1], EMBER[2], alpha)
+            kiln.fill(EMBER[0], EMBER[1], EMBER[2], alpha)
             kiln.circle(SCOPE_X + (WIDTH - SCOPE_X) / 2, 300, (120 + 200 * loud) * scale)
         kiln.enable_alpha_blending()
 
@@ -200,7 +200,7 @@ class GuiSynthExample(kiln.App):
         xs = np.linspace(left, right, N_WAVE)
         ys = 150.0 - 70.0 * np.clip(self.wave * 3.0, -1.0, 1.0)
         points = np.column_stack([xs, ys])
-        kiln.set_line_width(2.5)
+        kiln.stroke(width=2.5)
         kiln.enable_blend_mode(kiln.BlendMode.ADD)
         kiln.lines(points[:-1], points[1:], (120, 230, 255, 230))
         kiln.enable_alpha_blending()
@@ -212,9 +212,9 @@ class GuiSynthExample(kiln.App):
             black = note % 12 in BLACK
             down = note in self.held
             if down:
-                kiln.set_color(*EMBER)
+                kiln.fill(*EMBER)
             else:
-                kiln.set_color(*((22, 22, 30) if black else (232, 230, 238)))
+                kiln.fill(*((22, 22, 30) if black else (232, 230, 238)))
             kiln.draw_rect_rounded(x + 1, y, w - 2, h, 4)
 
 

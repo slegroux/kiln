@@ -130,19 +130,22 @@ def test_window_properties_read_and_write_while_running():
 
 
 @pytest.mark.gpu
-def test_window_background_takes_gray_alpha_and_refuses_strings():
+def test_window_background_takes_gray_alpha_and_colour_strings():
     from kiln.testing import render_frames
 
     seen = {}
 
     class Spy(kiln.App):
         def setup(self):
-            for value in (128, (128, 100), (10, 20, 30), (10, 20, 30, 40), kiln.Color(1, 2, 3)):
+            values = (128, (128, 100), (10, 20, 30), (10, 20, 30, 40), kiln.Color(1, 2, 3))
+            for value in (*values, "red", "#0a141e80"):
                 kiln.window.background = value
                 seen[repr(value)] = tuple(round(c) for c in kiln.window.background)
-            for bad in ("red", (1, 2, 3, 4, 5), ()):
+            for bad in ((1, 2, 3, 4, 5), ()):
                 with pytest.raises(TypeError, match="takes a gray, \\(gray, alpha\\)"):
                     kiln.window.background = bad
+            with pytest.raises(ValueError, match="unknown colour"):
+                kiln.window.background = "reddish"
             seen["title"] = kiln.window.title  # the title it opened with, cached
 
     render_frames(Spy(), frames=1, size=(32, 32))
@@ -152,6 +155,8 @@ def test_window_background_takes_gray_alpha_and_refuses_strings():
         "(10, 20, 30)": (10, 20, 30, 255),
         "(10, 20, 30, 40)": (10, 20, 30, 40),
         repr(kiln.Color(1, 2, 3)): (1, 2, 3, 255),
+        "'red'": (255, 0, 0, 255),
+        "'#0a141e80'": (10, 20, 30, 128),
         "title": "kiln-test",
     }
 

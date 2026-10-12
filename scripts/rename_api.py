@@ -218,6 +218,10 @@ NAMES = {
     "Vbo.update_attribute_data": "Vbo.write_attribute",
     # testing
     "Scroll": "MouseScroll",
+    # colour (slice 2b-4): the pure twins take the plain names
+    "Color.get_lerped": "Color.lerp",
+    "Color.get_inverted": "Color.invert",
+    "Color.get_clamped": "Color.clamp",
 }
 MEMBERS = {"Key.ESC": "Key.ESCAPE", "Key.DEL": "Key.DELETE"}
 PROPERTIES = {
@@ -232,6 +236,11 @@ PROPERTIES = {
     "Vbo.get_num_vertices": "Vbo.vertex_count",
     "Vbo.get_num_indices": "Vbo.index_count",
     "Vbo.get_num_instances": "Vbo.instance_count",
+    # colour (slice 2b-4)
+    "Color.get_hex": "Color.hex",
+    "Color.get_hue": "Color.hue",
+    "Color.get_saturation": "Color.saturation",
+    "Color.get_brightness": "Color.brightness",
 }
 # Old names another class or plain code uses too (a material's ``diffuse``): renamed on
 # receivers with an identifier that matches the hint, in calls to the class, and in the class.
@@ -382,6 +391,109 @@ SCOPE_CLASSES = {"begin": ("Fbo", "Shader"), "bind": ("Texture", "Image")}
 LOOP_JUMPS = (cst.Continue, cst.Break)
 NOT_INTO = (cst.FunctionDef, cst.ClassDef, cst.Lambda)
 
+# --- slice 2b-4: the colour model --------------------------------------------------------------
+# One current colour became separate fill, stroke and tint colours. The rewrite is not
+# mechanical: which new setter an old ``set_color(c)`` becomes depends on the drawing state at
+# that point, so each function body is walked in statement order with the state the old calls
+# set (fill on or off, an explicit stroke colour, the last colour set). Branches are walked
+# with a copy each, and where they disagree the state is unknown from there on.
+
+COLOUR_FUNCS = {
+    "set_color",
+    "set_hex_color",
+    "fill",
+    "no_fill",
+    "set_stroke_color",
+    "no_stroke",
+    "set_line_width",
+    "draw_bitmap_string",
+    "draw_bitmap_string_highlight",
+}
+COLOUR_GONE = COLOUR_FUNCS - {"fill"}
+COLOUR_NEW = ("fill", "stroke", "tint", "text", "style")
+# the colour rows: spec key -> what the docs map reads it as, until item 4
+COLOUR_ROWS = {
+    "set_color": "fill",
+    "set_hex_color": "fill",
+    "fill": "fill",
+    "no_fill": "fill",
+    "set_stroke_color": "stroke",
+    "no_stroke": "stroke",
+    "set_line_width": "stroke",
+    "draw_bitmap_string": "text",
+    "draw_bitmap_string_highlight": "text",
+    "TrueTypeFont.draw_string": "text",
+}
+# (``get_hex`` and the other getters are in PROPERTIES, ``get_lerped`` and the others in NAMES)
+# Color's setters: a statement ``c.set_hue(h)`` -> ``c.hue = h``
+COLOR_SETTERS = {
+    "Color.set_hue": "hue",
+    "Color.set_saturation": "saturation",
+    "Color.set_brightness": "brightness",
+}
+# done by hand: ``set_hsb`` (a new colour, not an edit), ``limit()`` (255) and the in-place
+# ``lerp``/``invert``/``clamp`` that now return a new Color (``--check`` flags bare statements)
+COLOR_HAND = {"Color.set_hsb", "Color.limit", "Color.lerp", "Color.invert", "Color.clamp"}
+# Style fields: ``style(line_width=2)`` keywords and the attributes of a style
+STYLE_FIELDS = {
+    "Style.color": "fill",
+    "Style.stroke_color": "stroke",
+    "Style.line_width": "stroke_width",
+    "Style.blend_mode": "blend",
+    "Style.poly_mode": "winding",
+}
+STYLE_KEYWORDS = {k.split(".")[1]: v for k, v in STYLE_FIELDS.items()}
+# what draws: shapes and text take fill and stroke, objects' ``.draw()`` takes tint
+SHAPE_CALLS = {
+    "circle",
+    "circles",
+    "ellipse",
+    "draw_ellipse",
+    "draw_ellipses",
+    "rect",
+    "rects",
+    "draw_rect_rounded",
+    "draw_rect_rounded_corners",
+    "line",
+    "lines",
+    "triangle",
+    "bezier",
+    "curve",
+    "shape",
+    "vertex",
+    "vertices",
+}
+TEXT_CALLS = {"draw_bitmap_string", "draw_bitmap_string_highlight", "text", "draw_string"}
+# Kiln calls that draw nothing (a helper call statement that is not one of these may draw)
+# a receiver whose ``.draw()`` draws an image-like object, which takes tint
+OBJECT_HINT = re.compile(
+    r"(?:^|_)(?:img|image|tex|texture|fbo|mesh|vbo|field|food|trail|canvas|sprite|photo|jar"
+    r"|layer|picture|grid|heat|scent|smell)s?\d*$",
+    re.IGNORECASE,
+)
+# Kiln classes whose ``.draw()`` takes tint: ``kiln.Mesh(...).draw()``
+OBJECT_CLASSES = {"Image", "Texture", "Fbo", "Mesh", "Vbo", "Field"}
+QUIET_PREFIXES = ("upload", "write", "set_", "add_", "update")
+# old method calls on any receiver (unique names): ``font.draw_string``, ``c.set_hue(h)``
+COLOUR_METHODS = {"draw_string", "set_hue", "set_saturation", "set_brightness", "set_hsb"}
+QUIET_CALLS = {
+    "translate",
+    "rotate",
+    "scale",
+    "reset_matrix",
+    "apply_matrix",
+    "rect_mode",
+    "winding",
+    "curve_resolution",
+    "enable_alpha_blending",
+    "disable_alpha_blending",
+    "enable_blend_mode",
+    "disable_blend_mode",
+    "append",
+    "extend",
+}
+
+
 # --- the rows deferred to later slices -----------------------------------------------------
 
 LIVE = "2b-2 live objects (window, mouse, keys, clock, master/mic)"
@@ -438,6 +550,14 @@ def rules() -> list[Rule]:
         out.append(Rule(key, "hand", key, ""))
     for key, new in SCOPE_ROWS.items():
         out.append(Rule(key, "scope", key.split(".")[-1], new))
+    for key, new in COLOUR_ROWS.items():
+        out.append(Rule(key, "colour", key.split(".")[-1], new))
+    for key, new in COLOR_SETTERS.items():
+        out.append(Rule(key, "colour", key.split(".")[-1], f"Color.{new}"))
+    for key in COLOR_HAND:
+        out.append(Rule(key, "hand", key.split(".")[-1], ""))
+    for key, new in STYLE_FIELDS.items():
+        out.append(Rule(key, "colour", key.split(".")[-1], f"Style.{new}"))
     return out
 
 
@@ -1936,6 +2056,706 @@ def fold_scopes(code: str) -> tuple[str, list[str], list[str]]:
     return code, unfolded.found, unfolded.notes
 
 
+def _stable(node: cst.BaseExpression) -> bool:
+    """A value that reads the same twice in a row: a name, an attribute chain, a literal."""
+    if isinstance(node, (cst.Name, cst.BaseNumber, cst.SimpleString)):
+        return True
+    if isinstance(node, cst.Attribute):
+        return _stable(node.value)
+    if isinstance(node, cst.UnaryOperation):
+        return _stable(node.expression)
+    if isinstance(node, (cst.Tuple, cst.List)):
+        return all(isinstance(el, cst.Element) and _stable(el.value) for el in node.elements)
+    if isinstance(node, cst.Subscript):
+        return _stable(node.value) and all(
+            isinstance(s.slice, cst.Index) and _stable(s.slice.value) for s in node.slice
+        )
+    return False
+
+
+def _hex_string(node: cst.BaseExpression) -> cst.SimpleString | None:
+    """``0xCCCCCC`` -> ``"#cccccc"``; None when not an integer literal."""
+    if isinstance(node, cst.Integer):
+        v = int(node.value.replace("_", ""), 0)
+        if 0 <= v <= 0xFFFFFF:
+            return cst.SimpleString(f'"#{v:06x}"')
+    return None
+
+
+@dataclass
+class Ink:
+    """The drawing state the old calls set, as far as one function body tells."""
+
+    fill: bool | None = None  # True: on; False: ``no_fill``; None: not known (assumed on)
+    stroke: bool = False  # an explicit ``set_stroke_color`` in effect
+    last: list[cst.Arg] | None = None  # the arguments of the last colour set, when stable
+    outline: bool = False  # the stroke holds the old one colour (``stroke(c)`` under no_fill)
+
+    def copy(self) -> Ink:
+        return Ink(self.fill, self.stroke, self.last, self.outline)
+
+    def merge(self, other: Ink) -> Ink:
+        same = lambda a, b: a if a == b else None  # noqa: E731
+        last = self.last if self.last is other.last else None
+        return Ink(
+            same(self.fill, other.fill),
+            self.stroke or other.stroke,
+            last,
+            self.outline or other.outline,
+        )
+
+
+def _flatten(body, out: list) -> None:
+    """Every statement in ``body`` in source order, nested blocks included (not defs)."""
+    for stmt in body:
+        out.append(stmt)
+        if isinstance(stmt, (cst.FunctionDef, cst.ClassDef)):
+            continue
+        for block, _ in _blocks(stmt):
+            _flatten(block.body, out)
+
+
+class Colours:
+    """Rewrites the colour calls of one module; see the module docstring."""
+
+    def __init__(self, binds: Bindings, keep: set[int], positions):
+        self.binds = binds
+        self.keep = keep
+        self.positions = positions
+        self.errors: list[str] = []
+        self.notes: list[str] = []
+        self.bare_used: set[str] = set()  # new names emitted as bare names (imports follow)
+        self.order: list = []
+        self.index: dict[int, int] = {}
+        self.locals: set[str] = set()
+        self.globals: set[str] = set()
+        self.explicit_strokes = False
+        self.current = 0
+        self.kinds_of = Receivers(binds)
+
+    # resolution
+    def colour_call(self, call: cst.Call) -> tuple[str, str | None] | None:
+        """(old name, receiver source or None for a bare name) for a Kiln colour call."""
+        func = call.func
+        if isinstance(func, cst.Name) and func.value in COLOUR_FUNCS:
+            looked = self.binds.lookup(func.value)
+            if looked in (f"kiln.{func.value}", f"kiln.graphics.{func.value}") or (
+                not looked and self.binds.star
+            ):
+                return func.value, None
+        if isinstance(func, cst.Attribute) and func.attr.value in COLOUR_FUNCS:
+            if self.binds.lookup(_dotted(func.value)) in ("kiln", "kiln.graphics"):
+                return func.attr.value, _source(func.value)
+        return None
+
+    def line(self, node) -> int:
+        pos = self.positions.get(node)
+        return pos.start.line if pos else 0
+
+    def make(self, receiver: str | None, name: str, args: list[cst.Arg]) -> cst.Call:
+        if receiver is None:
+            if name in self.locals or name in self.globals:
+                self.errors.append(
+                    f"{self.current}: the new {name}() would call a local "
+                    f"named {name}: rename the local by hand"
+                )
+            self.bare_used.add(name)
+            func = cst.Name(name)
+        else:
+            func = cst.parse_expression(f"{receiver}.{name}")
+        args = [a.with_changes(comma=cst.MaybeSentinel.DEFAULT) for a in args]
+        return cst.Call(func, args)
+
+    def kinds(self, stmt) -> set[str]:
+        """What the statements after ``stmt`` draw before the next colour is set.
+
+        ``"object"`` is in it only when the first draw is an object's ``.draw()``.
+        """
+        found: set[str] = set()
+        start = self.index.get(id(stmt))
+        if start is None:
+            return {"unknown"}
+        first = None
+        for later in self.order[start + 1 :]:
+            call = _statement_call(later)
+            if call is not None:
+                hit = self.colour_call(call)
+                if hit and hit[0] in ("set_color", "set_hex_color"):
+                    break
+            drawn = self.draws(later)
+            if drawn and first is None:
+                first = drawn
+            found |= drawn
+        if first is None or "object" not in first:
+            found.discard("object")
+        return found
+
+    def draws(self, stmt) -> set[str]:
+        found: set[str] = set()
+        if isinstance(stmt, (cst.FunctionDef, cst.ClassDef)):
+            return found
+        heads = [stmt]
+        if not isinstance(stmt, cst.SimpleStatementLine):
+            # a compound statement: only its header (``with shape():``, ``for ...``)
+            heads = [
+                getattr(stmt, "items", None)
+                or getattr(stmt, "test", None)
+                or getattr(stmt, "iter", None)
+            ]
+            heads = [h for h in heads if h is not None]
+            if isinstance(stmt, cst.With):
+                heads = [i.item for i in stmt.items]
+        for head in heads:
+            for call in _calls(head):
+                name = _call_name(call.func)
+                func = call.func
+                if name in TEXT_CALLS:
+                    found.add("text")
+                elif name in SHAPE_CALLS:
+                    found.add("shape")
+                elif name == "draw" and isinstance(func, cst.Attribute):
+                    if (
+                        not isinstance(func.value, cst.Call)
+                        and self.binds.lookup(_dotted(func.value)) is not None
+                    ):
+                        found.add("shape")  # ``agents.draw(tree)``
+                    elif (
+                        OBJECT_HINT.search(_last_name(func.value))
+                        or self.kinds_of.kind(func.value) in OBJECT_CLASSES
+                        or (
+                            isinstance(func.value, cst.Call)
+                            and _call_name(func.value.func) in OBJECT_CLASSES
+                        )
+                    ):
+                        found.add("object")
+                    else:
+                        found.add("unknown")  # a helper's ``draw``
+                elif (
+                    name in COLOUR_FUNCS
+                    or name in QUIET_CALLS
+                    or name in COLOUR_NEW
+                    or (name or "").startswith(QUIET_PREFIXES)
+                ):
+                    pass  # draws nothing: a setting, or an upload before a draw
+                elif (
+                    isinstance(stmt, cst.SimpleStatementLine)
+                    and m.matches(stmt.body[0], m.Expr(m.Call()))
+                    and stmt.body[0].value is call
+                ):
+                    found.add("unknown")  # a helper may draw
+        return found
+
+    # the walk
+    def function(self, body: list, params: cst.Parameters | None = None) -> list:
+        self.locals = set()
+        if params is not None:
+            self.locals |= {
+                p.name.value
+                for p in (*params.params, *params.posonly_params, *params.kwonly_params)
+            }
+        for stmt in body:
+            for target in _assigned(stmt):
+                self.locals.add(target)
+        self.order = []
+        _flatten(body, self.order)
+        self.index = {id(s): i for i, s in enumerate(self.order)}
+        out, _ = self.block(body, Ink())
+        return out
+
+    def block(self, body, ink: Ink) -> tuple[list, Ink]:
+        out = []
+        for stmt in body:
+            new, ink = self.statement(stmt, ink)
+            out.extend(new)
+        return out, ink
+
+    def sub(self, block, ink: Ink):
+        """Walks an IndentedBlock (or a one-line suite) with ``ink``; returns (block, ink)."""
+        if isinstance(block, cst.IndentedBlock):
+            body, ink = self.block(block.body, ink)
+            return block.with_changes(body=body), ink
+        return block, ink
+
+    def statement(self, stmt, ink: Ink) -> tuple[list, Ink]:
+        if isinstance(stmt, (cst.FunctionDef, cst.ClassDef)):
+            saved = (self.order, self.index, self.locals)
+            if isinstance(stmt, cst.FunctionDef):
+                body = (
+                    self.function(list(stmt.body.body), stmt.params)
+                    if isinstance(stmt.body, cst.IndentedBlock)
+                    else None
+                )
+                new = (
+                    stmt
+                    if body is None
+                    else stmt.with_changes(body=stmt.body.with_changes(body=body))
+                )
+            else:
+                body, _ = (
+                    self.block(stmt.body.body, Ink())
+                    if isinstance(stmt.body, cst.IndentedBlock)
+                    else (None, None)
+                )
+                new = (
+                    stmt
+                    if body is None
+                    else stmt.with_changes(body=stmt.body.with_changes(body=body))
+                )
+            self.order, self.index, self.locals = saved
+            return [new], ink
+        if isinstance(stmt, cst.If):
+            body, a = self.sub(stmt.body, ink.copy())
+            orelse = stmt.orelse
+            if orelse is None:
+                b = ink
+            elif isinstance(orelse, cst.If):
+                [orelse], b = self.statement(orelse, ink.copy())
+            else:
+                inner, b = self.sub(orelse.body, ink.copy())
+                orelse = orelse.with_changes(body=inner)
+            return [stmt.with_changes(body=body, orelse=orelse)], a.merge(b)
+        if isinstance(stmt, (cst.For, cst.While)):
+            body, a = self.sub(stmt.body, ink.copy())
+            orelse = stmt.orelse
+            if orelse is not None:
+                inner, _ = self.sub(orelse.body, a.copy())
+                orelse = orelse.with_changes(body=inner)
+            return [stmt.with_changes(body=body, orelse=orelse)], ink.merge(a)
+        if isinstance(stmt, cst.With):
+            scoped = any(
+                _call_name(i.item.func) == "style"
+                for i in stmt.items
+                if isinstance(i.item, cst.Call)
+            )
+            body, a = self.sub(stmt.body, ink.copy())
+            if scoped:
+                self.style_items(stmt)
+            return [stmt.with_changes(body=body)], ink if scoped else a
+        if isinstance(stmt, cst.Try):
+            body, a = self.sub(stmt.body, ink.copy())
+            handlers = []
+            for h in stmt.handlers:
+                inner, b = self.sub(h.body, ink.copy())
+                handlers.append(h.with_changes(body=inner))
+                a = a.merge(b)
+            orelse = stmt.orelse
+            if orelse is not None:
+                inner, a = self.sub(orelse.body, a)
+                orelse = orelse.with_changes(body=inner)
+            final = stmt.finalbody
+            if final is not None:
+                inner, a = self.sub(final.body, a)
+                final = final.with_changes(body=inner)
+            return [
+                stmt.with_changes(body=body, handlers=handlers, orelse=orelse, finalbody=final)
+            ], a
+        if isinstance(stmt, cst.SimpleStatementLine):
+            return self.simple(stmt, ink)
+        return [stmt], ink
+
+    def style_items(self, stmt: cst.With) -> None:
+        for item in stmt.items:
+            if isinstance(item.item, cst.Call) and _call_name(item.item.func) == "style":
+                for a in item.item.args:
+                    if _old_style_keyword(a):
+                        self.errors.append(
+                            f"{self.line(stmt)}: style({a.keyword.value}=...) uses an old "
+                            "Style field: rename it by hand (fill/stroke/stroke_width/blend/"
+                            "winding)"
+                        )
+
+    def simple(self, stmt: cst.SimpleStatementLine, ink: Ink) -> tuple[list, Ink]:
+        line = self.current = self.line(stmt)
+        if line in self.keep:
+            return [stmt], ink
+        call = _statement_call(stmt)
+        hit = self.colour_call(call) if call is not None else None
+        if hit is None:
+            self.stray(stmt)
+            if call is not None and _call_name(call.func) == "style":
+                self.style_call(stmt, call)
+            if (
+                call is not None
+                and isinstance(call.func, cst.Attribute)
+                and call.func.attr.value == "draw_string"
+                and not m.matches(call.func.value, m.Name("self") | m.Name("cls"))
+            ):
+                return self.draw_string(stmt, call, ink)
+            return [stmt], ink
+        name, receiver = hit
+        args = list(call.args)
+        calls: list[cst.Call] = []
+        if any(a.keyword for a in args) and name not in (
+            "draw_bitmap_string",
+            "draw_bitmap_string_highlight",
+        ):
+            self.errors.append(f"{line}: {name}(...) with keywords: rewrite by hand")
+            return [stmt], ink
+        if name in ("set_color", "set_hex_color"):
+            if name == "set_hex_color":
+                hexed = _hex_string(args[0].value) if args else None
+                if hexed is None:
+                    self.errors.append(
+                        f"{line}: set_hex_color with a computed value: "
+                        "fill(kiln.Color.from_hex(h)) by hand"
+                    )
+                    return [stmt], ink
+                args = [cst.Arg(hexed), *args[1:]]
+            stable = all(_stable(a.value) for a in args)
+            kinds = self.kinds(stmt)
+            ink = ink.copy()
+            ink.last = args if stable else None
+            wants_tint = "object" in kinds
+            wants_ink = bool(kinds - {"object"}) or not kinds
+            if ink.fill is False:
+                if ink.stroke:
+                    if not wants_tint:
+                        self.errors.append(
+                            f"{line}: {name} under no_fill with a stroke colour "
+                            "set: only text and objects took it; fix by hand"
+                        )
+                    calls.append(self.make(receiver, "tint", args))
+                else:
+                    if wants_ink:
+                        calls.append(self.make(receiver, "stroke", args))
+                        ink.outline = True
+                        self.notes.append(f"{line}: {name} under no_fill -> stroke")
+                    if wants_tint:
+                        calls.append(self.make(receiver, "tint", args))
+                        self.notes.append(f"{line}: {name} before an object's .draw() -> tint")
+            else:
+                if wants_ink or not wants_tint:
+                    calls.append(self.make(receiver, "fill", args))
+                if wants_tint:
+                    calls.append(self.make(receiver, "tint", args))
+                    self.notes.append(f"{line}: {name} before an object's .draw() -> tint")
+            if len(calls) > 1 and not stable:
+                self.errors.append(
+                    f"{line}: {name}'s colour is computed and goes to "
+                    f"{len(calls)} setters: assign it to a name by hand"
+                )
+        elif name == "no_fill":
+            ink = ink.copy()
+            calls.append(self.make(receiver, "fill", [cst.Arg(cst.Name("None"))]))
+            if ink.fill is not False and not ink.stroke and not ink.outline:
+                if self.next_colour_first(stmt):
+                    pass  # the set_color that follows becomes the stroke
+                elif ink.last is not None:
+                    calls.append(self.make(receiver, "stroke", ink.last))
+                    ink.outline = True
+                    self.notes.append(
+                        f"{line}: no_fill outlines in the last colour -> stroke(<last colour>)"
+                    )
+                else:
+                    self.errors.append(
+                        f"{line}: no_fill outlines in a colour set elsewhere: add stroke(c) by hand"
+                    )
+            ink.fill = False
+        elif name == "fill":
+            if args:
+                return [stmt], ink  # already the new fill(c)
+            ink = ink.copy()
+            if ink.fill is True and not ink.outline and ink.last is None:
+                return [], ink  # fill was on: a no-op
+            if self.next_colour_first(stmt):
+                pass  # the set_color that follows becomes the fill
+            elif ink.last is not None:
+                calls.append(self.make(receiver, "fill", ink.last))
+                self.notes.append(f"{line}: fill() -> fill(<last colour>)")
+            else:
+                self.errors.append(
+                    f"{line}: fill() turns the fill back on in a colour set "
+                    "elsewhere: fill(c) by hand"
+                )
+                return [stmt], ink
+            if ink.outline or (ink.fill is None and not ink.stroke and not self.explicit_strokes):
+                # the stroke may hold an outline colour from an earlier no_fill (another
+                # function, the last frame): in a file with no set_stroke_color, fill() meant
+                # filled only
+                calls.append(self.make(receiver, "stroke", [cst.Arg(cst.Name("None"))]))
+                ink.outline = False
+            ink.fill = True
+        elif name == "set_stroke_color":
+            calls.append(self.make(receiver, "stroke", args))
+            ink = ink.copy()
+            ink.stroke = not m.matches(args[0].value, m.Name("None")) if args else False
+            ink.outline = False
+        elif name == "no_stroke":
+            calls.append(self.make(receiver, "stroke", [cst.Arg(cst.Name("None"))]))
+            ink = ink.copy()
+            if ink.fill is False and ink.stroke:
+                if ink.last is not None:
+                    calls[-1] = self.make(receiver, "stroke", ink.last)
+                    ink.outline = True
+                else:
+                    self.errors.append(
+                        f"{line}: no_stroke under no_fill outlines in a colour "
+                        "set elsewhere: stroke(c) by hand"
+                    )
+            ink.stroke = False
+        elif name == "set_line_width":
+            calls.append(
+                self.make(
+                    receiver,
+                    "stroke",
+                    [
+                        cst.Arg(
+                            args[0].value,
+                            keyword=cst.Name("width"),
+                            equal=cst.AssignEqual(
+                                cst.SimpleWhitespace(""), cst.SimpleWhitespace("")
+                            ),
+                        )
+                    ],
+                )
+            )
+        elif name == "draw_bitmap_string":
+            pos = [a for a in args if not a.keyword]
+            kw = [a for a in args if a.keyword]
+            if len(pos) == 4:
+                pos[3] = pos[3].with_changes(
+                    keyword=cst.Name("scale"),
+                    equal=cst.AssignEqual(cst.SimpleWhitespace(""), cst.SimpleWhitespace("")),
+                )
+            new_call = self.make(receiver, "text", [*pos, *kw])
+            if ink.fill is False:
+                return self.unfilled_text(stmt, receiver, new_call, ink), ink
+            calls.append(new_call)
+        elif name == "draw_bitmap_string_highlight":
+            return self.highlight(stmt, receiver, args, ink)
+        out = []
+        for i, c in enumerate(calls):
+            new = cst.SimpleStatementLine([cst.Expr(c)])
+            if i == 0:
+                new = new.with_changes(
+                    leading_lines=stmt.leading_lines, trailing_whitespace=stmt.trailing_whitespace
+                )
+            out.append(new)
+        if (
+            not out
+            and stmt.leading_lines
+            and any(isinstance(ll.comment, cst.Comment) for ll in stmt.leading_lines)
+        ):
+            self.errors.append(f"{line}: a comment above a removed {name}() was dropped")
+        return out, ink
+
+    def next_colour_first(self, stmt) -> bool:
+        """Tells whether a set_color comes after ``stmt`` before anything draws."""
+        start = self.index.get(id(stmt))
+        if start is None:
+            return False
+        for later in self.order[start + 1 :]:
+            call = _statement_call(later)
+            hit = self.colour_call(call) if call is not None else None
+            if hit and hit[0] in ("set_color", "set_hex_color"):
+                return True
+            if hit:
+                continue
+            if self.draws(later):
+                return False
+        return False
+
+    def highlight(self, stmt, receiver, args, ink) -> tuple[list, Ink]:
+        names = ["s", "x", "y", "background", "foreground", "scale"]
+        given = {}
+        for i, a in enumerate(args):
+            given[a.keyword.value if a.keyword else names[i]] = a.value
+        eq = cst.AssignEqual(cst.SimpleWhitespace(""), cst.SimpleWhitespace(""))
+        text_args = [cst.Arg(given[n]) for n in ("s", "x", "y")]
+        bg = given.get("background", cst.SimpleString('"black"'))
+        text_args.append(cst.Arg(bg, keyword=cst.Name("background"), equal=eq))
+        if "scale" in given:
+            text_args.append(cst.Arg(given["scale"], keyword=cst.Name("scale"), equal=eq))
+        fg = given.get("foreground", cst.SimpleString('"white"'))
+        scope = self.make(receiver, "style", [cst.Arg(fg, keyword=cst.Name("fill"), equal=eq)])
+        body = cst.IndentedBlock(
+            [cst.SimpleStatementLine([cst.Expr(self.make(receiver, "text", text_args))])]
+        )
+        new = cst.With([cst.WithItem(scope)], body, leading_lines=stmt.leading_lines)
+        return [new], ink
+
+    def unfilled_text(self, stmt, receiver, call: cst.Call, ink: Ink) -> list:
+        """Text drawn under no_fill took the one colour; it takes fill now, which is off."""
+        line = self.line(stmt)
+        if ink.last is None:
+            self.errors.append(
+                f"{line}: text drawn while fill is off (text takes fill "
+                "now): add fill(c) before it by hand"
+            )
+            return [stmt.with_changes(body=[cst.Expr(call)])]
+        self.notes.append(f"{line}: text under no_fill -> with style(fill=<last colour>)")
+        eq = cst.AssignEqual(cst.SimpleWhitespace(""), cst.SimpleWhitespace(""))
+        args = [a.with_changes(comma=cst.MaybeSentinel.DEFAULT) for a in ink.last]
+        colour = (
+            args[0].value if len(args) == 1 else cst.Tuple([cst.Element(a.value) for a in args])
+        )
+        scope = self.make(receiver, "style", [cst.Arg(colour, keyword=cst.Name("fill"), equal=eq)])
+        body = cst.IndentedBlock([cst.SimpleStatementLine([cst.Expr(call)])])
+        return [cst.With([cst.WithItem(scope)], body, leading_lines=stmt.leading_lines)]
+
+    def draw_string(self, stmt, call, ink) -> tuple[list, Ink]:
+        line = self.line(stmt)
+        font = call.func.value
+        prefix = self.text_prefix()
+        eq = cst.AssignEqual(cst.SimpleWhitespace(""), cst.SimpleWhitespace(""))
+        args = [a for a in call.args]
+        if len(args) != 3 or any(a.keyword for a in args):
+            self.errors.append(f"{line}: draw_string(...) with an unusual call: by hand")
+            return [stmt], ink
+        new_call = self.make(
+            prefix, "text", [*args, cst.Arg(font, keyword=cst.Name("font"), equal=eq)]
+        )
+        if ink.fill is False:
+            return self.unfilled_text(stmt, prefix, new_call, ink), ink
+        return [stmt.with_changes(body=[cst.Expr(new_call)])], ink
+
+    def text_prefix(self) -> str | None:
+        for local, target in self.binds.names.items():
+            if target == "kiln":
+                return local
+        return None
+
+    def style_call(self, stmt, call) -> None:
+        for a in call.args:
+            if _old_style_keyword(a):
+                self.errors.append(
+                    f"{self.line(stmt)}: style({a.keyword.value}=...) uses an old Style field: "
+                    "rename it by hand (fill/stroke/stroke_width/blend/winding)"
+                )
+                return
+
+    def stray(self, stmt) -> None:
+        """An old colour call that is not a statement of its own: a hand fix."""
+        for c in _calls(stmt):
+            hit = self.colour_call(c)
+            if hit and (hit[0] != "fill" or not c.args):
+                self.errors.append(
+                    f"{self.line(stmt)}: {hit[0]}(...) inside a longer statement: rewrite by hand"
+                )
+                return
+
+
+def _old_style_keyword(a: cst.Arg) -> bool:
+    """``style(color=)``, ``style(line_width=)``..., or the old bool ``style(fill=False)``."""
+    if not a.keyword:
+        return False
+    if a.keyword.value in STYLE_KEYWORDS:
+        return True
+    return a.keyword.value == "fill" and m.matches(a.value, m.Name("True") | m.Name("False"))
+
+
+def _assigned(stmt) -> set[str]:
+    """The names ``stmt`` binds anywhere inside it (not in nested defs): targets, loop names."""
+    found: set[str] = set()
+
+    class _V(cst.CSTVisitor):
+        def visit_AssignTarget(self, n):
+            for name in _target_names(n.target):
+                found.add(name)
+
+        def visit_For(self, n):
+            found.update(_target_names(n.target))
+
+        def visit_FunctionDef(self, n):
+            return False
+
+        def visit_Lambda(self, n):
+            return False
+
+    stmt.visit(_V())
+    return found
+
+
+def _target_names(node) -> list[str]:
+    if isinstance(node, cst.Name):
+        return [node.value]
+    if isinstance(node, (cst.Tuple, cst.List)):
+        return [n for el in node.elements for n in _target_names(el.value)]
+    return []
+
+
+def _calls(node) -> list[cst.Call]:
+    found: list[cst.Call] = []
+
+    class _V(cst.CSTVisitor):
+        def visit_Call(self, n):
+            found.append(n)
+
+        def visit_Lambda(self, n):
+            return False
+
+    node.visit(_V())
+    return found
+
+
+class ColourImports(cst.CSTTransformer):
+    """``from kiln import set_color, no_fill`` -> ``from kiln import fill``; adds what is used."""
+
+    def __init__(self, used: set[str], still: set[str]):
+        super().__init__()
+        self.used = used
+        self.still = still  # old names still called (hand fixes): their imports stay
+        self.added = False
+
+    def leave_ImportFrom(self, original, updated):
+        module = _dotted(updated.module) if updated.module else ""
+        if module not in ("kiln", "kiln.graphics") or isinstance(updated.names, cst.ImportStar):
+            return updated
+        had = {_dotted(a.name) for a in original.names} & COLOUR_FUNCS
+        names = [
+            a
+            for a in updated.names
+            if _dotted(a.name) not in COLOUR_GONE or _dotted(a.name) in self.still
+        ]
+        have = {_dotted(a.name) for a in names}
+        if had and not self.added:
+            for new in sorted(self.used - have):
+                names.append(cst.ImportAlias(cst.Name(new)))
+            self.added = True
+        if not names:
+            return cst.RemoveFromParent()
+        names = [a.with_changes(comma=cst.MaybeSentinel.DEFAULT) for a in names]
+        return updated.with_changes(names=names)
+
+
+class _ColourModule(cst.CSTTransformer):
+    METADATA_DEPENDENCIES = (PositionProvider,)
+
+    def __init__(self, colours: Colours):
+        super().__init__()
+        self.colours = colours
+
+    def leave_Module(self, original, updated):
+        self.colours.positions = {k: v for k, v in self.metadata[PositionProvider].items()}
+        body = self.colours.function(list(original.body))
+        return updated.with_changes(body=body)
+
+
+def fold_colours(code: str) -> tuple[str, list[str], list[str]]:
+    """Rewrites the colour calls in ``code``; returns (code, hand fixes, notes)."""
+    words = (*COLOUR_FUNCS, "draw_string", "style(")
+    if not any(w in code for w in words):
+        return code, [], []
+    wrapper = MetadataWrapper(cst.parse_module(code))
+    binds = bindings(wrapper)
+    colours = Colours(binds, keep_lines(code), {})
+    colours.explicit_strokes = "set_stroke_color" in code
+    colours.kinds_of = receivers(wrapper, binds)
+    colours.globals = {
+        stmt.name.value
+        for stmt in wrapper.module.body
+        if isinstance(stmt, (cst.FunctionDef, cst.ClassDef))
+    } | set().union(*(_assigned(stmt) for stmt in wrapper.module.body))
+    tree = wrapper.visit(_ColourModule(colours))
+    if colours.bare_used:
+        still = set()
+        for c in _calls(tree):
+            if isinstance(c.func, cst.Name) and c.func.value in COLOUR_GONE:
+                still.add(c.func.value)
+        tree = tree.visit(ColourImports(colours.bare_used, still))
+    return tree.code, colours.errors, colours.notes
+
+
 def rewrite_source(src: str) -> Outcome:
     """Rewrites one file's source; problems come back as ``line: message`` strings."""
     try:
@@ -1957,9 +2777,14 @@ def rewrite_source(src: str) -> Outcome:
         duplicates = Duplicates()
         MetadataWrapper(cst.parse_module(code)).visit(duplicates)
         code, unfolded, scope_notes = fold_scopes(code)
+        code, colour_fixes, colour_notes = fold_colours(code)
     except Exception as e:  # noqa: BLE001  (one file's failure is reported, the run goes on)
         return Outcome(src, [f"rewrite failed, skipped: {type(e).__name__}: {e}"], write=False)
-    return Outcome(code, renamer.errors + duplicates.found + unfolded, renamer.notes + scope_notes)
+    return Outcome(
+        code,
+        renamer.errors + duplicates.found + unfolded + colour_fixes,
+        renamer.notes + scope_notes + colour_notes,
+    )
 
 
 def rewrite(path: Path) -> Outcome:
@@ -1989,7 +2814,7 @@ class Finder(cst.CSTVisitor):
         self.targets: list[str] = []
         rs = rules()
         self.names = {r.old for r in rs if r.kind == "name"} | set(DEGREES) | DROPPED
-        self.names |= set(SCOPE_FUNCS)
+        self.names |= set(SCOPE_FUNCS) | COLOUR_GONE
         self.props = {r.old for r in rs if r.kind == "property"}
         self.members = {(r.cls, r.old) for r in rs if r.kind == "member"}
         self.hinted = {r.old: r for r in rs if r.kind == "hinted"}
@@ -2088,6 +2913,15 @@ class Finder(cst.CSTVisitor):
             self._add(node, f"{_source(node)} (a {rule.cls}? the receiver is not known)", True)
 
     def visit_SimpleStatementLine(self, node):
+        bare = _statement_call(node)
+        if (
+            bare is not None
+            and isinstance(bare.func, cst.Attribute)
+            and bare.func.attr.value in ("lerp", "invert", "clamp")
+            and self.binds.lookup(_dotted(bare.func.value)) is None
+        ):
+            what = f"{_source(bare.func)}() as a statement: Color methods return a new Color now"
+            self._add(node, what, True)
         call = _method_call(node)
         if call is not None:  # ``fbo.begin()``, ``texture.unbind()``
             what = f"{_source(call.func)}()"
@@ -2101,6 +2935,13 @@ class Finder(cst.CSTVisitor):
             name = _call_name(call.func)
             if name != "style" or not call.args:  # ``style(s)`` applies; a bare scope does not
                 self._add(node, f"{_source(call)} as a statement does nothing: use `with`")
+
+    def _kiln_function(self, func: cst.BaseExpression) -> bool:
+        """``kiln.fill``, ``graphics.style``, ``fill`` imported from kiln."""
+        name = _call_name(func)
+        if isinstance(func, cst.Attribute):
+            return self.binds.lookup(_dotted(func.value)) in ("kiln", "kiln.graphics")
+        return self.binds.lookup(name) in (f"kiln.{name}", f"kiln.graphics.{name}")
 
     def _scope_function(self, func: cst.BaseExpression) -> bool:
         """``kiln.transform``, ``shape`` imported from kiln: a new scope function."""
@@ -2132,6 +2973,25 @@ class Finder(cst.CSTVisitor):
 
     def visit_Call(self, node):
         name = _call_name(node.func)
+        func = node.func
+        if name == "fill" and not node.args and self._kiln_function(func):
+            self._add(node, "fill() (it takes the colour now)")
+        if name in ("style", "Style") and self._kiln_function(func):
+            for a in node.args:
+                if a.keyword and a.keyword.value in STYLE_KEYWORDS:
+                    self._add(a, f"style({a.keyword.value}=)")
+                elif (
+                    a.keyword
+                    and a.keyword.value == "fill"
+                    and m.matches(a.value, m.Name("True") | m.Name("False"))
+                ):
+                    self._add(a, "style(fill=<bool>)")
+        if (
+            isinstance(func, cst.Attribute)
+            and func.attr.value in COLOUR_METHODS
+            and not m.matches(func.value, m.Name("self") | m.Name("cls"))
+        ):
+            self._add(node, f"{func.attr.value}()")
         if isinstance(node.func, cst.Name) and name in LIVE_ALL and self.binds.star:
             self._add(node, f"{name} (from kiln import *)")
         if name == IS_KIND:
@@ -2234,6 +3094,11 @@ def doc_names() -> dict[str, str]:
         out[key] = new.removeprefix("int(").removesuffix(" * 1000)")
     out.update({f"App.{k}": f"kiln.{v}" for k, v in APP_ATTRS.items()})
     out.update(SCOPE_ROWS)  # ``push_matrix`` -> ``transform``, ``Fbo.begin`` -> ``Fbo``
+    # colour rows: ``set_color`` -> ``fill``, ``Color.set_hue`` -> ``Color.hue``
+    out.update(COLOUR_ROWS)
+    out.update({k: f"Color.{v}" for k, v in COLOR_SETTERS.items()})
+    out.update({k: f"Style.{v}" for k, v in STYLE_FIELDS.items()})
+    out.update({"Color.set_hsb": "Color.from_hsb", "Color.limit": ""})
     return out
 
 

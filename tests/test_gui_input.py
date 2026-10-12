@@ -68,24 +68,24 @@ class NoGuiSketch(kiln.App):
     def draw(self):
         kiln.background(*BG)
         with self.fbo:
-            kiln.set_color(255, 200, 80)
+            kiln.fill(255, 200, 80)
             for x, y in self.marks:
                 kiln.circle(x % 120, y % 80, 6)
-        kiln.set_color(255)
+        kiln.tint(255)
         self.fbo.draw(260, 200)
         with kiln.transform():
             kiln.translate(200, 150)
             kiln.rotate(math.radians(12))
-            kiln.set_color(255, 122, 69, 200)
+            kiln.fill(255, 122, 69, 200)
             kiln.draw_rect_rounded(-60, -30, 120, 60, 10)
-        kiln.no_fill()
-        kiln.set_line_width(2)
-        kiln.set_color(120, 200, 255)
+        kiln.fill(None)
+        kiln.stroke(width=2)
+        kiln.stroke(120, 200, 255)
         for x, y in self.marks:
             kiln.circle(x, y, 14)
-        kiln.fill()
-        kiln.set_color(230)
-        kiln.draw_bitmap_string(f"{len(self.log)} events", 10, 290)
+        kiln.stroke(None)
+        kiln.fill(230)
+        kiln.text(f"{len(self.log)} events", 10, 290)
 
     def mouse_moved(self, x, y):
         self.log.append(f"moved {x:g} {y:g}")
@@ -646,7 +646,7 @@ class Painting(kiln.App):
         if kiln.clock.frame == 0:
             kiln.background(*BG)
             for i in range(0, SIZE[0], 10):
-                kiln.set_color(60 + i % 160, 200 - i % 120, 90)
+                kiln.fill(60 + i % 160, 200 - i % 120, 90)
                 kiln.rect(i, 0, 5, SIZE[1])
 
 
@@ -768,7 +768,7 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
 
         def end_overlay(r):
             style = r.style
-            seen["overlay"] = (r.current_target, r.matrix, style.stroke_color, style.blend_mode)
+            seen["overlay"] = (r.current_target, r.matrix, style.stroke, style.blend)
             seen["into"] = {seg[4] for seg in r.segments}
             seen["screen"] = r._screen
             real_draw(r)
@@ -790,10 +790,10 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
             kiln.background(*BG)
             kiln.translate(500, 500)  # would push the panel off screen
             kiln.scale(3)
-            kiln.set_stroke_color(255, 0, 0)  # would outline every panel shape in red
-            kiln.set_color(0, 255, 0)
+            kiln.stroke(255, 0, 0)  # would outline every panel shape in red
+            kiln.fill(0, 255, 0)
             kiln.enable_blend_mode(kiln.BlendMode.ADD)
-            kiln.set_line_width(7)
+            kiln.stroke(width=7)
             # left open: the frame's end ends it; the panel draws on screen
             contextlib.ExitStack().enter_context(self.fbo)
 
@@ -840,7 +840,7 @@ def test_a_six_slider_panel_is_two_draws_within_the_budget(last, monkeypatch):
 
         def draw(self):
             kiln.background(*BG)
-            kiln.set_color(255, 122, 69)
+            kiln.fill(255, 122, 69)
             if last == "circle":
                 kiln.circle(300, 200, 50)
             else:

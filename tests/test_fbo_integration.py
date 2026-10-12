@@ -56,7 +56,7 @@ def fill_quadrants(fbo):
     with fbo:
         kiln.clear(0, 0, 0, 255)
         for color, x, y in [(RED, 0, 0), (GREEN, w, 0), (BLUE, 0, h), (WHITE, w, h)]:
-            kiln.set_color(*color)
+            kiln.fill(*color)
             kiln.rect(x, y, w, h)
 
 
@@ -99,9 +99,9 @@ def test_a_mesh_drawn_into_an_fbo_matches_the_same_mesh_on_screen(kind, ratio):
 
     def draw_mesh(app):
         if kind == "plain":
-            kiln.set_color(255, 200, 100)
+            kiln.fill(255, 200, 100)
         else:
-            kiln.set_color(255)
+            kiln.tint(255)
         if kind == "textured":
             with app.tex:
                 app.mesh.draw()
@@ -136,7 +136,7 @@ def test_a_mesh_in_an_fbo_is_drawn_in_fbo_pixels_at_any_pixel_ratio():
     def draw(app):
         with app.fbo:
             kiln.clear(0, 0, 0, 255)
-            kiln.set_color(*RED)
+            kiln.tint(*RED)
             app.mesh.draw()
         app.read = app.fbo.read()
 
@@ -159,7 +159,7 @@ def test_an_fbo_texture_bound_to_a_mesh_is_upright():
 
     def draw(app):
         fill_quadrants(app.fbo)
-        kiln.set_color(255)
+        kiln.tint(255)
         with app.fbo.texture:
             app.mesh.draw()
         app.read = app.fbo.read()
@@ -216,7 +216,7 @@ def test_repeat_and_nearest_on_an_fbo_texture_tile_crisply_and_keep_it_exact_siz
 
     def draw(app):
         fill_quadrants(app.fbo)
-        kiln.set_color(255)
+        kiln.fill(255)
         app.fbo.texture.draw_subsection(0, 0, 32, 32, 0, 0, 8, 8)
         with app.fbo.texture:
             app.mesh.draw()
@@ -240,12 +240,13 @@ def test_a_filter_change_keeps_earlier_draws_and_the_fbo_drawable():
     def draw(app):
         texture = app.fbo.texture
         texture.set_texture_min_mag_filter(kiln.TextureFilter.LINEAR)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         texture.draw(0, 0, 32, 32)  # linear: blends across the quadrant edges
         texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
         texture.draw(32, 0, 32, 32)
         with app.fbo:  # still a target after the change
-            kiln.set_color(*RED)
+            kiln.fill(*RED)
             kiln.rect(2, 2, 2, 2)
         app.read = app.fbo.read()
 
@@ -310,7 +311,7 @@ def test_grab_screen_inside_an_fbo_grabs_the_fbo_in_its_pixels(ratio):
 
     def draw(app):
         fill_quadrants(app.fbo)
-        kiln.set_color(80, 90, 100)
+        kiln.fill(80, 90, 100)
         kiln.rect(0, 0, 64, 64)  # the window differs from the Fbo everywhere
         with app.fbo:
             app.whole.grab_screen(0, 0, 32, 32)
@@ -384,7 +385,7 @@ def test_ping_pong_with_a_textured_mesh_matches_numpy():
         if app.start is None:
             app.start = app.a.read()
             src, dst = app.a, app.b
-            kiln.set_color(255)
+            kiln.fill(255)
             for _ in range(steps):
                 with dst:
                     kiln.clear(0, 0, 0, 0)
@@ -413,17 +414,20 @@ def _mesh_shapes_into_fbo(app):
         kiln.clear(0, 0, 0, 255)
         with kiln.transform():
             kiln.scale(2, 2)
-            kiln.set_color(255)
-            kiln.set_line_width(4)
-            kiln.no_fill()
+            kiln.fill(255)
+            kiln.stroke(width=4)
+            kiln.fill(None)
+            kiln.stroke(255)
             with kiln.shape(close=True):
                 for x, y in ((6, 6), (30, 8), (20, 24)):
                     kiln.vertex(x, y)
-            kiln.fill()
+            kiln.fill(255)
+            kiln.stroke(None)
             with kiln.shape(close=True):
                 for x, y in ((24, 3), (38, 5), (34, 14)):
                     kiln.vertex(x, y)
-            kiln.no_fill()
+            kiln.fill(None)
+            kiln.stroke(255)
             pts = [(4, 26), (14, 18), (18, 28)]
             kiln.Mesh(vertices=pts, mode=kiln.PrimitiveMode.LINE_LOOP).draw()
     app.pixels = app.fbo.read()

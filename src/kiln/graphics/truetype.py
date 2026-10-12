@@ -5,7 +5,7 @@ coverage mask. Every font's glyphs, whatever the file, size or weight, go
 into one shared atlas per window and pixel ratio (``_SharedAtlas``): white
 RGB with the coverage in alpha (straight alpha), so the current colour tints
 it like any texture. A string is then a run of TEX records (see
-``renderer.py``, "Textured quads") that ``draw_string`` appends in one go,
+``renderer.py``, "Textured quads") that ``kiln.text(..., font=)`` appends in one go,
 so all the text drawn in a row, in any number of fonts, is one draw call. A
 string's layout is kept per font and atlas, so text drawn every frame
 (labels) costs only the copying of its records.
@@ -69,7 +69,7 @@ _PAGES = 4
 _RATIO_STEP = 64
 _RATIOS = 3
 # Kerning is measured without ligatures or contextual alternates, which
-# draw_string can't draw (it places one glyph per character). They need libraqm;
+# text(font=) can't draw (it places one glyph per character). They need libraqm;
 # Pillow's basic layout applies neither (nor kerning).
 _NO_LIGATURES = ["-liga", "-calt"] if _pil_features.check_feature("raqm") else None
 
@@ -344,7 +344,7 @@ class _SharedAtlas:
 
 
 class _Glyphs:
-    """One font's glyphs in a shared atlas at one pixel ratio: what ``draw_string`` reads.
+    """One font's glyphs in a shared atlas at one pixel ratio: what ``text(font=)`` reads.
 
     Attributes:
         renderer: The renderer (window) of the atlas.
@@ -562,7 +562,7 @@ class Font:
         """Returns the box around the ink of ``text`` drawn at (x, y).
 
         The box hugs the glyph outlines (to 1/16 point), as if drawn with
-        ``draw_string(text, x, y)`` on an untransformed matrix: y is the
+        ``kiln.text(s, x, y, font=f)`` on an untransformed matrix: y is the
         baseline, so the box's top is above it. It is the same at every pixel
         ratio; the drawn ink may reach a device pixel past it, for the
         anti-aliased edge and the snap to whole pixels. Text with no ink
@@ -570,7 +570,7 @@ class Font:
 
         Args:
             text: The text, or any object to show with ``str()``.
-            x: Left of the pen, as for ``draw_string``.
+            x: Left of the pen, as for ``kiln.text``.
             y: Baseline of the first line.
 
         Returns:
@@ -687,33 +687,19 @@ class Font:
         glyphs.run_glyphs += len(run)
         return run
 
-    def draw_string(self, text: object, x: float, y: float) -> None:
-        """Draws text in the current colour.
+    def _draw(self, text: str, x: float, y: float) -> None:
+        """Appends ``text``'s glyphs in the fill colour; ``kiln.text(s, x, y, font=self)`` calls it.
 
-        (x, y) is the pen position on the baseline of the first line, and the
-        current matrix applies, as for every shape. ``"\\n"`` starts a new
-        line ``line_height`` below, at x; ``"\\t"`` advances by four spaces.
-        Other control characters are skipped, and characters
-        the font doesn't hold draw as ``?``. Anything that is not a ``str`` is
-        converted with ``str()``.
-
-        On an untransformed matrix (translations only) every glyph lands on
-        whole device pixels, so text is crisp at any position; rotated or
-        scaled it is smooth. Text drawn in a row is one draw call, whatever
-        its fonts, so draw text together rather than between shapes.
-
-        Args:
-            text: The text, or any object to show with ``str()``.
-            x: Left of the pen.
-            y: Baseline of the first line.
+        (x, y) is the pen on the baseline of the first line, and the current matrix
+        applies. On an untransformed matrix (translations only) every glyph lands on
+        whole device pixels, so text is crisp at any position; rotated or scaled it is
+        smooth. Text drawn in a row is one draw call, whatever its fonts.
 
         Raises:
             RuntimeError: No App is running.
             ValueError: The font draws nothing (a blank font), or its glyphs at
                 this size need more than the largest texture.
         """
-        if text.__class__ is not str:
-            text = str(text)
         r = _state.renderer
         if r.current_target is not None:
             ratio = 1.0  # an Fbo's pixels are points
@@ -739,7 +725,7 @@ class Font:
         # The origin goes into the matrix's translation, so a laid-out glyph's
         # record is three ready-made pieces: no arithmetic per glyph.
         head = (m00, m01, m10, m11, tx + m00 * x + m01 * y, ty + m10 * x + m11 * y)
-        tail = r.style._rgba + texture._uv_max  # the tint, then the clamp
+        tail = r.style._fill_rgba + texture._uv_max  # the colour, then the clamp
         buf = []
         add = buf.extend  # three extends per glyph beat building one 20-tuple
         for glyph in run:

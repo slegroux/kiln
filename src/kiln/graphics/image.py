@@ -123,7 +123,7 @@ class Image:
                 self.photo = kiln.Image("photo.png")
 
             def draw(self):
-                kiln.set_color(255)
+                kiln.tint(255)
                 self.photo.draw(10, 10)
 
     Args:

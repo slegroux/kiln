@@ -172,7 +172,7 @@ class Remix(kiln.App):
         k = self.k
         kiln.background(*CLAY)
         kiln.enable_alpha_blending()
-        kiln.fill()
+        kiln.fill(255)  # on: the bands bring their own colours
         pts, seam_octaves, seam_sum = self.boundaries()
 
         # The kiln above the stack: a warm breath of radiant heat at the top.
@@ -186,17 +186,17 @@ class Remix(kiln.App):
         # Fine strata lines at every boundary but the seam.
         p1 = pts[:, :-1].reshape(-1, 2)
         p2 = pts[:, 1:].reshape(-1, 2)
-        kiln.set_line_width(0.8)
+        kiln.stroke(width=0.8)
         kiln.lines(p1, p2, (*CLAY, 150))
         gloss = np.array([0, 1.8 * k])  # the glassy lip just under each boundary
-        kiln.set_line_width(0.7)
+        kiln.stroke(width=0.7)
         kiln.lines(p1 + gloss, p2 + gloss, (*ASH, 45))
         self.draw_seam(pts[SEAM], seam_sum)
 
         # The board the test tiles hang on.
-        kiln.set_color(*(np.array(CLAY) * 0.75))
+        kiln.fill(*(np.array(CLAY) * 0.75))
         kiln.rect(self.section, 0, self.w - self.section, self.h)
-        kiln.set_line_width(1)
+        kiln.stroke(width=1)
         kiln.line(
             self.section,
             0,
@@ -228,7 +228,7 @@ class Remix(kiln.App):
             colors[b, 1] = self.ramp(name, depth + 0.15 + 0.5 * pool[b])
         self.bands.set_vertices(verts)
         self.bands.set_colors(with_alpha(colors.reshape(-1, 3), 255))
-        kiln.set_color(255)
+        kiln.tint(255)
         self.bands.draw()
 
     def draw_seam(self, seam, seam_sum):
@@ -241,18 +241,19 @@ class Remix(kiln.App):
         p1, p2 = seam[:-1], seam[1:]
         with self.glow:
             kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, 30)
+            kiln.fill(0, 0, 0, 30)
             kiln.rect(0, 0, self.w, self.h)
             kiln.enable_blend_mode(BlendMode.ADD)
-            kiln.set_line_width(7 * self.k)
+            kiln.stroke(width=7 * self.k)
             kiln.lines(p1, p2, with_alpha(rgb, 26))
-            kiln.set_line_width(2.4 * self.k)
+            kiln.stroke(width=2.4 * self.k)
             kiln.lines(p1, p2, with_alpha(rgb, 70))
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         self.glow.draw(0, 0, self.w, self.h)
         kiln.enable_alpha_blending()
-        kiln.set_line_width(1.3 * self.k)
+        kiln.stroke(width=1.3 * self.k)
         kiln.lines(p1, p2, with_alpha(rgb, 240))
 
     def ramp(self, name, t):
@@ -265,47 +266,47 @@ class Remix(kiln.App):
         idx = np.linspace(0, SAMPLES - 1, TILE_SAMPLES).astype(int)
         for i, (tx, ty, _, th) in enumerate(self.tiles):
             self.tile(i, octaves[i, idx], TILE_GLAZES[i], self.weights[i])
-            kiln.set_color(*ASH, 150)
-            kiln.draw_bitmap_string(f"{i + 1}", tx - 14 * k, ty + th / 2 + 4)
+            kiln.fill(*ASH, 150)
+            kiln.text(f"{i + 1}", tx - 14 * k, ty + th / 2 + 4)
         self.tile(OCTAVES, seam_sum[idx], None, 1.0)
         tx, ty, tw, th = self.sum_tile
-        kiln.set_color(*ASH, 150)
-        kiln.draw_bitmap_string("sum", tx, ty + th + 16 * k)
+        kiln.fill(*ASH, 150)
+        kiln.text("sum", tx, ty + th + 16 * k)
 
     def tile(self, i, signal, name, weight):
         """Test tile ``i``: bisque, the signal glazed on below it, a weight bar along the foot."""
         k = self.k
         tx, ty, tw, th = self.sum_tile if name is None else self.tiles[i]
         bisque = self.ramp("shino", 0.05) * (0.55 + 0.35 * weight)
-        kiln.set_color(*bisque)
+        kiln.fill(*bisque)
         kiln.draw_rect_rounded(tx, ty, tw, th, 3 * k)
         xs = tx + np.linspace(0, tw, len(signal))
         level = ty + th * (0.5 - 0.4 * signal * (1 if name is None else max(weight, 0.15)))
         if name is None:  # the sum tile: its line is the seam, red hot on its crests
             temp = 0.45 + 0.4 * np.clip(signal, 0, 1) ** 0.8
-            kiln.set_color(*self.ramp("tenmoku", 0.5))
+            kiln.tint(*self.ramp("tenmoku", 0.5))
             self.silhouette(i, xs, level, ty + th)
-            kiln.set_line_width(1.6 * k)
+            kiln.stroke(width=1.6 * k)
             kiln.lines(
                 np.column_stack([xs[:-1], level[:-1]]),
                 np.column_stack([xs[1:], level[1:]]),
                 with_alpha(heat(temp[:-1]), 255),
             )
         else:
-            kiln.set_color(*self.ramp(name, 0.25 + 0.5 * weight))
+            kiln.tint(*self.ramp(name, 0.25 + 0.5 * weight))
             self.silhouette(i, xs, level, ty + th)
-            kiln.set_line_width(1)
+            kiln.stroke(width=1)
             kiln.lines(
                 np.column_stack([xs[:-1], level[:-1]]),
                 np.column_stack([xs[1:], level[1:]]),
                 (*self.ramp(name, 0.95), 200),
             )
             # The weight: an ember bar along the foot of the tile.
-            kiln.set_color(*EMBER, 220)
+            kiln.fill(*EMBER, 220)
             kiln.rect(tx, ty + th - 3 * k, tw * weight, 3 * k)
 
     def silhouette(self, i, xs, level, floor):
-        """Fills the area under a curve, down to ``floor``, in the current colour."""
+        """Fills the area under a curve, down to ``floor``, in the tint (it is a Mesh)."""
         under = np.column_stack([xs, np.full_like(xs, floor)])
         self.glazed[i].set_vertices(np.vstack([np.column_stack([xs, level]), under]))
         self.glazed[i].draw()

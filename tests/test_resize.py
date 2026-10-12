@@ -20,7 +20,7 @@ class Disc(kiln.App):
 
     def draw(self):
         kiln.background(0)
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         w, h = _state.renderer.size  # the simulated size, not the real window's
         kiln.circle(w / 2, h / 2, 10)
 
@@ -112,7 +112,7 @@ def test_an_oversized_target_shrinks_later_and_keeps_the_picture(monkeypatch):
 
         def draw(self):
             if kiln.clock.frame == 1:
-                kiln.set_color(255, 0, 0)
+                kiln.fill(255, 0, 0)
                 kiln.rect(5, 5, 10, 10)  # drawn once, kept by the trails
             kept.append(_state.renderer.target.size)
 
@@ -132,16 +132,16 @@ def test_an_oversized_target_shrinks_later_and_keeps_the_picture(monkeypatch):
 def scene():
     """Draws with the mesh, SDF, alpha-clear and blend pipelines, in an 80 x 60 frame."""
     kiln.background(10, 20, 30)
-    kiln.set_color(255, 0, 0)
+    kiln.fill(255, 0, 0)
     kiln.circle(20, 20, 12)
-    kiln.no_fill()
-    kiln.set_line_width(3)
-    kiln.set_color(0, 255, 0)
+    kiln.fill(None)
+    kiln.stroke(width=3)
+    kiln.stroke(0, 255, 0)
     with kiln.shape(close=False):
         for p in [(5, 40), (30, 58), (45, 42), (60, 58)]:
             kiln.vertex(*p)
-    kiln.fill()
-    kiln.set_color(0, 0, 255, 200)
+    kiln.stroke(None)
+    kiln.fill(0, 0, 255, 200)
     with kiln.shape(close=True):
         for p in [(50, 35), (75, 35), (62, 55)]:
             kiln.vertex(*p)

@@ -103,18 +103,18 @@ class SequencerExample(kiln.App):
         pulse = (1.0 - phase) ** 3  # 1 on the beat, falling away through it
 
         # Ripples: one ring per kick (every beat), growing and fading for two beats.
-        kiln.no_fill()
-        kiln.set_line_width(3)
+        kiln.fill(None)
+        kiln.stroke(width=3)
         for age in range(2):
             t = phase + age
             if beat - age < 0:
                 continue
-            kiln.set_color(*EMBER, int(220 * (1.0 - t / 2.0)))
+            kiln.stroke(*EMBER, int(220 * (1.0 - t / 2.0)))
             kiln.circle(cx, cy, 90 + 160 * t)
-        kiln.fill()
+        kiln.stroke(None)
 
         # The core: thumps on the beat.
-        kiln.set_color(kiln.Color.from_hsb(10 + 25 * pulse, 220, 120 + 135 * pulse))
+        kiln.fill(kiln.Color.from_hsb(10 + 25 * pulse, 220, 120 + 135 * pulse))
         kiln.circle(cx, cy, 60 + 50 * pulse)
 
         # The step lights: 16 sixteenth notes, the one being heard lit.
@@ -125,28 +125,28 @@ class SequencerExample(kiln.App):
             x = x0 + i * size
             y = height * 0.82
             if i == step:
-                kiln.set_color(*EMBER)
+                kiln.fill(*EMBER)
             elif KICK[i] != ".":
-                kiln.set_color(120, 70, 60)
+                kiln.fill(120, 70, 60)
             elif HAT[i] != ".":
-                kiln.set_color(70, 70, 100)
+                kiln.fill(70, 70, 100)
             else:
-                kiln.set_color(40, 36, 52)
+                kiln.fill(40, 36, 52)
             kiln.rect(x + 2, y, size - 4, size - 4)
 
         opening = kiln.map(self.bass.cutoff, 150.0, 2400.0, 0.0, 1.0, clamp=True)
-        kiln.set_color(255, 255, 255, 50)
+        kiln.fill(255, 255, 255, 50)
         kiln.rect(x0, height * 0.92, 16 * size, 6)
-        kiln.set_color(*EMBER, 200)
+        kiln.fill(*EMBER, 200)
         kiln.rect(x0, height * 0.92, 16 * size * opening, 6)
-        kiln.draw_bitmap_string_highlight(
-            f"bar {self.seq.bar + 1}  beat {math.floor(beat) % 4 + 1}   swing {self.seq.swing:.2f}"
-            "\nmouse x: swing   space: stop / start",
-            10,
-            20,
-            kiln.Color.WHITE,
-            kiln.Color.BLACK,
-        )
+        status = f"bar {self.seq.bar + 1}  beat {math.floor(beat) % 4 + 1}"
+        with kiln.style(fill=kiln.Color.BLACK):
+            kiln.text(
+                f"{status}   swing {self.seq.swing:.2f}\nmouse x: swing   space: stop / start",
+                10,
+                20,
+                background=kiln.Color.WHITE,
+            )
 
 
 if __name__ == "__main__":

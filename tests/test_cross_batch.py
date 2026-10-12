@@ -15,9 +15,10 @@ class _Outline(kiln.App):
 
     def draw(self):
         kiln.background(0)
-        kiln.set_color(255, 255, 255)
-        kiln.no_fill()
-        kiln.set_line_width(4)
+        kiln.fill(255, 255, 255)
+        kiln.fill(None)
+        kiln.stroke(255, 255, 255)
+        kiln.stroke(width=4)
         kiln.scale(3, 1)
         if self.use_mesh:
             with kiln.shape(close=True):

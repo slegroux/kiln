@@ -228,12 +228,12 @@ class Remix(kiln.App):
         width = self.size * (1.0 - 0.3 * hot)
         with self.canvas:
             kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, 255 * THIN)
+            kiln.fill(0, 0, 0, 255 * THIN)
             kiln.rect(0, 0, W, H)
             kiln.enable_blend_mode(BlendMode.ADD)
             for lo, hi in ((0.0, 1.4), (1.4, 2.0), (2.0, 9.0)):  # lines has one width
                 sel = (width >= lo) & (width < hi)
-                kiln.set_line_width((lo + min(hi, 3.0)) / 2)
+                kiln.stroke(width=(lo + min(hi, 3.0)) / 2)
                 kiln.lines(old[sel], p[sel], self.colours[sel])
             # Drops that reached their stop leave a bead, and start again on the shoulder.
             done = (p[:, 1] >= self.stop) | (p[:, 0] < -20) | (p[:, 0] > W + 20)
@@ -261,7 +261,8 @@ class Remix(kiln.App):
 
     def draw(self):
         self.wall["torch"] = tuple(self.torch)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         with self.wall:
             self.canvas.draw(0, 0, W, H)
         if self.caption:

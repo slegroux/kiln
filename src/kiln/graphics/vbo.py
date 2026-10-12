@@ -142,7 +142,7 @@ class Vbo:
     ``with texture:`` sampled with the texture
     coordinates, any blend mode, inside an Fbo, and under a Shader material.
     The differences: lines are one pixel wide hairlines and points are
-    squares ``set_line_width`` pixels across (a Mesh strokes real lines and
+    squares ``stroke(width=)`` pixels across (a Mesh strokes real lines and
     round dots; the GPU draws only these), and triangles are not
     anti-aliased, as for Mesh. Vertex colours are stored as 8 bits per channel.
 

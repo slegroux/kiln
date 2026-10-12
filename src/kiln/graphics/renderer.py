@@ -15,7 +15,7 @@ The SDF instance batch is an ``array('f')`` of 20-float records, one per shape:
   to window points, ``world = (m00 x + m01 y + tx, m10 x + m11 y + ty)``.
 - ``g0..g7``: the shape's geometry in local coordinates, per kind (table below).
 - ``r g b a``: the colour, straight (not premultiplied) alpha, in [0, 1]
-  (the style's private ``_rgba``; the public ``Style.color`` is 0-255).
+  (the style's private ``_fill_rgba``; the public ``Style.fill`` is 0-255).
 - ``kind``: one of the ``KIND_*`` values; it selects the bounding quad in
   ``sdf.vert`` and the signed distance function in ``sdf.frag``.
 - ``stroke_w``: ``-1`` fills the shape (``STROKE_FILL``); a value ``>= 0``
@@ -1083,7 +1083,7 @@ class Renderer2D:
         background_auto: Clear to ``bg_color`` at the start of every frame.
         style: The current style. Change its blend mode only through
             ``set_blend_mode`` or ``restore_style``, and its colour only
-            together with its ``_rgba`` (``set_color`` does both).
+            together with its ``_fill_rgba`` (``fill`` does both).
         matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
         instances: This frame's SDF and TEX instance records.
         mesh_blocks: This frame's mesh vertex blocks not uploaded yet, (m, 8)
@@ -1823,7 +1823,7 @@ class Renderer2D:
             if segments[-1][3] == 0:
                 segments.pop()
         self.open_texture = texture
-        blend = self.style.blend_mode
+        blend = self.style.blend
         used = self._used
         if texture is not None:
             used.add(texture)
@@ -1870,8 +1870,8 @@ class Renderer2D:
         Args:
             mode: The new blend mode.
         """
-        if mode != self.style.blend_mode:
-            self.style.blend_mode = mode
+        if mode != self.style.blend:
+            self.style.blend = mode
             self.open_batch = None
 
     def restore_style(self, style: Style) -> None:
@@ -1879,10 +1879,10 @@ class Renderer2D:
 
         Args:
             style: The style to restore, typically one saved by ``style()``. Its
-                ``_rgba`` must match its ``color``, and its ``_stroke_rgba`` its
-                ``stroke_color`` (``style()`` makes sure).
+                ``_fill_rgba`` must match its ``fill``, ``_stroke_rgba`` its
+                ``stroke`` and ``_tint_rgba`` its ``tint`` (``style()`` makes sure).
         """
-        if style.blend_mode != self.style.blend_mode:
+        if style.blend != self.style.blend:
             self.open_batch = None
         self.style = style
 
@@ -2362,7 +2362,7 @@ class Renderer2D:
             tex = (*texture._uv_max, slot.premultiplied + 2.0 * slot.bottom_up)
         target = self.current_target
         point = (
-            self.style.line_width * self._projection(None if target is None else target._slot)[1]
+            self.style.stroke_width * self._projection(None if target is None else target._slot)[1]
         )
         self.vbo_draws.append(
             (
@@ -2376,7 +2376,7 @@ class Renderer2D:
                         float(texture is not None and vbo.has_tex_coords()),
                     ),
                 ),
-                array("f", self.style._rgba),
+                array("f", self.style._tint_rgba),
                 array("f", uv),
                 array("f", (*tex, point)),
                 first,
@@ -2413,7 +2413,7 @@ class Renderer2D:
                     "f",
                     (m00, m10, 0.0, 0.0, m01, m11, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 0.0, 1.0),
                 ),
-                array("f", self.style._rgba),
+                array("f", self.style._tint_rgba),
                 first,
                 count,
                 instances,

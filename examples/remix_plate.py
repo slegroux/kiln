@@ -258,9 +258,9 @@ class Remix(kiln.App):
                 p1 = kaleidoscope(pts[:-1])
                 p2 = kaleidoscope(pts[1:])
                 width = 2.4 if rho > 0.96 else 1.6
-                kiln.set_line_width(width * 3)
+                kiln.stroke(width=width * 3)
                 kiln.lines(p1, p2, with_alpha(glaze("cobalt", 0.3), 30))
-                kiln.set_line_width(width)
+                kiln.stroke(width=width)
                 kiln.lines(p1, p2, with_alpha(glaze("cobalt", 0.8), 210))
 
     def stroke(self, a: np.ndarray, b: np.ndarray, slow: float, ink: str, size: float):
@@ -280,11 +280,11 @@ class Remix(kiln.App):
         p1 = kaleidoscope(a + offsets)
         p2 = kaleidoscope(b + offsets)
         copies = len(MIRRORS)
-        kiln.set_line_width(size * 1.7)  # the wash that bleeds under the glaze
+        kiln.stroke(width=size * 1.7)  # the wash that bleeds under the glaze
         kiln.lines(kaleidoscope(a[None]), kaleidoscope(b[None]), with_alpha(glaze(ink, 0.2), 11))
         bristle = self.rng.uniform(20, 95, BRISTLES)  # each bristle carries its own ink
         alpha = np.tile(bristle, copies) * (0.55 + 0.6 * slow)
-        kiln.set_line_width(1.2)
+        kiln.stroke(width=1.2)
         ink_rgb = np.repeat(glaze(ink, 0.5 + 0.45 * slow), len(alpha), axis=0)
         kiln.lines(p1, p2, with_alpha(ink_rgb, alpha))
         if slow > 0.45 and size > 4:  # the ink pools where the brush lingers
@@ -315,7 +315,7 @@ class Remix(kiln.App):
     def draw(self):
         kiln.background(*CLAY)
         kiln.enable_alpha_blending()
-        kiln.set_color(255)
+        kiln.fill(255)
         self.body.draw(0, 0, W, H)
         self.paint.draw(CX - R, CY - R, SIDE, SIDE)
         kiln.enable_blend_mode(BlendMode.MULTIPLY)

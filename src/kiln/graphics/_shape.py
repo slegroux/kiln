@@ -4,7 +4,7 @@ Named after openFrameworks' ofBeginShape family. A shape is collected in
 local coordinates and tessellated on the CPU at the end of the ``with
 shape()`` block, with the transform current at that moment, into the
 renderer's mesh batch. Fills are triangulated under the current
-``PolyWindingMode``; outlines are mitred strokes ``set_line_width`` points
+``PolyWindingMode``; outlines are mitred strokes ``stroke(width=)`` points
 wide whatever the scale, drawn over the fill when a stroke colour is set.
 Both get a one-pixel anti-aliased fringe, so their edges match the SDF
 shapes.
@@ -78,18 +78,20 @@ def _bezier(points: list[float], cx1, cy1, cx2, cy2, x, y, resolution: int) -> N
 def _draw(contours: list[tuple[list[float], bool]]) -> None:
     """Tessellates contours (local coordinates) with the current style and transform.
 
-    Under ``fill()`` the shape is filled and, with a stroke colour set, then
-    outlined in it; under ``no_fill()`` it is outlined, in the stroke colour
-    if one is set. NaN and infinite points are dropped, so the rest of the
-    shape still draws.
+    The shape is filled in the ``fill`` colour and then outlined in the
+    ``stroke`` colour, each when it is not None. NaN and infinite points are
+    dropped, so the rest of the shape still draws.
     """
     r = _state.renderer
     s = r.style
+    fill_rgba = s._fill_rgba
+    line_rgba = s._stroke_rgba
+    if fill_rgba is None and line_rgba is None:
+        return
     m00, m01, m10, m11, tx, ty = r.matrix
     # Half a pixel of the target (the window's or the Fbo's): the anti-aliasing fringe's half width.
     fringe = r.fringe()
-    stroked = not s.fill or s._stroke_rgba is not None
-    line_rgba = s._stroke_rgba or s._rgba
+    stroked = line_rgba is not None
     blocks = []
     if len(contours) == 1 and len(contours[0][0]) <= 2 * tessellate.SMALL:
         # A short single contour, the common case, stays in plain Python.
@@ -102,14 +104,16 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
             wy = x * m10 + y * m11 + ty
             if wx - wx == 0.0 and wy - wy == 0.0:  # false for NaN and infinities
                 world.append([wx, wy])
-        if s.fill:
-            blocks.append(tessellate.fill_points(world, s.poly_mode, fringe, s._rgba))
-        if stroked and s.poly_mode == PolyWindingMode.ODD:
-            blocks.append(tessellate.stroke_points(world, closed, s.line_width, fringe, line_rgba))
+        if fill_rgba is not None:
+            blocks.append(tessellate.fill_points(world, s.winding, fringe, fill_rgba))
+        if stroked and s.winding == PolyWindingMode.ODD:
+            blocks.append(
+                tessellate.stroke_points(world, closed, s.stroke_width, fringe, line_rgba)
+            )
         elif stroked:
-            paths = tessellate.outline([(np.array(world).reshape(-1, 2), closed)], s.poly_mode)
+            paths = tessellate.outline([(np.array(world).reshape(-1, 2), closed)], s.winding)
             if paths:
-                blocks.append(tessellate.stroke(paths, s.line_width, fringe, line_rgba))
+                blocks.append(tessellate.stroke(paths, s.stroke_width, fringe, line_rgba))
     else:
         flat = np.array([v for pts, _ in contours for v in pts]) if len(contours) > 1 else None
         local = (np.array(contours[0][0]) if flat is None else flat).reshape(-1, 2)
@@ -120,14 +124,14 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
             local = local[finite]
         world = local @ np.array(((m00, m10), (m01, m11))) + (tx, ty)
         parts = [world] if len(contours) == 1 else np.split(world, np.cumsum(counts)[:-1])
-        if s.fill:
-            blocks.append(tessellate.fill(parts, s.poly_mode, fringe, s._rgba))
+        if fill_rgba is not None:
+            blocks.append(tessellate.fill(parts, s.winding, fringe, fill_rgba))
         if stroked:
             paths = list(zip(parts, [c for _, c in contours], strict=True))
-            if s.poly_mode != PolyWindingMode.ODD:
-                paths = tessellate.outline(paths, s.poly_mode)
+            if s.winding != PolyWindingMode.ODD:
+                paths = tessellate.outline(paths, s.winding)
             if paths:
-                blocks.append(tessellate.stroke(paths, s.line_width, fringe, line_rgba))
+                blocks.append(tessellate.stroke(paths, s.stroke_width, fringe, line_rgba))
     for block in blocks:
         if block is not None:
             if r.open_batch != MESH:
@@ -180,12 +184,11 @@ def shape(close: bool = False) -> _ShapeScope:
 
     If the block raises, the shape is dropped and nothing is drawn.
 
-    Under ``fill()`` the shape is filled (every contour is implicitly closed)
-    following the current ``winding`` rule. Under ``no_fill()`` it is
-    outlined ``set_line_width`` points wide with mitred corners; ``close``
-    joins the last contour's end back to its start. With a stroke colour set
-    (``set_stroke_color``) the outline is in that colour, and a filled shape
-    gets it on top of its fill (open unless ``close``). With the default
+    With a ``fill`` colour the shape is filled (every contour is implicitly
+    closed) following the current ``winding`` rule. With a ``stroke`` colour it
+    is outlined ``stroke(width=)`` points wide with mitred corners, on top of
+    its fill; ``close`` joins the last contour's end back to its start (the
+    outline is open unless ``close``). With the default
     ``PolyWindingMode.ODD`` each contour is outlined as drawn. With another
     rule the outline follows the boundary of what that rule fills, as oF's
     ofPath does: ``NONZERO`` outlines the union of overlapping contours and
@@ -302,8 +305,8 @@ def bezier(
     """Draws a cubic bezier from (x0, y0) to (x3, y3). Equivalent to ofDrawBezier.
 
     (x1, y1) and (x2, y2) are the control points. Like oF it follows the fill
-    state: use ``no_fill()`` for a curve line; under ``fill()`` it fills the
-    area between the curve and its chord.
+    state: use ``fill(None)`` and a ``stroke`` colour for a curve line; with a
+    fill colour it fills the area between the curve and its chord.
 
     Args:
         x0: Start x.
@@ -327,7 +330,7 @@ def curve(
 
     (x0, y0) and (x3, y3) are control points that set the curve's direction
     at its ends; the curve does not reach them. Like oF it follows the fill
-    state: use ``no_fill()`` for a curve line.
+    state: use ``fill(None)`` and a ``stroke`` colour for a curve line.
 
     Args:
         x0: Start control point x.
@@ -360,7 +363,7 @@ def winding(mode: PolyWindingMode) -> None:
     contours as drawn, so a part traced clockwise on screen is positive.
     Nearly cancelling areas can still tip either way.
 
-    The rule also shapes ``no_fill()`` outlines (see ``shape``). Contours
+    The rule also shapes the outlines (see ``shape``). Contours
     that cross or touch are split at every contact, which costs O(edges^2)
     or more: a scribble of 80 points that crosses itself everywhere takes
     60-100 ms to fill (see ``shape``).
@@ -368,7 +371,7 @@ def winding(mode: PolyWindingMode) -> None:
     Args:
         mode: A ``PolyWindingMode`` member.
     """
-    _state.renderer.style.poly_mode = PolyWindingMode(mode)
+    _state.renderer.style.winding = PolyWindingMode(mode)
 
 
 __all__ = [

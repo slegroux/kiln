@@ -319,7 +319,7 @@ class Remix(kiln.App):
             # Needles: each disc joined to the one it grew from, pale, so the fans show.
             p = self.parent[i]
             pale = np.minimum(rgb * 1.1 + 24, 255)
-            kiln.set_line_width(1.3)
+            kiln.stroke(width=1.3)
             kiln.lines(self.pos[p], self.pos[i], np.column_stack([pale, np.full(n, 230)]))
             kiln.circles(self.pos[i], self.rad[i] * 0.5, np.column_stack([rgb, np.full(n, 255)]))
 
@@ -336,15 +336,15 @@ class Remix(kiln.App):
 
     def draw(self):
         self.flush()
-        kiln.set_color(255)
+        kiln.fill(255)
         with self.ground:
             kiln.rect(0, 0, W, H)
         melt = np.clip((self.clock - GROW_SECONDS - REST_SECONDS) / MELT_SECONDS, 0, 1)
-        kiln.set_color(255, 255 * (1 - melt))
+        kiln.tint(255, 255 * (1 - melt))
         self.halos.draw(0, 0, W, H)
-        kiln.set_color(255, 255 * (1 - min(1.0, melt * 1.8)))  # the bodies melt first...
+        kiln.tint(255, 255 * (1 - min(1.0, melt * 1.8)))  # the bodies melt first...
         self.bodies.draw(0, 0, W, H)
-        kiln.set_color(255, 255 * (1 - melt))
+        kiln.tint(255, 255 * (1 - melt))
         self.crystals.draw(0, 0, W, H)
         kiln.enable_blend_mode(BlendMode.ADD)
         if melt > 0:  # ...and the needles glow red-hot as they go back into the glass

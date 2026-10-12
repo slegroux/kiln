@@ -200,13 +200,13 @@ class Remix(kiln.App):
 
     def draw(self):
         kiln.background(*CLAY)
-        kiln.set_color(255)
+        kiln.tint(255)
         self.image.draw(0, 0, W, H)
         kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(110)
+        kiln.tint(110)
         self.bloom.draw(0, 0, W, H)
         kiln.enable_alpha_blending()
-        kiln.set_color(255)
+        kiln.tint(255)
         self.vignette.draw(0, 0, W, H)
         if self.caption:
             caption(

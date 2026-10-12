@@ -127,7 +127,7 @@ def test_materials_apply_to_custom_shapes_text_and_images():
                 kiln.vertex(28, 4)
                 kiln.vertex(16, 28)
             app.texture.draw(36, 4, 24, 24)
-            kiln.draw_bitmap_string("M", 4, 40)
+            kiln.text("M", 4, 40)
 
     pixels, app = render(draw, setup)
     assert app.renderer.draw_calls == 3  # mesh, image, text: one draw each
@@ -159,12 +159,12 @@ def test_an_image_material_sees_the_tinted_texel_and_uv_over_its_pixels():
         app.texture.upload(pixels4)
 
     def draw(app):
-        kiln.set_color(255, 255, 255)
+        kiln.tint(255, 255, 255)
         with app.shader:
             app.shader["mode"] = 0
             app.texture.draw(0, 0, 40, 40)
             app.shader["mode"] = 1
-            kiln.set_color(255, 255, 255, 255)
+            kiln.tint(255, 255, 255, 255)
             app.texture.draw(44, 0, 20, 20)
 
     pixels, _ = render(draw, setup)
@@ -1037,7 +1037,8 @@ def test_a_material_and_the_built_in_shaders_read_the_same_premultiplied_flag():
         app.shader["photo"] = app.texture
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         app.texture.draw(0, 0)
         with app.shader:
             kiln.rect(4, 0, 4, 4)
@@ -1092,7 +1093,7 @@ def test_a_broken_material_still_raises_at_load_and_never_reaches_the_vbo_varian
 
 def _every_kind(app):
     """One 8x8 square per material kind, left to right: SDF, MESH, TEX, TMESH, VBO, in red."""
-    kiln.set_color(255, 0, 0)
+    kiln.fill(255, 0, 0)
     kiln.rect(0, 0, 8, 8)
     with kiln.shape():
         kiln.vertices([(8, 0), (16, 0), (16, 8), (8, 8)])
@@ -1230,7 +1231,8 @@ def test_a_material_on_a_textured_mesh_sees_its_texel_tint_and_uv():
         app.small = _quad_mesh(44, 0, 20, 20)
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         with app.shader, app.texture:
             app.shader["mode"] = 0
             app.mesh.draw()
@@ -1283,7 +1285,7 @@ def test_material_uv_runs_top_left_first_on_wrapped_and_fbo_textures():
         app.fbo = kiln.Fbo(2, 2)
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.tint(255)
         with app.shader:
             app.wrapped.draw(0, 0, 40, 40)
             app.fbo.draw(44, 0, 20, 20)
@@ -1406,9 +1408,9 @@ def test_a_material_samples_an_fbo_texture_as_straight_alpha():
         kiln.background(255)
         with app.fbo:
             kiln.clear(0)
-            kiln.set_color(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
+            kiln.fill(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
             kiln.rect(0, 0, 8, 8)
-        kiln.set_color(255)
+        kiln.fill(255)
         with app.shader:
             kiln.rect(0, 0, 8, 8)
             kiln.enable_blend_mode(kiln.BlendMode.DISABLED)  # data passes read it as stored
@@ -1494,7 +1496,7 @@ def test_a_raw_shader_draws_a_known_triangle():
         kiln.rotate(math.radians(20))
         kiln.scale(0.9, 1.1)
         kiln.translate(-32, -32)
-        kiln.set_color(255, 255, 255, 255)
+        kiln.fill(255, 255, 255, 255)
 
     def builtin(app):
         place()
@@ -1523,7 +1525,7 @@ def test_a_raw_shader_draws_the_vertex_colour_times_the_current_colour():
         app.shader = raw_shader()
 
     def draw(app):
-        kiln.set_color(255, 128, 0)
+        kiln.tint(255, 128, 0)
         with app.shader:
             app.vbo.draw()  # no vertex colours: color reads white
 
@@ -1611,7 +1613,8 @@ def test_a_raw_shader_into_an_fbo_at_pixel_ratio_2():
         app.builtins = builtins
 
     def draw(app):
-        kiln.set_color(255, 200, 0)
+        kiln.fill(255, 200, 0)
+        kiln.tint(255, 200, 0)
         with app.builtin_fbo:
             app.vbo.draw()
         with app.raw_fbo, app.shader:
@@ -1652,10 +1655,10 @@ def test_raw_shader_blend_modes_match_the_built_in_drawing(mode):
         app.shader = kiln.Shader(vertex=shader_src[0], fragment=shader_src[1])
 
     def scene(app, raw):
-        kiln.set_color(90, 160, 220)
+        kiln.fill(90, 160, 220)
         kiln.rect(0, 0, 32, 64)
         kiln.enable_blend_mode(mode)
-        kiln.set_color(204, 102, 51, 128)
+        kiln.tint(204, 102, 51, 128)
         if raw:
             with app.shader:
                 app.quad.draw()
@@ -1741,7 +1744,7 @@ def test_raw_texture_lookups_read_a_textures_own_pixels_top_left_first_as_stored
         app.texture.upload(QUAD)  # pooled: its pixels sit in a larger image
         app.fbo = kiln.Fbo(2, 2)
         with app.fbo:
-            kiln.set_color(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
+            kiln.fill(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
             kiln.rect(0, 0, 2, 2)
         app.shader = flat(
             "ivec2 p = ivec2(gl_FragCoord.xy) / 8 % 2;"
@@ -1882,7 +1885,7 @@ def test_a_shader_is_a_material_or_a_raw_program_not_both():
         with app.shader:
             for call in (
                 lambda: kiln.circle(10, 10, 5),
-                lambda: kiln.draw_bitmap_string("hi", 4, 20),
+                lambda: kiln.text("hi", 4, 20),
                 lambda: kiln.curve(0, 0, 10, 10, 20, 0, 30, 10),
             ):
                 with pytest.raises(RuntimeError, match="raw shader") as caught:
@@ -2180,7 +2183,7 @@ def test_raw_unpremultiply_gives_back_straight_alpha_for_an_fbo_under_alpha_blen
     def setup(app):
         app.fbo = kiln.Fbo(8, 8)
         with app.fbo:
-            kiln.set_color(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
+            kiln.fill(255, 0, 0, 128)  # stored premultiplied: (128, 0, 0, 128)
             kiln.rect(0, 0, 8, 8)
         decl = "uniform sampler2D photo; uniform vec2 resolution;"
         uv = "gl_FragCoord.xy / resolution"
@@ -2221,7 +2224,7 @@ def test_raw_unpremultiply_is_in_the_vertex_stage_too():
     def setup(app):
         app.fbo = kiln.Fbo(2, 2)
         with app.fbo:
-            kiln.set_color(0, 0, 255, 128)
+            kiln.fill(0, 0, 255, 128)
             kiln.rect(0, 0, 2, 2)
         app.shader = kiln.Shader(vertex=vertex, fragment=fragment)
         app.vbo = kiln.Vbo(vertices=[(0, 0)], mode=kiln.PrimitiveMode.POINTS)

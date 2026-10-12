@@ -832,7 +832,7 @@ def test_an_early_return_loses_its_pop_and_an_else_path_ends_the_block(codemod):
         def other(self):
             kiln.push_style()
             if self.a:
-                kiln.fill()
+                kiln.fill(255)
                 kiln.pop_style()
             else:
                 kiln.pop_style()
@@ -854,7 +854,7 @@ def test_an_early_return_loses_its_pop_and_an_else_path_ends_the_block(codemod):
         def other(self):
             with kiln.style():
                 if self.a:
-                    kiln.fill()
+                    kiln.fill(255)
                 else:
                     pass
             kiln.circle(0, 0, 1)
@@ -1228,7 +1228,7 @@ def test_check_flags_a_bare_scope_statement(codemod, tmp_path, capsys):
             shape(close=True)
             kiln.style()
             kiln.style(s)
-            kiln.style(fill=False)
+            kiln.style(fill=None)
             with kiln.transform(), kiln.style():
                 pass
             t = kiln.transform()
@@ -1241,3 +1241,205 @@ def test_check_flags_a_bare_scope_statement(codemod, tmp_path, capsys):
     assert "a.py:6: shape(close=True) as a statement" in out
     assert "a.py:7: kiln.style() as a statement" in out
     assert "3 old names" in out
+
+
+# --- slice 2b-4: the colour model ------------------------------------------------------------
+
+
+def colours(codemod, body):
+    """Runs the codemod on ``body`` inside an App's draw, after ``import kiln``."""
+    src = "import kiln\n\n\ndef draw(self):\n" + textwrap.indent(textwrap.dedent(body), "    ")
+    return codemod.rewrite_source(src)
+
+
+def body_of(out):
+    return textwrap.dedent(out.code.split("def draw(self):\n", 1)[1])
+
+
+def test_set_color_becomes_fill_by_default(codemod):
+    out = colours(codemod, "kiln.set_color(255, 0, 0)\nkiln.circle(1, 2, 3)\n")
+    assert body_of(out) == "kiln.fill(255, 0, 0)\nkiln.circle(1, 2, 3)\n"
+    assert out.errors == []
+
+
+def test_set_color_after_no_fill_becomes_stroke_and_fill_comes_back(codemod):
+    out = colours(
+        codemod,
+        """
+        kiln.no_fill()
+        kiln.set_color(255, 0, 0)
+        kiln.circle(1, 2, 3)
+        kiln.fill()
+        kiln.rect(0, 0, 4, 4)
+        """,
+    )
+    assert body_of(out) == textwrap.dedent(
+        """
+        kiln.fill(None)
+        kiln.stroke(255, 0, 0)
+        kiln.circle(1, 2, 3)
+        kiln.fill(255, 0, 0)
+        kiln.stroke(None)
+        kiln.rect(0, 0, 4, 4)
+        """
+    )
+    assert any("under no_fill -> stroke" in n for n in out.notes)
+
+
+def test_no_fill_outlines_in_the_last_colour(codemod):
+    out = colours(codemod, "kiln.set_color(9)\nkiln.no_fill()\nkiln.circle(1, 2, 3)\n")
+    assert body_of(out) == "kiln.fill(9)\nkiln.fill(None)\nkiln.stroke(9)\nkiln.circle(1, 2, 3)\n"
+
+
+def test_no_fill_with_a_colour_from_elsewhere_is_a_hand_fix(codemod):
+    out = colours(codemod, "kiln.no_fill()\nkiln.circle(1, 2, 3)\n")
+    assert body_of(out) == "kiln.fill(None)\nkiln.circle(1, 2, 3)\n"
+    assert any("colour set elsewhere" in e for e in out.errors)
+
+
+def test_set_color_before_an_object_draw_becomes_tint(codemod):
+    out = colours(codemod, "kiln.set_color(255, 128)\nself.img.draw(0, 0)\n")
+    assert body_of(out) == "kiln.tint(255, 128)\nself.img.draw(0, 0)\n"
+    # a Mesh built in place counts as an object, and an upload in between draws nothing
+    out = colours(codemod, "kiln.set_color(9)\nmesh.upload_colors(c)\nkiln.Mesh(v).draw()\n")
+    assert body_of(out) == "kiln.tint(9)\nmesh.upload_colors(c)\nkiln.Mesh(v).draw()\n"
+
+
+def test_an_object_then_shapes_gets_fill_and_tint(codemod):
+    out = colours(codemod, "kiln.set_color(9)\nself.fbo.draw(0, 0)\nkiln.circle(1, 2, 3)\n")
+    assert body_of(out) == "kiln.fill(9)\nkiln.tint(9)\nself.fbo.draw(0, 0)\nkiln.circle(1, 2, 3)\n"
+
+
+def test_the_rest_of_the_setters(codemod):
+    out = colours(
+        codemod,
+        """
+        kiln.set_line_width(3)
+        kiln.set_hex_color(0xCCCCCC)
+        kiln.set_hex_color(0x102030, 100)
+        kiln.set_stroke_color(0, 0, 255)
+        kiln.no_stroke()
+        kiln.circle(1, 2, 3)
+        """,
+    )
+    assert body_of(out) == textwrap.dedent(
+        """
+        kiln.stroke(width=3)
+        kiln.fill("#cccccc")
+        kiln.fill("#102030", 100)
+        kiln.stroke(0, 0, 255)
+        kiln.stroke(None)
+        kiln.circle(1, 2, 3)
+        """
+    )
+
+
+def test_bitmap_strings_become_text(codemod):
+    out = colours(
+        codemod,
+        """
+        kiln.set_color(255)
+        kiln.draw_bitmap_string("hi", 4, 20)
+        kiln.draw_bitmap_string("big", 4, 40, 2)
+        kiln.draw_bitmap_string_highlight("box", 4, 60)
+        kiln.draw_bitmap_string_highlight("box", 4, 80, kiln.Color.WHITE, kiln.Color.BLACK)
+        font.draw_string("ttf", 4, 90)
+        """,
+    )
+    assert body_of(out) == textwrap.dedent(
+        """
+        kiln.fill(255)
+        kiln.text("hi", 4, 20)
+        kiln.text("big", 4, 40, scale=2)
+        with kiln.style(fill="white"):
+            kiln.text("box", 4, 60, background="black")
+        with kiln.style(fill=kiln.Color.BLACK):
+            kiln.text("box", 4, 80, background=kiln.Color.WHITE)
+        kiln.text("ttf", 4, 90, font=font)
+        """
+    )
+
+
+def test_text_under_no_fill_keeps_its_colour(codemod):
+    out = colours(
+        codemod, 'kiln.no_fill()\nkiln.set_color(0)\nkiln.draw_bitmap_string("a", 1, 2)\n'
+    )
+    assert "\n" + body_of(out) == textwrap.dedent(
+        """
+        kiln.fill(None)
+        kiln.stroke(0)
+        with kiln.style(fill=0):
+            kiln.text("a", 1, 2)
+        """
+    )
+    assert any("text under no_fill" in n for n in out.notes)
+
+
+def test_branches_that_disagree_make_the_fill_state_unknown(codemod):
+    out = colours(
+        codemod,
+        """
+        if self.outline:
+            kiln.no_fill()
+        kiln.set_color(5)
+        kiln.circle(1, 2, 3)
+        """,
+    )
+    # unknown: the default form, fill(c)
+    assert "kiln.fill(5)" in out.code
+
+
+def test_a_style_scope_restores_the_tracked_state(codemod):
+    out = colours(
+        codemod,
+        """
+        with kiln.style():
+            kiln.no_fill()
+        kiln.set_color(5)
+        kiln.circle(1, 2, 3)
+        """,
+    )
+    assert body_of(out).endswith("kiln.fill(5)\nkiln.circle(1, 2, 3)\n")
+
+
+def test_bare_imports_follow_and_a_local_named_text_is_a_hand_fix(codemod):
+    out = codemod.rewrite_source(
+        "from kiln import circle, no_fill, set_color\n\n\n"
+        "def draw():\n    set_color(1)\n    no_fill()\n    circle(1, 2, 3)\n"
+    )
+    assert "from kiln import circle, fill, stroke" in out.code
+    assert "set_color" not in out.code and "no_fill" not in out.code
+    out = codemod.rewrite_source(
+        "from kiln import draw_bitmap_string\n\n\n"
+        "def draw(text):\n    draw_bitmap_string(text, 1, 2)\n"
+    )
+    assert any("local named text" in e for e in out.errors)
+
+
+def test_old_style_keywords_and_computed_hex_are_hand_fixes(codemod):
+    out = colours(codemod, "kiln.style(color=(1, 2, 3))\nkiln.set_hex_color(h)\n")
+    assert any("style(color=" in e for e in out.errors)
+    assert any("set_hex_color with a computed value" in e for e in out.errors)
+
+
+def test_color_getters_become_properties_and_twins_take_the_plain_names(codemod):
+    out = run(codemod, "h = c.get_hue()\nx = c.get_hex()\nd = a.get_lerped(b, 0.5)\n")
+    assert out.code == "h = c.hue\nx = c.hex\nd = a.lerp(b, 0.5)\n"
+
+
+def test_check_flags_the_colour_leftovers(codemod, tmp_path, capsys):
+    f = tmp_path / "a.py"
+    f.write_text(
+        "import kiln\n\nkiln.fill()\nkiln.set_color(1)\nc.set_hue(3)\nc.invert()\n"
+        "kiln.Style(color=(1, 2, 3))\n"
+    )
+    assert codemod.check([f], strict=True) == 1
+    out = capsys.readouterr().out
+    for flagged in (
+        "fill() (it takes",
+        "set_color",
+        "set_hue()",
+        "c.invert() as a statement",
+        "style(color=)",
+    ):
+        assert flagged in out.replace("Style(color=)", "style(color=)"), flagged
