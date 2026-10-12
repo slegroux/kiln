@@ -12,18 +12,6 @@ from kiln.sound.sequencer import Sequencer
 from kiln.testing import render_frames
 
 
-@pytest.fixture
-def unsubscribing(monkeypatch):
-    """``Parameter.on_change`` as kiln-gui-sound makes it: it returns its unsubscribe function."""
-    from kiln.gui.parameter import Parameter
-
-    def on_change(self, fn):
-        self._listeners.append(fn)
-        return lambda: fn in self._listeners and self._listeners.remove(fn)
-
-    monkeypatch.setattr(Parameter, "on_change", on_change)
-
-
 def target(synth, name: str) -> float:
     """The number the audio thread glides toward for control ``name``."""
     index = type(synth).__dict__[name].index
@@ -137,18 +125,18 @@ def test_rebinding_the_same_parameter_follows_it_once():
     assert synth.cutoff == 2500.0  # the last value stays
 
 
-def test_deleting_the_instrument_drops_the_hook(unsubscribing):
+def test_deleting_the_instrument_drops_the_hook():
     param = kiln.gui.Parameter("cutoff", 1000.0, 20.0, 20000.0)
     synth = kiln.Synth()
     synth.bind("cutoff", param)
     assert len(param._listeners) == 1
     del synth
     gc.collect()
-    param.value = 3000.0  # no error, even if the unsubscribe were the old no-op
+    param.value = 3000.0
     assert param._listeners == []
 
 
-def test_listener_unsubscribes_itself_when_its_owner_is_gone(unsubscribing):
+def test_listener_unsubscribes_itself_when_its_owner_is_gone():
     param = kiln.gui.Parameter("cutoff", 1000.0, 20.0, 20000.0)
     synth = kiln.Synth()
     synth.bind("cutoff", param)
@@ -160,17 +148,33 @@ def test_listener_unsubscribes_itself_when_its_owner_is_gone(unsubscribing):
     assert param._listeners == []
 
 
-def test_a_dead_listener_is_harmless_while_on_change_returns_nothing():
+def test_unsubscribing_twice_is_safe():
+    """``_unbind_all`` after the dead-owner path has already removed the listener."""
     param = kiln.gui.Parameter("cutoff", 1000.0, 20.0, 20000.0)
     synth = kiln.Synth()
     synth.bind("cutoff", param)
-    del synth
-    gc.collect()
+    off = synth._bindings["cutoff"][1]
+    off()
+    off()  # idempotent
+    synth.unbind("cutoff")  # the stored unsubscribe runs a third time
+    synth._unbind_all()
+    assert param._listeners == []
+    other = kiln.Synth()
+    other.bind("cutoff", param)
     param.value = 2000.0
-    param.value = 3000.0
+    off()  # the first binding's off must not remove the second's listener
+    assert len(param._listeners) == 1 and other.cutoff == 2000.0
 
 
-def test_effects_bind_too(unsubscribing):
+def test_rebinding_leaves_one_listener():
+    param = kiln.gui.Parameter("cutoff", 1000.0, 20.0, 20000.0)
+    synth = kiln.Synth()
+    for _ in range(3):
+        synth.bind("cutoff", param)
+    assert len(param._listeners) == 1
+
+
+def test_effects_bind_too():
     delay = kiln.Delay()
     feedback = kiln.gui.Parameter("feedback", 0.2, 0.0, 0.98)
     delay.bind("feedback", feedback)
@@ -189,7 +193,7 @@ def test_effects_bind_too(unsubscribing):
     assert ping._listeners == [] and feedback._listeners == []
 
 
-def test_mismatched_kinds_raise_type_error(unsubscribing):
+def test_mismatched_kinds_raise_type_error():
     synth = kiln.Synth()
     pad = kiln.gui.Parameter("pad", (0.0, 0.0), -1.0, 1.0, kind="xy")
     slider = kiln.gui.Parameter("s", 0.5, 0.0, 1.0)
@@ -202,7 +206,7 @@ def test_mismatched_kinds_raise_type_error(unsubscribing):
     assert pad._listeners == [] and slider._listeners == []
 
 
-def test_a_choice_option_the_control_lacks_raises_and_binds_nothing(unsubscribing):
+def test_a_choice_option_the_control_lacks_raises_and_binds_nothing():
     synth = kiln.Synth()
     odd = kiln.gui.Parameter("odd", "wobble", kind=kiln.gui.parameter.choice_kind(("wobble",)))
     with pytest.raises(ValueError, match="osc1_wave"):
@@ -247,7 +251,7 @@ def test_pattern_ignores_spaces_and_bars():
     assert steps(a) == steps(b) and len(steps(a)[0]) == 16
 
 
-def test_a_choice_with_options_the_control_lacks_raises_naming_them(unsubscribing):
+def test_a_choice_with_options_the_control_lacks_raises_naming_them():
     synth = kiln.Synth()
     wide = kiln.gui.Parameter(
         "wide", "saw", kind=kiln.gui.parameter.choice_kind(("saw", "wobble", "wibble"))

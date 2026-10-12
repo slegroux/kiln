@@ -6,18 +6,6 @@ import weakref
 _ACCEPTS = {"choice": ("choice",), "switch": ("bool",), "number": ("float", "int")}
 
 
-def _options(param) -> tuple:
-    """The options of a ``choice`` Parameter (kept in its kind's closure), or ()."""
-    for cell in getattr(param._kind.coerce, "__closure__", None) or ():
-        if isinstance(cell.cell_contents, tuple):
-            return cell.cell_contents
-    return ()
-
-
-def _nothing() -> None:
-    pass
-
-
 class Bindable:
     """Mixin: ``bind`` and ``unbind`` for a class with ``_bound_form`` and ``_bound_write``."""
 
@@ -32,8 +20,8 @@ class Bindable:
         drives a numeric control, clamped to the control's range. Binding a control
         again replaces its earlier binding.
 
-        Bind once, for example in ``setup()``, not every frame: until the Parameter can
-        drop a listener, each ``bind`` call leaves an inert one on it.
+        Bind once, for example in ``setup()``, not every frame. Binding again, or
+        ``unbind``, removes the earlier listener from the Parameter, so none pile up.
 
         The binding lasts as long as the Parameter and this object do: when this
         object goes away the Parameter is let go. ``unbind`` ends it sooner.
@@ -58,7 +46,7 @@ class Bindable:
                 f" got {kind or type(param).__name__!r}"
             )
         if form == "choice":
-            lacking = [o for o in _options(param) if o not in self._bound_options(name)]
+            lacking = [o for o in param.options if o not in self._bound_options(name)]
             if lacking:
                 raise ValueError(
                     f"{type(self).__name__}.{name} has no option {', '.join(map(repr, lacking))}"
@@ -80,9 +68,7 @@ class Bindable:
                 return
             target._bound_write(name, value)
 
-        # Drop the "or _nothing" guard once on_change returns its unsubscribe function
-        # on every branch (kiln-gui-sound); until then it returns None.
-        off = param.on_change(listener) or _nothing
+        off = param.on_change(listener)
         bindings[name] = (token, off)
 
     def unbind(self, name: str) -> None:
