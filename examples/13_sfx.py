@@ -48,11 +48,11 @@ POWERUP_EVERY = 10
 SOUNDS = {
     "coin": ("coin", 3, 0.35),
     "jump": ("jump", 5, 0.35),
-    "explosion": ("explosion", 3, 0.3),
+    "explosion": ("explosion", 3, 0.25),
     "laser": ("laser", 4, 0.3),
     "hit": ("hit", 2, 0.3),
     "powerup": ("powerup", 1, 0.35),
-    "random": ("random", 0, 0.35),
+    "random": ("random", 0, 0.2),  # random sounds vary most in level
 }
 BACKGROUND = (12, 10, 24)
 

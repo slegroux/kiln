@@ -80,6 +80,8 @@ website:
             href: tutorials/effects.qmd
           - text: Making a track
             href: tutorials/melodic-techno.qmd
+          - text: Plucks and sound effects
+            href: tutorials/sfx.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Remixes
@@ -340,6 +342,11 @@ quartodoc:
         - Rimshot
         - Cowbell
         - Cymbal
+    - title: Plucked strings and sound effects
+      desc: A plucked string (STK's Plucked) and retro game sound effects (sfxr).
+      contents:
+        - Pluck
+        - Sfx
     - title: Analysis
       desc: Reading the sound back, to drive visuals.
       contents:
