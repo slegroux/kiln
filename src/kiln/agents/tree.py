@@ -60,6 +60,17 @@ _NO_CHILD = -1  # a composite's running child for an agent it is not RUNNING for
 _MAX_CHILDREN = 127  # running children are stored as int8
 
 
+def _node_name(name: object, default: str) -> str:
+    """The name a node shows in ``Tree.nodes`` and the overlay: ``default`` if none is given."""
+    if name is None:
+        return default
+    if not isinstance(name, str):
+        raise TypeError(f"a node name must be a str, not {name!r}")
+    if not name:
+        raise ValueError("a node name must not be empty")
+    return name
+
+
 def _indices(n: int) -> np.ndarray:
     """All agent indices, read-only, so a root leaf cannot change the tree's copy."""
     idx = np.arange(n)
@@ -101,7 +112,7 @@ class _Leaf(_Node):
         self.halt = halt
         self.is_condition = is_condition
         self.kind = kind  # the kind an is_kind condition tests, checked by Tree
-        self.name = name or getattr(fn, "__name__", "leaf")
+        self.name = _node_name(name, getattr(fn, "__name__", "leaf"))
 
     def __repr__(self) -> str:
         return f"<{'condition' if self.is_condition else 'leaf'} {self.name}>"
@@ -110,7 +121,7 @@ class _Leaf(_Node):
 class _Composite(_Node):
     _kind = _SEQUENCE
 
-    def __init__(self, *children: _Node, memory: bool = False):
+    def __init__(self, *children: _Node, memory: bool = False, name: str | None = None):
         for child in children:
             if not isinstance(child, _Node):
                 raise TypeError(
@@ -121,7 +132,7 @@ class _Composite(_Node):
             raise ValueError(f"a composite takes at most {_MAX_CHILDREN} children")
         self.children = tuple(children)
         self.memory = bool(memory)
-        self.name = type(self).__name__
+        self.name = _node_name(name, type(self).__name__)
 
     def __repr__(self) -> str:
         return f"<{self.name} memory={self.memory} of {len(self.children)}>"
@@ -141,6 +152,13 @@ class Sequence(_Composite):
             of steps (fly home, land, charge). When False, every tick starts again at
             the first child, so the guards are re-checked and a failing guard halts
             the running step.
+        name: The name the overlay and ``Tree.nodes`` show for this node, instead of
+            ``"Sequence"``. Set it here: changing ``.name`` after the node is in a ``Tree``
+            has no effect, as the tree takes its names when it is built.
+
+    Raises:
+        TypeError: If a child is not a tree node, or ``name`` is not a str.
+        ValueError: If there are more than 127 children, or ``name`` is empty.
     """
 
 
@@ -157,6 +175,13 @@ class Selector(_Composite):
             child, without re-checking the higher priorities. When False, the higher
             priorities are re-checked every tick, and one that succeeds or runs halts
             the lower child the agent was running.
+        name: The name the overlay and ``Tree.nodes`` show for this node, instead of
+            ``"Selector"``. Set it here: changing ``.name`` after the node is in a
+            ``Tree`` has no effect, as the tree takes its names when it is built.
+
+    Raises:
+        TypeError: If a child is not a tree node, or ``name`` is not a str.
+        ValueError: If there are more than 127 children, or ``name`` is empty.
     """
 
     _kind = _SELECTOR
@@ -166,6 +191,7 @@ def leaf(
     fn: Callable[[Any, np.ndarray], Any] | None = None,
     *,
     halt: Callable[[Any, np.ndarray], None] | None = None,
+    name: str | None = None,
 ) -> _Leaf | Callable[[Callable[[Any, np.ndarray], Any]], _Leaf]:
     """Makes a tree leaf from a function that acts on many agents at once.
 
@@ -202,16 +228,25 @@ def leaf(
         fn: The leaf function. It must return Status values (ints 0 to 2); a test that
             returns booleans is a ``condition``.
         halt: Optional function called with the agents whose run of this leaf was cut off.
+        name: The name the overlay and ``Tree.nodes`` show, instead of the function's
+            name: ``@agents.leaf(name="go home")``. Set it here: changing ``.name`` after
+            the leaf is in a ``Tree`` has no effect.
 
     Returns:
         A tree node, or a decorator when ``fn`` is omitted.
+
+    Raises:
+        TypeError: If ``fn`` or ``halt`` is not callable, or ``name`` is not a str.
+        ValueError: If ``name`` is empty.
     """
     if fn is None:
-        return lambda f: _Leaf(f, halt, is_condition=False)
-    return _Leaf(fn, halt, is_condition=False)
+        return lambda f: _Leaf(f, halt, is_condition=False, name=name)
+    return _Leaf(fn, halt, is_condition=False, name=name)
 
 
-def condition(fn: Callable[[Any, np.ndarray], Any]) -> _Leaf:
+def condition(
+    fn: Callable[[Any, np.ndarray], Any] | None = None, *, name: str | None = None
+) -> _Leaf | Callable[[Callable[[Any, np.ndarray], Any]], _Leaf]:
     """Makes a tree leaf from a test on many agents at once.
 
     The function is called as ``fn(pop, idx)`` and returns one boolean (or 0 or 1) per
@@ -222,19 +257,30 @@ def condition(fn: Callable[[Any, np.ndarray], Any]) -> _Leaf:
         def battery_low(pop, idx):
             return pop.battery[idx] < 0.2
 
+    Use it bare, or with a ``name`` for the overlay: ``@agents.condition(name="low?")``.
+
     Args:
         fn: The test function.
+        name: The name the overlay and ``Tree.nodes`` show, instead of the function's
+            name. Set it here: changing ``.name`` after the condition is in a ``Tree``
+            has no effect.
 
     Returns:
-        A tree node.
+        A tree node, or a decorator when ``fn`` is omitted.
+
+    Raises:
+        TypeError: If ``fn`` is not callable, or ``name`` is not a str.
+        ValueError: If ``name`` is empty.
     """
-    return _Leaf(fn, None, is_condition=True)
+    if fn is None:
+        return lambda f: _Leaf(f, None, is_condition=True, name=name)
+    return _Leaf(fn, None, is_condition=True, name=name)
 
 
-def is_kind(name: str) -> _Leaf:
+def is_kind(kind: str, *, name: str | None = None) -> _Leaf:
     """Returns a condition that succeeds for the agents of one kind.
 
-    It compares ``pop.kind`` (an index into ``pop.kinds``) with the index of ``name``.
+    It compares ``pop.kind`` (an index into ``pop.kinds``) with the index of ``kind``.
     Put it first in a branch to give a kind its own behaviour::
 
         agents.Selector(
@@ -243,17 +289,25 @@ def is_kind(name: str) -> _Leaf:
         )
 
     Args:
-        name: One of the population's kinds. ``Tree`` checks it against ``pop.kinds``
+        kind: One of the population's kinds. ``Tree`` checks it against ``pop.kinds``
             when it is built.
+        name: The name the overlay and ``Tree.nodes`` show, instead of
+            ``"is_kind('predator')"``.
 
     Returns:
         A condition node.
+
+    Raises:
+        TypeError: If ``name`` is not a str.
+        ValueError: If ``name`` is empty.
     """
 
     def fn(pop, idx):
-        return pop.kind[idx] == list(pop.kinds).index(name)
+        return pop.kind[idx] == list(pop.kinds).index(kind)
 
-    return _Leaf(fn, None, is_condition=True, name=f"is_kind({name!r})", kind=name)
+    return _Leaf(
+        fn, None, is_condition=True, name=_node_name(name, f"is_kind({kind!r})"), kind=kind
+    )
 
 
 class Tree:

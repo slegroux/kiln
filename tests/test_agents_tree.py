@@ -313,6 +313,106 @@ def test_nodes_must_be_tree_nodes():
         agents.Tree(Pop(1), lambda pop, idx: S)
 
 
+def test_names_reach_tree_nodes():
+    pop = Pop(2, kind=np.array([0, 1]), kinds=("prey", "predator"))
+
+    @agents.condition(name="low battery?")
+    def battery_low(pop, idx):
+        return np.ones(len(idx), bool)
+
+    @agents.leaf(name="go home")
+    def fly_home(pop, idx):
+        return S
+
+    @agents.leaf(name="with a hook", halt=lambda pop, idx: None)
+    def charge(pop, idx):
+        return S
+
+    root = Selector(
+        Sequence(agents.is_kind("predator", name="hunter?"), battery_low, name="guard"),
+        Sequence(fly_home, charge, memory=True, name="return"),
+        name="brain",
+    )
+    tree = agents.Tree(pop, root)
+    assert tree.nodes == (
+        (0, "brain"),
+        (1, "guard"),
+        (2, "hunter?"),
+        (2, "low battery?"),
+        (1, "return"),
+        (2, "go home"),
+        (2, "with a hook"),
+    )
+    assert repr(root) == "<brain memory=False of 2>"
+    assert tree.tick().tolist() == [S, S]  # a name changes nothing else
+
+
+def test_names_default_to_what_they_were():
+    def fly_home(pop, idx):
+        return S
+
+    pop = Pop(1, kind=np.array([0]), kinds=("prey",))
+    tree = agents.Tree(
+        pop,
+        Selector(
+            Sequence(agents.is_kind("prey"), agents.leaf(fly_home), agents.condition(fly_home)),
+            Selector(),
+        ),
+    )
+    assert tree.nodes == (
+        (0, "Selector"),
+        (1, "Sequence"),
+        (2, "is_kind('prey')"),
+        (2, "fly_home"),
+        (2, "fly_home"),
+        (1, "Selector"),
+    )
+
+
+def test_a_name_set_on_a_node_after_the_tree_is_built_is_not_seen():
+    pop = Pop(1)
+    node = act("a", S)
+    tree = agents.Tree(pop, Sequence(node))
+    node.name = "renamed"
+    assert tree.nodes == ((0, "Sequence"), (1, "a"))
+    assert agents.Tree(pop, Sequence(node)).nodes == ((0, "Sequence"), (1, "renamed"))
+
+
+@pytest.mark.parametrize("bad", [3, b"x", ["a"], 1.5])
+def test_a_name_must_be_a_str(bad):
+    fn = act("a", S)
+    with pytest.raises(TypeError, match="name"):
+        Sequence(fn, name=bad)
+    with pytest.raises(TypeError, match="name"):
+        Selector(fn, name=bad)
+    with pytest.raises(TypeError, match="name"):
+        agents.leaf(lambda pop, idx: S, name=bad)
+    with pytest.raises(TypeError, match="name"):
+        agents.leaf(name=bad)(lambda pop, idx: S)
+    with pytest.raises(TypeError, match="name"):
+        agents.condition(lambda pop, idx: True, name=bad)
+    with pytest.raises(TypeError, match="name"):
+        agents.condition(name=bad)(lambda pop, idx: True)
+    with pytest.raises(TypeError, match="name"):
+        agents.is_kind("prey", name=bad)
+
+
+def test_a_name_must_not_be_empty():
+    with pytest.raises(ValueError, match="name"):
+        Sequence(name="")
+    with pytest.raises(ValueError, match="name"):
+        agents.leaf(lambda pop, idx: S, name="")
+
+
+def test_a_name_is_keyword_only():
+    with pytest.raises(TypeError):
+        agents.leaf(lambda pop, idx: S, None, "x")
+    with pytest.raises(TypeError):
+        agents.condition(lambda pop, idx: True, "x")
+    with pytest.raises(TypeError):
+        agents.is_kind("prey", "x")
+
+
 def test_counts_hold_last_ticks_statuses_per_node():
     pop = Pop(4)
     tree = agents.Tree(
@@ -778,6 +878,16 @@ def test_overlay_is_wider_for_longer_names():
     short = changed(render(Scene(tree("go"))))[:, 1].max()
     long = changed(render(Scene(tree("wander_toward_the_far_goal"))))[:, 1].max()
     assert long > short + 60
+
+
+@pytest.mark.gpu
+def test_overlay_shows_a_node_name():
+    def tree(**kw):
+        return agents.Tree(agents.Population(5), agents.leaf(lambda pop, idx: Status.RUNNING, **kw))
+
+    plain = changed(render(Scene(tree())))[:, 1].max()  # "<lambda>"
+    named = changed(render(Scene(tree(name="wander_toward_the_far_goal"))))[:, 1].max()
+    assert named > plain + 60
 
 
 @pytest.mark.gpu
