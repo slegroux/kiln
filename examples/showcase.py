@@ -1,14 +1,16 @@
-"""Every Kiln feature in one live window: sixteen panels you can poke at.
+"""Every Kiln feature in one live window: seventeen panels you can poke at.
 
 Each panel exercises one part of the API and reacts to the mouse while it is
 over it. The header, the status bar and the pointer layer cover the app,
 window, time and input functions. This is Kiln's own feature map rather than
-a port: when a feature lands, it gets a place here too. The last four panels
+a port: when a feature lands, it gets a place here too. Panels 13 to 16
 are the GPU objects: images and textures, an Fbo, a Shader material, and a
-Mesh against a Vbo.
+Mesh against a Vbo. The wide panel along the bottom is sound: silent until you
+click it (it needs the sound extra, kiln-gl[sound]).
 
 Mouse   hover a panel to steer it, click for ripples, drag to paint,
         scroll to grow the tree, click the style panel to change style,
+        click the sound panel to play a note (x sets the pitch),
         drop a file on the window
 Keys    space pause   t trails   c clear trails   b background colour
         1 / 2 / 3 / 0  30 / 60 / 120 fps / uncapped   v vsync
@@ -20,6 +22,7 @@ Keys    space pause   t trails   c clear trails   b background colour
 Run: uv run python examples/showcase.py [--frames N]
 """
 
+import importlib.util
 import math
 import tempfile
 from pathlib import Path
@@ -43,11 +46,15 @@ from kiln import (
 )
 
 # The design canvas. A bigger or fullscreen window scales it to fit.
-W, H = 1280, 1128
+W = 1280
 HEADER, FOOTER, GAP = 48, 40, 8
 COLS, ROWS = 4, 4
+PH, SOUND_H = 250, 150  # a grid panel's height, and the sound panel's
+H = HEADER + FOOTER + GAP * (ROWS + 2) + PH * ROWS + SOUND_H  # 1286
 PW = (W - GAP * (COLS + 1)) / COLS  # 310
-PH = (H - HEADER - FOOTER - GAP * (ROWS + 1)) / ROWS  # 250
+SOUND = COLS * ROWS  # the index of the wide sound panel under the grid
+LOW_NOTE, NOTES = 48, 25  # the sound panel's x runs over two octaves of MIDI notes, C3 to C5
+BANDS = 64
 
 BG = (18, 16, 20)
 PANEL = (30, 27, 34)
@@ -114,14 +121,22 @@ BROKEN = MATERIAL.replace("m.time * speed", "m.time * speeed")
 
 def origin(i):
     """Top-left corner of panel ``i`` on the canvas."""
+    if i == SOUND:
+        return GAP, HEADER + GAP + ROWS * (PH + GAP)
     return GAP + (i % COLS) * (PW + GAP), HEADER + GAP + (i // COLS) * (PH + GAP)
+
+
+def panel_size(i):
+    """Width and height of panel ``i``."""
+    return (W - 2 * GAP, SOUND_H) if i == SOUND else (PW, PH)
 
 
 def panel_at(x, y):
     """The panel under canvas point (x, y), or None."""
-    for i in range(COLS * ROWS):
+    for i in range(SOUND + 1):
         px, py = origin(i)
-        if px <= x < px + PW and py <= y < py + PH:
+        w, h = panel_size(i)
+        if px <= x < px + w and py <= y < py + h:
             return i
     return None
 
@@ -202,6 +217,7 @@ class Showcase(kiln.App):
             ("offscreen Fbo", self.p_fbo),
             ("shader material", self.p_shader),
             ("Mesh & Vbo", self.p_mesh),
+            ("sound", self.p_sound),
         ]
         n = 420
         self.phyllo_colors = np.array(
@@ -210,6 +226,11 @@ class Showcase(kiln.App):
         gx, gy = np.meshgrid(np.arange(14), np.arange(9))
         self.grid = np.column_stack([gx.ravel(), gy.ravel()]).astype(float)
         self.setup_gpu_objects()
+        # Sound stays off until the first click: no audio device, and Numba is not even imported.
+        self.sound_missing = importlib.util.find_spec("numba") is None
+        self.sound_on = False
+        self.synth = self.pluck = None
+        self.note = None  # the last note played, as a MIDI number
         # A control panel, drawn by Kiln on top of everything; Tab shows it.
         self.gui = kiln.Gui("Showcase", x=W - 276, y=HEADER + GAP)
         self.gui.visible = False
@@ -406,12 +427,13 @@ class Showcase(kiln.App):
         kiln.push_style()
         kiln.fill()
         kiln.set_color(*PANEL, self.panel_alpha)
-        kiln.draw_rect_rounded(0, 0, PW, PH, 10)
+        w, h = panel_size(i)
+        kiln.draw_rect_rounded(0, 0, w, h, 10)
         if hover:
             kiln.no_fill()
             kiln.set_line_width(1.5)
             kiln.set_color(*EMBER, 170)
-            kiln.draw_rect_rounded(0, 0, PW, PH, 10)
+            kiln.draw_rect_rounded(0, 0, w, h, 10)
             kiln.fill()
         text(f"{i + 1:02d}", 12, 22, EMBER)
         text(title, 40, 22, INK)
@@ -1118,6 +1140,68 @@ class Showcase(kiln.App):
         text(f"{self.ribbon.usage.name}", 140, 182)
         text(f"{self.wave.mode.name}, {self.wave.usage.name}", 12, 244)
 
+    # --- 17 sound ----------------------------------------------------------
+
+    def note_at(self, x):
+        """The MIDI note under panel x: C3 at the left edge to C5 at the right."""
+        return LOW_NOTE + int(kiln.clamp(x / (W - 2 * GAP), 0, 0.9999) * NOTES)
+
+    def play_note(self, note):
+        """Plays ``note`` on a Synth and a Pluck an octave up. The first call starts the sound."""
+        if self.sound_missing:
+            return
+        if self.synth is None:
+            try:
+                self.synth = kiln.sound.Synth()
+                self.pluck = kiln.sound.Pluck()
+            except ImportError:  # the sound extra is not installed
+                self.sound_missing = True
+                return
+            self.synth.volume = 0.8
+        self.sound_on = True
+        self.note = note
+        self.synth.note_on(kiln.sound.note_to_freq(note))
+        self.pluck.note_on(kiln.sound.note_to_freq(note + 12))
+
+    def p_sound(self, mx, my, hover):
+        pw, base = W - 2 * GAP, 122
+        if self.sound_missing:
+            text('install "kiln-gl[sound]" to hear this panel', 140, 22, EMBER)
+        else:
+            text("click: a Synth note (x is the pitch) and a Pluck above it", 140, 22)
+        # The keys: two octaves, the black ones darker, the played note lit.
+        for k in range(NOTES):
+            black = (LOW_NOTE + k) % 12 in (1, 3, 6, 8, 10)
+            lit = (LOW_NOTE + k) == self.note
+            colour = EMBER if lit else (60, 54, 66) if black else (96, 88, 100)
+            kiln.set_color(*colour)
+            kiln.draw_rect_rounded(10 + k * (pw - 20) / NOTES, 34, (pw - 20) / NOTES - 2, 18, 3)
+        if hover and not self.sound_missing:
+            note = self.note_at(mx)
+            kiln.set_color(*GOLD)
+            x = 10 + (note - LOW_NOTE + 0.5) * (pw - 20) / NOTES
+            kiln.draw_triangle(x - 5, 62, x + 5, 62, x, 54)
+        # The spectrum and the level: live once something has played, flat before.
+        bands = kiln.get_spectrum(BANDS) if self.sound_on else np.zeros(BANDS)
+        level = kiln.get_level() if self.sound_on else 0.0
+        bw = (pw - 120) / BANDS
+        heights = 2 + bands * 54
+        kiln.set_color(*TEAL)
+        kiln.draw_rectangles(
+            np.column_stack([10 + np.arange(BANDS) * bw, base - heights]),
+            np.column_stack([np.full(BANDS, bw - 1.5), heights]),
+            np.column_stack([100 + 155 * bands, 200 - 60 * bands, 190 - 100 * bands]),
+        )
+        mx0 = pw - 90
+        kiln.set_color(*DIM, 90)
+        kiln.draw_rectangle(mx0, 70, 24, 52)
+        kiln.set_color(*GOLD)
+        meter = kiln.clamp(level * 2, 0, 1) * 52
+        kiln.draw_rectangle(mx0, 122 - meter, 24, meter)
+        text(f"{level:.2f}", mx0 - 4, 140, INK if self.sound_on else DIM)
+        text("get_spectrum", 12, 140)
+        text("get_level", mx0 - 100, 140)
+
     def key_pressed_event(self, event: kiln.KeyEvent):
         self.last_key = event
         self.mods = event.modifiers
@@ -1170,6 +1254,8 @@ class Showcase(kiln.App):
         self.ripples.append([cx, cy, 0.0, EMBER])
         if panel_at(cx, cy) == 5:
             self.style_index = (self.style_index + 1) % len(self.styles)
+        elif panel_at(cx, cy) == SOUND:
+            self.play_note(self.note_at(cx - GAP))
 
     def mouse_dragged(self, x, y, button):
         self.hover = panel_at(*self.to_canvas(x, y))

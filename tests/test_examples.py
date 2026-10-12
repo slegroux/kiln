@@ -424,10 +424,55 @@ def test_showcase_names_every_public_api():
     tree = ast.parse((EXAMPLES / "showcase.py").read_text())
     used = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
     used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-    # The showcase runs without the optional sound extra, which provides these names.
+    # The sound panel plays a Synth and a Pluck and draws the spectrum and the level; the
+    # other sound names are the sound tutorials' and examples' to show.
     sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES}
+    sound -= {"Synth", "Pluck", "get_spectrum", "get_level"}
     missing = [name for name in kiln.__all__ if name != "run" and name not in used | sound]
     assert missing == []
+
+
+def test_showcase_uses_sound():
+    """The showcase calls kiln.sound, yet a run with no clicks never imports Numba."""
+    import ast
+
+    tree = ast.parse((EXAMPLES / "showcase.py").read_text())
+    assert any(isinstance(n, ast.Attribute) and n.attr == "sound" for n in ast.walk(tree))
+    code = (
+        f"import sys; sys.path.insert(0, {str(EXAMPLES)!r})\n"
+        "import showcase\n"
+        "from kiln.testing import render_frames\n"
+        "render_frames(showcase.Showcase(), frames=120, size=(showcase.W, showcase.H))\n"
+        "assert 'numba' not in sys.modules, 'numba was imported'\n"
+    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr[-2000:]
+
+
+def test_showcase_sound_panel_plays_on_click():
+    from kiln.sound.offline import render
+
+    module = load("showcase.py")
+    app = module.Showcase()
+    x, y = module.origin(module.SOUND)
+    events = [
+        (0, MouseEnter()),
+        (1, MouseMove(x + 640, y + 60)),
+        (3, MousePress(x=x + 640, y=y + 60)),
+        (4, MouseRelease()),
+    ]
+    heard = []
+
+    def on_frame(_pixels):
+        heard.append(float(np.abs(render(1 / 60)).max()))
+
+    pixels = render_frames(
+        app, frames=20, size=(module.W, module.H), events=events, on_frame=on_frame
+    )
+    assert not_blank(pixels)
+    assert max(heard[:3]) == 0.0 and max(heard[3:]) > 0.01  # silent until the click
+    assert app.note == 48 + 12  # halfway across: C4
+    assert app.sound_on
 
 
 def test_showcase_gpu_keys():

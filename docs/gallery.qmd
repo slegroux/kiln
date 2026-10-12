@@ -47,13 +47,12 @@ stealing focus from your terminal.
 
 ## Showcase
 
-![The whole of `examples/showcase.py` in one window: sixteen panels, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of sixteen panels: primitives, rect mode, colour, blend modes, transforms, the style stack, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader and a mesh."}
+![The whole of `examples/showcase.py` in one window: seventeen panels, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of seventeen panels: primitives, rect mode, colour, blend modes, transforms, the style stack, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader, a mesh and a wide sound panel with a keyboard and a spectrum."}
 
 [`examples/showcase.py`](https://github.com/slegroux/kiln/blob/main/examples/showcase.py)
-is Kiln's own feature map: one live window with sixteen panels, and every name in
-the API appears in one of them. Each panel reacts to the mouse while it is over it, and
+is Kiln's own feature map: one live window with seventeen panels, and every name in the API appears in one of them. Each panel reacts to the mouse while it is over it, and
 this picture, rendered at pixel ratio 2, was taken after a scripted visit (a click on the
-style panel, a scroll, a drag and a circle over the Fbo). When a feature lands in Kiln, it
+style panel, a scroll, a drag, a circle over the Fbo and a click on the sound panel). When a feature lands in Kiln, it
 gets a place here too.
 
 | Panel | Shows | Learn more |
@@ -74,6 +73,7 @@ gets a place here too.
 | 14 offscreen Fbo | a float Fbo with feedback trails | [Offscreen drawing](tutorials/offscreen.qmd) |
 | 15 shader material | one `Shader`, every pixel; a bad source raises `ShaderError` | [Shaders](tutorials/shaders.qmd) |
 | 16 Mesh and Vbo | `PrimitiveMode`s, static and streamed `Vbo`s | [Meshes](tutorials/meshes.qmd) |
+| 17 sound | silent until clicked: a `Synth` note (x sets the pitch) and a `Pluck`, with `get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]` | [Sound](tutorials/sound.qmd), [Audio-reactive](tutorials/audio-reactive.qmd) |
 
 The header, the footer and the pointer layer cover the app, window, time and input functions.
 

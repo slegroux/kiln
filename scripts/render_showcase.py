@@ -2,7 +2,8 @@
 
 The whole of examples/showcase.py at pixel ratio 2, on a pinned clock, after a
 scripted visit: a click on the style panel, a key press, a scroll, a drag that
-paints the pointer trail, then the mouse circling the Fbo panel. Run it from the
+paints the pointer trail, the mouse circling the Fbo panel, then a click on the
+sound panel (rendered offline, so the spectrum and the level show). Run it from the
 repository root after the showcase changes, and commit the JPEG:
 
     uv run python scripts/render_showcase.py
@@ -17,6 +18,7 @@ from PIL import Image
 
 # The render window never takes focus from the terminal or editor.
 os.environ.setdefault("KILN_BACKGROUND", "1")
+os.environ["KILN_AUDIO"] = "offline"  # the sound panel's note is rendered here, not played
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "docs"), str(ROOT / "examples")]
@@ -25,6 +27,7 @@ import showcase  # noqa: E402
 from _render import STILL_FPS, pinned_clock  # noqa: E402
 
 import kiln  # noqa: E402
+from kiln.sound.offline import render as render_audio  # noqa: E402
 from kiln.testing import (  # noqa: E402
     KeyPress,
     KeyRelease,
@@ -37,6 +40,7 @@ from kiln.testing import (  # noqa: E402
 )
 
 OUT = ROOT / "docs/media/showcase.jpg"
+QUALITY = 80
 
 
 def script() -> tuple[list, int]:
@@ -66,7 +70,13 @@ def script() -> tuple[list, int]:
                 MouseMove(fbo_x + 150 + 90 * math.cos(angle), fbo_y + 110 + 50 * math.sin(angle)),
             )
         )
-    return events, 149
+    sound_x, sound_y = showcase.origin(showcase.SOUND)  # a click a third of the way across
+    events += [
+        (147, MouseMove(sound_x + 420, sound_y + 60)),
+        (149, MousePress(x=sound_x + 420, y=sound_y + 60)),
+        (151, MouseRelease()),
+    ]
+    return events, 172
 
 
 def main() -> None:
@@ -79,10 +89,11 @@ def main() -> None:
             size=(showcase.W, showcase.H),
             events=events,
             pixel_ratio=2,
+            on_frame=lambda _: render_audio(1 / STILL_FPS),  # the sound of each frame
         )
     OUT.parent.mkdir(exist_ok=True)
     image = Image.fromarray(pixels, "RGBA").convert("RGB")
-    image.save(OUT, quality=85, optimize=True)
+    image.save(OUT, quality=QUALITY, optimize=True)
     print(
         f"{OUT.relative_to(ROOT)}: {image.width}x{image.height}, {OUT.stat().st_size / 1024:.0f} KB"
     )

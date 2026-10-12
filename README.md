@@ -25,7 +25,7 @@
 <p align="center"><em>Shape ideas in code. Fire them into art.</em></p>
 
 <p align="center">
-  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, sixteen panels, every API name" src="docs/media/showcase.jpg" width="720"></a><br>
+  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, seventeen panels, every API name" src="docs/media/showcase.jpg" width="720"></a><br>
   <em>One live window exercising every name in the API: <code>uv run python examples/showcase.py</code></em>
 </p>
 
@@ -180,7 +180,7 @@ are internals and may change without notice.
 Twelve examples live in `examples/` (and `logo.py`, which draws the logo). First, Kiln's own:
 
 ```bash
-uv run python examples/showcase.py          # every API name in one window: sixteen panels
+uv run python examples/showcase.py          # every API name in one window: seventeen panels
 uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and plankton, after Haeckel
 uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
