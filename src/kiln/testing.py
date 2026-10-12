@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from kiln import _state
 from kiln.app import App
 from kiln.events import MouseButton
 from kiln.window import GlfwWindow
@@ -160,6 +161,24 @@ def _steps(event) -> list[tuple[str, tuple]]:
     return [(name, tuple(args))]
 
 
+def drain_calls() -> None:
+    """Runs the calls queued by ``kiln.call_soon``, in order, on the calling thread.
+
+    A running App runs them at the start of every frame. A simulation stepped without a
+    window (a test, a headless run) calls this instead, between its steps, so that the
+    writes other threads made with ``Population.write`` land::
+
+        pop.write(ids, goal=targets)  # from any thread
+        kiln.testing.drain_calls()  # on the simulation's thread: the goals land
+        for _ in range(60):
+            step(pop, 1 / 60)
+
+    Only the calls queued when it starts run; a call queued by one of them waits for the
+    next drain. An exception propagates and leaves the later calls queued.
+    """
+    _state.drain_inbox()
+
+
 def render_frames(
     app: App,
     frames: int = 1,
@@ -258,5 +277,6 @@ __all__ = [
     "MousePress",
     "MouseRelease",
     "Scroll",
+    "drain_calls",
     "render_frames",
 ]

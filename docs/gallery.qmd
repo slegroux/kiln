@@ -32,7 +32,7 @@ SIZE = (1024, 768)
 compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
-Kiln's examples live in `examples/`: a showcase of the whole API, two original scenes,
+Kiln's examples live in `examples/`: a showcase of the whole API, four original scenes,
 a stress scene, nine sketches that began as openFrameworks examples, and nine remixes
 (on [their own page](remixes.qmd)). Every one runs with
 
@@ -47,33 +47,23 @@ stealing focus from your terminal.
 
 ## Showcase
 
-![The whole of `examples/showcase.py` in one window: sixteen panels, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of sixteen panels: primitives, rect mode, colour, blend modes, transforms, the style stack, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader and a mesh."}
+![The whole of `examples/showcase.py` in one window: eighteen panels, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of eighteen panels: primitives, rect mode, colour, blend modes, transforms, the style stack, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader, a mesh, TrueType text and a GUI panel tuning a rose."}
 
 [`examples/showcase.py`](https://github.com/slegroux/kiln/blob/main/examples/showcase.py)
-is Kiln's own feature map: one live window with sixteen panels, and every name in
+is Kiln's own feature map: one live window with eighteen panels, and every name in
 the API appears in one of them. Each panel reacts to the mouse while it is over it, and
 this picture, rendered at pixel ratio 2, was taken after a scripted visit (a click on the
-style panel, a scroll, a drag and a circle over the Fbo). When a feature lands in Kiln, it
-gets a place here too.
+style panel, a scroll, a sweep over the text panel, two drags on the GUI panel's sliders,
+a drag and a circle over the Fbo). When a feature lands in Kiln, it gets a place here too:
+the grid is worked out from the number of panels, so it grows to fit.
 
-| Panel | Shows | Learn more |
-|---|---|---|
-| 01 primitives | circles, ellipses, rectangles, triangles, fill, stroke and lines | [Shapes](tutorials/shapes.qmd) |
-| 02 rect mode | `RectMode.CORNER` and `CENTER` | [Shapes](tutorials/shapes.qmd) |
-| 03 color | every `set_color` form, HSB, hex, named colours | [Color](tutorials/color.qmd) |
-| 04 blend modes | the six `BlendMode`s over a two-tone ground | [Blending and trails](tutorials/blending.qmd) |
-| 05 transforms | `push_matrix`, rotate, scale, shear, a fractal tree | [Transforms](tutorials/transforms.qmd) |
-| 06 style stack | `push_style` and `set_style` (click it) | [Transforms](tutorials/transforms.qmd) |
-| 07 shapes and winding | polygon winding rules, holes, union, open and closed paths | [Custom shapes](tutorials/custom-shapes.qmd) |
-| 08 curves | Catmull-Rom curves and beziers, curve resolution | [Custom shapes](tutorials/custom-shapes.qmd) |
-| 09 bulk numpy draws | `draw_circles` and friends: hundreds of shapes in four calls | [Performance](tutorials/performance.qmd) |
-| 10 noise and random | `noise`, `signed_noise`, seeds, gaussians | [Noise and randomness](tutorials/noise-and-randomness.qmd) |
-| 11 math helpers | `map`, `clamp`, `lerp`, `wrap`, `normalize` and more | [Noise and randomness](tutorials/noise-and-randomness.qmd) |
-| 12 input and events | mouse, keys, modifiers, scroll, file drops, window events | [Interaction](tutorials/interaction.qmd) |
-| 13 images and textures | `Image`, `draw_subsection`, texture filters and wrap modes | [Images](tutorials/images.qmd), [Pixels and screen](tutorials/pixels.qmd) |
-| 14 offscreen Fbo | a float Fbo with feedback trails | [Offscreen drawing](tutorials/offscreen.qmd) |
-| 15 shader material | one `Shader`, every pixel; a bad source raises `ShaderError` | [Shaders](tutorials/shaders.qmd) |
-| 16 Mesh and Vbo | `PrimitiveMode`s, static and streamed `Vbo`s | [Meshes](tutorials/meshes.qmd) |
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import gallery_table
+
+gallery_table()
+```
 
 The header, the footer and the pointer layer cover the app, window, time and input functions.
 
@@ -90,16 +80,19 @@ Run it with `uv run python examples/showcase.py`.
 | `s` | save a screenshot |
 | `f` / `w` | fullscreen / windowed |
 | `r` | reset the clock |
+| `tab` | show or hide the control panel, a `kiln.Gui` (animation speed, reset clock, frame rate) |
 | `esc` or `q` | quit |
 
 The mouse: hover a panel to steer it, click for ripples, drag to paint, scroll to
-grow the tree, click the style panel to change style, and drop a file on the window.
-`python scripts/render_showcase.py` regenerates the picture.
+grow the tree, click the style panel to change style, hover the text panel to wrap and
+wave its type, work the rose's controls in the GUI panel, and drop a file on the window.
+`python scripts/render_showcase.py` regenerates the picture, and the crop of each panel
+that opens its tutorials.
 
 ## Scenes
 
-Two pieces made for Kiln, to show what its pieces do together. Each video is a few
-seconds of the real example, driven by scripted input.
+Four pieces made for Kiln, to show what its pieces do together. Each picture or video is
+the real example, driven by scripted input.
 
 ### Abyss
 
@@ -166,6 +159,60 @@ fly) and right-click to sing.
 Run it with `uv run python examples/pilgrim.py`. Source:
 [`examples/pilgrim.py`](https://github.com/slegroux/kiln/blob/main/examples/pilgrim.py).
 
+### Embers in a draught
+
+Two thousand sparks flock over the kiln floor, after Craig Reynolds' boids (1987): each keeps
+clear of its neighbours, flies the way they fly and stays with them, and a slow draught bends
+the flocks into ribbons. A spark glows hotter the more neighbours crowd it, and white-hot
+when it runs. The mouse is a threat: every spark that finds it within reach flees, because
+each spark's decision is a two-branch behaviour tree, *flee the mouse, else flock*, drawn on
+screen by `tree.draw`.
+
+```{python}
+#| echo: false
+import math
+
+events = [(i, MouseMove(640 + 380 * math.cos(i / 50), 400 + 250 * math.sin(i / 50))) for i in range(100, 420)]
+show(example("16_flocking.py").Flocking(), frames=420, size=(1280, 800), events=events, jpeg_quality=82, width=640)
+```
+
+The techniques: [agents](tutorials/agents.qmd) (a `Population`, `separate`, `align` and
+`cohere`, and a `Tree`), [offscreen drawing](tutorials/offscreen.qmd) for the fading float
+trails, [additive blending](tutorials/blending.qmd) for the glow, and a
+[fixed step](tutorials/interaction.qmd#a-fixed-simulation-step), so the flight is the same
+at any frame rate.
+
+**Controls.** Move the mouse near the sparks. `space` pauses, `t` hides the tree, `h` hides
+the caption, `esc` quits.
+
+Run it with `uv run python examples/16_flocking.py`. Source:
+[`examples/16_flocking.py`](https://github.com/slegroux/kiln/blob/main/examples/16_flocking.py).
+
+### Shoal
+
+A shoal of minnows and the embers that hunt it, in one population of two kinds and one
+behaviour tree. The minnows school and bolt from the nearest ember; an ember chases the
+nearest minnow, eats it and rests, and the shoal breeds back. A click is the outside world's
+say: it writes a `goal` that every ember without prey in sight goes to, until the goal
+goes stale. The panel is the tree, with how many agents each node returned `SUCCESS`,
+`RUNNING` and `FAILURE` for. It is an original piece.
+
+```{python}
+#| echo: false
+events = [(0, MouseMove(300, 480)), (300, MousePress(x=300, y=480)), (301, MouseRelease())]
+show(example("17_predators.py").Predators(), frames=330, size=(1280, 800), events=events, jpeg_quality=82, width=640)
+```
+
+The techniques: [agents](tutorials/agents.qmd) with a `kinds` column and `is_kind` branches,
+`senses.nearest_of` to flee and to chase, a speed limit per agent, `kill` and `spawn` with the
+tree following each agent by its id, and an intent field written from a click.
+
+**Controls.** Click to call the embers to a spot. `space` pauses, `t` hides the tree, `h` hides
+the caption, `esc` quits.
+
+Run it with `uv run python examples/17_predators.py`. Source:
+[`examples/17_predators.py`](https://github.com/slegroux/kiln/blob/main/examples/17_predators.py).
+
 ### Stress
 
 Another example, [`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py),
@@ -174,7 +221,7 @@ numbers, in the [Performance tutorial](tutorials/performance.qmd#a-stress-scene)
 
 ## Remixes
 
-Nine well-loved examples from openFrameworks, p5.js and Generative Design, read again
+Nine well-loved sketches, from openFrameworks, Generative Design and the classics, read again
 through the kiln: fire, clay, glaze, glass and ash, with one shared palette and a
 pyrometric heat ramp. They have [their own page](remixes.qmd), with a picture of each.
 
@@ -249,11 +296,11 @@ show_video(example("04_noise_field.py").NoiseFieldExample(), frames=60, size=SIZ
 
 Inspired by [`imageLoaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/input_output/imageLoaderExample)
 and [`imageSubsectionExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/imageSubsectionExample).
-One picture, a plate from Haeckel's *Kunstformen der Natur* (public domain), used
-four ways: drawn as it is, read back as pixels and turned into a halftone of 9,000
-circles in one call, shrunk to grayscale and tinted, and faded in and out. Move the
-mouse over the original for a loupe (`draw_subsection`), press `c` to colour the
-halftone. Source: [`examples/05_image_loader.py`](https://github.com/slegroux/kiln/blob/main/examples/05_image_loader.py).
+One picture, a Ming porcelain jar painted with a dragon in cobalt blue (The Met,
+public domain), used four ways: drawn as it is, read back as pixels and turned into a
+halftone of 3,600 circles in one call (the grey backdrop gets none), shrunk to
+grayscale and tinted, and faded in and out. Move the mouse over the original for a
+loupe (`draw_subsection`), press `c` to colour the halftone. Source: [`examples/05_image_loader.py`](https://github.com/slegroux/kiln/blob/main/examples/05_image_loader.py).
 
 ```{python}
 #| echo: false
@@ -282,9 +329,9 @@ show(example("06_fbo_trails.py").FboTrailsExample(), frames=300, size=(1030, 680
 
 Inspired by [`shaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/shaderExample).
 oF's noise vertex shader (every point shaken by noise and pushed away from the mouse)
-is run on the Haeckel plate laid over a grid of triangles, and the fragment shader
+is run on the Ming jar laid over a grid of triangles, and the fragment shader
 keeps the screen-fixed pattern of the original as smooth lines whose width follows how
-dark the picture is. Press `s` to turn the shader off. Source:
+dark the jar is. Press `s` to turn the shader off. Source:
 [`examples/07_shader.py`](https://github.com/slegroux/kiln/blob/main/examples/07_shader.py).
 
 ```{python}
@@ -295,7 +342,7 @@ show(example("07_shader.py").ShaderExample(), frames=30, size=SIZE, events=[(0, 
 ### Vbo
 
 A port of [`vboExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/vboExample):
-a relief built from the plate's darkness, drawn 25 times, swaying and leaning (here with a key held, so it is the Vbo). Kiln
+a relief built from the jar's darkness (its cobalt dragon stands up from the white glaze), drawn 25 times, swaying and leaning (here with a key held, so it is the Vbo). Kiln
 has no camera, so the vertex shader does the 3D and the copies are drawn back to
 front. Hold any key to draw the `Vbo` (data already on the GPU) instead of the `Mesh`
 (sent again at every draw): 1.4 million vertices a frame take about 8 ms as a Mesh and

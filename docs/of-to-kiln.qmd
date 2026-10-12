@@ -15,7 +15,7 @@ The structure is the same, the function names are the same in a different spelli
 and the drawing defaults follow oF. This page is the lookup table and the list of
 places where Kiln deliberately does something else.
 
-Only `kiln` and `kiln.testing` are public API: import from those two. Internal
+Only `kiln`, `kiln.agents` and `kiln.testing` are public API: import from those three. Internal
 modules (`kiln.window`, `kiln.graphics.renderer`, `kiln.graphics.tessellate` and so
 on) may change in any release.
 
@@ -232,8 +232,8 @@ Kiln name in full; it is generated from the docstrings.
 | `ofSetHexColor` | `kiln.set_hex_color` | |
 | `ofFill` | `kiln.fill` | With a stroke colour set, shapes are filled and then outlined. |
 | `ofNoFill` | `kiln.no_fill` | Outlines in the stroke colour when one is set, else in the `set_color` colour as in oF. |
-| none (Processing's `stroke`) | `kiln.set_stroke_color` | Outlines shapes in a second colour, on top of their fill. Same forms as `set_color`. |
-| none (Processing's `noStroke`) | `kiln.no_stroke` | Back to oF's one colour per shape, the default. |
+| none | `kiln.set_stroke_color` | Outlines shapes in a second colour, on top of their fill. Same forms as `set_color`. |
+| none | `kiln.no_stroke` | Back to oF's one colour per shape, the default. |
 | `ofSetLineWidth` | `kiln.set_line_width` | Points on screen, under any transform. Also the stroke colour's width. |
 | `ofSetRectMode` | `kiln.set_rect_mode` | |
 | `ofGetRectMode` | `kiln.get_rect_mode` | |
@@ -523,8 +523,11 @@ These have no oF counterpart.
 | none | `kiln.draw_rectangles` | Bulk. |
 | none | `kiln.draw_lines` | Bulk. |
 | none | `kiln.random_gaussian` | A normally distributed random number. |
+| none | `kiln.call_soon` | Queues a call to run on the main thread at the start of the next frame, before `update`. Safe from any thread: how a worker, a listener or a model reaches the sketch. |
+| none | `kiln.fixed_steps` | `for dt in kiln.fixed_steps(rate=60):` gives each fixed simulation step due this frame, so behaviour does not depend on the frame rate. At most `max_steps` a frame; `.dropped` counts the excess. |
 | none | `kiln.run(frames=)` | Stop after a given number of frames, for scripts and smoke tests. |
 | none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. `with_gui=True` keeps the `Gui` panels in the frames. |
+| none | `kiln.testing.drain_calls` | Runs the queued `kiln.call_soon` calls now, on the calling thread: how a simulation stepped without a window lets `Population.write` land. |
 | none | `kiln.testing.MouseMove` | Scripted event for `render_frames(events=...)`. |
 | none | `kiln.testing.MousePress` | Scripted event. |
 | none | `kiln.testing.MouseRelease` | Scripted event. |
@@ -534,6 +537,57 @@ These have no oF counterpart.
 | none | `kiln.testing.KeyPress` | Scripted event. |
 | none | `kiln.testing.KeyRelease` | Scripted event. |
 | none | `kiln.testing.Drop` | Scripted event, a file drop. |
+
+### Agents
+
+`kiln.agents` (`from kiln import agents`) is Kiln's own: agents kept as arrays, their
+senses, steering forces and a vectorized behaviour tree. None of it has an oF counterpart.
+The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
+
+| oF | Kiln | Notes |
+|---|---|---|
+| none | `kiln.agents.Population` | Agents kept as numpy arrays, one row per agent: `pos`, `vel`, a stable `id`, a `kind` and your own fields. `Population(n, dim=2, kinds=("agent",), intent=(), **fields)`. |
+| none | `kiln.agents.Population.pos` | `(n, dim)` positions. |
+| none | `kiln.agents.Population.vel` | `(n, dim)` velocities, in world units per second. |
+| none | `kiln.agents.Population.id` | `(n,)` stable ids, read-only: an agent keeps its id until it dies, and an id is never reused. |
+| none | `kiln.agents.Population.kind` | `(n,)` index of each agent's kind in `kinds`. |
+| none | `kiln.agents.Population.kinds` | The kind names, a tuple. |
+| none | `kiln.agents.Population.intent` | The names of the intent fields: the ones set from outside the simulation with `write`. |
+| none | `kiln.agents.Population.dim` | The number of dimensions. |
+| none | `kiln.agents.Population.senses` | What the agents perceived at the last `sense`; `None` before the first and after a spawn or kill. |
+| none | `kiln.agents.Population.sense` | `pop.sense(radius)` finds every agent's neighbours once per simulation step and fills `pop.senses`. |
+| none | `kiln.agents.Population.spawn` | `pop.spawn(k, kind=None, **values)` adds `k` agents at the end, with new ids; returns their indices. |
+| none | `kiln.agents.Population.kill` | `pop.kill(mask)` removes agents (a boolean mask or indices) and closes the gaps, keeping the survivors in order. |
+| none | `kiln.agents.Population.index_of` | Turns stable ids into current indices; `-1` for an agent that has died. |
+| none | `kiln.agents.Population.write` | `pop.write(ids, **intent)` sets intent fields from any thread, through `kiln.call_soon`; they land at the start of the next frame. |
+| none | `kiln.agents.Population.intent_age` | `pop.intent_age(field)` is the seconds, on Kiln's clock, since each agent's last `write` of an intent field; `inf` if never. |
+| none | `kiln.agents.Population.step` | `pop.step(dt, max_speed)` caps each speed (one limit, or one per agent) and moves every agent: `pos += vel * dt`. |
+| none | `kiln.agents.Senses` | What every agent perceives within a radius: neighbour count, nearest neighbour, nearest of each kind. |
+| none | `kiln.agents.Senses.radius` | The radius the neighbours were sensed within. |
+| none | `kiln.agents.Senses.count` | `(n,)` how many neighbours each agent has. |
+| none | `kiln.agents.Senses.nearest` | `(n,)` index of each agent's nearest neighbour; `-1` for none. |
+| none | `kiln.agents.Senses.nearest_dist` | `(n,)` distance to the nearest neighbour; `inf` for none. |
+| none | `kiln.agents.Senses.nearest_of` | `nearest_of(kind)` returns `(index, distance)` of each agent's nearest neighbour of one kind. |
+| none | `kiln.agents.seek` | Steering force toward a target at full speed. |
+| none | `kiln.agents.arrive` | Steering force toward a target that slows down to stop on it. |
+| none | `kiln.agents.flee` | Steering force straight away from a threat. |
+| none | `kiln.agents.wander` | A random sideways push, so agents meander; takes a generator, so a seed repeats. |
+| none | `kiln.agents.separate` | Pushes neighbours apart, harder the closer they are. |
+| none | `kiln.agents.align` | Steers toward the mean velocity of the neighbours. |
+| none | `kiln.agents.cohere` | Steers toward the centre of the neighbours. |
+| none | `kiln.agents.Status` | `FAILURE`, `SUCCESS` and `RUNNING`: what a tree node returns for an agent. |
+| none | `kiln.agents.Sequence` | A tree node that runs its children in order while they succeed. `memory=True` resumes at the running child. |
+| none | `kiln.agents.Selector` | A tree node that tries its children in priority order until one succeeds or runs. |
+| none | `kiln.agents.leaf` | Decorator: makes a tree leaf from `fn(pop, idx)`, which acts on the agents `idx` and returns a `Status` per agent. `halt=` runs when a higher branch cuts the leaf off. |
+| none | `kiln.agents.condition` | Decorator: makes a tree leaf from a test `fn(pop, idx)` that returns booleans: SUCCESS or FAILURE. |
+| none | `kiln.agents.is_kind` | A condition that succeeds for the agents of one kind: branches a tree by species. |
+| none | `kiln.agents.Tree` | A behaviour tree that every agent of a population runs, ticked all at once; follows the population's ids through kill and spawn. |
+| none | `kiln.agents.Tree.pop` | The population the tree ticks. |
+| none | `kiln.agents.Tree.root` | The root node. |
+| none | `kiln.agents.Tree.tick` | Ticks the tree once for every agent; returns the root's status per agent. |
+| none | `kiln.agents.Tree.nodes` | The nodes in pre-order as `(depth, name)` pairs. |
+| none | `kiln.agents.Tree.counts` | `(len(nodes), 3)` how many agents each node returned FAILURE, SUCCESS and RUNNING for at the last tick. |
+| none | `kiln.agents.Tree.draw` | `tree.draw(x, y)` draws the tree on screen with its live counts: a panel in the look of `Gui`. |
 
 ## Behaviour differences
 
@@ -564,7 +618,7 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
 - **`draw_bezier` and `draw_curve` follow `fill()`**, as in oF. Call `no_fill()` first
   for a curve line.
 - **Fill and stroke together.** oF fills a shape *or* outlines it, in the one `ofSetColor`
-  colour. Kiln adds Processing's second colour: after `set_stroke_color(c)`, `fill()` shapes
+  colour. Kiln adds a second colour: after `set_stroke_color(c)`, `fill()` shapes
   are filled in the `set_color` colour and then outlined in `c`, `set_line_width` points
   wide; `no_fill()` shapes are outlined in `c` only. It works for every shape, custom
   shapes and bulk calls, under materials, blend modes, transforms and inside an Fbo.
@@ -579,15 +633,15 @@ Kiln follows oF's defaults and semantics. These are the places where it does not
   filled shape is a fill record and a stroke record, as in the single-shape calls; the
   bulk path already copies them with numpy, so there is no cheaper form.
 - **`no_fill()` with `no_stroke()` outlines in the `set_color` colour**, as oF's `ofNoFill`
-  does, where Processing draws nothing. *Why:* `no_stroke()` means "back to oF's one
+  does, rather than drawing nothing. *Why:* `no_stroke()` means "back to oF's one
   colour", so oF sketches behave as before.
 - **Lines take the stroke colour once one is set** (`draw_line`, `draw_lines`, and the outlines
-  of `draw_bezier` and `draw_curve`), as in Processing. Text, images, meshes and Vbos keep the
-  `set_color` colour. *Why:* a line is a stroke; text is filled, as Processing's is.
+  of `draw_bezier` and `draw_curve`). Text, images, meshes and Vbos keep the
+  `set_color` colour. *Why:* a line is a stroke; text is filled.
 - **A translucent stroke shows the fill through its inner half.** The stroke is centred on
-  the outline, as every Kiln stroke is, and drawn over the fill, as in Processing and SVG.
+  the outline, as every Kiln stroke is, and drawn over the fill, as in SVG.
   Blend modes apply to the fill and then to the stroke, so under `BlendMode.ADD` the inner
-  half adds both. *Why:* the same model as Processing and SVG, and the same geometry as a
+  half adds both. *Why:* the same model as SVG, and the same geometry as a
   `no_fill()` outline.
 - **A colour passed to a bulk call is each shape's own colour:** its fill, or its outline
   under `no_fill()` (in place of the stroke colour), and a line's colour in `draw_lines`.
@@ -1027,6 +1081,7 @@ instancing). These openFrameworks features do not exist yet:
 uv run python scripts/check_api_map.py
 ```
 
-prints `0 missing` when every name in `kiln.__all__` and in the public part of
-`kiln.testing` is in the tables above and in the API reference, and every Kiln name in
-the tables exists.
+prints `0 missing` when every name in `kiln.__all__`, in `kiln.agents.__all__` and in the
+public part of `kiln.testing` is in the tables above and in the API reference, and so is
+every public method and attribute of the `kiln.agents` classes (in the tables), and every
+Kiln name in the tables exists.

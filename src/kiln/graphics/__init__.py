@@ -154,14 +154,14 @@ def set_stroke_color(
 ) -> None:
     """Outlines subsequent shapes in this colour, on top of their fill.
 
-    Kiln-specific, no oF equivalent (oF fills or outlines in one colour); it
-    is Processing's ``stroke``. Once a stroke colour is set, ``fill()`` shapes are filled in
+    Kiln-specific, no oF equivalent (oF fills or outlines in one colour). Once
+    a stroke colour is set, ``fill()`` shapes are filled in
     the ``set_color`` colour and then outlined in the stroke colour, and
     ``no_fill()`` shapes are only outlined, in the stroke colour. Lines and
     curve lines are strokes, so they take it too. The outline is
     ``set_line_width`` points wide (1 by default), centred on the shape's
     edge, so a translucent stroke shows the fill through its inner half, as
-    in Processing and SVG. ``no_stroke`` goes back to oF's one colour. Text,
+    in SVG. ``no_stroke`` goes back to oF's one colour. Text,
     images, meshes and Vbos keep the ``set_color`` colour. Accepts the same
     forms as ``set_color``; channel values are not clamped.
     ``set_stroke_color(None)`` is ``no_stroke()``.
@@ -191,10 +191,9 @@ def set_stroke_color(
 def no_stroke() -> None:
     """Forgets the stroke colour: shapes are filled or outlined, as in oF.
 
-    Kiln-specific, no oF equivalent; it is Processing's ``noStroke``. Undoes ``set_stroke_color``:
+    Kiln-specific, no oF equivalent. Undoes ``set_stroke_color``:
     ``fill()`` shapes are filled only, and ``no_fill()`` shapes are outlined
-    in the ``set_color`` colour, as oF's ``ofNoFill`` does (where Processing
-    would draw nothing at all). This is the default.
+    in the ``set_color`` colour, as oF's ``ofNoFill`` does. This is the default.
     """
     style = _state.renderer.style
     style.stroke_color = None

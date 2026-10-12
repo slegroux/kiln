@@ -19,9 +19,12 @@ polylineBlobsExample, same repository), and are covered by the MIT License
 below.
 
 The picture used by 05_image_loader.py, 07_shader.py and 08_vbo.py is
-docs/assets/images/haeckel-discomedusae.jpg: Ernst Haeckel, "Discomedusae",
-plate 8 of Kunstformen der Natur (1904). It is in the public domain, via
-Wikimedia Commons (https://commons.wikimedia.org/wiki/File:Haeckel_Discomedusae_8.jpg).
+docs/assets/images/ming-jar-dragon.jpg: "Jar with dragon", China, Ming dynasty,
+Xuande mark and period (1426-35), porcelain painted with cobalt blue under a
+transparent glaze (Jingdezhen ware). The Metropolitan Museum of Art, Gift of
+Robert E. Tod, 1937, accession 37.191.1. It is in the public domain (CC0), via
+the Met's Open Access program (https://www.metmuseum.org/art/collection/search/39666),
+centre-cropped and resized from the Met's photograph DP-32251-001.jpg.
 
 ---
 
@@ -32,30 +35,6 @@ Permission is hereby granted, free of charge, to any person obtaining a copy of 
 The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-
-===
-
-The examples remix_ember_tree.py, remix_cooling_glass.py and remix_plate.py
-in this directory are inspired by three examples on the p5.js website, and
-credit them for the idea only:
-
-- remix_ember_tree.py: Recursive Tree
-  (https://p5js.org/examples/Repetition-Recursive-Tree/), based on Dan
-  Shiffman's Recursive Tree example for Processing, revised by Darren
-  Kessner, and attributed collectively to the p5.js contributors since 2024.
-- remix_cooling_glass.py: Game of Life
-  (https://p5js.org/examples/Math-And-Physics-Game-Of-Life/), inspired by Dan
-  Shiffman's The Nature of Code, revised by Caleb Foss, and attributed
-  collectively to the p5.js contributors since 2024.
-- remix_plate.py: Kaleidoscope
-  (https://p5js.org/examples/Repetition-Kaleidoscope/), revised by Kasey
-  Lichtlyter.
-
-The p5.js website's Examples pages are licensed under CC BY-NC-SA 4.0
-(https://creativecommons.org/licenses/by-nc-sa/4.0/), unlike the rest of the
-site, which is MIT. Each sketch takes only the idea of its example (a tree
-that branches by recursion, Conway's Game of Life, a mirrored kaleidoscope
-drawing) and is new code: no code or text from the examples is used.
 
 ===
 

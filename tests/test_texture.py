@@ -12,7 +12,7 @@ from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu
 
-PLATE = Path(__file__).parent.parent / "docs" / "assets" / "images" / "haeckel-discomedusae.jpg"
+JAR = Path(__file__).parent.parent / "docs" / "assets" / "images" / "ming-jar-dragon.jpg"
 
 
 class Sketch(kiln.App):
@@ -374,14 +374,14 @@ def test_draw_subsection_draws_the_requested_part_of_a_pooled_texture():
 # --- Mipmaps ---------------------------------------------------------------------------
 
 
-def test_mipmaps_shrink_the_plate_closer_to_a_box_filter_than_plain_linear():
-    plate = np.asarray(PILImage.open(PLATE).convert("RGB"))[:, :388]  # 388 x 560
-    reference = plate.reshape(140, 4, 97, 4, 3).mean(axis=(1, 3))
+def test_mipmaps_shrink_the_jar_closer_to_a_box_filter_than_plain_linear():
+    jar = np.asarray(PILImage.open(JAR).convert("RGB"))[:, :388]  # 388 x 560
+    reference = jar.reshape(140, 4, 97, 4, 3).mean(axis=(1, 3))
 
     def shrink(mip):
         def setup(app):
             app.texture = kiln.Texture()
-            app.texture.load_data(plate)
+            app.texture.load_data(jar)
             if mip:
                 app.texture.enable_mipmaps()
 

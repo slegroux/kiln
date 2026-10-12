@@ -18,14 +18,14 @@
   <a href="docs/getting-started.qmd">Getting started</a> ·
   <a href="docs/tutorials/">Tutorials</a> ·
   <a href="docs/gallery.qmd">Gallery</a> ·
-  <a href="docs/of-to-kiln.qmd">Coming from openFrameworks</a> ·
+  Coming from <a href="docs/of-to-kiln.qmd">openFrameworks</a> or <a href="docs/p5js-to-kiln.qmd">p5.js</a> ·
   <a href="examples/">Examples</a>
 </p>
 
 <p align="center"><em>Shape ideas in code. Fire them into art.</em></p>
 
 <p align="center">
-  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, sixteen panels, every API name" src="docs/media/showcase.jpg" width="720"></a><br>
+  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, eighteen panels, every API name" src="docs/media/showcase.jpg" width="880"></a><br>
   <em>One live window exercising every name in the API: <code>uv run python examples/showcase.py</code></em>
 </p>
 
@@ -47,12 +47,46 @@ of identical-style shapes, the bulk functions (`draw_circles`, `draw_rectangles`
 The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 [glfw](https://pypi.org/project/glfw/).
 
+## Why Kiln
+
+**Sketch with agents. Sketch agents.**
+
+**Sketch with agents.** Kiln is the creative-coding framework your agents can see: a coding
+agent can write a Kiln sketch, run it, look at what it drew and fix it, without you in the
+loop. Three things make that work, and they help you as much as the agent:
+
+- **A sketch renders to an array.** `kiln.testing.render_frames` runs any `App` in a hidden
+  window, with scripted mouse and keyboard input, and returns the last frame as a numpy array
+  (every frame through `on_frame`). An agent, a test or a notebook on a Mac with a display
+  session gets pixels back:
+
+  ```python
+  from kiln.testing import MouseMove, render_frames
+
+  frame = render_frames(Sketch(), frames=30, size=(800, 600), events=[(10, MouseMove(400, 300))])
+  frame.shape  # (600, 800, 4): RGBA pixels to save, diff, or show to a model
+  ```
+
+  Every example takes `--frames N` to run N frames and exit. A shader that fails to compile
+  raises an error that names the lines of your own GLSL.
+- **Arrays in, arrays out.** The bulk draw calls take numpy arrays and an image's pixels are
+  an array you edit in place, so anything in Python that produces arrays, from PyTorch or
+  MLX to a data frame, can feed a sketch from the same file.
+- **One obvious way.** One name per concept, a small public API (`kiln`, `kiln.agents` and
+  `kiln.testing`), names a model already knows, and docs whose every code cell is executed,
+  so the examples an agent learns from are known to run.
+
+**Sketch agents.** `kiln.agents` puts agents inside the sketch: a `Population` kept as
+arrays, senses, steering forces and a behaviour tree that decides for every agent at once,
+so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`. See the
+[agents tutorial](docs/tutorials/agents.qmd).
+
 ## What's in it
 
 - **Shapes and style.** Circles, ellipses, rectangles, rounded rectangles, lines, triangles,
   and custom shapes with holes, curves and beziers (`begin_shape`); a fill and a stroke in
   two colours (`set_stroke_color`, `no_stroke`); transforms, a style stack, blend modes,
-  bitmap text; mouse, keyboard and file-drop events; simplex noise and
+  bitmap and TrueType text; mouse, keyboard and file-drop events; simplex noise and
   colour (HSB, hex).
 - **Images and textures.** `kiln.Image` and `kiln.Texture` load PNG, JPEG and the rest,
   and draw them scaled, tinted, cropped (`draw_subsection`) and as thousands of sprites in
@@ -73,9 +107,11 @@ The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
   copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
 - **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
   particles in a curl-noise flow.
-- **Examples.** A live showcase of the whole API, two original scenes (*Abyss*, after
-  Haeckel, and *Pilgrim*, inspired by thatgamecompany's *Journey*), a stress scene, and
-  nine sketches ported from or inspired by the openFrameworks examples (`examples/`,
+- **Examples.** A live showcase of the whole API, four original scenes (*Abyss*, after
+  Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two agent scenes,
+  *Embers in a draught* and *Shoal*), a stress scene, nine sketches ported from or
+  inspired by the openFrameworks examples, and nine
+  [remixes](docs/remixes.qmd) of well-loved sketches, read through the kiln (`examples/`,
   rendered in the [gallery](docs/gallery.qmd)).
 
 ## Install
@@ -162,27 +198,33 @@ The site has:
 - **Getting started**: the sketch lifecycle and `run()`.
 - **Tutorials**: shapes, colour, transforms, custom shapes, images, pixels and the
   screen, offscreen drawing, meshes and Vbos, shaders, GPGPU particles, instancing,
-  blending and trails, noise and randomness, interaction, text, GUI sliders, and performance. Every
+  blending and trails, noise and randomness, interaction, bitmap and TrueType text, GUI
+  panels, agents and behaviour trees, and performance. Every
   code cell is executed and its render shown; animations are short looping videos.
-- **Gallery**: the showcase, the Abyss and Pilgrim scenes and the nine openFrameworks
-  ports, rendered. The stress scene is in the Performance tutorial.
-- **Coming from oF**: every implemented oF name and its Kiln name, and every place Kiln
-  behaves differently. `uv run python scripts/check_api_map.py` keeps it in step with the code.
+- **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught and Shoal scenes and
+  the nine openFrameworks ports, rendered. The stress scene is in the Performance tutorial.
+- **Remixes**: [nine well-loved sketches](docs/remixes.qmd) read through the kiln, a picture of each.
+- **Coming from openFrameworks**: every implemented oF name and its Kiln name, and every
+  place Kiln behaves differently. `uv run python scripts/check_api_map.py` keeps it in step
+  with the code.
 - **Reference**: the API, generated from the docstrings.
 
-**Public API.** Everything you need is in `kiln` (`kiln.draw_circle`, `kiln.App`, ...)
-and in `kiln.testing` for offscreen renders in tests. Those two namespaces are the public
-API. Modules such as `kiln.window`, `kiln.graphics.renderer` or `kiln.graphics.tessellate`
+**Public API.** Everything you need is in `kiln` (`kiln.draw_circle`, `kiln.App`, ...),
+in `kiln.agents` for agents and behaviour trees, and in `kiln.testing` for offscreen renders
+in tests. Those three namespaces are the public API. Modules such as `kiln.window`, `kiln.graphics.renderer` or `kiln.graphics.tessellate`
 are internals and may change without notice.
 
 ## Examples
 
-Twelve examples live in `examples/` (and `logo.py`, which draws the logo). First, Kiln's own:
+Fifteen examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`remix_*.py`)
+and `logo.py`, which draws the logo. First, Kiln's own:
 
 ```bash
-uv run python examples/showcase.py          # every API name in one window: sixteen panels
+uv run python examples/showcase.py          # every API name in one window: eighteen panels
 uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and plankton, after Haeckel
 uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
+uv run python examples/16_flocking.py       # two thousand sparks flock and run from the mouse, with a behaviour tree
+uv run python examples/17_predators.py      # a shoal and its hunters: one population, one tree
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
 ```
 
@@ -193,7 +235,7 @@ uv run python examples/01_graphics.py       # shapes, transparency, lines
 uv run python examples/02_polygon.py        # winding rules, curves, draggable points
 uv run python examples/03_blending.py       # blend modes
 uv run python examples/04_noise_field.py    # 4,096 particles in a noise field
-uv run python examples/05_image_loader.py   # an engraving, a halftone of 9,000 circles, a loupe
+uv run python examples/05_image_loader.py   # a Ming jar, a halftone of 3,600 circles, a loupe
 uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
 uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
 uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo
@@ -257,8 +299,9 @@ The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 ## Licence
 
 Kiln is licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) for
-third-party material (the examples ported from openFrameworks stay MIT, and the bundled
-font and images are public domain).
+third-party material: the examples ported from openFrameworks stay MIT, the bundled Inter
+font is under the SIL Open Font License 1.1, the bitmap font is public domain, and the
+sample image is dedicated to the public domain (CC0).
 
 The Kiln name and logo, and the [Sisyphe](https://slegroux.github.io/sisyphe/) name and
 logo, are trademarks of Sisyphe LLC and are not covered by the code licence.

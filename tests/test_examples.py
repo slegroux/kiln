@@ -16,6 +16,7 @@ from kiln.testing import (
     KeyPress,
     KeyRelease,
     MouseEnter,
+    MouseExit,
     MouseMove,
     MousePress,
     MouseRelease,
@@ -100,16 +101,16 @@ def test_image_loader_loupe_and_halftone():
     pixels = render_frames(app, frames=3, size=SIZE, events=events)
     assert not_blank(pixels)
     assert app.coloured
-    # The loupe looks at the plate under the mouse, in image pixels.
-    assert app.look == (100 - module.PLATE_X, 200 - module.PLATE_Y)
-    # The original is drawn pixel for pixel; the halftone has ink where the plate is dark.
-    plate = app.plate.get_pixels()
+    # The loupe looks at the jar under the mouse, in image pixels.
+    assert app.look == (100 - module.JAR_X, 200 - module.JAR_Y)
+    # The original is drawn pixel for pixel; the halftone has ink where the jar is dark.
+    jar = app.jar.get_pixels()
     x, y = 50, 300
-    shown = pixels[module.PLATE_Y + y, module.PLATE_X + x, :3].astype(int)
-    assert np.abs(shown - plate[y, x, :3]).max() <= 3
+    shown = pixels[module.JAR_Y + y, module.JAR_X + x, :3].astype(int)
+    assert np.abs(shown - jar[y, x, :3]).max() <= 3
     halftone = pixels[
-        module.PLATE_Y : module.PLATE_Y + plate.shape[0],
-        module.HALFTONE_X : module.HALFTONE_X + plate.shape[1],
+        module.JAR_Y : module.JAR_Y + jar.shape[0],
+        module.HALFTONE_X : module.HALFTONE_X + jar.shape[1],
     ]
     assert (halftone[..., :3].sum(axis=2) < 3 * 140).any()
 
@@ -158,7 +159,7 @@ def test_shader_prints_lines_and_toggles():
     app = module.ShaderExample()
     lined = render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(100, 100))])
     assert not_blank(lined)
-    # The lines are fixed to the screen: a column down the plate alternates ink and paper.
+    # The lines are fixed to the screen: a column down the jar alternates ink and paper.
     column = lined[300:340, 512, :3].astype(int).sum(axis=1)
     assert column.max() - column.min() > 60
     app = module.ShaderExample()
@@ -213,6 +214,8 @@ def test_vbo_matches_mesh():
         "07_shader.py",
         "08_vbo.py",
         "09_gui.py",
+        "16_flocking.py",
+        "17_predators.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -246,6 +249,110 @@ def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
     assert pixels[500, 700, :3].tolist() == list(module.EMBER)
 
 
+def test_flocking_steps_at_a_fixed_rate_and_space_pauses(pinned_clock):
+    module = load("16_flocking.py")
+    app = module.Flocking()
+    hide_tree = [(0, KeyPress(ord("t")))]  # the overlay's slate and green are not on the ramp
+    pixels = render_frames(app, frames=31, size=(module.W, module.H), events=hide_tree)
+    assert not_blank(pixels)
+    assert app.steps == 30  # one 60 Hz step per pinned 60 fps frame, after the first
+    assert app.pop.senses.count.mean() > 1  # the sparks see their neighbours
+    # The sparks glow on the heat ramp over the clay ground.
+    assert pixels[..., 0].max() > 200 and (pixels[..., 0] >= pixels[..., 2]).mean() > 0.99
+    paused = module.Flocking()
+    render_frames(paused, frames=10, size=(module.W, module.H), events=[(3, KeyPress(ord(" ")))])
+    assert paused.paused and paused.steps == 2  # frames 1 and 2; the key lands before 3
+
+
+def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
+    module = load("16_flocking.py")
+    app = module.Flocking()
+    events = [(5, MouseMove(module.W / 2, module.H / 2))]
+    render_frames(app, frames=40, size=(module.W, module.H), events=events)
+    centre = np.array([module.W, module.H]) / 2
+    near = np.linalg.norm(app.pop.pos - centre, axis=1) < module.FEAR * 0.7
+    assert near.sum() > 10  # the sparks start in the middle, so some are close
+    assert (app.pop.mode[near] == module.FLEE).mean() > 0.9
+    far = np.linalg.norm(app.pop.pos - centre, axis=1) > module.FEAR * 1.5
+    assert (app.pop.mode[far] == module.FLOCK).all()
+    # The tree's counts are what the overlay shows: every spark took one of the two branches.
+    counts = dict(zip((name for _, name in app.tree.nodes), app.tree.counts, strict=False))
+    assert counts["flee_mouse"][2] + counts["flock"][2] == module.N
+    # Without a mouse in the window nobody flees.
+    quiet = module.Flocking()
+    render_frames(quiet, frames=10, size=(module.W, module.H))
+    assert (quiet.pop.mode == module.FLOCK).all()
+    # A mouse that leaves the window is no threat: the sparks stop fleeing its last place.
+    left = module.Flocking()
+    events = [(5, MouseMove(module.W / 2, module.H / 2)), (30, MouseExit())]
+    render_frames(left, frames=40, size=(module.W, module.H), events=events)
+    assert (left.pop.mode == module.FLOCK).all()
+    # T hides the tree overlay.
+    hidden = module.Flocking()
+    render_frames(hidden, frames=3, size=(module.W, module.H), events=[(1, KeyPress(ord("t")))])
+    assert not hidden.show_tree
+
+
+def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_clock):
+    module = load("17_predators.py")
+    app = module.Predators()
+    pop_after = {}
+
+    frames = []
+
+    def watch(_pixels):
+        frames.append(None)
+        frame = len(frames)
+        pop = app.pop
+        if frame == 2:  # the shoal's gone: nothing in sight, so a goal is all there is
+            pop.kill(pop.kind == module.PREY)
+        embers = pop.kind == module.PREDATOR
+        pop_after[frame] = (np.bincount(pop.mode[embers], minlength=5), pop.goal[embers].copy())
+
+    seconds = module.GOAL_TTL
+    stale = 10 + int(60 * seconds) + 30
+    events = [(10, MousePress(x=300, y=200)), (11, MouseRelease())]
+    render_frames(app, frames=stale, size=(module.W, module.H), events=events, on_frame=watch)
+    assert pop_after[9][0][module.PROWL] == module.N_PREDATORS  # no goal yet: prowl
+    # A click is written through the inbox: the goal lands a frame later, and they go.
+    assert pop_after[20][0][module.GO] == module.N_PREDATORS
+    assert (pop_after[20][1] == (300, 200)).all()
+    # The goal stays in the field, but is stale: the tree falls back to prowling.
+    assert (pop_after[stale][1] == (300, 200)).all()
+    assert pop_after[stale][0][module.PROWL] == module.N_PREDATORS
+
+    # With a shoal: the embers eat, the shoal breeds, and the tree follows the ids.
+    app = module.Predators()
+    render_frames(app, frames=600, size=(module.W, module.H))
+    pop = app.pop
+    assert app.eaten > 0
+    assert pop.id.max() >= module.N_PREY + module.N_PREDATORS  # newborns, with fresh ids
+    assert (pop.kind == module.PREDATOR).sum() == module.N_PREDATORS
+    app.tree.tick()  # the last step may have killed or spawned: tick once more, then count
+    assert app.tree.counts[0].sum() == len(pop)
+    assert np.isin(pop.mode[pop.kind == module.PREDATOR], (module.HUNT, module.PROWL)).all()
+    assert np.isin(pop.mode[pop.kind == module.PREY], (module.SCHOOL, module.FLEE)).all()
+
+
+def test_a_minnow_feeds_only_one_ember(pinned_clock):
+    module = load("17_predators.py")
+    app = module.Predators()
+    render_frames(app, frames=1, size=(module.W, module.H))
+    pop = app.pop
+    pop.kill(np.flatnonzero(pop.kind == module.PREY)[1:])  # one minnow left
+    prey = np.flatnonzero(pop.kind == module.PREY)
+    embers = np.flatnonzero(pop.kind == module.PREDATOR)
+    pop.pos[embers[:2]] = pop.pos[prey[0]] + (1.0, 0.0)  # two embers on top of it
+    pop.pos[embers[2:]] = (50.0, 50.0)
+    pop.full[:] = 0
+    pop.sense(module.SIGHT)
+    before = app.eaten
+    app.eat()
+    assert app.eaten == before + 1
+    assert (pop.kind == module.PREY).sum() == 0
+    assert (pop.full > 0).sum() == 1  # only one of the two embers ate
+
+
 def test_logo_draws_the_ember():
     module = load("logo.py")
     pixels = render_frames(module.LogoExample(), frames=3, size=(module.SIZE, module.SIZE))
@@ -259,20 +366,34 @@ def test_logo_draws_the_ember():
 def test_showcase_reacts_to_input():
     module = load("showcase.py")
     app = module.Showcase()
+    sx, sy = module.origin(module.slot("p_style"))
     events = [
         (0, MouseEnter()),
         (1, Scroll(0, 6)),
         (2, KeyPress(ord("b"))),
-        (3, MousePress(x=500, y=330)),  # the style panel: next style
-        (4, MouseMove(560, 360)),
+        (3, MousePress(x=sx + 174, y=sy + 16)),  # on the style panel: next style
+        (4, MouseMove(sx + 234, sy + 46)),
         (5, MouseRelease()),
         (6, Drop(["/tmp/photo.png"])),
         (7, KeyPress(ord("t"))),  # trails on: background auto off
         (8, KeyPress(kiln.Key.TAB)),  # the control panel
+        (9, KeyRelease(kiln.Key.TAB)),
+        (10, KeyPress(kiln.Key.LEFT_SHIFT)),  # Shift-Tab is not Tab, to kiln.Gui or the showcase
+        (11, KeyPress(kiln.Key.TAB)),
+        (12, KeyRelease(kiln.Key.TAB)),
+        (13, KeyRelease(kiln.Key.LEFT_SHIFT)),
+        (14, KeyPress(kiln.Key.TAB)),  # Tab again: the control panel goes, the rose's Gui stays
     ]
     size = (module.W, module.H)
-    pixels = render_frames(app, frames=10, size=size, events=events)
-    assert app.gui.visible
+    shown = []  # (control panel, rose's Gui) visible, after each frame
+
+    def seen(_):
+        shown.append((app.gui.visible, app.tuner.visible))
+
+    pixels = render_frames(app, frames=16, size=size, events=events, on_frame=seen)
+    assert shown[8] == (True, True)  # Tab flips the control panel; the GUI panel's own Gui stays
+    assert shown[13] == (True, True)  # Shift-Tab changed nothing
+    assert not app.gui.visible and app.tuner.visible
     assert not_blank(pixels)
     assert app.depth == 10
     assert app.bg_index == 1
@@ -346,12 +467,78 @@ def test_showcase_hover_every_panel():
     module = load("showcase.py")
     app = module.Showcase()
     events = [(0, MouseEnter())]
-    for i in range(16):
+    count = len(module.PANELS)
+    for i in range(count):
         x, y = module.origin(i)
         events.append((i + 1, MouseMove(x + module.PW * 0.7, y + module.PH * 0.4)))
-    pixels = render_frames(app, frames=18, size=(module.W, module.H), events=events)
+    pixels = render_frames(app, frames=count + 2, size=(module.W, module.H), events=events)
     assert not_blank(pixels)
-    assert app.hover == 15
+    assert app.hover == count - 1
+    # The grid is derived from the panel count and holds every panel.
+    assert module.COLS * module.ROWS >= count > (module.ROWS - 1) * module.COLS
+    x, y = module.origin(count - 1)
+    assert x + module.PW <= module.W and y + module.PH <= module.H - module.FOOTER
+
+
+def test_showcase_text_and_gui_panels():
+    from kiln.gui import theme
+
+    module = load("showcase.py")
+    app = module.Showcase()
+    tx, ty = module.origin(module.slot("p_text"))
+    gx, gy = module.origin(module.slot("p_gui"))
+    # The rose's Gui sits at TUNER in its panel; its rows start under the header.
+    left = gx + module.TUNER[0] + theme.PAD
+    first = gy + module.TUNER[1] + theme.HEADER + theme.PAD
+    petals = first + theme.ROW / 2
+    burst = first + 3 * (theme.ROW + theme.GAP) + theme.BUTTON / 2
+    events = [
+        (0, MouseEnter()),
+        (1, MouseMove(tx + 150, ty + 100)),  # hover the text panel: wrap at 138
+        (2, MouseMove(left + 20, petals)),
+        (3, MousePress(x=left + 20, y=petals)),
+        (4, MouseMove(left + 150, petals)),  # drag the petals slider to its top
+        (5, MouseRelease()),
+        (6, MousePress(x=left + 60, y=burst)),
+        (7, MouseRelease()),
+    ]
+    size = (module.W, module.H)
+    pixels = render_frames(app, frames=9, size=size, events=events, with_gui=True)
+    assert not_blank(pixels)
+    assert app.wrap == 138
+    assert app.petals.value == 12
+    assert app.burst > 0.5
+    assert app.last_button is None  # the Gui kept its clicks: no ripple from mouse_pressed
+    assert app.hover == module.slot("p_gui")
+    assert (app.tuner.x, app.tuner.y) == (gx + module.TUNER[0], gy + module.TUNER[1])
+
+
+@pytest.mark.parametrize("size", [(1598, 1128), (1470, 900), (1200, 847)])
+def test_the_rose_gui_stays_in_its_panel_at_any_window_size(size):
+    """A Gui keeps its size in points as the canvas scales down: it never covers the rose."""
+    module = load("showcase.py")
+    app = module.Showcase()
+    render_frames(app, frames=3, size=size, with_gui=True)
+    s, ox, oy = app.canvas
+    px, py = module.origin(module.slot("p_gui"))
+
+    def window(x, y):  # a point in the GUI panel, in window points
+        return ox + (px + x) * s, oy + (py + y) * s
+
+    left, top = window(0, 0)
+    right, bottom = window(module.PW, module.PH)
+    caption = window(0, module.CAPTION_Y - module.TEXT_TOP)[1]
+    gui = app.tuner
+    assert left <= gui.x and gui.x + gui.width <= right
+    assert top <= gui.y and gui.y + gui.height <= min(bottom, caption)
+    cx, cy, r = app.rose
+    (x0, y0), (x1, y1) = window(cx - r, cy - r), window(cx + r, cy + r)
+    assert left <= x0 and x1 <= right and top <= y0 and y1 <= caption
+    apart = x0 >= gui.x + gui.width or y0 >= gui.y + gui.height
+    assert apart, "the rose's Gui covers the rose"
+    assert r >= module.ROSE_MIN
+    # Unfolded when there is room, as at the design size; folded to its header when not.
+    assert gui.collapsed == (size != (module.W, module.H))
 
 
 def test_showcase_names_every_public_api():

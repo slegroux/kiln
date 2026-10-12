@@ -13,6 +13,13 @@ from kiln.testing import (
 compact_video("interaction", frames=60, fps=30)  # videos as light files next to the page
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("interaction")
+```
+
 A sketch that reacts to you is a sketch that feels alive. In Kiln you override a
 method, and Kiln calls it when something happens: `mouse_moved`, `mouse_pressed`,
 `key_pressed`, and friends. The names are oF's, in `snake_case`.
@@ -205,6 +212,85 @@ shift key.
 Polling works too: `kiln.get_mouse_x()`, `kiln.get_mouse_y()`,
 `kiln.get_previous_mouse_x()`, `kiln.get_mouse_pressed(button)`. ESC closes the
 window; call `kiln.set_escape_quits_app(False)` in `setup` to take it over.
+
+## Calls from other threads
+
+Everything in a sketch runs on one thread, so a worker, a network listener or a
+model cannot change the sketch's state or call Kiln functions directly. Hand it a
+call instead: `kiln.call_soon(fn, *args)` is safe from any thread, and Kiln runs
+`fn(*args)` on the main thread at the start of the next frame, before the frame's
+input events and before `update`. Calls run in the order they were queued, and a call
+queued by a call waits for the next frame. An exception in a call ends the run, as one
+in `update` does.
+
+Here three threads each add a row of dots; the main thread draws them. The page
+joins the threads in `setup` so every render is the same; in a real sketch they would
+run on their own and the dots would arrive as they are ready.
+
+```{python}
+import threading
+import kiln
+
+class Rows(kiln.App):
+    def setup(self):
+        self.dots = []
+
+        def make_row(row):  # runs on its own thread
+            for i in range(12):
+                kiln.call_soon(self.dots.append, (30 + i * 30, 60 + row * 90, row))
+
+        threads = [threading.Thread(target=make_row, args=(row,)) for row in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()  # only so the page renders the same every time
+
+    def draw(self):
+        kiln.background(20)
+        for x, y, row in self.dots:
+            kiln.set_color(kiln.Color.from_hsb(row * 70, 200, 255))
+            kiln.draw_circle(x, y, 12)
+
+show(Rows())
+```
+
+## A fixed simulation step
+
+A simulation that moves by the length of the last frame behaves differently at 30, 60
+and 144 frames per second. `kiln.fixed_steps(rate)` gives the steps due this frame,
+each exactly `1 / rate` seconds long, counted on Kiln's clock. At 144 fps some frames
+have no step and some have one; at 30 fps every frame has two. Over a second there
+are `rate` steps either way, so the simulation looks the same on any screen.
+
+```{python}
+import kiln
+
+class Bounce(kiln.App):
+    def setup(self):
+        self.y, self.vy = 40.0, 0.0
+
+    def update(self):
+        for dt in kiln.fixed_steps(rate=60):  # 60 steps a second, whatever the frame rate
+            self.vy += 900 * dt
+            self.y += self.vy * dt
+            if self.y > 260:
+                self.y, self.vy = 260, -self.vy * 0.95
+
+    def draw(self):
+        kiln.background(20)
+        kiln.set_color(255, 107, 82)
+        kiln.draw_circle(200, self.y, 20)
+
+show_video(Bounce(), frames=90, fps=30)
+```
+
+No more than `max_steps` (4 by default) run in a frame. After a stall, such as a
+breakpoint or a heavy first frame, the steps past that are dropped, not run later:
+the simulation slows down instead of spiralling into ever longer frames. The result
+has `count` (steps this frame) and `dropped` (steps skipped), so a sketch can show
+or log a slow frame. Calling `fixed_steps(120)` again in the same frame, in `draw`
+say, gives the same steps without advancing the clock; each `rate` keeps its own
+count. The count starts at the first call after `setup`, and a new run starts it over.
 
 ## Try this
 

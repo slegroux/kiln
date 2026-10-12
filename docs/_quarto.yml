@@ -62,14 +62,18 @@ website:
             href: tutorials/text.qmd
           - text: "GUI: controls and panels"
             href: tutorials/gui.qmd
+          - text: "Agents: a flock that decides"
+            href: tutorials/agents.qmd
           - text: Performance
             href: tutorials/performance.qmd
       - text: Gallery
         href: gallery.qmd
       - text: Remixes
         href: remixes.qmd
-      - text: Coming from oF
-        href: of-to-kiln.qmd
+      - text: Coming from
+        menu:
+          - { text: openFrameworks, href: of-to-kiln.qmd }
+          - { text: p5.js, href: p5js-to-kiln.qmd }
       - text: Reference
         href: reference/index.qmd
     right:
@@ -190,9 +194,49 @@ quartodoc:
         - BlendMode
         - RectMode
         - Style
+    - title: Agents
+      desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree. Import with `from kiln import agents`.
+      contents:
+        - name: agents.Population
+          package: kiln
+        - name: agents.Senses
+          package: kiln
+        - name: agents.seek
+          package: kiln
+        - name: agents.arrive
+          package: kiln
+        - name: agents.flee
+          package: kiln
+        - name: agents.wander
+          package: kiln
+        - name: agents.separate
+          package: kiln
+        - name: agents.align
+          package: kiln
+        - name: agents.cohere
+          package: kiln
+    - title: Behaviour trees
+      desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
+      contents:
+        - name: agents.Tree
+          package: kiln
+        - name: agents.Sequence
+          package: kiln
+        - name: agents.Selector
+          package: kiln
+        - name: agents.leaf
+          package: kiln
+        - name: agents.condition
+          package: kiln
+        - name: agents.is_kind
+          package: kiln
+        - name: agents.Status
+          package: kiln
     - title: Testing
       contents:
         - name: testing.render_frames
+          package: kiln
+        - name: testing.drain_calls
           package: kiln
         - name: testing.MouseMove
           package: kiln
@@ -240,11 +284,13 @@ quartodoc:
         - is_power_of_two
         - next_pow2
     - title: Time and window
-      desc: Elapsed time, frame rate and the window.
+      desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
       contents:
         - get_elapsed_time
         - get_elapsed_time_millis
         - reset_elapsed_time_counter
+        - fixed_steps
+        - call_soon
         - get_frame_num
         - get_frame_rate
         - set_frame_rate
