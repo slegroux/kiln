@@ -331,7 +331,16 @@ def render_frames(
         size[0], size[1], title="kiln-test", visible=False, vsync=False, pixel_ratio=pixel_ratio
     )
     try:
-        window.loop(app, frames=frames, on_frame=on_frame, events=schedule, with_gui=with_gui)
+        # The mouse starts outside the window, so a run never depends on where the real
+        # pointer rests (it could otherwise hover a panel and open a tooltip).
+        window.loop(
+            app,
+            frames=frames,
+            on_frame=on_frame,
+            events=schedule,
+            with_gui=with_gui,
+            mouse=(-1.0, -1.0),
+        )
         return window.renderer.read_pixels(overlay=with_gui)
     finally:
         window.close()
