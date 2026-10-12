@@ -44,12 +44,25 @@ class Senses:
     Each array is worked out the first time it is read, so a step pays only for what it
     uses.
 
+    With a field of view (``fov``), an agent sees only the neighbours inside a cone
+    ``fov`` radians wide, centred on the way it was heading at ``sense`` (its velocity
+    then): ``fov=np.pi / 2`` sees 45 degrees either side, and nothing behind. Seeing is
+    one way, so an agent may see a neighbour that does not see it. An agent standing
+    still has no heading and sees all around, and so does every agent with ``fov`` of
+    ``2 * pi`` (which is the same as None). ``count``, ``nearest`` and
+    ``nearest_of`` count only the neighbours seen, and so do ``separate``, ``align`` and
+    ``cohere`` when they reuse these senses.
+
     Attributes:
         radius: The radius the neighbours were sensed within, in world units.
+        fov: The width of the view cone in radians, or None for all around.
     """
 
-    def __init__(self, pop, radius: float):
+    def __init__(self, pop, radius: float, *, fov: float | None = None):
+        if fov is not None and not 0 < fov <= 2 * np.pi:
+            raise ValueError(f"fov must be above 0 and at most 2 pi radians, or None, got {fov!r}")
         self.radius = float(radius)
+        self.fov = None if fov is None else float(fov)
         self._n = len(pop)
         self._kind = pop.kind.copy()
         self._pos = pop.pos.copy()  # to tell whether the agents moved since
@@ -57,11 +70,29 @@ class Senses:
         self._version = pop._version
         self._i, self._j, self._d = grid.pairs(pop.pos, self.radius)
         self._of: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._heading = None  # unit headings at the time of sense, for a view cone
+        if self.fov is not None and self.fov < 2 * np.pi:  # a full circle is no cone
+            speed = np.sqrt(np.einsum("ij,ij->i", pop.vel, pop.vel))
+            self._heading = pop.vel / np.where(speed > 0, speed, np.inf)[:, None]
+            self._still = speed == 0
+            self._cos = np.cos(self.fov / 2)
+
+    def _sees(self, pos, src, dst, dist) -> np.ndarray:
+        """Which of the pairs ``src -> dst``, ``dist`` apart at ``pos``, are in view."""
+        ahead = np.zeros(len(src))
+        for c in range(pos.shape[1]):
+            column = np.ascontiguousarray(pos[:, c])
+            ahead += (column[dst] - column[src]) * self._heading[src, c]
+        return (ahead >= self._cos * dist) | self._still[src]
 
     @functools.cached_property
     def _directed(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Every pair both ways, as (from, to, distance): one sum over ``from`` per agent."""
-        return _both_ways(self._i, self._j, self._d)
+        """Every pair seen, both ways, as (from, to, distance): one sum over ``from``."""
+        src, dst, dist = _both_ways(self._i, self._j, self._d)
+        if self._heading is None:
+            return src, dst, dist
+        seen = np.flatnonzero(self._sees(self._pos, src, dst, dist))
+        return src[seen], dst[seen], dist[seen]
 
     @functools.cached_property
     def count(self) -> np.ndarray:
@@ -109,7 +140,8 @@ class Senses:
         return self._of[kind]
 
     def __repr__(self) -> str:
-        return f"<Senses of {self._n} agents within {self.radius:g}: {len(self._i)} pairs>"
+        cone = "" if self.fov is None else f" in a {self.fov:.3g} rad cone"
+        return f"<Senses of {self._n} agents within {self.radius:g}{cone}: {len(self._i)} pairs>"
 
 
 def current(pop, radius: float) -> Senses | None:
@@ -160,9 +192,14 @@ def neighbours(pop, radius: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, 
     Every pair appears twice, once from each end, so a sum over each agent's neighbours
     is one ``bincount`` over ``from``. ``count`` is each agent's number of neighbours.
     Straight from the senses' cache when they were made at this radius and nothing moved.
+    When the senses have a view cone, only the pairs seen from ``from`` are kept: the
+    cones face the headings at ``sense``, from where the agents are now.
     """
     senses = current(pop, radius)
     if senses is not None and radius == senses.radius and np.array_equal(pop.pos, senses._pos):
         return (*senses._directed, senses.count)
     src, dst, dist = _both_ways(*neighbour_pairs(pop, radius))
+    if senses is not None and senses._heading is not None:
+        seen = np.flatnonzero(senses._sees(pop.pos, src, dst, dist))
+        src, dst, dist = src[seen], dst[seen], dist[seen]
     return src, dst, dist, np.bincount(src, minlength=len(pop))

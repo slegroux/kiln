@@ -32,9 +32,9 @@ SIZE = (1024, 768)
 compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
-Kiln's examples live in `examples/`: a showcase of the whole API, four original scenes,
-a stress scene, nine sketches that began as openFrameworks examples, and nine remixes
-(on [their own page](remixes.qmd)). Every one runs with
+Kiln's examples live in `examples/`: a showcase of the whole API, six original scenes,
+a stress scene, nine sketches that began as openFrameworks examples, seven
+[sound examples](#sound), and nine remixes (on [their own page](remixes.qmd)). Every one runs with
 
 ```
 uv run python examples/<name>.py
@@ -91,7 +91,7 @@ that opens its tutorials.
 
 ## Scenes
 
-Four pieces made for Kiln, to show what its pieces do together. Each picture or video is
+Six pieces made for Kiln, to show what its pieces do together. Each picture or video is
 the real example, driven by scripted input.
 
 ### Abyss
@@ -212,6 +212,73 @@ the caption, `esc` quits.
 
 Run it with `uv run python examples/17_predators.py`. Source:
 [`examples/17_predators.py`](https://github.com/slegroux/kiln/blob/main/examples/17_predators.py).
+
+### Meadow
+
+Grazers live, breed and die on a field of moss that grows back where it was eaten, thickest on
+fertile patches that wander with the seasons. Every grazer carries genes for its size, its top
+speed and how far it sees, and pays for each of them in energy; a well-fed one has a child
+with its genes, mutated, and a starved one dies and feeds the moss. Nobody chooses the traits.
+Here hunters were let in after 20 seconds, and the picture is from 100 seconds in: the
+histograms at the right show speed climbing away from where it started (the red dashes),
+which the hunters select for. Size climbs too, but it does that without hunters as well
+([why](tutorials/ecosystems.qmd#evolution-you-can-see)). It is an original piece, after John Holland's genetic algorithms (1975) and Larry
+Yaeger's PolyWorld (1994).
+
+```{python}
+#| echo: false
+meadow = example("23_ecosystem.py")
+
+
+class Meadow(meadow.Ecosystem):
+    def setup(self):
+        super().setup()
+        self.world.run(6000, hunters_at=1200)
+
+
+show(Meadow(), size=(1280, 800), jpeg_quality=80, width=720)
+```
+
+The techniques: a moss [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers) with a
+fertility map as its cap, a `Genome`, and `metabolize`, `reproduce` and `die`
+([ecosystems](tutorials/ecosystems.qmd#the-life-cycle)); two kinds in one population, `pursue`
+and `flee`, and `contain` for the walls.
+
+**Controls.** `p` lets the hunters in or drives them out. `space` pauses, `h` hides the
+caption, `esc` quits.
+
+Run it with `uv run python examples/23_ecosystem.py`. Source:
+[`examples/23_ecosystem.py`](https://github.com/slegroux/kiln/blob/main/examples/23_ecosystem.py).
+
+### Neuroevolution
+
+240 foragers, each steered by a tiny neural network whose weights are its genes: 16 ray
+readings in, toward food and toward hunters, 12 hidden, and a turn and a speed out. Nobody
+trains them. Each generation lives 20 seconds and scores a point for each piece of food it
+eats; then the next is bred from the best. The first generation spins and wanders; this is
+the thirteenth, with the best forager ringed and its rays drawn, and every generation's best
+and mean score on the right. They learn to eat, not yet to dodge the hunters. It is an
+original piece, after David Montana and Lawrence Davis (1989) and John Holland (1975).
+
+```{python}
+#| echo: false
+class Neuroevolution(example("24_neuroevolution.py").Neuroevolution):
+    def setup(self):
+        super().setup()
+        while self.world.generation < 12 or self.world.time < 10:
+            self.world.step(1 / 60)
+
+
+show(Neuroevolution(), size=(1280, 800), jpeg_quality=80, width=720)
+```
+
+The techniques: [`rays`, `Brains`, `drive` and `next_generation`](tutorials/ecosystems.qmd#brains),
+all batched over the population.
+
+**Controls.** `f` fast-forwards, `space` pauses, `h` hides the caption, `esc` quits.
+
+Run it with `uv run python examples/24_neuroevolution.py`. Source:
+[`examples/24_neuroevolution.py`](https://github.com/slegroux/kiln/blob/main/examples/24_neuroevolution.py).
 
 ### Stress
 

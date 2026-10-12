@@ -34,7 +34,11 @@ CODE_SPAN = re.compile(r"`([^`]+)`")
 # Attributes that agents' instances hold (set in ``__init__``, so not found on the class).
 AGENT_ATTRIBUTES = {
     "Population": ("pos", "vel", "kind", "kinds", "intent", "dim", "senses"),
-    "Senses": ("radius",),
+    "Senses": ("radius", "fov"),
+    "Field": ("shape", "extent", "cell", "edge"),
+    "FlowField": ("shape", "extent", "cell", "edge"),
+    "Genome": ("pop",),
+    "Brains": ("layers", "activation", "output"),
     "Tree": ("pop", "root"),
 }
 

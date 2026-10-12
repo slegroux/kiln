@@ -77,6 +77,8 @@ website:
           - text: "Agents"
           - text: "Agents: a flock that decides"
             href: tutorials/agents.qmd
+          - text: "Ecosystems: fields, life and evolved brains"
+            href: tutorials/ecosystems.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
@@ -298,6 +300,75 @@ quartodoc:
             - name: agents.align
               package: kiln
             - name: agents.cohere
+              package: kiln
+            - name: agents.follow
+              package: kiln
+            - name: agents.pursue
+              package: kiln
+            - name: agents.evade
+              package: kiln
+            - name: agents.follow_path
+              package: kiln
+            - name: agents.contain
+              package: kiln
+            - name: agents.avoid
+              package: kiln
+    - title: Fields
+      desc: Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
+      contents:
+        - kind: page
+          path: fields
+          summary:
+            name: Fields
+            desc: Values on a grid over the world, which agents sense, eat and leave behind, and flow fields to steer along.
+          contents:
+            - name: agents.Field
+              package: kiln
+            - name: agents.FlowField
+              package: kiln
+            - name: agents.FieldEdge
+              package: kiln
+    - title: Life and evolution
+      desc: Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
+      contents:
+        - kind: page
+          path: life-and-evolution
+          summary:
+            name: Life and evolution
+            desc: Genes that set each agent's traits, and the life cycle that hands them down, so traits evolve.
+          contents:
+            - name: agents.Genome
+              package: kiln
+            - name: agents.Crossover
+              package: kiln
+            - name: agents.metabolize
+              package: kiln
+            - name: agents.reproduce
+              package: kiln
+            - name: agents.die
+              package: kiln
+    - title: Brains and generations
+      desc: Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
+      contents:
+        - kind: page
+          path: brains-and-generations
+          summary:
+            name: Brains and generations
+            desc: Small neural networks per agent, their weights read from the genes and run in one batched pass, the rays that feed them, and a generational genetic algorithm that evolves them.
+          contents:
+            - name: agents.Brains
+              package: kiln
+            - name: agents.Activation
+              package: kiln
+            - name: agents.rays
+              package: kiln
+            - name: agents.ray_directions
+              package: kiln
+            - name: agents.drive
+              package: kiln
+            - name: agents.next_generation
+              package: kiln
+            - name: agents.Selection
               package: kiln
     - title: Behaviour trees
       desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.

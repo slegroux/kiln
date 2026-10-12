@@ -100,7 +100,8 @@ produces arrays, from PyTorch or MLX to a data frame, can feed a sketch from the
 `kiln.agents` puts agents inside the sketch: a `Population` kept as arrays, senses,
 steering forces and a behaviour tree that decides for every agent at once, so a thousand
 of them can perceive, decide and act sixty times a second. The
-[agents tutorial](tutorials/agents.qmd) builds a flock that runs from the mouse.
+[agents tutorial](tutorials/agents.qmd) builds a flock that runs from the mouse, and the
+[ecosystems tutorial](tutorials/ecosystems.qmd) lets agents eat, breed and evolve small brains.
 
 ## What it does
 
@@ -133,9 +134,9 @@ puts the GPU in reach:
 
   The tutorials end with [a whole track](tutorials/melodic-techno.qmd).
 
-The [Gallery](gallery.qmd) shows the examples running: the showcase above, four original
-scenes (*Abyss*, after Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and two
-agent scenes), and nine ports of openFrameworks examples; nine [remixes](remixes.qmd) of
+The [Gallery](gallery.qmd) shows the examples running: the showcase above, six original
+scenes (*Abyss*, after Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and four
+agent scenes) and nine ports of openFrameworks examples, and it lists the seven sound examples; nine [remixes](remixes.qmd) of
 well-loved sketches, read through the kiln, have a page of their own. The
 [Performance](tutorials/performance.qmd) page
 has a stress scene that drives all of it as hard as it goes. Coming from
