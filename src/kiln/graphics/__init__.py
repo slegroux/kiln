@@ -24,7 +24,14 @@ from kiln.graphics._shape import (
     vertices,
     winding,
 )
-from kiln.graphics._style import BlendMode, PolyWindingMode, RectMode, Style
+from kiln.graphics._style import (
+    Blend,
+    BlendName,
+    RectMode,
+    RectModeName,
+    Style,
+    Winding,
+)
 from kiln.graphics.bulk import circles, draw_ellipses, lines, rects
 from kiln.graphics.renderer import (
     KIND_CIRCLE,
@@ -301,44 +308,28 @@ def clear(
 def clear_alpha() -> None:
     """Makes the whole screen opaque, keeping its colours. Equivalent to ofClearAlpha.
 
-    Useful after drawing with ``BlendMode.DISABLED`` or ``clear(gray)``, which
+    Useful after drawing with ``Blend.REPLACE`` or ``clear(gray)``, which
     leave alpha below 255. Inside an Fbo it makes the Fbo opaque.
     """
     _state.renderer.clear_alpha()
 
 
-def enable_alpha_blending() -> None:
-    """Blends shapes with what is drawn by their alpha. Equivalent to ofEnableAlphaBlending.
+def blend(mode: Blend | BlendName | None) -> None:
+    """Sets how subsequent shapes blend with what is drawn. Equivalent to ofEnableBlendMode,
+    ofDisableBlendMode, ofEnableAlphaBlending and ofDisableAlphaBlending.
 
-    Same as ``enable_blend_mode(BlendMode.ALPHA)``. This is the default.
-    """
-    _state.renderer.set_blend_mode(BlendMode.ALPHA)
-
-
-def disable_alpha_blending() -> None:
-    """Turns blending off: shapes replace what is drawn. Equivalent to ofDisableAlphaBlending.
-
-    Same as ``disable_blend_mode``. openFrameworks has no function that
-    returns the current blend mode; read ``current_style().blend``.
-    """
-    _state.renderer.set_blend_mode(BlendMode.DISABLED)
-
-
-def enable_blend_mode(mode: BlendMode) -> None:
-    """Sets how subsequent shapes blend with what is drawn. Equivalent to ofEnableBlendMode.
+    ``kiln.blend(Blend.ADD)`` and ``kiln.blend("add")`` are the same.
+    ``Blend.ALPHA`` is the default; ``None`` turns blending off, which is
+    ``Blend.REPLACE`` (shapes replace what is drawn). Read the current mode
+    from ``current_style().blend``.
 
     Args:
-        mode: The blend mode, a ``BlendMode`` member.
+        mode: A ``Blend`` member or its name, or None for ``Blend.REPLACE``.
+
+    Raises:
+        ValueError: An unknown mode name; the message lists the valid ones.
     """
-    _state.renderer.set_blend_mode(BlendMode(mode))
-
-
-def disable_blend_mode() -> None:
-    """Turns blending off: shapes replace what is drawn. Equivalent to ofDisableBlendMode.
-
-    Same as ``enable_blend_mode(BlendMode.DISABLED)``.
-    """
-    _state.renderer.set_blend_mode(BlendMode.DISABLED)
+    _state.renderer.set_blend_mode(Blend.REPLACE if mode is None else Blend(mode))
 
 
 def circle(x: float, y: float, radius: float) -> None:
@@ -659,25 +650,20 @@ def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -
     )
 
 
-def rect_mode(mode: RectMode) -> None:
+def rect_mode(mode: RectMode | RectModeName) -> None:
     """Sets how rectangle coordinates are read. Equivalent to ofSetRectMode.
 
     Affects ``rect``, ``draw_rect_rounded`` and
     ``draw_rect_rounded_corners``; ellipses and circles are always centred.
 
     Args:
-        mode: A ``RectMode`` member.
+        mode: A ``RectMode`` member or its name (``"corner"``, ``"center"``).
+            Read the current one from ``current_style().rect_mode``.
+
+    Raises:
+        ValueError: An unknown mode name; the message lists the valid ones.
     """
     _state.renderer.style.rect_mode = RectMode(mode)
-
-
-def get_rect_mode() -> RectMode:
-    """Returns the current rect mode. Equivalent to ofGetRectMode.
-
-    Returns:
-        The current ``RectMode``.
-    """
-    return _state.renderer.style.rect_mode
 
 
 def curve_resolution(n: int) -> None:
@@ -901,9 +887,9 @@ def _set_style_field(st: Style, name: str, value) -> None:
     elif name == "rect_mode":
         st.rect_mode = RectMode(value)
     elif name == "blend":
-        st.blend = BlendMode(value)
+        st.blend = Blend.REPLACE if value is None else Blend(value)
     elif name == "winding":
-        st.winding = PolyWindingMode(value)
+        st.winding = Winding(value)
     else:
         raise TypeError(
             f"style() got an unknown setting {name!r}; the settings are {list(_STYLE_FIELDS)}"
@@ -1137,16 +1123,12 @@ __all__ = [
     "curve",
     "curve_resolution",
     "curve_vertex",
-    "disable_alpha_blending",
-    "disable_blend_mode",
     "draw_ellipse",
     "draw_ellipses",
     "draw_rect_rounded",
     "draw_rect_rounded_corners",
-    "enable_alpha_blending",
-    "enable_blend_mode",
+    "blend",
     "fill",
-    "get_rect_mode",
     "line",
     "lines",
     "next_contour",

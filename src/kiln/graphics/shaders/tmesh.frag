@@ -2,11 +2,11 @@
 
 // texel * interpolated vertex colour, output premultiplied like the other
 // shaders. No edge coverage: mesh triangles are not anti-aliased.
-// BlendMode.DISABLED writes the colour as is. The colour goes through
+// Blend.REPLACE writes the colour as is. The colour goes through
 // shade() (the material hook) first, with the mesh's texture coordinates
 // as Material.uv.
 
-uniform int kiln_blend_disabled;  // 1 for BlendMode.DISABLED
+uniform int kiln_blend_disabled;  // 1 for Blend.REPLACE
 uniform sampler2D kiln_texture;   // straight alpha (or premultiplied); 1x1 white when untextured
 uniform float kiln_pixel_ratio;   // target pixels per point (Material.position)
 uniform vec2 kiln_size;           // logical viewport size in points (Material.position)

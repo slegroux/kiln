@@ -49,14 +49,14 @@ class PolygonExample(kiln.App):
         kiln.fill("#e0be21")
 
         # (a) a star with the default odd winding rule
-        kiln.winding(kiln.PolyWindingMode.ODD)
+        kiln.winding(kiln.Winding.ODD)
         with kiln.shape():
             for x, y in [(200, 135), (15, 135), (165, 25), (105, 200), (50, 25)]:
                 kiln.vertex(x, y)
 
         # (b) the same star with the nonzero winding rule
         kiln.fill("#b5de10")
-        kiln.winding(kiln.PolyWindingMode.NONZERO)
+        kiln.winding(kiln.Winding.NONZERO)
         with kiln.shape():
             for x, y in [(400, 135), (215, 135), (365, 25), (305, 200), (250, 25)]:
                 kiln.vertex(x, y)
@@ -81,7 +81,7 @@ class PolygonExample(kiln.App):
 
         # (d) a polygon of random points: lots of self-intersection
         kiln.fill("#0cb0b6")
-        kiln.winding(kiln.PolyWindingMode.ODD)
+        kiln.winding(kiln.Winding.ODD)
         with kiln.shape():
             for _ in range(10):
                 kiln.vertex(kiln.random(650, 850), kiln.random(20, 200))
@@ -91,7 +91,7 @@ class PolygonExample(kiln.App):
             kiln.translate(100, 300)
             kiln.fill("#ff2220")
             kiln.fill("#ff2220")
-            kiln.winding(kiln.PolyWindingMode.ODD)
+            kiln.winding(kiln.Winding.ODD)
             with kiln.shape(close=True):
                 angle_step = math.tau / (100.0 + math.sin(kiln.clock.time / 5.0) * 60)
                 radius = 0.0
@@ -118,7 +118,7 @@ class PolygonExample(kiln.App):
                     kiln.curve_vertex(h.x, h.y)
 
         # A faint outline of the same polygon, and the handles.
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.fill(None)
         kiln.stroke(0, 0, 0, 40)
         with kiln.shape(close=True):
@@ -131,7 +131,7 @@ class PolygonExample(kiln.App):
             kiln.fill(handle if h.over else None)
             kiln.stroke(None if h.over else handle)
             kiln.circle(h.x, h.y, 4)
-        kiln.disable_alpha_blending()
+        kiln.blend(kiln.Blend.REPLACE)
 
         # (g) a bezier whose control points move
         t = kiln.clock.time
@@ -146,11 +146,11 @@ class PolygonExample(kiln.App):
             kiln.vertex(x0, y0)
             kiln.bezier_vertex(x1, y1, x2, y2, x3, y3)
 
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.fill(0, 0, 0, 40)
         for x, y in [(x0, y0), (x1, y1), (x2, y2), (x3, y3)]:
             kiln.circle(x, y, 4)
-        kiln.disable_alpha_blending()
+        kiln.blend(kiln.Blend.REPLACE)
 
         # (h) next_contour makes a hole
         kiln.fill("#d3ffd3")
@@ -168,9 +168,9 @@ class PolygonExample(kiln.App):
         kiln.stroke("#ff00ff")
         with kiln.transform():
             for mode in (
-                kiln.PolyWindingMode.ODD,
-                kiln.PolyWindingMode.NONZERO,
-                kiln.PolyWindingMode.ABS_GEQ_TWO,
+                kiln.Winding.ODD,
+                kiln.Winding.NONZERO,
+                kiln.Winding.ABS_GEQ_TWO,
             ):
                 kiln.winding(mode)
                 with kiln.shape(close=True):

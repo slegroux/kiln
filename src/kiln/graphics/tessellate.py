@@ -5,7 +5,7 @@ stroke widths and the anti-aliasing fringe stay constant whatever the scale.
 The output is a block of triangle vertices, an (m, 8) float32 array of
 ``[x, y, coverage, stroke_px, r, g, b, a]`` that the mesh batch draws as is.
 ``stroke_px`` is the stroke width in pixels (-1 for fills); with
-BlendMode.DISABLED, mesh.frag thresholds coverage with it as sdf.frag does.
+Blend.REPLACE, mesh.frag thresholds coverage with it as sdf.frag does.
 
 Anti-aliasing is nanovg-style fringe AA: every edge of a fill or stroke gets
 an extra one-pixel quad strip whose per-vertex coverage ramps from 1 to 0, so
@@ -34,7 +34,7 @@ segments end square there and overlap, which never leaves a gap. The overlap
 shows on a translucent stroke, and on any stroke under ADD, SCREEN, SUBTRACT
 or MULTIPLY, as oF's overlapping GL lines do.
 
-Fills follow the five winding rules of ``PolyWindingMode`` exactly, including
+Fills follow the five winding rules of ``Winding`` exactly, including
 self-intersecting and self-touching paths:
 
 - A single contour of at most 12 points whose edges never touch takes a
@@ -79,14 +79,14 @@ SMALL = 12
 # Contact tolerance relative to the shape's size.
 _REL_TOL = 1e-9
 
-# Winding rules by PolyWindingMode value: ODD, NONZERO, POSITIVE, NEGATIVE, ABS_GEQ_TWO.
-_RULES = (
-    lambda w: (w & 1) != 0,
-    lambda w: w != 0,
-    lambda w: w > 0,
-    lambda w: w < 0,
-    lambda w: np.abs(w) >= 2,
-)
+# Winding rules by Winding value (a Winding is its string).
+_RULES = {
+    "odd": lambda w: (w & 1) != 0,
+    "nonzero": lambda w: w != 0,
+    "positive": lambda w: w > 0,
+    "negative": lambda w: w < 0,
+    "abs_geq_two": lambda w: np.abs(w) >= 2,
+}
 
 # The stroke_px value of fill vertices.
 _FILL_PX = -1.0
@@ -760,7 +760,7 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
 
     Args:
         contours: (n, 2) float64 arrays of window points, implicitly closed.
-        mode: A PolyWindingMode value.
+        mode: A Winding value.
         fringe: Half a pixel, in points: the inset of the fill and half the
             width of its anti-aliasing fringe.
         color: Straight-alpha RGBA floats.
@@ -794,7 +794,7 @@ def outline(paths: list[tuple[np.ndarray, bool]], mode: int) -> list[tuple[np.nd
 
     Args:
         paths: ``(points, closed)`` pairs, points as (n, 2) float64 window points.
-        mode: A PolyWindingMode value.
+        mode: A Winding value.
 
     Returns:
         The ``(points, closed)`` pairs to stroke.

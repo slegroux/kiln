@@ -29,7 +29,7 @@ from _common import run_example
 from _kiln_touch import caption, glaze, heat
 
 import kiln
-from kiln import BlendMode, TextureFormat
+from kiln import Blend, TextureFormat
 
 W, H = 1280, 800
 N = 8000  # drops of glaze
@@ -227,10 +227,10 @@ class Remix(kiln.App):
         # Lay the glaze: one translucent line per drop, thicker where it moves slowly.
         width = self.size * (1.0 - 0.3 * hot)
         with self.canvas:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, 255 * THIN)
             kiln.rect(0, 0, W, H)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             for lo, hi in ((0.0, 1.4), (1.4, 2.0), (2.0, 9.0)):  # lines has one width
                 sel = (width >= lo) & (width < hi)
                 kiln.stroke(width=(lo + min(hi, 3.0)) / 2)

@@ -361,7 +361,7 @@ def test_a_float_fbo_keeps_values_above_one_and_below_zero(fmt):
             kiln.clear(510, -255, 127.5, 255)  # (2, -1, 0.5, 1)
             kiln.fill(765, -510, 0, 255)  # (3, -2, 0, 1)
             kiln.rect(0, 0, 4, 8)
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.blend(kiln.Blend.ADD)
             kiln.fill(255, 255, 255, 255)
             kiln.rect(0, 0, 2, 8)  # adds 1 to the left quarter
         app.read = app.fbo.read()
@@ -400,10 +400,10 @@ def test_ping_pong_between_two_float_fbos_matches_numpy():
     def draw(app):
         for _ in range(3):
             with app.dst:
-                kiln.disable_alpha_blending()
+                kiln.blend(kiln.Blend.REPLACE)
                 kiln.tint(127.5)  # tint 0.5: the texel times one half
                 app.src.draw(0, 0)
-                kiln.enable_blend_mode(kiln.BlendMode.ADD)
+                kiln.blend(kiln.Blend.ADD)
                 kiln.fill(63.75, 63.75, 63.75, 255)  # + 0.25
                 kiln.rect(0, 0, 16, 8)
             app.src, app.dst = app.dst, app.src
@@ -736,7 +736,7 @@ def test_disabled_copies_fbo_texels_unchanged_alpha_included():
 
     def draw(app):
         with app.b:
-            kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
+            kiln.blend(kiln.Blend.REPLACE)
             kiln.tint(255)
             app.a.draw(0, 0)
         app.read = app.b.read()

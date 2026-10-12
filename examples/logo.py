@@ -38,11 +38,11 @@ def vault(cx, base_y, w, h, color):
 def glow(x, y, r, color, strength):
     """A soft halo: stacked translucent discs, added to what is below."""
     steps = 10
-    kiln.enable_blend_mode(kiln.BlendMode.ADD)
+    kiln.blend(kiln.Blend.ADD)
     for i in range(steps, 0, -1):
         kiln.fill(*color, int(26 * strength))
         kiln.circle(x, y, r * (0.35 + 0.65 * i / steps))
-    kiln.enable_alpha_blending()
+    kiln.blend(kiln.Blend.ALPHA)
 
 
 class LogoExample(kiln.App):

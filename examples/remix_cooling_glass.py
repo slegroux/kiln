@@ -26,7 +26,7 @@ from _common import run_example
 from _kiln_touch import CLAY, caption, glaze, heat
 
 import kiln
-from kiln import BlendMode
+from kiln import Blend
 
 W, H = 1280, 800
 GW, GH = 320, 200  # the board, in cells: each is 4 x 4 points
@@ -202,10 +202,10 @@ class Remix(kiln.App):
         kiln.background(*CLAY)
         kiln.tint(255)
         self.image.draw(0, 0, W, H)
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.tint(110)
         self.bloom.draw(0, 0, W, H)
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.tint(255)
         self.vignette.draw(0, 0, W, H)
         if self.caption:

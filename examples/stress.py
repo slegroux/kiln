@@ -33,7 +33,7 @@ import numpy as np
 from _common import run_example
 
 import kiln
-from kiln import BlendMode, Color, MouseButton, PolyWindingMode
+from kiln import Blend, Color, MouseButton, Winding
 
 W, H = 1440, 900
 TARGET_FPS = 60
@@ -189,7 +189,7 @@ class Supernova(kiln.App):
 
     def draw(self):
         if self.trails:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(4, 4, 10, 60)
             kiln.rect(0, 0, *kiln.window.size)
         else:
@@ -209,7 +209,7 @@ class Supernova(kiln.App):
             self.draw_hud()
 
     def draw_rain(self):
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         glyphs = 0
         for i in range(self.columns):
             kiln.fill(40, 120 + (i * 37) % 100, 90, 70)
@@ -218,7 +218,7 @@ class Supernova(kiln.App):
         self.counts["rain"] = glyphs
 
     def draw_galaxy(self):
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         speed2 = np.einsum("ij,ij->i", self.vel, self.vel)
         idx = np.minimum(np.sqrt(speed2) * (255 / 260), 255).astype(np.int32)
         colors = LUT[idx]
@@ -244,7 +244,7 @@ class Supernova(kiln.App):
         colors = np.column_stack(
             [np.full(len(i), 120), 160 + 90 * closeness, np.full(len(i), 255), 90 * closeness]
         )
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.stroke(width=1)
         kiln.lines(pts[i], pts[j], colors)
         kiln.circles(pts, 1.8, (180, 220, 255, 200))
@@ -253,7 +253,7 @@ class Supernova(kiln.App):
     def draw_fractal(self):
         """A Pythagoras tree: each square carries two smaller ones on its top edge."""
         self.squares = 0
-        kiln.enable_blend_mode(BlendMode.SCREEN)
+        kiln.blend(Blend.SCREEN)
         with kiln.transform():
             kiln.translate(W - 230, H - 40)
             lean = 35 + 15 * math.sin(self.t * 0.7)
@@ -283,21 +283,21 @@ class Supernova(kiln.App):
         th = np.linspace(0, 3 * math.tau, self.rose_points, endpoint=False)
         r = 150 * np.cos(k * th + self.t * 0.6) * (1 + 0.15 * np.sin(self.t * 2 + th * 5))
         pts = np.column_stack([230 + r * np.cos(th), H - 230 + r * np.sin(th)])
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.winding(PolyWindingMode.NONZERO)
+        kiln.blend(Blend.ADD)
+        kiln.winding(Winding.NONZERO)
         kiln.fill(255, 90, 140, 110)
         with kiln.shape(close=True):
             kiln.vertices(pts)
         kiln.fill(None)
         kiln.stroke(width=1)
         kiln.stroke(255, 220, 160, 160)
-        kiln.winding(PolyWindingMode.ODD)
+        kiln.winding(Winding.ODD)
         with kiln.shape(close=True):
             kiln.vertices(pts)
         self.counts["rose"] = self.rose_points
 
     def draw_hud(self):
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.stroke(None)
         kiln.fill(8, 8, 16, 215)
         kiln.draw_rect_rounded(12, 12, 360, 262, 8)

@@ -127,7 +127,7 @@ void main() {
 class ShaderExample(kiln.App):
     def setup(self):
         kiln.clock.target_fps = 60
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         self.use_shader = True
         self.jar = kiln.Image(JAR)
         self.shader = kiln.Shader(vertex=VERTEX, fragment=FRAGMENT)

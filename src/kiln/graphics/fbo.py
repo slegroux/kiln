@@ -14,6 +14,7 @@ from kiln.graphics.texture import (
     _ZENGL_FORMAT,
     Texture,
     TextureFormat,
+    TextureFormatName,
     _rgba,
 )
 
@@ -72,7 +73,10 @@ class _FboTexture(Texture):
         self._fbo._anchor = anchor
 
     def allocate(
-        self, width: int, height: int, format: TextureFormat = TextureFormat.RGBA8
+        self,
+        width: int,
+        height: int,
+        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
     ) -> None:
         """Allocates the Fbo this texture belongs to. See ``Fbo.allocate``."""
         self._fbo.allocate(width, height, format)
@@ -176,7 +180,7 @@ class Fbo:
     as drawn directly, and ``read`` of an ``RGBA8`` Fbo returns
     straight alpha, ready for a PNG. Float Fbos read back their stored,
     premultiplied values. For data rather than pictures (simulations), keep
-    alpha at 255 or draw with ``BlendMode.DISABLED``, which stores and copies
+    alpha at 255 or draw with ``Blend.REPLACE``, which stores and copies
     values unchanged on the GPU. Reading an ``RGBA8`` Fbo back always
     un-premultiplies, so to read four independent 8-bit values per pixel keep
     alpha at 255, or use a float Fbo, which reads back exactly what it stores.
@@ -206,7 +210,10 @@ class Fbo:
     """
 
     def __init__(
-        self, width: int = 0, height: int = 0, format: TextureFormat = TextureFormat.RGBA8
+        self,
+        width: int = 0,
+        height: int = 0,
+        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
     ) -> None:
         # The pooled exact-size image (a renderer.TextureSlot), or None. The
         # slot owns the pipelines that draw into it, so they outlive the Fbo
@@ -226,7 +233,10 @@ class Fbo:
             self.allocate(width, height, format)
 
     def allocate(
-        self, width: int, height: int, format: TextureFormat = TextureFormat.RGBA8
+        self,
+        width: int,
+        height: int,
+        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
     ) -> None:
         """Creates (or recreates) the Fbo's image, transparent black. Equivalent to ofFbo::allocate.
 

@@ -38,7 +38,7 @@ from _common import run_example
 from _kiln_touch import ASH, EMBER, caption, glaze, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, agents
+from kiln import Blend, agents
 
 W, H = 1280, 800
 WORLD = (1000, 800)  # the meadow; the panel of histograms is to its right
@@ -317,7 +317,7 @@ class Ecosystem(kiln.App):
         grazer = pop.kind == GRAZER
         hunter = ~grazer
         with kiln.style():
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.tint(*MOSS)
             world.moss.draw(0, 0)  # one texture, smoothed: thick moss bright, bare ground dark
             # Each grazer's sight: a faint whisker as long as it sees, along its heading.
@@ -333,16 +333,16 @@ class Ecosystem(kiln.App):
                 # Hunters: red coals in a glow, brighter while hungry.
                 at, r = pop.pos[hunter], size[hunter]
                 hungry = pop.full[hunter] <= 0
-                kiln.enable_blend_mode(BlendMode.ADD)
+                kiln.blend(Blend.ADD)
                 for grow, alpha in ((3.0, 16), (1.8, 36)):
                     kiln.circles(at, r * grow, with_alpha(heat(0.3 + 0.1 * hungry), alpha))
-                kiln.enable_alpha_blending()
+                kiln.blend(Blend.ALPHA)
                 kiln.circles(at, r, with_alpha(heat(0.38), 255))
                 kiln.circles(at, r * 0.45, with_alpha(heat(0.6 + 0.2 * hungry), 255))
         self.draw_panel()
         if self.caption:
             with kiln.style():
-                kiln.enable_alpha_blending()
+                kiln.blend(Blend.ALPHA)
                 kiln.fill(*GROUND, 200)
                 kiln.rect(0, H - 76, WORLD[0], 76)
             hunters = int(hunter.sum())
@@ -358,7 +358,7 @@ class Ecosystem(kiln.App):
         world = self.world
         x, w = WORLD[0] + 24, W - WORLD[0] - 48
         with kiln.style():
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(*PANEL)
             kiln.rect(WORLD[0], 0, W - WORLD[0], H)
             kiln.fill(*ASH, 40)

@@ -1,13 +1,14 @@
 """Vbo: geometry kept in OpenGL vertex buffer objects (VBOs), drawn without re-uploading."""
 
 import operator
-from enum import IntEnum
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
-from kiln.graphics.mesh import Mesh, PrimitiveMode
+from kiln._modes import Mode
+from kiln.graphics.mesh import Mesh, PrimitiveMode, PrimitiveModeName
 from kiln.graphics.renderer import (
     _VBO_FORMAT,
     _VBO_STRIDE,
@@ -17,21 +18,26 @@ from kiln.graphics.renderer import (
 )
 
 
-class BufferUsage(IntEnum):
+class BufferUsage(Mode):
     """How often a Vbo's data changes, a hint to the driver. Equivalent to GL_*_DRAW.
 
-    Values match the OpenGL constants ofVbo takes (``GL_STATIC_DRAW`` and
-    friends). On Apple's drivers the hint changes nothing you can measure; it
-    is kept so oF code ports unchanged.
+    The members stand for the OpenGL constants ofVbo takes (``GL_STATIC_DRAW``
+    and friends); ``"dynamic"`` works as well as ``BufferUsage.DYNAMIC``. On
+    Apple's drivers the hint changes nothing you can measure; it is kept so
+    oF code ports unchanged.
 
     - ``STATIC``: set once, drawn many times (the default).
     - ``DYNAMIC``: changed now and then, drawn many times.
     - ``STREAM``: changed every frame.
     """
 
-    STATIC = 0x88E4
-    DYNAMIC = 0x88E8
-    STREAM = 0x88E0
+    STATIC = "static"
+    DYNAMIC = "dynamic"
+    STREAM = "stream"
+
+
+# The modes' values, for typing; tests/test_modes.py checks they match the enum.
+BufferUsageName = Literal["static", "dynamic", "stream"]
 
 
 _ACCESS = {
@@ -222,8 +228,8 @@ class Vbo:
         colors: ArrayLike | None = None,
         tex_coords: ArrayLike | None = None,
         indices: ArrayLike | None = None,
-        mode: PrimitiveMode | None = None,
-        usage: BufferUsage = BufferUsage.STATIC,
+        mode: PrimitiveMode | PrimitiveModeName | None = None,
+        usage: BufferUsage | BufferUsageName = BufferUsage.STATIC,
         normals: ArrayLike | None = None,
         attributes: dict | None = None,
         instance_attributes: dict | None = None,
@@ -270,7 +276,7 @@ class Vbo:
         return self._mode
 
     @mode.setter
-    def mode(self, mode: PrimitiveMode) -> None:
+    def mode(self, mode: PrimitiveMode | PrimitiveModeName) -> None:
         self._mode = PrimitiveMode(mode)
 
     # --- Setting data -----------------------------------------------------------------
@@ -293,7 +299,7 @@ class Vbo:
             self._formats[key] = layout
         return arrays
 
-    def upload_mesh(self, mesh: Mesh, usage: BufferUsage | None = None) -> None:
+    def upload_mesh(self, mesh: Mesh, usage: BufferUsage | BufferUsageName | None = None) -> None:
         """Replaces everything with a Mesh's data and mode. Equivalent to ofVbo::setMesh.
 
         Args:
@@ -315,7 +321,9 @@ class Vbo:
             self._formats = formats  # _mesh_arrays replaced them
             raise
 
-    def upload_vertices(self, vertices: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_vertices(
+        self, vertices: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+    ) -> None:
         """Replaces the vertex positions. Equivalent to ofVbo::setVertexData.
 
         Args:
@@ -328,7 +336,9 @@ class Vbo:
         """
         self._set("vertices", vertices, usage)
 
-    def upload_colors(self, colors: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_colors(
+        self, colors: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+    ) -> None:
         """Replaces the vertex colours. Equivalent to ofVbo::setColorData.
 
         Args:
@@ -342,7 +352,9 @@ class Vbo:
         """
         self._set("colors", colors, usage)
 
-    def upload_tex_coords(self, tex_coords: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_tex_coords(
+        self, tex_coords: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+    ) -> None:
         """Replaces the texture coordinates. Equivalent to ofVbo::setTexCoordData.
 
         Args:
@@ -355,7 +367,9 @@ class Vbo:
         """
         self._set("tex_coords", tex_coords, usage)
 
-    def upload_normals(self, normals: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_normals(
+        self, normals: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+    ) -> None:
         """Replaces the normals. Equivalent to ofVbo::setNormalData.
 
         A raw shader reads them as ``in vec3 normal;``; Kiln's 2D drawing ignores them.
@@ -375,7 +389,7 @@ class Vbo:
         name: str,
         data: ArrayLike,
         divisor: int = 0,
-        usage: BufferUsage | None = None,
+        usage: BufferUsage | BufferUsageName | None = None,
     ) -> None:
         """Gives each vertex, or each instance, a named value for raw shaders.
 
@@ -435,7 +449,9 @@ class Vbo:
             )
         self._update(key, array, offset, f"write_attribute({name!r})")
 
-    def upload_indices(self, indices: ArrayLike, usage: BufferUsage | None = None) -> None:
+    def upload_indices(
+        self, indices: ArrayLike, usage: BufferUsage | BufferUsageName | None = None
+    ) -> None:
         """Replaces the indices. Equivalent to ofVbo::setIndexData.
 
         Args:
@@ -699,7 +715,7 @@ class Vbo:
 
     def draw(
         self,
-        mode: PrimitiveMode | None = None,
+        mode: PrimitiveMode | PrimitiveModeName | None = None,
         first: int = 0,
         count: int | None = None,
         instances: int | None = None,
@@ -735,7 +751,7 @@ class Vbo:
 
     def draw_elements(
         self,
-        mode: PrimitiveMode | None = None,
+        mode: PrimitiveMode | PrimitiveModeName | None = None,
         count: int | None = None,
         offset: int = 0,
         instances: int | None = None,
@@ -757,7 +773,9 @@ class Vbo:
             raise ValueError("Vbo.draw_elements(): the Vbo has no indices; use draw()")
         self._draw("draw_elements", mode, True, offset, count, instances)
 
-    def draw_instanced(self, mode: PrimitiveMode | None, first: int, count: int, instances: int):
+    def draw_instanced(
+        self, mode: PrimitiveMode | PrimitiveModeName | None, first: int, count: int, instances: int
+    ):
         """Draws a range ``instances`` times, in one call. Equivalent to ofVbo::drawInstanced.
 
         The same as ``draw(mode, first, count, instances=instances)``: needs a
@@ -772,7 +790,9 @@ class Vbo:
         """
         self._draw("draw_instanced", mode, self._counts["indices"] > 0, first, count, instances)
 
-    def draw_elements_instanced(self, mode: PrimitiveMode | None, count: int, instances: int):
+    def draw_elements_instanced(
+        self, mode: PrimitiveMode | PrimitiveModeName | None, count: int, instances: int
+    ):
         """Draws ``count`` indices ``instances`` times. Equivalent to ofVbo::drawElementsInstanced.
 
         Args:
@@ -854,7 +874,7 @@ class Vbo:
             raise ValueError(f"Vbo has {counts['tex_coords']} tex_coords for {n} vertices")
         if indexed and self._index_max >= n:
             self._check_indices(r, n)
-        r.push_vbo(self, tex, int(mode), indexed, first, count, instances)
+        r.push_vbo(self, tex, mode.value, indexed, first, count, instances)
 
     def _check_raw(self, r, shader) -> None:
         """Checks a raw program's named inputs against the Vbo's attributes (once per layout).

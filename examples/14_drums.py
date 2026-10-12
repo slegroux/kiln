@@ -132,12 +132,12 @@ class DrumsExample(kiln.App):
     def draw(self):
         kiln.background(*(int(c + 26 * self.sky) for c in BACKGROUND))
         self.draw_spectrum()
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         self.draw_sun()
         for x, y, _, _, life, hue in self.sparks:
             kiln.fill(kiln.Color.from_hsb(hue, 120, 255, int(230 * life)))
             kiln.circle(x, y, 1.5 + 2.0 * life)
-        kiln.enable_blend_mode(kiln.BlendMode.ALPHA)
+        kiln.blend(kiln.Blend.ALPHA)
         self.draw_grid()
         stopped = "" if self.seq.playing else "   (stopped)"
         kiln.fill(255, 255, 255, 150)
@@ -199,10 +199,10 @@ class DrumsExample(kiln.App):
                     kiln.fill(shade, shade - 2, shade + 10)
                 kiln.draw_rect_rounded(x, y, CELL, CELL, 6)
                 if lit:  # a glow around the cell that is sounding
-                    kiln.enable_blend_mode(kiln.BlendMode.ADD)
+                    kiln.blend(kiln.Blend.ADD)
                     kiln.fill(kiln.Color.from_hsb(hue, 120, 255, int(150 * glow)))
                     kiln.draw_rect_rounded(x - 4, y - 4, CELL + 8, CELL + 8, 9)
-                    kiln.enable_blend_mode(kiln.BlendMode.ALPHA)
+                    kiln.blend(kiln.Blend.ALPHA)
         if current >= 0:  # the playhead: a thin bar over the column being heard
             x = GRID_X + current * (CELL + GAP)
             kiln.fill(255, 255, 255, 160)

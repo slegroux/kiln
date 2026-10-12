@@ -3,23 +3,24 @@
 import re
 import warnings
 from collections.abc import Iterable
-from enum import IntEnum
 from os import PathLike
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
+from kiln._modes import Mode
 from kiln.graphics import mesh_io, tessellate
 from kiln.graphics.bulk import _block
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.renderer import KIND_CIRCLE, KIND_LINE, MESH, STROKE_FILL, TMESH
 
 
-class PrimitiveMode(IntEnum):
+class PrimitiveMode(Mode):
     """How a mesh's vertices form shapes. Equivalent to ofPrimitiveMode.
 
-    Values match openFrameworks' OF_PRIMITIVE_* constants.
+    ``"lines"`` works as well as ``PrimitiveMode.LINES``.
 
     - ``TRIANGLES``: every three vertices are a triangle, the default.
     - ``TRIANGLE_STRIP``: each vertex after the first two makes a triangle with the previous two.
@@ -31,13 +32,19 @@ class PrimitiveMode(IntEnum):
     - ``POINTS``: a dot at each vertex.
     """
 
-    TRIANGLES = 0
-    TRIANGLE_STRIP = 1
-    TRIANGLE_FAN = 2
-    LINES = 3
-    LINE_STRIP = 4
-    LINE_LOOP = 5
-    POINTS = 6
+    TRIANGLES = "triangles"
+    TRIANGLE_STRIP = "triangle_strip"
+    TRIANGLE_FAN = "triangle_fan"
+    LINES = "lines"
+    LINE_STRIP = "line_strip"
+    LINE_LOOP = "line_loop"
+    POINTS = "points"
+
+
+# The modes' values, for typing; tests/test_modes.py checks they match the enum.
+PrimitiveModeName = Literal[
+    "triangles", "triangle_strip", "triangle_fan", "lines", "line_strip", "line_loop", "points"
+]
 
 
 class _Column:
@@ -143,7 +150,7 @@ class Mesh:
         colors: ArrayLike | None = None,
         tex_coords: ArrayLike | None = None,
         indices: ArrayLike | None = None,
-        mode: PrimitiveMode = PrimitiveMode.TRIANGLES,
+        mode: PrimitiveMode | PrimitiveModeName = PrimitiveMode.TRIANGLES,
         normals: ArrayLike | None = None,
         attributes: dict | None = None,
     ) -> None:

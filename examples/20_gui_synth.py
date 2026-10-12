@@ -153,7 +153,7 @@ class GuiSynthExample(kiln.App):
         self.peaks = np.maximum(self.bands, self.peaks - 0.7 / 60)
 
     def draw(self):
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.background(*BACKGROUND)
         self.draw_glow()
         self.draw_bars()
@@ -170,11 +170,11 @@ class GuiSynthExample(kiln.App):
     def draw_glow(self):
         """A soft ember glow behind the sound that swells with the level."""
         loud = min(self.level * 10.0, 1.0)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         for scale, alpha in ((1.0, 14), (0.7, 22), (0.4, 34)):
             kiln.fill(EMBER[0], EMBER[1], EMBER[2], alpha)
             kiln.circle(SCOPE_X + (WIDTH - SCOPE_X) / 2, 300, (120 + 200 * loud) * scale)
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
     def draw_bars(self):
         left, right = SCOPE_X, WIDTH - 16
@@ -201,9 +201,9 @@ class GuiSynthExample(kiln.App):
         ys = 150.0 - 70.0 * np.clip(self.wave * 3.0, -1.0, 1.0)
         points = np.column_stack([xs, ys])
         kiln.stroke(width=2.5)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         kiln.lines(points[:-1], points[1:], (120, 230, 255, 230))
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
     def draw_keys(self):
         notes = sorted(range(FIRST_NOTE, LAST_NOTE + 1), key=lambda n: n % 12 in BLACK)

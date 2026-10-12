@@ -5,7 +5,7 @@ import pytest
 
 import kiln
 from kiln import _state
-from kiln.graphics._style import BlendMode
+from kiln.graphics._style import Blend
 from kiln.graphics.renderer import SDF
 from kiln.testing import render_frames
 
@@ -44,7 +44,7 @@ def test_alpha_blending_is_the_default():
 
     seen = []
     render(draw)
-    assert seen == [BlendMode.ALPHA]
+    assert seen == [Blend.ALPHA]
 
 
 def test_alpha_half_opacity_over_black():
@@ -57,7 +57,7 @@ def test_alpha_half_opacity_over_black():
 
 def test_add_two_half_red_circles_saturate():
     def draw():
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.fill(128, 0, 0)
         kiln.circle(*C, 30)
         kiln.circle(*C, 30)
@@ -68,7 +68,7 @@ def test_add_two_half_red_circles_saturate():
 
 def test_add_respects_alpha():
     def draw():
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.fill(255, 0, 0, 100)
         kiln.circle(*C, 30)
 
@@ -78,7 +78,7 @@ def test_add_respects_alpha():
 def test_subtract():
     # dst - src * a, per ofEnableBlendMode(OF_BLENDMODE_SUBTRACT).
     def draw():
-        kiln.enable_blend_mode(BlendMode.SUBTRACT)
+        kiln.blend(Blend.SUBTRACT)
         kiln.fill(100, 50, 250)
         kiln.circle(*C, 30)
 
@@ -89,7 +89,7 @@ def test_multiply():
     # src * dst + dst * (1 - a): src * dst at full alpha.
     def draw():
         kiln.background(200, 100, 50)
-        kiln.enable_blend_mode(BlendMode.MULTIPLY)
+        kiln.blend(Blend.MULTIPLY)
         kiln.fill(128, 255, 0)
         kiln.circle(*C, 30)
 
@@ -100,7 +100,7 @@ def test_screen():
     # src * (1 - dst) + dst.
     def draw():
         kiln.background(100, 0, 0)
-        kiln.enable_blend_mode(BlendMode.SCREEN)
+        kiln.blend(Blend.SCREEN)
         kiln.fill(128, 0, 0)
         kiln.circle(*C, 30)
 
@@ -110,7 +110,7 @@ def test_screen():
 
 def test_multiply_has_no_halo_at_the_edge():
     def draw():
-        kiln.enable_blend_mode(BlendMode.MULTIPLY)
+        kiln.blend(Blend.MULTIPLY)
         kiln.fill(200)
         kiln.circle(*C, 30)
 
@@ -124,10 +124,10 @@ def test_multiply_has_no_halo_at_the_edge():
     assert abs(int(rgb[C[1], C[0], 0]) - 78) <= 2
 
 
-@pytest.mark.parametrize("mode", [BlendMode.ADD, BlendMode.SUBTRACT, BlendMode.SCREEN])
+@pytest.mark.parametrize("mode", [Blend.ADD, Blend.SUBTRACT, Blend.SCREEN])
 def test_modes_keep_the_target_opaque(mode):
     def draw():
-        kiln.enable_blend_mode(mode)
+        kiln.blend(mode)
         kiln.fill(255, 255, 255, 90)
         kiln.circle(*C, 30)
 
@@ -136,7 +136,7 @@ def test_modes_keep_the_target_opaque(mode):
 
 def test_disabled_writes_the_colour_unchanged():
     def draw():
-        kiln.disable_blend_mode()
+        kiln.blend(Blend.REPLACE)
         kiln.fill(10, 200, 30, 128)
         kiln.circle(*C, 30)
 
@@ -147,7 +147,7 @@ def test_disabled_writes_the_colour_unchanged():
 
 def test_disabled_circle_edge_is_a_hard_step():
     def draw():
-        kiln.disable_blend_mode()
+        kiln.blend(Blend.REPLACE)
         kiln.fill(255, 0, 0)
         kiln.circle(*C, 30)
 
@@ -157,20 +157,20 @@ def test_disabled_circle_edge_is_a_hard_step():
 
 def test_alpha_blending_functions():
     def draw():
-        kiln.disable_alpha_blending()
+        kiln.blend(Blend.REPLACE)
         seen.append(kiln.current_style().blend)
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         seen.append(kiln.current_style().blend)
 
     seen = []
     render(draw)
-    assert seen == [BlendMode.DISABLED, BlendMode.ALPHA]
+    assert seen == [Blend.REPLACE, Blend.ALPHA]
 
 
 def test_thin_outline_still_draws_under_disabled():
     # L-2: a 0.5 pt (or thinner) outline used to vanish under DISABLED.
     def draw():
-        kiln.disable_blend_mode()
+        kiln.blend(Blend.REPLACE)
         kiln.fill(None)
         kiln.stroke(255, 0, 0)
         kiln.stroke(width=width)
@@ -189,7 +189,7 @@ def test_thin_outline_still_draws_under_disabled():
 def test_thin_line_draws_under_disabled_at_any_scale_and_on_pixel_boundaries(scale, width, y):
     # The threshold is in pixels, and a line straddling two pixels exactly lights both.
     def draw():
-        kiln.disable_blend_mode()
+        kiln.blend(Blend.REPLACE)
         kiln.fill(255, 0, 0)
         kiln.stroke(width=width)
         kiln.scale(scale)
@@ -205,7 +205,7 @@ def test_with_style_restores_blend_mode_with_a_segment_break():
         kiln.fill(128, 0, 0)
         kiln.circle(40, 64, 20)
         with kiln.style():
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.circle(40, 64, 20)
         kiln.circle(40, 64, 20)
         seen.append([tuple(s[:2]) for s in _state.renderer.segments])
@@ -214,8 +214,8 @@ def test_with_style_restores_blend_mode_with_a_segment_break():
     seen = []
     pixels = render(draw)
     assert seen == [
-        [(SDF, BlendMode.ALPHA), (SDF, BlendMode.ADD), (SDF, BlendMode.ALPHA)],
-        BlendMode.ALPHA,
+        [(SDF, Blend.ALPHA), (SDF, Blend.ADD), (SDF, Blend.ALPHA)],
+        Blend.ALPHA,
     ]
     # The last, opaque ALPHA circle replaces the 255 the ADD pass made; had
     # the ADD pass been drawn last the pixel would be 255.
@@ -321,11 +321,11 @@ def test_clear_gray_is_transparent_like_of():
 def test_clear_alpha_makes_pixels_opaque_and_keeps_earlier_draws():
     def draw():
         kiln.clear(20, 40, 60, 10)
-        kiln.disable_blend_mode()
+        kiln.blend(Blend.REPLACE)
         kiln.fill(200, 0, 0, 50)
         kiln.circle(*C, 20)
         kiln.clear_alpha()
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.fill(0, 255, 0)
         kiln.circle(100, 100, 5)
 

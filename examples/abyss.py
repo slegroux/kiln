@@ -20,7 +20,7 @@ import numpy as np
 from _common import run_example
 
 import kiln
-from kiln import BlendMode, Color, MouseButton
+from kiln import Blend, Color, MouseButton
 
 W, H = 1280, 800
 DEEP_TOP = np.array((10, 24, 46), dtype=float)
@@ -314,13 +314,13 @@ class Abyss(kiln.App):
         mouse = self.mouse()
 
         # Water: redraw the gradient translucently, so the past fades, not vanishes.
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         alpha = 60 if self.trails else 255
         kiln.rects(
             self.band_xy, self.band_size, np.column_stack([self.band_rgb, np.full(40, alpha)])
         )
 
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
 
         # God rays from the surface, swaying.
         for i in range(5):
@@ -350,7 +350,7 @@ class Abyss(kiln.App):
         for m in sorted(self.medusae, key=lambda m: m.size):  # small ones behind
             m.draw(t)
 
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         if self.caption:
             kiln.fill(170, 190, 210, 110)
             kiln.text("K U N S T F O R M E N   D E R   T I E F E", 40, H - 40)

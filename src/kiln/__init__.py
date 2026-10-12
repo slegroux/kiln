@@ -25,6 +25,7 @@ from kiln.graphics import (
     background,
     bezier,
     bezier_vertex,
+    blend,
     circle,
     circles,
     clear,
@@ -34,16 +35,11 @@ from kiln.graphics import (
     curve,
     curve_resolution,
     curve_vertex,
-    disable_alpha_blending,
-    disable_blend_mode,
     draw_ellipse,
     draw_ellipses,
     draw_rect_rounded,
     draw_rect_rounded_corners,
-    enable_alpha_blending,
-    enable_blend_mode,
     fill,
-    get_rect_mode,
     line,
     lines,
     next_contour,
@@ -65,7 +61,7 @@ from kiln.graphics import (
     vertices,
     winding,
 )
-from kiln.graphics._style import BlendMode, PolyWindingMode, RectMode, Style
+from kiln.graphics._style import Blend, RectMode, Style, Winding
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
@@ -99,7 +95,7 @@ from kiln.utils import call_soon, clock, exit, window
 
 __all__ = [
     "App",
-    "BlendMode",
+    "Blend",
     "BufferUsage",
     "Color",
     "DropInfo",
@@ -113,7 +109,7 @@ __all__ = [
     "MouseButton",
     "MouseEvent",
     "Parameter",
-    "PolyWindingMode",
+    "Winding",
     "PrimitiveMode",
     "Rect",
     "RectMode",
@@ -142,19 +138,15 @@ __all__ = [
     "curve_resolution",
     "curve_vertex",
     "deg_to_rad",
-    "disable_alpha_blending",
-    "disable_blend_mode",
     "dist",
     "dist_squared",
     "draw_ellipse",
     "draw_ellipses",
     "draw_rect_rounded",
     "draw_rect_rounded_corners",
-    "enable_alpha_blending",
-    "enable_blend_mode",
+    "blend",
     "exit",
     "fill",
-    "get_rect_mode",
     "in_range",
     "is_power_of_two",
     "keys",

@@ -115,7 +115,7 @@ def test_line_width_zero_draws_nothing_and_default_is_one():
 
 
 def test_rect_mode_corner_vs_center():
-    assert kiln.RectMode.CORNER == 0 and kiln.RectMode.CENTER == 1
+    assert kiln.RectMode.CORNER == "corner" and kiln.RectMode.CENTER == "center"
 
     def corner():
         kiln.fill(*RED)
@@ -123,7 +123,7 @@ def test_rect_mode_corner_vs_center():
 
     def centre():
         kiln.rect_mode(kiln.RectMode.CENTER)
-        assert kiln.get_rect_mode() == kiln.RectMode.CENTER
+        assert kiln.current_style().rect_mode == kiln.RectMode.CENTER
         kiln.fill(*RED)
         kiln.rect(40, 40, 40, 20)
 
@@ -149,7 +149,7 @@ def test_ellipse_and_circle_ignore_rect_mode_rounded_follows_it():
 def test_rect_mode_default_is_corner():
     class A(kiln.App):
         def draw(self):
-            assert kiln.get_rect_mode() == kiln.RectMode.CORNER
+            assert kiln.current_style().rect_mode == kiln.RectMode.CORNER
 
     render_frames(A(), frames=1)
 

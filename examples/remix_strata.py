@@ -28,7 +28,7 @@ from _common import run_example
 from _kiln_touch import ASH, CLAY, EMBER, GLAZES, caption, glaze, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, PrimitiveMode, TextureFormat
+from kiln import Blend, PrimitiveMode, TextureFormat
 
 W, H = 1280, 800
 OCTAVES = 8
@@ -171,7 +171,7 @@ class Remix(kiln.App):
     def draw(self):
         k = self.k
         kiln.background(*CLAY)
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.fill(255)  # on: the bands bring their own colours
         pts, seam_octaves, seam_sum = self.boundaries()
 
@@ -240,19 +240,19 @@ class Remix(kiln.App):
         rgb = heat(temp[:-1])
         p1, p2 = seam[:-1], seam[1:]
         with self.glow:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, 30)
             kiln.rect(0, 0, self.w, self.h)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.stroke(width=7 * self.k)
             kiln.lines(p1, p2, with_alpha(rgb, 26))
             kiln.stroke(width=2.4 * self.k)
             kiln.lines(p1, p2, with_alpha(rgb, 70))
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.fill(255)
         kiln.tint(255)
         self.glow.draw(0, 0, self.w, self.h)
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.stroke(width=1.3 * self.k)
         kiln.lines(p1, p2, with_alpha(rgb, 240))
 

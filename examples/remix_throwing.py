@@ -216,7 +216,7 @@ class Remix(kiln.App):
         k = self.k
         touch = self.finger()
         fade(self.w, self.h, 90)  # what turned last frame lingers a moment
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
         # The splash pan and the wheel head.
         kiln.fill(14, 9, 8)

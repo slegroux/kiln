@@ -4,7 +4,7 @@ import pytest
 
 import kiln
 from kiln import _state
-from kiln.graphics._style import BlendMode
+from kiln.graphics._style import Blend
 from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_CIRCLE, SDF, STROKE_FILL
 from kiln.testing import render_frames
 
@@ -127,10 +127,10 @@ def test_segments_keep_order_across_blend_modes():
     def draw():
         kiln.fill(*RED)
         kiln.circle(40, 64, 20)
-        kiln.disable_blend_mode()
+        kiln.blend(Blend.REPLACE)
         kiln.fill(0, 255, 0, 128)
         kiln.circle(88, 64, 20)
-        kiln.enable_blend_mode(BlendMode.ALPHA)
+        kiln.blend(Blend.ALPHA)
         kiln.fill(0, 0, 255)
         kiln.circle(40, 64, 10)
         segments.extend(tuple(seg[:3]) for seg in _state.renderer.segments)
@@ -138,9 +138,9 @@ def test_segments_keep_order_across_blend_modes():
     segments = []
     pixels = render(draw)
     assert segments == [
-        (SDF, BlendMode.ALPHA, 0),
-        (SDF, BlendMode.DISABLED, 1),
-        (SDF, BlendMode.ALPHA, 2),
+        (SDF, Blend.ALPHA, 0),
+        (SDF, Blend.REPLACE, 1),
+        (SDF, Blend.ALPHA, 2),
     ]
     assert rgb(pixels, 40, 64) == (0, 0, 255)
     assert rgb(pixels, 40 + 15, 64) == RED

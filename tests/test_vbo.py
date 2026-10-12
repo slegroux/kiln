@@ -86,10 +86,10 @@ def colored_mesh():
 # --- No GL ---------------------------------------------------------------------------
 
 
-def test_usage_has_of_values():
-    assert kiln.BufferUsage.STATIC == 0x88E4
-    assert kiln.BufferUsage.DYNAMIC == 0x88E8
-    assert kiln.BufferUsage.STREAM == 0x88E0
+def test_usage_values_are_their_lower_case_names():
+    assert kiln.BufferUsage.STATIC == "static"
+    assert kiln.BufferUsage.DYNAMIC == "dynamic"
+    assert kiln.BufferUsage.STREAM == "stream"
 
 
 def test_an_empty_vbo_builds_without_a_window_but_uploading_needs_one():
@@ -213,7 +213,7 @@ def test_the_current_matrix_colour_and_blend_apply_like_mesh():
         kiln.rotate(math.radians(15))
         kiln.scale(0.8, 1.1)
         kiln.fill(255, 180, 90, 200)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         kiln.rect(0, 0, 64, 20)
 
     a = render(lambda app: (style(app), mesh.draw())).astype(int)

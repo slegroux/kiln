@@ -256,7 +256,7 @@ def test_style_under_with_restores_on_exit_even_on_an_exception():
 
     def draw():
         kiln.fill(0, 255, 0)
-        with kiln.style(fill=(255, 0, 0), blend=kiln.BlendMode.ADD) as scope:
+        with kiln.style(fill=(255, 0, 0), blend=kiln.Blend.ADD) as scope:
             seen.append(kiln.current_style())
             kiln.stroke(width=7)
         seen.append(kiln.current_style())
@@ -267,9 +267,9 @@ def test_style_under_with_restores_on_exit_even_on_an_exception():
 
     render(draw)
     inside, after, after_raise = seen
-    assert inside.fill == (255, 0, 0, 255) and inside.blend == kiln.BlendMode.ADD
+    assert inside.fill == (255, 0, 0, 255) and inside.blend == kiln.Blend.ADD
     assert after.fill == (0, 255, 0, 255) and after.stroke_width == 1.0
-    assert after.blend == kiln.BlendMode.ALPHA
+    assert after.blend == kiln.Blend.ALPHA
     assert after_raise == after
 
 
@@ -360,16 +360,16 @@ def test_with_style_restores_colour_fill_width_blend():
     def draw():
         kiln.fill(None)
         kiln.stroke(10, 20, 30, 40, width=3)
-        kiln.enable_blend_mode(kiln.BlendMode.SCREEN)
+        kiln.blend(kiln.Blend.SCREEN)
         with kiln.style():
             kiln.fill(RED)
             kiln.stroke(None, width=9)
-            kiln.disable_blend_mode()
+            kiln.blend(kiln.Blend.REPLACE)
         s = kiln.current_style()
         seen.append((s.fill, s.stroke, s.stroke_width, s.blend))
 
     render(draw)
-    assert seen == [(None, (10, 20, 30, 40), 3.0, kiln.BlendMode.SCREEN)]
+    assert seen == [(None, (10, 20, 30, 40), 3.0, kiln.Blend.SCREEN)]
 
 
 def test_with_style_restores_colour_in_pixels():
@@ -393,7 +393,7 @@ def test_with_style_breaks_blend_segment():
         kiln.circle(40, 64, 20)
         kiln.circle(40, 64, 20)  # alpha over a different red: just 100
         with kiln.style():
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.blend(kiln.Blend.ADD)
             kiln.circle(88, 64, 20)
             kiln.circle(88, 64, 20)  # additive: 200
         kiln.circle(88, 64, 10)  # alpha again: replaces with 100
@@ -419,21 +419,21 @@ def test_style_copy_copies_every_field():
         assert getattr(copied, name) is value, name
 
 
-def test_style_coerces_plain_int_modes():
+def test_style_coerces_plain_string_modes():
     seen = []
 
     def draw():
         kiln.fill(*RED)
         st = kiln.current_style()
-        st.rect_mode = 1
-        st.blend = 2
+        st.rect_mode = "center"
+        st.blend = "ADD"
         kiln.style(st)
-        seen.append((kiln.get_rect_mode(), kiln.current_style().blend))
+        seen.append((kiln.current_style().rect_mode, kiln.current_style().blend))
         kiln.rect(64, 64, 20, 20)
 
     img = render(draw)
-    assert seen == [(kiln.RectMode.CENTER, kiln.BlendMode.ADD)]
-    assert type(seen[0][0]) is kiln.RectMode and type(seen[0][1]) is kiln.BlendMode
+    assert seen == [(kiln.RectMode.CENTER, kiln.Blend.ADD)]
+    assert type(seen[0][0]) is kiln.RectMode and type(seen[0][1]) is kiln.Blend
     assert px(img, 56, 56) == RED  # read as CENTER: the rect spans 54..74
 
 
@@ -463,18 +463,18 @@ def test_style_clamps_and_coerces_like_the_setters():
         st = kiln.current_style()
         st.stroke_width = -3
         st.curve_resolution = 0
-        st.winding = 1
+        st.winding = "nonzero"
         st.fill = (10, 20, 30)
         kiln.style(st)
         seen.append(kiln.current_style())
-        st.blend = 99
+        st.blend = "bogus"
         with pytest.raises(ValueError):
             kiln.style(st)
 
     render(draw)
     st = seen[0]
     assert (st.stroke_width, st.curve_resolution) == (0.0, 1)
-    assert type(st.winding) is kiln.PolyWindingMode and st.winding == 1
+    assert type(st.winding) is kiln.Winding and st.winding == "nonzero"
     assert st.fill == (10, 20, 30, 255)
 
 
@@ -494,7 +494,7 @@ def test_negative_style_line_width_does_not_fill_an_outline():
 def test_rect_mode_compares_by_value():
     def draw():
         kiln.fill(*RED)
-        _state.renderer.style.rect_mode = 1  # a plain int, bypassing rect_mode
+        _state.renderer.style.rect_mode = "center"  # a plain str, bypassing rect_mode
         kiln.rect(64, 64, 20, 20)
         kiln.draw_rect_rounded(30, 30, 20, 20, 2)
         kiln.draw_rect_rounded_corners(100, 30, 20, 20, 2, 2, 2, 2)
@@ -513,12 +513,12 @@ def test_style_persists_across_frames_like_of():
                 kiln.rect_mode(kiln.RectMode.CENTER)
                 kiln.fill(None)
                 kiln.stroke(1, 2, 3, 4, width=7)
-                kiln.enable_blend_mode(kiln.BlendMode.SCREEN)
+                kiln.blend(kiln.Blend.SCREEN)
             s = kiln.current_style()
             seen.append((s.rect_mode, s.fill, s.stroke, s.stroke_width, s.blend))
 
     render_frames(A(), frames=2, size=(32, 32))
-    expected = (kiln.RectMode.CENTER, None, (1, 2, 3, 4), 7.0, kiln.BlendMode.SCREEN)
+    expected = (kiln.RectMode.CENTER, None, (1, 2, 3, 4), 7.0, kiln.Blend.SCREEN)
     assert seen == [expected, expected]
 
 
@@ -529,20 +529,20 @@ def test_style_applies_a_copy():
         s = kiln.current_style()
         s.fill = (255, 0, 0, 255)
         assert kiln.current_style().fill == (255, 255, 255, 255)
-        s.blend = kiln.BlendMode.ADD
+        s.blend = kiln.Blend.ADD
         kiln.style(s)
         s.fill = (0, 0, 0, 255)  # later edits do not leak in
         seen.append(kiln.current_style())
 
     render(draw)
-    assert seen[0].fill == (255, 0, 0, 255) and seen[0].blend == kiln.BlendMode.ADD
+    assert seen[0].fill == (255, 0, 0, 255) and seen[0].blend == kiln.Blend.ADD
 
 
 def test_style_breaks_blend_segment():
     def draw():
         kiln.fill(100, 0, 0)
         s = kiln.current_style()
-        s.blend = kiln.BlendMode.ADD
+        s.blend = kiln.Blend.ADD
         kiln.style(s)
         kiln.circle(64, 64, 20)
         kiln.circle(64, 64, 20)

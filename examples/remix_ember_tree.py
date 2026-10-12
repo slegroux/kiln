@@ -27,7 +27,7 @@ from _common import run_example
 from _kiln_touch import CLAY, caption, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, TextureFormat
+from kiln import Blend, TextureFormat
 
 W, H = 1280, 800
 DEPTH = 12  # forks after the trunk: 2**13 - 1 = 8,191 branches, 4,096 tips
@@ -215,7 +215,7 @@ class Remix(kiln.App):
 
     def draw_tree(self):
         """Bark to char: disc chains for the thick wood, a bulk line call per twig generation."""
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.fill(255)  # on: the discs and lines bring their own colours
         for k, (start, end, _) in enumerate(self.levels):
             if width(k) >= 2.5:
@@ -228,7 +228,7 @@ class Remix(kiln.App):
                 kiln.stroke(width=max(0.7, width(k)))
                 kiln.lines(start, end, (*(BARK * g + CHAR * (1 - g)), 255))
         # The cracks in the char still glow.
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         for k, c in enumerate(self.cracks):
             start, end, _ = self.levels[k]
             s = c["s"]
@@ -254,9 +254,9 @@ class Remix(kiln.App):
         rgb = ramp(t)
         crust = np.clip(1.4 - 2.2 * self.coal_depth, 0, 1)[:, None] * 0.75  # ash on top
         rgb = rgb * (1 - crust) + np.array((38, 32, 30)) * crust
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.circles(self.coals, self.coal_r, with_alpha(rgb, 255))
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         hot = t > 0.45
         kiln.circles(self.coals[hot], self.coal_r[hot] * 3, with_alpha(rgb[hot], 10))
 
@@ -264,11 +264,11 @@ class Remix(kiln.App):
         tips = self.levels[-1][1]
         h = self.tip_heat
         hot = h > 0.3  # only embers with some heat in them throw a halo
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.circles(
             tips[hot], 2 + 7 * h[hot] ** 2, with_alpha(ramp(h[hot] * 0.7), 4 + 14 * h[hot] ** 3)
         )
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.circles(tips, 0.8 + 1.4 * h, with_alpha(ramp(h * 0.95), 255))
 
     def draw(self):
@@ -277,11 +277,11 @@ class Remix(kiln.App):
 
         live = self.temp > 0
         with self.canvas:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, SPARK_FADE)
             kiln.rect(0, 0, W, H)
             if live.any():
-                kiln.enable_blend_mode(BlendMode.ADD)
+                kiln.blend(Blend.ADD)
                 kiln.stroke(width=1.6)
                 p, v, temp = self.pos[live], self.vel[live], self.temp[live]
                 kiln.lines(p, p - v * 0.022, with_alpha(ramp(temp), 255 * np.sqrt(temp)))
@@ -289,11 +289,11 @@ class Remix(kiln.App):
         self.draw_tree()
         self.draw_coals()
         self.draw_embers()
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.fill(255)
         kiln.tint(255)
         self.canvas.draw(0, 0, W, H)
-        kiln.enable_alpha_blending()  # the next frame's backdrop must not be added
+        kiln.blend(Blend.ALPHA)  # the next frame's backdrop must not be added
 
         if self.caption:
             caption(

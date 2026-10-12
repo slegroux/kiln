@@ -17,22 +17,22 @@ from _common import run_example
 import kiln
 
 MODES = {
-    ord("1"): (kiln.BlendMode.ALPHA, "Alpha"),
-    ord("2"): (kiln.BlendMode.ADD, "Add"),
-    ord("3"): (kiln.BlendMode.MULTIPLY, "Multiply"),
-    ord("4"): (kiln.BlendMode.SUBTRACT, "Subtract"),
-    ord("5"): (kiln.BlendMode.SCREEN, "Screen"),
+    ord("1"): (kiln.Blend.ALPHA, "Alpha"),
+    ord("2"): (kiln.Blend.ADD, "Add"),
+    ord("3"): (kiln.Blend.MULTIPLY, "Multiply"),
+    ord("4"): (kiln.Blend.SUBTRACT, "Subtract"),
+    ord("5"): (kiln.Blend.SCREEN, "Screen"),
 }
 
 
 class BlendingExample(kiln.App):
     def setup(self):
         self.event_string = "Alpha"
-        self.blend_mode = kiln.BlendMode.ALPHA
+        self.blend_mode = kiln.Blend.ALPHA
         kiln.background(50, 50, 50)
 
     def draw(self):
-        kiln.enable_blend_mode(kiln.BlendMode.ALPHA)
+        kiln.blend(kiln.Blend.ALPHA)
 
         for text, x, y in [
             (self.event_string, 100, 200),
@@ -44,9 +44,9 @@ class BlendingExample(kiln.App):
             kiln.text(text, x, y, scale=3)
 
         kiln.fill(255, 255, 255, 255)
-        kiln.enable_blend_mode(self.blend_mode)
+        kiln.blend(self.blend_mode)
         self.draw_rainbow(kiln.mouse.x, kiln.mouse.y)
-        kiln.disable_blend_mode()
+        kiln.blend(kiln.Blend.REPLACE)
 
     def draw_rainbow(self, x, y):
         """Seven stripes of a 256 x 256 rainbow, standing in for rainbow.tiff."""

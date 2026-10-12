@@ -735,7 +735,7 @@ class Scene(kiln.App):
         if self.tree is not None:
             self.tree.tick()
             kiln.fill(10, 200, 30, 128)
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.blend(kiln.Blend.ADD)
             kiln.translate(0, 0)
             before = (kiln.current_style(), _state.renderer.matrix)
             self.tree.draw(40, 30)
@@ -744,7 +744,7 @@ class Scene(kiln.App):
         if self.probe:
             # Drawn after the overlay with whatever colour and blend it left behind.
             kiln.fill(10, 200, 30, 128)
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.blend(kiln.Blend.ADD)
             kiln.rect(560, 250, 60, 60)
 
 
@@ -966,7 +966,7 @@ class Distorted(kiln.App):
             kiln.rotate(math.radians(12))
             kiln.scale(1.25, 1.25)
             kiln.fill(10, 200, 30, 128)
-            kiln.enable_blend_mode(kiln.BlendMode.MULTIPLY)
+            kiln.blend(kiln.Blend.MULTIPLY)
             before = self.state()
             if self.canvas is None:
                 self.tree.draw(0, 0)
@@ -977,7 +977,7 @@ class Distorted(kiln.App):
                     inside = self.state()
                     self.tree.draw(40, 30)
                     self.same = inside == self.state()
-                kiln.enable_alpha_blending()
+                kiln.blend(kiln.Blend.ALPHA)
                 kiln.tint(255)
                 self.canvas.draw(0, 0)
 

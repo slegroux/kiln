@@ -1,20 +1,22 @@
 """Drawing style: fill, stroke, tint, blend mode and custom-shape settings."""
 
 from dataclasses import dataclass, field
-from enum import IntEnum
+from typing import Literal
+
+from kiln._modes import Mode
 
 
-class BlendMode(IntEnum):
+class Blend(Mode):
     """How new shapes combine with what is already drawn. Equivalent to ofBlendMode.
 
-    Values match openFrameworks' OF_BLENDMODE_* constants. With colour ``src``,
-    alpha ``a`` and the colour already drawn ``dst``:
+    ``kiln.blend(Blend.ADD)`` and ``kiln.blend("add")`` are the same. With
+    colour ``src``, alpha ``a`` and the colour already drawn ``dst``:
 
-    - ``DISABLED``: ``src`` replaces ``dst``, alpha included (no anti-aliasing).
-      A pixel is drawn when the shape covers at least half of it, and a
-      stroke thinner than one pixel (1 pt, or 0.5 pt on a Retina display)
-      when it covers half its own width, so a thin line still shows (one
-      pixel wide). The target's alpha becomes ``src``'s,
+    - ``REPLACE``: ``src`` replaces ``dst``, alpha included (no anti-aliasing;
+      oF's OF_BLENDMODE_DISABLED). A pixel is drawn when the shape covers at
+      least half of it, and a stroke thinner than one pixel (1 pt, or 0.5 pt
+      on a Retina display) when it covers half its own width, so a thin line
+      still shows (one pixel wide). The target's alpha becomes ``src``'s,
       so drawing a translucent colour leaves translucent pixels; call
       ``clear_alpha`` to make them opaque again.
     - ``ALPHA``: ``src * a + dst * (1 - a)``, the default.
@@ -24,21 +26,21 @@ class BlendMode(IntEnum):
     - ``SCREEN``: ``dst + src * a * (1 - dst)``.
     """
 
-    __module__ = "kiln"  # documented and pickled as kiln.BlendMode
+    __module__ = "kiln"  # documented and pickled as kiln.Blend
 
-    DISABLED = 0
-    ALPHA = 1
-    ADD = 2
-    SUBTRACT = 3
-    MULTIPLY = 4
-    SCREEN = 5
+    REPLACE = "replace"
+    ALPHA = "alpha"
+    ADD = "add"
+    SUBTRACT = "subtract"
+    MULTIPLY = "multiply"
+    SCREEN = "screen"
 
 
-class RectMode(IntEnum):
+class RectMode(Mode):
     """How ``rect`` and ``draw_rect_rounded`` read their x, y. Equivalent to ofRectMode.
 
-    Values match openFrameworks' OF_RECTMODE_* constants. Ellipses and circles
-    are always centred on (x, y) whatever the rect mode, as in oF.
+    Ellipses and circles are always centred on (x, y) whatever the rect mode,
+    as in oF.
 
     - ``CORNER``: (x, y) is the top-left corner, the default.
     - ``CENTER``: (x, y) is the centre.
@@ -46,18 +48,17 @@ class RectMode(IntEnum):
 
     __module__ = "kiln"  # documented and pickled as kiln.RectMode
 
-    CORNER = 0
-    CENTER = 1
+    CORNER = "corner"
+    CENTER = "center"
 
 
-class PolyWindingMode(IntEnum):
+class Winding(Mode):
     """Which parts of a custom shape are filled. Equivalent to ofPolyWindingMode.
 
-    Values match openFrameworks' OF_POLY_WINDING_* constants. The winding
-    number of a point counts how many times the shape's contours go around
-    it, with the direction that gives the whole shape a positive area counted
-    as positive (so a single contour is +1 whichever way it is drawn). A point
-    is filled when its winding number ``w`` is:
+    The winding number of a point counts how many times the shape's contours
+    go around it, with the direction that gives the whole shape a positive
+    area counted as positive (so a single contour is +1 whichever way it is
+    drawn). A point is filled when its winding number ``w`` is:
 
     - ``ODD``: odd, the default. Inner contours make holes and the centre of
       a self-crossing star is empty.
@@ -71,13 +72,20 @@ class PolyWindingMode(IntEnum):
     All five are exact, for overlapping and self-crossing contours too.
     """
 
-    __module__ = "kiln"  # documented and pickled as kiln.PolyWindingMode
+    __module__ = "kiln"  # documented and pickled as kiln.Winding
 
-    ODD = 0
-    NONZERO = 1
-    POSITIVE = 2
-    NEGATIVE = 3
-    ABS_GEQ_TWO = 4
+    ODD = "odd"
+    NONZERO = "nonzero"
+    POSITIVE = "positive"
+    NEGATIVE = "negative"
+    ABS_GEQ_TWO = "abs_geq_two"
+
+
+# The modes' values, for typing: ``blend(mode: Blend | BlendName)`` accepts ``"add"`` and lets a
+# type checker catch ``"ad"``. tests/test_modes.py checks they match the enums.
+BlendName = Literal["replace", "alpha", "add", "subtract", "multiply", "screen"]
+RectModeName = Literal["corner", "center"]
+WindingName = Literal["odd", "nonzero", "positive", "negative", "abs_geq_two"]
 
 
 _RGBA = tuple[float, float, float, float]
@@ -121,9 +129,9 @@ class Style:
     stroke: _RGBA | None = None
     stroke_width: float = 1.0
     tint: _RGBA = (255, 255, 255, 255)
-    blend: BlendMode = BlendMode.ALPHA
+    blend: Blend = Blend.ALPHA
     rect_mode: RectMode = RectMode.CORNER
-    winding: PolyWindingMode = PolyWindingMode.ODD
+    winding: Winding = Winding.ODD
     curve_resolution: int = 20
     # The colours as four floats in [0, 1] (or None), the form the draw records hold, kept by
     # fill/stroke/tint and style() so the hot path never converts from 0-255.

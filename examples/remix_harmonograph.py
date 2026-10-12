@@ -34,7 +34,7 @@ from _common import run_example
 from _kiln_touch import EMBER, caption, glaze, heat
 
 import kiln
-from kiln import BlendMode, TextureFormat
+from kiln import Blend, TextureFormat
 
 W, H = 1280, 800
 SS = 2  # the canvas has twice the window's resolution
@@ -217,10 +217,10 @@ class Remix(kiln.App):
         alpha = alpha[:-1] + 0.6 * hot
         colours = np.column_stack([rgb, np.clip(alpha, 0, 1) * 255])
         with self.canvas:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, FADE)
             kiln.rect(0, 0, W * SS, H * SS)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.scale(SS)
             kiln.stroke(width=1.1)
             kiln.lines(xy[:-1], xy[1:], colours)
@@ -234,12 +234,12 @@ class Remix(kiln.App):
             self.canvas.draw(0, 0, W, H)
         f = self.figure
         if f.age == 0.0:  # the pen, burning white-hot
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             x, y = self.head
             for r, a in ((26, 10), (12, 28), (5, 90), (2.2, 255)):
                 kiln.fill(*heat(0.75 + 0.25 * (r < 6))[0], a)
                 kiln.circle(x, y, r)
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
         if self.caption:
             frac = Fraction(f.target).limit_denominator(6)
             caption(

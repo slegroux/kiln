@@ -227,7 +227,7 @@ def test_nearest_magnifies_a_checker_into_hard_blocks_and_linear_blurs_it():
     assert np.abs(nearest - linear).max() > 100
 
 
-def test_filters_take_enum_names_or_ints_and_reject_unknown_ones():
+def test_filters_take_enum_members_or_names_and_reject_unknown_ones():
     def setup(app):
         texture = kiln.Texture(4, 4)
         texture.set_texture_min_mag_filter("nearest", "linear")
@@ -235,12 +235,12 @@ def test_filters_take_enum_names_or_ints_and_reject_unknown_ones():
         assert texture._sampler["mag_filter"] == "linear"
         texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
         assert texture._sampler["mag_filter"] == "nearest"
-        texture.set_texture_min_mag_filter(int(kiln.TextureFilter.LINEAR_MIPMAP_LINEAR))
+        texture.set_texture_min_mag_filter("LINEAR_MIPMAP_LINEAR")
         assert texture._sampler["mag_filter"] == "linear" and texture._mipmaps
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError, match="unknown texture filter 'cubic'; use one of"):
             texture.set_texture_min_mag_filter("cubic")
         with pytest.raises(ValueError):
-            texture.set_texture_min_mag_filter(0x1234)
+            texture.set_texture_min_mag_filter(0x2600)  # the GL constants are gone
         with pytest.raises(ValueError, match="NEAREST or LINEAR"):
             texture.set_texture_min_mag_filter("linear", "linear_mipmap_linear")
         with pytest.raises(ValueError):
@@ -249,11 +249,11 @@ def test_filters_take_enum_names_or_ints_and_reject_unknown_ones():
     render(lambda app: None, setup)
 
 
-def test_filter_enum_values_are_the_gl_constants():
-    assert kiln.TextureFilter.NEAREST == 0x2600 and kiln.TextureFilter.LINEAR == 0x2601
-    assert kiln.TextureFilter.LINEAR_MIPMAP_LINEAR == 0x2703
-    assert kiln.TextureWrap.CLAMP_TO_EDGE == 0x812F and kiln.TextureWrap.REPEAT == 0x2901
-    assert kiln.TextureWrap.MIRRORED_REPEAT == 0x8370
+def test_filter_and_wrap_values_are_their_lower_case_names():
+    assert kiln.TextureFilter.NEAREST == "nearest" and kiln.TextureFilter.LINEAR == "linear"
+    assert kiln.TextureFilter.LINEAR_MIPMAP_LINEAR == "linear_mipmap_linear"
+    assert kiln.TextureWrap.CLAMP_TO_EDGE == "clamp_to_edge" and kiln.TextureWrap.REPEAT == "repeat"
+    assert kiln.TextureWrap.MIRRORED_REPEAT == "mirrored_repeat"
 
 
 def test_changing_the_filter_keeps_the_pixels_and_goes_through_the_pool():

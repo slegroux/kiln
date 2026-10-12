@@ -82,7 +82,7 @@ on the CPU into triangles already in window points, 8 floats per vertex:
 ``[x y coverage stroke_px r g b a]``, colour straight alpha. ``coverage`` is 1
 inside and ramps to 0 across the one-pixel anti-aliasing fringe.
 ``stroke_px`` is the stroke width in pixels, or -1 for fills: with
-``BlendMode.DISABLED``, mesh.frag thresholds a stroke thinner than a pixel at
+``Blend.REPLACE``, mesh.frag thresholds a stroke thinner than a pixel at
 half its width, as sdf.frag does, so it doesn't vanish. ``end_frame``
 uploads the frame's vertices once into one vertex buffer (a mid-frame flush
 appends at the watermark, as for records), and each MESH segment is one draw
@@ -114,7 +114,7 @@ as ``sdf.vert`` does), grown by one pixel on screen, and ``tex.frag`` outputs
 ``texel * tint`` times the quad's analytic edge coverage, premultiplied: a
 quad drawn on whole pixels covers its pixels exactly (coverage 1 inside, 0
 in the grown fringe), and a rotated or fractional edge is anti-aliased like
-every other shape. ``BlendMode.DISABLED`` writes the tinted texel as is
+every other shape. ``Blend.REPLACE`` writes the tinted texel as is
 wherever coverage is at least one half. TEX segments count records, like SDF
 ones, and are keyed by the texture's ``TextureSlot``.
 
@@ -126,8 +126,8 @@ are full, so TEX pipelines take it as the ``kiln_premultiplied`` uniform, which
 and ``tex.frag`` turns such a texel back to straight alpha before tinting.
 The slot's ``bottom_up`` flag (an Fbo's rows) reaches materials the same way,
 as ``kiln_bottom_up``, so Material.uv runs top-down on every texture.
-Under ``BlendMode.DISABLED`` texels are copied as they are, premultiplied or
-not, so a pass that writes data with DISABLED reads it back unchanged.
+Under ``Blend.REPLACE`` texels are copied as they are, premultiplied or
+not, so a pass that writes data with REPLACE reads it back unchanged.
 
 Textured mesh batch (TMESH)
 ---------------------------
@@ -203,7 +203,7 @@ Every built-in fragment shader (``sdf.frag``, ``mesh.frag``, ``tex.frag``,
 ``tmesh.frag``) includes ``shaders/material.glsl`` as ``"kiln_material"`` and passes the
 colour it computed (straight alpha) through ``kiln_shade(color, uv)``, which
 fills a ``Material`` and calls ``vec4 shade(Material m)``. Coverage is applied
-to shade()'s result afterwards, premultiplied, with the DISABLED rule, so a
+to shade()'s result afterwards, premultiplied, with the REPLACE rule, so a
 material keeps every shape's anti-aliased edge. ``shade()`` itself is the
 ``"kiln_shade"`` include, at the very end of each frag, after ``main()`` (the
 prelude forward-declares it). The built-in shade() returns ``m.color``, which
@@ -251,7 +251,7 @@ an attribute only per vertex or per instance, so instance i of an instanced draw
 reads element i. Kiln's
 ``main`` wraps the user's fragment shader (``kiln_main``) to premultiply its
 straight-alpha output unless ``kiln_blend_disabled``, so every blend mode
-composes as for the built-in drawing and DISABLED writes data unchanged.
+composes as for the built-in drawing and REPLACE writes data unchanged.
 Lookups on the program's samplers are rewritten as for a material, top-left
 first over the texture's own pixels, but read texels as stored
 (``RAW_PRELUDE``). A RAW segment's key is ``(RAW, blend, target,
@@ -274,7 +274,7 @@ the blend mode, and both close the open segment when the mode changes.
 
 Shaders output premultiplied colour, ``(rgb * a * coverage, a * coverage)``, so
 anti-aliasing coverage weights every blend mode (see ``_BLEND``).
-``BlendMode.DISABLED`` writes the colour unchanged, as glDisable(GL_BLEND)
+``Blend.REPLACE`` writes the colour unchanged, as glDisable(GL_BLEND)
 does, and thresholds coverage at 0.5 instead of writing partial alpha.
 
 Offscreen targets (Fbo)
@@ -325,7 +325,7 @@ import zengl
 
 from kiln import _state
 from kiln.graphics import bitmap_font
-from kiln.graphics._style import BlendMode, Style
+from kiln.graphics._style import Blend, Style
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
 
@@ -789,7 +789,7 @@ class VboBinding:
     Attributes:
         storage: The VboStorage drawn.
         slot: The TextureSlot sampled, or None.
-        mode: The PrimitiveMode value, which picks the topology.
+        mode: The PrimitiveMode value, zengl's name of the topology.
         indexed: Drawn with the storage's index buffer.
         gens: The storage's ``current`` generations when drawn, as sorted
             ``(buffer, generation)`` pairs; ``()`` when all are 0.
@@ -797,7 +797,7 @@ class VboBinding:
 
     __slots__ = ("storage", "slot", "mode", "indexed", "gens", "_key")
 
-    def __init__(self, storage, slot, mode: int, indexed: bool) -> None:
+    def __init__(self, storage, slot, mode: str, indexed: bool) -> None:
         self.storage = storage
         self.slot = slot
         self.mode = mode
@@ -824,15 +824,6 @@ _VBO_STRIDE = {"vertices": 12, "colors": 4, "tex_coords": 8, "normals": 12, "ind
 _VBO_FORMAT = {"vertices": "3f", "colors": "4nu1", "tex_coords": "2f", "normals": "3f"}
 # The uniforms vbo.vert reads; a Vbo draw record carries their values (Renderer2D.push_vbo).
 _VBO_UNIFORMS = ("kiln_matrix", "kiln_xf", "kiln_color", "kiln_uv", "kiln_tex")
-_VBO_TOPOLOGY = (
-    "triangles",
-    "triangle_strip",
-    "triangle_fan",
-    "lines",
-    "line_strip",
-    "line_loop",
-    "points",
-)
 # Free Vbo storages kept for reuse, up to this many bytes (the most recently freed is always kept).
 _VBO_POOL_BYTES = 128 << 20
 # At most this many generations of one buffer per frame (see "Vbo batch"); a rewrite
@@ -989,9 +980,9 @@ class VboPool:
 # opaque background. At k = 1 every mode equals openFrameworks' blend settings.
 _ALPHA_OVER = {"src_alpha": "one", "dst_alpha": "one_minus_src_alpha", "op_alpha": "add"}
 _BLEND = {
-    BlendMode.DISABLED: None,
+    Blend.REPLACE: None,
     # src * k + dst * (1 - k)
-    BlendMode.ALPHA: {
+    Blend.ALPHA: {
         "enable": True,
         "src_color": "one",
         "dst_color": "one_minus_src_alpha",
@@ -999,7 +990,7 @@ _BLEND = {
         **_ALPHA_OVER,
     },
     # dst + src * k
-    BlendMode.ADD: {
+    Blend.ADD: {
         "enable": True,
         "src_color": "one",
         "dst_color": "one",
@@ -1007,7 +998,7 @@ _BLEND = {
         **_ALPHA_OVER,
     },
     # dst - src * k
-    BlendMode.SUBTRACT: {
+    Blend.SUBTRACT: {
         "enable": True,
         "src_color": "one",
         "dst_color": "one",
@@ -1015,7 +1006,7 @@ _BLEND = {
         **_ALPHA_OVER,
     },
     # dst * (1 - k + k * src): no bright halo at AA edges
-    BlendMode.MULTIPLY: {
+    Blend.MULTIPLY: {
         "enable": True,
         "src_color": "dst_color",
         "dst_color": "one_minus_src_alpha",
@@ -1023,7 +1014,7 @@ _BLEND = {
         **_ALPHA_OVER,
     },
     # dst + src * k * (1 - dst)
-    BlendMode.SCREEN: {
+    Blend.SCREEN: {
         "enable": True,
         "src_color": "one_minus_dst_color",
         "dst_color": "one",
@@ -1309,7 +1300,7 @@ class Renderer2D:
         """The settings every built-in pipeline into ``target`` shares.
 
         Args:
-            blend: The BlendMode.
+            blend: The Blend.
             target: None for the window's target, the presentation image's
                 ``_ScreenSlot``, or an Fbo's TextureSlot.
         """
@@ -1386,7 +1377,7 @@ class Renderer2D:
             # Strokes are measured in pixels in sdf.frag: points times this ratio.
             "kiln_pixel_ratio": ratio,
             "kiln_base": 0,
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
         }
         self._material_settings(SDF, shader, kwargs, target)
         # The template's compiled program is reused (~55 us vs ~370 us per pipeline).
@@ -1408,7 +1399,7 @@ class Renderer2D:
         kwargs = self._target_settings(blend, target)
         kwargs["uniforms"] = {
             "kiln_size": self._projection(target)[0],
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
         self._material_settings(MESH, shader, kwargs, target)
@@ -1445,7 +1436,7 @@ class Renderer2D:
             # The anti-aliased edge is measured in pixels: points times this ratio.
             "kiln_pixel_ratio": ratio,
             "kiln_base": 0,
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
             # Set again before every draw (end_frame): the slot may change hands.
             "kiln_premultiplied": int(slot.premultiplied),
         }
@@ -1476,7 +1467,7 @@ class Renderer2D:
         kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
         kwargs["uniforms"] = {
             "kiln_size": self._projection(target)[0],
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3, 4)
         self._material_settings(TMESH, shader, kwargs, target)
@@ -1509,7 +1500,7 @@ class Renderer2D:
         kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
         kwargs["uniforms"] = {
             "kiln_size": self._projection(target)[0],
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
             "kiln_matrix": (1.0, 0.0, 0.0, 1.0),
             "kiln_xf": (0.0, 0.0, 0.0, 0.0),
             "kiln_color": (1.0, 1.0, 1.0, 1.0),
@@ -1529,7 +1520,7 @@ class Renderer2D:
         else:
             vertex_buffers += zengl.bind(self._placeholder_buffer, "2f", 2, instance=True)
         kwargs["vertex_buffers"] = vertex_buffers
-        kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
+        kwargs["topology"] = binding.mode  # a PrimitiveMode value is zengl's name
         if binding.indexed:
             kwargs["index_buffer"] = buffer("indices")
         self._material_settings(VBO, shader, kwargs, target)
@@ -1542,7 +1533,7 @@ class Renderer2D:
             return self._compile(RAW, state, topology="triangles", **self._template_settings())
         buffers, buffer = binding.storage.buffers, binding.buffer
         kwargs = self._target_settings(blend, target)
-        kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == BlendMode.DISABLED)}
+        kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == Blend.REPLACE)}
         vertex_buffers = []
         formats = binding.storage.formats
         for name, location in state.program.active_attributes.items():
@@ -1559,7 +1550,7 @@ class Renderer2D:
                     self._raw_defaults, layout, location, offset=offset, instance=True
                 )
         kwargs["vertex_buffers"] = vertex_buffers
-        kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
+        kwargs["topology"] = binding.mode  # a PrimitiveMode value is zengl's name
         if binding.indexed:
             kwargs["index_buffer"] = buffer("indices")
         self._material_settings(RAW, state, kwargs, target)
@@ -1737,7 +1728,7 @@ class Renderer2D:
                 vertex_count=3,
                 **self._template_settings(),
             )
-        settings = self._target_settings(BlendMode.DISABLED, target)
+        settings = self._target_settings(Blend.REPLACE, target)
         return self.ctx.pipeline(
             template=template, framebuffer=settings["framebuffer"], viewport=settings["viewport"]
         )
@@ -1781,7 +1772,7 @@ class Renderer2D:
         self.open_texture = None
 
     def open_segment(
-        self, batch: int, texture=None, vbo=None, mode: int = 0, indexed: bool = False
+        self, batch: int, texture=None, vbo=None, mode: str = "", indexed: bool = False
     ) -> None:
         """Starts a draw segment for ``batch`` with the current blend mode, target and shader.
 
@@ -1864,7 +1855,7 @@ class Renderer2D:
             seg = self.segments[-1]
             seg[3] = self._batch_len[seg[0]]() - seg[2]
 
-    def set_blend_mode(self, mode: BlendMode) -> None:
+    def set_blend_mode(self, mode: Blend) -> None:
         """Sets the blend mode for subsequent draws, starting a new segment if it changes.
 
         Args:
@@ -2328,7 +2319,7 @@ class Renderer2D:
         self,
         vbo,
         texture,
-        mode: int,
+        mode: str,
         indexed: bool,
         first: int,
         count: int,
@@ -2385,7 +2376,7 @@ class Renderer2D:
         )
 
     def _push_raw(
-        self, vbo, texture, mode: int, indexed: bool, first: int, count: int, instances: int
+        self, vbo, texture, mode: str, indexed: bool, first: int, count: int, instances: int
     ) -> None:
         """Appends one draw of ``vbo`` under the current raw program (see "Raw programs")."""
         if texture is not None and not self._warned_raw_bind:

@@ -42,17 +42,17 @@ from _common import run_example
 
 import kiln
 from kiln import (
-    BlendMode,
+    Blend,
     BufferUsage,
     Color,
     Key,
     MouseButton,
-    PolyWindingMode,
     PrimitiveMode,
     RectMode,
     TextureFilter,
     TextureFormat,
     TextureWrap,
+    Winding,
     agents,
 )
 
@@ -445,7 +445,7 @@ class Showcase(kiln.App):
         self.styles = [
             ("ink", kiln.Style(fill=None, stroke=(*GOLD, 255), stroke_width=3)),
             ("wash", kiln.Style(fill=(*TEAL, 150), rect_mode=RectMode.CENTER)),
-            ("glow", kiln.Style(fill=(*EMBER, 200), blend=BlendMode.ADD)),
+            ("glow", kiln.Style(fill=(*EMBER, 200), blend=Blend.ADD)),
         ]
         # Sound stays off until the first click: no audio device, and Numba is not even imported.
         self.sound_missing = importlib.util.find_spec("numba") is None
@@ -654,7 +654,7 @@ class Showcase(kiln.App):
         self.flow["state"] = src
         self.flow["frame"] = self.flow_frame
         with dst, self.flow:
-            kiln.enable_blend_mode(BlendMode.DISABLED)  # written as is: these are not colours
+            kiln.blend(Blend.REPLACE)  # written as is: these are not colours
             kiln.rect(0, 0, *STATE)
         self.state.reverse()
         self.flow_frame += 1
@@ -858,7 +858,7 @@ class Showcase(kiln.App):
     def draw_pointer(self):
         """Click ripples and the drag trail, added on top, plus a raw-window crosshair."""
         with kiln.style():
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.fill(None)
             kiln.stroke(width=2)
             for x, y, age, color in self.ripples:
@@ -941,7 +941,7 @@ class Showcase(kiln.App):
         kiln.line(ax - 6, ay, ax + 6, ay)
         kiln.line(ax, ay - 6, ax, ay + 6)
         text(RectMode.CORNER.name, 196, 244, GOLD)
-        text(kiln.get_rect_mode().name, 252, 244, TEAL)
+        text(kiln.current_style().rect_mode.name, 252, 244, TEAL)
 
     # --- 02 color ----------------------------------------------------------
 
@@ -1021,17 +1021,17 @@ class Showcase(kiln.App):
                 x0, y0 = 8 + (j % 3) * 98, 32 + (j // 3) * 106
                 if x0 <= mx < x0 + 98 and y0 <= my < y0 + 106:
                     follow = (mx - x0 - 49, my - y0 - 44)
-        for j, mode in enumerate(BlendMode):
+        for j, mode in enumerate(Blend):
             x0, y0 = 8 + (j % 3) * 98, 32 + (j // 3) * 106
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(64, 60, 70)
             kiln.rect(x0 + 2, y0, 94, 44)
             kiln.fill(200, 194, 188)
             kiln.rect(x0 + 2, y0 + 44, 94, 44)
-            if mode == BlendMode.DISABLED:
-                kiln.disable_alpha_blending()  # the same as enable_blend_mode(DISABLED)
+            if mode == Blend.REPLACE:
+                kiln.blend(Blend.REPLACE)  # the same as blend(None)
             else:
-                kiln.enable_blend_mode(mode)
+                kiln.blend(mode)
             for k, col in enumerate([(255, 60, 60, 190), (60, 255, 90, 190), (70, 110, 255, 190)]):
                 a = self.t * 0.8 + k * math.tau / 3
                 dx, dy = 14 * math.cos(a), 14 * math.sin(a)
@@ -1039,8 +1039,8 @@ class Showcase(kiln.App):
                     dx, dy = follow
                 kiln.fill(*col)
                 kiln.circle(x0 + 49 + dx, y0 + 44 + dy, 20)
-            kiln.disable_blend_mode()  # back to DISABLED, the oF meaning
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.REPLACE)  # back to REPLACE, oF's DISABLED
+            kiln.blend(Blend.ALPHA)
             text(mode.name, x0 + 4, y0 + 102)
 
     # --- 04 transforms -----------------------------------------------------
@@ -1141,7 +1141,7 @@ class Showcase(kiln.App):
         for j, (mode_name, short) in enumerate(WINDING):
             x0 = 10 + j * 58
             cx, cy = x0 + 29, 82
-            kiln.winding(PolyWindingMode[mode_name])
+            kiln.winding(Winding[mode_name])
             kiln.fill(Color.from_hsb(j * 40 + 10, 170, 255))
             with kiln.shape(close=True):
                 for k in range(3):
@@ -1154,7 +1154,7 @@ class Showcase(kiln.App):
             text(short, x0 + 29 - len(short) * 4, 136)
 
         # A hole: an outer star, then an inner circle with next_contour.
-        kiln.winding(PolyWindingMode.ODD)
+        kiln.winding(Winding.ODD)
         kiln.fill(*EMBER)
         with kiln.shape(close=True):
             for i in range(16):
@@ -1167,7 +1167,7 @@ class Showcase(kiln.App):
         # Outlines: NONZERO outlines the union of overlapping contours.
         kiln.fill(None)
         kiln.stroke(width=2)
-        kiln.winding(PolyWindingMode.NONZERO)
+        kiln.winding(Winding.NONZERO)
         kiln.stroke(*TEAL)
         with kiln.shape(close=True):
             kiln.vertices(ring(140, 192, 24))
@@ -1175,7 +1175,7 @@ class Showcase(kiln.App):
             kiln.vertices(ring(165 + 8 * math.sin(self.t), 192, 24))
 
         # An open polyline, then the same one closed.
-        kiln.winding(PolyWindingMode.ODD)
+        kiln.winding(Winding.ODD)
         for close, dy, col in ((False, -18, GOLD), (True, 18, INK)):
             kiln.stroke(*col)
             with kiln.shape(close=close):
@@ -1648,11 +1648,11 @@ class Showcase(kiln.App):
     def p_gpgpu(self, mx, my, hover):
         with kiln.transform():
             kiln.translate(10, 32)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             self.glow["state"] = self.state[0]
             with self.glow:
                 self.particles.draw()  # 8,192 points, placed by the shader
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         text(f"{STATE[0] * STATE[1]:,}", 254, 22, GOLD)
         text("hover: stir   RGBA32F ping-pong", 12, 244)
 

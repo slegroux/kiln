@@ -792,7 +792,7 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
             kiln.scale(3)
             kiln.stroke(255, 0, 0)  # would outline every panel shape in red
             kiln.fill(0, 255, 0)
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.blend(kiln.Blend.ADD)
             kiln.stroke(width=7)
             # left open: the frame's end ends it; the panel draws on screen
             contextlib.ExitStack().enter_context(self.fbo)
@@ -809,7 +809,7 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
     with warnings.catch_warnings(record=True):
         warnings.simplefilter("always")  # the Fbo left open warns once
         pixels = render_frames(Messy(), frames=2, size=SIZE, events=events, with_gui=True)
-    assert seen["overlay"] == (None, IDENTITY, None, kiln.BlendMode.ALPHA)
+    assert seen["overlay"] == (None, IDENTITY, None, kiln.Blend.ALPHA)
     assert seen["into"] == {seen["screen"]}  # every overlay draw goes to the presentation image
     assert seen["after"][0] is seen["before"][0] and seen["after"][1] == seen["before"][1]
     assert seen["after"][2] is seen["before"][2]

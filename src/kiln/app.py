@@ -3,7 +3,9 @@
 import sys
 from typing import TYPE_CHECKING
 
+from kiln import utils
 from kiln._window import GlfwWindow
+from kiln.color import ColorLike
 from kiln.events import DropInfo, KeyEvent, MouseEvent
 
 # App attributes that moved onto the live objects in 0.2.0
@@ -232,7 +234,11 @@ def run(
     title: str = "kiln",
     fullscreen: bool = False,
     vsync: bool = True,
+    fps: float | None = None,
     frames: int | None = None,
+    background: ColorLike | None = None,
+    auto_clear: bool = True,
+    exit_on_escape: bool | None = None,
 ) -> None:
     """Opens a window and runs ``app`` until the window closes.
 
@@ -249,14 +255,34 @@ def run(
         title: Window title.
         fullscreen: Open fullscreen on the primary monitor.
         vsync: Synchronise buffer swaps with the display refresh.
+        fps: The target frame rate, ``kiln.clock.target_fps``; 0 means no
+            limit. ``None`` keeps the current target (none unless set before).
         frames: Stop after this many frames (Kiln-specific; handy for scripts,
             demos and smoke tests). ``None`` runs until the window closes.
+        background: The colour of the automatic clear, ``kiln.window.background``
+            (any colour ``fill`` takes); ``None`` keeps the default, gray 60.
+        auto_clear: Whether each frame starts with a clear to the background,
+            ``kiln.window.auto_clear``.
+        exit_on_escape: Whether ESC closes the window, ``kiln.window.exit_on_escape``;
+            ``None`` keeps the current setting (on unless set before).
+
+    Each keyword (``frames`` aside) is the starting value of the ``kiln.window``
+    or ``kiln.clock`` property of the same name, ``fps`` that of
+    ``kiln.clock.target_fps``; ``setup`` and later code change them through
+    those properties: ``kiln.window.title = "..."``.
 
     Raises:
         RuntimeError: No OpenGL 4.1 core context is available (no GUI session).
     """
+    if fps is not None:
+        utils.clock.target_fps = fps
+    if exit_on_escape is not None:
+        utils.window.exit_on_escape = exit_on_escape
     window = GlfwWindow(width, height, title=title, fullscreen=fullscreen, vsync=vsync)
     try:
+        if background is not None:
+            utils.window.background = background
+        utils.window.auto_clear = auto_clear
         window.loop(app, frames=frames)
     except KeyboardInterrupt:
         # app.exit() has run; a traceback would only point into the frame loop.

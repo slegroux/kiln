@@ -1,11 +1,12 @@
 """Texture: an image on the GPU that can be drawn as a tinted quad, like oF's ofTexture."""
 
 import warnings
-from enum import IntEnum
+from typing import Literal
 
 import numpy as np
 
 from kiln import _state
+from kiln._modes import Mode
 from kiln.graphics._style import RectMode
 from kiln.graphics.renderer import TEX
 
@@ -13,11 +14,11 @@ from kiln.graphics.renderer import TEX
 _SKIP = object()
 
 
-class TextureFormat(IntEnum):
+class TextureFormat(Mode):
     """How a texture stores its pixels. Equivalent to the GL formats ofTexture::allocate takes.
 
-    Values are the OpenGL internal-format constants oF passes (``GL_RGBA8``,
-    ``GL_RGBA16F``, ``GL_RGBA32F``).
+    The members stand for the OpenGL internal formats oF passes (``GL_RGBA8``,
+    ``GL_RGBA16F``, ``GL_RGBA32F``); ``"rgba8"`` works as well as ``TextureFormat.RGBA8``.
 
     - ``RGBA8``: four 8-bit channels, 0-255. The default, and what images use.
     - ``RGBA16F``: four half floats, for values outside 0-1 (offscreen
@@ -28,16 +29,16 @@ class TextureFormat(IntEnum):
     - ``RGBA32F``: four 32-bit floats.
     """
 
-    RGBA8 = 0x8058
-    RGBA16F = 0x881A
-    RGBA32F = 0x8814
+    RGBA8 = "rgba8"
+    RGBA16F = "rgba16f"
+    RGBA32F = "rgba32f"
 
 
-class TextureFilter(IntEnum):
+class TextureFilter(Mode):
     """How a texture is sampled when it is drawn smaller or larger than it is.
 
-    Equivalent to the GL filter constants ofTexture::setTextureMinMagFilter takes.
-    Values are those GL constants.
+    Equivalent to the GL filter constants ofTexture::setTextureMinMagFilter takes;
+    ``"nearest"`` works as well as ``TextureFilter.NEAREST``.
 
     - ``NEAREST``: the closest texel: crisp, blocky pixels when magnified.
     - ``LINEAR``: a blend of the four closest texels (the default).
@@ -47,42 +48,42 @@ class TextureFilter(IntEnum):
       mipmaps, which Kiln turns on for you (see ``Texture.enable_mipmaps``).
     """
 
-    NEAREST = 0x2600
-    LINEAR = 0x2601
-    NEAREST_MIPMAP_NEAREST = 0x2700
-    LINEAR_MIPMAP_NEAREST = 0x2701
-    NEAREST_MIPMAP_LINEAR = 0x2702
-    LINEAR_MIPMAP_LINEAR = 0x2703
+    NEAREST = "nearest"
+    LINEAR = "linear"
+    NEAREST_MIPMAP_NEAREST = "nearest_mipmap_nearest"
+    LINEAR_MIPMAP_NEAREST = "linear_mipmap_nearest"
+    NEAREST_MIPMAP_LINEAR = "nearest_mipmap_linear"
+    LINEAR_MIPMAP_LINEAR = "linear_mipmap_linear"
 
 
-class TextureWrap(IntEnum):
+class TextureWrap(Mode):
     """What a texture does for coordinates outside it. Equivalent to the GL wrap constants.
 
-    Values are the GL constants ofTexture::setTextureWrap takes.
+    The members stand for the GL constants ofTexture::setTextureWrap takes;
+    ``"repeat"`` works as well as ``TextureWrap.REPEAT``.
 
     - ``CLAMP_TO_EDGE``: repeat the edge texels (the default).
     - ``REPEAT``: tile the texture.
     - ``MIRRORED_REPEAT``: tile it, flipping every other copy.
     """
 
-    CLAMP_TO_EDGE = 0x812F
-    REPEAT = 0x2901
-    MIRRORED_REPEAT = 0x8370
+    CLAMP_TO_EDGE = "clamp_to_edge"
+    REPEAT = "repeat"
+    MIRRORED_REPEAT = "mirrored_repeat"
 
 
-_FILTER_NAMES = {
-    TextureFilter.NEAREST: "nearest",
-    TextureFilter.LINEAR: "linear",
-    TextureFilter.NEAREST_MIPMAP_NEAREST: "nearest_mipmap_nearest",
-    TextureFilter.LINEAR_MIPMAP_NEAREST: "linear_mipmap_nearest",
-    TextureFilter.NEAREST_MIPMAP_LINEAR: "nearest_mipmap_linear",
-    TextureFilter.LINEAR_MIPMAP_LINEAR: "linear_mipmap_linear",
-}
-_WRAP_NAMES = {
-    TextureWrap.CLAMP_TO_EDGE: "clamp_to_edge",
-    TextureWrap.REPEAT: "repeat",
-    TextureWrap.MIRRORED_REPEAT: "mirrored_repeat",
-}
+# The modes' values, for typing; tests/test_modes.py checks they match the enums.
+TextureFormatName = Literal["rgba8", "rgba16f", "rgba32f"]
+TextureFilterName = Literal[
+    "nearest",
+    "linear",
+    "nearest_mipmap_nearest",
+    "linear_mipmap_nearest",
+    "nearest_mipmap_linear",
+    "linear_mipmap_linear",
+]
+TextureWrapName = Literal["clamp_to_edge", "repeat", "mirrored_repeat"]
+
 # A min filter without mipmaps and its mipmapped twin, and back.
 _MIPMAPPED = {"nearest": "nearest_mipmap_nearest", "linear": "linear_mipmap_linear"}
 _UNMIPMAPPED = {
@@ -153,17 +154,16 @@ def _rgba(pixels: np.ndarray, format: TextureFormat) -> np.ndarray:
     return np.ascontiguousarray(pixels, _DTYPE[format])
 
 
-def _name(value, enum, names: dict, what: str) -> str:
-    """Returns the zengl name of a filter or wrap given as an enum member, an int or a string."""
-    if isinstance(value, str):
-        key = value.lower()
-        if key in names.values():
-            return key
-        raise ValueError(f"unknown texture {what} {value!r}; use one of {sorted(names.values())}")
+def _name(value, enum, what: str) -> str:
+    """Returns the zengl name of a filter or wrap given as an enum member or its string.
+
+    A ``TextureFilter``'s and a ``TextureWrap``'s values are zengl's names.
+    """
     try:
-        return names[enum(value)]
+        return enum(value).value
     except ValueError:
-        raise ValueError(f"unknown texture {what} {value!r}") from None
+        valid = [m.value for m in enum]
+        raise ValueError(f"unknown texture {what} {value!r}; use one of {valid}") from None
 
 
 class Texture:
@@ -206,7 +206,10 @@ class Texture:
     """
 
     def __init__(
-        self, width: int = 0, height: int = 0, format: TextureFormat = TextureFormat.RGBA8
+        self,
+        width: int = 0,
+        height: int = 0,
+        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
     ) -> None:
         # The pooled image the pixels live in (a renderer.TextureSlot), or None.
         self._slot = None
@@ -227,7 +230,10 @@ class Texture:
             self.allocate(width, height, format)
 
     def allocate(
-        self, width: int, height: int, format: TextureFormat = TextureFormat.RGBA8
+        self,
+        width: int,
+        height: int,
+        format: TextureFormat | TextureFormatName = TextureFormat.RGBA8,
     ) -> None:
         """Creates (or recreates) the texture's GPU storage, transparent black.
 
@@ -357,8 +363,8 @@ class Texture:
 
     def set_texture_min_mag_filter(
         self,
-        min_filter: TextureFilter | int | str,
-        mag_filter: TextureFilter | int | str | None = None,
+        min_filter: TextureFilter | TextureFilterName,
+        mag_filter: TextureFilter | TextureFilterName | None = None,
     ) -> None:
         """Sets the sampling filters. Equivalent to ofTexture::setTextureMinMagFilter.
 
@@ -377,10 +383,10 @@ class Texture:
         Raises:
             ValueError: An unknown filter, or a mipmap filter as ``mag_filter``.
         """
-        lo = _name(min_filter, TextureFilter, _FILTER_NAMES, "filter")
+        lo = _name(min_filter, TextureFilter, "filter")
         mag = lo
         if mag_filter is not None:
-            mag = _name(mag_filter, TextureFilter, _FILTER_NAMES, "filter")
+            mag = _name(mag_filter, TextureFilter, "filter")
         if mag in _UNMIPMAPPED:
             if mag_filter is not None:
                 raise ValueError("the magnification filter must be NEAREST or LINEAR")
@@ -389,7 +395,9 @@ class Texture:
         self._reconfigure({"min_filter": lo, "mag_filter": mag}, mipmaps)
 
     def set_texture_wrap(
-        self, wrap_s: TextureWrap | int | str, wrap_t: TextureWrap | int | str | None = None
+        self,
+        wrap_s: TextureWrap | TextureWrapName,
+        wrap_t: TextureWrap | TextureWrapName | None = None,
     ) -> None:
         """Sets what the texture does outside its edges. Equivalent to ofTexture::setTextureWrap.
 
@@ -412,8 +420,8 @@ class Texture:
         Raises:
             ValueError: An unknown wrap mode.
         """
-        s = _name(wrap_s, TextureWrap, _WRAP_NAMES, "wrap mode")
-        t = s if wrap_t is None else _name(wrap_t, TextureWrap, _WRAP_NAMES, "wrap mode")
+        s = _name(wrap_s, TextureWrap, "wrap mode")
+        t = s if wrap_t is None else _name(wrap_t, TextureWrap, "wrap mode")
         self._reconfigure({"wrap_x": s, "wrap_y": t}, self._mipmaps)
 
     def enable_mipmaps(self) -> None:

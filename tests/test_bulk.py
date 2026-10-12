@@ -197,16 +197,16 @@ def test_interleaving_preserves_order():
 
 def test_blend_mode_is_respected():
     def immediate():
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         kiln.fill(100, 0, 0)
         kiln.circle(80, 80, 30)
         kiln.circle(100, 80, 30)
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
     def bulk():
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         kiln.circles(np.array([[80.0, 80.0], [100.0, 80.0]]), 30, (100, 0, 0))
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
     same(immediate, bulk)
 

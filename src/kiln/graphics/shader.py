@@ -958,14 +958,14 @@ class Shader:
 
     The fragment shader writes one ``out vec4``, a straight-alpha colour as
     in oF; Kiln premultiplies it after your ``main()`` so every blend mode
-    works as for Kiln's own drawing, except under ``BlendMode.DISABLED``,
+    works as for Kiln's own drawing, except under ``Blend.REPLACE``,
     which writes your value unchanged (data passes). Textures bound with
     ``set_uniform_texture`` read as in a material (uv 0-1 and ``texelFetch``
     top-left first, over the texture's own pixels) but *as stored*: an Fbo's
     texels stay premultiplied and float data comes back exactly, so a
     simulation can keep any value in any channel. ``with texture:`` doesn't
     reach a raw program. To get straight alpha back from an Fbo's premultiplied
-    texel (for output under ``BlendMode.ALPHA``, which would darken it again),
+    texel (for output under ``Blend.ALPHA``, which would darken it again),
     both stages have ``kiln_unpremultiply(vec4)``:
 
         fragColor = kiln_unpremultiply(texture(canvas, uv));

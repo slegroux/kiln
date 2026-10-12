@@ -986,7 +986,7 @@ def test_the_style_and_shape_modules_moved_to_private_names(codemod, tmp_path, c
     from kiln.graphics import shape, style
     """
     out = run(codemod, src)
-    assert "from kiln.graphics._style import BlendMode, Style\n" in out.code
+    assert "from kiln.graphics._style import Blend, Style\n" in out.code
     assert "from kiln.graphics._shape import vertex\n" in out.code
     assert "from kiln.graphics import shape, style\n" in out.code  # the functions: left alone
     assert out.errors == []
@@ -1608,3 +1608,101 @@ def test_check_flags_old_style_attributes_and_a_positional_style(codemod, tmp_pa
     assert "a.py:8: note: st.color" in printed
     assert "a.py:9: Style(...) with positional arguments" in printed
     assert "3 old names" in printed
+
+
+# --- slice 2b-5: blend(), StrEnum modes, run() keywords -------------------------------------
+
+
+def test_the_mode_enums_are_renamed_and_disabled_says_replace(codemod):
+    out = run(
+        codemod,
+        """
+        import kiln
+        from kiln import BlendMode, PolyWindingMode
+
+        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
+        kiln.winding(PolyWindingMode.NONZERO)
+        modes = [BlendMode.DISABLED, BlendMode.SCREEN]
+        # BlendMode.DISABLED writes as is; see enable_blend_mode
+        """,
+    )
+    assert "from kiln import Blend, Winding" in out.code
+    assert "kiln.blend(Blend.ADD)\n" in out.code
+    assert "kiln.blend(kiln.Blend.REPLACE)\n" in out.code
+    assert "kiln.winding(Winding.NONZERO)\n" in out.code
+    assert "modes = [Blend.REPLACE, Blend.SCREEN]" in out.code
+    assert "# Blend.REPLACE writes as is; see blend\n" in out.code
+    assert out.errors == []
+
+
+def test_the_blend_switches_become_blend_calls(codemod):
+    out = run(
+        codemod,
+        """
+        import kiln
+
+        kiln.enable_alpha_blending()
+        kiln.disable_alpha_blending()
+        kiln.disable_blend_mode()
+        mode = kiln.get_rect_mode()
+        db.disable_blend_mode()
+        \"\"\"Same as ``disable_blend_mode()``; ``get_rect_mode()`` reads it.\"\"\"
+        """,
+    )
+    assert "kiln.blend(kiln.Blend.ALPHA)\nkiln.blend(kiln.Blend.REPLACE)\n" in out.code
+    assert "kiln.blend(kiln.Blend.REPLACE)\nmode = kiln.current_style().rect_mode\n" in out.code
+    assert "db.disable_blend_mode()" in out.code  # not a Kiln receiver
+    assert "Same as ``blend(Blend.REPLACE)``; ``current_style().rect_mode`` reads it." in out.code
+
+
+def test_the_blend_switches_use_a_bare_blend_when_the_file_imports_it(codemod):
+    out = run(
+        codemod,
+        "import kiln\nfrom kiln import BlendMode\n\nkiln.disable_alpha_blending()\n"
+        "kiln.enable_blend_mode(BlendMode.ADD)\n",
+    )
+    assert "kiln.blend(Blend.REPLACE)\nkiln.blend(Blend.ADD)\n" in out.code
+
+
+def test_bare_or_odd_blend_switches_are_hand_fixes(codemod):
+    out = run(
+        codemod,
+        "import kiln\nfrom kiln import enable_alpha_blending\n\nenable_alpha_blending()\n"
+        "kiln.disable_blend_mode(1)\n",
+    )
+    assert "enable_alpha_blending()" in out.code
+    assert any(e.startswith("4: enable_alpha_blending() is imported bare") for e in out.errors)
+    assert any(e.startswith("5: disable_blend_mode() takes no arguments") for e in out.errors)
+
+
+def test_check_flags_the_old_mode_names(codemod, tmp_path, capsys):
+    f = tmp_path / "a.py"
+    f.write_text(
+        "import kiln\n\nkiln.disable_alpha_blending()\nm = kiln.get_rect_mode()\n"
+        "b = kiln.Blend.DISABLED\nw = kiln.PolyWindingMode.ODD\n"
+    )
+    assert codemod.check([f]) == 1
+    printed = capsys.readouterr().out
+    for line, name in ((3, "disable_alpha_blending"), (4, "get_rect_mode")):
+        assert f"a.py:{line}: {name}" in printed
+    assert "a.py:5: Blend.DISABLED" in printed
+    assert "a.py:6: PolyWindingMode" in printed
+
+
+def test_setup_setters_that_run_takes_are_noted_and_left(codemod):
+    src = """
+    import kiln
+
+    class A(kiln.App):
+        def setup(self):
+            kiln.window.title = "t"
+            kiln.clock.target_fps = 60
+            if True:
+                kiln.window.vsync = False
+    """
+    out = run(codemod, src)
+    assert out.code == textwrap.dedent(src)
+    assert any(n.startswith("6: kiln.window.title = ... in setup could be") for n in out.notes)
+    assert any("kiln.run(..., fps=...)" in n for n in out.notes)
+    assert not any(n.startswith("9:") for n in out.notes)  # only the top of setup

@@ -151,7 +151,7 @@ class AudioReactiveExample(kiln.App):
 
     def draw(self):
         width, height = kiln.window.size
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.background(*BACKGROUND)
         cy = 0.30 * height  # the heart and the oscilloscope share this line
         self.draw_heart(width / 2, cy, 0.22 * height)
@@ -178,7 +178,7 @@ class AudioReactiveExample(kiln.App):
             kiln.stroke(*kiln.Color.from_hsb(8 + 22 * i, 190, 255, 200 - 28 * i))
             kiln.circle(cx, cy, reach)
         kiln.stroke(None)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         for scale, color in (
             (1.0, (90, 25, 40, 90)),
             (0.6, (200, 70, 50, 120)),
@@ -186,7 +186,7 @@ class AudioReactiveExample(kiln.App):
         ):
             kiln.fill(*color)
             kiln.circle(cx, cy, size * (0.25 + 0.75 * loud) * scale)
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
     def draw_scope(self, width, cy, amplitude):
         """The waveform as a line, left to right."""
@@ -194,9 +194,9 @@ class AudioReactiveExample(kiln.App):
         y = cy - amplitude * np.clip(self.wave * 3.0, -1.0, 1.0)
         points = np.column_stack([x, y])
         kiln.stroke(width=2.5)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         kiln.lines(points[:-1], points[1:], (120, 230, 255, 230))
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
     def draw_bars(self, width, top, base, tall):
         """The spectrum as bars from ``base`` up, with peak caps and a reflection below."""

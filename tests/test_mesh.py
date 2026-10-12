@@ -72,8 +72,16 @@ def test_builders_and_numpy_setters_agree():
     assert a.vertex_count == 0 and not a.has_colors() and not a.has_indices()
 
 
-def test_primitive_mode_has_of_values():
-    assert [m.value for m in kiln.PrimitiveMode] == [0, 1, 2, 3, 4, 5, 6]
+def test_primitive_mode_values_are_their_lower_case_names():
+    assert [m.value for m in kiln.PrimitiveMode] == [
+        "triangles",
+        "triangle_strip",
+        "triangle_fan",
+        "lines",
+        "line_strip",
+        "line_loop",
+        "points",
+    ]
     assert kiln.PrimitiveMode.POINTS.name == "POINTS"
 
 

@@ -145,7 +145,7 @@ def scene():
     with kiln.shape(close=True):
         for p in [(50, 35), (75, 35), (62, 55)]:
             kiln.vertex(*p)
-    kiln.enable_alpha_blending()
+    kiln.blend(kiln.Blend.ALPHA)
     kiln.clear_alpha()
 
 

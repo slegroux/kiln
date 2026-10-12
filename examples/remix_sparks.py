@@ -27,7 +27,7 @@ from _common import run_example
 from _kiln_touch import ASH, CLAY, caption, heat
 
 import kiln
-from kiln import BlendMode, PrimitiveMode, TextureFormat
+from kiln import Blend, PrimitiveMode, TextureFormat
 
 W, H = 1280, 800
 SIDE = 512  # the state textures are SIDE x SIDE: 262,144 sparks
@@ -336,29 +336,29 @@ class Remix(kiln.App):
 
         self.draught_step["frame"] = float(self.frame)
         with self.draught, self.draught_step:
-            kiln.enable_blend_mode(BlendMode.DISABLED)
+            kiln.blend(Blend.REPLACE)
             kiln.rect(0, 0, *DRAUGHT_GRID)
         # Velocities first, from the old positions...
         self.vel_step["pos"], self.vel_step["vel"] = self.pos[0], self.vel[0]
         self.vel_step["draught"] = self.draught
         with self.vel[1], self.vel_step:
-            kiln.enable_blend_mode(BlendMode.DISABLED)
+            kiln.blend(Blend.REPLACE)
             kiln.rect(0, 0, SIDE, SIDE)
         self.vel.reverse()
         # ...then positions and temperatures, from the new velocities.
         self.pos_step["pos"], self.pos_step["vel"] = self.pos[0], self.vel[0]
         with self.pos[1], self.pos_step:
-            kiln.enable_blend_mode(BlendMode.DISABLED)
+            kiln.blend(Blend.REPLACE)
             kiln.rect(0, 0, SIDE, SIDE)
         self.pos.reverse()
         self.frame += 1
 
         with self.canvas:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, FADE)
             kiln.tint(0, 0, 0, FADE)
             kiln.rect(0, 0, self.w * SS, self.h * SS)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.scale(SS)
             self.sparks["pos"], self.sparks["vel"] = self.pos[0], self.vel[0]
             with self.sparks:

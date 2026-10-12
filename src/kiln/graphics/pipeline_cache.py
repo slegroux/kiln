@@ -8,7 +8,7 @@ for the one a segment needs, keyed by
     (kind, blend, target, texture, shader)
 
 - ``kind``: the batch (``SDF``, ``MESH``, ``TEX``, ...), which picks the builder.
-- ``blend``: the ``BlendMode``.
+- ``blend``: the ``Blend``.
 - ``target``, ``texture``, ``shader``: the owner objects' ``_key`` (a serial
   number from ``next_owner_key``), or None for the window's render target, no
   texture and the built-in shader.

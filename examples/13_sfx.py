@@ -238,7 +238,7 @@ class SfxExample(kiln.App):
     def draw(self):
         kiln.background(*(int(c + 40 * self.flash) for c in BACKGROUND))
         self.draw_stars()
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         self.draw_string()
         self.draw_coins()
         self.draw_balls()
@@ -246,7 +246,7 @@ class SfxExample(kiln.App):
             kiln.fill(kiln.Color.from_hsb(hue, 150, 255, int(220 * life)))
             kiln.circle(x, y, 1.2 + 2.5 * life)
         self.draw_beam()
-        kiln.enable_blend_mode(kiln.BlendMode.ALPHA)
+        kiln.blend(kiln.Blend.ALPHA)
         self.draw_cannon()
         kiln.fill(255, 220, 120)
         kiln.text(f"coins {self.score}", 24, 32)

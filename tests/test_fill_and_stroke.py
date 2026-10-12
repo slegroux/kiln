@@ -83,14 +83,14 @@ def baseline_scene():
                     _star(80, 62, 16, 7)
                 with kiln.shape(close=False):
                     kiln.vertices([(102, 48), (120, 76), (128, 50), (140, 70)])
-                kiln.winding(kiln.PolyWindingMode.NONZERO)
+                kiln.winding(kiln.Winding.NONZERO)
                 with kiln.shape(close=True):
                     kiln.vertices([(146, 46), (176, 46), (176, 76), (146, 76)])
                     kiln.next_contour(True)
                     kiln.vertices([(154, 54), (168, 54), (168, 68), (154, 68)])
                     kiln.next_contour(True)
                     kiln.vertices([(170, 40), (184, 60), (160, 64)])
-                kiln.winding(kiln.PolyWindingMode.ODD)
+                kiln.winding(kiln.Winding.ODD)
                 ink(90, 255, 200, 200)
                 with kiln.shape(close=False):
                     for x, y in ((186, 76), (186, 76), (196, 46), (210, 72), (220, 48), (220, 48)):
@@ -117,7 +117,7 @@ def baseline_scene():
         kiln.stroke(None)
         with kiln.style(fill="white"):
             kiln.text("hi", 296, 234, background="black")
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         kiln.fill(120, 40, 20)
         kiln.circle(300, 180, 12)
         kiln.circle(308, 186, 12)
@@ -401,7 +401,7 @@ def test_the_stroke_follows_the_winding_rule_outline():
 
     def draw():
         fill_and_stroke()
-        kiln.winding(kiln.PolyWindingMode.NONZERO)
+        kiln.winding(kiln.Winding.NONZERO)
         with kiln.shape(close=True):
             for i in range(5):
                 a = 2 * math.pi * 2 * i / 5 - math.pi / 2
@@ -666,7 +666,7 @@ def test_a_material_shades_fill_and_stroke():
 
 def test_blend_modes_apply_to_fill_and_stroke():
     def draw():
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         kiln.fill(100, 0, 0)
         kiln.stroke(0, 100, 0)
         kiln.stroke(width=8)
@@ -687,7 +687,7 @@ def test_blend_modes_apply_to_fill_and_stroke():
 
 def test_blending_disabled_writes_fill_then_stroke():
     def draw():
-        kiln.disable_blend_mode()
+        kiln.blend(kiln.Blend.REPLACE)
         fill_and_stroke()
         kiln.circle(64, 64, 30)
 

@@ -12,7 +12,7 @@
 
 #include "kiln_kinds"
 
-uniform int kiln_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
+uniform int kiln_blend_disabled;  // 1 for Blend.REPLACE: no partial coverage
 uniform float kiln_pixel_ratio;   // target pixels per point
 uniform vec2 kiln_size;           // logical viewport size in points (Material.position)
 uniform sampler2D kiln_atlas;     // glyph kind (item 10): 128x64 r8unorm font atlas, 16x8 glyphs

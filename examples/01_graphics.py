@@ -63,12 +63,12 @@ class GraphicsExample(kiln.App):
         kiln.fill("#00ff33")
         kiln.rect(400, 350, 100, 100)
         # Alpha blending is on by default in Kiln; enabling it is harmless and mirrors oF.
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.fill(255, 0, 0, 127)  # red, 50% transparent
         kiln.rect(450, 430, 100, 33)
         kiln.fill(255, 0, 0, int(self.counter * 10.0) % 255)  # red, variable transparent
         kiln.rect(450, 370, 100, 33)
-        kiln.disable_alpha_blending()
+        kiln.blend(kiln.Blend.REPLACE)
 
         kiln.fill("#000000")
         kiln.text("transparency", 410, 500)

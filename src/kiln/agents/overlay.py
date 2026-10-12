@@ -9,8 +9,9 @@ returned SUCCESS, RUNNING and FAILURE for at the last tick.
 from __future__ import annotations
 
 from kiln.graphics import (
+    Blend,
+    blend,
     draw_rect_rounded,
-    enable_alpha_blending,
     fill,
     lines,
     rect,
@@ -100,7 +101,7 @@ def draw(tree, x: float, y: float) -> None:
 
     with style(stroke=None, tint=255), transform():
         translate(x, y)
-        enable_alpha_blending()
+        blend(Blend.ALPHA)
 
         # Pass 1: every shape (one segment).
         for grow, drop, alpha in theme.SHADOW:

@@ -212,7 +212,7 @@ def test_disabled_blending_writes_the_material_colour_with_crisp_edges():
     material = "vec4 shade(Material m) { return vec4(0.2, 0.4, 0.6, 0.5); }"
 
     def draw(app):
-        kiln.disable_blend_mode()
+        kiln.blend(kiln.Blend.REPLACE)
         with app.shader:
             kiln.circle(32.3, 31.7, 20)
 
@@ -1414,7 +1414,7 @@ def test_a_material_samples_an_fbo_texture_as_straight_alpha():
         kiln.fill(255)
         with app.shader:
             kiln.rect(0, 0, 8, 8)
-            kiln.enable_blend_mode(kiln.BlendMode.DISABLED)  # data passes read it as stored
+            kiln.blend(kiln.Blend.REPLACE)  # data passes read it as stored
             kiln.rect(8, 0, 8, 8)
 
     pixels, _ = render(draw, setup, size=(16, 8))
@@ -1583,7 +1583,7 @@ def test_raw_ping_pong_steps_of_x_plus_v_match_a_numpy_reference(step):
             app.step["x"] = src
             app.step["v"] = app.velocity
             with dst, app.step:
-                kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
+                kiln.blend(kiln.Blend.REPLACE)
                 if step == "raw":
                     app.quad.draw()
                 else:
@@ -1642,7 +1642,7 @@ def test_a_raw_shader_into_an_fbo_at_pixel_ratio_2():
     assert pixels[7, 16, :3].tolist() == [0, 0, 0] and pixels[23, 23, 2] == 2
 
 
-@pytest.mark.parametrize("mode", list(kiln.BlendMode))
+@pytest.mark.parametrize("mode", list(kiln.Blend))
 def test_raw_shader_blend_modes_match_the_built_in_drawing(mode):
     shader_src = (
         FLAT_VERT,
@@ -1658,7 +1658,7 @@ def test_raw_shader_blend_modes_match_the_built_in_drawing(mode):
     def scene(app, raw):
         kiln.fill(90, 160, 220)
         kiln.rect(0, 0, 32, 64)
-        kiln.enable_blend_mode(mode)
+        kiln.blend(mode)
         kiln.tint(204, 102, 51, 128)
         if raw:
             with app.shader:
@@ -1669,7 +1669,7 @@ def test_raw_shader_blend_modes_match_the_built_in_drawing(mode):
     expected, _ = render(lambda app: scene(app, False), setup)
     pixels, _ = render(lambda app: scene(app, True), setup)
     assert np.abs(pixels.astype(int) - expected.astype(int)).max() <= 1
-    if mode != kiln.BlendMode.DISABLED:  # which writes the colour as is, on both
+    if mode != kiln.Blend.REPLACE:  # which writes the colour as is, on both
         assert not np.array_equal(pixels[32, 16], pixels[32, 48])
 
 
@@ -2024,10 +2024,10 @@ def test_raw_gpgpu_250k_particles_step_and_draw_within_a_frame():
             src, dst = self.state
             self.step["state"] = src
             with dst, self.step:
-                kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
+                kiln.blend(kiln.Blend.REPLACE)
                 kiln.rect(0, 0, side, side)
             self.state.reverse()
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.blend(kiln.Blend.ADD)
             self.render["state"] = self.state[0]
             with self.render:
                 self.points.draw()
@@ -2064,7 +2064,7 @@ def test_raw_draws_with_churned_vbos_meshes_fbos_and_shaders_build_and_leak_noth
         for _ in range(2):
             app.step["x"] = fbos[0]
             with fbos[1], app.step:
-                kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
+                kiln.blend(kiln.Blend.REPLACE)
                 quad.draw()
             fbos.reverse()
         temp = kiln.Shader(vertex=FLAT_VERT, fragment=PING_PONG_STEP)  # dropped each frame

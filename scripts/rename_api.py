@@ -222,8 +222,16 @@ NAMES = {
     "Color.get_lerped": "Color.lerp",
     "Color.get_inverted": "Color.invert",
     "Color.get_clamped": "Color.clamp",
+    # modes (slice 2b-5): StrEnums named after their setting; enable_blend_mode keeps its shape
+    "BlendMode": "Blend",
+    "PolyWindingMode": "Winding",
+    "enable_blend_mode": "blend",
 }
-MEMBERS = {"Key.ESC": "Key.ESCAPE", "Key.DEL": "Key.DELETE"}
+MEMBERS = {
+    "Key.ESC": "Key.ESCAPE",
+    "Key.DEL": "Key.DELETE",
+    "BlendMode.DISABLED": "Blend.REPLACE",
+}
 PROPERTIES = {
     "Image.get_texture": "Image.texture",
     "Fbo.get_texture": "Fbo.texture",
@@ -500,6 +508,37 @@ QUIET_CALLS = {
 }
 
 
+# --- slice 2b-5: blend(), StrEnum modes ------------------------------------------------------
+# A call on a Kiln receiver (``kiln.``) becomes the new expression, ``{r}`` being the receiver
+# and ``{b}`` the file's ``Blend`` (bare when it imports it from kiln, else ``kiln.Blend``).
+MODE_CALLS = {
+    "enable_alpha_blending": "{r}blend({b}.ALPHA)",
+    "disable_alpha_blending": "{r}blend({b}.REPLACE)",
+    "disable_blend_mode": "{r}blend({b}.REPLACE)",
+    "get_rect_mode": "{r}current_style().rect_mode",
+}
+# what the docs map reads them as, until item 4 (``get_rect_mode`` as removed: the reference
+# lists ``current_style`` under Style already)
+MODE_ROWS = {
+    "enable_alpha_blending": "blend",
+    "disable_alpha_blending": "blend",
+    "disable_blend_mode": "blend",
+    "get_rect_mode": "",
+}
+OLD_MEMBER = re.compile(r"\b(?:BlendMode|Blend)\.DISABLED\b")
+# ``run()`` keywords (principle 7): a setter statement at the top of ``setup`` stays an
+# assignment to the property (it is valid); the rewrite notes the keyword it could be.
+RUN_KEYWORDS = {
+    "window.title": "title",
+    "window.fullscreen": "fullscreen",
+    "window.vsync": "vsync",
+    "window.background": "background",
+    "window.auto_clear": "auto_clear",
+    "window.exit_on_escape": "exit_on_escape",
+    "clock.target_fps": "fps",
+}
+
+
 # --- the rows deferred to later slices -----------------------------------------------------
 
 LIVE = "2b-2 live objects (window, mouse, keys, clock, master/mic)"
@@ -564,6 +603,8 @@ def rules() -> list[Rule]:
         out.append(Rule(key, "hand", key.split(".")[-1], ""))
     for key, new in STYLE_FIELDS.items():
         out.append(Rule(key, "colour", key.split(".")[-1], f"Style.{new}"))
+    for key, new in MODE_CALLS.items():
+        out.append(Rule(key, "mode", key, new))
     return out
 
 
@@ -905,6 +946,8 @@ class Renamer(cst.CSTTransformer):
         self.binds = binds or Bindings()
         self.names = {r.old: r.new for r in rules() if r.kind == "name"}
         self.members = {(r.cls, r.old): r.new for r in rules() if r.kind == "member"}
+        # ``BlendMode.DISABLED``: the Name is renamed before its Attribute is left
+        self.members |= {(NAMES.get(c, c), o): n for (c, o), n in self.members.items()}
         self.props = {r.old: r.new for r in rules() if r.kind == "property"}
         self.hinted = {r.old: r for r in rules() if r.kind == "hinted"}
         self.classes: list[str] = []
@@ -920,6 +963,8 @@ class Renamer(cst.CSTTransformer):
         self.words = {o: n for o, n in self.names.items() if o not in AMBIGUOUS_WORDS}
         self.words.update({f"{o}()": n for o, n in self.props.items()})
         self.words.update(self.props)
+        for old, new in MODE_CALLS.items():  # ``disable_blend_mode()`` -> ``blend(Blend.REPLACE)``
+            self.words[old] = self.words[f"{old}()"] = new.format(r="", b="Blend")
         self.stack: list[cst.CSTNode] = []  # the nodes being visited, outermost first
         self.apps: list[bool] = []  # per enclosing class: does it subclass App?
         self.app_classes: set[str] = set()  # the file's App subclasses, for their subclasses
@@ -1190,12 +1235,39 @@ class Renamer(cst.CSTTransformer):
                 )
         return updated
 
+    def _mode_call(self, original: cst.Call, updated: cst.Call, name: str):
+        """``kiln.disable_blend_mode()`` -> ``kiln.blend(Blend.REPLACE)``, or None to leave it."""
+        func = updated.func
+        line = self._line(original)
+        if isinstance(func, cst.Name):
+            if self.binds.names.get(name, "").startswith("kiln"):
+                self.errors.append(
+                    f"{line}: {name}() is imported bare: rewrite it as "
+                    f"{MODE_CALLS[name].format(r='', b='Blend')} by hand"
+                )
+            return None
+        if not isinstance(func, cst.Attribute):
+            return None
+        receiver = _dotted(func.value)
+        if self.binds.lookup(receiver) not in ("kiln", "kiln.graphics"):
+            return None
+        if updated.args:
+            self.errors.append(f"{line}: {name}() takes no arguments: rewrite it by hand")
+            return None
+        bare = any(self.binds.names.get(n, "").startswith("kiln.") for n in ("Blend", "BlendMode"))
+        new = MODE_CALLS[name].format(r=f"{receiver}.", b="Blend" if bare else f"{receiver}.Blend")
+        return cst.parse_expression(new)
+
     def leave_Call(self, original, updated):
         func = updated.func
         name = _call_name(func)
         live = self._live(func)
         if live:
             return self._live_call(original, updated, *live)
+        if name in MODE_CALLS:
+            mode = self._mode_call(original, updated, name)
+            if mode is not None:
+                return mode
         if isinstance(func, cst.Name) and name in LIVE_ALL and self.binds.star:
             self.errors.append(
                 f"{self._line(original)}: {name}() comes from `from kiln import *`: it is "
@@ -1408,6 +1480,7 @@ class Renamer(cst.CSTTransformer):
         return updated.with_changes(value=self._words(updated.value))
 
     def _words(self, text: str) -> str:
+        text = OLD_MEMBER.sub("Blend.REPLACE", text)
         text = WORD.sub(lambda w: self._word(w.group(0)), text)
         for key, (new, _) in HINTED.items():  # ``SoundStream.setup`` in prose, qualified
             text = re.sub(rf"\b{re.escape(key)}\b", new, text)
@@ -2966,6 +3039,32 @@ def fold_colours(code: str) -> tuple[str, list[str], list[str]]:
     return tree.code, colours.errors, colours.notes
 
 
+def run_keyword_notes(code: str) -> list[str]:
+    """Notes each property assignment in a ``setup`` body that a ``run()`` keyword could start.
+
+    The assignment stays (it is valid); moving it into the ``run()`` call is the author's choice.
+    """
+    if "def setup" not in code or not any(k in code for k in RUN_KEYWORDS):
+        return []
+    wrapper = MetadataWrapper(cst.parse_module(code))
+    positions = wrapper.resolve(PositionProvider)
+    notes = []
+    for fn in m.findall(wrapper.module, m.FunctionDef(name=m.Name("setup"))):
+        for stmt in fn.body.body:
+            if not m.matches(stmt, m.SimpleStatementLine(body=[m.Assign()])):
+                continue
+            assign = stmt.body[0]
+            target = _dotted(assign.targets[0].target)
+            key = next((k for k in RUN_KEYWORDS if target == k or target.endswith(f".{k}")), None)
+            if key:
+                line = positions[stmt].start.line
+                notes.append(
+                    f"{line}: {target} = ... in setup could be kiln.run(..., "
+                    f"{RUN_KEYWORDS[key]}=...); left as is"
+                )
+    return notes
+
+
 def rewrite_source(src: str) -> Outcome:
     """Rewrites one file's source; problems come back as ``line: message`` strings."""
     try:
@@ -2988,12 +3087,13 @@ def rewrite_source(src: str) -> Outcome:
         MetadataWrapper(cst.parse_module(code)).visit(duplicates)
         code, unfolded, scope_notes = fold_scopes(code)
         code, colour_fixes, colour_notes = fold_colours(code)
+        run_notes = run_keyword_notes(code)
     except Exception as e:  # noqa: BLE001  (one file's failure is reported, the run goes on)
         return Outcome(src, [f"rewrite failed, skipped: {type(e).__name__}: {e}"], write=False)
     return Outcome(
         code,
         renamer.errors + duplicates.found + unfolded + colour_fixes,
-        renamer.notes + scope_notes + colour_notes,
+        renamer.notes + scope_notes + colour_notes + run_notes,
     )
 
 
@@ -3024,9 +3124,10 @@ class Finder(cst.CSTVisitor):
         self.targets: list[str] = []
         rs = rules()
         self.names = {r.old for r in rs if r.kind == "name"} | set(DEGREES) | DROPPED
-        self.names |= set(SCOPE_FUNCS) | COLOUR_GONE
+        self.names |= set(SCOPE_FUNCS) | COLOUR_GONE | set(MODE_CALLS)
         self.props = {r.old for r in rs if r.kind == "property"}
         self.members = {(r.cls, r.old) for r in rs if r.kind == "member"}
+        self.members |= {(NAMES.get(c, c), o) for c, o in self.members}
         self.hinted = {r.old: r for r in rs if r.kind == "hinted"}
         self.classes: list[str] = []
         self.attrs: set[int] = set()
@@ -3373,6 +3474,7 @@ def doc_names() -> dict[str, str]:
     out.update({k: f"Color.{v}" for k, v in COLOR_SETTERS.items()})
     out.update({k: f"Style.{v}" for k, v in STYLE_FIELDS.items()})
     out.update({"Color.set_hsb": "Color.from_hsb", "Color.limit": ""})
+    out.update(MODE_ROWS)
     return out
 
 

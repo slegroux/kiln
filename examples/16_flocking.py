@@ -27,7 +27,7 @@ from _common import run_example
 from _kiln_touch import ASH, CLAY, caption, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, TextureFormat, agents
+from kiln import Blend, TextureFormat, agents
 
 W, H = 1280, 800
 N = 2000
@@ -134,20 +134,20 @@ class Flocking(kiln.App):
         pop = self.pop
         t = 0.2 + 0.6 * self.glow
         with self.trails:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, FADE)
             kiln.rect(0, 0, W, H)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.stroke(width=1.6)
             kiln.lines(pop.pos - pop.vel * STREAK, pop.pos, with_alpha(heat(t), 110))
         with kiln.style():
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.fill(255)
             kiln.tint(255)
             self.trails.draw(0, 0, W, H)
             # A faint halo, then the spark itself, a little hotter than its trail.
             kiln.circles(pop.pos, 4.5, with_alpha(heat(t), 10 + 26 * self.glow))
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.circles(pop.pos, 1.3, with_alpha(heat(t + 0.2), 255))
         if np.isfinite(pop.threat[0]):
             with kiln.style():

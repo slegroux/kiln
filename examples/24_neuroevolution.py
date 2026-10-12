@@ -35,7 +35,7 @@ from _common import run_example
 from _kiln_touch import ASH, CLAY, EMBER, caption, glaze, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, agents
+from kiln import Blend, agents
 
 W, H = 1280, 800
 ARENA = (960, 800)  # the arena; the graph is to its right
@@ -185,11 +185,11 @@ class Neuroevolution(kiln.App):
         world = self.world
         pop, f = world.pop, world.forager
         with kiln.style():
-            kiln.enable_alpha_blending()
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ALPHA)
+            kiln.blend(Blend.ADD)
             food = pop.pos[world.food]
             kiln.circles(food, np.full(len(food), 7.0), (*FOOD_COLOR, 40))
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.circles(food, np.full(len(food), 3.0), (*FOOD_COLOR, 230))
             # The best forager so far this generation, with its rays: green toward food,
             # red toward hunters, as long as they reach and as bright as what they see.
@@ -224,16 +224,16 @@ class Neuroevolution(kiln.App):
             # Hunters: red coals in a glow, dimmer while they rest after a catch.
             at = pop.pos[world.hunter]
             awake = pop.rest[world.hunter] <= 0
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             for grow, alpha in ((3.0, 18), (1.8, 40)):
                 kiln.circles(at, 8 * grow, with_alpha(heat(0.3 + 0.1 * awake), alpha))
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.circles(at, 8, with_alpha(heat(0.38), 255))
             kiln.circles(at, 3.6, with_alpha(heat(0.5 + 0.25 * awake), 255))
         self.draw_panel()
         if self.caption:
             with kiln.style():
-                kiln.enable_alpha_blending()
+                kiln.blend(Blend.ALPHA)
                 kiln.fill(*CLAY, 200)
                 kiln.rect(0, H - 76, ARENA[0], 76)
             caption(
@@ -248,7 +248,7 @@ class Neuroevolution(kiln.App):
         world = self.world
         x, w = ARENA[0] + 24, W - ARENA[0] - 48
         with kiln.style():
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(*PANEL)
             kiln.rect(ARENA[0], 0, W - ARENA[0], H)
             kiln.fill(*ASH, 40)

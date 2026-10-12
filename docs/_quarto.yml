@@ -166,10 +166,7 @@ quartodoc:
             - fill
             - stroke
             - tint
-            - enable_blend_mode
-            - disable_blend_mode
-            - enable_alpha_blending
-            - disable_alpha_blending
+            - blend
             - clear
             - clear_alpha
             - circle
@@ -184,7 +181,6 @@ quartodoc:
             - rects
             - lines
             - rect_mode
-            - get_rect_mode
             - curve_resolution
     - title: Text
       desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
@@ -250,7 +246,7 @@ quartodoc:
             name: Style types
             desc: The types a style is made of.
           contents:
-            - BlendMode
+            - Blend
             - RectMode
             - Style
     - title: Agents
@@ -474,7 +470,7 @@ quartodoc:
             - bezier
             - curve
             - winding
-            - PolyWindingMode
+            - Winding
     - title: Images and textures
       desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
       contents:

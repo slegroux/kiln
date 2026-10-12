@@ -4,7 +4,7 @@ Named after openFrameworks' ofBeginShape family. A shape is collected in
 local coordinates and tessellated on the CPU at the end of the ``with
 shape()`` block, with the transform current at that moment, into the
 renderer's mesh batch. Fills are triangulated under the current
-``PolyWindingMode``; outlines are mitred strokes ``stroke(width=)`` points
+``Winding``; outlines are mitred strokes ``stroke(width=)`` points
 wide whatever the scale, drawn over the fill when a stroke colour is set.
 Both get a one-pixel anti-aliased fringe, so their edges match the SDF
 shapes.
@@ -16,7 +16,7 @@ import numpy as np
 
 from kiln import _state
 from kiln.graphics import tessellate
-from kiln.graphics._style import PolyWindingMode
+from kiln.graphics._style import Winding, WindingName
 from kiln.graphics.renderer import MESH
 
 
@@ -106,7 +106,7 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
                 world.append([wx, wy])
         if fill_rgba is not None:
             blocks.append(tessellate.fill_points(world, s.winding, fringe, fill_rgba))
-        if stroked and s.winding == PolyWindingMode.ODD:
+        if stroked and s.winding == Winding.ODD:
             blocks.append(
                 tessellate.stroke_points(world, closed, s.stroke_width, fringe, line_rgba)
             )
@@ -128,7 +128,7 @@ def _draw(contours: list[tuple[list[float], bool]]) -> None:
             blocks.append(tessellate.fill(parts, s.winding, fringe, fill_rgba))
         if stroked:
             paths = list(zip(parts, [c for _, c in contours], strict=True))
-            if s.winding != PolyWindingMode.ODD:
+            if s.winding != Winding.ODD:
                 paths = tessellate.outline(paths, s.winding)
             if paths:
                 blocks.append(tessellate.stroke(paths, s.stroke_width, fringe, line_rgba))
@@ -189,7 +189,7 @@ def shape(close: bool = False) -> _ShapeScope:
     is outlined ``stroke(width=)`` points wide with mitred corners, on top of
     its fill; ``close`` joins the last contour's end back to its start (the
     outline is open unless ``close``). With the default
-    ``PolyWindingMode.ODD`` each contour is outlined as drawn. With another
+    ``Winding.ODD`` each contour is outlined as drawn. With another
     rule the outline follows the boundary of what that rule fills, as oF's
     ofPath does: ``NONZERO`` outlines the union of overlapping contours and
     ``ABS_GEQ_TWO`` their intersection, with no interior edges. The transform
@@ -216,7 +216,7 @@ def next_contour(close: bool = False) -> None:
     """Ends the current contour and starts a new one in the same shape. Equivalent to ofNextContour.
 
     Contours are filled together, so a contour inside another one makes a
-    hole (under the default ``PolyWindingMode.ODD``).
+    hole (under the default ``Winding.ODD``).
 
     Args:
         close: Close the outline of the contour being ended.
@@ -349,11 +349,11 @@ def curve(
     _draw([(points, False)])
 
 
-def winding(mode: PolyWindingMode) -> None:
+def winding(mode: Winding | WindingName) -> None:
     """Sets the winding rule that decides what a custom shape fills. Equivalent to ofSetPolyMode.
 
     Matters where contours overlap, touch or cross themselves. The default,
-    ``PolyWindingMode.ODD``, makes a contour inside another one a hole and
+    ``Winding.ODD``, makes a contour inside another one a hole and
     leaves the centre of a self-crossing star empty; ``NONZERO`` fills them.
 
     ``POSITIVE`` and ``NEGATIVE`` depend on which direction counts as
@@ -369,9 +369,12 @@ def winding(mode: PolyWindingMode) -> None:
     60-100 ms to fill (see ``shape``).
 
     Args:
-        mode: A ``PolyWindingMode`` member.
+        mode: A ``Winding`` member or its name (``"nonzero"``).
+
+    Raises:
+        ValueError: An unknown rule name; the message lists the valid ones.
     """
-    _state.renderer.style.winding = PolyWindingMode(mode)
+    _state.renderer.style.winding = Winding(mode)
 
 
 __all__ = [

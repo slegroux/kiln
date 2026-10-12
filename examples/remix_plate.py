@@ -27,7 +27,7 @@ from _common import run_example
 from _kiln_touch import CLAY, caption, glaze, heat, with_alpha
 
 import kiln
-from kiln import BlendMode
+from kiln import Blend
 
 W, H = 1280, 800
 R = 372  # the plate's radius, in points
@@ -251,7 +251,7 @@ class Remix(kiln.App):
         self.pause_brush = 1.8  # let it cool before the brush starts
         a = np.linspace(0, 2 * math.pi / TURNS, 24)
         with self.paint:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             for rho in RINGS:
                 wobble = 1 + 0.003 * np.sin(a * 37 + rho * 50)
                 pts = rho * R * np.column_stack([np.cos(a), np.sin(a)]) * wobble[:, None]
@@ -297,7 +297,7 @@ class Remix(kiln.App):
             self.pause_brush -= dt
             return
         with self.paint:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             for _ in range(SUBSTEPS):
                 if self.brush.move(dt / SUBSTEPS):
                     b = self.brush
@@ -314,16 +314,16 @@ class Remix(kiln.App):
 
     def draw(self):
         kiln.background(*CLAY)
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         kiln.fill(255)
         kiln.tint(255)
         self.body.draw(0, 0, W, H)
         self.paint.draw(CX - R, CY - R, SIDE, SIDE)
-        kiln.enable_blend_mode(BlendMode.MULTIPLY)
+        kiln.blend(Blend.MULTIPLY)
         self.shade.draw(0, 0, W, H)
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         self.craze.draw(CX - R, CY - R, SIDE, SIDE)
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         self.shine.draw(0, 0, W, H)
         if self.warmth > 0.01:  # fresh from the kiln: the plate glows as it cools
             w = self.warmth
@@ -337,11 +337,11 @@ class Remix(kiln.App):
             glow = heat(0.2 + 0.7 * w)
             a = float(np.clip((w - 0.08) * 2.2, 0, 1))
             centre = np.array([[CX, CY]])
-            kiln.enable_blend_mode(BlendMode.MULTIPLY)
+            kiln.blend(Blend.MULTIPLY)
             kiln.circles(centre, R, with_alpha(glow / glow.max() * 255, 255 * a))
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.circles(centre, R, with_alpha(glow, 120 * a))
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         if self.caption:
             caption(
                 "Blue and White",
@@ -366,7 +366,7 @@ class Remix(kiln.App):
                 p *= R * 0.97 / rho
         speed = np.hypot(*(b - a))
         with self.paint:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             self.stroke(a, b, float(np.clip(1 - speed / 12, 0, 1)), "cobalt", 7)
 
 

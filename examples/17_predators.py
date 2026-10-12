@@ -32,7 +32,7 @@ from _common import run_example
 from _kiln_touch import ASH, CLAY, EMBER, caption, glaze, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, TextureFormat, agents
+from kiln import Blend, TextureFormat, agents
 
 W, H = 1280, 800
 PREY, PREDATOR = 0, 1  # indices into the population's kinds
@@ -268,10 +268,10 @@ class Predators(kiln.App):
         fish = glaze("turquoise", t)
         glow = np.where(ember & (pop.full > 0), 0.3, 0.9)  # a full ember burns lower
         with self.trails:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, FADE)
             kiln.rect(0, 0, W, H)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.stroke(width=1.4)
             kiln.lines(
                 pop.pos[prey] - pop.vel[prey] * 0.07, pop.pos[prey], with_alpha(fish[prey], 95)
@@ -283,7 +283,7 @@ class Predators(kiln.App):
                 with_alpha(heat(0.3 * glow[ember]), 150),
             )
         with kiln.style():
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             kiln.fill(255)
             kiln.tint(255)
             self.trails.draw(0, 0, W, H)
@@ -295,13 +295,13 @@ class Predators(kiln.App):
             # Minnows: a faint halo, then the glint, bigger while newborn.
             newborn = np.exp(-pop.age[prey] * 2.5)
             kiln.circles(pop.pos[prey], 4.5, with_alpha(fish[prey], 9))
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.circles(pop.pos[prey], 1.3 + 2.2 * newborn, with_alpha(fish[prey], 255))
             # Embers: a corona of three halos around a bright core.
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             for radius, alpha in ((30, 12), (17, 26), (8, 70)):
                 kiln.circles(pop.pos[ember], radius, with_alpha(heat(0.5 * glow[ember]), alpha))
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             kiln.circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
             self.draw_bursts()
             self.draw_goal()
@@ -317,7 +317,7 @@ class Predators(kiln.App):
     def draw_bursts(self):
         """A ring of heat opens where a minnow was eaten, and fades."""
         self.bursts = [b for b in self.bursts if self.time - b[2] < 0.7]
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.fill(None)
         kiln.stroke(width=1.5)
         for x, y, born in self.bursts:
@@ -335,7 +335,7 @@ class Predators(kiln.App):
             return
         i = fresh[np.argmin(age[fresh])]
         life = 1 - age[i] / GOAL_TTL
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         kiln.fill(None)
         kiln.stroke(width=1.5)
         kiln.stroke(*ASH, 150 * life)

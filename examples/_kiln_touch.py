@@ -82,7 +82,7 @@ def fade(width: float, height: float, amount: float, ground=CLAY) -> None:
     Fbo) to leave an afterglow instead of clearing.
     """
     with kiln.style():
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.stroke(None)
         kiln.fill(*ground, amount)
         kiln.rect(0, 0, width, height)
@@ -92,7 +92,7 @@ def caption(title: str, line: str, credit: str, x: float = 24, y: float | None =
     """Draws the small caption every remix carries: title, one line, then its credit."""
     y = kiln.window.height - 52 if y is None else y
     with kiln.style():
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.fill(*ASH, 230)
         kiln.text(title.upper(), x, y, scale=2)
         kiln.fill(*ASH, 170)

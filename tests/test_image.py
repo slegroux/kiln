@@ -196,7 +196,7 @@ def test_disabled_blending_writes_whole_pixels_on_rotated_edges():
         app.white.upload(solid((255, 255, 255, 255), (2, 2)))
 
     def turned(app, draw_shape):
-        kiln.disable_blend_mode()
+        kiln.blend(kiln.Blend.REPLACE)
         kiln.translate(32, 32)
         kiln.rotate(math.radians(20))
         draw_shape(app)
@@ -402,7 +402,7 @@ def test_blend_mode_disabled_writes_the_tinted_texel_as_is(tmp_path):
 
     def draw(app):
         kiln.background(0, 0, 255)
-        kiln.disable_blend_mode()
+        kiln.blend(kiln.Blend.REPLACE)
         app.image.draw(0, 0)
 
     pixels, _ = render(draw, setup)
@@ -417,7 +417,7 @@ def test_add_blending_adds_the_image(tmp_path):
 
     def draw(app):
         kiln.background(50, 0, 0)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         app.image.draw(0, 0)
 
     pixels, _ = render(draw, setup)
@@ -502,10 +502,10 @@ def test_loading_new_pixels_mid_frame_keeps_the_earlier_draws():
     assert tuple(pixels[1, 9, :3]) == (0, 255, 0)
 
 
-def test_texture_format_values_are_the_gl_internal_formats():
-    assert kiln.TextureFormat.RGBA8 == 0x8058
-    assert kiln.TextureFormat.RGBA16F == 0x881A
-    assert kiln.TextureFormat.RGBA32F == 0x8814
+def test_texture_format_values_are_their_lower_case_names():
+    assert kiln.TextureFormat.RGBA8 == "rgba8"
+    assert kiln.TextureFormat.RGBA16F == "rgba16f"
+    assert kiln.TextureFormat.RGBA32F == "rgba32f"
 
 
 @pytest.mark.parametrize("fmt", [kiln.TextureFormat.RGBA16F, kiln.TextureFormat.RGBA32F])
@@ -579,7 +579,7 @@ def test_a_thousand_draws_of_one_texture_make_one_draw_call(tmp_path):
 
     pixels, app = render(draw, setup, frames=2)
     assert app.renderer.draw_calls == 1
-    assert app.segments == [(TEX, kiln.BlendMode.ALPHA, 0)]
+    assert app.segments == [(TEX, kiln.Blend.ALPHA, 0)]
     assert np.array_equal(pixels[48:52, 39:43], CHECKER)  # the last draw, i = 999
 
 
@@ -643,15 +643,15 @@ def test_images_circles_and_meshes_keep_their_draw_order():
 def test_blend_changes_split_texture_segments_and_toggling_back_merges():
     def draw(app):
         app.red.draw(0, 0)
-        kiln.disable_blend_mode()
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.REPLACE)
+        kiln.blend(kiln.Blend.ALPHA)
         app.red.draw(4, 0)  # same key as before: same segment
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         app.red.draw(8, 0)
         app.keys = [(s[0], s[1], s[2]) for s in _state.renderer.segments]
 
     _, app = render(draw, two_textures)
-    assert app.keys == [(TEX, kiln.BlendMode.ALPHA, 0), (TEX, kiln.BlendMode.ADD, 2)]
+    assert app.keys == [(TEX, kiln.Blend.ALPHA, 0), (TEX, kiln.Blend.ADD, 2)]
     assert app.renderer.draw_calls == 2
 
 

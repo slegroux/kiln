@@ -201,7 +201,7 @@ def test_a_thousand_glyphs_of_one_font_make_one_draw_call(font):
 
     pixels, app = render(draw, size=(280, 120))
     assert app.records == 1000
-    assert app.segments == [(TEX, kiln.BlendMode.ALPHA, 0)]
+    assert app.segments == [(TEX, kiln.Blend.ALPHA, 0)]
     assert app.renderer.draw_calls == 1
     assert pixels[..., 0].max() == 255
 
@@ -222,7 +222,7 @@ def test_four_fonts_interleaved_are_one_segment_and_one_draw_call(ratio):
         app.pages = {id(font._atlases[ratio].page) for font in fonts}
 
     _, app = render(draw, size=(256, 100), pixel_ratio=ratio)
-    assert app.segments == [(TEX, kiln.BlendMode.ALPHA, 0)]
+    assert app.segments == [(TEX, kiln.Blend.ALPHA, 0)]
     assert app.renderer.draw_calls == 1
     assert len(app.pages) == 1
 

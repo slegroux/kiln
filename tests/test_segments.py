@@ -8,7 +8,7 @@ import pytest
 
 import kiln
 from kiln import _state
-from kiln.graphics._style import BlendMode, Style
+from kiln.graphics._style import Blend, Style
 from kiln.graphics.renderer import RECORDS_PER_ROW, SDF
 from kiln.testing import render_frames
 
@@ -44,26 +44,26 @@ def segment_list():
 def test_toggling_blend_mode_without_drawing_adds_no_segment():
     def draw():
         kiln.circle(20, 20, 5)
-        kiln.disable_blend_mode()
-        kiln.enable_blend_mode(BlendMode.ALPHA)
+        kiln.blend(Blend.REPLACE)
+        kiln.blend(Blend.ALPHA)
         kiln.circle(40, 20, 5)
         seen.append(segment_list())
 
     seen = []
     render(draw)
-    assert seen == [[(SDF, BlendMode.ALPHA)]]
+    assert seen == [[(SDF, Blend.ALPHA)]]
 
 
 def test_setting_the_same_blend_mode_keeps_the_segment():
     def draw():
         kiln.circle(20, 20, 5)
-        kiln.enable_blend_mode(BlendMode.ALPHA)
+        kiln.blend(Blend.ALPHA)
         kiln.circle(40, 20, 5)
         seen.append(segment_list())
 
     seen = []
     render(draw)
-    assert seen == [[(SDF, BlendMode.ALPHA)]]
+    assert seen == [[(SDF, Blend.ALPHA)]]
 
 
 def test_restore_style_starts_a_segment_when_the_blend_mode_changes():
@@ -72,7 +72,7 @@ def test_restore_style_starts_a_segment_when_the_blend_mode_changes():
         saved = renderer.style
         renderer.style = Style(fill=saved.fill, blend=saved.blend)
         kiln.fill(*RED)
-        kiln.disable_blend_mode()
+        kiln.blend(Blend.REPLACE)
         kiln.circle(64, 64, 20)
         renderer.restore_style(saved)
         kiln.circle(64, 64, 10)  # white, alpha-blended, on top
@@ -80,7 +80,7 @@ def test_restore_style_starts_a_segment_when_the_blend_mode_changes():
 
     seen = []
     pixels = render(draw)
-    assert seen == [[(SDF, BlendMode.DISABLED), (SDF, BlendMode.ALPHA)]]
+    assert seen == [[(SDF, Blend.REPLACE), (SDF, Blend.ALPHA)]]
     assert rgb(pixels, 64, 64) == (255, 255, 255)
     assert rgb(pixels, 64 + 15, 64) == RED
 
@@ -129,7 +129,7 @@ def test_many_segments_flush_within_budget():
             kiln.background(0)
             kiln.fill(255, 100, 50, 180)
             for i in range(500):
-                kiln.enable_blend_mode(BlendMode.DISABLED if i % 2 else BlendMode.ALPHA)
+                kiln.blend(Blend.REPLACE if i % 2 else Blend.ALPHA)
                 for j in range(4):
                     kiln.circle((i * 7 + j * 3) % 256, (i * 3) % 256, 4)
             assert len(_state.renderer.segments) == 500
@@ -147,7 +147,7 @@ def _row_boundary_sketch(n, every):
         kiln.fill(255, 255, 255)
         for i in range(n):
             if every and i % every == 0:
-                kiln.enable_blend_mode(BlendMode.ADD if (i // every) % 2 else BlendMode.ALPHA)
+                kiln.blend(Blend.ADD if (i // every) % 2 else Blend.ALPHA)
             kiln.circle(i % 128 + 0.5, i // 128 + 0.5, 0.5)
 
     return fn

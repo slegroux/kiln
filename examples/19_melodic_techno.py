@@ -430,7 +430,7 @@ class MelodicTechno(kiln.App):
         width, height = kiln.window.size
         if kiln.clock.frame == 0:
             kiln.background(*BACKGROUND)
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.fill(*BACKGROUND, 70)  # a translucent wipe: what moves leaves a trail
         kiln.rect(0, 0, width, height)
 
@@ -461,7 +461,7 @@ class MelodicTechno(kiln.App):
     def draw_core(self, cx, cy, radius, pulse, section):
         """The kick: a glowing core that thumps on every kick and fades through the beat."""
         r, g, b = SECTION_COLORS[section]
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         # A soft glow: many faint discs added up, brightest in the middle.
         reach = radius * (0.75 + 0.5 * pulse)
         for i in range(14):
@@ -470,7 +470,7 @@ class MelodicTechno(kiln.App):
             kiln.circle(cx, cy, reach * t)
         kiln.fill(255, 225, 190, int(90 + 165 * pulse))
         kiln.circle(cx, cy, radius * 0.18 * (1.0 + 0.8 * pulse))
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
     def draw_rays(self, cx, cy, inner, reach, pulse):
         """The spectrum as rays around the core, lows at the top, mirrored left and right."""
@@ -486,10 +486,10 @@ class MelodicTechno(kiln.App):
             end = np.column_stack([cx + dx * lengths, cy + dy * lengths])
             segments.append((start, end, np.column_stack([self.colors, alpha])))
         kiln.stroke(width=3)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         for start, end, colors in segments:
             kiln.lines(start, end, colors)
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
     def draw_arp(self, cx, cy, radius, step):
         """The bar's 16 arpeggio steps round a ring; pitch is height, the heard step lit."""

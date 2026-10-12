@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from numpy.typing import ArrayLike
 
-from kiln.agents._modes import Mode
+from kiln._modes import Mode
 
 if TYPE_CHECKING:
     from kiln.agents.population import Population

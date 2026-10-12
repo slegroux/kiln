@@ -126,8 +126,8 @@ def test_the_default_style_is_white_fill_no_stroke_width_1_white_tint():
     s = _style.Style()
     assert s.fill == (255, 255, 255, 255) and s.stroke is None
     assert s.stroke_width == 1.0 and s.tint == (255, 255, 255, 255)
-    assert s.blend == kiln.BlendMode.ALPHA and s.rect_mode == kiln.RectMode.CORNER
-    assert s.winding == kiln.PolyWindingMode.ODD and s.curve_resolution == 20
+    assert s.blend == kiln.Blend.ALPHA and s.rect_mode == kiln.RectMode.CORNER
+    assert s.winding == kiln.Winding.ODD and s.curve_resolution == 20
     assert s._fill_rgba == (1.0, 1.0, 1.0, 1.0) and s._stroke_rgba is None
     assert s._tint_rgba == (1.0, 1.0, 1.0, 1.0)
 
@@ -193,13 +193,15 @@ def test_stroke_with_no_arguments_raises(renderer):
 
 
 def test_style_takes_the_new_field_names(renderer):
-    kiln.style(fill="#102030", stroke=(1, 2, 3), stroke_width=4, tint=9, blend=2, winding=1)
+    kiln.style(
+        fill="#102030", stroke=(1, 2, 3), stroke_width=4, tint=9, blend="add", winding="nonzero"
+    )
     s = renderer.style
     assert s.fill == (16, 32, 48, 255)
     assert s._fill_rgba == pytest.approx((16 / 255, 32 / 255, 48 / 255, 1))
     assert s.stroke == (1, 2, 3, 255) and s.stroke_width == 4.0
-    assert s.tint == (9, 9, 9, 255) and s.blend == kiln.BlendMode.ADD
-    assert s.winding == kiln.PolyWindingMode.NONZERO
+    assert s.tint == (9, 9, 9, 255) and s.blend == kiln.Blend.ADD
+    assert s.winding == kiln.Winding.NONZERO
     for old in ("color", "line_width", "stroke_color", "blend_mode", "poly_mode"):
         with pytest.raises(TypeError, match="unknown setting"):
             kiln.style(**{old: 1})
@@ -224,7 +226,7 @@ def test_the_fast_path_validates_only_the_passed_settings(renderer):
     kiln.style(stroke_width=2)
     assert renderer.style.curve_resolution == 0 and renderer.style.stroke_width == 2.0
     # ...but a Style passed in is checked in full.
-    s = kiln.Style(fill=(1, 2, 3), curve_resolution=0, blend=1)
+    s = kiln.Style(fill=(1, 2, 3), curve_resolution=0, blend="alpha")
     kiln.style(s)
     assert renderer.style.curve_resolution == 1 and renderer.style._fill_rgba is not None
 
@@ -232,7 +234,7 @@ def test_the_fast_path_validates_only_the_passed_settings(renderer):
 def test_a_bad_setting_leaves_the_style_alone(renderer):
     before = renderer.style
     with pytest.raises(ValueError):
-        kiln.style(fill="red", blend=99)
+        kiln.style(fill="red", blend="bogus")
     assert renderer.style is before and before.fill == (255, 255, 255, 255)
 
 
