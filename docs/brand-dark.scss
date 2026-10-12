@@ -13,3 +13,6 @@ $link-color: #FF6B52;
 }
 .navbar a.nav-link[href^="https://slegroux.github.io/sisyphe"]::before { background-image: url("assets/brand/sisyphe-mark-navbar.svg"); }
 .sisyphe-credit::before { background-image: url("assets/brand/sisyphe-mark-dark.svg"); }
+
+/* Showcase renders keep the same rounded corners as on the light theme. */
+img[src*="media/showcase"] { border-radius: 8px; }
