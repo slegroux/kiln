@@ -1147,7 +1147,10 @@ class Showcase(kiln.App):
         return LOW_NOTE + int(kiln.clamp(x / (W - 2 * GAP), 0, 0.9999) * NOTES)
 
     def play_note(self, note):
-        """Plays ``note`` on a Synth and a Pluck an octave up. The first call starts the sound."""
+        """Plays ``note`` on a Synth (held until the button is released) and a Pluck an octave up.
+
+        The first call starts the sound.
+        """
         if self.sound_missing:
             return
         if self.synth is None:
@@ -1160,6 +1163,7 @@ class Showcase(kiln.App):
             self.synth.volume = 0.8
         self.sound_on = True
         self.note = note
+        self.synth.note_off()  # one held note at a time
         self.synth.note_on(kiln.sound.note_to_freq(note))
         self.pluck.note_on(kiln.sound.note_to_freq(note + 12))
 
@@ -1263,6 +1267,8 @@ class Showcase(kiln.App):
         del self.trail[:-160]
 
     def mouse_released(self, x, y, button):
+        if self.synth is not None:
+            self.synth.note_off()
         self.ripples.append([*self.to_canvas(x, y), 0.4, TEAL])
 
     def mouse_scrolled(self, x, y, scroll_x, scroll_y):

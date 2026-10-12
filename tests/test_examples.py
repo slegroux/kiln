@@ -473,6 +473,9 @@ def test_showcase_sound_panel_plays_on_click():
     assert max(heard[:3]) == 0.0 and max(heard[3:]) > 0.01  # silent until the click
     assert app.note == 48 + 12  # halfway across: C4
     assert app.sound_on
+    # Released with the mouse: three seconds on, the sound has died away.
+    render_frames(app, frames=180, size=(module.W, module.H), on_frame=on_frame)
+    assert max(heard[-10:]) < 1e-3
 
 
 def test_showcase_gpu_keys():
