@@ -664,8 +664,27 @@ def test_showcase_names_every_public_api():
     sound -= {"Synth", "Pluck", "Kick", "Snare", "HiHat", "Sequencer", "Reverb", "master"}
     sound -= {"get_spectrum", "get_level"}
     names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES]
-    names += agents.__all__  # the agents panel: a flock, a predator and their tree
-    missing = [name for name in names if name != "run" and name not in used | sound]
+    names += agents.__all__  # the agents panel: a flock grazing moss, a predator and their tree
+    # The agents names the panel has no place for, each with where it is shown instead.
+    neuroevolution = "evolution and brains: examples/24_neuroevolution.py"
+    elsewhere = {
+        "Genome": "genes and traits: examples/23_ecosystem.py and 24_neuroevolution.py",
+        "Crossover": neuroevolution,
+        "Selection": neuroevolution,
+        "next_generation": neuroevolution,
+        "Brains": neuroevolution,
+        "Activation": neuroevolution,
+        "drive": neuroevolution,
+        "rays": neuroevolution,
+        "ray_directions": neuroevolution,
+        "flee": "the panel's prey evade, flee's predictive form: examples/16, 17 and 23",
+        "contain": "walls; the panel's world wraps: examples/23_ecosystem.py",
+        "avoid": "obstacles; the panel has none: the agents reference page",
+        "follow": "flow fields; the panel has none: the agents reference page",
+        "FlowField": "flow fields; the panel has none: the fields reference page",
+        "follow_path": "paths; the panel has none: the agents reference page",
+    }
+    missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
 
 
@@ -842,10 +861,16 @@ def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock
 
     with mock.patch.object(agents.Tree, "draw", draw_tree):
         render_frames(app, frames=10, size=(module.W, module.H), events=events, on_frame=seen)
-    assert len(app.flock) == 200
     assert {module.FLOCK, module.BOLT, module.CHASE} <= modes  # the tree sends them all ways
     failure, success, running = app.brain.counts[0]
-    assert running == 200  # every agent reached the root, and is doing something
+    assert failure == success == 0 < running  # every agent reached the root, and is doing something
     assert np.abs(frames[4] - frames[2]).max() > 50  # the flock moves
     assert app.hover == module.slot("p_agents")
     assert trees == [8, 9]  # the tree is drawn while the panel is hovered, only
+    # Life: ten seconds on, prey have died and been born, and about 200 live.
+    for _ in range(600):
+        app.step_agents(1 / 60)
+    pop = app.flock
+    assert 150 < len(pop) <= module.ROOM and (pop.kind != module.PREY).sum() == 1
+    assert pop.id.max() >= module.ROOM  # prey were born (ids are never reused), so some died
+    assert (app.moss.values < app.moss.cap - 0.1).any()  # the flock grazed the moss down

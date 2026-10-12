@@ -8,8 +8,9 @@ room for it. Panels 12 to 15 are the GPU objects: images and textures, an Fbo,
 a Shader material, and a Mesh against a Vbo. Then come TrueType text and a
 kiln.Gui of its own, pinned inside its panel; instancing (thousands of arrows in
 one draw); GPGPU particles stepped in float Fbos; and kiln.agents, a flock and
-its predator deciding with one behaviour tree. The wide panel along the bottom is
-sound: silent until you click it (it needs the sound extra, kiln-gl[sound]). The
+its predator deciding with one behaviour tree, the flock grazing a moss Field,
+breeding and dying. The wide panel along the bottom is sound: silent until you
+click it (it needs the sound extra, kiln-gl[sound]). The
 Rose Gui is pinned: it snaps back if its header is dragged, and Tab never hides it
 (a Tab mid-drag ends the drag). In a window too small for it to fit beside the rose
 it starts folded, and its chevron unfolds it.
@@ -291,13 +292,23 @@ void main() {
 
 
 # Agents: a flock and its predator in one kiln.agents Population, and one behaviour tree
-# that decides for all of them each step.
+# that decides for all of them each step. The flock grazes a moss Field and lives off it:
+# it pays for living, has children with energy to spare and dies hungry or caught.
 WORLD = (298, 198)  # the agents' box in their panel, in points; it wraps round
 FLOCK_N = 199  # prey; one predator makes 200
+ROOM = FLOCK_N + 1  # the most the panel holds: children fill the places of the dead
 PREY = 0  # the index of "prey" in the population's kinds
 FLOCK, BOLT, CHASE, PROWL = range(4)  # what an agent is doing: the tree sets it
 SPEEDS = np.array([42.0, 80.0, 70.0, 34.0])  # top speed in each mode, points a second
 SIGHT, FEAR = 60.0, 38.0  # how far the agents see, and how close the predator scares
+MOSS_CELLS = (50, 33)  # the moss Field's grid over WORLD: about 6 points a cell
+REGROW = 0.12  # how fast the moss grows back, per second
+BITE = 0.6  # moss a prey eats a second, from the cell under it (a full cell holds 1)
+LIVE = 0.25  # energy a prey burns a second
+BREED = 1.2  # energy a prey needs to have a child, which takes half
+REMAINS = 0.3  # moss a prey that starves leaves
+CATCH = 4.0  # how close the predator comes to catch the prey it hunts
+MOSS = (78, 128, 80, 96)  # faint: the flock reads over it
 
 
 @agents.condition
@@ -324,7 +335,9 @@ def set_mode(mode):
 
 BRAIN = agents.Selector(
     agents.Sequence(predator_near, set_mode(BOLT), name="scared: bolt"),
-    agents.Sequence(agents.is_kind("prey", name="is prey"), set_mode(FLOCK), name="prey: flock"),
+    agents.Sequence(
+        agents.is_kind("prey", name="is prey"), set_mode(FLOCK), name="prey: flock, graze"
+    ),
     agents.Sequence(prey_in_sight, set_mode(CHASE), name="sees prey: hunt"),
     set_mode(PROWL),
     name="flock and predator",
@@ -472,7 +485,7 @@ class Showcase(kiln.App):
         self.pin_tuner()  # sets self.rose (its centre and radius in the panel) and self.readout
 
     def setup_agents(self):
-        """The agents panel's flock and predator, and the tree that decides for them."""
+        """The agents panel's flock and predator, their moss, and the tree that decides."""
         self.agent_rng = np.random.default_rng(11)
         n = FLOCK_N + 1
         heading = self.agent_rng.uniform(0, math.tau, n)
@@ -483,33 +496,60 @@ class Showcase(kiln.App):
             pos=self.agent_rng.uniform((0, 0), WORLD, (n, 2)),
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * SPEEDS[FLOCK],
             mode=np.zeros(n, np.int8),
+            energy=self.agent_rng.uniform(0.4, 1.0, n),
         )
         self.brain = agents.Tree(self.flock, BRAIN)
+        # Moss grows back toward a patchy cap, thick in some places and thin in others.
+        cx, cy = np.meshgrid(*(np.arange(c) * 0.12 for c in MOSS_CELLS), indexing="ij")
+        patches = np.clip(1.6 * kiln.noise(cx, cy) - 0.35, 0.05, 1.0)
+        self.moss = agents.Field(
+            MOSS_CELLS, WORLD, regrow=REGROW, cap=patches, edge=agents.FieldEdge.WRAP
+        )  # the moss wraps round, as the world does
+        self.moss.values[:] = patches
         for _ in range(240):  # let the flock form before the first frame
             self.step_agents(1 / 60)
 
     def step_agents(self, dt):
-        """Sense, decide, steer, move: one step of the flock and its predator."""
-        pop, rng = self.flock, self.agent_rng
+        """Sense, decide, steer, move, eat, live: one step of the flock and its predator."""
+        pop, rng, moss = self.flock, self.agent_rng, self.moss
         pop.sense(SIGHT)  # once per step: the tree and the forces read it
         self.brain.tick()  # every agent picks its mode
         hunter = pop.senses.nearest_of("predator")[0]
         quarry = pop.senses.nearest_of("prey")[0]
+        # Flocking prey graze: a hungry one heads up the moss's slope, toward thicker moss.
+        hungry = np.clip(1 - pop.energy / BREED, 0, 1) * (pop.mode == FLOCK)
+        slope = np.zeros_like(pop.pos)
+        slope[hungry > 0] = moss.gradient(pop.pos[hungry > 0])
+        hungry *= np.abs(slope).max(axis=1) > 1e-4  # on even moss, just flock
         forces = np.select(
             [pop.mode[:, None] == mode for mode in (FLOCK, BOLT, CHASE)],
             [
                 2.5 * agents.separate(pop, 8)
                 + 1.2 * agents.align(pop, 30)
                 + 0.8 * agents.cohere(pop, 30)
-                + agents.wander(pop, 40, rng),
-                3.0 * agents.flee(pop, pop.pos[hunter], SPEEDS[BOLT]),
-                2.0 * agents.seek(pop, pop.pos[quarry], SPEEDS[CHASE]),
+                + agents.wander(pop, 40, rng)
+                + hungry[:, None] * agents.seek(pop, pop.pos + slope, SPEEDS[FLOCK]),
+                3.0 * agents.evade(pop, pop.pos[hunter], pop.vel[hunter], SPEEDS[BOLT]),
+                2.0 * agents.pursue(pop, pop.pos[quarry], pop.vel[quarry], SPEEDS[CHASE]),
             ],
             agents.wander(pop, 60, rng) + agents.arrive(pop, np.divide(WORLD, 2), 34, 80),
         )
         pop.vel += forces * dt
         pop.step(dt, SPEEDS[pop.mode])
         pop.pos %= WORLD
+        # Eat, pay for living, die hungry or caught, and fill the room the dead leave.
+        prey = pop.kind == PREY
+        pop.energy[prey] += moss.take(pop.pos[prey], BITE * dt)
+        moss.step(dt)
+        agents.metabolize(pop, dt, LIVE * prey)  # the predator lives on: it never tires
+        caught = np.zeros(len(pop), bool)
+        chaser = np.flatnonzero(~prey & (pop.mode == CHASE) & (quarry >= 0))
+        near = np.linalg.norm(pop.pos[quarry[chaser]] - pop.pos[chaser], axis=1) < CATCH
+        caught[quarry[chaser][near]] = True
+        dead = caught | (prey & (pop.energy <= 0))
+        agents.die(pop, dead, leave=moss, amount=np.where(caught, 0.0, REMAINS))
+        ready = np.flatnonzero((pop.kind == PREY) & (pop.energy > BREED))
+        agents.reproduce(pop, ready[: max(ROOM - len(pop), 0)], rng=rng, spread=2.0)
 
     def setup_gpu_objects(self):
         """Builds what panels 13-16 draw with: Image, Texture, Fbo, Shaders, Mesh and Vbos."""
@@ -1639,6 +1679,8 @@ class Showcase(kiln.App):
         prey = pop.kind == PREY
         kiln.push_matrix()
         kiln.translate(6, 32)
+        kiln.set_color(*MOSS)
+        self.moss.draw(0, 0, scale=1.0)  # one texture: thick moss green, grazed moss dark
         bolting = (pop.mode == BOLT)[:, None]
         colours = np.where(bolting, (*GOLD, 255), (*TEAL, 230))[prey]
         kiln.set_line_width(1.2)
