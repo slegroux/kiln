@@ -676,33 +676,24 @@ class GridParameter(_SequenceParameter):
             raise ValueError(f"Parameter {self._name!r}: no track {track!r}")
         return int(track)
 
-    def pattern(self, track: "str | int") -> str:
-        """A row as a string, one character a step: ``x`` hit, ``X`` accent, ``.`` rest.
+    @property
+    def patterns(self) -> "GridPatterns":
+        """The rows as strings, keyed by track name or index: ``grid.patterns["kick"]``.
 
-        Args:
-            track: The row's name or index.
-
-        Returns:
-            For example ``"x...X..x..x.X..."``.
+        A row reads as one character a step: ``x`` hit, ``X`` accent, ``.`` rest
+        (``"x...X..x..x.X..."``). Setting one, ``grid.patterns["kick"] = "x... x... |
+        X..x ...."``, ignores spaces and ``|``, so it reads like a bar.
 
         Raises:
-            ValueError: No such track.
+            ValueError: No such track, a character that is not ``x``, ``X`` or ``.``, or
+                the wrong number of steps.
         """
+        return GridPatterns(self)
+
+    def _pattern(self, track: "str | int") -> str:
         return "".join(_GLYPHS[cell] for cell in self._value[self._row(track)])
 
-    def set_pattern(self, track: "str | int", pattern: str) -> None:
-        """Sets a row from a string in the form ``pattern`` returns.
-
-        Spaces and ``|`` are ignored, so ``"x... x... | X..x ...."`` reads like a bar.
-
-        Args:
-            track: The row's name or index.
-            pattern: One of ``x``, ``X`` and ``.`` per step.
-
-        Raises:
-            ValueError: No such track, a character that is not ``x``, ``X`` or ``.``, or the
-                wrong number of steps.
-        """
+    def _set_pattern(self, track: "str | int", pattern: str) -> None:
         row = self._row(track)
         text = "".join(c for c in pattern if c not in " |")
         if len(text) != self._steps or any(c not in _GLYPHS for c in text):
@@ -711,3 +702,27 @@ class GridParameter(_SequenceParameter):
             )
         cells = tuple(_GLYPHS.index(c) for c in text)
         self.value = (*self._value[:row], cells, *self._value[row + 1 :])
+
+
+class GridPatterns:
+    """``GridParameter.patterns``: a grid's rows as strings, keyed by track name or index."""
+
+    __slots__ = ("_grid",)
+
+    def __init__(self, grid: GridParameter) -> None:
+        self._grid = grid
+
+    def __getitem__(self, track: "str | int") -> str:
+        return self._grid._pattern(track)
+
+    def __setitem__(self, track: "str | int", pattern: str) -> None:
+        self._grid._set_pattern(track, pattern)
+
+    def __iter__(self):
+        return iter(self._grid.tracks)
+
+    def __len__(self) -> int:
+        return len(self._grid.tracks)
+
+    def __repr__(self) -> str:
+        return f"<GridParameter.patterns {dict((t, self[t]) for t in self)}>"

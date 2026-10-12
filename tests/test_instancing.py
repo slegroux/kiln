@@ -185,9 +185,9 @@ def test_draw_instanced_aliases_ranges_and_explicit_counts():
 
     calls = [
         lambda v: v.draw(instances=100),
-        lambda v: v.draw_instanced(kiln.PrimitiveMode.TRIANGLES, 0, 6, 100),
+        lambda v: v.draw(kiln.PrimitiveMode.TRIANGLES, 0, 6, instances=100),
         lambda v: v.draw_elements(instances=100),
-        lambda v: v.draw_elements_instanced(kiln.PrimitiveMode.TRIANGLES, 6, 100),
+        lambda v: v.draw_elements(kiln.PrimitiveMode.TRIANGLES, 6, instances=100),
         lambda v: v.draw(first=0, count=3, instances=64 * 8),  # half of each square
     ]
     for call in calls:

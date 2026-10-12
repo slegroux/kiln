@@ -8,19 +8,7 @@ returned SUCCESS, RUNNING and FAILURE for at the last tick.
 
 from __future__ import annotations
 
-from kiln.graphics import (
-    Blend,
-    blend,
-    draw_rect_rounded,
-    fill,
-    lines,
-    rect,
-    stroke,
-    style,
-    text,
-    transform,
-    translate,
-)
+from kiln.graphics import Blend, blend, fill, lines, rect, stroke, style, text, transform, translate
 from kiln.gui import theme
 
 # Sizes in points.
@@ -106,12 +94,12 @@ def draw(tree, x: float, y: float) -> None:
         # Pass 1: every shape (one segment).
         for grow, drop, alpha in theme.SHADOW:
             fill(0, 0, 0, alpha)
-            draw_rect_rounded(-grow, -grow + drop, width + 2 * grow, height + 2 * grow, 10 + grow)
+            rect(-grow, -grow + drop, width + 2 * grow, height + 2 * grow, radius=10 + grow)
         fill(theme.PANEL_FILL)
-        draw_rect_rounded(0, 0, width, height, 10)
+        rect(0, 0, width, height, radius=10)
         fill(None)
         stroke(theme.HAIRLINE, width=1)
-        draw_rect_rounded(0.5, 0.5, width - 1, height - 1, 9.5)
+        rect(0.5, 0.5, width - 1, height - 1, radius=9.5)
         stroke(None)
         fill(theme.DIVIDER)
         rect(PAD, HEADER - 5, width - 2 * PAD, 1)

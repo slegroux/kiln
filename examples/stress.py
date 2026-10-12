@@ -7,7 +7,7 @@ Five layers, each aimed at a different cost in the pipeline:
               linked, thousands of segments in one lines call
 3. rain       thousands of bitmap glyphs, one draw_bitmap_string per column
 4. fractal    a Pythagoras tree: thousands of immediate-mode transform() /
-              rotate / scale / draw_rect_rounded calls from Python
+              rotate / scale / rect calls from Python
 5. rose       a self-crossing rose curve, re-tessellated every frame under a
               NONZERO winding rule, the costliest fill there is
 
@@ -263,7 +263,7 @@ class Supernova(kiln.App):
     def tree(self, size, depth, lean):
         self.squares += 1
         kiln.fill(TREE_COLORS[depth])
-        kiln.draw_rect_rounded(0, -size, size, size, size * 0.12)
+        kiln.rect(0, -size, size, size, radius=size * 0.12)
         if depth == 0:
             return
         a = math.radians(lean)
@@ -300,7 +300,7 @@ class Supernova(kiln.App):
         kiln.blend(Blend.ALPHA)
         kiln.stroke(None)
         kiln.fill(8, 8, 16, 215)
-        kiln.draw_rect_rounded(12, 12, 360, 262, 8)
+        kiln.rect(12, 12, 360, 262, radius=8)
         fps = kiln.clock.fps
         warn = (255, 110, 90) if fps < TARGET_FPS * 0.9 else (140, 255, 170)
         kiln.fill(*warn)

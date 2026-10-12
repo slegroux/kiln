@@ -92,7 +92,7 @@ def test_exact_strings_of_ambiguous_names_are_left_alone(codemod):
         __all__ = ["Rectangle", "draw_circle"]
         """,
     )
-    assert 'set_uniform("diffuse", 0.5)' in out.code
+    assert 'shader["diffuse"] = 0.5' in out.code  # the string stays (2b-6 made it a key)
     assert 'label = "Scroll"' in out.code
     assert '__all__ = ["Rect", "circle"]' in out.code
 
@@ -148,7 +148,7 @@ def test_hinted_receivers_match_whole_words(codemod):
     assert "upstream.setup()" in out.code
     assert "audio_stream.open()" in out.code
     assert "kiln.SoundStream().open(input_channels=1)" in out.code
-    assert 'mesh.set_attribute("age", a)' in out.code
+    assert 'mesh.attributes["age"] = a' in out.code  # a Mesh's: 2b-6's subscription
     assert 'self.vbo2.upload_attribute("age", a)' in out.code
     assert any(n.startswith("2: upstream.setup left as is") for n in out.notes)
 
@@ -252,7 +252,7 @@ def test_exclude_lists_are_keyed_by_class(codemod):
         "- name: Vbo",
         "exclude: [upload_attribute, vertex_count]",
         "- name: Mesh",
-        "exclude: [set_attribute, vertex_count]",
+        "exclude: [attributes, vertex_count]",  # 2b-6: Mesh.set_attribute is a view
         "- name: Other",
         "exclude: [get_num_vertices]",
     ]
@@ -1797,3 +1797,171 @@ def test_check_flags_the_old_int_modes(codemod, tmp_path, capsys):
     for line in range(4, 11):
         assert f"a.py:{line}: " in printed, line
     assert "a.py:11:" not in printed
+
+
+# --- slice 2b-6: call shapes -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("kiln.draw_ellipse(55, 20, 36, 21)", "kiln.ellipse(55, 20, 18, 10.5)"),
+        ("kiln.draw_ellipse(x, y, 2 * rx, ry * 2)", "kiln.ellipse(x, y, rx, ry)"),
+        ("kiln.draw_ellipse(x, y, 0.3 * w, h / 4)", "kiln.ellipse(x, y, 0.15 * w, h / 8)"),
+        ("kiln.draw_ellipse(x, y, w, h + 1)", "kiln.ellipse(x, y, w / 2, (h + 1) / 2)"),
+        ("kiln.draw_ellipse(x, y, -4, f(w))", "kiln.ellipse(x, y, -2, f(w) / 2)"),
+        ("kiln.draw_ellipses(xy, [[10, 5]])", "kiln.ellipses(xy, [[5, 2.5]])"),
+        ("kiln.draw_ellipses(xy, size=sizes)", "kiln.ellipses(xy, radii=sizes / 2)"),
+        ("kiln.draw_ellipses(xy, None)", "kiln.ellipses(xy, None)"),
+        ("kiln.draw_rect_rounded(1, 2, 3, 4, r)", "kiln.rect(1, 2, 3, 4, radius=r)"),
+        (
+            "kiln.draw_rect_rounded_corners(1, 2, 3, 4, a, b, c, d)",
+            "kiln.rect(1, 2, 3, 4, radius=(a, b, c, d))",
+        ),
+        ("kiln.random_uniform()", "kiln.random()"),
+        ("kiln.random_uniform(2)", "kiln.random(2, 1.0)"),
+        ("kiln.random_uniform(high=2, low=1)", "kiln.random(1, 2)"),
+    ],
+)
+def test_kiln_functions_take_their_new_call_shapes(codemod, old, new):
+    out = run(codemod, f"import kiln\n\nv = {old}\n")
+    assert out.code == f"import kiln\n\nv = {new}\n"
+    assert out.errors == []
+
+
+def test_angle_functions_become_math_and_bare_imports_follow(codemod):
+    out = run(
+        codemod,
+        """
+        import kiln
+        from kiln import deg_to_rad, draw_ellipse, draw_rect_rounded, rect
+
+        a = deg_to_rad(90) + kiln.rad_to_deg(1)
+        draw_ellipse(0, 0, 10, 20)
+        draw_rect_rounded(0, 0, 10, 20, 3)
+        other.draw_ellipse(0, 0, 10, 20)
+        """,
+    )
+    assert "from kiln import ellipse, rect\n" in out.code
+    assert "import math\n" in out.code
+    assert "a = math.radians(90) + math.degrees(1)" in out.code
+    assert "ellipse(0, 0, 5, 10)\nrect(0, 0, 10, 20, radius=3)\n" in out.code
+    assert "other.draw_ellipse(0, 0, 10, 20)" in out.code  # not Kiln's
+
+
+def test_draw_variants_become_keywords(codemod):
+    out = run(
+        codemod,
+        """
+        img.draw_subsection(0, 0, 64, 64, 0, 0, 16, 16)
+        tex.draw_subsection(1, 2, 3, 4, 5, 6)
+        mesh.draw_wireframe()
+        v.draw_instanced(kiln.PrimitiveMode.TRIANGLES, 0, 6, 100)
+        v.draw_elements_instanced(None, 6, n)
+        tex.draw_subsection(1, 2, 3, 4, 5)
+        """,
+    )
+    assert "img.draw(0, 0, 64, 64, source=(0, 0, 16, 16))" in out.code
+    assert "tex.draw(1, 2, 3, 4, source=(5, 6))" in out.code
+    assert "mesh.draw(wireframe=True)" in out.code
+    assert "v.draw(kiln.PrimitiveMode.TRIANGLES, 0, 6, instances=100)" in out.code
+    assert "v.draw_elements(None, 6, instances=n)" in out.code
+    assert any(e.startswith("7: tex.draw_subsection(...) with odd arguments") for e in out.errors)
+
+
+def test_getters_and_setters_become_properties(codemod):
+    out = run(
+        codemod,
+        """
+        px = image.get_pixels()
+        image.set_from_pixels(px)
+        mesh.set_vertices(mesh.get_vertices() * 2)
+        t.set_texture_min_mag_filter("nearest")
+        t.set_texture_min_mag_filter("linear", "nearest")
+        t.set_texture_wrap("repeat")
+        t.enable_mipmaps()
+        t.disable_mipmaps()
+        img.set_anchor_percent(0.5, 0.5)
+        img.set_anchor_point(3, 4)
+        img.reset_anchor()
+        y = foo(mesh.set_colors(c))
+        """,
+    )
+    for line in (
+        "px = image.pixels",
+        "image.pixels = px",
+        "mesh.vertices = mesh.vertices * 2",
+        't.filter = "nearest"',
+        't.filter = ("linear", "nearest")',
+        't.wrap = "repeat"',
+        "t.mipmaps = True",
+        "t.mipmaps = False",
+        "img.anchor = (0.5, 0.5)",
+        "img.anchor_point = (3, 4)",
+        "img.anchor = None",
+    ):
+        assert f"{line}\n" in out.code, line
+    assert out.errors == [
+        "13: mesh.set_colors(...) is not a statement (it is a property now): rewrite it by hand"
+    ]
+
+
+def test_keyed_state_becomes_subscription(codemod):
+    out = run(
+        codemod,
+        """
+        s.set_uniform("time", t)
+        s.set_uniform("offset", dx, dy)
+        s.set_uniform_texture("photo", img)
+        s.set_uniform_texture("other", img, 2)
+        s.load_material_file("a.glsl")
+        mesh.set_attribute("age", ages)
+        vbo.set_attribute("age", ages)
+        x = mesh.get_attribute("age")
+        ok = mesh.has_attribute("age") and not app.vbo.has_attribute("x")
+        names = mesh.get_attribute_names() + app.vbo.get_attribute_names()
+        row = app.grid.pattern("kick")
+        app.grid.set_pattern("kick", "x...")
+        seq.pattern(kick, "x...")
+        """,
+    )
+    for line in (
+        's["time"] = t',
+        's["offset"] = (dx, dy)',
+        's["photo"] = img',
+        's["other"] = img',
+        's.load_material("a.glsl")',
+        'mesh.attributes["age"] = ages',
+        'vbo.upload_attribute("age", ages)',  # a Vbo's set_attribute (2b-1)
+        'x = mesh.attributes["age"]',
+        'ok = "age" in mesh.attributes and "x" not in app.vbo.attribute_names',
+        "names = list(mesh.attributes) + app.vbo.attribute_names",
+        'row = app.grid.patterns["kick"]',
+        'app.grid.patterns["kick"] = "x..."',
+        'seq.pattern(kick, "x...")',  # a Sequencer's, two arguments
+    ):
+        assert f"{line}\n" in out.code, line
+    assert any("unit is dropped" in n for n in out.notes)
+    assert out.errors == []
+
+
+def test_call_shape_prose_and_the_check(codemod, tmp_path, capsys):
+    out = run(codemod, '"""Draw with draw_ellipse; read get_pixels() back."""\n')
+    assert out.code == '"""Draw with ellipse; read pixels back."""\n'
+    f = tmp_path / "a.py"
+    f.write_text(
+        "import kiln\n\nkiln.draw_ellipse(1, 2, 3, 4)\nmesh.get_vertices()\n"
+        'app.grid.pattern("kick")\nseq.pattern(kick, "x")\n'
+    )
+    assert codemod.check([f]) == 1
+    printed = capsys.readouterr().out
+    assert "a.py:3: draw_ellipse" in printed
+    assert "a.py:4: get_vertices" in printed
+    assert "a.py:5: GridParameter.pattern" in printed
+    assert "a.py:6" not in printed
+
+
+def test_call_shapes_are_idempotent(codemod):
+    src = "import kiln\n\nkiln.draw_ellipse(1, 2, 3, 4)\nmesh.draw_wireframe()\n"
+    once = run(codemod, src).code
+    assert run(codemod, once).code == once

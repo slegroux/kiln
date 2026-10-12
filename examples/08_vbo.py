@@ -90,7 +90,7 @@ void main() {
 
 def relief_mesh(jar):
     """Builds the jar's relief: a grid of vertices, higher where the jar is darker."""
-    pixels = jar.get_pixels()[..., :3].astype(float)
+    pixels = jar.pixels[..., :3].astype(float)
     dark = 1 - pixels @ [0.299, 0.587, 0.114] / 255
     chroma = np.ptp(pixels, axis=-1)
     if np.percentile(chroma, 95) > NEUTRAL_CHROMA:  # unless nearly all the picture is grey,

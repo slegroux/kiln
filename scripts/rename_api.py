@@ -552,6 +552,144 @@ RUN_KEYWORDS = {
 }
 
 
+# --- slice 2b-6: call shapes -----------------------------------------------------------------
+# Kiln functions whose arguments change (on a Kiln receiver, or imported bare from kiln):
+# ``draw_ellipse(x, y, w, h)`` -> ``ellipse(x, y, w / 2, h / 2)`` (radii now, like ``circle``);
+# ``draw_ellipses(xy, size)`` -> ``ellipses(xy, size / 2)``; ``draw_rect_rounded(.., r)`` ->
+# ``rect(.., radius=r)`` and ``draw_rect_rounded_corners(.., tl, tr, br, bl)`` -> ``rect(..,
+# radius=(tl, tr, br, bl))``; ``deg_to_rad(d)`` -> ``math.radians(d)``; ``random_uniform(a, b)``
+# -> ``random(a, b)``.
+SHAPE_FUNCS = {
+    "draw_ellipse": "ellipse",
+    "draw_ellipses": "ellipses",
+    "draw_rect_rounded": "rect",
+    "draw_rect_rounded_corners": "rect",
+    "random_uniform": "random",
+}
+ANGLES = {"deg_to_rad": "math.radians", "rad_to_deg": "math.degrees"}
+HALVED = {"draw_ellipse": (2, 3), "draw_ellipses": (1,)}  # the positions halved into radii
+HALVED_KEYWORDS = {"w": "rx", "h": "ry", "size": "radii"}
+CORNERS = ("top_left", "top_right", "bottom_right", "bottom_left")
+# Object methods, on any receiver (the names are Kiln's own), except as noted:
+# a getter call -> the property
+SHAPE_GETTERS = {
+    "get_pixels": "pixels",
+    "get_vertices": "vertices",
+    "get_colors": "colors",
+    "get_indices": "indices",
+    "get_normals": "normals",
+    "get_tex_coords": "tex_coords",
+}
+# a setter statement -> an assignment to the property (several arguments make a tuple)
+SHAPE_SETTERS = {
+    "set_from_pixels": "pixels",
+    "set_vertices": "vertices",
+    "set_colors": "colors",
+    "set_indices": "indices",
+    "set_normals": "normals",
+    "set_tex_coords": "tex_coords",
+    "set_texture_min_mag_filter": "filter",
+    "set_texture_wrap": "wrap",
+    "set_anchor_percent": "anchor",
+    "set_anchor_point": "anchor_point",
+}
+SHAPE_CONSTANTS = {  # a statement -> the property set to a constant
+    "enable_mipmaps": ("mipmaps", "True"),
+    "disable_mipmaps": ("mipmaps", "False"),
+    "reset_anchor": ("anchor", "None"),
+}
+# keyed state: ``x.set_uniform(name, *v)`` -> ``x[name] = v``, and the views
+SHAPE_KEYED_SET = {
+    "set_uniform": "",
+    "set_uniform_texture": "",
+    "set_attribute": ".attributes",  # a Vbo's is renamed upload_attribute first (HINTED)
+    "set_pattern": ".patterns",
+}
+SHAPE_KEYED_GET = {"get_attribute": ".attributes", "pattern": ".patterns"}  # one argument
+# draw variants -> a keyword of the plain draw: (new method, keyword, positional arguments
+# before the keyword's value, or None for a flag)
+SHAPE_DRAWS = {
+    "draw_subsection": ("draw", "source", 4),
+    "draw_wireframe": ("draw", "wireframe", None),
+    "draw_instanced": ("draw", "instances", 3),
+    "draw_elements_instanced": ("draw_elements", "instances", 2),
+}
+SHAPE_RENAMED = {"load_material_file": "load_material"}
+VBO_HINT = r"vbos?"  # ``has_attribute``/``get_attribute_names``: a Vbo's or a Mesh's
+SHAPE_METHODS = (
+    set(SHAPE_GETTERS)
+    | set(SHAPE_SETTERS)
+    | set(SHAPE_CONSTANTS)
+    | set(SHAPE_KEYED_SET)
+    | set(SHAPE_KEYED_GET)
+    | set(SHAPE_DRAWS)
+    | set(SHAPE_RENAMED)
+    | {"has_attribute", "get_attribute_names"}
+)
+# old names in prose (docstrings, comments, messages)
+SHAPE_WORDS = {
+    **SHAPE_FUNCS,
+    **ANGLES,
+    **SHAPE_GETTERS,
+    **SHAPE_SETTERS,
+    **SHAPE_RENAMED,
+    "enable_mipmaps": "mipmaps",
+    "disable_mipmaps": "mipmaps",
+    "reset_anchor": "anchor",
+    "draw_subsection": "draw",
+    "draw_wireframe": "draw",
+    "draw_instanced": "draw",
+    "draw_elements_instanced": "draw_elements",
+    "get_attribute_names": "attributes",
+    "get_attribute": "attributes",
+    "has_attribute": "attributes",
+    "set_pattern": "patterns",
+}
+SHAPE_OLD = set(SHAPE_FUNCS) | set(ANGLES) | SHAPE_METHODS - {"pattern", "set_attribute"}
+# what the docs map reads each row as, until item 4
+SHAPE_ROWS = {
+    "draw_ellipse": "ellipse",
+    "draw_ellipses": "ellipses",
+    "draw_rect_rounded": "rect",
+    "draw_rect_rounded_corners": "rect",
+    "deg_to_rad": "",
+    "rad_to_deg": "",
+    "random_uniform": "random",
+    "Image.draw_subsection": "Image.draw",
+    "Image.get_pixels": "Image.pixels",
+    "Image.set_from_pixels": "Image.pixels",
+    "Image.set_anchor_percent": "Image.anchor",
+    "Image.set_anchor_point": "Image.anchor_point",
+    "Image.reset_anchor": "Image.anchor",
+    "Texture.set_texture_min_mag_filter": "Texture.filter",
+    "Texture.set_texture_wrap": "Texture.wrap",
+    "Texture.enable_mipmaps": "Texture.mipmaps",
+    "Texture.disable_mipmaps": "Texture.mipmaps",
+    "Texture.draw_subsection": "Texture.draw",
+    "Texture.set_anchor_percent": "Texture.anchor",
+    "Texture.set_anchor_point": "Texture.anchor_point",
+    "Texture.reset_anchor": "Texture.anchor",
+    "Shader.load_material_file": "Shader.load_material",
+    "Shader.set_uniform": "Shader",
+    "Shader.set_uniform_texture": "Shader",
+    "Mesh.draw_wireframe": "Mesh.draw",
+    **{f"Mesh.{p}_{n}": f"Mesh.{n}" for p in ("get", "set") for n in ("vertices", "colors")},
+    **{f"Mesh.{p}_{n}": f"Mesh.{n}" for p in ("get", "set") for n in ("indices", "normals")},
+    **{f"Mesh.{p}_tex_coords": "Mesh.tex_coords" for p in ("get", "set")},
+    "Mesh.get_attribute": "Mesh.attributes",
+    "Mesh.set_attribute": "Mesh.attributes",
+    "Mesh.has_attribute": "Mesh.attributes",
+    "Mesh.get_attribute_names": "Mesh.attributes",
+    # read as removed: ``Vbo.draw`` and ``draw_elements`` have their own entries already
+    "Vbo.draw_instanced": "",
+    "Vbo.draw_elements_instanced": "",
+    "Vbo.get_attribute_names": "Vbo.attribute_names",
+    "Vbo.has_attribute": "Vbo.attribute_names",
+    "GridParameter.pattern": "GridParameter.patterns",
+    "GridParameter.set_pattern": "GridParameter.patterns",
+}
+
+
 # --- the rows deferred to later slices -----------------------------------------------------
 
 LIVE = "2b-2 live objects (window, mouse, keys, clock, master/mic)"
@@ -618,6 +756,8 @@ def rules() -> list[Rule]:
         out.append(Rule(key, "colour", key.split(".")[-1], f"Style.{new}"))
     for key, new in MODE_CALLS.items():
         out.append(Rule(key, "mode", key, new))
+    for key, new in SHAPE_ROWS.items():
+        out.append(Rule(key, "shape", key.split(".")[-1], new))
     return out
 
 
@@ -996,6 +1136,9 @@ class Renamer(cst.CSTTransformer):
         for old, new in MODE_CALLS.items():  # ``disable_blend_mode()`` -> ``blend(Blend.REPLACE)``
             self.words[old] = self.words[f"{old}()"] = new.format(r="", b="Blend", a="")
         self.words["enable_blend_mode"] = "blend"  # its argument stays where it is
+        for old, new in SHAPE_WORDS.items():  # ``draw_ellipse`` -> ``ellipse``, ``get_pixels()``
+            self.words[old] = new
+            self.words[f"{old}()"] = new if old in SHAPE_GETTERS else f"{new}()"
         self.stack: list[cst.CSTNode] = []  # the nodes being visited, outermost first
         self.apps: list[bool] = []  # per enclosing class: does it subclass App?
         self.app_classes: set[str] = set()  # the file's App subclasses, for their subclasses
@@ -1266,7 +1409,8 @@ class Renamer(cst.CSTTransformer):
                 or self.receivers.kind(original.value) == rule.cls
             ):
                 return updated.with_changes(attr=cst.Name(rule.new))
-            if not m.matches(value, m.Name("self") | m.Call(func=m.Name("super"))):
+            mesh = attr in SHAPE_KEYED_SET  # a Mesh's set_attribute: the 2b-6 pass takes it
+            if not mesh and not m.matches(value, m.Name("self") | m.Call(func=m.Name("super"))):
                 self.notes.append(
                     f"{self._line(original)}: {_source(original)} left as is "
                     f"(the receiver does not look like a {rule.cls})"
@@ -3079,6 +3223,382 @@ def fold_colours(code: str) -> tuple[str, list[str], list[str]]:
     return tree.code, colours.errors, colours.notes
 
 
+def _number(value: float) -> cst.BaseExpression:
+    text = repr(int(value)) if float(value).is_integer() and isinstance(value, int) else repr(value)
+    return cst.parse_expression(text)
+
+
+NUMBER = (cst.Integer, cst.Float)
+LOOSE = (cst.BinaryOperation, cst.BooleanOperation, cst.Comparison, cst.IfExp, cst.Lambda)
+
+
+def _half(node: cst.BaseExpression) -> cst.BaseExpression:
+    """``node / 2`` as source: ``40`` -> ``20``, ``2 * r`` -> ``r``, ``k * w`` -> ``k/2 * w``.
+
+    Exact in floating point either way (halving only changes the exponent), so a halved
+    argument draws the same pixels as the old ``w * 0.5``.
+    """
+    if m.matches(node, m.Name("None")):
+        return node  # bulk's error for a missing size stays the error
+    if isinstance(node, NUMBER):
+        v = node.evaluated_value
+        return _number(v // 2 if isinstance(v, int) and v % 2 == 0 else v / 2)
+    if (
+        isinstance(node, cst.UnaryOperation)
+        and isinstance(node.operator, cst.Minus)
+        and isinstance(node.expression, NUMBER)
+    ):
+        return cst.UnaryOperation(cst.Minus(), _half(node.expression))
+    if isinstance(node, (cst.List, cst.Tuple)) and node.elements:
+        if all(isinstance(e, cst.Element) for e in node.elements):
+            halved = [e.with_changes(value=_half(e.value)) for e in node.elements]
+            if all(not _divided(e.value) for e in halved):
+                return node.with_changes(elements=halved)
+    if isinstance(node, cst.BinaryOperation) and not node.lpar:
+        op = node.operator
+        if isinstance(op, cst.Multiply):
+            for lit, other in ((node.left, node.right), (node.right, node.left)):
+                if isinstance(lit, NUMBER):
+                    if lit.evaluated_value == 2:
+                        return other
+                    swapped = lit is node.left
+                    new = _half(lit)
+                    return node.with_changes(
+                        left=new if swapped else node.left, right=node.right if swapped else new
+                    )
+        if isinstance(op, cst.Divide) and isinstance(node.right, NUMBER):
+            return node.with_changes(right=_number(node.right.evaluated_value * 2))
+    value = node
+    if isinstance(node, LOOSE) and not node.lpar:
+        value = node.with_changes(lpar=[cst.LeftParen()], rpar=[cst.RightParen()])
+    return cst.BinaryOperation(value, cst.Divide(), cst.Integer("2"))
+
+
+def _divided(node: cst.BaseExpression) -> bool:
+    return isinstance(node, cst.BinaryOperation) and isinstance(node.operator, cst.Divide)
+
+
+class Shapes(cst.CSTTransformer):
+    """Slice 2b-6: the call shapes (``SHAPE_FUNCS`` and the object methods above)."""
+
+    METADATA_DEPENDENCIES = (PositionProvider,)
+
+    def __init__(self, context: CodemodContext, binds: Bindings, kinds: Receivers):
+        super().__init__()
+        self.context = context
+        self.binds = binds
+        self.kinds = kinds
+        self.errors: list[str] = []
+        self.notes: list[str] = []
+        self.stack: list[cst.CSTNode] = []
+
+    def on_visit(self, node):
+        self.stack.append(node)
+        return super().on_visit(node)
+
+    def on_leave(self, original, updated):
+        try:
+            return super().on_leave(original, updated)
+        finally:
+            self.stack.pop()
+
+    def _line(self, node: cst.CSTNode) -> int:
+        return self.get_metadata(PositionProvider, node).start.line
+
+    def _parent(self) -> cst.CSTNode | None:
+        return self.stack[-2] if len(self.stack) > 1 else None
+
+    def _kiln(self, func: cst.BaseExpression) -> bool:
+        """``kiln.draw_ellipse``, ``graphics.draw_ellipse``, or the name imported from kiln."""
+        if isinstance(func, cst.Attribute):
+            found = self.binds.lookup(_dotted(func.value)) or ""
+            return found == "kiln" or found.startswith("kiln.")
+        name = _call_name(func)
+        return self.binds.names.get(name, "").startswith("kiln") or bool(self.binds.star)
+
+    def _vbo(self, receiver: cst.BaseExpression) -> bool:
+        if self.kinds.kind(receiver) == "Vbo":
+            return True
+        words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", _source(receiver))
+        return any(re.fullmatch(VBO_HINT, w, re.IGNORECASE) for w in words)
+
+    def _hand(self, node, text: str):
+        self.errors.append(f"{self._line(node)}: {text}: rewrite it by hand")
+
+    # --- functions ---------------------------------------------------------------------------
+    def _function(self, original: cst.Call, updated: cst.Call, name: str):
+        func = updated.func
+        args = list(updated.args)
+        if any(a.star for a in args):
+            self._hand(original, f"{name}(*...)")
+            return updated
+        if name in ANGLES:
+            AddImportsVisitor.add_needed_import(self.context, "math")
+            return updated.with_changes(func=cst.parse_expression(ANGLES[name]))
+        new = SHAPE_FUNCS[name]
+        if name in HALVED:
+            positions = HALVED[name]
+            out = []
+            for i, a in enumerate(args):
+                if a.keyword is None and i in positions:
+                    a = a.with_changes(value=_half(a.value))
+                elif a.keyword and a.keyword.value in HALVED_KEYWORDS:
+                    a = a.with_changes(
+                        keyword=cst.Name(HALVED_KEYWORDS[a.keyword.value]), value=_half(a.value)
+                    )
+                out.append(a)
+            args = out
+        elif name == "draw_rect_rounded":
+            if len(args) != 5 or any(a.keyword for a in args[:4]):
+                self._hand(original, f"{name}(...) with odd arguments")
+                return updated
+            r = args[4]
+            args[4] = cst.Arg(r.value, keyword=cst.Name("radius"), equal=_EQ)
+        elif name == "draw_rect_rounded_corners":
+            corners = args[4:]
+            keyed = {a.keyword.value: a.value for a in corners if a.keyword}
+            if len(args) != 8 or any(a.keyword for a in args[:4]):
+                self._hand(original, f"{name}(...) with odd arguments")
+                return updated
+            if keyed and set(keyed) != set(CORNERS):
+                self._hand(original, f"{name}(...) with mixed corner keywords")
+                return updated
+            values = [keyed[c] for c in CORNERS] if keyed else [a.value for a in corners]
+            radius = cst.Tuple([cst.Element(v) for v in values])
+            args = [*args[:4], cst.Arg(radius, keyword=cst.Name("radius"), equal=_EQ)]
+        elif name == "random_uniform":
+            keyed = {a.keyword.value: a.value for a in args if a.keyword}
+            values = [a.value for a in args if not a.keyword]
+            if "low" in keyed:
+                values.insert(0, keyed.pop("low"))
+            if "high" in keyed:
+                values.append(keyed.pop("high"))
+            if keyed or len(values) > 2:
+                self._hand(original, f"{name}(...) with odd arguments")
+                return updated
+            if len(values) == 1:
+                values.append(cst.Float("1.0"))  # ``random_uniform(a)`` was [a, 1)
+            args = [cst.Arg(v) for v in values]
+        if args:
+            args[-1] = args[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
+        if isinstance(func, cst.Attribute):
+            func = func.with_changes(attr=cst.Name(new))
+        else:
+            func = cst.Name(new)
+        return updated.with_changes(func=func, args=args)
+
+    def leave_ImportFrom(self, original, updated):
+        """``from kiln import draw_ellipse`` -> ``ellipse``; ``deg_to_rad`` goes (``math``)."""
+        module = _dotted(updated.module) if updated.module else ""
+        if (
+            updated.relative
+            or not module.startswith("kiln")
+            or isinstance(updated.names, cst.ImportStar)
+        ):
+            return updated
+        names, seen, changed = [], set(), False
+        for alias in updated.names:
+            old = _dotted(alias.name)
+            if old in ANGLES and not alias.asname:
+                changed = True
+                continue
+            new = SHAPE_FUNCS.get(old)
+            if new and not alias.asname:
+                alias = alias.with_changes(name=cst.Name(new))
+                changed = True
+            key = _dotted(alias.name)
+            if key in seen and not alias.asname:
+                continue
+            seen.add(key)
+            names.append(alias)
+        if not changed:
+            return updated
+        if not names:
+            return cst.RemoveFromParent()
+        names[-1] = names[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
+        return updated.with_changes(names=names)
+
+    # --- methods -----------------------------------------------------------------------------
+    def leave_Call(self, original, updated):
+        func = updated.func
+        name = _call_name(func)
+        if name in SHAPE_FUNCS or name in ANGLES:
+            if self._kiln(func):
+                return self._function(original, updated, name)
+            return updated
+        if not isinstance(func, cst.Attribute) or name not in SHAPE_METHODS:
+            return updated
+        receiver = func.value
+        args = list(updated.args)
+        if m.matches(receiver, m.Name("self") | m.Name("cls") | m.Call(func=m.Name("super"))):
+            self.notes.append(f"{self._line(original)}: self.{name}() left as is (a definition?)")
+            return updated
+        if any(a.star for a in args):
+            self._hand(original, f"{_source(func)}(*...)")
+            return updated
+        statement = isinstance(self._parent(), cst.Expr)
+        if name in SHAPE_GETTERS:
+            if args:
+                self._hand(original, f"{_source(func)}() takes no arguments")
+                return updated
+            return func.with_changes(attr=cst.Name(SHAPE_GETTERS[name]))
+        if name in SHAPE_RENAMED:
+            return updated.with_changes(func=func.with_changes(attr=cst.Name(SHAPE_RENAMED[name])))
+        if name in SHAPE_DRAWS:
+            return self._draw(original, updated, name)
+        if name == "get_attribute_names":
+            if args:
+                return updated
+            if self._vbo(receiver):
+                return func.with_changes(attr=cst.Name("attribute_names"))
+            return cst.parse_expression(f"list({_source(receiver)}.attributes)")
+        if name == "has_attribute":
+            if len(args) != 1 or args[0].keyword:
+                self._hand(original, f"{_source(func)}(...) with odd arguments")
+                return updated
+            view = "attribute_names" if self._vbo(receiver) else "attributes"
+            target = cst.Attribute(receiver, cst.Name(view))
+            comparison = cst.Comparison(args[0].value, [cst.ComparisonTarget(cst.In(), target)])
+            parent = self._parent()
+            bare = isinstance(parent, BARE_COMPARISON) and not (
+                isinstance(parent, cst.UnaryOperation) and not isinstance(parent.operator, cst.Not)
+            )
+            if not bare:
+                comparison = comparison.with_changes(
+                    lpar=[cst.LeftParen()], rpar=[cst.RightParen()]
+                )
+            return comparison
+        if name in SHAPE_KEYED_GET:
+            if len(args) != 1 or args[0].keyword:
+                if name != "pattern":  # a Sequencer's pattern(instrument, steps) is not one
+                    self._hand(original, f"{_source(func)}(...) with odd arguments")
+                return updated
+            view = cst.parse_expression(_source(receiver) + SHAPE_KEYED_GET[name])
+            return cst.Subscript(view, [cst.SubscriptElement(cst.Index(args[0].value))])
+        # setters: only as statements, which leave_Expr turns into assignments
+        if not statement:
+            self._hand(original, f"{_source(func)}(...) is not a statement (it is a property now)")
+        return updated
+
+    def leave_UnaryOperation(self, original, updated):
+        """``not "a" in mesh.attributes`` (from ``not mesh.has_attribute("a")``) -> ``not in``."""
+        inner = updated.expression
+        if (
+            isinstance(updated.operator, cst.Not)
+            and isinstance(inner, cst.Comparison)
+            and not inner.lpar
+            and len(inner.comparisons) == 1
+            and isinstance(inner.comparisons[0].operator, cst.In)
+            and m.matches(
+                original.expression, m.Call(func=m.Attribute(attr=m.Name("has_attribute")))
+            )
+        ):
+            target = inner.comparisons[0].with_changes(operator=cst.NotIn())
+            return inner.with_changes(comparisons=[target])
+        return updated
+
+    def _draw(self, original: cst.Call, updated: cst.Call, name: str):
+        func = updated.func
+        new, keyword, count = SHAPE_DRAWS[name]
+        args = list(updated.args)
+        if any(a.keyword for a in args):
+            self._hand(original, f"{_source(func)}(...) with keywords")
+            return updated
+        if count is None:
+            if args:
+                self._hand(original, f"{_source(func)}() takes no arguments")
+                return updated
+            args = [cst.Arg(cst.Name("True"), keyword=cst.Name(keyword), equal=_EQ)]
+        else:
+            if len(args) <= count:
+                self._hand(original, f"{_source(func)}(...) with too few arguments")
+                return updated
+            rest = [a.value for a in args[count:]]
+            value = (
+                rest[0]
+                if len(rest) == 1 and keyword == "instances"
+                else cst.Tuple([cst.Element(v) for v in rest])
+            )
+            if keyword == "source" and len(rest) not in (2, 4):
+                self._hand(original, f"{_source(func)}(...) with odd arguments")
+                return updated
+            args = [a.with_changes(comma=cst.MaybeSentinel.DEFAULT) for a in args[:count]]
+            args.append(cst.Arg(value, keyword=cst.Name(keyword), equal=_EQ))
+        return updated.with_changes(func=func.with_changes(attr=cst.Name(new)), args=args)
+
+    def leave_Expr(self, original, updated):
+        call = updated.value
+        if not isinstance(call, cst.Call) or not isinstance(call.func, cst.Attribute):
+            return updated
+        name = call.func.attr.value
+        receiver = call.func.value
+        if m.matches(receiver, m.Name("self") | m.Name("cls")):
+            return updated
+        args = list(call.args)
+        if any(a.star or a.keyword for a in args) and name in (
+            set(SHAPE_SETTERS) | set(SHAPE_CONSTANTS) | set(SHAPE_KEYED_SET)
+        ):
+            self._hand(original, f"{_source(call.func)}(...) with keywords")
+            return updated
+        if name in SHAPE_CONSTANTS:
+            if args:
+                return updated
+            attr, value = SHAPE_CONSTANTS[name]
+            target = cst.Attribute(receiver, cst.Name(attr))
+            return cst.Assign([cst.AssignTarget(target)], cst.parse_expression(value))
+        if name in SHAPE_SETTERS:
+            if not args:
+                return updated
+            target = cst.Attribute(receiver, cst.Name(SHAPE_SETTERS[name]))
+            return cst.Assign([cst.AssignTarget(target)], _value(args))
+        if name in SHAPE_KEYED_SET:
+            if len(args) < 2:
+                self._hand(original, f"{_source(call.func)}(...) with odd arguments")
+                return updated
+            values = args[1:]
+            if name == "set_uniform_texture" and len(values) == 2:
+                self.notes.append(
+                    f"{self._line(original)}: {_source(call.func)}(..., unit) -> the unit is "
+                    "dropped (Kiln assigns units)"
+                )
+                values = values[:1]
+            elif (
+                name in ("set_attribute", "set_pattern", "set_uniform_texture") and len(values) != 1
+            ):
+                self._hand(original, f"{_source(call.func)}(...) with odd arguments")
+                return updated
+            view = cst.parse_expression(_source(receiver) + SHAPE_KEYED_SET[name])
+            target = cst.Subscript(view, [cst.SubscriptElement(cst.Index(args[0].value))])
+            return cst.Assign([cst.AssignTarget(target)], _value(values))
+        return updated
+
+
+_EQ = cst.AssignEqual(
+    whitespace_before=cst.SimpleWhitespace(""), whitespace_after=cst.SimpleWhitespace("")
+)
+
+
+def _value(args: list[cst.Arg]) -> cst.BaseExpression:
+    """One argument's value, or several as a tuple."""
+    if len(args) == 1:
+        return args[0].value
+    return cst.Tuple([cst.Element(a.value) for a in args])
+
+
+def fold_shapes(code: str) -> tuple[str, list[str], list[str]]:
+    """Slice 2b-6's call shapes; returns (code, hand fixes, notes)."""
+    if not any(n in code for n in (*SHAPE_FUNCS, *ANGLES, *SHAPE_METHODS)):
+        return code, [], []
+    wrapper = MetadataWrapper(cst.parse_module(code))
+    binds = bindings(wrapper)
+    kinds = receivers(wrapper, binds)
+    context = CodemodContext()
+    shapes = Shapes(context, binds, kinds)
+    tree = wrapper.visit(shapes)
+    tree = AddImportsVisitor(context).transform_module(tree)
+    return tree.code, shapes.errors, shapes.notes
+
+
 def run_keyword_notes(code: str) -> list[str]:
     """Notes each Kiln property set in an App's ``setup`` that a ``run()`` keyword could start.
 
@@ -3140,13 +3660,14 @@ def rewrite_source(src: str, suggest_run: bool = False) -> Outcome:
         MetadataWrapper(cst.parse_module(code)).visit(duplicates)
         code, unfolded, scope_notes = fold_scopes(code)
         code, colour_fixes, colour_notes = fold_colours(code)
+        code, shape_fixes, shape_notes = fold_shapes(code)
         run_notes = run_keyword_notes(code) if suggest_run else []
     except Exception as e:  # noqa: BLE001  (one file's failure is reported, the run goes on)
         return Outcome(src, [f"rewrite failed, skipped: {type(e).__name__}: {e}"], write=False)
     return Outcome(
         code,
-        renamer.errors + duplicates.found + unfolded + colour_fixes,
-        renamer.notes + scope_notes + colour_notes + run_notes,
+        renamer.errors + duplicates.found + unfolded + colour_fixes + shape_fixes,
+        renamer.notes + scope_notes + colour_notes + shape_notes + run_notes,
     )
 
 
@@ -3177,7 +3698,7 @@ class Finder(cst.CSTVisitor):
         self.targets: list[str] = []
         rs = rules()
         self.names = {r.old for r in rs if r.kind == "name"} | set(DEGREES) | DROPPED
-        self.names |= set(SCOPE_FUNCS) | COLOUR_GONE | set(MODE_CALLS)
+        self.names |= set(SCOPE_FUNCS) | COLOUR_GONE | set(MODE_CALLS) | SHAPE_OLD
         self.props = {r.old for r in rs if r.kind == "property"}
         self.members = {(r.cls, r.old) for r in rs if r.kind == "member"}
         self.members |= {(NAMES.get(c, c), o) for c, o in self.members}
@@ -3440,6 +3961,14 @@ class Finder(cst.CSTVisitor):
             if rule and rule.cls == name:
                 self._add(a, f"{rule.cls}({a.keyword.value}=)")
         self._int_mode_call(node, name, func)
+        if (
+            name == "pattern"
+            and isinstance(func, cst.Attribute)
+            and len(node.args) == 1
+            and not node.args[0].keyword
+            and not m.matches(func.value, m.Name("self"))
+        ):
+            self._add(node, "GridParameter.pattern (now .patterns[track])")
 
     def _int_mode_call(self, node: cst.Call, name: str | None, func: cst.BaseExpression):
         """``rect_mode(1)``, ``Blend(2)``, ``int(Blend.ADD)``: an old int mode (``MODE_ENUMS``)."""
@@ -3572,6 +4101,7 @@ def doc_names() -> dict[str, str]:
     out.update({k: f"Style.{v}" for k, v in STYLE_FIELDS.items()})
     out.update({"Color.set_hsb": "Color.from_hsb", "Color.limit": ""})
     out.update(MODE_ROWS)
+    out.update(SHAPE_ROWS)
     return out
 
 
@@ -3585,6 +4115,9 @@ for _key, _new in [*NAMES.items(), *PROPERTIES.items(), *((k, v[0]) for k, v in 
         _cls, _member = _key.split(".")
         for _c in {_cls, NAMES.get(_cls, _cls)}:
             MEMBER_NAMES[(_c, _member)] = _new.split(".")[-1]
+for _key, _new in SHAPE_ROWS.items():  # a member merged away (``draw_instanced``) is dropped
+    if "." in _key:
+        MEMBER_NAMES[tuple(_key.split("."))] = _new.split(".")[1] if "." in _new else ""
 
 
 def rewrite_quarto(text: str) -> str:

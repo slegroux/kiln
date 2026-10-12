@@ -488,9 +488,9 @@ class Gui:
         clears its row. A bar line marks every four steps.
 
         The Parameter holds a tuple of rows, each a tuple of ``steps`` ints: 0 off, 1 hit,
-        2 accent. It has ``tracks``, ``pattern(track)`` and ``set_pattern(track, text)``
-        for the sequencer's string form (``x`` hit, ``X`` accent, ``.`` rest, one character
-        a step), and a ``playhead`` that lights a column: set it each frame from your
+        2 accent. It has ``tracks``; ``patterns[track]``, which reads or sets a row in the
+        sequencer's string form (``x`` hit, ``X`` accent, ``.`` rest, one character a
+        step); and a ``playhead`` that lights a column: set it each frame from your
         sequencer (``grid.playhead = step``), or None for none.
 
         Args:

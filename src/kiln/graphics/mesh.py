@@ -2,7 +2,7 @@
 
 import re
 import warnings
-from collections.abc import Iterable
+from collections.abc import Iterable, MutableMapping
 from os import PathLike
 from typing import Literal
 
@@ -83,10 +83,10 @@ class _Column:
 
 # The vertex inputs a raw shader gets from a mesh's own data, and the methods that set them.
 _BUILT_IN_INPUTS = {
-    "position": "set_vertices (Mesh) or upload_vertices (Vbo)",
-    "color": "set_colors (Mesh) or upload_colors (Vbo)",
-    "normal": "set_normals (Mesh) or upload_normals (Vbo)",
-    "texcoord": "set_tex_coords (Mesh) or upload_tex_coords (Vbo)",
+    "position": "vertices (Mesh) or upload_vertices (Vbo)",
+    "color": "colors (Mesh) or upload_colors (Vbo)",
+    "normal": "normals (Mesh) or upload_normals (Vbo)",
+    "texcoord": "tex_coords (Mesh) or upload_tex_coords (Vbo)",
 }
 _GLSL_NAME = re.compile(r"[A-Za-z_]\w*\Z")
 
@@ -113,7 +113,7 @@ class Mesh:
     not anti-aliased (oF relies on MSAA). ``LINES``, ``LINE_STRIP`` and
     ``LINE_LOOP`` are stroked ``stroke(width=)`` points wide
     whatever the transform, and ``POINTS`` are anti-aliased dots as wide as
-    the line width. ``draw_wireframe`` strokes the triangle edges. Wireframes
+    the line width. ``draw(wireframe=True)`` strokes the triangle edges. Wireframes
     and line modes use the ``tint`` colour, not the stroke colour.
     Vertices are in the current transform's local coordinates, applied when
     ``draw`` is called. z is stored but ignored in 2D. A mesh is cheap to
@@ -126,7 +126,7 @@ class Mesh:
     bottom-right. A line or point mode with colours uses each segment's first
     vertex colour; strips and loops with colours have no mitred joins.
 
-    Normals and named attributes (``set_attribute("age", ages)``) are for raw
+    Normals and named attributes (``mesh.attributes["age"] = ages``) are for raw
     shaders (``Shader.load``): under one, the mesh is drawn as ``Vbo(mesh)``
     and each reaches the vertex input of the same name (``in vec3 normal;``,
     ``in float age;``). Kiln's own drawing ignores them, and z, since it is 2D.
@@ -140,7 +140,7 @@ class Mesh:
         mode: How the vertices form shapes.
         normals: Optional (n, 3) array of normals.
         attributes: Optional named per-vertex attributes, ``{name: array}``
-            (see ``set_attribute``).
+            (see ``attributes``).
 
     Attributes:
         mode: The PrimitiveMode.
@@ -164,17 +164,17 @@ class Mesh:
         self._indices = _Column(1, np.int64)
         self._attributes = {}  # name -> (n,) or (n, k) array, float32, int32 or uint32
         if normals is not None:
-            self.set_normals(normals)
+            self.normals = normals
         for name, data in (attributes or {}).items():
-            self.set_attribute(name, data)
+            self.attributes[name] = data
         if vertices is not None:
-            self.set_vertices(vertices)
+            self.vertices = vertices
         if colors is not None:
-            self.set_colors(colors)
+            self.colors = colors
         if tex_coords is not None:
-            self.set_tex_coords(tex_coords)
+            self.tex_coords = tex_coords
         if indices is not None:
-            self.set_indices(indices)
+            self.indices = indices
 
     # --- Builders ---------------------------------------------------------------
 
@@ -194,7 +194,7 @@ class Mesh:
         Args:
             xy: An (n, 2) or (n, 3) array.
         """
-        self.set_vertices(np.concatenate((self.get_vertices(), self._vertices_from(xy))))
+        self.vertices = np.concatenate((self.vertices, self._vertices_from(xy)))
 
     def add_color(self, color: Iterable[float] | float) -> None:
         """Appends a vertex colour. Equivalent to ofMesh::addColor.
@@ -212,7 +212,7 @@ class Mesh:
         Args:
             colors: An (n, 3) or (n, 4) array, 0-255.
         """
-        self.set_colors(np.concatenate((self.get_colors(), self._colors_from(colors))))
+        self.colors = np.concatenate((self.colors, self._colors_from(colors)))
 
     def add_tex_coord(self, u: float, v: float) -> None:
         """Appends a texture coordinate. Equivalent to ofMesh::addTexCoord.
@@ -229,7 +229,7 @@ class Mesh:
         Args:
             uv: An (n, 2) array.
         """
-        self.set_tex_coords(np.concatenate((self.get_tex_coords(), self._tex_from(uv))))
+        self.tex_coords = np.concatenate((self.tex_coords, self._tex_from(uv)))
 
     def add_normal(self, x: float, y: float, z: float) -> None:
         """Appends a vertex normal. Equivalent to ofMesh::addNormal.
@@ -247,7 +247,7 @@ class Mesh:
         Args:
             normals: An (n, 3) array.
         """
-        self.set_normals(np.concatenate((self.get_normals(), self._normals_from(normals))))
+        self.normals = np.concatenate((self.normals, self._normals_from(normals)))
 
     def add_index(self, i: int) -> None:
         """Appends a vertex index. Equivalent to ofMesh::addIndex.
@@ -266,7 +266,7 @@ class Mesh:
         Raises:
             TypeError: The indices are not integers.
         """
-        self.set_indices(np.concatenate((self.get_indices(), self._indices_from(indices).ravel())))
+        self.indices = np.concatenate((self.indices, self._indices_from(indices).ravel()))
 
     # --- numpy setters and getters ---------------------------------------------
 
@@ -327,142 +327,112 @@ class Mesh:
             )
         return np.array(a, target)
 
-    def set_vertices(self, xy: ArrayLike) -> None:
-        """Replaces the vertices. Equivalent to ofMesh::addVertices after clearVertices.
+    @property
+    def vertices(self) -> np.ndarray:
+        """The vertices. Equivalent to ofMesh::getVertices.
 
-        Args:
-            xy: An (n, 2) or (n, 3) array of positions; z is stored, ignored in 2D.
+        Reads as an (n, 3) float32 array, the mesh's own data: edit it in place
+        to move vertices. Setting it (an (n, 2) or (n, 3) array; z is stored,
+        ignored in 2D) replaces them.
 
         Raises:
-            ValueError: The array has another shape.
+            ValueError: A set array has another shape.
         """
+        return self._vertices.get()
+
+    @vertices.setter
+    def vertices(self, xy: ArrayLike) -> None:
         self._vertices.set(self._vertices_from(xy))
 
-    def set_colors(self, colors: ArrayLike) -> None:
-        """Replaces the vertex colours. Equivalent to ofMesh::addColors after clearColors.
+    @property
+    def colors(self) -> np.ndarray:
+        """The vertex colours, 0-255. Equivalent to ofMesh::getColors.
 
-        Args:
-            colors: An (n, 3) or (n, 4) array, 0-255 (alpha 255 when omitted).
+        Reads as an (n, 4) float32 array. Setting it (an (n, 3) or (n, 4)
+        array, alpha 255 when omitted) replaces them.
 
         Raises:
-            ValueError: The array has another shape.
+            ValueError: A set array has another shape.
         """
+        return self._colors.get()
+
+    @colors.setter
+    def colors(self, colors: ArrayLike) -> None:
         self._colors.set(self._colors_from(colors))
 
-    def set_tex_coords(self, uv: ArrayLike) -> None:
-        """Replaces the texture coordinates. Equivalent to ofMesh::addTexCoords after a clear.
+    @property
+    def tex_coords(self) -> np.ndarray:
+        """The texture coordinates, normalised uv. Equivalent to ofMesh::getTexCoords.
 
-        Args:
-            uv: An (n, 2) array of normalised uv.
+        Reads as an (n, 2) float32 array. Setting it (an (n, 2) array)
+        replaces them.
 
         Raises:
-            ValueError: The array has another shape.
+            ValueError: A set array has another shape.
         """
+        return self._tex_coords.get()
+
+    @tex_coords.setter
+    def tex_coords(self, uv: ArrayLike) -> None:
         self._tex_coords.set(self._tex_from(uv))
 
-    def set_normals(self, normals: ArrayLike) -> None:
-        """Replaces the vertex normals. Equivalent to ofMesh::addNormals after clearNormals.
+    @property
+    def normals(self) -> np.ndarray:
+        """The vertex normals. Equivalent to ofMesh::getNormals.
 
-        Raw shaders read them as ``in vec3 normal;``; Kiln's 2D drawing ignores them.
-
-        Args:
-            normals: An (n, 3) array, n the vertex count.
+        Raw shaders read them as ``in vec3 normal;``; Kiln's 2D drawing ignores
+        them. Reads as an (n, 3) float32 array, the mesh's own data. Setting it
+        (an (n, 3) array, n the vertex count) replaces them.
 
         Raises:
-            ValueError: The array has another shape.
+            ValueError: A set array has another shape.
         """
+        return self._normals.get()
+
+    @normals.setter
+    def normals(self, normals: ArrayLike) -> None:
         self._normals.set(self._normals_from(normals))
 
-    def set_attribute(self, name: str, data: ArrayLike) -> None:
-        """Gives each vertex a named value for raw shaders. Kiln-specific (oF has it on ofVbo).
+    @property
+    def indices(self) -> np.ndarray:
+        """The indices. Equivalent to ofMesh::getIndices.
 
-        A raw shader (``Shader.load``) that declares ``in float age;`` reads
-        the mesh's ``"age"``; Kiln's own drawing ignores attributes. Setting a
-        name again replaces it.
+        Reads as a flat int64 array. Setting it (an integer array of vertex
+        indices, any shape: it is flattened) replaces them.
 
-        Args:
-            name: The GLSL input's name: not ``position``, ``color``, ``normal``
-                or ``texcoord`` (the built-in inputs), nor starting ``gl_`` or ``kiln_``.
-            data: An (n,) array (one component: ``float``, ``int`` or ``uint``)
-                or (n, k) with k from 1 to 4 (``vec2``..``vec4`` and their int
-                forms), n the vertex count. Floats are stored as float32,
-                signed integers as int32 and unsigned ones as uint32.
+        Raises:
+            TypeError: The set indices are not integers.
+        """
+        return self._indices.get().reshape(-1)
+
+    @indices.setter
+    def indices(self, indices: ArrayLike) -> None:
+        self._indices.set(self._indices_from(indices).reshape(-1, 1))
+
+    @property
+    def attributes(self) -> "MeshAttributes":
+        """The named per-vertex values for raw shaders, a dict-like view. Kiln-specific.
+
+        ``mesh.attributes["age"] = ages`` gives each vertex a value: a raw
+        shader (``Shader.load``) that declares ``in float age;`` reads it, and
+        Kiln's own drawing ignores attributes (oF has them on ofVbo). Read one
+        back with ``mesh.attributes["age"]`` (the mesh's own array), test with
+        ``"age" in mesh.attributes``, list the names in the order set with
+        ``list(mesh.attributes)``, and remove one with ``del``.
+
+        A name is the GLSL input's: not ``position``, ``color``, ``normal`` or
+        ``texcoord`` (the built-in inputs), nor starting ``gl_`` or ``kiln_``.
+        The data is an (n,) array (one component: ``float``, ``int`` or
+        ``uint``) or (n, k) with k from 1 to 4 (``vec2``..``vec4`` and their int
+        forms), n the vertex count. Floats are stored as float32, signed
+        integers as int32 and unsigned ones as uint32.
 
         Raises:
             ValueError: A bad name or shape, or integers out of 32-bit range.
             TypeError: The data isn't numbers (or is bool).
+            KeyError: Reading a name the mesh has no attribute of.
         """
-        self._attributes[name] = self._attribute_from(name, data)
-
-    def set_indices(self, indices: ArrayLike) -> None:
-        """Replaces the indices. Equivalent to ofMesh::addIndices after clearIndices.
-
-        Args:
-            indices: An integer array of vertex indices, any shape (it is flattened).
-
-        Raises:
-            TypeError: The indices are not integers.
-        """
-        self._indices.set(self._indices_from(indices).reshape(-1, 1))
-
-    def get_vertices(self) -> np.ndarray:
-        """Returns the vertices. Equivalent to ofMesh::getVertices.
-
-        Returns:
-            An (n, 3) float32 array, the mesh's own data: edit it in place to
-            move vertices.
-        """
-        return self._vertices.get()
-
-    def get_colors(self) -> np.ndarray:
-        """Returns the vertex colours. Equivalent to ofMesh::getColors.
-
-        Returns:
-            An (n, 4) float32 array, 0-255.
-        """
-        return self._colors.get()
-
-    def get_tex_coords(self) -> np.ndarray:
-        """Returns the texture coordinates. Equivalent to ofMesh::getTexCoords.
-
-        Returns:
-            An (n, 2) float32 array of normalised uv.
-        """
-        return self._tex_coords.get()
-
-    def get_indices(self) -> np.ndarray:
-        """Returns the indices. Equivalent to ofMesh::getIndices.
-
-        Returns:
-            A flat int64 array.
-        """
-        return self._indices.get().reshape(-1)
-
-    def get_normals(self) -> np.ndarray:
-        """Returns the vertex normals. Equivalent to ofMesh::getNormals.
-
-        Returns:
-            An (n, 3) float32 array, the mesh's own data.
-        """
-        return self._normals.get()
-
-    def get_attribute(self, name: str) -> np.ndarray:
-        """Returns a named attribute. Kiln-specific, no oF equivalent.
-
-        Args:
-            name: The attribute's name.
-
-        Returns:
-            The mesh's own (n,) or (n, k) array.
-
-        Raises:
-            KeyError: The mesh has no attribute of that name.
-        """
-        return self._attributes[name]
-
-    def get_attribute_names(self) -> list[str]:
-        """Returns the names of the mesh's attributes, in the order set. Kiln-specific."""
-        return list(self._attributes)
+        return MeshAttributes(self)
 
     # --- Queries -----------------------------------------------------------------
 
@@ -491,10 +461,6 @@ class Mesh:
     def has_normals(self) -> bool:
         """Returns whether the mesh has normals. Equivalent to ofMesh::hasNormals."""
         return len(self._normals) > 0
-
-    def has_attribute(self, name: str) -> bool:
-        """Returns whether the mesh has a named attribute. Kiln-specific, no oF equivalent."""
-        return name in self._attributes
 
     def clear(self) -> None:
         """Removes all vertex data, attributes and indices. Equivalent to ofMesh::clear."""
@@ -539,20 +505,15 @@ class Mesh:
         self.clear()
         # Faceless files are point clouds; TRIANGLES would join unrelated points.
         self.mode = PrimitiveMode.TRIANGLES if "indices" in data else PrimitiveMode.POINTS
-        self.set_vertices(data["vertices"])
-        for key, setter in (
-            ("colors", self.set_colors),
-            ("tex_coords", self.set_tex_coords),
-            ("normals", self.set_normals),
-            ("indices", self.set_indices),
-        ):
+        self.vertices = data["vertices"]
+        for key in ("colors", "tex_coords", "normals", "indices"):
             if key in data:
-                setter(data[key])
+                setattr(self, key, data[key])
         return True
 
     # --- Drawing -----------------------------------------------------------------
 
-    def draw(self) -> None:
+    def draw(self, *, wireframe: bool = False) -> None:
         """Draws the mesh in its ``mode``. Equivalent to ofMesh::draw.
 
         Triangle modes are filled and, if a texture is bound, textured. The
@@ -561,28 +522,24 @@ class Mesh:
         (``Shader.load``) the mesh is drawn as ``Vbo(mesh).draw()`` would draw
         it: by the program, with lines and points as the GPU draws them.
 
+        ``wireframe=True`` strokes the edges of the triangles instead
+        (ofMesh::drawWireframe): each edge once, ``stroke(width=)`` points wide
+        whatever the transform, in the ``tint`` colour (not the stroke colour).
+        Line and point modes draw the same either way.
+
+        Args:
+            wireframe: Stroke the triangles' edges instead of filling them.
+
         Raises:
             ValueError: A colour or texture-coordinate count differs from the
                 vertex count, or an index is out of range.
         """
-        self._draw(wireframe=False)
-
-    def draw_wireframe(self) -> None:
-        """Strokes the edges of the mesh's triangles. Equivalent to ofMesh::drawWireframe.
-
-        Each edge is drawn once, ``stroke(width=)`` points wide whatever the
-        transform, in the ``tint`` colour (not the stroke colour). Line
-        and point modes draw as ``draw`` does.
-
-        Raises:
-            ValueError: As for ``draw``.
-        """
-        self._draw(wireframe=True)
+        self._draw(wireframe=wireframe)
 
     def _order(self, n: int) -> np.ndarray:
         """Returns the vertex index sequence the mode reads (indices if any)."""
         if self.has_indices():
-            seq = self.get_indices()
+            seq = self.indices
             if len(seq) and (seq.min() < 0 or seq.max() >= n):
                 raise ValueError(
                     f"Mesh index out of range: indices span {seq.min()}..{seq.max()} "
@@ -595,7 +552,7 @@ class Mesh:
         """Returns the (n, 4) colours (0-1, times the current colour), or None without colours."""
         if not self.has_colors():
             return None
-        colors = self.get_colors()
+        colors = self.colors
         if len(colors) != n:
             raise ValueError(f"Mesh has {len(colors)} colors for {n} vertices")
         return colors * (np.float32(1 / 255) * np.array(rgba, np.float32))
@@ -657,7 +614,7 @@ class Mesh:
         if tex is not None and (tex._slot is None or tex._renderer is not r):
             tex = None
         block = np.empty((len(tris), 8), np.float32)
-        xy = self.get_vertices()
+        xy = self.vertices
         m00, m01, m10, m11, tx, ty = r.matrix
         x, y = xy[tris, 0], xy[tris, 1]
         block[:, 0] = x * m00 + y * m01 + tx
@@ -666,7 +623,7 @@ class Mesh:
             block[:, 2:4] = 0.0
             block[:, 5:7] = 1.0
         else:
-            uv = self.get_tex_coords()
+            uv = self.tex_coords
             if len(uv) == 0:
                 block[:, 2:4] = 0.0
             elif len(uv) != n:
@@ -695,7 +652,7 @@ class Mesh:
         """Strokes (k, 2) vertex-index pairs as constant-width line records."""
         if len(edges) == 0:
             return
-        xy = self.get_vertices()
+        xy = self.vertices
         col = (
             np.array(r.style._tint_rgba, np.float32)[None]
             if colors is None
@@ -707,7 +664,7 @@ class Mesh:
         r.append_records(block)
 
     def _draw_points(self, r, seq: np.ndarray, colors) -> None:
-        xy = self.get_vertices()[seq, :2]
+        xy = self.vertices[seq, :2]
         col = np.array(r.style._tint_rgba, np.float32)[None] if colors is None else colors[seq]
         radius = 0.5 * r.style.stroke_width
         block = _block(len(seq), KIND_CIRCLE, STROKE_FILL, col)
@@ -729,7 +686,7 @@ class Mesh:
             return
         s = r.style
         m00, m01, m10, m11, tx, ty = r.matrix
-        xy = self.get_vertices()[seq, :2].astype(np.float64)
+        xy = self.vertices[seq, :2].astype(np.float64)
         world = np.empty_like(xy)
         world[:, 0] = xy[:, 0] * m00 + xy[:, 1] * m01 + tx
         world[:, 1] = xy[:, 0] * m10 + xy[:, 1] * m11 + ty
@@ -777,3 +734,30 @@ def _edges(tris: np.ndarray) -> np.ndarray:
     base = int(pairs.max()) + 1
     keys = np.unique(pairs[:, 0] * base + pairs[:, 1])
     return np.stack((keys // base, keys % base), 1)
+
+
+class MeshAttributes(MutableMapping):
+    """``Mesh.attributes``: a mesh's named per-vertex values, checked as they are stored."""
+
+    __slots__ = ("_mesh",)
+
+    def __init__(self, mesh: Mesh) -> None:
+        self._mesh = mesh
+
+    def __getitem__(self, name: str) -> np.ndarray:
+        return self._mesh._attributes[name]
+
+    def __setitem__(self, name: str, data: ArrayLike) -> None:
+        self._mesh._attributes[name] = self._mesh._attribute_from(name, data)
+
+    def __delitem__(self, name: str) -> None:
+        del self._mesh._attributes[name]
+
+    def __iter__(self):
+        return iter(self._mesh._attributes)
+
+    def __len__(self) -> int:
+        return len(self._mesh._attributes)
+
+    def __repr__(self) -> str:
+        return f"<Mesh.attributes {list(self)}>"

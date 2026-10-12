@@ -61,7 +61,7 @@ class LogoExample(kiln.App):
             kiln.fill(*GOLD)
             kiln.circle(100, 144, 12.5 + 1.5 * flicker)  # the ember
             kiln.fill(*CREAM)
-            kiln.draw_rect_rounded(5, 174, 190, 12, 6)  # the hearth
+            kiln.rect(5, 174, 190, 12, radius=6)  # the hearth
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ class TextureFilter(Mode):
     - The ``*_MIPMAP_*`` filters, for shrinking only, pick from (and for
       ``LINEAR_MIPMAP_LINEAR`` blend between) pre-shrunk copies of the
       texture, so detailed images shrink without shimmering. They need
-      mipmaps, which Kiln turns on for you (see ``Texture.enable_mipmaps``).
+      mipmaps, which Kiln turns on for you (see ``Texture.mipmaps``).
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.TextureFilter
@@ -182,7 +182,7 @@ class Texture:
 
     Drawing many quads of one texture in a row costs a single draw call.
     Sampling is linear and clamps at the edges (oF's defaults; change them with
-    ``set_texture_min_mag_filter`` and ``set_texture_wrap``). At a pixel
+    ``filter`` and ``wrap``). At a pixel
     ratio of 1, a texture drawn at its own size on whole-number coordinates
     is pixel exact. On a 2x (Retina) display a point is two pixels, so the
     same draw magnifies each texel to 2x2 pixels with linear filtering, which
@@ -367,28 +367,32 @@ class Texture:
         raw = self._slot.image.read(size=(self.width, self.height), offset=(0, 0))
         return np.frombuffer(raw, _DTYPE[self.format]).reshape(self.height, self.width, 4).copy()
 
-    def set_texture_min_mag_filter(
-        self,
-        min_filter: TextureFilter | TextureFilterValue,
-        mag_filter: TextureFilter | TextureFilterValue | None = None,
-    ) -> None:
-        """Sets the sampling filters. Equivalent to ofTexture::setTextureMinMagFilter.
+    @property
+    def filter(self) -> tuple[TextureFilter, TextureFilter]:
+        """The sampling filters, ``(min, mag)``. Equivalent to ofTexture::setTextureMinMagFilter.
 
-        Use ``NEAREST`` to magnify without blur (pixel art). A mipmap
-        minification filter turns mipmaps on (see ``enable_mipmaps``). The
-        texture keeps its pixels.
-
-        Args:
-            min_filter: A ``TextureFilter`` or its name (``"nearest"``,
-                ``"linear"``, ``"linear_mipmap_linear"``, ...), used when the
-                texture is drawn smaller than it is.
-            mag_filter: ``NEAREST`` or ``LINEAR`` (or ``"nearest"`` / ``"linear"``),
-                used when it is drawn larger. Defaults to ``min_filter``, or to
-                its unmipmapped version for a mipmap filter.
+        Set one filter for both (``texture.filter = "nearest"`` magnifies
+        without blur, for pixel art) or a ``(min, mag)`` pair: ``min`` is used
+        when the texture is drawn smaller than it is, ``mag`` when larger. A
+        mipmap minification filter turns mipmaps on (see ``mipmaps``), and its
+        ``mag`` defaults to its unmipmapped version. The texture keeps its pixels.
 
         Raises:
-            ValueError: An unknown filter, or a mipmap filter as ``mag_filter``.
+            ValueError: An unknown filter, or a mipmap filter as ``mag``.
         """
+        return (
+            TextureFilter(self._sampler["min_filter"]),
+            TextureFilter(self._sampler["mag_filter"]),
+        )
+
+    @filter.setter
+    def filter(
+        self,
+        value: TextureFilter
+        | TextureFilterValue
+        | tuple[TextureFilter | TextureFilterValue, TextureFilter | TextureFilterValue],
+    ) -> None:
+        min_filter, mag_filter = value if isinstance(value, (tuple, list)) else (value, None)
         lo = _name(min_filter, TextureFilter, "filter")
         mag = lo
         if mag_filter is not None:
@@ -400,16 +404,14 @@ class Texture:
         mipmaps = self._mipmaps or lo in _UNMIPMAPPED
         self._reconfigure({"min_filter": lo, "mag_filter": mag}, mipmaps)
 
-    def set_texture_wrap(
-        self,
-        wrap_s: TextureWrap | TextureWrapValue,
-        wrap_t: TextureWrap | TextureWrapValue | None = None,
-    ) -> None:
-        """Sets what the texture does outside its edges. Equivalent to ofTexture::setTextureWrap.
+    @property
+    def wrap(self) -> tuple[TextureWrap, TextureWrap]:
+        """What the texture does outside its edges, ``(s, t)``. As ofTexture::setTextureWrap.
 
-        ``REPEAT`` and ``MIRRORED_REPEAT`` tile when a draw reaches past the
-        texture (see ``draw_subsection``). Such a texture gets a GPU image of
-        exactly its own size. The texture keeps its pixels.
+        Set one mode for both axes (``texture.wrap = "repeat"``) or an ``(s,
+        t)`` pair. ``REPEAT`` and ``MIRRORED_REPEAT`` tile when a draw reaches
+        past the texture (see ``draw``'s ``source``). Such a texture gets a GPU
+        image of exactly its own size. The texture keeps its pixels.
 
         Changing the filters, the wrap mode or the mipmaps moves the pixels to
         another pooled image, which reads them back from the GPU. Set them once,
@@ -418,36 +420,45 @@ class Texture:
         keeping the pixels without a read back (only the pipelines that sample
         it are rebuilt).
 
-        Args:
-            wrap_s: A ``TextureWrap`` or its name (``"clamp_to_edge"``,
-                ``"repeat"``, ``"mirrored_repeat"``) for x.
-            wrap_t: The same for y; defaults to ``wrap_s``.
-
         Raises:
             ValueError: An unknown wrap mode.
         """
+        return TextureWrap(self._sampler["wrap_x"]), TextureWrap(self._sampler["wrap_y"])
+
+    @wrap.setter
+    def wrap(
+        self,
+        value: TextureWrap
+        | TextureWrapValue
+        | tuple[TextureWrap | TextureWrapValue, TextureWrap | TextureWrapValue],
+    ) -> None:
+        wrap_s, wrap_t = value if isinstance(value, (tuple, list)) else (value, None)
         s = _name(wrap_s, TextureWrap, "wrap mode")
         t = s if wrap_t is None else _name(wrap_t, TextureWrap, "wrap mode")
         self._reconfigure({"wrap_x": s, "wrap_y": t}, self._mipmaps)
 
-    def enable_mipmaps(self) -> None:
-        """Keeps pre-shrunk copies for clean shrinking. Equivalent to ofTexture::enableMipmap.
+    @property
+    def mipmaps(self) -> bool:
+        """Whether the texture keeps pre-shrunk copies. Equivalent to ofTexture::enableMipmap.
 
         Drawing a detailed image much smaller than it is makes plain linear
-        filtering shimmer and alias; with mipmaps it stays smooth. The
-        minification filter becomes ``LINEAR_MIPMAP_LINEAR`` (or
-        ``NEAREST_MIPMAP_NEAREST`` if it was ``NEAREST``). Kiln then rebuilds
-        the copies after every ``upload``, and the texture gets a GPU image
-        of exactly its size plus a third more memory. Enabling them moves the pixels to
-        another pooled image, which reads them back from the GPU: do it once, in ``setup``.
+        filtering shimmer and alias; with mipmaps it stays smooth. Turning them
+        on makes the minification filter ``LINEAR_MIPMAP_LINEAR`` (or
+        ``NEAREST_MIPMAP_NEAREST`` if it was ``NEAREST``), and off its
+        unmipmapped version. Kiln then rebuilds the copies after every
+        ``upload``, and the texture gets a GPU image of exactly its size plus a
+        third more memory. Turning them on moves the pixels to another pooled
+        image, which reads them back from the GPU: do it once, in ``setup``.
         """
-        min_name = self._sampler["min_filter"]
-        self._reconfigure({"min_filter": _MIPMAPPED.get(min_name, min_name)}, True)
+        return self._mipmaps
 
-    def disable_mipmaps(self) -> None:
-        """Drops the pre-shrunk copies. Equivalent to ofTexture::disableMipmap."""
+    @mipmaps.setter
+    def mipmaps(self, on: bool) -> None:
         min_name = self._sampler["min_filter"]
-        self._reconfigure({"min_filter": _UNMIPMAPPED.get(min_name, min_name)}, False)
+        if on:
+            self._reconfigure({"min_filter": _MIPMAPPED.get(min_name, min_name)}, True)
+        else:
+            self._reconfigure({"min_filter": _UNMIPMAPPED.get(min_name, min_name)}, False)
 
     def generate_mipmaps(self) -> None:
         """Rebuilds the mipmaps from the current pixels. Equivalent to ofTexture::generateMipmap.
@@ -456,7 +467,7 @@ class Texture:
         changed some other way; ``upload`` already does it.
         """
         if not self._mipmaps:
-            self.enable_mipmaps()
+            self.mipmaps = True
         elif self.allocated:
             self._renderer.flush_if_used(self)
             self._slot.image.mipmaps()
@@ -486,12 +497,20 @@ class Texture:
         """
         return self._slot is not None and self._renderer is _state.renderer
 
-    def draw(self, x: float, y: float, w: float | None = None, h: float | None = None) -> None:
+    def draw(
+        self,
+        x: float,
+        y: float,
+        w: float | None = None,
+        h: float | None = None,
+        *,
+        source: tuple[float, float] | tuple[float, float, float, float] | None = None,
+    ) -> None:
         """Draws the texture as a quad, tinted by the current colour. Equivalent to ofTexture::draw.
 
         (x, y) is the top-left corner, or the centre after
         ``rect_mode(RectMode.CENTER)``, then moved by the anchor (see
-        ``set_anchor_percent``), as in oF. The current transform applies. The
+        ``anchor``), as in oF. The current transform applies. The
         tint multiplies every pixel, so ``tint(255)`` (the default)
         draws the texture as it is and ``tint(255, 128)`` at half
         opacity. Drawing an unallocated texture warns and draws nothing.
@@ -504,11 +523,21 @@ class Texture:
         flips it left to right, drawn from ``x`` leftwards (``x`` becomes its
         right edge), as in oF.
 
+        ``source=(sx, sy, sw, sh)`` draws only that part of the texture, in
+        texture pixels (ofTexture::drawSubsection); ``sw`` and ``sh`` default to
+        the drawn size. With ``TextureWrap.REPEAT`` or ``MIRRORED_REPEAT`` the
+        part may reach past the texture, which tiles it: ``draw(0, 0, 400, 300,
+        source=(0, 0, 1600, 1200))`` repeats a texture so that each copy is a
+        quarter of its drawn size. With the default clamping it repeats the
+        edge texels.
+
         Args:
             x: Left (or centre) x.
             y: Top (or centre) y.
             w: Drawn width; defaults to the texture's width. Negative mirrors.
             h: Drawn height; defaults to the texture's height. Negative mirrors.
+            source: The part to draw, ``(sx, sy)`` or ``(sx, sy, sw, sh)`` in
+                texture pixels; the whole texture if omitted.
 
         Raises:
             RuntimeError: No App is running, or the texture was made in a window
@@ -522,6 +551,17 @@ class Texture:
             w = self.width
         if h is None:
             h = self.height
+        uv = self._uv
+        if source is not None:
+            if len(source) not in (2, 4):
+                raise ValueError(
+                    f"draw(source=) takes (sx, sy) or (sx, sy, sw, sh), got {len(source)} values"
+                )
+            sx, sy, sw, sh = (*source, w, h) if len(source) == 2 else source
+            # Through _uv, so a flipped texture (an Fbo's) is upright too.
+            u0, v0, u1, v1 = uv
+            ku, kv = (u1 - u0) / self.width, (v1 - v0) / self.height
+            uv = (u0 + sx * ku, v0 + sy * kv, u0 + (sx + sw) * ku, v0 + (sy + sh) * kv)
         if r.open_batch != TEX or r.open_texture is not self:
             r.open_segment(TEX, self)
         s = r.style
@@ -537,64 +577,6 @@ class Texture:
             else:
                 x -= ax
                 y -= ay
-        r.instances.extend((*r.matrix, x, y, x + w, y + h, *self._uv, *s._tint_rgba, *self._uv_max))
-
-    def draw_subsection(
-        self,
-        x: float,
-        y: float,
-        w: float,
-        h: float,
-        sx: float,
-        sy: float,
-        sw: float | None = None,
-        sh: float | None = None,
-    ) -> None:
-        """Draws part of the texture. Equivalent to ofTexture::drawSubsection.
-
-        Placement, anchor, tint and transform work as in ``draw``. With
-        ``TextureWrap.REPEAT`` or ``MIRRORED_REPEAT`` the section may reach
-        past the texture, which tiles it: ``draw_subsection(0, 0, 400, 300, 0,
-        0, 1600, 1200)`` repeats a texture so that each copy is a quarter of
-        its drawn size. With the default clamping it repeats the edge texels.
-
-        Args:
-            x: Left (or centre) x.
-            y: Top (or centre) y.
-            w: Drawn width.
-            h: Drawn height.
-            sx: Left edge of the section, in texture pixels.
-            sy: Top edge of the section, in texture pixels.
-            sw: Section width in texture pixels; defaults to ``w``.
-            sh: Section height in texture pixels; defaults to ``h``.
-        """
-        r = _state.renderer
-        if self._renderer is not r:
-            self._unusable("draw_subsection", r)
-            return
-        if sw is None:
-            sw = w
-        if sh is None:
-            sh = h
-        if r.open_batch != TEX or r.open_texture is not self:
-            r.open_segment(TEX, self)
-        s = r.style
-        if s.rect_mode == RectMode.CENTER:
-            x -= w * 0.5
-            y -= h * 0.5
-        anchor = self._anchor
-        if anchor is not None:
-            ax, ay, percent = anchor
-            if percent:
-                x -= ax * w
-                y -= ay * h
-            else:
-                x -= ax
-                y -= ay
-        # Through _uv, so a flipped texture (an Fbo's) is upright too.
-        u0, v0, u1, v1 = self._uv
-        ku, kv = (u1 - u0) / self.width, (v1 - v0) / self.height
-        uv = (u0 + sx * ku, v0 + sy * kv, u0 + (sx + sw) * ku, v0 + (sy + sh) * kv)
         r.instances.extend((*r.matrix, x, y, x + w, y + h, *uv, *s._tint_rgba, *self._uv_max))
 
     def __enter__(self) -> "Texture":
@@ -658,29 +640,42 @@ class Texture:
             stacklevel=3,
         )
 
-    def set_anchor_percent(self, x_pct: float, y_pct: float) -> None:
-        """Draws from a fraction of the drawn size. Equivalent to ofTexture::setAnchorPercent.
+    @property
+    def anchor(self) -> tuple[float, float] | None:
+        """Where ``draw`` places (x, y), in fractions of the size. As ofTexture::setAnchorPercent.
 
-        ``set_anchor_percent(0.5, 0.5)`` centres the texture on (x, y).
-
-        Args:
-            x_pct: Fraction of the drawn width, from the left.
-            y_pct: Fraction of the drawn height, from the top.
+        ``texture.anchor = (0.5, 0.5)`` centres the texture on (x, y); ``None``
+        (the default) draws from the top-left corner again. Setting it clears
+        ``anchor_point``. Reads None while the anchor is set in points.
         """
-        self._anchor = (float(x_pct), float(y_pct), True)
+        anchor = self._anchor
+        return anchor[:2] if anchor is not None and anchor[2] else None
 
-    def set_anchor_point(self, x: float, y: float) -> None:
-        """Draws from an offset in points. Equivalent to ofTexture::setAnchorPoint.
+    @anchor.setter
+    def anchor(self, fractions: tuple[float, float] | None) -> None:
+        if fractions is None:
+            self._anchor = None
+            return
+        fx, fy = fractions
+        self._anchor = (float(fx), float(fy), True)
 
-        Args:
-            x: Offset from the left edge.
-            y: Offset from the top edge.
+    @property
+    def anchor_point(self) -> tuple[float, float] | None:
+        """Where ``draw`` places (x, y), as an offset in points. As ofTexture::setAnchorPoint.
+
+        ``(x, y)`` from the top-left edge, or ``None`` for none. Setting it
+        clears ``anchor``. Reads None while the anchor is set in fractions.
         """
+        anchor = self._anchor
+        return anchor[:2] if anchor is not None and not anchor[2] else None
+
+    @anchor_point.setter
+    def anchor_point(self, offset: tuple[float, float] | None) -> None:
+        if offset is None:
+            self._anchor = None
+            return
+        x, y = offset
         self._anchor = (float(x), float(y), False)
-
-    def reset_anchor(self) -> None:
-        """Draws from the top-left corner again. Equivalent to ofTexture::resetAnchor."""
-        self._anchor = None
 
     def release(self) -> None:
         """Frees the texture's GPU storage. Equivalent to ofTexture::clear.

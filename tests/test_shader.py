@@ -95,7 +95,7 @@ def test_material_uv_spans_each_shape_kind_top_left_to_bottom_right():
 
     def shapes(app):
         kiln.rect(4, 4, 40, 20)
-        kiln.draw_ellipse(80, 14, 40, 20)
+        kiln.ellipse(80, 14, 20, 10)
         kiln.triangle(4, 40, 44, 40, 4, 60)
 
     pixels, _ = render(*with_shader(uv, shapes), size=(128, 64))
@@ -287,7 +287,7 @@ def test_uniforms_of_every_type_and_arity_reach_the_gpu():
     def draw(app):
         with app.shader:
             for which, (name, values, _) in enumerate(UNIFORMS):
-                app.shader.set_uniform(name, *values)
+                app.shader[name] = values
                 app.shader["which"] = which
                 kiln.rect(which * 8, 0, 8, 8)
 
@@ -304,7 +304,7 @@ def test_flat_matrix_values_are_glsl_column_order_and_reads_give_them_back():
     def draw(app):
         with app.shader:
             app.shader["which"] = 11
-            app.shader.set_uniform("m3", *np.ravel(M3.T))  # columns, as GLSL lists them
+            app.shader["m3"] = tuple(np.ravel(M3.T))  # columns, as GLSL lists them
             kiln.rect(0, 0, 8, 8)
             app.values = (app.shader["m3"], app.shader["v2"], app.shader["b1"], app.shader["which"])
 
@@ -323,32 +323,32 @@ def test_bad_uniform_values_raise_clear_errors():
     def setup(app):
         s = kiln.Shader(PROBE)
         with pytest.raises(ValueError, match="v3 is a vec3, so it needs 3 values, got 2"):
-            s.set_uniform("v3", 1.0, 2.0)
+            s["v3"] = (1.0, 2.0)
         with pytest.raises(ValueError, match=r"float\[3\], so it needs a multiple of 1, up to 3"):
-            s.set_uniform("arr", [1, 2, 3, 4])
+            s["arr"] = [1, 2, 3, 4]
         with pytest.raises(TypeError, match="i1 is a int; it needs whole numbers"):
-            s.set_uniform("i1", 1.5)
+            s["i1"] = 1.5
         with pytest.raises(TypeError, match="needs numbers"):
-            s.set_uniform("f", "red")
+            s["f"] = "red"
         with pytest.raises(ValueError, match="negative"):
-            s.set_uniform("u1", -1)
+            s["u1"] = -1
         # Out of 32 bits: an error, not a silent wrap (2**40 would be stored as 0).
         with pytest.raises(ValueError, match=r"i1 is a int, -2147483648 to 2147483647"):
-            s.set_uniform("i1", 2**40)
+            s["i1"] = 2**40
         with pytest.raises(ValueError, match="2147483647"):
-            s.set_uniform("i2", 1, np.int64(2**31))
+            s["i2"] = (1, np.int64(2**31))
         with pytest.raises(ValueError, match="u1 is a uint, 0 to 4294967295"):
-            s.set_uniform("u1", 2**32)
-        s.set_uniform("u1", 2**32 - 1)
-        s.set_uniform("i1", -(2**31))
+            s["u1"] = 2**32
+        s["u1"] = 2**32 - 1
+        s["i1"] = -(2**31)
         with pytest.raises(KeyError):
             s["never_set"]  # noqa: B018
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            s.set_uniform("missing", 1.0)
+            s["missing"] = 1.0
             s["missing"] = 2.0
         assert len(caught) == 1 and "declares no uniform 'missing'" in str(caught[0].message)
-        s.set_uniform("i1", 3.0)  # a whole float is fine for an int
+        s["i1"] = 3.0  # a whole float is fine for an int
         app.ok = True
 
     _, app = render(lambda app: None, setup)
@@ -414,7 +414,7 @@ def test_a_material_texture_samples_its_own_pixels_in_uv_order(tmp_path):
 
     def draw(app):
         with app.shader:
-            app.shader.set_uniform_texture("photo", app.texture, 1)
+            app.shader["photo"] = app.texture
             kiln.rect(0, 0, 64, 64)
             app.shader["photo"] = app.image  # an Image (anything with a texture property)
             kiln.circle(96, 32, 32)
@@ -462,22 +462,19 @@ def test_material_textures_on_text_meshes_and_images_and_two_samplers():
         assert np.array_equal(pixels[4, x, :3], [255, 255, 0]), x
 
 
-def test_set_uniform_texture_checks_names_types_and_units():
+def test_a_sampler_checks_names_and_types():
     def setup(app):
         s = kiln.Shader(SAMPLE + "\nuniform sampler2D other;\nuniform float f;\n")
         t = kiln.Texture(2, 2)
         with pytest.raises(TypeError, match="no sampler2D 'f', f is a float"):
-            s.set_uniform_texture("f", t)
-        with pytest.raises(TypeError, match="use set_uniform_texture"):
-            s.set_uniform("photo", 1)
-        with pytest.raises(TypeError, match="needs a Texture"):
-            s.set_uniform_texture("photo", np.zeros((2, 2)))
-        with pytest.raises(ValueError, match="not in 0-13"):
-            s.set_uniform_texture("photo", t, 14)
-        s.set_uniform_texture("photo", t, 3)
-        with pytest.raises(ValueError, match="unit 3 is already photo's"):
-            s.set_uniform_texture("other", t, 3)
-        assert s["photo"] is t
+            s["f"] = t
+        with pytest.raises(TypeError, match="set it to a Texture, Image or Fbo"):
+            s["photo"] = 1
+        with pytest.raises(TypeError, match="set it to a Texture"):
+            s["photo"] = np.zeros((2, 2))
+        s["photo"] = t
+        s["other"] = t  # Kiln gives each sampler its own unit
+        assert s["photo"] is t and s["other"] is t
         app.ok = True
 
     _, app = render(lambda app: None, setup)
@@ -551,9 +548,9 @@ def test_load_material_file_names_the_file_and_version_lines_are_ignored(tmp_pat
 
     def setup(app):
         app.shader = kiln.Shader()
-        app.shader.load_material_file(good)
+        app.shader.load_material(good)
         with pytest.raises(kiln.ShaderError, match=r"bad\.glsl doesn't compile") as caught:
-            kiln.Shader().load_material_file(bad)
+            kiln.Shader().load_material(bad)
         app.lines = caught.value.lines
 
     def draw(app):
@@ -882,7 +879,7 @@ def test_a_texture_from_a_closed_window_raises_in_a_material():
         app.live = kiln.Texture()
         app.live.upload(np.full((2, 2, 4), (0, 255, 255, 255), np.uint8))
         with pytest.raises(RuntimeError, match="belongs to a window that has closed"):
-            shader.set_uniform_texture("photo", old["texture"])
+            shader["photo"] = old["texture"]
 
     def draw_again(app):
         try:
@@ -1259,8 +1256,8 @@ def test_a_repeat_texture_tiles_inside_a_material():
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
         app.texture.upload(np.repeat(np.repeat(QUAD, 4, 0), 4, 1))  # 8x8, four colours
-        app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
-        app.texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
+        app.texture.filter = kiln.TextureFilter.NEAREST
+        app.texture.wrap = kiln.TextureWrap.REPEAT
         app.shader["photo"] = app.texture
 
     def draw(app):
@@ -1281,7 +1278,7 @@ def test_material_uv_runs_top_left_first_on_wrapped_and_fbo_textures():
     def setup(app):
         app.shader = kiln.Shader(UV)
         app.wrapped = kiln.Texture()
-        app.wrapped.set_texture_wrap(kiln.TextureWrap.REPEAT)
+        app.wrapped.wrap = kiln.TextureWrap.REPEAT
         app.wrapped.upload(QUAD)
         app.fbo = kiln.Fbo(2, 2)
 
@@ -1319,7 +1316,7 @@ def test_texture_lod_reads_a_mipmapped_images_level_one():
         app.shader = kiln.Shader(material)
         app.texture = kiln.Texture()
         app.texture.upload(image)
-        app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST_MIPMAP_NEAREST)
+        app.texture.filter = kiln.TextureFilter.NEAREST_MIPMAP_NEAREST
         app.shader["photo"] = app.texture
 
     def draw(app):
@@ -1908,7 +1905,7 @@ def test_a_raw_shader_draws_a_mesh_as_its_vbo_would():
     def draw(app, what):
         with app.shader:
             if what == "wireframe":
-                app.mesh.draw_wireframe()
+                app.mesh.draw(wireframe=True)
             else:
                 getattr(app, what).draw()
 
@@ -1942,7 +1939,7 @@ def test_a_texture_bound_with_bind_warns_once_under_a_raw_shader():
         warnings.simplefilter("always")
         render(draw, setup, frames=2)
     messages = [str(w.message) for w in caught if "raw shader" in str(w.message)]
-    assert len(messages) == 1 and "set_uniform_texture" in messages[0]
+    assert len(messages) == 1 and "shader['name'] = texture" in messages[0]
 
 
 def test_raw_load_takes_sources_or_files_and_reloads(tmp_path):

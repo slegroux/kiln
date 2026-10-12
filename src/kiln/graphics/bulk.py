@@ -57,8 +57,8 @@ def _per_shape(name: str, value, n: int, allow_pairs: bool) -> np.ndarray:
         return np.full((n, 1), a)
     if allow_pairs and a.shape == (2,):
         raise ValueError(
-            f"{name} of shape (2,) is ambiguous: pass [[w, h]] (shape (1, 2)) for one "
-            f"(w, h) for every shape, or shape ({n}, 1) for one size per shape"
+            f"{name} of shape (2,) is ambiguous: pass [[a, b]] (shape (1, 2)) for one "
+            f"pair for every shape, or shape ({n}, 1) for one {name} value per shape"
         )
     if a.ndim == 1 and a.shape[0] == n:
         return a[:, None]
@@ -169,10 +169,10 @@ def circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) ->
     _append(block)
 
 
-def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
+def ellipses(xy: ArrayLike, radii: ArrayLike, color: ArrayLike | None = None) -> None:
     """Draws many ellipses in one call. Kiln-specific, no oF equivalent.
 
-    Identical to calling ``draw_ellipse`` for each row, in order. Ellipses are
+    Identical to calling ``ellipse`` for each row, in order. Ellipses are
     always centred on their point, whatever the rect mode.
 
     With a stroke colour set, each filled shape adds a second record, so the
@@ -180,11 +180,11 @@ def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None
 
     Args:
         xy: Centres, an array of shape (n, 2).
-        size: Full width and height: one number for circles, an array of shape
-            (n,) or (n, 1) for one diameter per shape, (n, 2) for (w, h) per
-            shape, or ``[[w, h]]`` (shape (1, 2)) for one (w, h) for every shape.
-            A bare pair ``(w, h)`` raises ValueError, because with two shapes
-            it could also mean one diameter each.
+        radii: The radii, as ``ellipse`` takes them: one number for circles, an
+            array of shape (n,) or (n, 1) for one radius per shape, (n, 2) for
+            (rx, ry) per shape, or ``[[rx, ry]]`` (shape (1, 2)) for one (rx, ry)
+            for every shape. A bare pair ``(rx, ry)`` raises ValueError, because
+            with two shapes it could also mean one radius each.
         color: None for the current colour, one colour, or an array of shape
             (n, 3) or (n, 4), 0-255: the fill colour, or the outline's under
             ``fill(None)``, as for ``circles``.
@@ -194,7 +194,7 @@ def draw_ellipses(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None
     """
     xy = _points("xy", xy)
     n = len(xy)
-    half = _per_shape("size", size, n, allow_pairs=True) * 0.5
+    half = _per_shape("radii", radii, n, allow_pairs=True)
     current = _current()
     if current is None:
         return

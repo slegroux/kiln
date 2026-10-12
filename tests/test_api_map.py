@@ -62,7 +62,7 @@ def test_a_method_may_have_its_own_reference_entry_but_it_must_exist(tmp_path, c
     config = tmp_path / "_quarto.yml"
     config.write_text(
         module.QUARTO.read_text().replace(
-            "        - Vbo.draw_instanced\n", "        - Vbo.no_such\n"
+            "        - Vbo.instance_count\n", "        - Vbo.no_such\n"
         )
     )
     monkeypatch.setattr(module, "QUARTO", config)
@@ -70,7 +70,7 @@ def test_a_method_may_have_its_own_reference_entry_but_it_must_exist(tmp_path, c
     assert module.main() == 1
     out = capsys.readouterr().out
     assert "in a quartodoc section but not public: Vbo.no_such" in out
-    assert "Vbo.draw_instanced" not in out
+    assert "Vbo.instance_count" not in out
 
 
 def test_checker_requires_every_agents_name_and_member_in_the_table(tmp_path, capsys, monkeypatch):

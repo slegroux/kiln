@@ -90,7 +90,7 @@ def test_image_loader_loupe_and_halftone():
     # The loupe looks at the jar under the mouse, in image pixels.
     assert app.look == (100 - module.JAR_X, 200 - module.JAR_Y)
     # The original is drawn pixel for pixel; the halftone has ink where the jar is dark.
-    jar = app.jar.get_pixels()
+    jar = app.jar.pixels
     x, y = 50, 300
     shown = pixels[module.JAR_Y + y, module.JAR_X + x, :3].astype(int)
     assert np.abs(shown - jar[y, x, :3]).max() <= 3

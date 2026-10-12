@@ -503,7 +503,7 @@ class Field(_Grid):
         pixels[..., 1] = level
         if self._image is None:
             self._image = Image()
-        self._image.set_from_pixels(pixels)
+        self._image.pixels = pixels
         self._image.draw(
             x, y, self.extent[0] if w is None else w, self.extent[1] if h is None else h
         )

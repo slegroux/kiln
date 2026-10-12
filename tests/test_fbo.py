@@ -646,7 +646,7 @@ def test_an_fbo_texture_on_a_mesh_is_composited_like_the_direct_draw():
         app.mesh = kiln.Mesh(
             vertices=[(0, 0), (32, 0), (32, 32), (0, 32)], indices=[0, 1, 2, 0, 2, 3]
         )
-        app.mesh.set_tex_coords([(0, 0), (1, 0), (1, 1), (0, 1)])
+        app.mesh.tex_coords = [(0, 0), (1, 0), (1, 1), (0, 1)]
 
     def draw(app):
         kiln.background(255)
@@ -679,7 +679,7 @@ def test_read_to_pixels_of_an_rgba8_fbo_is_straight_alpha_and_load_data_round_tr
 
     _, app = render(draw, make_fbo(4, 4))
     assert tuple(app.read[1, 1]) == (255, 0, 0, 128)
-    assert tuple(app.grab.get_pixels()[1, 1]) == (255, 0, 0, 128)
+    assert tuple(app.grab.pixels[1, 1]) == (255, 0, 0, 128)
     assert (np.abs(app.loaded.astype(int) - data) <= 1).all()
 
 
@@ -795,8 +795,8 @@ def test_a_dropped_fbo_is_freed_without_the_cyclic_gc_and_its_texture_keeps_it_a
 def test_fbo_texture_settings_outlive_the_texture_object():
     def setup(app):
         app.fbo = kiln.Fbo(2, 2)
-        app.fbo.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
-        app.fbo.texture.set_anchor_percent(0.5, 0.5)
+        app.fbo.texture.filter = kiln.TextureFilter.NEAREST
+        app.fbo.texture.anchor = (0.5, 0.5)
         app.fbo.texture.upload(np.array([[RED, GREEN], [BLUE, (255,) * 4]], np.uint8))
 
     def draw(app):
@@ -819,7 +819,7 @@ def test_500_frames_of_mixed_fbos_dropped_without_release_build_nothing_new():
         app.tex = kiln.Texture()
         app.tex.upload(np.full((4, 4, 4), 255, np.uint8))
         app.mesh = kiln.Mesh(vertices=[(0, 0), (10, 0), (5, 10)])
-        app.mesh.set_tex_coords([(0, 0), (1, 0), (0.5, 1)])
+        app.mesh.tex_coords = [(0, 0), (1, 0), (0.5, 1)]
 
     def draw(app):
         n = kiln.clock.frame
@@ -837,7 +837,7 @@ def test_500_frames_of_mixed_fbos_dropped_without_release_build_nothing_new():
         fbo.draw(0, 0, 20, 20)
         with fbo.texture:
             app.mesh.draw()
-        fbo.texture.draw_subsection(30, 0, 8, 8, 0, 0)
+        fbo.texture.draw(30, 0, 8, 8, source=(0, 0))
         del fbo
         if n in (2 * len(sizes) * len(formats), 499):
             r = _state.renderer

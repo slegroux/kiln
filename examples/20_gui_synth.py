@@ -215,7 +215,7 @@ class GuiSynthExample(kiln.App):
                 kiln.fill(*EMBER)
             else:
                 kiln.fill(*((22, 22, 30) if black else (232, 230, 238)))
-            kiln.draw_rect_rounded(x + 1, y, w - 2, h, 4)
+            kiln.rect(x + 1, y, w - 2, h, radius=4)
 
 
 if __name__ == "__main__":

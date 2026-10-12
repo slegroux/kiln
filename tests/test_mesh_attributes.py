@@ -178,7 +178,7 @@ def test_named_attributes_reach_the_shader_by_name_with_their_components_and_dty
         if source == "mesh":
             app.geometry = kiln.Mesh(vertices=xyz, mode=points)
             for name, data in attributes.items():
-                app.geometry.set_attribute(name, data)
+                app.geometry.attributes[name] = data
         elif source == "vbo":
             app.geometry = kiln.Vbo(vertices=xyz, attributes=attributes, mode=points)
         else:
@@ -217,7 +217,7 @@ def test_vbo_of_a_mesh_carries_its_normals_and_attributes_and_built_in_drawing_i
 
     def setup(app):
         app.mesh = kiln.Mesh(vertices=vertices, normals=normals, indices=indices)
-        app.mesh.set_attribute("age", ages)
+        app.mesh.attributes["age"] = ages
         app.vbo = kiln.Vbo(app.mesh)
         app.plain = kiln.Vbo(vertices=vertices, indices=indices)
 
@@ -225,8 +225,8 @@ def test_vbo_of_a_mesh_carries_its_normals_and_attributes_and_built_in_drawing_i
 
     def draw(app):
         seen["normals"] = app.vbo.has_normals()
-        seen["age"] = app.vbo.has_attribute("age")
-        seen["names"] = app.vbo.get_attribute_names()
+        seen["age"] = "age" in app.vbo.attribute_names
+        seen["names"] = app.vbo.attribute_names
         kiln.tint(200, 120, 40)
         app.vbo.draw()
 
@@ -248,7 +248,7 @@ def test_an_attribute_the_shader_doesnt_read_warns_once():
         app.shader = kiln.Shader(vertex=NORMAL_VERT, fragment=NORMAL_FRAG)
         app.shader["light"] = LIGHT
         app.mesh = kiln.Mesh(vertices=vertices, normals=normals, indices=indices)
-        app.mesh.set_attribute("age", np.zeros(len(vertices)))
+        app.mesh.attributes["age"] = np.zeros(len(vertices))
 
     def draw(app):
         with app.shader:
@@ -355,7 +355,7 @@ def test_normals_and_attributes_update_in_place_and_can_be_replaced():
 
     def replace(app):
         app.vbo.upload_attribute("age", np.ones((16, 2)))
-        assert app.vbo.has_normals() and app.vbo.get_attribute_names() == ["age", "spare"]
+        assert app.vbo.has_normals() and app.vbo.attribute_names == ["age", "spare"]
         with app.shader, pytest.raises(ValueError, match="has 2 components") as caught:
             app.vbo.draw()
         errors.append(caught)
@@ -444,31 +444,31 @@ def test_named_inputs_that_cant_be_bound_raise_on_their_line(declaration, messag
 
 def test_mesh_normals_and_attributes_have_builders_setters_and_getters():
     mesh = kiln.Mesh(vertices=[(0, 0), (1, 0), (0, 1)], normals=[(0, 0, 1)] * 3)
-    assert mesh.has_normals() and mesh.get_normals().shape == (3, 3)
+    assert mesh.has_normals() and mesh.normals.shape == (3, 3)
     mesh.add_vertex(1, 1)
     mesh.add_normal(0, 1, 0)
     mesh.add_normals([(1, 0, 0)])
-    assert mesh.get_normals().dtype == np.float32 and len(mesh.get_normals()) == 5
-    mesh.set_normals(np.ones((4, 3)))
-    assert mesh.get_normals().tolist() == [[1, 1, 1]] * 4
-    mesh.set_attribute("age", [0.0, 0.5, 1.0, 0.25])
-    mesh.set_attribute("id", np.arange(4, dtype=np.uint8))
-    mesh.set_attribute("pose", np.zeros((4, 4)))
-    assert mesh.has_attribute("age") and not mesh.has_attribute("nope")
-    assert mesh.get_attribute_names() == ["age", "id", "pose"]
-    assert mesh.get_attribute("age").dtype == np.float32
-    assert mesh.get_attribute("id").dtype == np.uint32
-    assert mesh.get_attribute("pose").shape == (4, 4)
+    assert mesh.normals.dtype == np.float32 and len(mesh.normals) == 5
+    mesh.normals = np.ones((4, 3))
+    assert mesh.normals.tolist() == [[1, 1, 1]] * 4
+    mesh.attributes["age"] = [0.0, 0.5, 1.0, 0.25]
+    mesh.attributes["id"] = np.arange(4, dtype=np.uint8)
+    mesh.attributes["pose"] = np.zeros((4, 4))
+    assert "age" in mesh.attributes and "nope" not in mesh.attributes
+    assert list(mesh.attributes) == ["age", "id", "pose"]
+    assert mesh.attributes["age"].dtype == np.float32
+    assert mesh.attributes["id"].dtype == np.uint32
+    assert mesh.attributes["pose"].shape == (4, 4)
     mesh.clear()
-    assert not mesh.has_normals() and mesh.get_attribute_names() == []
-    assert kiln.Mesh(attributes={"age": [1.0]}).has_attribute("age")
+    assert not mesh.has_normals() and list(mesh.attributes) == []
+    assert "age" in kiln.Mesh(attributes={"age": [1.0]}).attributes
 
 
 @pytest.mark.parametrize(
     ("name", "data", "error", "message"),
     [
-        ("normal", [1.0], ValueError, "set_normals"),
-        ("color", [1.0], ValueError, "set_colors"),
+        ("normal", [1.0], ValueError, "normals"),
+        ("color", [1.0], ValueError, "colors"),
         ("2fast", [1.0], ValueError, "GLSL name"),
         ("gl_age", [1.0], ValueError, "gl_"),
         ("kiln_age", [1.0], ValueError, "kiln_"),
@@ -482,8 +482,8 @@ def test_mesh_normals_and_attributes_have_builders_setters_and_getters():
 def test_bad_attributes_are_refused_before_anything_changes(name, data, error, message):
     mesh = kiln.Mesh(vertices=[(0, 0), (1, 0)])
     with pytest.raises(error, match=message):
-        mesh.set_attribute(name, data)
-    assert mesh.get_attribute_names() == []
+        mesh.attributes[name] = data
+    assert list(mesh.attributes) == []
     with pytest.raises(error, match=message):
         kiln.Vbo(attributes={name: data})
 
@@ -526,15 +526,15 @@ def test_obj_loads_positions_uv_normals_and_triangulated_faces(tmp_path):
     path.write_text(OBJ)
     mesh = kiln.Mesh()
     assert mesh.load(path) is True
-    vertices = mesh.get_vertices()
+    vertices = mesh.vertices
     # Corners with uv and without (the second face) are separate vertices.
     assert len(vertices) == 7 and mesh.index_count == 9
-    triangles = vertices[mesh.get_indices()].reshape(-1, 3, 3)
+    triangles = vertices[mesh.indices].reshape(-1, 3, 3)
     assert triangles[1].tolist() == [[0, 0, 0], [1, 1, 0], [0, 1, 0.5]]  # fan of the quad
     assert triangles[2].tolist() == [[0, 0, 0], [1, 1, 0], [0, 1, 0.5]]  # negative indices
-    uv = mesh.get_tex_coords()
+    uv = mesh.tex_coords
     assert uv[:4].tolist() == [[0, 0], [1, 0], [1, 1], [0, 1]]  # v flipped: 0 at the top
-    assert mesh.get_normals().tolist() == [[0, 0, 1]] * 7
+    assert mesh.normals.tolist() == [[0, 0, 1]] * 7
     assert mesh.mode == kiln.PrimitiveMode.TRIANGLES
 
 
@@ -585,12 +585,12 @@ def test_ply_loads_positions_normals_colors_uv_and_faces(tmp_path, format):
     write_ply(path, format)
     mesh = kiln.Mesh()
     assert mesh.load(str(path)) is True
-    assert np.allclose(mesh.get_vertices(), [v[:3] for v in PLY_VERTICES])
-    assert np.allclose(mesh.get_normals(), [v[3:6] for v in PLY_VERTICES])
-    assert mesh.get_colors()[:, :3].tolist() == [list(v[6:9]) for v in PLY_VERTICES]
-    assert mesh.get_colors()[:, 3].tolist() == [255] * 4
-    assert np.allclose(mesh.get_tex_coords(), [(v[9], 1 - v[10]) for v in PLY_VERTICES])
-    assert mesh.get_indices().tolist() == [0, 1, 2, 0, 2, 3, 0, 2, 3]
+    assert np.allclose(mesh.vertices, [v[:3] for v in PLY_VERTICES])
+    assert np.allclose(mesh.normals, [v[3:6] for v in PLY_VERTICES])
+    assert mesh.colors[:, :3].tolist() == [list(v[6:9]) for v in PLY_VERTICES]
+    assert mesh.colors[:, 3].tolist() == [255] * 4
+    assert np.allclose(mesh.tex_coords, [(v[9], 1 - v[10]) for v in PLY_VERTICES])
+    assert mesh.indices.tolist() == [0, 1, 2, 0, 2, 3, 0, 2, 3]
 
 
 def test_unreadable_mesh_files_warn_and_leave_the_mesh_as_it_was(tmp_path):
@@ -609,7 +609,7 @@ def test_unreadable_mesh_files_warn_and_leave_the_mesh_as_it_was(tmp_path):
     ):
         with pytest.warns(RuntimeWarning, match=message):
             assert mesh.load(path) is False
-    assert mesh.get_vertices().tolist() == [[1, 2, 0]]
+    assert mesh.vertices.tolist() == [[1, 2, 0]]
 
 
 def load_text(tmp_path, name, text):
@@ -622,7 +622,7 @@ def load_text(tmp_path, name, text):
 
 def test_obj_without_faces_is_a_point_cloud(tmp_path):
     mesh = load_text(tmp_path, "cloud.obj", "v 0 0 0\nv 1 0 0\nv 0 1 2\nvn 0 0 1\n")
-    assert mesh.get_vertices().tolist() == [[0, 0, 0], [1, 0, 0], [0, 1, 2]]
+    assert mesh.vertices.tolist() == [[0, 0, 0], [1, 0, 0], [0, 1, 2]]
     assert not mesh.has_indices()
     assert mesh.mode == kiln.PrimitiveMode.POINTS  # drawn as points, not as stray triangles
 
@@ -633,20 +633,20 @@ def test_ply_without_faces_is_a_point_cloud(tmp_path):
         "property float x\nproperty float y\nproperty float z\nend_header\n"
     )
     mesh = load_text(tmp_path, "cloud.ply", header + "0 0 0\n1 0 0\n0 1 2\n")
-    assert len(mesh.get_vertices()) == 3
+    assert len(mesh.vertices) == 3
     assert mesh.mode == kiln.PrimitiveMode.POINTS
 
 
 def test_obj_corners_without_uv_read_zeros_unflipped(tmp_path):
     mesh = load_text(tmp_path, "uv.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0.25 0.25\nf 1/1 2 3\n")
-    assert mesh.get_tex_coords().tolist() == [[0.25, 0.75], [0, 0], [0, 0]]
+    assert mesh.tex_coords.tolist() == [[0.25, 0.75], [0, 0], [0, 0]]
 
 
 def test_obj_inline_comments_are_ignored(tmp_path):
     text = "v 0 0 0 # origin\nv 1 0 0#x\nv 0 1 0\nvt 0 1 # top\nf 1/1 2/1 3/1 # a triangle\n"
     mesh = load_text(tmp_path, "comments.obj", text)
-    assert mesh.get_vertices().tolist() == [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
-    assert mesh.get_indices().tolist() == [0, 1, 2]
+    assert mesh.vertices.tolist() == [[0, 0, 0], [1, 0, 0], [0, 1, 0]]
+    assert mesh.indices.tolist() == [0, 1, 2]
 
 
 @pytest.mark.parametrize("kind", ["float", "float32", "double", "float64"])
@@ -659,7 +659,7 @@ def test_ply_float_colours_are_0_to_1(tmp_path, kind):
     code = "d" if kind in ("double", "float64") else "f"
     body = struct.pack("<3f", 1, 2, 3) + struct.pack(f"<3{code}", 1.0, 0.5, 0.0)
     mesh = load_text(tmp_path, "colours.ply", header.encode() + body)
-    assert np.allclose(mesh.get_colors(), [(255, 127.5, 0, 255)])
+    assert np.allclose(mesh.colors, [(255, 127.5, 0, 255)])
 
 
 TRUNCATED_PLY_HEADER = (
@@ -710,4 +710,4 @@ def test_malformed_mesh_files_return_false_with_a_warning(tmp_path, name, conten
     mesh = kiln.Mesh(vertices=[(1, 2)])
     with pytest.warns(RuntimeWarning, match="Mesh.load"):
         assert mesh.load(path) is False
-    assert mesh.get_vertices().tolist() == [[1, 2, 0]]
+    assert mesh.vertices.tolist() == [[1, 2, 0]]

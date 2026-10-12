@@ -134,7 +134,7 @@ class ShaderExample(kiln.App):
         self.shader["jar"] = self.jar
         self.shader["line_spacing"] = LINE
         # The backdrop mask, unless nearly all the picture is grey.
-        chroma = np.ptp(self.jar.get_pixels()[..., :3], axis=-1)
+        chroma = np.ptp(self.jar.pixels[..., :3], axis=-1)
         has_colour = np.percentile(chroma, 95) > NEUTRAL_CHROMA
         self.shader["mask_backdrop"] = 1.0 if has_colour else 0.0
 

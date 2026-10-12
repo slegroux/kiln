@@ -496,8 +496,8 @@ def test_rect_mode_compares_by_value():
         kiln.fill(*RED)
         _state.renderer.style.rect_mode = "center"  # a plain str, bypassing rect_mode
         kiln.rect(64, 64, 20, 20)
-        kiln.draw_rect_rounded(30, 30, 20, 20, 2)
-        kiln.draw_rect_rounded_corners(100, 30, 20, 20, 2, 2, 2, 2)
+        kiln.rect(30, 30, 20, 20, radius=2)
+        kiln.rect(100, 30, 20, 20, radius=(2, 2, 2, 2))
 
     img = render(draw)
     assert px(img, 56, 56) == RED and px(img, 22, 30) == RED and px(img, 92, 30) == RED

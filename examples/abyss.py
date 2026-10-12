@@ -159,9 +159,7 @@ class Medusa:
             kiln.stroke(255, 220, 200, 120)
             for g in range(4):
                 ang = math.pi + (g + 0.5) * math.pi / 4
-                kiln.draw_ellipse(
-                    w * 0.5 * math.cos(ang), h * 0.55 * math.sin(ang), s * 0.22, s * 0.12
-                )
+                kiln.ellipse(w * 0.5 * math.cos(ang), h * 0.55 * math.sin(ang), s * 0.11, s * 0.06)
 
             kiln.fill(255, 220, 200, 120)
             kiln.stroke(None)

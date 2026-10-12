@@ -1,5 +1,7 @@
 """kiln.math: random, simplex noise (scalar and numpy) and number helpers."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -69,7 +71,7 @@ def test_seed_random_repeats_and_ranges():
 
 def test_random_uniform_and_gaussian():
     kiln.random_seed(1)
-    u = [kiln.random_uniform() for _ in range(500)]
+    u = [kiln.random() for _ in range(500)]
     assert all(0 <= v <= 1 for v in u)
     g = np.array([kiln.random_gaussian(5, 2) for _ in range(5000)])
     assert g.mean() == pytest.approx(5, abs=0.2)
@@ -98,8 +100,8 @@ def test_clamp_lerp_dist():
 
 
 def test_angles():
-    assert kiln.deg_to_rad(180) == pytest.approx(np.pi)
-    assert kiln.rad_to_deg(np.pi / 2) == pytest.approx(90)
+    assert math.radians(180) == pytest.approx(np.pi)
+    assert math.degrees(np.pi / 2) == pytest.approx(90)
 
 
 def test_wrap_normalize_in_range_sign():

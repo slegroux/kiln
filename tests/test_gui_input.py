@@ -77,7 +77,7 @@ class NoGuiSketch(kiln.App):
             kiln.translate(200, 150)
             kiln.rotate(math.radians(12))
             kiln.fill(255, 122, 69, 200)
-            kiln.draw_rect_rounded(-60, -30, 120, 60, 10)
+            kiln.rect(-60, -30, 120, 60, radius=10)
         kiln.fill(None)
         kiln.stroke(width=2)
         kiln.stroke(120, 200, 255)
@@ -731,7 +731,7 @@ def test_screenshots_are_the_art_without_panels(tmp_path):
                 kiln.save_screen(tmp_path / "draw.png")
                 image = kiln.Image()
                 image.grab_screen(0, 0, *SIZE)
-                grabs["draw"] = image.get_pixels()
+                grabs["draw"] = image.pixels
 
         def key_pressed(self, key):
             super().key_pressed(key)
@@ -739,7 +739,7 @@ def test_screenshots_are_the_art_without_panels(tmp_path):
             kiln.save_screen(tmp_path / "key.png")
             image = kiln.Image()
             image.grab_screen(0, 0, *SIZE)
-            grabs["key"] = image.get_pixels()
+            grabs["key"] = image.pixels
 
     events = [(0, AWAY), (5, KeyPress(ord("s")))]
     app = Shoot()

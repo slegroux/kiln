@@ -50,24 +50,24 @@ def test_builders_and_numpy_setters_agree():
         a.add_index(i)
     b = kiln.Mesh(
         vertices=QUAD,
-        colors=a.get_colors(),
+        colors=a.colors,
         tex_coords=[(0, 0), (1, 0)],
         indices=[0, 1, 2, 0, 2, 3],
     )
     assert a.vertex_count == b.vertex_count == 4
     assert a.has_colors() and a.has_tex_coords() and a.has_indices()
-    np.testing.assert_array_equal(a.get_vertices(), b.get_vertices())
-    np.testing.assert_array_equal(a.get_colors(), b.get_colors())
-    np.testing.assert_array_equal(a.get_indices(), b.get_indices())
-    assert a.get_colors()[1].tolist() == [0, 255, 0, 128] and a.get_colors()[2].tolist() == [
+    np.testing.assert_array_equal(a.vertices, b.vertices)
+    np.testing.assert_array_equal(a.colors, b.colors)
+    np.testing.assert_array_equal(a.indices, b.indices)
+    assert a.colors[1].tolist() == [0, 255, 0, 128] and a.colors[2].tolist() == [
         7,
         7,
         7,
         255,
     ]
-    assert a.get_vertices().shape == (4, 3)
+    assert a.vertices.shape == (4, 3)
     a.add_vertices([(1, 2, 3)])
-    assert a.vertex_count == 5 and a.get_vertices()[4].tolist() == [1, 2, 3]
+    assert a.vertex_count == 5 and a.vertices[4].tolist() == [1, 2, 3]
     a.clear()
     assert a.vertex_count == 0 and not a.has_colors() and not a.has_indices()
 
@@ -92,14 +92,14 @@ def test_non_integer_indices_raise():
         kiln.Mesh().add_indices(np.array([0.5]))
     mesh = kiln.Mesh(indices=[0, 1])
     mesh.add_indices(np.array([2], np.uint8))
-    assert mesh.get_indices().ravel().tolist() == [0, 1, 2]
+    assert mesh.indices.ravel().tolist() == [0, 1, 2]
 
 
 def test_bad_shapes_and_mismatched_attributes_raise():
     with pytest.raises(ValueError, match="vertices"):
         kiln.Mesh(vertices=[1, 2, 3])
     with pytest.raises(ValueError, match="colors"):
-        kiln.Mesh().set_colors(np.zeros((2, 2)))
+        kiln.Mesh().colors = np.zeros((2, 2))
 
     def draw(app):
         kiln.Mesh(vertices=QUAD, colors=[(1, 1, 1)]).draw()
@@ -331,12 +331,12 @@ def quadrants():
 
 def quadrant_texture(app, wrap=None, mipmaps=False):
     app.texture = kiln.Texture()
-    app.texture.set_texture_min_mag_filter("nearest")
+    app.texture.filter = "nearest"
     if wrap:
-        app.texture.set_texture_wrap(wrap)
+        app.texture.wrap = wrap
     if mipmaps:
-        app.texture.enable_mipmaps()
-        app.texture.set_texture_min_mag_filter("nearest")
+        app.texture.mipmaps = True
+        app.texture.filter = "nearest"
     app.texture.upload(quadrants())
 
 
@@ -415,7 +415,7 @@ def test_a_sampler_change_between_two_mesh_draws_gives_both_halves_right():
     def draw(app):
         with app.texture:
             uv_quad(0, 32, 1).draw()
-            app.texture.set_texture_wrap("repeat")
+            app.texture.wrap = "repeat"
             uv_quad(32, 64, 2).draw()
 
     px = render(draw, quadrant_texture)
@@ -546,7 +546,7 @@ def test_wireframe_strokes_each_edge_once():
     def draw(app):
         kiln.stroke(width=2)
         kiln.fill(255, 255, 255, 128)
-        kiln.Mesh(vertices=QUAD, indices=[0, 1, 2, 0, 2, 3]).draw_wireframe()
+        kiln.Mesh(vertices=QUAD, indices=[0, 1, 2, 0, 2, 3]).draw(wireframe=True)
         draw.records = len(_state.renderer.instances) // 20
 
     px = render(draw)[..., 0].astype(int)

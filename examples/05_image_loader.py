@@ -7,7 +7,7 @@ Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
 The picture is a Ming porcelain jar painted with a dragon in cobalt blue (early 15th
 century), from The Metropolitan Museum of Art, in the public domain (see NOTICE). Move
-the mouse over it for a magnifying glass (draw_subsection), press 'c' to give the
+the mouse over it for a magnifying glass (draw), press 'c' to give the
 halftone the jar's own colours.
 
 The original loops over every pixel with getColor and draws one circle each;
@@ -48,7 +48,7 @@ class ImageLoaderExample(kiln.App):
         self.coloured = False
         self.look = (195.0, 140.0)  # where the loupe looks, in image pixels
 
-        rgb = self.jar.get_pixels()[..., :3].astype(float)
+        rgb = self.jar.pixels[..., :3].astype(float)
         h, w = rgb.shape[0] // CELL * CELL, rgb.shape[1] // CELL * CELL
         # The mean colour of each CELL x CELL block: the image, shrunk with a box filter.
         cells = rgb[:h, :w].reshape(h // CELL, CELL, w // CELL, CELL, 3).mean(axis=(1, 3))
@@ -109,7 +109,7 @@ class ImageLoaderExample(kiln.App):
         # The loupe: part of the jar, magnified, with the area it shows outlined.
         sx, sy = self.look
         kiln.tint(255)
-        self.jar.draw_subsection(850, 262, LOUPE, LOUPE, sx - LOOP / 2, sy - LOOP / 2, LOOP, LOOP)
+        self.jar.draw(850, 262, LOUPE, LOUPE, source=(sx - LOOP / 2, sy - LOOP / 2, LOOP, LOOP))
         kiln.fill(None)
         kiln.stroke(width=2)
         kiln.stroke(200, 50, 50)

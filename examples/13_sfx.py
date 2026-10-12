@@ -284,7 +284,7 @@ class SfxExample(kiln.App):
         for x0, age, hue, _ in self.waves:  # a glow at each pluck, in its ball's colour
             kiln.stroke(None)
             kiln.fill(kiln.Color.from_hsb(hue, 200, 255, int(120 * math.exp(-age / 0.3))))
-            kiln.draw_ellipse(x0, FLOOR, 90 + 160 * age, 10)
+            kiln.ellipse(x0, FLOOR, (90 + 160 * age) / 2, 5)
         kiln.stroke(None)
 
     def draw_coins(self) -> None:
@@ -293,9 +293,9 @@ class SfxExample(kiln.App):
             kiln.fill(255, 190, 60, 50)
             kiln.circle(x, y, COIN_R + 8)
             kiln.fill(255, 200, 70)
-            kiln.draw_ellipse(x, y, 2 * COIN_R * (0.2 + 0.8 * spin), 2 * COIN_R)
+            kiln.ellipse(x, y, (2 * COIN_R * (0.2 + 0.8 * spin)) / 2, COIN_R)
             kiln.fill(255, 240, 170)
-            kiln.draw_ellipse(x, y, 2 * COIN_R * 0.45 * (0.2 + 0.8 * spin), COIN_R)
+            kiln.ellipse(x, y, (2 * COIN_R * 0.45 * (0.2 + 0.8 * spin)) / 2, COIN_R / 2)
 
     def draw_balls(self) -> None:
         for ball in self.balls:

@@ -92,7 +92,7 @@ def test_a_mesh_drawn_into_an_fbo_matches_the_same_mesh_on_screen(kind, ratio):
         app.fbo = kiln.Fbo(64, 64)
         app.tex = kiln.Texture()
         app.tex.upload(QUADRANTS)
-        app.tex.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        app.tex.filter = kiln.TextureFilter.NEAREST
         app.mesh = {"plain": plain_mesh, "coloured": coloured_mesh, "textured": textured_mesh}[
             kind
         ]()
@@ -209,16 +209,16 @@ def test_repeat_and_nearest_on_an_fbo_texture_tile_crisply_and_keep_it_exact_siz
     def setup(app):
         app.fbo = kiln.Fbo(4, 4)
         texture = app.fbo.texture
-        texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
-        texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
-        # Two tiles each way, with a mesh (uv 0-2) and with draw_subsection.
+        texture.wrap = kiln.TextureWrap.REPEAT
+        texture.filter = kiln.TextureFilter.NEAREST
+        # Two tiles each way, with a mesh (uv 0-2) and with draw.
         app.mesh = quad_mesh(32, 0, 64, 32, [(0, 0), (2, 0), (2, 2), (0, 2)])
 
     def draw(app):
         fill_quadrants(app.fbo)
         kiln.fill(255)
         kiln.tint(255)
-        app.fbo.texture.draw_subsection(0, 0, 32, 32, 0, 0, 8, 8)
+        app.fbo.texture.draw(0, 0, 32, 32, source=(0, 0, 8, 8))
         with app.fbo.texture:
             app.mesh.draw()
         app.slot_size = app.fbo._slot.size
@@ -240,11 +240,11 @@ def test_a_filter_change_keeps_earlier_draws_and_the_fbo_drawable():
 
     def draw(app):
         texture = app.fbo.texture
-        texture.set_texture_min_mag_filter(kiln.TextureFilter.LINEAR)
+        texture.filter = kiln.TextureFilter.LINEAR
         kiln.fill(255)
         kiln.tint(255)
         texture.draw(0, 0, 32, 32)  # linear: blends across the quadrant edges
-        texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        texture.filter = kiln.TextureFilter.NEAREST
         texture.draw(32, 0, 32, 32)
         with app.fbo:  # still a target after the change
             kiln.fill(*RED)
@@ -262,9 +262,9 @@ def test_a_filter_change_keeps_earlier_draws_and_the_fbo_drawable():
 @pytest.mark.parametrize(
     "call",
     [
-        lambda t: t.enable_mipmaps(),
+        lambda t: setattr(t, "mipmaps", True),
         lambda t: t.generate_mipmaps(),
-        lambda t: t.set_texture_min_mag_filter(kiln.TextureFilter.LINEAR_MIPMAP_LINEAR),
+        lambda t: setattr(t, "filter", kiln.TextureFilter.LINEAR_MIPMAP_LINEAR),
     ],
     ids=["enable", "generate", "filter"],
 )
@@ -291,7 +291,7 @@ def test_sampler_changes_build_no_pipeline_after_the_first_frame():
 
     def draw(app):
         texture = app.fbo.texture
-        texture.set_texture_wrap(kiln.TextureWrap.REPEAT)  # set once: later calls are no-ops
+        texture.wrap = kiln.TextureWrap.REPEAT  # set once: later calls are no-ops
         fill_quadrants(app.fbo)
         texture.draw(0, 0)
         r = _state.renderer
@@ -321,11 +321,11 @@ def test_grab_screen_inside_an_fbo_grabs_the_fbo_in_its_pixels(ratio):
         app.read = app.fbo.read()
 
     _, app = render(draw, setup, pixel_ratio=ratio)
-    np.testing.assert_array_equal(app.whole.get_pixels(), app.read)
-    part = app.part.get_pixels()
+    np.testing.assert_array_equal(app.whole.pixels, app.read)
+    part = app.part.pixels
     assert part.shape == (16, 16, 4) and (part == GREEN).all()
     # Outside the Fbo, the grab is the window again, in its pixels.
-    window = app.window.get_pixels()
+    window = app.window.pixels
     assert window.shape == (16 * ratio, 16 * ratio, 4) and (window == (80, 90, 100, 255)).all()
 
 
@@ -336,7 +336,7 @@ def test_grab_screen_inside_a_float_fbo_makes_a_float_image():
         image = kiln.Image()
         with fbo:
             image.grab_screen(0, 0, 4, 4)
-        app.pixels = image.get_pixels()
+        app.pixels = image.pixels
 
     _, app = render(draw)
     assert app.pixels.dtype == np.float32 and app.pixels.shape == (4, 4, 4)

@@ -131,9 +131,9 @@ def test_image_pixels_round_trip_and_edit_in_place():
 
     def draw(app):
         image = kiln.Image.from_pixels(data)
-        assert np.array_equal(image.get_pixels(), data)
-        assert image.get_pixels() is not data  # a copy
-        image.get_pixels()[:] = 255  # edit in place...
+        assert np.array_equal(image.pixels, data)
+        assert image.pixels is not data  # a copy
+        image.pixels[:] = 255  # edit in place...
         image.update()  # ...and show it
         image.draw(0, 0)
 
@@ -147,9 +147,9 @@ def test_set_from_pixels_then_update_then_draw_shows_the_new_pixels_in_the_same_
 
     def draw(app):
         app.image.draw(0, 0)  # red, drawn first
-        app.image.set_from_pixels(np.full((8, 8, 4), (0, 255, 0, 255), np.uint8))
+        app.image.pixels = np.full((8, 8, 4), (0, 255, 0, 255), np.uint8)
         app.image.draw(16, 0)
-        app.image.get_pixels()[:] = (0, 0, 255, 255)
+        app.image.pixels[:] = (0, 0, 255, 255)
         app.image.update()
         app.image.draw(32, 0)
 
@@ -162,7 +162,7 @@ def test_set_from_pixels_then_update_then_draw_shows_the_new_pixels_in_the_same_
 def test_float_images_draw_and_can_exceed_one_in_the_texture():
     def draw(app):
         image = kiln.Image.from_pixels(np.full((4, 4, 3), 0.5, np.float32))
-        assert image.get_pixels().dtype == np.float32
+        assert image.pixels.dtype == np.float32
         image.draw(0, 0)
         assert image.texture.format == kiln.TextureFormat.RGBA32F
         assert image.texture.read()[0, 0].tolist() == [0.5, 0.5, 0.5, 1.0]
@@ -174,11 +174,11 @@ def test_float_images_draw_and_can_exceed_one_in_the_texture():
 def test_set_from_pixels_rejects_bad_input_and_keeps_the_image():
     image = kiln.Image.from_pixels(np.zeros((2, 2, 4), np.uint8))
     with pytest.raises(ValueError):
-        image.set_from_pixels(np.zeros((2, 2, 5), np.uint8))
+        image.pixels = np.zeros((2, 2, 5), np.uint8)
     with pytest.raises(TypeError):
-        image.set_from_pixels(np.zeros((2, 2, 4), np.int32))
-    assert image.width == 2 and image.get_pixels().shape == (2, 2, 4)
-    assert kiln.Image().get_pixels().shape == (0, 0, 4)
+        image.pixels = np.zeros((2, 2, 4), np.int32)
+    assert image.width == 2 and image.pixels.shape == (2, 2, 4)
+    assert kiln.Image().pixels.shape == (0, 0, 4)
 
 
 def test_save_writes_a_file_that_loads_back(tmp_path):
@@ -211,7 +211,7 @@ def upscaled(filter_, pixel_ratio=1):
         app.texture = kiln.Texture()
         app.texture.upload(checker(4))
         if filter_ is not None:
-            app.texture.set_texture_min_mag_filter(filter_)
+            app.texture.filter = filter_
 
     pixels, app = render(lambda app: app.texture.draw(0, 0, 32, 32), setup)
     return pixels[:32, :32, 0].astype(int), app
@@ -230,22 +230,22 @@ def test_nearest_magnifies_a_checker_into_hard_blocks_and_linear_blurs_it():
 def test_filters_take_enum_members_or_names_and_reject_unknown_ones():
     def setup(app):
         texture = kiln.Texture(4, 4)
-        texture.set_texture_min_mag_filter("nearest", "linear")
+        texture.filter = ("nearest", "linear")
         assert texture._sampler["min_filter"] == "nearest"
         assert texture._sampler["mag_filter"] == "linear"
-        texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        texture.filter = kiln.TextureFilter.NEAREST
         assert texture._sampler["mag_filter"] == "nearest"
-        texture.set_texture_min_mag_filter("LINEAR_MIPMAP_LINEAR")
+        texture.filter = "LINEAR_MIPMAP_LINEAR"
         assert texture._sampler["mag_filter"] == "linear" and texture._mipmaps
         with pytest.raises(ValueError, match="unknown texture filter 'cubic'; use one of"):
-            texture.set_texture_min_mag_filter("cubic")
+            texture.filter = "cubic"
         with pytest.raises(ValueError):
             gl_nearest = 0x2600  # the GL constants are gone
-            texture.set_texture_min_mag_filter(gl_nearest)
+            texture.filter = gl_nearest
         with pytest.raises(ValueError, match="NEAREST or LINEAR"):
-            texture.set_texture_min_mag_filter("linear", "linear_mipmap_linear")
+            texture.filter = ("linear", "linear_mipmap_linear")
         with pytest.raises(ValueError):
-            texture.set_texture_wrap("tile")
+            texture.wrap = "tile"
 
     render(lambda app: None, setup)
 
@@ -264,9 +264,9 @@ def test_changing_the_filter_keeps_the_pixels_and_goes_through_the_pool():
         t = app.texture = kiln.Texture()
         t.upload(data)
         app.first = t._slot
-        t.set_texture_min_mag_filter("nearest")
+        t.filter = "nearest"
         app.second = t._slot
-        t.set_texture_min_mag_filter("linear")  # back: reuses the first image
+        t.filter = "linear"  # back: reuses the first image
         app.third = t._slot
         app.read = t.read()
         app.created = _state.renderer.textures.created
@@ -283,9 +283,9 @@ def test_a_filter_change_mid_frame_keeps_earlier_draws():
         app.texture.upload(checker(4))
 
     def draw(app):
-        app.texture.set_texture_min_mag_filter("linear")
+        app.texture.filter = "linear"
         app.texture.draw(0, 0, 32, 32)
-        app.texture.set_texture_min_mag_filter("nearest")
+        app.texture.filter = "nearest"
         app.texture.draw(32, 0, 32, 32)
 
     pixels, _ = render(draw, setup)
@@ -296,7 +296,7 @@ def test_a_filter_change_mid_frame_keeps_earlier_draws():
 def test_sampler_changes_on_an_unallocated_texture_apply_at_allocation():
     def setup(app):
         app.texture = kiln.Texture()
-        app.texture.set_texture_min_mag_filter("nearest")
+        app.texture.filter = "nearest"
         app.texture.upload(checker(4))
 
     pixels, _ = render(lambda app: app.texture.draw(0, 0, 32, 32), setup)
@@ -314,12 +314,12 @@ def test_repeat_tiles_the_texture():
     def setup(app):
         app.texture = kiln.Texture()
         app.texture.upload(tile)
-        app.texture.set_texture_min_mag_filter("nearest")
-        app.texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
+        app.texture.filter = "nearest"
+        app.texture.wrap = kiln.TextureWrap.REPEAT
 
     def draw(app):
         # 4 copies across and down, each 16 points (4 texels at 4x).
-        app.texture.draw_subsection(0, 0, 64, 64, 0, 0, 16, 16)
+        app.texture.draw(0, 0, 64, 64, source=(0, 0, 16, 16))
 
     pixels, app = render(draw, setup)
     assert app.texture._slot.size == (4, 4)  # an exact-size image
@@ -335,11 +335,11 @@ def test_mirrored_repeat_flips_every_other_copy():
     def setup(app):
         app.texture = kiln.Texture()
         app.texture.upload(tile)
-        app.texture.set_texture_min_mag_filter("nearest")
-        app.texture.set_texture_wrap("mirrored_repeat")
+        app.texture.filter = "nearest"
+        app.texture.wrap = "mirrored_repeat"
 
     pixels, _ = render(
-        lambda app: app.texture.draw_subsection(0, 0, 8, 8, 0, 0, 4, 4), setup, size=(8, 8)
+        lambda app: app.texture.draw(0, 0, 8, 8, source=(0, 0, 4, 4)), setup, size=(8, 8)
     )
     row = pixels[..., 0]
     assert row[0, 0] == 255 and row[0, 7] == 255 and row[7, 0] == 255 and row[7, 7] == 255
@@ -350,10 +350,10 @@ def test_clamped_textures_repeat_their_edge_instead_of_tiling():
     def setup(app):
         app.texture = kiln.Texture()
         app.texture.upload(checker(2))
-        app.texture.set_texture_min_mag_filter("nearest")
+        app.texture.filter = "nearest"
 
     pixels, _ = render(
-        lambda app: app.texture.draw_subsection(0, 0, 64, 64, 0, 0, 4, 4), setup, size=(64, 64)
+        lambda app: app.texture.draw(0, 0, 64, 64, source=(0, 0, 4, 4)), setup, size=(64, 64)
     )
     # Only the texture's own 2x2 shows; everything past it is the edge texel.
     assert pixels[0, 0, 0] == 0 and pixels[0, 20, 0] == 255 and pixels[0, 60, 0] == 255
@@ -366,9 +366,9 @@ def test_draw_subsection_draws_the_requested_part_of_a_pooled_texture():
     def setup(app):
         app.texture = kiln.Texture()
         app.texture.upload(data)
-        app.texture.set_texture_min_mag_filter("nearest")
+        app.texture.filter = "nearest"
 
-    pixels, _ = render(lambda app: app.texture.draw_subsection(0, 0, 4, 3, 2, 1), setup)
+    pixels, _ = render(lambda app: app.texture.draw(0, 0, 4, 3, source=(2, 1)), setup)
     assert np.array_equal(pixels[:3, :4], data[1:4, 2:6])
 
 
@@ -384,7 +384,7 @@ def test_mipmaps_shrink_the_jar_closer_to_a_box_filter_than_plain_linear():
             app.texture = kiln.Texture()
             app.texture.upload(jar)
             if mip:
-                app.texture.enable_mipmaps()
+                app.texture.mipmaps = True
 
         pixels, app = render(lambda app: app.texture.draw(0, 0, 97, 140), setup, size=(97, 140))
         return pixels[..., :3].astype(float), app
@@ -402,7 +402,7 @@ def test_mipmaps_shrink_the_jar_closer_to_a_box_filter_than_plain_linear():
 def test_mipmaps_are_rebuilt_on_every_load_data_and_levels_are_filled():
     def setup(app):
         t = app.texture = kiln.Texture()
-        t.enable_mipmaps()
+        t.mipmaps = True
         t.upload(np.full((8, 8, 4), 255, np.uint8))
         t.upload(np.full((8, 8, 4), (0, 0, 255, 255), np.uint8))
 
@@ -419,8 +419,8 @@ def test_enable_generate_and_disable_mipmaps_keep_the_pixels():
         t.generate_mipmaps()  # turns them on
         app.on = (t._mipmaps, t._sampler["min_filter"], t._slot.levels)
         t.generate_mipmaps()  # again: just rebuilds
-        t.set_texture_min_mag_filter("nearest")  # mipmaps stay allocated
-        t.disable_mipmaps()
+        t.filter = "nearest"  # mipmaps stay allocated
+        t.mipmaps = False
         app.off = (t._mipmaps, t._sampler["min_filter"], t._slot.levels)
         app.read = t.read()
 
@@ -432,8 +432,8 @@ def test_enable_generate_and_disable_mipmaps_keep_the_pixels():
 
 def test_mipmapped_nearest_maps_to_nearest_mipmap_nearest():
     texture = kiln.Texture()
-    texture.set_texture_min_mag_filter("nearest")
-    texture.enable_mipmaps()
+    texture.filter = "nearest"
+    texture.mipmaps = True
     assert texture._sampler["min_filter"] == "nearest_mipmap_nearest"
 
 
@@ -457,7 +457,7 @@ def test_grab_screen_equals_the_render_frames_crop(ratio):
 
     pixels, app = render(draw, pixel_ratio=ratio)
     k = int(ratio)
-    grabbed = app.grab.get_pixels()
+    grabbed = app.grab.pixels
     assert grabbed.shape == (30 * k, 40 * k, 4)  # pixels: points times the ratio
     assert np.array_equal(grabbed, pixels[12 * k : 42 * k, 10 * k : 50 * k])
 
@@ -472,7 +472,7 @@ def test_grab_screen_includes_draws_made_so_far_but_not_later_ones():
         kiln.rect(0, 0, 20, 20)
 
     pixels, app = render(draw)
-    assert app.grab.get_pixels()[10, 10, :3].tolist() == [255, 0, 0]
+    assert app.grab.pixels[10, 10, :3].tolist() == [255, 0, 0]
     assert pixels[10, 10, :3].tolist() == [0, 255, 0]
 
 
@@ -481,7 +481,7 @@ def test_grab_screen_clips_to_the_window_and_rejects_empty_rectangles():
         scene()
         image = kiln.Image()
         image.grab_screen(-10, 54, 30, 30)
-        app.shape = image.get_pixels().shape
+        app.shape = image.pixels.shape
         for rect in [(100, 100, 10, 10), (0, 0, 0, 5), (0, 0, 5, -3)]:
             with pytest.raises(ValueError):
                 image.grab_screen(*rect)
@@ -537,7 +537,7 @@ def test_alternating_filters_every_frame_builds_no_new_pipelines():
         app.texture.upload(checker(4))
 
     def draw(app):
-        app.texture.set_texture_min_mag_filter("nearest" if kiln.clock.frame % 2 else "linear")
+        app.texture.filter = "nearest" if kiln.clock.frame % 2 else "linear"
         app.texture.draw(0, 0, 8, 8)
         app.builds = _state.renderer.pipelines.builds
 

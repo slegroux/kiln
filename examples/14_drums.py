@@ -177,7 +177,7 @@ class DrumsExample(kiln.App):
         for i, value in enumerate(self.bands):
             h = 3 + value * 36
             kiln.fill(kiln.Color.from_hsb(10 + 180 * i / N_BANDS, 150, 200, 45))
-            kiln.draw_rect_rounded(i * bar + 2, base - h, bar - 4, h, 2)
+            kiln.rect(i * bar + 2, base - h, bar - 4, h, radius=2)
 
     def draw_grid(self) -> None:
         current = self.heard % STEPS if self.seq.playing and self.heard >= 0 else -1
@@ -197,16 +197,16 @@ class DrumsExample(kiln.App):
                 else:
                     shade = 34 if column % 4 else 46  # mark the beats
                     kiln.fill(shade, shade - 2, shade + 10)
-                kiln.draw_rect_rounded(x, y, CELL, CELL, 6)
+                kiln.rect(x, y, CELL, CELL, radius=6)
                 if lit:  # a glow around the cell that is sounding
                     kiln.blend(kiln.Blend.ADD)
                     kiln.fill(kiln.Color.from_hsb(hue, 120, 255, int(150 * glow)))
-                    kiln.draw_rect_rounded(x - 4, y - 4, CELL + 8, CELL + 8, 9)
+                    kiln.rect(x - 4, y - 4, CELL + 8, CELL + 8, radius=9)
                     kiln.blend(kiln.Blend.ALPHA)
         if current >= 0:  # the playhead: a thin bar over the column being heard
             x = GRID_X + current * (CELL + GAP)
             kiln.fill(255, 255, 255, 160)
-            kiln.draw_rect_rounded(x, GRID_Y - 10, CELL, 3, 1.5)
+            kiln.rect(x, GRID_Y - 10, CELL, 3, radius=1.5)
 
     def cell_at(self, x: float, y: float):
         column = int((x - GRID_X) // (CELL + GAP))

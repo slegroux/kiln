@@ -326,10 +326,9 @@ class Pilgrim(kiln.App):
         if self.prints:
             pr = np.array(self.prints)
             alpha = 70 * (1 - pr[:, 2] / 9)
-            kiln.draw_ellipses(
-                pr[:, :2] - (cx, cy), [[6, 2.5]],
-                np.column_stack([np.full((len(pr), 3), (170, 104, 70)), alpha]),
-            )  # fmt: skip
+            kiln.ellipses(
+                pr[:, :2] - (cx, cy), [[3, 1.25]],
+                np.column_stack([np.full((len(pr), 3), (170, 104, 70)), alpha]))  # fmt: skip
 
         self.glitter()
         self.draw_glyphs()
@@ -468,9 +467,9 @@ class Pilgrim(kiln.App):
             kiln.triangle(-6, -32, 6, -32, 2, -46)
             kiln.circle(0, -32, 6.5)
             kiln.fill(28, 16, 20)
-            kiln.draw_ellipse(1.5, -32, 7, 8)
+            kiln.ellipse(1.5, -32, 3.5, 4)
             kiln.fill(255, 250, 235)
-            kiln.draw_rect_rounded(1, -33, 4, 1.6, 0.8)
+            kiln.rect(1, -33, 4, 1.6, radius=0.8)
 
         if self.sing_start is not None:  # a glyph flickers over the head while singing
             hold = min(self.t - self.sing_start, 1.5)

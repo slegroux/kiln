@@ -16,18 +16,7 @@ import numpy as np
 from kiln import _state
 from kiln.color import Color
 from kiln.events import Key
-from kiln.graphics import (
-    circle,
-    draw_rect_rounded,
-    fill,
-    line,
-    lines,
-    rect,
-    rects,
-    stroke,
-    style,
-    tint,
-)
+from kiln.graphics import circle, fill, line, lines, rect, rects, stroke, style, tint
 from kiln.graphics import text as _text
 from kiln.graphics.mesh import Mesh
 from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_RECT_ROUNDED, STROKE_FILL
@@ -53,13 +42,13 @@ def rounded(x: float, y: float, w: float, h: float, r: float, rgba) -> None:
     """A filled rounded rectangle in ``rgba``; nothing when fully transparent."""
     if rgba[3] > 0:
         fill(rgba)
-        draw_rect_rounded(x, y, w, h, r)
+        rect(x, y, w, h, radius=r)
 
 
 def outline(x: float, y: float, w: float, h: float, r: float, rgba, width: float) -> None:
     """A rounded rectangle's outline in ``rgba``, ``width`` points wide; the style is kept."""
     with style(fill=None, stroke=rgba, stroke_width=width):
-        draw_rect_rounded(x, y, w, h, r)
+        rect(x, y, w, h, radius=r)
 
 
 def chevron(cx: float, cy: float, down: bool, alpha: float) -> None:
@@ -1010,8 +999,8 @@ class ColorPicker(Widget):
             ):
                 vertices.append(point)
                 colors.append(color)
-        self._mesh.set_vertices(np.array(vertices, np.float32))
-        self._mesh.set_colors(np.array(colors, np.float32))
+        self._mesh.vertices = np.array(vertices, np.float32)
+        self._mesh.colors = np.array(colors, np.float32)
 
     def draw_marks(self, accent: tuple) -> None:
         if not self.open:
@@ -1887,7 +1876,7 @@ class StepGrid(Widget):
             left, top, _ = self._cells()
             row = math.floor((y - top) / theme.STEPS_PITCH)
             if x < left and 0 <= row < len(self.param.tracks) and is_double_click(self, x, y):
-                self.param.set_pattern(row, "." * self.param.steps)
+                self.param.patterns[row] = "." * self.param.steps
             return
         row, col = cell
         current = self.param.value[row][col]
@@ -1955,12 +1944,12 @@ class StepGrid(Widget):
         _state.renderer.append_records(block)
         if p.playhead is not None and 0 <= p.playhead < steps:
             fill(255, 255, 255, theme.STEPS_PLAYHEAD)
-            draw_rect_rounded(
+            rect(
                 left + p.playhead * pitch,
                 top,
                 pitch,
                 rows * theme.STEPS_PITCH,
-                theme.STEPS_CELL_RADIUS,
+                radius=theme.STEPS_CELL_RADIUS,
             )
 
     def draw_text(self, fonts: Fonts) -> None:

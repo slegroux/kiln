@@ -49,7 +49,7 @@ def checker():
 def make_texture(app):
     app.texture = kiln.Texture()
     app.texture.upload(checker())
-    app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST, kiln.TextureFilter.NEAREST)
+    app.texture.filter = (kiln.TextureFilter.NEAREST, kiln.TextureFilter.NEAREST)
 
 
 @pytest.fixture
@@ -191,12 +191,12 @@ def test_set_mesh_and_the_of_setters_agree_with_the_constructor():
 
     def via_setters(app):
         app.vbo = kiln.Vbo()
-        app.vbo.upload_vertices(mesh.get_vertices())
-        app.vbo.upload_colors(mesh.get_colors())
-        app.vbo.upload_tex_coords(mesh.get_tex_coords())
+        app.vbo.upload_vertices(mesh.vertices)
+        app.vbo.upload_colors(mesh.colors)
+        app.vbo.upload_tex_coords(mesh.tex_coords)
 
     def via_keywords(app):
-        app.vbo = kiln.Vbo(vertices=SIX, colors=mesh.get_colors(), tex_coords=mesh.get_tex_coords())
+        app.vbo = kiln.Vbo(vertices=SIX, colors=mesh.colors, tex_coords=mesh.tex_coords)
 
     reference = render(draw, via_set_mesh)
     assert reference[..., :3].max() > 100

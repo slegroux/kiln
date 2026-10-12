@@ -5,6 +5,7 @@ its batches, which are flushed once per frame.
 """
 
 import math
+import numbers
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING, overload
 
@@ -32,7 +33,7 @@ from kiln.graphics._style import (
     Style,
     Winding,
 )
-from kiln.graphics.bulk import circles, draw_ellipses, lines, rects
+from kiln.graphics.bulk import circles, ellipses, lines, rects
 from kiln.graphics.renderer import (
     KIND_CIRCLE,
     KIND_ELLIPSE,
@@ -372,23 +373,25 @@ def circle(x: float, y: float, radius: float) -> None:
     )
 
 
-def draw_ellipse(x: float, y: float, w: float, h: float) -> None:
+def ellipse(x: float, y: float, rx: float, ry: float) -> None:
     """Draws an ellipse centred on (x, y). Equivalent to ofDrawEllipse.
 
-    ``w`` and ``h`` are the full width and height. The ellipse is always
-    centred on (x, y), whatever the rect mode, as in oF. The outline stays an
-    even ``stroke(width=)`` points wide all the way round.
+    ``rx`` and ``ry`` are the radii, as ``circle`` takes a radius: ``ellipse(x, y,
+    r, r)`` is ``circle(x, y, r)``. (oF and p5 take the full width and height,
+    twice these.) The ellipse is always centred on (x, y), whatever the rect
+    mode. The outline stays an even ``stroke(width=)`` points wide all the way
+    round.
 
     Args:
         x: Centre x.
         y: Centre y.
-        w: Full width.
-        h: Full height.
+        rx: Horizontal radius.
+        ry: Vertical radius.
     """
     r = _state.renderer
     s = r.style
     if s._stroke_rgba is not None:
-        _stroked(r, s, KIND_ELLIPSE, x, y, w * 0.5, h * 0.5, 0.0, 0.0, 0.0, 0.0)
+        _stroked(r, s, KIND_ELLIPSE, x, y, rx, ry, 0.0, 0.0, 0.0, 0.0)
         return
     f = s._fill_rgba
     if f is None:
@@ -400,8 +403,8 @@ def draw_ellipse(x: float, y: float, w: float, h: float) -> None:
             *r.matrix,
             x,
             y,
-            w * 0.5,
-            h * 0.5,
+            rx,
+            ry,
             0.0,
             0.0,
             0.0,
@@ -413,18 +416,34 @@ def draw_ellipse(x: float, y: float, w: float, h: float) -> None:
     )
 
 
-def rect(x: float, y: float, w: float, h: float) -> None:
-    """Draws a rectangle. Equivalent to ofDrawRectangle.
+def rect(
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    *,
+    radius: float | tuple[float, float, float, float] | None = None,
+) -> None:
+    """Draws a rectangle, with sharp or rounded corners. Equivalent to ofDrawRectangle.
 
     (x, y) is the top-left corner, or the centre after
     ``rect_mode(RectMode.CENTER)``. Outlines have sharp (mitred) corners.
     A negative ``w`` or ``h`` extends the rectangle the other way.
+
+    ``radius`` rounds the corners (ofDrawRectRounded): one radius for all four,
+    or ``(top_left, top_right, bottom_right, bottom_left)``. Radii are clamped
+    to half the shorter side, and a negative radius counts as 0 (a sharp
+    corner).
 
     Args:
         x: Corner or centre x, per the rect mode.
         y: Corner or centre y, per the rect mode.
         w: Width.
         h: Height.
+        radius: The corner radius, or one per corner; None for sharp corners.
+
+    Raises:
+        ValueError: ``radius`` is a sequence of other than 4 radii.
     """
     r = _state.renderer
     s = r.style
@@ -433,140 +452,27 @@ def rect(x: float, y: float, w: float, h: float) -> None:
     if s.rect_mode != RectMode.CENTER:
         x += hw
         y += hh
+    if radius is None:
+        kind, tl, tr, br, bl = KIND_RECT, 0.0, 0.0, 0.0, 0.0
+    elif isinstance(radius, numbers.Real):
+        kind, tl, tr, br, bl = KIND_RECT_ROUNDED, radius, radius, radius, radius
+    else:
+        corners = tuple(radius)
+        if len(corners) != 4:
+            raise ValueError(
+                "rect(radius=) takes one radius or 4, (top_left, top_right, bottom_right, "
+                f"bottom_left); got {len(corners)}"
+            )
+        kind, (tl, tr, br, bl) = KIND_RECT_ROUNDED, corners
     if s._stroke_rgba is not None:
-        _stroked(r, s, KIND_RECT, x, y, hw, hh, 0.0, 0.0, 0.0, 0.0)
+        _stroked(r, s, kind, x, y, hw, hh, tl, tr, br, bl)
         return
     f = s._fill_rgba
     if f is None:
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend(
-        (
-            *r.matrix,
-            x,
-            y,
-            hw,
-            hh,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            *f,
-            KIND_RECT,
-            STROKE_FILL,
-        )
-    )
-
-
-def draw_rect_rounded(x: float, y: float, w: float, h: float, r: float) -> None:
-    """Draws a rectangle with all four corners rounded by radius ``r``.
-
-    Equivalent to ofDrawRectRounded(x, y, w, h, r). It follows the rect mode,
-    like ``rect``. The radius is clamped to half the shorter side,
-    and a negative radius counts as 0 (a sharp corner).
-    For a different radius per corner use ``draw_rect_rounded_corners``.
-
-    Args:
-        x: Corner or centre x, per the rect mode.
-        y: Corner or centre y, per the rect mode.
-        w: Width.
-        h: Height.
-        r: Corner radius.
-    """
-    rd = _state.renderer
-    s = rd.style
-    hw = w * 0.5
-    hh = h * 0.5
-    if s.rect_mode != RectMode.CENTER:
-        x += hw
-        y += hh
-    if s._stroke_rgba is not None:
-        _stroked(rd, s, KIND_RECT_ROUNDED, x, y, hw, hh, r, r, r, r)
-        return
-    f = s._fill_rgba
-    if f is None:
-        return
-    if rd.open_batch != SDF:
-        rd.open_segment(SDF)
-    rd.instances.extend(
-        (
-            *rd.matrix,
-            x,
-            y,
-            hw,
-            hh,
-            r,
-            r,
-            r,
-            r,
-            *f,
-            KIND_RECT_ROUNDED,
-            STROKE_FILL,
-        )
-    )
-
-
-def draw_rect_rounded_corners(
-    x: float,
-    y: float,
-    w: float,
-    h: float,
-    top_left: float,
-    top_right: float,
-    bottom_right: float,
-    bottom_left: float,
-) -> None:
-    """Draws a rectangle with a radius per corner.
-
-    Equivalent to ofDrawRectRounded(x, y, w, h, topLeft, topRight, bottomRight,
-    bottomLeft). It is a separate function from ``draw_rect_rounded`` (oF
-    overloads one name) so neither has to branch on its arguments. Radii are
-    clamped to half the shorter side, and negative radii count as 0.
-
-    Args:
-        x: Corner or centre x, per the rect mode.
-        y: Corner or centre y, per the rect mode.
-        w: Width.
-        h: Height.
-        top_left: Top-left radius.
-        top_right: Top-right radius.
-        bottom_right: Bottom-right radius.
-        bottom_left: Bottom-left radius.
-    """
-    rd = _state.renderer
-    s = rd.style
-    hw = w * 0.5
-    hh = h * 0.5
-    if s.rect_mode != RectMode.CENTER:
-        x += hw
-        y += hh
-    if s._stroke_rgba is not None:
-        _stroked(
-            rd, s, KIND_RECT_ROUNDED, x, y, hw, hh, top_left, top_right, bottom_right, bottom_left
-        )
-        return
-    f = s._fill_rgba
-    if f is None:
-        return
-    if rd.open_batch != SDF:
-        rd.open_segment(SDF)
-    rd.instances.extend(
-        (
-            *rd.matrix,
-            x,
-            y,
-            hw,
-            hh,
-            top_left,
-            top_right,
-            bottom_right,
-            bottom_left,
-            *f,
-            KIND_RECT_ROUNDED,
-            STROKE_FILL,
-        )
-    )
+    r.instances.extend((*r.matrix, x, y, hw, hh, tl, tr, br, bl, *f, kind, STROKE_FILL))
 
 
 def line(x1: float, y1: float, x2: float, y2: float) -> None:
@@ -653,8 +559,7 @@ def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -
 def rect_mode(mode: RectMode | RectModeValue) -> None:
     """Sets how rectangle coordinates are read. Equivalent to ofSetRectMode.
 
-    Affects ``rect``, ``draw_rect_rounded`` and
-    ``draw_rect_rounded_corners``; ellipses and circles are always centred.
+    Affects ``rect``, rounded or not; ellipses and circles are always centred.
 
     Args:
         mode: A ``RectMode`` member or its name (``"corner"``, ``"center"``).
@@ -1124,10 +1029,8 @@ __all__ = [
     "curve",
     "curve_resolution",
     "curve_vertex",
-    "draw_ellipse",
-    "draw_ellipses",
-    "draw_rect_rounded",
-    "draw_rect_rounded_corners",
+    "ellipse",
+    "ellipses",
     "blend",
     "fill",
     "line",

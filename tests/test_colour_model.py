@@ -266,7 +266,7 @@ def star():
 
 SHAPES = {
     "circle": (lambda: kiln.circle(32, 32, 20), (52, 32)),
-    "ellipse": (lambda: kiln.draw_ellipse(32, 32, 40, 40), (52, 32)),
+    "ellipse": (lambda: kiln.ellipse(32, 32, 20, 20), (52, 32)),
     "rect": (lambda: kiln.rect(12, 12, 40, 40), (12, 32)),
     "triangle": (lambda: kiln.triangle(12, 52, 52, 52, 32, 8), (32, 52)),
     "rects": (lambda: kiln.rects([(12, 12)], [[40, 40]]), (12, 32)),
@@ -402,7 +402,7 @@ def test_with_neither_colour_shapes_and_text_open_no_segment_and_add_nothing():
 
 def white_image():
     img = kiln.Image()
-    img.set_from_pixels(np.full((8, 8, 4), 255, np.uint8))
+    img.pixels = np.full((8, 8, 4), 255, np.uint8)
     return img
 
 
@@ -526,7 +526,7 @@ def test_mesh_wireframe_and_lines_take_tint(how):
         kiln.stroke("blue", width=4)
         kiln.tint("red")
         if how == "wireframe":
-            kiln.Mesh(vertices=QUAD, indices=[0, 1, 2, 0, 2, 3]).draw_wireframe()
+            kiln.Mesh(vertices=QUAD, indices=[0, 1, 2, 0, 2, 3]).draw(wireframe=True)
         else:
             kiln.Mesh(vertices=QUAD, mode=kiln.PrimitiveMode.LINE_LOOP).draw()
         kiln.tint(255)

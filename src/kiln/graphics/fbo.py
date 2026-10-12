@@ -190,9 +190,9 @@ class Fbo:
     each frame (ping-pong). The same goes for binding its texture to a
     Mesh drawn into it.
 
-    Its texture takes ``set_texture_min_mag_filter`` and
-    ``set_texture_wrap`` like any Texture (``NEAREST`` for crisp pixels,
-    ``REPEAT`` to tile with ``draw_subsection`` or mesh texture
+    Its texture takes ``filter`` and
+    ``wrap`` like any Texture (``NEAREST`` for crisp pixels,
+    ``REPEAT`` to tile with ``draw(source=)`` or mesh texture
     coordinates), but not mipmaps, which raise ``ValueError``. Inside
     ``with fbo:``, ``Image.grab_screen`` and ``kiln.save_screen`` read
     the Fbo rather than the window, in its pixels.

@@ -55,7 +55,7 @@ class FlushSketch(kiln.App):
             if fbo is None:
                 image = kiln.Image()
                 image.grab_screen(0, 0, 64, 64)
-                self.reads.append(image.get_pixels()[..., :3].copy())
+                self.reads.append(image.pixels[..., :3].copy())
             else:
                 self.reads.append(fbo.read()[..., :3].copy())
         elif self.cause == "generations":

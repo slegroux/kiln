@@ -2383,8 +2383,7 @@ class Renderer2D:
             self._warned_raw_bind = True
             self._warn_at_draw(
                 "A texture bound with `with texture:` doesn't reach a raw shader (Shader.load); "
-                "give it to the shader with set_uniform_texture() (or shader['name'] = "
-                "texture). (Warned once.)"
+                "give it to the shader with shader['name'] = texture. (Warned once.)"
             )
         self._raw_defaults_for(instances, vbo._storage, self.current_shader._program)
         self.open_segment(RAW, None, vbo, mode, indexed)

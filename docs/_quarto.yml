@@ -170,14 +170,12 @@ quartodoc:
             - clear
             - clear_alpha
             - circle
-            - draw_ellipse
+            - ellipse
             - rect
-            - draw_rect_rounded
-            - draw_rect_rounded_corners
             - line
             - triangle
             - circles
-            - draw_ellipses
+            - ellipses
             - rects
             - lines
             - rect_mode
@@ -439,7 +437,6 @@ quartodoc:
             desc: Random numbers, simplex noise and number helpers.
           contents:
             - random
-            - random_uniform
             - random_gaussian
             - random_seed
             - noise
@@ -449,8 +446,6 @@ quartodoc:
             - lerp
             - dist
             - dist_squared
-            - deg_to_rad
-            - rad_to_deg
             - wrap
             - normalize
             - in_range
@@ -526,7 +521,7 @@ quartodoc:
             - Mesh
             - PrimitiveMode
             - name: Vbo
-              exclude: [upload_attribute, draw_instanced, draw_elements_instanced, instance_count]
+              exclude: [upload_attribute, instance_count]
             - BufferUsage
     - title: Instancing
       desc: One shape drawn many times in one call, each copy with its own attributes.
@@ -538,8 +533,6 @@ quartodoc:
             desc: One shape drawn many times in one call, each copy with its own attributes.
           contents:
             - Vbo.upload_attribute
-            - Vbo.draw_instanced
-            - Vbo.draw_elements_instanced
             - Vbo.instance_count
     - title: Shader
       desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.

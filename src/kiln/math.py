@@ -21,38 +21,24 @@ Arr = float | np.ndarray
 # --- random -----------------------------------------------------------------
 
 
-def random(a: float, b: float | None = None) -> float:
+def random(a: float | None = None, b: float | None = None) -> float:
     """Returns a random float. Equivalent to ofRandom.
 
-    ``random(max)`` returns a value in [0, max). ``random(min, max)`` returns a
-    value in [min, max).
+    ``random()`` returns a value in [0, 1), ``random(max)`` one in [0, max) and
+    ``random(min, max)`` one in [min, max).
 
     Args:
-        a: The upper bound, or the lower bound when ``b`` is given.
+        a: The upper bound, or the lower bound when ``b`` is given; 1 if omitted.
         b: The upper bound, when ``a`` is the lower bound.
 
     Returns:
         A uniformly distributed float.
     """
+    if a is None:
+        return _rng.uniform(0.0, 1.0)
     if b is None:
         return _rng.uniform(0.0, a)
     return _rng.uniform(a, b)
-
-
-def random_uniform(low: float = 0.0, high: float = 1.0) -> float:
-    """Returns a uniformly distributed random float in [low, high]. Equivalent to ofRandomuf.
-
-    With no arguments it is ofRandomuf, a value in [0, 1]; ``random_uniform(-1)``
-    is ofRandomf.
-
-    Args:
-        low: Lower bound.
-        high: Upper bound.
-
-    Returns:
-        A uniformly distributed float.
-    """
-    return _rng.uniform(low, high)
 
 
 def random_seed(seed: int) -> None:
@@ -596,30 +582,6 @@ def dist_squared(x1: float, y1: float, x2: float, y2: float) -> float:
         The squared Euclidean distance, which skips the square root.
     """
     return (x2 - x1) ** 2 + (y2 - y1) ** 2
-
-
-def deg_to_rad(degrees: Arr) -> Arr:
-    """Converts degrees to radians. Equivalent to ofDegToRad.
-
-    Args:
-        degrees: An angle in degrees.
-
-    Returns:
-        The angle in radians.
-    """
-    return degrees * (_math.pi / 180.0)
-
-
-def rad_to_deg(radians: Arr) -> Arr:
-    """Converts radians to degrees. Equivalent to ofRadToDeg.
-
-    Args:
-        radians: An angle in radians.
-
-    Returns:
-        The angle in degrees.
-    """
-    return radians * (180.0 / _math.pi)
 
 
 def wrap(value: float, low: float, high: float) -> float:

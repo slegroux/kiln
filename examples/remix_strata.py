@@ -226,8 +226,8 @@ class Remix(kiln.App):
         for b, (name, depth, _) in enumerate(BANDS):
             colors[b, 0] = self.ramp(name, depth + 0.1 * pool[b])
             colors[b, 1] = self.ramp(name, depth + 0.15 + 0.5 * pool[b])
-        self.bands.set_vertices(verts)
-        self.bands.set_colors(with_alpha(colors.reshape(-1, 3), 255))
+        self.bands.vertices = verts
+        self.bands.colors = with_alpha(colors.reshape(-1, 3), 255)
         kiln.tint(255)
         self.bands.draw()
 
@@ -279,7 +279,7 @@ class Remix(kiln.App):
         tx, ty, tw, th = self.sum_tile if name is None else self.tiles[i]
         bisque = self.ramp("shino", 0.05) * (0.55 + 0.35 * weight)
         kiln.fill(*bisque)
-        kiln.draw_rect_rounded(tx, ty, tw, th, 3 * k)
+        kiln.rect(tx, ty, tw, th, radius=3 * k)
         xs = tx + np.linspace(0, tw, len(signal))
         level = ty + th * (0.5 - 0.4 * signal * (1 if name is None else max(weight, 0.15)))
         if name is None:  # the sum tile: its line is the seam, red hot on its crests
@@ -308,7 +308,7 @@ class Remix(kiln.App):
     def silhouette(self, i, xs, level, floor):
         """Fills the area under a curve, down to ``floor``, in the tint (it is a Mesh)."""
         under = np.column_stack([xs, np.full_like(xs, floor)])
-        self.glazed[i].set_vertices(np.vstack([np.column_stack([xs, level]), under]))
+        self.glazed[i].vertices = np.vstack([np.column_stack([xs, level]), under])
         self.glazed[i].draw()
 
     def key_pressed(self, key):

@@ -241,11 +241,11 @@ def test_rect_mode_center_and_the_anchor_move_the_drawn_quad(tmp_path):
         kiln.rect_mode(kiln.RectMode.CENTER)
         app.image.draw(16, 16)  # covers 12..20
         kiln.rect_mode(kiln.RectMode.CORNER)
-        app.image.set_anchor_percent(1.0, 1.0)
+        app.image.anchor = (1.0, 1.0)
         app.image.draw(48, 48)  # covers 40..48
-        app.image.set_anchor_point(2, 3)
+        app.image.anchor_point = (2, 3)
         app.image.draw(10, 50)  # covers x 8..16, y 47..55
-        app.image.reset_anchor()
+        app.image.anchor = None
 
     pixels, _ = render(draw, setup)
     lit = pixels[..., 0] > 128
@@ -313,12 +313,12 @@ def test_release_empties_an_image_keeps_earlier_draws_and_it_loads_again():
         app.image.draw(0, 0)
         app.image.release()  # right after drawing: the draw is kept
         app.after = (app.image.width, app.image.height, app.image.allocated)
-        app.empty = app.image.get_pixels().shape
+        app.empty = app.image.pixels.shape
         app.texture = app.image.texture.allocated
         with pytest.warns(RuntimeWarning, match="not loaded"):
             app.image.draw(8, 0)
         app.image.release()  # twice is fine
-        app.image.set_from_pixels(solid((0, 255, 0, 255), (8, 8)))
+        app.image.pixels = solid((0, 255, 0, 255), (8, 8))
         app.image.draw(16, 0)
 
     pixels, app = render(draw, setup, size=(24, 8))
@@ -926,7 +926,7 @@ def test_the_pool_keeps_a_few_free_exact_size_images_oldest_dropped_first(monkey
             textures = []
             for i in range(10):
                 t = kiln.Texture()
-                t.set_texture_wrap(kiln.TextureWrap.REPEAT)
+                t.wrap = kiln.TextureWrap.REPEAT
                 t.upload(solid((255, 0, 0, 255), (17 + i, 17)))
                 t.draw(0, 0)
                 textures.append(t)
@@ -997,7 +997,7 @@ def test_3000_frames_of_random_size_fbos_and_repeating_textures_stay_bounded():
             kiln.circle(w / 2, h / 2, min(w, h) / 3)
         fbo.draw(10, 10)
         texture = kiln.Texture()
-        texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
+        texture.wrap = kiln.TextureWrap.REPEAT
         texture.upload(app.data[: rng.randrange(8, 128), : rng.randrange(8, 128)])
         texture.draw(0, 0, 40, 40)
         n = kiln.clock.frame

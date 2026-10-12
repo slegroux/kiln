@@ -285,18 +285,16 @@ class Vbo:
 
     def _mesh_arrays(self, mesh: Mesh) -> dict:
         """A Mesh's arrays by buffer name, its named attributes' formats into ``_formats``."""
-        arrays = {"vertices": _vertices(mesh.get_vertices())}
-        arrays["colors"] = _colors(mesh.get_colors()) if mesh.has_colors() else _EMPTY["colors"]
+        arrays = {"vertices": _vertices(mesh.vertices)}
+        arrays["colors"] = _colors(mesh.colors) if mesh.has_colors() else _EMPTY["colors"]
         arrays["tex_coords"] = (
-            _tex_coords(mesh.get_tex_coords()) if mesh.has_tex_coords() else _EMPTY["tex_coords"]
+            _tex_coords(mesh.tex_coords) if mesh.has_tex_coords() else _EMPTY["tex_coords"]
         )
-        arrays["normals"] = mesh.get_normals() if mesh.has_normals() else _EMPTY["normals"]
-        arrays["indices"] = (
-            _indices(mesh.get_indices()) if mesh.has_indices() else _EMPTY["indices"]
-        )
+        arrays["normals"] = mesh.normals if mesh.has_normals() else _EMPTY["normals"]
+        arrays["indices"] = _indices(mesh.indices) if mesh.has_indices() else _EMPTY["indices"]
         self._formats = {}
-        for name in mesh.get_attribute_names():
-            key, array, layout = _named(name, mesh.get_attribute(name))
+        for name in mesh.attributes:
+            key, array, layout = _named(name, mesh.attributes[name])
             arrays[key] = array
             self._formats[key] = layout
         return arrays
@@ -695,12 +693,12 @@ class Vbo:
         """Returns whether the Vbo has normals. Equivalent to ofVbo::getUsingNormals."""
         return self._counts["normals"] > 0
 
-    def has_attribute(self, name: str) -> bool:
-        """Returns whether the Vbo has a named attribute. Equivalent to ofVbo::hasAttribute."""
-        return self._counts.get(_NAMED + name, 0) > 0
+    @property
+    def attribute_names(self) -> list[str]:
+        """The names of the Vbo's named attributes, in the order set. Kiln-specific.
 
-    def get_attribute_names(self) -> list[str]:
-        """Returns the names of the Vbo's named attributes, in the order set. Kiln-specific."""
+        ``"age" in vbo.attribute_names`` is ofVbo::hasAttribute.
+        """
         return [k[1:] for k in self._formats if self._counts.get(k)]
 
     @property
@@ -737,7 +735,7 @@ class Vbo:
             first: The first vertex (or index) to draw.
             count: How many; all from ``first`` on if omitted.
             instances: How many copies a raw shader draws, in one draw call
-                (``draw_instanced``); if omitted, as many as the per-instance
+                (ofVbo::drawInstanced); if omitted, as many as the per-instance
                 attributes have, or one without them. 0 draws nothing.
 
         Raises:
@@ -774,41 +772,6 @@ class Vbo:
         if not self.has_indices():
             raise ValueError("Vbo.draw_elements(): the Vbo has no indices; use draw()")
         self._draw("draw_elements", mode, True, offset, count, instances)
-
-    def draw_instanced(
-        self,
-        mode: PrimitiveMode | PrimitiveModeValue | None,
-        first: int,
-        count: int,
-        instances: int,
-    ):
-        """Draws a range ``instances`` times, in one call. Equivalent to ofVbo::drawInstanced.
-
-        The same as ``draw(mode, first, count, instances=instances)``: needs a
-        raw shader, which tells the copies apart by ``gl_InstanceID`` or by
-        per-instance attributes.
-
-        Args:
-            mode: How to read the vertices; the Vbo's own ``mode`` if None.
-            first: The first vertex (or index, with indices) to draw.
-            count: How many.
-            instances: How many instances.
-        """
-        self._draw("draw_instanced", mode, self._counts["indices"] > 0, first, count, instances)
-
-    def draw_elements_instanced(
-        self, mode: PrimitiveMode | PrimitiveModeValue | None, count: int, instances: int
-    ):
-        """Draws ``count`` indices ``instances`` times. Equivalent to ofVbo::drawElementsInstanced.
-
-        Args:
-            mode: How to read the vertices; the Vbo's own ``mode`` if None.
-            count: How many indices, from the first.
-            instances: How many instances.
-        """
-        if not self.has_indices():
-            raise ValueError("Vbo.draw_elements_instanced(): the Vbo has no indices")
-        self._draw("draw_elements_instanced", mode, True, 0, count, instances)
 
     def _instances(self, call: str, instances, raw: bool) -> int:
         """The draw's instance count, checked against the per-instance attributes."""

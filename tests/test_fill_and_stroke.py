@@ -55,13 +55,13 @@ def baseline_scene():
                 ink(255, 140, 40)
                 kiln.circle(20, 20, 14)
                 ink(40, 200, 255, 180)
-                kiln.draw_ellipse(55, 20, 36, 22)
+                kiln.ellipse(55, 20, 18, 11)
                 ink(120, 255, 120)
                 kiln.rect(78, 6, 30, 28)
                 kiln.rect_mode(kiln.RectMode.CENTER)
-                kiln.draw_rect_rounded(130, 20, 30, 26, 8)
+                kiln.rect(130, 20, 30, 26, radius=8)
                 kiln.rect_mode(kiln.RectMode.CORNER)
-                kiln.draw_rect_rounded_corners(150, 6, 30, 28, 0, 4, 10, 14)
+                kiln.rect(150, 6, 30, 28, radius=(0, 4, 10, 14))
                 ink(255, 80, 160)
                 kiln.triangle(190, 34, 205, 6, 222, 30)
                 kiln.line(230, 6, 260, 34)
@@ -111,7 +111,7 @@ def baseline_scene():
                 xy = np.column_stack((np.linspace(120, 300, n), np.full(n, 96)))
                 colors = rng.integers(60, 256, (n, 4)).astype(float)
                 kiln.circles(xy, rng.uniform(3, 7, n), colors)
-                kiln.draw_ellipses(xy + (6, 12), [[10, 5]])
+                kiln.ellipses(xy + (6, 12), [[5, 2.5]])
                 kiln.rects(xy + (-4, 14), rng.uniform(4, 8, (n, 2)), colors[::-1])
                 kiln.lines(xy + (-6, -8), xy + (6, -14), colors)
         kiln.stroke(None)
@@ -303,11 +303,11 @@ def test_get_style_reports_the_stroke_color():
 # One shape per SDF kind: (draw, a point inside, a point on the outline, outward normal).
 SDF_KINDS = {
     "circle": (lambda: kiln.circle(64, 64, 30), (64, 64), (94, 64)),
-    "ellipse": (lambda: kiln.draw_ellipse(64, 64, 80, 50), (64, 64), (64, 89)),
+    "ellipse": (lambda: kiln.ellipse(64, 64, 40, 25), (64, 64), (64, 89)),
     "rectangle": (lambda: kiln.rect(24, 34, 80, 60), (64, 64), (104, 64)),
-    "rect_rounded": (lambda: kiln.draw_rect_rounded(24, 34, 80, 60, 12), (64, 64), (64, 34)),
+    "rect_rounded": (lambda: kiln.rect(24, 34, 80, 60, radius=12), (64, 64), (64, 34)),
     "rect_rounded_corners": (
-        lambda: kiln.draw_rect_rounded_corners(24, 34, 80, 60, 0, 10, 20, 5),
+        lambda: kiln.rect(24, 34, 80, 60, radius=(0, 10, 20, 5)),
         (64, 64),
         (24, 64),
     ),
@@ -455,7 +455,7 @@ def test_bulk_records_match_single_calls(fill):
             if fill:  # under fill(None) the stroke colour outlines everything
                 kiln.fill(c)
             kiln.circle(x, y, w)
-            kiln.draw_ellipse(x, y, w, h)
+            kiln.ellipse(x, y, w / 2, h / 2)
             kiln.rect(x, y, w, h)
             kiln.line(x, y, w, h)
 
@@ -465,7 +465,7 @@ def test_bulk_records_match_single_calls(fill):
             if fill:
                 kiln.fill(colors[i])
             kiln.circles(xy[i : i + 1], size[i, 0])
-            kiln.draw_ellipses(xy[i : i + 1], size[i : i + 1])
+            kiln.ellipses(xy[i : i + 1], size[i : i + 1] / 2)
             kiln.rects(xy[i : i + 1], size[i : i + 1])
             kiln.lines(xy[i : i + 1], size[i : i + 1])
 

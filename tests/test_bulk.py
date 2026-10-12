@@ -70,9 +70,9 @@ def test_ellipses_match_immediate():
     def immediate():
         for (x, y), (w, h), c in zip(xy, sizes, colors, strict=True):
             kiln.fill(c)
-            kiln.draw_ellipse(x, y, w, h)
+            kiln.ellipse(x, y, w / 2, h / 2)
 
-    same(immediate, lambda: kiln.draw_ellipses(xy, sizes, colors))
+    same(immediate, lambda: kiln.ellipses(xy, sizes / 2, colors))
 
 
 @pytest.mark.parametrize("mode", [kiln.RectMode.CORNER, kiln.RectMode.CENTER])
@@ -225,14 +225,14 @@ def test_empty_arrays_draw_nothing():
         lambda: kiln.circles(np.zeros((3, 2)), np.ones((3, 2))),
         lambda: kiln.circles(np.zeros((3, 2)), 1, np.zeros((4, 4))),
         lambda: kiln.circles(np.zeros((3, 2)), 1, np.zeros((3, 5))),
-        lambda: kiln.draw_ellipses(np.zeros((3, 2)), np.ones((3, 3))),
+        lambda: kiln.ellipses(np.zeros((3, 2)), np.ones((3, 3)) / 2),
         lambda: kiln.rects(np.zeros((3, 2)), np.ones((2, 2))),
         lambda: kiln.lines(np.zeros((3, 2)), np.zeros((2, 2))),
         lambda: kiln.lines(np.zeros((3, 2)), np.zeros((3, 3))),
         lambda: kiln.circles(np.zeros((3, 2)), None),
-        lambda: kiln.draw_ellipses(np.zeros((3, 2)), None),
+        lambda: kiln.ellipses(np.zeros((3, 2)), None),
         lambda: kiln.rects(np.zeros((2, 2)), (10, 20)),  # ambiguous pair
-        lambda: kiln.draw_ellipses(np.zeros((5, 2)), np.array([10.0, 20.0])),
+        lambda: kiln.ellipses(np.zeros((5, 2)), np.array([10.0, 20.0]) / 2),
         lambda: kiln.circles(np.zeros((3, 2)), np.ones((1, 2))),
     ],
 )
@@ -249,11 +249,11 @@ def test_one_size_pair_broadcasts_with_double_brackets(n):
         for x, y in xy:
             kiln.rect(x, y, 12, 30)
         for x, y in xy:
-            kiln.draw_ellipse(x, y + 40, 12, 30)
+            kiln.ellipse(x, y + 40, 6, 15)
 
     def bulk():
         kiln.rects(xy, [[12, 30]])
-        kiln.draw_ellipses(xy + (0, 40), np.array([[12.0, 30.0]]))
+        kiln.ellipses(xy + (0, 40), np.array([[12.0, 30.0]]) / 2)
 
     same(immediate, bulk)
 
@@ -277,5 +277,5 @@ def test_column_radius_and_size_arrays_are_accepted():
 def test_bulk_functions_are_in_graphics_all():
     import kiln.graphics
 
-    for name in ("circles", "draw_ellipses", "lines", "rects"):
+    for name in ("circles", "ellipses", "lines", "rects"):
         assert name in kiln.graphics.__all__

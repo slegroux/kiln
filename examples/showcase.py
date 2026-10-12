@@ -561,7 +561,7 @@ class Showcase(kiln.App):
         pixels = np.where(check[..., None], (255, 196, 92, 255), (64, 200, 190, 255))
         self.tile = kiln.Texture(8, 8, TextureFormat.RGBA8)
         self.tile.upload(pixels.astype(np.uint8))
-        self.tile.set_texture_min_mag_filter(FILTERS[0])
+        self.tile.filter = FILTERS[0]
 
         # A float Fbo keeps the faint end of a trail that an 8-bit one rounds away.
         self.fbo = kiln.Fbo(*FBO_SIZE, TextureFormat.RGBA16F)
@@ -807,7 +807,7 @@ class Showcase(kiln.App):
         ink = TITLE_FONT.text_bounds(title, 128, 36)
         pill = kiln.Rect(ink.x - 10, ink.y - 6, ink.width + 20, ink.height + 12)
         kiln.fill(*PANEL)
-        kiln.draw_rect_rounded(pill.x, pill.y, pill.width, pill.height, pill.height / 2)
+        kiln.rect(pill.x, pill.y, pill.width, pill.height, radius=pill.height / 2)
         kiln.fill(*INK)
         kiln.text(title, 128, 36, font=TITLE_FONT)
         keys = (
@@ -843,12 +843,12 @@ class Showcase(kiln.App):
             with kiln.style():
                 kiln.stroke(None)
                 kiln.fill(*PANEL, self.panel_alpha)
-                kiln.draw_rect_rounded(0, 0, w, h, 10)
+                kiln.rect(0, 0, w, h, radius=10)
                 if hover:
                     kiln.fill(None)
                     kiln.stroke(width=1.5)
                     kiln.stroke(*EMBER, 170)
-                    kiln.draw_rect_rounded(0, 0, w, h, 10)
+                    kiln.rect(0, 0, w, h, radius=10)
                     kiln.fill(*EMBER, 170)
                     kiln.stroke(None)
                 text(f"{i + 1:02d}", 12, 22, EMBER)
@@ -908,14 +908,14 @@ class Showcase(kiln.App):
             ink(*EMBER)
             kiln.circle(36, y, 18 + 4 * math.sin(t * 2))
             ink(*GOLD)
-            kiln.draw_ellipse(100, y, 60, 30 + 10 * math.cos(t * 1.3))
+            kiln.ellipse(100, y, 30, (30 + 10 * math.cos(t * 1.3)) / 2)
             ink(*TEAL)
             kiln.rect(140, y - 20, 40, 40)
             ink(200, 120, 255)
             if filled:
-                kiln.draw_rect_rounded(192, y - 20, 40, 40, 2 + 18 * k)
+                kiln.rect(192, y - 20, 40, 40, radius=2 + 18 * k)
             else:
-                kiln.draw_rect_rounded_corners(192, y - 20, 40, 40, 20 * k, 2, 20 * (1 - k), 10)
+                kiln.rect(192, y - 20, 40, 40, radius=(20 * k, 2, 20 * (1 - k), 10))
             ink(120, 200, 255)
             kiln.triangle(250, y + 20, 270 + 10 * math.sin(t), y - 20, 292, y + 20)
             kiln.stroke(None)
@@ -986,7 +986,7 @@ class Showcase(kiln.App):
         ]
         for i, (name, c) in enumerate(swatches):
             kiln.fill(c)
-            kiln.draw_rect_rounded(130 + i * 42, 78, 34, 30, 4)
+            kiln.rect(130 + i * 42, 78, 34, 30, radius=4)
             text(name, 130 + i * 42, 124)
         # A ring round the centre swatch in its complement.
         kiln.fill(None)
@@ -1001,7 +1001,7 @@ class Showcase(kiln.App):
 
         for i, (_label, setter) in enumerate(COLOR_FORMS):
             setter()
-            kiln.draw_rect_rounded(130 + i * 28, 160, 24, 24, 3)
+            kiln.rect(130 + i * 28, 160, 24, 24, radius=3)
         text("g ga rgb rgba Col hex", 130, 200)
         text(
             f"tomato {Color('tomato').hex:06X}   named x{len(NAMED)}",
@@ -1105,7 +1105,7 @@ class Showcase(kiln.App):
                 kiln.fill(c)
                 kiln.stroke(None)
             inset = level * 15
-            kiln.draw_rect_rounded(14 + inset, 36 + inset, 150 - 2 * inset, 150 - 2 * inset, 10)
+            kiln.rect(14 + inset, 36 + inset, 150 - 2 * inset, 150 - 2 * inset, radius=10)
             if level < 4:
                 self.nest(level + 1)
 
@@ -1258,13 +1258,13 @@ class Showcase(kiln.App):
         kiln.stroke(width=1.5)
         kiln.lines(centre, tips, burst)
 
-        # draw_ellipses: a row, each its own size.
+        # ellipses: a row, each its own size.
         k = 8
         ex = np.column_stack([188 + np.arange(k) * 15, np.full(k, 140)])
         sizes = np.column_stack(
             [np.full(k, 12), 6 + 14 * (0.5 + 0.5 * np.sin(self.t * 3 + np.arange(k)))]
         )
-        kiln.draw_ellipses(ex, sizes, (*TEAL, 220))
+        kiln.ellipses(ex, sizes / 2, (*TEAL, 220))
 
         # rects: a bar meter on noise, coloured by height.
         b = 16
@@ -1287,7 +1287,7 @@ class Showcase(kiln.App):
         kiln.rects(self.grid * 10 + (12, 32), 9, colors)
         text(f"noise f{freq:.2f}", 12, 140)
 
-        # random_gaussian, accumulated into a histogram; random_uniform sparkles.
+        # random_gaussian, accumulated into a histogram; random sparkles.
         top = self.hist.max() or 1
         hx = 170 + np.arange(len(self.hist)) * 4
         hh = self.hist / top * 80
@@ -1295,7 +1295,7 @@ class Showcase(kiln.App):
         kiln.rects(np.column_stack([hx, 126 - hh]), bars, (*TEAL, 230))
         kiln.fill(*INK)
         for _ in range(12):
-            kiln.circle(kiln.random_uniform(170, 294), kiln.random(40, 120), 1)
+            kiln.circle(kiln.random(170, 294), kiln.random(40, 120), 1)
         text("gaussian", 170, 140)
 
         # 1D noise and signed_noise as polylines.
@@ -1356,8 +1356,7 @@ class Showcase(kiln.App):
         n = int(self.t * 4) % 300 + 1
         text(f"dist {d:.0f}  dist_squared {d2:.0f}", 12, 208, INK)
         text(
-            f"{deg:3.0f}deg = {kiln.deg_to_rad(deg):.2f} rad"
-            f" = {kiln.rad_to_deg(kiln.deg_to_rad(deg)):.0f}",
+            f"{deg:3.0f}deg = {math.radians(deg):.2f} rad = {math.degrees(math.radians(deg)):.0f}",
             12,
             226,
         )
@@ -1377,11 +1376,11 @@ class Showcase(kiln.App):
 
         def lamp(label, on, x, y, w=40):
             kiln.fill(*(EMBER if on else PANEL))
-            kiln.draw_rect_rounded(x, y, w, 16, 4)
+            kiln.rect(x, y, w, 16, radius=4)
             kiln.fill(None)
             kiln.stroke(width=1)
             kiln.stroke(*DIM)
-            kiln.draw_rect_rounded(x, y, w, 16, 4)
+            kiln.rect(x, y, w, 16, radius=4)
             kiln.fill(*DIM)
             kiln.stroke(None)
             text(label, x + (w - 8 * len(label)) / 2, y + 12, INK if on else DIM)
@@ -1436,7 +1435,7 @@ class Showcase(kiln.App):
     # --- 12 images & textures ----------------------------------------------
 
     def p_images(self, mx, my, hover):
-        # The jar as an Image, with a loupe (draw_subsection) that follows the mouse.
+        # The jar as an Image, with a loupe (draw with source=) that follows the mouse.
         pw, ph = 100, 143
         kiln.fill(255)
         kiln.tint(255)
@@ -1446,7 +1445,7 @@ class Showcase(kiln.App):
         look = 40
         sx = kiln.clamp(u * self.jar.width - look / 2, 0, self.jar.width - look)
         sy = kiln.clamp(v * self.jar.height - look / 2, 0, self.jar.height - look)
-        self.jar.draw_subsection(124, 36, 100, 100, sx, sy, look, look)
+        self.jar.draw(124, 36, 100, 100, source=(sx, sy, look, look))
         kiln.fill(None)
         kiln.stroke(*EMBER)
         kiln.rect(
@@ -1460,11 +1459,11 @@ class Showcase(kiln.App):
 
         # An 8 x 8 Texture, tiled by its wrap mode and sampled by its filter.
         filt, wrap = FILTERS[self.filter_index], WRAPS[self.wrap_index]
-        self.tile.set_texture_min_mag_filter(filt)
-        self.tile.set_texture_wrap(wrap)
+        self.tile.filter = filt
+        self.tile.wrap = wrap
         kiln.fill(255)
         kiln.tint(255)
-        self.tile.draw_subsection(236, 36, 62, 62, -4, -4, 16, 16)
+        self.tile.draw(236, 36, 62, 62, source=(-4, -4, 16, 16))
         self.tile.draw(236, 108, 62, 28)
         text(f"{self.jar.width}x{self.jar.height} px", 12, 196)
         text("loupe", 124, 152)
@@ -1489,7 +1488,7 @@ class Showcase(kiln.App):
         kiln.fill(255)
         with self.material:
             kiln.circle(62, 100, 44)
-            kiln.draw_rect_rounded(124, 56, 80, 88, 18)
+            kiln.rect(124, 56, 80, 88, radius=18)
             kiln.triangle(216, 144, 256, 56, 296, 144)
         text("one Shader, every pixel", 12, 180)
         text("a bad source raises ShaderError:", 12, 208)
@@ -1636,7 +1635,7 @@ class Showcase(kiln.App):
         self.arrows.upload_attribute("size", size, divisor=1)
         n = self.arrows.instance_count
         with self.arrow_shader:  # one draw call for every arrow
-            self.arrows.draw_instanced(PrimitiveMode.TRIANGLES, 0, len(ARROW), n)
+            self.arrows.draw(PrimitiveMode.TRIANGLES, 0, len(ARROW), instances=n)
         text(f"{n:,}", 254, 22, GOLD)
         text("1 draw: per-instance orbit, colour", 12, 244)
 
@@ -1747,7 +1746,7 @@ class Showcase(kiln.App):
             lit = (LOW_NOTE + k) == self.note
             colour = EMBER if lit else (60, 54, 66) if black else (96, 88, 100)
             kiln.fill(*colour)
-            kiln.draw_rect_rounded(10 + k * (pw - 20) / NOTES, 34, (pw - 20) / NOTES - 2, 18, 3)
+            kiln.rect(10 + k * (pw - 20) / NOTES, 34, (pw - 20) / NOTES - 2, 18, radius=3)
         if hover and not self.sound_missing:
             note = self.note_at(mx)
             kiln.fill(*GOLD)
@@ -1757,7 +1756,7 @@ class Showcase(kiln.App):
         step = self.groove_step()
         if step is not None:
             kiln.fill(*INK, 40)
-            kiln.draw_rect_rounded(STEP_X + step * STEP_W - 1.5, 66, STEP_W + 1, 58, 2)
+            kiln.rect(STEP_X + step * STEP_W - 1.5, 66, STEP_W + 1, 58, radius=2)
         for row, ((name, steps), ink) in enumerate(zip(GROOVE, (EMBER, GOLD, TEAL), strict=True)):
             y = 70 + row * 18
             text(name, 12, y + 11, INK if step is not None else DIM)
@@ -1765,7 +1764,7 @@ class Showcase(kiln.App):
                 on = hit != "."
                 alpha = 255 if on and k == step else 150 if hit == "X" else 110 if on else 255
                 kiln.fill(*(ink if on else (54, 50, 60)), alpha)
-                kiln.draw_rect_rounded(STEP_X + k * STEP_W, y, STEP_W - 1.5, 14, 2)
+                kiln.rect(STEP_X + k * STEP_W, y, STEP_W - 1.5, 14, radius=2)
         # The spectrum and the level: live once something has played, flat before.
         bands = kiln.master.spectrum(BANDS) if self.sound_on else np.zeros(BANDS)
         level = kiln.master.level() if self.sound_on else 0.0
