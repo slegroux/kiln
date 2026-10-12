@@ -27,6 +27,13 @@ def example(filename):
 compact_video("agents", frames=60, fps=30)
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("agents")
+```
+
 An agent perceives, decides and acts. A thousand of them can do it sixty times a second if
 you keep them as arrays instead of objects. `kiln.agents` gives you the pieces: a
 `Population` of arrays, senses, Reynolds' steering forces, and a behaviour tree that

@@ -10,6 +10,13 @@ from _render import record, sound_page, wait
 sound_page("drums")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("drums")
+```
+
 Kiln has a drum machine built in: eight drums, one class each, made the way the
 Roland TR-808 and TR-909 make them. Nothing is a recording. A kick is a resonator
 struck by a click, a hi-hat is six square waves through a filter, a clap is noise

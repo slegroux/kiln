@@ -25,7 +25,7 @@
 <p align="center"><em>Shape ideas in code. Fire them into art.</em></p>
 
 <p align="center">
-  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, eighteen panels, every API name" src="docs/media/showcase.jpg" width="880"></a><br>
+  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, twenty panels and a sound row, every API name" src="docs/media/showcase.jpg" width="880"></a><br>
   <em>One live window exercising every name in the API: <code>uv run python examples/showcase.py</code></em>
 </p>
 
@@ -229,7 +229,7 @@ Fifteen examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`re
 and `logo.py`, which draws the logo. First, Kiln's own:
 
 ```bash
-uv run python examples/showcase.py          # every API name in one window: eighteen panels
+uv run python examples/showcase.py          # every API name in one window: 21 panels
 uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and plankton, after Haeckel
 uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
 uv run python examples/16_flocking.py       # two thousand sparks flock and run from the mouse, with a behaviour tree

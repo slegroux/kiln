@@ -10,6 +10,13 @@ from _render import record, record_visual, sound_page, wait
 sound_page("sequencer")
 ```
 
+```{python}
+#| echo: false
+#| output: asis
+from _showcase import header
+header("sequencer")
+```
+
 A drum machine plays in **steps**: a bar cut into 16 little slots, each one a hit or
 a rest. `kiln.Sequencer` is that machine. You give each instrument a row of steps,
 press `start()`, and it plays them in time, while `draw()` gets on with the pictures.
