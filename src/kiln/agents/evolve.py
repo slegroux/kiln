@@ -35,7 +35,9 @@ class Selection(Mode):
             default.
         ROULETTE: An agent drawn with odds in proportion to its fitness, above the
             lowest one: the least fit is never picked, unless all are equal, when all
-            are as likely.
+            are as likely. It suits fitness that is 0 or more, such as food eaten: one
+            very low score (a large penalty) squeezes everyone else's odds together,
+            so for signed fitness, or fitness with outliers, use ``TOURNAMENT``.
     """
 
     TOURNAMENT = "tournament"
@@ -55,7 +57,10 @@ def _parents(
         entrants = rng.integers(0, n, (k, tournament_size))
         best = np.argmax(fitness[entrants], axis=1)
         return entrants[np.arange(k), best]
-    odds = fitness - fitness.min()
+    # Scaled by the largest score first, so the odds can't overflow, whatever the scale.
+    top = np.abs(fitness).max()
+    scaled = fitness / top if top > 0 else fitness
+    odds = scaled - scaled.min()
     total = odds.sum()
     if not total > 0:
         return rng.integers(0, n, k)
@@ -77,7 +82,8 @@ def next_generation(
     """The genes of the next generation, bred from this one's by fitness.
 
     The fittest ``elite`` share of the population is copied as it is, best first; that
-    is ``ceil(elite * n)`` agents, so any elite above 0 keeps at least the best. Every
+    is ``ceil(elite * n)`` agents (with no rounding up from float error, so 0.07 of 100
+    is 7), and any elite above 0 keeps at least the best. Every
     other row is a child: two parents picked by ``selection``, their genes mixed by
     ``crossover`` (or one parent's copied, with None), then mutated: each gene, with
     odds ``mutation``, moves by a normal step of ``sigma`` and is reflected back into
@@ -120,7 +126,9 @@ def next_generation(
     how = Selection(selection)
     mix = None if crossover is None else Crossover(crossover)
     check_mutation(mutation, sigma)
-    kept = min(math.ceil(elite * n), n)
+    if n == 0:
+        return genes.copy()
+    kept = min(math.ceil(elite * n - 1e-9), n)
     best = np.argsort(-score, kind="stable")[:kept]
     k = n - kept
     child = genes[_parents(score, k, how, tournament_size, rng)]

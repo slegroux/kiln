@@ -258,6 +258,8 @@ quartodoc:
           package: kiln
         - name: agents.rays
           package: kiln
+        - name: agents.ray_directions
+          package: kiln
         - name: agents.drive
           package: kiln
         - name: agents.next_generation

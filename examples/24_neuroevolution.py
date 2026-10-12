@@ -2,8 +2,9 @@
 
 Every forager carries a brain, a tiny neural network (``agents.Brains``: 16 inputs, a
 hidden layer of 12, 2 outputs), whose weights are its genes (``agents.Genome``). Its
-inputs are 16 rays (``agents.rays``): 8 fanned across its view that light up as they
-near food, and 8 that light up as they near a hunter. Its two outputs turn it and set
+inputs are 16 ray readings (``agents.rays``, cast by the foragers only): 8 rays fanned
+across its view that light up as they near food, and 8 that light up as they near a
+hunter. Its two outputs turn it and set
 its speed (``agents.drive``). All the brains run at once, in one batched pass.
 
 Nobody trains them. The first generation's weights are random, so most foragers spin
@@ -80,6 +81,8 @@ class World:
         self.time = 0.0  # into this generation
         self.history = []  # (best, mean) of each generation that has ended
         self.inputs = np.zeros((N_FORAGERS, 2 * RAYS))
+        self.ways = np.zeros((N_FORAGERS, RAYS, 2))  # the rays' directions as they were cast
+        self.is_forager = kind == FORAGER
         self.scatter()
 
     def scatter(self):
@@ -93,8 +96,11 @@ class World:
         pop, f, hunter = self.pop, self.forager, self.hunter
         pop.sense(HUNTER_SIGHT)
         # The foragers read their rays, think, and steer.
-        near = 1.0 - agents.rays(pop, RAYS, FOV, REACH, kinds=("food", "hunter"), radii=self.radii)
-        self.inputs = near[f]
+        seers = self.is_forager
+        self.ways = agents.ray_directions(pop, RAYS, FOV, who=seers)
+        self.inputs = agents.rays(
+            pop, RAYS, FOV, REACH, kinds=("food", "hunter"), radii=self.radii, who=seers
+        )
         out = np.zeros((len(pop), 2))
         out[f] = self.brains.forward(self.genome.weights[f], self.inputs)
         vel = agents.drive(pop, out, dt, max_speed=SPEED, max_turn=TURN)
@@ -114,9 +120,11 @@ class World:
         pop.pos[:] = np.clip(pop.pos, 0, ARENA)
         pop.vel[lo | hi] *= -0.2
         # Eat: a forager reaching food eats it, and the food comes back somewhere else.
+        # Two at one piece: a random one of them gets it, not the first in the rows
+        # (after breeding, the elite).
         meal = pop.senses.nearest_of("food")[0]
-        reach = np.linalg.norm(pop.pos[np.maximum(meal[f], 0)] - pop.pos[f], axis=1)
-        ate = np.flatnonzero((meal[f] >= 0) & (reach < EAT))
+        bite = np.linalg.norm(pop.pos[np.maximum(meal[f], 0)] - pop.pos[f], axis=1)
+        ate = self.rng.permutation(np.flatnonzero((meal[f] >= 0) & (bite < EAT)))
         eaten, first = np.unique(meal[ate], return_index=True)
         self.score[ate[first]] += 1
         pop.pos[eaten] = self.rng.uniform(10, np.subtract(ARENA, 10), (len(eaten), 2))
@@ -128,7 +136,7 @@ class World:
         self.score[victims] -= CAUGHT
         pop.pos[victims] = self.rng.uniform(20, np.subtract(ARENA, 20), (len(victims), 2))
         pop.rest[hunters[caught]] = REST
-        pop.rest -= dt
+        pop.rest[hunter] = np.maximum(pop.rest[hunter] - dt, 0.0)
         self.time += dt
         if self.time >= GENERATION:
             self.next_generation()
@@ -183,9 +191,7 @@ class Neuroevolution(kiln.App):
         # The best forager so far this generation, with its rays: green toward food,
         # red toward hunters, as long as they reach and as bright as what they see.
         best = int(np.argmax(world.score))
-        heading = np.arctan2(pop.vel[best, 1], pop.vel[best, 0])
-        angles = heading + ((np.arange(RAYS) + 0.5) / RAYS - 0.5) * FOV
-        ways = np.column_stack([np.cos(angles), np.sin(angles)])
+        ways = world.ways[best]  # as they were cast, before the brain turned it
         sees = world.inputs[best]
         start = np.repeat(pop.pos[best][None], RAYS, axis=0)
         kiln.set_line_width(1)
@@ -229,8 +235,8 @@ class Neuroevolution(kiln.App):
             kiln.pop_style()
             caption(
                 "Neuroevolution",
-                f"{N_FORAGERS} foragers, generation {world.generation + 1}: 16 rays in, 12 "
-                "hidden, 2 out; weights evolved, never trained",
+                f"{N_FORAGERS} foragers, generation {world.generation + 1}: 16 ray readings "
+                "in, 12 hidden, 2 out; weights evolved, never trained",
                 "after Montana & Davis (1989) and John Holland (1975)",
             )
 

@@ -8,7 +8,7 @@ batched matrix products over the whole population, with no loop over agents::
     brains = agents.Brains(layers=(16, 12, 2))
     genome = agents.Genome(pop, {}, weight_count=brains.weight_count)
     genome.randomize(rng)
-    inputs = agents.rays(pop, 8, np.pi, 120, kinds=("food", "hunter"))  # (n, 16)
+    inputs = agents.rays(pop, 8, np.pi, 120, kinds=("food", "hunter"))  # (n, 16), 0 to 1
     outputs = brains.forward(genome.weights, inputs)                    # (n, 2)
     pop.vel[:] = agents.drive(pop, outputs, dt, max_speed=90, max_turn=4)
 
@@ -38,7 +38,8 @@ class Activation(Mode):
     Attributes:
         TANH: ``tanh``, in (-1, 1). The default.
         RELU: ``max(0, x)``.
-        SIGMOID: ``1 / (1 + exp(-x))``, in (0, 1).
+        SIGMOID: ``1 / (1 + exp(-x))``, in (0, 1), worked out as ``(1 + tanh(x / 2)) / 2``
+            so large sums don't overflow.
         LINEAR: The sums as they are.
     """
 
@@ -55,10 +56,11 @@ def _activate(x: np.ndarray, how: Activation) -> np.ndarray:
     if how is Activation.RELU:
         return np.maximum(x, 0.0, out=x)
     if how is Activation.SIGMOID:
-        np.negative(x, out=x)
-        np.exp(x, out=x)
+        x *= 0.5
+        np.tanh(x, out=x)
         x += 1.0
-        return np.reciprocal(x, out=x)
+        x *= 0.5
+        return x
     return x
 
 
@@ -112,36 +114,55 @@ class Brains:
 
     def __repr__(self) -> str:
         shape = " -> ".join(str(size) for size in self.layers)
-        return f"<Brains {shape}, {self.activation.value}, {self._count} weights each>"
+        return (
+            f"<Brains {shape}, {self.activation.value}, output {self.output.value}, "
+            f"{self._count} weights each>"
+        )
 
     @property
     def weight_count(self) -> int:
         """The number of genes each agent's network needs: its weights and biases."""
         return self._count
 
-    def forward(self, weights: ArrayLike, inputs: ArrayLike) -> np.ndarray:
+    def forward(
+        self, weights: ArrayLike, inputs: ArrayLike, *, dtype: type = np.float64
+    ) -> np.ndarray:
         """Runs every agent's network on its inputs, all at once.
 
         Each layer is one batched matrix product over the agents. The weights are read
         as ``2 g - 1`` from the genes without making a copy of them: the sum
         ``x . (2 g - 1)`` is worked out as ``2 (x . g) - sum(x)``.
 
+        ``dtype=np.float32`` runs the network in single precision, about twice as fast
+        for thousands of agents, to within about 1e-5 of float64. Genes of another
+        dtype are copied to it on every call, so for the speed cast them once a
+        generation, when they change, and pass the copy::
+
+            w32 = genome.weights.astype(np.float32)  # after each next_generation
+            outputs = brains.forward(w32, inputs, dtype=np.float32)
+
         Args:
             weights: (n, weight_count) genes in [0, 1], one row per agent, such as
                 ``genome.weights``.
             inputs: (n, layers[0]) inputs, one row per agent.
+            dtype: The precision to run in: ``np.float64`` (the default) or
+                ``np.float32``.
 
         Returns:
-            (n, layers[-1]) outputs, a new float64 array.
+            (n, layers[-1]) outputs, a new array of ``dtype``.
 
         Raises:
-            ValueError: If the shapes don't fit the network or each other.
+            ValueError: If the shapes don't fit the network or each other, or ``dtype``
+                is neither float64 nor float32.
         """
-        genes = np.asarray(weights, np.float64)
-        x = np.asarray(inputs, np.float64)
-        n = len(x)
+        dtype = np.dtype(dtype)
+        if dtype not in (np.float64, np.float32):
+            raise ValueError(f"dtype must be np.float64 or np.float32, got {dtype}")
+        genes = np.asarray(weights, dtype)
+        x = np.asarray(inputs, dtype)
         if x.ndim != 2 or x.shape[1] != self.layers[0]:
             raise ValueError(f"inputs needs shape (n, {self.layers[0]}), got {x.shape}")
+        n = len(x)
         if genes.shape != (n, self._count):
             raise ValueError(
                 f"weights needs shape ({n}, {self._count}) for {n} agents' inputs, "
@@ -173,31 +194,45 @@ def drive(
     The first output, in [-1, 1], turns each agent's heading (the way its velocity
     points) by up to ``max_turn`` radians per second, positive toward +y. The second,
     in [-1, 1], sets its speed from 0 (at -1) to ``max_speed`` (at 1). Outputs past
-    [-1, 1] are clipped. An agent told to stop keeps a crawl of a millionth of
-    ``max_speed``, so its velocity still holds its heading for the next step; one with
-    no velocity at all heads along +x. Set them with ``pop.vel[:] = drive(...)``.
+    [-1, 1] are clipped. Set them with ``pop.vel[:] = drive(...)``.
+
+    The heading lives in the velocity: there is no separate heading field. An agent
+    told to stop keeps a crawl of a millionth of ``max_speed``, so its velocity still
+    holds its heading for the next step; but one whose velocity is zeroed (by a wall,
+    or by your code) loses its heading and turns from +x again.
 
     Args:
         pop: A 2D population.
         outputs: (n, 2) or wider: the turn and the speed, as from ``Brains.forward``
             with a ``TANH`` output. Columns after the first two are ignored.
-        dt: The step length in seconds.
-        max_speed: The top speed: one for all, or (n,).
-        max_turn: The fastest turn, in radians per second.
+        dt: The step length in seconds, 0 or more.
+        max_speed: The top speed, 0 or more: one for all, or (n,).
+        max_turn: The fastest turn, in radians per second, 0 or more.
 
     Returns:
         (n, 2) velocities.
 
     Raises:
-        ValueError: If the population is not 2D or ``outputs`` is not (n, 2) or wider.
+        ValueError: If the population is not 2D, ``outputs`` is not (n, 2) or wider, or
+            ``dt``, ``max_speed`` or ``max_turn`` is negative, not finite or (for
+            ``max_speed``) neither one number nor one per agent.
     """
     if pop.dim != 2:
         raise ValueError(f"drive steers in 2D, not {pop.dim}D")
     out = np.asarray(outputs, np.float64)
-    if out.ndim != 2 or out.shape[0] != len(pop) or out.shape[1] < 2:
-        raise ValueError(f"outputs needs shape ({len(pop)}, 2) or wider, got {out.shape}")
+    n = len(pop)
+    if out.ndim != 2 or out.shape[0] != n or out.shape[1] < 2:
+        raise ValueError(f"outputs needs shape ({n}, 2) or wider, got {out.shape}")
+    if not 0 <= dt < np.inf:
+        raise ValueError(f"dt must be finite and 0 or more, got {dt!r}")
+    if not 0 <= max_turn < np.inf:
+        raise ValueError(f"max_turn must be finite and 0 or more, got {max_turn!r}")
+    top = np.asarray(max_speed, np.float64)
+    if top.ndim and top.shape != (n,):
+        raise ValueError(f"max_speed must be one number or one per agent ({n},), got {top.shape}")
+    if not (np.isfinite(top).all() and (top >= 0).all()):
+        raise ValueError("max_speed must be finite and 0 or more")
     out = np.clip(out[:, :2], -1.0, 1.0)
     angle = np.arctan2(pop.vel[:, 1], pop.vel[:, 0]) + out[:, 0] * (float(max_turn) * dt)
-    top = np.asarray(max_speed, np.float64)
     speed = np.maximum(top * (out[:, 1] + 1.0) * 0.5, top * 1e-6)
     return np.column_stack([np.cos(angle), np.sin(angle)]) * speed[..., None]

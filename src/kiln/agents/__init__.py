@@ -12,9 +12,10 @@ edges, or are walled in with ``edge=FieldEdge.CLOSED``. A ``Genome`` gives every
 genes in [0, 1] that map to traits; ``metabolize``, ``reproduce`` and ``die`` run the life
 cycle on an ``energy`` field, handing genes down with mutation and ``Crossover``, so
 traits evolve. ``Brains`` runs a small neural network per agent, its weights read
-from the genes, in one batched pass; ``rays`` gives it inputs, ``drive`` turns its
-outputs into velocities, and ``next_generation`` breeds a scored population's genes
-into the next one's (``Selection``). A ``Tree`` ticks every
+from the genes, in one batched pass; ``rays`` gives it inputs (``ray_directions``
+gives the rays' directions), ``drive`` turns its outputs into velocities, and
+``next_generation`` breeds a scored population's genes into the next one's
+(``Selection``). A ``Tree`` ticks every
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
 composites and leaves made with ``@agents.leaf`` and ``@agents.condition``.
 """
@@ -26,7 +27,7 @@ from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
 from kiln.agents.population import Population
 from kiln.agents.senses import Senses
-from kiln.agents.sensors import rays
+from kiln.agents.sensors import ray_directions, rays
 from kiln.agents.steer import (
     align,
     arrive,
@@ -76,6 +77,7 @@ __all__ = [
     "metabolize",
     "next_generation",
     "pursue",
+    "ray_directions",
     "rays",
     "reproduce",
     "seek",

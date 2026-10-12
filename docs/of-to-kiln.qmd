@@ -625,14 +625,15 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Brains.activation` | The hidden layers' `Activation`. |
 | none | `kiln.agents.Brains.output` | The output layer's `Activation`. |
 | none | `kiln.agents.Brains.weight_count` | Genes each agent's network needs: its weights and biases. Pass it to `Genome(..., weight_count=)`. |
-| none | `kiln.agents.Brains.forward` | `brains.forward(weights, inputs)` runs every agent's network at once, one batched matrix product per layer: `(n, weight_count)` genes and `(n, layers[0])` inputs give `(n, layers[-1])` outputs. |
+| none | `kiln.agents.Brains.forward` | `brains.forward(weights, inputs, *, dtype=np.float64)` runs every agent's network at once, one batched matrix product per layer: `(n, weight_count)` genes and `(n, layers[0])` inputs give `(n, layers[-1])` outputs. `dtype=np.float32` is about twice as fast, to within 1e-5; cast the genes to float32 once a generation. |
 | none | `kiln.agents.Activation` | What a layer of a `Brains` does to its sums. |
 | none | `kiln.agents.Activation.TANH` | `tanh`, in (-1, 1). The default. |
 | none | `kiln.agents.Activation.RELU` | `max(0, x)`. |
 | none | `kiln.agents.Activation.SIGMOID` | `1 / (1 + exp(-x))`, in (0, 1). |
 | none | `kiln.agents.Activation.LINEAR` | The sums as they are. |
-| none | `kiln.agents.rays` | `rays(pop, k, fov, reach, *, kinds=(), fields=(), radii=1.0)` casts `k` rays per agent across `fov` radians about its heading: per kind, the distance to the first body hit as a fraction of `reach` (1 for none); per field, the value at each tip. Returns `(n, k * (len(kinds) + len(fields)))`. |
-| none | `kiln.agents.drive` | `drive(pop, outputs, dt, *, max_speed, max_turn)` turns two outputs per agent in [-1, 1] into velocities: the first turns the heading, the second sets the speed. |
+| none | `kiln.agents.rays` | `rays(pop, k, fov, reach, *, kinds=(), fields=(), radii=1.0, who=None)` casts `k` rays per agent across `fov` radians about its heading: per kind, the closeness of the first body hit, `1 - distance / reach` (0 for none, 1 touching); per field, the value at each tip, which follows the field's edge. `who=` is a boolean mask of the agents that cast rays. Returns `(n, k * (len(kinds) + len(fields)))`, one row per agent cast from. |
+| none | `kiln.agents.ray_directions` | `ray_directions(pop, k, fov, *, who=None)` gives the `(n, k, 2)` unit directions `rays` casts along, to draw the rays an agent sensed with. |
+| none | `kiln.agents.drive` | `drive(pop, outputs, dt, *, max_speed, max_turn)` turns two outputs per agent in [-1, 1] into velocities: the first turns the heading, the second sets the speed. The heading lives in the velocity, so zeroing `vel` resets it to +x. |
 | none | `kiln.agents.next_generation` | `next_generation(genomes, fitness, rng, *, elite=0.05, selection=Selection.TOURNAMENT, crossover=Crossover.UNIFORM, mutation=0.03, sigma=0.15, tournament_size=3)` breeds the next generation's genes from this one's scores: the elite kept, the rest children of selected parents, crossed and mutated. |
 | none | `kiln.agents.Selection` | How `next_generation` picks each parent. |
 | none | `kiln.agents.Selection.TOURNAMENT` | The fittest of `tournament_size` agents drawn at random. The default. |

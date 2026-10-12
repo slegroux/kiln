@@ -365,13 +365,23 @@ def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_
     assert app.caption and not out.caption
 
 
-def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock):
+def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monkeypatch):
     module = load_example("24_neuroevolution.py")
+    steps = {}  # frame -> steps run in it
+    step = module.World.step
+
+    def counted(world, dt):
+        steps[kiln.get_frame_num()] = steps.get(kiln.get_frame_num(), 0) + 1
+        step(world, dt)
+
+    monkeypatch.setattr(module.World, "step", counted)
     app = module.Neuroevolution()
     events = [(5, KeyPress(ord("f"))), (8, KeyPress(ord("f"))), (10, KeyPress(ord("h")))]
     pixels = render_frames(app, frames=21, size=(module.W, module.H), events=events)
-    world = app.world
-    assert world.time > 20 / 60  # the frames of fast-forward ran more than one step each
+    # One step a frame, and more in each frame fast-forward was on (from frame 5 to 8).
+    fast = [frame for frame, count in steps.items() if count > 1]
+    assert fast and set(fast) <= set(range(5, 9)), steps
+    assert sum(steps.values()) > len(steps)
     assert not app.fast and not app.caption
     # Foragers are gold on the dark arena, and the panel is its own colour.
     arena = pixels[:, : module.ARENA[0], :3].astype(int)
