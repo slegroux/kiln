@@ -218,8 +218,9 @@ def classify(spec: dict) -> tuple[list[str], list[str], dict[str, list[str]]]:
     for key, new in spec.items():
         if key == "_new" or key in applied:
             continue
-        if new == key:
-            unchanged.append(key)
+        cls, _, member = key.partition(".")
+        if new == key or (member and new == f"{NAMES.get(cls)}.{member}"):
+            unchanged.append(key)  # or a member that follows its class's rename
             continue
         where = next((s for pat, s in DEFERRED_PREFIX if re.search(pat, key)), LATER)
         deferred.setdefault(where, []).append(key)
