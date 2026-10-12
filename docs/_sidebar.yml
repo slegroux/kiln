@@ -18,6 +18,12 @@ website:
       text: Style types
     - href: reference/agents.qmd
       text: Agents
+    - href: reference/fields.qmd
+      text: Fields
+    - href: reference/life-and-evolution.qmd
+      text: Life and evolution
+    - href: reference/brains-and-generations.qmd
+      text: Brains and generations
     - href: reference/behaviour-trees.qmd
       text: Behaviour trees
     - href: reference/testing.qmd
