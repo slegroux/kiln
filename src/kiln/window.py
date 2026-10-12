@@ -432,7 +432,13 @@ class GlfwWindow:
         glfw.set_window_should_close(self._handle, True)
 
     def loop(
-        self, app, frames: int | None = None, on_frame=None, events=None, with_gui: bool = False
+        self,
+        app,
+        frames: int | None = None,
+        on_frame=None,
+        events=None,
+        with_gui: bool = False,
+        mouse: tuple[float, float] | None = None,
     ) -> None:
         """Runs ``app``: setup, then update and draw each frame, then exit.
 
@@ -455,6 +461,9 @@ class GlfwWindow:
                 ``kiln.testing.render_frames``.
             with_gui: Give ``on_frame`` the frames as shown, Gui panels
                 included; False gives the sketch's art without them.
+            mouse: Where the mouse starts, in points; None reads the real cursor.
+                Scripted runs pass a point outside the window, so where the real
+                pointer happens to rest never changes what they draw.
 
         Raises:
             RuntimeError: A newer window replaced this window's zengl context.
@@ -473,8 +482,12 @@ class GlfwWindow:
         ctx = self.ctx
         try:
             _state.start_run()
-            # Seed the mouse from the real cursor, so it is right before any move event.
-            self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
+            # Seed the mouse from the real cursor, so it is right before any move event,
+            # or from ``mouse`` for a scripted run.
+            if mouse is None:
+                self.mouse_x, self.mouse_y = glfw.get_cursor_pos(self._handle)
+            else:
+                self.mouse_x, self.mouse_y = mouse
             self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
             app.mouse_x, app.mouse_y = self.mouse_x, self.mouse_y
             self.gui_layer.cancel()
