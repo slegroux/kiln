@@ -4,9 +4,9 @@ A bass and a lead synth play a four-chord loop (Am, F, C, G), and you hear it.
 Every frame the sketch reads the sound back and draws:
 
 - the spectrum, 64 log-spaced bands low to high, as coloured bars with falling peak
-  caps and a faint reflection (`kiln.get_spectrum`);
-- the waveform, a steady oscilloscope line (`kiln.get_waveform`);
-- pulsing rings and a glowing core that swell with the loudness (`kiln.get_level`).
+  caps and a faint reflection (`kiln.master.spectrum`);
+- the waveform, a steady oscilloscope line (`kiln.master.waveform`);
+- pulsing rings and a glowing core that swell with the loudness (`kiln.master.level`).
 
 Controls (what you do changes the sound, and the picture follows):
 
@@ -80,8 +80,8 @@ class AudioReactiveExample(kiln.App):
         self.colors = np.array(
             [kiln.Color.from_hsb(8 + 190 * i / (N_BANDS - 1), 200, 255) for i in range(N_BANDS)]
         )[:, :3].astype(float)
-        kiln.set_background_auto(False)
-        kiln.set_frame_rate(60)
+        kiln.window.auto_clear = False
+        kiln.clock.target_fps = 60
         if self.mic:
             self.use_microphone()
 
@@ -130,26 +130,27 @@ class AudioReactiveExample(kiln.App):
         self.lead.cutoff = self.cutoff
 
     def update(self):
-        width, height = kiln.get_window_size()
+        width, height = kiln.window.size
         # The mouse tunes the sound: x transposes in whole semitones, y turns the filter.
-        semitones = round(kiln.map(self.mouse_x, 0, width, -12, 12, clamp=True))
+        semitones = round(kiln.map(kiln.mouse.x, 0, width, -12, 12, clamp=True))
         self.transpose = 2.0 ** (semitones / 12)
-        t = kiln.map(self.mouse_y, height, 0, 0.0, 1.0, clamp=True)
+        t = kiln.map(kiln.mouse.y, height, 0, 0.0, 1.0, clamp=True)
         self.cutoff = DARK_HZ * (BRIGHT_HZ / DARK_HZ) ** t
         # Sketch time is the frame time, but never more than 0.1 s or less than 1/60 s, so a
         # stall can't skip the tune and offscreen renders keep a steady 60 fps tempo.
-        dt = min(max(kiln.get_last_frame_time(), 1 / 60), 0.1)
+        dt = min(max(kiln.clock.dt, 1 / 60), 0.1)
         self.clock += dt
         if not self.mic:
             self.play()
         # Read the sound once per frame; the bands and the level are smoothed by its clock.
-        self.bands = kiln.get_spectrum(N_BANDS, self.source)
-        self.level = kiln.get_level(self.source)
-        self.wave = kiln.get_waveform(N_WAVE, self.source)
+        source = kiln.mic if self.source == "input" else kiln.master
+        self.bands = source.spectrum(N_BANDS)
+        self.level = source.level()
+        self.wave = source.waveform(N_WAVE)
         self.peaks = np.maximum(self.bands, self.peaks - PEAK_FALL_PER_S * dt)
 
     def draw(self):
-        width, height = kiln.get_window_size()
+        width, height = kiln.window.size
         kiln.enable_alpha_blending()
         kiln.background(*BACKGROUND)
         cy = 0.30 * height  # the heart and the oscilloscope share this line
@@ -229,5 +230,5 @@ if __name__ == "__main__":
         sys.argv.remove("--mic")
     if "--frames" in sys.argv:
         # A scripted run: play silently (the analysis still sees the sound).
-        kiln.set_sound_volume(0.0)
+        kiln.master.volume = 0.0
     run_example(AudioReactiveExample(mic=mic), 1024, 768, "audio reactive example")

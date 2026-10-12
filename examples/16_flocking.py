@@ -11,7 +11,7 @@ into forces (``flee``, or ``separate``, ``align`` and ``cohere``), and every spa
 little ``wander``, a pull toward cruising speed, a slow swirl of air that it leans into
 and an oval arena that turns it back from the edges. Then ``pop.step`` moves the sparks.
 The air bends the flocks into ribbons; cohesion is kept weak so they stream rather than
-ball up. The steps run at a fixed 60 a second through ``kiln.fixed_steps``, so the flight
+ball up. The steps run at a fixed 60 a second through ``kiln.clock.fixed_steps``, so the flight
 is the same at any frame rate. A spark glows hotter the more neighbours crowd it, from dull
 red at the edge of a flock to yellow heat in its heart, and white-hot while it flees. It
 leaves a short fading trail.
@@ -74,9 +74,9 @@ SPARK = agents.Selector(
 
 class Flocking(kiln.App):
     def setup(self):
-        kiln.set_window_title("Embers in a draught")
-        kiln.set_frame_rate(60)
-        kiln.set_background_color(*CLAY)
+        kiln.window.title = "Embers in a draught"
+        kiln.clock.target_fps = 60
+        kiln.window.background = CLAY
         self.trails = kiln.Fbo(W, H, TextureFormat.RGBA16F)  # floats fade out cleanly
         self.trails.clear()
         self.rng = np.random.default_rng(1987)
@@ -126,7 +126,7 @@ class Flocking(kiln.App):
         self.steps += 1
 
     def update(self):
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             if not self.paused:
                 self.step(dt)
 

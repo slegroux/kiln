@@ -1,6 +1,5 @@
 """Helpers for testing sketches: render an App offscreen and read the pixels."""
 
-import inspect
 import math
 import numbers
 from collections.abc import Callable, Iterator, Sequence
@@ -152,17 +151,11 @@ def _at(x: float | None, y: float | None) -> list[tuple[str, tuple]]:
 
 def _steps(event) -> list[tuple[str, tuple]]:
     """Turns one typed event into ``(name, args)`` steps, raising ValueError if it is bad."""
-    if hasattr(event, "_steps"):
-        return event._steps()
-    name, *args = event
-    method = getattr(GlfwWindow, "simulate_" + name, None) if isinstance(name, str) else None
-    if method is None:
-        raise ValueError(f"unknown simulated event {name!r}")
-    try:
-        inspect.signature(method).bind(None, *args)
-    except TypeError as error:
-        raise ValueError(f"bad arguments for simulated event {name!r}: {error}") from None
-    return [(name, tuple(args))]
+    if not hasattr(event, "_steps"):
+        raise ValueError(
+            f"an event is a typed event such as MouseMove(x, y) or KeyPress(key), not {event!r}"
+        )
+    return event._steps()
 
 
 def drain_calls() -> None:
@@ -199,12 +192,12 @@ def pinned_clock(fps: float) -> Iterator[None]:
         assert (first == second).all()
 
     Inside the block, for an App that starts running there, every frame lasts
-    exactly ``1 / fps`` seconds: ``kiln.get_elapsed_time`` and
-    ``get_elapsed_time_millis`` (and so ``Material.time``, a shader's
-    ``kiln_time``) read ``n / fps`` during frame n, ``get_last_frame_time`` reads
-    ``1 / fps`` from the first frame on, ``get_frame_rate`` reads ``fps``, and
-    ``fixed_steps(rate)`` gives exactly ``rate`` steps per second of pinned time
-    (``fps / rate`` frames). Frames are not paced: ``set_frame_rate`` waits for
+    exactly ``1 / fps`` seconds: ``kiln.clock.time`` and
+    ``clock.time`` (and so ``Material.time``, a shader's
+    ``kiln_time``) read ``n / fps`` during frame n, ``clock.dt`` reads
+    ``1 / fps`` from the first frame on, ``clock.fps`` reads ``fps``, and
+    ``clock.fixed_steps(rate)`` gives exactly ``rate`` steps per second of pinned time
+    (``fps / rate`` frames). Frames are not paced: ``clock.target_fps`` waits for
     nothing, so a long pinned run takes only as long as its drawing.
 
     Only an App started inside the block is pinned, and the clock moves only
@@ -265,7 +258,7 @@ def render_frames(
     *,
     pixel_ratio: float = 1.0,
     on_frame: Callable[[np.ndarray], None] | None = None,
-    events: Sequence[tuple] = (),
+    events: Sequence[tuple[int, object]] = (),
     with_gui: bool = False,
 ) -> np.ndarray:
     """Runs ``app`` for ``frames`` frames in a hidden window and returns the last frame.
@@ -295,15 +288,9 @@ def render_frames(
             ``MousePress(button, x=None, y=None)``, ``MouseRelease``,
             ``MouseScroll(scroll_x, scroll_y)``, ``MouseEnter()``, ``MouseExit()``,
             ``KeyPress(key)``, ``KeyRelease(key)``,
-            ``Drop(files)``), or the older ``(frame, name, *args)`` tuples.
-            Each fires through the same dispatch as real input, right before
-            that frame's ``update`` (frames count from 0). Arity and names are
-            checked before the window opens. Tuple names and args:
-            ``"mouse_move", x, y``; ``"mouse_press"`` and ``"mouse_release"``
-            with an optional MouseButton (default LEFT), at the current mouse
-            position; ``"scroll", scroll_x, scroll_y``; ``"mouse_enter"``;
-            ``"mouse_exit"``; ``"key_press", key`` and ``"key_release", key``
-            with a Key or a character code; ``"drop", [paths]``.
+            ``Drop(files)``). Each fires through the same dispatch as real
+            input, right before that frame's ``update`` (frames count from 0).
+            The events are checked before the window opens.
         with_gui: Include the Gui panels in the returned frame and in the
             frames given to ``on_frame``, as they were shown.
 
@@ -319,13 +306,16 @@ def render_frames(
     if frames < 1:
         raise ValueError(f"render_frames needs at least 1 frame, got {frames}")
     schedule: dict[int, list] = {}
-    for frame, *rest in events:
+    for pair in events:
+        if len(pair) != 2:
+            raise ValueError(f"bad simulated event {pair!r}: give (frame, event) pairs")
+        frame, event = pair
         if not 0 <= frame < frames:
-            raise ValueError(f"simulated event {(frame, *rest)!r} is outside {frames} frames")
+            raise ValueError(f"simulated event {pair!r} is outside {frames} frames")
         try:
-            steps = _steps(rest[0] if len(rest) == 1 and not isinstance(rest[0], str) else rest)
+            steps = _steps(event)
         except (ValueError, TypeError) as error:
-            raise ValueError(f"bad simulated event {(frame, *rest)!r}: {error}") from None
+            raise ValueError(f"bad simulated event {pair!r}: {error}") from None
         schedule.setdefault(frame, []).extend(steps)
     window = GlfwWindow(
         size[0], size[1], title="kiln-test", visible=False, vsync=False, pixel_ratio=pixel_ratio

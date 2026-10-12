@@ -52,11 +52,11 @@ def smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Throwing")
-        kiln.set_frame_rate(60)
-        kiln.set_background_auto(False)
+        kiln.window.title = "Throwing"
+        kiln.clock.target_fps = 60
+        kiln.window.auto_clear = False
         kiln.background(*CLAY)
-        self.w, self.h = kiln.get_width(), kiln.get_height()
+        self.w, self.h = kiln.window.width, kiln.window.height
         self.k = min(self.w, self.h) / 800  # one size for the window and the test's half size
         self.cx, self.cy = self.w / 2, self.h / 2
         self.rim = 270 * self.k
@@ -118,7 +118,7 @@ class Remix(kiln.App):
 
     def finger(self):
         """The mouse in polar coordinates around the wheel, or None off the window."""
-        x, y = self.mouse_x, self.mouse_y
+        x, y = kiln.mouse.x, kiln.mouse.y
         if not (0 <= x < self.w and 0 <= y < self.h):
             return None
         return math.hypot(x - self.cx, y - self.cy), math.atan2(y - self.cy, x - self.cx)
@@ -130,7 +130,7 @@ class Remix(kiln.App):
         self.t += dt
         self.spin += self.omega * dt
         touch = self.finger()
-        pressing = kiln.get_mouse_pressed() and touch is not None and touch[0] < self.rim * 1.05
+        pressing = kiln.mouse.pressed and touch is not None and touch[0] < self.rim * 1.05
         if pressing:
             rf = touch[0]
             near = np.exp(-(((self.base + self.pull - rf) / (34 * self.k)) ** 2))
@@ -186,7 +186,7 @@ class Remix(kiln.App):
             behind = gap * np.sign(self.omega)
             along = np.where(behind > 0, np.exp(-behind / 0.5), np.exp(-((behind / 0.12) ** 2)))
             across = np.exp(-(((r - rf) / (18 * self.k)) ** 2))
-            depth = (11 if kiln.get_mouse_pressed() else 4) * self.k
+            depth = (11 if kiln.mouse.pressed else 4) * self.k
             r -= depth * across * along[None, :]
 
         # A taller wall sits closer to the eye, so from above it leans outward.
@@ -284,7 +284,7 @@ class Remix(kiln.App):
 
     def draw_touch(self, xy, touch):
         """The fingertip: a bead on each nearby ring's closest point, a rib along the nearest."""
-        mouse = np.array([self.mouse_x, self.mouse_y])
+        mouse = np.array([kiln.mouse.x, kiln.mouse.y])
         d = np.linalg.norm(xy - mouse, axis=2)
         j = d.argmin(axis=1)
         closest = xy[np.arange(RINGS), j]
@@ -305,7 +305,7 @@ class Remix(kiln.App):
         kiln.set_line_width(0.8)
         kiln.lines(p - normal * 7 * self.k, p + normal * 7 * self.k, (*ASH, 120))
 
-        pressing = kiln.get_mouse_pressed()
+        pressing = kiln.mouse.pressed
         kiln.no_fill()
         kiln.set_line_width(1.2)
         kiln.set_color(*ASH, 200 if pressing else 110)

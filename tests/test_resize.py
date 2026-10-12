@@ -77,7 +77,7 @@ def test_frames_render_right_after_shrinking_and_growing():
         sizes = [(120, 90), (60, 40), (90, 140)]
 
         def update(self):
-            n = kiln.get_frame_num()
+            n = kiln.clock.frame
             if n < len(self.sizes):
                 w, h = self.sizes[n]
                 _state.renderer.resize((w, h), (2 * w, 2 * h))
@@ -103,15 +103,15 @@ def test_an_oversized_target_shrinks_later_and_keeps_the_picture(monkeypatch):
 
     class Trails(kiln.App):
         def setup(self):
-            kiln.set_background_auto(False)
+            kiln.window.auto_clear = False
             kiln.background(0, 0, 80)
 
         def update(self):
-            if kiln.get_frame_num() == 1:
+            if kiln.clock.frame == 1:
                 _state.renderer.resize((40, 30), (40, 30))
 
         def draw(self):
-            if kiln.get_frame_num() == 1:
+            if kiln.clock.frame == 1:
                 kiln.set_color(255, 0, 0)
                 kiln.rect(5, 5, 10, 10)  # drawn once, kept by the trails
             kept.append(_state.renderer.target.size)
@@ -158,7 +158,7 @@ class Scene(kiln.App):
         self.plan = plan
 
     def update(self):
-        step = self.plan.get(kiln.get_frame_num())
+        step = self.plan.get(kiln.clock.frame)
         if step:
             _state.renderer.resize(*step)
 
@@ -251,7 +251,7 @@ def test_shapes_and_alpha_clear_render_as_in_a_fresh_window_after_a_shrink(ratio
 def test_clear_alpha_stays_inside_the_frame_after_a_shrink():
     class Clear(kiln.App):
         def update(self):
-            if kiln.get_frame_num() == 0:
+            if kiln.clock.frame == 0:
                 _state.renderer.resize((60, 40), (60, 40))
 
         def draw(self):

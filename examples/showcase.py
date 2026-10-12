@@ -243,12 +243,12 @@ class Showcase(kiln.App):
     # --- lifecycle ---------------------------------------------------------
 
     def setup(self):
-        kiln.set_window_title("kiln showcase")
-        kiln.set_escape_quits_app(False)  # ESC reaches key_pressed; we quit ourselves
-        kiln.set_frame_rate(60)
-        kiln.set_vertical_sync(True)
+        kiln.window.title = "kiln showcase"
+        kiln.window.exit_on_escape = False  # ESC reaches key_pressed; we quit ourselves
+        kiln.clock.target_fps = 60
+        kiln.window.vsync = True
         kiln.random_seed(7)
-        kiln.set_background_color(*BG)
+        kiln.window.background = BG
         kiln.background(*BG)
 
         self.fps_target = 60
@@ -295,9 +295,9 @@ class Showcase(kiln.App):
         self.gui = kiln.Gui("Showcase", x=W - 276, y=HEADER + GAP)
         self.gui.visible = False
         self.speed: kiln.Parameter = self.gui.slider("animation speed", 1.0, 0.0, 3.0)
-        self.gui.button("reset clock", kiln.reset_elapsed_time_counter, tip="the r key")
+        self.gui.button("reset clock", kiln.clock.reset, tip="the r key")
         self.fps: kiln.Parameter = self.gui.label("frame rate")
-        self.gui.graph("fps", kiln.get_frame_rate, 0, 120, tip="the last two seconds")
+        self.gui.graph("fps", lambda: kiln.clock.fps, 0, 120, tip="the last two seconds")
         self.controls_shown = False
         self.wrap = 200.0  # the text panel's column width
         self.rose_angle = 0.0
@@ -369,12 +369,12 @@ class Showcase(kiln.App):
         )
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 0.1)
+        dt = min(kiln.clock.dt, 0.1)
         if self.gui.visible:
-            self.fps.value = f"{kiln.get_frame_rate():.0f}"
+            self.fps.value = f"{kiln.clock.fps:.0f}"
         if not self.paused:
             self.t += dt * self.speed.value
-            for _ in kiln.fixed_steps(60):  # 60 steps a second at any frame rate
+            for _ in kiln.clock.fixed_steps(60):  # 60 steps a second at any frame rate
                 for _ in range(60):
                     b = round(kiln.random_gaussian(15, 5))
                     if 0 <= b < len(self.hist):
@@ -418,14 +418,14 @@ class Showcase(kiln.App):
                 kiln.circle(mx, my, 5)
 
     def draw(self):
-        auto = kiln.get_background_auto()
+        auto = kiln.window.auto_clear
         if not auto:
             # Trails: nothing is cleared, so fade the last frame a little instead.
             if self.wipe:
-                kiln.clear(kiln.get_background_color())
+                kiln.clear(kiln.window.background)
                 self.wipe = False
-            kiln.set_color(*kiln.get_background_color()[:3], 40)
-            kiln.rect(0, 0, *kiln.get_window_size())
+            kiln.set_color(*kiln.window.background[:3], 40)
+            kiln.rect(0, 0, *kiln.window.size)
         self.panel_alpha = 255 if auto else 70
 
         s, ox, oy = self.canvas
@@ -446,16 +446,16 @@ class Showcase(kiln.App):
             self.shot = f"saved {SHOT.name}" if ok else "save failed"
 
     def exit(self):
-        print(f"showcase: {kiln.get_frame_num()} frames in {kiln.get_elapsed_time():.1f} s")
+        print(f"showcase: {kiln.clock.frame} frames in {kiln.clock.time:.1f} s")
 
     # --- frame furniture ---------------------------------------------------
 
     def refit(self):
         """Fits the canvas to the window, re-reads the mouse through it, re-pins the rose's Gui."""
-        w, h = kiln.get_window_size()
+        w, h = kiln.window.size
         s = min(w / W, h / H)
         self.canvas = (s, (w - W * s) / 2, (h - H * s) / 2)
-        self.cx, self.cy = self.to_canvas(self.mouse_x, self.mouse_y)
+        self.cx, self.cy = self.to_canvas(kiln.mouse.x, kiln.mouse.y)
         self.hover = panel_at(self.cx, self.cy) if self.in_window else None
         self.pin_tuner()
 
@@ -511,15 +511,15 @@ class Showcase(kiln.App):
         kiln.draw_bitmap_string_highlight(keys, W - 8 * len(keys) - 24, 34, PANEL, INK)
 
     def draw_footer(self):
-        w, h = kiln.get_window_size()
+        w, h = kiln.window.size
         fps = f"{self.fps_target}" if self.fps_target else "max"
         stats = (
-            f"fps {kiln.get_frame_rate():5.1f}/{fps}   frame {kiln.get_frame_num()}   "
-            f"clock {kiln.get_elapsed_time():6.1f}s ({kiln.get_elapsed_time_millis()} ms)   "
-            f"dt {kiln.get_last_frame_time() * 1000:4.1f} ms   "
-            f"window {kiln.get_width()}x{kiln.get_height()} ({w}x{h})   "
-            f"bg #{kiln.get_background_color().get_hex():06X}   "
-            f"auto bg {kiln.get_background_auto()}   vsync {self.vsync}"
+            f"fps {kiln.clock.fps:5.1f}/{fps}   frame {kiln.clock.frame}   "
+            f"clock {kiln.clock.time:6.1f}s ({int(kiln.clock.time * 1000)} ms)   "
+            f"dt {kiln.clock.dt * 1000:4.1f} ms   "
+            f"window {kiln.window.width}x{kiln.window.height} ({w}x{h})   "
+            f"bg #{kiln.window.background.get_hex():06X}   "
+            f"auto bg {kiln.window.auto_clear}   vsync {self.vsync}"
         )
         text(stats, 16, H - 16)
         if self.paused:
@@ -578,7 +578,7 @@ class Showcase(kiln.App):
         kiln.reset_matrix()
         if self.in_window:
             kiln.set_color(*INK, 120)
-            mx, my = kiln.get_mouse_x(), kiln.get_mouse_y()
+            mx, my = kiln.mouse.x, kiln.mouse.y
             kiln.line(mx - 10, my, mx - 4, my)
             kiln.line(mx + 4, my, mx + 10, my)
             kiln.line(mx, my - 10, mx, my - 4)
@@ -972,7 +972,7 @@ class Showcase(kiln.App):
             dist = np.hypot(d[:, 0], d[:, 1]) + 1e-6
             push = np.clip(40 - dist, 0, None) / 40 * 22
             xy += d / dist[:, None] * push[:, None]
-        shift = kiln.get_frame_num() % n
+        shift = kiln.clock.frame % n
         kiln.circles(xy, 1.2 + 2.4 * i / n, np.roll(self.phyllo_colors, shift, axis=0))
 
         # lines: a burst whose rays breathe with noise.
@@ -1096,10 +1096,10 @@ class Showcase(kiln.App):
     # --- 12 input & events -------------------------------------------------
 
     def p_input(self, mx, my, hover):
-        text(f"mouse_x/y      {self.mouse_x:6.1f} {self.mouse_y:6.1f}", 12, 44, INK)
-        text(f"get_mouse_x/y  {kiln.get_mouse_x():6.1f} {kiln.get_mouse_y():6.1f}", 12, 58)
+        text(f"mouse.x/y      {kiln.mouse.x:6.1f} {kiln.mouse.y:6.1f}", 12, 44, INK)
+        text(f"mouse.x/y  {kiln.mouse.x:6.1f} {kiln.mouse.y:6.1f}", 12, 58)
         text(
-            f"previous       {kiln.get_previous_mouse_x():6.1f} {kiln.get_previous_mouse_y():6.1f}",
+            f"previous       {kiln.mouse.previous_x:6.1f} {kiln.mouse.previous_y:6.1f}",
             12,
             72,
         )
@@ -1117,9 +1117,9 @@ class Showcase(kiln.App):
         for j, (name, button) in enumerate(
             (("L", MouseButton.LEFT), ("M", MouseButton.MIDDLE), ("R", MouseButton.RIGHT))
         ):
-            lamp(name, kiln.get_mouse_pressed(button), 12 + j * 30, 84, 26)
-        lamp("any key", kiln.get_key_pressed(), 110, 84, 72)
-        lamp("space", kiln.get_key_pressed(Key.SPACE), 190, 84, 56)
+            lamp(name, button in kiln.mouse.buttons, 12 + j * 30, 84, 26)
+        lamp("any key", kiln.keys.pressed, 110, 84, 72)
+        lamp("space", Key.SPACE in kiln.keys, 190, 84, 56)
         for j, (name, bit, keys) in enumerate(
             (
                 ("SHFT", Key.SHIFT, (Key.LEFT_SHIFT, Key.RIGHT_SHIFT)),
@@ -1128,7 +1128,7 @@ class Showcase(kiln.App):
                 ("CMD", Key.COMMAND, (Key.LEFT_COMMAND, Key.RIGHT_COMMAND)),
             )
         ):
-            held = any(kiln.get_key_pressed(k) for k in keys)
+            held = any(k in kiln.keys for k in keys)
             lamp(name, held or bool(self.mods & bit), 12 + j * 50, 108, 44)
 
         key = key_name(self.last_key.key) if self.last_key else "-"
@@ -1389,8 +1389,8 @@ class Showcase(kiln.App):
             x = 10 + (note - LOW_NOTE + 0.5) * (pw - 20) / NOTES
             kiln.triangle(x - 5, 62, x + 5, 62, x, 54)
         # The spectrum and the level: live once something has played, flat before.
-        bands = kiln.get_spectrum(BANDS) if self.sound_on else np.zeros(BANDS)
-        level = kiln.get_level() if self.sound_on else 0.0
+        bands = kiln.master.spectrum(BANDS) if self.sound_on else np.zeros(BANDS)
+        level = kiln.master.level() if self.sound_on else 0.0
         bw = (pw - 120) / BANDS
         heights = 2 + bands * 54
         kiln.set_color(*TEAL)
@@ -1406,8 +1406,8 @@ class Showcase(kiln.App):
         meter = kiln.clamp(level * 2, 0, 1) * 52
         kiln.rect(mx0, 122 - meter, 24, meter)
         text(f"{level:.2f}", mx0 - 4, 140, INK if self.sound_on else DIM)
-        text("get_spectrum", 12, 140)
-        text("get_level", mx0 - 100, 140)
+        text("master.spectrum()", 12, 140)
+        text("master.level()", mx0 - 100, 140)
 
     def key_pressed_event(self, event: kiln.KeyEvent):
         self.last_key = event
@@ -1426,24 +1426,24 @@ class Showcase(kiln.App):
         elif key == Key.SPACE:
             self.paused = not self.paused
         elif key == ord("t"):
-            kiln.set_background_auto(not kiln.get_background_auto())
+            kiln.window.auto_clear = not kiln.window.auto_clear
         elif key == ord("c"):
             self.wipe = True
         elif key == ord("b"):
             self.bg_index = (self.bg_index + 1) % len(BACKGROUNDS)
-            kiln.set_background_color(*BACKGROUNDS[self.bg_index])
+            kiln.window.background = BACKGROUNDS[self.bg_index]
         elif key in FPS:
             self.fps_target = FPS[key]
-            kiln.set_frame_rate(self.fps_target)
+            kiln.clock.target_fps = self.fps_target
         elif key == ord("v"):
             self.vsync = not self.vsync
-            kiln.set_vertical_sync(self.vsync)
+            kiln.window.vsync = self.vsync
         elif key == ord("f"):
-            kiln.toggle_fullscreen()
+            kiln.window.fullscreen = not kiln.window.fullscreen
         elif key == ord("w"):
-            kiln.set_fullscreen(False)
+            kiln.window.fullscreen = False
         elif key == ord("r"):
-            kiln.call_soon(kiln.reset_elapsed_time_counter)  # at the top of the next frame
+            kiln.call_soon(kiln.clock.reset)  # at the top of the next frame
         elif key == ord("n"):
             self.filter_index = (self.filter_index + 1) % len(FILTERS)
         elif key == ord("e"):

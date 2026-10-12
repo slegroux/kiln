@@ -234,60 +234,6 @@ def _stroked(r, s, kind, g0, g1, g2, g3, g4, g5, g6, g7) -> None:
         )
 
 
-def set_background_color(
-    r: float | Iterable[float], g: float | None = None, b: float | None = None, a: float = 255
-) -> None:
-    """Sets the colour of the automatic clear, without clearing. Equivalent to ofSetBackgroundColor.
-
-    Unlike ``background``, nothing is erased: the colour applies from the next
-    frame's automatic clear (see ``set_background_auto``).
-
-    Args:
-        r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted, or
-            an iterable (r, g, b[, a]).
-        g: Green, or the alpha of ``set_background_color(gray, alpha)``.
-        b: Blue.
-        a: Alpha, used with ``set_background_color(gray)`` and the 4-channel form.
-    """
-    _state.renderer.set_background_color(_rgba(r, g, b, a))
-
-
-def get_background_color() -> Color:
-    """Returns the background colour. Equivalent to ofGetBackgroundColor.
-
-    Returns:
-        A ``Color`` with channels 0-255. The default is gray 60.
-    """
-    return Color(*(c * 255.0 for c in _state.renderer.bg_color))
-
-
-def set_background_auto(auto: bool) -> None:
-    """Turns the clear at the start of each frame on or off. Equivalent to ofSetBackgroundAuto.
-
-    On (the default), every frame starts from the background colour. Off, the
-    previous frame stays and new drawing accumulates on it, which is how
-    trails are made: draw a translucent rectangle each frame instead of
-    clearing. ``background`` and ``clear`` still erase when you call them.
-
-    Drawing done in ``setup`` or ``update`` is rendered at the start of the
-    next frame, before ``draw``: with the clear off it stays on screen, and
-    with it on the clear covers it.
-
-    Args:
-        auto: True to clear every frame.
-    """
-    _state.renderer.background_auto = bool(auto)
-
-
-def get_background_auto() -> bool:
-    """Returns whether each frame starts with a clear. Equivalent to ofGetBackgroundAuto.
-
-    Returns:
-        True when the automatic clear is on, the default.
-    """
-    return _state.renderer.background_auto
-
-
 def clear(
     r: float | Iterable[float],
     g: float | None = None,
@@ -1060,8 +1006,6 @@ __all__ = [
     "enable_blend_mode",
     "end_shape",
     "fill",
-    "get_background_auto",
-    "get_background_color",
     "get_rect_mode",
     "line",
     "lines",
@@ -1078,8 +1022,6 @@ __all__ = [
     "reset_matrix",
     "rotate",
     "scale",
-    "set_background_auto",
-    "set_background_color",
     "set_color",
     "set_hex_color",
     "set_line_width",

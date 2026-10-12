@@ -562,7 +562,7 @@ def test_pipeline_builds_stay_flat_over_300_frames():
         app.texture.unbind()
         kiln.circle(10, 10, 5)
         r = _state.renderer
-        if kiln.get_frame_num() in (2, 299):
+        if kiln.clock.frame in (2, 299):
             counts.append((len(r.pipelines), r.pipelines.builds, len(r.ctx.gc())))
 
     render(draw, setup, frames=300)

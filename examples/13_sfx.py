@@ -83,7 +83,7 @@ class Ball:
 
 class SfxExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         self.lead = kiln.Pluck()
         self.lead.decay = 0.7
         self.lead.brightness = 0.6
@@ -118,7 +118,7 @@ class SfxExample(kiln.App):
     # --- the world --------------------------------------------------------------
 
     def update(self):
-        dt = min(max(kiln.get_last_frame_time(), 1 / 120), 0.05)
+        dt = min(max(kiln.clock.dt, 1 / 120), 0.05)
         self.time += dt
         for ball in self.balls:
             ball.vy += GRAVITY * dt
@@ -215,7 +215,7 @@ class SfxExample(kiln.App):
     def fire(self) -> None:
         """A laser from the cannon towards the mouse, to the edge of the screen."""
         x0, y0 = WIDTH / 2, FLOOR - 18
-        dx, dy = self.mouse_x - x0, min(self.mouse_y - y0, -1.0)
+        dx, dy = kiln.mouse.x - x0, min(kiln.mouse.y - y0, -1.0)
         length = math.hypot(dx, dy)
         dx, dy = dx / length, dy / length
         reach = 2000.0
@@ -323,7 +323,7 @@ class SfxExample(kiln.App):
 
     def draw_cannon(self) -> None:
         x0, y0 = WIDTH / 2, FLOOR - 18
-        angle = math.atan2(min(self.mouse_y - y0, -1.0), self.mouse_x - x0)
+        angle = math.atan2(min(kiln.mouse.y - y0, -1.0), kiln.mouse.x - x0)
         kiln.set_line_width(8)
         kiln.set_color(120, 110, 170)
         kiln.line(x0, y0, x0 + 30 * math.cos(angle), y0 + 30 * math.sin(angle))
@@ -333,5 +333,5 @@ class SfxExample(kiln.App):
 
 if __name__ == "__main__":
     if "--frames" in sys.argv:
-        kiln.set_sound_volume(0.0)  # a scripted run plays silently
+        kiln.master.volume = 0.0  # a scripted run plays silently
     run_example(SfxExample(), WIDTH, HEIGHT, "sfx example")

@@ -42,7 +42,7 @@ next_deadline = 0.0
 # Calls queued by kiln.call_soon, as (fn, args), drained by the frame loop. A deque's
 # append and popleft are atomic, so any thread can append without a lock.
 inbox: deque = deque()
-# kiln.fixed_steps accumulators, one per rate; emptied when an App starts running.
+# kiln.clock.fixed_steps accumulators, one per rate; emptied when an App starts running.
 fixed_clocks: dict = {}
 # Whether ESC closes the window; kept here so it can be set before the window exists.
 escape_quits = True
@@ -78,12 +78,12 @@ def drain_inbox() -> None:
 
 
 def start_frame_loop() -> None:
-    """Forgets the ``kiln.fixed_steps`` accumulators when a window starts running an App."""
+    """Forgets the ``kiln.clock.fixed_steps`` accumulators when a window starts running an App."""
     fixed_clocks.clear()
 
 
 def end_setup() -> None:
-    """Forgets the ``kiln.fixed_steps`` accumulators when ``setup`` ends.
+    """Forgets the ``kiln.clock.fixed_steps`` accumulators when ``setup`` ends.
 
     Setup and the first frame both have frame number 0, so a call made in
     setup would otherwise stand in for the first frame's, and the time setup

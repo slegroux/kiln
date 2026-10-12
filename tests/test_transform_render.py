@@ -413,7 +413,7 @@ def test_style_persists_across_frames_like_of():
 
     class A(kiln.App):
         def draw(self):
-            if kiln.get_frame_num() == 0:
+            if kiln.clock.frame == 0:
                 kiln.rect_mode(kiln.RectMode.CENTER)
                 kiln.set_color(1, 2, 3, 4)
                 kiln.no_fill()

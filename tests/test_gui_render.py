@@ -114,7 +114,7 @@ def test_gpu_objects_stay_flat_over_500_frames_of_showing_hiding_folding_and_pop
 
     class Cycling(Panel):
         def update(self):
-            self.gui.visible = kiln.get_frame_num() % cycle not in (1, 2)  # hidden two frames
+            self.gui.visible = kiln.clock.frame % cycle not in (1, 2)  # hidden two frames
 
     app = Cycling()
     render_frames(app, frames=500, size=SIZE, events=events)

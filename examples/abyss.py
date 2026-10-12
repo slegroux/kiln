@@ -239,9 +239,9 @@ class Radiolarian:
 
 class Abyss(kiln.App):
     def setup(self):
-        kiln.set_window_title("Kunstformen der Tiefe")
-        kiln.set_frame_rate(60)
-        kiln.set_background_auto(False)
+        kiln.window.title = "Kunstformen der Tiefe"
+        kiln.clock.target_fps = 60
+        kiln.window.auto_clear = False
         kiln.background(*DEEP_BOTTOM)
         self.rng = np.random.default_rng(1904)  # the year Haeckel's plates were collected
         self.t = 0.0
@@ -269,11 +269,11 @@ class Abyss(kiln.App):
 
     def mouse(self):
         """The mouse on the canvas, or None when it is outside the window."""
-        x, y = self.mouse_x, self.mouse_y
+        x, y = kiln.mouse.x, kiln.mouse.y
         return (x, y) if 0 <= x < W and 0 <= y < H else None
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         self.t += dt
@@ -294,7 +294,7 @@ class Abyss(kiln.App):
         self.excite *= 1 - 1.4 * dt
         if mouse is not None:
             speed = kiln.dist(
-                kiln.get_previous_mouse_x(), kiln.get_previous_mouse_y(), *mouse
+                kiln.mouse.previous_x, kiln.mouse.previous_y, *mouse
             )  # fmt: skip
             if speed > 0.5:
                 d = np.hypot(p[:, 0] - mouse[0], p[:, 1] - mouse[1])

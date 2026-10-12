@@ -164,9 +164,9 @@ class World:
 
 class Neuroevolution(kiln.App):
     def setup(self):
-        kiln.set_window_title("Neuroevolution")
-        kiln.set_frame_rate(60)
-        kiln.set_background_color(*CLAY)
+        kiln.window.title = "Neuroevolution"
+        kiln.clock.target_fps = 60
+        kiln.window.background = CLAY
         self.world = World()
         self.paused = False
         self.fast = False
@@ -175,7 +175,7 @@ class Neuroevolution(kiln.App):
     def update(self):
         if self.paused:
             return
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             self.world.step(dt)
         start = time.perf_counter()
         while self.fast and time.perf_counter() - start < FAST:

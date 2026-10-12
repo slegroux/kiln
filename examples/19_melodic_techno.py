@@ -15,7 +15,7 @@ bars with `at_bar`, so every change lands on its sample.
 Every frame the sketch draws:
 
 - the kick: a core that thumps on every kick and fades through the beat (`1 - phase`);
-- the spectrum, as rays around it (`kiln.get_spectrum`);
+- the spectrum, as rays around it (`kiln.master.spectrum`);
 - the arpeggio, as it plays: a ring of the bar's 16 steps, each note's height its pitch,
   the step being heard lit, and glowing brighter as its filter opens;
 - the arrangement along the bottom, with the playhead.
@@ -402,8 +402,8 @@ SECTION_COLORS = {
 
 class MelodicTechno(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
-        kiln.set_background_auto(False)
+        kiln.clock.target_fps = 60
+        kiln.window.auto_clear = False
         self.track = Track()
         self.bands = np.zeros(N_BANDS)
         # Lows red, through amber and green, to violet highs: one colour per band.
@@ -414,7 +414,7 @@ class MelodicTechno(kiln.App):
 
     def update(self):
         self.track.update()
-        self.bands = kiln.get_spectrum(N_BANDS)
+        self.bands = kiln.master.spectrum(N_BANDS)
 
     def exit(self):
         self.track.close()  # the master gain goes back to what it was
@@ -427,8 +427,8 @@ class MelodicTechno(kiln.App):
                 self.track.start()
 
     def draw(self):
-        width, height = kiln.get_window_size()
-        if kiln.get_frame_num() == 0:
+        width, height = kiln.window.size
+        if kiln.clock.frame == 0:
             kiln.background(*BACKGROUND)
         kiln.enable_alpha_blending()
         kiln.set_color(*BACKGROUND, 70)  # a translucent wipe: what moves leaves a trail
@@ -563,5 +563,5 @@ if __name__ == "__main__":
         from _common import run_example
 
         if "--frames" in sys.argv:
-            kiln.set_sound_volume(0.0)  # a scripted run: play silently
+            kiln.master.volume = 0.0  # a scripted run: play silently
         run_example(MelodicTechno(), 1280, 800, "melodic techno")

@@ -61,7 +61,7 @@ class Gui:
     ``App.draw``, on top, on the window (even if an Fbo was left begun), with
     its own transform and style, which are put back afterwards. The panels are
     drawn on a copy of the frame, never into the sketch's canvas, so a sketch
-    that keeps its frames (``set_background_auto(False)``, trails) keeps its art
+    that keeps its frames (``window.auto_clear = False``, trails) keeps its art
     under them. A sketch with no Gui renders exactly as before.
 
     The panels are a tool, not part of the art: ``save_screen``,
@@ -75,8 +75,8 @@ class Gui:
     panel's too (the control under the pointer may use it). Mouse moves always
     reach ``mouse_moved``. A click raises the panel above the others. Tab on
     its own shows or hides every panel, and still reaches ``key_pressed``.
-    Polling agrees: ``get_mouse_pressed`` is False while a panel holds the pointer, and
-    ``get_key_pressed`` leaves out keys a focused text field or an open popup took.
+    Polling agrees: ``mouse.pressed`` is False while a panel holds the pointer, and
+    ``keys.pressed`` leaves out keys a focused text field or an open popup took.
 
     Drag the header to move the panel (it stays inside the window, even after a
     resize) and click the chevron to collapse it. Sliders: click to jump, drag
@@ -702,11 +702,11 @@ class Gui:
         The panel calls ``fn()`` once per frame it draws. It returns
         magnitudes in [0, 1], one per frequency band from low to high (a list
         or a numpy array); a value outside is clamped and NaN or infinity reads
-        as 0. With sound, pass ``lambda: kiln.sound.get_spectrum(64)``.
+        as 0. With sound, pass ``lambda: kiln.master.spectrum(64)``.
 
         The bars are as many as ``bands``, or as many as ``fn()`` returns when
         it is None. When that equals the array's length the bands are drawn as
-        given, whatever ``log`` says: ``kiln.sound.get_spectrum(64)`` is already
+        given, whatever ``log`` says: ``kiln.master.spectrum(64)`` is already
         log-banded, so it plugs in as is. A longer input is reduced to fewer
         bars, each showing the largest value of its group of input bands. With
         ``log=True`` the groups grow on a log scale, as audio spectra are read

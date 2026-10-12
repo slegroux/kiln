@@ -193,7 +193,7 @@ def test_material_position_resolution_time_and_mouse():
                 kiln.rect(x, 0, 16, 48)
 
     def setup(app):
-        kiln.set_frame_rate(30)
+        kiln.clock.target_fps = 30
         app.shader = kiln.Shader(material)
 
     for ratio in (1, 2):
@@ -380,7 +380,7 @@ def test_uniforms_set_outside_begin_and_kept_across_frames():
     material = "uniform float k; vec4 shade(Material m) { return vec4(k, 0.0, 0.0, 1.0); }"
 
     def draw(app):
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             app.shader["k"] = 0.5
         with app.shader:
             kiln.rect(0, 0, 8, 8)
@@ -612,7 +612,7 @@ def test_shader_calls_outside_an_app_say_what_to_do():
 
 def test_a_frame_left_inside_begin_warns_and_ends_the_shader():
     def draw(app):
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             app.shader.begin()
         kiln.rect(0, 0, 8, 8)
 
@@ -652,7 +652,7 @@ def test_pipeline_builds_stay_flat_over_300_frames_of_changing_uniforms():
         r = app.renderer
         with app.shader:
             for i in range(3):
-                app.shader["k"] = (kiln.get_frame_num() + i) / 300
+                app.shader["k"] = (kiln.clock.frame + i) / 300
                 kiln.circle(10 + 20 * i, 10, 8)
                 app.texture.draw(10 + 20 * i, 30, 10, 10)
                 kiln.curve(0, 60, 10, 50, 50, 50, 60, 60)
@@ -669,7 +669,7 @@ def test_pipeline_builds_stay_flat_over_300_frames_of_changing_uniforms():
 def test_a_shader_released_while_cached_is_cleaned_up():
     def draw(app):
         r = app.renderer
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         if frame == 0:
             app.before = (len(r.pipelines), r.pipelines.source_builds)
             app.shader = kiln.Shader(GRADIENT)
@@ -1074,7 +1074,7 @@ def test_load_material_compiles_every_kind_but_the_vbo_variant_until_a_vbo_is_dr
 
     def draw(app):
         # Draws are batched: the Vbo draw of frame 0 compiles at its flush.
-        seen["frame 0" if kiln.get_frame_num() == 0 else "after"] = _templates(app, app.shader)
+        seen["frame 0" if kiln.clock.frame == 0 else "after"] = _templates(app, app.shader)
         with app.shader:
             app.vbo.draw()
 
@@ -1583,7 +1583,7 @@ def test_raw_ping_pong_steps_of_x_plus_v_match_a_numpy_reference(step):
         app.steps = []
 
     def draw(app):
-        if kiln.get_frame_num() > 0:
+        if kiln.clock.frame > 0:
             return
         for _ in range(3):
             src, dst = app.state
@@ -1801,7 +1801,7 @@ def test_raw_built_in_uniforms_and_the_split_matrices():
     """
 
     def setup(app):
-        kiln.set_frame_rate(30)
+        kiln.clock.target_fps = 30
         app.vbo = kiln.Vbo(vertices=TRIANGLE)
         app.split = kiln.Shader(vertex=vertex, fragment=fragment)
         app.mvp = flat("fragColor = vec4(1.0);")
@@ -2076,7 +2076,7 @@ def test_raw_draws_with_churned_vbos_meshes_fbos_and_shaders_build_and_leak_noth
         temp = kiln.Shader(vertex=FLAT_VERT, fragment=PING_PONG_STEP)  # dropped each frame
         with temp:
             quad.draw()
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         if frame in (20, 299):
             gc.collect()
             samples.append((r.pipelines.builds - frame, len(r.pipelines), len(r.ctx.gc())))

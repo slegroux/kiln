@@ -19,6 +19,7 @@ from kiln.sound.effects import (
     Phaser,
     Reverb,
     master,
+    mic,
 )
 from kiln.sound.instrument import Instrument, Pluck, Sfx, Synth
 from kiln.sound.sequencer import Sequencer, note_to_freq
@@ -50,6 +51,7 @@ __all__ = [
     "Synth",
     "Tom",
     "master",
+    "mic",
     "note_to_freq",
     "offline",
 ]

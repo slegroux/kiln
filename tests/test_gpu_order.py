@@ -174,7 +174,7 @@ def test_fbo_ping_pong_trails_accumulate_over_frames():
             kiln.set_color(128)  # half as bright each frame
             app.a.draw(0, 0)
             kiln.set_color(255)
-            kiln.circle(8 + 16 * kiln.get_frame_num(), 8, 4)
+            kiln.circle(8 + 16 * kiln.clock.frame, 8, 4)
         app.a, app.b = app.b, app.a
         kiln.set_color(255)
         app.a.draw(0, 0)

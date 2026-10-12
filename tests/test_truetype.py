@@ -346,7 +346,7 @@ def test_500_frames_of_fonts_created_and_dropped_build_nothing_new():
     seen, counts = set(), {}
 
     def draw(app):
-        n = kiln.get_frame_num()
+        n = kiln.clock.frame
         name, size = STYLES[n % len(STYLES)]
         if n % 2 == 0:
             size = sizes[n % len(sizes)]  # every style at seven sizes too
@@ -611,7 +611,7 @@ def test_a_window_whose_ratio_changes_rasterizes_again():
 
     class Moves(kiln.App):
         def update(self):
-            if kiln.get_frame_num() == 1:
+            if kiln.clock.frame == 1:
                 _state.renderer.resize((128, 64), (256, 128))
 
         def draw(self):
@@ -633,7 +633,7 @@ def test_fractional_ratios_are_rounded_and_few_are_kept():
 
     class Resizes(kiln.App):
         def update(self):
-            w = widths[kiln.get_frame_num()]
+            w = widths[kiln.clock.frame]
             _state.renderer.resize((200, 100), (w, w // 2))
 
         def draw(self):

@@ -43,10 +43,10 @@ DURATION_S = 10.0
 def device(monkeypatch):
     """The device may open (conftest keeps it closed); silent: the user may be working nearby."""
     monkeypatch.delenv("KILN_AUDIO", raising=False)
-    kiln.set_sound_volume(0.0)
+    kiln.master.volume = 0.0
     yield _shared.block
     kiln.SoundStream().close()
-    kiln.set_sound_volume(1.0)
+    kiln.master.volume = 1.0
 
 
 @pytest.fixture

@@ -3,9 +3,9 @@
 A panel of sliders and a waveform choice are bound to the analog Synth: ``synth.bind("cutoff",
 cutoff)`` makes the Synth follow the slider, including a preset load, with no code in the frame
 loop. A keyboard along the bottom plays it: click or drag across the keys, or use the computer
-keys a w s e d f t g y h u j k (a piano layout from middle C). The spectrum and the waveform behind
-the keys come from the sound itself (``kiln.get_spectrum``, ``kiln.get_waveform``), so turning a
-knob changes the picture as it changes the sound.
+keys a w s e d f t g y h u j k (a piano layout from middle C). The spectrum and the waveform
+behind the keys come from the sound itself (``kiln.master.spectrum``, ``kiln.master.waveform``),
+so turning a knob changes the picture as it changes the sound.
 
 Try the "saw" waveform with the cutoff low and the filter envelope high for a pluck, then raise
 the resonance until the filter whistles.
@@ -49,8 +49,8 @@ class GuiSynthExample(kiln.App):
         self.demo = demo
 
     def setup(self):
-        kiln.set_frame_rate(60)
-        kiln.set_background_auto(False)
+        kiln.clock.target_fps = 60
+        kiln.window.auto_clear = False
         self.synth = kiln.Synth(polyphony=6)
         self.synth.fx = [kiln.Reverb(mix=0.18)]
         self.synth.release = 0.5
@@ -142,14 +142,14 @@ class GuiSynthExample(kiln.App):
     # --- frame -----------------------------------------------------------------------
 
     def update(self):
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         if self.demo and frame % 10 == 0:
             if frame:
                 self.release(DEMO_TUNE[(frame // 10 - 1) % len(DEMO_TUNE)])
             self.press(DEMO_TUNE[frame // 10 % len(DEMO_TUNE)])
-        self.bands = kiln.get_spectrum(N_BANDS)
-        self.level = kiln.get_level()
-        self.wave = kiln.get_waveform(N_WAVE)
+        self.bands = kiln.master.spectrum(N_BANDS)
+        self.level = kiln.master.level()
+        self.wave = kiln.master.waveform(N_WAVE)
         self.peaks = np.maximum(self.bands, self.peaks - 0.7 / 60)
 
     def draw(self):
@@ -221,5 +221,5 @@ class GuiSynthExample(kiln.App):
 if __name__ == "__main__":
     scripted = "--frames" in sys.argv
     if scripted:
-        kiln.set_sound_volume(0.0)  # play silently; the analysis still sees the sound
+        kiln.master.volume = 0.0  # play silently; the analysis still sees the sound
     run_example(GuiSynthExample(demo=scripted), WIDTH, HEIGHT, "gui synth example")

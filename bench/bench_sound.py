@@ -74,7 +74,7 @@ import numpy as np
 import kiln
 from kiln.sound import _shared
 synth = kiln.Synth()  # what a sketch does first; nothing sounds before note_on
-kiln.set_sound_volume(0.0)
+kiln.master.volume = 0.0
 synth.note_on(220)
 ring = _shared.block[_shared.RING_OFF : _shared.RING_OFF + _shared.RING_LEN]
 while not ring.any():
@@ -194,7 +194,7 @@ class Load(kiln.App):
         self.deficit = []  # buffers expected from the stream clock minus buffers rendered
 
     def setup(self):
-        kiln.set_frame_rate(FPS)
+        kiln.clock.target_fps = FPS
         self.synth = kiln.Synth()
         self.start = time.perf_counter()
 
@@ -222,7 +222,7 @@ class Load(kiln.App):
         t = time.perf_counter() - self.start
         if t >= self.seconds:
             kiln.exit()
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         self.write(lambda: setattr(self.synth, "cutoff", 200.0 * 40.0 ** ((t % 2.0) / 2.0)))
         if frame % 15 == 0:
             self.write(lambda: self.synth.note_on(220.0 * 2 ** ((frame // 15) % 12 / 12)))
@@ -246,7 +246,7 @@ def run_load(seconds: float) -> dict:
     from kiln.sound import _engine, _shared
 
     block = _shared.block
-    kiln.set_sound_volume(0.0)
+    kiln.master.volume = 0.0
     kiln.SoundStream().open(sample_rate=48000, buffer_size=BUFFER)
     app = Load(seconds)
     window = GlfwWindow(*SIZE, title="bench: sound under 10k circle", vsync=False)

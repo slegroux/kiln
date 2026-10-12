@@ -34,7 +34,7 @@ EMBER = (255, 122, 69)
 
 class GuiExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         self.gui = kiln.Gui("Circle")
         self.radius = self.gui.slider("radius", 140.0, 10.0, 300.0, tip="the circle's size")
         self.color = self.gui.color("color", kiln.Color(*EMBER), tip="click to pick a colour")
@@ -56,7 +56,7 @@ class GuiExample(kiln.App):
         self.centre = (WIDTH * 0.58, HEIGHT / 2)
 
     def update(self):
-        self.fps.value = f"{kiln.get_frame_rate():.0f}"
+        self.fps.value = f"{kiln.clock.fps:.0f}"
 
     def polygon(self, x, y, r):
         """A circle at (x, y) drawn with ``resolution`` sides, its first corner on top."""
@@ -85,7 +85,7 @@ class GuiExample(kiln.App):
         kiln.fill()
         # A slow ring breathing around it.
         if self.ring:
-            t = kiln.get_elapsed_time()
+            t = kiln.clock.time
             kiln.no_fill()
             kiln.set_line_width(1.5)
             kiln.set_color(255, 255, 255, 60)

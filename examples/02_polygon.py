@@ -32,7 +32,7 @@ class Handle:
 class PolygonExample(kiln.App):
     def setup(self):
         kiln.background(255, 255, 255)
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         points = [
             (326, 209),
             (306, 279),
@@ -64,8 +64,8 @@ class PolygonExample(kiln.App):
         kiln.end_shape()
 
         # (c) a star built from the mouse position
-        x_pct = self.mouse_x / kiln.get_width()
-        y_pct = self.mouse_y / kiln.get_height()
+        x_pct = kiln.mouse.x / kiln.window.width
+        y_pct = kiln.mouse.y / kiln.window.height
         n_tips = int(5 + x_pct * 60)
         n_star_pts = n_tips * 2
         angle_change = math.tau / n_star_pts
@@ -97,7 +97,7 @@ class PolygonExample(kiln.App):
         kiln.fill()
         kiln.winding(kiln.PolyWindingMode.ODD)
         kiln.begin_shape()
-        angle_step = math.tau / (100.0 + math.sin(kiln.get_elapsed_time() / 5.0) * 60)
+        angle_step = math.tau / (100.0 + math.sin(kiln.clock.time / 5.0) * 60)
         radius = 0.0
         for i in range(200):
             kiln.vertex(radius * math.cos(i * angle_step), radius * math.sin(i * angle_step))
@@ -138,7 +138,7 @@ class PolygonExample(kiln.App):
         kiln.disable_alpha_blending()
 
         # (g) a bezier whose control points move
-        t = kiln.get_elapsed_time()
+        t = kiln.clock.time
         x0, y0 = 500, 300
         x1, y1 = 550 + 50 * math.cos(t), 300 + 100 * math.sin(t / 3.5)
         x2, y2 = 600 + 30 * math.cos(t * 2.0), 300 + 100 * math.sin(t)

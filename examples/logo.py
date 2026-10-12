@@ -48,14 +48,14 @@ def glow(x, y, r, color, strength):
 
 class LogoExample(kiln.App):
     def setup(self):
-        kiln.set_window_title("Kiln")
+        kiln.window.title = "Kiln"
 
     def draw(self):
         kiln.background(*BG)
         s = SIZE / 200  # the artwork is drawn on a 200 x 200 grid
         kiln.push_matrix()
         kiln.scale(s, s)
-        flicker = kiln.noise(kiln.get_elapsed_time() * 2.5)  # 0..1, smooth
+        flicker = kiln.noise(kiln.clock.time * 2.5)  # 0..1, smooth
         vault(100, 174, 150, 160, EMBER)
         vault(100, 174, 86, 96, BG)  # the mouth
         glow(100, 144, 44, GOLD, 0.8 + 0.5 * flicker)

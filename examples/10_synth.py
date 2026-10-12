@@ -28,13 +28,13 @@ class SynthExample(kiln.App):
         # Mono and legato: a note_on while a note is held moves that note, so dragging bends it.
         self.synth = kiln.Synth(polyphony=1)
         self.playing = False
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
 
     def pitch(self):
-        return exp_map(self.mouse_x, 0, kiln.get_width(), LOW_HZ, HIGH_HZ)
+        return exp_map(kiln.mouse.x, 0, kiln.window.width, LOW_HZ, HIGH_HZ)
 
     def cutoff(self):
-        return exp_map(self.mouse_y, kiln.get_height(), 0, DARK_HZ, BRIGHT_HZ)
+        return exp_map(kiln.mouse.y, kiln.window.height, 0, DARK_HZ, BRIGHT_HZ)
 
     def update(self):
         # Turn the filter knob every frame; the synth glides to it, so it never clicks.
@@ -42,7 +42,7 @@ class SynthExample(kiln.App):
 
     def draw(self):
         kiln.background(18, 16, 24)
-        width, height = kiln.get_window_size()
+        width, height = kiln.window.size
         brightness = kiln.map(self.cutoff(), DARK_HZ, BRIGHT_HZ, 0.0, 1.0)
 
         # Octave lines: every doubling of pitch is the same distance apart.
@@ -53,7 +53,7 @@ class SynthExample(kiln.App):
 
         radius = 40 if self.playing else 16
         kiln.set_color(kiln.Color.from_hsb(20 + 30 * brightness, 200, 255, 220))
-        kiln.circle(self.mouse_x, self.mouse_y, radius)
+        kiln.circle(kiln.mouse.x, kiln.mouse.y, radius)
         kiln.draw_bitmap_string_highlight(
             f"pitch {self.pitch():6.1f} Hz   cutoff {self.cutoff():6.0f} Hz\n"
             "hold the mouse button to play",

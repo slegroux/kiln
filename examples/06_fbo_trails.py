@@ -50,7 +50,7 @@ def rotation(axis, angle):
 
 class FboTrailsExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         kiln.background(0)
         self.fade = 40
         self.fbos = [
@@ -64,7 +64,7 @@ class FboTrailsExample(kiln.App):
     def update(self):
         self.fade = 40
         for key, amount in FADES.items():
-            if kiln.get_key_pressed(key):
+            if key in kiln.keys:
                 self.fade = amount
         for fbo in self.fbos:
             with fbo:
@@ -72,8 +72,8 @@ class FboTrailsExample(kiln.App):
 
     def draw_into_fbo(self):
         """Fades what the Fbo already holds, then draws this frame's shapes on top."""
-        t = kiln.get_elapsed_time()
-        if kiln.get_key_pressed(ord("c")):
+        t = kiln.clock.time
+        if ord("c") in kiln.keys:
             kiln.clear(0, 0, 0, 255)  # no trails at all
 
         # 1 - Fade: a see-through black rectangle the size of the Fbo.
@@ -91,7 +91,7 @@ class FboTrailsExample(kiln.App):
         kiln.lines(xy[a], xy[b])
 
         # A circle at the mouse; the left Fbo is at x = GAP, the right one beside it.
-        kiln.circle(kiln.get_mouse_x() % (SIDE + GAP), kiln.get_mouse_y() - TOP, 8)
+        kiln.circle(kiln.mouse.x % (SIDE + GAP), kiln.mouse.y - TOP, 8)
 
         # A bar sweeps along the bottom, wrapping at the edge.
         kiln.rect((t * 125) % SIDE, SIDE - 30, 3, 30)

@@ -64,9 +64,9 @@ LUT = np.column_stack(
 
 class Supernova(kiln.App):
     def setup(self):
-        kiln.set_window_title("kiln stress: supernova")
-        kiln.set_frame_rate(TARGET_FPS)
-        kiln.set_background_auto(False)  # we fade the last frame ourselves: trails
+        kiln.window.title = "kiln stress: supernova"
+        kiln.clock.target_fps = TARGET_FPS
+        kiln.window.auto_clear = False  # we fade the last frame ourselves: trails
         kiln.background(4, 4, 10)
         self.rng = np.random.default_rng(3)
         self.enabled = dict.fromkeys(LAYERS, True)
@@ -114,13 +114,13 @@ class Supernova(kiln.App):
     # --- simulation ----------------------------------------------------------
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 30) or 1 / TARGET_FPS
+        dt = min(kiln.clock.dt, 1 / 30) or 1 / TARGET_FPS
         self.frame_ms = np.roll(self.frame_ms, -1)
-        self.frame_ms[-1] = kiln.get_last_frame_time() * 1000
+        self.frame_ms[-1] = kiln.clock.dt * 1000
         if self.paused:
             self.physics_ms = 0.0
             return
-        if self.auto and kiln.get_frame_num() % 45 == 0 and kiln.get_frame_num() > 60:
+        if self.auto and kiln.clock.frame % 45 == 0 and kiln.clock.frame > 60:
             self.ramp()
         start = time.perf_counter()
         self.t += dt
@@ -131,10 +131,10 @@ class Supernova(kiln.App):
              H / 2 + 140 * math.sin(self.t * 0.4 + k * math.tau / 3), 1.0)
             for k in range(3)
         ]  # fmt: skip
-        if kiln.get_mouse_pressed(MouseButton.LEFT):
-            wells.append((self.mouse_x, self.mouse_y, 4.0))
-        if kiln.get_mouse_pressed(MouseButton.RIGHT):
-            wells.append((self.mouse_x, self.mouse_y, -8.0))
+        if MouseButton.LEFT in kiln.mouse.buttons:
+            wells.append((kiln.mouse.x, kiln.mouse.y, 4.0))
+        if MouseButton.RIGHT in kiln.mouse.buttons:
+            wells.append((kiln.mouse.x, kiln.mouse.y, -8.0))
         acc = np.zeros_like(self.pos)
         for wx, wy, mass in wells:
             d = np.array((wx, wy), dtype=np.float32) - self.pos
@@ -191,7 +191,7 @@ class Supernova(kiln.App):
         if self.trails:
             kiln.enable_alpha_blending()
             kiln.set_color(4, 4, 10, 60)
-            kiln.rect(0, 0, *kiln.get_window_size())
+            kiln.rect(0, 0, *kiln.window.size)
         else:
             kiln.background(4, 4, 10)
 
@@ -307,7 +307,7 @@ class Supernova(kiln.App):
         kiln.fill()
         kiln.set_color(8, 8, 16, 215)
         kiln.draw_rect_rounded(12, 12, 360, 262, 8)
-        fps = kiln.get_frame_rate()
+        fps = kiln.clock.fps
         warn = (255, 110, 90) if fps < TARGET_FPS * 0.9 else (140, 255, 170)
         kiln.set_color(*warn)
         kiln.draw_bitmap_string(f"{fps:5.1f} fps", 24, 40, 2)
@@ -376,7 +376,7 @@ class Supernova(kiln.App):
         self.petals = int(np.clip(self.petals + np.sign(scroll_y), 2, 19))
 
     def exit(self):
-        print(f"supernova: {self.n:,} particles at exit, {kiln.get_frame_rate():.1f} fps")
+        print(f"supernova: {self.n:,} particles at exit, {kiln.clock.fps:.1f} fps")
 
 
 if __name__ == "__main__":

@@ -43,7 +43,7 @@ NEUTRAL_CHROMA = 4  # a colour whose channels span this much or less (of 255) is
 
 class ImageLoaderExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         self.jar = kiln.Image(JAR)
         self.coloured = False
         self.look = (195.0, 140.0)  # where the loupe looks, in image pixels
@@ -75,7 +75,7 @@ class ImageLoaderExample(kiln.App):
         self.small = kiln.Image.from_pixels(gray.round().astype(np.uint8)[..., None])
 
     def draw(self):
-        t = kiln.get_frame_num() / 60
+        t = kiln.clock.frame / 60
         kiln.background(*PAPER)
         kiln.set_color(*INK)
         kiln.draw_bitmap_string("original", JAR_X, JAR_Y - 14)

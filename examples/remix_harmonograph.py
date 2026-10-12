@@ -142,8 +142,8 @@ class Figure:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Luster")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Luster"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1185)  # Song dynasty Jian ware, hare's fur tenmoku
         self.paused = False
         self.caption = True
@@ -173,7 +173,7 @@ class Remix(kiln.App):
             self.figure.detune = self.steer[1]
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         f = self.figure
@@ -191,7 +191,7 @@ class Remix(kiln.App):
             f.target, detune = self.steer
             f.detune += (detune - f.detune) * min(1.0, dt * 2.0)
         f.ratio += (f.target - f.ratio) * min(1.0, dt * 1.5)
-        f.detune += math.sin(kiln.get_elapsed_time() * 0.13) * 0.00004
+        f.detune += math.sin(kiln.clock.time * 0.13) * 0.00004
 
     def draw_figure(self):
         """Draws the figure so far into the canvas, as one bulk call of added light."""

@@ -1,9 +1,10 @@
-"""Reading the sound back: ``get_spectrum`` and ``get_level``, to drive visuals.
+"""Reading the sound back to drive visuals: ``spectrum``, ``level`` and ``waveform``.
 
-The audio thread copies every buffer it plays (and the first microphone channel,
-when the stream has an input) into the analysis ring in ``_shared``. These
-functions run on the main thread, usually in ``draw()``: they read the newest
-samples from the ring, analyse them with NumPy and return numbers between 0 and
+Sketches call them as ``kiln.master.spectrum()`` (the mix) and ``kiln.mic.spectrum()``
+(the microphone). The audio thread copies every buffer it plays (and the first
+microphone channel, when the stream has an input) into the analysis ring in
+``_shared``. These readings run on the main thread, usually in ``draw()``: they
+read the newest samples from the ring, analyse them with NumPy and return numbers between 0 and
 1. They never touch the audio thread, so a slow ``draw()`` cannot make the
 sound stutter.
 
@@ -13,7 +14,7 @@ Reading is lock-free. The writer stores the samples, runs a fence, then bumps
 sees a counter ahead of its samples. What it reads is at most one audio buffer
 (5.3 ms at the defaults) old, plus the time since the last call.
 
-Both functions smooth their results: a rise shows at once, and a fall decays
+Spectrum and level smooth their results: a rise shows at once, and a fall decays
 with a time constant of ``RELEASE_S`` (0.12 s), so bars fall back instead of
 flickering. Call them once per frame.
 """
@@ -50,7 +51,7 @@ FLOOR_DB = -80.0
 # A falling value decays by 1/e every RELEASE_S seconds.
 RELEASE_S = 0.12
 
-# get_waveform reads 2 * n samples, and the audio thread may be writing one chunk of up to
+# waveform reads 2 * n samples, and the audio thread may be writing one chunk of up to
 # MAX_FRAMES samples ahead of the counter, so a read must leave that chunk alone.
 MAX_WAVEFORM = (RING_LEN - MAX_FRAMES) // 2
 
@@ -59,7 +60,7 @@ SOURCES = ("output", "input")
 _window = np.hanning(FFT_SIZE)
 _window_sum = float(_window.sum())
 _state = {}  # per source and band count: (smoothed values, ring position of the last call)
-_layout = {}  # (n_bands, sample_rate) -> band layout
+_layout = {}  # (bands, sample_rate) -> band layout
 
 
 @njit(cache=True, nogil=True)
@@ -136,15 +137,15 @@ def _release(key, values: np.ndarray, pos: int, sample_rate: float) -> np.ndarra
     return values
 
 
-def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
-    """Returns the loudness of ``n_bands`` pitch bands of the sound, each from 0 to 1.
+def spectrum(bands: int = 128, source: str = "output") -> np.ndarray:
+    """Returns the loudness of ``bands`` pitch bands of the sound, each from 0 to 1.
 
     Returns ready-to-draw log bands in decibels, not raw
     linear FFT bins. Call it in ``draw()`` and size circles or
     bars by the values:
 
-        bands = kiln.get_spectrum(32)
-        for i, level in enumerate(bands):
+        levels = kiln.master.spectrum(32)
+        for i, level in enumerate(levels):
             kiln.rect(i * 20, 400, 16, -level * 300)
 
     How it is measured:
@@ -155,7 +156,7 @@ def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
     - **Window and FFT:** a Hann window, then a real FFT. Each bin is scaled so a
       full-scale sine reads 0 dB, whatever the window.
     - **Bands:** log-spaced, so each band is the same musical interval wide:
-      edge ``i`` is ``40 * (16000 / 40) ** (i / n_bands)`` Hz (40 Hz to 16 kHz;
+      edge ``i`` is ``40 * (16000 / 40) ** (i / bands)`` Hz (40 Hz to 16 kHz;
       128 bands are a fifth of a semitone each). A band takes the loudest
       bin inside it; a band narrower than one bin (the lowest ones) reads the
       spectrum at its centre instead, so low bands move smoothly.
@@ -168,36 +169,36 @@ def get_spectrum(n_bands: int = 128, source: str = "output") -> np.ndarray:
     The detuned voices of a ``Synth`` beat, so single harmonics shimmer a little.
 
     Args:
-        n_bands: How many bands to return, 1 to 1024.
+        bands: How many bands to return, 1 to 1024.
         source: ``"output"`` for the sound Kiln plays, or ``"input"`` for the
             microphone (the stream needs ``SoundStream.open(input_channels=1)``;
             without one, the spectrum is all 0).
 
     Returns:
-        A float64 array of ``n_bands`` values from 0 to 1, lowest pitch first.
+        A float64 array of ``bands`` values from 0 to 1, lowest pitch first.
 
     Raises:
         ImportError: The "sound" extra is not installed.
-        ValueError: ``n_bands`` is out of range, or ``source`` is not
+        ValueError: ``bands`` is out of range, or ``source`` is not
             ``"output"`` or ``"input"``.
     """
-    if isinstance(n_bands, bool) or not isinstance(n_bands, (int, np.integer)):
-        raise ValueError(f"n_bands must be an int, not {n_bands!r}")
-    if not 1 <= n_bands <= 1024:
-        raise ValueError(f"n_bands must be 1 to 1024, not {n_bands}")
+    if isinstance(bands, bool) or not isinstance(bands, (int, np.integer)):
+        raise ValueError(f"bands must be an int, not {bands!r}")
+    if not 1 <= bands <= 1024:
+        raise ValueError(f"bands must be 1 to 1024, not {bands}")
     samples, pos = _latest(source, FFT_SIZE)
     sample_rate = float(block[H_SR])
     magnitude = np.abs(np.fft.rfft(samples * _window)) * (2.0 / _window_sum)
-    has_bins, pairs, centres, freqs = _band_layout(n_bands, sample_rate)
+    has_bins, pairs, centres, freqs = _band_layout(bands, sample_rate)
     peak = np.maximum.reduceat(magnitude, pairs)[0::2]
     at_centre = np.interp(centres, freqs, magnitude)
     loudest = np.where(has_bins, np.maximum(peak, at_centre), at_centre)
     db = 20.0 * np.log10(np.maximum(loudest, 1e-12))
     values = np.clip((db - FLOOR_DB) / -FLOOR_DB, 0.0, 1.0)
-    return _release(("spectrum", source, n_bands), values, pos, sample_rate).copy()
+    return _release(("spectrum", source, bands), values, pos, sample_rate).copy()
 
 
-def get_level(source: str = "output") -> float:
+def level(source: str = "output") -> float:
     """Returns how loud the sound is right now, from 0 to 1.
 
     The level is the RMS (root mean square) of the newest 1024 samples (21 ms
@@ -226,7 +227,7 @@ def get_level(source: str = "output") -> float:
     return float(_release(("level", source), rms, pos, sample_rate)[0])
 
 
-def get_waveform(n: int = 512, source: str = "output") -> np.ndarray:
+def waveform(n: int = 512, source: str = "output") -> np.ndarray:
     """Returns ``n`` of the newest samples of the sound, for drawing an oscilloscope line.
 
     The samples run from -1 to 1, oldest first, and are not smoothed. To keep a
@@ -236,7 +237,7 @@ def get_waveform(n: int = 512, source: str = "output") -> np.ndarray:
     the newest ``n`` samples as they are. At 48 kHz, 512 samples are 10.7 ms:
     two cycles of a 190 Hz note.
 
-        wave = kiln.get_waveform(256)
+        wave = kiln.master.waveform(256)
         points = np.column_stack([np.linspace(0, 1024, 256), 384 - 200 * wave])
 
     Args:

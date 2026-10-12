@@ -292,9 +292,9 @@ def seed_state(rng: np.random.Generator, w: float, h: float) -> tuple[np.ndarray
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Stoke-hole")
-        kiln.set_frame_rate(60)
-        self.w, self.h = kiln.get_width(), kiln.get_height()
+        kiln.window.title = "Stoke-hole"
+        kiln.clock.target_fps = 60
+        self.w, self.h = kiln.window.width, kiln.window.height
         self.paused = False
         self.caption = True
         self.frame = 0
@@ -366,7 +366,7 @@ class Remix(kiln.App):
     def update(self):
         if self.paused:
             return
-        x, y = self.mouse_x, self.mouse_y
+        x, y = kiln.mouse.x, kiln.mouse.y
         inside = 0 <= x < self.w and 0 <= y < self.h
         if inside and self.last_mouse is not None:
             d = np.array([x - self.last_mouse[0], y - self.last_mouse[1]])

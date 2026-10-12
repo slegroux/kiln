@@ -62,9 +62,9 @@ TILE_GLAZES = ["celadon", "cobalt", "tenmoku", "shino", "copper_red", "turquoise
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Strata")
-        kiln.set_frame_rate(60)
-        self.w, self.h = kiln.get_width(), kiln.get_height()
+        kiln.window.title = "Strata"
+        kiln.clock.target_fps = 60
+        self.w, self.h = kiln.window.width, kiln.window.height
         self.k = self.h / 800
         self.paused = False
         self.caption = True
@@ -159,13 +159,13 @@ class Remix(kiln.App):
         if self.paused:
             return
         self.t += 1 / 60
-        x, y = self.mouse_x, self.mouse_y
+        x, y = kiln.mouse.x, kiln.mouse.y
         self.press *= 0.995
-        if kiln.get_mouse_pressed() and 0 <= x < self.section and 0 <= y < self.h:
+        if kiln.mouse.pressed and 0 <= x < self.section and 0 <= y < self.h:
             self.press += 2.2 * self.k * np.exp(-(((self.s - x) / (70 * self.k)) ** 2))
             np.minimum(self.press, 120 * self.k, out=self.press)
         for i, (tx, ty, tw, th) in enumerate(self.tiles):
-            if kiln.get_mouse_pressed() and tx <= x <= tx + tw and ty <= y <= ty + th:
+            if kiln.mouse.pressed and tx <= x <= tx + tw and ty <= y <= ty + th:
                 self.weights[i] = self.saved[i] = float(np.clip((x - tx) / tw, 0, 1))
 
     def draw(self):
@@ -234,8 +234,8 @@ class Remix(kiln.App):
     def draw_seam(self, seam, seam_sum):
         """The molten seam: an afterglow in a fading float Fbo, then a crisp hot line."""
         mouse_near = 0.0
-        if 0 <= self.mouse_x < self.section and 0 <= self.mouse_y < self.h:
-            mouse_near = np.exp(-(((self.s - self.mouse_x) / (90 * self.k)) ** 2))
+        if 0 <= kiln.mouse.x < self.section and 0 <= kiln.mouse.y < self.h:
+            mouse_near = np.exp(-(((self.s - kiln.mouse.x) / (90 * self.k)) ** 2))
         temp = 0.45 + 0.4 * np.clip(seam_sum, 0, 1) ** 0.8 + 0.3 * mouse_near
         rgb = heat(temp[:-1])
         p1, p2 = seam[:-1], seam[1:]

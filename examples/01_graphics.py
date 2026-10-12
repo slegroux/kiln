@@ -22,8 +22,8 @@ class GraphicsExample(kiln.App):
         self.counter = 0.0
         self.thick = False
         kiln.background(255, 255, 255)
-        kiln.set_window_title("graphics example")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "graphics example"
+        kiln.clock.target_fps = 60
 
     def update(self):
         # Slowly increment the counter.

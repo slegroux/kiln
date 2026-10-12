@@ -173,10 +173,6 @@ quartodoc:
             - disable_blend_mode
             - enable_alpha_blending
             - disable_alpha_blending
-            - set_background_auto
-            - get_background_auto
-            - set_background_color
-            - get_background_color
             - clear
             - clear_alpha
             - circle
@@ -250,13 +246,8 @@ quartodoc:
             - KeyEvent
             - MouseEvent
             - DropInfo
-            - get_mouse_x
-            - get_mouse_y
-            - get_previous_mouse_x
-            - get_previous_mouse_y
-            - get_mouse_pressed
-            - get_key_pressed
-            - set_escape_quits_app
+            - mouse
+            - keys
     - title: Style types
       desc: The types a style is made of.
       contents:
@@ -469,22 +460,9 @@ quartodoc:
             name: Time and window
             desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
           contents:
-            - get_elapsed_time
-            - get_elapsed_time_millis
-            - reset_elapsed_time_counter
-            - fixed_steps
+            - clock
+            - window
             - call_soon
-            - get_frame_num
-            - get_frame_rate
-            - set_frame_rate
-            - get_last_frame_time
-            - get_width
-            - get_height
-            - get_window_size
-            - set_window_title
-            - set_fullscreen
-            - toggle_fullscreen
-            - set_vertical_sync
             - exit
     - title: Custom shapes
       desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
@@ -581,8 +559,6 @@ quartodoc:
             - Instrument
             - Synth
             - SoundStream
-            - set_sound_volume
-            - get_sound_volume
             - Sequencer
             - sound.note_to_freq
     - title: Drums
@@ -622,9 +598,10 @@ quartodoc:
             name: Analysis
             desc: Reading the sound back, to drive visuals.
           contents:
-            - get_spectrum
-            - get_level
-            - get_waveform
+            - Master.level
+            - Master.spectrum
+            - Master.waveform
+            - mic
     - title: Effects
       desc: Effects for one instrument or the master bus, and the master limiter.
       contents:

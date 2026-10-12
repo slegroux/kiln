@@ -191,6 +191,7 @@ class GlfwWindow:
                 raise RuntimeError(f"glfw.create_window() failed. {_NO_GL_HINT}")
             glfw.make_context_current(self._handle)
             glfw.swap_interval(1 if vsync else 0)
+            self.vsync = vsync
             # zengl.init() loads GL for the current GL context and creates a
             # fresh zengl Context for this window; the previous window's zengl
             # Context, if any, is marked lost.
@@ -272,7 +273,7 @@ class GlfwWindow:
 
         A side-specific modifier key (``Key.LEFT_SHIFT``...) also holds its
         generic code (``Key.SHIFT``...) while either side is down, as in oF,
-        so ``get_key_pressed(Key.SHIFT)`` works. Unlike oF, the App gets one
+        so ``Key.SHIFT in kiln.keys`` works. Unlike oF, the App gets one
         callback, with the side-specific code, not a second one with the
         generic code. Real and simulated keys both come here. In order:
         the held keys update; the Gui layer sees the key (Tab alone shows or
@@ -308,7 +309,6 @@ class GlfwWindow:
         app = self.app
         if app is None:
             return
-        app.mouse_x, app.mouse_y = x, y
         if self.gui_layer.move(x, y, self.modifiers):
             return  # a drag that started on a Gui panel is the panel's
         if self.buttons_down:
@@ -449,7 +449,7 @@ class GlfwWindow:
         counted, and the frame clock restarts when the window comes back.
 
         As in oF, the default frame rate is unlimited and vsync (on by
-        default) is the only throttle; ``set_frame_rate`` sets a target.
+        default) is the only throttle; ``clock.target_fps`` sets a target.
 
         Args:
             app: The App to drive.
@@ -490,7 +490,6 @@ class GlfwWindow:
             else:
                 self.mouse_x, self.mouse_y = mouse
             self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
-            app.mouse_x, app.mouse_y = self.mouse_x, self.mouse_y
             self.gui_layer.cancel()
             app.setup()
             _state.end_setup()

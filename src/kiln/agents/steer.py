@@ -3,7 +3,7 @@
 Every function takes the population and returns an (n, dim) array of forces, which a
 step adds up, weighs and applies to the velocities::
 
-    for dt in kiln.fixed_steps(60):
+    for dt in kiln.clock.fixed_steps(60):
         pop.sense(40)
         force = 1.5 * agents.separate(pop, 16) + agents.align(pop, 40) + agents.cohere(pop, 40)
         pop.vel += force * dt

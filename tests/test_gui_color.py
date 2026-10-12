@@ -167,7 +167,7 @@ def test_json_round_trips_through_the_kind():
 def test_a_picker_forgets_no_hue_when_the_colour_goes_grey():
     class Grey(Picker):
         def update(self):
-            if kiln.get_frame_num() == 2:
+            if kiln.clock.frame == 2:
                 self.color.value = (255, 255, 255)  # white has no hue of its own
 
     app = Grey()

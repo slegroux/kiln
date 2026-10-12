@@ -222,7 +222,7 @@ def test_iconified_window_pauses_the_loop(monkeypatch):
 
         def draw(self):
             self.draws += 1
-            self.frame_times.append(kiln.get_last_frame_time())
+            self.frame_times.append(kiln.clock.dt)
 
     window = GlfwWindow(40, 30, visible=False, vsync=False)
     try:
@@ -248,7 +248,7 @@ def test_iconified_window_pauses_the_loop(monkeypatch):
         # Every wait sleeps (no busy spin) and none of them ran a frame.
         assert all(timeout > 0 and (u, d) == (0, 0) for timeout, u, d in waits)
         assert (app.updates, app.draws) == (2, 2)
-        assert kiln.get_frame_num() == 2
+        assert kiln.clock.frame == 2
         # The minimised stretch (at least 3 waits) is not counted in the first frame.
         assert app.frame_times[1] < 0.1
     finally:

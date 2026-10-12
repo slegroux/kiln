@@ -216,7 +216,7 @@ def test_a_choice_changed_while_folded_shows_at_once(pinned_clock):
             self.row = self.gui._rows[1]
 
         def update(self):
-            n = kiln.get_frame_num()
+            n = kiln.clock.frame
             if n == 2:
                 self.row.folder.collapsed = False
             if n == 6:
@@ -269,7 +269,7 @@ def test_esc_closes_it_and_the_window_stays_open():
 
     class Count(Choices):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
     app = Count()
     run(

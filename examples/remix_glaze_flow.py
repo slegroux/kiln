@@ -141,8 +141,8 @@ vec4 shade(Material m) {
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Running Glaze")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Running Glaze"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1400)  # the kilns of Jingdezhen fire copper red
         self.paused = False
         self.caption = True
@@ -248,8 +248,8 @@ class Remix(kiln.App):
                 self.stop[done] = self.drip_ends(p[done, 0])
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
-        x, y = self.mouse_x, self.mouse_y
+        dt = min(kiln.clock.dt, 1 / 20)
+        x, y = kiln.mouse.x, kiln.mouse.y
         self.mouse_in = 0 <= x < W and 0 <= y < H
         target = 1.0 if self.mouse_in else 0.0
         self.torch[2] += (target - self.torch[2]) * min(1.0, dt * 2.0)
@@ -280,7 +280,7 @@ class Remix(kiln.App):
             self.caption = not self.caption
 
     def mouse_dragged(self, x, y, button):
-        dx = x - kiln.get_previous_mouse_x()
+        dx = x - kiln.mouse.previous_x
         self.tilt = float(np.clip(self.tilt + dx * 0.002, -0.5, 0.5))
 
 

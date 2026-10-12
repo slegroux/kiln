@@ -53,7 +53,7 @@ SYMBOLS = ".xX"
 
 class DrumsExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         self.names = [name for name, *_ in TRACKS]
         self.drums = []
         for _, make, volume, _ in TRACKS:
@@ -107,7 +107,7 @@ class DrumsExample(kiln.App):
             self.sparks.append([x, y, math.cos(angle) * speed, math.sin(angle) * speed, 1.0, hue])
 
     def update(self):
-        dt = min(max(kiln.get_last_frame_time(), 1 / 120), 0.1)
+        dt = min(max(kiln.clock.dt, 1 / 120), 0.1)
         if self.seq.playing:
             step = int(self.seq.beat * self.seq.steps_per_beat)
             for heard in range(self.heard + 1, step + 1):
@@ -127,7 +127,7 @@ class DrumsExample(kiln.App):
             spark[4] -= dt * 1.4
         # Sparks stop short of the grid: the picture above, the instrument below.
         self.sparks = [s for s in self.sparks if s[4] > 0 and s[1] < GRID_Y - 40]
-        self.bands = kiln.get_spectrum(N_BANDS)
+        self.bands = kiln.master.spectrum(N_BANDS)
 
     def draw(self):
         kiln.background(*(int(c + 26 * self.sky) for c in BACKGROUND))
@@ -239,5 +239,5 @@ class DrumsExample(kiln.App):
 
 if __name__ == "__main__":
     if "--frames" in sys.argv:
-        kiln.set_sound_volume(0.0)  # a scripted run plays silently
+        kiln.master.volume = 0.0  # a scripted run plays silently
     run_example(DrumsExample(), WIDTH, HEIGHT, "drums example")

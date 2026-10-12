@@ -67,8 +67,8 @@ def direction(angle: np.ndarray) -> np.ndarray:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Ember Tree")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Ember Tree"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1666)
         self.t = 0.0
         self.paused = False
@@ -160,12 +160,12 @@ class Remix(kiln.App):
             self.levels.append((start, end, angle))
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         self.t += dt
-        mx = self.mouse_x
-        if 0 < mx < W and 0 < self.mouse_y < H:
+        mx = kiln.mouse.x
+        if 0 < mx < W and 0 < kiln.mouse.y < H:
             target = math.radians(min(mx / W * 90, 90))
             self.spread += (target - self.spread) * min(1.0, 4 * dt)
         self.grow()

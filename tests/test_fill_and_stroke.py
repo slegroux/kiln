@@ -743,7 +743,7 @@ def test_10k_circles_with_a_stroke_cost_at_most_twice_as_much_to_build():
 
     class A(kiln.App):
         def draw(self):
-            stroke = kiln.get_frame_num() % 2 == 1
+            stroke = kiln.clock.frame % 2 == 1
             kiln.set_color(255, 160, 60)
             if stroke:
                 kiln.set_stroke_color(255)

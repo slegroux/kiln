@@ -255,7 +255,6 @@ def test_moves_always_reach_the_app():
     app = Sketch()
     run(app, [(0, MouseMove(ROW_X0 + 10, ROW_Y)), (1, MouseMove(100, HEADER_Y))])
     assert app.log == [f"moved {ROW_X0 + 10} {ROW_Y}", f"moved 100 {HEADER_Y}"]
-    assert (app.mouse_x, app.mouse_y) == (100, HEADER_Y)
 
 
 def test_a_drag_the_app_began_stays_the_apps_over_the_panel():
@@ -318,7 +317,7 @@ def test_tab_hides_and_shows_every_panel_and_still_reaches_key_pressed():
             super().setup()
 
         def update(self):
-            seen[kiln.get_frame_num()] = (self.gui.visible, self.other.visible)
+            seen[kiln.clock.frame] = (self.gui.visible, self.other.visible)
 
     app = TwoPanels()
     frames = []
@@ -363,7 +362,7 @@ def test_tab_with_a_modifier_is_an_ordinary_key(modifier):
 def test_esc_still_quits_with_a_panel_and_a_consuming_layer_keeps_it(monkeypatch):
     def frames_run(app):
         count = []
-        app.update = lambda: count.append(kiln.get_frame_num())
+        app.update = lambda: count.append(kiln.clock.frame)
         run(app, [(2, KeyPress(kiln.Key.ESCAPE))], frames=6)
         return len(count), [e for e in app.log if e.startswith("key")]
 
@@ -443,7 +442,7 @@ def test_letting_go_of_shift_mid_drag_does_not_jump():
 def test_hiding_a_panel_mid_drag_ends_the_drag(how):
     class Hide(Sketch):
         def update(self):
-            if how == "code" and kiln.get_frame_num() == 1:
+            if how == "code" and kiln.clock.frame == 1:
                 self.gui.visible = False
 
     app = Hide()
@@ -508,7 +507,7 @@ def test_a_panel_comes_back_on_screen_after_the_window_shrinks():
             self.gui.x, self.gui.y = 130, 200
 
         def update(self):
-            if kiln.get_frame_num() == 2:
+            if kiln.clock.frame == 2:
                 _state.renderer.resize((300, 220), (300, 220))
 
     app = Shrink()
@@ -592,14 +591,14 @@ def test_remove_takes_a_panel_off_the_window():
 
     class Remove(Sketch):
         def update(self):
-            if kiln.get_frame_num() == 2:
+            if kiln.clock.frame == 2:
                 self.gui.remove()
                 self.gui.remove()  # again: nothing
 
         def draw(self):
             super().draw()
             panels = _state.window.gui_layer.panels
-            out[kiln.get_frame_num()] = (len(panels), _state.renderer._screen)
+            out[kiln.clock.frame] = (len(panels), _state.renderer._screen)
 
     app = Remove()
     frames = []
@@ -638,13 +637,13 @@ class Painting(kiln.App):
         self.panel = panel
 
     def setup(self):
-        kiln.set_background_auto(False)
+        kiln.window.auto_clear = False
         if self.panel:
             self.gui = kiln.Gui()
             self.amount = self.gui.slider("amount", 0.5, 0.0, 1.0)
 
     def draw(self):
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             kiln.background(*BG)
             for i in range(0, SIZE[0], 10):
                 kiln.set_color(60 + i % 160, 200 - i % 120, 90)
@@ -703,7 +702,7 @@ def test_a_sketch_with_no_visible_panel_makes_no_presentation_image():
 
         def draw(self):
             super().draw()
-            out[kiln.get_frame_num()] = _state.renderer._screen
+            out[kiln.clock.frame] = _state.renderer._screen
 
     render_frames(Hidden(), frames=3, size=SIZE)
     assert set(out.values()) == {None}
@@ -711,7 +710,7 @@ def test_a_sketch_with_no_visible_panel_makes_no_presentation_image():
     class Shown(Sketch):
         def draw(self):
             super().draw()
-            out[kiln.get_frame_num()] = _state.renderer._screen
+            out[kiln.clock.frame] = _state.renderer._screen
 
     out.clear()
     render_frames(Shown(), frames=4, size=SIZE)
@@ -728,7 +727,7 @@ def test_screenshots_are_the_art_without_panels(tmp_path):
     class Shoot(Sketch):
         def draw(self):
             super().draw()
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 kiln.save_screen(tmp_path / "draw.png")
                 image = kiln.Image()
                 image.grab_screen(0, 0, *SIZE)
@@ -879,7 +878,7 @@ def test_the_value_text_stays_right_aligned_when_its_width_changes():
             self.n = self.gui.slider("n", 1.0, 0.0, 1000.0)  # shows "1.0"
 
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.n.value = 500.0  # "500.0": wider
 
     shown = []

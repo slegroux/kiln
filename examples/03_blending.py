@@ -45,7 +45,7 @@ class BlendingExample(kiln.App):
 
         kiln.set_color(255, 255, 255, 255)
         kiln.enable_blend_mode(self.blend_mode)
-        self.draw_rainbow(self.mouse_x, self.mouse_y)
+        self.draw_rainbow(kiln.mouse.x, kiln.mouse.y)
         kiln.disable_blend_mode()
 
     def draw_rainbow(self, x, y):

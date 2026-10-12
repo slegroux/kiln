@@ -1153,7 +1153,7 @@ class Renderer2D:
         self._clear_pending = True
         # The pending clear's colour. None (the start-up and resize clears) means
         # bg_color as it is at end_frame, so with the automatic background off a
-        # set_background_color in setup still colours the first frame.
+        # window.background in setup still colours the first frame.
         self._clear_color = None
         # Each batch's current length in its own units, for segment first/count.
         self._batch_len = {
@@ -2180,7 +2180,7 @@ class Renderer2D:
         self._discard_batches()
         if self.background_auto:
             # As in oF, the frame's colour is fixed now; a later
-            # set_background_color applies from the next frame.
+            # window.background applies from the next frame.
             self._clear_color = self.bg_color
             self._clear_pending = True
 

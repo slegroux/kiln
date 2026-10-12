@@ -56,34 +56,6 @@ def _ensure_output() -> None:
         )
 
 
-def set_sound_volume(volume: float) -> None:
-    """Sets the master volume of the sound sent to the speakers.
-
-    The volume is clamped to 0 (mute) to 1 (full) and applies to every instrument. The
-    analysis is taken before it, so muting does not blank ``get_spectrum``,
-    ``get_level`` or ``get_waveform``: a sketch can be drawn from sound nobody hears.
-
-    Args:
-        volume: 0 to 1.
-
-    Raises:
-        ImportError: The "sound" extra is not installed.
-    """
-    _shared.require_sound_extra()
-    from kiln.sound._atomics import publish
-
-    publish(_shared.block, _shared.H_OUT_GAIN, min(max(float(volume), 0.0), 1.0))
-
-
-def get_sound_volume() -> float:
-    """Returns the master volume, 0 to 1.
-
-    Returns:
-        The volume last set with ``set_sound_volume`` (1.0 at the start).
-    """
-    return float(_shared.block[_shared.H_OUT_GAIN])
-
-
 class SoundStream:
     """The audio device stream.
 

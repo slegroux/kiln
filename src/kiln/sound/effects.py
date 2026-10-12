@@ -14,6 +14,7 @@ the effects' slot numbers into a chain the audio thread swaps in whole.
 
 import itertools
 import math
+from typing import Final
 
 from kiln import _state
 from kiln.sound import _shared
@@ -604,7 +605,82 @@ def _set_setting(index: int, value: float, low: float, high: float, name: str) -
     _shared.publish()
 
 
-class Master:
+class _Listened:
+    """Reading a sound back, to drive visuals: ``level()``, ``spectrum()`` and ``waveform()``.
+
+    The readings come from ``kiln.sound.analysis`` (which loads Numba on first use).
+    """
+
+    _source = "output"
+
+    def level(self) -> float:
+        """Returns how loud the sound is right now, from 0 to 1 (the RMS of the newest 21 ms).
+
+        Linear in amplitude; a rise shows at once and a fall decays by 1/e every 0.12 s.
+        Call it once per frame. See ``kiln.sound.analysis.level`` for the details.
+
+        Raises:
+            ImportError: The "sound" extra is not installed.
+        """
+        from kiln.sound import analysis
+
+        return analysis.level(self._source)
+
+    def spectrum(self, bands: int = 128):
+        """Returns the loudness of ``bands`` log-spaced pitch bands (40 Hz to 16 kHz), each 0 to 1.
+
+        Decibels from -80 dB (0) to 0 dB (1), lowest pitch first, smoothed as ``level``.
+        Call it once per frame. See ``kiln.sound.analysis.spectrum`` for the details.
+
+        Args:
+            bands: How many bands to return, 1 to 1024.
+
+        Returns:
+            A float64 NumPy array of ``bands`` values.
+
+        Raises:
+            ImportError: The "sound" extra is not installed.
+            ValueError: ``bands`` is out of range.
+        """
+        from kiln.sound import analysis
+
+        return analysis.spectrum(bands, self._source)
+
+    def waveform(self, n: int = 512):
+        """Returns ``n`` of the newest samples (-1 to 1), for an oscilloscope line.
+
+        The line starts at a rising zero crossing, so the picture holds still.
+        See ``kiln.sound.analysis.waveform`` for the details.
+
+        Args:
+            n: How many samples to return, 2 to 2048.
+
+        Returns:
+            A float64 NumPy array of ``n`` samples, oldest first.
+
+        Raises:
+            ImportError: The "sound" extra is not installed.
+            ValueError: ``n`` is out of range.
+        """
+        from kiln.sound import analysis
+
+        return analysis.waveform(n, self._source)
+
+
+class Mic(_Listened):
+    """The microphone, read back: ``kiln.mic.level()``, ``.spectrum()``, ``.waveform()``.
+
+    The first input channel of the stream; open one with
+    ``SoundStream().open(input_channels=1)``. Without one, every reading is 0.
+    """
+
+    _source = "input"
+
+    def __repr__(self) -> str:
+        return "<kiln.mic>"
+
+
+class Master(_Listened):
     """The master bus: everything you hear passes through it.
 
     Reach it as ``kiln.master``.
@@ -612,6 +688,11 @@ class Master:
         kiln.master.fx = [kiln.Reverb(mix=0.2)]   # every instrument, one room
         kiln.master.limiter.ceiling = -3.0
         kiln.master.gain = 12                     # push the mix into the limiter
+        kiln.master.volume = 0.5                  # half as loud at the speakers
+        size = 100 * kiln.master.level()          # how loud it is now, 0 to 1
+
+    ``level()``, ``spectrum()`` and ``waveform()`` read the mix back to drive
+    visuals; ``kiln.mic`` reads the microphone the same way.
 
     Attributes:
         fx: The effects every instrument goes through, in order (a list; empty by
@@ -622,6 +703,9 @@ class Master:
             +24 (default 0). Raise it to push a mix into the limiter, which holds the
             peaks at its ceiling. It glides over 20 ms, so changing it never clicks.
         limiter: The always-on output ``Limiter``.
+        volume: The level sent to the speakers, 0 (mute) to 1 (full, the default),
+            after the limiter. The analysis is taken before it, so muting does not
+            blank ``level()``, ``spectrum()`` or ``waveform()``.
     """
 
     def __init__(self) -> None:
@@ -636,6 +720,18 @@ class Master:
     @gain.setter
     def gain(self, value: float) -> None:
         _set_setting(LIM_PRE, value, -PRE_GAIN_MAX_DB, PRE_GAIN_MAX_DB, "gain")
+
+    @property
+    def volume(self) -> float:
+        """The level sent to the speakers, 0 to 1 (clamped when set)."""
+        return float(_shared.block[_shared.H_OUT_GAIN])
+
+    @volume.setter
+    def volume(self, volume: float) -> None:
+        _shared.require_sound_extra()
+        from kiln.sound._atomics import publish
+
+        publish(_shared.block, _shared.H_OUT_GAIN, min(max(float(volume), 0.0), 1.0))
 
     @property
     def fx(self) -> list:
@@ -669,4 +765,5 @@ def _clear_master() -> None:
     _clear_chain(MASTER)
 
 
-master = Master()
+master: Final[Master] = Master()
+mic: Final[Mic] = Mic()

@@ -441,7 +441,7 @@ class Population:
         if not alive.any():
             return
         at = at[alive]
-        now = utils.get_elapsed_time()
+        now = utils.clock.time
         for name, value in values.items():
             self.__dict__[name][at] = value[alive]
             self._written[name][at] = now
@@ -466,7 +466,7 @@ class Population:
         """
         if field not in self.intent:
             raise ValueError(f"{field!r} is not an intent field: {list(self.intent)}")
-        return np.maximum(utils.get_elapsed_time() - self._written[field], 0.0)
+        return np.maximum(utils.clock.time - self._written[field], 0.0)
 
     def step(self, dt: float, max_speed: ArrayLike) -> None:
         """Moves every agent along its velocity for ``dt`` seconds, capping its speed first.
@@ -475,7 +475,7 @@ class Population:
         then ``pos += vel * dt``. Both arrays change in place.
 
         Args:
-            dt: The step length in seconds, usually from ``kiln.fixed_steps``.
+            dt: The step length in seconds, usually from ``kiln.clock.fixed_steps``.
             max_speed: The speed limit in world units per second: one for all agents, or
                 an (n,) array (predators faster than prey). ``math.inf`` for none.
 

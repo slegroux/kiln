@@ -20,7 +20,7 @@ kiln.not_checked_in_code()
 | `random(array)` | `random.choice` | Python. |
 | `p5.Vector` | `np.ndarray` | numpy. |
 | `int` | `int` | A builtin. |
-| `mouseX` | `App.mouse_x` | `App.update` and `kiln.get_key_pressed(kiln.Key.LEFT)` are checked. |
+| `mouseX` | `App.mouse_x` | `App.update` and `kiln.Key.LEFT in kiln.keys` are checked. |
 """
 
 

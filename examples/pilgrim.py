@@ -142,8 +142,8 @@ class Traveller:
 
 class Pilgrim(kiln.App):
     def setup(self):
-        kiln.set_window_title("Pilgrim")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Pilgrim"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(2012)
         self.me = Traveller()
         self.cam = np.array([self.me.x - W * 0.35, 0.0])
@@ -171,18 +171,18 @@ class Pilgrim(kiln.App):
     # --- simulation ----------------------------------------------------------
 
     def held(self, *keys):
-        return any(kiln.get_key_pressed(k) for k in keys)
+        return any(k in kiln.keys for k in keys)
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 30) or 1 / 60
+        dt = min(kiln.clock.dt, 1 / 30) or 1 / 60
         self.t += dt
         me = self.me
 
         # Intent, from the keys or the held mouse.
         walk = self.held(Key.RIGHT, ord("d")) - self.held(Key.LEFT, ord("a"))
         fly = self.held(Key.UP, ord("w"))
-        if kiln.get_mouse_pressed(MouseButton.LEFT):
-            mx, my = self.mouse_x + self.cam[0], self.mouse_y + self.cam[1]
+        if MouseButton.LEFT in kiln.mouse.buttons:
+            mx, my = kiln.mouse.x + self.cam[0], kiln.mouse.y + self.cam[1]
             if abs(mx - me.x) > 20:
                 walk = 1 if mx > me.x else -1
             fly = fly or my < me.y - 120

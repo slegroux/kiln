@@ -11,15 +11,9 @@ class App:
 
     Subclass it and override the lifecycle methods (``setup``, ``update``,
     ``draw``, ``exit``) and any event callbacks you need, then pass an instance
-    to ``kiln.run``. Every method is a no-op by default.
-
-    Attributes:
-        mouse_x: Current mouse x in window coordinates. Equivalent to ofBaseApp::mouseX.
-        mouse_y: Current mouse y in window coordinates. Equivalent to ofBaseApp::mouseY.
+    to ``kiln.run``. Every method is a no-op by default. The mouse position is
+    ``kiln.mouse.x`` and ``kiln.mouse.y`` (oF's ofBaseApp::mouseX and mouseY).
     """
-
-    mouse_x: float = 0.0
-    mouse_y: float = 0.0
 
     def __init_subclass__(cls, **kwargs) -> None:
         super().__init_subclass__(**kwargs)

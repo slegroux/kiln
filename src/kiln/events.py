@@ -1,7 +1,9 @@
 """Input events: key and mouse codes, event records and polling functions."""
 
 import enum
+from collections.abc import Iterator, Set
 from dataclasses import dataclass, field
+from typing import Final
 
 import glfw
 
@@ -240,86 +242,114 @@ def glfw_to_key(key: int, scancode: int, mods: int) -> int | None:
     return ord(_US_SHIFTED.get(char, char) if shift else char)
 
 
-def get_mouse_x() -> float:
-    """Returns the mouse x in window points. Equivalent to ofGetMouseX.
-
-    Returns:
-        The x of the last mouse position, 0 before the window sees the mouse.
-    """
+def _held_buttons() -> frozenset[int]:
     window = _state.window
-    return window.mouse_x if window else 0.0
+    if window is None or window.gui_layer.holds_pointer:
+        return frozenset()  # no App, or a panel has the gesture: the sketch does not
+    return frozenset(window.buttons_down)
 
 
-def get_mouse_y() -> float:
-    """Returns the mouse y in window points, origin top-left. Equivalent to ofGetMouseY.
-
-    Returns:
-        The y of the last mouse position, 0 before the window sees the mouse.
-    """
-    window = _state.window
-    return window.mouse_y if window else 0.0
-
-
-def get_previous_mouse_x() -> float:
-    """Returns the mouse x before the latest move. Equivalent to ofGetPreviousMouseX.
-
-    Returns:
-        The previous x in window points.
-    """
-    window = _state.window
-    return window.previous_mouse_x if window else 0.0
-
-
-def get_previous_mouse_y() -> float:
-    """Returns the mouse y before the latest move. Equivalent to ofGetPreviousMouseY.
-
-    Returns:
-        The previous y in window points.
-    """
-    window = _state.window
-    return window.previous_mouse_y if window else 0.0
-
-
-def get_mouse_pressed(button: int | None = None) -> bool:
-    """Tells whether a mouse button is held. Equivalent to ofGetMousePressed.
-
-    Args:
-        button: A MouseButton, or None for any button.
-
-    Returns:
-        True if that button (or any button) is down and no Gui panel holds the gesture.
-    """
+def _held_keys() -> frozenset[int]:
     window = _state.window
     if window is None:
-        return False
-    if window.gui_layer.holds_pointer:
-        return False  # a panel has the gesture: the sketch does not
-    return bool(window.buttons_down) if button is None else button in window.buttons_down
+        return frozenset()
+    return frozenset(window.keys_down - window.gui_layer.keys_taken)
 
 
-def get_key_pressed(key: int | None = None) -> bool:
-    """Tells whether a key is held. Equivalent to ofGetKeyPressed.
+class MouseButtons(Set):
+    """The mouse buttons held now, a live set view: ``MouseButton.LEFT in kiln.mouse.buttons``.
 
-    Args:
-        key: A Key member or character code such as ``ord("a")``, or None for any key.
-
-    Returns:
-        True if that key (or any key) is down, leaving out keys a Gui text field or open
-        popup took.
+    Empty before ``kiln.run`` and while a Gui panel holds the gesture.
     """
-    window = _state.window
-    if window is None:
-        return False
-    keys = window.keys_down - window.gui_layer.keys_taken
-    return bool(keys) if key is None else key in keys
+
+    def __contains__(self, button: object) -> bool:
+        return button in _held_buttons()
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(_held_buttons())
+
+    def __len__(self) -> int:
+        return len(_held_buttons())
+
+    def __repr__(self) -> str:
+        return f"<kiln.mouse.buttons {set(_held_buttons())}>"
 
 
-def set_escape_quits_app(quits: bool) -> None:
-    """Sets whether ESC closes the window (it does by default). Equivalent to ofSetEscapeQuitsApp.
+class Mouse:
+    """The mouse, live: ``kiln.mouse.x``, ``kiln.mouse.pressed``. Equivalent to ofGetMouseX and co.
 
-    Args:
-        quits: True to close on ESC, False to hand ESC to ``key_pressed`` only.
+    Every read is the state now, so ``from kiln import mouse`` stays current.
+    Before ``kiln.run`` the position reads 0 and no button is held.
     """
-    _state.escape_quits = quits
-    if _state.window is not None:
-        _state.window.escape_quits = quits
+
+    @property
+    def x(self) -> float:
+        """The mouse x in window points, 0 before the window sees the mouse."""
+        window = _state.window
+        return window.mouse_x if window else 0.0
+
+    @property
+    def y(self) -> float:
+        """The mouse y in window points, origin top-left, 0 before the window sees the mouse."""
+        window = _state.window
+        return window.mouse_y if window else 0.0
+
+    @property
+    def pos(self) -> tuple[float, float]:
+        """The mouse position ``(x, y)`` in window points."""
+        return (self.x, self.y)
+
+    @property
+    def previous_x(self) -> float:
+        """The mouse x before the latest move, in window points."""
+        window = _state.window
+        return window.previous_mouse_x if window else 0.0
+
+    @property
+    def previous_y(self) -> float:
+        """The mouse y before the latest move, in window points."""
+        window = _state.window
+        return window.previous_mouse_y if window else 0.0
+
+    @property
+    def pressed(self) -> bool:
+        """True while any button is held and no Gui panel holds the gesture."""
+        return bool(_held_buttons())
+
+    @property
+    def buttons(self) -> MouseButtons:
+        """The buttons held: ``MouseButton.LEFT in kiln.mouse.buttons``."""
+        return _BUTTONS
+
+    def __repr__(self) -> str:
+        return f"<kiln.mouse x={self.x} y={self.y} pressed={self.pressed}>"
+
+
+class Keys(Set):
+    """The keys held now, a live set view: ``Key.LEFT in kiln.keys``, ``ord("a") in kiln.keys``.
+
+    Equivalent to ofGetKeyPressed. It holds Key members and character codes, leaving out
+    keys a Gui text field or an open popup took. Empty before ``kiln.run``.
+    """
+
+    def __contains__(self, key: object) -> bool:
+        return key in _held_keys()
+
+    def __iter__(self) -> Iterator[int]:
+        return iter(_held_keys())
+
+    def __len__(self) -> int:
+        return len(_held_keys())
+
+    @property
+    def pressed(self) -> bool:
+        """True while any key is held."""
+        return bool(_held_keys())
+
+    def __repr__(self) -> str:
+        return f"<kiln.keys {set(_held_keys())}>"
+
+
+_BUTTONS = MouseButtons()
+mouse: Final[Mouse] = Mouse()
+keys: Final[Keys] = Keys()

@@ -3,7 +3,7 @@
 Energy is a population field the sketch declares (``Population(n, energy=...)``), in
 whatever units its food comes in. One simulation step eats, pays, breeds and buries::
 
-    for dt in kiln.fixed_steps(60):
+    for dt in kiln.clock.fixed_steps(60):
         ...
         pop.energy += food.take(pop.pos, bite * dt)
         agents.metabolize(pop, dt, cost=0.05 + 1e-5 * speed**2)

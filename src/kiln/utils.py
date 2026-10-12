@@ -1,17 +1,20 @@
-"""Time, frame-rate and window functions, named after openFrameworks' ofAppRunner and ofUtils.
+"""The live clock and window: ``kiln.clock`` and ``kiln.window``, plus ``call_soon`` and ``exit``.
 
-They read and write the process-wide state in ``kiln._state``, so call them
-from ``setup``, ``update`` or ``draw`` while an App is running. ``set_frame_rate``
-may also be called before ``kiln.run``.
+The objects read and write the process-wide state in ``kiln._state``. ``kiln.clock``
+reads defaults before ``kiln.run``; ``kiln.window``'s properties need a running App.
 """
 
 import math
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from typing import TYPE_CHECKING, Final
 
 import glfw
 
 from kiln import _state
+
+if TYPE_CHECKING:
+    from kiln.color import Color
 
 # Windowed position and size remembered while fullscreen: (x, y, w, h).
 _windowed_rect: tuple[int, int, int, int] | None = None
@@ -24,29 +27,6 @@ def _window():
             "App.update or App.draw, inside kiln.run() or kiln.testing.render_frames()."
         )
     return _state.window
-
-
-def get_elapsed_time() -> float:
-    """Returns the seconds since the App started running. Equivalent to ofGetElapsedTimef.
-
-    Returns:
-        Elapsed seconds, as a float.
-    """
-    return time.perf_counter() - _state.start_time
-
-
-def get_elapsed_time_millis() -> int:
-    """Returns the milliseconds since the App started running. Equivalent to ofGetElapsedTimeMillis.
-
-    Returns:
-        Elapsed milliseconds.
-    """
-    return int((time.perf_counter() - _state.start_time) * 1000)
-
-
-def reset_elapsed_time_counter() -> None:
-    """Restarts the elapsed-time clock at zero. Equivalent to ofResetElapsedTimeCounter."""
-    _state.start_time = time.perf_counter()
 
 
 def call_soon(fn: Callable[..., object], *args: object) -> None:
@@ -78,7 +58,7 @@ def call_soon(fn: Callable[..., object], *args: object) -> None:
 
 
 class FixedSteps:
-    """The fixed steps due in one frame, from ``kiln.fixed_steps``.
+    """The fixed steps due in one frame, from ``kiln.clock.fixed_steps``.
 
     Iterating gives ``dt`` once per step due, and it can be iterated again.
 
@@ -107,7 +87,7 @@ class FixedSteps:
 
 
 class _FixedClock:
-    """One ``fixed_steps`` accumulator: the elapsed time it started at and the steps taken."""
+    """One ``clock.fixed_steps`` accumulator: the elapsed time it started at and the steps taken."""
 
     def __init__(self, start: float) -> None:
         self.start = start
@@ -117,206 +97,247 @@ class _FixedClock:
         self.result: FixedSteps | None = None
 
 
-def fixed_steps(rate: float = 60, max_steps: int = 4) -> FixedSteps:
-    """Returns the fixed simulation steps due this frame, each ``1 / rate`` seconds long.
+class Clock:
+    """Kiln's clock, live: ``kiln.clock.time``, ``kiln.clock.frame``. Times are in seconds.
 
-    A simulation that advances by the frame's own duration behaves differently
-    at 30, 60 and 144 frames per second. Step it by a fixed ``dt`` instead, as
-    many times as time has passed for:
-
-        def update(self):
-            for dt in kiln.fixed_steps(rate=60):
-                self.world.step(dt)
-
-    At 144 fps most frames have no step due and some have one; at 30 fps every
-    frame has two. Over a second there are ``rate`` steps either way. The
-    steps are counted on Kiln's clock (``kiln.get_elapsed_time``), so a run on a
-    pinned clock, as the docs use, is deterministic.
-
-    Each ``rate`` has its own accumulator, which keeps the time that does not
-    make a whole step for the next frame. The steps due are worked out once per
-    ``rate`` and frame: calling ``fixed_steps(60)`` twice in a frame (in
-    ``update`` and again in ``draw``) gives the same steps both times, and does
-    not advance the clock; the second call's ``max_steps`` is ignored. The
-    accumulator starts at the first call after ``setup`` ends, so time spent in
-    ``setup`` does not count (a call made in ``setup`` is forgotten) and that
-    first call has no steps due. It resets when an App starts running.
-
-    At most ``max_steps`` steps run in a frame. When a frame is late by more
-    than that (a stall, a breakpoint), the excess steps are dropped, not run
-    later: the simulation slows down rather than spiralling into ever longer
-    frames. The number dropped is ``dropped`` on the result, for an overlay or a
-    warning.
-
-    Args:
-        rate: Steps per second, above 0.
-        max_steps: Most steps to give in one frame, at least 1.
-
-    Returns:
-        A FixedSteps to iterate for ``dt``, with ``count`` and ``dropped``.
-
-    Raises:
-        ValueError: ``rate`` is not above 0, or ``max_steps`` is below 1.
+    Equivalent to oF's ofGetElapsedTimef, ofGetFrameNum, ofGetFrameRate and
+    ofSetFrameRate. Before ``kiln.run`` it reads the time since ``import kiln``
+    and frame 0; a run starts it again at 0.
     """
-    if not rate > 0:
-        raise ValueError(f"fixed_steps needs a rate above 0, got {rate!r}")
-    if max_steps < 1:
-        raise ValueError(f"fixed_steps needs max_steps of at least 1, got {max_steps!r}")
-    now = get_elapsed_time()
-    clock = _state.fixed_clocks.get(rate)
-    if clock is None:
-        clock = _state.fixed_clocks[rate] = _FixedClock(now)
-    elif clock.frame == _state.frame_num and clock.result is not None:
+
+    @property
+    def time(self) -> float:
+        """The seconds since the App started running."""
+        return time.perf_counter() - _state.start_time
+
+    @property
+    def frame(self) -> int:
+        """The number of frames drawn so far.
+
+        It is 0 during ``setup`` and during the first ``update`` and ``draw``, and
+        grows by one after every frame.
+        """
+        return _state.frame_num
+
+    @property
+    def fps(self) -> float:
+        """The measured frame rate, smoothed over recent frames; 0.0 before the first frame ends."""
+        return _state.frame_rate
+
+    @property
+    def dt(self) -> float:
+        """How long the last frame took, in seconds; 0.0 before the first frame ends."""
+        return _state.last_frame_time
+
+    @property
+    def target_fps(self) -> float:
+        """The target frame rate the frame loop holds; 0 means no limit (the default).
+
+        With vertical sync on, the display refresh can still be the slower limit.
+        With no target, vsync (on by default) is the only throttle, so a sketch
+        with vsync off, or whose window is hidden behind others, runs as fast as
+        it can. It may be set before ``kiln.run``; a value of 0 or less removes the limit.
+        """
+        return _state.target_fps
+
+    @target_fps.setter
+    def target_fps(self, fps: float) -> None:
+        _state.target_fps = max(float(fps), 0.0)
+        _state.next_deadline = 0.0
+
+    def reset(self) -> None:
+        """Restarts ``time`` at zero. Equivalent to ofResetElapsedTimeCounter."""
+        _state.start_time = time.perf_counter()
+
+    def fixed_steps(self, rate: float = 60, max_steps: int = 4) -> FixedSteps:
+        """Returns the fixed simulation steps due this frame, each ``1 / rate`` seconds long.
+
+        A simulation that advances by the frame's own duration behaves differently
+        at 30, 60 and 144 frames per second. Step it by a fixed ``dt`` instead, as
+        many times as time has passed for:
+
+            def update(self):
+                for dt in kiln.clock.fixed_steps(rate=60):
+                    self.world.step(dt)
+
+        At 144 fps most frames have no step due and some have one; at 30 fps every
+        frame has two. Over a second there are ``rate`` steps either way. The
+        steps are counted on Kiln's clock (``kiln.clock.time``), so a run on a
+        pinned clock, as the docs use, is deterministic.
+
+        Each ``rate`` has its own accumulator, which keeps the time that does not
+        make a whole step for the next frame. The steps due are worked out once per
+        ``rate`` and frame: calling ``clock.fixed_steps(60)`` twice in a frame (in
+        ``update`` and again in ``draw``) gives the same steps both times, and does
+        not advance the clock; the second call's ``max_steps`` is ignored. The
+        accumulator starts at the first call after ``setup`` ends, so time spent in
+        ``setup`` does not count (a call made in ``setup`` is forgotten) and that
+        first call has no steps due. It resets when an App starts running.
+
+        At most ``max_steps`` steps run in a frame. When a frame is late by more
+        than that (a stall, a breakpoint), the excess steps are dropped, not run
+        later: the simulation slows down rather than spiralling into ever longer
+        frames. The number dropped is ``dropped`` on the result, for an overlay or a
+        warning.
+
+        Args:
+            rate: Steps per second, above 0.
+            max_steps: Most steps to give in one frame, at least 1.
+
+        Returns:
+            A FixedSteps to iterate for ``dt``, with ``count`` and ``dropped``.
+
+        Raises:
+            ValueError: ``rate`` is not above 0, or ``max_steps`` is below 1.
+        """
+        if not rate > 0:
+            raise ValueError(f"clock.fixed_steps needs a rate above 0, got {rate!r}")
+        if max_steps < 1:
+            raise ValueError(f"clock.fixed_steps needs max_steps of at least 1, got {max_steps!r}")
+        now = time.perf_counter() - _state.start_time
+        clock = _state.fixed_clocks.get(rate)
+        if clock is None:
+            clock = _state.fixed_clocks[rate] = _FixedClock(now)
+        elif clock.frame == _state.frame_num and clock.result is not None:
+            return clock.result
+        if now < clock.last:  # clock.reset() set the clock back: start over
+            clock.start, clock.taken = now, 0
+        clock.last = now
+        # The epsilon keeps a step that falls exactly on a frame from being lost to rounding.
+        due = max(math.floor((now - clock.start) * rate + 1e-9) - clock.taken, 0)
+        count = min(due, max_steps)
+        clock.taken += due
+        clock.frame = _state.frame_num
+        clock.result = FixedSteps(rate, count, due - count)
         return clock.result
-    if now < clock.last:  # reset_elapsed_time_counter set the clock back: start over
-        clock.start, clock.taken = now, 0
-    clock.last = now
-    # The epsilon keeps a step that falls exactly on a frame from being lost to rounding.
-    due = max(math.floor((now - clock.start) * rate + 1e-9) - clock.taken, 0)
-    count = min(due, max_steps)
-    clock.taken += due
-    clock.frame = _state.frame_num
-    clock.result = FixedSteps(rate, count, due - count)
-    return clock.result
+
+    def __repr__(self) -> str:
+        return f"<kiln.clock time={self.time:.3f} frame={self.frame} fps={self.fps:.1f}>"
 
 
-def get_frame_num() -> int:
-    """Returns the number of frames drawn so far. Equivalent to ofGetFrameNum.
+class Window:
+    """The window, live: ``kiln.window.width``, ``kiln.window.title = "..."``.
 
-    It is 0 during ``setup`` and during the first ``update`` and ``draw``, and
-    grows by one after every frame.
-
-    Returns:
-        The frame count.
+    Equivalent to oF's ofGetWidth, ofSetWindowTitle, ofSetFullscreen and co. Its
+    properties need a running App and raise RuntimeError before ``kiln.run``,
+    except ``exit_on_escape``, which may be set before.
     """
-    return _state.frame_num
+
+    @property
+    def width(self) -> int:
+        """The window width in points."""
+        return _window().size[0]
+
+    @property
+    def height(self) -> int:
+        """The window height in points."""
+        return _window().size[1]
+
+    @property
+    def size(self) -> tuple[int, int]:
+        """The window size ``(width, height)`` in points."""
+        return _window().size
+
+    @property
+    def title(self) -> str:
+        """The window title."""
+        return glfw.get_window_title(_window()._handle) or ""
+
+    @title.setter
+    def title(self, title: str) -> None:
+        glfw.set_window_title(_window()._handle, title)
+
+    @property
+    def fullscreen(self) -> bool:
+        """Fullscreen on the primary monitor (True) or a window (False).
+
+        Leaving fullscreen restores the previous window position and size.
+        """
+        return bool(glfw.get_window_monitor(_window()._handle))  # a NULL pointer is falsy
+
+    @fullscreen.setter
+    def fullscreen(self, fullscreen: bool) -> None:
+        global _windowed_rect
+        handle = _window()._handle
+        is_fullscreen = bool(glfw.get_window_monitor(handle))
+        if fullscreen and not is_fullscreen:
+            _windowed_rect = (*glfw.get_window_pos(handle), *glfw.get_window_size(handle))
+            monitor = glfw.get_primary_monitor()
+            mode = glfw.get_video_mode(monitor)
+            glfw.set_window_monitor(handle, monitor, 0, 0, *mode.size, mode.refresh_rate)
+        elif not fullscreen and is_fullscreen:
+            x, y, w, h = _windowed_rect or (100, 100, 1024, 768)
+            glfw.set_window_monitor(handle, None, x, y, w, h, 0)
+
+    @property
+    def vsync(self) -> bool:
+        """Whether every buffer swap waits for the display refresh."""
+        return _window().vsync
+
+    @vsync.setter
+    def vsync(self, sync: bool) -> None:
+        window = _window()
+        glfw.make_context_current(window._handle)
+        glfw.swap_interval(1 if sync else 0)
+        window.vsync = bool(sync)
+
+    @property
+    def background(self) -> "Color":
+        """The colour of the automatic clear, a ``Color`` (default gray 60).
+
+        Setting it erases nothing: the colour applies from the next frame's
+        automatic clear. It takes the colour forms ``background`` takes: a gray
+        level, ``(r, g, b[, a])`` or a ``Color``, channels 0-255.
+        """
+        from kiln.color import Color
+
+        return Color(*(c * 255.0 for c in _window().renderer.bg_color))
+
+    @background.setter
+    def background(self, color: "float | Iterable[float]") -> None:
+        from kiln.graphics import _rgba
+
+        _window().renderer.set_background_color(_rgba(color, None, None, 255))
+
+    @property
+    def auto_clear(self) -> bool:
+        """Whether each frame starts with a clear to ``background`` (on by default).
+
+        Off, the previous frame stays and new drawing accumulates on it, which is
+        how trails are made: draw a translucent rectangle each frame instead of
+        clearing. ``kiln.background`` and ``kiln.clear`` still erase when you call them.
+        Drawing done in ``setup`` or ``update`` is rendered at the start of the
+        next frame, before ``draw``: with the clear off it stays on screen, and
+        with it on the clear covers it.
+        """
+        return _window().renderer.background_auto
+
+    @auto_clear.setter
+    def auto_clear(self, auto: bool) -> None:
+        _window().renderer.background_auto = bool(auto)
+
+    @property
+    def exit_on_escape(self) -> bool:
+        """Whether ESC closes the window (it does by default). It may be set before ``kiln.run``.
+
+        Off, ESC goes to ``key_pressed`` only.
+        """
+        return _state.escape_quits
+
+    @exit_on_escape.setter
+    def exit_on_escape(self, quits: bool) -> None:
+        _state.escape_quits = bool(quits)
+        if _state.window is not None:
+            _state.window.escape_quits = bool(quits)
+
+    def __repr__(self) -> str:
+        if _state.window is None:
+            return "<kiln.window (no App running)>"
+        return f"<kiln.window size={self.size}>"
 
 
-def get_frame_rate() -> float:
-    """Returns the measured frame rate, smoothed over recent frames. Equivalent to ofGetFrameRate.
-
-    Returns:
-        Frames per second, or 0.0 before the first frame completes.
-    """
-    return _state.frame_rate
-
-
-def set_frame_rate(fps: float) -> None:
-    """Sets the target frame rate, enforced by the frame loop. Equivalent to ofSetFrameRate.
-
-    With vertical sync on, the display refresh can still be the slower limit.
-    As in oF, there is no target until this is called: vsync (on by default)
-    is the only throttle, so a sketch with vsync off, or whose window is
-    hidden behind others, runs as fast as it can.
-
-    Args:
-        fps: Target frames per second. 0 or less removes the limit.
-    """
-    _state.target_fps = max(float(fps), 0.0)
-    _state.next_deadline = 0.0
-
-
-def get_last_frame_time() -> float:
-    """Returns how long the last frame took, in seconds. Equivalent to ofGetLastFrameTime.
-
-    Returns:
-        Seconds between the last two frame ends, 0.0 before the first frame completes.
-    """
-    return _state.last_frame_time
-
-
-def get_width() -> int:
-    """Returns the window width in points. Equivalent to ofGetWidth.
-
-    Returns:
-        Width in points.
-
-    Raises:
-        RuntimeError: No App is running.
-    """
-    return _window().size[0]
-
-
-def get_height() -> int:
-    """Returns the window height in points. Equivalent to ofGetHeight.
-
-    Returns:
-        Height in points.
-
-    Raises:
-        RuntimeError: No App is running.
-    """
-    return _window().size[1]
-
-
-def get_window_size() -> tuple[int, int]:
-    """Returns the window size in points. Equivalent to ofGetWindowSize.
-
-    Returns:
-        (width, height) in points.
-
-    Raises:
-        RuntimeError: No App is running.
-    """
-    return _window().size
-
-
-def set_window_title(title: str) -> None:
-    """Sets the window title. Equivalent to ofSetWindowTitle.
-
-    Args:
-        title: The new title.
-
-    Raises:
-        RuntimeError: No App is running.
-    """
-    glfw.set_window_title(_window()._handle, title)
-
-
-def set_fullscreen(fullscreen: bool) -> None:
-    """Switches between fullscreen and a window. Equivalent to ofSetFullscreen.
-
-    Leaving fullscreen restores the previous window position and size.
-
-    Args:
-        fullscreen: True for fullscreen, False for windowed.
-
-    Raises:
-        RuntimeError: No App is running.
-    """
-    global _windowed_rect
-    handle = _window()._handle
-    is_fullscreen = glfw.get_window_monitor(handle) is not None
-    if fullscreen and not is_fullscreen:
-        _windowed_rect = (*glfw.get_window_pos(handle), *glfw.get_window_size(handle))
-        monitor = glfw.get_primary_monitor()
-        mode = glfw.get_video_mode(monitor)
-        glfw.set_window_monitor(handle, monitor, 0, 0, *mode.size, mode.refresh_rate)
-    elif not fullscreen and is_fullscreen:
-        x, y, w, h = _windowed_rect or (100, 100, 1024, 768)
-        glfw.set_window_monitor(handle, None, x, y, w, h, 0)
-
-
-def toggle_fullscreen() -> None:
-    """Switches fullscreen on if it is off and off if it is on. Equivalent to ofToggleFullscreen.
-
-    Raises:
-        RuntimeError: No App is running.
-    """
-    set_fullscreen(glfw.get_window_monitor(_window()._handle) is None)
-
-
-def set_vertical_sync(sync: bool) -> None:
-    """Turns vertical sync on or off. Equivalent to ofSetVerticalSync.
-
-    Args:
-        sync: True to wait for the display refresh on every buffer swap.
-
-    Raises:
-        RuntimeError: No App is running.
-    """
-    glfw.make_context_current(_window()._handle)
-    glfw.swap_interval(1 if sync else 0)
+clock: Final[Clock] = Clock()
+window: Final[Window] = Window()
 
 
 def exit() -> None:

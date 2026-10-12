@@ -7,7 +7,7 @@ from ``(0, 0)`` to ``extent``. Agents ``deposit`` into it, ``sample`` it, follow
 
     food = agents.Field((256, 144), extent=(1280, 720), regrowth=0.05, cap=1.0)
     trail = agents.Field((256, 144), extent=(1280, 720), diffusion=40.0, decay=0.5)
-    for dt in kiln.fixed_steps(60):
+    for dt in kiln.clock.fixed_steps(60):
         pop.energy += food.take(pop.pos, 0.5 * dt)
         trail.deposit(pop.pos, 2.0 * dt)
         food.step(dt)

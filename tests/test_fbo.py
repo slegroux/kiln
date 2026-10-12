@@ -138,7 +138,7 @@ def test_an_fbo_keeps_its_pixels_across_frames_until_cleared():
     def draw(app):
         with app.fbo:
             kiln.set_color(255)
-            kiln.circle(8 + 16 * kiln.get_frame_num(), 8, 4)
+            kiln.circle(8 + 16 * kiln.clock.frame, 8, 4)
         kiln.set_color(255)
         app.fbo.draw(0, 0)
 
@@ -261,7 +261,7 @@ def test_end_must_match_the_last_begin():
 
 def test_an_fbo_left_begun_warns_at_frame_end_and_the_next_frame_draws_to_the_window():
     def draw(app):
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             app.fbo.begin()
         else:
             app.target = _state.renderer.current_target
@@ -324,7 +324,7 @@ def test_background_inside_an_fbo_clears_it_and_keeps_the_window_background():
     def draw(app):
         with app.fbo:
             kiln.background(0, 0, 255)
-        app.bg = tuple(kiln.get_background_color())
+        app.bg = tuple(kiln.window.background)
         app.read = app.fbo.read()
 
     _, app = render(draw, make_fbo(4, 4))
@@ -546,7 +546,7 @@ def test_500_frames_of_begin_end_build_nothing_after_the_first():
             app.image.draw(20, 20)
         kiln.set_color(255)
         app.fbo.draw(0, 0)
-        if kiln.get_frame_num() in (2, 499):
+        if kiln.clock.frame in (2, 499):
             counts.append(_counts())
 
     def setup(app):
@@ -575,7 +575,7 @@ def test_100_fbo_create_release_cycles_reuse_one_image_and_its_pipelines(mode):
             fbo.release()
         else:
             del fbo  # reference counting alone frees it: no cycle with its texture
-        if kiln.get_frame_num() in (5, 104):
+        if kiln.clock.frame in (5, 104):
             counts.append(_counts())
 
     pixels, _ = render(draw, frames=105)
@@ -751,7 +751,7 @@ def test_a_texture_given_a_former_fbo_image_is_drawn_as_straight_alpha():
     def draw(app):
         kiln.background(255)
         kiln.set_color(255)
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             fbo = kiln.Fbo(16, 16)
             fbo.clear(0, 0, 255)
             fbo.draw(0, 0)  # builds the TEX pipeline of its image, premultiplied
@@ -820,7 +820,7 @@ def test_500_frames_of_mixed_fbos_dropped_without_release_build_nothing_new():
         app.mesh.set_tex_coords([(0, 0), (1, 0), (0.5, 1)])
 
     def draw(app):
-        n = kiln.get_frame_num()
+        n = kiln.clock.frame
         fbo = kiln.Fbo(*sizes[n % len(sizes)], formats[(n // len(sizes)) % len(formats)])
         with fbo:
             kiln.clear(0, 0, 0, 255)
@@ -852,14 +852,14 @@ def test_500_frames_of_mixed_fbos_dropped_without_release_build_nothing_new():
 def test_window_draws_in_update_are_kept_with_the_automatic_background_off(with_fbo_draw):
     class App(kiln.App):
         def setup(self):
-            kiln.set_background_auto(False)
+            kiln.window.auto_clear = False
             kiln.background(0)
             kiln.set_color(0, 0, 255)
             kiln.rect(20, 0, 8, 8)  # a window draw in setup
             self.fbo = kiln.Fbo(4, 4)
 
         def update(self):
-            if kiln.get_frame_num() == 1:
+            if kiln.clock.frame == 1:
                 kiln.set_color(255, 0, 0)
                 kiln.rect(0, 0, 8, 8)
                 if with_fbo_draw:
@@ -875,14 +875,14 @@ def test_window_draws_in_update_are_kept_with_the_automatic_background_off(with_
 
 def test_an_fbo_left_begun_is_ended_before_the_next_update_and_events():
     def update(app):
-        if kiln.get_frame_num() == 1:
+        if kiln.clock.frame == 1:
             app.target = _state.renderer.current_target
             app.matrix = _state.renderer.matrix
             app.color = kiln.current_style().color
             app.fbo.allocate(8, 8)  # not "being drawn into"
 
     def draw(app):
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             kiln.set_color(0, 255, 0)
             kiln.translate(3, 3)
             app.fbo.begin()  # never ended

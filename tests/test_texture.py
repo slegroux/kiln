@@ -536,7 +536,7 @@ def test_alternating_filters_every_frame_builds_no_new_pipelines():
         app.texture.upload(checker(4))
 
     def draw(app):
-        app.texture.set_texture_min_mag_filter("nearest" if kiln.get_frame_num() % 2 else "linear")
+        app.texture.set_texture_min_mag_filter("nearest" if kiln.clock.frame % 2 else "linear")
         app.texture.draw(0, 0, 8, 8)
         app.builds = _state.renderer.pipelines.builds
 

@@ -204,7 +204,8 @@ def test_imports_follow_moves_drops_and_degrees(codemod):
     )
     assert "from kiln.graphics import rotate\n" in out.code
     assert "from kiln._window import GlfwWindow" in out.code
-    assert "from kiln import _window as kiln_window" in out.code
+    # ``kiln.window`` is the live object since slice 2b-2, not the module
+    assert "from kiln import window as kiln_window" in out.code
 
 
 def test_a_keep_line_is_left_alone(codemod, tmp_path, capsys):
@@ -300,3 +301,184 @@ def test_main_rewrites_formats_and_is_idempotent(codemod, tmp_path, capsys):
     assert src.read_text() == first
     assert "0 files rewritten" in capsys.readouterr().out
     assert codemod.main(["--check", str(src)]) == 0
+
+
+# --- slice 2b-2: live state on objects -------------------------------------------------------
+
+
+def test_a_getter_call_becomes_an_attribute(codemod):
+    out = run(
+        codemod,
+        """
+        x = kiln.get_mouse_x() + kiln.get_previous_mouse_y()
+        n = kiln.get_frame_num()
+        w, h = kiln.get_window_size()
+        t = utils.get_elapsed_time()
+        ms = kiln.get_elapsed_time_millis()
+        """,
+    )
+    assert "x = kiln.mouse.x + kiln.mouse.previous_y" in out.code
+    assert "n = kiln.clock.frame" in out.code
+    assert "w, h = kiln.window.size" in out.code
+    assert "t = utils.clock.time" in out.code
+    assert "ms = int(kiln.clock.time * 1000)" in out.code
+    assert out.errors == []
+
+
+def test_a_getter_on_another_receiver_is_left_alone(codemod):
+    src = "size = glfw.get_window_size(handle)\nglfw.set_window_title(handle, 't')\n"
+    assert run(codemod, src).code == src
+
+
+def test_pressed_getters_become_membership(codemod):
+    out = run(
+        codemod,
+        """
+        held = kiln.get_key_pressed(Key.LEFT) and kiln.get_key_pressed()
+        any_button = kiln.get_mouse_pressed()
+        count = kiln.get_mouse_pressed(MouseButton.RIGHT) + 1
+        lamp("space", kiln.get_key_pressed(Key.SPACE))
+        """,
+    )
+    assert "held = Key.LEFT in kiln.keys and kiln.keys.pressed" in out.code
+    assert "any_button = kiln.mouse.pressed" in out.code
+    assert "count = (MouseButton.RIGHT in kiln.mouse.buttons) + 1" in out.code
+    assert 'lamp("space", Key.SPACE in kiln.keys)' in out.code
+
+
+def test_a_setter_statement_becomes_an_assignment(codemod):
+    out = run(
+        codemod,
+        """
+        kiln.set_window_title("t")
+        kiln.set_frame_rate(fps=30)
+        kiln.set_background_color(10, 20, 30)
+        kiln.set_background_color(*CLAY)
+        kiln.toggle_fullscreen()
+        kiln.set_sound_volume(0.5)
+        """,
+    )
+    assert 'kiln.window.title = "t"' in out.code
+    assert "kiln.clock.target_fps = 30" in out.code
+    assert "kiln.window.background = (10, 20, 30)" in out.code
+    assert "kiln.window.background = CLAY" in out.code
+    assert "kiln.window.fullscreen = not kiln.window.fullscreen" in out.code
+    assert "kiln.master.volume = 0.5" in out.code
+    assert out.errors == []
+
+
+def test_a_setter_inside_an_expression_is_a_hand_fix(codemod):
+    out = run(codemod, "cb = lambda: kiln.set_fullscreen(True)\n")
+    assert out.code == "cb = lambda: kiln.set_fullscreen(True)\n"
+    assert any("not a statement" in e for e in out.errors)
+
+
+def test_functions_become_methods_and_references_follow(codemod):
+    out = run(
+        codemod,
+        """
+        for dt in kiln.fixed_steps(60):
+            pass
+        kiln.reset_elapsed_time_counter()
+        gui.graph("fps", kiln.get_frame_rate, 0, 120)
+        gui.button("reset", kiln.reset_elapsed_time_counter)
+        """,
+    )
+    assert "for dt in kiln.clock.fixed_steps(60):" in out.code
+    assert "kiln.clock.reset()" in out.code
+    assert 'gui.graph("fps", lambda: kiln.clock.fps, 0, 120)' in out.code
+    assert 'gui.button("reset", kiln.clock.reset)' in out.code
+
+
+def test_sound_readings_move_to_master_and_mic(codemod):
+    out = run(
+        codemod,
+        """
+        a = kiln.get_spectrum(n_bands=32)
+        b = kiln.get_level("input")
+        c = kiln.get_waveform(256, source="output")
+        d = kiln.get_level(self.source)
+        v = kiln.get_sound_volume()
+        """,
+    )
+    assert "a = kiln.master.spectrum(bands=32)" in out.code
+    assert "b = kiln.mic.level()" in out.code
+    assert "c = kiln.master.waveform(256)" in out.code
+    assert "d = kiln.get_level(self.source)" in out.code  # picked at run time: by hand
+    assert "v = kiln.master.volume" in out.code
+    assert any("picks its source at run time" in e for e in out.errors)
+
+
+def test_bare_imports_from_kiln_follow(codemod):
+    out = run(
+        codemod,
+        """
+        from kiln import circle, get_frame_num, get_mouse_x, get_mouse_y, set_window_title
+
+        x, y = get_mouse_x(), get_mouse_y()
+        set_window_title(str(get_frame_num()))
+        """,
+    )
+    assert "from kiln import circle, clock, mouse, window" in out.code
+    assert "x, y = mouse.x, mouse.y" in out.code
+    assert "window.title = str(clock.frame)" in out.code
+
+
+def test_app_mouse_attributes_become_kiln_mouse(codemod):
+    out = run(
+        codemod,
+        """
+        import kiln
+
+
+        class Sketch(kiln.App):
+            def draw(self):
+                kiln.circle(self.mouse_x, self.mouse_y, 5)
+
+
+        class Window:
+            def move(self):
+                return self.mouse_x
+        """,
+    )
+    assert "kiln.circle(kiln.mouse.x, kiln.mouse.y, 5)" in out.code
+    assert "return self.mouse_x" in out.code  # not an App: its own attribute
+
+
+def test_live_names_in_prose(codemod):
+    out = run(
+        codemod,
+        '''
+        def f():
+            """Call ``kiln.set_background_auto(False)``, read ``kiln.get_frame_num()``,
+            step with ``kiln.clock.fixed_steps`` or ``kiln.fixed_steps(60)``, test
+            ``kiln.get_key_pressed(Key.SHIFT)`` and ``glfw.get_window_size``."""
+        ''',
+    )
+    assert "``kiln.window.auto_clear = False``" in out.code
+    assert "``kiln.clock.frame``" in out.code
+    assert "``kiln.clock.fixed_steps`` or ``kiln.clock.fixed_steps(60)``" in out.code
+    assert "``Key.SHIFT in kiln.keys``" in out.code
+    assert "``glfw.get_window_size``" in out.code
+
+
+def test_a_string_naming_a_live_function_is_a_hand_fix(codemod):
+    out = run(codemod, 'mock.patch.object(kiln, "get_elapsed_time", lambda: 1.0)\n')
+    assert any("get_elapsed_time" in e for e in out.errors)
+
+
+def test_live_rewrites_are_idempotent(codemod):
+    src = textwrap.dedent(
+        '''
+        import kiln
+        from kiln import mouse
+
+        for dt in kiln.clock.fixed_steps(60):
+            kiln.window.title = str(kiln.clock.frame)
+        x = mouse.x if Key.LEFT in kiln.keys else kiln.master.level()
+        """``kiln.clock.fixed_steps`` and ``kiln.window.auto_clear = False``."""
+        '''
+    )
+    out = codemod.rewrite_source(src)
+    assert out.code == src
+    assert out.errors == []

@@ -32,9 +32,9 @@ class Monitors(kiln.App):
         self.layer = _state.window.gui_layer
 
     def read(self):
-        self.reads.append(kiln.get_frame_num())
+        self.reads.append(kiln.clock.frame)
         s = self.signal
-        return s[min(kiln.get_frame_num(), len(s) - 1)] if isinstance(s, list) else s
+        return s[min(kiln.clock.frame, len(s) - 1)] if isinstance(s, list) else s
 
     def draw(self):
         kiln.background(20)

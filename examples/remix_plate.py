@@ -227,8 +227,8 @@ class Brush:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Blue and White")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Blue and White"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1426)  # the Xuande reign, cobalt's best years
         self.paused = False
         self.caption = True
@@ -306,7 +306,7 @@ class Remix(kiln.App):
                     self.stroke(b.prev * R, b.pos * R, slow, b.ink, size)
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         self.warmth *= math.exp(-1.1 * dt)
@@ -357,7 +357,7 @@ class Remix(kiln.App):
             self.caption = not self.caption
 
     def mouse_dragged(self, x, y, button):
-        a = np.array([kiln.get_previous_mouse_x() - CX, kiln.get_previous_mouse_y() - CY])
+        a = np.array([kiln.mouse.previous_x - CX, kiln.mouse.previous_y - CY])
         b = np.array([x - CX, y - CY])
         for p in (a, b):  # keep the paint on the plate
             rho = np.hypot(*p)

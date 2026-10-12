@@ -231,7 +231,7 @@ class Accumulate(kiln.App):
         self.frame = 0
 
     def setup(self):
-        kiln.set_background_auto(self.auto)
+        kiln.window.auto_clear = self.auto
 
     def draw(self):
         if self.frame == 0:
@@ -244,9 +244,9 @@ class Accumulate(kiln.App):
 def test_background_auto_defaults_on_and_round_trips():
     class Check(kiln.App):
         def setup(self):
-            seen.append(kiln.get_background_auto())
-            kiln.set_background_auto(False)
-            seen.append(kiln.get_background_auto())
+            seen.append(kiln.window.auto_clear)
+            kiln.window.auto_clear = False
+            seen.append(kiln.window.auto_clear)
 
     seen = []
     render_frames(Check(), frames=1)
@@ -264,8 +264,8 @@ def test_background_auto_on_clears_each_frame():
 
 class Trails(kiln.App):
     def draw(self):
-        if kiln.get_frame_num() == 0:
-            kiln.set_background_auto(False)
+        if kiln.clock.frame == 0:
+            kiln.window.auto_clear = False
             kiln.background(0)
             kiln.set_color(255)
             kiln.circle(*C, 20)
@@ -286,12 +286,12 @@ def test_trails_fade_in_a_decaying_sequence():
 def test_background_color_does_not_clear_but_feeds_the_auto_clear():
     class App(kiln.App):
         def draw(self):
-            if kiln.get_frame_num() == 0:
+            if kiln.clock.frame == 0:
                 kiln.background(10)
                 kiln.set_color(255, 0, 0)
                 kiln.circle(*C, 20)
-                kiln.set_background_color(0, 90, 0)
-                seen.append(tuple(kiln.get_background_color()))
+                kiln.window.background = (0, 90, 0)
+                seen.append(tuple(kiln.window.background))
 
     seen = []
     pixels = render_frames(App(), frames=2, size=(128, 128))
@@ -304,7 +304,7 @@ def test_clear_sets_alpha_and_keeps_background_colour():
         kiln.set_color(255, 0, 0)
         kiln.circle(*C, 20)  # erased by the clear
         kiln.clear(0, 50, 100, 77)
-        seen.append(tuple(kiln.get_background_color()))
+        seen.append(tuple(kiln.window.background))
 
     seen = []
     pixels = render(draw)
@@ -340,8 +340,8 @@ def test_clear_alpha_makes_pixels_opaque_and_keeps_earlier_draws():
 def test_background_color_set_in_setup_colours_the_first_frame_with_auto_off():
     class App(kiln.App):
         def setup(self):
-            kiln.set_background_auto(False)
-            kiln.set_background_color(200, 0, 0)
+            kiln.window.auto_clear = False
+            kiln.window.background = (200, 0, 0)
 
     pixels = render_frames(App(), frames=1, size=(64, 64))
     assert px(pixels, 5, 5) == (200, 0, 0, 255)
@@ -352,14 +352,14 @@ def test_resize_clear_uses_the_background_colour_not_the_last_clear():
 
     class App(kiln.App):
         def setup(self):
-            kiln.set_background_auto(False)
-            kiln.set_background_color(0, 0, 200)
+            kiln.window.auto_clear = False
+            kiln.window.background = (0, 0, 200)
             renderer["r"] = _state.renderer
 
         def draw(self):
-            if kiln.get_frame_num() == 0:
+            if kiln.clock.frame == 0:
                 kiln.clear(40)  # transparent gray
-            elif kiln.get_frame_num() == 1:
+            elif kiln.clock.frame == 1:
                 r = renderer["r"]
                 r.resize(r.size, (r.pixel_size[0] + 2, r.pixel_size[1]))
 

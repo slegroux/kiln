@@ -34,14 +34,14 @@ STEP = 10  # spatial sampling rate, for debug
 class NoiseFieldExample(kiln.App):
     def get_field(self, x, y):
         """Samples the field at positions (arrays): returns (u, v), each in 0..1."""
-        norm_x = x / kiln.get_width()
-        norm_y = y / kiln.get_height()
+        norm_x = x / kiln.window.width
+        norm_y = y / kiln.window.height
         u = kiln.noise(self.t + PHASE, norm_x * COMPLEXITY + PHASE, norm_y * COMPLEXITY + PHASE)
         v = kiln.noise(self.t - PHASE, norm_x * COMPLEXITY - PHASE, norm_y * COMPLEXITY + PHASE)
         return u, v
 
     def random_points(self, n):
-        width, height = kiln.get_window_size()
+        width, height = kiln.window.size
         return np.column_stack(
             [
                 [kiln.random(0, width) for _ in range(n)],
@@ -53,14 +53,14 @@ class NoiseFieldExample(kiln.App):
         self.debug_mode = False
         self.t = 0.0
         self.points = self.random_points(N_POINTS)
-        kiln.set_vertical_sync(True)
+        kiln.window.vsync = True
         kiln.enable_alpha_blending()
-        kiln.set_background_auto(False)
+        kiln.window.auto_clear = False
         kiln.background(255)
 
     def update(self):
-        self.t = kiln.get_frame_num() * TIME_SPEED
-        width, height = kiln.get_window_size()
+        self.t = kiln.clock.frame * TIME_SPEED
+        width, height = kiln.window.size
         x, y = self.points[:, 0], self.points[:, 1]
         u, v = self.get_field(x, y)
         # The speed changes over time and over the field.
@@ -76,7 +76,7 @@ class NoiseFieldExample(kiln.App):
         if self.debug_mode:
             kiln.background(255)
             # The field as a grid of small wind vectors.
-            width, height = kiln.get_window_size()
+            width, height = kiln.window.size
             gx, gy = np.meshgrid(np.arange(0, width, STEP), np.arange(0, height, STEP))
             gx, gy = gx.ravel().astype(float), gy.ravel().astype(float)
             u, v = self.get_field(gx, gy)

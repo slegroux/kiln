@@ -33,12 +33,12 @@ class Displays(kiln.App):
         self.layer = _state.window.gui_layer
 
     def read_spectrum(self):
-        self.reads.append(("spectrum", kiln.get_frame_num()))
+        self.reads.append(("spectrum", kiln.clock.frame))
         s = self.spectrum
-        return s(kiln.get_frame_num()) if callable(s) else s
+        return s(kiln.clock.frame) if callable(s) else s
 
     def read_wave(self):
-        self.reads.append(("scope", kiln.get_frame_num()))
+        self.reads.append(("scope", kiln.clock.frame))
         return self.wave
 
     def draw(self):

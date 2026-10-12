@@ -26,7 +26,7 @@ and the moss and the agents end at the same edge.
 
 Each grazer is drawn as big as it is and coloured by its speed, from deep amber for slow
 to pale gold for fast, with a faint whisker as long as its sight. The steps run at a
-fixed 60 a second through ``kiln.fixed_steps``, so it lives the same at any frame rate.
+fixed 60 a second through ``kiln.clock.fixed_steps``, so it lives the same at any frame rate.
 
 Keys    p hunters in or out   space pause   h caption   esc quit
 
@@ -296,16 +296,16 @@ class World:
 
 class Ecosystem(kiln.App):
     def setup(self):
-        kiln.set_window_title("Meadow")
-        kiln.set_frame_rate(60)
-        kiln.set_background_color(*GROUND)
+        kiln.window.title = "Meadow"
+        kiln.clock.target_fps = 60
+        kiln.window.background = GROUND
         self.world = World()
         self.paused = False
         self.caption = True
 
     def update(self):
         world = self.world
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             if self.paused:
                 continue
             world.step(dt)

@@ -5,7 +5,7 @@ import time
 import pytest
 
 import kiln
-from kiln.testing import render_frames
+from kiln.testing import KeyPress, render_frames
 
 pytestmark = pytest.mark.gpu
 
@@ -18,20 +18,20 @@ class Probe(kiln.App):
         self.info = {}
 
     def setup(self):
-        self.frame_nums.append(("setup", kiln.get_frame_num()))
-        self.info["size"] = (kiln.get_width(), kiln.get_height(), kiln.get_window_size())
+        self.frame_nums.append(("setup", kiln.clock.frame))
+        self.info["size"] = (kiln.window.width, kiln.window.height, kiln.window.size)
 
     def update(self):
-        self.frame_nums.append(("update", kiln.get_frame_num()))
-        if self.exit_at is not None and kiln.get_frame_num() == self.exit_at:
+        self.frame_nums.append(("update", kiln.clock.frame))
+        if self.exit_at is not None and kiln.clock.frame == self.exit_at:
             kiln.exit()
 
     def draw(self):
-        self.frame_nums.append(("draw", kiln.get_frame_num()))
+        self.frame_nums.append(("draw", kiln.clock.frame))
 
     def exit(self):
         self.exited = True
-        self.info["frames_at_exit"] = kiln.get_frame_num()
+        self.info["frames_at_exit"] = kiln.clock.frame
 
 
 def test_frame_num_increments_per_frame():
@@ -63,7 +63,7 @@ def test_exit_outside_an_app_raises():
     with pytest.raises(RuntimeError, match="running App"):
         kiln.exit()
     with pytest.raises(RuntimeError, match="running App"):
-        kiln.get_width()
+        _ = kiln.window.width
 
 
 def test_elapsed_time_and_reset():
@@ -72,10 +72,10 @@ def test_elapsed_time_and_reset():
     class Timing(kiln.App):
         def setup(self):
             time.sleep(0.05)
-            seen["t"] = kiln.get_elapsed_time()
-            seen["ms"] = kiln.get_elapsed_time_millis()
-            kiln.reset_elapsed_time_counter()
-            seen["after_reset"] = kiln.get_elapsed_time()
+            seen["t"] = kiln.clock.time
+            seen["ms"] = int(kiln.clock.time * 1000)
+            kiln.clock.reset()
+            seen["after_reset"] = kiln.clock.time
 
     render_frames(Timing())
     assert isinstance(seen["t"], float)
@@ -89,9 +89,9 @@ def test_frame_rate_and_last_frame_time_are_measured():
 
     class Rate(kiln.App):
         def draw(self):
-            seen.append((kiln.get_frame_rate(), kiln.get_last_frame_time()))
+            seen.append((kiln.clock.fps, kiln.clock.dt))
 
-    kiln.set_frame_rate(60)
+    kiln.clock.target_fps = 60
     render_frames(Rate(), frames=10)
     assert seen[0] == (0.0, 0.0)
     rate, last = seen[-1]
@@ -105,7 +105,7 @@ def test_frame_rate_and_last_frame_time_are_measured():
 def test_set_frame_rate_limits_the_loop():
     class Slow(kiln.App):
         def setup(self):
-            kiln.set_frame_rate(30)
+            kiln.clock.target_fps = 30
 
     start = time.perf_counter()
     render_frames(Slow(), frames=15)
@@ -113,7 +113,7 @@ def test_set_frame_rate_limits_the_loop():
 
 
 def test_frame_rate_limit_resets_after_the_window_closes():
-    kiln.set_frame_rate(10)
+    kiln.clock.target_fps = 10
     render_frames(kiln.App(), frames=1)
     start = time.perf_counter()
     render_frames(kiln.App(), frames=15)
@@ -123,8 +123,8 @@ def test_frame_rate_limit_resets_after_the_window_closes():
 def test_window_setters_run_in_a_hidden_window():
     class Setters(kiln.App):
         def setup(self):
-            kiln.set_window_title("hello")
-            kiln.set_vertical_sync(False)
+            kiln.window.title = "hello"
+            kiln.window.vsync = False
 
     render_frames(Setters())
 
@@ -136,7 +136,7 @@ def test_frame_limiter_holds_the_mean_rate_without_drifting():
         def draw(self):
             stamps.append(time.perf_counter())
 
-    kiln.set_frame_rate(60)
+    kiln.clock.target_fps = 60
     render_frames(Stamp(), frames=31)
     mean_fps = 30 / (stamps[-1] - stamps[0])
     # An absolute deadline keeps the mean near 60 even when sleeps overshoot;
@@ -152,27 +152,27 @@ def test_frame_rate_is_not_seeded_with_setup_time():
             time.sleep(0.3)
 
         def draw(self):
-            rates.append(kiln.get_frame_rate())
+            rates.append(kiln.clock.fps)
 
-    kiln.set_frame_rate(60)
+    kiln.clock.target_fps = 60
     render_frames(SlowSetup(), frames=6)
     # Seeded with the 0.3 s setup it would read about 3 fps here.
     assert rates[-1] > 20
 
 
 def test_escape_quits_can_be_set_before_the_window_exists():
-    kiln.set_escape_quits_app(False)
+    kiln.window.exit_on_escape = False
     try:
         seen = []
 
         class Esc(kiln.App):
             def update(self):
-                seen.append(kiln.get_frame_num())
+                seen.append(kiln.clock.frame)
 
-        render_frames(Esc(), frames=3, events=[(1, "key_press", kiln.Key.ESCAPE)])
+        render_frames(Esc(), frames=3, events=[(1, KeyPress(kiln.Key.ESCAPE))])
         assert seen == [0, 1, 2]
     finally:
-        kiln.set_escape_quits_app(True)
+        kiln.window.exit_on_escape = True
 
 
 def test_app_mouse_is_seeded_from_the_cursor_before_setup():
@@ -180,8 +180,7 @@ def test_app_mouse_is_seeded_from_the_cursor_before_setup():
 
     class Seed(kiln.App):
         def setup(self):
-            seen["app"] = (self.mouse_x, self.mouse_y)
-            seen["kiln"] = (kiln.get_mouse_x(), kiln.get_mouse_y())
+            seen["mouse"] = kiln.mouse.pos
 
     render_frames(Seed())
-    assert seen["app"] == seen["kiln"]
+    assert seen["mouse"] == (-1.0, -1.0)  # render_frames seeds the mouse outside the window

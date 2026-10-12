@@ -244,7 +244,7 @@ def held(app_class, key, repeats, at=2, value=""):
 
     class Held(app_class):
         def update(self):
-            if kiln.get_frame_num() == at:
+            if kiln.clock.frame == at:
                 window = _state.window
                 window._on_key(None, key, 0, glfw.PRESS, 0)
                 for _ in range(repeats):

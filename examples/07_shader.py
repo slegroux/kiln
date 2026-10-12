@@ -126,7 +126,7 @@ void main() {
 
 class ShaderExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         kiln.enable_alpha_blending()
         self.use_shader = True
         self.jar = kiln.Image(JAR)
@@ -151,7 +151,7 @@ class ShaderExample(kiln.App):
     def draw(self):
         kiln.background(*PAPER)
         # Time is the app's clock; setting it here lets a render pin it.
-        self.shader["time"] = kiln.get_elapsed_time()
+        self.shader["time"] = kiln.clock.time
         if self.use_shader:
             with self.shader:
                 self.grid.draw()

@@ -162,7 +162,7 @@ def test_shader_pushes_the_picture_away_from_the_mouse():
     def render(mouse):
         app = module.ShaderExample()
         # Pin the clock, so the noise in the vertex shader is the same in both renders.
-        with mock.patch.object(kiln, "get_elapsed_time", lambda: 1.0):
+        with mock.patch.object(type(kiln.clock), "time", property(lambda self: 1.0)):
             return render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(*mouse))])
 
     near, away = render((400, 400)), render((2, 760))
@@ -179,7 +179,8 @@ def test_vbo_matches_mesh():
     module = load_example("08_vbo.py")
 
     def render(held):
-        with mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 60):
+        pinned = property(lambda self: kiln.clock.frame / 60)
+        with mock.patch.object(type(kiln.clock), "time", pinned):
             events = [(0, KeyPress(ord("x")))] if held else []
             return render_frames(module.VboExample(), frames=3, size=SIZE, events=events)
 
@@ -373,7 +374,7 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
     step = module.World.step
 
     def counted(world, dt):
-        steps[kiln.get_frame_num()] = steps.get(kiln.get_frame_num(), 0) + 1
+        steps[kiln.clock.frame] = steps.get(kiln.clock.frame, 0) + 1
         step(world, dt)
 
     monkeypatch.setattr(module.World, "step", counted)
@@ -658,9 +659,9 @@ def test_showcase_names_every_public_api():
     used |= {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
     # The sound panel plays a Synth and a Pluck and draws the spectrum and the level; the
     # other sound names are the sound tutorials' and examples' to show.
-    sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES}
-    sound -= {"Synth", "Pluck", "get_spectrum", "get_level"}
-    names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES]
+    sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES}
+    sound -= {"Synth", "Pluck", "master"}
+    names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES]
     missing = [name for name in names if name != "run" and name not in used | sound]
     assert missing == []
 

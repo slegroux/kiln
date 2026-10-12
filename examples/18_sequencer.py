@@ -75,7 +75,7 @@ def make_instruments():
 
 class SequencerExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         self.kick, self.hat, self.bass, self.arp = make_instruments()
         self.seq = kiln.Sequencer(bpm=BPM, swing=0.0)
         self.seq.pattern(self.kick, KICK, note="A1", gate=0.9)
@@ -86,7 +86,7 @@ class SequencerExample(kiln.App):
         self.seq.start()
 
     def mouse_moved(self, x, y):
-        self.seq.swing = kiln.map(x, 0, kiln.get_width(), 0.0, MAX_SWING, clamp=True)
+        self.seq.swing = kiln.map(x, 0, kiln.window.width, 0.0, MAX_SWING, clamp=True)
 
     def key_pressed(self, key):
         if key == ord(" "):
@@ -97,7 +97,7 @@ class SequencerExample(kiln.App):
 
     def draw(self):
         kiln.background(*BACKGROUND)
-        width, height = kiln.get_window_size()
+        width, height = kiln.window.size
         cx, cy = width / 2, height * 0.45
         beat, phase = self.seq.beat, self.seq.phase
         pulse = (1.0 - phase) ** 3  # 1 on the beat, falling away through it
@@ -151,5 +151,5 @@ class SequencerExample(kiln.App):
 
 if __name__ == "__main__":
     if "--frames" in sys.argv:
-        kiln.set_sound_volume(0.0)  # a scripted run: play silently
+        kiln.master.volume = 0.0  # a scripted run: play silently
     run_example(SequencerExample(), 1024, 768, "sequencer example")

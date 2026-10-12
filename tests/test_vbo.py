@@ -482,7 +482,7 @@ def test_a_partial_update_changes_only_that_range_and_uploads_only_those_bytes(b
     def draw(app):
         kiln.set_color(255)
         vbo = app.vbo
-        if kiln.get_frame_num() == 1:
+        if kiln.clock.frame == 1:
             before = (vbo.uploads, vbo.uploaded_bytes)
             buffer_writes.clear()
             vbo.write_vertices(np.array([(24, 4), (56, 4), (24, 20)], np.float32), offset=3)
@@ -507,7 +507,7 @@ def test_updating_colours_uvs_and_indices_by_range():
         )
 
     def draw(app):
-        if kiln.get_frame_num() == 1:
+        if kiln.clock.frame == 1:
             app.vbo.write_colors([(255, 0, 0, 255)], offset=3)
             app.vbo.write_indices([0, 2, 1], offset=0)  # a flipped first triangle: still drawn
         app.vbo.draw()
@@ -671,7 +671,7 @@ def test_500_frames_of_vbos_created_and_dropped_build_nothing_new():
         app.tex.upload(checker())
 
     def draw(app):
-        n = kiln.get_frame_num()
+        n = kiln.clock.frame
         count = sizes[n % len(sizes)] * 3
         rng = np.random.default_rng(n)
         xy = rng.random((count, 2)) * 60

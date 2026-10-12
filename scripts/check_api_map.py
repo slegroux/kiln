@@ -108,6 +108,8 @@ def resolve(dotted: str):
     for i, part in enumerate(path):
         try:
             obj = getattr(obj, part)
+        except RuntimeError:  # a ``kiln.window`` property, which needs a running App
+            obj = inspect.getattr_static(obj, part)
         except AttributeError:
             # An instance attribute of an agents class, such as ``Population.pos``.
             if i == 1 and part in AGENT_ATTRIBUTES.get(path[0], ()):
@@ -130,7 +132,7 @@ def agents_members() -> list[str]:
 
 def public_names() -> dict[str, str]:
     """Maps every public name to its top-level key: ``X``, ``testing.X`` or ``agents.X``."""
-    lazy = (*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES)
+    lazy = (*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES)
     names = {n: n for n in (*kiln.__all__, *lazy)}
     names.update({f"agents.{n}": f"agents.{n}" for n in kiln.agents.__all__})
     for n, obj in vars(kiln.testing).items():

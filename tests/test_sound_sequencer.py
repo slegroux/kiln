@@ -508,12 +508,12 @@ def test_an_empty_pattern_removes_the_instrument():
 def device(monkeypatch):
     """The audio device, silent (the ring still sees the mix, before the device gain)."""
     monkeypatch.delenv("KILN_AUDIO", raising=False)
-    kiln.set_sound_volume(0.0)
+    kiln.master.volume = 0.0
     stream = kiln.SoundStream()
     stream.open(sample_rate=SR, buffer_size=BUFFER)
     yield stream
     stream.close()
-    kiln.set_sound_volume(1.0)
+    kiln.master.volume = 1.0
 
 
 def busy(seconds: float) -> None:

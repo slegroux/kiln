@@ -91,7 +91,7 @@ def fade(width: float, height: float, amount: float, ground=CLAY) -> None:
 
 def caption(title: str, line: str, credit: str, x: float = 24, y: float | None = None) -> None:
     """Draws the small caption every remix carries: title, one line, then its credit."""
-    y = kiln.get_height() - 52 if y is None else y
+    y = kiln.window.height - 52 if y is None else y
     kiln.push_style()
     kiln.enable_alpha_blending()
     kiln.set_color(*ASH, 230)

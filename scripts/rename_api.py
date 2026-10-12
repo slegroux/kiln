@@ -34,7 +34,20 @@ Kinds of applied rows:
   definition, imports and ``__all__`` entry.
 - ``is_kind``: ``is_kind(name=k)`` -> ``is_kind(k)`` (the keyword now names the node), only when
   the call has no positional argument and no ``kind=``.
-- ``module``: ``from kiln.window import X`` -> ``from kiln._window import X``.
+- ``module``: ``from kiln.window import X`` -> ``from kiln._window import X`` (``from kiln import
+  window`` is the live object since slice 2b-2, and is left alone).
+- ``live`` (slice 2b-2): live state moves onto ``kiln.window``, ``mouse``, ``keys``, ``clock`` and
+  the sound's ``master``/``mic``. On a receiver that holds the object (``kiln``, ``utils``,
+  ``events``, ``kiln.sound``) or a bare name imported from kiln: a getter call becomes an
+  attribute (``kiln.get_mouse_x()`` -> ``kiln.mouse.x``), a pressed getter with an argument
+  becomes membership (``get_key_pressed(k)`` -> ``k in kiln.keys``), a setter statement becomes
+  an assignment (``set_window_title(t)`` -> ``window.title = t``), a function becomes a method
+  (``fixed_steps`` -> ``clock.fixed_steps``; ``get_spectrum(n_bands=, source="input")`` ->
+  ``mic.spectrum(bands=)``), a getter passed as a value becomes a ``lambda``, the imports follow
+  (``from kiln import get_mouse_x`` -> ``from kiln import mouse``), and ``self.mouse_x`` in an
+  ``App`` subclass becomes ``kiln.mouse.x``. Old names in prose follow too. A setter inside an
+  expression, a sound ``source`` chosen at run time and a string naming an old function
+  (``mock.patch.object(kiln, "get_elapsed_time")``) are reported as hand fixes.
 
 What it reports instead of rewriting (each one exits 1, and the file is still written unless
 it says otherwise):
@@ -197,6 +210,82 @@ IS_KIND = "is_kind"
 MODULES = {"kiln.window": "kiln._window"}  # modules moved: ``from kiln.window import X``
 REFLECTION = {"getattr", "hasattr", "setattr", "delattr"}
 
+# --- slice 2b-2: live state moves onto the objects ``window``, ``mouse``, ``keys``, ``clock``
+# and the sound's ``master``/``mic``. Each old function goes; its calls are rewritten on a
+# receiver that holds the object (``kiln.get_mouse_x()`` -> ``kiln.mouse.x``) or as a bare
+# name imported from kiln (``get_mouse_x()`` -> ``mouse.x``, ``from kiln import mouse``).
+
+# getter call -> attribute
+LIVE_GETTERS = {
+    "get_width": "window.width",
+    "get_height": "window.height",
+    "get_window_size": "window.size",
+    "get_background_color": "window.background",
+    "get_background_auto": "window.auto_clear",
+    "get_mouse_x": "mouse.x",
+    "get_mouse_y": "mouse.y",
+    "get_previous_mouse_x": "mouse.previous_x",
+    "get_previous_mouse_y": "mouse.previous_y",
+    "get_elapsed_time": "clock.time",
+    "get_frame_num": "clock.frame",
+    "get_frame_rate": "clock.fps",
+    "get_last_frame_time": "clock.dt",
+    "get_sound_volume": "master.volume",
+}
+# a getter with an optional argument: no argument -> attribute, one -> membership
+# (``get_mouse_pressed(b)`` -> ``b in mouse.buttons``)
+LIVE_MEMBERSHIP = {
+    "get_mouse_pressed": ("mouse.pressed", "mouse.buttons"),
+    "get_key_pressed": ("keys.pressed", "keys"),
+}
+MILLIS = {"get_elapsed_time_millis": "int(clock.time * 1000)"}
+# setter call statement -> assignment (``set_window_title(t)`` -> ``window.title = t``); several
+# arguments make a tuple; anywhere but a statement it is a hand fix
+LIVE_SETTERS = {
+    "set_window_title": "window.title",
+    "set_fullscreen": "window.fullscreen",
+    "set_vertical_sync": "window.vsync",
+    "set_escape_quits_app": "window.exit_on_escape",
+    "set_background_color": "window.background",
+    "set_background_auto": "window.auto_clear",
+    "set_frame_rate": "clock.target_fps",
+    "set_sound_volume": "master.volume",
+}
+TOGGLES = {"toggle_fullscreen": "window.fullscreen"}  # -> ``window.fullscreen = not ...``
+# function -> method of the object, the arguments kept (``n_bands=`` -> ``bands=``)
+LIVE_METHODS = {
+    "reset_elapsed_time_counter": "clock.reset",
+    "fixed_steps": "clock.fixed_steps",
+    "get_level": "master.level",
+    "get_spectrum": "master.spectrum",
+    "get_waveform": "master.waveform",
+}
+LIVE_KEYWORDS = {"get_spectrum": {"n_bands": "bands"}}
+# the sound readings' ``source`` argument picks the object: "input" -> ``mic``
+SOURCE_ARG = {"get_level": 0, "get_spectrum": 1, "get_waveform": 1}
+# ``self.mouse_x`` in an App -> ``kiln.mouse.x``
+APP_ATTRS = {"mouse_x": "mouse.x", "mouse_y": "mouse.y"}
+LIVE_ALL = {**LIVE_GETTERS, **MILLIS, **LIVE_SETTERS, **TOGGLES, **LIVE_METHODS}
+LIVE_ALL.update({k: v[0] for k, v in LIVE_MEMBERSHIP.items()})
+# where each object lives: a receiver (or ``from X import``) that holds it
+HOMES = {
+    "window": {"kiln", "utils", "kiln.utils"},
+    "clock": {"kiln", "utils", "kiln.utils"},
+    "mouse": {"kiln", "events", "kiln.events"},
+    "keys": {"kiln", "events", "kiln.events"},
+    "master": {"kiln", "sound", "kiln.sound", "effects", "kiln.sound.effects"},
+    "mic": {"kiln", "sound", "kiln.sound", "effects", "kiln.sound.effects"},
+}
+# done by hand in this slice: the ``(frame, name, *args)`` event tuples of ``render_frames``
+HAND = {'(frame, "mouse_move", x, y) tuples'}
+# old names in prose: ``kiln.get_frame_num()`` -> ``kiln.clock.frame``, ``set_x(v)`` ->
+# ``window.x = v``; not after ``glfw.`` or a receiver that already names the object
+LIVE_PROSE = re.compile(
+    r"(?<![\w.])((?:kiln\.)?)("
+    + "|".join(sorted(LIVE_ALL, key=len, reverse=True))
+    + r")\b(\(([^()]*)\))?"
+)
+
 # --- the rows deferred to later slices -----------------------------------------------------
 
 LIVE = "2b-2 live objects (window, mouse, keys, clock, master/mic)"
@@ -248,6 +337,12 @@ def rules() -> list[Rule]:
     for key in DROPPED:
         out.append(Rule(key, "drop", key, ""))
     out.append(Rule(IS_KIND, "is_kind", "name", ""))
+    for key, new in LIVE_ALL.items():
+        out.append(Rule(key, "live", key, new))
+    for old, new in APP_ATTRS.items():
+        out.append(Rule(f"App.{old}", "live", old, new, "App"))
+    for key in HAND:
+        out.append(Rule(key, "hand", key, ""))
     return out
 
 
@@ -308,6 +403,37 @@ def _is_all(node: cst.Assign) -> bool:
     return any(m.matches(t.target, m.Name("__all__")) for t in node.targets)
 
 
+def _live_target(old: str, receiver: str) -> str | None:
+    """``receiver.`` + the new spelling's object, if ``receiver`` holds that object."""
+    obj = LIVE_ALL[old].split(".")[0].removeprefix("int(")
+    return f"{receiver}." if receiver in HOMES[obj] else None
+
+
+def _is_app(node: cst.ClassDef) -> bool:
+    """Tells whether a class subclasses ``App`` directly (``kiln.App``, ``App``)."""
+    return any(_dotted(b.value).split(".")[-1] == "App" for b in node.bases)
+
+
+# parents an ``x in view`` can stand in without parentheses
+BARE_COMPARISON = (
+    cst.Assert,
+    cst.Arg,
+    cst.BooleanOperation,
+    cst.UnaryOperation,
+    cst.If,
+    cst.While,
+    cst.IfExp,
+    cst.Return,
+    cst.Assign,
+    cst.AnnAssign,
+    cst.Expr,
+    cst.Element,
+    cst.GeneratorExp,
+    cst.ListComp,
+    cst.FormattedStringExpression,
+)
+
+
 @dataclass
 class Outcome:
     """What a rewrite produced: the code, the problems that need a hand fix, the notes."""
@@ -338,16 +464,157 @@ class Renamer(cst.CSTTransformer):
         self.words = {o: n for o, n in self.names.items() if o not in AMBIGUOUS_WORDS}
         self.words.update({f"{o}()": n for o, n in self.props.items()})
         self.words.update(self.props)
+        self.stack: list[cst.CSTNode] = []  # the nodes being visited, outermost first
+        self.apps: list[bool] = []  # per enclosing class: does it subclass App?
+        self.imported_live: set[str] = set()  # old live names imported bare from kiln
 
     def _line(self, node: cst.CSTNode) -> int:
         return self.get_metadata(PositionProvider, node).start.line
 
+    def on_visit(self, node):
+        self.stack.append(node)
+        return super().on_visit(node)
+
     def on_leave(self, original, updated):
-        out = super().on_leave(original, updated)
+        try:
+            out = super().on_leave(original, updated)
+        finally:
+            self.stack.pop()
         pos = self.get_metadata(PositionProvider, original, None) if self.keep else None
         if pos and pos.start.line == pos.end.line and pos.start.line in self.keep:
             return original  # a ``# rename_api: keep`` line
         return out
+
+    def _parent(self) -> cst.CSTNode | None:
+        """The parent of the node being left."""
+        return self.stack[-2] if len(self.stack) > 1 else None
+
+    # live state: ``kiln.get_mouse_x()`` -> ``kiln.mouse.x`` and the rest of slice 2b-2
+    def _live(self, func: cst.BaseExpression) -> tuple[str, str] | None:
+        """(prefix, old name) when ``func`` is a live row's old function on a holder."""
+        if isinstance(func, cst.Attribute) and func.attr.value in LIVE_ALL:
+            prefix = _live_target(func.attr.value, _dotted(func.value))
+            return (prefix, func.attr.value) if prefix else None
+        if isinstance(func, cst.Name) and func.value in self.imported_live:
+            return ("", func.value)
+        return None
+
+    def _live_call(self, original: cst.Call, updated: cst.Call, prefix: str, old: str):
+        parent = self._parent()
+        args = updated.args
+        line = self._line(original)
+        if old in LIVE_SETTERS or old in TOGGLES:
+            if not isinstance(parent, cst.Expr):
+                self.errors.append(
+                    f"{line}: {old}(...) is not a statement: rewrite it as an assignment to "
+                    f"{LIVE_ALL[old]} by hand"
+                )
+            return updated  # the statement becomes an assignment in leave_SimpleStatementLine
+        if old in LIVE_GETTERS or old in MILLIS:
+            if args:
+                self.errors.append(f"{line}: {old}() takes no arguments: rewrite it by hand")
+                return updated
+            if old in MILLIS:
+                return cst.parse_expression(f"int({prefix}clock.time * 1000)")
+            return cst.parse_expression(prefix + LIVE_GETTERS[old])
+        if old in LIVE_MEMBERSHIP:
+            attr, view = LIVE_MEMBERSHIP[old]
+            if not args:
+                return cst.parse_expression(prefix + attr)
+            if len(args) > 1 or args[0].star:
+                self.errors.append(f"{line}: {old}(...) has odd arguments: rewrite it by hand")
+                return updated
+            comparison = cst.Comparison(
+                left=args[0].value,
+                comparisons=[cst.ComparisonTarget(cst.In(), cst.parse_expression(prefix + view))],
+            )
+            if not isinstance(parent, BARE_COMPARISON):
+                comparison = comparison.with_changes(
+                    lpar=[cst.LeftParen()], rpar=[cst.RightParen()]
+                )
+            return comparison
+        # a method of the object: the arguments go along, ``source=`` picks master or mic
+        target = LIVE_METHODS[old]
+        renames = LIVE_KEYWORDS.get(old, {})
+        if old in SOURCE_ARG:
+            index = SOURCE_ARG[old]
+            source = next((a for a in args if a.keyword and a.keyword.value == "source"), None)
+            positional = [a for a in args if a.keyword is None]
+            if source is None and len(positional) > index:
+                source = positional[index]
+            if source is not None:
+                value = source.value
+                picked = value.evaluated_value if isinstance(value, cst.SimpleString) else None
+                if picked not in ("input", "output"):
+                    self.errors.append(
+                        f"{line}: {old}(source={_source(value)}) picks its source at run time: "
+                        "use kiln.master or kiln.mic by hand"
+                    )
+                    return updated
+                if picked == "input":
+                    target = target.replace("master.", "mic.")
+                args = [a for a in args if a is not source]
+        new_args = []
+        for a in args:
+            if a.keyword and a.keyword.value in renames:
+                a = a.with_changes(keyword=cst.Name(renames[a.keyword.value]))
+            new_args.append(a)
+        if new_args:
+            new_args[-1] = new_args[-1].with_changes(comma=cst.MaybeSentinel.DEFAULT)
+        return updated.with_changes(func=cst.parse_expression(prefix + target), args=new_args)
+
+    def _live_reference(self, original: cst.Attribute, prefix: str, old: str):
+        """``kiln.get_frame_rate`` passed as a callback -> ``lambda: kiln.clock.fps``."""
+        if old in LIVE_METHODS:
+            return cst.parse_expression(prefix + LIVE_METHODS[old])
+        if old in LIVE_SETTERS or old in TOGGLES:
+            self.errors.append(
+                f"{self._line(original)}: {_source(original)} is used as a value: rewrite it "
+                f"by hand ({LIVE_ALL[old]} is a property now)"
+            )
+            return None
+        expr = f"int({prefix}clock.time * 1000)" if old in MILLIS else prefix + LIVE_ALL[old]
+        return cst.parse_expression(f"lambda: {expr}")
+
+    def _live_assign(self, call: cst.Call, prefix: str, old: str) -> cst.Assign | None:
+        """A setter statement as an assignment: ``set_window_title(t)`` -> ``window.title = t``."""
+        if old in TOGGLES:
+            target = cst.parse_expression(prefix + TOGGLES[old])
+            value = cst.UnaryOperation(cst.Not(), target)
+        else:
+            target = cst.parse_expression(prefix + LIVE_SETTERS[old])
+            if len(call.args) == 1 and call.args[0].star == "*":
+                values = [call.args[0].value]  # ``set_background_color(*CLAY)``: the iterable
+            else:
+                values = [a.value for a in call.args if not a.star]
+            if not values or len(values) != len(call.args):
+                return None
+            value = values[0] if len(values) == 1 else cst.Tuple([cst.Element(v) for v in values])
+        return cst.Assign(targets=[cst.AssignTarget(target)], value=value)
+
+    def _live_words(self, text: str) -> str:
+        return LIVE_PROSE.sub(self._live_word, text)
+
+    @staticmethod
+    def _live_word(mt: re.Match) -> str:
+        head, old, call, args = mt.groups()
+        args = (args or "").strip()
+        if old in TOGGLES:
+            new = head + TOGGLES[old]
+            return f"{new} = not {new}" if call else new
+        if old in LIVE_SETTERS:
+            new = head + LIVE_SETTERS[old]
+            return f"{new} = {args}" if args else new
+        if old in LIVE_MEMBERSHIP:
+            attr, view = LIVE_MEMBERSHIP[old]
+            return f"{args} in {head}{view}" if args else head + attr
+        if old in MILLIS:
+            return f"int({head}clock.time * 1000)" if call else f"{head}clock.time"
+        if old in LIVE_GETTERS:
+            return head + LIVE_GETTERS[old]
+        for k, v in LIVE_KEYWORDS.get(old, {}).items():
+            args = re.sub(rf"\b{k}\b", v, args)
+        return head + LIVE_METHODS[old] + (f"({args})" if call else "")
 
     def _in_class(self, rule: Rule) -> bool:
         return bool(self.classes) and self.classes[-1] == rule.cls
@@ -355,9 +622,11 @@ class Renamer(cst.CSTTransformer):
     # classes, so a definition knows its owner
     def visit_ClassDef(self, node):
         self.classes.append(node.name.value)
+        self.apps.append(_is_app(node))
 
     def leave_ClassDef(self, original, updated):
         self.classes.pop()
+        self.apps.pop()
         return updated
 
     # plain names: functions, classes, parameters, keywords, locals
@@ -377,6 +646,13 @@ class Renamer(cst.CSTTransformer):
     def leave_Attribute(self, original, updated):
         attr = updated.attr.value
         value = updated.value
+        if attr in APP_ATTRS and m.matches(value, m.Name("self")) and self.apps and self.apps[-1]:
+            AddImportsVisitor.add_needed_import(self.context, "kiln")
+            return cst.parse_expression("kiln." + APP_ATTRS[attr])
+        if attr in LIVE_ALL and not isinstance(self._parent(), cst.Call):
+            prefix = _live_target(attr, _dotted(value))
+            if prefix:
+                return self._live_reference(original, prefix, attr) or updated
         owner = (
             value.attr.value if isinstance(value, cst.Attribute) else getattr(value, "value", None)
         )
@@ -396,6 +672,9 @@ class Renamer(cst.CSTTransformer):
     def leave_Call(self, original, updated):
         func = updated.func
         name = _call_name(func)
+        live = self._live(func)
+        if live:
+            return self._live_call(original, updated, *live)
         # getattr(img, "get_texture") would now read the property: report it
         if name in REFLECTION and len(original.args) >= 2:
             arg = original.args[1].value
@@ -498,22 +777,7 @@ class Renamer(cst.CSTTransformer):
         module = _dotted(updated.module)
         if module in MODULES:
             updated = updated.with_changes(module=cst.parse_expression(MODULES[module]))
-        elif (
-            not updated.relative
-            and module == "kiln"
-            and not isinstance(updated.names, cst.ImportStar)
-        ):
-            aliases = []
-            for a in updated.names:
-                full = f"kiln.{_dotted(a.name)}"
-                if full in MODULES:  # from kiln import window -> from kiln import _window as window
-                    asname = a.asname or cst.AsName(name=cst.Name(_dotted(a.name)))
-                    a = a.with_changes(
-                        name=cst.Name(MODULES[full].split(".")[-1]),
-                        asname=asname,
-                    )
-                aliases.append(a)
-            updated = updated.with_changes(names=aliases)
+        # ``from kiln import window`` is the live object now (slice 2b-2), not the module
         if isinstance(updated.names, cst.ImportStar):
             return updated
         aliases, seen = [], set()
@@ -521,6 +785,17 @@ class Renamer(cst.CSTTransformer):
             name = _dotted(a.name)
             if name in DROPPED:
                 continue
+            if name in LIVE_ALL and not updated.relative:
+                obj = LIVE_ALL[name].split(".")[0].removeprefix("int(")
+                if module not in HOMES[obj] and module.removeprefix("kiln.") not in HOMES[obj]:
+                    self.errors.append(
+                        f"{self._line(original)}: from {module} import {name}: {obj} is not "
+                        f"there; import it from kiln by hand"
+                    )
+                else:
+                    self.imported_live.add(name)
+                    name = obj
+                    a = a.with_changes(name=cst.Name(obj), asname=None)
             if name in DEGREES:
                 name = DEGREES[name]
                 a = a.with_changes(name=cst.Name(name))
@@ -556,6 +831,12 @@ class Renamer(cst.CSTTransformer):
             return updated
         if body in self.props:
             return updated  # a reflective lookup: leave_Call reports it
+        if body in LIVE_ALL:
+            self.errors.append(
+                f"{self._line(original)}: the string {raw} names {body}, now {LIVE_ALL[body]}: "
+                "rewrite it by hand"
+            )
+            return updated
         new_body = self._words(body)
         if new_body != body:
             return updated.with_changes(value=f"{prefix}{q}{new_body}{q}")
@@ -574,6 +855,7 @@ class Renamer(cst.CSTTransformer):
             rule = self.hinted[key.split(".")[1]]
             if self._in_class(rule):  # and as a plain word inside its class's own docstrings
                 text = re.sub(rf"(?<![\w.]){rule.old}\b", rule.new, text)
+        text = self._live_words(text)
         # an ambiguous old name is rewritten only as code: ``Rectangle``, and ``diffuse``
         # inside class Field (``Field.diffuse`` is qualified, above)
         return QUOTED.sub(self._quoted, text)
@@ -595,6 +877,21 @@ class Renamer(cst.CSTTransformer):
     # dropped calls and collapsed aliases: delete ``set_circle_resolution(n)`` statements and
     # ``upload_attribute = upload_attribute`` (was ``set_attribute_data = set_attribute``)
     def leave_SimpleStatementLine(self, original, updated):
+        statements = []
+        for st in updated.body:
+            if m.matches(st, m.Expr(m.Call())):
+                live = self._live(st.value.func)
+                if live and (live[1] in LIVE_SETTERS or live[1] in TOGGLES):
+                    assign = self._live_assign(st.value, *live)
+                    if assign is None:
+                        self.errors.append(
+                            f"{self._line(original)}: {live[1]}(...) has odd arguments: "
+                            "rewrite it by hand"
+                        )
+                    else:
+                        st = assign.with_changes(semicolon=st.semicolon)
+            statements.append(st)
+        updated = updated.with_changes(body=statements)
         body = updated.body
         if len(body) == 1 and m.matches(body[0], m.Expr(m.Call())):
             if _call_name(body[0].value.func) in DROPPED:
@@ -728,6 +1025,7 @@ class Finder(cst.CSTVisitor):
         self.attrs: set[int] = set()
         self.in_all = 0
         self.keep: set[int] = set()
+        self.apps: list[bool] = []
 
     def _add(self, node, name):
         line = self.get_metadata(PositionProvider, node).start.line
@@ -737,9 +1035,11 @@ class Finder(cst.CSTVisitor):
 
     def visit_ClassDef(self, node):
         self.classes.append(node.name.value)
+        self.apps.append(_is_app(node))
 
     def leave_ClassDef(self, node):
         self.classes.pop()
+        self.apps.pop()
 
     def visit_Assign(self, node):
         self.in_all += _is_all(node)
@@ -762,6 +1062,10 @@ class Finder(cst.CSTVisitor):
         )
         if (owner, attr) in self.members:
             self._add(node, f"{owner}.{attr}")
+        if attr in LIVE_ALL and _live_target(attr, _dotted(value)):
+            self._add(node, attr)
+        if attr in APP_ATTRS and m.matches(value, m.Name("self")) and self.apps and self.apps[-1]:
+            self._add(node, f"App.{attr}")
         if attr in self.props:
             self._add(node, attr)
         rule = self.hinted.get(attr)
@@ -780,6 +1084,10 @@ class Finder(cst.CSTVisitor):
     def visit_ImportFrom(self, node):
         if _dotted(node.module) in MODULES:
             self._add(node, _dotted(node.module))
+        if not isinstance(node.names, cst.ImportStar) and _dotted(node.module).startswith("kiln"):
+            for a in node.names:
+                if _dotted(a.name) in LIVE_ALL:
+                    self._add(node, _dotted(a.name))
 
     def visit_Call(self, node):
         name = _call_name(node.func)
@@ -799,8 +1107,10 @@ class Finder(cst.CSTVisitor):
             return
         if body in self.names and (body not in AMBIGUOUS_WORDS or self.in_all):
             self._add(node, body)
-        elif body in self.props:  # getattr(x, "get_texture")
+        elif body in self.props or body in LIVE_ALL:  # getattr(x, "get_texture")
             self._add(node, f'"{body}"')
+        elif LIVE_PROSE.search(body):
+            self._add(node, f"{LIVE_PROSE.search(body).group(2)} (in prose)")
         # a removed name in prose (``kiln.rotate_deg(angle)`` in a docstring example): the word
         # pass cannot rewrite it, since the call changes shape
         for word in sorted(set(re.findall(r"\w+", body)) & (set(DEGREES) | DROPPED)):
@@ -863,6 +1173,10 @@ def doc_names() -> dict[str, str]:
     for key, new in DEGREES.items():
         out[key] = new
     out.update(dict.fromkeys(DROPPED, ""))
+    # live rows: the property or method they became (``get_mouse_x`` -> ``mouse.x``)
+    for key, new in LIVE_ALL.items():
+        out[key] = new.removeprefix("int(").removesuffix(" * 1000)")
+    out.update({f"App.{k}": f"kiln.{v}" for k, v in APP_ATTRS.items()})
     return out
 
 
@@ -897,6 +1211,11 @@ def rewrite_quarto(text: str) -> str:
             )
             entry = bare
             new = names.get(bare, bare)
+            if bare in LIVE_ALL:  # one entry per object; the sound readings as Master methods
+                obj, _, member = new.partition(".")
+                new = obj if obj != "master" else ""
+                if obj == "master" and bare in LIVE_METHODS:
+                    new = f"Master.{member}"
             new = f"{ns}.{new}" if ns and new else new
             if not new or new in seen:
                 continue

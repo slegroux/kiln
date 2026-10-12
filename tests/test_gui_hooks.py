@@ -208,7 +208,7 @@ def test_esc_taken_by_the_focus_does_not_quit():
 
     class Count(Hooks):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
     run(Count(), click(0, PROBE_Y) + key(3, Key.ESCAPE), frames=8)
     assert len(frames) == 8
@@ -228,7 +228,7 @@ def test_a_press_elsewhere_or_hiding_the_panel_ends_the_focus():
 
     class Hide(Hooks):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.visible = False
 
     app = Hide()
@@ -242,7 +242,7 @@ def test_with_no_focus_tab_and_esc_behave_as_before():
 
     class Count(Hooks):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
     app = Count()
     run(app, key(0, Key.TAB) + key(2, Key.ESCAPE), frames=8)
@@ -300,7 +300,7 @@ def test_esc_closes_a_popup_without_quitting_or_reaching_the_app():
 
     class Count(WithB):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
     app = Count()
     run(app, click(0, OPENER_Y) + key(3, Key.ESCAPE), frames=8)
@@ -311,7 +311,7 @@ def test_esc_closes_a_popup_without_quitting_or_reaching_the_app():
 def test_hiding_the_panel_of_its_widget_closes_the_popup():
     class Hide(WithB):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.visible = False
 
     app = Hide()

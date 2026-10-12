@@ -19,7 +19,7 @@ writes it (``pop.write``), and a predator with no prey in sight goes to it. The 
 writes ``goal``; it reads how old it is (``pop.intent_age``), and a goal that is no longer
 fresh is dropped for prowling. (The age runs on Kiln's clock, so a goal keeps ageing while
 the sketch is paused.) The steps run at a fixed 60 a second through
-``kiln.fixed_steps``, so the chase is the same at any frame rate.
+``kiln.clock.fixed_steps``, so the chase is the same at any frame rate.
 
 Mouse   click to call the embers there (they still chase what they see)
 Keys    space pause   t the tree   h caption   esc quit
@@ -143,9 +143,9 @@ BRAIN = agents.Selector(
 
 class Predators(kiln.App):
     def setup(self):
-        kiln.set_window_title("Shoal")
-        kiln.set_frame_rate(60)
-        kiln.set_background_color(*CLAY)
+        kiln.window.title = "Shoal"
+        kiln.clock.target_fps = 60
+        kiln.window.background = CLAY
         self.trails = kiln.Fbo(W, H, TextureFormat.RGBA16F)  # floats fade out cleanly
         self.trails.clear()
         self.rng = np.random.default_rng(2026)
@@ -253,7 +253,7 @@ class Predators(kiln.App):
             )
 
     def update(self):
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             if not self.paused:
                 self.step(dt)
 

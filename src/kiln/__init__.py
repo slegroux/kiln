@@ -17,13 +17,8 @@ from kiln.events import (
     KeyEvent,
     MouseButton,
     MouseEvent,
-    get_key_pressed,
-    get_mouse_pressed,
-    get_mouse_x,
-    get_mouse_y,
-    get_previous_mouse_x,
-    get_previous_mouse_y,
-    set_escape_quits_app,
+    keys,
+    mouse,
 )
 from kiln.graphics import (
     apply_matrix,
@@ -52,8 +47,6 @@ from kiln.graphics import (
     enable_blend_mode,
     end_shape,
     fill,
-    get_background_auto,
-    get_background_color,
     get_rect_mode,
     line,
     lines,
@@ -70,8 +63,6 @@ from kiln.graphics import (
     reset_matrix,
     rotate,
     scale,
-    set_background_auto,
-    set_background_color,
     set_color,
     set_hex_color,
     set_line_width,
@@ -113,25 +104,7 @@ from kiln.math import (
     signed_noise,
     wrap,
 )
-from kiln.utils import (
-    call_soon,
-    exit,
-    fixed_steps,
-    get_elapsed_time,
-    get_elapsed_time_millis,
-    get_frame_num,
-    get_frame_rate,
-    get_height,
-    get_last_frame_time,
-    get_width,
-    get_window_size,
-    reset_elapsed_time_counter,
-    set_frame_rate,
-    set_fullscreen,
-    set_vertical_sync,
-    set_window_title,
-    toggle_fullscreen,
-)
+from kiln.utils import call_soon, clock, exit, window
 
 __all__ = [
     "App",
@@ -172,6 +145,7 @@ __all__ = [
     "clamp",
     "clear",
     "clear_alpha",
+    "clock",
     "current_matrix",
     "current_style",
     "curve",
@@ -193,30 +167,15 @@ __all__ = [
     "end_shape",
     "exit",
     "fill",
-    "fixed_steps",
-    "get_background_auto",
-    "get_background_color",
-    "get_elapsed_time",
-    "get_elapsed_time_millis",
-    "get_frame_num",
-    "get_frame_rate",
-    "get_height",
-    "get_key_pressed",
-    "get_last_frame_time",
-    "get_mouse_pressed",
-    "get_mouse_x",
-    "get_mouse_y",
-    "get_previous_mouse_x",
-    "get_previous_mouse_y",
     "get_rect_mode",
-    "get_width",
-    "get_window_size",
     "in_range",
     "is_power_of_two",
+    "keys",
     "lerp",
     "line",
     "lines",
     "map",
+    "mouse",
     "next_contour",
     "next_power_of_two",
     "no_fill",
@@ -235,32 +194,24 @@ __all__ = [
     "rect",
     "rect_mode",
     "rects",
-    "reset_elapsed_time_counter",
     "reset_matrix",
     "rotate",
     "run",
     "save_screen",
     "scale",
-    "set_background_auto",
-    "set_background_color",
     "set_color",
-    "set_escape_quits_app",
-    "set_frame_rate",
-    "set_fullscreen",
     "set_hex_color",
     "set_line_width",
     "set_stroke_color",
     "set_style",
-    "set_vertical_sync",
-    "set_window_title",
     "sign",
     "signed_noise",
-    "toggle_fullscreen",
     "translate",
     "triangle",
     "vertex",
     "vertices",
     "winding",
+    "window",
     "wrap",
 ]
 
@@ -285,7 +236,6 @@ if TYPE_CHECKING:
         Synth,  # noqa: F401
         Tom,  # noqa: F401
     )
-    from kiln.sound.analysis import get_level, get_spectrum, get_waveform  # noqa: F401
     from kiln.sound.effects import (
         Bitcrush,  # noqa: F401
         Chorus,  # noqa: F401
@@ -298,8 +248,8 @@ if TYPE_CHECKING:
         Phaser,  # noqa: F401
         Reverb,  # noqa: F401
         master,  # noqa: F401
+        mic,  # noqa: F401
     )
-    from kiln.sound.stream import get_sound_volume, set_sound_volume  # noqa: F401
 
 _SOUND_NAMES = (
     "Clap",
@@ -329,14 +279,8 @@ _EFFECT_NAMES = (
     "Phaser",
     "Reverb",
     "master",
+    "mic",
 )
-_FUNCTION_MODULES = {
-    "get_level": "kiln.sound.analysis",
-    "get_spectrum": "kiln.sound.analysis",
-    "get_waveform": "kiln.sound.analysis",
-    "get_sound_volume": "kiln.sound.stream",
-    "set_sound_volume": "kiln.sound.stream",
-}
 
 
 def __getattr__(name: str):
@@ -345,12 +289,8 @@ def __getattr__(name: str):
 
         sound = importlib.import_module("kiln.sound")
         return sound if name == "sound" else getattr(sound, name)
-    if name in _FUNCTION_MODULES:
-        import importlib
-
-        return getattr(importlib.import_module(_FUNCTION_MODULES[name]), name)
     raise AttributeError(f"module 'kiln' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *_SOUND_NAMES, *_EFFECT_NAMES, *_FUNCTION_MODULES, "sound"})
+    return sorted({*globals(), *_SOUND_NAMES, *_EFFECT_NAMES, "sound"})

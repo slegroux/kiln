@@ -420,11 +420,11 @@ def test_the_range_text_never_runs_under_the_track_or_the_handles(args):
 
         def update(self):
             row = self.gui._rows[0]
-            if kiln.get_frame_num() > 1:  # what the last frame drew
+            if kiln.clock.frame > 1:  # what the last frame drew
                 x, _, w, _ = row.rect
                 tx, tw = row._track()
                 seen.append((x + w - theme.TEXT_INSET - row._text_width, tx + tw, tw, row._text))
-            self.range.value = self.tour[kiln.get_frame_num() % len(self.tour)]
+            self.range.value = self.tour[kiln.clock.frame % len(self.tour)]
 
     run(Wide(), [(0, AWAY)], frames=12)
     assert len(seen) >= 8

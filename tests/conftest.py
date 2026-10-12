@@ -100,7 +100,7 @@ def pinned_clock():
     """Runs Kiln's frame clock off the frame number, through ``kiln.testing.pinned_clock``.
 
     Frame n starts at ``n / 60`` s and every frame lasts exactly 1/60 s, whatever
-    the machine's load: ``last_frame_time``, ``frame_start``, ``get_elapsed_time``
+    the machine's load: ``last_frame_time``, ``frame_start``, ``clock.time``
     and ``kiln_time`` are all frame-exact, and frames are not paced. Use it for any
     test that depends on time (fades, double-clicks). Yields the frame rate.
     """

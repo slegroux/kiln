@@ -111,8 +111,8 @@ vec4 shade(Material m) {
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Crystalline")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Crystalline"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1887)  # a seed that spreads the first crystals well
         self.paused = False
         self.caption = True
@@ -324,7 +324,7 @@ class Remix(kiln.App):
             kiln.circles(self.pos[i], self.rad[i] * 0.5, np.column_stack([rgb, np.full(n, 255)]))
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         if self.clock < GROW_SECONDS:

@@ -71,8 +71,8 @@ def blur(a: np.ndarray) -> np.ndarray:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Cooling Glass")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Cooling Glass"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1291)  # Venice moves its glassmakers to Murano
         self.paused = False
         self.caption = True
@@ -181,11 +181,11 @@ class Remix(kiln.App):
         return BLOOM[(t * 255).astype(np.uint8)]
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         self.t += dt
-        x, y = self.mouse_x / CELL, self.mouse_y / CELL
+        x, y = kiln.mouse.x / CELL, kiln.mouse.y / CELL
         if 0 <= x < GW and 0 <= y < GH:
             self.torch = (x, y)
             self.torch_dist2 = (self.xx - x) ** 2 + (self.yy - y) ** 2

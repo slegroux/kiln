@@ -702,7 +702,7 @@ def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
 
     def draw(app):
         r = _state.renderer
-        if kiln.get_frame_num() == 1:  # frame 0 built the pipelines, which hold the real image
+        if kiln.clock.frame == 1:  # frame 0 built the pipelines, which hold the real image
             app.spy = r._records = WriteSpy(r._records)
         app.firsts = []
         for i in range(20):  # 20 edit-then-draw rounds in one frame
@@ -763,7 +763,7 @@ def test_pipelines_and_zengl_objects_stay_flat_over_300_frames(tmp_path):
         kiln.end_shape(True)
         app.image.draw(40, 40)
         r = _state.renderer
-        if kiln.get_frame_num() in (2, 299):
+        if kiln.clock.frame in (2, 299):
             counts.append((len(r.pipelines), r.pipelines.builds, len(r.ctx.gc())))
 
     render(draw, setup, frames=300)
@@ -790,7 +790,7 @@ def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline(
         texture.upload(solid((255, 0, 0, 255), (4, 4)))
         texture.draw(0, 0)
         texture.release()  # right after drawing: the draw is kept
-        if kiln.get_frame_num() in (5, 199):
+        if kiln.clock.frame in (5, 199):
             counts.append(_gpu_counts())
         app.released = not texture.allocated and texture.width == 0
 
@@ -813,7 +813,7 @@ def test_textures_dropped_without_release_are_reused_once_collected():
         texture.draw(0, 0)
         del texture  # the frame keeps it until its draws are rendered
         gc.collect()
-        if kiln.get_frame_num() in (5, 199):
+        if kiln.clock.frame in (5, 199):
             counts.append(_gpu_counts())
 
     pixels, _ = render(draw, frames=200)
@@ -829,10 +829,10 @@ def test_a_persistent_texture_updated_every_frame_builds_one_pipeline():
         app.texture = kiln.Texture()
 
     def draw(app):
-        value = kiln.get_frame_num() % 256
+        value = kiln.clock.frame % 256
         app.texture.upload(solid((value, 0, 0, 255), (16, 16)))
         app.texture.draw(0, 0)
-        if kiln.get_frame_num() in (1, 199):
+        if kiln.clock.frame in (1, 199):
             counts.append(_gpu_counts())
 
     pixels, _ = render(draw, setup, frames=200)
@@ -845,13 +845,13 @@ def test_texture_sizes_within_a_size_class_share_one_image():
     counts = []
 
     def draw(app):
-        w, h = sizes[kiln.get_frame_num() % len(sizes)]
+        w, h = sizes[kiln.clock.frame % len(sizes)]
         texture = kiln.Texture()
         texture.upload(solid((0, 0, 255, 255), (h, w)))
         texture.draw(0, 0)
         app.drawn = (w, h)
         texture.release()
-        if kiln.get_frame_num() in (4, 99):
+        if kiln.clock.frame in (4, 99):
             counts.append(_gpu_counts())
 
     pixels, app = render(draw, frames=100)
@@ -924,7 +924,7 @@ def test_the_pool_keeps_a_few_free_exact_size_images_oldest_dropped_first(monkey
 
     def draw(app):
         r = _state.renderer
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             # Repeating textures (and Fbos) get images of exactly their size: 10 distinct ones.
             textures = []
             for i in range(10):
@@ -971,7 +971,7 @@ def test_fbos_of_a_new_size_every_frame_warn_once_early_and_fixed_sizes_dont():
     sizes = [(20 + 3 * i, 30) for i in range(renderer_module._POOL_EXACT_FREE)]
 
     def cycle(app):
-        fbo = kiln.Fbo(*sizes[kiln.get_frame_num() % len(sizes)])
+        fbo = kiln.Fbo(*sizes[kiln.clock.frame % len(sizes)])
         with fbo:
             kiln.clear(255, 0, 0, 255)
         fbo.draw(0, 0)
@@ -1003,7 +1003,7 @@ def test_3000_frames_of_random_size_fbos_and_repeating_textures_stay_bounded():
         texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
         texture.upload(app.data[: rng.randrange(8, 128), : rng.randrange(8, 128)])
         texture.draw(0, 0, 40, 40)
-        n = kiln.get_frame_num()
+        n = kiln.clock.frame
         if n in (1000, 2999):
             r = _state.renderer
             samples[n] = (
@@ -1052,13 +1052,13 @@ def test_texture_churn_memory_stays_bounded_over_1000_frames(mode):
 
     def draw(app):
         texture = kiln.Texture()
-        texture.upload(solid((kiln.get_frame_num() % 256, 0, 0, 255), (16, 16)))
+        texture.upload(solid((kiln.clock.frame % 256, 0, 0, 255), (16, 16)))
         texture.draw(0, 0)
         if mode == "release":
             texture.release()
         else:
             del texture
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         if frame in (100, 1099):
             gc.collect()
             peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -1085,7 +1085,7 @@ def test_window_growth_rebuilds_texture_pipelines_lazily(tmp_path):
             self.image = kiln.Image(path)
 
         def update(self):
-            if kiln.get_frame_num() == 1:
+            if kiln.clock.frame == 1:
                 _state.renderer.resize((300, 300), (300, 300))  # outgrows the target
 
         def draw(self):
