@@ -447,7 +447,8 @@ class Synth(Instrument):
         drive: Filter input level, 0 to 1 (default 0.2): from warm to fuzzy.
         attack: Amp envelope attack, seconds, 0 to 20 (default 0.005).
         decay: Amp envelope decay to the sustain level, seconds, 0 to 20 (default 0.3).
-        sustain: Amp level while the note is held, 0 to 1 (default 1).
+        sustain: Amp level while the note is held, 0 to 1 (default 1). At 0 the
+            voice frees itself once it falls silent, so a later `note_off` does nothing.
         release: Amp envelope release after ``note_off``, seconds, 0 to 20 (default 0.15).
         filter_attack: Filter envelope attack, seconds, 0 to 20 (default 0.005).
         filter_decay: Filter envelope decay, seconds, 0 to 20 (default 0.4).
