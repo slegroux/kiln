@@ -7,7 +7,6 @@ namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and ``ofBaseApp`` is ``kiln.
 # The package version, read by hatch for the distribution's metadata.
 __version__ = "0.1.0"
 
-# ruff: noqa: F401  (the TYPE_CHECKING sound imports are not in __all__ on purpose)
 from typing import TYPE_CHECKING
 
 from kiln.app import App, run
@@ -281,36 +280,36 @@ __all__ = [
 # (The TYPE_CHECKING import is for type checkers and the API reference only.)
 if TYPE_CHECKING:
     from kiln.sound import (
-        Clap,
-        Cowbell,
-        Cymbal,
-        HiHat,
-        Instrument,
-        Kick,
-        Pluck,
-        Rimshot,
-        Sequencer,
-        Sfx,
-        Snare,
-        SoundStream,
-        Synth,
-        Tom,
+        Clap,  # noqa: F401
+        Cowbell,  # noqa: F401
+        Cymbal,  # noqa: F401
+        HiHat,  # noqa: F401
+        Instrument,  # noqa: F401
+        Kick,  # noqa: F401
+        Pluck,  # noqa: F401
+        Rimshot,  # noqa: F401
+        Sequencer,  # noqa: F401
+        Sfx,  # noqa: F401
+        Snare,  # noqa: F401
+        SoundStream,  # noqa: F401
+        Synth,  # noqa: F401
+        Tom,  # noqa: F401
     )
-    from kiln.sound.analysis import get_level, get_spectrum, get_waveform
+    from kiln.sound.analysis import get_level, get_spectrum, get_waveform  # noqa: F401
     from kiln.sound.effects import (
-        Bitcrush,
-        Chorus,
-        Delay,
-        Drive,
-        Effect,
-        Flanger,
-        Limiter,
-        Master,
-        Phaser,
-        Reverb,
-        master,
+        Bitcrush,  # noqa: F401
+        Chorus,  # noqa: F401
+        Delay,  # noqa: F401
+        Drive,  # noqa: F401
+        Effect,  # noqa: F401
+        Flanger,  # noqa: F401
+        Limiter,  # noqa: F401
+        Master,  # noqa: F401
+        Phaser,  # noqa: F401
+        Reverb,  # noqa: F401
+        master,  # noqa: F401
     )
-    from kiln.sound.stream import get_sound_volume, set_sound_volume
+    from kiln.sound.stream import get_sound_volume, set_sound_volume  # noqa: F401
 
 _SOUND_NAMES = (
     "Clap",
