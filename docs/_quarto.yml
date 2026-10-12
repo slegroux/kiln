@@ -28,44 +28,56 @@ website:
         href: getting-started.qmd
       - text: Tutorials
         menu:
+          # BEGIN tutorials menu
           - text: Overview
             href: tutorials/index.qmd
-          - text: Shapes
+          - text: "---"
+          - text: "Drawing"
+          - text: "Shapes"
             href: tutorials/shapes.qmd
-          - text: Color
+          - text: "Color"
             href: tutorials/color.qmd
-          - text: Transforms
+          - text: "Transforms"
             href: tutorials/transforms.qmd
-          - text: Custom shapes
+          - text: "Custom shapes"
             href: tutorials/custom-shapes.qmd
-          - text: Images
-            href: tutorials/images.qmd
-          - text: Pixels and screen
-            href: tutorials/pixels.qmd
-          - text: Offscreen drawing
-            href: tutorials/offscreen.qmd
-          - text: Meshes
-            href: tutorials/meshes.qmd
-          - text: Shaders
-            href: tutorials/shaders.qmd
-          - text: GPGPU particles
-            href: tutorials/gpgpu.qmd
-          - text: Instancing
-            href: tutorials/instancing.qmd
-          - text: Blending and trails
+          - text: "Blending and trails"
             href: tutorials/blending.qmd
-          - text: Noise and randomness
-            href: tutorials/noise-and-randomness.qmd
-          - text: Interaction
-            href: tutorials/interaction.qmd
-          - text: Text
+          - text: "Text"
             href: tutorials/text.qmd
+          - text: "---"
+          - text: "Images and GPU"
+          - text: "Images"
+            href: tutorials/images.qmd
+          - text: "Pixels and screen"
+            href: tutorials/pixels.qmd
+          - text: "Offscreen drawing"
+            href: tutorials/offscreen.qmd
+          - text: "Shaders"
+            href: tutorials/shaders.qmd
+          - text: "Meshes"
+            href: tutorials/meshes.qmd
+          - text: "Instancing"
+            href: tutorials/instancing.qmd
+          - text: "GPGPU particles"
+            href: tutorials/gpgpu.qmd
+          - text: "---"
+          - text: "Motion and interaction"
+          - text: "Interaction"
+            href: tutorials/interaction.qmd
+          - text: "Noise and randomness"
+            href: tutorials/noise-and-randomness.qmd
           - text: "GUI: controls and panels"
             href: tutorials/gui.qmd
+          - text: "---"
+          - text: "Agents"
           - text: "Agents: a flock that decides"
             href: tutorials/agents.qmd
-          - text: Performance
+          - text: "---"
+          - text: "Performance"
+          - text: "Performance"
             href: tutorials/performance.qmd
+          # END tutorials menu
       - text: Gallery
         menu:
           - { text: Showcase and examples, href: gallery.qmd }
