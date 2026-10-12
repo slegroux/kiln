@@ -47,7 +47,8 @@ from kiln.testing import (  # noqa: E402
 )
 
 OUT = ROOT / "docs/media/showcase.jpg"
-QUALITY = 80
+QUALITY = 66
+SHOW_WIDTH = 2000  # shown at most about 1000 wide: 2x for sharp screens
 CROP_WIDTH = 400  # a panel crop's width in pixels: shown about 310 to 400 wide
 CROP_QUALITY = 75
 
@@ -117,9 +118,12 @@ def main() -> None:
         )
     OUT.parent.mkdir(exist_ok=True)
     image = Image.fromarray(pixels, "RGBA").convert("RGB")
-    image.save(OUT, quality=QUALITY, optimize=True)
+    shown = image.resize(
+        (SHOW_WIDTH, round(image.height * SHOW_WIDTH / image.width)), Image.Resampling.LANCZOS
+    )
+    shown.save(OUT, quality=QUALITY, optimize=True)
     print(
-        f"{OUT.relative_to(ROOT)}: {image.width}x{image.height}, {OUT.stat().st_size / 1024:.0f} KB"
+        f"{OUT.relative_to(ROOT)}: {shown.width}x{shown.height}, {OUT.stat().st_size / 1024:.0f} KB"
     )
     for old in OUT.parent.glob("showcase-*.jpg"):  # a panel no tutorial shows any more
         old.unlink()

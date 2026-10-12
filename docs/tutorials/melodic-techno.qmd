@@ -37,7 +37,7 @@ pads, and a kick that makes everything breathe. Listen first:
 ```{python}
 #| echo: false
 track = example.render_track()
-name = _write_audio(pathlib.Path("media/melodic-techno-track"), track, example.SR, kbps=128)
+name = _write_audio(pathlib.Path("media/melodic-techno-track"), track, example.SR, kbps=96)
 display(HTML(f'<audio controls preload="none" src="media/{name}"></audio>'))
 ```
 
