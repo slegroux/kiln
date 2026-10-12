@@ -2,7 +2,7 @@
 
 import re
 import warnings
-from collections.abc import Iterable, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping
 from os import PathLike
 from typing import Literal
 
@@ -737,9 +737,21 @@ def _edges(tris: np.ndarray) -> np.ndarray:
 
 
 class MeshAttributes(MutableMapping):
-    """``Mesh.attributes``: a mesh's named per-vertex values, checked as they are stored."""
+    """``Mesh.attributes``: a mesh's named per-vertex values, checked as they are stored.
+
+    Each ``mesh.attributes`` read is a new view onto the same data, so two views
+    of one mesh see the same values. ``==`` compares names and values
+    (``np.array_equal``), with a view or a plain dict of arrays.
+    """
 
     __slots__ = ("_mesh",)
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, Mapping):
+            return NotImplemented
+        return self.keys() == other.keys() and all(np.array_equal(self[k], other[k]) for k in self)
+
+    __hash__ = None  # mutable
 
     def __init__(self, mesh: Mesh) -> None:
         self._mesh = mesh

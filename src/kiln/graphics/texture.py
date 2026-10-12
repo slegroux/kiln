@@ -378,7 +378,8 @@ class Texture:
         ``mag`` defaults to its unmipmapped version. The texture keeps its pixels.
 
         Raises:
-            ValueError: An unknown filter, or a mipmap filter as ``mag``.
+            ValueError: An unknown filter, a mipmap filter as ``mag``, or a sequence
+                that is not a pair.
         """
         return (
             TextureFilter(self._sampler["min_filter"]),
@@ -392,6 +393,10 @@ class Texture:
         | TextureFilterValue
         | tuple[TextureFilter | TextureFilterValue, TextureFilter | TextureFilterValue],
     ) -> None:
+        if isinstance(value, (tuple, list)) and len(value) != 2:
+            raise ValueError(
+                f"texture.filter takes one value or a (min, mag) pair, got {len(value)} values"
+            )
         min_filter, mag_filter = value if isinstance(value, (tuple, list)) else (value, None)
         lo = _name(min_filter, TextureFilter, "filter")
         mag = lo
@@ -421,7 +426,7 @@ class Texture:
         it are rebuilt).
 
         Raises:
-            ValueError: An unknown wrap mode.
+            ValueError: An unknown wrap mode, or a sequence that is not a pair.
         """
         return TextureWrap(self._sampler["wrap_x"]), TextureWrap(self._sampler["wrap_y"])
 
@@ -432,6 +437,10 @@ class Texture:
         | TextureWrapValue
         | tuple[TextureWrap | TextureWrapValue, TextureWrap | TextureWrapValue],
     ) -> None:
+        if isinstance(value, (tuple, list)) and len(value) != 2:
+            raise ValueError(
+                f"texture.wrap takes one value or a (s, t) pair, got {len(value)} values"
+            )
         wrap_s, wrap_t = value if isinstance(value, (tuple, list)) else (value, None)
         s = _name(wrap_s, TextureWrap, "wrap mode")
         t = s if wrap_t is None else _name(wrap_t, TextureWrap, "wrap mode")
@@ -647,6 +656,10 @@ class Texture:
         ``texture.anchor = (0.5, 0.5)`` centres the texture on (x, y); ``None``
         (the default) draws from the top-left corner again. Setting it clears
         ``anchor_point``. Reads None while the anchor is set in points.
+
+        ``None`` removes the anchor whichever kind is set (oF's ``resetAnchor``),
+        so ``t.anchor = t.anchor`` drops an anchor set in points: copy
+        ``anchor_point`` too to keep it.
         """
         anchor = self._anchor
         return anchor[:2] if anchor is not None and anchor[2] else None
@@ -665,6 +678,7 @@ class Texture:
 
         ``(x, y)`` from the top-left edge, or ``None`` for none. Setting it
         clears ``anchor``. Reads None while the anchor is set in fractions.
+        ``None`` removes the anchor whichever kind is set, as for ``anchor``.
         """
         anchor = self._anchor
         return anchor[:2] if anchor is not None and not anchor[2] else None

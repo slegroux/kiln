@@ -37,7 +37,7 @@ class Blend(Mode):
 
 
 class RectMode(Mode):
-    """How ``rect`` and ``rect`` read their x, y. Equivalent to ofRectMode.
+    """How ``rect`` and ``image.draw`` read their x, y. Equivalent to ofRectMode.
 
     Ellipses and circles are always centred on (x, y) whatever the rect mode,
     as in oF.

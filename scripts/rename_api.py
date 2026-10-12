@@ -18,6 +18,26 @@ mechanically and lists the rest as deferred, each with the slice that will take 
 
 It is idempotent: a second run finds nothing to change. Docs (``.qmd``) are not touched yet.
 
+Internal migration tool: not hardened for arbitrary user code. It migrates this repo and
+swarm, and is not shipped for users' code. Known limits, none of which occurs in either repo
+(checked 2026-10-12):
+
+- the 2b-6 object methods (``SHAPE_METHODS``) are rewritten on any receiver but ``self``, with
+  no Kiln-receiver gating, in files with or without a kiln import, and ``--check`` counts them
+  the same way: ``lc.set_colors("red")`` (matplotlib) becomes ``lc.colors = "red"``,
+  ``el.get_attribute("href")`` (selenium) ``el.attributes["href"]``, ``prog.set_uniform(n, v)``
+  ``prog[n] = v``, and a local class's own method is rewritten at its call sites;
+- ``draw_ellipses`` sizes are halved element by element only in a list or tuple of number
+  literals; a list holding names (``[[w, h]]``), a comprehension or a list variable becomes
+  ``x / 2``, a ``TypeError`` at run time (numpy arrays are fine);
+- ``random_uniform(high=5)`` becomes ``random(5, 1.0)``: a lone ``low``/``high`` keyword is
+  read as ``low``;
+- the old int-mode check flags any receiver's ``.blend``/``.winding``/``.rect_mode`` compared
+  with an int (any operator), and ``int(X.Blend.ADD)`` on any ``X``, including another
+  package's ``BlendMode``; ``style(rect_mode=1)`` is reported as ``style(1)``;
+- ``BlendMode`` imported from another package under an alias is renamed inside that import,
+  and a local ``class BlendMode`` in a file without a kiln import is renamed.
+
 Kinds of applied rows:
 
 - ``name``: an identifier renamed everywhere it appears (function, class, method, property,

@@ -138,7 +138,7 @@ def test_pattern_and_set_pattern_round_trip():
     for bad in ("x...", "x...x...x...x..?", PATTERN + "x"):
         with pytest.raises(ValueError, match="pattern"):
             app.grid.patterns["kick"] = bad
-    with pytest.raises(ValueError, match="track"):
+    with pytest.raises(KeyError, match="track"):
         app.grid.patterns["tom"]
     assert app.grid.patterns["kick"] == "x...x...X......."
 

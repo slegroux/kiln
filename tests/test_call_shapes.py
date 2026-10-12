@@ -134,6 +134,80 @@ def test_rect_radius_rejects_other_than_one_or_four_radii():
 
 
 @pytest.mark.gpu
+def test_rect_radius_rejects_corners_that_are_not_numbers():
+    def draw(app):
+        with pytest.raises(TypeError, match="corners must be numbers"):
+            kiln.rect(0, 0, 10, 10, radius=(1, 2, "3", 4))
+        kiln.rect(0, 0, 10, 10, radius=(np.float32(1), 2, np.int64(3), 4))  # numpy is fine
+        app.ok = True
+
+    app = Sketch(draw)
+    render_frames(app, size=(16, 16))
+    assert app.ok
+
+
+@pytest.mark.gpu
+def test_a_scalar_zero_radius_draws_the_rounded_kind_with_square_corners():
+    def zero(app):
+        kiln.fill(200, 90, 30)
+        kiln.rect(20.5, 30.25, 90, 60, radius=0)
+
+    def corners(app):
+        kiln.fill(200, 90, 30)
+        kiln.rect(20.5, 30.25, 90, 60, radius=(0, 0, 0, 0))
+
+    def sharp(app):
+        kiln.fill(200, 90, 30)
+        kiln.rect(20.5, 30.25, 90, 60)
+
+    a = render(zero)
+    assert np.array_equal(a, render(corners))
+    assert np.abs(a.astype(int) - render(sharp).astype(int)).max() <= 2
+
+
+@pytest.mark.gpu
+def test_mesh_edits_in_place_are_drawn_at_the_next_draw():
+    # Mesh.draw reads mesh.vertices/colors at every draw (no GPU copy is kept), so an
+    # in-place edit of the array a property returns shows at the next draw.
+    def setup(app):
+        app.mesh = kiln.Mesh(
+            vertices=[(10, 10), (60, 10), (10, 60)],
+            colors=[(255, 0, 0)] * 3,
+            mode=kiln.PrimitiveMode.TRIANGLES,
+        )
+        app.frame = 0
+
+    def draw(app):
+        if app.frame == 1:
+            app.mesh.vertices[:, 0] += 100  # move it right, in place
+            app.mesh.colors[:, :3] = (0, 0, 255)
+        app.mesh.draw()
+        app.frame += 1
+
+    first = render_frames(Sketch(draw, setup), size=(192, 192), frames=1)
+    second = render_frames(Sketch(draw, setup), size=(192, 192), frames=2)
+    assert np.array_equal(first[20, 20, :3], [255, 0, 0])
+    assert np.array_equal(second[20, 20, :3], [20, 20, 20])  # the background
+    assert np.array_equal(second[20, 120, :3], [0, 0, 255])
+
+
+@pytest.mark.gpu
+def test_texture_filter_and_wrap_name_the_property_for_a_bad_sequence():
+    def setup(app):
+        t = kiln.Texture(4, 4)
+        for bad in (("nearest",), ("nearest", "linear", "linear")):
+            with pytest.raises(ValueError, match=r"texture.filter takes one value or a \(min"):
+                t.filter = bad
+            with pytest.raises(ValueError, match=r"texture.wrap takes one value or a \(s, t\)"):
+                t.wrap = bad
+        app.ok = True
+
+    app = Sketch(lambda app: None, setup)
+    render_frames(app, size=(8, 8))
+    assert app.ok
+
+
+@pytest.mark.gpu
 def test_texture_settings_are_read_write_properties():
     seen = {}
 
@@ -183,6 +257,21 @@ def test_anchors_are_properties_and_setting_one_clears_the_other():
     assert img.anchor is None
 
 
+def test_none_on_either_anchor_removes_the_anchor_whichever_kind_is_set():
+    # ``None`` is oF's resetAnchor on either property, so copying the other kind's None
+    # back drops the anchor (documented on Texture.anchor).
+    t = kiln.Texture()
+    t.anchor_point = (3, 4)
+    t.anchor = t.anchor  # reads None while the anchor is in points
+    assert t.anchor_point is None and t.anchor is None
+    t.anchor = (0.5, 0.5)
+    t.anchor_point = None
+    assert t.anchor is None
+    t.anchor_point = (3, 4)
+    t.anchor, t.anchor_point = t.anchor, t.anchor_point  # copying both keeps it
+    assert t.anchor_point == (3.0, 4.0)
+
+
 def test_image_pixels_round_trip():
     img = kiln.Image()
     assert img.pixels.shape == (0, 0, 4)
@@ -221,6 +310,12 @@ def test_mesh_attributes_are_a_checked_mapping():
         mesh.attributes["nope"]
     del mesh.attributes["id"]
     assert list(mesh.attributes) == ["age"]
+    # == compares names and values (no numpy ambiguity); each read is a new view
+    assert mesh.attributes == {"age": np.array([1.0, 2.0, 3.0], np.float32)}
+    assert mesh.attributes != {"age": np.array([1.0, 2.0, 4.0], np.float32)}
+    assert mesh.attributes != {"other": np.array([1.0, 2.0, 3.0], np.float32)}
+    assert mesh.attributes == mesh.attributes and mesh.attributes is not mesh.attributes
+    assert mesh.attributes != [1.0]
 
 
 def test_grid_patterns_are_keyed_by_track():
@@ -229,8 +324,22 @@ def test_grid_patterns_are_keyed_by_track():
     assert grid.patterns["kick"] == "x.X." and grid.patterns[0] == "x.X."
     assert grid.patterns["hat"] == "...."
     assert list(grid.patterns) == ["kick", "hat"] and len(grid.patterns) == 2
-    with pytest.raises(ValueError, match="no track"):
+    with pytest.raises(KeyError, match="no track"):
         grid.patterns["tom"]
+    with pytest.raises(KeyError, match="no track"):
+        grid.patterns["tom"] = "x..."
+    # a mutable mapping over the fixed tracks
+    assert "kick" in grid.patterns and 1 in grid.patterns
+    assert "tom" not in grid.patterns and 2 not in grid.patterns and 0.5 not in grid.patterns
+    assert dict(grid.patterns) == {"kick": "x.X.", "hat": "...."}
+    assert grid.patterns.get("tom") is None and grid.patterns.get("hat") == "...."
+    assert list(grid.patterns.keys()) == ["kick", "hat"]
+    assert list(grid.patterns.items()) == [("kick", "x.X."), ("hat", "....")]
+    grid.patterns.update(hat="xxxx")
+    assert grid.patterns["hat"] == "xxxx" and grid.patterns == {"kick": "x.X.", "hat": "xxxx"}
+    with pytest.raises(TypeError, match="fixed"):
+        del grid.patterns["kick"]
+    assert grid.patterns["kick"] == "x.X."
 
 
 def test_random_takes_no_argument_one_or_two():
@@ -253,7 +362,9 @@ GONE = [  # (owner, space-separated old names)
     (kiln.Shader, "set_uniform set_uniform_texture load_material_file"),  # rename_api: keep
     (kiln.Mesh, "draw_wireframe get_vertices set_vertices get_colors"),  # rename_api: keep
     (kiln.Mesh, "get_attribute set_attribute has_attribute"),  # rename_api: keep
-    (kiln.Mesh, "get_attribute_names"),  # rename_api: keep
+    (kiln.Mesh, "get_attribute_names set_colors get_indices set_indices"),  # rename_api: keep
+    (kiln.Mesh, "get_normals set_normals get_tex_coords set_tex_coords"),  # rename_api: keep
+    (kiln, "deg_to_rad rad_to_deg random_uniform"),  # rename_api: keep
     (kiln.Vbo, "draw_instanced draw_elements_instanced"),  # rename_api: keep
     (kiln.Vbo, "get_attribute_names has_attribute"),  # rename_api: keep
     (kiln.gui.parameter.GridParameter, "pattern set_pattern"),  # rename_api: keep

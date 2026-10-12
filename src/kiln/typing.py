@@ -7,6 +7,10 @@ catches ``blend("ad")``. ``ColorLike`` is anything ``fill``, ``stroke`` and ``Co
     from kiln.typing import BlendValue, ColorLike
 
     def glow(colour: ColorLike, mode: kiln.Blend | BlendValue = "add") -> None: ...
+
+Import from the module, ``from kiln.typing import ...`` or ``import kiln.typing as kt``;
+not ``from kiln import typing``, which binds the name ``typing`` to this module and hides
+the standard library's ``typing`` in the importing file.
 """
 
 from __future__ import annotations

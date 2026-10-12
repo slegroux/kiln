@@ -444,6 +444,7 @@ def rect(
 
     Raises:
         ValueError: ``radius`` is a sequence of other than 4 radii.
+        TypeError: A corner radius is not a number.
     """
     r = _state.renderer
     s = r.style
@@ -463,6 +464,8 @@ def rect(
                 "rect(radius=) takes one radius or 4, (top_left, top_right, bottom_right, "
                 f"bottom_left); got {len(corners)}"
             )
+        if not all(isinstance(c, numbers.Real) for c in corners):
+            raise TypeError(f"rect(radius=) corners must be numbers, got {corners!r}")
         kind, (tl, tr, br, bl) = KIND_RECT_ROUNDED, corners
     if s._stroke_rgba is not None:
         _stroked(r, s, kind, x, y, hw, hh, tl, tr, br, bl)

@@ -348,6 +348,7 @@ def test_bad_uniform_values_raise_clear_errors():
             s["missing"] = 1.0
             s["missing"] = 2.0
         assert len(caught) == 1 and "declares no uniform 'missing'" in str(caught[0].message)
+        assert caught[0].filename == __file__  # the line with s["missing"] = ...
         s["i1"] = 3.0  # a whole float is fine for an int
         app.ok = True
 
@@ -549,6 +550,8 @@ def test_load_material_file_names_the_file_and_version_lines_are_ignored(tmp_pat
     def setup(app):
         app.shader = kiln.Shader()
         app.shader.load_material(good)
+        app.from_str = kiln.Shader()
+        app.from_str.load_material(str(good))  # a one-line str is a path, as for load()
         with pytest.raises(kiln.ShaderError, match=r"bad\.glsl doesn't compile") as caught:
             kiln.Shader().load_material(bad)
         app.lines = caught.value.lines
@@ -560,6 +563,7 @@ def test_load_material_file_names_the_file_and_version_lines_are_ignored(tmp_pat
     pixels, app = render(draw, setup, size=(8, 8))
     assert np.array_equal(pixels[4, 4, :3], [0, 255, 0])
     assert app.lines == [2]
+    assert app.from_str._program is not None
 
 
 def test_a_material_loaded_before_the_app_compiles_at_first_with():

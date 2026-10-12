@@ -921,8 +921,8 @@ class Shader:
         | in vec2 texcoord;  | 3        | tex_coords, 0-1; (0, 0) without            |
 
     Any other input is a *named attribute*: ``in float age;`` reads the
-    Vbo's ``upload_attribute("age", ...)`` (or Mesh's ``set_attribute``) values. Kiln gives named
-    inputs the locations from 4 up, in declaration order (or the ``layout``
+    Vbo's ``upload_attribute("age", ...)`` (or a Mesh's ``attributes["age"]``) values.
+    Kiln gives named inputs the locations from 4 up, in declaration order (or the ``layout``
     location 4-15 you write); each is a ``float``, ``vec2``-``vec4``, ``int``,
     ``ivec2``-``ivec4``, ``uint`` or ``uvec2``-``uvec4``, with data of the same
     components and number type. Drawing a Vbo that lacks one, or has it in
@@ -1306,7 +1306,7 @@ class Shader:
                     f"shader[{name!r}]: the shader declares no uniform {name!r}; "
                     "ignored. (Warned once.)",
                     RuntimeWarning,
-                    stacklevel=2,
+                    stacklevel=3,  # the line with shader[name] = value
                 )
             return
         data = _pack(name, declared, values)
