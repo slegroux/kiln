@@ -3,9 +3,9 @@
 Three checks, run with ``uv run python scripts/check_api_map.py``:
 
 1. Every Kiln name in the tables of ``docs/of-to-kiln.qmd`` exists in ``kiln``.
-2. Every name in ``kiln.__all__``, every public name defined in ``kiln.testing`` and
-   every name in ``kiln.agents.__all__`` appears in those tables, and so does every
-   public method, property and attribute of the ``kiln.agents`` classes
+2. Every name in ``kiln.__all__`` and the lazy sound names, every public name defined in
+   ``kiln.testing`` and every name in ``kiln.agents.__all__`` appears in those tables, and so
+   does every public method, property and attribute of the ``kiln.agents`` classes
    (``agents.Population.sense``, ``agents.Tree.draw``, ``agents.Senses.count`` ...).
 3. Every one of those names, except the members of the ``kiln.agents`` classes (which
    are documented on their class's page), is listed in a quartodoc section of
@@ -91,7 +91,8 @@ def agents_members() -> list[str]:
 
 def public_names() -> dict[str, str]:
     """Maps every public name to its top-level key: ``X``, ``testing.X`` or ``agents.X``."""
-    names = {n: n for n in kiln.__all__}
+    lazy = (*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES)
+    names = {n: n for n in (*kiln.__all__, *lazy)}
     names.update({f"agents.{n}": f"agents.{n}" for n in kiln.agents.__all__})
     for n, obj in vars(kiln.testing).items():
         owned = getattr(obj, "__module__", None) == "kiln.testing"

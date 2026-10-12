@@ -621,7 +621,8 @@ def test_showcase_names_every_public_api():
     # other sound names are the sound tutorials' and examples' to show.
     sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES}
     sound -= {"Synth", "Pluck", "get_spectrum", "get_level"}
-    missing = [name for name in kiln.__all__ if name != "run" and name not in used | sound]
+    names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES]
+    missing = [name for name in names if name != "run" and name not in used | sound]
     assert missing == []
 
 

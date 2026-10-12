@@ -7,6 +7,7 @@ namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and ``ofBaseApp`` is ``kiln.
 # The package version, read by hatch for the distribution's metadata.
 __version__ = "0.1.0"
 
+# ruff: noqa: F401  (the TYPE_CHECKING sound imports are not in __all__ on purpose)
 from typing import TYPE_CHECKING
 
 from kiln.app import App, run
@@ -140,54 +141,30 @@ from kiln.utils import (
 
 __all__ = [
     "App",
-    "Bitcrush",
     "BlendMode",
     "BufferUsage",
-    "Chorus",
-    "Clap",
     "Color",
-    "Cowbell",
-    "Cymbal",
-    "Delay",
     "DragInfo",
-    "Drive",
-    "Effect",
     "Fbo",
-    "Flanger",
     "Gui",
-    "HiHat",
     "Image",
-    "Instrument",
     "Key",
     "KeyEvent",
-    "Kick",
-    "Limiter",
-    "Master",
     "Mesh",
     "MouseButton",
     "MouseEvent",
     "Parameter",
-    "Phaser",
-    "Pluck",
     "PolyWindingMode",
     "PrimitiveMode",
     "RectMode",
     "Rectangle",
-    "Reverb",
-    "Rimshot",
-    "Sequencer",
-    "Sfx",
     "Shader",
     "ShaderError",
-    "Snare",
-    "SoundStream",
     "Style",
-    "Synth",
     "Texture",
     "TextureFilter",
     "TextureFormat",
     "TextureWrap",
-    "Tom",
     "TrueTypeFont",
     "Vbo",
     "background",
@@ -234,18 +211,14 @@ __all__ = [
     "get_height",
     "get_key_pressed",
     "get_last_frame_time",
-    "get_level",
     "get_mouse_pressed",
     "get_mouse_x",
     "get_mouse_y",
     "get_previous_mouse_x",
     "get_previous_mouse_y",
     "get_rect_mode",
-    "get_sound_volume",
-    "get_spectrum",
     "get_style",
     "get_width",
-    "get_waveform",
     "get_window_size",
     "in_range",
     "is_power_of_two",
@@ -253,7 +226,6 @@ __all__ = [
     "load_identity_matrix",
     "load_matrix",
     "map",
-    "master",
     "mult_matrix",
     "next_contour",
     "next_pow2",
@@ -290,7 +262,6 @@ __all__ = [
     "set_line_width",
     "set_poly_mode",
     "set_rect_mode",
-    "set_sound_volume",
     "set_stroke_color",
     "set_style",
     "set_vertical_sync",
@@ -304,6 +275,8 @@ __all__ = [
     "wrap",
 ]
 
+# Sound names are not in __all__ (a star import would load Numba); they resolve through
+# __getattr__ and are listed by __dir__.
 # Sound loads on first use: `import kiln` imports neither Numba nor PortAudio.
 # (The TYPE_CHECKING import is for type checkers and the API reference only.)
 if TYPE_CHECKING:
@@ -388,3 +361,7 @@ def __getattr__(name: str):
 
         return getattr(importlib.import_module(_FUNCTION_MODULES[name]), name)
     raise AttributeError(f"module 'kiln' has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *_SOUND_NAMES, *_EFFECT_NAMES, *_FUNCTION_MODULES, "sound"})

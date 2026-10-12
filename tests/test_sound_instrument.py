@@ -36,7 +36,6 @@ def rms(x: np.ndarray) -> float:
     return float(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
 
 
-@pytest.mark.slow
 def test_import_kiln_loads_neither_numba_nor_sounddevice():
     code = (
         "import kiln, sys; "
@@ -44,6 +43,21 @@ def test_import_kiln_loads_neither_numba_nor_sounddevice():
         "and '_sounddevice_data' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_star_import_stays_graphics_only():
+    blocked = (
+        "import sys\n"
+        "class Block:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name.split('.')[0] in ('numba', 'sounddevice', 'llvmlite'):\n"
+        "            raise ImportError(name)\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "from kiln import *\n"
+    )
+    subprocess.run([sys.executable, "-c", blocked], check=True)
+    loaded = "import sys\nfrom kiln import *\nassert 'numba' not in sys.modules\n"
+    subprocess.run([sys.executable, "-c", loaded], check=True)
 
 
 def test_render_returns_frames_by_channels():
