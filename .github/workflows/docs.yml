@@ -1,0 +1,78 @@
+# Builds the docs site and publishes it to GitHub Pages.
+# Tutorial cells need an OpenGL 4.1 context, which GitHub's runners don't have, so this
+# job never executes code: `_freeze/` is committed and Quarto renders every page from its
+# frozen output. A page whose .qmd changed without a local re-render has no valid frozen
+# output; Quarto then tries to run its cells and the build fails, which is the signal to
+# re-render that page locally (`scripts/docs_publish.sh --render`) and commit `_freeze/`.
+# Pull requests that touch the docs build the site without deploying it. Deploying needs
+# Pages enabled with "GitHub Actions" as the source, and is skipped while the repo is private.
+name: Docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "docs/**"
+      - "src/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer pull-request run cancels the older one; runs on main queue instead, so a
+# deploy is never cancelled halfway.
+concurrency:
+  group: docs-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      UV_PYTHON: "3.11"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Python 3.11
+        run: uv python install 3.11
+      # Quarto 1.7 or later: older versions show both theme logos (see scripts/docs_publish.sh).
+      - uses: quarto-dev/quarto-actions/setup@v2
+        with:
+          version: 1.10.19
+      - name: Install (quartodoc reads the docstrings from the installed package)
+        run: uv sync --locked --extra sound --group docs
+      - name: API reference
+        working-directory: docs
+        run: |
+          rm -f reference/*.qmd
+          uv run --no-sync quartodoc build
+      - name: Render from the frozen output
+        working-directory: docs
+        run: uv run --no-sync quarto render
+      - name: Media
+        working-directory: docs
+        run: |
+          for dir in media tutorials/media assets; do
+            mkdir -p "_site/$dir" && cp -R "$dir/." "_site/$dir/"
+          done
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/_site
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
