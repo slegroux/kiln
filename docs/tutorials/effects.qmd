@@ -250,6 +250,16 @@ the limiter's settings also return to their defaults, so every run starts from t
 same sound. Settings made before `kiln.run` apply to that run; the next run in the
 same process sets them again (or sets them in `setup`).
 
+### Which volume knob?
+
+| Knob | Where it sits | Use it for |
+|---|---|---|
+| `instrument.volume` (0 to 1) | One instrument, before the mix | Balancing instruments against each other. |
+| `kiln.master.gain` (dB) | The whole mix, *before* the limiter | Making the mix louder: push it into the limiter. |
+| `kiln.master.volume` (0 to 1) | The whole mix, *after* the limiter | A final fader: turning everything down without changing how the limiter acts. |
+
+`master.gain` and `master.volume` reset when a run ends, as described above.
+
 ## The limiter
 
 After the master effects, every sound goes through Kiln's **limiter**, which is

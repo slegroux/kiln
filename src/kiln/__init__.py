@@ -260,6 +260,7 @@ if TYPE_CHECKING:
         SoundStream,  # noqa: F401
         Synth,  # noqa: F401
         Tom,  # noqa: F401
+        note_to_freq,  # noqa: F401
     )
     from kiln.sound.effects import (
         Bitcrush,  # noqa: F401
@@ -291,6 +292,7 @@ _SOUND_NAMES = (
     "SoundStream",
     "Synth",
     "Tom",
+    "note_to_freq",
 )
 _EFFECT_NAMES = (
     "Bitcrush",

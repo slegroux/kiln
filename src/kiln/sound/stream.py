@@ -82,7 +82,8 @@ class SoundStream:
     Attributes:
         sample_rate: Samples per second, per channel.
         buffer_size: Frames per buffer; smaller is lower latency and more work.
-        output_channels: Output channels; every channel gets the same mix.
+        output_channels: Output channels; the mix's left and right go to channels 0 and 1,
+            and any further channels are silent.
         input_channels: Input channels (the first one is recorded for analysis).
         device: The device asked for: None (the default), an index, or part of a name.
     """
