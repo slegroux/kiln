@@ -6,6 +6,7 @@ from the edges (x 108..258, y 72..166). A range slider is a 24 pt row with its t
 """
 
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.gui import theme
@@ -134,7 +135,7 @@ def test_the_api_validates_and_keys_by_path():
             for bad in (("a", (0, 1), 1, 1), ("b", (0, 5), 0, 4), ("c", (3, 1), 0, 4)):
                 with pytest.raises(ValueError):
                     gui.range(*bad)
-            with pytest.raises(TypeError):
+            with raises_bad_type(TypeError, param="value"):
                 gui.range("d", 3, 0, 4)
             with pytest.raises(ValueError, match="already has a control"):
                 gui.xy("pad")

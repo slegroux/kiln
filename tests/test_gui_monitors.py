@@ -5,6 +5,7 @@ Both read a function once per frame, are read-only, and never capture input. Tim
 """
 
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -247,9 +248,9 @@ def test_bad_arguments_raise():
     render_frames(app, frames=1, size=SIZE)
     with pytest.raises(ValueError, match="less than"):
         app.gui.graph("g", lambda: 0, 1, 1)
-    with pytest.raises(TypeError, match="callable"):
+    with raises_bad_type(TypeError, match="callable", param="fn"):
         app.gui.graph("g", 3, 0, 1)
-    with pytest.raises(TypeError, match="callable"):
+    with raises_bad_type(TypeError, match="callable", param="fn"):
         app.gui.meter("m", 0.5)
-    with pytest.raises(TypeError, match="numbers"):
+    with raises_bad_type(TypeError, match="numbers", param="min"):
         app.gui.graph("g", lambda: 0, "a", 1)

@@ -6,6 +6,7 @@ Both read a function once per drawn frame, are read-only and never capture input
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -357,11 +358,11 @@ def test_bad_arguments_raise():
 
     app = Bad()
     render_frames(app, frames=1, size=SIZE)
-    with pytest.raises(TypeError, match="callable"):
+    with raises_bad_type(TypeError, match="callable", param="fn"):
         app.gui.spectrum("s", 0.5)
-    with pytest.raises(TypeError, match="callable"):
+    with raises_bad_type(TypeError, match="callable", param="fn"):
         app.gui.scope("s", [0.0])
     with pytest.raises(ValueError, match="at least 1"):
         app.gui.spectrum("s", lambda: [0.0], bands=0)
-    with pytest.raises(TypeError, match="int"):
+    with raises_bad_type(TypeError, match="int", param="bands"):
         app.gui.spectrum("s", lambda: [0.0], bands=2.5)

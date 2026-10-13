@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -221,7 +222,9 @@ def test_instance_counts_and_divisors_are_checked_at_the_call():
                 vbo.draw(instances=11)
             with pytest.raises(ValueError, match="instances must be 0 or more"):
                 vbo.draw(instances=-1)
-            with pytest.raises(TypeError, match="instances must be an integer"):
+            with raises_bad_type(
+                TypeError, match="instances must be an integer", param="instances"
+            ):
                 vbo.draw(instances=2.5)
             vbo.draw(instances=0)  # nothing
             vbo.upload_attribute("spare", np.zeros(9), divisor=1)  # unread: it warns once

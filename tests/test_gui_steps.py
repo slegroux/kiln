@@ -7,6 +7,7 @@ cell (track r, step c) is centred on (86 + 11 (c + 0.5), 68 + 14 (r + 0.5)).
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.testing import (
@@ -196,7 +197,7 @@ def check_arguments(gui):
     with pytest.raises(ValueError, match="already has a control"):
         gui.steps("a", ["x"])
     for bad in ("2", 1.5, True):
-        with pytest.raises(TypeError):
+        with raises_bad_type(TypeError, param="step"):
             g.playhead = bad
     g.playhead = 3
     assert g.playhead == 3

@@ -1,6 +1,7 @@
 """kiln.Gui keyboard and pads: notes with velocity, gliding, nothing left hanging, typed play."""
 
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -351,13 +352,13 @@ def test_arguments_are_checked():
         g.keyboard("k", "G9", 2)
     with pytest.raises(ValueError):
         g.keyboard("k", "nope")
-    with pytest.raises(TypeError):
+    with raises_bad_type(TypeError, param="on_note"):
         g.keyboard("k", on_note=5)
     with pytest.raises(ValueError):
         g.pads("p", rows=0)
     with pytest.raises(ValueError):
         g.pads("p", base=120)
-    with pytest.raises(TypeError):
+    with raises_bad_type(TypeError, param="on_release"):
         g.pads("p", on_release="x")
 
 

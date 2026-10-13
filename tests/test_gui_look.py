@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.gui import theme
@@ -107,7 +108,7 @@ def test_a_bad_format_is_rejected_when_the_slider_is_made(bad):
     class Bad(kiln.App):
         def setup(self):
             self.gui = kiln.Gui("Bad")
-            with pytest.raises((ValueError, TypeError)):
+            with raises_bad_type((ValueError, TypeError), param="format"):
                 self.gui.slider("n", 0.5, 0.0, 1.0, format=bad)
 
     render_frames(Bad(), size=SIZE)

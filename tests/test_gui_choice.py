@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -100,19 +101,20 @@ def test_bad_options_or_value_raise():
             for options, value, error in [
                 ((), None, ValueError),
                 (("a", "a"), None, ValueError),
-                (("a", 2), None, TypeError),
                 (("a", "b"), "c", ValueError),
             ]:
                 with pytest.raises(error) as info:
                     gui.choice("c", options, value)
                 seen.append(str(info.value))
+            with raises_bad_type(TypeError, match="must be str", param="options"):
+                gui.choice("c", ("a", 2))
             gui.choice("c", ["a", "b"])
             with pytest.raises(ValueError, match="already has a control"):
                 gui.choice("c", ["x"])
 
     render_frames(Bad(), frames=1, size=SIZE)
-    assert "at least one" in seen[0] and "distinct" in seen[1] and "must be str" in seen[2]
-    assert "must be one of 'a', 'b', got 'c'" in seen[3]
+    assert "at least one" in seen[0] and "distinct" in seen[1]
+    assert "must be one of 'a', 'b', got 'c'" in seen[2]
 
 
 def test_presets_go_through_the_choice_kind():

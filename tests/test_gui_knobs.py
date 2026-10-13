@@ -6,6 +6,7 @@ at y 64. Three knobs share it in columns 80 wide: their centres are x 66, 146 an
 
 import glfw
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.gui import theme
@@ -75,9 +76,9 @@ def test_the_api_validates():
             for bad in (("a", 0.5, 1.0, 1.0), ("a", 2.0, 0.0, 1.0), ("a", 0.5, 1.0, 0.0)):
                 with pytest.raises(ValueError):
                     gui.knobs(bad)
-            with pytest.raises(TypeError):
+            with raises_bad_type(TypeError, param="knobs"):
                 gui.knobs(("a", 0.5, 0.0))  # a knob is (name, value, min, max)
-            with pytest.raises(TypeError):
+            with raises_bad_type(TypeError, param="knobs"):
                 gui.knobs("a")
             with pytest.raises(ValueError, match="already has a control"):
                 gui.knobs(("x", 0.0, 0.0, 1.0), ("x", 0.0, 0.0, 1.0))

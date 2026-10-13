@@ -22,6 +22,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 from PIL import Image as PILImage
 
 import kiln
@@ -909,7 +910,7 @@ def test_slider_kinds_and_bad_ranges():
             for bad in ((5, 5, 5), (0, 1, 0), (2.0, 0.0, 1.0)):
                 with pytest.raises(ValueError):
                     gui.slider("bad", *bad)
-            with pytest.raises(TypeError):
+            with raises_bad_type(TypeError, param="value"):
                 gui.slider("bad", "3", 0, 10)
 
     render_frames(Make(), size=SIZE)
