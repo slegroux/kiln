@@ -1,6 +1,7 @@
 # The GL-free seam only. Most of Kiln's tests render real frames through
 # zengl and a glfw window, which needs an OpenGL 4.1 context (macOS, with a
-# display), and GitHub's ubuntu runners have neither. Those test files are
+# display), and GitHub's runners have none: not ubuntu, and not macos-14 either, where
+# glfw.create_window() fails (checked 2026-10-13). Those test files are
 # marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest:
 # lint, pyright, the fast GL-free tests (`-m "not gpu and not audio and not slow"`), the
 # API-map check and the build. The tests run twice: with beartype checking every call into
@@ -12,6 +13,9 @@
 # Sound tests that need an audio device are marked `audio` and run locally too; the
 # offline sound tests (the "sound" extra, no device, no libportaudio) run here.
 name: CI
+
+permissions:
+  contents: read
 
 # Runs on pushes to main and on pull requests (not on every feature-branch push), and a
 # newer run on the same branch cancels the older one.
@@ -27,16 +31,20 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
     env:
-      # Pin every uv command to 3.11; without it each `uv run` re-syncs to
+      # Pin every uv command to the matrix Python; without it each `uv run` re-syncs to
       # .python-version (3.13), drops the sound extra, and the tests never run on
       # the oldest Python.
-      UV_PYTHON: "3.11"
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Python 3.11
-        run: uv python install 3.11
+      - name: Python ${{ matrix.python }}
+        run: uv python install ${{ matrix.python }}
       - name: Install (fails if uv.lock is out of date with pyproject.toml)
         run: uv sync --locked --extra sound
       - name: Lint
@@ -50,6 +58,19 @@ jobs:
       - name: API map
         run: uv run --no-sync python scripts/check_api_map.py
       - name: Python version
-        run: uv run --no-sync python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version"
+        run: uv run --no-sync python -c "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '${{ matrix.python }}', sys.version"
       - name: Build
         run: uv build
+
+  # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too.
+  test-macos:
+    runs-on: macos-14
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install (fails if uv.lock is out of date with pyproject.toml)
+        run: uv sync --locked --extra sound
+      - name: Tests (gpu, audio and slow tests run locally only)
+        run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow"

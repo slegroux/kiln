@@ -40,6 +40,19 @@ _NO_GL_HINT = (
     "window, hidden or not)."
 )
 
+# `import kiln` works anywhere (the GL-free tests run on Linux); opening a window
+# is where a platform without Kiln's OpenGL 4.1 setup fails, before glfw is touched.
+_PLATFORM_MESSAGE = (
+    "Kiln runs on macOS (Apple Silicon) only for now; this is {platform}. "
+    "It needs an OpenGL 4.1 core context to open a window."
+)
+
+
+def _platform() -> str:
+    """sys.platform, read at call time. A direct `sys.platform != "darwin"` check lets a
+    type checker running on Linux mark the rest of the caller unreachable."""
+    return sys.platform
+
 
 def _acquire_glfw(background: bool = False) -> None:
     """Initialises GLFW once per process.
@@ -144,7 +157,8 @@ class GlfwWindow:
             display. None follows the framebuffer (Retina-aware).
 
     Raises:
-        RuntimeError: GLFW or an OpenGL 4.1 core context is unavailable.
+        RuntimeError: Not running on macOS, or GLFW or an OpenGL 4.1 core context is
+            unavailable.
 
     Attributes:
         escape_quits: When True, ESC closes the window.
@@ -170,6 +184,8 @@ class GlfwWindow:
         pixel_ratio: float | None = None,
     ) -> None:
         self._handle = None
+        if (platform := _platform()) != "darwin":
+            raise RuntimeError(_PLATFORM_MESSAGE.format(platform=platform))
         # Background windows never take focus: hidden ones always, and visible
         # ones too when KILN_BACKGROUND=1 (set by the test suite; handy for
         # scripted runs of examples and benchmarks).

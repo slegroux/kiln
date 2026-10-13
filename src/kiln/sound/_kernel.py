@@ -27,18 +27,18 @@ Per buffer it:
 Voice kinds
 -----------
 
-Every kind's ``KIND_*`` value is pre-assigned in ``_shared``, so slices that add kinds
-in parallel never collide:
+Every kind's ``KIND_*`` value is pre-assigned in ``_shared``, so kinds added independently
+never collide:
 
-    | Kind       | Value | Slice  | DSP                                                  |
-    |------------|-------|--------|------------------------------------------------------|
-    | saw        | 0     | item 1 | retired by item 3; the value stays reserved          |
-    | analog     | 1     | item 3 | the classic analog voice (``Synth``), below          |
-    | (free)     | 2     | item 18| was ``Pluck``'s kind; ``Pluck`` is now an analog patch |
-    | sfx        | 3     | item 5 | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
-    | drums      | 4..11 | item 12| kick, snare, clap, hihat, tom, rimshot, cowbell,     |
-    |            |       |        | cymbal: one-shots from ``dsp.drums``, below          |
-    | user       | 16+   | item 4 | ``@kiln.voice`` kinds (reserved)                     |
+    | Kind       | Value | DSP                                                  |
+    |------------|-------|------------------------------------------------------|
+    | saw        | 0     | retired; the value stays reserved                    |
+    | analog     | 1     | the classic analog voice (``Synth``), below          |
+    | (free)     | 2     | was ``Pluck``'s kind; ``Pluck`` is now an analog patch |
+    | sfx        | 3     | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
+    | drums      | 4..11 | kick, snare, clap, hihat, tom, rimshot, cowbell,     |
+    |            |       | cymbal: one-shots from ``dsp.drums``, below          |
+    | user       | 16+   | ``@kiln.voice`` kinds (reserved)                     |
 
 Implementing a kind means a ``_start_<kind>`` (initial state when a voice
 starts from silence), a ``_render_<kind>`` (adds ``n`` samples to the bus and
@@ -1292,7 +1292,7 @@ def _drain_events(block, clock, waiting, scan, budget, sched_budget):
     return next_at, waiting, i, budget, sched_budget
 
 
-# --- buses, effects and the master limiter (item 11) ---------------------------------
+# --- buses, effects and the master limiter ---------------------------------
 
 
 @njit(**_JIT)

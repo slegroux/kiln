@@ -861,7 +861,7 @@ def style(s: Style | None = None, /, **settings) -> _StyleScope:
     return _StyleScope(r, saved)
 
 
-# --- bitmap text (item 10) ---------------------------------------------------
+# --- bitmap text ---------------------------------------------------
 
 _FONT_SIZE = 8.0
 _LINE_HEIGHT = _FONT_SIZE * 1.7  # the leading

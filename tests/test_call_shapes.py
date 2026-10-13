@@ -1,4 +1,4 @@
-"""Slice 2b-6's call shapes draw what the old calls drew, and the new views round-trip.
+"""The 0.2 call shapes draw what the old calls drew, and the new views round-trip.
 
 The baseline (``data/call_shapes_baseline.npz``) was rendered at 1fd3508, the commit before,
 with the calls from before 2b-6: the ellipse functions taking full widths and heights, the two

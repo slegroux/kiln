@@ -1,4 +1,4 @@
-"""Drum synths: item 12's gates, measured offline."""
+"""Drum synths: the gates, measured offline."""
 
 import sys
 import time
@@ -390,7 +390,7 @@ def test_a_beat_and_a_chord_together_do_not_clip():
             peaks.append(20 * np.log10(np.abs(render(0.5)[:, 0]).max()))
             render(1.5)
         report("peak (dBFS): kick + clap + hat over Am7; all eight drums over it", peaks)
-        assert peaks[0] < -1.0  # headroom left; all eight at once is item 11's limiter's job
+        assert peaks[0] < -1.0  # headroom left; all eight at once is the master limiter's job
     finally:
         for s in chord:
             s.note_off()

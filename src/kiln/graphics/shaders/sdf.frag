@@ -15,7 +15,7 @@
 uniform int kiln_blend_disabled;  // 1 for Blend.REPLACE: no partial coverage
 uniform float kiln_pixel_ratio;   // target pixels per point
 uniform vec2 kiln_size;           // logical viewport size in points (Material.position)
-uniform sampler2D kiln_atlas;     // glyph kind (item 10): 128x64 r8unorm font atlas, 16x8 glyphs
+uniform sampler2D kiln_atlas;     // glyph kind: 128x64 r8unorm font atlas, 16x8 glyphs
 
 in vec2 v_local;
 flat in vec4 v_g0;
@@ -25,7 +25,7 @@ flat in vec2 v_kind;  // kind, stroke width in points (< 0: fill)
 
 layout (location = 0) out vec4 out_color;
 
-// --- material hook (item 4): struct Material and kiln_shade(); shade() is at the end ---
+// --- material hook: struct Material and kiln_shade(); shade() is at the end ---
 #include "kiln_material"
 // --- end material hook ---
 
@@ -129,7 +129,7 @@ void main() {
     vec2 box_p = v_local;  // the point uv is measured at (lines: along, across)
     vec2 g = vec2(1.0, 0.0);  // local gradient direction of d
     float stroke_w = v_kind.y;
-    float glyph_coverage = 0.0;  // glyph kind (item 10)
+    float glyph_coverage = 0.0;  // glyph kind
     // Material.uv: the shape's bounding box in local coordinates, (0, 0) at its
     // top-left (before any transform) and (1, 1) at its bottom-right.
     vec2 box_min = v_g0.xy - abs(v_g0.zw);
@@ -171,7 +171,7 @@ void main() {
             box_min = min(min(v_g0.xy, v_g0.zw), v_g1.xy);
             box_size = max(max(v_g0.xy, v_g0.zw), v_g1.xy) - box_min;
             break;
-        // --- glyph kind (item 10): coverage comes from the atlas, not a distance ---
+        // --- glyph kind: coverage comes from the atlas, not a distance ---
         case KIND_GLYPH: {
             // Nearest sampling: at scale 1 on an integer position every pixel
             // centre falls inside exactly one atlas texel.
@@ -193,7 +193,7 @@ void main() {
     float stroke_px = stroke_w * kiln_pixel_ratio;
     float coverage;
     if (kind == KIND_GLYPH) {
-        coverage = glyph_coverage;  // glyph kind (item 10)
+        coverage = glyph_coverage;  // glyph kind
     } else if (stroke_w >= 0.0) {
         // Overlap of the pixel [x - 0.5, x + 0.5] with the band [-hw, hw], in pixels:
         // equal to the fill formula for strokes 1 pixel or wider, fades thinner ones,
@@ -225,6 +225,6 @@ void main() {
     out_color = vec4(c.rgb * a, a);
 }
 
-// --- material hook (item 4): shade(), built in or the user's. It comes after main(), so
+// --- material hook: shade(), built in or the user's. It comes after main(), so
 // nothing in the material (its #defines, say) can change Kiln's code above. ---
 #include "kiln_shade"

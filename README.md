@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo/kiln-logo-dark.svg">
-    <img alt="Kiln" src="docs/assets/logo/kiln-logo-light.svg" height="96">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/slegroux/kiln/main/docs/assets/logo/kiln-logo-dark.svg">
+    <img alt="Kiln" src="https://raw.githubusercontent.com/slegroux/kiln/main/docs/assets/logo/kiln-logo-light.svg" height="96">
   </picture>
 </p>
 
@@ -9,23 +9,23 @@
   <a href="https://github.com/slegroux/kiln/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/slegroux/kiln/actions/workflows/ci.yml/badge.svg?branch=main"></a>
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB">
   <img alt="macOS, OpenGL 4.1" src="https://img.shields.io/badge/macOS-OpenGL%204.1-1F1F22">
-  <a href="docs/"><img alt="Docs: Quarto" src="https://img.shields.io/badge/docs-Quarto-1F1F22"></a>
+  <a href="https://slegroux.github.io/kiln/"><img alt="Docs: Quarto" src="https://img.shields.io/badge/docs-Quarto-1F1F22"></a>
   <img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-1F1F22">
   <a href="https://slegroux.github.io/sisyphe/"><img alt="Made by Sisyphe" src="https://img.shields.io/badge/made%20by-Sisyphe-D9432B"></a>
 </p>
 
 <p align="center">
-  <a href="docs/getting-started.qmd">Getting started</a> ·
-  <a href="docs/tutorials/">Tutorials</a> ·
-  <a href="docs/gallery.qmd">Gallery</a> ·
-  Coming from <a href="docs/of-to-kiln.qmd">openFrameworks</a> or <a href="docs/p5js-to-kiln.qmd">p5.js</a> ·
-  <a href="examples/">Examples</a>
+  <a href="https://slegroux.github.io/kiln/getting-started.html">Getting started</a> ·
+  <a href="https://slegroux.github.io/kiln/tutorials/">Tutorials</a> ·
+  <a href="https://slegroux.github.io/kiln/gallery.html">Gallery</a> ·
+  Coming from <a href="https://slegroux.github.io/kiln/of-to-kiln.html">openFrameworks</a> or <a href="https://slegroux.github.io/kiln/p5js-to-kiln.html">p5.js</a> ·
+  <a href="https://github.com/slegroux/kiln/tree/main/examples/">Examples</a>
 </p>
 
 <p align="center"><em>Shape ideas in code. Fire them into art.</em></p>
 
 <p align="center">
-  <a href="examples/showcase.py"><img alt="Kiln's showcase: one window, twenty panels and a sound row, every API name" src="docs/media/showcase.jpg" width="880"></a><br>
+  <a href="https://github.com/slegroux/kiln/blob/main/examples/showcase.py"><img alt="Kiln's showcase: one window, twenty panels and a sound row, every API name" src="https://raw.githubusercontent.com/slegroux/kiln/main/docs/media/showcase.jpg" width="880"></a><br>
   <em>One live window exercising every name in the API: <code>uv run python examples/showcase.py</code></em>
 </p>
 
@@ -33,8 +33,8 @@ Kiln is a fast creative-coding framework for Python. You subclass `kiln.App`, fi
 `setup`, `update` and `draw`, and call functions like `kiln.fill`, `kiln.circle` and
 `kiln.rect`. Live state reads like data (`kiln.mouse.x`, `kiln.clock.time`), scopes are
 `with` blocks (`with kiln.transform():`), and modes are enums that also take strings
-(`kiln.blend("add")`). The [naming page](docs/naming.qmd) has the rules, and the
-[changelog](CHANGELOG.md) maps every 0.1 name to its 0.2 name. It runs on macOS on Apple
+(`kiln.blend("add")`). The [naming page](https://slegroux.github.io/kiln/naming.html) has the rules, and the
+[changelog](https://github.com/slegroux/kiln/blob/main/CHANGELOG.md) maps every 0.1 name to its 0.2 name. It runs on macOS on Apple
 Silicon. It draws in 2D and puts the GPU in reach: pictures, offscreen buffers,
 your own shaders, meshes and instanced geometry, TrueType text and GUI panels. 3D comes later.
 
@@ -80,7 +80,7 @@ loop. Three things make that work, and they help you as much as the agent:
 **Sketch agents.** `kiln.agents` puts agents inside the sketch: a `Population` kept as
 arrays, senses, steering forces and a behaviour tree that decides for every agent at once,
 so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`. See the
-[agents tutorial](docs/tutorials/agents.qmd).
+[agents tutorial](https://slegroux.github.io/kiln/tutorials/agents.html).
 
 ## What's in it
 
@@ -113,27 +113,45 @@ so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`
   effects, a step `kiln.Sequencer`, and a spectrum, waveform and level to draw from. It plays
   through the default audio device, from compiled code on its own thread, so a busy `draw()`
   never makes it stutter. Install with `pip install "kiln-gl[sound]"`; the
-  [sound tutorial](docs/tutorials/sound.qmd) makes a first beep.
+  [sound tutorial](https://slegroux.github.io/kiln/tutorials/sound.html) makes a first beep.
 - **Examples.** A live showcase of the whole API, six original scenes (*Abyss*, after
   Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and four agent scenes,
   *Embers in a draught*, *Shoal*, *Meadow* and *Neuroevolution*), a stress scene, nine
   ported sketches, seven sound examples,
   and nine
-  [remixes](docs/remixes.qmd) of well-loved sketches, read through the kiln (`examples/`,
-  rendered in the [gallery](docs/gallery.qmd)).
+  [remixes](https://slegroux.github.io/kiln/remixes.html) of well-loved sketches, read through the kiln (`examples/`,
+  rendered in the [gallery](https://slegroux.github.io/kiln/gallery.html)).
 
 ## Install
 
-The repository is private for now, so you need access to it. Then, with
-[uv](https://docs.astral.sh/uv/):
+Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1. Install it from PyPI:
 
 ```bash
+pip install kiln-gl
+# or, with uv:
+uv add kiln-gl
+```
+
+For sound, add the extra: `pip install "kiln-gl[sound]"` (or `uv add "kiln-gl[sound]"`).
+
+To work from source, clone the repository and use [uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/slegroux/kiln && cd kiln && uv sync
+# or add the development version to your own project:
 uv add "kiln-gl @ git+https://github.com/slegroux/kiln"
 ```
 
-Kiln needs Python 3.11 or newer on macOS (Apple Silicon). It is not on PyPI yet.
+## Status
 
-For sound, add the extra: `pip install "kiln-gl[sound]"` (or `uv add "kiln-gl[sound]"`).
+Kiln is 0.x: a minor version may break the API, and every break is listed in the
+[changelog](https://github.com/slegroux/kiln/blob/main/CHANGELOG.md).
+
+- **Stable for 0.x:** the `App` lifecycle, shapes, `Style` and transforms, `Color`, `Image`,
+  `Texture`, `Fbo`, `Mesh`, `Font`, the math helpers and `run()`.
+- **Experimental (may change in any release):** `kiln.agents`, `kiln.sound`, the `Shader`
+  material API (`shade(Material)`, raw GLSL, custom `Vbo` attributes and instancing),
+  `kiln.testing`, the more advanced `Gui` widgets and the presets JSON format.
 
 ## A first sketch
 
@@ -181,7 +199,7 @@ class Sketch(kiln.App):
 
 Click or drag a control, Shift for fine control, double-click to reset, Tab to hide the panel.
 Panels keep their clicks, never show up in `save_screen`, and `gui.save(path)` / `gui.load(path)`
-keep your settings as JSON. See the [GUI tutorial](docs/tutorials/gui.qmd).
+keep your settings as JSON. See the [GUI tutorial](https://slegroux.github.io/kiln/tutorials/gui.html).
 
 ## Documentation
 
@@ -214,9 +232,9 @@ The site has:
 - **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught, Shoal, Meadow and
   Neuroevolution scenes and the nine ported sketches, rendered, and the seven sound
   examples, each linked to its tutorial. The stress scene is in the Performance tutorial.
-- **Remixes** (in the Gallery menu): [nine well-loved sketches](docs/remixes.qmd) read through the
+- **Remixes** (in the Gallery menu): [nine well-loved sketches](https://slegroux.github.io/kiln/remixes.html) read through the
   kiln, a picture of each.
-- **Coming from**: [openFrameworks](docs/of-to-kiln.qmd) and [p5.js](docs/p5js-to-kiln.qmd), a page each:
+- **Coming from**: [openFrameworks](https://slegroux.github.io/kiln/of-to-kiln.html) and [p5.js](https://slegroux.github.io/kiln/p5js-to-kiln.html), a page each:
   every name and its Kiln name, and every place Kiln behaves differently. Checkers
   (`scripts/check_api_map.py`, `scripts/check_p5_map.py`) keep both in step with the code.
 - **Reference**: the API, generated from the docstrings.
@@ -228,7 +246,7 @@ are internals and may change without notice.
 
 ## Examples
 
-Twenty-four examples live in `examples/`, with nine [remixes](docs/remixes.qmd) (`remix_*.py`)
+Twenty-four examples live in `examples/`, with nine [remixes](https://slegroux.github.io/kiln/remixes.html) (`remix_*.py`)
 and `logo.py`, which draws the logo. First, Kiln's own:
 
 ```bash
@@ -242,7 +260,7 @@ uv run python examples/24_neuroevolution.py # foragers whose small neural brains
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
 ```
 
-Then nine ported sketches (their sources are credited in [NOTICE](NOTICE)):
+Then nine ported sketches (their sources are credited in [NOTICE](https://github.com/slegroux/kiln/blob/main/NOTICE)):
 
 ```bash
 uv run python examples/01_graphics.py       # shapes, transparency, lines
@@ -333,8 +351,8 @@ The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
 ## Licence
 
-Kiln is licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) for
-third-party material: the ported examples stay MIT (see [examples/NOTICE](examples/NOTICE)), the bundled Inter
+Kiln is licensed under the [Apache License 2.0](https://github.com/slegroux/kiln/blob/main/LICENSE); see [NOTICE](https://github.com/slegroux/kiln/blob/main/NOTICE) for
+third-party material: the ported examples stay MIT (see [examples/NOTICE](https://github.com/slegroux/kiln/blob/main/examples/NOTICE)), the bundled Inter
 font is under the SIL Open Font License 1.1, the bitmap font is public domain, and the
 sample image is dedicated to the public domain (CC0).
 

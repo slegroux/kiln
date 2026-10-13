@@ -35,7 +35,7 @@ kernel:
     | effect memory | [FX_MEM_LEN]       | audio      | delay lines and reverb tanks         |
     | voice memory  | [MAX_VOICES, 4096] | audio      | each voice's own line (sfx)   |
 
-Owner: the regions from "effect params" on are item 11's (effects, the stereo
+Owner: the regions from "effect params" on belong to the effects (the stereo
 buses and the master limiter: ``dsp.fx``, ``effects`` and the bus section of
 ``_kernel.mix``). "Written by" says which thread writes each.
 
@@ -62,7 +62,7 @@ Param records (``PARAM_W`` = 64 slots), the targets Python writes:
 - ``active``: 1 while the ``Instrument`` object exists; 0 releases its voices.
 - ``kind``: the kind its notes start with.
 - ``volume``, ``pan``: glided like every control (``pan`` is reserved).
-- ``freq`` .. ``note_seen``: item 1's monophonic note slots, now unused: notes
+- ``freq`` .. ``note_seen``: the old monophonic note slots, now unused: notes
   travel through the event queue. Kept so the offsets of later slots hold.
 - ``polyphony``: how many notes the instrument holds at once (1 is mono legato).
 - ``gen``: a number Python never reuses, written when an instrument takes the
@@ -179,9 +179,9 @@ int64 left, int64 right, int64 n, double sample_rate)``:
   0 in the table falls back to a hard clip at the ceiling.
 - ``FX_*`` (1 to 7): each effect (``fxc.<name>``), ``(block, ., param record, state record,
   bus L, R, ...)``, installed when the first effect of its type is created.
-- ``FN_USER`` + j (16 to 31): reserved for item 4's ``@kiln.voice`` kinds
+- ``FN_USER`` + j (16 to 31): reserved for ``@kiln.voice`` kinds
   (``KIND_USER + j``), so a new voice is compiled on its own and swapped in by writing
-  its address, with no recompile of ``mix``. Its arguments are for item 4 to define
+  its address, with no recompile of ``mix``. Its arguments are for the user voices to define
   within the same C signature (for example the voice row and the scratch offset).
 
 The analysis ring keeps the output (after the limiter, before the device gain;
@@ -295,7 +295,7 @@ MAX_FRAMES = 4096
 # phaser comb). A power of two, so indices wrap with a mask.
 VOICE_MEM_LEN = 4096
 
-# Effects (item 11): slots, chains, buses, the master limiter, effect memory.
+# Effects: slots, chains, buses, the master limiter, effect memory.
 FX_SLOTS = 64  # effects alive at once
 FX_PARAMS = 16
 FXP_W = 24
@@ -382,7 +382,7 @@ LIMITER_LOOKAHEAD_S = 0.002
 FN_SLOTS = 32
 FN_LIMITER = 0  # the master limiter
 # 1 .. 7: the effects, at their FX_* type
-FN_USER = 16  # 16 .. 31: reserved for item 4's user voices (KIND_USER + j at FN_USER + j)
+FN_USER = 16  # 16 .. 31: reserved for user voices (KIND_USER + j at FN_USER + j)
 
 VOICE_OFF = HEADER_LEN
 PARAM_OFF = VOICE_OFF + MAX_VOICES * VOICE_W
@@ -411,9 +411,9 @@ BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
 # Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
 KIND_SAW = 0
 KIND_ANALOG = 1
-# 2 was Pluck's own kind (item 5), removed by item 18: Pluck is an analog patch.
+# 2 was Pluck's own kind, since removed: Pluck is an analog patch.
 KIND_SFX = 3
-KIND_KICK = 4  # the drums (item 12), KIND_KICK to KIND_CYMBAL; dsp.drums renders them
+KIND_KICK = 4  # the drums, KIND_KICK to KIND_CYMBAL; dsp.drums renders them
 KIND_SNARE = 5
 KIND_CLAP = 6
 KIND_HIHAT = 7

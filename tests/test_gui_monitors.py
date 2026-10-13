@@ -1,4 +1,4 @@
-"""kiln.Gui monitors: graph and meter (item 13).
+"""kiln.Gui monitors: graph and meter.
 
 Both read a function once per frame, are read-only, and never capture input. Timed tests take
 ``pinned_clock`` (every frame lasts 1/60 s) so the peak hold and fall are frame-exact.

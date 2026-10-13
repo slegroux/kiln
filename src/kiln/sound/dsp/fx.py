@@ -30,7 +30,7 @@ The methods:
   half, each pair of 180-degree points is a notch.
 - ``drive``: ``tanh`` with antiderivative anti-aliasing (``filter.tanh_adaa``) at
   four times the sample rate, up and down through the polyphase half-bands of
-  ``filter`` (item 3's units).
+  ``filter``.
 - ``bitcrush``: sample-and-hold at ``rate`` Hz, then rounding to ``bits`` bits.
 - ``limiter``: the master's lookahead brickwall limiter.
 

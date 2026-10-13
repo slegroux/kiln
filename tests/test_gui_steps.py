@@ -1,4 +1,4 @@
-"""kiln.Gui.steps: the step grid (kiln-gui-sound item 1).
+"""kiln.Gui.steps: the step grid.
 
 The default panel sits at (16, 16), 260 wide: a grid row spans x 26..266 and starts at y 64.
 Cells start at x 86, each 11 wide, and the first track's cells at y 68, each track 14 tall:

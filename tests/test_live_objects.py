@@ -1,4 +1,4 @@
-"""The live objects kiln.mouse, kiln.keys, kiln.clock and kiln.window (naming slice 2b-2)."""
+"""The live objects kiln.mouse, kiln.keys, kiln.clock and kiln.window."""
 
 import subprocess
 import sys

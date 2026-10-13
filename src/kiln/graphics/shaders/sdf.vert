@@ -98,7 +98,7 @@ void main() {
             half_ext = 0.5 * (hi - lo);
             break;
         }
-        // --- glyph kind (item 10): an 8x8 cell at (g0.x, g0.y), scaled by g0.w ---
+        // --- glyph kind: an 8x8 cell at (g0.x, g0.y), scaled by g0.w ---
         case KIND_GLYPH:
             half_ext = vec2(4.0 * abs(g0.w));
             center = g0.xy + half_ext;

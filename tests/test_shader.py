@@ -1091,7 +1091,7 @@ def test_a_broken_material_still_raises_at_load_and_never_reaches_the_vbo_varian
     render(draw)
 
 
-# --- A material's uniform names are its own on every kind (final review H1) ----------------
+# --- A material's uniform names are its own on every kind ----------------
 
 
 def _every_kind(app):
@@ -1131,7 +1131,7 @@ def _assert_every_kind(pixels, rgb):
         assert np.array_equal(pixels[4, x, :3], rgb), (kind, pixels[4, x])
 
 
-# The names Kiln's own uniforms had before they became kiln_ names (final review H1).
+# The names Kiln's own uniforms had before they became kiln_ names.
 OLD_BUILT_IN_NAMES = [
     ("vec3 u_color", (0, 1, 0), "vec4(u_color, 1.0)"),
     ("vec4 u_color", (0, 1, 0, 1), "u_color"),  # the user's value, not the current colour
@@ -1206,7 +1206,7 @@ def test_a_broken_material_raises_at_load_material_and_then_draws_every_kind_wit
     _assert_every_kind(pixels, [255, 0, 0])
 
 
-# --- Materials with meshes, wrap modes, mipmaps and Fbos (item 4 integration) ------------
+# --- Materials with meshes, wrap modes, mipmaps and Fbos ------------
 
 UV = "vec4 shade(Material m) { return vec4(m.uv, 0.0, 1.0); }"
 
@@ -2097,7 +2097,7 @@ void main() {
 """
 
 
-# --- Raw programs: review follow-ups (attributes, GPGPU mapping, built-ins, errors) -----
+# --- Raw programs (attributes, GPGPU mapping, built-ins, errors) -----
 
 # The documented locations, written out: normal at 2 and texcoord at 3.
 ATTRIBUTES_VERT = """

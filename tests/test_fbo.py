@@ -592,7 +592,7 @@ def test_an_fbo_whose_window_closed_is_unallocated_and_releases_quietly():
     assert app.fbo.width == 0
 
 
-# --- Premultiplied colour (review H1) ------------------------------------------------
+# --- Premultiplied colour ------------------------------------------------
 
 
 def _scene(target):
@@ -769,7 +769,7 @@ def test_a_texture_given_a_former_fbo_image_is_drawn_as_straight_alpha():
     assert (np.abs(out[8, 8].astype(int) - (191, 127, 127, 255)) <= 1).all()
 
 
-# --- Lifecycle (review H2, M1, M2, M3) ------------------------------------------------
+# --- Lifecycle ------------------------------------------------
 
 
 def test_a_dropped_fbo_is_freed_without_the_cyclic_gc_and_its_texture_keeps_it_alive():

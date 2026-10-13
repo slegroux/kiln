@@ -1,4 +1,4 @@
-"""The look sign-off: the drag marker hides under text, and slider ``format=`` (kiln-gui item 3)."""
+"""The look sign-off: the drag marker hides under text, and slider ``format=``."""
 
 import numpy as np
 import pytest

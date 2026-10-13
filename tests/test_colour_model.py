@@ -1,4 +1,4 @@
-"""The colour model: separate fill, stroke and tint colours (slice 2b-4).
+"""The colour model: separate fill, stroke and tint colours.
 
 The table every kind follows (hard question C of the naming principles):
 

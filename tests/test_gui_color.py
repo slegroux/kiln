@@ -1,4 +1,4 @@
-"""kiln.Gui.color: the colour picker (kiln-gui item 5).
+"""kiln.Gui.color: the colour picker.
 
 The default panel sits at (16, 16), 260 wide: its rows span x 26..266 and the first starts at
 y 64. A closed picker is one 24 pt row; opened, an HSV square (96 pt) follows 4 pt below it, then

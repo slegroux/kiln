@@ -204,7 +204,7 @@ def test_imports_follow_moves_drops_and_degrees(codemod):
     )
     assert "from kiln.graphics import rotate\n" in out.code
     assert "from kiln._window import GlfwWindow" in out.code
-    # ``kiln.window`` is the live object since slice 2b-2, not the module
+    # ``kiln.window`` is the live object since 0.2, not the module
     assert "from kiln import window as kiln_window" in out.code
 
 
@@ -328,7 +328,7 @@ def test_main_rewrites_formats_and_is_idempotent(codemod, tmp_path, capsys):
     assert codemod.main(["--check", str(src)]) == 0
 
 
-# --- slice 2b-2: live state on objects -------------------------------------------------------
+# --- live state on objects -------------------------------------------------------------------
 
 
 def test_a_getter_call_becomes_an_attribute(codemod):
@@ -511,7 +511,7 @@ def test_live_rewrites_are_idempotent(codemod):
     assert out.errors == []
 
 
-# --- slice 2b-2 review fixes ------------------------------------------------------------------
+# --- live state fixes ------------------------------------------------------------------
 
 
 def test_a_gray_and_alpha_background_becomes_a_pair(codemod):
@@ -707,7 +707,7 @@ def test_check_flags_prose_on_a_module_and_the_old_window_module(codemod, tmp_pa
     assert any("kiln._window" in e for e in codemod.rewrite_source(path.read_text()).errors)
 
 
-# --- slice 2b-3: scopes become ``with`` blocks ----------------------------------------------
+# --- scopes become ``with`` blocks ----------------------------------------------------------
 
 
 def test_a_push_pop_pair_becomes_a_with_block(codemod):
@@ -1268,7 +1268,7 @@ def test_check_flags_a_bare_scope_statement(codemod, tmp_path, capsys):
     assert "3 old names" in out
 
 
-# --- slice 2b-4: the colour model ------------------------------------------------------------
+# --- the colour model ------------------------------------------------------------------------
 
 
 def colours(codemod, body):
@@ -1635,7 +1635,7 @@ def test_check_flags_old_style_attributes_and_a_positional_style(codemod, tmp_pa
     assert "3 old names" in printed
 
 
-# --- slice 2b-5: blend(), StrEnum modes, run() keywords -------------------------------------
+# --- blend(), StrEnum modes, run() keywords -------------------------------------------------
 
 
 def test_the_mode_enums_are_renamed_and_disabled_says_replace(codemod):
@@ -1824,7 +1824,7 @@ def test_check_flags_the_old_int_modes(codemod, tmp_path, capsys):
     assert "a.py:11:" not in printed
 
 
-# --- slice 2b-6: call shapes -------------------------------------------------------------------
+# --- call shapes -------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

@@ -406,7 +406,7 @@ def test_ping_pong_with_a_textured_mesh_matches_numpy():
     assert tuple(pixels[4, 4]) == RED and tuple(pixels[4, 20]) == GREEN
 
 
-# --- Anti-aliasing in an Fbo does not depend on the window's pixel ratio (item 9, LOW-5) -------
+# --- Anti-aliasing in an Fbo does not depend on the window's pixel ratio -------
 
 
 def _mesh_shapes_into_fbo(app):
