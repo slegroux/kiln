@@ -49,7 +49,7 @@ def remix(name, events=()):
     # The same moments on the video's 30 fps clock: frame f is frame f // 2.
     events = [(0, MouseMove(-1, -1)), *((f // 2, event) for f, event in events)]
     # Frames 1 to 120: the clip ends four seconds in, where the still would be.
-    show_video(module.Remix(), frames=120, start=1, size=size, fps=30, events=events, width=640, crf=VIDEO_CRF[name])
+    show_video(module.Remix(), frames=120, start=1, size=size, fps=30, events=events, width=640, crf=VIDEO_CRF[name], poster="last")
 ```
 
 Nine well-loved creative-coding sketches, from openFrameworks, Generative Design and the classics,

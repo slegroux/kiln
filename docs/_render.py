@@ -153,6 +153,7 @@ def show_video(
     crf: int = 25,
     start: int = 0,
     every: int = 1,
+    poster: str = "middle",
 ) -> None:
     """Renders ``frames`` frames of an App and displays them as a looping MP4.
 
@@ -168,10 +169,14 @@ def show_video(
     time: the clock still runs at ``fps``, so a ``kiln.fixed_steps`` simulation keeps its
     pace. ``events`` count every rendered frame, from 0, the skipped ones included.
 
-    The video is a muted, looping, autoplaying ``<video>`` with a poster frame (the
-    middle one), written to ``media/`` next to the page when the page called
-    ``compact_video``, and embedded in the page otherwise or if the file can't be written.
+    The video is a muted, looping, autoplaying ``<video>`` with a poster frame, the
+    shown one before it plays: ``poster="middle"`` (the default) or ``"last"`` (the moment
+    the clip ends on, for a gallery piece whose clip ends at its picture). It is written
+    to ``media/`` next to the page when the page called ``compact_video``, and embedded
+    in the page otherwise or if the file can't be written.
     """
+    if poster not in ("middle", "last"):
+        raise ValueError(f'poster is "middle" or "last", got {poster!r}')
     frames = _video["frames"] if frames is None else frames
     fps = _video["fps"] if fps is None else fps
     pixels: list[np.ndarray] = []
@@ -195,8 +200,9 @@ def show_video(
     if width is not None and width < images[0].width:
         height = round(images[0].height * width / images[0].width)
         images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
-    poster = io.BytesIO()
-    images[len(images) // 2].save(poster, format="JPEG", quality=80, optimize=True)
+    still = images[-1] if poster == "last" else images[len(images) // 2]
+    poster_jpeg = io.BytesIO()
+    still.save(poster_jpeg, format="JPEG", quality=80, optimize=True)
     shown, high = images[0].size
     video_src = poster_src = None
     if _video["page"] is not None:
@@ -207,7 +213,7 @@ def show_video(
             folder = Path(os.environ.get("QUARTO_DOCUMENT_PATH", ".")) / "media"
             folder.mkdir(exist_ok=True)
             _encode_mp4(images, fps, folder / f"{name}.mp4", crf=crf)
-            (folder / f"{name}.jpg").write_bytes(poster.getvalue())
+            (folder / f"{name}.jpg").write_bytes(poster_jpeg.getvalue())
         except OSError:
             pass  # fall back to embedding it
         else:
@@ -217,7 +223,7 @@ def show_video(
             _encode_mp4(images, fps, Path(folder) / "clip.mp4", crf=crf)
             data = (Path(folder) / "clip.mp4").read_bytes()
         video_src = "data:video/mp4;base64," + base64.b64encode(data).decode()
-        poster_src = "data:image/jpeg;base64," + base64.b64encode(poster.getvalue()).decode()
+        poster_src = "data:image/jpeg;base64," + base64.b64encode(poster_jpeg.getvalue()).decode()
     display(
         HTML(
             f'<video class="kiln-video" width="{shown}" height="{high}" autoplay loop muted '

@@ -135,3 +135,17 @@ def test_show_video_starts_late_keeps_every_nth_frame_and_passes_crf(
     render_module.compact_video("page", fps=10)
     render_module.show_video(Counter(), frames=4, size=(40, 30), start=2, every=3, crf=30)
     assert encoded == {"levels": [20, 50, 80, 110], "fps": 10, "crf": 30}
+
+
+def test_show_video_poster_is_the_middle_or_the_last_frame(render_module, tmp_path, monkeypatch):
+    monkeypatch.setenv("QUARTO_DOCUMENT_PATH", str(tmp_path))
+    monkeypatch.setattr(render_module, "_encode_mp4", lambda images, fps, path, **kw: None)
+    render_module.compact_video("page", fps=10)
+    levels = []
+    for n, poster in enumerate(("middle", "last"), start=1):
+        render_module.show_video(Counter(), frames=5, size=(40, 30), poster=poster)
+        jpeg = render_module.PILImage.open(tmp_path / f"media/page-{n}.jpg")
+        levels.append(jpeg.convert("L").getpixel((20, 15)))
+    assert levels[0] == pytest.approx(20, abs=2) and levels[1] == pytest.approx(40, abs=2)
+    with pytest.raises(ValueError):
+        render_module.show_video(Counter(), frames=2, size=(40, 30), poster="first")
