@@ -1547,6 +1547,7 @@ def mix(block, out, inp, frames, now, dac):
                     if level < SILENT:
                         block[v + V_ACTIVE] = 0.0
                 else:  # no renderer for this kind: stop the voice rather than leak it
+                    # (KIND_USER 16..31 included: a new kind needs its branch before this else)
                     block[v + V_ACTIVE] = 0.0
                 block[v + V_AGE] += n
                 _voice_end(block, v, n)
