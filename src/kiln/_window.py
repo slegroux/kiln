@@ -48,6 +48,12 @@ _PLATFORM_MESSAGE = (
 )
 
 
+def _platform() -> str:
+    """sys.platform, read at call time. A direct `sys.platform != "darwin"` check lets a
+    type checker running on Linux mark the rest of the caller unreachable."""
+    return sys.platform
+
+
 def _acquire_glfw(background: bool = False) -> None:
     """Initialises GLFW once per process.
 
@@ -178,8 +184,8 @@ class GlfwWindow:
         pixel_ratio: float | None = None,
     ) -> None:
         self._handle = None
-        if sys.platform != "darwin":
-            raise RuntimeError(_PLATFORM_MESSAGE.format(platform=sys.platform))
+        if (platform := _platform()) != "darwin":
+            raise RuntimeError(_PLATFORM_MESSAGE.format(platform=platform))
         # Background windows never take focus: hidden ones always, and visible
         # ones too when KILN_BACKGROUND=1 (set by the test suite; handy for
         # scripted runs of examples and benchmarks).
