@@ -4,8 +4,10 @@ import itertools
 import math
 import sys
 import time
+import weakref
 from typing import Any
 
+from kiln import _state
 from kiln.sound import _shared, effects
 from kiln.sound._bind import Bindable
 from kiln.sound._shared import (
@@ -145,6 +147,26 @@ class _Choice(_Control):
         return float(self.choices.index(value))
 
 
+# Every live Instrument, so a run's end can release what a sketch left held.
+_live: weakref.WeakSet = weakref.WeakSet()
+
+
+def _release_all() -> None:
+    """Releases every held note of every live instrument: a run has ended.
+
+    A note held in ``setup`` with no ``note_off`` would otherwise sound on while the
+    app object outlives ``kiln.run`` (a REPL, a notebook). The release uses each
+    instrument's own envelope, so drums, Sfx and Pluck end as they normally do. An
+    instrument whose queue is full with no stream to drain it is skipped: nothing is
+    playing it, and it cannot be told anything.
+    """
+    for instrument in list(_live):
+        try:
+            instrument.note_off()
+        except RuntimeError:
+            pass
+
+
 class Instrument(Bindable):
     """Something you play with notes and shape with named controls.
 
@@ -237,6 +259,9 @@ class Instrument(Bindable):
         publish(block, start + P_ACTIVE, 1.0)
         _shared.publish()
         self._slot = slot
+        _live.add(self)
+        if _release_all not in _state.reset_hooks:
+            _state.reset_hooks.append(_release_all)
         _ensure_output()
 
     @property

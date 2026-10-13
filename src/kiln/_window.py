@@ -542,8 +542,7 @@ class GlfwWindow:
                 ):
                     glfw.wait_events_timeout(_MINIMISED_WAIT)
                     minimised = True
-                    for hook in tuple(_state.frame_hooks):  # sound keeps time, unseen
-                        hook()
+                    _state.run_frame_hooks()  # sound keeps time, unseen
                     continue
                 if minimised:
                     minimised = False
@@ -558,8 +557,7 @@ class GlfwWindow:
                     for name, args in events.get(count, ()):
                         getattr(self, "simulate_" + name)(*args)
                 app.update()
-                for hook in tuple(_state.frame_hooks):
-                    hook()
+                _state.run_frame_hooks()
                 ctx.new_frame()
                 renderer.begin_frame()
                 app.draw()

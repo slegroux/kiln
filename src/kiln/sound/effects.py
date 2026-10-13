@@ -605,6 +605,7 @@ def _set_setting(index: int, value: float, low: float, high: float, name: str) -
         raise ValueError(f"{name} cannot be NaN")
     _shared.block[LIM_OFF + index] = min(max(value, low), high)
     _shared.publish()
+    _register_clear_master()
 
 
 class _Listened:
@@ -708,6 +709,10 @@ class Master(_Listened):
         volume: The level sent to the speakers, 0 (mute) to 1 (full, the default),
             after the limiter. The analysis is taken before it, so muting does not
             blank ``level()``, ``spectrum()`` or ``waveform()``.
+
+    When a sketch's window closes, ``fx``, ``gain``, ``volume`` and the limiter's
+    settings go back to their defaults, so every run starts from the same sound. Set
+    them in ``setup`` (or before ``kiln.run``, for the first run).
     """
 
     def __repr__(self) -> str:
@@ -740,6 +745,7 @@ class Master(_Listened):
         from kiln.sound._atomics import publish
 
         publish(_shared.block, _shared.H_OUT_GAIN, min(max(volume, 0.0), 1.0))
+        _register_clear_master()
 
     @property
     def fx(self) -> list:
@@ -749,19 +755,50 @@ class Master(_Listened):
     @fx.setter
     def fx(self, effects) -> None:
         self._fx = _set_chain(MASTER, effects, self._fx)
-        if self._fx and _clear_master not in _state.reset_hooks:
-            _state.reset_hooks.append(_clear_master)  # a sketch's effects end with it
+        if self._fx:
+            _register_clear_master()
+
+
+def _register_clear_master() -> None:
+    """Makes the end of a run undo what a sketch set on the master."""
+    if _clear_master not in _state.reset_hooks:
+        _state.reset_hooks.append(_clear_master)
+
+
+# The limiter record's settings a run's end puts back, with ``master.fx``: (index, default).
+_MASTER_DEFAULTS = (
+    (LIM_CEILING, _shared.LIMITER_CEILING_DB),
+    (LIM_RELEASE, _shared.LIMITER_RELEASE_S),
+    (LIM_LOOKAHEAD, _shared.LIMITER_LOOKAHEAD_S),
+    (LIM_PRE, 0.0),
+)
 
 
 def _clear_master() -> None:
-    """Empties ``kiln.master.fx`` when a run ends, as the Sequencer stops there.
+    """Resets the master when a run ends, as the Sequencer stops there.
 
-    The effects fade out (a stream may still be playing), then the master row lets
-    them go, so they don't outlive the sketch until the next assignment.
+    ``master.gain``, the limiter's settings and ``master.volume`` go back to their
+    defaults, and ``master.fx`` is emptied, so every run starts from the same sound
+    (the end of a run, not its start: settings made before ``kiln.run`` still apply
+    to that run). The effects fade out (a stream may still be playing), then the
+    master row lets them go, so they don't outlive the sketch until the next
+    assignment.
     """
     import sys
     import time
 
+    block = _shared.block
+    changed = False
+    for index, default in _MASTER_DEFAULTS:
+        if block[LIM_OFF + index] != default:  # lookahead restarts the limiter: only if set
+            block[LIM_OFF + index] = default
+            changed = True
+    if changed:
+        _shared.publish()
+    if block[_shared.H_OUT_GAIN] != 1.0:
+        from kiln.sound._atomics import publish
+
+        publish(block, _shared.H_OUT_GAIN, 1.0)
     if master._fx:
         master.fx = []
     if MASTER not in _rows:
