@@ -1,6 +1,7 @@
 """Image and Texture: loading, drawing, tint, alpha, batching and GPU resource lifetime."""
 
 import gc
+import math
 import random
 import resource
 import sys
@@ -83,7 +84,7 @@ def test_a_checker_png_round_trips_pixel_exact_at_its_own_size(tmp_path):
 
 def test_an_image_loaded_before_the_window_uploads_on_its_first_draw_in_each_window(tmp_path):
     image = kiln.Image(save_png(tmp_path, CHECKER))
-    assert image.is_allocated() and image.width == 4
+    assert image.allocated and image.width == 4
     for _ in range(2):  # a new window (and zengl context) each time
         pixels, _ = render(lambda app: image.draw(0, 0))
         assert np.array_equal(pixels[:4, :4], CHECKER)
@@ -99,7 +100,7 @@ def test_drawing_with_a_size_scales_the_image(tmp_path):
     lit = pixels[..., :3].max(axis=2) > 0
     assert lit[8:24, 8:24].all() and not lit[7].any() and not lit[24].any()
     assert not lit[:, 7].any() and not lit[:, 24].any()
-    # Each texel covers a 4x4 block. Sampling is bilinear, as in oF: the four
+    # Each texel covers a 4x4 block. Sampling is bilinear: the four
     # pixels around a block's centre sit 1/8 texel off it on each axis, so
     # they are at least (7/8)^2 = 49/64 their own texel (within 61 of 255).
     for ty in range(4):
@@ -135,7 +136,7 @@ def test_a_quarter_turn_moves_every_texel_where_the_matrix_says(tmp_path):
 
     def draw(app):
         kiln.translate(20, 4)
-        kiln.rotate_deg(90)  # local (x, y) -> window (20 - y, 4 + x)
+        kiln.rotate(math.radians(90))  # local (x, y) -> window (20 - y, 4 + x)
         app.image.draw(0, 0)
 
     pixels, _ = render(draw, setup)
@@ -147,11 +148,11 @@ def test_a_quarter_turn_moves_every_texel_where_the_matrix_says(tmp_path):
 def test_a_rotated_and_stretched_texture_covers_what_the_same_rectangle_does():
     def setup(app):
         app.white = kiln.Texture()
-        app.white.load_data(solid((255, 255, 255, 255), (2, 2)))
+        app.white.upload(solid((255, 255, 255, 255), (2, 2)))
 
     def transform():
         kiln.translate(32, 32)
-        kiln.rotate_deg(30)
+        kiln.rotate(math.radians(30))
         kiln.scale(2, 1)  # anisotropic, so the matrix's off-diagonal order matters
 
     def textured(app):
@@ -160,7 +161,7 @@ def test_a_rotated_and_stretched_texture_covers_what_the_same_rectangle_does():
 
     def rectangle(app):
         transform()
-        kiln.draw_rectangle(-8, -8, 16, 16)
+        kiln.rect(-8, -8, 16, 16)
 
     a = render(textured, setup)[0][..., 0].astype(int)
     b = render(rectangle, setup)[0][..., 0].astype(int)
@@ -173,12 +174,12 @@ def test_a_rotated_and_stretched_texture_covers_what_the_same_rectangle_does():
 def test_rotated_texture_edges_are_anti_aliased_but_whole_pixel_draws_are_exact():
     def setup(app):
         app.white = kiln.Texture()
-        app.white.load_data(solid((255, 255, 255, 255), (2, 2)))
+        app.white.upload(solid((255, 255, 255, 255), (2, 2)))
 
     def draw(app):
         app.white.draw(2, 2, 20, 20)  # whole pixels: no partial coverage
         kiln.translate(44, 44)
-        kiln.rotate_deg(20)
+        kiln.rotate(math.radians(20))
         app.white.draw(-10, -10, 20, 20)
 
     pixels, _ = render(draw, setup)
@@ -192,16 +193,16 @@ def test_rotated_texture_edges_are_anti_aliased_but_whole_pixel_draws_are_exact(
 def test_disabled_blending_writes_whole_pixels_on_rotated_edges():
     def setup(app):
         app.white = kiln.Texture()
-        app.white.load_data(solid((255, 255, 255, 255), (2, 2)))
+        app.white.upload(solid((255, 255, 255, 255), (2, 2)))
 
     def turned(app, draw_shape):
-        kiln.disable_blend_mode()
+        kiln.blend(kiln.Blend.REPLACE)
         kiln.translate(32, 32)
-        kiln.rotate_deg(20)
+        kiln.rotate(math.radians(20))
         draw_shape(app)
 
     texture, _ = render(lambda app: turned(app, lambda a: a.white.draw(-10, -10, 20, 20)), setup)
-    shape, _ = render(lambda app: turned(app, lambda a: kiln.draw_rectangle(-10, -10, 20, 20)))
+    shape, _ = render(lambda app: turned(app, lambda a: kiln.rect(-10, -10, 20, 20)))
     assert set(np.unique(texture[..., 0])) == {0, 255}
     # The same coverage >= 0.5 rule as a DISABLED rectangle lights the same
     # area: a looser threshold would fatten the edge by about a pixel all round.
@@ -214,7 +215,7 @@ def test_at_pixel_ratio_2_a_point_sized_draw_is_magnified_and_a_half_size_draw_i
     # neighbouring texels, so it is not a nearest-neighbour 2x upscale.
     def setup(app):
         app.checker = kiln.Texture()
-        app.checker.load_data(CHECKER)
+        app.checker.upload(CHECKER)
 
     def draw(app):
         app.checker.draw(4, 4)  # 4x4 points: pixels 8..16
@@ -237,14 +238,14 @@ def test_rect_mode_center_and_the_anchor_move_the_drawn_quad(tmp_path):
         app.image = kiln.Image(path)
 
     def draw(app):
-        kiln.set_rect_mode(kiln.RectMode.CENTER)
+        kiln.rect_mode(kiln.RectMode.CENTER)
         app.image.draw(16, 16)  # covers 12..20
-        kiln.set_rect_mode(kiln.RectMode.CORNER)
-        app.image.set_anchor_percent(1.0, 1.0)
+        kiln.rect_mode(kiln.RectMode.CORNER)
+        app.image.anchor = (1.0, 1.0)
         app.image.draw(48, 48)  # covers 40..48
-        app.image.set_anchor_point(2, 3)
+        app.image.anchor_point = (2, 3)
         app.image.draw(10, 50)  # covers x 8..16, y 47..55
-        app.image.reset_anchor()
+        app.image.anchor = None
 
     pixels, _ = render(draw, setup)
     lit = pixels[..., 0] > 128
@@ -284,7 +285,7 @@ def test_loading_a_missing_file_warns_and_returns_false(tmp_path):
     image = kiln.Image()
     with pytest.warns(RuntimeWarning, match="couldn't read"):
         assert image.load(tmp_path / "nope.png") is False
-    assert not image.is_allocated() and image.width == 0
+    assert not image.allocated and image.width == 0
 
 
 def test_drawing_an_image_that_is_not_loaded_warns_and_draws_nothing():
@@ -298,8 +299,8 @@ def test_binding_an_image_that_is_not_loaded_warns_naming_the_image():
     image = kiln.Image()
 
     def draw(app):
-        with pytest.warns(RuntimeWarning, match=r"^Image\.bind\(\): the image is not loaded"):
-            image.bind()
+        with pytest.warns(RuntimeWarning, match=r"^with image: the image is not loaded"), image:
+            assert _state.renderer.bound_texture is None
 
     render(draw)
 
@@ -311,13 +312,13 @@ def test_release_empties_an_image_keeps_earlier_draws_and_it_loads_again():
     def draw(app):
         app.image.draw(0, 0)
         app.image.release()  # right after drawing: the draw is kept
-        app.after = (app.image.width, app.image.height, app.image.is_allocated())
-        app.empty = app.image.get_pixels().shape
-        app.texture = app.image.get_texture().is_allocated()
+        app.after = (app.image.width, app.image.height, app.image.allocated)
+        app.empty = app.image.pixels.shape
+        app.texture = app.image.texture.allocated
         with pytest.warns(RuntimeWarning, match="not loaded"):
             app.image.draw(8, 0)
         app.image.release()  # twice is fine
-        app.image.set_from_pixels(solid((0, 255, 0, 255), (8, 8)))
+        app.image.pixels = solid((0, 255, 0, 255), (8, 8))
         app.image.draw(16, 0)
 
     pixels, app = render(draw, setup, size=(24, 8))
@@ -358,11 +359,11 @@ def test_the_current_colour_tints_the_image(tmp_path):
         app.image = kiln.Image(path)
 
     def draw(app):
-        kiln.set_color(128)
+        kiln.tint(128)
         app.image.draw(0, 0)
-        kiln.set_color(255, 0, 0)
+        kiln.tint(255, 0, 0)
         app.image.draw(10, 0)
-        kiln.set_color(255)
+        kiln.tint(255)
         app.image.draw(20, 0)
 
     pixels, _ = render(draw, setup)
@@ -382,7 +383,7 @@ def test_alpha_pngs_blend_over_what_is_drawn(tmp_path):
     def draw(app):
         kiln.background(0, 0, 255)
         app.image.draw(0, 0)
-        kiln.set_color(255, 128)  # the tint's alpha multiplies the image's
+        kiln.tint(255, 128)  # the tint's alpha multiplies the image's
         app.image.draw(10, 0)
 
     pixels, _ = render(draw, setup)
@@ -401,7 +402,7 @@ def test_blend_mode_disabled_writes_the_tinted_texel_as_is(tmp_path):
 
     def draw(app):
         kiln.background(0, 0, 255)
-        kiln.disable_blend_mode()
+        kiln.blend(kiln.Blend.REPLACE)
         app.image.draw(0, 0)
 
     pixels, _ = render(draw, setup)
@@ -416,7 +417,7 @@ def test_add_blending_adds_the_image(tmp_path):
 
     def draw(app):
         kiln.background(50, 0, 0)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         app.image.draw(0, 0)
 
     pixels, _ = render(draw, setup)
@@ -439,7 +440,7 @@ def test_texture_load_data_takes_gray_rgb_rgba_and_float_pixels():
             ]
         ):
             texture = kiln.Texture()
-            texture.load_data(data)
+            texture.upload(data)
             texture.draw(8 * i, 0)
             out[i] = (texture.width, texture.height, texture.format)
 
@@ -463,7 +464,7 @@ def test_texture_load_data_rejects_bad_shapes_and_dtypes():
             (np.zeros((4, 4, 4), np.int32), TypeError, "uint8 or float"),
         ]:
             with pytest.raises(kind, match=match):
-                texture.load_data(bad)
+                texture.upload(bad)
             errors.append(kind)
         with pytest.raises(ValueError):
             texture.allocate(0, 4)
@@ -475,7 +476,7 @@ def test_texture_load_data_rejects_bad_shapes_and_dtypes():
 def test_rejected_pixels_leave_the_texture_as_it_was():
     def draw(app):
         with pytest.raises(ValueError):
-            app.red.load_data(np.zeros((3, 3, 5), np.uint8))
+            app.red.upload(np.zeros((3, 3, 5), np.uint8))
         app.size = (app.red.width, app.red.height)
         app.red.draw(0, 0, 4, 4)
 
@@ -493,7 +494,7 @@ def test_drawing_an_unallocated_texture_outside_an_app_raises():
 def test_loading_new_pixels_mid_frame_keeps_the_earlier_draws():
     def draw(app):
         app.red.draw(0, 0, 4, 4)
-        app.red.load_data(solid((0, 255, 0, 255), (2, 2)))  # same size: rewritten in place
+        app.red.upload(solid((0, 255, 0, 255), (2, 2)))  # same size: rewritten in place
         app.red.draw(8, 0, 4, 4)
 
     pixels, _ = render(draw, two_textures)
@@ -501,10 +502,10 @@ def test_loading_new_pixels_mid_frame_keeps_the_earlier_draws():
     assert tuple(pixels[1, 9, :3]) == (0, 255, 0)
 
 
-def test_texture_format_values_are_the_gl_internal_formats():
-    assert kiln.TextureFormat.RGBA8 == 0x8058
-    assert kiln.TextureFormat.RGBA16F == 0x881A
-    assert kiln.TextureFormat.RGBA32F == 0x8814
+def test_texture_format_values_are_their_lower_case_names():
+    assert kiln.TextureFormat.RGBA8 == "rgba8"
+    assert kiln.TextureFormat.RGBA16F == "rgba16f"
+    assert kiln.TextureFormat.RGBA32F == "rgba32f"
 
 
 @pytest.mark.parametrize("fmt", [kiln.TextureFormat.RGBA16F, kiln.TextureFormat.RGBA32F])
@@ -517,7 +518,7 @@ def test_float_textures_draw_uniformly_and_read_back_their_values(fmt):
 
     def setup(app):
         app.texture = kiln.Texture(format=fmt)
-        app.texture.load_data(data)
+        app.texture.upload(data)
         slot = app.texture._slot
         raw = slot.image.read(size=(64, 64), offset=(0, 0))
         app.read = np.frombuffer(raw, np.float32).reshape(64, 64, 4).copy()
@@ -560,9 +561,9 @@ def test_16_bit_and_float_gray_files_are_scaled_not_clipped(tmp_path):
 
 def two_textures(app):
     app.red = kiln.Texture()
-    app.red.load_data(solid((255, 0, 0, 255), (2, 2)))
+    app.red.upload(solid((255, 0, 0, 255), (2, 2)))
     app.blue = kiln.Texture()
-    app.blue.load_data(solid((0, 0, 255, 255), (2, 2)))
+    app.blue.upload(solid((0, 0, 255, 255), (2, 2)))
 
 
 def test_a_thousand_draws_of_one_texture_make_one_draw_call(tmp_path):
@@ -578,7 +579,7 @@ def test_a_thousand_draws_of_one_texture_make_one_draw_call(tmp_path):
 
     pixels, app = render(draw, setup, frames=2)
     assert app.renderer.draw_calls == 1
-    assert app.segments == [(TEX, kiln.BlendMode.ALPHA, 0)]
+    assert app.segments == [(TEX, kiln.Blend.ALPHA, 0)]
     assert np.array_equal(pixels[48:52, 39:43], CHECKER)  # the last draw, i = 999
 
 
@@ -602,10 +603,10 @@ def test_many_sprites_beyond_one_records_row_still_draw_in_one_call(tmp_path):
         app.image = kiln.Image(path)
 
     def draw(app):
-        kiln.draw_circle(5, 5, 3)
+        kiln.circle(5, 5, 3)
         for i in range(5000):  # 2.4 rows of records: the records image grows
             app.image.draw(i % 60, 20)
-        kiln.draw_circle(60, 60, 3)
+        kiln.circle(60, 60, 3)
 
     pixels, app = render(draw, setup)
     assert app.renderer.draw_calls == 3
@@ -615,19 +616,18 @@ def test_many_sprites_beyond_one_records_row_still_draw_in_one_call(tmp_path):
 
 def test_images_circles_and_meshes_keep_their_draw_order():
     def draw(app):
-        kiln.set_color(255)
+        kiln.tint(255)
         app.red.draw(10, 10, 20, 20)  # 10..30
-        kiln.set_color(0, 255, 0)
-        kiln.draw_circle(20, 20, 4)  # over the image
-        kiln.set_color(255)
+        kiln.fill(0, 255, 0)
+        kiln.circle(20, 20, 4)  # over the image
+        kiln.tint(255)
         app.blue.draw(18, 18, 4, 4)  # over the circle
-        kiln.set_color(255, 255, 0)
-        kiln.begin_shape()  # a mesh over all of them
-        kiln.vertex(24, 10)
-        kiln.vertex(30, 10)
-        kiln.vertex(30, 16)
-        kiln.end_shape(True)
-        kiln.set_color(255)
+        kiln.fill(255, 255, 0)
+        with kiln.shape(close=True):  # a mesh over all of them
+            kiln.vertex(24, 10)
+            kiln.vertex(30, 10)
+            kiln.vertex(30, 16)
+        kiln.tint(255)
         app.red.draw(27, 11, 2, 2)  # over the mesh
         app.batches = [s[0] for s in _state.renderer.segments]
 
@@ -643,15 +643,15 @@ def test_images_circles_and_meshes_keep_their_draw_order():
 def test_blend_changes_split_texture_segments_and_toggling_back_merges():
     def draw(app):
         app.red.draw(0, 0)
-        kiln.disable_blend_mode()
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.REPLACE)
+        kiln.blend(kiln.Blend.ALPHA)
         app.red.draw(4, 0)  # same key as before: same segment
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         app.red.draw(8, 0)
         app.keys = [(s[0], s[1], s[2]) for s in _state.renderer.segments]
 
     _, app = render(draw, two_textures)
-    assert app.keys == [(TEX, kiln.BlendMode.ALPHA, 0), (TEX, kiln.BlendMode.ADD, 2)]
+    assert app.keys == [(TEX, kiln.Blend.ALPHA, 0), (TEX, kiln.Blend.ADD, 2)]
     assert app.renderer.draw_calls == 2
 
 
@@ -681,10 +681,9 @@ def test_flush_if_used_only_flushes_for_textures_drawn_this_frame():
 
 def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
     def triangle(x):
-        kiln.begin_shape()
-        for p in [(x, 40), (x + 6, 40), (x + 3, 46)]:
-            kiln.vertex(*p)
-        kiln.end_shape(True)
+        with kiln.shape(close=True):
+            for p in [(x, 40), (x + 6, 40), (x + 3, 46)]:
+                kiln.vertex(*p)
 
     class WriteSpy:
         """Records the offsets of the writes to the records image."""
@@ -701,15 +700,15 @@ def test_mid_frame_flushes_append_records_and_vertices_at_the_watermark():
 
     def draw(app):
         r = _state.renderer
-        if kiln.get_frame_num() == 1:  # frame 0 built the pipelines, which hold the real image
+        if kiln.clock.frame == 1:  # frame 0 built the pipelines, which hold the real image
             app.spy = r._records = WriteSpy(r._records)
         app.firsts = []
         for i in range(20):  # 20 edit-then-draw rounds in one frame
             app.red.draw(2 * i, 0)
-            kiln.draw_circle(2 * i + 1, 20, 1)
+            kiln.circle(2 * i + 1, 20, 1)
             triangle(3 * i)
             app.firsts.append([(s[0], s[2]) for s in r.segments])
-            app.red.load_data(solid((255, 0, 0, 255), (2, 2)))  # flushes the draws so far
+            app.red.upload(solid((255, 0, 0, 255), (2, 2)))  # flushes the draws so far
         app.uploaded = (r._records_uploaded, r._mesh_uploaded, len(r.instances) // 20)
 
     pixels, app = render(draw, two_textures, frames=2)
@@ -733,9 +732,9 @@ def test_records_that_outgrow_the_records_image_mid_frame_still_draw():
     def draw(app):
         for k in range(3):
             for i in range(1500):  # 4,500 records: past two rows of 2,048
-                kiln.draw_circle(i % 60 + 2, 10 + 20 * k, 1)
+                kiln.circle(i % 60 + 2, 10 + 20 * k, 1)
             app.red.draw(0, 20 * k + 2, 2, 2)
-            app.red.load_data(solid((255, 0, 0, 255), (2, 2)))  # a mid-frame flush
+            app.red.upload(solid((255, 0, 0, 255), (2, 2)))  # a mid-frame flush
 
     pixels, app = render(draw, two_textures)
     for k in range(3):
@@ -755,14 +754,13 @@ def test_pipelines_and_zengl_objects_stay_flat_over_300_frames(tmp_path):
 
     def draw(app):
         app.image.draw(0, 0)
-        kiln.draw_circle(20, 20, 5)
-        kiln.begin_shape()
-        for p in [(30, 30), (40, 30), (35, 40)]:
-            kiln.vertex(*p)
-        kiln.end_shape(True)
+        kiln.circle(20, 20, 5)
+        with kiln.shape(close=True):
+            for p in [(30, 30), (40, 30), (35, 40)]:
+                kiln.vertex(*p)
         app.image.draw(40, 40)
         r = _state.renderer
-        if kiln.get_frame_num() in (2, 299):
+        if kiln.clock.frame in (2, 299):
             counts.append((len(r.pipelines), r.pipelines.builds, len(r.ctx.gc())))
 
     render(draw, setup, frames=300)
@@ -786,12 +784,12 @@ def test_textures_created_and_released_every_frame_reuse_one_image_and_pipeline(
 
     def draw(app):
         texture = kiln.Texture()
-        texture.load_data(solid((255, 0, 0, 255), (4, 4)))
+        texture.upload(solid((255, 0, 0, 255), (4, 4)))
         texture.draw(0, 0)
         texture.release()  # right after drawing: the draw is kept
-        if kiln.get_frame_num() in (5, 199):
+        if kiln.clock.frame in (5, 199):
             counts.append(_gpu_counts())
-        app.released = not texture.is_allocated() and texture.width == 0
+        app.released = not texture.allocated and texture.width == 0
 
     pixels, app = render(draw, frames=200)
     # No pipeline built, program compiled, image created or zengl object
@@ -808,11 +806,11 @@ def test_textures_dropped_without_release_are_reused_once_collected():
 
     def draw(app):
         texture = kiln.Texture()
-        texture.load_data(solid((0, 255, 0, 255), (4, 4)))
+        texture.upload(solid((0, 255, 0, 255), (4, 4)))
         texture.draw(0, 0)
         del texture  # the frame keeps it until its draws are rendered
         gc.collect()
-        if kiln.get_frame_num() in (5, 199):
+        if kiln.clock.frame in (5, 199):
             counts.append(_gpu_counts())
 
     pixels, _ = render(draw, frames=200)
@@ -828,10 +826,10 @@ def test_a_persistent_texture_updated_every_frame_builds_one_pipeline():
         app.texture = kiln.Texture()
 
     def draw(app):
-        value = kiln.get_frame_num() % 256
-        app.texture.load_data(solid((value, 0, 0, 255), (16, 16)))
+        value = kiln.clock.frame % 256
+        app.texture.upload(solid((value, 0, 0, 255), (16, 16)))
         app.texture.draw(0, 0)
-        if kiln.get_frame_num() in (1, 199):
+        if kiln.clock.frame in (1, 199):
             counts.append(_gpu_counts())
 
     pixels, _ = render(draw, setup, frames=200)
@@ -844,13 +842,13 @@ def test_texture_sizes_within_a_size_class_share_one_image():
     counts = []
 
     def draw(app):
-        w, h = sizes[kiln.get_frame_num() % len(sizes)]
+        w, h = sizes[kiln.clock.frame % len(sizes)]
         texture = kiln.Texture()
-        texture.load_data(solid((0, 0, 255, 255), (h, w)))
+        texture.upload(solid((0, 0, 255, 255), (h, w)))
         texture.draw(0, 0)
         app.drawn = (w, h)
         texture.release()
-        if kiln.get_frame_num() in (4, 99):
+        if kiln.clock.frame in (4, 99):
             counts.append(_gpu_counts())
 
     pixels, app = render(draw, frames=100)
@@ -866,10 +864,10 @@ def test_a_reused_image_clamps_sampling_to_the_textures_own_pixels():
     # texture's edges must clamp to its own edge texels, never blend in white.
     def setup(app):
         white = kiln.Texture()
-        white.load_data(solid((255, 255, 255, 255), (16, 16)))
+        white.upload(solid((255, 255, 255, 255), (16, 16)))
         white.release()
         app.red = kiln.Texture()
-        app.red.load_data(solid((255, 0, 0, 255), (3, 5)))
+        app.red.upload(solid((255, 0, 0, 255), (3, 5)))
         app.reused = app.red._slot.size
 
     pixels, app = render(lambda app: app.red.draw(0, 0, 40, 24), setup)
@@ -881,7 +879,7 @@ def test_a_reused_image_clamps_sampling_to_the_textures_own_pixels():
 def test_allocate_on_a_reused_image_starts_transparent():
     def setup(app):
         white = kiln.Texture()
-        white.load_data(solid((255, 255, 255, 255), (8, 8)))
+        white.upload(solid((255, 255, 255, 255), (8, 8)))
         white.release()
         app.blank = kiln.Texture(8, 8)
 
@@ -923,13 +921,13 @@ def test_the_pool_keeps_a_few_free_exact_size_images_oldest_dropped_first(monkey
 
     def draw(app):
         r = _state.renderer
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             # Repeating textures (and Fbos) get images of exactly their size: 10 distinct ones.
             textures = []
             for i in range(10):
                 t = kiln.Texture()
-                t.set_texture_wrap(kiln.TextureWrap.REPEAT)
-                t.load_data(solid((255, 0, 0, 255), (17 + i, 17)))
+                t.wrap = kiln.TextureWrap.REPEAT
+                t.upload(solid((255, 0, 0, 255), (17 + i, 17)))
                 t.draw(0, 0)
                 textures.append(t)
             app.slots = [t._slot for t in textures]
@@ -970,7 +968,7 @@ def test_fbos_of_a_new_size_every_frame_warn_once_early_and_fixed_sizes_dont():
     sizes = [(20 + 3 * i, 30) for i in range(renderer_module._POOL_EXACT_FREE)]
 
     def cycle(app):
-        fbo = kiln.Fbo(*sizes[kiln.get_frame_num() % len(sizes)])
+        fbo = kiln.Fbo(*sizes[kiln.clock.frame % len(sizes)])
         with fbo:
             kiln.clear(255, 0, 0, 255)
         fbo.draw(0, 0)
@@ -996,13 +994,13 @@ def test_3000_frames_of_random_size_fbos_and_repeating_textures_stay_bounded():
         fbo = kiln.Fbo(w, h)
         with fbo:
             kiln.clear(0, 0, 0, 0)
-            kiln.draw_circle(w / 2, h / 2, min(w, h) / 3)
+            kiln.circle(w / 2, h / 2, min(w, h) / 3)
         fbo.draw(10, 10)
         texture = kiln.Texture()
-        texture.set_texture_wrap(kiln.TextureWrap.REPEAT)
-        texture.load_data(app.data[: rng.randrange(8, 128), : rng.randrange(8, 128)])
+        texture.wrap = kiln.TextureWrap.REPEAT
+        texture.upload(app.data[: rng.randrange(8, 128), : rng.randrange(8, 128)])
         texture.draw(0, 0, 40, 40)
-        n = kiln.get_frame_num()
+        n = kiln.clock.frame
         if n in (1000, 2999):
             r = _state.renderer
             samples[n] = (
@@ -1051,13 +1049,13 @@ def test_texture_churn_memory_stays_bounded_over_1000_frames(mode):
 
     def draw(app):
         texture = kiln.Texture()
-        texture.load_data(solid((kiln.get_frame_num() % 256, 0, 0, 255), (16, 16)))
+        texture.upload(solid((kiln.clock.frame % 256, 0, 0, 255), (16, 16)))
         texture.draw(0, 0)
         if mode == "release":
             texture.release()
         else:
             del texture
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         if frame in (100, 1099):
             gc.collect()
             peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
@@ -1084,7 +1082,7 @@ def test_window_growth_rebuilds_texture_pipelines_lazily(tmp_path):
             self.image = kiln.Image(path)
 
         def update(self):
-            if kiln.get_frame_num() == 1:
+            if kiln.clock.frame == 1:
                 _state.renderer.resize((300, 300), (300, 300))  # outgrows the target
 
         def draw(self):

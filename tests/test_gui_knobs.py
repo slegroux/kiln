@@ -6,6 +6,7 @@ at y 64. Three knobs share it in columns 80 wide: their centres are x 66, 146 an
 
 import glfw
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.gui import theme
@@ -14,7 +15,7 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
 
@@ -75,9 +76,9 @@ def test_the_api_validates():
             for bad in (("a", 0.5, 1.0, 1.0), ("a", 2.0, 0.0, 1.0), ("a", 0.5, 1.0, 0.0)):
                 with pytest.raises(ValueError):
                     gui.knobs(bad)
-            with pytest.raises(TypeError):
+            with raises_bad_type(TypeError, param="knobs"):
                 gui.knobs(("a", 0.5, 0.0))  # a knob is (name, value, min, max)
-            with pytest.raises(TypeError):
+            with raises_bad_type(TypeError, param="knobs"):
                 gui.knobs("a")
             with pytest.raises(ValueError, match="already has a control"):
                 gui.knobs(("x", 0.0, 0.0, 1.0), ("x", 0.0, 0.0, 1.0))
@@ -152,7 +153,7 @@ def test_scroll_adjusts_the_knob_under_the_pointer_and_never_the_app():
             self.log.append(("scrolled", scroll_y))
 
     app = Wheel()
-    events = [(0, MouseMove(146, 90)), (1, Scroll(0, 5)), (2, Scroll(0, -2))]
+    events = [(0, MouseMove(146, 90)), (1, MouseScroll(0, 5)), (2, MouseScroll(0, -2))]
     run(app, events)
     assert app.b.value == pytest.approx(0.5 + 3 * 0.02)
     assert app.a.value == 0.0
@@ -222,7 +223,7 @@ def test_a_knobs_row_is_two_segments_within_the_budget(pinned_clock, monkeypatch
 
 def test_an_int_knobs_small_scrolls_add_up_to_whole_steps():
     # "gain" is 0..4, so one scroll unit is 0.08 of a step.
-    events = [(0, MouseMove(226, 90))] + [(i, Scroll(0, 5)) for i in range(1, 4)]
+    events = [(0, MouseMove(226, 90))] + [(i, MouseScroll(0, 5)) for i in range(1, 4)]
     seen = []
 
     class Watch(Rack):
@@ -237,7 +238,12 @@ def test_an_int_knobs_small_scrolls_add_up_to_whole_steps():
 
 def test_an_int_knobs_scroll_forgets_a_fraction_when_the_wheel_turns_back():
     app = Rack()
-    events = [(0, MouseMove(226, 90)), (1, Scroll(0, 5)), (2, Scroll(0, -5)), (3, Scroll(0, -5))]
+    events = [
+        (0, MouseMove(226, 90)),
+        (1, MouseScroll(0, 5)),
+        (2, MouseScroll(0, -5)),
+        (3, MouseScroll(0, -5)),
+    ]
     run(app, events, frames=6)
     assert app.c.value == 2  # 0.4 up, then 0.4 and 0.8 down from zero: still under a step
     assert app.gui._rows[0]._notches == pytest.approx(-0.8)

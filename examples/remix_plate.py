@@ -27,7 +27,7 @@ from _common import run_example
 from _kiln_touch import CLAY, caption, glaze, heat, with_alpha
 
 import kiln
-from kiln import BlendMode
+from kiln import Blend
 
 W, H = 1280, 800
 R = 372  # the plate's radius, in points
@@ -227,8 +227,8 @@ class Brush:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Blue and White")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Blue and White"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1426)  # the Xuande reign, cobalt's best years
         self.paused = False
         self.caption = True
@@ -251,17 +251,17 @@ class Remix(kiln.App):
         self.pause_brush = 1.8  # let it cool before the brush starts
         a = np.linspace(0, 2 * math.pi / TURNS, 24)
         with self.paint:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             for rho in RINGS:
                 wobble = 1 + 0.003 * np.sin(a * 37 + rho * 50)
                 pts = rho * R * np.column_stack([np.cos(a), np.sin(a)]) * wobble[:, None]
                 p1 = kaleidoscope(pts[:-1])
                 p2 = kaleidoscope(pts[1:])
                 width = 2.4 if rho > 0.96 else 1.6
-                kiln.set_line_width(width * 3)
-                kiln.draw_lines(p1, p2, with_alpha(glaze("cobalt", 0.3), 30))
-                kiln.set_line_width(width)
-                kiln.draw_lines(p1, p2, with_alpha(glaze("cobalt", 0.8), 210))
+                kiln.stroke(width=width * 3)
+                kiln.lines(p1, p2, with_alpha(glaze("cobalt", 0.3), 30))
+                kiln.stroke(width=width)
+                kiln.lines(p1, p2, with_alpha(glaze("cobalt", 0.8), 210))
 
     def stroke(self, a: np.ndarray, b: np.ndarray, slow: float, ink: str, size: float):
         """Paints a brush stroke from ``a`` to ``b`` (points from the centre), all 24 copies.
@@ -280,17 +280,15 @@ class Remix(kiln.App):
         p1 = kaleidoscope(a + offsets)
         p2 = kaleidoscope(b + offsets)
         copies = len(MIRRORS)
-        kiln.set_line_width(size * 1.7)  # the wash that bleeds under the glaze
-        kiln.draw_lines(
-            kaleidoscope(a[None]), kaleidoscope(b[None]), with_alpha(glaze(ink, 0.2), 11)
-        )
+        kiln.stroke(width=size * 1.7)  # the wash that bleeds under the glaze
+        kiln.lines(kaleidoscope(a[None]), kaleidoscope(b[None]), with_alpha(glaze(ink, 0.2), 11))
         bristle = self.rng.uniform(20, 95, BRISTLES)  # each bristle carries its own ink
         alpha = np.tile(bristle, copies) * (0.55 + 0.6 * slow)
-        kiln.set_line_width(1.2)
+        kiln.stroke(width=1.2)
         ink_rgb = np.repeat(glaze(ink, 0.5 + 0.45 * slow), len(alpha), axis=0)
-        kiln.draw_lines(p1, p2, with_alpha(ink_rgb, alpha))
+        kiln.lines(p1, p2, with_alpha(ink_rgb, alpha))
         if slow > 0.45 and size > 4:  # the ink pools where the brush lingers
-            kiln.draw_circles(
+            kiln.circles(
                 kaleidoscope(b[None]), size * 0.5, with_alpha(glaze(ink, 0.95), 28 * (slow - 0.4))
             )
 
@@ -299,7 +297,7 @@ class Remix(kiln.App):
             self.pause_brush -= dt
             return
         with self.paint:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             for _ in range(SUBSTEPS):
                 if self.brush.move(dt / SUBSTEPS):
                     b = self.brush
@@ -308,7 +306,7 @@ class Remix(kiln.App):
                     self.stroke(b.prev * R, b.pos * R, slow, b.ink, size)
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         self.warmth *= math.exp(-1.1 * dt)
@@ -316,20 +314,21 @@ class Remix(kiln.App):
 
     def draw(self):
         kiln.background(*CLAY)
-        kiln.enable_alpha_blending()
-        kiln.set_color(255)
+        kiln.blend(Blend.ALPHA)
+        kiln.fill(255)
+        kiln.tint(255)
         self.body.draw(0, 0, W, H)
         self.paint.draw(CX - R, CY - R, SIDE, SIDE)
-        kiln.enable_blend_mode(BlendMode.MULTIPLY)
+        kiln.blend(Blend.MULTIPLY)
         self.shade.draw(0, 0, W, H)
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         self.craze.draw(CX - R, CY - R, SIDE, SIDE)
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         self.shine.draw(0, 0, W, H)
         if self.warmth > 0.01:  # fresh from the kiln: the plate glows as it cools
             w = self.warmth
             k = np.arange(8)
-            kiln.draw_circles(
+            kiln.circles(
                 np.tile((CX, CY), (8, 1)),
                 R * (1.01 + 0.035 * k),
                 with_alpha(np.repeat(heat(0.3 + 0.3 * w), 8, axis=0), 22 * w / (1 + k * 0.5)),
@@ -338,11 +337,11 @@ class Remix(kiln.App):
             glow = heat(0.2 + 0.7 * w)
             a = float(np.clip((w - 0.08) * 2.2, 0, 1))
             centre = np.array([[CX, CY]])
-            kiln.enable_blend_mode(BlendMode.MULTIPLY)
-            kiln.draw_circles(centre, R, with_alpha(glow / glow.max() * 255, 255 * a))
-            kiln.enable_blend_mode(BlendMode.ADD)
-            kiln.draw_circles(centre, R, with_alpha(glow, 120 * a))
-        kiln.enable_alpha_blending()
+            kiln.blend(Blend.MULTIPLY)
+            kiln.circles(centre, R, with_alpha(glow / glow.max() * 255, 255 * a))
+            kiln.blend(Blend.ADD)
+            kiln.circles(centre, R, with_alpha(glow, 120 * a))
+        kiln.blend(Blend.ALPHA)
         if self.caption:
             caption(
                 "Blue and White",
@@ -359,7 +358,7 @@ class Remix(kiln.App):
             self.caption = not self.caption
 
     def mouse_dragged(self, x, y, button):
-        a = np.array([kiln.get_previous_mouse_x() - CX, kiln.get_previous_mouse_y() - CY])
+        a = np.array([kiln.mouse.previous_x - CX, kiln.mouse.previous_y - CY])
         b = np.array([x - CX, y - CY])
         for p in (a, b):  # keep the paint on the plate
             rho = np.hypot(*p)
@@ -367,7 +366,7 @@ class Remix(kiln.App):
                 p *= R * 0.97 / rho
         speed = np.hypot(*(b - a))
         with self.paint:
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             self.stroke(a, b, float(np.clip(1 - speed / 12, 0, 1)), "cobalt", 7)
 
 

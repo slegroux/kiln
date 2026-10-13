@@ -211,11 +211,11 @@ class Pulse(kiln.App):
     def draw(self):
         kiln.background(18, 16, 24)
         pulse = (1 - self.seq.phase) ** 3        # 1 on the beat, then fading
-        kiln.set_color(255, 107, 82)
-        kiln.draw_circle(240, 135, 40 + 50 * pulse)
+        kiln.fill(255, 107, 82)
+        kiln.circle(240, 135, 40 + 50 * pulse)
         step = int(self.seq.beat * 4) % 16       # the 16th note being heard
-        kiln.set_color(255, 255, 255, 120)
-        kiln.draw_rectangle(48 + step * 24, 240, 20, 12)
+        kiln.fill(255, 255, 255, 120)
+        kiln.rect(48 + step * 24, 240, 20, 12)
 
 
 record_visual(Pulse(), frames=150)

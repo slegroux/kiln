@@ -1,5 +1,7 @@
 """kiln.math: random, simplex noise (scalar and numpy) and number helpers."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -58,9 +60,9 @@ def test_noise_returns_python_float_for_scalars():
 
 
 def test_seed_random_repeats_and_ranges():
-    kiln.seed_random(7)
+    kiln.random_seed(7)
     a = [kiln.random(10) for _ in range(5)] + [kiln.random(-2, 2) for _ in range(5)]
-    kiln.seed_random(7)
+    kiln.random_seed(7)
     b = [kiln.random(10) for _ in range(5)] + [kiln.random(-2, 2) for _ in range(5)]
     assert a == b
     assert all(0 <= v < 10 for v in a[:5])
@@ -68,8 +70,8 @@ def test_seed_random_repeats_and_ranges():
 
 
 def test_random_uniform_and_gaussian():
-    kiln.seed_random(1)
-    u = [kiln.random_uniform() for _ in range(500)]
+    kiln.random_seed(1)
+    u = [kiln.random() for _ in range(500)]
     assert all(0 <= v <= 1 for v in u)
     g = np.array([kiln.random_gaussian(5, 2) for _ in range(5000)])
     assert g.mean() == pytest.approx(5, abs=0.2)
@@ -98,8 +100,8 @@ def test_clamp_lerp_dist():
 
 
 def test_angles():
-    assert kiln.deg_to_rad(180) == pytest.approx(np.pi)
-    assert kiln.rad_to_deg(np.pi / 2) == pytest.approx(90)
+    assert math.radians(180) == pytest.approx(np.pi)
+    assert math.degrees(np.pi / 2) == pytest.approx(90)
 
 
 def test_wrap_normalize_in_range_sign():
@@ -116,10 +118,18 @@ def test_powers_of_two():
     assert [kiln.is_power_of_two(n) for n in (0, 1, 2, 3, 64, 100)] == [
         False, True, True, False, True, False,
     ]  # fmt: skip
-    assert [kiln.next_pow2(n) for n in (0, 1, 2, 3, 17, 64, 65)] == [1, 1, 2, 4, 32, 64, 128]
+    assert [kiln.next_power_of_two(n) for n in (0, 1, 2, 3, 17, 64, 65)] == [
+        1,
+        1,
+        2,
+        4,
+        32,
+        64,
+        128,
+    ]
 
 
-# Reference values from oF's ofNoise.h (_slang_library_noise1..4), compiled with clang++ at
+# Reference values from the C simplex noise (_slang_library_noise1..4), compiled with clang++ at
 # float32 on 2026-10-09: coordinates (1 to 4 of them) and the signed noise at that point.
 _OF_NOISE_GOLDEN = [
     ((0.300000012,), 0.39961064),

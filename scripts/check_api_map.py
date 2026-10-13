@@ -4,7 +4,8 @@ Three checks, run with ``uv run python scripts/check_api_map.py``:
 
 1. Every Kiln name in the tables of ``docs/of-to-kiln.qmd`` exists in ``kiln``.
 2. Every name in ``kiln.__all__`` and the lazy sound names, every public name defined in
-   ``kiln.testing`` and every name in ``kiln.agents.__all__`` appears in those tables, and so
+   ``kiln.testing``, every name in ``kiln.typing.__all__`` and every name in
+   ``kiln.agents.__all__`` appears in those tables, and so
    does every public method, property and attribute of the ``kiln.agents`` classes
    (``agents.Population.sense``, ``agents.Tree.draw``, ``agents.Senses.count`` ...).
 3. Every one of those names, except the members of the ``kiln.agents`` classes (which
@@ -24,6 +25,7 @@ from pathlib import Path
 import kiln
 import kiln.agents
 import kiln.testing
+import kiln.typing
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "docs" / "of-to-kiln.qmd"
@@ -65,7 +67,7 @@ def table_names(text: str) -> list[str]:
 def resolve(dotted: str):
     """Looks a table name up in ``kiln``. Raises AttributeError if it is missing."""
     path = re.sub(r"\(.*\)$", "", dotted).removeprefix("kiln.").split(".")
-    if path[0] in ("testing", "agents"):
+    if path[0] in ("testing", "typing", "agents"):
         obj = getattr(kiln, path[0])
         path = path[1:]
     else:
@@ -73,6 +75,8 @@ def resolve(dotted: str):
     for i, part in enumerate(path):
         try:
             obj = getattr(obj, part)
+        except RuntimeError:  # a ``kiln.window`` property, which needs a running App
+            obj = inspect.getattr_static(obj, part)
         except AttributeError:
             # An instance attribute of an agents class, such as ``Population.pos``.
             if i == 1 and part in AGENT_ATTRIBUTES.get(path[0], ()):
@@ -94,10 +98,11 @@ def agents_members() -> list[str]:
 
 
 def public_names() -> dict[str, str]:
-    """Maps every public name to its top-level key: ``X``, ``testing.X`` or ``agents.X``."""
-    lazy = (*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES)
+    """Maps every public name to its key: ``X``, ``testing.X``, ``typing.X`` or ``agents.X``."""
+    lazy = (*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES)
     names = {n: n for n in (*kiln.__all__, *lazy)}
     names.update({f"agents.{n}": f"agents.{n}" for n in kiln.agents.__all__})
+    names.update({f"typing.{n}": f"typing.{n}" for n in kiln.typing.__all__})
     for n, obj in vars(kiln.testing).items():
         owned = getattr(obj, "__module__", None) == "kiln.testing"
         if not n.startswith("_") and owned and (inspect.isclass(obj) or inspect.isfunction(obj)):
@@ -111,8 +116,8 @@ def quartodoc_names(text: str) -> set[str]:
     found = set()
     for line in block.splitlines():
         m = re.match(r"\s+- (?:name: )?([\w.]+)\s*$", line)
-        if m and not line.lstrip().startswith("- title"):
-            found.add(m.group(1))
+        if m and not line.lstrip().startswith("- title") and (name := m.group(1)):
+            found.add(name)
     return found
 
 
@@ -130,7 +135,8 @@ def main() -> int:
         if head[0] == "agents":
             mapped.update(".".join(head[:k]) for k in (2, 3) if len(head) >= k)
         else:
-            mapped.add(f"testing.{head[1]}" if head[0] == "testing" and len(head) > 1 else head[0])
+            sub = head[0] in ("testing", "typing") and len(head) > 1
+            mapped.add(f"{head[0]}.{head[1]}" if sub else head[0])
 
     public = public_names()
     documented = quartodoc_names(QUARTO.read_text())
@@ -143,7 +149,7 @@ def main() -> int:
         if name not in mapped:
             problems.append(f"public but not in the oF table: {name}")
     for name in sorted(documented - set(public)):
-        # A method of a public class (``Vbo.draw_instanced``) may have a section of its own,
+        # A method of a public class (``Vbo.draw``) may have a section of its own,
         # and so may a name in the ``kiln.sound`` module (``sound.note_to_freq``).
         head = name.split(".")[0]
         if "." in name and (head in public or head == "sound"):

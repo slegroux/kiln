@@ -5,9 +5,9 @@ from ``(0, 0)`` to ``extent``. Agents ``deposit`` into it, ``sample`` it, follow
 ``gradient`` and ``take`` from it; once per simulation step, ``step(dt)`` spreads it
 (diffusion), fades it (decay) and grows it back toward ``cap``::
 
-    food = agents.Field((256, 144), extent=(1280, 720), regrow=0.05, cap=1.0)
-    trail = agents.Field((256, 144), extent=(1280, 720), diffuse=40.0, decay=0.5)
-    for dt in kiln.fixed_steps(60):
+    food = agents.Field((256, 144), extent=(1280, 720), regrowth=0.05, cap=1.0)
+    trail = agents.Field((256, 144), extent=(1280, 720), diffusion=40.0, decay=0.5)
+    for dt in kiln.clock.fixed_steps(60):
         pop.energy += food.take(pop.pos, 0.5 * dt)
         trail.deposit(pop.pos, 2.0 * dt)
         food.step(dt)
@@ -37,7 +37,7 @@ import math
 import numpy as np
 from numpy.typing import ArrayLike
 
-from kiln.agents._modes import Mode
+from kiln._modes import Mode
 from kiln.math import signed_noise
 
 
@@ -60,15 +60,15 @@ class _Grid:
     """A 2D grid of cells over the world rectangle from (0, 0) to ``extent``."""
 
     def __init__(self, shape: tuple[int, int], extent: tuple[float, float], edge: FieldEdge | str):
-        shape = tuple(int(s) for s in shape)
-        if len(shape) != 2 or min(shape) < 1:
-            raise ValueError(f"shape must be two cell counts of 1 or more, got {shape}")
+        counts = tuple(int(s) for s in shape)
+        if len(counts) != 2 or min(counts) < 1:
+            raise ValueError(f"shape must be two cell counts of 1 or more, got {counts}")
         size = np.asarray(extent, np.float64)
         if size.shape != (2,) or not (np.isfinite(size).all() and (size > 0).all()):
             raise ValueError(f"extent must be a finite width and height above 0, got {extent}")
-        self.shape: tuple[int, int] = shape
+        self.shape: tuple[int, int] = (counts[0], counts[1])
         self.extent: tuple[float, float] = (float(size[0]), float(size[1]))
-        self._cell = size / shape
+        self._cell = size / self.shape
         self.edge = edge
 
     @property
@@ -167,28 +167,28 @@ class Field(_Grid):
 
     ``step(dt)`` changes it over time, in this order:
 
-    - **diffuse** spreads it like heat: the 5-point Laplacian, with as many substeps as
+    - **diffusion** spreads it like heat: the 5-point Laplacian, with as many substeps as
       keep it stable, so any ``dt`` is safe. It moves amounts between cells and never
       changes the total, whatever the edge.
     - **decay** fades every cell by ``exp(-decay * dt)``: the total halves every
       ``ln 2 / decay`` seconds.
-    - **regrow** moves every cell toward its ``cap`` by ``1 - exp(-regrow * dt)`` of
+    - **regrowth** moves every cell toward its ``cap`` by ``1 - exp(-regrowth * dt)`` of
       the gap, so an eaten patch grows back, fast at first and slower as it fills.
 
     Decay and regrowth together are solved exactly, so one step of ``dt`` gives the same
-    field as ten steps of ``dt / 10``; a cell left alone settles at ``cap * regrow /
-    (regrow + decay)``.
+    field as ten steps of ``dt / 10``; a cell left alone settles at ``cap * regrowth /
+    (regrowth + decay)``.
 
     ``cap`` can be one number for every cell or one per cell, an (nx, ny) array: a
     fertility map, on which barren cells (cap 0) hold nothing for long. A deposit there
     is cut to the cell's cap, and regrowth relaxes each cell toward its own cap, from
-    above as well as from below, so food left on barren ground fades at the ``regrow``
+    above as well as from below, so food left on barren ground fades at the ``regrowth``
     rate rather than at once.
 
-    **Cost.** Diffusion takes ``ceil(diffuse * dt * (1 / cell[0]**2 + 1 / cell[1]**2) /
+    **Cost.** Diffusion takes ``ceil(diffusion * dt * (1 / cell[0]**2 + 1 / cell[1]**2) /
     0.25)`` substeps, each one pass over the grid (about 0.2 ms at 256 x 256). At 60
-    steps a second over square cells, one substep covers ``diffuse`` up to about
-    ``7.5 * cell[0]**2``; past that, the cost grows in proportion to ``diffuse``, so a
+    steps a second over square cells, one substep covers ``diffusion`` up to about
+    ``7.5 * cell[0]**2``; past that, the cost grows in proportion to ``diffusion``, so a
     fast spread is cheaper on a coarser grid.
 
     The rates and ``cap`` are properties that a sketch can change at any time; they are
@@ -197,10 +197,10 @@ class Field(_Grid):
     Args:
         shape: The number of cells across and down, ``(nx, ny)``.
         extent: The world's width and height, in world units.
-        diffuse: How fast it spreads, in world units squared per second: a spot spreads
-            over about ``sqrt(4 * diffuse * t)`` units in ``t`` seconds. 0 for none.
+        diffusion: How fast it spreads, in world units squared per second: a spot spreads
+            over about ``sqrt(4 * diffusion * t)`` units in ``t`` seconds. 0 for none.
         decay: How fast it fades, per second. 0 for never.
-        regrow: How fast it grows back toward ``cap``, per second. 0 for never; needs
+        regrowth: How fast it grows back toward ``cap``, per second. 0 for never; needs
             a ``cap``.
         cap: The most a cell holds: one number above 0, or an (nx, ny) array of
             numbers 0 or more, one per cell. A deposit past it is lost, and regrowth
@@ -215,7 +215,7 @@ class Field(_Grid):
     Raises:
         ValueError: If the shape or extent is not a 2D grid over a world of some size, a
             rate is negative or not finite, ``cap`` is not a number above 0 or an
-            (nx, ny) array of finite numbers 0 or more, ``regrow`` has no ``cap``, or
+            (nx, ny) array of finite numbers 0 or more, ``regrowth`` has no ``cap``, or
             ``edge`` is not a ``FieldEdge``.
     """
 
@@ -224,17 +224,17 @@ class Field(_Grid):
         shape: tuple[int, int],
         extent: tuple[float, float],
         *,
-        diffuse: float = 0.0,
+        diffusion: float = 0.0,
         decay: float = 0.0,
-        regrow: float = 0.0,
+        regrowth: float = 0.0,
         cap: float | ArrayLike | None = None,
         edge: FieldEdge | str = FieldEdge.WRAP,
     ):
         super().__init__(shape, extent, edge)
-        self.diffuse = diffuse
+        self.diffusion = diffusion
         self.decay = decay
         self.cap = cap
-        self.regrow = regrow
+        self.regrowth = regrowth
         self._values = np.zeros(self.shape)
         self._image = None
 
@@ -246,13 +246,13 @@ class Field(_Grid):
         return rate
 
     @property
-    def diffuse(self) -> float:
+    def diffusion(self) -> float:
         """How fast it spreads, in world units squared per second; 0 for none."""
         return self._diffuse
 
-    @diffuse.setter
-    def diffuse(self, rate: float) -> None:
-        self._diffuse = self._rate("diffuse", rate)
+    @diffusion.setter
+    def diffusion(self, rate: float) -> None:
+        self._diffuse = self._rate("diffusion", rate)
 
     @property
     def decay(self) -> float:
@@ -264,15 +264,15 @@ class Field(_Grid):
         self._decay = self._rate("decay", rate)
 
     @property
-    def regrow(self) -> float:
+    def regrowth(self) -> float:
         """How fast it grows back toward ``cap``, per second; 0 for never. Needs a cap."""
         return self._regrow
 
-    @regrow.setter
-    def regrow(self, rate: float) -> None:
-        rate = self._rate("regrow", rate)
+    @regrowth.setter
+    def regrowth(self, rate: float) -> None:
+        rate = self._rate("regrowth", rate)
         if rate and self._cap is None:
-            raise ValueError("regrow grows a field back toward its cap: give it a cap")
+            raise ValueError("regrowth grows a field back toward its cap: give it a cap")
         self._regrow = rate
 
     @property
@@ -289,11 +289,13 @@ class Field(_Grid):
     def cap(self, cap: float | ArrayLike | None) -> None:
         if cap is None:
             if getattr(self, "_regrow", 0.0):
-                raise ValueError("regrow grows a field back toward its cap: set regrow to 0 first")
+                raise ValueError(
+                    "regrowth grows a field back toward its cap: set regrowth to 0 first"
+                )
             self._cap = None
             return
         if np.ndim(cap) == 0:
-            cap = float(cap)
+            cap = float(np.asarray(cap))
             if not 0 < cap < math.inf:
                 raise ValueError(f"cap must be finite and above 0, or None, got {cap!r}")
             self._cap = cap
@@ -342,7 +344,7 @@ class Field(_Grid):
         flat += np.bincount(index.ravel(), added.ravel(), flat.size)
         if self._cap is not None:
             touched = index.ravel()[added.ravel() > 0]
-            cap = self._cap if np.ndim(self._cap) == 0 else self._cap.reshape(-1)[touched]
+            cap = self._cap if np.ndim(self._cap) == 0 else np.reshape(self._cap, -1)[touched]
             flat[touched] = np.minimum(flat[touched], cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
@@ -421,7 +423,7 @@ class Field(_Grid):
         return got
 
     def step(self, dt: float) -> None:
-        """Advances the field by ``dt`` seconds: diffuse, then decay and regrow.
+        """Advances the field by ``dt`` seconds: diffusion, then decay and regrowth.
 
         Args:
             dt: The step length in seconds, 0 or more.
@@ -444,13 +446,14 @@ class Field(_Grid):
                 lap_x = before_x + after_x - 2 * v
                 lap_y = before_y + after_y - 2 * v
                 v += rx * lap_x + ry * lap_y
-        # dv/dt = regrow * (cap - v) - decay * v, solved exactly: v relaxes toward
-        # cap * regrow / (regrow + decay) at the rate regrow + decay.
+        # dv/dt = regrowth * (cap - v) - decay * v, solved exactly: v relaxes toward
+        # cap * regrowth / (regrowth + decay) at the rate regrowth + decay.
         # A cap per cell gives each cell its own settling point.
         relax = self._regrow + self._decay
         if relax > 0:
             keep = math.exp(-relax * dt)
             if self._regrow:
+                assert self._cap is not None  # regrowth needs a cap (see the setter)
                 settle = self._cap * (self._regrow / relax)
                 v -= settle
                 v *= keep
@@ -467,7 +470,7 @@ class Field(_Grid):
         *,
         scale: float | None = None,
     ) -> None:
-        """Draws the field as a picture, one pixel per cell, in the current colour.
+        """Draws the field as a picture, one pixel per cell, in the tint colour (``kiln.tint``).
 
         Each cell is as opaque as its amount is to ``scale``: empty cells are clear and
         cells at ``scale`` or more are the full colour, so a field draws over the scene
@@ -476,7 +479,7 @@ class Field(_Grid):
         uploads the cells to a texture at every call; draw it once per frame.
 
         It draws as ``Image.draw`` does: ``(x, y)`` is the top-left corner, or the
-        centre after ``set_rect_mode(RectMode.CENTER)``, and the current transform
+        centre after ``rect_mode(RectMode.CENTER)``, and the current transform
         applies.
 
         Args:
@@ -501,7 +504,7 @@ class Field(_Grid):
         pixels[..., 1] = level
         if self._image is None:
             self._image = Image()
-        self._image.set_from_pixels(pixels)
+        self._image.pixels = pixels
         self._image.draw(
             x, y, self.extent[0] if w is None else w, self.extent[1] if h is None else h
         )

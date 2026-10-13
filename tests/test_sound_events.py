@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.sound import _shared
@@ -156,7 +157,7 @@ def test_polyphony_is_validated_and_settable():
     synth.polyphony = 1
     assert synth.polyphony == 1
     for bad in (0, -1, 2.5):
-        with pytest.raises(ValueError, match="polyphony"):
+        with raises_bad_type(ValueError, match="polyphony", param="value"):
             synth.polyphony = bad
     synth.polyphony = 257  # past the per-instrument voice budget: clamped to it
     assert synth.polyphony == _shared.SOUNDING_PER_INSTRUMENT == 16
@@ -197,16 +198,16 @@ def test_a_full_queue_with_nothing_playing_it_raises():
 def test_setup_under_offline_records_settings_without_a_device():
     stream = kiln.SoundStream()
     try:
-        stream.setup(sample_rate=44100, buffer_size=128, output_channels=1)
+        stream.open(sample_rate=44100, buffer_size=128, output_channels=1)
         assert kiln.SoundStream().sample_rate == 44100  # one stream, whichever object asks
         assert stream.buffer_size == 128 and stream.output_channels == 1
         assert render(0.5).shape == (22050, 1)
         engine = sys.modules.get("kiln.sound._engine")
         assert engine is None or not engine.is_open()
         with pytest.raises(ValueError, match="buffer_size"):
-            stream.setup(buffer_size=0)
+            stream.open(buffer_size=0)
     finally:
-        stream.setup()
+        stream.open()
     assert render(0.01).shape == (480, 2)
 
 
@@ -609,7 +610,7 @@ def test_a_new_instrument_prefers_a_slot_whose_notes_have_faded(monkeypatch):
 
 def test_stream_settings_are_checked_offline():
     with pytest.raises(ValueError, match="sample_rate"):
-        kiln.SoundStream().setup(sample_rate=0)
+        kiln.SoundStream().open(sample_rate=0)
 
 
 def test_a_bad_polyphony_is_refused_before_portaudio_starts(monkeypatch):

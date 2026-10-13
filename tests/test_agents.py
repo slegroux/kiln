@@ -331,7 +331,7 @@ def test_an_intent_write_from_a_second_thread_lands_only_at_the_next_frame(pinne
 
     class Sketch(kiln.App):
         def update(self):
-            frame = kiln.get_frame_num()
+            frame = kiln.clock.frame
             if frame == 1:
                 writer = threading.Thread(target=pop.write, args=([1, 3],), kwargs={"goal": 5})
                 writer.start()
@@ -843,10 +843,10 @@ class Flock(kiln.App):
     def __init__(self):
         self.pop, self.rng = make_flock()
         self.steps = 0
-        self.yields = 0  # every step fixed_steps gave, run or not
+        self.yields = 0  # every step clock.fixed_steps gave, run or not
 
     def update(self):
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             self.yields += 1
             if self.steps < STEPS:
                 flock_step(self.pop, self.rng, dt, self.steps)

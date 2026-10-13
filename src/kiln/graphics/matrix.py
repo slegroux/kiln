@@ -12,10 +12,10 @@ This is the layout of the first six floats of every SDF record, so drawing
 functions copy the current tuple straight into the record.
 
 ``a @ b`` below means "apply ``b`` first, then ``a``". Every ``then_*`` helper
-post-multiplies, as oF's ofTranslate/ofRotate/ofScale do: the new operation
+post-multiplies, as translate/rotate/scale do: the new operation
 happens in the *current* local coordinates.
 
-Rotation follows oF. Positive angles turn clockwise on screen because y points
+Positive angles turn clockwise on screen because y points
 down: ``rotate(90)`` maps local (1, 0) to (0, 1), one unit below the origin.
 """
 

@@ -1,10 +1,12 @@
-"""Input events: GLFW callback handlers dispatch to the App with oF's arguments."""
+"""Input events: GLFW callback handlers dispatch to the App with Kiln's arguments."""
 
 import glfw
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import Key, MouseButton
+from kiln._window import GlfwWindow
 from kiln.testing import (
     KeyPress,
     KeyRelease,
@@ -13,10 +15,9 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
-from kiln.window import GlfwWindow
 
 pytestmark = pytest.mark.gpu
 
@@ -32,7 +33,7 @@ class Recorder(kiln.App):
         self.calls.append(("key_released", key))
 
     def mouse_moved(self, x, y):
-        self.calls.append(("mouse_moved", x, y, self.mouse_x, self.mouse_y))
+        self.calls.append(("mouse_moved", x, y, kiln.mouse.x, kiln.mouse.y))
 
     def mouse_dragged(self, x, y, button):
         self.calls.append(("mouse_dragged", x, y, button))
@@ -55,8 +56,8 @@ class Recorder(kiln.App):
     def window_resized(self, w, h):
         self.calls.append(("window_resized", w, h))
 
-    def drag_event(self, info):
-        self.calls.append(("drag_event", info))
+    def files_dropped(self, info):
+        self.calls.append(("files_dropped", info))
 
 
 @pytest.fixture
@@ -74,16 +75,16 @@ def press(win, key, mods=0, action=glfw.PRESS):
 def test_mouse_x_updated_before_callback(win):
     win._on_cursor_pos(win._handle, 12.5, 30.0)
     assert win.app.calls == [("mouse_moved", 12.5, 30.0, 12.5, 30.0)]
-    assert (kiln.get_mouse_x(), kiln.get_mouse_y()) == (12.5, 30.0)
+    assert (kiln.mouse.x, kiln.mouse.y) == (12.5, 30.0)
     win._on_cursor_pos(win._handle, 20.0, 31.0)
-    assert (kiln.get_previous_mouse_x(), kiln.get_previous_mouse_y()) == (12.5, 30.0)
-    assert (win.app.mouse_x, win.app.mouse_y) == (20.0, 31.0)
+    assert (kiln.mouse.previous_x, kiln.mouse.previous_y) == (12.5, 30.0)
+    assert kiln.mouse.pos == (20.0, 31.0)
 
 
 def test_drag_vs_move_and_button_mapping(win):
     h = win._handle
     win._on_cursor_pos(h, 1, 2)
-    # GLFW right is 1 and middle 2; oF is the other way round.
+    # GLFW right is 1 and middle 2; MouseButton is the other way round.
     win._on_mouse_button(h, glfw.MOUSE_BUTTON_RIGHT, glfw.PRESS, 0)
     win._on_cursor_pos(h, 3, 4)
     win._on_mouse_button(h, glfw.MOUSE_BUTTON_RIGHT, glfw.RELEASE, 0)
@@ -105,13 +106,13 @@ def test_drag_vs_move_and_button_mapping(win):
 
 def test_mouse_pressed_state(win):
     h = win._handle
-    assert not kiln.get_mouse_pressed()
+    assert not kiln.mouse.pressed
     win._on_mouse_button(h, glfw.MOUSE_BUTTON_RIGHT, glfw.PRESS, 0)
-    assert kiln.get_mouse_pressed()
-    assert kiln.get_mouse_pressed(MouseButton.RIGHT)
-    assert not kiln.get_mouse_pressed(MouseButton.LEFT)
+    assert kiln.mouse.pressed
+    assert MouseButton.RIGHT in kiln.mouse.buttons
+    assert MouseButton.LEFT not in kiln.mouse.buttons
     win._on_mouse_button(h, glfw.MOUSE_BUTTON_RIGHT, glfw.RELEASE, 0)
-    assert not kiln.get_mouse_pressed()
+    assert not kiln.mouse.pressed
 
 
 def test_scroll_enter_exit(win):
@@ -133,7 +134,7 @@ def test_file_drop(win):
     win.app.calls.clear()
     win._on_drop(win._handle, ["/a.png", "/b.txt"])
     ((name, info),) = win.app.calls
-    assert name == "drag_event"
+    assert name == "files_dropped"
     assert info.files == ["/a.png", "/b.txt"]
     assert info.position == (9, 10)
 
@@ -163,10 +164,10 @@ def test_printable_keys_follow_shift_and_caps(win):
 
 def test_release_matches_press_when_shift_changes(win):
     press(win, glfw.KEY_A, glfw.MOD_SHIFT)
-    assert kiln.get_key_pressed(ord("A"))
+    assert ord("A") in kiln.keys
     press(win, glfw.KEY_A, action=glfw.RELEASE)  # shift already let go
     assert win.app.calls[-1] == ("key_released", ord("A"))
-    assert not kiln.get_key_pressed()
+    assert not kiln.keys.pressed
 
 
 def test_special_keys_and_state(win):
@@ -180,21 +181,21 @@ def test_special_keys_and_state(win):
         ("key_pressed", Key.RETURN),
     ]
     assert Key.LEFT == 0xE00C and Key.F5 == 0xE004 and Key.RETURN == 13
-    assert kiln.get_key_pressed(Key.LEFT) and kiln.get_key_pressed()
+    assert Key.LEFT in kiln.keys and kiln.keys.pressed
     press(win, glfw.KEY_LEFT, action=glfw.RELEASE)
-    assert not kiln.get_key_pressed(Key.LEFT)
+    assert Key.LEFT not in kiln.keys
     assert win.app.calls[-1] == ("key_released", Key.LEFT)
 
 
 def test_escape_exits_unless_disabled(win):
     press(win, glfw.KEY_ESCAPE)
     assert win.should_close()
-    assert win.app.calls == [("key_pressed", Key.ESC)]
+    assert win.app.calls == [("key_pressed", Key.ESCAPE)]
     glfw.set_window_should_close(win._handle, False)
-    kiln.set_escape_quits_app(False)
+    kiln.window.exit_on_escape = False
     press(win, glfw.KEY_ESCAPE)
     assert not win.should_close()
-    assert win.app.calls[-1] == ("key_pressed", Key.ESC)
+    assert win.app.calls[-1] == ("key_pressed", Key.ESCAPE)
 
 
 def test_event_overloads_default_to_scalar_callbacks(win):
@@ -251,14 +252,14 @@ def test_mouse_events_carry_modifiers(win):
 
 def test_generic_modifier_held_while_either_side_is_down(win):
     press(win, glfw.KEY_LEFT_SHIFT, glfw.MOD_SHIFT)
-    assert kiln.get_key_pressed(Key.SHIFT) and kiln.get_key_pressed(Key.LEFT_SHIFT)
+    assert Key.SHIFT in kiln.keys and Key.LEFT_SHIFT in kiln.keys
     press(win, glfw.KEY_RIGHT_SHIFT, glfw.MOD_SHIFT)
     press(win, glfw.KEY_LEFT_SHIFT, glfw.MOD_SHIFT, action=glfw.RELEASE)
-    assert kiln.get_key_pressed(Key.SHIFT)
+    assert Key.SHIFT in kiln.keys
     press(win, glfw.KEY_RIGHT_SHIFT, 0, action=glfw.RELEASE)
-    assert not kiln.get_key_pressed(Key.SHIFT)
+    assert Key.SHIFT not in kiln.keys
     press(win, glfw.KEY_LEFT_SUPER, glfw.MOD_SUPER)
-    assert kiln.get_key_pressed(Key.COMMAND) and not kiln.get_key_pressed(Key.SHIFT)
+    assert Key.COMMAND in kiln.keys and Key.SHIFT not in kiln.keys
     # One callback per key, with the side-specific code.
     assert win.app.calls[-1] == ("key_pressed", Key.LEFT_SUPER)
 
@@ -297,10 +298,10 @@ def test_simulated_events_through_render_frames():
         frames=3,
         size=(50, 50),
         events=[
-            (1, "mouse_move", 5, 6),
-            (1, "mouse_press"),
-            (2, "mouse_move", 7, 8),
-            (2, "key_press", ord("x")),
+            (1, MouseMove(5, 6)),
+            (1, MousePress()),
+            (2, MouseMove(7, 8)),
+            (2, KeyPress(ord("x"))),
         ],
     )
     assert app.calls == [
@@ -315,12 +316,10 @@ def test_simulated_events_through_render_frames():
 
 
 def test_bad_simulated_event_raises():
-    with pytest.raises(ValueError):
-        render_frames(kiln.App(), frames=2, size=(8, 8), events=[(5, "mouse_press")])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="outside 2 frames"):
+        render_frames(kiln.App(), frames=2, size=(8, 8), events=[(5, MousePress())])
+    with pytest.raises(ValueError, match="typed event"):
         render_frames(kiln.App(), frames=2, size=(8, 8), events=[(0, "nope")])
-    with pytest.raises(ValueError, match="bad arguments"):
-        render_frames(kiln.App(), frames=2, size=(8, 8), events=[(0, "mouse_move", 1)])
     with pytest.raises(ValueError, match="outside 2 frames"):
         render_frames(kiln.App(), frames=2, size=(8, 8), events=[(2, MouseMove(1, 1))])
     with pytest.raises(ValueError, match="both x and y"):
@@ -329,35 +328,30 @@ def test_bad_simulated_event_raises():
         MouseMove(1)  # typed events validate arity when constructed
 
 
-def test_typed_events_match_the_tuple_form():
-    def run(events):
-        app = Recorder()
-        render_frames(app, frames=3, size=(64, 64), events=events)
-        return app.calls
+def test_the_old_event_tuples_are_refused():
+    # ``(frame, name, *args)`` went in 0.2.0: the typed events are the one form
+    olds = ([(0, "mouse_move", 5, 6)], [(0, "mouse_press")], [(1, "key_press", 27)])
+    refused = r"bad simulated event .*removed in 0\.2\.0"
+    for events in (*olds, [MouseMove(1, 2)], [(0, MouseMove(1, 2), 3)]):
+        with raises_bad_type(ValueError, match=refused, param="events"):
+            render_frames(kiln.App(), frames=2, size=(8, 8), events=events)
 
+
+def test_typed_events_reach_the_app():
+    app = Recorder()
     typed = [
         (0, MouseMove(5, 6)),
         (0, MousePress(MouseButton.RIGHT, 7, 8)),
-        (1, Scroll(0, 2)),
+        (1, MouseScroll(0, 2)),
         (1, KeyPress(ord("x"))),
         (1, KeyRelease(ord("x"))),
         (2, MouseRelease(MouseButton.RIGHT)),
         (2, MouseEnter()),
         (2, MouseExit()),
     ]
-    tuples = [
-        (0, "mouse_move", 5, 6),
-        (0, "mouse_move", 7, 8),
-        (0, "mouse_press", MouseButton.RIGHT),
-        (1, "scroll", 0, 2),
-        (1, "key_press", ord("x")),
-        (1, "key_release", ord("x")),
-        (2, "mouse_release", MouseButton.RIGHT),
-        (2, "mouse_enter"),
-        (2, "mouse_exit"),
-    ]
-    assert run(typed) == run(tuples)
-    assert ("mouse_pressed", 7, 8, MouseButton.RIGHT) in run(typed)
+    render_frames(app, frames=3, size=(64, 64), events=typed)
+    assert ("mouse_pressed", 7, 8, MouseButton.RIGHT) in app.calls
+    assert ("key_pressed", ord("x")) in app.calls
 
 
 def test_glfw_to_key_survives_letters_with_multi_character_upper_case(monkeypatch):

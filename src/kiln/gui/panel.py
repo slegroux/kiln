@@ -11,7 +11,7 @@ from pathlib import Path
 from kiln import _state
 from kiln.color import Color
 from kiln.events import Key, MouseButton
-from kiln.graphics import draw_circle, draw_rectangle, fill, no_fill, set_color, set_line_width
+from kiln.graphics import circle, fill, rect
 from kiln.gui import theme
 from kiln.gui.parameter import GridParameter, Parameter, choice_kind
 from kiln.gui.widgets import (
@@ -36,10 +36,12 @@ from kiln.gui.widgets import (
     Toggle,
     Widget,
     XYPad,
+    _bounds,
     chevron,
     ease,
     lerp,
     note_number,
+    outline,
     rounded,
 )
 
@@ -55,13 +57,13 @@ class Gui:
             self.radius = self.gui.slider("radius", 80.0, 10.0, 200.0)
 
         def draw(self):
-            kiln.draw_circle(320, 240, self.radius)
+            kiln.circle(320, 240, self.radius)
 
     There is no ``draw`` call: every panel is drawn after
-    ``App.draw``, on top, on the window (even if an Fbo was left begun), with
+    ``App.draw``, on top, on the window (even if an Fbo was left open), with
     its own transform and style, which are put back afterwards. The panels are
     drawn on a copy of the frame, never into the sketch's canvas, so a sketch
-    that keeps its frames (``set_background_auto(False)``, trails) keeps its art
+    that keeps its frames (``window.auto_clear = False``, trails) keeps its art
     under them. A sketch with no Gui renders exactly as before.
 
     The panels are a tool, not part of the art: ``save_screen``,
@@ -75,8 +77,8 @@ class Gui:
     panel's too (the control under the pointer may use it). Mouse moves always
     reach ``mouse_moved``. A click raises the panel above the others. Tab on
     its own shows or hides every panel, and still reaches ``key_pressed``.
-    Polling agrees: ``get_mouse_pressed`` is False while a panel holds the pointer, and
-    ``get_key_pressed`` leaves out keys a focused text field or an open popup took.
+    Polling agrees: ``kiln.mouse.pressed`` is False while a panel holds the pointer, and
+    ``kiln.keys`` leaves out keys a focused text field or an open popup took.
 
     Drag the header to move the panel (it stays inside the window, even after a
     resize) and click the chevron to collapse it. Sliders: click to jump, drag
@@ -231,7 +233,8 @@ class Gui:
             TypeError: A bound or the value is not a number, or ``format`` is not a str.
         """
         param = Parameter(name, value, min, max)
-        if not param.min < param.max:
+        lo, hi = _bounds(param)
+        if not lo < hi:
             raise ValueError(f"slider {name!r}: min {min} must be less than max {max}")
         if format is not None:
             if not isinstance(format, str):
@@ -311,7 +314,7 @@ class Gui:
         The row shows the colour as a swatch and ``#RRGGBB``. Clicking it opens
         an HSV square, a hue bar and an alpha bar under it; clicking again
         closes them. The Parameter holds a ``kiln.Color``, so it goes straight into
-        ``set_color(param)`` and ``background(param)``. Assign a colour
+        ``fill(param)`` and ``background(param)``. Assign a colour
         (``param.value = kiln.Color(...)`` or a tuple of 0-255 channels) to change
         it; the picker follows. Don't change the Color in place: the Parameter
         will not notice.
@@ -368,7 +371,8 @@ class Gui:
             TypeError: ``value`` is not a pair of numbers.
         """
         param = Parameter(name, value, min, max, kind="xy")
-        if not param.min < param.max:
+        lo, hi = _bounds(param)
+        if not lo < hi:
             raise ValueError(f"xy {name!r}: min {min} must be less than max {max}")
         self._add(XYPad(param, tip))
         return param
@@ -410,7 +414,8 @@ class Gui:
             TypeError: ``value`` is not a pair of numbers.
         """
         param = Parameter(name, value, min, max, kind="range")
-        if not param.min < param.max:
+        lo, hi = _bounds(param)
+        if not lo < hi:
             raise ValueError(f"range {name!r}: min {min} must be less than max {max}")
         if format is not None:
             if not isinstance(format, str):
@@ -463,7 +468,8 @@ class Gui:
                 raise TypeError(f"each knob is a (name, value, min, max) tuple, got {knob!r}")
             name, value, low, high = knob
             param = Parameter(name, value, low, high)
-            if not param.min < param.max:
+            lo, hi = _bounds(param)
+            if not lo < hi:
                 raise ValueError(f"knob {name!r}: min {low} must be less than max {high}")
             params.append(param)
         self._add(Knobs(params, tip))
@@ -487,9 +493,9 @@ class Gui:
         clears its row. A bar line marks every four steps.
 
         The Parameter holds a tuple of rows, each a tuple of ``steps`` ints: 0 off, 1 hit,
-        2 accent. It has ``tracks``, ``pattern(track)`` and ``set_pattern(track, text)``
-        for the sequencer's string form (``x`` hit, ``X`` accent, ``.`` rest, one character
-        a step), and a ``playhead`` that lights a column: set it each frame from your
+        2 accent. It has ``tracks``; ``patterns[track]``, which reads or sets a row in the
+        sequencer's string form (``x`` hit, ``X`` accent, ``.`` rest, one character a
+        step); and a ``playhead`` that lights a column: set it each frame from your
         sequencer (``grid.playhead = step``), or None for none.
 
         Args:
@@ -575,7 +581,8 @@ class Gui:
             raise ValueError(f"choice {name!r}: options must be distinct, got {options!r}")
         start = options[0] if value is None else value
         param = Parameter(name, start, kind=choice_kind(options))
-        if Segmented.fits(name, options, self._layer.fonts, self.width - 2 * theme.PAD):
+        fonts = self._layer.fonts  # loaded when this panel registered with the layer
+        if fonts is not None and Segmented.fits(name, options, fonts, self.width - 2 * theme.PAD):
             self._add(Segmented(param, options, tip))
         else:
             self._add(Dropdown(param, options, tip))
@@ -702,11 +709,11 @@ class Gui:
         The panel calls ``fn()`` once per frame it draws. It returns
         magnitudes in [0, 1], one per frequency band from low to high (a list
         or a numpy array); a value outside is clamped and NaN or infinity reads
-        as 0. With sound, pass ``lambda: kiln.sound.get_spectrum(64)``.
+        as 0. With sound, pass ``lambda: kiln.master.spectrum(64)``.
 
         The bars are as many as ``bands``, or as many as ``fn()`` returns when
         it is None. When that equals the array's length the bands are drawn as
-        given, whatever ``log`` says: ``kiln.sound.get_spectrum(64)`` is already
+        given, whatever ``log`` says: ``kiln.master.spectrum(64)`` is already
         log-banded, so it plugs in as is. A longer input is reduced to fewer
         bars, each showing the largest value of its group of input bands. With
         ``log=True`` the groups grow on a log scale, as audio spectra are read
@@ -714,7 +721,7 @@ class Gui:
         ``log=False`` makes every group the same size. The caps stay
         ``theme.SPECTRUM_HOLD`` seconds, then fall at ``theme.SPECTRUM_FALL``
         per second, timed by the frame clock. The bars are one
-        ``draw_rectangles`` call and the caps another. Read-only: a click on it
+        ``rects`` call and the caps another. Read-only: a click on it
         never reaches the App.
 
         Args:
@@ -748,7 +755,7 @@ class Gui:
         [-1, 1] (a list or a numpy array); a value outside is clamped and NaN or
         infinity reads as 0. The first sample is at the left and the last at the
         right, over a faint centre line, and an empty array draws the centre
-        line alone. The wave is one ``draw_lines`` call however many samples it
+        line alone. The wave is one ``lines`` call however many samples it
         has. Read-only: a click on it never reaches the App.
 
         Args:
@@ -947,7 +954,7 @@ class Gui:
         if self._folders:
             widget.folder = self._folders[-1]
         self._rows.append(widget)
-        if push:
+        if push and isinstance(widget, Folder):
             self._folders.append(widget)
 
     # --- layout -----------------------------------------------------------------------------
@@ -1090,14 +1097,11 @@ class Gui:
                 (0, 0, 0, alpha),
             )
         rounded(x, y, w, h, radius, theme.PANEL_FILL)
-        no_fill()
-        set_line_width(1)
-        rounded(x + 0.5, y + 0.5, w - 1, h - 1, radius - 0.5, theme.HAIRLINE)
-        fill()
-        set_color(theme.GRIP)
+        outline(x + 0.5, y + 0.5, w - 1, h - 1, radius - 0.5, theme.HAIRLINE, 1)
+        fill(theme.GRIP)
         for i in range(3):
             for j in range(2):
-                draw_circle(x + theme.GRIP_X + j * 4, y + theme.GRIP_Y + i * 4, 1.1)
+                circle(x + theme.GRIP_X + j * 4, y + theme.GRIP_Y + i * 4, 1.1)
         chevron(
             x + w - theme.CHEVRON_INSET,
             y + theme.HEADER / 2,
@@ -1106,8 +1110,8 @@ class Gui:
         )
         shown = self._shown()
         if not self.collapsed and shown:
-            set_color(theme.DIVIDER)
-            draw_rectangle(x + 1, y + theme.HEADER - 1, w - 2, 1)
+            fill(theme.DIVIDER)
+            rect(x + 1, y + theme.HEADER - 1, w - 2, 1)
             for row in shown:
                 row.draw_shapes(fonts, self._accent, row is hovered)
             for row in shown:

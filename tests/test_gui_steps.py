@@ -7,6 +7,7 @@ cell (track r, step c) is centred on (86 + 11 (c + 0.5), 68 + 14 (r + 0.5)).
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.testing import (
@@ -121,26 +122,26 @@ def test_a_double_click_on_a_name_clears_the_row(pinned_clock):
             (4, MouseRelease()),
         ],
     )
-    assert app.grid.pattern("hat") == "." * 16
-    assert app.grid.pattern("kick") == "x" * 16
+    assert app.grid.patterns["hat"] == "." * 16
+    assert app.grid.patterns["kick"] == "x" * 16
 
 
 def test_pattern_and_set_pattern_round_trip():
     app = Machine()
     run(app, [(0, AWAY)], frames=2)
-    app.grid.set_pattern("snare", PATTERN)
-    assert app.grid.pattern("snare") == PATTERN
-    assert app.grid.pattern(1) == PATTERN
+    app.grid.patterns["snare"] = PATTERN
+    assert app.grid.patterns["snare"] == PATTERN
+    assert app.grid.patterns[1] == PATTERN
     assert app.grid[1] == (1, 0, 0, 0, 2, 0, 0, 1, 0, 0, 1, 0, 2, 0, 0, 0)
-    app.grid.set_pattern(0, "x... x... | X... ....")
-    assert app.grid.pattern("kick") == "x...x...X......."
-    assert app.grid.pattern("hat") == "." * 16
+    app.grid.patterns[0] = "x... x... | X... ...."
+    assert app.grid.patterns["kick"] == "x...x...X......."
+    assert app.grid.patterns["hat"] == "." * 16
     for bad in ("x...", "x...x...x...x..?", PATTERN + "x"):
         with pytest.raises(ValueError, match="pattern"):
-            app.grid.set_pattern("kick", bad)
-    with pytest.raises(ValueError, match="track"):
-        app.grid.pattern("tom")
-    assert app.grid.pattern("kick") == "x...x...X......."
+            app.grid.patterns["kick"] = bad
+    with pytest.raises(KeyError, match="track"):
+        app.grid.patterns["tom"]
+    assert app.grid.patterns["kick"] == "x...x...X......."
 
 
 def test_the_value_is_validated_and_immutable():
@@ -162,13 +163,13 @@ def test_the_value_is_validated_and_immutable():
 def test_a_preset_round_trips(tmp_path):
     app = Machine()
     run(app, [(0, AWAY)], frames=2)
-    app.grid.set_pattern("kick", PATTERN)
+    app.grid.patterns["kick"] = PATTERN
     path = tmp_path / "preset.json"
     app.gui.save(path)
     app.grid.reset()
-    assert app.grid.pattern("kick") == "." * 16
+    assert app.grid.patterns["kick"] == "." * 16
     app.gui.load(path)
-    assert app.grid.pattern("kick") == PATTERN and app.grid.kind == "grid"
+    assert app.grid.patterns["kick"] == PATTERN and app.grid.kind == "grid"
 
 
 def test_steps_checks_its_arguments():
@@ -192,11 +193,11 @@ def check_arguments(gui):
         gui.steps("a", ["x"], steps=500)
     gui.steps("np", ["x"], steps=np.int64(8))
     g = gui.steps("a", ["x", "y"], 4, [[0, 1, 2, 0], [1, 1, 1, 1]])
-    assert g.pattern("x") == ".xX." and g.default == g.value
+    assert g.patterns["x"] == ".xX." and g.default == g.value
     with pytest.raises(ValueError, match="already has a control"):
         gui.steps("a", ["x"])
     for bad in ("2", 1.5, True):
-        with pytest.raises(TypeError):
+        with raises_bad_type(TypeError, param="step"):
             g.playhead = bad
     g.playhead = 3
     assert g.playhead == 3

@@ -1,8 +1,8 @@
-"""Random numbers, simplex noise and number helpers, named after openFrameworks' ofMath.
+"""Random numbers, simplex noise and number helpers.
 
 Noise is Stefan Gustavson's public-domain simplex noise in one to four
-dimensions, with the output scale factors oF's ofNoise uses (0.25, 40, 32, 27),
-so values match oF's (they are not clipped). Every ``noise`` call accepts plain
+dimensions, with output scale factors 0.25, 40, 32 and 27
+(they are not clipped). Every ``noise`` call accepts plain
 floats, or numpy arrays of any common shape, in which case it returns an array
 of the same shape computed with numpy instead of a Python loop.
 """
@@ -21,42 +21,28 @@ Arr = float | np.ndarray
 # --- random -----------------------------------------------------------------
 
 
-def random(a: float, b: float | None = None) -> float:
-    """Returns a random float. Equivalent to ofRandom.
+def random(a: float | None = None, b: float | None = None) -> float:
+    """Returns a random float.
 
-    ``random(max)`` returns a value in [0, max). ``random(min, max)`` returns a
-    value in [min, max).
+    ``random()`` returns a value in [0, 1), ``random(max)`` one in [0, max) and
+    ``random(min, max)`` one in [min, max).
 
     Args:
-        a: The upper bound, or the lower bound when ``b`` is given.
+        a: The upper bound, or the lower bound when ``b`` is given; 1 if omitted.
         b: The upper bound, when ``a`` is the lower bound.
 
     Returns:
         A uniformly distributed float.
     """
+    if a is None:
+        return _rng.uniform(0.0, 1.0)
     if b is None:
         return _rng.uniform(0.0, a)
     return _rng.uniform(a, b)
 
 
-def random_uniform(low: float = 0.0, high: float = 1.0) -> float:
-    """Returns a uniformly distributed random float in [low, high]. Equivalent to ofRandomuf.
-
-    With no arguments it is ofRandomuf, a value in [0, 1]; ``random_uniform(-1)``
-    is ofRandomf.
-
-    Args:
-        low: Lower bound.
-        high: Upper bound.
-
-    Returns:
-        A uniformly distributed float.
-    """
-    return _rng.uniform(low, high)
-
-
-def seed_random(seed: int) -> None:
-    """Seeds the random generator, making ``random`` calls repeatable. Equivalent to ofSeedRandom.
+def random_seed(seed: int) -> None:
+    """Seeds the random generator, making ``random`` calls repeatable.
 
     Args:
         seed: The seed.
@@ -65,7 +51,7 @@ def seed_random(seed: int) -> None:
 
 
 def random_gaussian(mean: float = 0.0, std_dev: float = 1.0) -> float:
-    """Returns a normally distributed random float. Kiln-specific, no oF equivalent.
+    """Returns a normally distributed random float.
 
     Args:
         mean: The mean.
@@ -463,7 +449,7 @@ def _vnoise4(x, y, z, w):
 
 
 def signed_noise(x: Arr, y: Arr | None = None, z: Arr | None = None, w: Arr | None = None) -> Arr:
-    """Returns simplex noise in [-1, 1] at a 1D to 4D position. Equivalent to ofSignedNoise.
+    """Returns simplex noise in [-1, 1] at a 1D to 4D position.
 
     The dimension is the number of coordinates given. Pass floats for a float
     back, or numpy arrays (any shape; they are broadcast together) for an
@@ -487,7 +473,7 @@ def signed_noise(x: Arr, y: Arr | None = None, z: Arr | None = None, w: Arr | No
 
 
 def noise(x: Arr, y: Arr | None = None, z: Arr | None = None, w: Arr | None = None) -> Arr:
-    """Returns simplex noise in [0, 1] at a 1D to 4D position. Equivalent to ofNoise.
+    """Returns simplex noise in [0, 1] at a 1D to 4D position.
 
     The dimension is the number of coordinates given. Pass floats for a float
     back, or numpy arrays (any shape; they are broadcast together) for an
@@ -509,13 +495,13 @@ def noise(x: Arr, y: Arr | None = None, z: Arr | None = None, w: Arr | None = No
 
 # --- helpers ----------------------------------------------------------------
 
-_EPSILON = 1.1920929e-07  # FLT_EPSILON, as in oF
+_EPSILON = 1.1920929e-07  # FLT_EPSILON
 
 
 def map(  # noqa: A001
     value: Arr, in_min: float, in_max: float, out_min: float, out_max: float, clamp: bool = False
 ) -> Arr:
-    """Maps a value from one range to another. Equivalent to ofMap.
+    """Maps a value from one range to another.
 
     This shadows the builtin ``map`` only inside the kiln namespace. Works on
     numpy arrays too when ``clamp`` is False; with ``clamp`` use scalars.
@@ -541,7 +527,7 @@ def map(  # noqa: A001
 
 
 def clamp(value: float, low: float, high: float) -> float:
-    """Limits a value to [low, high]. Equivalent to ofClamp.
+    """Limits a value to [low, high].
 
     Args:
         value: The value.
@@ -555,7 +541,7 @@ def clamp(value: float, low: float, high: float) -> float:
 
 
 def lerp(start: Arr, stop: Arr, amount: Arr) -> Arr:
-    """Linearly interpolates between two values, without clamping. Equivalent to ofLerp.
+    """Linearly interpolates between two values, without clamping.
 
     Args:
         start: Value at ``amount`` 0.
@@ -569,7 +555,7 @@ def lerp(start: Arr, stop: Arr, amount: Arr) -> Arr:
 
 
 def dist(x1: float, y1: float, x2: float, y2: float) -> float:
-    """Returns the distance between two 2D points. Equivalent to ofDist.
+    """Returns the distance between two 2D points.
 
     Args:
         x1: First point x.
@@ -584,7 +570,7 @@ def dist(x1: float, y1: float, x2: float, y2: float) -> float:
 
 
 def dist_squared(x1: float, y1: float, x2: float, y2: float) -> float:
-    """Returns the squared distance between two 2D points. Equivalent to ofDistSquared.
+    """Returns the squared distance between two 2D points.
 
     Args:
         x1: First point x.
@@ -598,32 +584,8 @@ def dist_squared(x1: float, y1: float, x2: float, y2: float) -> float:
     return (x2 - x1) ** 2 + (y2 - y1) ** 2
 
 
-def deg_to_rad(degrees: Arr) -> Arr:
-    """Converts degrees to radians. Equivalent to ofDegToRad.
-
-    Args:
-        degrees: An angle in degrees.
-
-    Returns:
-        The angle in radians.
-    """
-    return degrees * (_math.pi / 180.0)
-
-
-def rad_to_deg(radians: Arr) -> Arr:
-    """Converts radians to degrees. Equivalent to ofRadToDeg.
-
-    Args:
-        radians: An angle in radians.
-
-    Returns:
-        The angle in degrees.
-    """
-    return radians * (180.0 / _math.pi)
-
-
 def wrap(value: float, low: float, high: float) -> float:
-    """Wraps a value into [low, high), like a clock face. Equivalent to ofWrap.
+    """Wraps a value into [low, high), like a clock face.
 
     Args:
         value: The value.
@@ -642,7 +604,7 @@ def wrap(value: float, low: float, high: float) -> float:
 
 
 def normalize(value: float, low: float, high: float) -> float:
-    """Returns where a value sits in a range. Equivalent to ofNormalize.
+    """Returns where a value sits in a range.
 
     0 is at ``low`` and 1 at ``high``.
 
@@ -660,7 +622,7 @@ def normalize(value: float, low: float, high: float) -> float:
 
 
 def in_range(value: float, low: float, high: float) -> bool:
-    """Tells whether a value lies in [low, high]. Equivalent to ofInRange.
+    """Tells whether a value lies in [low, high].
 
     Args:
         value: The value.
@@ -674,7 +636,7 @@ def in_range(value: float, low: float, high: float) -> bool:
 
 
 def sign(value: float) -> int:
-    """Returns the sign of a number. Equivalent to ofSign.
+    """Returns the sign of a number.
 
     Args:
         value: The number.
@@ -686,7 +648,7 @@ def sign(value: float) -> int:
 
 
 def is_power_of_two(n: int) -> bool:
-    """Tells whether an integer is a power of two. Equivalent to ofIsPow2.
+    """Tells whether an integer is a power of two.
 
     Args:
         n: The integer.
@@ -697,8 +659,8 @@ def is_power_of_two(n: int) -> bool:
     return n > 0 and (n & (n - 1)) == 0
 
 
-def next_pow2(n: int) -> int:
-    """Returns the smallest power of two that is at least ``n``. Equivalent to ofNextPow2.
+def next_power_of_two(n: int) -> int:
+    """Returns the smallest power of two that is at least ``n``.
 
     Args:
         n: A positive integer.

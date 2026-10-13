@@ -26,7 +26,7 @@ from _common import run_example
 from _kiln_touch import CLAY, caption, glaze, heat
 
 import kiln
-from kiln import BlendMode
+from kiln import Blend
 
 W, H = 1280, 800
 GW, GH = 320, 200  # the board, in cells: each is 4 x 4 points
@@ -71,8 +71,8 @@ def blur(a: np.ndarray) -> np.ndarray:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Cooling Glass")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Cooling Glass"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1291)  # Venice moves its glassmakers to Murano
         self.paused = False
         self.caption = True
@@ -94,7 +94,7 @@ class Remix(kiln.App):
         for _ in range(PREWARM):  # let the first pour settle into slag before showing it
             self.step(1 / 60)
         self.image = kiln.Image.from_pixels(self.colours())
-        self.image.get_texture().set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        self.image.texture.filter = kiln.TextureFilter.NEAREST
         self.bloom = kiln.Image.from_pixels(self.glow())
         # Darkens the edges, most behind the caption, so the eye stays in the slab.
         v = np.hypot((self.xx - GW / 2) / (GW * 0.62), (self.yy - GH / 2) / (GH * 0.62))
@@ -181,11 +181,11 @@ class Remix(kiln.App):
         return BLOOM[(t * 255).astype(np.uint8)]
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         self.t += dt
-        x, y = self.mouse_x / CELL, self.mouse_y / CELL
+        x, y = kiln.mouse.x / CELL, kiln.mouse.y / CELL
         if 0 <= x < GW and 0 <= y < GH:
             self.torch = (x, y)
             self.torch_dist2 = (self.xx - x) ** 2 + (self.yy - y) ** 2
@@ -195,18 +195,18 @@ class Remix(kiln.App):
             self.gather()
             self.next_gather = self.t + GATHER_EVERY * self.rng.uniform(0.6, 1.4)
         self.step(dt)
-        self.image.set_from_pixels(self.colours())
-        self.bloom.set_from_pixels(self.glow())
+        self.image.pixels = self.colours()
+        self.bloom.pixels = self.glow()
 
     def draw(self):
         kiln.background(*CLAY)
-        kiln.set_color(255)
+        kiln.tint(255)
         self.image.draw(0, 0, W, H)
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(110)
+        kiln.blend(Blend.ADD)
+        kiln.tint(110)
         self.bloom.draw(0, 0, W, H)
-        kiln.enable_alpha_blending()
-        kiln.set_color(255)
+        kiln.blend(Blend.ALPHA)
+        kiln.tint(255)
         self.vignette.draw(0, 0, W, H)
         if self.caption:
             caption(

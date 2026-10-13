@@ -2,9 +2,12 @@
 # zengl and a glfw window, which needs an OpenGL 4.1 context (macOS, with a
 # display), and GitHub's ubuntu runners have neither. Those test files are
 # marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest:
-# lint, the fast GL-free tests (`-m "not gpu and not audio and not slow"`), the API-map
-# check and the build. Tests marked `slow` (whole-track renders, large randomized
-# checks) run locally before merges, not here.
+# lint, pyright, the fast GL-free tests (`-m "not gpu and not audio and not slow"`), the
+# API-map check and the build. The tests run twice: with beartype checking every call into
+# Kiln against its annotations (tests/conftest.py sets KILN_TYPECHECK=1), then unchecked,
+# which is how sketches run and the only way Kiln's own messages for a wrong type are
+# reached. Tests marked `slow` (whole-track renders, large randomized checks) run locally
+# before merges, not here.
 # `import kiln` does not open a window or touch OpenGL, so no display is needed.
 # Sound tests that need an audio device are marked `audio` and run locally too; the
 # offline sound tests (the "sound" extra, no device, no libportaudio) run here.
@@ -38,8 +41,12 @@ jobs:
         run: uv sync --locked --extra sound
       - name: Lint
         run: uv run --no-sync ruff check src tests
-      - name: Tests (gpu, audio and slow tests run locally only)
+      - name: Types (pyright, basic mode)
+        run: uv run --no-sync pyright src
+      - name: Tests, type-checked (gpu, audio and slow tests run locally only)
         run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
+      - name: Tests, unchecked
+        run: KILN_TYPECHECK=0 uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
       - name: API map
         run: uv run --no-sync python scripts/check_api_map.py
       - name: Python version

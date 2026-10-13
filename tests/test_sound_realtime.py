@@ -43,16 +43,16 @@ DURATION_S = 10.0
 def device(monkeypatch):
     """The device may open (conftest keeps it closed); silent: the user may be working nearby."""
     monkeypatch.delenv("KILN_AUDIO", raising=False)
-    kiln.set_sound_volume(0.0)
+    kiln.master.volume = 0.0
     yield _shared.block
     kiln.SoundStream().close()
-    kiln.set_sound_volume(1.0)
+    kiln.master.volume = 1.0
 
 
 @pytest.fixture
 def stream(device):
     stream = kiln.SoundStream()
-    stream.setup(sample_rate=48000, buffer_size=BUFFER)
+    stream.open(sample_rate=48000, buffer_size=BUFFER)
     return stream
 
 
@@ -219,7 +219,7 @@ def test_first_instrument_opens_the_default_device_and_setup_replaces_it(device)
     assert _engine.is_open() and _engine.is_running()
     synth.note_on(220)
     wait_for_buffers(20)
-    kiln.SoundStream().setup(buffer_size=512)  # while the note is held
+    kiln.SoundStream().open(buffer_size=512)  # while the note is held
     assert kiln.SoundStream().buffer_size == 512
     ring, calls = block[H_RING_POS], block[H_CALLS]
     wait_for_buffers(calls + 10)

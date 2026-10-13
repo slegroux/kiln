@@ -5,13 +5,13 @@ checks the code spans outside fenced code:
 
 1. Every table on the page has a ``Kiln`` column, so a typo in a header can't hide a table.
 2. Every code span in the ``Kiln`` column. A span is a Kiln name when it starts with
-   ``kiln.`` or ``testing.``, or with a class of ``kiln`` (``App.draw``, ``Fbo.begin``), and
+   ``kiln.`` or ``testing.``, or with a class of ``kiln`` (``App.draw``, ``Fbo.draw``), and
    must then exist in ``kiln``. Otherwise it must be plain Python, a builtin (``range``) or a
    name in one of the modules in ``PYTHON`` (``np.interp``), and must exist there. Any other
    span is reported, so a Kiln name misspelled without its prefix is caught too.
 3. Every code span in the prose, tables included, that starts with a class of ``kiln``
    (``App.update``, ``Image.update``), and every ``kiln.`` name anywhere inside a span,
-   arguments included (the ``kiln.Key.LEFT`` of ``kiln.get_key_pressed(kiln.Key.LEFT)``).
+   arguments included (the ``kiln.Key.LEFT`` of ``kiln.text(kiln.Key.LEFT, 0, 0)``).
 
 It prints ``0 unknown names`` and exits 0 on success, or lists the unknown names and exits 1.
 The reverse check, that every public name is mapped, is ``scripts/check_api_map.py``'s; this

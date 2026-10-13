@@ -47,13 +47,12 @@ newcomers from scratch, so ``kill`` and ``spawn`` need no call into the tree.
 from __future__ import annotations
 
 import enum
-from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable, Sized
+from typing import Any, cast
 
 import numpy as np
 
-if TYPE_CHECKING:
-    from kiln.agents.population import Population
+from kiln.agents.population import Population
 
 _LEAF, _SEQUENCE, _SELECTOR = 0, 1, 2
 _NO_CHILD = -1  # a composite's running child for an agent it is not RUNNING for
@@ -343,13 +342,13 @@ class Tree:
         ValueError: If an ``is_kind`` names a kind the population does not have.
     """
 
-    def __init__(self, pop: Population, root: _Node):
+    def __init__(self, pop: Population | Sized, root: _Node):
         if not isinstance(root, _Node):
             raise TypeError(
                 f"the root must be a tree node, not {root!r}; "
                 "decorate functions with @agents.leaf or @agents.condition"
             )
-        self.pop = pop
+        self.pop: Any = pop  # a Population, or a sized stand-in that reads as one (see Args)
         self.root = root
         self._kind: list[int] = []
         self._memory: list[bool] = []
@@ -381,6 +380,7 @@ class Tree:
                     f"{list(self.pop.kinds)}"
                 )
             return k
+        assert isinstance(node, _Composite)  # a node is a leaf or a composite
         self._kind.append(node._kind)
         self._memory.append(node.memory)
         self._children.append(())
@@ -458,6 +458,7 @@ class Tree:
     def _follow(self, ids: np.ndarray) -> None:
         """Catches up with the population's ids: drops the dead, starts the newcomers."""
         ids = np.asarray(ids)
+        assert self._ids is not None  # followed only once the population has ids
         if not np.array_equal(ids, self._ids):
             keep = np.isin(self._ids, ids)
             survivors = self._ids[keep]
@@ -489,7 +490,7 @@ class Tree:
     def _tick(self, k: int, idx: np.ndarray) -> np.ndarray:
         """Ticks node ``k`` for the agents ``idx`` and returns their statuses."""
         if self._kind[k] == _LEAF:
-            out = self._call(self._leaf[k], idx)
+            out = self._call(cast(_Leaf, self._leaf[k]), idx)  # a leaf's entry is set
         else:
             out = self._tick_composite(k, idx)
         self._counts[k] += np.bincount(out, minlength=3)

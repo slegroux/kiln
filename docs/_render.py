@@ -11,7 +11,7 @@ A page sets its video defaults once, in its hidden setup cell:
 next to the page as an H.264 file with a poster frame, and embedded as a
 muted, looping ``<video>``; Quarto copies the files with the site.
 
-Every render runs on a pinned clock, so ``kiln.get_elapsed_time()``,
+Every render runs on a pinned clock, so ``kiln.clock.time``,
 ``Material.time`` and the like depend only on the frame number: the same
 page renders to the same bytes every time.
 
@@ -176,7 +176,7 @@ def show_video(
     for busy clips that would otherwise weigh too much. ``start`` renders that many
     frames before the video begins, so a clip can end at a later moment (a still's, say).
     ``every=n`` keeps every n-th frame from there, a time-lapse n times faster than real
-    time: the clock still runs at ``fps``, so a ``kiln.fixed_steps`` simulation keeps its
+    time: the clock still runs at ``fps``, so a ``kiln.clock.fixed_steps`` simulation keeps its
     pace. ``events`` count every rendered frame, from 0, the skipped ones included.
 
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame, the

@@ -1,6 +1,7 @@
 """kiln.Gui keyboard and pads: notes with velocity, gliding, nothing left hanging, typed play."""
 
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -158,7 +159,7 @@ def test_leaving_the_strip_releases_and_a_release_outside_releases_nothing_twice
 def test_hiding_the_panel_or_removing_it_mid_press_releases_the_note():
     class Hide(Keys):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.visible = False
 
     app = Hide()
@@ -167,7 +168,7 @@ def test_hiding_the_panel_or_removing_it_mid_press_releases_the_note():
 
     class Remove(Keys):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.remove()
 
     app = Remove()
@@ -178,7 +179,7 @@ def test_hiding_the_panel_or_removing_it_mid_press_releases_the_note():
 def test_losing_the_window_releases_every_held_note():
     class Lose(Keys):
         def update(self):
-            if kiln.get_frame_num() == 4:
+            if kiln.clock.frame == 4:
                 _state.window._on_focus(None, 0)
 
     app = Lose()
@@ -217,7 +218,7 @@ def test_a_pad_stays_held_until_the_button_goes_up_wherever_it_is_and_the_gap_is
 def test_hiding_the_panel_releases_a_held_pad():
     class Hide(Pad):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.visible = False
 
     app = Hide()
@@ -234,12 +235,12 @@ def test_a_focused_strip_plays_from_the_computer_keyboard_and_esc_ends_it_withou
 
     class Typed(Keys):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
     app = Typed()
     events = press(0, C3_X, WHITE_Y) + [(1, MouseRelease())]
     events += key(3, ord("a")) + key(7, ord("w")) + key(11, ord("k"))
-    events += key(15, Key.ESC)
+    events += key(15, Key.ESCAPE)
     events += key(19, ord("a"))  # no longer focused: the App's
     run(app, events, frames=24)
     assert app.layer.focus is None
@@ -252,7 +253,7 @@ def test_a_focused_strip_plays_from_the_computer_keyboard_and_esc_ends_it_withou
 def test_z_and_x_shift_the_octave_and_a_held_key_repeating_plays_once():
     class Repeat(Keys):
         def update(self):
-            if kiln.get_frame_num() in (6, 7):
+            if kiln.clock.frame in (6, 7):
                 self.layer.repeat(KeyEvent(ord("a")))
 
     app = Repeat()
@@ -280,7 +281,7 @@ def test_losing_the_focus_releases_the_typed_notes_and_a_click_elsewhere_ends_it
 def test_hiding_collapsing_or_removing_the_panel_releases_a_held_typed_note(how):
     class Away(Keys):
         def update(self):
-            if kiln.get_frame_num() == 6:
+            if kiln.clock.frame == 6:
                 self.at_6 = (list(self.log), self.layer.focus)
                 if how == "hide":
                     self.gui.visible = False
@@ -290,7 +291,7 @@ def test_hiding_collapsing_or_removing_the_panel_releases_a_held_typed_note(how)
                     self.gui.remove()
 
         def draw(self):
-            if kiln.get_frame_num() == 7:
+            if kiln.clock.frame == 7:
                 self.at_7 = (list(self.log), self.layer.focus)
 
     app = Away()
@@ -351,13 +352,13 @@ def test_arguments_are_checked():
         g.keyboard("k", "G9", 2)
     with pytest.raises(ValueError):
         g.keyboard("k", "nope")
-    with pytest.raises(TypeError):
+    with raises_bad_type(TypeError, param="on_note"):
         g.keyboard("k", on_note=5)
     with pytest.raises(ValueError):
         g.pads("p", rows=0)
     with pytest.raises(ValueError):
         g.pads("p", base=120)
-    with pytest.raises(TypeError):
+    with raises_bad_type(TypeError, param="on_release"):
         g.pads("p", on_release="x")
 
 

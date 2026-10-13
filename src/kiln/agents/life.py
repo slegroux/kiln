@@ -3,7 +3,7 @@
 Energy is a population field the sketch declares (``Population(n, energy=...)``), in
 whatever units its food comes in. One simulation step eats, pays, breeds and buries::
 
-    for dt in kiln.fixed_steps(60):
+    for dt in kiln.clock.fixed_steps(60):
         ...
         pop.energy += food.take(pop.pos, bite * dt)
         agents.metabolize(pop, dt, cost=0.05 + 1e-5 * speed**2)
@@ -23,16 +23,12 @@ agents, and none of it needs a window.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
-
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents.fields import Field
 from kiln.agents.genome import Crossover, check_mutation, cross, mutate
-
-if TYPE_CHECKING:
-    from kiln.agents.fields import Field
-    from kiln.agents.population import Population
+from kiln.agents.population import Population
 
 
 def _energy(pop: Population, what: str) -> np.ndarray:
@@ -209,8 +205,10 @@ def reproduce(
             else:
                 mate = np.full(k, -1)
                 kinds = pop.kind[parents]
+                senses = pop.senses
+                assert senses is not None  # checked above
                 for kind in np.unique(kinds):
-                    found = pop.senses.nearest_of(pop.kinds[kind])[0][parents]
+                    found = senses.nearest_of(pop.kinds[kind])[0][parents]
                     mate = np.where(kinds == kind, found, mate)
             paired = mate >= 0
             child[paired] = cross(child[paired], genes[mate[paired]], how, rng)

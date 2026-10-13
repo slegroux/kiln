@@ -90,7 +90,7 @@ void main() {
 
 def relief_mesh(jar):
     """Builds the jar's relief: a grid of vertices, higher where the jar is darker."""
-    pixels = jar.get_pixels()[..., :3].astype(float)
+    pixels = jar.pixels[..., :3].astype(float)
     dark = 1 - pixels @ [0.299, 0.587, 0.114] / 255
     chroma = np.ptp(pixels, axis=-1)
     if np.percentile(chroma, 95) > NEUTRAL_CHROMA:  # unless nearly all the picture is grey,
@@ -126,7 +126,7 @@ def relief_mesh(jar):
 
 class VboExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         self.jar = kiln.Image(JAR)
         self.mesh = relief_mesh(self.jar)
         self.vbo = kiln.Vbo(self.mesh)  # the same data, kept on the GPU
@@ -147,12 +147,12 @@ class VboExample(kiln.App):
         self.offsets = (ij - (GRID - 1) / 2) * spacing
 
     def update(self):
-        self.sway = 0.55 * math.sin(kiln.get_elapsed_time() * 0.5)
+        self.sway = 0.55 * math.sin(kiln.clock.time * 0.5)
         self.shader["turn"] = (math.sin(self.sway), math.cos(self.sway))
 
     def draw(self):
         self.backdrop.draw()
-        use_vbo = kiln.get_key_pressed()
+        use_vbo = kiln.keys.pressed
         # Back to front: the copies that end up furthest from the viewer go first.
         depth = self.offsets[:, 0] * math.sin(self.sway) + self.offsets[:, 1] * math.cos(self.sway)
         shape = self.vbo if use_vbo else self.mesh
@@ -161,12 +161,12 @@ class VboExample(kiln.App):
                 self.shader["offset"] = (x, y)
                 shape.draw()
 
-        kiln.set_color(255)
-        kiln.draw_bitmap_string(
-            f"{kiln.get_frame_rate():.0f} fps\n"
+        kiln.fill(255)
+        kiln.text(
+            f"{kiln.clock.fps:.0f} fps\n"
             "Hold any key for Vbo mode.\n"
             f"Current mode: {'Vbo' if use_vbo else 'Mesh'}\n"
-            f"{GRID * GRID} copies of {self.mesh.get_num_vertices()} vertices",
+            f"{GRID * GRID} copies of {self.mesh.vertex_count} vertices",
             10,
             HUD_Y,
         )

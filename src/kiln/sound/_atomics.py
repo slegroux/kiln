@@ -13,6 +13,8 @@ Python reaches it only through ``@njit`` helpers (``publish``), never through
 raw NumPy writes.
 """
 
+from typing import TYPE_CHECKING
+
 from numba import njit, types
 from numba.extending import intrinsic
 
@@ -24,20 +26,27 @@ from kiln.sound import _cache
 _cache.clear_stale()
 
 
-@intrinsic
-def fence(typingctx):
-    """Full memory fence, callable from ``@njit`` and ``@cfunc`` code.
+if TYPE_CHECKING:
 
-    Returns:
-        Nothing; orders every load and store before it against every one after it.
-    """
-    sig = types.void()
+    def fence() -> None:
+        """Full memory fence; ``@intrinsic`` takes the typing context, its callers don't."""
 
-    def codegen(context, builder, signature, args):
-        builder.fence("seq_cst")
-        return context.get_dummy_value()
+else:
 
-    return sig, codegen
+    @intrinsic
+    def fence(typingctx):
+        """Full memory fence, callable from ``@njit`` and ``@cfunc`` code.
+
+        Returns:
+            Nothing; orders every load and store before it against every one after it.
+        """
+        sig = types.void()
+
+        def codegen(context, builder, signature, args):
+            builder.fence("seq_cst")
+            return context.get_dummy_value()
+
+        return sig, codegen
 
 
 @njit(cache=True, nogil=True)

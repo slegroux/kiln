@@ -1,4 +1,4 @@
-"""Image: pixels loaded from a file, kept in memory and on the GPU, like oF's ofImage."""
+"""Image: pixels loaded from a file, kept in memory and on the GPU."""
 
 import warnings
 from os import PathLike
@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image as _PILImage
 
 from kiln import _state
-from kiln.graphics.texture import Texture, TextureFormat
+from kiln.graphics.texture import _SKIP, Texture, TextureFormat
 
 # Pillow modes kept as they are; everything else is converted (see _pixels_from_pil).
 _KEPT_MODES = {"L": 1, "RGB": 3, "RGBA": 4}
@@ -78,11 +78,11 @@ def _save_pixels(path, pixels: np.ndarray, who: str) -> bool:
 
 
 def save_screen(path: str | PathLike) -> bool:
-    """Saves the frame drawn so far to an image file. Equivalent to ofSaveScreen.
+    """Saves the frame drawn so far to an image file.
 
     Draws made so far this frame are rendered first. The file has the
     framebuffer's pixels, so at a pixel ratio of 2 it is twice the window's
-    size in points. Inside ``Fbo.begin``/``end`` it saves the Fbo instead
+    size in points. Inside ``with fbo:`` it saves the Fbo instead
     (its pixels, float values clipped to 0-1). The format comes from the
     extension.
 
@@ -98,24 +98,24 @@ def save_screen(path: str | PathLike) -> bool:
     r = _state.renderer
     fbo = r.current_target
     if fbo is not None:
-        return _save_pixels(path, fbo.read_to_pixels(), "save_screen()")
+        return _save_pixels(path, fbo.read(), "save_screen()")
     r.flush()
     return _save_pixels(path, r.read_pixels(), "save_screen()")
 
 
 class Image:
-    """A picture loaded from a file, kept in memory and drawn as a Texture. Equivalent to ofImage.
+    """A picture loaded from a file, kept in memory and drawn as a Texture.
 
     ``load`` reads PNG, JPEG, GIF, BMP, TIFF and anything else Pillow reads.
     The pixels stay in memory, so the image can be drawn in any window: the
     texture is uploaded on the first draw in a window (and again in a new
-    window). Drawing is tinted by the current colour, as in oF. At a pixel
+    window). Drawing is tinted by the current ``tint``. At a pixel
     ratio of 1, an image drawn at its own size on whole-number coordinates is
-    pixel exact. Edit pixels with ``get_pixels`` and ``update``, or replace them
-    with ``set_from_pixels``. On a 2x (Retina) display, one image pixel per point means
+    pixel exact. Edit ``pixels`` in place and call ``update``, or replace them
+    by setting ``pixels``. On a 2x (Retina) display, one image pixel per point means
     each pixel is magnified to 2x2 screen pixels with linear filtering, so
     draw it at half its size to keep it pixel for pixel (see ``Texture``).
-    EXIF orientation is ignored, as in oF: a phone photo loads the way its
+    EXIF orientation is ignored: a phone photo loads the way its
     camera stored it, possibly sideways.
 
         class Sketch(kiln.App):
@@ -123,7 +123,7 @@ class Image:
                 self.photo = kiln.Image("photo.png")
 
             def draw(self):
-                kiln.set_color(255)
+                kiln.tint(255)
                 self.photo.draw(10, 10)
 
     Args:
@@ -131,8 +131,8 @@ class Image:
 
     Attributes:
         width: Width in pixels, 0 before loading and after ``release``
-            (read-only; equivalent to ofImage::getWidth).
-        height: Height in pixels, like ``width`` (equivalent to ofImage::getHeight).
+            (read-only).
+        height: Height in pixels, like ``width``.
     """
 
     def __init__(self, path: str | PathLike | None = None) -> None:
@@ -143,9 +143,9 @@ class Image:
             self.load(path)
 
     def load(self, path: str | PathLike) -> bool:
-        """Reads an image file into memory and uploads it. Equivalent to ofImage::load.
+        """Reads an image file into memory and uploads it.
 
-        As in oF, a file that can't be read leaves the image as it was and
+        A file that can't be read leaves the image as it was and
         returns False (with a warning) instead of raising.
 
         Args:
@@ -175,49 +175,44 @@ class Image:
             if texture.format != wanted:
                 texture.release()
                 texture.format = wanted
-            texture.load_data(pixels)
+            texture.upload(pixels)
 
-    def get_pixels(self) -> np.ndarray:
-        """Returns the image's pixels for reading or editing. Equivalent to ofImage::getPixels.
+    @property
+    def pixels(self) -> np.ndarray:
+        """The image's pixels, for reading, editing or replacing.
 
-        The array is the image's own, so edit it in place and call ``update``
-        to show the change.
+        Reading gives the image's own array, so edit it in place and call
+        ``update`` to show the change: an (h, w, c) array, top row first, with
+        c = 1 (gray), 3 (RGB) or 4 (RGBA) for loaded files; uint8 (0-255) or
+        float32 (0-1) as it was set. Empty (0, 0, 4) before the image is loaded.
 
-        Returns:
-            An (h, w, c) array, top row first, with c = 1 (gray), 3 (RGB) or
-            4 (RGBA) for loaded files; uint8 (0-255) or float32 (0-1) as it
-            was set. Empty (0, 0, 4) before the image is loaded.
+        Setting it stores a copy of an (h, w) or (h, w,
+        c) array with c = 1 (gray), 2 (gray, alpha), 3 (RGB) or 4 (RGBA), top
+        row first: uint8 values are 0-255; float values are 0-1 and make a float
+        image (stored in a ``RGBA32F`` texture, so values may exceed 1). The
+        image is uploaded right away when a window is open, so the next
+        ``draw`` shows the new pixels, even in the same frame.
+
+        Raises:
+            ValueError: A set array has another shape.
+            TypeError: A set array is neither uint8 nor floating point.
         """
         if self._pixels is None:
             return np.zeros((0, 0, 4), np.uint8)
         return self._pixels
 
-    def set_from_pixels(self, pixels: np.ndarray) -> None:
-        """Replaces the pixels with a copy of an array. Equivalent to ofImage::setFromPixels.
-
-        The image is uploaded right away when a window is open, so the next
-        ``draw`` shows the new pixels, even in the same frame.
-
-        Args:
-            pixels: An (h, w) or (h, w, c) array with c = 1 (gray), 2 (gray,
-                alpha), 3 (RGB) or 4 (RGBA), top row first. uint8 values are
-                0-255; float values are 0-1 and make a float image (stored in
-                a ``RGBA32F`` texture, so values may exceed 1).
-
-        Raises:
-            ValueError: The array has another shape.
-            TypeError: The array is neither uint8 nor floating point.
-        """
+    @pixels.setter
+    def pixels(self, pixels: np.ndarray) -> None:
         pixels = np.asarray(pixels)
         if pixels.ndim == 2:
             pixels = pixels[:, :, None]
         if pixels.ndim != 3 or pixels.shape[2] not in (1, 2, 3, 4) or 0 in pixels.shape:
             raise ValueError(
-                f"set_from_pixels() needs (h, w) or (h, w, 1|2|3|4) pixels, got {pixels.shape}"
+                f"Image.pixels needs (h, w) or (h, w, 1|2|3|4) pixels, got {pixels.shape}"
             )
         if pixels.dtype != np.uint8:
             if not np.issubdtype(pixels.dtype, np.floating):
-                raise TypeError(f"set_from_pixels() needs uint8 or float, got {pixels.dtype}")
+                raise TypeError(f"Image.pixels needs uint8 or float, got {pixels.dtype}")
             pixels = pixels.astype(np.float32)
         self._pixels = np.array(pixels, order="C", copy=True)
         if _state.window is not None:
@@ -225,24 +220,22 @@ class Image:
 
     @staticmethod
     def from_pixels(pixels: np.ndarray) -> "Image":
-        """Makes an image from a numpy array. Kiln-specific, no oF equivalent.
-
-        oF builds one with ``allocate`` and ``setFromPixels``.
+        """Makes an image from a numpy array.
 
         Args:
-            pixels: As for ``set_from_pixels``.
+            pixels: As ``Image.pixels`` takes them.
 
         Returns:
             The new Image.
         """
         image = Image()
-        image.set_from_pixels(pixels)
+        image.pixels = pixels
         return image
 
     def update(self) -> None:
-        """Sends the pixels to the GPU again. Equivalent to ofImage::update.
+        """Sends the pixels to the GPU again.
 
-        Call it after editing the array from ``get_pixels``. Draws made earlier
+        Call it after editing the array ``pixels`` gives. Draws made earlier
         in the frame keep the old pixels. Without an open window it does
         nothing: the first draw uploads.
         """
@@ -250,7 +243,7 @@ class Image:
             self._upload()
 
     def save(self, path: str | PathLike) -> bool:
-        """Writes the image to a file. Equivalent to ofImage::save.
+        """Writes the image to a file.
 
         The format comes from the extension (PNG, JPEG, BMP, TIFF, ...). Float
         pixels are saved as 8 bits (0-1 becomes 0-255). JPEG has no alpha, so
@@ -269,16 +262,16 @@ class Image:
         return _save_pixels(path, self._pixels, "Image.save()")
 
     def grab_screen(self, x: float, y: float, w: float, h: float) -> None:
-        """Copies a rectangle of the screen into the image. Equivalent to ofImage::grabScreen.
+        """Copies a rectangle of the screen into the image.
 
         Draws made so far this frame are rendered first, so the grab includes
-        them. Unlike oF, ``x``, ``y``, ``w`` and ``h`` are in points, the same
+        them. ``x``, ``y``, ``w`` and ``h`` are in points, the same
         units as drawing, with the origin at the window's top-left, while the
         image has the rectangle's pixels: ``w * pixel_ratio`` wide. Drawing it
         back at ``(x, y, w, h)`` therefore covers what was grabbed, at any pixel
         ratio. The rectangle is clipped to the window.
 
-        Inside ``Fbo.begin``/``end`` it grabs from the Fbo instead, in the
+        Inside ``with fbo:`` it grabs from the Fbo instead, in the
         Fbo's units (one per pixel), so the image is exactly ``w`` x ``h``;
         a float Fbo makes a float image.
 
@@ -292,28 +285,30 @@ class Image:
             ValueError: The rectangle is empty or outside the window (or Fbo).
             RuntimeError: No App is running.
         """
-        self.set_from_pixels(_state.renderer.read_region(x, y, w, h))
+        self.pixels = _state.renderer.read_region(x, y, w, h)
 
     @property
     def width(self) -> int:
-        """Width in pixels, 0 before loading. Equivalent to ofImage::getWidth."""
+        """Width in pixels, 0 before loading."""
         return 0 if self._pixels is None else self._pixels.shape[1]
 
     @property
     def height(self) -> int:
-        """Height in pixels, 0 before loading. Equivalent to ofImage::getHeight."""
+        """Height in pixels, 0 before loading."""
         return 0 if self._pixels is None else self._pixels.shape[0]
 
-    def is_allocated(self) -> bool:
-        """Returns whether the image holds pixels. Equivalent to ofImage::isAllocated.
+    @property
+    def allocated(self) -> bool:
+        """Returns whether the image holds pixels.
 
         Returns:
             True once loaded.
         """
         return self._pixels is not None
 
-    def get_texture(self) -> Texture:
-        """Returns the texture the image draws with. Equivalent to ofImage::getTexture.
+    @property
+    def texture(self) -> Texture:
+        """Returns the texture the image draws with.
 
         The texture is uploaded first if the open window doesn't have it yet.
 
@@ -324,19 +319,31 @@ class Image:
             self._upload()
         return self._texture
 
-    def draw(self, x: float, y: float, w: float | None = None, h: float | None = None) -> None:
-        """Draws the image, tinted by the current colour. Equivalent to ofImage::draw.
+    def draw(
+        self,
+        x: float,
+        y: float,
+        w: float | None = None,
+        h: float | None = None,
+        *,
+        source: tuple[float, float] | tuple[float, float, float, float] | None = None,
+    ) -> None:
+        """Draws the image, tinted by the current ``tint``.
 
-        (x, y) is the top-left corner, or the centre after
-        ``set_rect_mode(RectMode.CENTER)``, then moved by the anchor, as in
-        oF. The current transform applies. Drawing an image that isn't loaded
-        warns and draws nothing, as in oF.
+        (x, y) is the top-left corner, or the centre after ``rect_mode(RectMode.CENTER)``, then
+        moved by the anchor. The current transform applies. Drawing an image that isn't loaded
+        warns and draws nothing.
+
+        ``source=(sx, sy, sw, sh)`` draws only that part of the image, in image
+        pixels; see ``Texture.draw``.
 
         Args:
             x: Left (or centre) x.
             y: Top (or centre) y.
             w: Drawn width; defaults to the image's width.
             h: Drawn height; defaults to the image's height.
+            source: The part to draw, ``(sx, sy)`` or ``(sx, sy, sw, sh)`` in
+                image pixels; ``sw`` and ``sh`` default to the drawn size.
         """
         texture = self._texture
         if texture._renderer is not _state.renderer:  # the first draw in this window
@@ -348,109 +355,64 @@ class Image:
                 )
                 return
             self._upload()
-        texture.draw(x, y, w, h)
-
-    def draw_subsection(
-        self,
-        x: float,
-        y: float,
-        w: float,
-        h: float,
-        sx: float,
-        sy: float,
-        sw: float | None = None,
-        sh: float | None = None,
-    ) -> None:
-        """Draws part of the image. Equivalent to ofImage::drawSubsection.
-
-        See ``Texture.draw_subsection``; (sx, sy, sw, sh) are in image pixels.
-
-        Args:
-            x: Left (or centre) x.
-            y: Top (or centre) y.
-            w: Drawn width.
-            h: Drawn height.
-            sx: Left edge of the section, in image pixels.
-            sy: Top edge of the section.
-            sw: Section width; defaults to ``w``.
-            sh: Section height; defaults to ``h``.
-        """
-        texture = self._texture
-        if texture._renderer is not _state.renderer:
-            if self._pixels is None:
-                warnings.warn(
-                    "Image.draw_subsection(): the image is not loaded; call load() first",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-                return
-            self._upload()
-        texture.draw_subsection(x, y, w, h, sx, sy, sw, sh)
-
-    def bind(self) -> None:
-        """Makes ``Mesh.draw`` sample this image. Equivalent to ofImage::bind.
-
-        See ``Texture.bind``. ``with image:`` binds, then restores the previous binding.
-        Binding an image that isn't loaded warns and leaves the binding as it was.
-        """
-        if self._unloaded("bind"):
-            return
-        self.get_texture().bind()
+        texture.draw(x, y, w, h, source=source)
 
     def _unloaded(self, call: str) -> bool:
         """Warns, naming the Image, if it holds no pixels; returns whether it does not."""
         if self._pixels is not None:
             return False
         warnings.warn(
-            f"Image.{call}(): the image is not loaded; call load() first",
+            f"{'with image' if call == 'with' else f'Image.{call}()'}: the image is not loaded; "
+            "call load() first",
             RuntimeWarning,
             stacklevel=3,
         )
         return True
 
     def release(self) -> None:
-        """Frees the image's pixels and its texture. Equivalent to ofImage::clear.
+        """Frees the image's pixels and its texture.
 
         Draws of it made earlier in the frame are kept. The texture's GPU
         image goes back to the pool (see ``Texture.release``). Afterwards the
-        image is empty (``width`` 0, ``is_allocated`` False) until it is
+        image is empty (``width`` 0, ``allocated`` False) until it is
         loaded or set again.
         """
         self._pixels = None
         self._texture.release()
 
-    def unbind(self) -> None:
-        """Stops texturing meshes with this image. Equivalent to ofImage::unbind."""
-        self._texture.unbind()
-
     def __enter__(self) -> "Image":
-        if not self._unloaded("bind"):
-            self.get_texture().__enter__()
+        """Makes ``Mesh.draw`` sample this image until the ``with`` block ends.
+
+        The end of the block restores the previous binding. An image that isn't loaded warns and
+        leaves the binding as it was.
+        """
+        if self._unloaded("with"):
+            self._texture._previous_bindings.append(_SKIP)
+        else:
+            self.texture.__enter__()
         return self
 
     def __exit__(self, *exc) -> None:
         self._texture.__exit__(*exc)
 
-    def set_anchor_percent(self, x_pct: float, y_pct: float) -> None:
-        """Draws from a fraction of the drawn size. Equivalent to ofImage::setAnchorPercent.
+    @property
+    def anchor(self) -> tuple[float, float] | None:
+        """Where ``draw`` places (x, y), as fractions of the drawn size. See ``Texture.anchor``.
 
-        ``set_anchor_percent(0.5, 0.5)`` centres the image on (x, y).
-
-        Args:
-            x_pct: Fraction of the drawn width, from the left.
-            y_pct: Fraction of the drawn height, from the top.
+        ``image.anchor = (0.5, 0.5)`` centres the image on (x, y); ``None``
+        draws from the top-left corner again. Setting it clears ``anchor_point``.
         """
-        self._texture.set_anchor_percent(x_pct, y_pct)
+        return self._texture.anchor
 
-    def set_anchor_point(self, x: float, y: float) -> None:
-        """Draws from an offset in points. Equivalent to ofImage::setAnchorPoint.
+    @anchor.setter
+    def anchor(self, fractions: tuple[float, float] | None) -> None:
+        self._texture.anchor = fractions
 
-        Args:
-            x: Offset from the left edge.
-            y: Offset from the top edge.
-        """
-        self._texture.set_anchor_point(x, y)
+    @property
+    def anchor_point(self) -> tuple[float, float] | None:
+        """Where ``draw`` places (x, y), as an offset in points. See ``Texture.anchor_point``."""
+        return self._texture.anchor_point
 
-    def reset_anchor(self) -> None:
-        """Draws from the top-left corner again. Equivalent to ofImage::resetAnchor."""
-        self._texture.reset_anchor()
+    @anchor_point.setter
+    def anchor_point(self, offset: tuple[float, float] | None) -> None:
+        self._texture.anchor_point = offset

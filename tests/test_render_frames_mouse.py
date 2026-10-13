@@ -24,7 +24,7 @@ class Probe(kiln.App):
         self.seen = []
 
     def update(self):
-        self.seen.append((self.mouse_x, self.mouse_y))
+        self.seen.append((kiln.mouse.x, kiln.mouse.y))
 
 
 def test_the_mouse_starts_outside_the_window_whatever_the_real_pointer(monkeypatch):

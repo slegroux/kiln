@@ -40,7 +40,7 @@ void main() {
     vec4 g0 = vec4(t1.zw, t2.xy);
     vec4 g1 = vec4(t2.zw, t3.xy);
     int kind = int(t4.z + 0.5);
-    // Stroke width in points whatever the matrix, as in oF (< 0: fill). sdf.frag
+    // Stroke width in points whatever the matrix (< 0: fill). sdf.frag
     // measures the stroke band in screen pixels, so the matrix never stretches it.
     float stroke = t4.w;
 

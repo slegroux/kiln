@@ -3,9 +3,9 @@
 A panel of sliders and a waveform choice are bound to the analog Synth: ``synth.bind("cutoff",
 cutoff)`` makes the Synth follow the slider, including a preset load, with no code in the frame
 loop. A keyboard along the bottom plays it: click or drag across the keys, or use the computer
-keys a w s e d f t g y h u j k (a piano layout from middle C). The spectrum and the waveform behind
-the keys come from the sound itself (``kiln.get_spectrum``, ``kiln.get_waveform``), so turning a
-knob changes the picture as it changes the sound.
+keys a w s e d f t g y h u j k (a piano layout from middle C). The spectrum and the waveform
+behind the keys come from the sound itself (``kiln.master.spectrum``, ``kiln.master.waveform``),
+so turning a knob changes the picture as it changes the sound.
 
 Try the "saw" waveform with the cutoff low and the filter envelope high for a pluck, then raise
 the resonance until the filter whistles.
@@ -49,8 +49,8 @@ class GuiSynthExample(kiln.App):
         self.demo = demo
 
     def setup(self):
-        kiln.set_frame_rate(60)
-        kiln.set_background_auto(False)
+        kiln.clock.target_fps = 60
+        kiln.window.auto_clear = False
         self.synth = kiln.Synth(polyphony=6)
         self.synth.fx = [kiln.Reverb(mix=0.18)]
         self.synth.release = 0.5
@@ -142,39 +142,39 @@ class GuiSynthExample(kiln.App):
     # --- frame -----------------------------------------------------------------------
 
     def update(self):
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         if self.demo and frame % 10 == 0:
             if frame:
                 self.release(DEMO_TUNE[(frame // 10 - 1) % len(DEMO_TUNE)])
             self.press(DEMO_TUNE[frame // 10 % len(DEMO_TUNE)])
-        self.bands = kiln.get_spectrum(N_BANDS)
-        self.level = kiln.get_level()
-        self.wave = kiln.get_waveform(N_WAVE)
+        self.bands = kiln.master.spectrum(N_BANDS)
+        self.level = kiln.master.level()
+        self.wave = kiln.master.waveform(N_WAVE)
         self.peaks = np.maximum(self.bands, self.peaks - 0.7 / 60)
 
     def draw(self):
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
         kiln.background(*BACKGROUND)
         self.draw_glow()
         self.draw_bars()
         self.draw_scope()
         self.draw_keys()
-        kiln.draw_bitmap_string_highlight(
-            "click or drag the keys, or play  a w s e d f t g y h u j k",
-            SCOPE_X,
-            16,
-            kiln.Color.WHITE,
-            kiln.Color(*BACKGROUND),
-        )
+        with kiln.style(fill=kiln.Color(*BACKGROUND)):
+            kiln.text(
+                "click or drag the keys, or play  a w s e d f t g y h u j k",
+                SCOPE_X,
+                16,
+                background=kiln.Color.WHITE,
+            )
 
     def draw_glow(self):
         """A soft ember glow behind the sound that swells with the level."""
         loud = min(self.level * 10.0, 1.0)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         for scale, alpha in ((1.0, 14), (0.7, 22), (0.4, 34)):
-            kiln.set_color(EMBER[0], EMBER[1], EMBER[2], alpha)
-            kiln.draw_circle(SCOPE_X + (WIDTH - SCOPE_X) / 2, 300, (120 + 200 * loud) * scale)
-        kiln.enable_alpha_blending()
+            kiln.fill(EMBER[0], EMBER[1], EMBER[2], alpha)
+            kiln.circle(SCOPE_X + (WIDTH - SCOPE_X) / 2, 300, (120 + 200 * loud) * scale)
+        kiln.blend(kiln.Blend.ALPHA)
 
     def draw_bars(self):
         left, right = SCOPE_X, WIDTH - 16
@@ -183,13 +183,13 @@ class GuiSynthExample(kiln.App):
         x = left + np.arange(N_BANDS) * slot + slot * 0.12
         heights = np.maximum(tall * self.bands**1.1, 2.0)
         size = np.column_stack([np.full(N_BANDS, slot * 0.76), heights])
-        kiln.draw_rectangles(
+        kiln.rects(
             np.column_stack([x, base - heights]),
             size,
             np.column_stack([self.colors, 110 + 145 * self.bands]),
         )
         caps = base - tall * self.peaks**1.1 - 5
-        kiln.draw_rectangles(
+        kiln.rects(
             np.column_stack([x, caps]),
             np.column_stack([np.full(N_BANDS, slot * 0.76), np.full(N_BANDS, 3.0)]),
             (255, 255, 255, 170),
@@ -200,10 +200,10 @@ class GuiSynthExample(kiln.App):
         xs = np.linspace(left, right, N_WAVE)
         ys = 150.0 - 70.0 * np.clip(self.wave * 3.0, -1.0, 1.0)
         points = np.column_stack([xs, ys])
-        kiln.set_line_width(2.5)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        kiln.draw_lines(points[:-1], points[1:], (120, 230, 255, 230))
-        kiln.enable_alpha_blending()
+        kiln.stroke(width=2.5)
+        kiln.blend(kiln.Blend.ADD)
+        kiln.lines(points[:-1], points[1:], (120, 230, 255, 230))
+        kiln.blend(kiln.Blend.ALPHA)
 
     def draw_keys(self):
         notes = sorted(range(FIRST_NOTE, LAST_NOTE + 1), key=lambda n: n % 12 in BLACK)
@@ -212,14 +212,14 @@ class GuiSynthExample(kiln.App):
             black = note % 12 in BLACK
             down = note in self.held
             if down:
-                kiln.set_color(*EMBER)
+                kiln.fill(*EMBER)
             else:
-                kiln.set_color(*((22, 22, 30) if black else (232, 230, 238)))
-            kiln.draw_rect_rounded(x + 1, y, w - 2, h, 4)
+                kiln.fill(*((22, 22, 30) if black else (232, 230, 238)))
+            kiln.rect(x + 1, y, w - 2, h, radius=4)
 
 
 if __name__ == "__main__":
     scripted = "--frames" in sys.argv
     if scripted:
-        kiln.set_sound_volume(0.0)  # play silently; the analysis still sees the sound
+        kiln.master.volume = 0.0  # play silently; the analysis still sees the sound
     run_example(GuiSynthExample(demo=scripted), WIDTH, HEIGHT, "gui synth example")

@@ -27,7 +27,7 @@ from _common import run_example
 from _kiln_touch import ASH, CLAY, caption, heat
 
 import kiln
-from kiln import BlendMode, PrimitiveMode, TextureFormat
+from kiln import Blend, PrimitiveMode, TextureFormat
 
 W, H = 1280, 800
 SIDE = 512  # the state textures are SIDE x SIDE: 262,144 sparks
@@ -292,9 +292,9 @@ def seed_state(rng: np.random.Generator, w: float, h: float) -> tuple[np.ndarray
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Stoke-hole")
-        kiln.set_frame_rate(60)
-        self.w, self.h = kiln.get_width(), kiln.get_height()
+        kiln.window.title = "Stoke-hole"
+        kiln.clock.target_fps = 60
+        self.w, self.h = kiln.window.width, kiln.window.height
         self.paused = False
         self.caption = True
         self.frame = 0
@@ -307,8 +307,8 @@ class Remix(kiln.App):
         pos, vel = seed_state(np.random.default_rng(1300), self.w, self.h)
         self.pos = [kiln.Fbo(SIDE, SIDE, f32), kiln.Fbo(SIDE, SIDE, f32)]
         self.vel = [kiln.Fbo(SIDE, SIDE, f32), kiln.Fbo(SIDE, SIDE, f32)]
-        self.pos[0].get_texture().load_data(pos)
-        self.vel[0].get_texture().load_data(vel)
+        self.pos[0].texture.upload(pos)
+        self.vel[0].texture.upload(vel)
         self.draught = kiln.Fbo(*DRAUGHT_GRID, TextureFormat.RGBA16F)
         self.draught_step = kiln.Shader(DRAUGHT)
         self.draught_step["canvas"] = (self.w, self.h)
@@ -336,28 +336,29 @@ class Remix(kiln.App):
 
         self.draught_step["frame"] = float(self.frame)
         with self.draught, self.draught_step:
-            kiln.enable_blend_mode(BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, *DRAUGHT_GRID)
+            kiln.blend(Blend.REPLACE)
+            kiln.rect(0, 0, *DRAUGHT_GRID)
         # Velocities first, from the old positions...
         self.vel_step["pos"], self.vel_step["vel"] = self.pos[0], self.vel[0]
         self.vel_step["draught"] = self.draught
         with self.vel[1], self.vel_step:
-            kiln.enable_blend_mode(BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, SIDE, SIDE)
+            kiln.blend(Blend.REPLACE)
+            kiln.rect(0, 0, SIDE, SIDE)
         self.vel.reverse()
         # ...then positions and temperatures, from the new velocities.
         self.pos_step["pos"], self.pos_step["vel"] = self.pos[0], self.vel[0]
         with self.pos[1], self.pos_step:
-            kiln.enable_blend_mode(BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, SIDE, SIDE)
+            kiln.blend(Blend.REPLACE)
+            kiln.rect(0, 0, SIDE, SIDE)
         self.pos.reverse()
         self.frame += 1
 
         with self.canvas:
-            kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, FADE)
-            kiln.draw_rectangle(0, 0, self.w * SS, self.h * SS)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ALPHA)
+            kiln.fill(0, 0, 0, FADE)
+            kiln.tint(0, 0, 0, FADE)
+            kiln.rect(0, 0, self.w * SS, self.h * SS)
+            kiln.blend(Blend.ADD)
             kiln.scale(SS)
             self.sparks["pos"], self.sparks["vel"] = self.pos[0], self.vel[0]
             with self.sparks:
@@ -366,7 +367,7 @@ class Remix(kiln.App):
     def update(self):
         if self.paused:
             return
-        x, y = self.mouse_x, self.mouse_y
+        x, y = kiln.mouse.x, kiln.mouse.y
         inside = 0 <= x < self.w and 0 <= y < self.h
         if inside and self.last_mouse is not None:
             d = np.array([x - self.last_mouse[0], y - self.last_mouse[1]])
@@ -385,7 +386,8 @@ class Remix(kiln.App):
         self.fireside["bellows_at"] = tuple(self.bellows[:2])
         self.fireside["flare"] = tuple(self.flare)
         self.fireside["clock"] = self.frame / 60.0
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         with self.fireside:
             self.canvas.draw(0, 0, self.w, self.h)
         if self.caption:

@@ -1,4 +1,4 @@
-"""The 8x8 bitmap font behind ``draw_bitmap_string``: ASCII 0-127.
+"""The 8x8 bitmap font behind ``text``: ASCII 0-127.
 
 font8x8_basic by Daniel Hepper (https://github.com/dhepper/font8x8), derived from
 the IBM public-domain VGA fonts via Marcel Sondaar. The original is released into

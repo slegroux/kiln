@@ -6,6 +6,8 @@ subtitle: "Shape ideas in code. Fire them into art."
 ```{python}
 #| echo: false
 import sys
+import kiln
+
 sys.path.insert(0, ".")
 from _render import show
 ```
@@ -13,11 +15,10 @@ from _render import show
 ![Kiln](assets/logo/kiln-logo-light.svg){.light-content fig-alt="Kiln" width=320}
 ![Kiln](assets/logo/kiln-logo-dark.svg){.dark-content fig-alt="Kiln" width=320}
 
-**Kiln** is a small creative-coding framework for Python. If you know
-openFrameworks, you already know the shape of it: subclass `App`, fill in
-`setup`, `update` and `draw`, and call functions like `draw_circle` and
-`set_color`. The names follow oF, in Python style (`ofDrawCircle` is
-`kiln.draw_circle`).
+**Kiln** is a small creative-coding framework for Python. Subclass `App`, fill in
+`setup`, `update` and `draw`, and call functions like `kiln.fill` and `kiln.circle`.
+Live state reads like data (`kiln.mouse.x`), and scopes are `with` blocks
+(`with kiln.transform():`). [Naming](naming.qmd) has the rules behind the names.
 
 ![One live window, every API name: `examples/showcase.py`, twenty panels and a sound row, from primitives to shaders, instancing, GPGPU particles and agents.](media/showcase.jpg){fig-alt="Kiln's showcase window: twenty panels covering shapes, colour, blending, transforms, curves, bulk draws, noise, input, images, an Fbo, a shader, meshes, TrueType text, a GUI panel, instancing, GPGPU particles and agents, over a wide sound panel."}
 
@@ -39,11 +40,8 @@ def draw():
     for _ in range(400):
         x, y = random.uniform(0, 600), random.uniform(0, 400)
         r = random.uniform(4, 46)
-        kiln.set_color(
-            random.randint(200, 255), random.randint(60, 170), random.randint(40, 120),
-            random.randint(40, 140),
-        )
-        kiln.draw_circle(x, y, r)
+        kiln.fill(random.randint(200, 255), random.randint(60, 170), random.randint(40, 120), random.randint(40, 140))
+        kiln.circle(x, y, r)
 
 show(draw, size=(600, 400))
 ```
@@ -74,8 +72,8 @@ from kiln.testing import MouseMove, render_frames
 class Follow(kiln.App):
     def draw(self):
         kiln.background(18, 16, 28)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(self.mouse_x, self.mouse_y, 40)
+        kiln.fill(255, 122, 69)
+        kiln.circle(kiln.mouse.x, kiln.mouse.y, 40)
 
 frame = render_frames(Follow(), frames=30, size=(400, 300), events=[(10, MouseMove(200, 150))])
 frame.shape, frame[150, 200]
@@ -136,7 +134,7 @@ puts the GPU in reach:
 
 The [Gallery](gallery.qmd) shows the examples running: the showcase above, six original
 scenes (*Abyss*, after Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and four
-agent scenes) and nine ports of openFrameworks examples, and it lists the seven sound examples; nine [remixes](remixes.qmd) of
+agent scenes) and nine ported sketches, and it lists the seven sound examples; nine [remixes](remixes.qmd) of
 well-loved sketches, read through the kiln, have a page of their own. The
 [Performance](tutorials/performance.qmd) page
 has a stress scene that drives all of it as hard as it goes. Coming from

@@ -1,4 +1,7 @@
-"""Shader: your own GLSL colour for anything Kiln draws, like oF's ofShader.
+# pyright: reportOptionalMemberAccess=false
+# Typing debt: a Shader's compiled state is None until it is first used;
+# the code reads them only once they are set.
+"""Shader: your own GLSL colour for anything Kiln draws.
 
 Kiln's shaders are **materials**: instead of a whole fragment shader, you
 write one function,
@@ -12,7 +15,7 @@ renderer.py), and applies the anti-aliased edge after it, so every shape
 keeps its smooth outline under your material.
 
 A Shader can instead hold a **raw program** (``Shader.load(vertex,
-fragment)``, oF's ``ofShader::load``): your whole vertex and fragment shader,
+fragment)``): your whole vertex and fragment shader,
 for drawing Vbos and Meshes. Kiln binds the Vbo's data to named attributes
 and sets a few named uniforms (the tables are in the Shader docstring); see
 "Raw programs" in renderer.py.
@@ -24,12 +27,13 @@ from array import array
 from collections.abc import Sequence
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import numpy as np
 
 from kiln import _state
 from kiln.color import Color
+from kiln.graphics.fbo import Fbo
+from kiln.graphics.image import Image
 from kiln.graphics.pipeline_cache import next_owner_key
 from kiln.graphics.renderer import (
     _SHADER_DIR,
@@ -48,10 +52,7 @@ from kiln.graphics.renderer import (
     SHADER_MACROS,
     VBO,
 )
-
-if TYPE_CHECKING:
-    from kiln.graphics.image import Image
-    from kiln.graphics.texture import Texture
+from kiln.graphics.texture import Texture
 
 # GL texture units: 16 on macOS, of which Kiln's own shaders use the first two.
 _MAX_TEXTURES = 16 - MATERIAL_SAMPLER_BINDING
@@ -114,7 +115,7 @@ _USER_SOURCE = 1
 
 
 class ShaderError(RuntimeError):
-    """A shader that doesn't compile. Kiln-specific (oF logs shader errors and returns false).
+    """A shader that doesn't compile.
 
     The message lists each error with the line number in **your** material,
     or in the vertex or fragment shader of a raw program, which it names
@@ -686,7 +687,8 @@ class _RawProgram:
         fragment: The fragment _RawStage.
         name: How messages name the program.
         uniforms: The user's non-sampler uniforms (both stages), name -> (type, length).
-        builtins: The oF uniforms (RAW_UNIFORMS) it declares, which Kiln sets and the user may not.
+        builtins: The standard uniforms (RAW_UNIFORMS) it declares, which Kiln sets and the
+            user may not.
         filled: The RAW_UNIFORMS it declares as Kiln's types, which Kiln sets: builtins, plus
             the Kiln-only ones (RAW_USER_UNIFORMS) until the user sets them; those
             declared with another type are the user's, in ``uniforms``.
@@ -805,10 +807,10 @@ class _RawProgram:
 
 
 class ShaderState:
-    """One snapshot of a Shader's uniform values and textures. Kiln-specific, no oF equivalent.
+    """One snapshot of a Shader's uniform values and textures.
 
     Segments keep the state current when they were opened, so each draw
-    renders with the values set before it, as with oF's immediate mode.
+    renders with the values set before it.
     A Shader replaces its state (copy on write) when a uniform changes while
     the current one is in a pending segment.
 
@@ -822,7 +824,9 @@ class ShaderState:
 
     __slots__ = ("_key", "program", "values", "textures", "slots")
 
-    def __init__(self, shader_key: int, program: _Program, values: dict, textures: dict) -> None:
+    def __init__(
+        self, shader_key: int, program: "_Program | _RawProgram", values: dict, textures: dict
+    ) -> None:
         self.program = program
         self.values = values
         self.textures = textures
@@ -861,7 +865,7 @@ class ShaderState:
 
 
 class Shader:
-    """Your own GLSL colour for whatever is drawn between begin and end. Equivalent to ofShader.
+    """Your own GLSL colour for whatever is drawn inside ``with shader:``.
 
     Kiln shaders are *materials*: one GLSL function that receives each
     pixel's ``Material`` and returns its colour,
@@ -877,16 +881,16 @@ class Shader:
         vec4 shade(Material m);
 
     It applies to every shape, custom shape, text, image and mesh drawn
-    between ``begin`` and ``end`` (or inside ``with shader:``), and Kiln
+    inside ``with shader:``, and Kiln
     applies their anti-aliased edges after it, so outlines stay smooth.
     Inside an Fbo, ``position`` and ``resolution`` are in the Fbo's pixels,
     like everything drawn there; a material may sample other Fbos (upright,
     in straight alpha, as ``Fbo.draw`` shows them) but not the one being
     drawn into, which raises ``ValueError``. Declare
     your own uniforms and helper functions above ``shade``; set them with
-    ``shader["name"] = value`` or ``set_uniform``. A thousand shapes drawn
+    ``shader["name"] = value``. A thousand shapes drawn
     with one shader are still one draw call. Changing a uniform between two
-    draws gives each draw its own value, as in oF.
+    draws gives each draw its own value.
 
     Example:
 
@@ -902,10 +906,10 @@ class Shader:
             def draw(self):
                 self.glow["tint"] = kiln.Color(255, 120, 40)
                 with self.glow:
-                    kiln.draw_circle(200, 150, 80)
+                    kiln.circle(200, 150, 80)
 
     **Raw programs.** ``Shader(vertex=..., fragment=...)`` (or ``load``) is
-    the other mode, like ``ofShader::load``: a whole vertex and fragment
+    the other mode: a whole vertex and fragment
     shader, each with its own ``main()``, for drawing ``Vbo``s and ``Mesh``es
     your own way (GPGPU particles, displacement, instancing). A Shader is one
     or the other; shapes, text and images drawn under a raw program raise
@@ -921,8 +925,8 @@ class Shader:
         | in vec2 texcoord;  | 3        | tex_coords, 0-1; (0, 0) without            |
 
     Any other input is a *named attribute*: ``in float age;`` reads the
-    Vbo's (or Mesh's) ``set_attribute("age", ...)`` values. Kiln gives named
-    inputs the locations from 4 up, in declaration order (or the ``layout``
+    Vbo's ``upload_attribute("age", ...)`` (or a Mesh's ``attributes["age"]``) values.
+    Kiln gives named inputs the locations from 4 up, in declaration order (or the ``layout``
     location 4-15 you write); each is a ``float``, ``vec2``-``vec4``, ``int``,
     ``ivec2``-``ivec4``, ``uint`` or ``uvec2``-``uvec4``, with data of the same
     components and number type. Drawing a Vbo that lacks one, or has it in
@@ -943,29 +947,29 @@ class Shader:
         | mat4 modelViewMatrix             | the current transform (2D, as a mat4)       |
         | mat4 projectionMatrix            | drawing units to clip space, y down; z -> 0 |
         | mat4 textureMatrix               | the identity                                |
-        | vec4 globalColor                 | the current colour (set_color), 0-1         |
+        | vec4 globalColor                 | the tint (``tint``), 0-1                    |
         | vec2 resolution                  | the target's size in pixels (gl_FragCoord's) |
         | float pixelRatio                 | pixels per drawing unit (1 in an Fbo)       |
         | float time                       | seconds since the app started               |
         | vec2 mouse                       | the mouse, in window points                 |
 
-    The first five (oF's) are Kiln's alone: ``shader[name] = value`` for one
+    The first five are Kiln's alone: ``shader[name] = value`` for one
     raises. The last four (``resolution``, ``pixelRatio``, ``time`` and
     ``mouse``) are Kiln additions: once you set one (``shader["time"] =
     t``), Kiln stops filling it for that shader and your value wins, and
     declaring one with another type (Shadertoy's ``uniform vec3
     resolution``) makes it entirely yours, never filled.
 
-    The fragment shader writes one ``out vec4``, a straight-alpha colour as
-    in oF; Kiln premultiplies it after your ``main()`` so every blend mode
-    works as for Kiln's own drawing, except under ``BlendMode.DISABLED``,
+    The fragment shader writes one ``out vec4``, a straight-alpha colour;
+    Kiln premultiplies it after your ``main()`` so every blend mode
+    works as for Kiln's own drawing, except under ``Blend.REPLACE``,
     which writes your value unchanged (data passes). Textures bound with
-    ``set_uniform_texture`` read as in a material (uv 0-1 and ``texelFetch``
+    ``shader["name"] = texture`` read as in a material (uv 0-1 and ``texelFetch``
     top-left first, over the texture's own pixels) but *as stored*: an Fbo's
     texels stay premultiplied and float data comes back exactly, so a
-    simulation can keep any value in any channel. ``Texture.bind`` doesn't
+    simulation can keep any value in any channel. ``with texture:`` doesn't
     reach a raw program. To get straight alpha back from an Fbo's premultiplied
-    texel (for output under ``BlendMode.ALPHA``, which would darken it again),
+    texel (for output under ``Blend.ALPHA``, which would darken it again),
     both stages have ``kiln_unpremultiply(vec4)``:
 
         fragColor = kiln_unpremultiply(texture(canvas, uv));
@@ -1006,8 +1010,6 @@ class Shader:
         # The renderer whose pipeline cache holds this shader's programs, if any.
         self._renderer = None
         self._warned = set()
-        # Sampler name -> the oF texture unit given to set_uniform_texture, if any.
-        self._units = {}
         raw = vertex is not None or fragment is not None
         if material is not None and raw:
             raise TypeError(
@@ -1026,56 +1028,47 @@ class Shader:
 
     # --- Loading ---------------------------------------------------------------
 
-    def load_material(self, fragment_src: str) -> None:
+    def load_material(self, material: "str | PathLike") -> None:
         """Loads a material: GLSL code defining ``vec4 shade(Material m)``. Kiln-specific.
 
-        The closest oF call is ofShader::setupShaderFromSource with a fragment
-        shader; a material is one function, which Kiln compiles into its own
+        A material is one function, which Kiln compiles into its own
         shaders so every kind of drawing keeps its anti-aliasing. Uniforms
         (``uniform float speed;``, ``uniform sampler2D photo;``) and helper
         functions go above ``shade``. Loading again replaces the material,
         and resets its uniforms. With an App running it compiles right away;
-        otherwise at the first ``begin``.
+        otherwise at the first ``with shader:``.
+
+        The material is GLSL source or a file, by ``load``'s rule: a ``Path``,
+        or a one-line ``str`` without ``{``, ``;`` or a newline, is a file.
 
         Args:
-            fragment_src: The material's GLSL, without ``#version``.
+            material: The material's GLSL, without ``#version``, or its file.
 
         Raises:
             ShaderError: The code doesn't compile. The message names your
                 lines. The shader keeps the material it had, so a live-coding
                 reload can fail without breaking the sketch.
-            RuntimeError: The shader is active (between ``begin`` and ``end``).
-            TypeError: ``fragment_src`` is not a str.
-        """
-        self._load(_Program(fragment_src))
-
-    def load_material_file(self, path: str | PathLike) -> None:
-        """Loads a material from a GLSL file, like ``load_material``. Kiln-specific.
-
-        The closest oF call is ofShader::load with a fragment-shader path.
-
-        Args:
-            path: A text file holding the material's GLSL.
-
-        Raises:
-            ShaderError: The code doesn't compile; the message names the
-                file and your lines. The shader keeps the material it had.
-            RuntimeError: The shader is active.
+            RuntimeError: The shader is active (inside ``with shader:``).
             OSError: The file can't be read.
+            TypeError: ``material`` is neither a str nor a path.
         """
-        path = Path(path)
-        self._load(_Program(path.read_text(), name=str(path)))
+        one_line = isinstance(material, str) and not any(c in material for c in "{;\n")
+        if isinstance(material, PathLike) or (one_line and material.strip()):
+            path = Path(material)
+            self._load(_Program(path.read_text(), name=str(path)))
+            return
+        self._load(_Program(material))
 
     def load(self, vertex: "str | PathLike", fragment: "str | PathLike") -> None:
-        """Loads a raw program: a whole vertex and fragment shader. Equivalent to ofShader::load.
+        """Loads a raw program: a whole vertex and fragment shader.
 
         See the class docstring for the attributes and uniforms Kiln
         provides. Each argument is GLSL source, or a file: a ``Path``, or a
-        one-line ``str`` without ``{``, ``;`` or a newline (as oF's
-        ``load("shader.vert", "shader.frag")``).
+        one-line ``str`` without ``{``, ``;`` or a newline
+        (``load("shader.vert", "shader.frag")``).
         It replaces whatever the shader had loaded, material or program, and
         resets its uniforms. With an App running it compiles right away;
-        otherwise at the first ``begin``.
+        otherwise at the first ``with shader:``.
 
         Args:
             vertex: The vertex shader.
@@ -1086,7 +1079,7 @@ class Shader:
                 built-in uniform Kiln doesn't provide; the message names the
                 stage and your line. The shader keeps what it had loaded.
             ValueError: A source is empty.
-            RuntimeError: The shader is active (between ``begin`` and ``end``).
+            RuntimeError: The shader is active (inside ``with shader:``).
             OSError: A file can't be read (``FileNotFoundError`` for a ``str``
                 that is neither GLSL with a ``main()`` nor an existing file).
             TypeError: An argument is neither a str nor a path.
@@ -1122,8 +1115,8 @@ class Shader:
         if r is not None and r is _state.renderer and r.current_shader is self:
             call = "load" if program.raw else "load_material"
             raise RuntimeError(
-                f"Shader.{call}(): the shader is active; call end() (or leave its "
-                "with block) before loading another program"
+                f"Shader.{call}(): the shader is active; leave its `with shader:` block "
+                "before loading another program"
             )
         # The new material compiles under a new key before it replaces the old
         # one, so a material that doesn't compile leaves the working one loaded.
@@ -1133,18 +1126,20 @@ class Shader:
         if renderer is not None:
             _compile_templates(renderer, state)
         self.release()
-        self._key, self._program, self._state, self._units = key, program, state, {}
+        self._key, self._program, self._state = key, program, state
         self._raw = program.raw
         self._renderer = renderer
 
     def _compile(self, renderer) -> None:
-        """Compiles the loaded material in ``renderer`` (at ``begin``, in a new window).
+        """Compiles the loaded material in ``renderer`` (at ``with shader:``, in a new window).
 
         Raises:
             ShaderError: It doesn't compile; the shader is left unloaded.
         """
+        state = self._state
+        assert state is not None  # compiled only once loaded
         try:
-            _compile_templates(renderer, self._state)
+            _compile_templates(renderer, state)
         except ShaderError:
             self._renderer = None
             self._program = self._state = None
@@ -1152,8 +1147,9 @@ class Shader:
             raise
         self._renderer = renderer
 
-    def is_loaded(self) -> bool:
-        """Returns whether a material or raw program is loaded. Equivalent to ofShader::isLoaded.
+    @property
+    def loaded(self) -> bool:
+        """Returns whether a material or raw program is loaded.
 
         Returns:
             True after a successful ``load_material`` or ``load``, until ``release``.
@@ -1161,7 +1157,7 @@ class Shader:
         return self._program is not None
 
     def release(self) -> None:
-        """Frees the shader's GPU programs and pipelines. Equivalent to ofShader::unload.
+        """Frees the shader's GPU programs and pipelines.
 
         Draws made with it earlier in the frame are kept. The shader is
         unloaded and can load another material. Shaders are also released
@@ -1170,7 +1166,8 @@ class Shader:
         r = self._renderer
         if r is not None and r is _state.renderer:
             if r.current_shader is self:
-                self.end()
+                r.current_shader = None
+                r.open_batch = None
             r.release_owner(self)
         self._renderer = None
         self._program = self._state = None
@@ -1187,11 +1184,11 @@ class Shader:
 
     # --- Drawing with it ---------------------------------------------------------
 
-    def begin(self) -> None:
-        """Draws everything with this material until ``end``. Equivalent to ofShader::begin.
+    def __enter__(self) -> "Shader":
+        """Draws everything with this material until the ``with`` block ends.
 
-        ``with shader:`` does the same and calls ``end`` for you, even if the
-        drawing code raises.
+        The end of the block goes back to Kiln's built-in colouring, even if
+        the drawing code raises.
 
         Raises:
             RuntimeError: No material is loaded, another shader is active
@@ -1202,38 +1199,25 @@ class Shader:
         if current is not None:
             which = "this shader" if current is self else "another shader"
             raise RuntimeError(
-                f"Shader.begin(): {which} is already active; call its end() first "
+                f"with shader: {which} is already active; leave its `with` block first "
                 "(shaders don't nest)"
             )
         if self._program is None:
             raise RuntimeError(
-                "Shader.begin(): no material loaded; call load_material() (or load() for a "
+                "with shader: no material loaded; call load_material() (or load() for a "
                 "raw program) first"
             )
         if self._renderer is not r:
             self._compile(r)
         r.current_shader = self
         r.open_batch = None
-
-    def end(self) -> None:
-        """Goes back to Kiln's built-in colouring. Equivalent to ofShader::end.
-
-        Raises:
-            RuntimeError: This shader isn't active.
-        """
-        r = _state.renderer
-        if r.current_shader is not self:
-            raise RuntimeError("Shader.end(): this shader isn't active; call begin() first")
-        r.current_shader = None
-        r.open_batch = None
-
-    def __enter__(self) -> "Shader":
-        self.begin()
         return self
 
     def __exit__(self, *exc_info) -> None:
-        if _state.renderer.current_shader is self:
-            self.end()
+        r = _state.renderer
+        if r.current_shader is self:
+            r.current_shader = None
+            r.open_batch = None
 
     def _samples(self, slot) -> bool:
         """Returns whether a texture bound to the shader is stored in ``slot``."""
@@ -1264,6 +1248,7 @@ class Shader:
     def _writable_state(self) -> ShaderState:
         """The state to change: a copy when pending draws use the current one."""
         state = self._state
+        assert state is not None  # its callers have just read it
         r = self._renderer
         if r is not None and r is _state.renderer and self in r._used:
             state = self._state = ShaderState(
@@ -1275,8 +1260,10 @@ class Shader:
 
     # --- Uniforms ----------------------------------------------------------------
 
-    def set_uniform(self, name: str, *values: float | Sequence[float] | np.ndarray | Color) -> None:
-        """Sets a uniform the material declares. Equivalent to ofShader::setUniform1f and the rest.
+    def _set_uniform(
+        self, name: str, *values: float | np.number | Sequence[float] | np.ndarray | Color
+    ) -> None:
+        """``shader[name] = value``: sets a uniform the material declares.
 
         The values must match the uniform's declared GLSL type: one number
         for ``float``/``int``/``bool``, 2-4 for vectors, 4/9/16 for
@@ -1284,8 +1271,7 @@ class Shader:
         array. Pass them as numbers, a sequence, a numpy array or a
         ``kiln.Color`` (0-255, sent as 0-1). A 2-D numpy array is a matrix in
         maths order (``m[row, col]``), so ``M * v`` in GLSL equals ``m @ v``;
-        flat values are in GLSL's column order. ``shader[name] = value``
-        does the same.
+        flat values are in GLSL's column order.
 
         Draws made before the call keep the old value; draws after it get
         the new one (each value change between draws costs one more draw call).
@@ -1296,24 +1282,23 @@ class Shader:
 
         Raises:
             RuntimeError: No material is loaded.
-            TypeError: A sampler2D (use ``set_uniform_texture``), or float
-                values for an integer uniform.
+            TypeError: A sampler2D given numbers, or float values for an
+                integer uniform.
             ValueError: The number of values doesn't fit the declared type, or
                 an integer is out of its type's 32-bit range.
         """
         program = self._program
         if program is None:
             raise RuntimeError(
-                "Shader.set_uniform(): no material loaded; call load_material() (or load()) first"
+                f"shader[{name!r}]: no material loaded; call load_material() (or load()) first"
             )
         if name in program.samplers:
             raise TypeError(
-                f"Shader.set_uniform(): {name} is a sampler2D; use set_uniform_texture(), "
-                f"or shader[{name!r}] = texture"
+                f"shader[{name!r}]: {name} is a sampler2D; set it to a Texture, Image or Fbo"
             )
         if name in program.builtins:
             raise ValueError(
-                f"Shader.set_uniform(): {name} is set by Kiln for every draw (see Shader's "
+                f"shader[{name!r}]: {name} is set by Kiln for every draw (see Shader's "
                 "built-in uniforms); give your own uniform another name"
             )
         declared = program.uniforms.get(name)
@@ -1321,36 +1306,30 @@ class Shader:
             if name not in self._warned:
                 self._warned.add(name)
                 warnings.warn(
-                    f"Shader.set_uniform(): the shader declares no uniform {name!r}; "
+                    f"shader[{name!r}]: the shader declares no uniform {name!r}; "
                     "ignored. (Warned once.)",
                     RuntimeWarning,
-                    stacklevel=2,
+                    stacklevel=3,  # the line with shader[name] = value
                 )
             return
         data = _pack(name, declared, values)
         if self._state.values.get(name) != data:
             self._writable_state().values[name] = data
 
-    def set_uniform_texture(
-        self, name: str, texture: "Texture | Image", unit: int | None = None
-    ) -> None:
-        """Binds a texture to a sampler2D uniform. Equivalent to ofShader::setUniformTexture.
+    def _set_uniform_texture(self, name: str, texture: "Texture | Image | Fbo") -> None:
+        """``shader[name] = texture``: binds a texture to a sampler2D uniform.
 
         ``texture(name, uv)`` in the material then samples it with uv 0-1
         across its pixels, top-left first (clamped at the edges), whatever
         Kiln stores around them; ``textureLod``, ``texelFetch`` (texel (0, 0)
         at the top-left, clamped) and ``textureSize`` see only its pixels too.
         Other lookups raise ShaderError at load. Accepts a Texture or anything with
-        ``get_texture()``, such as an Image (or an Fbo). Kiln gives each
-        sampler its own texture unit, so ``unit`` is optional; when given
-        (oF code), it only has to differ between samplers. Changing or
-        releasing the texture after drawing keeps earlier draws, as for any
-        texture. ``shader[name] = texture`` does the same.
+        ``texture``, such as an Image (or an Fbo). Changing or releasing the
+        texture after drawing keeps earlier draws, as for any texture.
 
         Args:
             name: The sampler2D's name in the material.
             texture: A Texture, Image or Fbo.
-            unit: oF's texture unit, 0-13; optional.
 
         Raises:
             RuntimeError: No material is loaded.
@@ -1364,12 +1343,11 @@ class Shader:
         program = self._program
         if program is None:
             raise RuntimeError(
-                "Shader.set_uniform_texture(): no material loaded; call load_material() (or "
-                "load()) first"
+                f"shader[{name!r}]: no material loaded; call load_material() (or load()) first"
             )
         if name not in program.samplers:
             raise TypeError(
-                f"Shader.set_uniform_texture(): the shader declares no sampler2D {name!r}"
+                f"shader[{name!r}]: the shader declares no sampler2D {name!r}"
                 + (f", {name} is a {program.uniforms[name][0]}" if name in program.uniforms else "")
             )
         tex = _as_texture(texture)
@@ -1378,33 +1356,25 @@ class Shader:
         target = None if r is _state.NOT_RUNNING else r.current_target
         if target is not None and tex._slot is not None and tex._slot is target._slot:
             raise ValueError(
-                f"Shader.set_uniform_texture(): {name!r} would sample the Fbo being drawn "
+                f"shader[{name!r}]: it would sample the Fbo being drawn "
                 "into (a feedback loop); draw into a second Fbo and swap them each step "
                 "(ping-pong)"
             )
-        if unit is not None:
-            unit = int(unit)
-            if not 0 <= unit < _MAX_TEXTURES:
-                raise ValueError(
-                    f"Shader.set_uniform_texture(): unit {unit} is not in 0-{_MAX_TEXTURES - 1}"
-                )
-            for other, other_unit in self._units.items():
-                if other_unit == unit and other != name:
-                    raise ValueError(
-                        f"Shader.set_uniform_texture(): unit {unit} is already {other}'s"
-                    )
-            self._units[name] = unit
         if self._state.textures.get(name) is not tex:
             self._writable_state().textures[name] = tex
 
     def __setitem__(self, name: str, value) -> None:
-        """``shader[name] = value``: ``set_uniform``, or ``set_uniform_texture`` for a texture."""
+        """``shader[name] = value``: sets a uniform, or binds a texture to a sampler2D.
+
+        See ``_set_uniform`` and ``_set_uniform_texture`` for the values each takes. A
+        tuple is the uniform's values (``shader["offset"] = (dx, dy)``).
+        """
         if _is_texture(value):
-            self.set_uniform_texture(name, value)
+            self._set_uniform_texture(name, value)
         elif isinstance(value, tuple):
-            self.set_uniform(name, *value)
+            self._set_uniform(name, *value)
         else:
-            self.set_uniform(name, value)
+            self._set_uniform(name, value)
 
     def __getitem__(self, name: str):
         """``shader[name]``: the value last set, as a float, int or tuple, or a texture.
@@ -1455,7 +1425,7 @@ def _check_window(texture, name: str) -> None:
 def _is_texture(value) -> bool:
     from kiln.graphics.texture import Texture
 
-    return isinstance(value, Texture) or hasattr(value, "get_texture")
+    return isinstance(value, Texture) or hasattr(type(value), "texture")
 
 
 def _as_texture(value):
@@ -1463,13 +1433,12 @@ def _as_texture(value):
 
     if isinstance(value, Texture):
         return value
-    get = getattr(value, "get_texture", None)
-    if get is None:
+    if not hasattr(type(value), "texture"):
         raise TypeError(
-            "Shader.set_uniform_texture() needs a Texture, or an Image or Fbo "
-            f"(anything with get_texture()), got {type(value).__name__}"
+            "shader[name] = texture needs a Texture, or an Image or Fbo "
+            f"(anything with a texture property), got {type(value).__name__}"
         )
-    return _as_texture(get())
+    return _as_texture(value.texture)
 
 
 def _pack(name: str, declared: tuple, values: tuple) -> bytes:
@@ -1488,32 +1457,30 @@ def _pack(name: str, declared: tuple, values: tuple) -> bytes:
         try:
             value = np.hstack([np.ravel(np.asarray(v)) for v in values])
         except (ValueError, TypeError) as error:
-            raise TypeError(f"Shader.set_uniform({name!r}): {error}") from None
+            raise TypeError(f"shader[{name!r}]: {error}") from None
     flat = value.ravel()
     if flat.dtype.kind not in "biuf":
-        raise TypeError(f"Shader.set_uniform({name!r}): needs numbers, got {flat.dtype} values")
+        raise TypeError(f"shader[{name!r}]: needs numbers, got {flat.dtype} values")
     count = flat.size
     if count == 0 or count % items or count // items > length:
         need = f"{items}" if length == 1 else f"a multiple of {items}, up to {items * length}"
         what = gltype if length == 1 else f"{gltype}[{length}]"
         raise ValueError(
-            f"Shader.set_uniform({name!r}): {name} is a {what}, "
-            f"so it needs {need} values, got {count}"
+            f"shader[{name!r}]: {name} is a {what}, so it needs {need} values, got {count}"
         )
     if fmt != "f":
         if flat.dtype.kind == "f":
             if not np.all(np.isfinite(flat)) or not np.all(flat == np.round(flat)):
                 raise TypeError(
-                    f"Shader.set_uniform({name!r}): {name} is a {gltype}; it needs whole numbers, "
+                    f"shader[{name!r}]: {name} is a {gltype}; it needs whole numbers, "
                     f"got {flat.tolist()}"
                 )
         if fmt == "I" and np.any(flat < 0):
-            raise ValueError(f"Shader.set_uniform({name!r}): {name} is a {gltype}; negative values")
+            raise ValueError(f"shader[{name!r}]: {name} is a {gltype}; negative values")
         low, high = (-(2**31), 2**31 - 1) if fmt == "i" else (0, 2**32 - 1)
         if np.any(flat < low) or np.any(flat > high):
             raise ValueError(
-                f"Shader.set_uniform({name!r}): {name} is a {gltype}, {low} to {high}; "
-                f"got {flat.tolist()}"
+                f"shader[{name!r}]: {name} is a {gltype}, {low} to {high}; got {flat.tolist()}"
             )
         return flat.astype("<i4" if fmt == "i" else "<u4").tobytes()
     return flat.astype("<f4").tobytes()

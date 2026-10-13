@@ -8,7 +8,7 @@ for the one a segment needs, keyed by
     (kind, blend, target, texture, shader)
 
 - ``kind``: the batch (``SDF``, ``MESH``, ``TEX``, ...), which picks the builder.
-- ``blend``: the ``BlendMode``.
+- ``blend``: the ``Blend``.
 - ``target``, ``texture``, ``shader``: the owner objects' ``_key`` (a serial
   number from ``next_owner_key``), or None for the window's render target, no
   texture and the built-in shader.
@@ -48,7 +48,7 @@ def next_owner_key() -> int:
     return next(_owner_keys)
 
 
-def _key(owner) -> int | None:
+def _key(owner) -> int | tuple | None:  # an owner's key: an int, or a Vbo draw's tuple
     return None if owner is None else owner._key
 
 
@@ -65,7 +65,7 @@ def _uses(key: tuple, k: int) -> bool:
 
 
 class PipelineCache:
-    """Gets or builds the zengl pipelines of the renderer. Kiln-specific, no oF equivalent.
+    """Gets or builds the zengl pipelines of the renderer.
 
     Each kind registers a builder, ``build(blend, target, texture, shader,
     template) -> Pipeline``. Called with ``template=None`` (and blend, target

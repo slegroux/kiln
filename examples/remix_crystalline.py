@@ -35,7 +35,7 @@ from _common import run_example
 from _kiln_touch import caption, glaze, heat
 
 import kiln
-from kiln import BlendMode
+from kiln import Blend
 
 W, H = 1280, 800
 SS = 2  # the crystal canvases have twice the window's resolution
@@ -111,8 +111,8 @@ vec4 shade(Material m) {
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Crystalline")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Crystalline"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1887)  # a seed that spreads the first crystals well
         self.paused = False
         self.caption = True
@@ -304,29 +304,27 @@ class Remix(kiln.App):
         rgb = self.colours(i)
         with self.halos:
             kiln.scale(SS)
-            kiln.enable_alpha_blending()
-            kiln.draw_circles(self.pos[i], self.rad[i] * 6.5, (*HALO, 9))
+            kiln.blend(Blend.ALPHA)
+            kiln.circles(self.pos[i], self.rad[i] * 6.5, (*HALO, 9))
         n = len(i)
         with self.bodies:  # the crystal's body, deep, under its needles
             kiln.scale(SS)
-            kiln.enable_alpha_blending()
-            kiln.draw_circles(
+            kiln.blend(Blend.ALPHA)
+            kiln.circles(
                 self.pos[i], self.rad[i] * 1.7, np.column_stack([rgb * 0.62, np.full(n, 255)])
             )
         with self.crystals:
             kiln.scale(SS)
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             # Needles: each disc joined to the one it grew from, pale, so the fans show.
             p = self.parent[i]
             pale = np.minimum(rgb * 1.1 + 24, 255)
-            kiln.set_line_width(1.3)
-            kiln.draw_lines(self.pos[p], self.pos[i], np.column_stack([pale, np.full(n, 230)]))
-            kiln.draw_circles(
-                self.pos[i], self.rad[i] * 0.5, np.column_stack([rgb, np.full(n, 255)])
-            )
+            kiln.stroke(width=1.3)
+            kiln.lines(self.pos[p], self.pos[i], np.column_stack([pale, np.full(n, 230)]))
+            kiln.circles(self.pos[i], self.rad[i] * 0.5, np.column_stack([rgb, np.full(n, 255)]))
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         if self.clock < GROW_SECONDS:
@@ -338,17 +336,17 @@ class Remix(kiln.App):
 
     def draw(self):
         self.flush()
-        kiln.set_color(255)
+        kiln.fill(255)
         with self.ground:
-            kiln.draw_rectangle(0, 0, W, H)
+            kiln.rect(0, 0, W, H)
         melt = np.clip((self.clock - GROW_SECONDS - REST_SECONDS) / MELT_SECONDS, 0, 1)
-        kiln.set_color(255, 255 * (1 - melt))
+        kiln.tint(255, 255 * (1 - melt))
         self.halos.draw(0, 0, W, H)
-        kiln.set_color(255, 255 * (1 - min(1.0, melt * 1.8)))  # the bodies melt first...
+        kiln.tint(255, 255 * (1 - min(1.0, melt * 1.8)))  # the bodies melt first...
         self.bodies.draw(0, 0, W, H)
-        kiln.set_color(255, 255 * (1 - melt))
+        kiln.tint(255, 255 * (1 - melt))
         self.crystals.draw(0, 0, W, H)
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         if melt > 0:  # ...and the needles glow red-hot as they go back into the glass
             glow = math.sin(melt * math.pi)
             self.melt["tint"] = tuple(heat(0.3 + 0.32 * glow)[0] / 255 * glow * 1.3)
@@ -360,9 +358,9 @@ class Remix(kiln.App):
         if len(hot):
             t = 1 - age[hot] / HOT_SECONDS
             rgb = HEAT_LUT[(t * 255).astype(np.int32)]
-            kiln.draw_circles(self.pos[hot], self.rad[hot] * 2.6, np.column_stack([rgb, 26 * t]))
-            kiln.draw_circles(self.pos[hot], self.rad[hot], np.column_stack([rgb, 170 * t**1.5]))
-        kiln.enable_alpha_blending()
+            kiln.circles(self.pos[hot], self.rad[hot] * 2.6, np.column_stack([rgb, 26 * t]))
+            kiln.circles(self.pos[hot], self.rad[hot], np.column_stack([rgb, 170 * t**1.5]))
+        kiln.blend(Blend.ALPHA)
         if self.caption:
             caption(
                 "Crystalline",

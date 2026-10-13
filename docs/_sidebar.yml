@@ -10,8 +10,8 @@ website:
       text: Text
     - href: reference/transforms.qmd
       text: Transforms
-    - href: reference/style-stack.qmd
-      text: Style stack
+    - href: reference/style-scopes.qmd
+      text: Style scopes
     - href: reference/events.qmd
       text: Events
     - href: reference/style-types.qmd

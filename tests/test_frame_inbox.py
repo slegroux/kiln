@@ -1,4 +1,4 @@
-"""kiln.call_soon (the main-thread inbox) and kiln.fixed_steps (the fixed simulation step)."""
+"""kiln.call_soon (the main-thread inbox) and kiln.clock.fixed_steps (the fixed simulation step)."""
 
 import threading
 import time
@@ -9,8 +9,8 @@ import pytest
 
 import kiln
 from kiln import _state, utils
+from kiln._window import GlfwWindow
 from kiln.testing import MouseMove, render_frames
-from kiln.window import GlfwWindow
 
 
 def pin_clock(monkeypatch, at):
@@ -41,9 +41,9 @@ class Recorder(kiln.App):
         self.script = script or {}
 
     def update(self):
-        self.log.append(("update", kiln.get_frame_num()))
-        if kiln.get_frame_num() in self.script:
-            self.script[kiln.get_frame_num()]()
+        self.log.append(("update", kiln.clock.frame))
+        if kiln.clock.frame in self.script:
+            self.script[kiln.clock.frame]()
 
     def draw(self):
         kiln.background(0)
@@ -157,7 +157,7 @@ def test_an_empty_inbox_changes_nothing():
 
 
 class StepRecorder(kiln.App):
-    """Calls ``kiln.fixed_steps`` once per update and records what it gave."""
+    """Calls ``kiln.clock.fixed_steps`` once per update and records what it gave."""
 
     def __init__(self, rate=60, max_steps=4, twice=False, from_frame=0):
         self.rate, self.max_steps, self.twice, self.from_frame = rate, max_steps, twice, from_frame
@@ -165,12 +165,12 @@ class StepRecorder(kiln.App):
         self.second = []
 
     def update(self):
-        if kiln.get_frame_num() < self.from_frame:
+        if kiln.clock.frame < self.from_frame:
             return
-        steps = kiln.fixed_steps(self.rate, self.max_steps)
+        steps = kiln.clock.fixed_steps(self.rate, self.max_steps)
         self.frames.append((steps.count, steps.dropped, list(steps)))
         if self.twice:
-            again = kiln.fixed_steps(self.rate, self.max_steps)
+            again = kiln.clock.fixed_steps(self.rate, self.max_steps)
             self.second.append((again.count, again.dropped, list(again)))
 
     def draw(self):
@@ -243,7 +243,7 @@ def test_fixed_steps_keeps_one_accumulator_per_rate(monkeypatch):
     class Rates(kiln.App):
         def update(self):
             for rate in (10, 60):
-                totals[rate] = totals.get(rate, 0) + kiln.fixed_steps(rate).count
+                totals[rate] = totals.get(rate, 0) + kiln.clock.fixed_steps(rate).count
 
         def draw(self):
             kiln.background(0)
@@ -267,11 +267,11 @@ def test_fixed_steps_starts_when_first_called_and_resets_with_each_run(monkeypat
 
 def test_fixed_steps_rejects_a_bad_rate_or_cap():
     with pytest.raises(ValueError, match="rate"):
-        kiln.fixed_steps(0)
+        kiln.clock.fixed_steps(0)
     with pytest.raises(ValueError, match="rate"):
-        kiln.fixed_steps(-1)
+        kiln.clock.fixed_steps(-1)
     with pytest.raises(ValueError, match="max_steps"):
-        kiln.fixed_steps(60, max_steps=0)
+        kiln.clock.fixed_steps(60, max_steps=0)
 
 
 @pytest.mark.gpu
@@ -289,7 +289,7 @@ def test_fixed_steps_survives_the_clock_being_reset(monkeypatch, via_call_soon):
 
     class Resetting(StepRecorder):
         def update(self):
-            if kiln.get_frame_num() == 30:
+            if kiln.clock.frame == 30:
                 if via_call_soon:
                     kiln.call_soon(reset)  # runs at the top of frame 31
                 else:
@@ -369,7 +369,7 @@ def test_fixed_steps_called_in_setup_does_not_stand_in_for_frame_zero(monkeypatc
 
     class SlowSetup(StepRecorder):
         def setup(self):
-            kiln.fixed_steps(60)
+            kiln.clock.fixed_steps(60)
             base[0] = 0.5  # setup took half a second
 
     app = SlowSetup(rate=60)

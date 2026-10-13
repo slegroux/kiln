@@ -22,7 +22,7 @@ import math
 import numpy as np
 from numpy.typing import ArrayLike
 
-from kiln.agents._modes import Mode
+from kiln._modes import Mode
 from kiln.agents.genome import Crossover, check_mutation, cross, mutate
 
 

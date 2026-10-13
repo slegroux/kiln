@@ -32,15 +32,15 @@ PANELS = {
         "`RectMode.CORNER` and `CENTER`",
         [("Shapes", "shapes")],
     ),
-    "p_color": Panel("every `set_color` form, HSB, hex, named colours", [("Color", "color")]),
+    "p_color": Panel("`fill`, `stroke` and `tint`, HSB, hex, named colours", [("Color", "color")]),
     "p_blend": Panel(
-        "the six `BlendMode`s over a two-tone ground", [("Blending and trails", "blending")]
+        "the six `Blend` modes over a two-tone ground", [("Blending and trails", "blending")]
     ),
     "p_transforms": Panel(
-        "`push_matrix`, rotate, scale, shear, a fractal tree", [("Transforms", "transforms")]
+        "`with transform()`, rotate, scale, shear, a fractal tree", [("Transforms", "transforms")]
     ),
     "p_style": Panel(
-        "`push_style` and `set_style` (click it)", [("Transforms", "transforms")], "click"
+        "`with style()` and `style()` (click it)", [("Transforms", "transforms")], "click"
     ),
     "p_winding": Panel(
         "polygon winding rules, holes, union, open and closed paths",
@@ -50,7 +50,7 @@ PANELS = {
         "Catmull-Rom curves and beziers, curve resolution", [("Custom shapes", "custom-shapes")]
     ),
     "p_bulk": Panel(
-        "`draw_circles` and friends: hundreds of shapes in four calls",
+        "`circles` and friends: hundreds of shapes in four calls",
         [("Performance", "performance")],
     ),
     "p_noise": Panel(
@@ -66,7 +66,7 @@ PANELS = {
         [("Interaction", "interaction")],
     ),
     "p_images": Panel(
-        "`Image`, `draw_subsection`, texture filters and wrap modes",
+        "`Image`, `draw(source=)`, texture filters and wrap modes",
         [("Images", "images"), ("Pixels and screen", "pixels")],
     ),
     "p_fbo": Panel("a float Fbo with feedback trails", [("Offscreen drawing", "offscreen")]),
@@ -75,7 +75,7 @@ PANELS = {
     ),
     "p_mesh": Panel("`PrimitiveMode`s, static and streamed `Vbo`s", [("Meshes", "meshes")]),
     "p_text": Panel(
-        "`TrueTypeFont`: the three Inter weights, an ink box, baseline and metrics, "
+        "`Font`: the three Inter weights, an ink box, baseline and metrics, "
         "a wrapped paragraph, text on a wave",
         [("Text", "text")],
     ),
@@ -86,7 +86,7 @@ PANELS = {
     ),
     "p_instancing": Panel(
         "2,048 arrows in one instanced draw, each with its own colour and orbit "
-        "(`Vbo.set_attribute`, `draw_instanced`); hover to turn them to the mouse",
+        "(`Vbo.upload_attribute`, `draw(instances=)`); hover to turn them to the mouse",
         [("Instancing", "instancing")],
     ),
     "p_gpgpu": Panel(
@@ -107,7 +107,8 @@ PANELS = {
     "p_sound": Panel(
         "silent until clicked: a `Synth` note (x sets the pitch), a `Pluck`, and a bar of "
         "`Kick`, `Snare` and `HiHat` in a `Sequencer` with its playhead and a `Reverb` on "
-        "the master, with `get_spectrum` and `get_level` drawn live; needs `kiln-gl[sound]`",
+        "the master, with `master.spectrum()` and `master.level()` drawn live; "
+        "needs `kiln-gl[sound]`",
         [
             ("Sound", "sound"),
             ("Plucks and sound effects", "sfx"),

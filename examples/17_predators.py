@@ -19,7 +19,7 @@ writes it (``pop.write``), and a predator with no prey in sight goes to it. The 
 writes ``goal``; it reads how old it is (``pop.intent_age``), and a goal that is no longer
 fresh is dropped for prowling. (The age runs on Kiln's clock, so a goal keeps ageing while
 the sketch is paused.) The steps run at a fixed 60 a second through
-``kiln.fixed_steps``, so the chase is the same at any frame rate.
+``kiln.clock.fixed_steps``, so the chase is the same at any frame rate.
 
 Mouse   click to call the embers there (they still chase what they see)
 Keys    space pause   t the tree   h caption   esc quit
@@ -32,7 +32,7 @@ from _common import run_example
 from _kiln_touch import ASH, CLAY, EMBER, caption, glaze, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, TextureFormat, agents
+from kiln import Blend, TextureFormat, agents
 
 W, H = 1280, 800
 PREY, PREDATOR = 0, 1  # indices into the population's kinds
@@ -143,9 +143,9 @@ BRAIN = agents.Selector(
 
 class Predators(kiln.App):
     def setup(self):
-        kiln.set_window_title("Shoal")
-        kiln.set_frame_rate(60)
-        kiln.set_background_color(*CLAY)
+        kiln.window.title = "Shoal"
+        kiln.clock.target_fps = 60
+        kiln.window.background = CLAY
         self.trails = kiln.Fbo(W, H, TextureFormat.RGBA16F)  # floats fade out cleanly
         self.trails.clear()
         self.rng = np.random.default_rng(2026)
@@ -253,7 +253,7 @@ class Predators(kiln.App):
             )
 
     def update(self):
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             if not self.paused:
                 self.step(dt)
 
@@ -268,43 +268,43 @@ class Predators(kiln.App):
         fish = glaze("turquoise", t)
         glow = np.where(ember & (pop.full > 0), 0.3, 0.9)  # a full ember burns lower
         with self.trails:
-            kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, FADE)
-            kiln.draw_rectangle(0, 0, W, H)
-            kiln.enable_blend_mode(BlendMode.ADD)
-            kiln.set_line_width(1.4)
-            kiln.draw_lines(
+            kiln.blend(Blend.ALPHA)
+            kiln.fill(0, 0, 0, FADE)
+            kiln.rect(0, 0, W, H)
+            kiln.blend(Blend.ADD)
+            kiln.stroke(width=1.4)
+            kiln.lines(
                 pop.pos[prey] - pop.vel[prey] * 0.07, pop.pos[prey], with_alpha(fish[prey], 95)
             )
-            kiln.set_line_width(3.0)
-            kiln.draw_lines(
+            kiln.stroke(width=3.0)
+            kiln.lines(
                 pop.pos[ember] - pop.vel[ember] * 0.22,
                 pop.pos[ember],
                 with_alpha(heat(0.3 * glow[ember]), 150),
             )
-        kiln.push_style()
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(255)
-        self.trails.draw(0, 0, W, H)
-        # A line from each hunting ember to the minnow it is after.
-        hunting = np.flatnonzero(mode == HUNT)
-        if hunting.size:
-            kiln.set_line_width(1)
-            kiln.draw_lines(pop.pos[hunting], pop.target[hunting], with_alpha(heat(0.45), 60))
-        # Minnows: a faint halo, then the glint, bigger while newborn.
-        newborn = np.exp(-pop.age[prey] * 2.5)
-        kiln.draw_circles(pop.pos[prey], 4.5, with_alpha(fish[prey], 9))
-        kiln.enable_alpha_blending()
-        kiln.draw_circles(pop.pos[prey], 1.3 + 2.2 * newborn, with_alpha(fish[prey], 255))
-        # Embers: a corona of three halos around a bright core.
-        kiln.enable_blend_mode(BlendMode.ADD)
-        for radius, alpha in ((30, 12), (17, 26), (8, 70)):
-            kiln.draw_circles(pop.pos[ember], radius, with_alpha(heat(0.5 * glow[ember]), alpha))
-        kiln.enable_alpha_blending()
-        kiln.draw_circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
-        self.draw_bursts()
-        self.draw_goal()
-        kiln.pop_style()
+        with kiln.style():
+            kiln.blend(Blend.ADD)
+            kiln.fill(255)
+            kiln.tint(255)
+            self.trails.draw(0, 0, W, H)
+            # A line from each hunting ember to the minnow it is after.
+            hunting = np.flatnonzero(mode == HUNT)
+            if hunting.size:
+                kiln.stroke(width=1)
+                kiln.lines(pop.pos[hunting], pop.target[hunting], with_alpha(heat(0.45), 60))
+            # Minnows: a faint halo, then the glint, bigger while newborn.
+            newborn = np.exp(-pop.age[prey] * 2.5)
+            kiln.circles(pop.pos[prey], 4.5, with_alpha(fish[prey], 9))
+            kiln.blend(Blend.ALPHA)
+            kiln.circles(pop.pos[prey], 1.3 + 2.2 * newborn, with_alpha(fish[prey], 255))
+            # Embers: a corona of three halos around a bright core.
+            kiln.blend(Blend.ADD)
+            for radius, alpha in ((30, 12), (17, 26), (8, 70)):
+                kiln.circles(pop.pos[ember], radius, with_alpha(heat(0.5 * glow[ember]), alpha))
+            kiln.blend(Blend.ALPHA)
+            kiln.circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
+            self.draw_bursts()
+            self.draw_goal()
         if self.show_tree:
             self.tree.draw(24, 24)
         if self.caption:
@@ -317,14 +317,14 @@ class Predators(kiln.App):
     def draw_bursts(self):
         """A ring of heat opens where a minnow was eaten, and fades."""
         self.bursts = [b for b in self.bursts if self.time - b[2] < 0.7]
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.no_fill()
-        kiln.set_line_width(1.5)
+        kiln.blend(Blend.ADD)
+        kiln.fill(None)
+        kiln.stroke(width=1.5)
         for x, y, born in self.bursts:
             age = (self.time - born) / 0.7
-            kiln.set_color(*heat(0.9 - 0.5 * age)[0], 200 * (1 - age))
-            kiln.draw_circle(x, y, 4 + 30 * age)
-        kiln.fill()
+            kiln.stroke(*heat(0.9 - 0.5 * age)[0], 200 * (1 - age))
+            kiln.circle(x, y, 4 + 30 * age)
+        kiln.stroke(None)
 
     def draw_goal(self):
         """A ring where the hunters were called, closing in and fading as the goal goes stale."""
@@ -335,14 +335,14 @@ class Predators(kiln.App):
             return
         i = fresh[np.argmin(age[fresh])]
         life = 1 - age[i] / GOAL_TTL
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.no_fill()
-        kiln.set_line_width(1.5)
-        kiln.set_color(*ASH, 150 * life)
-        kiln.draw_circle(*pop.goal[i], 10 + 26 * life)
-        kiln.set_color(*EMBER, 255 * life)
-        kiln.draw_circle(*pop.goal[i], 3)
-        kiln.fill()
+        kiln.blend(Blend.ADD)
+        kiln.fill(None)
+        kiln.stroke(width=1.5)
+        kiln.stroke(*ASH, 150 * life)
+        kiln.circle(*pop.goal[i], 10 + 26 * life)
+        kiln.stroke(*EMBER, 255 * life)
+        kiln.circle(*pop.goal[i], 3)
+        kiln.stroke(None)
 
     def mouse_pressed(self, x, y, button):
         """A click is the outside world's intent: call every ember to this spot."""

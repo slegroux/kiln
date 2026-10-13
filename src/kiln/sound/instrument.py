@@ -4,6 +4,7 @@ import itertools
 import math
 import sys
 import time
+from typing import Any
 
 from kiln.sound import _shared, effects
 from kiln.sound._bind import Bindable
@@ -105,12 +106,12 @@ class _Control:
     def __set_name__(self, owner, name: str) -> None:
         self.name = name
 
-    def __get__(self, instrument, owner=None):
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
         if instrument is None:
             return self
         return float(_shared.block[_shared.param(instrument._slot, self.index)])
 
-    def __set__(self, instrument, value: float) -> None:
+    def __set__(self, instrument, value: float | str) -> None:
         instrument.control_change(self.name, value)
 
     def number(self, value) -> float:
@@ -132,7 +133,7 @@ class _Choice(_Control):
         super().__init__(index, float(choices.index(default)), 0.0, len(choices) - 1.0, doc)
         self.choices = choices
 
-    def __get__(self, instrument, owner=None):
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
         if instrument is None:
             return self
         return self.choices[int(super().__get__(instrument, owner))]
@@ -199,6 +200,9 @@ class Instrument(Bindable):
     """
 
     _KIND: int | None = None
+    # The instrument's row in the shared block: unset until __init__ allocates it, None
+    # once __del__ frees it; every read is in between.
+    _slot: int
 
     volume = _Control(P_VOLUME, 0.5, 0.0, 1.0, "Output level, 0 to 1.")
     pan = _Control(P_PAN, 0.0, -1.0, 1.0, "Stereo position, -1 (left) to 1 (right).")
@@ -206,7 +210,7 @@ class Instrument(Bindable):
     def __init__(self, polyphony: int = _shared.DEFAULT_POLYPHONY) -> None:
         if self._KIND is None:
             raise TypeError("Instrument is a base class; create a Synth (or another subclass)")
-        self._slot = None
+        self._slot = None  # pyright: ignore[reportAttributeAccessIssue]  (see _slot)
         self._fx: list = []
         polyphony = _check_polyphony(polyphony)
         _preload_output()
@@ -341,7 +345,7 @@ class Instrument(Bindable):
             time.sleep(0.001)
         _shared.publish()
 
-    def control_change(self, name: str, value: float) -> None:
+    def control_change(self, name: str, value: float | str) -> None:
         """Sets a named control; the sound glides to it over about 5 ms.
 
         Controls are named, not numbered. ``synth.control_change("cutoff", 800)`` is
@@ -377,7 +381,9 @@ class Instrument(Bindable):
         return "choice" if isinstance(self._control(name), _Choice) else "number"
 
     def _bound_options(self, name: str) -> tuple:
-        return self._control(name).choices
+        control = self._control(name)
+        assert isinstance(control, _Choice)  # asked only of a choice control (_bound_form)
+        return control.choices
 
     def _bound_write(self, name: str, value) -> None:
         self.control_change(name, value)
@@ -391,7 +397,7 @@ class Instrument(Bindable):
     def __del__(self) -> None:
         slot = getattr(self, "_slot", None)
         if slot is not None and _shared is not None:  # None at interpreter exit
-            self._slot = None
+            self._slot = None  # pyright: ignore[reportAttributeAccessIssue]  (see _slot)
             self._unbind_all()
             effects._clear_chain(slot)
             for effect in self._fx:
@@ -633,7 +639,7 @@ class _Queued(_Control):
     notes queued after it, so every hit sounds with the values set before it.
     """
 
-    def __get__(self, instrument, owner=None):
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
         if instrument is None:
             return self
         return instrument._values[self.index]
@@ -642,7 +648,7 @@ class _Queued(_Control):
 class _QueuedChoice(_Choice):
     """A ``_Queued`` control that picks one of a few named options."""
 
-    def __get__(self, instrument, owner=None):
+    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
         if instrument is None:
             return self
         return self.choices[int(instrument._values[self.index])]

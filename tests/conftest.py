@@ -5,15 +5,22 @@ import importlib.util
 import os
 import sys
 import warnings
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+
+# Every call into Kiln is checked against its annotations (beartype.claw, which
+# kiln/__init__.py turns on), so an annotation that lies fails a test. Set before
+# anything imports kiln. KILN_TYPECHECK=0 runs the tests unchecked.
+os.environ.setdefault("KILN_TYPECHECK", "1")
+TYPECHECKED = os.environ["KILN_TYPECHECK"].strip().lower() in ("1", "true", "yes", "on")
 
 # Test windows (hidden or visible) never take focus from the terminal or editor.
 os.environ.setdefault("KILN_BACKGROUND", "1")
 
 # Instruments never open the audio device in tests: they render offline
-# (kiln.sound.offline.render). Device tests open it explicitly with SoundStream.setup.
+# (kiln.sound.offline.render). Device tests open it explicitly with SoundStream.open.
 os.environ.setdefault("KILN_AUDIO", "offline")
 
 
@@ -71,6 +78,34 @@ PINNED_FPS = 60.0
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 
+try:
+    from beartype.roar import BeartypeCallHintParamViolation
+
+    _TYPE_VIOLATION: tuple = (BeartypeCallHintParamViolation,)
+except ImportError:  # KILN_TYPECHECK=0 runs without beartype installed
+    _TYPE_VIOLATION = ()
+
+
+@contextmanager
+def raises_bad_type(error, match=None, param=None):
+    """``pytest.raises`` for a call whose argument may be of the wrong type.
+
+    Kiln's own check raises ``error`` (matching ``match``); with KILN_TYPECHECK=1, beartype
+    rejects an argument of the wrong type first, with its own violation, which passes too,
+    but only for the parameter ``param`` when it is given (so a violation from another
+    argument, or from a call inside the block, still fails). The unchecked run
+    (KILN_TYPECHECK=0, in CI) keeps Kiln's own messages tested.
+    """
+    errors = error if isinstance(error, tuple) else (error,)
+    with pytest.raises((*errors, *_TYPE_VIOLATION)) as info:
+        yield info
+    if isinstance(info.value, _TYPE_VIOLATION):
+        if param is not None:
+            assert f"parameter {param}=" in str(info.value), str(info.value)
+    elif match is not None:
+        info.match(match)
+
+
 def load_example(filename: str):
     """Imports an example file without running it; its helpers (``_common``) sit next to it."""
     if str(EXAMPLES) not in sys.path:
@@ -100,7 +135,7 @@ def pinned_clock():
     """Runs Kiln's frame clock off the frame number, through ``kiln.testing.pinned_clock``.
 
     Frame n starts at ``n / 60`` s and every frame lasts exactly 1/60 s, whatever
-    the machine's load: ``last_frame_time``, ``frame_start``, ``get_elapsed_time``
+    the machine's load: ``last_frame_time``, ``frame_start``, ``clock.time``
     and ``kiln_time`` are all frame-exact, and frames are not paced. Use it for any
     test that depends on time (fades, double-clicks). Yields the frame rate.
     """

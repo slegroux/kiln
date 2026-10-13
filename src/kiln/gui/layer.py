@@ -61,6 +61,8 @@ frame with every popup closed; an open popup, which is transient, may add up to
 ``theme.POPUP_SEGMENTS`` more.
 """
 
+from typing import Any
+
 import glfw
 
 from kiln import _state
@@ -107,7 +109,7 @@ class GuiLayer:
         self._outside = False  # the pointer left the window: no hover, no tooltip
         self._moved = False  # a move came this run: the pointer's place is known
         self._cursor: str | None = None  # the cursor kind this layer last set (None: not ours)
-        self._cursors: dict[str, object] = {}  # GLFW standard cursors, made when first used
+        self._cursors: dict[str, Any] = {}  # GLFW standard cursors, made when first used
         self._tip_widget = None  # the widget under the pointer, and since when (frame clock)
         self._tip_since = 0.0
         self.tip_shown: str | None = None  # the tooltip drawn last frame
@@ -207,7 +209,8 @@ class GuiLayer:
         self.close_popup()
         self.focus = None
         if self._captured is not None:
-            self._captured._cancel()
+            # A Gui: close_popup (above) has already let go of a captured Popup.
+            self._captured._cancel()  # pyright: ignore[reportAttributeAccessIssue]
         self._captured = self._button = None
         self._orphan = self._outside = self._moved = False
         self._keys_taken.clear()
@@ -233,7 +236,8 @@ class GuiLayer:
         if handle is None:
             return
         if kind is None:
-            glfw.set_cursor(handle, None)
+            # A NULL cursor is GLFW's arrow; the stub takes only a cursor pointer.
+            glfw.set_cursor(handle, None)  # pyright: ignore[reportArgumentType]
             return
         cursor = self._cursors.get(kind)
         if cursor is None:
@@ -287,7 +291,9 @@ class GuiLayer:
             return True
         gui = self._panel_at(x, y)
         focus = self._focus
-        if focus is not None and (gui is not focus.gui or gui._row_at(x, y) is not focus):
+        if focus is not None and (
+            gui is None or gui is not focus.gui or gui._row_at(x, y) is not focus
+        ):
             self.focus = None
         if gui is None:
             return False
@@ -333,6 +339,7 @@ class GuiLayer:
             self._orphan = False
         try:
             if ends:
+                assert target is not None  # ends only when a target is captured
                 if isinstance(target, Popup):
                     target.release(x, y)
                 else:
@@ -387,13 +394,13 @@ class GuiLayer:
         if popup is not None:
             if popup.key(event):
                 return True
-            if event.key == Key.ESC:
+            if event.key == Key.ESCAPE:
                 self.close_popup()
                 return True
             return event.key != Key.TAB
         focus = self._focus
         if focus is None:
-            if event.key != Key.ESC:
+            if event.key != Key.ESCAPE:
                 return False
             pickers = [
                 row
@@ -428,7 +435,8 @@ class GuiLayer:
         """Draws the visible panels over the frame (the renderer's overlay, after ``end_frame``)."""
         panels = self.panels
         popup = self._popup
-        if popup is None and not any(gui.visible for gui in panels):
+        fonts = self.fonts  # loaded with the first panel, so None only while there is none
+        if fonts is None or (popup is None and not any(gui.visible for gui in panels)):
             self._tip_widget = self.tip_shown = self.tip_rect = None
             return
         window = self.window
@@ -448,10 +456,10 @@ class GuiLayer:
         renderer.begin_overlay()
         try:
             for gui in panels:
-                gui._draw(self.fonts, gui is hot)
+                gui._draw(fonts, gui is hot)
             if popup is not None:
-                popup.draw_shapes(self.fonts)
-                popup.draw_text(self.fonts)
+                popup.draw_shapes(fonts)
+                popup.draw_text(fonts)
             self._draw_tip(hot)
         finally:
             renderer.end_overlay()
@@ -471,9 +479,11 @@ class GuiLayer:
             return
         text = widget.tip
         self.tip_shown = text
-        value_font = self.fonts.value
+        fonts = self.fonts
+        assert fonts is not None  # the panels drew first, so the fonts exist
+        value_font = fonts.value
         if text != self._tip_text:
-            self._tip_text, self._tip_width = text, value_font.string_width(text)
+            self._tip_text, self._tip_width = text, value_font.text_width(text)
         width = self._tip_width + 2 * theme.TIP_PAD
         height = theme.TIP_HEIGHT
         screen_w, screen_h = window.renderer.size
@@ -486,4 +496,4 @@ class GuiLayer:
         self.tip_rect = (x, y, width, height)
         rounded(x, y + 2, width, height, theme.TIP_RADIUS, theme.TIP_SHADOW)
         rounded(x, y, width, height, theme.TIP_RADIUS, theme.TIP_FILL)
-        self.fonts.draw(value_font, text, x + theme.TIP_PAD, y + height / 2, theme.TIP_INK)
+        fonts.draw(value_font, text, x + theme.TIP_PAD, y + height / 2, theme.TIP_INK)

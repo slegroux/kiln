@@ -27,7 +27,7 @@ class Sketch(kiln.App):
 
     def draw(self):       # every frame
         kiln.background(20)
-        kiln.draw_circle(self.x % 400, 150, 30)
+        kiln.circle(self.x % 400, 150, 30)
 
     def exit(self):       # once, when the window closes
         print("bye")
@@ -49,7 +49,7 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.draw_circle(200, 150, 60)
+    kiln.circle(200, 150, 60)
 
 show(draw)
 ```
@@ -72,10 +72,10 @@ class Orbit(kiln.App):
     def draw(self):
         import math
         kiln.background(20)
-        kiln.set_color(255, 107, 82)
+        kiln.fill(255, 107, 82)
         for i in range(6):
             a = self.t + i * math.tau / 6
-            kiln.draw_circle(200 + 90 * math.cos(a), 150 + 90 * math.sin(a), 18)
+            kiln.circle(200 + 90 * math.cos(a), 150 + 90 * math.sin(a), 18)
 
 show_video(Orbit(), frames=60, fps=30)
 ```
@@ -83,7 +83,7 @@ show_video(Orbit(), frames=60, fps=30)
 ## Coordinates
 
 The origin is the **top-left** corner, x grows to the right and **y grows
-downward**, as in openFrameworks. Units are logical points, so a sketch looks
+downward**, as on most screens. Units are logical points, so a sketch looks
 the same on a Retina screen.
 
 ```{python}
@@ -91,11 +91,11 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(255)
-    kiln.draw_circle(0, 0, 40)       # top-left corner
-    kiln.draw_circle(400, 300, 40)   # bottom-right corner
-    kiln.set_color(255, 107, 82)
-    kiln.draw_circle(100, 220, 20)   # lower on screen means larger y
+    kiln.fill(255)
+    kiln.circle(0, 0, 40)       # top-left corner
+    kiln.circle(400, 300, 40)   # bottom-right corner
+    kiln.fill(255, 107, 82)
+    kiln.circle(100, 220, 20)   # lower on screen means larger y
 
 show(draw)
 ```
@@ -110,34 +110,35 @@ import kiln
 
 def draw():
     kiln.background(30, 60, 120)
-    kiln.set_color(255, 220, 120)
-    kiln.draw_circle(200, 150, 50)
+    kiln.fill(255, 220, 120)
+    kiln.circle(200, 150, 50)
 
 show(draw)
 ```
 
 ## Colour
 
-`set_color` sets the colour of everything drawn after it. It takes a gray, a gray
-with alpha, red-green-blue, red-green-blue-alpha, or a tuple.
+`fill` sets the colour shapes are filled with, for everything drawn after it. It takes a
+gray, a gray with alpha, red-green-blue, red-green-blue-alpha, a tuple, a `"#rrggbb"` hex
+string or a colour name.
 
 ```{python}
 import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(255)                      # gray
-    kiln.draw_circle(60, 80, 36)
-    kiln.set_color(255, 128)                 # gray + alpha
-    kiln.draw_circle(150, 80, 36)
-    kiln.set_color(230, 70, 50)              # r, g, b
-    kiln.draw_circle(240, 80, 36)
-    kiln.set_color(70, 160, 230, 120)        # r, g, b, alpha
-    kiln.draw_circle(330, 80, 36)
-    kiln.set_color((120, 220, 140))          # a tuple
-    kiln.draw_circle(60, 200, 36)
-    kiln.set_color((120, 220, 140), 90)      # a tuple plus alpha
-    kiln.draw_circle(150, 200, 36)
+    kiln.fill(255)                      # gray
+    kiln.circle(60, 80, 36)
+    kiln.fill(255, 128)                 # gray + alpha
+    kiln.circle(150, 80, 36)
+    kiln.fill(230, 70, 50)              # r, g, b
+    kiln.circle(240, 80, 36)
+    kiln.fill(70, 160, 230, 120)        # r, g, b, alpha
+    kiln.circle(330, 80, 36)
+    kiln.fill((120, 220, 140))          # a tuple
+    kiln.circle(60, 200, 36)
+    kiln.fill((120, 220, 140), 90)      # a tuple plus alpha
+    kiln.circle(150, 200, 36)
 
 show(draw)
 ```
@@ -150,37 +151,36 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(255, 60, 60, 150)
-    kiln.draw_circle(160, 130, 70)
-    kiln.set_color(60, 255, 60, 150)
-    kiln.draw_circle(240, 130, 70)
-    kiln.set_color(60, 60, 255, 150)
-    kiln.draw_circle(200, 190, 70)
+    kiln.fill(255, 60, 60, 150)
+    kiln.circle(160, 130, 70)
+    kiln.fill(60, 255, 60, 150)
+    kiln.circle(240, 130, 70)
+    kiln.fill(60, 60, 255, 150)
+    kiln.circle(200, 190, 70)
 
 show(draw)
 ```
 
 ## Fill and outline
 
-Shapes are filled by default. `no_fill` switches to outlines and `fill` switches
-back. `set_line_width` sets how thick the outline is, in points.
+A shape has a fill and a stroke (its outline), each with its own colour, and `None` turns
+either off. Shapes are filled and not stroked by default. `stroke(color, width=)` sets the
+outline's colour and how thick it is, in points.
 
 ```{python}
 import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(255)
+    kiln.fill(255)
+    kiln.circle(100, 150, 60)          # filled
 
-    kiln.fill()
-    kiln.draw_circle(100, 150, 60)
+    kiln.fill(None)
+    kiln.stroke(255, width=1)
+    kiln.circle(250, 150, 60)          # outlined
 
-    kiln.no_fill()
-    kiln.set_line_width(1)
-    kiln.draw_circle(250, 150, 60)
-
-    kiln.set_line_width(8)
-    kiln.draw_circle(250, 150, 35)
+    kiln.stroke(width=8)
+    kiln.circle(250, 150, 35)
 
 show(draw)
 ```
@@ -195,10 +195,10 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(230, 70, 50)
-    kiln.draw_circle(160, 150, 70)
-    kiln.set_color(70, 160, 230)
-    kiln.draw_circle(240, 150, 70)   # drawn second, so it sits on top
+    kiln.fill(230, 70, 50)
+    kiln.circle(160, 150, 70)
+    kiln.fill(70, 160, 230)
+    kiln.circle(240, 150, 70)   # drawn second, so it sits on top
 
 show(draw)
 ```
@@ -235,8 +235,9 @@ goes on from here.
 
 ## What's next
 
-You now have the lifecycle, a coordinate system, colour, fill and outline (and, with
-`set_stroke_color`, [a second colour for the outline](tutorials/shapes.qmd#fill-and-stroke-together)). The
+You now have the lifecycle, a coordinate system, colour, fill and outline (and
+[both together](tutorials/shapes.qmd#fill-and-stroke-together)). [Naming](naming.qmd) explains
+how Kiln's names are chosen, so you can guess the ones you haven't met. The
 [Tutorials](tutorials/index.qmd) go further:
 
 - [Shapes](tutorials/shapes.qmd), [color](tutorials/color.qmd),
@@ -257,7 +258,7 @@ You now have the lifecycle, a coordinate system, colour, fill and outline (and, 
   [a whole track](tutorials/melodic-techno.qmd).
 
 The [Gallery](gallery.qmd) runs the examples: a showcase of the whole API, four original
-scenes and nine ports of openFrameworks examples. Nine [remixes](remixes.qmd) of well-loved
+scenes and nine ported sketches. Nine [remixes](remixes.qmd) of well-loved
 sketches have a page of their own, and every function is listed in the
 [Reference](reference/index.qmd). Coming from [openFrameworks](of-to-kiln.qmd) or [p5.js](p5js-to-kiln.qmd)?
 A page for each maps its names to Kiln's.

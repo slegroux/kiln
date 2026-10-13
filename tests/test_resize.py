@@ -9,8 +9,8 @@ import pytest
 
 import kiln
 from kiln import _state
+from kiln._window import GlfwWindow
 from kiln.graphics import renderer as renderer_module
-from kiln.window import GlfwWindow
 
 pytestmark = pytest.mark.gpu
 
@@ -20,9 +20,9 @@ class Disc(kiln.App):
 
     def draw(self):
         kiln.background(0)
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
         w, h = _state.renderer.size  # the simulated size, not the real window's
-        kiln.draw_circle(w / 2, h / 2, 10)
+        kiln.circle(w / 2, h / 2, 10)
 
 
 def count_rebuilds(monkeypatch):
@@ -77,7 +77,7 @@ def test_frames_render_right_after_shrinking_and_growing():
         sizes = [(120, 90), (60, 40), (90, 140)]
 
         def update(self):
-            n = kiln.get_frame_num()
+            n = kiln.clock.frame
             if n < len(self.sizes):
                 w, h = self.sizes[n]
                 _state.renderer.resize((w, h), (2 * w, 2 * h))
@@ -103,17 +103,17 @@ def test_an_oversized_target_shrinks_later_and_keeps_the_picture(monkeypatch):
 
     class Trails(kiln.App):
         def setup(self):
-            kiln.set_background_auto(False)
+            kiln.window.auto_clear = False
             kiln.background(0, 0, 80)
 
         def update(self):
-            if kiln.get_frame_num() == 1:
+            if kiln.clock.frame == 1:
                 _state.renderer.resize((40, 30), (40, 30))
 
         def draw(self):
-            if kiln.get_frame_num() == 1:
-                kiln.set_color(255, 0, 0)
-                kiln.draw_rectangle(5, 5, 10, 10)  # drawn once, kept by the trails
+            if kiln.clock.frame == 1:
+                kiln.fill(255, 0, 0)
+                kiln.rect(5, 5, 10, 10)  # drawn once, kept by the trails
             kept.append(_state.renderer.target.size)
 
     window = GlfwWindow(600, 400, visible=False, vsync=False, pixel_ratio=1.0)
@@ -132,22 +132,20 @@ def test_an_oversized_target_shrinks_later_and_keeps_the_picture(monkeypatch):
 def scene():
     """Draws with the mesh, SDF, alpha-clear and blend pipelines, in an 80 x 60 frame."""
     kiln.background(10, 20, 30)
-    kiln.set_color(255, 0, 0)
-    kiln.draw_circle(20, 20, 12)
-    kiln.no_fill()
-    kiln.set_line_width(3)
-    kiln.set_color(0, 255, 0)
-    kiln.begin_shape()
-    for p in [(5, 40), (30, 58), (45, 42), (60, 58)]:
-        kiln.vertex(*p)
-    kiln.end_shape(False)
-    kiln.fill()
-    kiln.set_color(0, 0, 255, 200)
-    kiln.begin_shape()
-    for p in [(50, 35), (75, 35), (62, 55)]:
-        kiln.vertex(*p)
-    kiln.end_shape(True)
-    kiln.enable_alpha_blending()
+    kiln.fill(255, 0, 0)
+    kiln.circle(20, 20, 12)
+    kiln.fill(None)
+    kiln.stroke(width=3)
+    kiln.stroke(0, 255, 0)
+    with kiln.shape(close=False):
+        for p in [(5, 40), (30, 58), (45, 42), (60, 58)]:
+            kiln.vertex(*p)
+    kiln.stroke(None)
+    kiln.fill(0, 0, 255, 200)
+    with kiln.shape(close=True):
+        for p in [(50, 35), (75, 35), (62, 55)]:
+            kiln.vertex(*p)
+    kiln.blend(kiln.Blend.ALPHA)
     kiln.clear_alpha()
 
 
@@ -158,7 +156,7 @@ class Scene(kiln.App):
         self.plan = plan
 
     def update(self):
-        step = self.plan.get(kiln.get_frame_num())
+        step = self.plan.get(kiln.clock.frame)
         if step:
             _state.renderer.resize(*step)
 
@@ -251,7 +249,7 @@ def test_shapes_and_alpha_clear_render_as_in_a_fresh_window_after_a_shrink(ratio
 def test_clear_alpha_stays_inside_the_frame_after_a_shrink():
     class Clear(kiln.App):
         def update(self):
-            if kiln.get_frame_num() == 0:
+            if kiln.clock.frame == 0:
                 _state.renderer.resize((60, 40), (60, 40))
 
         def draw(self):

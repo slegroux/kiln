@@ -1058,9 +1058,9 @@ def test_no_lost_buffers_with_a_reverb_and_a_delay_on_the_master(monkeypatch, ma
     from kiln.sound._shared import H_CALLS, H_SR, H_T0, H_TLAST
 
     monkeypatch.delenv("KILN_AUDIO", raising=False)
-    kiln.set_sound_volume(0.0)
+    kiln.master.volume = 0.0
     try:
-        kiln.SoundStream().setup(sample_rate=48000, buffer_size=256)
+        kiln.SoundStream().open(sample_rate=48000, buffer_size=256)
         master.fx = [kiln.Reverb(size=0.9, decay=4.0), kiln.Delay(ping_pong=True)]
         synths = [kiln.Synth() for _ in range(3)]
         chorus = [kiln.Chorus() for _ in synths]
@@ -1095,4 +1095,4 @@ def test_no_lost_buffers_with_a_reverb_and_a_delay_on_the_master(monkeypatch, ma
             synth.note_off()
     finally:
         kiln.SoundStream().close()
-        kiln.set_sound_volume(1.0)
+        kiln.master.volume = 1.0

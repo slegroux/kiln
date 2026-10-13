@@ -223,9 +223,9 @@ class Toy(kiln.App):
         self.coin = kiln.Sfx()
 
     def mouse_pressed(self, x, y, button):
-        midi = 40 + int(36 * x / kiln.get_width())   # E2 .. E5
+        midi = 40 + int(36 * x / kiln.window.width)   # E2 .. E5
         self.lead.note_on(kiln.sound.note_to_freq(midi))
-        if y < kiln.get_height() / 2:
+        if y < kiln.window.height / 2:
             self.coin.play("coin", seed=7)
 
 kiln.run(Toy(), 800, 600)

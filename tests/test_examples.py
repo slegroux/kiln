@@ -19,7 +19,7 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
 
@@ -90,7 +90,7 @@ def test_image_loader_loupe_and_halftone():
     # The loupe looks at the jar under the mouse, in image pixels.
     assert app.look == (100 - module.JAR_X, 200 - module.JAR_Y)
     # The original is drawn pixel for pixel; the halftone has ink where the jar is dark.
-    jar = app.jar.get_pixels()
+    jar = app.jar.pixels
     x, y = 50, 300
     shown = pixels[module.JAR_Y + y, module.JAR_X + x, :3].astype(int)
     assert np.abs(shown - jar[y, x, :3]).max() <= 3
@@ -162,7 +162,7 @@ def test_shader_pushes_the_picture_away_from_the_mouse():
     def render(mouse):
         app = module.ShaderExample()
         # Pin the clock, so the noise in the vertex shader is the same in both renders.
-        with mock.patch.object(kiln, "get_elapsed_time", lambda: 1.0):
+        with mock.patch.object(type(kiln.clock), "time", property(lambda self: 1.0)):
             return render_frames(app, frames=3, size=SIZE, events=[(0, MouseMove(*mouse))])
 
     near, away = render((400, 400)), render((2, 760))
@@ -179,7 +179,8 @@ def test_vbo_matches_mesh():
     module = load_example("08_vbo.py")
 
     def render(held):
-        with mock.patch.object(kiln, "get_elapsed_time", lambda: kiln.get_frame_num() / 60):
+        pinned = property(lambda self: kiln.clock.frame / 60)
+        with mock.patch.object(type(kiln.clock), "time", pinned):
             events = [(0, KeyPress(ord("x")))] if held else []
             return render_frames(module.VboExample(), frames=3, size=SIZE, events=events)
 
@@ -373,7 +374,7 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
     step = module.World.step
 
     def counted(world, dt):
-        steps[kiln.get_frame_num()] = steps.get(kiln.get_frame_num(), 0) + 1
+        steps[kiln.clock.frame] = steps.get(kiln.clock.frame, 0) + 1
         step(world, dt)
 
     monkeypatch.setattr(module.World, "step", counted)
@@ -468,7 +469,7 @@ def test_showcase_reacts_to_input():
     sx, sy = module.origin(module.slot("p_style"))
     events = [
         (0, MouseEnter()),
-        (1, Scroll(0, 6)),
+        (1, MouseScroll(0, 6)),
         (2, KeyPress(ord("b"))),
         (3, MousePress(x=sx + 174, y=sy + 16)),  # on the style panel: next style
         (4, MouseMove(sx + 234, sy + 46)),
@@ -660,10 +661,9 @@ def test_showcase_names_every_public_api():
     # The sound panel plays a Synth, a Pluck and a groove (Kick, Snare and HiHat in a
     # Sequencer, a Reverb on the master) and draws the spectrum and the level; the other
     # sound names are the sound tutorials' and examples' to show.
-    sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES}
+    sound = {*kiln._SOUND_NAMES, *kiln._EFFECT_NAMES}
     sound -= {"Synth", "Pluck", "Kick", "Snare", "HiHat", "Sequencer", "Reverb", "master"}
-    sound -= {"get_spectrum", "get_level"}
-    names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES, *kiln._FUNCTION_MODULES]
+    names = [*kiln.__all__, *kiln._SOUND_NAMES, *kiln._EFFECT_NAMES]
     names += agents.__all__  # the agents panel: a flock grazing moss, a predator and their tree
     # The agents names the panel has no place for, each with where it is shown instead.
     neuroevolution = "evolution and brains: examples/24_neuroevolution.py"

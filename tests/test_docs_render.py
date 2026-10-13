@@ -31,7 +31,7 @@ class Clocked(kiln.App):
         self.seen = []
 
     def setup(self):
-        kiln.set_frame_rate(240)  # a real clock would wait for this
+        kiln.clock.target_fps = 240  # a real clock would wait for this
         self.shader = kiln.Shader(
             "vec4 shade(Material m) { return vec4(fract(m.time * 1.7), m.uv.x, 0.5, 1.0); }"
         )
@@ -40,15 +40,15 @@ class Clocked(kiln.App):
         kiln.background(10)
         self.seen.append(
             (
-                kiln.get_frame_num(),
-                kiln.get_elapsed_time(),
-                kiln.get_elapsed_time_millis(),
+                kiln.clock.frame,
+                kiln.clock.time,
+                int(kiln.clock.time * 1000),
                 _state.frame_start - _state.start_time,
-                kiln.get_frame_rate(),
+                kiln.clock.fps,
             )
         )
         with self.shader:
-            kiln.draw_circle(40, 30, 20)
+            kiln.circle(40, 30, 20)
 
 
 def test_the_pinned_clock_follows_the_frame_number(render_module):
@@ -118,7 +118,7 @@ class Counter(kiln.App):
     """Paints each frame a grey level of ten times its frame number."""
 
     def draw(self):
-        kiln.background(kiln.get_frame_num() * 10)
+        kiln.background(kiln.clock.frame * 10)
 
 
 def test_show_video_starts_late_keeps_every_nth_frame_and_passes_crf(

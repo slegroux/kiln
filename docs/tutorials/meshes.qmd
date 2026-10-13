@@ -5,6 +5,8 @@ title: "Meshes"
 ```{python}
 #| echo: false
 import sys
+import math
+
 sys.path.insert(0, "..")
 from _render import compact_video, show, show_video
 compact_video("meshes", fps=30)  # videos as light files next to the page
@@ -19,8 +21,7 @@ header("meshes")
 
 A circle is one number and a rectangle is four, but sometimes you want to say exactly where
 every corner goes. A `kiln.Mesh` is a list of points, optionally with a colour and a picture
-coordinate on each, that Kiln turns into triangles, lines or dots in one call. It works like
-oF's `ofMesh`, and it's the way to draw a warped photo, a ribbon or ten thousand triangles.
+coordinate on each, that Kiln turns into triangles, lines or dots in one call. It's the way to draw a warped photo, a ribbon or ten thousand triangles.
 
 ## Vertices and colours
 
@@ -48,8 +49,8 @@ def draw():
 show(draw)
 ```
 
-Colours are 0-255 like `set_color`, and they multiply the current colour, so
-`set_color(255, 120)` before `draw()` fades the whole mesh.
+Colours are 0-255 like `fill`, and they multiply the current tint, so
+`tint(255, 120)` before `draw()` fades the whole mesh.
 
 For bigger meshes, hand over numpy arrays in one call: `Mesh(vertices=..., colors=...,
 indices=..., mode=...)`. `indices` reuse vertices, so a quad is four points and six indices
@@ -58,7 +59,7 @@ instead of six points.
 ## Primitive modes
 
 The mode decides how the same points are read. Here are the same six points in each mode.
-Lines are `set_line_width` points wide, whatever the transform, and points are round dots
+Lines are `stroke(width=)` points wide, whatever the transform, and points are round dots
 that wide.
 
 ```{python}
@@ -70,16 +71,15 @@ palette = [kiln.Color.from_hsb(i * 36, 160, 255) for i in range(7)]
 
 def draw():
     kiln.background(20)
-    kiln.set_line_width(6)
+    kiln.stroke(width=6)
     for i, mode in enumerate(modes):
         col, row = i % 4, i // 4
-        kiln.push_matrix()
-        kiln.translate(20 + col * 125, 40 + row * 110)
-        kiln.set_color(palette[i])
-        kiln.Mesh(vertices=pts * 0.9, mode=mode).draw()
-        kiln.pop_matrix()
-        kiln.set_color(200)
-        kiln.draw_bitmap_string(mode.name.lower(), 20 + col * 125, 120 + row * 110)
+        with kiln.transform():
+            kiln.translate(20 + col * 125, 40 + row * 110)
+            kiln.tint(palette[i])
+            kiln.Mesh(vertices=pts * 0.9, mode=mode).draw()
+        kiln.fill(200)
+        kiln.text(mode.name.lower(), 20 + col * 125, 120 + row * 110)
 
 show(draw, size=(520, 260))
 ```
@@ -112,11 +112,11 @@ class Water(kiln.App):
 
     def draw(self):
         kiln.background(24, 22, 28)
-        t = kiln.get_frame_num() * 0.03
+        t = kiln.clock.frame * 0.03
         edge = np.sin(np.pi * uv0) ** 0.5               # 0 on the border, so the frame holds still
         flow = np.stack((kiln.noise(uv0[:, 0] * 3, uv0[:, 1] * 4 + t, 7.0),
                          kiln.noise(uv0[:, 0] * 3 + 5, uv0[:, 1] * 4, t)), 1) - 0.5
-        self.mesh.set_tex_coords(uv0 + flow * 0.22 * edge[:, :1] * edge[:, 1:])
+        self.mesh.tex_coords = uv0 + flow * 0.22 * edge[:, :1] * edge[:, 1:]
         with self.jar:
             self.mesh.draw()
 
@@ -124,7 +124,7 @@ show_video(Water(), frames=60, size=(400, 460), width=280)
 ```
 
 Texture coordinates are plain data, so you can animate them (as above), the vertices, or both.
-Use `get_vertices()` to edit positions in place.
+Use `mesh.vertices` to edit positions in place.
 
 ### Wrapping and mipmaps on meshes
 
@@ -135,9 +135,9 @@ dragon's head) repeats three times across and four down a single quad.
 ```{python}
 class Tiled(kiln.App):
     def setup(self):
-        patch = kiln.Image(jar_path).get_pixels()[220:320, 160:260]
+        patch = kiln.Image(jar_path).pixels[220:320, 160:260]
         self.tile = kiln.Image.from_pixels(patch)
-        self.tile.get_texture().set_texture_wrap("repeat")   # once, in setup
+        self.tile.texture.wrap = "repeat"   # once, in setup
         self.quad = kiln.Mesh(
             vertices=[(20, 20), (320, 20), (320, 420), (20, 420)],
             tex_coords=[(0, 0), (3, 0), (3, 4), (0, 4)],
@@ -152,7 +152,7 @@ class Tiled(kiln.App):
 show(Tiled(), size=(340, 440))
 ```
 
-`MIRRORED_REPEAT` flips every other copy, and `enable_mipmaps()` keeps a mesh drawn small
+`MIRRORED_REPEAT` flips every other copy, and `mipmaps = True` keeps a mesh drawn small
 free of shimmer. Set these once in `setup`: changing them moves the pixels to another GPU
 image.
 
@@ -189,7 +189,7 @@ show(draw, size=(420, 300))
 
 ## The wireframe view
 
-`draw_wireframe()` strokes each triangle edge once, `set_line_width` points wide. It's a
+`draw(wireframe=True)` strokes each triangle edge once, `stroke(width=)` points wide. It's a
 good way to see what you built, or a style of its own. Here the jar's grid wobbles
 with its wireframe drawn on top.
 
@@ -197,14 +197,13 @@ with its wireframe drawn on top.
 class Both(Water):
     def draw(self):
         kiln.background(24, 22, 28)
-        t = kiln.get_frame_num() * 0.03
+        t = kiln.clock.frame * 0.03
         wobble = np.stack((np.sin(uv0[:, 1] * 9 + t * 3), np.cos(uv0[:, 0] * 7 + t * 2)), 1) * 8
-        self.mesh.set_vertices(uv0 * (280, 400) + (60, 30) + wobble)
+        self.mesh.vertices = uv0 * (280, 400) + (60, 30) + wobble
         with self.jar:
             self.mesh.draw()
-        kiln.set_line_width(1)
-        kiln.set_color(255, 255, 255, 70)
-        self.mesh.draw_wireframe()
+        with kiln.style(tint=(255, 255, 255, 70), stroke_width=1):
+            self.mesh.draw(wireframe=True)
 
 show(Both(), frames=20, size=(400, 460))
 ```
@@ -240,7 +239,7 @@ class Mirrors(kiln.App):
 
     def draw(self):
         kiln.background(14, 16, 24)
-        with self.fbo.get_texture():
+        with self.fbo.texture:
             self.fan.draw()
 
 show(Mirrors(), size=(400, 400))
@@ -289,7 +288,7 @@ print(len(ribbon_xy), "vertices")
 Drawing it eight times, each copy turned a little further than the one before, makes a
 mandala. We open the fan up and close it again, so the eight copies bloom out of a single
 ribbon. That is 800,000 vertices a frame, from one 100,000-vertex Vbo that never leaves the
-GPU. `rotate_deg` just changes the matrix for the next `draw()`.
+GPU. `rotate` just changes the matrix for the next `draw()`.
 
 ```{python}
 class Mandala(kiln.App):
@@ -301,15 +300,14 @@ class Mandala(kiln.App):
 
     def draw(self):
         kiln.background(10, 10, 18)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)      # overlapping copies glow
+        kiln.blend(kiln.Blend.ADD)      # overlapping copies glow
         kiln.translate(200, 200)
         # 0 degrees stacks the copies, 45 spaces them evenly; it loops every 30 frames
-        spread = 45 * (0.5 - 0.5 * math.cos(math.tau * kiln.get_frame_num() / 30))
+        spread = 45 * (0.5 - 0.5 * math.cos(math.tau * kiln.clock.frame / 30))
         for i in range(self.COPIES):
-            kiln.push_matrix()
-            kiln.rotate_deg(i * spread)
-            self.vbo.draw()
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.rotate(math.radians(i * spread))
+                self.vbo.draw()
 
 mandala = Mandala()
 show_video(mandala, size=(400, 400), width=400)
@@ -344,20 +342,19 @@ class Partial(kiln.App):
     def draw(self):
         kiln.background(10, 10, 18)
         for k, share in enumerate((0.25, 0.5, 1.0)):
-            kiln.push_matrix()
-            kiln.translate(70 + k * 140, 100)
-            kiln.scale(0.38, 0.38)
-            self.vbo.draw(first=0, count=int(self.vbo.get_num_vertices() * share))
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.translate(70 + k * 140, 100)
+                kiln.scale(0.38, 0.38)
+                self.vbo.draw(first=0, count=int(self.vbo.vertex_count * share))
 
 show(Partial(), size=(420, 200))
 ```
 
 ### Changing a few vertices
 
-A Vbo is for geometry that stays put, but you can still edit it. `set_vertex_data`,
-`set_color_data`, `set_tex_coord_data` and `set_index_data` replace a whole attribute, and the
-`update_*` versions overwrite just a range: `update_color_data(colors, offset)` uploads only
+A Vbo is for geometry that stays put, but you can still edit it. `upload_vertices`,
+`upload_colors`, `upload_tex_coords` and `upload_indices` replace a whole attribute, and the
+`write_*` versions overwrite just a range: `write_colors(colors, offset)` uploads only
 those colours. Here a glow travels down the ribbon. Each frame recolours 8,500 of the 100,000
 vertices (the band's new position, plus the tail it just left), so only a few kilobytes move
 instead of the 400 KB of all the colours.
@@ -367,23 +364,22 @@ class Glow(Mandala):
     WIDTH, STEP = 5000, 3500          # the band is 5,000 vertices wide and moves 3,500 a frame
 
     def update(self):                 # edit at the top of the frame, before anything is drawn
-        head = (kiln.get_frame_num() % 30) * self.STEP
+        head = (kiln.clock.frame % 30) * self.STEP
         lo = max(head - self.STEP, 0)                    # from the tail just left...
         hi = min(head + self.WIDTH, len(ribbon_rgba))    # ...to the band's new head
         if hi > lo:
             colors = ribbon_rgba[lo:hi].copy()
             colors[head - lo:] = (255, 255, 255, 255)    # the band: everything from the head on
-            self.vbo.update_color_data(colors, offset=lo)
+            self.vbo.write_colors(colors, offset=lo)
 
     def draw(self):
         kiln.background(10, 10, 18)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         kiln.translate(200, 200)
         for i in range(self.COPIES):
-            kiln.push_matrix()
-            kiln.rotate_deg(i * 360 / self.COPIES)
-            self.vbo.draw()
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.rotate(math.radians(i * 360 / self.COPIES))
+                self.vbo.draw()
 
 glow = Glow()
 show_video(glow, size=(400, 400), width=400)
@@ -396,7 +392,7 @@ print(f"{per_frame / 1000:.0f} KB uploaded per frame, against {100_000 * 4 / 100
 ```
 
 Do partial edits like this one at the top of the frame, in `update`, as above. Draws keep
-the data they were drawn with, as in oF's immediate mode: if you update part of a Vbo that
+the data they were drawn with, as in any immediate-mode drawing: if you update part of a Vbo that
 was already drawn *in the same frame*, Kiln first renders the frame so far and then writes
 into a buffer the GPU may still be reading, which on macOS stalls for about a tenth of a
 millisecond. Replacing a whole attribute doesn't wait, even mid-frame or after a draw in
@@ -421,7 +417,7 @@ also carries:
 
 - **normals**, the direction each vertex faces, which a raw shader reads as
   `in vec3 normal;`;
-- **named attributes** of your own: `mesh.set_attribute("height", values)` reaches
+- **named attributes** of your own: `mesh.attributes["height"] = values` reaches
   `in float height;`. Floats and integers work, with 1 to 4 components each (`float` to
   `vec4`, `int` to `ivec4`);
 - **z**, the third coordinate, which `in vec4 position;` receives (Kiln's own drawing is 2D
@@ -453,7 +449,7 @@ cells = np.stack((corner, corner + 1, corner + cols + 1,
 
 relief = kiln.Mesh(vertices=np.dstack((x, y, z)).reshape(-1, 3),
                    normals=normals.reshape(-1, 3), indices=cells)
-relief.set_attribute("height", z.ravel() / 10)
+relief.attributes["height"] = z.ravel() / 10
 
 LIT_VERTEX = """
 in vec4 position;
@@ -513,7 +509,7 @@ the model's own coordinates, which it gets through a varying:
 ```{python}
 shell = kiln.Mesh()
 shell.load("../assets/models/seashell.ply")
-print(f"{shell.get_num_vertices()} vertices, {shell.get_num_indices() // 3} triangles, "
+print(f"{shell.vertex_count} vertices, {shell.index_count // 3} triangles, "
       f"normals: {shell.has_normals()}")
 
 def turn(yaw, pitch):
@@ -523,13 +519,13 @@ def turn(yaw, pitch):
     return around_x @ around_y
 
 rotation = turn(0.0, -1.4)
-points = shell.get_vertices()
+points = shell.vertices
 points -= (points.min(0) + points.max(0)) / 2      # centre it, in place
 seen = points @ rotation.T
 zoom = 0.85 * min(400 / np.ptp(seen[:, 0]), 300 / np.ptp(seen[:, 1]))
-triangles = shell.get_indices().reshape(-1, 3)
+triangles = shell.indices.reshape(-1, 3)
 far_first = np.argsort(seen[:, 2][triangles].mean(axis=1))
-shell.set_indices(triangles[far_first])
+shell.indices = triangles[far_first]
 
 SHELL_VERTEX = """
 in vec4 position;
@@ -587,7 +583,7 @@ normals and attributes on the GPU, and the same shader draws it.
 
 Draw the jar onto a ribbon: give a triangle strip texture coordinates that run along the
 picture, and let the path wander on noise. Because the mesh is cleared and rebuilt every
-frame, the ribbon moves in time. Try giving it vertex colours, a `set_color` tint, or a
+frame, the ribbon moves in time. Try giving it vertex colours, a `tint`, or a
 wireframe pass of its own.
 
 ```{python}
@@ -598,7 +594,7 @@ class Stream(kiln.App):
 
     def draw(self):
         kiln.background(14, 16, 24)
-        t = kiln.get_frame_num() * 0.02
+        t = kiln.clock.frame * 0.02
         m = self.mesh
         m.clear()
         for i in range(100):

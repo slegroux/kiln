@@ -2,12 +2,12 @@
 
 Five layers, each aimed at a different cost in the pipeline:
 
-1. galaxy     up to millions of particles: numpy physics and one draw_circles
+1. galaxy     up to millions of particles: numpy physics and one circles
 2. plexus     ~900 noise-driven nodes; every pair closer than 80 points is
-              linked, thousands of segments in one draw_lines call
+              linked, thousands of segments in one lines call
 3. rain       thousands of bitmap glyphs, one draw_bitmap_string per column
-4. fractal    a Pythagoras tree: thousands of immediate-mode push_matrix /
-              rotate / scale / draw_rect_rounded calls from Python
+4. fractal    a Pythagoras tree: thousands of immediate-mode transform() /
+              rotate / scale / rect calls from Python
 5. rose       a self-crossing rose curve, re-tessellated every frame under a
               NONZERO winding rule, the costliest fill there is
 
@@ -33,7 +33,7 @@ import numpy as np
 from _common import run_example
 
 import kiln
-from kiln import BlendMode, Color, MouseButton, PolyWindingMode
+from kiln import Blend, Color, MouseButton, Winding
 
 W, H = 1440, 900
 TARGET_FPS = 60
@@ -64,9 +64,9 @@ LUT = np.column_stack(
 
 class Supernova(kiln.App):
     def setup(self):
-        kiln.set_window_title("kiln stress: supernova")
-        kiln.set_frame_rate(TARGET_FPS)
-        kiln.set_background_auto(False)  # we fade the last frame ourselves: trails
+        kiln.window.title = "kiln stress: supernova"
+        kiln.clock.target_fps = TARGET_FPS
+        kiln.window.auto_clear = False  # we fade the last frame ourselves: trails
         kiln.background(4, 4, 10)
         self.rng = np.random.default_rng(3)
         self.enabled = dict.fromkeys(LAYERS, True)
@@ -114,13 +114,13 @@ class Supernova(kiln.App):
     # --- simulation ----------------------------------------------------------
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 30) or 1 / TARGET_FPS
+        dt = min(kiln.clock.dt, 1 / 30) or 1 / TARGET_FPS
         self.frame_ms = np.roll(self.frame_ms, -1)
-        self.frame_ms[-1] = kiln.get_last_frame_time() * 1000
+        self.frame_ms[-1] = kiln.clock.dt * 1000
         if self.paused:
             self.physics_ms = 0.0
             return
-        if self.auto and kiln.get_frame_num() % 45 == 0 and kiln.get_frame_num() > 60:
+        if self.auto and kiln.clock.frame % 45 == 0 and kiln.clock.frame > 60:
             self.ramp()
         start = time.perf_counter()
         self.t += dt
@@ -131,10 +131,10 @@ class Supernova(kiln.App):
              H / 2 + 140 * math.sin(self.t * 0.4 + k * math.tau / 3), 1.0)
             for k in range(3)
         ]  # fmt: skip
-        if kiln.get_mouse_pressed(MouseButton.LEFT):
-            wells.append((self.mouse_x, self.mouse_y, 4.0))
-        if kiln.get_mouse_pressed(MouseButton.RIGHT):
-            wells.append((self.mouse_x, self.mouse_y, -8.0))
+        if MouseButton.LEFT in kiln.mouse.buttons:
+            wells.append((kiln.mouse.x, kiln.mouse.y, 4.0))
+        if MouseButton.RIGHT in kiln.mouse.buttons:
+            wells.append((kiln.mouse.x, kiln.mouse.y, -8.0))
         acc = np.zeros_like(self.pos)
         for wx, wy, mass in wells:
             d = np.array((wx, wy), dtype=np.float32) - self.pos
@@ -189,9 +189,9 @@ class Supernova(kiln.App):
 
     def draw(self):
         if self.trails:
-            kiln.enable_alpha_blending()
-            kiln.set_color(4, 4, 10, 60)
-            kiln.draw_rectangle(0, 0, *kiln.get_window_size())
+            kiln.blend(Blend.ALPHA)
+            kiln.fill(4, 4, 10, 60)
+            kiln.rect(0, 0, *kiln.window.size)
         else:
             kiln.background(4, 4, 10)
 
@@ -201,30 +201,29 @@ class Supernova(kiln.App):
                 self.counts[name] = 0
                 continue
             start = time.perf_counter()
-            kiln.push_style()
-            getattr(self, "draw_" + name)()
-            kiln.pop_style()
+            with kiln.style():
+                getattr(self, "draw_" + name)()
             self.timings[name] = (time.perf_counter() - start) * 1000
 
         if self.hud:
             self.draw_hud()
 
     def draw_rain(self):
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         glyphs = 0
         for i in range(self.columns):
-            kiln.set_color(40, 120 + (i * 37) % 100, 90, 70)
-            kiln.draw_bitmap_string(self.drop_text[i], i * 10, self.drop_y[i])
+            kiln.fill(40, 120 + (i * 37) % 100, 90, 70)
+            kiln.text(self.drop_text[i], i * 10, self.drop_y[i])
             glyphs += int(self.drop_len[i])
         self.counts["rain"] = glyphs
 
     def draw_galaxy(self):
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         speed2 = np.einsum("ij,ij->i", self.vel, self.vel)
         idx = np.minimum(np.sqrt(speed2) * (255 / 260), 255).astype(np.int32)
         colors = LUT[idx]
         colors[:, 3] = np.clip(6e6 / self.n, 8, 70)  # dimmer as the crowd grows
-        kiln.draw_circles(self.pos, 1.1, colors)
+        kiln.circles(self.pos, 1.1, colors)
         self.counts["galaxy"] = self.n
 
     def draw_plexus(self):
@@ -245,41 +244,38 @@ class Supernova(kiln.App):
         colors = np.column_stack(
             [np.full(len(i), 120), 160 + 90 * closeness, np.full(len(i), 255), 90 * closeness]
         )
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_line_width(1)
-        kiln.draw_lines(pts[i], pts[j], colors)
-        kiln.draw_circles(pts, 1.8, (180, 220, 255, 200))
+        kiln.blend(Blend.ADD)
+        kiln.stroke(width=1)
+        kiln.lines(pts[i], pts[j], colors)
+        kiln.circles(pts, 1.8, (180, 220, 255, 200))
         self.counts["plexus"] = len(i) + n
 
     def draw_fractal(self):
         """A Pythagoras tree: each square carries two smaller ones on its top edge."""
         self.squares = 0
-        kiln.enable_blend_mode(BlendMode.SCREEN)
-        kiln.push_matrix()
-        kiln.translate(W - 230, H - 40)
-        lean = 35 + 15 * math.sin(self.t * 0.7)
-        self.tree(70, self.depth, lean)
-        kiln.pop_matrix()
+        kiln.blend(Blend.SCREEN)
+        with kiln.transform():
+            kiln.translate(W - 230, H - 40)
+            lean = 35 + 15 * math.sin(self.t * 0.7)
+            self.tree(70, self.depth, lean)
         self.counts["fractal"] = self.squares
 
     def tree(self, size, depth, lean):
         self.squares += 1
-        kiln.set_color(TREE_COLORS[depth])
-        kiln.draw_rect_rounded(0, -size, size, size, size * 0.12)
+        kiln.fill(TREE_COLORS[depth])
+        kiln.rect(0, -size, size, size, radius=size * 0.12)
         if depth == 0:
             return
         a = math.radians(lean)
         left, right = size * math.cos(a), size * math.sin(a)
-        kiln.push_matrix()
-        kiln.translate(0, -size)
-        kiln.rotate_rad(-a)
-        self.tree(left, depth - 1, lean)
-        kiln.pop_matrix()
-        kiln.push_matrix()
-        kiln.translate(left * math.cos(a), -size - left * math.sin(a))
-        kiln.rotate_rad(math.pi / 2 - a)
-        self.tree(right, depth - 1, lean)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(0, -size)
+            kiln.rotate(-a)
+            self.tree(left, depth - 1, lean)
+        with kiln.transform():
+            kiln.translate(left * math.cos(a), -size - left * math.sin(a))
+            kiln.rotate(math.pi / 2 - a)
+            self.tree(right, depth - 1, lean)
 
     def draw_rose(self):
         """r = cos(k t) for a fractional k: hundreds of self-crossings, filled NONZERO."""
@@ -287,62 +283,60 @@ class Supernova(kiln.App):
         th = np.linspace(0, 3 * math.tau, self.rose_points, endpoint=False)
         r = 150 * np.cos(k * th + self.t * 0.6) * (1 + 0.15 * np.sin(self.t * 2 + th * 5))
         pts = np.column_stack([230 + r * np.cos(th), H - 230 + r * np.sin(th)])
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_poly_mode(PolyWindingMode.NONZERO)
-        kiln.set_color(255, 90, 140, 110)
-        kiln.begin_shape()
-        kiln.vertices(pts)
-        kiln.end_shape(True)
-        kiln.no_fill()
-        kiln.set_line_width(1)
-        kiln.set_color(255, 220, 160, 160)
-        kiln.set_poly_mode(PolyWindingMode.ODD)
-        kiln.begin_shape()
-        kiln.vertices(pts)
-        kiln.end_shape(True)
+        kiln.blend(Blend.ADD)
+        kiln.winding(Winding.NONZERO)
+        kiln.fill(255, 90, 140, 110)
+        with kiln.shape(close=True):
+            kiln.vertices(pts)
+        kiln.fill(None)
+        kiln.stroke(width=1)
+        kiln.stroke(255, 220, 160, 160)
+        kiln.winding(Winding.ODD)
+        with kiln.shape(close=True):
+            kiln.vertices(pts)
         self.counts["rose"] = self.rose_points
 
     def draw_hud(self):
-        kiln.enable_alpha_blending()
-        kiln.fill()
-        kiln.set_color(8, 8, 16, 215)
-        kiln.draw_rect_rounded(12, 12, 360, 262, 8)
-        fps = kiln.get_frame_rate()
+        kiln.blend(Blend.ALPHA)
+        kiln.stroke(None)
+        kiln.fill(8, 8, 16, 215)
+        kiln.rect(12, 12, 360, 262, radius=8)
+        fps = kiln.clock.fps
         warn = (255, 110, 90) if fps < TARGET_FPS * 0.9 else (140, 255, 170)
-        kiln.set_color(*warn)
-        kiln.draw_bitmap_string(f"{fps:5.1f} fps", 24, 40, 2)
-        kiln.set_color(200, 196, 210)
-        kiln.draw_bitmap_string(f"frame {self.frame_ms[-1]:5.1f} ms", 200, 34)
+        kiln.fill(*warn)
+        kiln.text(f"{fps:5.1f} fps", 24, 40, scale=2)
+        kiln.fill(200, 196, 210)
+        kiln.text(f"frame {self.frame_ms[-1]:5.1f} ms", 200, 34)
         python = sum(self.timings.values()) + self.physics_ms
-        kiln.draw_bitmap_string(f"python {python:5.1f} ms", 200, 48)
-        kiln.draw_bitmap_string(f"physics {self.physics_ms:5.1f} ms", 200, 62)
+        kiln.text(f"python {python:5.1f} ms", 200, 48)
+        kiln.text(f"physics {self.physics_ms:5.1f} ms", 200, 62)
 
         y = 82
         for idx, name in enumerate(LAYERS):
             on = self.enabled[name]
-            kiln.set_color(*((255, 200, 120) if on else (90, 86, 100)))
-            kiln.draw_bitmap_string(
+            kiln.fill(*((255, 200, 120) if on else (90, 86, 100)))
+            kiln.text(
                 f"{idx + 1} {name:8s}{self.counts[name]:>10,}  {self.timings[name]:5.1f} ms", 24, y
             )
             y += 15
         total = sum(self.counts.values())
-        kiln.set_color(200, 196, 210)
-        kiln.draw_bitmap_string(f"  {'total':8s}{total:>10,}  shapes", 24, y + 2)
+        kiln.fill(200, 196, 210)
+        kiln.text(f"  {'total':8s}{total:>10,}  shapes", 24, y + 2)
         auto = f"auto: {self.auto_log}" if self.auto else "a: auto-ramp the galaxy"
-        kiln.draw_bitmap_string(auto, 24, y + 20)
+        kiln.text(auto, 24, y + 20)
 
         # Frame-time graph, with the 60 fps budget as a line.
         gx, gy, gw, gh = 24, 262, 336, 70
         budget = 1000 / TARGET_FPS
-        kiln.set_color(255, 255, 255, 40)
-        kiln.draw_line(gx, gy - gh * budget / 50, gx + gw, gy - gh * budget / 50)
+        kiln.fill(255, 255, 255, 40)
+        kiln.line(gx, gy - gh * budget / 50, gx + gw, gy - gh * budget / 50)
         xs = gx + np.arange(len(self.frame_ms)) * gw / (len(self.frame_ms) - 1)
         ys = gy - np.clip(self.frame_ms, 0, 50) / 50 * gh
         pts = np.column_stack([xs, ys])
         over = self.frame_ms[1:] > budget * 1.1
         colors = np.where(over[:, None], (255, 110, 90, 255), (140, 255, 170, 255))
-        kiln.set_line_width(1.5)
-        kiln.draw_lines(pts[:-1], pts[1:], colors)
+        kiln.stroke(width=1.5)
+        kiln.lines(pts[:-1], pts[1:], colors)
 
     # --- input ---------------------------------------------------------------
 
@@ -376,7 +370,7 @@ class Supernova(kiln.App):
         self.petals = int(np.clip(self.petals + np.sign(scroll_y), 2, 19))
 
     def exit(self):
-        print(f"supernova: {self.n:,} particles at exit, {kiln.get_frame_rate():.1f} fps")
+        print(f"supernova: {self.n:,} particles at exit, {kiln.clock.fps:.1f} fps")
 
 
 if __name__ == "__main__":

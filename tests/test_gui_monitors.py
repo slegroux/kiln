@@ -5,6 +5,7 @@ Both read a function once per frame, are read-only, and never capture input. Tim
 """
 
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -32,9 +33,9 @@ class Monitors(kiln.App):
         self.layer = _state.window.gui_layer
 
     def read(self):
-        self.reads.append(kiln.get_frame_num())
+        self.reads.append(kiln.clock.frame)
         s = self.signal
-        return s[min(kiln.get_frame_num(), len(s) - 1)] if isinstance(s, list) else s
+        return s[min(kiln.clock.frame, len(s) - 1)] if isinstance(s, list) else s
 
     def draw(self):
         kiln.background(20)
@@ -91,13 +92,13 @@ def test_a_nan_reads_as_the_minimum(pinned_clock):
 
 def test_the_graph_line_is_one_bulk_call_however_long_the_history(pinned_clock, monkeypatch):
     calls = []
-    original = widgets.draw_lines
+    original = widgets.lines
 
     def counting(p1, p2, color=None):
         calls.append(len(p1))
         original(p1, p2, color)
 
-    monkeypatch.setattr(widgets, "draw_lines", counting)
+    monkeypatch.setattr(widgets, "lines", counting)
     app = Monitors()
     app.signal = [i % 7 / 7 for i in range(400)]
     run(app, frames=300)
@@ -247,9 +248,9 @@ def test_bad_arguments_raise():
     render_frames(app, frames=1, size=SIZE)
     with pytest.raises(ValueError, match="less than"):
         app.gui.graph("g", lambda: 0, 1, 1)
-    with pytest.raises(TypeError, match="callable"):
+    with raises_bad_type(TypeError, match="callable", param="fn"):
         app.gui.graph("g", 3, 0, 1)
-    with pytest.raises(TypeError, match="callable"):
+    with raises_bad_type(TypeError, match="callable", param="fn"):
         app.gui.meter("m", 0.5)
-    with pytest.raises(TypeError, match="numbers"):
+    with raises_bad_type(TypeError, match="numbers", param="min"):
         app.gui.graph("g", lambda: 0, "a", 1)

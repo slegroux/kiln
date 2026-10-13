@@ -208,7 +208,7 @@ def label_right_edge(frame):
 def test_a_label_is_a_text_parameter_and_keeps_right_aligned_as_it_changes():
     class Counting(Widgets):
         def update(self):
-            n = kiln.get_frame_num()
+            n = kiln.clock.frame
             self.fps.value = {2: 123456.5, 4: "7"}.get(n, self.fps.value)
 
     app = Counting()
@@ -374,7 +374,7 @@ def test_a_panel_clamps_with_its_own_windows_renderer_size(monkeypatch):
 
     class Clamp(Widgets):
         def update(self):
-            if kiln.get_frame_num() == 1:
+            if kiln.clock.frame == 1:
                 with monkeypatch.context() as m:
                     m.setattr(_state, "renderer", SimpleNamespace(size=(9999, 9999)))
                     self.gui.x = 5000
@@ -391,7 +391,7 @@ def test_removing_or_hiding_a_panel_clears_its_capture(how):
 
     class Gone(Widgets):
         def update(self):
-            if kiln.get_frame_num() == 2:
+            if kiln.clock.frame == 2:
                 if how == "remove":
                     self.gui.remove()
                 else:
@@ -450,7 +450,7 @@ def test_a_sketch_that_never_enters_a_control_never_has_its_cursor_touched(curso
 def test_the_cursor_resets_when_the_panel_goes(cursor_calls):
     class Gone(Widgets):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.remove()
 
     run(Gone(), [(1, MouseMove(X, BUTTON_Y))], frames=5)
@@ -519,7 +519,7 @@ def test_a_tooltip_hides_while_dragging(pinned_clock):
 def test_a_tooltip_hides_while_a_popup_is_open(pinned_clock):
     class Popup(Widgets):
         def update(self):
-            if kiln.get_frame_num() == 45:
+            if kiln.clock.frame == 45:
                 self.layer.open_popup(widgets.Popup())
 
     app, tips = watch_tips(Popup)
@@ -616,7 +616,7 @@ def test_a_click_whose_callback_raises_does_not_swallow_the_next_click():
                 raise RuntimeError("boom")
 
         def update(self):
-            if kiln.get_frame_num() != 1:
+            if kiln.clock.frame != 1:
                 return
             window = _state.window
             window.simulate_mouse_move(X, BUTTON_Y)
@@ -696,7 +696,7 @@ def test_leaving_the_window_clears_hover_and_the_tooltip(pinned_clock):
 def test_the_cursor_follows_a_layout_change_under_a_still_pointer(cursor_calls):
     class Fold(Widgets):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.collapsed = True  # the toggle leaves from under the pointer
 
     run(Fold(), [(0, MouseMove(X, TOGGLE_Y))], frames=6)
@@ -713,7 +713,7 @@ def test_a_toggle_changed_while_folded_shows_its_state_when_unfolded(pinned_cloc
                 self.on = self.gui.toggle("on")
 
         def update(self):
-            frame, folder, toggle = kiln.get_frame_num(), *self.gui._rows
+            frame, folder, toggle = kiln.clock.frame, *self.gui._rows
             knobs[frame] = toggle.knob  # as drawn last frame
             if frame == 2:
                 folder.collapsed = True

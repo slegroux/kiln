@@ -30,11 +30,12 @@ def render(fn, size=(128, 128)):
 @pytest.mark.parametrize("width", [0, -2])
 def test_zero_width_outline_draws_nothing(width):
     def draw():
-        kiln.set_color(*RED)
-        kiln.no_fill()
-        kiln.set_line_width(width)
-        kiln.draw_circle(64, 64, 20)
-        widths.append(_state.renderer.style.line_width)
+        kiln.fill(*RED)
+        kiln.fill(None)
+        kiln.stroke(*RED)
+        kiln.stroke(width=width)
+        kiln.circle(64, 64, 20)
+        widths.append(_state.renderer.style.stroke_width)
 
     widths = []
     pixels = render(draw)
@@ -44,9 +45,9 @@ def test_zero_width_outline_draws_nothing(width):
 
 def test_zero_width_does_not_affect_fill():
     def draw():
-        kiln.set_color(*RED)
-        kiln.set_line_width(0)
-        kiln.draw_circle(64, 64, 20)
+        kiln.fill(*RED)
+        kiln.stroke(width=0)
+        kiln.circle(64, 64, 20)
 
     assert tuple(render(draw)[64, 64, :3]) == RED
 
@@ -76,10 +77,11 @@ def test_thin_ring_has_no_gaps(width):
     cx, cy, radius = 64.3, 64.1, 40.2
 
     def draw():
-        kiln.set_color(255)
-        kiln.no_fill()
-        kiln.set_line_width(width)
-        kiln.draw_circle(cx, cy, radius)
+        kiln.fill(255)
+        kiln.fill(None)
+        kiln.stroke(255)
+        kiln.stroke(width=width)
+        kiln.circle(cx, cy, radius)
 
     coverage = render(draw)[..., 0].astype(float) / 255
     angles = np.linspace(0, 2 * np.pi, 720, endpoint=False)[:, None]
@@ -96,14 +98,15 @@ def test_thin_ring_has_no_gaps(width):
 
 @pytest.mark.parametrize("matrix", [(10, 0, 0, 10, 0, 0), (0, -10, 10, 0, 128, 0)])
 def test_stroke_width_ignores_scale(matrix):
-    """A 2-point outline stays 2 points wide under a 10x scale (and a rotation), as in oF."""
+    """A 2-point outline stays 2 points wide under a 10x scale (and a rotation)."""
 
     def draw():
         _state.renderer.matrix = tuple(float(v) for v in matrix)
-        kiln.set_color(*RED)
-        kiln.no_fill()
-        kiln.set_line_width(2)
-        kiln.draw_circle(6.4, 6.4, 4)  # 64, 64 and radius 40 on screen
+        kiln.fill(*RED)
+        kiln.fill(None)
+        kiln.stroke(*RED)
+        kiln.stroke(width=2)
+        kiln.circle(6.4, 6.4, 4)  # 64, 64 and radius 40 on screen
 
     red = render(draw)[64, :, 0].astype(int)
     assert red[104] >= 250  # on the outline

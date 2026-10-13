@@ -50,7 +50,7 @@ def rotation(axis, angle):
 
 class FboTrailsExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         kiln.background(0)
         self.fade = 40
         self.fbos = [
@@ -64,7 +64,7 @@ class FboTrailsExample(kiln.App):
     def update(self):
         self.fade = 40
         for key, amount in FADES.items():
-            if kiln.get_key_pressed(key):
+            if key in kiln.keys:
                 self.fade = amount
         for fbo in self.fbos:
             with fbo:
@@ -72,40 +72,39 @@ class FboTrailsExample(kiln.App):
 
     def draw_into_fbo(self):
         """Fades what the Fbo already holds, then draws this frame's shapes on top."""
-        t = kiln.get_elapsed_time()
-        if kiln.get_key_pressed(ord("c")):
+        t = kiln.clock.time
+        if ord("c") in kiln.keys:
             kiln.clear(0, 0, 0, 255)  # no trails at all
 
         # 1 - Fade: a see-through black rectangle the size of the Fbo.
-        kiln.fill()
-        kiln.set_color(0, 0, 0, self.fade)
-        kiln.draw_rectangle(0, 0, SIDE, SIDE)
+        kiln.stroke(None)
+        kiln.fill(0, 0, 0, self.fade)
+        kiln.rect(0, 0, SIDE, SIDE)
 
         # 2 - Draw: a cube turning about an axis, in a colour that drifts with time.
-        kiln.set_color(kiln.Color.from_hsb((t * 40) % 255, 150, 255))
+        kiln.fill(kiln.Color.from_hsb((t * 40) % 255, 150, 255))
         p = CUBE @ rotation((1, 0, 0.5), math.radians(t * 30)).T
         scale = 500 / (500 + p[:, 2])  # a little perspective
         xy = p[:, :2] * scale[:, None] + SIDE / 2
         a, b = np.array(EDGES).T
-        kiln.set_line_width(2)
-        kiln.draw_lines(xy[a], xy[b])
+        kiln.stroke(width=2)
+        kiln.lines(xy[a], xy[b])
 
         # A circle at the mouse; the left Fbo is at x = GAP, the right one beside it.
-        kiln.draw_circle(kiln.get_mouse_x() % (SIDE + GAP), kiln.get_mouse_y() - TOP, 8)
+        kiln.circle(kiln.mouse.x % (SIDE + GAP), kiln.mouse.y - TOP, 8)
 
         # A bar sweeps along the bottom, wrapping at the edge.
-        kiln.draw_rectangle((t * 125) % SIDE, SIDE - 30, 3, 30)
+        kiln.rect((t * 125) % SIDE, SIDE - 30, 3, 30)
 
     def draw(self):
         kiln.background(0)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         for i, fbo in enumerate(self.fbos):
             fbo.draw(GAP + i * (SIDE + GAP), TOP)
-        kiln.draw_bitmap_string("8-bit Fbo: dim trails stay", GAP + 4, TOP - 14)
-        kiln.draw_bitmap_string(
-            "float Fbo (RGBA32F): trails fade away", SIDE + 2 * GAP + 4, TOP - 14
-        )
-        kiln.draw_bitmap_string(
+        kiln.text("8-bit Fbo: dim trails stay", GAP + 4, TOP - 14)
+        kiln.text("float Fbo (RGBA32F): trails fade away", SIDE + 2 * GAP + 4, TOP - 14)
+        kiln.text(
             f"Current fade amount = {self.fade}\n"
             "Hold '1' for a fade of 1, '2' for 5, '3' for 15\n"
             "Hold 'c' to clear the Fbos every frame\n"

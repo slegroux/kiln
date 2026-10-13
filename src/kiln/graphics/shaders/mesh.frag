@@ -1,12 +1,12 @@
 #version 330 core
 
 // Same output convention as sdf.frag: premultiplied colour weighted by
-// coverage, and BlendMode.DISABLED writes the colour as is where the shape
+// coverage, and Blend.REPLACE writes the colour as is where the shape
 // covers at least half the pixel. The colour goes through shade() (the
 // material hook) before coverage; mesh vertices carry no texture
 // coordinates yet, so Material.uv is 0.
 
-uniform int kiln_blend_disabled;  // 1 for BlendMode.DISABLED: no partial coverage
+uniform int kiln_blend_disabled;  // 1 for Blend.REPLACE: no partial coverage
 uniform float kiln_pixel_ratio;   // target pixels per point (Material.position)
 uniform vec2 kiln_size;           // logical viewport size in points (Material.position)
 

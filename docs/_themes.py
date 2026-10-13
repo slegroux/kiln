@@ -50,17 +50,17 @@ THEMES = {
         Tutorial(
             "transforms",
             "Transforms",
-            "Translate, rotate and scale; `push_matrix` and `push_style`; orbits and fractal trees.",
+            "Translate, rotate and scale; `with transform()` and `with style()`; orbits and fractal trees.",
         ),
         Tutorial(
             "custom-shapes",
             "Custom shapes",
-            "Polygons, stars, holes, curves and beziers with `begin_shape`.",
+            "Polygons, stars, holes, curves and beziers with `with shape()`.",
         ),
         Tutorial(
             "blending",
             "Blending and trails",
-            "Additive light, multiply, screen, and fading trails with `set_background_auto(False)`.",
+            "Additive light, multiply, screen, and fading trails with `window.auto_clear = False`.",
         ),
         Tutorial(
             "text",

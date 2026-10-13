@@ -1,4 +1,4 @@
-"""Small numpy readers for .obj and .ply meshes (Mesh.load). Kiln-specific, no oF equivalent.
+"""Small numpy readers for .obj and .ply meshes (Mesh.load).
 
 ``read(path)`` returns a dict of numpy arrays: ``vertices`` (n, 3), and when
 the file has them ``normals`` (n, 3), ``tex_coords`` (n, 2, v = 0 at the top as
@@ -92,7 +92,7 @@ def _read_obj(text: str) -> dict:
     if not corners:  # no faces: a point cloud
         return {"vertices": positions}
     keys = np.array(list(corners), np.int64).reshape(-1, 3)
-    out = {"vertices": positions[keys[:, 0]]}
+    out: dict[str, np.ndarray] = {"vertices": positions[keys[:, 0]]}
     for column, kind, name in ((1, "vt", "tex_coords"), (2, "vn", "normals")):
         used = keys[:, column] >= 0
         if used.any():
@@ -204,7 +204,8 @@ def _ply_mesh(found: dict) -> dict:
     def columns(*names):
         return np.column_stack([vertex[n] for n in names]) if set(names) <= set(vertex) else None
 
-    out = {"vertices": columns("x", "y", "z").astype(np.float32)}
+    xyz = np.column_stack([vertex["x"], vertex["y"], vertex["z"]])  # checked above
+    out: dict[str, np.ndarray] = {"vertices": xyz.astype(np.float32)}
     if (normals := columns("nx", "ny", "nz")) is not None:
         out["normals"] = normals.astype(np.float32)
     if (rgb := columns("red", "green", "blue")) is not None:

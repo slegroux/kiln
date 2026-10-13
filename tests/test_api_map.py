@@ -24,19 +24,17 @@ def test_checker_reports_a_missing_table_row_and_a_missing_reference_entry(
 ):
     module = _load()
     page = tmp_path / "page.qmd"
-    page.write_text(
-        module.PAGE.read_text().replace("`kiln.draw_circle` |", "`kiln.no_such_name` |")
-    )
+    page.write_text(module.PAGE.read_text().replace("`kiln.clear` |", "`kiln.no_such_name` |"))
     config = tmp_path / "_quarto.yml"
-    config.write_text(module.QUARTO.read_text().replace("        - draw_triangle\n", ""))
+    config.write_text(module.QUARTO.read_text().replace("        - triangle\n", ""))
     monkeypatch.setattr(module, "PAGE", page)
     monkeypatch.setattr(module, "QUARTO", config)
 
     assert module.main() == 1
     out = capsys.readouterr().out
     assert "in the table but not in kiln: kiln.no_such_name" in out
-    assert "public but not in the oF table: draw_circle" in out
-    assert "public but not in a quartodoc section of _quarto.yml: draw_triangle" in out
+    assert "public but not in the oF table: clear" in out
+    assert "public but not in a quartodoc section of _quarto.yml: triangle" in out
 
 
 def test_kiln_testing_star_import_exports_only_its_helpers():
@@ -52,7 +50,7 @@ def test_kiln_testing_star_import_exports_only_its_helpers():
         "MouseMove",
         "MousePress",
         "MouseRelease",
-        "Scroll",
+        "MouseScroll",
         "drain_calls",
         "pinned_clock",
         "render_frames",
@@ -64,7 +62,7 @@ def test_a_method_may_have_its_own_reference_entry_but_it_must_exist(tmp_path, c
     config = tmp_path / "_quarto.yml"
     config.write_text(
         module.QUARTO.read_text().replace(
-            "        - Vbo.draw_instanced\n", "        - Vbo.no_such\n"
+            "        - Vbo.instance_count\n", "        - Vbo.no_such\n"
         )
     )
     monkeypatch.setattr(module, "QUARTO", config)
@@ -72,7 +70,7 @@ def test_a_method_may_have_its_own_reference_entry_but_it_must_exist(tmp_path, c
     assert module.main() == 1
     out = capsys.readouterr().out
     assert "in a quartodoc section but not public: Vbo.no_such" in out
-    assert "Vbo.draw_instanced" not in out
+    assert "Vbo.instance_count" not in out
 
 
 def test_checker_requires_every_agents_name_and_member_in_the_table(tmp_path, capsys, monkeypatch):

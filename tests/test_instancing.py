@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -171,7 +172,7 @@ def test_draw_instanced_aliases_ranges_and_explicit_counts():
     def setup(app):
         app.shader = kiln.Shader(vertex=INSTANCE_ONLY_VERT, fragment=V_FRAG)
         app.vbo = kiln.Vbo(vertices=vertices, indices=[0, 1, 2, 1, 3, 2])
-        app.vbo.set_attribute_data("offset", grid_offsets(64 * 8), divisor=1)
+        app.vbo.upload_attribute("offset", grid_offsets(64 * 8), divisor=1)
 
     lit = {}
 
@@ -185,9 +186,9 @@ def test_draw_instanced_aliases_ranges_and_explicit_counts():
 
     calls = [
         lambda v: v.draw(instances=100),
-        lambda v: v.draw_instanced(kiln.PrimitiveMode.TRIANGLES, 0, 6, 100),
+        lambda v: v.draw(kiln.PrimitiveMode.TRIANGLES, 0, 6, instances=100),
         lambda v: v.draw_elements(instances=100),
-        lambda v: v.draw_elements_instanced(kiln.PrimitiveMode.TRIANGLES, 6, 100),
+        lambda v: v.draw_elements(kiln.PrimitiveMode.TRIANGLES, 6, instances=100),
         lambda v: v.draw(first=0, count=3, instances=64 * 8),  # half of each square
     ]
     for call in calls:
@@ -210,9 +211,9 @@ def test_instance_counts_and_divisors_are_checked_at_the_call():
 
     def draw(app):
         vbo = app.vbo
-        assert vbo.get_num_instances() == 10
+        assert vbo.instance_count == 10
         with pytest.raises(ValueError, match="divisor"):
-            vbo.set_attribute("offset", grid_offsets(10), divisor=2)
+            vbo.upload_attribute("offset", grid_offsets(10), divisor=2)
         with pytest.raises(RuntimeError, match="raw shader"):
             vbo.draw(instances=3)  # Kiln's own drawing doesn't instance
         vbo.draw()  # built in: one copy, the per-instance data ignored
@@ -221,10 +222,12 @@ def test_instance_counts_and_divisors_are_checked_at_the_call():
                 vbo.draw(instances=11)
             with pytest.raises(ValueError, match="instances must be 0 or more"):
                 vbo.draw(instances=-1)
-            with pytest.raises(TypeError, match="instances must be an integer"):
+            with raises_bad_type(
+                TypeError, match="instances must be an integer", param="instances"
+            ):
                 vbo.draw(instances=2.5)
             vbo.draw(instances=0)  # nothing
-            vbo.set_attribute("spare", np.zeros(9), divisor=1)  # unread: it warns once
+            vbo.upload_attribute("spare", np.zeros(9), divisor=1)  # unread: it warns once
             with pytest.raises(ValueError, match="attributes differ: offset 10, spare 9"):
                 vbo.draw()
             vbo.draw(instances=9)
@@ -261,10 +264,10 @@ def test_a_rewrite_after_a_same_frame_draw_neither_flushes_nor_changes_the_earli
             seen.append((r.pipelines.builds, r.vbos.created, len(r.ctx.gc())))
         with app.shader:
             for row in range(8):  # eight rewrites of the whole data, each after a draw
-                app.vbo.set_attribute("offset", grid_offsets(n) + (0, 4 * row), divisor=1)
+                app.vbo.upload_attribute("offset", grid_offsets(n) + (0, 4 * row), divisor=1)
                 app.vbo.draw()
             # A whole-range update counts as a rewrite too.
-            app.vbo.update_attribute_data("offset", grid_offsets(n) + (0, 40))
+            app.vbo.write_attribute("offset", grid_offsets(n) + (0, 40))
             app.vbo.draw()
         if _state.frame_num == 9:
             seen.append((r.pipelines.builds, r.vbos.created, len(r.ctx.gc())))
@@ -301,20 +304,20 @@ def test_draws_in_update_and_draw_share_a_frame_so_a_rewrite_in_draw_takes_a_new
 
         def update(self):
             with self.shader:
-                self.vbo.set_attribute("offset", grid_offsets(n) + (0, 10), divisor=1)
+                self.vbo.upload_attribute("offset", grid_offsets(n) + (0, 10), divisor=1)
                 self.vbo.draw()  # row 10, rendered at the next frame start
 
         def draw(self):
             with self.shader:
                 # update's draw read the current generation, so this one can't be it.
-                self.vbo.set_attribute("offset", grid_offsets(n) + (0, 20), divisor=1)
+                self.vbo.upload_attribute("offset", grid_offsets(n) + (0, 20), divisor=1)
                 generations.append(self.vbo._storage.current.get("@offset", 0))
                 self.vbo.draw()  # row 20
 
     pixels = render_frames(Both(), frames=4, size=(64, 64))
     lit = pixels[..., 0] > 128
-    # With the automatic background on, the frame's clear covers update's draws (as in
-    # oF), but they were rendered at the frame start (one flush a frame, no other).
+    # With the automatic background on, the frame's clear covers update's draws, but
+    # they were rendered at the frame start (one flush a frame, no other).
     assert lit[20].all() and lit.sum() == n
     assert all(g >= 1 for g in generations), generations
     assert flushes == list(range(4)), flushes  # only begin_frame's, for update's draws
@@ -333,11 +336,10 @@ def test_a_partial_update_after_a_same_frame_draw_still_keeps_the_earlier_draw()
 
     def draw(app):
         with app.shader:
-            kiln.push_matrix()
-            kiln.translate(0, 20)
-            app.vbo.draw()  # row 20
-            kiln.pop_matrix()
-            app.vbo.update_attribute_data("offset", grid_offsets(32) + (0, 10))
+            with kiln.transform():
+                kiln.translate(0, 20)
+                app.vbo.draw()  # row 20
+            app.vbo.write_attribute("offset", grid_offsets(32) + (0, 10))
             app.vbo.draw()  # the first half on row 10, the rest still on row 0
 
     pixels, _ = render(draw, setup)
@@ -360,8 +362,8 @@ def test_per_instance_data_can_grow_and_shrink_between_draws():
     def draw(app):
         with app.shader:
             for n in (10, 64 * 30, 64 * 50, 7):  # past the storage's capacity, then small again
-                app.vbo.set_attribute("offset", grid_offsets(n), divisor=1)
-                counts.append(app.vbo.get_num_instances())
+                app.vbo.upload_attribute("offset", grid_offsets(n), divisor=1)
+                counts.append(app.vbo.instance_count)
                 app.vbo.draw()
 
     pixels, _ = render(draw, setup)

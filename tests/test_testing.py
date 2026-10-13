@@ -4,6 +4,7 @@ import time
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state, utils
@@ -21,29 +22,29 @@ class Clocked(kiln.App):
         self.steps = []
 
     def setup(self):
-        kiln.set_frame_rate(500)  # a real clock would wait for this
+        kiln.clock.target_fps = 500  # a real clock would wait for this
         self.shader = kiln.Shader(
             "vec4 shade(Material m) { return vec4(fract(m.time * 1.7), m.uv.x, 0.5, 1.0); }"
         )
 
     def update(self):
         if self.steps_rate is not None:
-            self.steps.append(len(kiln.fixed_steps(self.steps_rate, max_steps=100)))
+            self.steps.append(len(kiln.clock.fixed_steps(self.steps_rate, max_steps=100)))
 
     def draw(self):
         kiln.background(10)
         self.seen.append(
             (
-                kiln.get_frame_num(),
-                kiln.get_elapsed_time(),
-                kiln.get_elapsed_time_millis(),
-                kiln.get_last_frame_time(),
-                kiln.get_frame_rate(),
+                kiln.clock.frame,
+                kiln.clock.time,
+                int(kiln.clock.time * 1000),
+                kiln.clock.dt,
+                kiln.clock.fps,
                 _state.frame_start - _state.start_time,
             )
         )
         with self.shader:
-            kiln.draw_circle(40, 30, 20)
+            kiln.circle(40, 30, 20)
 
 
 def snapshot():
@@ -163,6 +164,6 @@ def test_fps_must_be_above_zero(fps):
 
 @pytest.mark.parametrize("fps", [float("inf"), "60", None])
 def test_pinned_clock_refuses_an_fps_that_is_not_a_finite_number(fps):
-    with pytest.raises(ValueError, match="fps"):
+    with raises_bad_type(ValueError, match="fps", param="fps"):
         with pinned_clock(fps):
             pass

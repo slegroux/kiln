@@ -6,7 +6,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_p5_map.py"
 
 TABLE = """\
-Prose citing `kiln.set_rect_mode` and `kiln.RectMode.CENTER`, and `draw_circle` unchecked.
+Prose citing `kiln.rect_mode` and `kiln.RectMode.CENTER`, and `circle` unchecked.
 
 ```python
 kiln.not_checked_in_code()
@@ -14,13 +14,13 @@ kiln.not_checked_in_code()
 
 | p5.js | Kiln | Notes |
 |---|---|---|
-| `circle` | `kiln.draw_circle` | A radius, not a diameter. |
+| `circle` | `kiln.circle` | A radius, not a diameter. |
 | `setup` | `App.setup` | |
 | `createGraphics` | `kiln.Fbo` | `with fbo:` in the notes is not checked. |
 | `random(array)` | `random.choice` | Python. |
 | `p5.Vector` | `np.ndarray` | numpy. |
 | `int` | `int` | A builtin. |
-| `mouseX` | `App.mouse_x` | `App.update` and `kiln.get_key_pressed(kiln.Key.LEFT)` are checked. |
+| `mouseX` | `kiln.mouse.x` | `App.update` and `kiln.Key.LEFT in kiln.keys` are checked. |
 """
 
 
@@ -47,21 +47,21 @@ def test_checker_passes_when_every_cited_name_exists(tmp_path, capsys, monkeypat
 
 
 def test_checker_reports_a_misspelled_name_in_the_table(tmp_path, capsys, monkeypatch):
-    text = TABLE.replace("`kiln.draw_circle` |", "`kiln.draw_cirle` |")
+    text = TABLE.replace("`kiln.circle` |", "`kiln.cirle` |")
     assert _check(text, tmp_path, monkeypatch) == 1
     out = capsys.readouterr().out
-    assert "cited but not in kiln: kiln.draw_cirle" in out
+    assert "cited but not in kiln: kiln.cirle" in out
     assert "1 unknown names" in out
 
 
 def test_checker_reports_a_misspelled_method_and_a_name_without_its_prefix(
     tmp_path, capsys, monkeypatch
 ):
-    text = TABLE.replace("`App.mouse_x`", "`App.mouse_xx`").replace("`int` |", "`draw_circle` |")
+    text = TABLE.replace("`kiln.mouse.x`", "`kiln.mouse.xx`").replace("`int` |", "`circle` |")
     assert _check(text, tmp_path, monkeypatch) == 1
     out = capsys.readouterr().out
-    assert "cited but not in kiln: App.mouse_xx" in out
-    assert "in the Kiln column but neither Kiln nor Python: draw_circle" in out
+    assert "cited but not in kiln: kiln.mouse.xx" in out
+    assert "in the Kiln column but neither Kiln nor Python: circle" in out
 
 
 def test_checker_reports_a_misspelled_name_in_the_prose(tmp_path, capsys, monkeypatch):
@@ -83,9 +83,7 @@ def test_checker_reports_a_misspelled_class_method_in_the_prose(tmp_path, capsys
 
 
 def test_checker_reports_a_misspelled_name_nested_in_a_span(tmp_path, capsys, monkeypatch):
-    text = TABLE.replace(
-        "A radius, not a diameter.", "`kiln.draw_circle(kiln.get_widht() / 2, 0, 1)`."
-    )
+    text = TABLE.replace("A radius, not a diameter.", "`kiln.circle(kiln.get_widht() / 2, 0, 1)`.")
     assert _check(text, tmp_path, monkeypatch) == 1
     assert "cited but not in kiln: kiln.get_widht" in capsys.readouterr().out
 

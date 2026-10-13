@@ -29,7 +29,7 @@ from _common import run_example
 from _kiln_touch import caption, glaze, heat
 
 import kiln
-from kiln import BlendMode, TextureFormat
+from kiln import Blend, TextureFormat
 
 W, H = 1280, 800
 N = 8000  # drops of glaze
@@ -141,8 +141,8 @@ vec4 shade(Material m) {
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Running Glaze")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Running Glaze"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1400)  # the kilns of Jingdezhen fire copper red
         self.paused = False
         self.caption = True
@@ -227,20 +227,20 @@ class Remix(kiln.App):
         # Lay the glaze: one translucent line per drop, thicker where it moves slowly.
         width = self.size * (1.0 - 0.3 * hot)
         with self.canvas:
-            kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, 255 * THIN)
-            kiln.draw_rectangle(0, 0, W, H)
-            kiln.enable_blend_mode(BlendMode.ADD)
-            for lo, hi in ((0.0, 1.4), (1.4, 2.0), (2.0, 9.0)):  # draw_lines has one width
+            kiln.blend(Blend.ALPHA)
+            kiln.fill(0, 0, 0, 255 * THIN)
+            kiln.rect(0, 0, W, H)
+            kiln.blend(Blend.ADD)
+            for lo, hi in ((0.0, 1.4), (1.4, 2.0), (2.0, 9.0)):  # lines has one width
                 sel = (width >= lo) & (width < hi)
-                kiln.set_line_width((lo + min(hi, 3.0)) / 2)
-                kiln.draw_lines(old[sel], p[sel], self.colours[sel])
+                kiln.stroke(width=(lo + min(hi, 3.0)) / 2)
+                kiln.lines(old[sel], p[sel], self.colours[sel])
             # Drops that reached their stop leave a bead, and start again on the shoulder.
             done = (p[:, 1] >= self.stop) | (p[:, 0] < -20) | (p[:, 0] > W + 20)
             if done.any():
                 beads = done & (p[:, 1] >= self.stop)
                 r = self.size[beads] * 1.2
-                kiln.draw_circles(p[beads], r, (DEPOSIT * 255, 0, 0, 255))
+                kiln.circles(p[beads], r, (DEPOSIT * 255, 0, 0, 255))
                 k = int(done.sum())
                 p[done] = np.column_stack(
                     [self.rng.uniform(0, W, k), self.rng.uniform(-10, H * DIP, k)]
@@ -248,8 +248,8 @@ class Remix(kiln.App):
                 self.stop[done] = self.drip_ends(p[done, 0])
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
-        x, y = self.mouse_x, self.mouse_y
+        dt = min(kiln.clock.dt, 1 / 20)
+        x, y = kiln.mouse.x, kiln.mouse.y
         self.mouse_in = 0 <= x < W and 0 <= y < H
         target = 1.0 if self.mouse_in else 0.0
         self.torch[2] += (target - self.torch[2]) * min(1.0, dt * 2.0)
@@ -261,7 +261,8 @@ class Remix(kiln.App):
 
     def draw(self):
         self.wall["torch"] = tuple(self.torch)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         with self.wall:
             self.canvas.draw(0, 0, W, H)
         if self.caption:
@@ -280,7 +281,7 @@ class Remix(kiln.App):
             self.caption = not self.caption
 
     def mouse_dragged(self, x, y, button):
-        dx = x - kiln.get_previous_mouse_x()
+        dx = x - kiln.mouse.previous_x
         self.tilt = float(np.clip(self.tilt + dx * 0.002, -0.5, 0.5))
 
 
