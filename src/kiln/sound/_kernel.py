@@ -32,7 +32,7 @@ never collide:
 
     | Kind       | Value | DSP                                                  |
     |------------|-------|------------------------------------------------------|
-    | saw        | 0     | retired; the value stays reserved                    |
+    | (free)     | 0     | was a prototype's saw kind; no voice has it          |
     | analog     | 1     | the classic analog voice (``Synth``), below          |
     | (free)     | 2     | was ``Pluck``'s kind; ``Pluck`` is now an analog patch |
     | sfx        | 3     | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
@@ -42,7 +42,9 @@ never collide:
 
 Implementing a kind means a ``_start_<kind>`` (initial state when a voice
 starts from silence), a ``_render_<kind>`` (adds ``n`` samples to the bus and
-clears ``V_ACTIVE`` when it has decayed) and a branch in both dispatches.
+clears ``V_ACTIVE`` when it has decayed) and a branch in both dispatches. A voice of a
+kind with no branch (a corrupt value, a free or reserved one) is deactivated by the render
+dispatch, so it cannot stay active and silent for ever.
 
 The analog kind
 ---------------
@@ -1544,6 +1546,8 @@ def mix(block, out, inp, frames, now, dac):
                     )
                     if level < SILENT:
                         block[v + V_ACTIVE] = 0.0
+                else:  # no renderer for this kind: stop the voice rather than leak it
+                    block[v + V_ACTIVE] = 0.0
                 block[v + V_AGE] += n
                 _voice_end(block, v, n)
         _buses(block, n, sr)

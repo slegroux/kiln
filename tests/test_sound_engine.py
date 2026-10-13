@@ -170,6 +170,20 @@ def test_a_nan_voice_turns_into_silence():
     assert np.all(np.isfinite(ring))
 
 
+@pytest.mark.parametrize("kind", [0, 2, 12, 15, 99])
+def test_a_voice_of_an_unknown_kind_is_deactivated_instead_of_leaking(kind):
+    synth = kiln.Synth()
+    synth.note_on(220)
+    render(0.05)
+    state = _shared.block.copy()
+    v = voice_of(synth)
+    state[v + _shared.V_KIND] = kind  # a corrupt kind, or one no kernel branch renders
+    out = np.zeros(512, dtype=np.float32)
+    assert mix(state, out, np.zeros(0, dtype=np.float32), 256, 0.0, 0.0)
+    assert state[v + V_ACTIVE] == 0.0
+    assert not out.any() or np.all(np.isfinite(out))
+
+
 def test_volume_glide_to_zero_snaps_to_zero_instead_of_going_subnormal():
     synth = kiln.Synth()
     synth.note_on(220)

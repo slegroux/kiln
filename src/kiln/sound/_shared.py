@@ -409,7 +409,8 @@ VOICE_MEM_OFF = FX_MEM_OFF + FX_MEM_LEN  # voice k's line is row k (VOICE_MEM_LE
 BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
 
 # Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
-KIND_SAW = 0
+# 0 was the first prototype's saw kind, since removed; no voice has it, and the kernel
+# deactivates any kind it has no branch for.
 KIND_ANALOG = 1
 # 2 was Pluck's own kind, since removed: Pluck is an analog patch.
 KIND_SFX = 3
