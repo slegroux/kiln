@@ -321,7 +321,7 @@ class Fountain(kiln.App):
         with self.sparks:
             self.points.draw()
 
-show_video(Fountain(), size=(400, 300))
+show_video(Fountain(), size=(400, 300), width=320)
 ```
 
 Python does almost nothing here: per frame, two draws and a swap. The GPU does 65,536

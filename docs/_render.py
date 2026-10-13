@@ -111,13 +111,15 @@ def compact_video(page: str, frames: int = 30, fps: int = 15) -> None:
     _video.update(frames=frames, fps=fps, page=page, count=0)
 
 
-def _encode_mp4(images: list, fps: int, path: Path, audio: Path | None = None) -> None:
+def _encode_mp4(
+    images: list, fps: int, path: Path, audio: Path | None = None, crf: int = 25
+) -> None:
     """Writes ``images`` (RGB) to ``path`` as H.264, yuv420p, with the index up front.
 
     Tagged BT.709 so every browser reads the colours the same way, and bit-exact
     (no encoder version, no timestamps) on one thread, so the same frames give
     the same bytes. ``audio``, a sound file, adds an AAC track (mono, 64 kbps),
-    cut to the video's length.
+    cut to the video's length. ``crf`` is x264's quality: higher is smaller and softer.
     """
     width, height = images[0].size
     sound = ["-an"]
@@ -131,13 +133,23 @@ def _encode_mp4(images: list, fps: int, path: Path, audio: Path | None = None) -
         *("-framerate", str(fps), "-i", "-", *sound),
         # Even sides (yuv420p needs them), full-range RGB to BT.709 limited-range YUV.
         *("-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,scale=out_color_matrix=bt709:out_range=tv"),
-        *("-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryslow", "-crf", "25"),
+        *("-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "veryslow", "-crf", str(crf)),
         *("-threads", "1"),
         *("-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"),
         *("-movflags", "+faststart", "-fflags", "+bitexact", "-flags:v", "+bitexact"),
         *("-map_metadata", "-1", str(path)),
     ]
     subprocess.run(command, input=b"".join(im.tobytes() for im in images), check=True)
+
+
+def _video_frames(frames: int, start: int, every: int) -> tuple[int, range]:
+    """How many frames ``show_video`` renders, and which of them it records."""
+    if frames < 1 or start < 0 or every < 1:
+        raise ValueError(
+            f"need frames >= 1, start >= 0 and every >= 1, got {frames}, {start}, {every}"
+        )
+    rendered = start + (frames - 1) * every + 1
+    return rendered, range(start, rendered, every)
 
 
 def show_video(
@@ -148,6 +160,10 @@ def show_video(
     events=(),
     width: int | None = None,
     with_gui: bool = False,
+    crf: int = 25,
+    start: int = 0,
+    every: int = 1,
+    poster: str = "middle",
 ) -> None:
     """Renders ``frames`` frames of an App and displays them as a looping MP4.
 
@@ -155,19 +171,39 @@ def show_video(
     The clock is pinned to the playback speed: frame n starts at n / fps seconds (see
     ``pinned_clock``). ``width`` scales the video down to that many pixels across.
     ``with_gui=True`` includes the ``kiln.Gui`` panels, as in ``show``.
-    The video is a muted, looping, autoplaying ``<video>`` with a poster frame (the
-    middle one), written to ``media/`` next to the page when the page called
-    ``compact_video``, and embedded in the page otherwise or if the file can't be written.
+
+    ``crf`` is the H.264 quality (x264's constant rate factor): 25 by default, 28 or 30
+    for busy clips that would otherwise weigh too much. ``start`` renders that many
+    frames before the video begins, so a clip can end at a later moment (a still's, say).
+    ``every=n`` keeps every n-th frame from there, a time-lapse n times faster than real
+    time: the clock still runs at ``fps``, so a ``kiln.clock.fixed_steps`` simulation keeps its
+    pace. ``events`` count every rendered frame, from 0, the skipped ones included.
+
+    The video is a muted, looping, autoplaying ``<video>`` with a poster frame, the
+    shown one before it plays: ``poster="middle"`` (the default) or ``"last"`` (the moment
+    the clip ends on, for a gallery piece whose clip ends at its picture). It is written
+    to ``media/`` next to the page when the page called ``compact_video``, and embedded
+    in the page otherwise or if the file can't be written.
     """
+    if poster not in ("middle", "last"):
+        raise ValueError(f'poster is "middle" or "last", got {poster!r}')
     frames = _video["frames"] if frames is None else frames
     fps = _video["fps"] if fps is None else fps
+    rendered, kept = _video_frames(frames, start, every)
     pixels: list[np.ndarray] = []
+    count = [0]
+
+    def keep(frame: np.ndarray) -> None:
+        n, count[0] = count[0], count[0] + 1
+        if n in kept:
+            pixels.append(frame)
+
     with pinned_clock(fps):
         render_frames(
             _as_app(app_or_draw_fn),
-            frames=frames,
+            frames=rendered,
             size=size,
-            on_frame=pixels.append,
+            on_frame=keep,
             events=events,
             with_gui=with_gui,
         )
@@ -175,8 +211,9 @@ def show_video(
     if width is not None and width < images[0].width:
         height = round(images[0].height * width / images[0].width)
         images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
-    poster = io.BytesIO()
-    images[len(images) // 2].save(poster, format="JPEG", quality=80, optimize=True)
+    still = images[-1] if poster == "last" else images[len(images) // 2]
+    poster_jpeg = io.BytesIO()
+    still.save(poster_jpeg, format="JPEG", quality=80, optimize=True)
     shown, high = images[0].size
     video_src = poster_src = None
     if _video["page"] is not None:
@@ -186,18 +223,18 @@ def show_video(
             # The kernel runs in the page's folder; Quarto says so too.
             folder = Path(os.environ.get("QUARTO_DOCUMENT_PATH", ".")) / "media"
             folder.mkdir(exist_ok=True)
-            _encode_mp4(images, fps, folder / f"{name}.mp4")
-            (folder / f"{name}.jpg").write_bytes(poster.getvalue())
+            _encode_mp4(images, fps, folder / f"{name}.mp4", crf=crf)
+            (folder / f"{name}.jpg").write_bytes(poster_jpeg.getvalue())
         except OSError:
             pass  # fall back to embedding it
         else:
             video_src, poster_src = f"media/{name}.mp4", f"media/{name}.jpg"
     if video_src is None:
         with tempfile.TemporaryDirectory() as folder:
-            _encode_mp4(images, fps, Path(folder) / "clip.mp4")
+            _encode_mp4(images, fps, Path(folder) / "clip.mp4", crf=crf)
             data = (Path(folder) / "clip.mp4").read_bytes()
         video_src = "data:video/mp4;base64," + base64.b64encode(data).decode()
-        poster_src = "data:image/jpeg;base64," + base64.b64encode(poster.getvalue()).decode()
+        poster_src = "data:image/jpeg;base64," + base64.b64encode(poster_jpeg.getvalue()).decode()
     display(
         HTML(
             f'<video class="kiln-video" width="{shown}" height="{high}" autoplay loop muted '
