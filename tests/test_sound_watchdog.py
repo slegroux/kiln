@@ -15,6 +15,7 @@ import pytest
 from kiln.sound import _engine, _shared
 from kiln.sound._shared import H_CALLS
 from kiln.sound.effects import master
+from kiln.sound.offline import render
 
 SETTINGS = (48000, 256, 2, 0)
 
@@ -362,12 +363,108 @@ def test_a_stop_that_hangs_never_holds_the_engine_lock(hanging, monkeypatch):
     assert "error" not in outcome
     assert outcome["warnings"] == ["the audio stream on 'Fake Out' did not stop; leaving it open"]
     # Given up: no longer the engine's, never closed (its stop may still be running).
-    assert not _engine.is_open() and not _engine.is_running()
-    assert len(_engine._stuck) == 1 and "abort" not in hanging.calls
+    assert not _engine.is_open() and len(_engine._stuck) == 1
+    assert "abort" not in hanging.calls and "close" not in hanging.calls
+
+
+def give_up(hanging, monkeypatch):
+    """Opens a stream and stops it; the stop hangs (no abort follows) and is given up."""
+    monkeypatch.setattr(_engine, "_ABORT_DURING_STOP", False)
+    _engine.open_stream(*SETTINGS, None)
+    with pytest.warns(RuntimeWarning, match="did not stop"):
+        _engine.stop()
+    assert not _engine.is_open() and len(_engine._stuck) == 1
+
+
+def let_the_stop_return(hanging):
+    hanging.release.set()
+    for _, _, calls in _engine._stuck:
+        for call in calls:
+            call.join(5.0)
+
+
+def test_a_given_up_stop_still_running_keeps_the_engine_busy(hanging, monkeypatch):
+    give_up(hanging, monkeypatch)
+    # Its callback may still mix on the block: nothing else may use the sound.
+    assert _engine.is_running()
+    with pytest.raises(RuntimeError, match="device is running"):
+        render(0.01)
+    with pytest.raises(RuntimeError, match="still stopping"):
+        _engine.open_stream(*SETTINGS, None)
+    _engine._tick(100.0)
     _engine.close()
-    assert "close" not in hanging.calls
-    _engine._initialise()  # PortAudio isn't terminated (and its streams closed) under it
-    assert "terminate" not in hanging.calls
+    _engine._initialise()  # PortAudio isn't terminated (closing its streams) under the stop
+    assert "close" not in hanging.calls and "terminate" not in hanging.calls
+    assert hanging.opened == 1
+
+
+def test_a_given_up_stream_is_closed_once_its_stop_returns(hanging, monkeypatch):
+    give_up(hanging, monkeypatch)
+    let_the_stop_return(hanging)
+    assert not _engine.is_running()
+    _engine._tick(100.0)  # the watchdog reaps it
+    assert hanging.calls[-1] == "close" and not _engine._stuck
+    _engine._initialise()  # and PortAudio can be re-initialised again
+    assert hanging.calls[-2:] == ["terminate", "init"]
+
+
+def test_start_after_a_give_up_reopens_once_the_stop_returns(hanging, monkeypatch):
+    give_up(hanging, monkeypatch)
+    _engine.start()
+    _engine._tick(100.0)
+    assert hanging.opened == 1  # not while the old stream may still call back
+    let_the_stop_return(hanging)
+    _engine._tick(100.25)
+    assert hanging.opened == 2 and _engine.is_open() and _engine.is_running()
+    assert "close" in hanging.calls and not _engine._stuck
+
+
+def test_open_stream_after_a_give_up_opens_once_the_stop_returns(hanging, monkeypatch):
+    give_up(hanging, monkeypatch)
+    let_the_stop_return(hanging)
+    _engine.open_stream(*SETTINGS, None)  # reaps the old stream first
+    assert hanging.opened == 2 and _engine.is_open() and not _engine._stuck
+
+
+def test_a_stop_interrupted_while_waiting_is_given_up(hanging, monkeypatch):
+    monkeypatch.setattr(_engine, "_ABORT_DURING_STOP", False)
+    _engine.open_stream(*SETTINGS, None)
+
+    def interrupted(self, timeout=None):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_engine._Call, "join", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            _engine.stop()
+    # The stop thread is running: the stream is given up, not left marked running.
+    assert not _engine.is_open() and len(_engine._stuck) == 1 and _engine.is_running()
+
+
+def test_a_stop_that_never_started_leaves_the_stream_playing(hanging, monkeypatch):
+    _engine.open_stream(*SETTINGS, None)
+
+    def no_thread(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(_engine._Call, "start", no_thread)
+        with pytest.raises(RuntimeError, match="can't start new thread"):
+            _engine.stop()
+    assert _engine.is_open() and _engine._running and not _engine._stuck
+    hanging.stop_hangs = False
+    _engine.close()
+    assert hanging.calls[-2:] == ["stop", "close"]
+
+
+def test_helper_threads_are_named_by_role(hanging, monkeypatch):
+    monkeypatch.setattr(_engine, "_ABORT_DURING_STOP", True)
+    hanging.abort_hangs = True
+    _engine.open_stream(*SETTINGS, None)
+    with pytest.warns(RuntimeWarning, match="did not stop"):
+        _engine.stop()
+    ((_, _, calls),) = _engine._stuck
+    assert [call.name for call in calls] == ["kiln-audio-stop", "kiln-audio-abort"]
 
 
 def test_a_stop_that_hangs_is_aborted_where_that_is_safe(hanging, monkeypatch):

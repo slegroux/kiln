@@ -33,8 +33,11 @@ Stopping never hangs the engine. ``Pa_StopStream`` is a blocking C call that onc
 took 15 minutes on a loaded machine, so it runs on a thread of its own, outside
 ``_lock`` (see ``_halt``): the watchdog and the main thread carry on meanwhile. A
 stop still running after ``STOP_S`` is aborted where the host API allows it, and a
-stream that still hasn't stopped after ``ABORT_S`` more is given up, with a warning:
-left open, never closed under its stop, and PortAudio is never terminated after it.
+stream that still hasn't stopped after ``ABORT_S`` more is given up, with a warning.
+A given-up stream is never closed while its stop runs, and PortAudio is not
+terminated meanwhile. Its callback may still mix on the shared block, so the engine
+counts as running (``is_running``) and opens no other stream until the stop
+returns; then the watchdog closes it (``_reap_stuck``).
 """
 
 import atexit
@@ -70,8 +73,7 @@ WATCH_S = 0.25  # how often the watchdog looks at the stream
 LOST_S = 1.0  # a running stream that renders nothing for this long has lost its device
 START_GRACE_S = 3.0  # a stream gets this long for its first buffer (Bluetooth starts slowly)
 MAX_BACKOFF_S = 10.0  # failed reopens are retried after LOST_S, doubling up to this
-STOP_S = 1.0  # a stop gets this long before the stream is aborted
-ABORT_S = 1.0  # then the abort gets this long before the stream is given up
+ABORT_S = 1.0  # an abort gets this long before the stream is given up
 
 _PA_FLOAT32 = 0x1
 _PA_CLIP_OFF = 0x1
@@ -83,6 +85,9 @@ _PA_STREAM_IS_STOPPED = -9983  # paStreamIsStopped: the callback ended the strea
 # the same AudioOutputUnitStop and wait. ALSA would join the callback thread twice and
 # WASAPI close its handles twice, both undefined behaviour. Elsewhere the stop is given up.
 _ABORT_DURING_STOP = sys.platform == "darwin"
+# A stop gets this long before the stream is aborted, or, where no abort can follow, given
+# up: longer then, so that a slow stop isn't given up (its device list frozen until it ends).
+STOP_S = 1.0 if _ABORT_DURING_STOP else 4.0
 
 _SIG = types.int32(
     types.CPointer(types.float32),  # input
@@ -150,7 +155,9 @@ _lock = threading.RLock()  # the main thread and the watchdog; never the audio t
 # holds it, but not _lock, while PortAudio stops the stream: nobody starts, closes or stops
 # the stream under it, and nobody waits longer than STOP_S + ABORT_S.
 _op_lock = threading.RLock()
-_stuck: list = []  # (stream, block) whose stop never returned: never closed nor terminated
+# Given-up streams: (stream, block, the _Call threads still on it). Closed once those end;
+# meanwhile the engine is busy and PortAudio is never terminated.
+_stuck: list = []
 _watchdog = None
 _quit = threading.Event()
 # Watchdog state, touched under _lock: the buffer count last seen and when it changed,
@@ -219,6 +226,12 @@ def open_stream(
     with _op_lock:
         close()  # outside _lock: a stop waits on PortAudio
         with _lock:
+            _reap_stuck()
+            if _busy():
+                raise RuntimeError(
+                    "the last audio stream is still stopping (PortAudio is stuck);"
+                    " no other stream can open on the sound until it has"
+                )
             pa = _portaudio()
             if not _pa_ready:  # the watchdog's last re-initialisation failed
                 _initialise()
@@ -274,7 +287,8 @@ def start() -> None:
     """Starts (or resumes) the stream; one being reopened after a device loss stays wanted."""
     global _wanted
     with _op_lock, _lock:
-        _start()
+        _reap_stuck()
+        _start()  # after a give-up there is no stream: the watchdog reopens one when it can
         _wanted = _settings is not None
         _watch_reset(time.monotonic())
 
@@ -282,9 +296,9 @@ def start() -> None:
 def stop() -> None:
     """Stops the stream after the buffers already queued have played; it can start again.
 
-    Never hangs: see ``_halt``. A stream that won't stop is given up, with a warning; the
-    next ``start`` (through the watchdog) or instrument opens a new one. A failed stop
-    still leaves the stream marked stopped, and raises.
+    Never hangs: see ``_halt``. A stream that won't stop is given up, with a warning; once
+    its stop returns, ``start`` (through the watchdog) or the next instrument opens a new
+    one. A failed stop still leaves the stream marked stopped, and raises.
     """
     global _running, _wanted, _stream, _stream_block
     with _op_lock:
@@ -293,14 +307,16 @@ def stop() -> None:
             stream = _stream if _running else None
         if stream is None:
             return
+        calls: list[_Call] = []
         err = None
         try:
-            err = _halt(stream, drain=True)
+            err = _halt(stream, True, calls)
         finally:
             with _lock:
-                _running = False
-                if err is None:  # never returned (or raised): may still be stopping
-                    _stuck.append((stream, _stream_block))
+                if calls:  # else the stop never started: the stream plays on
+                    _running = False
+                if calls and err is None:  # not returned, or interrupted: may still be stopping
+                    _stuck.append((stream, _stream_block, calls))
                     _stream = None
                     _stream_block = None
         if err is None:
@@ -335,35 +351,64 @@ def close() -> None:
 class _Call(threading.Thread):
     """A PortAudio call on a daemon thread of its own, so the caller can stop waiting."""
 
-    def __init__(self, function, stream):
-        super().__init__(name="kiln-audio-stop", daemon=True)
+    def __init__(self, function, stream, role: str):
+        super().__init__(name=f"kiln-audio-{role}", daemon=True)
         self.function = function
         self.stream = stream
-        self.result: int | None = None  # None while running (or if the call raised)
+        self.result: int | None = None  # None while running, or if the call raised
+        self.error: BaseException | None = None
         self.start()
 
     def run(self) -> None:
-        self.result = self.function(self.stream)
+        try:
+            self.result = self.function(self.stream)
+        except BaseException as error:  # kept for the caller, which re-raises it
+            self.error = error
 
 
-def _halt(stream, drain: bool) -> int | None:
+def _halt(stream, drain: bool, calls: list) -> int | None:
     """Stops ``stream``, after its queued buffers (``drain``) or at once; never for ever.
 
     Called without ``_lock``. The stop runs on a thread and gets ``STOP_S``; then, where
     PortAudio allows it (``_ABORT_DURING_STOP``), the stream is aborted, and the stop and
-    the abort get ``ABORT_S`` more. Returns PortAudio's result, or None while either call
-    is still running: the stream may still be stopping, so it must not be closed.
+    the abort get ``ABORT_S`` more. Each thread started goes in ``calls``, so a caller
+    interrupted here (Ctrl-C in a join) still knows a stop may be running.
+
+    Returns PortAudio's result, or None while either call is still running: the stream
+    may still be stopping, so it must not be closed. Raises what the stop raised.
     """
-    stopping = _Call(_pa.Pa_StopStream if drain else _pa.Pa_AbortStream, stream)
+    stopping = _Call(_pa.Pa_StopStream if drain else _pa.Pa_AbortStream, stream, "stop")
+    calls.append(stopping)
     stopping.join(STOP_S)
     if drain and stopping.is_alive() and _ABORT_DURING_STOP:
         deadline = time.monotonic() + ABORT_S
-        aborting = _Call(_pa.Pa_AbortStream, stream)
+        aborting = _Call(_pa.Pa_AbortStream, stream, "abort")
+        calls.append(aborting)
         aborting.join(ABORT_S)
         stopping.join(max(0.0, deadline - time.monotonic()))
         if aborting.is_alive():
             return None
-    return None if stopping.is_alive() else stopping.result
+    if stopping.is_alive():
+        return None
+    if stopping.error is not None:
+        raise stopping.error
+    return stopping.result
+
+
+def _busy() -> bool:
+    """True while a given-up stream's stop (or abort) still runs: it may still call back."""
+    return any(call.is_alive() for _, _, calls in _stuck for call in calls)
+
+
+def _reap_stuck() -> None:
+    """Closes the given-up streams whose stop has returned at last (under ``_lock``)."""
+    if _pa is None:  # terminated at exit
+        return
+    for entry in list(_stuck):
+        stream, _, calls = entry
+        if not any(call.is_alive() for call in calls):
+            _stuck.remove(entry)
+            _pa.Pa_CloseStream(stream)  # errors ignored: it is no longer the engine's
 
 
 def device_name() -> str:
@@ -421,6 +466,7 @@ def _tick(now: float) -> None:
     """
     global _seen_calls, _seen_at, _retry_at, _backoff, _failing
     with _lock:
+        _reap_stuck()
         if not _wanted or _settings is None:
             _watch_reset(now)
             return
@@ -431,7 +477,7 @@ def _tick(now: float) -> None:
             limit = LOST_S if calls > 0 else START_GRACE_S
             if now - _seen_at < limit and _pa.Pa_IsStreamActive(_stream) == 1:
                 return
-        elif now < _retry_at:
+        elif now < _retry_at or _busy():  # busy: no second stream on the block
             return
         try:
             _recover()
@@ -453,7 +499,7 @@ def _initialise() -> None:
     """Re-initialises PortAudio, refreshing its device list (a snapshot from Pa_Initialize)."""
     global _pa_ready
     if _pa_ready and _stuck:
-        return  # terminating would close a stream under its stop; the list stays as it is
+        return  # terminating would close a stream under its stop (reaped by now if it ended)
     if _pa_ready:
         _pa.Pa_Terminate()
         _pa_ready = False
@@ -498,8 +544,12 @@ def is_open() -> bool:
 
 
 def is_running() -> bool:
-    """True while the stream is running, or should be and is being reopened after a device loss."""
-    return _running or (_wanted and _settings is not None)
+    """True while the stream is running, or should be and is being reopened after a device loss.
+
+    Also while a stream given up in its stop may still be calling back: the sound is not
+    the caller's alone (offline rendering, freeing effects) until that stop returns.
+    """
+    return _running or (_wanted and _settings is not None) or _busy()
 
 
 def stream_time(wait: bool = True) -> float | None:
@@ -520,25 +570,36 @@ def stream_time(wait: bool = True) -> float | None:
 
 def _terminate() -> None:
     # Runs at exit, before the shared block can be freed under a running callback.
-    # Bounded: the stream is aborted (nothing is left to hear drain), and given up after
-    # STOP_S if even that hangs. Errors are ignored: the process is ending.
+    # PortAudio's error codes are ignored: the process is ending. Every wait is bounded
+    # (the watchdog, the locks, the abort, which is given up after STOP_S); Pa_CloseStream
+    # and Pa_Terminate themselves are not. A lock that doesn't come (a stop or a reopen
+    # stuck in PortAudio) leaves everything as it is: touching the stream then could close
+    # it under that call.
     global _pa, _pa_ready, _stream, _stream_block, _running, _settings, _wanted
     _quit.set()
     if _watchdog is not None:
         _watchdog.join(timeout=2 * WATCH_S + 1.0)
-    with _op_lock:
-        if _pa is None:
+    if not _op_lock.acquire(timeout=STOP_S + ABORT_S + 1.0):
+        return
+    try:
+        if _pa is None or not _lock.acquire(timeout=STOP_S + ABORT_S + 1.0):
             return
-        with _lock:
+        try:
+            _reap_stuck()
             stream, block, running = _stream, _stream_block, _running
             _stream = _stream_block = _settings = None
             _running = _wanted = False
+        finally:
+            _lock.release()
         if stream is not None:
-            if running and _halt(stream, drain=False) is None:
-                _stuck.append((stream, block))
+            calls: list[_Call] = []
+            if running and _halt(stream, False, calls) is None:
+                _stuck.append((stream, block, calls))
             else:
                 _pa.Pa_CloseStream(stream)
         if _pa_ready and not _stuck:
             _pa.Pa_Terminate()
         _pa = None
         _pa_ready = False
+    finally:
+        _op_lock.release()
