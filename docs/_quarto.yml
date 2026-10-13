@@ -210,13 +210,13 @@ quartodoc:
             - reset_matrix
             - current_matrix
             - apply_matrix
-    - title: Style stack
+    - title: Style scopes
       desc: Saving and restoring fill, stroke and the other drawing style.
       contents:
         - kind: page
-          path: style-stack
+          path: style-scopes
           summary:
-            name: Style stack
+            name: Style scopes
             desc: Saving and restoring fill, stroke and the other drawing style.
           contents:
             - style
