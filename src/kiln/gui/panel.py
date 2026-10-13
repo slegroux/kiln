@@ -798,7 +798,7 @@ class Gui:
 
         It holds no Parameter, so presets skip it, and a press on it never reaches
         the App. With ``kiln.sound``, turn the number into Hz for a synth,
-        ``440 * 2 ** ((note - 69) / 12)``: ``synth.note_on(kiln.sound.note_to_freq(note),
+        ``440 * 2 ** ((note - 69) / 12)``: ``synth.note_on(kiln.note_to_freq(note),
         velocity)`` does it.
 
         Args:

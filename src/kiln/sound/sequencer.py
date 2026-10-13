@@ -51,7 +51,7 @@ def note_to_freq(note) -> float:
     ``note_to_freq("A4")`` and ``note_to_freq(69)`` are both 440.0, and a MIDI number
     may be fractional (69.5 is a quarter tone up). It is what ``synth.note_on`` wants::
 
-        synth.note_on(kiln.sound.note_to_freq("C#3"))
+        synth.note_on(kiln.note_to_freq("C#3"))
 
     Raises:
         ValueError: Not a note name or a finite number.

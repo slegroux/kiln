@@ -1717,8 +1717,8 @@ class Showcase(kiln.App):
         self.sound_on = True
         self.note = note
         self.synth.note_off()  # one held note at a time
-        self.synth.note_on(kiln.sound.note_to_freq(note))
-        self.pluck.note_on(kiln.sound.note_to_freq(note + 12))
+        self.synth.note_on(kiln.note_to_freq(note))
+        self.pluck.note_on(kiln.note_to_freq(note + 12))
         self.groove.stop()
         self.groove.start()  # from the first step, at every click
 
