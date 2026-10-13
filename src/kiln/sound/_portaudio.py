@@ -51,11 +51,11 @@ def check(pa, err: int, what: str) -> None:
 
 def load():
     """Loads and initialises PortAudio: the copy bundled with sounddevice, else the system's."""
-    try:
-        import _sounddevice_data
-    except ImportError as error:
+    # Looked up rather than imported: the package only exists where sounddevice bundles PortAudio.
+    bundled = importlib.util.find_spec("_sounddevice_data")
+    if bundled is None or bundled.origin is None:
         if importlib.util.find_spec("sounddevice") is None:
-            raise ImportError(_shared.EXTRA_MESSAGE) from error
+            raise ImportError(_shared.EXTRA_MESSAGE)
         # sounddevice bundles PortAudio only on macOS and Windows; elsewhere it uses the system's.
         path = ctypes.util.find_library("portaudio")
         if path is None:
@@ -63,9 +63,9 @@ def load():
                 "Kiln's real-time audio needs the PortAudio library (libportaudio), which "
                 "sounddevice does not bundle on Linux: install it (Debian and Ubuntu: "
                 "sudo apt install libportaudio2), or set KILN_AUDIO=offline to render offline"
-            ) from error
+            )
     else:
-        folder = os.path.join(os.path.dirname(_sounddevice_data.__file__), "portaudio-binaries")
+        folder = os.path.join(os.path.dirname(bundled.origin), "portaudio-binaries")
         names = [f for f in os.listdir(folder) if f.endswith(".dylib")]
         if not names:
             raise RuntimeError(f"no PortAudio library in {folder}; real-time audio is macOS-only")
