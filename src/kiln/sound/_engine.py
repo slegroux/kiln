@@ -397,7 +397,8 @@ def _halt(stream, drain: bool, calls: list) -> int | None:
 
 def _busy() -> bool:
     """True while a given-up stream's stop (or abort) still runs: it may still call back."""
-    return any(call.is_alive() for _, _, calls in _stuck for call in calls)
+    # A snapshot: the watchdog's _reap_stuck may remove entries while this iterates.
+    return any(call.is_alive() for _, _, calls in tuple(_stuck) for call in calls)
 
 
 def _reap_stuck() -> None:
