@@ -13,6 +13,9 @@
 # offline sound tests (the "sound" extra, no device, no libportaudio) run here.
 name: CI
 
+permissions:
+  contents: read
+
 # Runs on pushes to main and on pull requests (not on every feature-branch push), and a
 # newer run on the same branch cancels the older one.
 on:
@@ -27,16 +30,20 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"]
     env:
-      # Pin every uv command to 3.11; without it each `uv run` re-syncs to
+      # Pin every uv command to the matrix Python; without it each `uv run` re-syncs to
       # .python-version (3.13), drops the sound extra, and the tests never run on
       # the oldest Python.
-      UV_PYTHON: "3.11"
+      UV_PYTHON: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
-      - name: Python 3.11
-        run: uv python install 3.11
+      - name: Python ${{ matrix.python }}
+        run: uv python install ${{ matrix.python }}
       - name: Install (fails if uv.lock is out of date with pyproject.toml)
         run: uv sync --locked --extra sound
       - name: Lint
@@ -50,6 +57,31 @@ jobs:
       - name: API map
         run: uv run --no-sync python scripts/check_api_map.py
       - name: Python version
-        run: uv run --no-sync python -c "import sys; assert sys.version_info[:2] == (3, 11), sys.version"
+        run: uv run --no-sync python -c "import sys; assert f'{sys.version_info[0]}.{sys.version_info[1]}' == '${{ matrix.python }}', sys.version"
       - name: Build
         run: uv build
+
+  # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too. The GL smoke
+  # step is an experiment: we do not yet know whether GitHub's macOS runners give an
+  # OpenGL 4.1 context, so it may fail without turning CI red (continue-on-error); its
+  # log tells us whether the `gpu` tests could ever run in CI.
+  test-macos:
+    runs-on: macos-14
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install (fails if uv.lock is out of date with pyproject.toml)
+        run: uv sync --locked --extra sound
+      - name: Tests (gpu, audio and slow tests run locally only)
+        run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
+      - name: GL smoke (hidden window, one frame; may fail if the runner has no OpenGL 4.1)
+        continue-on-error: true
+        run: |
+          uv run --no-sync python -c "
+          import kiln
+          from kiln.testing import render_frames
+          frame = render_frames(kiln.App(), frames=1, size=(64, 64))
+          print('GL smoke ok', frame.shape)
+          "
