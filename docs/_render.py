@@ -142,6 +142,16 @@ def _encode_mp4(
     subprocess.run(command, input=b"".join(im.tobytes() for im in images), check=True)
 
 
+def _video_frames(frames: int, start: int, every: int) -> tuple[int, range]:
+    """How many frames ``show_video`` renders, and which of them it records."""
+    if frames < 1 or start < 0 or every < 1:
+        raise ValueError(
+            f"need frames >= 1, start >= 0 and every >= 1, got {frames}, {start}, {every}"
+        )
+    rendered = start + (frames - 1) * every + 1
+    return rendered, range(start, rendered, every)
+
+
 def show_video(
     app_or_draw_fn,
     frames: int | None = None,
@@ -179,18 +189,19 @@ def show_video(
         raise ValueError(f'poster is "middle" or "last", got {poster!r}')
     frames = _video["frames"] if frames is None else frames
     fps = _video["fps"] if fps is None else fps
+    rendered, kept = _video_frames(frames, start, every)
     pixels: list[np.ndarray] = []
-    rendered = [0]
+    count = [0]
 
     def keep(frame: np.ndarray) -> None:
-        n, rendered[0] = rendered[0], rendered[0] + 1
-        if n >= start and (n - start) % every == 0:
+        n, count[0] = count[0], count[0] + 1
+        if n in kept:
             pixels.append(frame)
 
     with pinned_clock(fps):
         render_frames(
             _as_app(app_or_draw_fn),
-            frames=start + (frames - 1) * every + 1,
+            frames=rendered,
             size=size,
             on_frame=keep,
             events=events,
