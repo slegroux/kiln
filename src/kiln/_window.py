@@ -200,6 +200,10 @@ class GlfwWindow:
             glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
             glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, True)
             glfw.window_hint(glfw.VISIBLE, visible)
+            if not visible:
+                # A title bar makes the OS clamp the height to the display; a hidden window
+                # (tests, docs renders) must keep the size it was asked for on any display.
+                glfw.window_hint(glfw.DECORATED, False)
             if background:
                 glfw.window_hint(glfw.FOCUSED, False)
                 glfw.window_hint(glfw.FOCUS_ON_SHOW, False)

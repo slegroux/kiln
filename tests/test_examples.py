@@ -886,3 +886,14 @@ def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock
     assert 150 < len(pop) <= module.ROOM and (pop.kind != module.PREY).sum() == 1
     assert pop.id.max() >= module.ROOM  # prey were born (ids are never reused), so some died
     assert (app.moss.values < app.moss.cap - 0.1).any()  # the flock grazed the moss down
+
+
+def test_showcase_window_fits_1080p_and_hidden_renders_keep_their_size():
+    """The showcase opens within a 1920 x 1080 display; a test render is never clamped to one."""
+    module = load_example("showcase.py")
+    w, h = module.WINDOW
+    assert w <= 1920 and h <= 1000
+    assert abs(w / h - module.W / module.H) < 0.01  # the canvas scales evenly: no bars
+    # Taller than any display: a hidden window keeps the size it was asked for.
+    pixels = render_frames(module.Showcase(), frames=1, size=(module.W, 2200))
+    assert pixels.shape[:2] == (2200, module.W)

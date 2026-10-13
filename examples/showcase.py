@@ -94,6 +94,10 @@ COLS = math.ceil(math.sqrt(SOUND))
 ROWS = math.ceil(SOUND / COLS)
 W = GAP + COLS * (PW + GAP)  # 1598 for 5 columns
 H = HEADER + FOOTER + GAP + ROWS * (PH + GAP) + SOUND_H + GAP  # 1286 for 4 rows
+# The window opens scaled down to fit a 1920 x 1080 display (menu bar and title bar included);
+# the canvas scales with it and the rose's Gui folds. A bigger window or fullscreen shows it whole.
+WINDOW_H = 1000
+WINDOW = (round(W * WINDOW_H / H), WINDOW_H)  # 1243 x 1000 from the 1598 x 1286 design
 LOW_NOTE, NOTES = 48, 25  # the sound panel's x runs over two octaves of MIDI notes, C3 to C5
 # A click also plays one bar of drums: a row of 16 steps each (X is an accent), then a bar
 # of rest, during which the groove stops. The grid of steps is drawn, with its playhead.
@@ -1881,4 +1885,4 @@ class Showcase(kiln.App):
 
 
 if __name__ == "__main__":
-    run_example(Showcase(), W, H, "kiln showcase")
+    run_example(Showcase(), *WINDOW, "kiln showcase")
