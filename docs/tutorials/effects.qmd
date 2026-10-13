@@ -245,7 +245,10 @@ with record(stereo=True):
 ```
 
 When a sketch's window closes, `kiln.master.fx` empties, like the sequencers stop,
-so nothing a sketch started outlives it.
+so nothing a sketch started outlives it. `kiln.master.gain`, `kiln.master.volume` and
+the limiter's settings also return to their defaults, so every run starts from the
+same sound. Settings made before `kiln.run` apply to that run; the next run in the
+same process sets them again (or sets them in `setup`).
 
 ## The limiter
 

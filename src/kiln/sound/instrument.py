@@ -156,15 +156,18 @@ def _release_all() -> None:
 
     A note held in ``setup`` with no ``note_off`` would otherwise sound on while the
     app object outlives ``kiln.run`` (a REPL, a notebook). The release uses each
-    instrument's own envelope, so drums, Sfx and Pluck end as they normally do. An
-    instrument whose queue is full with no stream to drain it is skipped: nothing is
-    playing it, and it cannot be told anything.
+    instrument's own envelope, so drums, Sfx and Pluck end as they normally do. It never
+    waits: an instrument whose event queue is full is skipped (with no stream to drain
+    it nothing is playing it; with one, the run end must not block the window closing).
     """
+    block = _shared.block
     for instrument in list(_live):
-        try:
-            instrument.note_off()
-        except RuntimeError:
-            pass
+        event = float(instrument._slot + MAX_INSTR * instrument._gen)
+        instrument._push_event(block, event, float(EV_NOTE_OFF), 0.0, 0.0, 0.0)
+    _shared.publish()
+
+
+_release_all._reset_order = 0  # type: ignore[attr-defined]  (before the sequencers stop)
 
 
 class Instrument(Bindable):

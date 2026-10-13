@@ -810,5 +810,7 @@ def _clear_master() -> None:
     _clear_chain(MASTER)
 
 
+_clear_master._reset_order = 2  # type: ignore[attr-defined]  (last: notes release through it)
+
 master: Final[Master] = Master()
 mic: Final[Mic] = Mic()

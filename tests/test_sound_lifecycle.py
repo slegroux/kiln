@@ -127,3 +127,66 @@ def test_settings_made_before_the_run_apply_to_it_and_end_with_it():
     render_frames(Sketch(), frames=2, size=(64, 64))
     assert seen["gain"] == 3.0
     assert kiln.master.gain == 0.0
+
+
+def test_a_raising_sequencer_is_stopped_and_the_others_keep_running():
+    from kiln.sound import sequencer as seq_mod
+
+    good, bad = kiln.Sequencer(bpm=120), kiln.Sequencer(bpm=120)
+    for seq in (good, bad):
+        seq.pattern(kiln.Synth(), "x...")
+        seq.start()
+    ticks = []
+    real_tick = good._tick
+    good._tick = lambda now: (ticks.append(now), real_tick(now))[1]
+
+    def explode(now):
+        raise ValueError("bad step")
+
+    bad._tick = explode
+    with pytest.warns(RuntimeWarning, match="bad step"):
+        seq_mod._tick_all()
+    assert not bad._running and good._running
+    n = len(ticks)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        seq_mod._tick_all()  # no second warning
+    assert len(ticks) == n + 1
+    good.stop()
+
+
+def test_release_all_never_blocks_on_a_full_queue(monkeypatch):
+    import time
+
+    from kiln.sound import _engine
+
+    monkeypatch.setattr(_engine, "is_running", lambda: True)
+    synths = [kiln.Synth() for _ in range(5)]
+    for synth in synths:
+        synth._push_event = lambda *args: False
+    start = time.monotonic()
+    _state.reset()
+    assert time.monotonic() - start < 0.5
+
+
+def test_reset_hooks_run_release_then_sequencers_then_master():
+    from kiln.sound import effects, instrument, sequencer
+
+    order = []
+
+    def spy(hook, name):
+        def run():
+            order.append(name)
+            hook()
+
+        run._reset_order = getattr(hook, "_reset_order", 1)
+        return run
+
+    # Registered in the "wrong" order on purpose.
+    _state.reset_hooks[:] = [
+        spy(effects._clear_master, "master"),
+        spy(sequencer._stop_all, "stop"),
+        spy(instrument._release_all, "release"),
+    ]
+    _state.reset()
+    assert order == ["release", "stop", "master"]

@@ -723,6 +723,17 @@ def _tick_all() -> None:
         if heard is not None:  # else keep the last reading (a stream being reopened)
             _clock["heard"] = heard
     for sequencer in list(_running):
-        sequencer._tick(now)
+        try:
+            sequencer._tick(now)
+        except Exception as error:  # one sequencer's failure must not freeze the others
+            warnings.warn(
+                f"a sequencer raised {error!r} and was stopped",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            try:
+                sequencer.stop()
+            except Exception:  # noqa: S110  (its notes stay; the run end releases them)
+                _running.discard(sequencer)
     if live:
         _shared.publish()  # a fresh control-log entry: a fresh DAC time for ``beat``

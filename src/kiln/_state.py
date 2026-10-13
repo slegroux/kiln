@@ -69,6 +69,9 @@ frame_hooks: list = []
 # Called with no arguments when a run ends (``reset``, as the window closes): the sound
 # Sequencer stops there, so nothing a sketch started outlives it. A hook that raises is
 # warned about and the rest still run, so one failure never leaves the next run stale.
+# They run in order of their ``_reset_order`` attribute (default 1, ties in the order
+# added): the sound hooks release notes (0), then stop sequencers (1), then clear the
+# master (2), so notes are released while the effects they ring through still stand.
 reset_hooks: list = []
 
 
@@ -93,7 +96,7 @@ def run_frame_hooks() -> None:
 
 def run_reset_hooks() -> None:
     """Runs ``reset_hooks``; one that raises is warned about, and the rest still run."""
-    for hook in tuple(reset_hooks):
+    for hook in sorted(reset_hooks, key=lambda hook: getattr(hook, "_reset_order", 1)):
         try:
             hook()
         except Exception as error:
