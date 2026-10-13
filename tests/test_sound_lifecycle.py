@@ -51,6 +51,7 @@ def test_reset_hook_keyboard_interrupt_propagates():
         _state.reset()
 
 
+@pytest.mark.gpu  # opens a (hidden) window through render_frames
 def test_raising_frame_hook_warns_once_and_the_loop_continues():
     calls = []
 
@@ -77,6 +78,7 @@ def test_raising_frame_hook_warns_once_and_the_loop_continues():
     assert boom not in _state.frame_hooks
 
 
+@pytest.mark.gpu  # opens a (hidden) window through render_frames
 def test_note_held_in_setup_is_silent_after_the_run():
     class Sketch(kiln.App):
         def setup(self):
@@ -116,6 +118,7 @@ def test_master_settings_reset_with_the_run():
     assert kiln.master.fx == []
 
 
+@pytest.mark.gpu  # opens a (hidden) window through render_frames
 def test_settings_made_before_the_run_apply_to_it_and_end_with_it():
     kiln.master.gain = 3.0
     seen = {}
