@@ -4098,7 +4098,7 @@ def files(roots: list[Path] | None = None) -> list[Path]:
 
 
 def doc_names() -> dict[str, str]:
-    """Old -> new for the applied rows that the Coming-from pages can cite, until item 4.
+    """Old -> new for the applied rows: the names ``rewrite_quarto`` moves the reference to.
 
     Keys are ``name`` or ``Class.member`` (``draw_circle``, ``Key.ESC``, ``Vbo.set_mesh``).
     """

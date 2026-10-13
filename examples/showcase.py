@@ -1367,7 +1367,8 @@ class Showcase(kiln.App):
 
     def p_input(self, mx, my, hover):
         text(f"mouse.x/y      {kiln.mouse.x:6.1f} {kiln.mouse.y:6.1f}", 12, 44, INK)
-        text(f"mouse.x/y  {kiln.mouse.x:6.1f} {kiln.mouse.y:6.1f}", 12, 58)
+        pos_x, pos_y = kiln.mouse.pos
+        text(f"mouse.pos      {pos_x:6.1f} {pos_y:6.1f}", 12, 58)
         text(
             f"previous       {kiln.mouse.previous_x:6.1f} {kiln.mouse.previous_y:6.1f}",
             12,
