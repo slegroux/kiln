@@ -170,7 +170,7 @@ def _is_convex(d: np.ndarray) -> bool:
     if not ((cross >= 0.0).all() or (cross <= 0.0).all()):
         return False
     turning = np.arctan2(np.abs(cross), np.einsum("ij,ij->i", d, e)).sum()
-    return abs(turning - math.tau) < 1e-6
+    return bool(abs(turning - math.tau) < 1e-6)
 
 
 def _is_simple_small(pts: list[list[float]]) -> bool:

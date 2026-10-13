@@ -26,16 +26,14 @@ each agent sees. An agent without neighbours gets no force from them.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import cast
 
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents.fields import FlowField
+from kiln.agents.population import Population
 from kiln.agents.senses import current, neighbour_pairs, neighbours
-
-if TYPE_CHECKING:
-    from kiln.agents.fields import FlowField
-    from kiln.agents.population import Population
 
 
 def _per_agent(value: ArrayLike) -> np.ndarray:
@@ -445,7 +443,7 @@ def follow_path(
     rel = [future[:, c, None] - start[None, :, c] for c in range(path.shape[1])]
     along = sum(r * seg[:, c] for c, r in enumerate(rel))
     t = np.clip(along / np.where(length2 > 0, length2, np.inf), 0.0, 1.0)
-    d2 = sum((r - t * seg[:, c]) ** 2 for c, r in enumerate(rel))
+    d2 = cast(np.ndarray, sum((r - t * seg[:, c]) ** 2 for c, r in enumerate(rel)))
     best = np.argmin(d2, axis=1)
     rows = np.arange(len(pop))
     nearest = start[best] + t[rows, best][:, None] * seg[best]

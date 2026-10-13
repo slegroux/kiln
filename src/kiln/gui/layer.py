@@ -1,3 +1,7 @@
+# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
+# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# Typing debt: the layer's fonts are None until the first panel draws;
+# the code reads them only once they are set.
 """GuiLayer: a window's Gui panels, and the input and drawing rules they share.
 
 The window owns one layer and offers it every
@@ -61,6 +65,8 @@ frame with every popup closed; an open popup, which is transient, may add up to
 ``theme.POPUP_SEGMENTS`` more.
 """
 
+from typing import Any
+
 import glfw
 
 from kiln import _state
@@ -107,7 +113,7 @@ class GuiLayer:
         self._outside = False  # the pointer left the window: no hover, no tooltip
         self._moved = False  # a move came this run: the pointer's place is known
         self._cursor: str | None = None  # the cursor kind this layer last set (None: not ours)
-        self._cursors: dict[str, object] = {}  # GLFW standard cursors, made when first used
+        self._cursors: dict[str, Any] = {}  # GLFW standard cursors, made when first used
         self._tip_widget = None  # the widget under the pointer, and since when (frame clock)
         self._tip_since = 0.0
         self.tip_shown: str | None = None  # the tooltip drawn last frame
@@ -207,7 +213,8 @@ class GuiLayer:
         self.close_popup()
         self.focus = None
         if self._captured is not None:
-            self._captured._cancel()
+            # A Gui: close_popup (above) has already let go of a captured Popup.
+            self._captured._cancel()  # pyright: ignore[reportAttributeAccessIssue]
         self._captured = self._button = None
         self._orphan = self._outside = self._moved = False
         self._keys_taken.clear()
@@ -233,7 +240,8 @@ class GuiLayer:
         if handle is None:
             return
         if kind is None:
-            glfw.set_cursor(handle, None)
+            # A NULL cursor is GLFW's arrow; the stub takes only a cursor pointer.
+            glfw.set_cursor(handle, None)  # pyright: ignore[reportArgumentType]
             return
         cursor = self._cursors.get(kind)
         if cursor is None:
@@ -428,7 +436,8 @@ class GuiLayer:
         """Draws the visible panels over the frame (the renderer's overlay, after ``end_frame``)."""
         panels = self.panels
         popup = self._popup
-        if popup is None and not any(gui.visible for gui in panels):
+        fonts = self.fonts  # loaded with the first panel, so None only while there is none
+        if fonts is None or (popup is None and not any(gui.visible for gui in panels)):
             self._tip_widget = self.tip_shown = self.tip_rect = None
             return
         window = self.window
@@ -448,10 +457,10 @@ class GuiLayer:
         renderer.begin_overlay()
         try:
             for gui in panels:
-                gui._draw(self.fonts, gui is hot)
+                gui._draw(fonts, gui is hot)
             if popup is not None:
-                popup.draw_shapes(self.fonts)
-                popup.draw_text(self.fonts)
+                popup.draw_shapes(fonts)
+                popup.draw_text(fonts)
             self._draw_tip(hot)
         finally:
             renderer.end_overlay()

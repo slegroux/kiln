@@ -1,3 +1,7 @@
+# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
+# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# Typing debt: a Shader's compiled state is None until it is first used;
+# the code reads them only once they are set.
 """Shader: your own GLSL colour for anything Kiln draws.
 
 Kiln's shaders are **materials**: instead of a whole fragment shader, you
@@ -24,12 +28,13 @@ from array import array
 from collections.abc import Sequence
 from os import PathLike
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import numpy as np
 
 from kiln import _state
 from kiln.color import Color
+from kiln.graphics.fbo import Fbo
+from kiln.graphics.image import Image
 from kiln.graphics.pipeline_cache import next_owner_key
 from kiln.graphics.renderer import (
     _SHADER_DIR,
@@ -48,10 +53,7 @@ from kiln.graphics.renderer import (
     SHADER_MACROS,
     VBO,
 )
-
-if TYPE_CHECKING:
-    from kiln.graphics.image import Image
-    from kiln.graphics.texture import Texture
+from kiln.graphics.texture import Texture
 
 # GL texture units: 16 on macOS, of which Kiln's own shaders use the first two.
 _MAX_TEXTURES = 16 - MATERIAL_SAMPLER_BINDING
@@ -821,7 +823,9 @@ class ShaderState:
 
     __slots__ = ("_key", "program", "values", "textures", "slots")
 
-    def __init__(self, shader_key: int, program: _Program, values: dict, textures: dict) -> None:
+    def __init__(
+        self, shader_key: int, program: "_Program | _RawProgram", values: dict, textures: dict
+    ) -> None:
         self.program = program
         self.values = values
         self.textures = textures
@@ -1131,8 +1135,10 @@ class Shader:
         Raises:
             ShaderError: It doesn't compile; the shader is left unloaded.
         """
+        state = self._state
+        assert state is not None  # compiled only once loaded
         try:
-            _compile_templates(renderer, self._state)
+            _compile_templates(renderer, state)
         except ShaderError:
             self._renderer = None
             self._program = self._state = None
@@ -1241,6 +1247,7 @@ class Shader:
     def _writable_state(self) -> ShaderState:
         """The state to change: a copy when pending draws use the current one."""
         state = self._state
+        assert state is not None  # its callers have just read it
         r = self._renderer
         if r is not None and r is _state.renderer and self in r._used:
             state = self._state = ShaderState(
@@ -1253,7 +1260,7 @@ class Shader:
     # --- Uniforms ----------------------------------------------------------------
 
     def _set_uniform(
-        self, name: str, *values: float | Sequence[float] | np.ndarray | Color
+        self, name: str, *values: float | np.number | Sequence[float] | np.ndarray | Color
     ) -> None:
         """``shader[name] = value``: sets a uniform the material declares.
 
@@ -1308,7 +1315,7 @@ class Shader:
         if self._state.values.get(name) != data:
             self._writable_state().values[name] = data
 
-    def _set_uniform_texture(self, name: str, texture: "Texture | Image") -> None:
+    def _set_uniform_texture(self, name: str, texture: "Texture | Image | Fbo") -> None:
         """``shader[name] = texture``: binds a texture to a sampler2D uniform.
 
         ``texture(name, uv)`` in the material then samples it with uv 0-1

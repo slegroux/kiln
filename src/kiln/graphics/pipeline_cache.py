@@ -48,7 +48,7 @@ def next_owner_key() -> int:
     return next(_owner_keys)
 
 
-def _key(owner) -> int | None:
+def _key(owner) -> int | tuple | None:  # an owner's key: an int, or a Vbo draw's tuple
     return None if owner is None else owner._key
 
 

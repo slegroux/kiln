@@ -46,6 +46,7 @@ class _Drum(Instrument):
     """What every drum shares: ``hit``, one-shot voices, and a polyphony of 1."""
 
     _CHOKE = 0  # choke group; 0 is none
+    tune: _Control  # each drum's pitch control
     _ONE_SHOT = True  # the Sequencer sends no note_off
 
     def __init__(self, polyphony: int = 1) -> None:

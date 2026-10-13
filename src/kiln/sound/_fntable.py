@@ -15,6 +15,7 @@ registered at ``FN_USER + j`` and called the same way, with no recompile of ``mi
 """
 
 import importlib
+from typing import TYPE_CHECKING
 
 from llvmlite import ir
 from numba import types
@@ -38,35 +39,42 @@ MODULES = {
 }
 
 
-@intrinsic
-def call(typingctx, address, st, a, b, left, right, n, sr):
-    """Calls the C function at ``address`` with the table's signature, from ``@njit`` code.
+if TYPE_CHECKING:
 
-    ``void(double* st, int64 len(st), int64 a, int64 b, int64 left, int64 right, int64 n,
-    double sr)``. ``address`` must be a function of exactly that signature (an entry of
-    the function table); 0 must be checked by the caller.
-    """
-    if not (isinstance(st, types.Array) and st.dtype == types.float64 and st.ndim == 1):
-        return None  # typing fails: the table's functions take the float64 block
-    if st.layout != "C":
-        return None
-    i64 = types.int64
-    sig = types.void(i64, st, i64, i64, i64, i64, i64, types.float64)
+    def call(address: int, st, a: int, b: int, left: int, right: int, n: int, sr: float) -> None:
+        """Calls the C function at ``address``; ``@intrinsic`` adds the typing context."""
 
-    def codegen(context, builder, signature, args):
-        addr, array, *rest = args
-        ary = context.make_array(signature.args[1])(context, builder, array)
-        i64t = ir.IntType(64)
-        fnty = ir.FunctionType(
-            ir.VoidType(),
-            [ir.DoubleType().as_pointer(), i64t, i64t, i64t, i64t, i64t, i64t, ir.DoubleType()],
-        )
-        fn = builder.inttoptr(addr, fnty.as_pointer())
-        length = builder.extract_value(ary.shape, 0)
-        builder.call(fn, [ary.data, length, *rest])
-        return context.get_dummy_value()
+else:
 
-    return sig, codegen
+    @intrinsic
+    def call(typingctx, address, st, a, b, left, right, n, sr):
+        """Calls the C function at ``address`` with the table's signature, from ``@njit`` code.
+
+        ``void(double* st, int64 len(st), int64 a, int64 b, int64 left, int64 right, int64 n,
+        double sr)``. ``address`` must be a function of exactly that signature (an entry of
+        the function table); 0 must be checked by the caller.
+        """
+        if not (isinstance(st, types.Array) and st.dtype == types.float64 and st.ndim == 1):
+            return None  # typing fails: the table's functions take the float64 block
+        if st.layout != "C":
+            return None
+        i64 = types.int64
+        sig = types.void(i64, st, i64, i64, i64, i64, i64, types.float64)
+
+        def codegen(context, builder, signature, args):
+            addr, array, *rest = args
+            ary = context.make_array(signature.args[1])(context, builder, array)
+            i64t = ir.IntType(64)
+            fnty = ir.FunctionType(
+                ir.VoidType(),
+                [ir.DoubleType().as_pointer(), i64t, i64t, i64t, i64t, i64t, i64t, ir.DoubleType()],
+            )
+            fn = builder.inttoptr(addr, fnty.as_pointer())
+            length = builder.extract_value(ary.shape, 0)
+            builder.call(fn, [ary.data, length, *rest])
+            return context.get_dummy_value()
+
+        return sig, codegen
 
 
 def function(entry: int):

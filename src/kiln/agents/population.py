@@ -9,6 +9,7 @@ few.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -77,6 +78,17 @@ class Population:
         ValueError: If a field has the wrong length or a reserved name, ``kinds`` is
             empty or repeats a name, or ``n`` or ``dim`` is out of range.
     """
+
+    # The built-in fields, and the per-agent shapes of every field. A sketch's own fields
+    # are set at run time, so type checkers read any other attribute as an array.
+    pos: np.ndarray
+    vel: np.ndarray
+    kind: np.ndarray
+    _shapes: dict[str, tuple[int, ...]]
+
+    if TYPE_CHECKING:
+
+        def __getattr__(self, name: str) -> np.ndarray: ...
 
     def __init__(
         self,
@@ -273,7 +285,7 @@ class Population:
         self.senses = Senses(self, radius, fov=fov)
         return self.senses
 
-    def spawn(self, k: int, kind: str | int | None = None, **values: ArrayLike) -> np.ndarray:
+    def spawn(self, k: int, kind: ArrayLike | None = None, **values: ArrayLike) -> np.ndarray:
         """Adds ``k`` agents at the end, with new ids.
 
         Fields not given start at zero (False for booleans, "" for strings), and intent
@@ -281,8 +293,8 @@ class Population:
 
         Args:
             k: How many agents to add.
-            kind: Their kind, a name (or an index into ``kinds``); the first kind when
-                omitted.
+            kind: Their kind, a name (or an index into ``kinds``), or one per agent; the
+                first kind when omitted.
             **values: Starting values of any fields, each one value for all the new agents
                 or one per agent: ``pop.spawn(3, pos=(0, 0))`` or ``pos=rng.uniform(0, 9,
                 (3, 2))``.

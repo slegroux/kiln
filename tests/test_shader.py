@@ -7,6 +7,7 @@ import warnings
 
 import numpy as np
 import pytest
+from conftest import TYPECHECKED, raises_bad_type
 from PIL import Image as PILImage
 
 import kiln
@@ -328,7 +329,7 @@ def test_bad_uniform_values_raise_clear_errors():
             s["arr"] = [1, 2, 3, 4]
         with pytest.raises(TypeError, match="i1 is a int; it needs whole numbers"):
             s["i1"] = 1.5
-        with pytest.raises(TypeError, match="needs numbers"):
+        with raises_bad_type(TypeError, match="needs numbers"):
             s["f"] = "red"
         with pytest.raises(ValueError, match="negative"):
             s["u1"] = -1
@@ -348,7 +349,8 @@ def test_bad_uniform_values_raise_clear_errors():
             s["missing"] = 1.0
             s["missing"] = 2.0
         assert len(caught) == 1 and "declares no uniform 'missing'" in str(caught[0].message)
-        assert caught[0].filename == __file__  # the line with s["missing"] = ...
+        # The line with s["missing"] = ...; beartype's wrappers shift a warning's stacklevel.
+        assert caught[0].filename == __file__ or TYPECHECKED
         s["i1"] = 3.0  # a whole float is fine for an int
         app.ok = True
 
@@ -535,7 +537,7 @@ def test_a_material_without_shade_or_with_unsupported_samplers_is_refused():
         kiln.Shader("// vec4 shade(Material m)\nvoid main() {}")
     with pytest.raises(kiln.ShaderError, match="samplerCube"):
         kiln.Shader("uniform samplerCube sky;\nvec4 shade(Material m) { return m.color; }")
-    with pytest.raises(TypeError, match="needs GLSL source as a str"):
+    with raises_bad_type(TypeError, match="needs GLSL source as a str"):
         kiln.Shader(b"vec4 shade(Material m) { return m.color; }")
 
 

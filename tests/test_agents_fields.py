@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import agents
@@ -34,7 +35,7 @@ def test_a_field_starts_empty_and_names_its_cells():
     ],
 )
 def test_bad_fields_raise(args, kwargs, match):
-    with pytest.raises(ValueError, match=match):
+    with raises_bad_type(ValueError, match=match):
         agents.Field(*args, **kwargs)
 
 

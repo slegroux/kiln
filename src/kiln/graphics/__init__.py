@@ -7,7 +7,7 @@ its batches, which are flushed once per frame.
 import math
 import numbers
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING, overload
+from typing import cast, overload
 
 import numpy as np
 
@@ -26,6 +26,7 @@ from kiln.graphics._shape import (
     winding,
 )
 from kiln.graphics._style import (
+    _RGBA,
     Blend,
     BlendValue,
     RectMode,
@@ -45,9 +46,7 @@ from kiln.graphics.renderer import (
     SDF,
     STROKE_FILL,
 )
-
-if TYPE_CHECKING:
-    from kiln.graphics.truetype import Font
+from kiln.graphics.truetype import Font
 
 _INV255 = 1.0 / 255.0
 
@@ -70,7 +69,10 @@ def _unit(c) -> tuple[float, float, float, float]:
 
 
 def background(
-    r: float | Iterable[float], g: float | None = None, b: float | None = None, a: float = 255
+    r: ColorLike | Iterable[float],
+    g: float | None = None,
+    b: float | None = None,
+    a: float = 255,
 ) -> None:
     """Sets the background colour and clears the screen to it.
 
@@ -136,8 +138,8 @@ def fill(r, g=None, b=None, a=None, /) -> None:
         ValueError: An unknown colour string.
     """
     style = _state.renderer.style
-    if b is not None:
-        c = (r, g, b, 255 if a is None else a)
+    if b is not None:  # (r, g, b[, a]): four numbers, the overloads say
+        c = cast(_RGBA, (r, g, b, 255 if a is None else a))
     elif r is None:
         style.fill = style._fill_rgba = None
         return
@@ -199,8 +201,8 @@ def stroke(r=_KEEP, g=None, b=None, a=None, /, *, width=None) -> None:
         return
     if width is not None:
         style.stroke_width = max(float(width), 0.0)
-    if b is not None:
-        c = (r, g, b, 255 if a is None else a)
+    if b is not None:  # (r, g, b[, a]): four numbers, the overloads say
+        c = cast(_RGBA, (r, g, b, 255 if a is None else a))
     elif r is None:
         style.stroke = style._stroke_rgba = None
         return
@@ -237,8 +239,8 @@ def tint(r, g=None, b=None, a=None, /) -> None:
         ValueError: An unknown colour string.
     """
     style = _state.renderer.style
-    if b is not None:
-        c = (r, g, b, 255 if a is None else a)
+    if b is not None:  # (r, g, b[, a]): four numbers, the overloads say
+        c = cast(_RGBA, (r, g, b, 255 if a is None else a))
     elif r is None:
         raise TypeError("tint() takes a colour; tint(255) is no tint")
     else:
@@ -453,7 +455,8 @@ def rect(
     elif isinstance(radius, numbers.Real):
         kind, tl, tr, br, bl = KIND_RECT_ROUNDED, radius, radius, radius, radius
     else:
-        corners = tuple(radius)
+        # Not a number, so a sequence: pyright doesn't see float as a numbers.Real.
+        corners = tuple(radius)  # pyright: ignore[reportArgumentType]
         if len(corners) != 4:
             raise ValueError(
                 "rect(radius=) takes one radius or 4, (top_left, top_right, bottom_right, "
@@ -470,7 +473,9 @@ def rect(
         return
     if r.open_batch != SDF:
         r.open_segment(SDF)
-    r.instances.extend((*r.matrix, x, y, hw, hh, tl, tr, br, bl, *f, kind, STROKE_FILL))
+    # pyright narrows ``isinstance(radius, numbers.Real)`` to "a tuple that is also a Real".
+    record = (*r.matrix, x, y, hw, hh, tl, tr, br, bl, *f, kind, STROKE_FILL)
+    r.instances.extend(record)  # pyright: ignore[reportArgumentType]
 
 
 def line(x1: float, y1: float, x2: float, y2: float) -> None:
@@ -606,8 +611,9 @@ class _Transform:
         return self
 
     def __exit__(self, *exc) -> None:
-        self._renderer.matrix = self._matrix
-        self._renderer = None
+        r, self._renderer = self._renderer, None
+        if r is not None:  # always, after __enter__
+            r.matrix = self._matrix
 
 
 def transform() -> _Transform:
@@ -920,8 +926,7 @@ def text(
     """
     if not 0.0 < scale < math.inf:
         raise ValueError(f"scale must be a positive finite number, got {scale!r}")
-    if s.__class__ is not str:
-        s = str(s)
+    s = str(s)  # the same object when it is already a str
     r = _state.renderer
     if font is not None:
         if background is not None:

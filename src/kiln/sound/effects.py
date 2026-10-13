@@ -14,7 +14,9 @@ the effects' slot numbers into a chain the audio thread swaps in whole.
 
 import itertools
 import math
-from typing import TYPE_CHECKING, Final
+from typing import Any, Final
+
+from numpy.typing import NDArray  # at run time: beartype resolves the return types
 
 from kiln import _state
 from kiln.sound import _shared
@@ -76,9 +78,6 @@ from kiln.sound._shared import (
     RV_SIZE,
 )
 
-if TYPE_CHECKING:
-    from numpy.typing import NDArray
-
 _generations = itertools.count(1)  # FXP_GEN values: never reused
 
 
@@ -94,7 +93,7 @@ class _Param:
     def __set_name__(self, owner, name: str) -> None:
         self.name = name
 
-    def __get__(self, effect, owner=None):
+    def __get__(self, effect, owner=None) -> Any:  # the parameter, or its value
         if effect is None:
             return self
         return float(_shared.block[effect._record + FXP_PARAM + self.index])
@@ -112,7 +111,7 @@ class _Param:
 class _Switch(_Param):
     """An on/off parameter; it reads back as a bool (the sound crossfades between the two)."""
 
-    def __get__(self, effect, owner=None):
+    def __get__(self, effect, owner=None) -> Any:  # the parameter, or its value
         if effect is None:
             return self
         return super().__get__(effect, owner) >= 0.5
@@ -470,7 +469,7 @@ def _faded(effect) -> bool:
         return False
     block = _shared.block
     done = FX_FADE_S * block[_shared.H_SR] + 2 * block[_shared.H_BUFFER]
-    return block[_shared.H_FRAMES] - effect._fading_since >= done
+    return bool(block[_shared.H_FRAMES] - effect._fading_since >= done)
 
 
 def _merge(old: list, new: list) -> list:

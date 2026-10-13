@@ -60,7 +60,7 @@ import numbers
 import operator
 from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 
@@ -82,7 +82,7 @@ def _real(value: Any) -> Any:
     return value
 
 
-def _integral(value: Any) -> bool:
+def _integral(value: Any) -> TypeGuard[int]:  # a Python or numpy int, not a bool
     return isinstance(value, numbers.Integral) and not isinstance(value, bool | np.bool_)
 
 
@@ -362,28 +362,30 @@ class Parameter:
         self,
         name: str,
         value: Any,
-        min: float | None = None,
-        max: float | None = None,
+        min: float | numbers.Real | None = None,
+        max: float | numbers.Real | None = None,
         *,
         kind: "str | Kind | None" = None,
     ) -> None:
         if isinstance(value, Parameter):
             value = value._value
         k = _kind_for(name, value, min, max, kind)
+        lo: float | None = None  # the bounds as the kind keeps them (an int's are ints)
+        hi: float | None = None
         if k.bound is None:
             if min is not None or max is not None:
                 raise TypeError(f"Parameter {name!r}: a {k.name} has no min or max")
         else:
-            min = None if min is None else _checked(name, "min", k.bound, min)
-            max = None if max is None else _checked(name, "max", k.bound, max)
-            if min is not None and max is not None and min > max:
-                raise ValueError(f"Parameter {name!r}: min {min} is greater than max {max}")
+            lo = None if min is None else _checked(name, "min", k.bound, min)
+            hi = None if max is None else _checked(name, "max", k.bound, max)
+            if lo is not None and hi is not None and lo > hi:
+                raise ValueError(f"Parameter {name!r}: min {lo} is greater than max {hi}")
         start = _checked(name, "value", k.coerce, value, None, None)
-        if k.coerce(start, min, max) != start:
-            raise ValueError(f"Parameter {name!r}: value {value} is outside [{min}, {max}]")
+        if k.coerce(start, lo, hi) != start:
+            raise ValueError(f"Parameter {name!r}: value {value} is outside [{lo}, {hi}]")
         self._kind = k
         self._name = self._path = name
-        self._min, self._max = min, max
+        self._min, self._max = lo, hi
         self._default = self._value = start
         self._listeners: list[Callable[[Any], None]] = []
         if k.protocol == TUPLE and type(self) is Parameter:

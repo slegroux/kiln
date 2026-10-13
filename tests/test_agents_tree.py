@@ -5,6 +5,7 @@ import math
 import numpy as np
 import py_trees
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state, agents
@@ -309,9 +310,9 @@ def test_a_root_leaf_cannot_change_the_trees_indices():
 
 
 def test_nodes_must_be_tree_nodes():
-    with pytest.raises(TypeError, match="agents.leaf"):
+    with raises_bad_type(TypeError, match="agents.leaf"):
         Sequence(lambda pop, idx: S)
-    with pytest.raises(TypeError, match="agents.leaf"):
+    with raises_bad_type(TypeError, match="agents.leaf"):
         agents.Tree(Pop(1), lambda pop, idx: S)
 
 
@@ -383,19 +384,19 @@ def test_a_name_set_on_a_node_after_the_tree_is_built_is_not_seen():
 @pytest.mark.parametrize("bad", [3, b"x", ["a"], 1.5])
 def test_a_name_must_be_a_str(bad):
     fn = act("a", S)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name"):
         Sequence(fn, name=bad)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name"):
         Selector(fn, name=bad)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name"):
         agents.leaf(lambda pop, idx: S, name=bad)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name"):
         agents.leaf(name=bad)(lambda pop, idx: S)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name"):
         agents.condition(lambda pop, idx: True, name=bad)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name"):
         agents.condition(name=bad)(lambda pop, idx: True)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name"):
         agents.is_kind("prey", name=bad)
 
 

@@ -6,15 +6,13 @@ reads defaults before ``kiln.run``; ``kiln.window``'s properties need a running 
 
 import math
 import time
-from collections.abc import Callable, Iterator
-from typing import TYPE_CHECKING, Final
+from collections.abc import Callable, Iterable, Iterator
+from typing import Final
 
 import glfw
 
 from kiln import _state
-
-if TYPE_CHECKING:
-    from kiln.color import Color, ColorLike
+from kiln.color import Color, ColorLike
 
 # Windowed position and size remembered while fullscreen: (x, y, w, h).
 _windowed_rect: tuple[int, int, int, int] | None = None
@@ -270,7 +268,8 @@ class Window:
             glfw.set_window_monitor(handle, monitor, 0, 0, *mode.size, mode.refresh_rate)
         elif not fullscreen and is_fullscreen:
             x, y, w, h = _windowed_rect or (100, 100, 1024, 768)
-            glfw.set_window_monitor(handle, None, x, y, w, h, 0)
+            # No monitor is GLFW's windowed mode; the stub takes only a monitor pointer.
+            glfw.set_window_monitor(handle, None, x, y, w, h, 0)  # pyright: ignore[reportArgumentType]
 
     @property
     def vsync(self) -> bool:
@@ -304,14 +303,16 @@ class Window:
         if isinstance(color, str):
             rgba = _rgba(color, None, None, None)
         else:
-            channels = tuple(color) if hasattr(color, "__iter__") else (color,)
+            channels = tuple(color) if isinstance(color, Iterable) else (color,)
             if not 1 <= len(channels) <= 4:
                 raise TypeError(
                     "window.background takes a gray, (gray, alpha), (r, g, b[, a]), a Color "
                     f"or a colour string, not {len(channels)} channels"
                 )
             if len(channels) <= 2:  # gray or (gray, alpha)
-                rgba = _rgba(channels[0], None, None, channels[1] if len(channels) == 2 else 255)
+                # pyright keeps the empty tuple that the check above has already ruled out.
+                gray = channels[0]  # pyright: ignore[reportGeneralTypeIssues]
+                rgba = _rgba(gray, None, None, channels[1] if len(channels) == 2 else 255)
             else:
                 rgba = _rgba(channels, None, None, 255)
         _window().renderer.set_background_color(rgba)

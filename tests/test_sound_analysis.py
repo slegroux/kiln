@@ -4,6 +4,7 @@ import math
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.sound import _shared, offline
@@ -345,5 +346,5 @@ def test_volume_is_clamped_and_does_not_blank_the_analysis():
 
 
 def test_bands_must_be_an_int():
-    with pytest.raises(ValueError, match="bands"):
+    with raises_bad_type(ValueError, match="bands"):
         kiln.master.spectrum(8.5)

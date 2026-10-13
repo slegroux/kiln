@@ -5,6 +5,7 @@ import ctypes
 import ctypes.util
 import os
 import sys
+from typing import Any
 
 import glfw
 import zengl
@@ -79,12 +80,16 @@ def _set_activation_policy(policy: int) -> None:
     if sys.platform != "darwin" or policy == _activation_policy:
         return
     try:
-        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        # find_library("objc") is never None on macOS; LoadLibrary(None) would open the
+        # process itself, which links objc anyway. The stub takes only a str.
+        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))  # pyright: ignore[reportArgumentType]
         objc.objc_getClass.restype = ctypes.c_void_p
         objc.objc_getClass.argtypes = [ctypes.c_char_p]
         objc.sel_registerName.restype = ctypes.c_void_p
         objc.sel_registerName.argtypes = [ctypes.c_char_p]
         send = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+        if send is None:
+            return
         get = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(send)
         set_policy = ctypes.CFUNCTYPE(
             ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long
@@ -97,14 +102,14 @@ def _set_activation_policy(policy: int) -> None:
 
 
 # GLFW numbers right as 1 and middle as 2; MouseButton numbers them the other way round.
-_GLFW_BUTTONS = {
+_GLFW_BUTTONS: dict[int, MouseButton] = {
     glfw.MOUSE_BUTTON_LEFT: MouseButton.LEFT,
     glfw.MOUSE_BUTTON_MIDDLE: MouseButton.MIDDLE,
     glfw.MOUSE_BUTTON_RIGHT: MouseButton.RIGHT,
 }
 
 
-_GLFW_BUTTON_OF = {of: glfw_button for glfw_button, of in _GLFW_BUTTONS.items()}
+_GLFW_BUTTON_OF: dict[int, int] = {of: glfw_button for glfw_button, of in _GLFW_BUTTONS.items()}
 
 # The GLFW modifier bit behind each generic modifier code (Key.SHIFT...).
 _OF_TO_GLFW_MODS = (
@@ -148,6 +153,10 @@ class GlfwWindow:
         gui_layer: The window's kiln.Gui panels (``kiln.gui.layer.GuiLayer``). It
             sees every mouse, scroll and key event first; one it consumes stops there.
     """
+
+    # The GLFW window pointer while the window is open, None before and after. Every glfw
+    # call that takes it runs on an open window; glfw's stubs take a non-None pointer.
+    _handle: Any
 
     def __init__(
         self,
@@ -226,7 +235,9 @@ class GlfwWindow:
         glfw.set_scroll_callback(self._handle, self._on_scroll)
         glfw.set_cursor_enter_callback(self._handle, self._on_cursor_enter)
         glfw.set_window_focus_callback(self._handle, self._on_focus)
-        glfw.set_drop_callback(self._handle, self._on_drop)
+        # glfw's stub types the callback as (window, int, str); pyGLFW calls it with
+        # (window, paths), the list of dropped paths.
+        glfw.set_drop_callback(self._handle, self._on_drop)  # pyright: ignore[reportArgumentType]
         glfw.set_window_size_callback(self._handle, self._on_window_size)
         glfw.set_framebuffer_size_callback(self._handle, self._on_resize)
         _state.window = self
@@ -318,8 +329,8 @@ class GlfwWindow:
         else:
             app.mouse_moved_event(MouseEvent(x, y, modifiers=self.modifiers))
 
-    def _on_mouse_button(self, handle, button: int, action: int, mods: int) -> None:
-        button = _GLFW_BUTTONS.get(button)
+    def _on_mouse_button(self, handle, glfw_button: int, action: int, mods: int) -> None:
+        button = _GLFW_BUTTONS.get(glfw_button)
         if button is None:
             return
         x, y = self.mouse_x, self.mouse_y
@@ -426,7 +437,7 @@ class GlfwWindow:
 
     def should_close(self) -> bool:
         """Returns True once the window has been asked to close."""
-        return glfw.window_should_close(self._handle)
+        return bool(glfw.window_should_close(self._handle))
 
     def set_should_close(self) -> None:
         """Asks the frame loop to stop after the current frame."""

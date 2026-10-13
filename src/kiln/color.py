@@ -3,6 +3,7 @@
 import difflib
 import re
 from collections.abc import Sequence
+from typing import Any, SupportsIndex, overload
 
 import numpy as np
 import numpy.typing as npt
@@ -37,9 +38,13 @@ class Color:
     __slots__ = ("a", "b", "g", "r")
 
     def __init__(
-        self, r: float = 255.0, g: float | None = None, b: float | None = None, a: float = 255.0
+        self,
+        r: float | str = 255.0,
+        g: float | None = None,
+        b: float | None = None,
+        a: float = 255.0,
     ) -> None:
-        if r.__class__ is str or isinstance(r, str):
+        if isinstance(r, str):
             if b is not None or a != 255.0:
                 raise TypeError("Color(string) takes at most an alpha: Color(string, alpha)")
             self.r, self.g, self.b, alpha = _parse_str(r)
@@ -212,7 +217,11 @@ class Color:
     def __len__(self) -> int:
         return 4
 
-    def __getitem__(self, index: int) -> float:
+    @overload
+    def __getitem__(self, index: SupportsIndex) -> float: ...
+    @overload
+    def __getitem__(self, index: slice) -> tuple[float, ...]: ...
+    def __getitem__(self, index: SupportsIndex | slice) -> float | tuple[float, ...]:
         return (self.r, self.g, self.b, self.a)[index]
 
     def __array__(self, dtype=None, copy=None):
@@ -304,7 +313,8 @@ def _parse_str(text: str) -> tuple[float, float, float, float]:
         if key[:1] == "#":
             c = _hex(key)
         elif key in _LOWER:
-            c = (*map(float, _LOWER[key]), 255.0)
+            red, green, blue = _LOWER[key]
+            c = (float(red), float(green), float(blue), 255.0)
         else:
             close = difflib.get_close_matches(key, _LOWER, n=1)
             hint = f"did you mean {close[0]!r}? " if close else ""
@@ -318,8 +328,10 @@ def _parse_str(text: str) -> tuple[float, float, float, float]:
     return c
 
 
-def to_rgba255(r, g=None, b=None, a=None) -> tuple[float, float, float, float]:
+def to_rgba255(r: Any, g: Any = None, b: Any = None, a: Any = None) -> tuple[Any, Any, Any, Any]:
     """Any colour form ``fill`` takes, as four 0-255 numbers (not clamped).
+
+    The numbers are the ones given: a numpy scalar or a gui ``Parameter`` stays one.
 
     The forms: ``(gray)``, ``(gray, alpha)``, ``(r, g, b[, a])``, ``(color[, alpha])`` where
     ``color`` is a ``Color``, an iterable (r, g, b[, a]) or a colour string (``"#rrggbb"``,

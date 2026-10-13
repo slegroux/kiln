@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.testing import render_frames
@@ -124,7 +125,7 @@ def test_ellipse_with_equal_radii_is_a_circle():
 @pytest.mark.gpu
 def test_rect_radius_rejects_other_than_one_or_four_radii():
     def draw(app):
-        with pytest.raises(ValueError, match="takes one radius or 4"):
+        with raises_bad_type(ValueError, match="takes one radius or 4"):
             kiln.rect(0, 0, 10, 10, radius=(1, 2))
         app.ok = True
 
@@ -136,7 +137,7 @@ def test_rect_radius_rejects_other_than_one_or_four_radii():
 @pytest.mark.gpu
 def test_rect_radius_rejects_corners_that_are_not_numbers():
     def draw(app):
-        with pytest.raises(TypeError, match="corners must be numbers"):
+        with raises_bad_type(TypeError, match="corners must be numbers"):
             kiln.rect(0, 0, 10, 10, radius=(1, 2, "3", 4))
         kiln.rect(0, 0, 10, 10, radius=(np.float32(1), 2, np.int64(3), 4))  # numpy is fine
         app.ok = True
@@ -196,9 +197,9 @@ def test_texture_filter_and_wrap_name_the_property_for_a_bad_sequence():
     def setup(app):
         t = kiln.Texture(4, 4)
         for bad in (("nearest",), ("nearest", "linear", "linear")):
-            with pytest.raises(ValueError, match=r"texture.filter takes one value or a \(min"):
+            with raises_bad_type(ValueError, match=r"texture.filter takes one value or a \(min"):
                 t.filter = bad
-            with pytest.raises(ValueError, match=r"texture.wrap takes one value or a \(s, t\)"):
+            with raises_bad_type(ValueError, match=r"texture.wrap takes one value or a \(s, t\)"):
                 t.wrap = bad
         app.ok = True
 

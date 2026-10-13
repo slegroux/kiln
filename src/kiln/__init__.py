@@ -7,6 +7,60 @@ rules are on the docs' Naming page.
 # The package version, read by hatch for the distribution's metadata.
 __version__ = "0.1.0"
 
+import os as _os
+
+# KILN_TYPECHECK=1 checks every call into Kiln against its annotations, with beartype (the
+# tests run this way). It costs time on every call, so it is off unless asked for. It must
+# run before the submodules below are imported: beartype checks the modules imported after.
+if _os.environ.get("KILN_TYPECHECK") == "1":
+    import numbers as _numbers
+
+    from kiln import _modes  # before the hook: it holds only the modes' base and names
+
+    try:
+        import numpy as _np
+        import numpy.typing as _npt
+        from beartype import BeartypeConf as _BeartypeConf
+        from beartype import FrozenDict as _FrozenDict
+        from beartype.claw import beartype_this_package as _beartype_this_package
+    except ImportError as _error:
+        raise ImportError(
+            "KILN_TYPECHECK=1 checks Kiln's types with beartype, which is not installed: "
+            "pip install beartype (or unset KILN_TYPECHECK)"
+        ) from _error
+    _beartype_this_package(
+        conf=_BeartypeConf(
+            hint_overrides=_FrozenDict(
+                {
+                    # A number is any real number, numpy's included (an int is a float, as
+                    # type checkers read annotations, and so is a numpy float32).
+                    float: float | _numbers.Real,
+                    int: int | _numbers.Integral,
+                    # beartype 0.22 can't read numpy 2's NDArray[...] aliases: check them
+                    # as arrays.
+                    _npt.NDArray: _np.ndarray,
+                    _npt.NDArray[_np.number]: _np.ndarray,
+                    # Anything numpy.asarray takes; beartype can't check numpy's nested
+                    # sequence protocol, and Kiln checks the shape itself.
+                    _npt.ArrayLike: object,
+                    # A mode's name: its enum's lookup checks it (see kiln/_modes.py).
+                    **dict.fromkeys(_modes.VALUE_ALIASES, str),
+                }
+            ),
+            # The Numba-compiled modules: beartype's wrappers would be compiled with them.
+            claw_skip_package_names=(
+                "kiln.sound._atomics",
+                "kiln.sound._engine",
+                "kiln.sound._events",
+                "kiln.sound._fntable",
+                "kiln.sound._kernel",
+                "kiln.sound.analysis",
+                "kiln.sound.dsp",
+                "kiln.sound.fxc",
+            ),
+        )
+    )
+
 from typing import TYPE_CHECKING
 
 from kiln.app import App, run

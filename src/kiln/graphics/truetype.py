@@ -1,3 +1,7 @@
+# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
+# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# Typing debt: a Font's atlas texture is None until the first glyph is drawn;
+# the code reads them only once they are set.
 """Font: anti-aliased text from a TrueType or OpenType font.
 
 Pillow's FreeType rasterizer draws each glyph once per pixel ratio, as a
@@ -391,8 +395,8 @@ class _Glyphs:
         self.run_glyphs = 0
 
     @property
-    def texture(self) -> Texture:
-        return self.page.texture
+    def texture(self) -> Texture | None:
+        return self.page.texture  # None once the atlas drops the page
 
 
 class Font:
@@ -554,8 +558,7 @@ class Font:
         Returns:
             The width in points.
         """
-        if text.__class__ is not str:
-            text = str(text)
+        text = str(text)  # the same object when it is already a str
         return max(width for _, width in self._lines(text))
 
     def text_bounds(self, text: object, x: float, y: float) -> Rect:
@@ -576,8 +579,7 @@ class Font:
         Returns:
             A ``Rect`` in points.
         """
-        if text.__class__ is not str:
-            text = str(text)
+        text = str(text)  # the same object when it is already a str
         ink = self._ink
         if ink is None:
             ink = self._ink = {}
@@ -725,7 +727,9 @@ class Font:
         # The origin goes into the matrix's translation, so a laid-out glyph's
         # record is three ready-made pieces: no arithmetic per glyph.
         head = (m00, m01, m10, m11, tx + m00 * x + m01 * y, ty + m10 * x + m11 * y)
-        tail = r.style._fill_rgba + texture._uv_max  # the colour, then the clamp
+        fill = r.style._fill_rgba
+        assert fill is not None  # kiln.text draws nothing without a fill
+        tail = fill + texture._uv_max  # the colour, then the clamp
         buf = []
         add = buf.extend  # three extends per glyph beat building one 20-tuple
         for glyph in run:

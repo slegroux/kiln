@@ -4,13 +4,12 @@ import re
 import warnings
 from collections.abc import Iterable, Mapping, MutableMapping
 from os import PathLike
-from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
-from kiln._modes import Mode
+from kiln._modes import Mode, PrimitiveModeValue
 from kiln.graphics import mesh_io, tessellate
 from kiln.graphics.bulk import _block
 from kiln.graphics.matrix import IDENTITY
@@ -41,12 +40,6 @@ class PrimitiveMode(Mode):
     LINE_STRIP = "line_strip"
     LINE_LOOP = "line_loop"
     POINTS = "points"
-
-
-# The modes' values, for typing; tests/test_modes.py checks they match the enum.
-PrimitiveModeValue = Literal[
-    "triangles", "triangle_strip", "triangle_fan", "lines", "line_strip", "line_loop", "points"
-]
 
 
 class _Column:
@@ -203,7 +196,7 @@ class Mesh:
             color: A ``kiln.Color`` or an (r, g, b[, a]) sequence, 0-255; a
                 single number is a gray.
         """
-        c = tuple(color) if hasattr(color, "__iter__") else (color, color, color)
+        c = tuple(color) if isinstance(color, Iterable) else (color, color, color)
         self._colors.append(c[0], c[1], c[2], c[3] if len(c) > 3 else 255.0)
 
     def add_colors(self, colors: ArrayLike) -> None:

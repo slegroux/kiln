@@ -1,3 +1,7 @@
+# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
+# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# Typing debt: the PortAudio library and stream are None until the engine opens;
+# the code reads them only once they are set.
 """The real-time engine: PortAudio, called through ctypes, with a compiled callback.
 
 The callback is a Numba ``@cfunc`` whose address goes straight to
@@ -35,7 +39,8 @@ import time
 import warnings
 
 import numpy as np
-from numba import carray, cfunc, types
+from numba import cfunc, types
+from numba.np.numpy_support import carray
 
 from kiln.sound import _portaudio as _portaudio_lib
 from kiln.sound import _shared
@@ -74,7 +79,7 @@ _SIG = types.int32(
 )
 
 
-@cfunc(_SIG, nopython=True, cache=True)
+@cfunc(_SIG, nopython=True, cache=True)  # pyright: ignore[reportCallIssue]  (numba's stub)
 def _callback(inp, out, frames, time_info, flags, user):
     block = carray(user, (BLOCK_LEN,))
     if block[H_LAYOUT] != LAYOUT_ID:
@@ -121,7 +126,7 @@ _pa_ready = False  # PortAudio is initialised (a failed re-initialisation leaves
 _stream = None  # ctypes.c_void_p while a stream is open
 _stream_block = None  # the exact array PortAudio was handed, kept alive while the stream is open
 _running = False
-_settings = None  # the last open_stream arguments, reopened after a device loss
+_settings: tuple | None = None  # the last open_stream arguments, reopened after a device loss
 _wanted = False  # the stream should be running: the watchdog reopens it if it stops by itself
 _device_name = ""
 device_losses = 0  # streams reopened by the watchdog since import
@@ -389,6 +394,7 @@ def _recover() -> None:
         _stream_block = None
         _running = False
     _initialise()
+    assert _settings is not None  # _tick, under the same lock, returns while there are none
     sample_rate, buffer_size, output_channels, input_channels, device = _settings
     try:
         _open(_pa, sample_rate, buffer_size, output_channels, input_channels, device)

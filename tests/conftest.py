@@ -5,9 +5,16 @@ import importlib.util
 import os
 import sys
 import warnings
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+
+# Every call into Kiln is checked against its annotations (beartype.claw, which
+# kiln/__init__.py turns on), so an annotation that lies fails a test. Set before
+# anything imports kiln. KILN_TYPECHECK=0 runs the tests unchecked.
+os.environ.setdefault("KILN_TYPECHECK", "1")
+TYPECHECKED = os.environ["KILN_TYPECHECK"] == "1"
 
 # Test windows (hidden or visible) never take focus from the terminal or editor.
 os.environ.setdefault("KILN_BACKGROUND", "1")
@@ -69,6 +76,29 @@ def _sound_falls_silent():
 
 PINNED_FPS = 60.0
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+try:
+    from beartype.roar import BeartypeCallHintParamViolation
+
+    _TYPE_VIOLATION: tuple = (BeartypeCallHintParamViolation,)
+except ImportError:  # KILN_TYPECHECK=0 runs without beartype installed
+    _TYPE_VIOLATION = ()
+
+
+@contextmanager
+def raises_bad_type(error, match=None):
+    """``pytest.raises`` for a call whose argument may be of the wrong type.
+
+    Kiln's own check raises ``error`` (matching ``match``); with KILN_TYPECHECK=1, beartype
+    rejects an argument of the wrong type first, with its own violation, which passes too.
+    The unchecked run (KILN_TYPECHECK=0, in CI) keeps Kiln's own messages tested.
+    """
+    errors = error if isinstance(error, tuple) else (error,)
+    with pytest.raises((*errors, *_TYPE_VIOLATION)) as info:
+        yield info
+    if match is not None and not isinstance(info.value, _TYPE_VIOLATION):
+        info.match(match)
 
 
 def load_example(filename: str):

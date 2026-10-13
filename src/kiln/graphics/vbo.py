@@ -1,13 +1,16 @@
+# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
+# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# Typing debt: a Vbo's storage and renderer are None until it is first uploaded, and after release;
+# the code reads them only once they are set.
 """Vbo: geometry kept in OpenGL vertex buffer objects (VBOs), drawn without re-uploading."""
 
 import operator
-from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
-from kiln._modes import Mode
+from kiln._modes import BufferUsageValue, Mode
 from kiln.graphics.mesh import Mesh, PrimitiveMode, PrimitiveModeValue
 from kiln.graphics.renderer import (
     _VBO_FORMAT,
@@ -36,10 +39,6 @@ class BufferUsage(Mode):
     STATIC = "static"
     DYNAMIC = "dynamic"
     STREAM = "stream"
-
-
-# The modes' values, for typing; tests/test_modes.py checks they match the enum.
-BufferUsageValue = Literal["static", "dynamic", "stream"]
 
 
 _ACCESS = {
@@ -639,7 +638,8 @@ class Vbo:
         self._update("indices", indices, offset)
 
     def _update(self, attribute: str, data: ArrayLike, offset: int, call: str = "") -> None:
-        array = _CONVERT[attribute](data) if attribute in _CONVERT else data
+        # A named attribute arrives converted (write_attribute); asarray returns it as is.
+        array = _CONVERT[attribute](data) if attribute in _CONVERT else np.asarray(data)
         r = self._live(call or _UPDATE_METHODS[attribute])
         n = self._counts.get(attribute, 0)
         if n == 0:

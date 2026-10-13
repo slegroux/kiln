@@ -60,15 +60,15 @@ class _Grid:
     """A 2D grid of cells over the world rectangle from (0, 0) to ``extent``."""
 
     def __init__(self, shape: tuple[int, int], extent: tuple[float, float], edge: FieldEdge | str):
-        shape = tuple(int(s) for s in shape)
-        if len(shape) != 2 or min(shape) < 1:
-            raise ValueError(f"shape must be two cell counts of 1 or more, got {shape}")
+        counts = tuple(int(s) for s in shape)
+        if len(counts) != 2 or min(counts) < 1:
+            raise ValueError(f"shape must be two cell counts of 1 or more, got {counts}")
         size = np.asarray(extent, np.float64)
         if size.shape != (2,) or not (np.isfinite(size).all() and (size > 0).all()):
             raise ValueError(f"extent must be a finite width and height above 0, got {extent}")
-        self.shape: tuple[int, int] = shape
+        self.shape: tuple[int, int] = (counts[0], counts[1])
         self.extent: tuple[float, float] = (float(size[0]), float(size[1]))
-        self._cell = size / shape
+        self._cell = size / self.shape
         self.edge = edge
 
     @property
@@ -295,7 +295,7 @@ class Field(_Grid):
             self._cap = None
             return
         if np.ndim(cap) == 0:
-            cap = float(cap)
+            cap = float(np.asarray(cap))
             if not 0 < cap < math.inf:
                 raise ValueError(f"cap must be finite and above 0, or None, got {cap!r}")
             self._cap = cap
@@ -344,7 +344,7 @@ class Field(_Grid):
         flat += np.bincount(index.ravel(), added.ravel(), flat.size)
         if self._cap is not None:
             touched = index.ravel()[added.ravel() > 0]
-            cap = self._cap if np.ndim(self._cap) == 0 else self._cap.reshape(-1)[touched]
+            cap = self._cap if np.ndim(self._cap) == 0 else np.reshape(self._cap, -1)[touched]
             flat[touched] = np.minimum(flat[touched], cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
@@ -453,6 +453,7 @@ class Field(_Grid):
         if relax > 0:
             keep = math.exp(-relax * dt)
             if self._regrow:
+                assert self._cap is not None  # regrowth needs a cap (see the setter)
                 settle = self._cap * (self._regrow / relax)
                 v -= settle
                 v *= keep

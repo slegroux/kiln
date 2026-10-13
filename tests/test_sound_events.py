@@ -5,6 +5,7 @@ import time
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.sound import _shared
@@ -156,7 +157,7 @@ def test_polyphony_is_validated_and_settable():
     synth.polyphony = 1
     assert synth.polyphony == 1
     for bad in (0, -1, 2.5):
-        with pytest.raises(ValueError, match="polyphony"):
+        with raises_bad_type(ValueError, match="polyphony"):
             synth.polyphony = bad
     synth.polyphony = 257  # past the per-instrument voice budget: clamped to it
     assert synth.polyphony == _shared.SOUNDING_PER_INSTRUMENT == 16

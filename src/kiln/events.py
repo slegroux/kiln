@@ -169,7 +169,7 @@ _GLFW_MODS = (
 )
 
 # The generic modifier code held while either side's key is down.
-MODIFIER_KEYS = {
+MODIFIER_KEYS: dict[int, Key] = {
     Key.LEFT_SHIFT: Key.SHIFT,
     Key.RIGHT_SHIFT: Key.SHIFT,
     Key.LEFT_CONTROL: Key.CONTROL,

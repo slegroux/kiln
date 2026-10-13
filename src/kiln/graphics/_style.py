@@ -1,9 +1,9 @@
 """Drawing style: fill, stroke, tint, blend mode and custom-shape settings."""
 
 from dataclasses import dataclass, field
-from typing import Literal
 
-from kiln._modes import Mode
+from kiln._modes import BlendValue, Mode, RectModeValue, WindingValue
+from kiln.color import ColorLike
 
 
 class Blend(Mode):
@@ -81,13 +81,6 @@ class Winding(Mode):
     ABS_GEQ_TWO = "abs_geq_two"
 
 
-# The modes' values, for typing: ``blend(mode: Blend | BlendValue)`` accepts ``"add"`` and lets a
-# type checker catch ``"ad"``. tests/test_modes.py checks they match the enums.
-BlendValue = Literal["replace", "alpha", "add", "subtract", "multiply", "screen"]
-RectModeValue = Literal["corner", "center"]
-WindingValue = Literal["odd", "nonzero", "positive", "negative", "abs_geq_two"]
-
-
 _RGBA = tuple[float, float, float, float]
 
 
@@ -125,13 +118,15 @@ class Style:
 
     __module__ = "kiln"  # documented and pickled as kiln.Style
 
-    fill: _RGBA | None = (255, 255, 255, 255)
-    stroke: _RGBA | None = None
+    # A Style made by hand takes every form style() does; style() stores the colours as
+    # four numbers and the modes as their enums.
+    fill: _RGBA | ColorLike | None = (255, 255, 255, 255)
+    stroke: _RGBA | ColorLike | None = None
     stroke_width: float = 1.0
-    tint: _RGBA = (255, 255, 255, 255)
-    blend: Blend = Blend.ALPHA
-    rect_mode: RectMode = RectMode.CORNER
-    winding: Winding = Winding.ODD
+    tint: _RGBA | ColorLike = (255, 255, 255, 255)
+    blend: Blend | BlendValue = Blend.ALPHA
+    rect_mode: RectMode | RectModeValue = RectMode.CORNER
+    winding: Winding | WindingValue = Winding.ODD
     curve_resolution: int = 20
     # The colours as four floats in [0, 1] (or None), the form the draw records hold, kept by
     # fill/stroke/tint and style() so the hot path never converts from 0-255.
@@ -151,16 +146,15 @@ class Style:
         Returns:
             A new Style equal to this one.
         """
-        style = Style(
-            self.fill,
-            self.stroke,
-            self.stroke_width,
-            self.tint,
-            self.blend,
-            self.rect_mode,
-            self.winding,
-            self.curve_resolution,
-        )
+        style = object.__new__(Style)  # not __init__: a copy takes the fields as they are
+        style.fill = self.fill
+        style.stroke = self.stroke
+        style.stroke_width = self.stroke_width
+        style.tint = self.tint
+        style.blend = self.blend
+        style.rect_mode = self.rect_mode
+        style.winding = self.winding
+        style.curve_resolution = self.curve_resolution
         style._fill_rgba = self._fill_rgba
         style._stroke_rgba = self._stroke_rgba
         style._tint_rgba = self._tint_rgba

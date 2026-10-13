@@ -1,3 +1,7 @@
+# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
+# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# Typing debt: the GPU target, sizes and overlay image are None until the first resize;
+# the code reads them only once they are set.
 """Renderer2D: the offscreen target and the per-frame draw batches.
 
 All GL work in Kiln lives in this module, so a different backend is a one-file
@@ -318,6 +322,7 @@ import re
 import warnings
 from array import array
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import zengl
@@ -327,6 +332,10 @@ from kiln.graphics import bitmap_font
 from kiln.graphics._style import Blend, Style
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
+
+if TYPE_CHECKING:
+    from kiln.graphics.shader import Shader
+    from kiln.graphics.texture import Texture
 
 _INV255 = 1.0 / 255.0
 
@@ -1098,6 +1107,10 @@ class Renderer2D:
             presentation image rather than ``target`` (see "Overlay").
     """
 
+    # Set by Shader and Texture scopes (``with shader:``, ``with texture:``); None outside them.
+    current_shader: "Shader | None"
+    bound_texture: "Texture | None"
+
     def __init__(self, ctx, size: tuple[int, int], pixel_size: tuple[int, int]) -> None:
         self.ctx = ctx
         self.bg_color = DEFAULT_BACKGROUND
@@ -1130,8 +1143,9 @@ class Renderer2D:
         # The window segments' target key: None, or the presentation image in the overlay.
         self._window_slot = None
         self.overlay_shown = False
-        self.size = None
-        self.pixel_size = None
+        # Window size in points and framebuffer size in pixels: set by resize, below.
+        self.size: tuple[int, int] = (0, 0)
+        self.pixel_size: tuple[int, int] = (0, 0)
         self._oversized_frames = 0
         self._clear_pending = True
         # The pending clear's colour. None (the start-up and resize clears) means
@@ -2439,15 +2453,15 @@ class Renderer2D:
         Args:
             framebuffer_size: The window's framebuffer size in pixels.
         """
-        framebuffer_size = tuple(framebuffer_size)
+        fb_size = tuple(framebuffer_size)
         image = self._screen.image if self.overlay_shown else self.target
-        if framebuffer_size == self.pixel_size == image.size:
+        if fb_size == self.pixel_size == image.size:
             image.blit()
         else:
             image.blit(
-                size=framebuffer_size,
+                size=fb_size,
                 crop=(0, 0, *self.pixel_size),
-                filter=framebuffer_size != self.pixel_size,
+                filter=fb_size != self.pixel_size,
             )
 
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:

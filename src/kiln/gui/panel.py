@@ -36,6 +36,7 @@ from kiln.gui.widgets import (
     Toggle,
     Widget,
     XYPad,
+    _bounds,
     chevron,
     ease,
     lerp,
@@ -232,7 +233,8 @@ class Gui:
             TypeError: A bound or the value is not a number, or ``format`` is not a str.
         """
         param = Parameter(name, value, min, max)
-        if not param.min < param.max:
+        lo, hi = _bounds(param)
+        if not lo < hi:
             raise ValueError(f"slider {name!r}: min {min} must be less than max {max}")
         if format is not None:
             if not isinstance(format, str):
@@ -369,7 +371,8 @@ class Gui:
             TypeError: ``value`` is not a pair of numbers.
         """
         param = Parameter(name, value, min, max, kind="xy")
-        if not param.min < param.max:
+        lo, hi = _bounds(param)
+        if not lo < hi:
             raise ValueError(f"xy {name!r}: min {min} must be less than max {max}")
         self._add(XYPad(param, tip))
         return param
@@ -411,7 +414,8 @@ class Gui:
             TypeError: ``value`` is not a pair of numbers.
         """
         param = Parameter(name, value, min, max, kind="range")
-        if not param.min < param.max:
+        lo, hi = _bounds(param)
+        if not lo < hi:
             raise ValueError(f"range {name!r}: min {min} must be less than max {max}")
         if format is not None:
             if not isinstance(format, str):
@@ -464,7 +468,8 @@ class Gui:
                 raise TypeError(f"each knob is a (name, value, min, max) tuple, got {knob!r}")
             name, value, low, high = knob
             param = Parameter(name, value, low, high)
-            if not param.min < param.max:
+            lo, hi = _bounds(param)
+            if not lo < hi:
                 raise ValueError(f"knob {name!r}: min {low} must be less than max {high}")
             params.append(param)
         self._add(Knobs(params, tip))
@@ -576,7 +581,8 @@ class Gui:
             raise ValueError(f"choice {name!r}: options must be distinct, got {options!r}")
         start = options[0] if value is None else value
         param = Parameter(name, start, kind=choice_kind(options))
-        if Segmented.fits(name, options, self._layer.fonts, self.width - 2 * theme.PAD):
+        fonts = self._layer.fonts  # loaded when this panel registered with the layer
+        if fonts is not None and Segmented.fits(name, options, fonts, self.width - 2 * theme.PAD):
             self._add(Segmented(param, options, tip))
         else:
             self._add(Dropdown(param, options, tip))
@@ -948,7 +954,7 @@ class Gui:
         if self._folders:
             widget.folder = self._folders[-1]
         self._rows.append(widget)
-        if push:
+        if push and isinstance(widget, Folder):
             self._folders.append(widget)
 
     # --- layout -----------------------------------------------------------------------------

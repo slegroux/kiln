@@ -5,6 +5,7 @@ import warnings
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -283,7 +284,7 @@ def test_style_rejects_an_unknown_setting():
 
 def test_style_rejects_a_non_style():
     def draw():
-        with pytest.raises(TypeError, match="Style or None"):
+        with raises_bad_type(TypeError, match="Style or None"):
             kiln.style({"color": RED})
 
     render(draw)
@@ -409,7 +410,9 @@ def test_style_copy_copies_every_field():
 
     fields = dataclasses.fields(kiln.Style)
     sentinels = {f.name: object() for f in fields if f.init}
-    style = kiln.Style(**sentinels)
+    style = kiln.Style()
+    for name, value in sentinels.items():  # set, not passed: Style() checks its arguments
+        setattr(style, name, value)
     for f in fields:
         if not f.init:  # private caches such as _fill_rgba
             sentinels[f.name] = object()

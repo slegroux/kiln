@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import enum
-from typing import Self, cast
+from typing import Literal, Self, cast
 
 
 class Mode(enum.StrEnum):
@@ -22,3 +22,37 @@ class Mode(enum.StrEnum):
         valid = ", ".join(repr(m.value) for m in cls)
         article = "an" if cls.__name__[0] in "AEIOU" else "a"
         raise ValueError(f"{value!r} is not {article} {cls.__name__}: use one of {valid}")
+
+
+# The modes' values, for typing: ``blend(mode: Blend | BlendValue)`` accepts ``"add"`` and lets
+# a type checker catch ``"ad"``; tests/test_modes.py checks they match the enums. They live
+# here, not beside their enums, so that KILN_TYPECHECK's beartype (set up in kiln/__init__.py
+# before the other modules load) can read them: a mode name is checked by its enum's lookup,
+# which ignores case and lists the valid names, so beartype only checks that it is a str.
+BlendValue = Literal["replace", "alpha", "add", "subtract", "multiply", "screen"]
+RectModeValue = Literal["corner", "center"]
+WindingValue = Literal["odd", "nonzero", "positive", "negative", "abs_geq_two"]
+TextureFormatValue = Literal["rgba8", "rgba16f", "rgba32f"]
+TextureFilterValue = Literal[
+    "nearest",
+    "linear",
+    "nearest_mipmap_nearest",
+    "linear_mipmap_nearest",
+    "nearest_mipmap_linear",
+    "linear_mipmap_linear",
+]
+TextureWrapValue = Literal["clamp_to_edge", "repeat", "mirrored_repeat"]
+BufferUsageValue = Literal["static", "dynamic", "stream"]
+PrimitiveModeValue = Literal[
+    "triangles", "triangle_strip", "triangle_fan", "lines", "line_strip", "line_loop", "points"
+]
+VALUE_ALIASES = (
+    BlendValue,
+    RectModeValue,
+    WindingValue,
+    TextureFormatValue,
+    TextureFilterValue,
+    TextureWrapValue,
+    BufferUsageValue,
+    PrimitiveModeValue,
+)

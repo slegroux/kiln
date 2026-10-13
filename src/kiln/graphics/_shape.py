@@ -267,7 +267,8 @@ def curve_vertex(x: float, y: float, z: float = 0.0) -> None:
     c = s.curve
     c.append((x, y))
     if len(c) == 4:
-        _catmull_rom(s.points, *c, _state.renderer.style.curve_resolution)
+        p0, p1, p2, p3 = c
+        _catmull_rom(s.points, p0, p1, p2, p3, _state.renderer.style.curve_resolution)
         del c[0]
 
 

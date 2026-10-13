@@ -1,12 +1,15 @@
+# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
+# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# Typing debt: a Texture's slot and renderer are None until it is first uploaded, and after release;
+# the code reads them only once they are set.
 """Texture: an image on the GPU that can be drawn as a tinted quad."""
 
 import warnings
-from typing import Literal
 
 import numpy as np
 
 from kiln import _state
-from kiln._modes import Mode
+from kiln._modes import Mode, TextureFilterValue, TextureFormatValue, TextureWrapValue
 from kiln.graphics._style import RectMode
 from kiln.graphics.renderer import TEX
 
@@ -74,18 +77,6 @@ class TextureWrap(Mode):
     REPEAT = "repeat"
     MIRRORED_REPEAT = "mirrored_repeat"
 
-
-# The modes' values, for typing; tests/test_modes.py checks they match the enums.
-TextureFormatValue = Literal["rgba8", "rgba16f", "rgba32f"]
-TextureFilterValue = Literal[
-    "nearest",
-    "linear",
-    "nearest_mipmap_nearest",
-    "linear_mipmap_nearest",
-    "nearest_mipmap_linear",
-    "linear_mipmap_linear",
-]
-TextureWrapValue = Literal["clamp_to_edge", "repeat", "mirrored_repeat"]
 
 # A min filter without mipmaps and its mipmapped twin, and back.
 _MIPMAPPED = {"nearest": "nearest_mipmap_nearest", "linear": "linear_mipmap_linear"}
@@ -483,10 +474,9 @@ class Texture:
         new = {**self._sampler, **sampler}
         if new == self._sampler and mipmaps == self._mipmaps:
             return
-        keep = self.allocated
-        pixels = self.read() if keep else None
+        pixels = self.read() if self.allocated else None
         self._sampler, self._mipmaps = new, mipmaps
-        if keep:
+        if pixels is not None:
             self._store(self.width, self.height, self.format)  # releases the old image first
             self._write(pixels)
 

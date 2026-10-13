@@ -7,12 +7,18 @@ The window sets these attributes when it opens and resets them when it closes.
 
 import time
 from collections import deque
+from typing import TYPE_CHECKING, NoReturn, cast
+
+if TYPE_CHECKING:
+    from kiln._window import GlfwWindow
+    from kiln.app import App
+    from kiln.graphics.renderer import Renderer2D
 
 
 class _NotRunning:
     """Placeholder renderer that explains why drawing outside an App fails."""
 
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> NoReturn:
         raise RuntimeError(
             "Kiln drawing functions need a running App: call them from App.setup, "
             "App.update or App.draw, inside kiln.run() or kiln.testing.render_frames()."
@@ -21,8 +27,15 @@ class _NotRunning:
 
 NOT_RUNNING = _NotRunning()
 
-# The current Renderer2D, or NOT_RUNNING when no window is open.
-renderer = NOT_RUNNING
+# Declared for type checkers only: the annotations name classes that import this module,
+# and a runtime annotation would have beartype check NOT_RUNNING against Renderer2D.
+if TYPE_CHECKING:
+    renderer: Renderer2D
+    window: GlfwWindow | None
+    app: App | None
+# The current Renderer2D, or NOT_RUNNING when no window is open. NOT_RUNNING stands in for
+# a renderer (hence the cast), and any use of it raises the error above.
+renderer = cast("Renderer2D", NOT_RUNNING)
 # The current GlfwWindow, or None.
 window = None
 # The App being run, or None.
@@ -141,7 +154,7 @@ def reset() -> None:
     global frame_num, frame_rate, last_frame_time
     for hook in tuple(reset_hooks):
         hook()
-    renderer = NOT_RUNNING
+    renderer = cast("Renderer2D", NOT_RUNNING)
     window = None
     app = None
     frame_num = 0

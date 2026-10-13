@@ -1,6 +1,7 @@
 """Binding a kiln-gui Parameter to a sound control (``bind``, ``unbind``)."""
 
 import weakref
+from typing import TYPE_CHECKING, Any
 
 # Which Parameter kinds can drive which kind of control.
 _ACCEPTS = {"choice": ("choice",), "switch": ("bool",), "number": ("float", "int")}
@@ -8,6 +9,12 @@ _ACCEPTS = {"choice": ("choice",), "switch": ("bool",), "number": ("float", "int
 
 class Bindable:
     """Mixin: ``bind`` and ``unbind`` for a class with ``_bound_form`` and ``_bound_write``."""
+
+    if TYPE_CHECKING:  # what the class provides (``_bound_options`` for its choice controls)
+
+        def _bound_form(self, name: str) -> str: ...
+        def _bound_options(self, name: str) -> tuple: ...
+        def _bound_write(self, name: str, value: Any) -> None: ...
 
     def bind(self, name: str, param) -> None:
         """Makes a control follow a ``kiln.Gui`` Parameter.
