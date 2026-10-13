@@ -279,3 +279,54 @@ def test_bulk_functions_are_in_graphics_all():
 
     for name in ("circles", "ellipses", "lines", "rects"):
         assert name in kiln.graphics.__all__
+
+
+STYLE_OFF = {
+    "circles": (
+        lambda c: kiln.circles([(60, 80), (140, 80)], 30, c),
+        lambda: (kiln.circle(60, 80, 30), kiln.circle(140, 80, 30)),
+    ),
+    "ellipses": (
+        lambda c: kiln.ellipses([(60, 80), (140, 80)], [[30, 20]], c),
+        lambda: (kiln.ellipse(60, 80, 30, 20), kiln.ellipse(140, 80, 30, 20)),
+    ),
+    "rects": (
+        lambda c: kiln.rects([(20, 40), (110, 40)], [[60, 70]], c),
+        lambda: (kiln.rect(20, 40, 60, 70), kiln.rect(110, 40, 60, 70)),
+    ),
+    "lines": (
+        lambda c: kiln.lines([(20, 40), (20, 120)], [(180, 40), (180, 120)], c),
+        lambda: (kiln.line(20, 40, 180, 40), kiln.line(20, 120, 180, 120)),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(STYLE_OFF))
+@pytest.mark.parametrize("per_shape", [False, True])
+def test_explicit_colors_draw_with_fill_and_stroke_off(name, per_shape):
+    """Explicit colours draw as the shapes' outlines (lines' strokes) at the stroke width."""
+    bulk_call, single_calls = STYLE_OFF[name]
+    color = np.array([[255, 0, 0, 255], [255, 0, 0, 255]]) if per_shape else (255, 0, 0)
+
+    def bulk():
+        kiln.stroke(width=3)
+        kiln.fill(None)
+        kiln.stroke(None)
+        bulk_call(color)
+
+    def immediate():
+        kiln.fill(None)
+        kiln.stroke(255, 0, 0, width=3)
+        single_calls()
+
+    same(immediate, bulk)
+
+
+@pytest.mark.parametrize("name", list(STYLE_OFF))
+def test_no_color_with_fill_and_stroke_off_draws_nothing(name):
+    def bulk():
+        kiln.fill(None)
+        kiln.stroke(None)
+        STYLE_OFF[name][0](None)
+
+    assert (render(bulk)[:, :, :3] == (10, 20, 30)).all()
