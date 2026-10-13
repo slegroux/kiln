@@ -89,7 +89,7 @@ def test_primitive_mode_values_are_their_lower_case_names():
 def test_non_integer_indices_raise():
     with pytest.raises(TypeError, match="integers"):
         kiln.Mesh(indices=[0.7, 1.9])
-    with raises_bad_type(TypeError, match="integers"):
+    with raises_bad_type(TypeError, match="integers", param="indices"):
         kiln.Mesh().add_indices(np.array([0.5]))
     mesh = kiln.Mesh(indices=[0, 1])
     mesh.add_indices(np.array([2], np.uint8))

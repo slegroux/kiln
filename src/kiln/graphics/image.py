@@ -109,7 +109,7 @@ class Image:
     ``load`` reads PNG, JPEG, GIF, BMP, TIFF and anything else Pillow reads.
     The pixels stay in memory, so the image can be drawn in any window: the
     texture is uploaded on the first draw in a window (and again in a new
-    window). Drawing is tinted by the current colour. At a pixel
+    window). Drawing is tinted by the current ``tint``. At a pixel
     ratio of 1, an image drawn at its own size on whole-number coordinates is
     pixel exact. Edit ``pixels`` in place and call ``update``, or replace them
     by setting ``pixels``. On a 2x (Retina) display, one image pixel per point means
@@ -328,7 +328,7 @@ class Image:
         *,
         source: tuple[float, float] | tuple[float, float, float, float] | None = None,
     ) -> None:
-        """Draws the image, tinted by the current colour.
+        """Draws the image, tinted by the current ``tint``.
 
         (x, y) is the top-left corner, or the centre after ``rect_mode(RectMode.CENTER)``, then
         moved by the anchor. The current transform applies. Drawing an image that isn't loaded

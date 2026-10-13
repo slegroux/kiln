@@ -1,7 +1,3 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
-# Typing debt: the layer's fonts are None until the first panel draws;
-# the code reads them only once they are set.
 """GuiLayer: a window's Gui panels, and the input and drawing rules they share.
 
 The window owns one layer and offers it every
@@ -295,7 +291,9 @@ class GuiLayer:
             return True
         gui = self._panel_at(x, y)
         focus = self._focus
-        if focus is not None and (gui is not focus.gui or gui._row_at(x, y) is not focus):
+        if focus is not None and (
+            gui is None or gui is not focus.gui or gui._row_at(x, y) is not focus
+        ):
             self.focus = None
         if gui is None:
             return False
@@ -341,6 +339,7 @@ class GuiLayer:
             self._orphan = False
         try:
             if ends:
+                assert target is not None  # ends only when a target is captured
                 if isinstance(target, Popup):
                     target.release(x, y)
                 else:
@@ -480,7 +479,9 @@ class GuiLayer:
             return
         text = widget.tip
         self.tip_shown = text
-        value_font = self.fonts.value
+        fonts = self.fonts
+        assert fonts is not None  # the panels drew first, so the fonts exist
+        value_font = fonts.value
         if text != self._tip_text:
             self._tip_text, self._tip_width = text, value_font.text_width(text)
         width = self._tip_width + 2 * theme.TIP_PAD
@@ -495,4 +496,4 @@ class GuiLayer:
         self.tip_rect = (x, y, width, height)
         rounded(x, y + 2, width, height, theme.TIP_RADIUS, theme.TIP_SHADOW)
         rounded(x, y, width, height, theme.TIP_RADIUS, theme.TIP_FILL)
-        self.fonts.draw(value_font, text, x + theme.TIP_PAD, y + height / 2, theme.TIP_INK)
+        fonts.draw(value_font, text, x + theme.TIP_PAD, y + height / 2, theme.TIP_INK)

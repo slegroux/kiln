@@ -140,7 +140,7 @@ def test_the_setters_take_members_strings_and_none():
                 kiln.blend("ad")
             with pytest.raises(ValueError, match="is not a Winding"):
                 kiln.winding("even")
-            with raises_bad_type(ValueError, match="is not a RectMode"):
+            with raises_bad_type(ValueError, match="is not a RectMode", param="mode"):
                 kiln.rect_mode(1)  # rename_api: keep
             kiln.blend(kiln.Blend.ALPHA)
 

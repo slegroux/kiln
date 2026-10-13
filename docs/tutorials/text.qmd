@@ -74,7 +74,7 @@ def draw():
     with kiln.style(fill="white"):
         kiln.text("a big red circle", 100, 150, background="black")
     with kiln.style(fill=kiln.Color(255, 240, 150)):
-        kiln.text("tinted label", 100, 220, background=kiln.Color(40, 90, 200))
+        kiln.text("coloured label", 100, 220, background=kiln.Color(40, 90, 200))
 
 show(draw)
 ```

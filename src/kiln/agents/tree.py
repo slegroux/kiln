@@ -458,8 +458,8 @@ class Tree:
     def _follow(self, ids: np.ndarray) -> None:
         """Catches up with the population's ids: drops the dead, starts the newcomers."""
         ids = np.asarray(ids)
+        assert self._ids is not None  # followed only once the population has ids
         if not np.array_equal(ids, self._ids):
-            assert self._ids is not None  # followed only once the population has ids
             keep = np.isin(self._ids, ids)
             survivors = self._ids[keep]
             if not np.array_equal(ids[: len(survivors)], survivors):

@@ -5,8 +5,8 @@ import subprocess
 import sys
 
 
-def _run(code: str) -> subprocess.CompletedProcess:
-    env = {**os.environ, "KILN_TYPECHECK": "1"}
+def _run(code: str, flag: str = "1") -> subprocess.CompletedProcess:
+    env = {**os.environ, "KILN_TYPECHECK": flag}
     return subprocess.run(
         [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=120
     )
@@ -24,6 +24,15 @@ def test_without_beartype_it_says_to_install_it():
     assert result.returncode != 0
     assert "KILN_TYPECHECK=1 checks Kiln's types with beartype" in result.stderr
     assert "pip install beartype" in result.stderr
+    assert "set KILN_TYPECHECK=0" in result.stderr
+
+
+def test_the_flag_takes_true_yes_on_in_any_case_and_anything_else_is_off():
+    check = "import kiln, sys; sys.exit(0 if 'beartype' in sys.modules else 3)"
+    for flag in ("1", "true", "Yes", "ON", " on "):
+        assert _run(check, flag).returncode == 0, flag
+    for flag in ("0", "false", "No", "OFF", ""):
+        assert _run(check, flag).returncode == 3, flag
 
 
 def test_numpy_numbers_and_number_parameters_pass_as_numbers():

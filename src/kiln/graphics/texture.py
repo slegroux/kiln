@@ -1,5 +1,4 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# pyright: reportOptionalMemberAccess=false
 # Typing debt: a Texture's slot and renderer are None until it is first uploaded, and after release;
 # the code reads them only once they are set.
 """Texture: an image on the GPU that can be drawn as a tinted quad."""
@@ -161,7 +160,7 @@ def _name(value, enum, what: str) -> str:
 
 
 class Texture:
-    """Pixels on the GPU, drawn as a quad tinted by the current colour.
+    """Pixels on the GPU, drawn as a quad tinted by the current ``tint``.
 
     A texture belongs to the window that was open when it was allocated, so
     create it in ``App.setup`` (or later). ``Image`` keeps its pixels in
@@ -498,7 +497,7 @@ class Texture:
         *,
         source: tuple[float, float] | tuple[float, float, float, float] | None = None,
     ) -> None:
-        """Draws the texture as a quad, tinted by the current colour.
+        """Draws the texture as a quad, tinted by the current ``tint``.
 
         (x, y) is the top-left corner, or the centre after
         ``rect_mode(RectMode.CENTER)``, then moved by the anchor (see
@@ -577,7 +576,7 @@ class Texture:
         Inside ``with texture:``, triangle meshes are textured with their texture
         coordinates, normalised so that (0, 0) is the top-left corner and
         (1, 1) the bottom-right. The vertex
-        colours, or the current colour, tint the texels. The end of the block
+        colours, or the current ``tint``, tint the texels. The end of the block
         restores the previous binding, so blocks nest. A binding kept open
         past the frame (through ``contextlib.ExitStack``) ends with it: each
         frame starts unbound. Binding an unallocated texture warns.

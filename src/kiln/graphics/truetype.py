@@ -1,7 +1,3 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
-# Typing debt: a Font's atlas texture is None until the first glyph is drawn;
-# the code reads them only once they are set.
 """Font: anti-aliased text from a TrueType or OpenType font.
 
 Pillow's FreeType rasterizer draws each glyph once per pixel ratio, as a
@@ -280,7 +276,9 @@ class _Page:
         h, w = coverage.shape
         block = np.full((h, w, 4), 255, np.uint8)
         block[..., 3] = coverage
-        self.texture._slot.image.write(block, size=(w, h), offset=(x, y))
+        texture = self.texture
+        assert texture is not None and texture._slot is not None  # fit() made and uploaded it
+        texture._slot.image.write(block, size=(w, h), offset=(x, y))
 
 
 class _SharedAtlas:
@@ -375,6 +373,7 @@ class _Glyphs:
         self.gen = page.gen
         self.ratio = ratio
         self.places = places
+        assert page.texture is not None  # the page has fitted the glyphs
         u0, v0, u1, v1 = page.texture._uv
         ku, kv = (u1 - u0) / page.width, (v1 - v0) / page.height
         inv = 1.0 / ratio
@@ -711,6 +710,7 @@ class Font:
         if glyphs is None or glyphs.renderer is not r or glyphs.gen != glyphs.page.gen:
             glyphs = self._glyphs(r, ratio)  # a new ratio or window, or the atlas page grew
         texture = glyphs.page.texture
+        assert texture is not None  # the page has fitted the glyphs
         if r.open_batch != TEX or r.open_texture is not texture:
             r.open_segment(TEX, texture)
         m00, m01, m10, m11, tx, ty = r.matrix

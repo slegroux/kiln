@@ -1,5 +1,4 @@
 # pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
 # Typing debt: the PortAudio library and stream are None until the engine opens;
 # the code reads them only once they are set.
 """The real-time engine: PortAudio, called through ctypes, with a compiled callback.

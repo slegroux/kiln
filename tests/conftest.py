@@ -14,7 +14,7 @@ import pytest
 # kiln/__init__.py turns on), so an annotation that lies fails a test. Set before
 # anything imports kiln. KILN_TYPECHECK=0 runs the tests unchecked.
 os.environ.setdefault("KILN_TYPECHECK", "1")
-TYPECHECKED = os.environ["KILN_TYPECHECK"] == "1"
+TYPECHECKED = os.environ["KILN_TYPECHECK"].strip().lower() in ("1", "true", "yes", "on")
 
 # Test windows (hidden or visible) never take focus from the terminal or editor.
 os.environ.setdefault("KILN_BACKGROUND", "1")
@@ -87,17 +87,22 @@ except ImportError:  # KILN_TYPECHECK=0 runs without beartype installed
 
 
 @contextmanager
-def raises_bad_type(error, match=None):
+def raises_bad_type(error, match=None, param=None):
     """``pytest.raises`` for a call whose argument may be of the wrong type.
 
     Kiln's own check raises ``error`` (matching ``match``); with KILN_TYPECHECK=1, beartype
-    rejects an argument of the wrong type first, with its own violation, which passes too.
-    The unchecked run (KILN_TYPECHECK=0, in CI) keeps Kiln's own messages tested.
+    rejects an argument of the wrong type first, with its own violation, which passes too,
+    but only for the parameter ``param`` when it is given (so a violation from another
+    argument, or from a call inside the block, still fails). The unchecked run
+    (KILN_TYPECHECK=0, in CI) keeps Kiln's own messages tested.
     """
     errors = error if isinstance(error, tuple) else (error,)
     with pytest.raises((*errors, *_TYPE_VIOLATION)) as info:
         yield info
-    if match is not None and not isinstance(info.value, _TYPE_VIOLATION):
+    if isinstance(info.value, _TYPE_VIOLATION):
+        if param is not None:
+            assert f"parameter {param}=" in str(info.value), str(info.value)
+    elif match is not None:
         info.match(match)
 
 

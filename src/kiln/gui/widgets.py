@@ -1,5 +1,4 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# pyright: reportOptionalMemberAccess=false
 # Typing debt: a widget's gui, and a popup's widget, are None until a panel adds them;
 # the code reads them only once they are set.
 """The controls a Gui panel lays out: each draws its shapes, then its text, and takes input.

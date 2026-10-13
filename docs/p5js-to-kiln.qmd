@@ -121,7 +121,8 @@ What changed, apart from spelling:
 - Kiln has no `colorMode`: colours are RGB, 0-255. `kiln.Color.from_hsb` takes hue,
   saturation and brightness in 0-255 too, so `hsb()` converts p5.js's ranges.
 - `fill(c)` is `kiln.fill(c)`, and `stroke(c)` is `kiln.stroke(c)`.
-- `push` and `pop` are `kiln.transform` and `kiln.transform`; the style has its own pair.
+- `push` and `pop` are one `with kiln.transform():` block; the style has its own,
+  `with kiln.style():`.
 - `noise` is a different function (simplex noise), so the tiles sit at different heights
   than in p5.js, and `frameCount` is one ahead of `kiln.clock.frame`.
 
@@ -129,8 +130,8 @@ What changed, apart from spelling:
 
 Most of these change a drawing without raising an error.
 
-- **`circle` and `ellipse` take diameters, `kiln.circle` a radius.** Halve the size.
-  `kiln.ellipse(x, y, w, h)` takes the full width and height, as `ellipse` does.
+- **`circle` and `ellipse` take diameters, `kiln.circle` and `kiln.ellipse` radii.** Halve
+  the sizes: `ellipse(x, y, w, h)` is `kiln.ellipse(x, y, w / 2, h / 2)`.
 - **`rectMode` and `ellipseMode`.** `kiln.rect_mode` has `kiln.RectMode.CORNER` (the
   default) and `kiln.RectMode.CENTER`; there is no `CORNERS` or `RADIUS`. Circles and
   ellipses are always centred, and there is no `ellipseMode`. Images follow the rect mode,
@@ -157,19 +158,20 @@ Most of these change a drawing without raising an error.
 - **WEBGL mode's centred origin.** Kiln's origin is always the top-left corner, with y down,
   as in p5.js's default 2D mode. A sketch written for WEBGL around (0, 0) needs
   `kiln.translate(kiln.window.width / 2, kiln.window.height / 2)` first.
-- **`rotate` is in radians.** It is `kiln.rotate`; under `angleMode(DEGREES)` use
-  `kiln.rotate`. Positive angles turn clockwise on screen in both.
+- **`kiln.rotate` is always in radians.** Kiln has no `angleMode`: where a sketch uses
+  `angleMode(DEGREES)`, convert with `math.radians` (`kiln.rotate(math.radians(45))`).
+  Positive angles turn clockwise on screen in both.
 - **`pixelDensity` and the `pixels` array.** Kiln measures everything in points and renders
   a Retina display at twice the resolution by itself; there is nothing to set.
-  `kiln.Image.pixels()` returns an (h, w, c) numpy array, indexed `pixels[y, x]`, not a
+  `kiln.Image.pixels` is an (h, w, c) numpy array, indexed `pixels[y, x]`, not a
   flat list indexed `4 * (y * width + x)` (at pixel density 1). A loaded file gives c = 4
   (RGBA) when it has transparency, 1 when it is gray and 3 (RGB) otherwise, a JPEG included;
   an image made from an array keeps the array's channels. Edit it in place and call
   `kiln.Image.update`. For the canvas itself, `kiln.Image.grab_screen` copies a rectangle of
   it into an image, with `w * pixel_ratio` pixels across.
 - **`push` and `pop` save the transform and the style together.** Kiln splits them:
-  `kiln.transform` and `kiln.transform` for the transform, `kiln.style` and
-  `kiln.style` for the colours, line width and modes.
+  a `with kiln.transform():` block for the transform, and a `with kiln.style():` block
+  for the colours, line width and modes.
 - **Fill and stroke.** `kiln.fill(c)` and `kiln.stroke(c, width=)` work as in p5.js, and
   `None` turns either off (`noFill()` is `kiln.fill(None)`). The defaults differ: p5.js fills
   white and strokes 1-pixel black; Kiln fills white with no stroke until `kiln.stroke` sets
@@ -192,7 +194,7 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 | `setup` | | `App.setup` | A method of your `kiln.App` subclass. |
 | `draw` | | `App.draw` | `App.update` runs before it, every frame. |
 | `createCanvas` | `size` | `kiln.run` | `kiln.run(Sketch(), width, height)`, outside the class. |
-| `width`, `height` | | `kiln.window.width`, `kiln.window.height` | Functions, in points. |
+| `width`, `height` | | `kiln.window.width`, `kiln.window.height` | Properties, in points. |
 | `frameRate` | | `kiln.clock.target_fps` | `kiln.clock.fps` reads it. |
 | `frameCount` | | `kiln.clock.frame` | 0 in the first `draw`. |
 | `deltaTime`, `millis` | | `kiln.clock.dt`, `kiln.clock.time` | The first in seconds, not milliseconds. |
@@ -204,8 +206,8 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 |---|---|---|---|
 | `background`, `clear` | | `kiln.background`, `kiln.clear` | `background` also sets the colour every frame is cleared to. `kiln.clear` takes a colour: `clear()` is `kiln.clear(0, 0, 0, 0)`, transparent black. |
 | `circle` | | `kiln.circle` | A radius, not a diameter. |
-| `ellipse` | | `kiln.ellipse` | Full width and height; always centred. |
-| `rect`, `square` | | `kiln.rect` | `rect`'s fifth argument (a corner radius) is `kiln.rect`; four radii are `kiln.rect`. |
+| `ellipse` | | `kiln.ellipse` | Radii, half the width and height; always centred. |
+| `rect`, `square` | | `kiln.rect` | `rect`'s fifth argument (a corner radius) is `kiln.rect(x, y, w, h, radius=r)`; four radii are `radius=(tl, tr, br, bl)`. |
 | `line`, `triangle` | | `kiln.line`, `kiln.triangle` | `kiln.lines` draws many lines from an array. |
 | `point` | | `kiln.circle` | `point` draws a dot `strokeWeight` across in the stroke colour; `kiln.circle(x, y, d / 2)` draws one `d` across in the `kiln.fill` colour. `kiln.circles` for many. |
 | `bezier`, `curve` | | `kiln.bezier`, `kiln.curve` | Same argument order. Filled under `kiln.fill()`: call `kiln.fill()` for a curve line. |
@@ -225,7 +227,7 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 | `color` | | `kiln.Color` | RGBA, 0-255. |
 | `colorMode(HSB)` | | `kiln.Color.from_hsb` | Every channel in 0-255. |
 | `lerpColor` | | `kiln.Color.lerp` | `a.lerp(b, amount)`, a new colour. |
-| `blendMode` | | `kiln.blend` | `kiln.Blend.ADD`, `SUBTRACT`, `MULTIPLY`, `SCREEN`, `ALPHA` (p5.js's `BLEND`) or `DISABLED`. |
+| `blendMode` | | `kiln.blend` | `kiln.Blend.ADD`, `SUBTRACT`, `MULTIPLY`, `SCREEN`, `ALPHA` (p5.js's `BLEND`) or `REPLACE`; `kiln.blend(None)` is `REPLACE` too. |
 
 ### Transforms
 
@@ -233,7 +235,7 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 |---|---|---|---|
 | `push`, `pop` | | `kiln.transform`, `kiln.style` | Two `with` blocks: `with kiln.transform():` for the transform, `with kiln.style():` for the style. |
 | `translate` | | `kiln.translate` | |
-| `rotate` | | `kiln.rotate` | `kiln.rotate` takes degrees. |
+| `rotate` | | `kiln.rotate` | Radians; there is no `angleMode`, so convert degrees with `math.radians`. |
 | `scale` | | `kiln.scale` | Line widths don't scale. |
 | `resetMatrix` | | `kiln.reset_matrix` | |
 
@@ -289,7 +291,7 @@ the WebGL-only `createFramebuffer` and `buildGeometry`) have no Processing count
 
 | p5.js | Processing | Kiln | Notes |
 |---|---|---|---|
-| `text` | | `kiln.text` | y is the baseline. `kiln.text` draws an 8x8 pixel font instead. |
+| `text` | | `kiln.text` | y is the baseline. Without a `font=`, `kiln.text` draws an 8x8 pixel font; pass a `kiln.Font` for a TrueType one. |
 | `loadFont`, `textFont`, `textSize` | `PFont` | `kiln.Font` | `kiln.Font("Inter", 24)`: one font object per size. Inter is bundled. |
 | `textWidth` | | `kiln.Font.text_width` | |
 | `createSlider` | | `kiln.Gui.slider` | Returns a `kiln.Parameter`, which reads like the number it holds. |

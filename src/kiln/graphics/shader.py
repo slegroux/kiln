@@ -1,5 +1,4 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# pyright: reportOptionalMemberAccess=false
 # Typing debt: a Shader's compiled state is None until it is first used;
 # the code reads them only once they are set.
 """Shader: your own GLSL colour for anything Kiln draws.
@@ -684,11 +683,13 @@ class _RawProgram:
     ``_Program``.
 
     Attributes:
-        vertex: The vertex _RawStage. fragment: The fragment _RawStage. name: How messages name
-        the program. uniforms: The user's non-sampler uniforms (both stages), name -> (type,
-        length). builtins: The standard uniforms (RAW_UNIFORMS) it declares, which Kiln sets and
-        the user may not. filled: The RAW_UNIFORMS it declares as Kiln's types, which Kiln sets:
-        builtins, plus
+        vertex: The vertex _RawStage.
+        fragment: The fragment _RawStage.
+        name: How messages name the program.
+        uniforms: The user's non-sampler uniforms (both stages), name -> (type, length).
+        builtins: The standard uniforms (RAW_UNIFORMS) it declares, which Kiln sets and the
+            user may not.
+        filled: The RAW_UNIFORMS it declares as Kiln's types, which Kiln sets: builtins, plus
             the Kiln-only ones (RAW_USER_UNIFORMS) until the user sets them; those
             declared with another type are the user's, in ``uniforms``.
         samplers: Its sampler2D uniforms (both stages), in order.

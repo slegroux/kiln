@@ -329,7 +329,7 @@ def test_bad_uniform_values_raise_clear_errors():
             s["arr"] = [1, 2, 3, 4]
         with pytest.raises(TypeError, match="i1 is a int; it needs whole numbers"):
             s["i1"] = 1.5
-        with raises_bad_type(TypeError, match="needs numbers"):
+        with raises_bad_type(TypeError, match="needs numbers", param="values"):
             s["f"] = "red"
         with pytest.raises(ValueError, match="negative"):
             s["u1"] = -1
@@ -537,7 +537,7 @@ def test_a_material_without_shade_or_with_unsupported_samplers_is_refused():
         kiln.Shader("// vec4 shade(Material m)\nvoid main() {}")
     with pytest.raises(kiln.ShaderError, match="samplerCube"):
         kiln.Shader("uniform samplerCube sky;\nvec4 shade(Material m) { return m.color; }")
-    with raises_bad_type(TypeError, match="needs GLSL source as a str"):
+    with raises_bad_type(TypeError, match="needs GLSL source as a str", param="material"):
         kiln.Shader(b"vec4 shade(Material m) { return m.color; }")
 
 

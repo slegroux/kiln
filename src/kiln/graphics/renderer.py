@@ -1,5 +1,4 @@
 # pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
 # Typing debt: the GPU target, sizes and overlay image are None until the first resize;
 # the code reads them only once they are set.
 """Renderer2D: the offscreen target and the per-frame draw batches.
@@ -145,7 +144,7 @@ vertices, ``first_vertex`` picks its range), but with a different layout:
   normalised 0-1 uv already scaled by ``texture._uv``); 0 when untextured.
 - ``rgba8``: the vertex colour as four unsigned bytes packed in one float's
   bits (read as ``4nu1``, never as a float, so no NaN pattern is a hazard),
-  straight alpha, already multiplied by the current colour.
+  straight alpha, already multiplied by the current tint.
 - ``u_max v_max``: the last texel centre of the texture's pixels, which
   ``tmesh.frag`` clamps to (``clamp_to_edge`` for the pixels, as ``tex.frag``).
   1 when untextured.
@@ -185,7 +184,7 @@ its storage draws a range of it.
 Rewrites without stalls (the watermark rule): a buffer an earlier draw of the
 same frame reads is never written again in that frame, because on macOS that
 write waits for the GPU (about 0.1 ms each). A whole rewrite of a buffer
-(``set_*``, or an ``update_*`` of all of it) goes instead to another
+(``upload_*``, or a ``write_*`` of all of it) goes instead to another
 *generation* of that buffer: ``VboPool.rewrite_target`` picks the lowest
 generation no draw of this frame has read, making one the first time it is
 needed, and the storage's ``current`` generations join the ``VboBinding``, so
@@ -1760,8 +1759,8 @@ class Renderer2D:
             return
         if self.open_batch != SDF:
             self.open_segment(SDF)
-        # The memoryview shares the block's memory, so this is the only copy.
-        self.instances.frombytes(memoryview(block).cast("B"))
+        # block.data is a memoryview sharing the block's memory, so this is the only copy.
+        self.instances.frombytes(block.data.cast("B"))
 
     def _discard_batches(self) -> None:
         """Empties the frame's batches and resets the upload watermark (a new frame)."""

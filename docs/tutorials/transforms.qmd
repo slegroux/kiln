@@ -95,7 +95,6 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.fill(255)
     kiln.fill(None)
     kiln.stroke(255, width=2)
     kiln.translate(40, 150)
@@ -132,8 +131,8 @@ show(draw)
 
 ## Orbits
 
-Pushes nest. A moon is a push *inside* a planet's push: the planet's transform
-carries the moon along for free.
+`with transform()` blocks nest. A moon's block sits *inside* its planet's: the planet's
+transform carries the moon along for free.
 
 ```{python}
 import math

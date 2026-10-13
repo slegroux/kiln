@@ -312,7 +312,7 @@ def test_a_root_leaf_cannot_change_the_trees_indices():
 def test_nodes_must_be_tree_nodes():
     with raises_bad_type(TypeError, match="agents.leaf"):
         Sequence(lambda pop, idx: S)
-    with raises_bad_type(TypeError, match="agents.leaf"):
+    with raises_bad_type(TypeError, match="agents.leaf", param="root"):
         agents.Tree(Pop(1), lambda pop, idx: S)
 
 
@@ -384,19 +384,19 @@ def test_a_name_set_on_a_node_after_the_tree_is_built_is_not_seen():
 @pytest.mark.parametrize("bad", [3, b"x", ["a"], 1.5])
 def test_a_name_must_be_a_str(bad):
     fn = act("a", S)
-    with raises_bad_type(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         Sequence(fn, name=bad)
-    with raises_bad_type(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         Selector(fn, name=bad)
-    with raises_bad_type(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.leaf(lambda pop, idx: S, name=bad)
-    with raises_bad_type(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.leaf(name=bad)(lambda pop, idx: S)
-    with raises_bad_type(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.condition(lambda pop, idx: True, name=bad)
-    with raises_bad_type(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.condition(name=bad)(lambda pop, idx: True)
-    with raises_bad_type(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.is_kind("prey", name=bad)
 
 

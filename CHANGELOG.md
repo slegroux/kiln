@@ -163,9 +163,9 @@ enums that also take strings, and one name per setting. The rules are on the
   `from kiln.typing import ...`, not `from kiln import typing`.
 - `py.typed`: type checkers read Kiln's annotations. `pyright` (basic mode) runs over `src`
   in CI.
-- `KILN_TYPECHECK=1` checks every call into Kiln against its annotations with
-  [beartype](https://github.com/beartype/beartype) (install it separately). The tests run
-  this way; it costs time on every call, so it is off by default.
+- `KILN_TYPECHECK=1` (or `true`, `yes`, `on`) checks every call into Kiln against its
+  annotations with [beartype](https://github.com/beartype/beartype) (install it separately).
+  The tests run this way; it costs time on every call, so it is off by default.
 - `tint`, `style()` with settings, `Style.tint`, `mouse.pos`, `Color.from_hsb`, and the
   `run()` keywords above.
 

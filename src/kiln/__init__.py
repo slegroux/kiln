@@ -10,9 +10,10 @@ __version__ = "0.2.0"
 import os as _os
 
 # KILN_TYPECHECK=1 checks every call into Kiln against its annotations, with beartype (the
-# tests run this way). It costs time on every call, so it is off unless asked for. It must
-# run before the submodules below are imported: beartype checks the modules imported after.
-if _os.environ.get("KILN_TYPECHECK") == "1":
+# tests run this way); true, yes and on work too, in any case. It costs time on every call, so
+# it is off unless asked for (0, false, no, off or empty). It must run before the submodules
+# below are imported: beartype checks the modules imported after.
+if _os.environ.get("KILN_TYPECHECK", "").strip().lower() in ("1", "true", "yes", "on"):
     import numbers as _numbers
     from typing import ForwardRef as _ForwardRef
     from typing import Union as _Union
@@ -28,7 +29,7 @@ if _os.environ.get("KILN_TYPECHECK") == "1":
     except ImportError as _error:
         raise ImportError(
             "KILN_TYPECHECK=1 checks Kiln's types with beartype, which is not installed: "
-            "pip install beartype (or unset KILN_TYPECHECK)"
+            "pip install beartype (or set KILN_TYPECHECK=0)"
         ) from _error
     _parameter = _ForwardRef("kiln.gui.parameter.Parameter")  # imported when first checked
     _beartype_this_package(
@@ -38,6 +39,8 @@ if _os.environ.get("KILN_TYPECHECK") == "1":
                     # A number is any real number, numpy's included (an int is a float, as
                     # type checkers read annotations, and so is a numpy float32).
                     # A number Parameter reads as its number (``kiln.circle(x, y, radius)``).
+                    # The check passes any Parameter, a toggle's or a choice's too: which
+                    # kind it is depends on its value, which a type hint can't see.
                     float: _Union[float, _numbers.Real, _parameter],  # noqa: UP007
                     int: _Union[int, _numbers.Integral, _parameter],  # noqa: UP007
                     # beartype 0.22 can't read numpy 2's NDArray[...] aliases: check them

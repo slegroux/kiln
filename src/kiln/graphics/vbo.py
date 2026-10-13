@@ -1,7 +1,3 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
-# Typing debt: a Vbo's storage and renderer are None until it is first uploaded, and after release;
-# the code reads them only once they are set.
 """Vbo: geometry kept in OpenGL vertex buffer objects (VBOs), drawn without re-uploading."""
 
 import operator
@@ -553,7 +549,9 @@ class Vbo:
 
     def _write(self, attribute: str, array: np.ndarray, offset: int, buffer=None) -> None:
         array = np.ascontiguousarray(array)
-        buffer = self._storage.buffers[attribute] if buffer is None else buffer
+        if buffer is None:
+            assert self._storage is not None  # written only once the storage is allocated
+            buffer = self._storage.buffers[attribute]
         buffer.write(array, offset=offset * self._stride(attribute))
         self.uploads += 1
         self.uploaded_bytes += array.nbytes
@@ -645,7 +643,7 @@ class Vbo:
         if n == 0:
             what = attribute.removeprefix(_NAMED)
             raise ValueError(
-                f"Vbo has no {what} to update: give it some with the set_* methods first"
+                f"Vbo has no {what} to write: give it some with the upload_* methods first"
             )
         offset = _integer(offset, "offset")
         if offset < 0 or offset + len(array) > n:
@@ -832,7 +830,7 @@ class Vbo:
         instances = self._instances(call, instances, raw)
         if instances == 0:
             return
-        if raw and self._checked != (shader._program, self._formats):
+        if raw and shader is not None and self._checked != (shader._program, self._formats):
             self._check_raw(r, shader)
         tex = r.bound_texture
         if tex is not None and (tex._slot is None or tex._renderer is not r):
@@ -889,6 +887,7 @@ class Vbo:
     def _check_indices(self, r, n: int) -> None:
         """Raises if an index is out of range, finding the true maximum after updates."""
         if not self._index_max_exact:
+            assert self._storage is not None  # inexact only after an update, so uploaded
             data = self._storage.buffers["indices"].read(size=self._counts["indices"] * 4)
             self._index_max = int(np.frombuffer(data, np.uint32).max())
             self._index_max_exact = True
@@ -912,6 +911,7 @@ class Vbo:
         storage = self._storage
         if storage is not None:
             r = self._renderer
+            assert r is not None  # set and cleared with the storage
             if r is _state.renderer:  # otherwise the window closed and took the buffers with it
                 r.flush_if_used(self)
                 r.vbos.release(storage)
@@ -923,11 +923,11 @@ class Vbo:
 
     def __del__(self) -> None:
         try:
-            storage = self._storage
-            if storage is not None and self._renderer is _state.renderer:
+            storage, r = self._storage, self._renderer
+            if storage is not None and r is not None and r is _state.renderer:
                 # No GL calls in a finaliser: the pool takes the buffers back at the
                 # next frame start (a collected Vbo has no pending draws).
-                self._renderer.vbos.release_later(storage)
+                r.vbos.release_later(storage)
         except Exception:  # never raise from a finaliser (at exit, say)
             pass
 

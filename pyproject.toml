@@ -7,7 +7,7 @@ license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Sisyphe" }]
-keywords = ["creative coding", "openframeworks", "graphics", "opengl", "generative art"]
+keywords = ["creative coding", "graphics", "opengl", "generative art"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",

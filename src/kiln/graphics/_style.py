@@ -12,13 +12,12 @@ class Blend(Mode):
     ``kiln.blend(Blend.ADD)`` and ``kiln.blend("add")`` are the same. With
     colour ``src``, alpha ``a`` and the colour already drawn ``dst``:
 
-    - ``REPLACE``: ``src`` replaces ``dst``, alpha included (no anti-aliasing). A pixel is drawn
-    when the shape covers at
-      least half of it, and a stroke thinner than one pixel (1 pt, or 0.5 pt
-      on a Retina display) when it covers half its own width, so a thin line
-      still shows (one pixel wide). The target's alpha becomes ``src``'s,
-      so drawing a translucent colour leaves translucent pixels; call
-      ``clear_alpha`` to make them opaque again.
+    - ``REPLACE``: ``src`` replaces ``dst``, alpha included (no anti-aliasing).
+      A pixel is drawn when the shape covers at least half of it, and a stroke
+      thinner than one pixel (1 pt, or 0.5 pt on a Retina display) when it
+      covers half its own width, so a thin line still shows (one pixel wide).
+      The target's alpha becomes ``src``'s, so drawing a translucent colour
+      leaves translucent pixels; call ``clear_alpha`` to make them opaque again.
     - ``ALPHA``: ``src * a + dst * (1 - a)``, the default.
     - ``ADD``: ``dst + src * a``.
     - ``SUBTRACT``: ``dst - src * a``.
@@ -39,11 +38,10 @@ class Blend(Mode):
 class RectMode(Mode):
     """How ``rect`` and ``image.draw`` read their x, y.
 
-     Ellipses and circles are always centred on (x, y) whatever the rect mode,
-    .
+    Ellipses and circles are always centred on (x, y), whatever the rect mode.
 
-     - ``CORNER``: (x, y) is the top-left corner, the default.
-     - ``CENTER``: (x, y) is the centre.
+    - ``CORNER``: (x, y) is the top-left corner, the default.
+    - ``CENTER``: (x, y) is the centre.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.RectMode

@@ -147,7 +147,6 @@ def draw():
             kiln.rotate(math.radians(i * 30))
             kiln.tint(kiln.Color.from_hsb(i * 21, 180, 255))
             dot.draw(100, 0, 40 + i * 4, 20)  # a squashed dot, centred 100 points out
-    kiln.fill(255)
     kiln.tint(255)
     dot.draw(200, 150, 90, 90)
     dot.anchor = None
@@ -199,7 +198,6 @@ class Abyss(kiln.App):
 
     def draw(self):
         kiln.background(4, 8, 20)
-        kiln.fill(70, 110, 170)
         kiln.tint(70, 110, 170)
         self.jar.draw(0, 0, kiln.window.width, kiln.window.width * 560 / 390)
         kiln.blend(kiln.Blend.ADD)
@@ -210,7 +208,6 @@ class Abyss(kiln.App):
             glow = max(0.0, kiln.signed_noise(i * 0.7, t * 1.2)) * 255
             kiln.tint(120, 230, 255, glow)
             self.dot.draw(x, y, 22, 22)
-            kiln.fill(230, 255, 255, glow)
             kiln.tint(230, 255, 255, glow)
             self.dot.draw(x, y, 5, 5)
         kiln.blend(kiln.Blend.ALPHA)

@@ -173,7 +173,7 @@ Kiln name in full; it is generated from the docstrings.
 | `ofGetFrameNum` | `kiln.clock.frame` | |
 | `ofGetLastFrameTime` | `kiln.clock.dt` | |
 | `ofGetElapsedTimef` | `kiln.clock.time` | Seconds. |
-| `ofGetElapsedTimeMillis` | `kiln.clock.time` | |
+| `ofGetElapsedTimeMillis` | `kiln.clock.time` | Seconds: `kiln.clock.time * 1000` for milliseconds. |
 | `ofResetElapsedTimeCounter` | `kiln.clock.reset` | |
 
 ### Graphics: background and drawing
@@ -188,16 +188,16 @@ Kiln name in full; it is generated from the docstrings.
 | `ofClear` | `kiln.clear` | |
 | `ofClearAlpha` | `kiln.clear_alpha` | |
 | `ofDrawCircle` | `kiln.circle` | |
-| `ofDrawEllipse` | `kiln.ellipse` | Width and height, as in oF. |
+| `ofDrawEllipse` | `kiln.ellipse` | Radii, half oF's width and height: `kiln.ellipse(x, y, w / 2, h / 2)`. |
 | `ofDrawRectangle` | `kiln.rect` | Follows the rect mode. |
-| `ofDrawRectRounded(x, y, w, h, r)` | `kiln.rect` | |
-| `ofDrawRectRounded(x, y, w, h, tl, tr, br, bl)` | `kiln.rect` | A separate function. |
+| `ofDrawRectRounded(x, y, w, h, r)` | `kiln.rect` | `kiln.rect(x, y, w, h, radius=r)`. |
+| `ofDrawRectRounded(x, y, w, h, tl, tr, br, bl)` | `kiln.rect` | `radius=(tl, tr, br, bl)`. |
 | `ofDrawLine` | `kiln.line` | |
 | `ofDrawTriangle` | `kiln.triangle` | |
 | `ofDrawBezier` | `kiln.bezier` | Follows `fill()` and `stroke()`; use `fill(None)` and a stroke for a curve line. |
 | `ofDrawCurve` | `kiln.curve` | Same. |
-| `ofDrawBitmapString` | `kiln.text` | Takes an optional `scale`. |
-| `ofDrawBitmapStringHighlight` | `kiln.text` | Takes an optional `scale`. |
+| `ofDrawBitmapString` | `kiln.text` | Without a `font=`, the 8x8 pixel font. Takes an optional `scale`. |
+| `ofDrawBitmapStringHighlight` | `kiln.text` | `background=` draws the box behind the text. |
 
 ### TrueType text
 
@@ -239,7 +239,7 @@ Kiln name in full; it is generated from the docstrings.
 | `ofFill` | `kiln.fill` | With a stroke colour set, shapes are filled and then outlined. |
 | `ofNoFill` | `kiln.fill` | `fill(None)`: outlines in the stroke colour, or nothing without one. |
 | none | `kiln.stroke` | Outlines shapes in a second colour, on top of their fill. Same forms as `fill`, plus `width=`. |
-| none | `kiln.stroke` | Back to oF's one colour per shape, the default. |
+| none | `kiln.stroke` | `stroke(None)`: back to oF's one colour per shape, the default. |
 | `ofSetLineWidth` | `kiln.stroke` | Points on screen, under any transform. Also the stroke colour's width. |
 | `ofSetColor` before `ofImage::draw` | `kiln.tint` | Multiplies images, textures, Fbos, meshes, Vbos and fields as they draw; white by default. |
 | `ofSetRectMode` | `kiln.rect_mode` | |
@@ -324,11 +324,11 @@ Kiln name in full; it is generated from the docstrings.
 | `ofColor::setHue` | `kiln.Color.hue` | |
 | `ofColor::setSaturation` | `kiln.Color.saturation` | |
 | `ofColor::setBrightness` | `kiln.Color.brightness` | |
-| `ofColor::lerp` | `kiln.Color.lerp` | Changes the colour in place and returns it, as in oF. |
+| `ofColor::lerp` | `kiln.Color.lerp` | Returns a new colour; this one does not change. |
 | `ofColor::getLerped` | `kiln.Color.lerp` | Returns a new colour. |
-| `ofColor::invert` | `kiln.Color.invert` | In place. |
+| `ofColor::invert` | `kiln.Color.invert` | Returns a new colour. |
 | `ofColor::getInverted` | `kiln.Color.invert` | |
-| `ofColor::clamp` | `kiln.Color.clamp` | In place. |
+| `ofColor::clamp` | `kiln.Color.clamp` | Returns a new colour. |
 | `ofColor::getClamped` | `kiln.Color.clamp` | |
 | `ofColor::limit` | none | Channels run from 0 to 255. |
 
@@ -550,7 +550,7 @@ These have no oF counterpart.
 | none | `kiln.lines` | Bulk. |
 | none | `kiln.random_gaussian` | A normally distributed random number. |
 | none | `kiln.call_soon` | Queues a call to run on the main thread at the start of the next frame, before `update`. Safe from any thread: how a worker, a listener or a model reaches the sketch. |
-| none | `kiln.clock.fixed_steps` | `for dt in kiln.fixed_steps(rate=60):` gives each fixed simulation step due this frame, so behaviour does not depend on the frame rate. At most `max_steps` a frame; `.dropped` counts the excess. |
+| none | `kiln.clock.fixed_steps` | `for dt in kiln.clock.fixed_steps(rate=60):` gives each fixed simulation step due this frame, so behaviour does not depend on the frame rate. At most `max_steps` a frame; `.dropped` counts the excess. |
 | none | `kiln.run(frames=)` | Stop after a given number of frames, for scripts and smoke tests. |
 | none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. `with_gui=True` keeps the `Gui` panels in the frames. |
 | none | `kiln.testing.drain_calls` | Runs the queued `kiln.call_soon` calls now, on the calling thread: how a simulation stepped without a window lets `Population.write` land. |
@@ -924,12 +924,12 @@ uses that.
   0-255 when the Vbo is filled, as a `Mesh` clamps them when it is drawn.
 - **Earlier draws keep their data, and rewrites don't wait.** A Vbo drawn and then changed
   in the same frame draws the old data first and the new data after, as oF's immediate
-  mode does. Replacing a whole attribute (`set_*`, or an `update_*` of all of it) costs
+  mode does. Replacing a whole attribute (`upload_*`, or a `write_*` of all of it) costs
   only its upload, even right after a draw: Kiln writes it into another copy of the buffer
   (one per rewrite in a frame, reused every frame) instead of into one the GPU is still
   reading, which on macOS waits about 0.1 ms. Two cases render the frame so far first:
   a rewrite once all 16 copies of an attribute were drawn in the frame, and new data that
-  outgrows the Vbo's buffers. A *partial* `update_*_data` after a draw in
+  outgrows the Vbo's buffers. A *partial* `write_*` after a draw in
   the same frame still renders the frame so far and then waits; do those at the top of
   the frame. `Vbo.uploads` and `Vbo.uploaded_bytes` count the writes: drawing never adds
   to them. *Why:* per-frame instance data (a swarm) is rewritten whole, often between

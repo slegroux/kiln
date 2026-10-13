@@ -1,5 +1,4 @@
-# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
-# pyright: reportOptionalIterable=false, reportOptionalOperand=false
+# pyright: reportOptionalMemberAccess=false
 # Typing debt: an Fbo's slot and renderer are None until it is first drawn into, and after release;
 # the code reads them only once they are set.
 """Fbo: an offscreen image you draw into and then use as a texture."""
@@ -394,7 +393,7 @@ class Fbo:
     def draw(self, x: float, y: float, w: float | None = None, h: float | None = None) -> None:
         """Draws the Fbo's pixels as a textured quad.
 
-        It draws like ``Texture.draw``: tinted by the current colour, placed
+        It draws like ``Texture.draw``: tinted by the current ``tint``, placed
         by ``RectMode`` and the anchor set on ``texture``, and
         transformed; ``w`` and ``h`` default to the Fbo's size, in points. A
         negative ``w`` or ``h`` mirrors it (``x`` becomes its right edge).

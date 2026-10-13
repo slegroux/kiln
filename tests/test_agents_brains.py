@@ -218,7 +218,7 @@ def test_a_field_tip_past_the_world_follows_the_fields_edge():
     field.edge = "closed"
     assert agents.rays(pop, 1, 0.1, 30.0, fields=(field,))[0, 0] == pytest.approx(9.0)
     flow = agents.FlowField((10, 10), (100, 100))
-    with raises_bad_type(ValueError, match="FlowField"):
+    with raises_bad_type(ValueError, match="FlowField", param="fields"):
         agents.rays(pop, 1, 0.1, 30.0, fields=(flow,))
 
 
@@ -229,7 +229,7 @@ def test_an_agent_inside_a_body_reads_one_and_rays_check_their_arguments():
         agents.rays(pop, 3, np.pi, 50.0, kinds=("rock",))
     with pytest.raises(ValueError, match="k is the number"):
         agents.rays(pop, 0, np.pi, 50.0)
-    with raises_bad_type(ValueError, match="a whole number"):
+    with raises_bad_type(ValueError, match="a whole number", param="k"):
         agents.rays(pop, 2.7, np.pi, 50.0)
     with pytest.raises(ValueError, match="each be given once"):
         agents.rays(pop, 3, np.pi, 50.0, kinds=("food", "food"))

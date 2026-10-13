@@ -28,13 +28,15 @@ snapshot taken at import.
 kiln.mouse.x, kiln.mouse.y, kiln.mouse.pressed
 kiln.Key.LEFT in kiln.keys
 kiln.clock.time, kiln.clock.dt, kiln.clock.frame, kiln.clock.fps
-kiln.window.width, kiln.window.title = "Orbits"
+kiln.window.width, kiln.window.height
+kiln.window.title = "Orbits"
 ```
 
 ## 3. One name per setting; `None` means off
 
 A style setting has one name, used as its function, its `Style` field, its `style()` keyword
-and, where it has one, its `run()` keyword. There are no on/off pairs.
+and, where it has one, its `run()` keyword. There are no on/off pairs: `None` turns a setting
+off (tint is never off: white is no tint).
 
 ```python
 kiln.fill(255, 120, 60)            # shapes are filled...

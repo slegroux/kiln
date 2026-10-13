@@ -164,6 +164,6 @@ def test_fps_must_be_above_zero(fps):
 
 @pytest.mark.parametrize("fps", [float("inf"), "60", None])
 def test_pinned_clock_refuses_an_fps_that_is_not_a_finite_number(fps):
-    with raises_bad_type(ValueError, match="fps"):
+    with raises_bad_type(ValueError, match="fps", param="fps"):
         with pinned_clock(fps):
             pass

@@ -109,10 +109,10 @@ def test_bad_arrays_are_rejected_before_any_gpu_work():
 
 @pytest.mark.parametrize("bad", [99, -1, 3.5, "x"])
 def test_an_invalid_mode_raises_at_the_call_and_never_reaches_the_renderer(bad):
-    with raises_bad_type((ValueError, TypeError)):
+    with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
         kiln.Vbo(mode=bad)
     vbo = kiln.Vbo()
-    with raises_bad_type((ValueError, TypeError)):
+    with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
         vbo.mode = bad
     assert vbo.mode == kiln.PrimitiveMode.TRIANGLES
     vbo.mode = kiln.PrimitiveMode.LINES
@@ -126,9 +126,9 @@ def test_draw_with_an_invalid_mode_raises_at_the_call_not_at_end_of_frame():
 
     def draw(app):
         for bad in (99, -1):
-            with raises_bad_type(ValueError):
+            with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
                 app.vbo.draw(mode=bad)
-            with raises_bad_type(ValueError):
+            with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
                 app.vbo.draw_elements(mode=bad)
         assert not _state.renderer.vbo_draws  # nothing was recorded
         app.vbo.draw()
@@ -144,13 +144,13 @@ def test_non_integer_ranges_raise_a_clear_type_error():
     def draw(app):
         vbo = app.vbo
         for bad in (1.5, float("nan"), True, "1"):
-            with raises_bad_type(TypeError, match="first"):
+            with raises_bad_type(TypeError, match="first", param="first"):
                 vbo.draw(first=bad)
-            with raises_bad_type(TypeError, match="count"):
+            with raises_bad_type(TypeError, match="count", param="count"):
                 vbo.draw(count=bad)
-            with raises_bad_type(TypeError, match="offset"):
+            with raises_bad_type(TypeError, match="offset", param="offset"):
                 vbo.draw_elements(offset=bad)
-            with raises_bad_type(TypeError, match="offset"):
+            with raises_bad_type(TypeError, match="offset", param="offset"):
                 vbo.write_vertices(TRI, offset=bad)
         vbo.draw(first=np.int64(0), count=np.int32(3))  # numpy integers are fine
 

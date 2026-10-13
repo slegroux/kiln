@@ -1,12 +1,15 @@
 """openFrameworks, p5.js, Processing and py5 are named only where the naming plan allows.
 
-**openFrameworks** (``openFrameworks``, an ``ofX`` identifier such as ``ofDrawCircle``, or
+**openFrameworks** (``openFrameworks`` however it is cased or spaced, an ``ofX`` or ``ofxX``
+identifier such as ``ofDrawCircle`` or ``ofxGui``, ``of::``, an ``OF_`` constant, ``OF's`` or
 ``oF``) appears only in:
 
 - licence attribution for ported code: ``NOTICE``, ``examples/NOTICE``, the header (the
   module docstring) of a ported example, a link to an original example's source
   (``https://github.com/openframeworks/...``, as the gallery and remix pages give), and a
-  remix's on-screen credit (``after openFrameworks' polylineBlobsExample``);
+  remix's on-screen credit (``after openFrameworks' polylineBlobsExample``), in ``examples/``
+  or ``docs/remixes.qmd``;
+- ``CHANGELOG.md``, which is history: it records the names Kiln inherited and replaced;
 - its migration page, ``docs/of-to-kiln.qmd``, its checker ``scripts/check_api_map.py`` and
   that checker's test;
 - one origin sentence, in ``docs/naming.qmd``;
@@ -24,9 +27,11 @@ runs it.
 The p5 pattern matches p5.js however it is spelled (``p5.js``, ``P5.js``, ``p5js``, and the
 ``p5js.org`` URLs), its classes (``p5.Vector``), py5, ``processing.org`` URLs, and
 ``Processing`` capitalised. A bare ``p5`` (a variable) and lower-case "processing"
-("image processing") don't match. The oF pattern is case-sensitive: ``openframeworks`` in a
-URL path matches only where it is spelled ``openFrameworks``, ``offset``/``of_x`` don't match
-(an ``of`` identifier needs a capital after it), and neither do "of", "OF" or "off".
+("image processing") don't match. The oF pattern matches "openFrameworks" in any case, with or
+without a space (``openframeworks.cc``, "Open Frameworks"). The ``ofX``/``ofxX`` identifiers,
+``of::``, ``oF``, ``OF's`` and ``OF_X`` are case-sensitive, so ``offset``/``of_x`` don't match
+(an ``of`` identifier needs a capital after it), and neither do "of", "OF" or "off". A source
+link (``https://github.com/openframeworks/...``) is removed from the line before it is checked.
 """
 
 import ast
@@ -59,7 +64,7 @@ POINTERS = {"README.md", "docs/index.qmd", "docs/getting-started.qmd", "docs/_qu
 P5 = re.compile(
     r"(?i:\bp5[ .-]?js\b|\bpy5\b|\bprocessing\.org\b)|\bp5\.(?:sound|[A-Z]\w*)|\bProcessing\b"
 )
-OF = re.compile(r"openFrameworks|\bof[A-Z]\w*|\boF\b")
+OF = re.compile(r"(?i:open\s?frameworks)|\bofx?[A-Z]\w*|\bof::\w|\boF\b|\bOF(?:_[A-Z]|'s)")
 
 # (pattern, its page, files allowed to name it anywhere)
 RULES = (
@@ -83,12 +88,15 @@ RULES = (
             "tests/test_mentions.py",
             "NOTICE",
             "examples/NOTICE",
+            "CHANGELOG.md",
         },
     ),
 )
-# Attribution: a link to a ported example's source, and a remix's on-screen credit.
+# Attribution: a link to a ported example's source, and a remix's on-screen credit (in the
+# examples and on the remixes page only).
 SOURCE_LINK = re.compile(r"https://github\.com/openframeworks/\S*")
 CREDIT = re.compile(r"\bafter openFrameworks' \w+Example\b")
+CREDITED = ("examples/", "docs/remixes.qmd")
 # The one origin sentence.
 ORIGIN = ("docs/naming.qmd", "started from openFrameworks' and was redesigned for Python")
 
@@ -151,12 +159,13 @@ def _violations(files: dict[str, str]) -> list[str]:
                     continue
                 if path in POINTERS and page in line:
                     continue
-                if pattern is OF and (
-                    n <= header
-                    or (path == ORIGIN[0] and ORIGIN[1] in line)
-                    or not OF.search(CREDIT.sub("", SOURCE_LINK.sub("", line)))
-                ):
-                    continue
+                if pattern is OF:
+                    rest = SOURCE_LINK.sub("", line)
+                    if path.startswith(CREDITED):
+                        rest = CREDIT.sub("", rest)
+                    origin = path == ORIGIN[0] and ORIGIN[1] in line
+                    if n <= header or origin or not OF.search(rest):
+                        continue
                 found.append(f"{path}:{n}: {line.strip()}")
                 break
     return found
@@ -254,7 +263,30 @@ def test_of_attribution_page_origin_and_pointers_are_allowed():
 
 
 def test_the_of_pattern_skips_ordinary_words():
-    for text in ("openFrameworks", "ofDrawCircle", "ofBaseApp::setup", "as in oF.", "oF's"):
+    for text in (
+        "openFrameworks",
+        "OpenFrameworks",
+        "OPENFRAMEWORKS",
+        "Open Frameworks",
+        "see openframeworks.cc",
+        "ofDrawCircle",
+        "ofBaseApp::setup",
+        "ofxGui",
+        "OF_BLENDMODE_ADD",
+        "OF's",
+        "as in oF.",
+        "oF's",
+        "of::draw",
+    ):
         assert OF.search(text), text
-    for text in ("offset", "of_x", "one of them", "OF", "off", "proof", "Ofx", "openframeworks.cc"):
+    for text in ("offset", "of_x", "one of them", "OF", "off", "proof", "Ofx", "OF_", "ofx"):
         assert not OF.search(text), text
+
+
+def test_the_changelog_and_the_credit_rules():
+    assert _violations({"CHANGELOG.md": "The names inherited from openFrameworks.\n"}) == []
+    credit = '    "after openFrameworks\' gpuParticleSystemExample",\n'
+    assert _violations({"examples/remix_sparks.py": credit}) == []
+    assert _violations({"docs/remixes.qmd": credit}) == []
+    assert len(_violations({"docs/gallery.qmd": credit})) == 1
+    assert len(_violations({"src/kiln/gui.py": "# after openFrameworks' guiExample\n"})) == 1
