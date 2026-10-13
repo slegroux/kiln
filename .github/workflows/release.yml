@@ -1,0 +1,77 @@
+# Publishes a release to PyPI when a version tag is pushed: `git tag v0.2.0 && git push
+# origin v0.2.0`. The tag must match `__version__` in src/kiln/__init__.py, or nothing is
+# published. PyPI trusts this workflow through trusted publishing (OIDC), so no token is
+# stored anywhere: the `kiln-gl` project on pypi.org names this repository, this file and
+# the `pypi` environment as its publisher. The same files are attached to a GitHub release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # No cache in a release build: what ships is built from a clean resolve.
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Tag matches the package version
+        run: |
+          version=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/kiln/__init__.py)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match __version__ $version"
+            exit 1
+          fi
+      - name: Build
+        run: uv build
+      - name: Check the metadata PyPI will show
+        run: uvx twine check --strict dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/kiln-gl/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      # skip-existing: re-running the whole workflow after a later job failed doesn't
+      # fail on files PyPI already has.
+      - uses: pypa/gh-action-pypi-publish@v1.14.2
+        with:
+          skip-existing: true
+
+  github-release:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - name: GitHub release with the built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY"
+          --title "Kiln ${GITHUB_REF_NAME#v}"
+          --notes "See the [changelog](https://github.com/$GITHUB_REPOSITORY/blob/main/CHANGELOG.md)."
