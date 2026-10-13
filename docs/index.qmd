@@ -142,15 +142,25 @@ has a stress scene that drives all of it as hard as it goes. Coming from
 
 ## Install
 
-Kiln is not on PyPI yet and the repository is private, so install it from git
-with [uv](https://docs.astral.sh/uv/):
+Kiln needs macOS on Apple Silicon, Python 3.11 or newer and OpenGL 4.1. Install it from PyPI:
 
 ```bash
-uv add "kiln-gl @ git+https://github.com/slegroux/kiln"
+pip install kiln-gl
+# or, with uv:
+uv add kiln-gl
 ```
 
-Once published, it will be `uv add kiln-gl`. Kiln targets macOS (Apple Silicon)
-and Python 3.11 or newer.
+For sound, add the extra: `pip install "kiln-gl[sound]"` (or `uv add "kiln-gl[sound]"`). To work
+from source, use `uv add "kiln-gl @ git+https://github.com/slegroux/kiln"`.
+
+## Status
+
+Kiln is 0.x: a minor version may break the API, and every break is listed in the
+[changelog](https://github.com/slegroux/kiln/blob/main/CHANGELOG.md). The `App` lifecycle,
+shapes, `Style` and transforms, `Color`, `Image`, `Texture`, `Fbo`, `Mesh`, `Font`, the math
+helpers and `run()` are stable for 0.x. `kiln.agents`, `kiln.sound`, the `Shader` material API
+(`shade(Material)`, raw GLSL, custom `Vbo` attributes and instancing), `kiln.testing`, the more
+advanced `Gui` widgets and the presets JSON format are experimental and may change in any release.
 
 ## Next
 

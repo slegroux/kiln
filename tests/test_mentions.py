@@ -58,7 +58,8 @@ _UNTRACKED = {
     "dist",
 }
 
-# Pointer files: every line that names a framework must link to its page.
+# Pointer files: every line that names a framework must link to its page, as the .qmd
+# source or, in the README that PyPI shows, the rendered .html on the docs site.
 POINTERS = {"README.md", "docs/index.qmd", "docs/getting-started.qmd", "docs/_quarto.yml"}
 
 P5 = re.compile(
@@ -157,7 +158,7 @@ def _violations(files: dict[str, str]) -> list[str]:
             for pattern, page, allowed in RULES:
                 if path in allowed or not pattern.search(line):
                     continue
-                if path in POINTERS and page in line:
+                if path in POINTERS and (page in line or page.replace(".qmd", ".html") in line):
                     continue
                 if pattern is OF:
                     rest = SOURCE_LINK.sub("", line)
@@ -195,6 +196,8 @@ def test_a_pointer_line_must_link_to_the_page():
         "docs/index.qmd:2: Processing users, too."
     ]
     assert _violations({"README.md": "Coming from p5.js?\n"}) == ["README.md:1: Coming from p5.js?"]
+    site = "Coming from [p5.js](https://slegroux.github.io/kiln/p5js-to-kiln.html)?\n"
+    assert _violations({"README.md": site}) == []
     assert _violations({"docs/gallery.qmd": link}) == ["docs/gallery.qmd:1: " + link.strip()]
 
 

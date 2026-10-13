@@ -33,6 +33,8 @@ Homepage = "https://github.com/slegroux/kiln"
 Sisyphe = "https://slegroux.github.io/sisyphe/"
 Source = "https://github.com/slegroux/kiln"
 Issues = "https://github.com/slegroux/kiln/issues"
+Documentation = "https://slegroux.github.io/kiln/"
+Changelog = "https://github.com/slegroux/kiln/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 sound = [
