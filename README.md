@@ -33,8 +33,9 @@ Kiln is a fast creative-coding framework for Python. You subclass `kiln.App`, fi
 `setup`, `update` and `draw`, and call functions like `kiln.fill`, `kiln.circle` and
 `kiln.rect`. Live state reads like data (`kiln.mouse.x`, `kiln.clock.time`), scopes are
 `with` blocks (`with kiln.transform():`), and modes are enums that also take strings
-(`kiln.blend("add")`). The [naming page](docs/naming.qmd) has the rules. It runs on macOS
-on Apple Silicon. It draws in 2D and puts the GPU in reach: pictures, offscreen buffers,
+(`kiln.blend("add")`). The [naming page](docs/naming.qmd) has the rules, and the
+[changelog](CHANGELOG.md) maps every 0.1 name to its 0.2 name. It runs on macOS on Apple
+Silicon. It draws in 2D and puts the GPU in reach: pictures, offscreen buffers,
 your own shaders, meshes and instanced geometry, TrueType text and GUI panels. 3D comes later.
 
 **Why it's fast.** A drawing call never talks to the GPU. It does a little arithmetic in
@@ -185,7 +186,7 @@ keep your settings as JSON. See the [GUI tutorial](docs/tutorials/gui.qmd).
 ## Documentation
 
 The docs site is not published yet. Build it locally (this needs the `docs` dependency
-group and [Quarto](https://quarto.org) 1.6 or newer):
+group and [Quarto](https://quarto.org) 1.7 or newer):
 
 ```bash
 uv sync --group docs

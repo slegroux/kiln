@@ -4097,34 +4097,6 @@ def files(roots: list[Path] | None = None) -> list[Path]:
     return [p for p in out if p not in SKIP]
 
 
-def doc_names() -> dict[str, str]:
-    """Old -> new for the applied rows: the names ``rewrite_quarto`` moves the reference to.
-
-    Keys are ``name`` or ``Class.member`` (``draw_circle``, ``Key.ESC``, ``Vbo.set_mesh``).
-    """
-    out = {}
-    for key, new in {**NAMES, **MEMBERS, **PROPERTIES}.items():
-        out[key] = new
-    for key, (new, _) in HINTED.items():
-        out[key] = new
-    for key, new in DEGREES.items():
-        out[key] = new
-    out.update(dict.fromkeys(DROPPED, ""))
-    # live rows: the property or method they became (``get_mouse_x`` -> ``mouse.x``)
-    for key, new in LIVE_ALL.items():
-        out[key] = new.removeprefix("int(").removesuffix(" * 1000)")
-    out.update({f"App.{k}": f"kiln.{v}" for k, v in APP_ATTRS.items()})
-    out.update(SCOPE_ROWS)  # ``push_matrix`` -> ``transform``, ``Fbo.begin`` -> ``Fbo``
-    # colour rows: ``set_color`` -> ``fill``, ``Color.set_hue`` -> ``Color.hue``
-    out.update(COLOUR_ROWS)
-    out.update({k: f"Color.{v}" for k, v in COLOR_SETTERS.items()})
-    out.update({k: f"Style.{v}" for k, v in STYLE_FIELDS.items()})
-    out.update({"Color.set_hsb": "Color.from_hsb", "Color.limit": ""})
-    out.update(MODE_ROWS)
-    out.update(SHAPE_ROWS)
-    return out
-
-
 QUARTO = ROOT / "docs" / "_quarto.yml"
 QUARTO_ENTRY = re.compile(r"^(\s+- (?:name: )?)([\w.]+)(\s*)$")
 QUARTO_EXCLUDE = re.compile(r"^(\s+exclude: \[)([^\]]*)(\].*)$")
@@ -4146,7 +4118,23 @@ def rewrite_quarto(text: str) -> str:
     The reference build fails on a name that no longer exists, so this config moves with the
     code; the docs pages wait for item 4.
     """
-    names = doc_names()
+    # old -> new for the applied rows: ``draw_circle``, ``Key.ESC``, ``Vbo.set_mesh``
+    names = {**NAMES, **MEMBERS, **PROPERTIES}
+    names.update({key: new for key, (new, _) in HINTED.items()})
+    names.update(DEGREES)
+    names.update(dict.fromkeys(DROPPED, ""))
+    # live rows: the property or method they became (``get_mouse_x`` -> ``mouse.x``)
+    for key, new in LIVE_ALL.items():
+        names[key] = new.removeprefix("int(").removesuffix(" * 1000)")
+    names.update({f"App.{k}": f"kiln.{v}" for k, v in APP_ATTRS.items()})
+    names.update(SCOPE_ROWS)  # ``push_matrix`` -> ``transform``, ``Fbo.begin`` -> ``Fbo``
+    # colour rows: ``set_color`` -> ``fill``, ``Color.set_hue`` -> ``Color.hue``
+    names.update(COLOUR_ROWS)
+    names.update({k: f"Color.{v}" for k, v in COLOR_SETTERS.items()})
+    names.update({k: f"Style.{v}" for k, v in STYLE_FIELDS.items()})
+    names.update({"Color.set_hsb": "Color.from_hsb", "Color.limit": ""})
+    names.update(MODE_ROWS)
+    names.update(SHAPE_ROWS)
     lines, seen, block, entry = [], set(), False, None
     for line in text.split("\n"):
         block = block or line.startswith("quartodoc:")

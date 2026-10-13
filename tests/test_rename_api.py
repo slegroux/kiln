@@ -258,6 +258,31 @@ def test_exclude_lists_are_keyed_by_class(codemod):
     ]
 
 
+def test_reference_entries_move_to_the_new_names(codemod):
+    text = textwrap.dedent(
+        """\
+        quartodoc:
+          sections:
+            - contents:
+                - draw_circle
+                - get_mouse_x
+                - get_mouse_y
+                - set_circle_resolution
+                - name: TrueTypeFont
+                - push_matrix
+                - testing.unchanged_name
+        """
+    )
+    lines = [line.strip() for line in codemod.rewrite_quarto(text).splitlines()]
+    assert lines[3:] == [
+        "- circle",
+        "- mouse",  # one entry per live object
+        "- name: Font",
+        "- transform",
+        "- testing.unchanged_name",
+    ]
+
+
 def test_check_reports_what_rewrite_would_change(codemod, tmp_path, capsys):
     src = tmp_path / "old.py"
     src.write_text(
