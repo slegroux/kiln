@@ -579,8 +579,7 @@ def test_raising_drive_raises_the_third_harmonic(synth, filter_type):
     assert np.all(np.diff(h3) > 0.1)
 
 
-@pytest.mark.slow
-def test_output_finite_at_maximum_resonance_and_drive(synth):
+def check_synth_finite_and_bounded_at_maximum_resonance_and_drive(synth, seconds):
     synth.osc1_level = 0.0
     synth.noise_level = 1.0
     synth.resonance = 1.0
@@ -590,18 +589,19 @@ def test_output_finite_at_maximum_resonance_and_drive(synth):
         synth.filter_type = filter_type
         for cutoff in (100.0, 2000.0, 20000.0):
             synth.cutoff = cutoff
-            audio = mono(render(10.0 / 3))
+            audio = mono(render(seconds))
             peak = np.abs(audio).max()
             assert np.all(np.isfinite(audio)), filter_type
             # The master maps NaN to 0, so check the voices' own state too.
             assert np.all(np.isfinite(_shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF]))
             assert 0.01 < peak < 0.99, (filter_type, cutoff, peak)  # under the master clip
-        report(f"{filter_type} at max resonance and drive: peak over 10 s of white noise", peak)
+        report(
+            f"{filter_type} at max resonance and drive: peak over {seconds:.2f} s of noise", peak
+        )
 
 
-@pytest.mark.slow
-def test_filters_stay_bounded_on_loud_noise_at_maximum_resonance():
-    noise = np.random.default_rng(1).uniform(-1, 1, SR4 * 10)
+def check_filters_stay_bounded_on_loud_noise_at_maximum_resonance(seconds):
+    noise = np.random.default_rng(1).uniform(-1, 1, int(SR4 * seconds))
     peaks = {}
     for fc in (100.0, 2000.0, 20000.0, 40000.0):
         g = flt.prewarp(fc, SR4)
@@ -612,11 +612,31 @@ def test_filters_stay_bounded_on_loud_noise_at_maximum_resonance():
         peaks[("ladder", fc)] = np.abs(y).max()
     svf = max(v for key, v in peaks.items() if key[0] == "svf")
     ladder = max(v for key, v in peaks.items() if key[0] == "ladder")
-    report("worst peak over 10 s of loud noise: SVF, ladder", (svf, ladder))
+    report(f"worst peak over {seconds:g} s of loud noise: SVF, ladder", (svf, ladder))
     assert all(np.isfinite(p) for p in peaks.values()), peaks
     # The SVF's limiter scales with Q, so its bound is its linear peak gain on a +-1 input
     # (Q = 45 at resonance 1); the ladder's tanh bounds it near 1 + k / 2.
     assert svf < 1 / (2 * flt.svf_damping(1.0)) and ladder < 5, peaks
+
+
+# The CI-speed gates: half a second per case, enough for a filter or the drive that blows up
+# to show (a runaway grows within milliseconds); the slow ones below run for 10 s.
+def test_output_finite_and_bounded_at_maximum_resonance_and_drive_over_half_a_second(synth):
+    check_synth_finite_and_bounded_at_maximum_resonance_and_drive(synth, 0.5)
+
+
+def test_filters_stay_bounded_on_loud_noise_at_maximum_resonance_over_half_a_second():
+    check_filters_stay_bounded_on_loud_noise_at_maximum_resonance(0.5)
+
+
+@pytest.mark.slow
+def test_output_finite_at_maximum_resonance_and_drive(synth):
+    check_synth_finite_and_bounded_at_maximum_resonance_and_drive(synth, 10.0 / 3)
+
+
+@pytest.mark.slow
+def test_filters_stay_bounded_on_loud_noise_at_maximum_resonance():
+    check_filters_stay_bounded_on_loud_noise_at_maximum_resonance(10.0)
 
 
 def test_halfband_decimator_passes_audio_and_stops_the_upper_band():
@@ -781,6 +801,60 @@ def test_glide_slides_between_notes(synth):
     report("glide: cents after one time constant", one_tau)
     assert one_tau == pytest.approx(1200 * (1 - math.exp(-1)), abs=30)
     assert track[int(0.8 * SR)] == pytest.approx(440, rel=0.002)
+
+
+def glide_step(synth, from_hz, to_hz, chunk=None, seconds=1.0):
+    """Renders ``seconds`` after a legato step from ``from_hz`` to ``to_hz``, glide 0.1 s.
+
+    ``chunk`` renders the span in calls of that many frames (the last one shorter), the way
+    a device with an odd buffer size does; ``None`` renders it in one call. The sample clock
+    is put back to the same sample first, because it seeds the voice's start phase: two
+    calls then differ only in how they were chunked. The clock and the ring counter are put
+    back afterwards.
+    """
+    clock = _shared.block[_shared.H_FRAMES], _shared.block[_shared.H_RING_POS]
+    try:
+        synth.osc1_wave = "sine"
+        synth.filter_type = "lp"
+        synth.cutoff = 20000
+        synth.polyphony = 1
+        synth.glide = 0.1
+        synth.note_off()
+        render(0.05)
+        _shared.block[_shared.H_FRAMES] = 480000.0
+        synth.note_on(from_hz)
+        render(0.5)
+        synth.note_on(to_hz)  # legato: held, so it glides
+        total = round(seconds * SR)
+        if chunk is None:
+            return mono(render(seconds))
+        steps = range(0, total, chunk)
+        return np.concatenate([mono(render(min(chunk, total - done) / SR)) for done in steps])
+    finally:
+        _shared.block[_shared.H_FRAMES], _shared.block[_shared.H_RING_POS] = clock
+
+
+def test_glide_slides_down_as_it_slides_up(synth):
+    audio = glide_step(synth, 440, 220)
+    track = smooth(inst_freq(audio, SR, 150, 600), 48)
+    # The same RC on pitch, downward: after one time constant 63% of the octave below.
+    one_tau = 1200 * np.log2(track[int(0.1 * SR)] / 440)
+    report("glide down: cents after one time constant", one_tau)
+    assert one_tau == pytest.approx(-1200 * (1 - math.exp(-1)), abs=30)
+    assert track[int(0.8 * SR)] == pytest.approx(220, rel=0.002)
+
+
+@pytest.mark.parametrize("chunk", [1, 37, 255])
+@pytest.mark.parametrize("from_hz, to_hz", [(220, 440), (440, 220)])
+def test_glide_is_the_same_in_odd_sized_render_chunks_as_in_one_render(
+    synth, from_hz, to_hz, chunk
+):
+    whole = glide_step(synth, from_hz, to_hz)
+    chunked = glide_step(synth, from_hz, to_hz, chunk=chunk)
+    assert np.abs(whole).max() > 0.05  # a note, not two silences
+    worst = np.abs(chunked - whole).max()
+    report(f"glide {from_hz} -> {to_hz} in {chunk}-frame chunks: worst sample difference", worst)
+    assert worst < 1e-4
 
 
 def test_choices_read_back_as_names(synth):

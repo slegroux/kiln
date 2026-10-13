@@ -13,12 +13,22 @@ from kiln.sound import analysis as an
 SR = 48000
 
 
+_moved: list = []  # (H_RING_POS, H_FRAMES) as a test found them, once it moves them by hand
+
+
 @pytest.fixture(autouse=True)
 def fresh():
     an._reset()
     _shared.block[_shared.RING_OFF : _shared.RING_OFF + 2 * _shared.RING_LEN] = 0.0
-    yield
-    an._reset()
+    _moved.clear()
+    try:
+        yield
+    finally:  # a test that moved the ring counter or the clock by hand puts them back
+        if _moved:
+            ring_pos, frames = _moved[0]
+            _shared.block[_shared.H_RING_POS] = ring_pos
+            _shared.block[_shared.H_FRAMES] = frames
+        an._reset()
 
 
 def play_sine(freq: float, amplitude: float, seconds: float = 0.2) -> np.ndarray:
@@ -29,6 +39,8 @@ def play_sine(freq: float, amplitude: float, seconds: float = 0.2) -> np.ndarray
     """
     from kiln.sound._shared import H_BUFFER, H_FRAMES, H_RING_POS, RING_LEN, RING_OFF, block
 
+    if not _moved:
+        _moved.append((block[H_RING_POS], block[H_FRAMES]))
     buffer = int(block[H_BUFFER])
     total = int(seconds * SR)
     start = int(block[H_FRAMES])
@@ -190,7 +202,7 @@ def test_waveform_of_silence_and_bad_sizes():
 
 @pytest.mark.slow
 @pytest.mark.gpu
-def test_audio_reactive_example_draws_the_sound_and_follows_the_mouse():
+def test_audio_reactive_example_draws_the_sound_and_follows_the_mouse(pinned_clock):
     import importlib.util
     import sys
     from pathlib import Path
@@ -222,9 +234,12 @@ def test_audio_reactive_example_draws_the_sound_and_follows_the_mouse():
     dark, pixels = run(480)  # bottom edge: the darkest filter
     assert pixels[..., :3].any()
     bright, _ = run(0)  # top edge: the brightest
-    # The sketch's clock follows the real frame time, so the last frame may be a note's very
-    # first one, still quiet: look at the last half second, not the last frame.
-    assert max(dark.levels[-30:]) > 0.01 and max(bright.levels[-30:]) > 0.01
+    # The pinned clock makes every frame 1/60 s, the same as the audio rendered per frame. The
+    # level still depends on the notes' starting phases, which the kernel seeds from the sample
+    # clock the test starts at (it varies with the tests before this one): the dark filter's
+    # level in the last half second ranged 0.0047 to 0.0103 over 32 start clocks. So the gate
+    # is "not silent" (silence reads 0), not a level the dark filter may not reach.
+    assert max(dark.levels[-30:]) > 0.002 and max(bright.levels[-30:]) > 0.002
     assert dark.cutoff == pytest.approx(module.DARK_HZ)
     assert bright.cutoff == pytest.approx(module.BRIGHT_HZ)
     # The picture follows the sound: opening the filter lifts the upper half of the spectrum.
@@ -289,6 +304,7 @@ def test_reader_never_tears_against_a_paced_writer():
     finally:
         stop.set()
         thread.join()
+        block[H_RING_POS] = start  # the writer moved the counter; put it back
     assert reads > 1000
     assert tears == 0
 

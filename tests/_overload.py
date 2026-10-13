@@ -41,7 +41,30 @@ SAME_CORE = 1.25  # a round counts when its reference is within 25 % of the fast
 # speed core (an efficiency core, a throttled or slower CPU), so its absolute timings
 # prove nothing and a gate over the limit is INCONCLUSIVE. Within a round, SAME_CORE
 # cannot see this, because every round is equally slow.
-REFERENCE_MAX_S = 0.75e-3
+DEFAULT_REFERENCE_MAX_S = 0.75e-3
+
+
+def reference_max_s(environ=os.environ) -> float:
+    """``REFERENCE_MAX_S``: the default bound, or ``KILN_REFERENCE_MAX_S`` (seconds) if set.
+
+    A slower machine that is still dedicated to the run (a CI runner, a laptop on battery)
+    can set the bound to what its fast core measures, for example
+    ``KILN_REFERENCE_MAX_S=0.0015 pytest ...``, so its timing gates run and fail for real
+    instead of reporting INCONCLUSIVE. An empty value means the default.
+    """
+    text = environ.get("KILN_REFERENCE_MAX_S", "").strip()
+    if not text:
+        return DEFAULT_REFERENCE_MAX_S
+    try:
+        value = float(text)
+    except ValueError:
+        value = float("nan")
+    if not value > 0.0 or value == float("inf"):
+        raise ValueError(f"KILN_REFERENCE_MAX_S must be a number of seconds above 0, not {text!r}")
+    return value
+
+
+REFERENCE_MAX_S = reference_max_s()  # set KILN_REFERENCE_MAX_S (seconds) to override
 
 
 def reference_seconds() -> float:
