@@ -1,6 +1,7 @@
 # The GL-free seam only. Most of Kiln's tests render real frames through
 # zengl and a glfw window, which needs an OpenGL 4.1 context (macOS, with a
-# display), and GitHub's ubuntu runners have neither. Those test files are
+# display), and GitHub's runners have none: not ubuntu, and not macos-14 either, where
+# glfw.create_window() fails (checked 2026-10-13). Those test files are
 # marked `gpu` and run locally (`uv run pytest -q`). CI runs the rest:
 # lint, pyright, the fast GL-free tests (`-m "not gpu and not audio and not slow"`), the
 # API-map check and the build. The tests run twice: with beartype checking every call into
@@ -61,10 +62,7 @@ jobs:
       - name: Build
         run: uv build
 
-  # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too. The GL smoke
-  # step is an experiment: we do not yet know whether GitHub's macOS runners give an
-  # OpenGL 4.1 context, so it may fail without turning CI red (continue-on-error); its
-  # log tells us whether the `gpu` tests could ever run in CI.
+  # Kiln ships for macOS on Apple Silicon, so the GL-free tests run there too.
   test-macos:
     runs-on: macos-14
     env:
@@ -76,12 +74,3 @@ jobs:
         run: uv sync --locked --extra sound
       - name: Tests (gpu, audio and slow tests run locally only)
         run: uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
-      - name: GL smoke (hidden window, one frame; may fail if the runner has no OpenGL 4.1)
-        continue-on-error: true
-        run: |
-          uv run --no-sync python -c "
-          import kiln
-          from kiln.testing import render_frames
-          frame = render_frames(kiln.App(), frames=1, size=(64, 64))
-          print('GL smoke ok', frame.shape)
-          "
