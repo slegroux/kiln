@@ -21,7 +21,7 @@ FRAMES = 240  # four seconds on the stills' 60 fps clock
 
 def remix(name, events=()):
     """Shows remix_<name>.py four seconds in, as a light JPEG, with kiln.random seeded."""
-    kiln.seed_random(0)
+    kiln.random_seed(0)
     path = Path("../examples") / f"remix_{name}.py"
     spec = importlib.util.spec_from_file_location("remix_" + name, path)
     module = importlib.util.module_from_spec(spec)

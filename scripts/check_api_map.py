@@ -27,48 +27,11 @@ import kiln.agents
 import kiln.testing
 import kiln.typing
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from rename_api import doc_names  # noqa: E402
-
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = ROOT / "docs" / "of-to-kiln.qmd"
 QUARTO = ROOT / "docs" / "_quarto.yml"
 
 CODE_SPAN = re.compile(r"`([^`]+)`")
-
-# Until item 4 of the naming plan rewrites the docs, the pages and ``_quarto.yml`` still cite
-# the old names of the rows ``scripts/rename_api.py`` has applied. The checkers read each one
-# as its new name (and skip a removed one), so they keep guarding everything else. Item 4
-# rewrites the docs and deletes this.
-PENDING_DOCS = doc_names()
-SPAN_HEAD = re.compile(
-    r"^((?:kiln\.)?(?:testing\.|typing\.|agents\.)?)([A-Za-z_][\w.]*)(.*)$", re.S
-)
-
-
-def current(name: str) -> str:
-    """Returns a cited name with an applied rename's old name read as the new one.
-
-    A removed name comes back empty. Only the head of a span is translated, as in
-    ``kiln.circle(x, y, r)`` -> ``kiln.circle(x, y, r)``.
-    """
-    m = SPAN_HEAD.match(name)
-    if not m:
-        return name
-    head, dotted, tail = m.groups()
-    parts = dotted.split(".")
-    for k in (2, 1):
-        key = ".".join(parts[:k])
-        if len(parts) >= k and key in PENDING_DOCS:
-            if not PENDING_DOCS[key]:
-                return ""
-            parts = PENDING_DOCS[key].split(".") + parts[k:]
-            break
-    if len(parts) > 1 and PENDING_DOCS.get(parts[0]):
-        parts[0] = PENDING_DOCS[parts[0]]
-    return head + ".".join(parts) + tail
-
 
 # Attributes that agents' instances hold (set in ``__init__``, so not found on the class).
 AGENT_ATTRIBUTES = {
@@ -153,7 +116,7 @@ def quartodoc_names(text: str) -> set[str]:
     found = set()
     for line in block.splitlines():
         m = re.match(r"\s+- (?:name: )?([\w.]+)\s*$", line)
-        if m and not line.lstrip().startswith("- title") and (name := current(m.group(1))):
+        if m and not line.lstrip().startswith("- title") and (name := m.group(1)):
             found.add(name)
     return found
 
@@ -161,7 +124,7 @@ def quartodoc_names(text: str) -> set[str]:
 def main() -> int:
     problems: list[str] = []
     mapped: set[str] = set()
-    for name in filter(None, map(current, table_names(PAGE.read_text()))):
+    for name in table_names(PAGE.read_text()):
         bare = re.sub(r"\(.*\)$", "", name).removeprefix("kiln.")
         try:
             resolve(name)

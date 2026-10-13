@@ -36,7 +36,7 @@ uses the colour you return. Kiln still draws each shape's smooth, anti-aliased e
 
 | `Material` field | What it is |
 |---|---|
-| `vec4 color` | The colour Kiln would use: the `set_color` colour, or for an image its pixel times the tint. 0-1, straight alpha. |
+| `vec4 color` | The colour Kiln would use: the fill (or stroke) colour, or for an image its pixel times the tint. 0-1, straight alpha. |
 | `vec2 uv` | Where the pixel is inside the shape: (0, 0) at the top-left of its bounding box, (1, 1) at the bottom-right. For an image, across its pixels; for a textured mesh, its texture coordinates. |
 | `vec2 position` | The pixel's position in window points, (0, 0) at the top-left. Inside an Fbo, in the Fbo's pixels. |
 | `float time` | Seconds since the app started. |
@@ -45,8 +45,7 @@ uses the colour you return. Kiln still draws each shape's smooth, anti-aliased e
 
 ## Your first material
 
-Load a material in `setup`, then draw between `begin()` and `end()`, or, more simply,
-inside `with shader:`. This one mixes two colours across each shape, using `m.uv`:
+Load a material in `setup`, then draw inside `with shader:`. This one mixes two colours across each shape, using `m.uv`:
 
 ```{python}
 import kiln
@@ -66,16 +65,16 @@ class FirstMaterial(kiln.App):
     def draw(self):
         kiln.background(24, 22, 36)
         with self.sunset:
-            kiln.draw_circle(80, 150, 60)
-            kiln.draw_rect_rounded(170, 90, 110, 120, 24)
-            kiln.draw_triangle(300, 210, 360, 90, 390, 210)
-        kiln.draw_circle(200, 260, 12)  # outside the with block: plain white
+            kiln.circle(80, 150, 60)
+            kiln.rect(170, 90, 110, 120, radius=24)
+            kiln.triangle(300, 210, 360, 90, 390, 210)
+        kiln.circle(200, 260, 12)  # outside the with block: plain white
 
 show(FirstMaterial(), size=(420, 300), pixel_ratio=2)
 ```
 
 Each shape gets its own gradient, because `uv` runs from 0 to 1 across each shape's own
-box. Returning `m.color.a` as the alpha keeps `set_color`'s transparency working. And look
+box. Returning `m.color.a` as the alpha keeps the fill colour's transparency working. And look
 at the edges: they are as smooth as the plain white circle's.
 
 Drawing a thousand shapes with one material is still a single draw call, so materials are
@@ -85,7 +84,7 @@ milliseconds, so a new `Shader` every frame would slow your sketch down.
 ## Uniforms and time
 
 A material can declare **uniforms**: values you set from Python, as in any GLSL shader.
-Write `shader["name"] = value`, or `shader.set_uniform("name", value)` as in oF. Floats,
+Write `shader["name"] = value`. Floats,
 ints, vectors (tuples, numpy arrays or a `kiln.Color`) and matrices all work; Kiln checks
 the value against the declaration, so a typo or a wrong size tells you at once.
 
@@ -106,7 +105,7 @@ vec4 shade(Material m) {
 
 class Pulse(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(15)  # real time, so m.time matches the animation
+        kiln.clock.target_fps = 15  # real time, so m.time matches the animation
         self.pulse = kiln.Shader(PULSE)
         self.pulse["glow"] = kiln.Color(40, 140, 255)
         self.pulse["speed"] = 4.0
@@ -116,7 +115,7 @@ class Pulse(kiln.App):
         with self.pulse:
             for i in range(12):
                 for j in range(6):
-                    kiln.draw_circle(25 + i * 34, 45 + j * 42, 15)
+                    kiln.circle(25 + i * 34, 45 + j * 42, 15)
 
 show_video(Pulse(), size=(420, 290))
 ```
@@ -136,7 +135,7 @@ class Columns(kiln.App):
             for i in range(12):
                 self.pulse["glow"] = kiln.Color.from_hsb(i * 20, 200, 255)
                 for j in range(6):
-                    kiln.draw_circle(25 + i * 34, 45 + j * 42, 15)
+                    kiln.circle(25 + i * 34, 45 + j * 42, 15)
 
 show(Columns(), size=(420, 290), pixel_ratio=2)
 ```
@@ -171,12 +170,12 @@ vec4 shade(Material m) {
 
 class Ripples(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(15)
+        kiln.clock.target_fps = 15
         self.ripples = kiln.Shader(RIPPLES)
 
     def draw(self):
         with self.ripples:
-            kiln.draw_rectangle(0, 0, kiln.get_width(), kiln.get_height())
+            kiln.rect(0, 0, kiln.window.width, kiln.window.height)
 
 show_video(Ripples(), size=(400, 260), width=320)
 ```
@@ -193,7 +192,7 @@ class Portholes(kiln.App):
         kiln.background(14, 12, 20)
         with self.ripples:
             for i in range(5):
-                kiln.draw_circle(50 + i * 75, 130 + 40 * (i % 2 * 2 - 1), 34 + 6 * (i % 3))
+                kiln.circle(50 + i * 75, 130 + 40 * (i % 2 * 2 - 1), 34 + 6 * (i % 3))
 
 show(Portholes(), size=(400, 260), pixel_ratio=2)
 ```
@@ -310,11 +309,10 @@ class Neon(kiln.App):
     def draw(self):
         kiln.background(12, 10, 24)
         with self.neon:
-            kiln.push_matrix()
-            kiln.scale(5)
-            kiln.draw_bitmap_string("Material", 8, 20)
-            kiln.pop_matrix()
-            kiln.draw_rect_rounded(40, 112, 320, 12, 6)
+            with kiln.transform():
+                kiln.scale(5)
+                kiln.text("Material", 8, 20)
+            kiln.rect(40, 112, 320, 12, radius=6)
 
 show(Neon(), size=(400, 140), pixel_ratio=2)
 ```
@@ -371,7 +369,7 @@ errors show up there, not in the middle of drawing. (Only the copy that draws `V
 for the first `Vbo` draw with the shader. It runs the same fragment shader as the copy for
 textured meshes, which compiles at once, so an error in it still shows up when you create
 the shader.) You can keep a material in its own file and load it with
-`shader.load_material_file("glow.glsl")`; errors then name the file. Loading a new
+`shader.load_material("glow.glsl")`; errors then name the file. Loading a new
 material into a shader that works keeps the working one if the new one doesn't compile, so
 a live-coding reload with a typo doesn't blank your sketch. (Load it outside
 `with shader:`; loading while the shader is active raises.)
@@ -444,7 +442,7 @@ vec4 shade(Material m) {
 
 class Reef(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(15)
+        kiln.clock.target_fps = 15
         self.water = kiln.Shader(WATER)
         self.bubble = kiln.Shader(BUBBLE)
         self.jar = kiln.Image(jar_path)
@@ -454,17 +452,17 @@ class Reef(kiln.App):
 
     def draw(self):
         with self.water:
-            kiln.draw_rectangle(0, 0, kiln.get_width(), kiln.get_height())
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.rect(0, 0, kiln.window.width, kiln.window.height)
+        kiln.blend(kiln.Blend.ADD)
         with self.glow:
             self.jar.draw(130, 10, 195, 280)
-        t = kiln.get_frame_num() / 15
+        t = kiln.clock.frame / 15
         with self.bubble:
             for i in range(40):
-                x = kiln.noise(i * 0.37, t * 0.15) * kiln.get_width()
+                x = kiln.noise(i * 0.37, t * 0.15) * kiln.window.width
                 y = (kiln.noise(i * 0.37 + 40, 0.0) * 340 - t * (10 + i % 5 * 4)) % 320 - 10
-                kiln.draw_circle(x, y, 4 + i % 4 * 3)
-        kiln.enable_alpha_blending()
+                kiln.circle(x, y, 4 + i % 4 * 3)
+        kiln.blend(kiln.Blend.ALPHA)
 
 show_video(Reef(), size=(450, 300),
          events=[(f, MouseMove(60 + f * 12, 150)) for f in range(0, 30, 2)])

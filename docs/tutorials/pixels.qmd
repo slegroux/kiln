@@ -5,6 +5,8 @@ title: "Pixels and screen"
 ```{python}
 #| echo: false
 import sys
+import math
+
 sys.path.insert(0, "..")
 from _render import compact_video, show, show_video
 compact_video("pixels", fps=30)  # videos as light files next to the page
@@ -34,7 +36,7 @@ jar_path = pathlib.Path("../assets/images/ming-jar-dragon.jpg")
 
 ## Editing pixels
 
-`image.get_pixels()` gives you the image's pixels as a numpy array of shape
+`image.pixels` gives you the image's pixels as a numpy array of shape
 `(height, width, channels)`, `uint8` from 0 to 255. Change the array in place, then call
 `image.update()` to send the change to the GPU. (`update()` is the oF name; it is cheap
 enough to call every frame.) Keep an untouched copy so each frame starts from the original.
@@ -45,26 +47,27 @@ dragon's brushwork turns into pure ink.
 ```{python}
 class Threshold(kiln.App):
     def setup(self):
-        full = kiln.Image(jar_path).get_pixels()
+        full = kiln.Image(jar_path).pixels
         self.original = full[300:440, 90:300, :3].astype(np.float32)  # a 210 x 140 crop
         self.gray = self.original.mean(axis=2)
         self.image = kiln.Image.from_pixels(self.original.astype(np.uint8))
 
     def draw(self):
         kiln.background(24, 22, 28)
-        level = 140 + 70 * np.sin(kiln.get_frame_num() / 30 * 2 * np.pi * 0.5)
+        level = 140 + 70 * np.sin(kiln.clock.frame / 30 * 2 * np.pi * 0.5)
         paper, ink = np.array([235, 225, 200]), np.array([30, 25, 40])
         out = np.where(self.gray[..., None] > level, paper, ink)
-        self.image.get_pixels()[:] = out          # edit in place...
+        self.image.pixels[:] = out          # edit in place...
         self.image.update()                         # ...and show it
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         self.image.draw(95, 10, 210, 140)
-        kiln.draw_bitmap_string(f"level {level:.0f}", 10, 165)
+        kiln.text(f"level {level:.0f}", 10, 165)
 
 show_video(Threshold(), frames=60, size=(400, 180))
 ```
 
-`kiln.Image.from_pixels(array)` makes an image from any array, and `set_from_pixels(array)`
+`kiln.Image.from_pixels(array)` makes an image from any array, and `image.pixels = array`
 replaces the pixels of an existing one. Both accept float arrays (0 to 1) too. A float image
 lives on the GPU in a float texture, so values above 1 survive, which is handy for
 accumulating light. `image.save("out.png")` writes the pixels to a file.
@@ -74,15 +77,15 @@ Posterising is the same idea: snap every channel to a few levels.
 ```{python}
 class Posterise(kiln.App):
     def setup(self):
-        self.original = kiln.Image(jar_path).get_pixels().copy()
+        self.original = kiln.Image(jar_path).pixels.copy()
         self.image = kiln.Image.from_pixels(self.original)
 
     def draw(self):
         kiln.background(24, 22, 28)
         for i, levels in enumerate([2, 3, 5]):
             step = 255 / (levels - 1)
-            self.image.set_from_pixels((np.rint(self.original / step) * step).astype(np.uint8))
-            kiln.set_color(255)
+            self.image.pixels = (np.rint(self.original / step) * step).astype(np.uint8)
+            kiln.tint(255)
             self.image.draw(10 + i * 130, 10, 120, 172)
 
 show(Posterise(), size=(400, 190), pixel_ratio=2)
@@ -98,20 +101,20 @@ real pixels. You set it on the image's texture with names or `kiln.TextureFilter
 ```{python}
 class Magnify(kiln.App):
     def setup(self):
-        crop = kiln.Image(jar_path).get_pixels()[256:280, 176:200]  # 24 x 24 pixels
+        crop = kiln.Image(jar_path).pixels[256:280, 176:200]  # 24 x 24 pixels
         self.linear = kiln.Image.from_pixels(crop)
         self.nearest = kiln.Image.from_pixels(crop)
-        self.nearest.get_texture().set_texture_min_mag_filter("nearest")
-        # same as set_texture_min_mag_filter(kiln.TextureFilter.NEAREST)
+        self.nearest.texture.filter = "nearest"
+        # same as .filter = kiln.TextureFilter.NEAREST
 
     def draw(self):
         kiln.background(24, 22, 28)
-        kiln.set_color(255)
+        kiln.fill(255)
         self.linear.draw(10, 10, 192, 192)
         self.nearest.draw(214, 10, 192, 192)
-        kiln.set_color(230)
-        kiln.draw_bitmap_string("linear", 10, 220)
-        kiln.draw_bitmap_string("nearest", 214, 220)
+        kiln.fill(230)
+        kiln.text("linear", 10, 220)
+        kiln.text("nearest", 214, 220)
 
 show(Magnify(), size=(416, 232), pixel_ratio=2)
 ```
@@ -126,7 +129,7 @@ The opposite problem: a large, finely detailed picture drawn much smaller. Plain
 filtering looks at only a few source pixels for each screen pixel, so the fine
 lines flicker and break up as the picture moves. **Mipmaps** are pre-shrunk copies, half the
 size, then a quarter, and so on. The GPU picks (and blends) the right size for each draw.
-`texture.enable_mipmaps()` turns them on; Kiln rebuilds them whenever the pixels change.
+`texture.mipmaps = True` turns them on; Kiln rebuilds them whenever the pixels change.
 
 Here is the jar at a quarter of its size, drifting a quarter pixel per frame, without
 mipmaps on the left and with them on the right. Watch the fine lines on the left crawl.
@@ -134,19 +137,19 @@ mipmaps on the left and with them on the right. Watch the fine lines on the left
 ```{python}
 class Shrink(kiln.App):
     def setup(self):
-        pixels = kiln.Image(jar_path).get_pixels()[:, :388]  # 388 x 560
+        pixels = kiln.Image(jar_path).pixels[:, :388]  # 388 x 560
         self.plain = kiln.Image.from_pixels(pixels)
         self.mipped = kiln.Image.from_pixels(pixels)
-        self.mipped.get_texture().enable_mipmaps()
+        self.mipped.texture.mipmaps = True
 
     def draw(self):
         kiln.background(24, 22, 28)
-        drift = kiln.get_frame_num() * 0.25
-        kiln.set_color(255)
+        drift = kiln.clock.frame * 0.25
+        kiln.fill(255)
         self.plain.draw(10 + drift % 4, 10 + drift % 3, 97, 140)
         self.mipped.draw(120 + drift % 4, 10 + drift % 3, 97, 140)
-        kiln.draw_bitmap_string("plain", 10, 165)
-        kiln.draw_bitmap_string("mipmaps", 120, 165)
+        kiln.text("plain", 10, 165)
+        kiln.text("mipmaps", 120, 165)
 
 show_video(Shrink(), frames=48, size=(230, 180))
 ```
@@ -158,24 +161,24 @@ different GPU image, so set them once in `setup`, not every frame. They help whe
 
 ## Tiling with REPEAT
 
-`set_texture_wrap(kiln.TextureWrap.REPEAT)` (or just `"repeat"`) makes a texture tile
-instead of repeating its edge pixels. To draw more than one copy, use `draw_subsection`,
+`texture.wrap = kiln.TextureWrap.REPEAT` (or just `"repeat"`) makes a texture tile
+instead of repeating its edge pixels. To draw more than one copy, use `draw(..., source=)`,
 whose source rectangle may reach past the texture. This turns a patch of the jar (the dragon's
 head) into a wallpaper that slides:
 
 ```{python}
 class Wallpaper(kiln.App):
     def setup(self):
-        patch = kiln.Image(jar_path).get_pixels()[220:320, 160:260]  # 100 x 100
+        patch = kiln.Image(jar_path).pixels[220:320, 160:260]  # 100 x 100
         self.tile = kiln.Image.from_pixels(patch)
-        self.tile.get_texture().set_texture_wrap("repeat")
-        self.tile.get_texture().set_texture_min_mag_filter("linear")
+        self.tile.texture.wrap = "repeat"
+        self.tile.texture.filter = "linear"
 
     def draw(self):
         kiln.background(24, 22, 28)
-        t = kiln.get_frame_num()
+        t = kiln.clock.frame
         # A 400 x 300 area showing 4 x 3 tiles, scrolled by t pixels each way.
-        self.tile.draw_subsection(0, 0, 400, 300, t * 1.5, t, 400, 300)
+        self.tile.draw(0, 0, 400, 300, source=(t * 1.5, t, 400, 300))
 
 show_video(Wallpaper(), frames=100, size=(400, 300), width=260)
 ```
@@ -186,7 +189,7 @@ Behind the scenes Kiln keeps the GPU images of released textures in a pool, so c
 and releasing textures is cheap. The pool holds up to 64 MB of free images (a soft cap: it
 always keeps the most recently released one, however big). If your sketch makes new
 textures faster than they can be reused, Kiln warns once and suggests keeping one `Texture`
-and calling `load_data()` into it. A texture that repeats, mirrors or has mipmaps (and every
+and calling `upload()` on it. A texture that repeats, mirrors or has mipmaps (and every
 [Fbo](offscreen.qmd)) has an image of exactly its size, which only a texture of the same size
 reuses: the pool keeps 32 of those, and if each frame brings a new size, Kiln warns that a
 fixed size would be cheaper.
@@ -210,20 +213,19 @@ class Tunnel(kiln.App):
         self.have_last = False
 
     def draw(self):
-        w, h = kiln.get_width(), kiln.get_height()
+        w, h = kiln.window.width, kiln.window.height
         kiln.background(8, 8, 16)
-        t = kiln.get_frame_num()
+        t = kiln.clock.frame
         if self.have_last:
-            kiln.push_matrix()
-            kiln.translate(w / 2, h / 2)
-            kiln.rotate_deg(2)
-            kiln.scale(1.05)
-            kiln.set_color(255, 255, 255, 235)       # fade a little each pass
-            self.last.draw(-w / 2, -h / 2, w, h)
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.translate(w / 2, h / 2)
+                kiln.rotate(math.radians(2))
+                kiln.scale(1.05)
+                kiln.tint(255, 255, 255, 235)       # fade a little each pass
+                self.last.draw(-w / 2, -h / 2, w, h)
         # A small bright dot orbiting the centre: the only new thing in each frame.
-        kiln.set_color(kiln.Color.from_hsb((t * 6) % 255, 200, 255))
-        kiln.draw_circle(w / 2 + 60 * np.cos(t / 7), h / 2 + 40 * np.sin(t / 5), 12)
+        kiln.fill(kiln.Color.from_hsb((t * 6) % 255, 200, 255))
+        kiln.circle(w / 2 + 60 * np.cos(t / 7), h / 2 + 40 * np.sin(t / 5), 12)
         self.last.grab_screen(0, 0, w, h)             # keep this frame for the next
         self.have_last = True
 
@@ -243,34 +245,34 @@ behind, and feed the tunnel with the result.
 ```{python}
 class Unravel(kiln.App):
     def setup(self):
-        self.original = kiln.Image(jar_path).get_pixels()[:, :, :3].astype(np.float32)
+        self.original = kiln.Image(jar_path).pixels[:, :, :3].astype(np.float32)
         self.jar = kiln.Image.from_pixels(self.original.astype(np.uint8))
-        self.jar.set_anchor_percent(0.5, 0.5)
-        patch = kiln.Image(jar_path).get_pixels()[220:320, 160:260]
+        self.jar.anchor = (0.5, 0.5)
+        patch = kiln.Image(jar_path).pixels[220:320, 160:260]
         self.tile = kiln.Image.from_pixels(patch)
-        self.tile.get_texture().set_texture_wrap("repeat")
+        self.tile.texture.wrap = "repeat"
         self.last = kiln.Image()
         self.have_last = False
 
     def draw(self):
-        w, h = kiln.get_width(), kiln.get_height()
-        t = kiln.get_frame_num()
+        w, h = kiln.window.width, kiln.window.height
+        t = kiln.clock.frame
         levels = 2 + (t // 20) % 4
         step = 255 / levels
         tint = np.array([1.0, 0.8 + 0.2 * np.sin(t / 9), 0.7])
-        self.jar.set_from_pixels(np.minimum(np.rint(self.original / step) * step * tint, 255).astype(np.uint8))
+        self.jar.pixels = np.minimum(np.rint(self.original / step) * step * tint, 255).astype(np.uint8)
         kiln.background(10, 8, 14)
-        kiln.set_color(110)                           # the wallpaper, dimmed, behind everything
-        self.tile.draw_subsection(0, 0, w, h, t, t * 0.5, w, h)
+        kiln.tint(110)                           # the wallpaper, dimmed, behind everything
+        self.tile.draw(0, 0, w, h, source=(t, t * 0.5, w, h))
         if self.have_last:
-            kiln.push_matrix()
-            kiln.translate(w / 2, h / 2)
-            kiln.rotate_deg(-1.5)
-            kiln.scale(1.04)
-            kiln.set_color(255, 255, 255, 230)
-            self.last.draw(-w / 2, -h / 2, w, h)
-            kiln.pop_matrix()
-        kiln.set_color(255)
+            with kiln.transform():
+                kiln.translate(w / 2, h / 2)
+                kiln.rotate(math.radians(-1.5))
+                kiln.scale(1.04)
+                kiln.tint(255, 255, 255, 230)
+                self.last.draw(-w / 2, -h / 2, w, h)
+        kiln.fill(255)
+        kiln.tint(255)
         self.jar.draw(w / 2, h / 2, 78, 112)
         self.last.grab_screen(0, 0, w, h)
         self.have_last = True

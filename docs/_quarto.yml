@@ -108,6 +108,8 @@ website:
         menu:
           - { text: openFrameworks, href: of-to-kiln.qmd }
           - { text: p5.js, href: p5js-to-kiln.qmd }
+      - text: Naming
+        href: naming.qmd
       - text: Reference
         href: reference/index.qmd
     right:

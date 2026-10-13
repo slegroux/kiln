@@ -63,7 +63,7 @@ PANELS = [
     ("color", "p_color"),
     ("blend modes", "p_blend"),
     ("transforms", "p_transforms"),
-    ("style stack", "p_style"),
+    ("style scopes", "p_style"),
     ("shapes & winding", "p_winding"),
     ("curves", "p_curves"),
     ("bulk numpy draws", "p_bulk"),
@@ -1093,7 +1093,7 @@ class Showcase(kiln.App):
         text(f"[{m[0, 0]:.2f} {m[0, 1]:+.2f} {m[0, 2]:.0f}]", 168, 220)
         text(f"depth {self.depth} (scroll)", 168, 240)
 
-    # --- 05 style stack ----------------------------------------------------
+    # --- 05 style scopes ---------------------------------------------------
 
     def nest(self, level):
         with kiln.style():

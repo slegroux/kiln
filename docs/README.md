@@ -61,7 +61,7 @@ private quartodoc methods, so quartodoc is pinned to 0.11.x; `tests/test_docs_re
    `show_video(app, frames=60)` renders an animation as a looping MP4 (H.264, with a
    poster frame) in `media/` next to the page. Commit `media/` with the page's freeze.
    For a busy full-window frame, `show(app, jpeg_quality=82)` shows a JPEG instead, which
-   weighs a fraction of the PNG. Both run on a pinned clock, so `kiln.get_elapsed_time()` and a material's time
+   weighs a fraction of the PNG. Both run on a pinned clock, so `kiln.clock.time` and a material's time
    depend only on the frame number and a re-render writes the same bytes. The clock is
    `kiln.testing.pinned_clock`, which `_render.py` re-exports.
 4. Add the page to the Tutorials menu in `_quarto.yml` and render.

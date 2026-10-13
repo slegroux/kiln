@@ -5,6 +5,8 @@ title: "Images"
 ```{python}
 #| echo: false
 import sys
+import math
+
 sys.path.insert(0, "..")
 from _render import compact_video, show, show_video
 compact_video("images", fps=30)  # videos as light files next to the page
@@ -61,9 +63,9 @@ class Jar(kiln.App):
     def draw(self):
         kiln.background(24, 22, 28)
         self.jar.draw(20, 10, 195, 280)
-        kiln.set_color(230)
-        kiln.draw_bitmap_string(f"{self.jar.width} x {self.jar.height} pixels", 240, 30)
-        kiln.draw_bitmap_string("Jar with dragon, Ming (1426-35)", 240, 50)
+        kiln.fill(230)
+        kiln.text(f"{self.jar.width} x {self.jar.height} pixels", 240, 30)
+        kiln.text("Jar with dragon, Ming (1426-35)", 240, 50)
 
 show(Jar(), size=(640, 300), pixel_ratio=2)
 ```
@@ -81,7 +83,7 @@ here, when you want it sharp. Crisp, blocky magnification (nearest filtering) is
 ## Scale and transform
 
 Give `draw` any width and height to stretch the image. Transforms work too, so you can
-`translate`, `rotate_deg` and `scale` pictures like any other shape. A turned image gets
+`translate`, `rotate` and `scale` pictures like any other shape. A turned image gets
 smooth, anti-aliased edges, like every other shape.
 
 ```{python}
@@ -91,11 +93,10 @@ def draw():
     kiln.background(24, 22, 28)
     jar.draw(10, 10, 98, 140)          # small
     jar.draw(120, 10, 300, 140)        # stretched wide
-    kiln.push_matrix()
-    kiln.translate(530, 150)
-    kiln.rotate_deg(-10)
-    jar.draw(-95, -135, 190, 270)      # turned around its centre
-    kiln.pop_matrix()
+    with kiln.transform():
+        kiln.translate(530, 150)
+        kiln.rotate(math.radians(-10))
+        jar.draw(-95, -135, 190, 270)      # turned around its centre
 
 show(draw, size=(640, 300), pixel_ratio=2)
 ```
@@ -106,8 +107,8 @@ A few things worth knowing about loading:
 
 - Gray 16-bit files (depth maps, scans) keep their top 8 bits, so they look as they should
   instead of coming out white.
-- EXIF orientation is ignored, as in oF: a phone photo loads the way the camera stored it,
-  possibly on its side. Rotate it with `rotate_deg`, or fix the file.
+- EXIF orientation is ignored: a phone photo loads the way the camera stored it,
+  possibly on its side. Rotate it with `rotate`, or fix the file.
 
 ## Tint and transparency
 
@@ -121,9 +122,9 @@ dot = kiln.Image(folder / "dot.png")
 def draw():
     kiln.background(24, 22, 28)
     for i, color in enumerate([(255, 255, 255), (255, 150, 120), (120, 200, 255), (255, 220, 120)]):
-        kiln.set_color(*color)
+        kiln.tint(*color)
         jar.draw(10 + i * 158, 10, 146, 210)
-        kiln.set_color(*color, 110)        # the same tint at under half the opacity
+        kiln.tint(*color, 110)        # the same tint at under half the opacity
         dot.draw(43 + i * 158, 225, 70, 70)
 
 show(draw, size=(640, 300), pixel_ratio=2)
@@ -131,25 +132,25 @@ show(draw, size=(640, 300), pixel_ratio=2)
 
 ## Centring and anchors
 
-`set_anchor_percent(0.5, 0.5)` makes (x, y) the centre of the image, which is what you
-want for sprites that move and spin. `set_anchor_point` takes an offset in points
-instead, and `reset_anchor` goes back to the corner. `set_rect_mode(kiln.RectMode.CENTER)`
-centres images too, as in oF.
+`image.anchor = (0.5, 0.5)` makes (x, y) the centre of the image, which is what you
+want for sprites that move and spin. `image.anchor_point` takes an offset in points
+instead, and `image.anchor = None` goes back to the corner. `rect_mode(kiln.RectMode.CENTER)`
+centres images too.
 
 ```{python}
 def draw():
     kiln.background(20)
-    dot.set_anchor_percent(0.5, 0.5)
+    dot.anchor = (0.5, 0.5)
     for i in range(12):
-        kiln.push_matrix()
-        kiln.translate(200, 150)
-        kiln.rotate_deg(i * 30)
-        kiln.set_color(kiln.Color.from_hsb(i * 21, 180, 255))
-        dot.draw(100, 0, 40 + i * 4, 20)  # a squashed dot, centred 100 points out
-        kiln.pop_matrix()
-    kiln.set_color(255)
+        with kiln.transform():
+            kiln.translate(200, 150)
+            kiln.rotate(math.radians(i * 30))
+            kiln.tint(kiln.Color.from_hsb(i * 21, 180, 255))
+            dot.draw(100, 0, 40 + i * 4, 20)  # a squashed dot, centred 100 points out
+    kiln.fill(255)
+    kiln.tint(255)
     dot.draw(200, 150, 90, 90)
-    dot.reset_anchor()
+    dot.anchor = None
 
 show(draw)
 ```
@@ -158,7 +159,7 @@ show(draw)
 
 Drawing the same image many times in a row is cheap: Kiln sends all of them to the GPU in
 one draw call, so a thousand sprites cost about what a thousand circles do. With
-`BlendMode.ADD`, overlapping dots add up to light. Making a fresh `kiln.Texture` every
+`Blend.ADD`, overlapping dots add up to light. Making a fresh `kiln.Texture` every
 frame is fine too: released textures hand their GPU memory to the next one of a similar
 size, so nothing piles up.
 
@@ -166,18 +167,18 @@ size, so nothing piles up.
 class Sparks(kiln.App):
     def setup(self):
         self.dot = kiln.Image(folder / "dot.png")
-        self.dot.set_anchor_percent(0.5, 0.5)
+        self.dot.anchor = (0.5, 0.5)
 
     def draw(self):
         kiln.background(10, 10, 25)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        t = kiln.get_frame_num() / 30  # seconds, at the video's 30 fps
+        kiln.blend(kiln.Blend.ADD)
+        t = kiln.clock.frame / 30  # seconds, at the video's 30 fps
         for i in range(1000):
             angle = kiln.noise(i * 0.05, t * 0.2) * 12
             radius = 20 + (i * 0.13 + t * 30) % 140
             x = 200 + radius * np.cos(angle)
             y = 150 + radius * np.sin(angle)
-            kiln.set_color(255, 120 + i % 120, 60, 120)
+            kiln.tint(255, 120 + i % 120, 60, 120)
             self.dot.draw(x, y, 14, 14)
 
 show_video(Sparks(), frames=60, width=300)
@@ -187,30 +188,32 @@ show_video(Sparks(), frames=60, width=300)
 
 Tint the jar deep blue and dim, and it sinks to the sea floor like a wreck's cargo; glowing
 plankton drift up over it on noise paths, each pulsing at its own pace. Try a warmer tint, more plankton,
-or `set_background_auto(False)` for luminous trails.
+or `auto_clear=False` for luminous trails.
 
 ```{python}
 class Abyss(kiln.App):
     def setup(self):
         self.jar = kiln.Image(jar_path)
         self.dot = kiln.Image(folder / "dot.png")
-        self.dot.set_anchor_percent(0.5, 0.5)
+        self.dot.anchor = (0.5, 0.5)
 
     def draw(self):
         kiln.background(4, 8, 20)
-        kiln.set_color(70, 110, 170)
-        self.jar.draw(0, 0, kiln.get_width(), kiln.get_width() * 560 / 390)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        t = kiln.get_frame_num() / 30  # seconds, at the video's 30 fps
+        kiln.fill(70, 110, 170)
+        kiln.tint(70, 110, 170)
+        self.jar.draw(0, 0, kiln.window.width, kiln.window.width * 560 / 390)
+        kiln.blend(kiln.Blend.ADD)
+        t = kiln.clock.frame / 30  # seconds, at the video's 30 fps
         for i in range(160):
-            x = kiln.noise(i * 0.31, t * 0.1) * kiln.get_width()
+            x = kiln.noise(i * 0.31, t * 0.1) * kiln.window.width
             y = (kiln.noise(i * 0.31 + 50, 0.0) * 340 - t * (8 + i % 7)) % 320 - 10
             glow = max(0.0, kiln.signed_noise(i * 0.7, t * 1.2)) * 255
-            kiln.set_color(120, 230, 255, glow)
+            kiln.tint(120, 230, 255, glow)
             self.dot.draw(x, y, 22, 22)
-            kiln.set_color(230, 255, 255, glow)
+            kiln.fill(230, 255, 255, glow)
+            kiln.tint(230, 255, 255, glow)
             self.dot.draw(x, y, 5, 5)
-        kiln.enable_alpha_blending()
+        kiln.blend(kiln.Blend.ALPHA)
 
 show_video(Abyss(), frames=90, size=(400, 300))
 ```

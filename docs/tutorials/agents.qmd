@@ -55,9 +55,9 @@ change. The sketch looks, decides, steers, moves, and draws.
 #| code-summary: "The code for this diagram"
 import kiln
 
-TITLE = kiln.TrueTypeFont("Inter SemiBold", 13)
-SMALL = kiln.TrueTypeFont("Inter", 11)
-CAPS = kiln.TrueTypeFont("Inter SemiBold", 9)
+TITLE = kiln.Font("Inter SemiBold", 13)
+SMALL = kiln.Font("Inter", 11)
+CAPS = kiln.Font("Inter SemiBold", 9)
 
 # (name, what it does, accent colour), top to bottom
 LAYERS = [
@@ -72,15 +72,15 @@ LAYERS = [
 
 
 def text(font, s, x, y, rgba):
-    kiln.set_color(*rgba)
-    font.draw_string(s, round(x), round(y))
+    kiln.fill(*rgba)
+    kiln.text(s, round(x), round(y), font=font)
 
 
 def arrow(x, y0, y1):
-    kiln.set_color(255, 255, 255, 110)
-    kiln.set_line_width(1.5)
-    kiln.draw_line(x, y0, x, y1 - 5)
-    kiln.draw_triangle(x - 4.5, y1 - 6, x + 4.5, y1 - 6, x, y1)
+    kiln.fill(255, 255, 255, 110)
+    kiln.stroke(width=1.5)
+    kiln.line(x, y0, x, y1 - 5)
+    kiln.triangle(x - 4.5, y1 - 6, x + 4.5, y1 - 6, x, y1)
 
 
 def draw_layers():
@@ -89,19 +89,18 @@ def draw_layers():
     ys = [18, 88, 176, 234, 292, 350, 440]
     # A frame around the layers that run in the fixed step.
     top, bottom = ys[2] - 28, ys[5] + h + 14
-    kiln.fill()
-    kiln.set_color(255, 255, 255, 10)
-    kiln.draw_rect_rounded(x - 16, top, w + 32, bottom - top, 14)
-    kiln.no_fill()
-    kiln.set_line_width(1)
-    kiln.set_color(255, 255, 255, 50)
-    kiln.draw_rect_rounded(x - 15.5, top + 0.5, w + 31, bottom - top - 1, 13.5)
-    kiln.fill()
+    kiln.stroke(None)
+    kiln.fill(255, 255, 255, 10)
+    kiln.rect(x - 16, top, w + 32, bottom - top, radius=14)
+    kiln.fill(None)
+    kiln.stroke(255, 255, 255, 50, width=1)
+    kiln.rect(x - 15.5, top + 0.5, w + 31, bottom - top - 1, radius=13.5)
+    kiln.stroke(None)
     for (name, what, accent), y in zip(LAYERS, ys, strict=True):
-        kiln.set_color(38, 38, 48)
-        kiln.draw_rect_rounded(x, y, w, h, 9)
-        kiln.set_color(*accent)
-        kiln.draw_rect_rounded(x, y + 9, 3, h - 18, 1.5)
+        kiln.fill(38, 38, 48)
+        kiln.rect(x, y, w, h, radius=9)
+        kiln.fill(*accent)
+        kiln.rect(x, y + 9, 3, h - 18, radius=1.5)
     for a, b in zip(ys[:-1], ys[1:], strict=True):
         arrow(x + w / 2, a + h, b)
     text(CAPS, "FIXED STEP, 60 A SECOND", x - 4, top + 17, (255, 255, 255, 130))
@@ -154,7 +153,7 @@ print(pop.pos.shape, pop.id[:5])
 
 def draw():
     kiln.background(18, 18, 23)
-    kiln.draw_circles(pop.pos, 3.5, (92, 200, 214, 230))
+    kiln.circles(pop.pos, 3.5, (92, 200, 214, 230))
 
 
 show(draw, size=(400, 300))
@@ -189,11 +188,11 @@ def draw():
     kiln.background(18, 18, 23)
     near = senses.nearest
     has = near >= 0
-    kiln.set_line_width(1)
-    kiln.draw_lines(pop.pos[has], pop.pos[near[has]], (92, 200, 214, 110))
+    kiln.stroke(width=1)
+    kiln.lines(pop.pos[has], pop.pos[near[has]], (92, 200, 214, 110))
     crowd = np.clip(senses.count / 6, 0, 1)[:, None]
     colours = np.array([92, 200, 214]) * (1 - crowd) + np.array([255, 186, 72]) * crowd
-    kiln.draw_circles(pop.pos, 3.5, colours)
+    kiln.circles(pop.pos, 3.5, colours)
 
 
 show(draw, size=(400, 300))
@@ -255,16 +254,16 @@ class Flock(kiln.App):
         pop.pos %= (W, H)  # the world wraps around
 
     def update(self):
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             self.step(dt)
 
     def draw(self):
         kiln.background(20, 13, 11)
         pop = self.pop
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)  # overlapping sparks add up to light
-        kiln.set_line_width(1.6)
-        kiln.draw_lines(pop.pos - pop.vel * 0.16, pop.pos, (240, 120, 50, 150))
-        kiln.draw_circles(pop.pos, 1.6, (255, 226, 170, 255))
+        kiln.blend(kiln.Blend.ADD)  # overlapping sparks add up to light
+        kiln.stroke(width=1.6)
+        kiln.lines(pop.pos - pop.vel * 0.16, pop.pos, (240, 120, 50, 150))
+        kiln.circles(pop.pos, 1.6, (255, 226, 170, 255))
 
 
 show(Flock(), size=(W, H), pixel_ratio=2)

@@ -335,11 +335,11 @@ class Echoes(kiln.App):
         self.synth.fx = [self.delay, self.reverb]
 
     def update(self):
-        self.delay.feedback = kiln.get_mouse_x() / kiln.get_width() * 0.9
-        self.reverb.mix = 1 - kiln.get_mouse_y() / kiln.get_height()
+        self.delay.feedback = kiln.mouse.x / kiln.window.width * 0.9
+        self.reverb.mix = 1 - kiln.mouse.y / kiln.window.height
 
     def mouse_pressed(self, x, y, button):
-        self.synth.note_on(220 * 2 ** (int(x / kiln.get_width() * 12) / 12))
+        self.synth.note_on(220 * 2 ** (int(x / kiln.window.width * 12) / 12))
 
     def mouse_released(self, x, y, button):
         self.synth.note_off()

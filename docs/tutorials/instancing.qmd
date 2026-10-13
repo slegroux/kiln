@@ -48,7 +48,7 @@ across = np.repeat([[-1.0, 0.0, 1.0]], len(along), axis=0)
 body = np.column_stack((np.repeat(along, 3), (across * width[:, None]).ravel()))
 cell = (np.arange(len(along) - 1) * 3)[:, None] + np.array([0, 3, 1, 1, 3, 4, 1, 4, 2, 2, 4, 5])
 fish = kiln.Mesh(vertices=body, indices=cell.ravel())
-fish.set_attribute("side", across.ravel())    # per vertex: -1 and 1 on the edges, 0 on the spine
+fish.attributes["side"] = across.ravel()    # per vertex: -1 and 1 on the edges, 0 on the spine
 
 SPIRAL_VERTEX = """
 in vec4 position;
@@ -116,7 +116,7 @@ same:
 The vertex shader bends each fish with a travelling sine wave along its body, turns it to
 its heading and scales it; the fragment shader fades the colour towards the edges with
 the per-vertex `side`, so each fish glows softly. Every frame, numpy moves all 4,096 fish,
-and we hand the new rows to the Vbo with `set_attribute` (below).
+and we hand the new rows to the Vbo with `upload_attribute` (below).
 
 Rewriting the whole table every frame is cheap: 4,096 rows of 12 floats are 196 KB, and
 the upload takes a few tens of microseconds. Even a rewrite after the Vbo was already
@@ -124,15 +124,15 @@ drawn in the same frame doesn't wait for the GPU: Kiln writes it into a fresh co
 buffer while the earlier draw keeps reading its own, so you can draw the swarm, change it
 and draw it again. (Kiln keeps up to 16 copies of an attribute per frame; past that, or for
 new data that outgrows the buffers, it renders the frame so far first. A *partial*
-`update_attribute_data` after a same-frame draw still waits, about a tenth of a
+`write_attribute` after a same-frame draw still waits, about a tenth of a
 millisecond.)
 
 ## Try this
 
 A galaxy of 4,096 glowing fish: each circles the middle at its own distance, the inner
-ones faster, and wriggles as it swims. Try `kiln.BlendMode.ALPHA` instead of `ADD`, let
+ones faster, and wriggles as it swims. Try `kiln.Blend.ALPHA` instead of `ADD`, let
 the mouse pull the galaxy's centre, or draw the swarm twice with a second
-`set_attribute` in between for a ghostly echo.
+`upload_attribute` in between for a ghostly echo.
 
 ```{python}
 SWARM_VERTEX = """
@@ -194,7 +194,7 @@ class Galaxy(kiln.App):
         self.swarm = kiln.Vbo(fish, instance_attributes=self.rows)
 
     def update(self):
-        t = kiln.get_frame_num() / 30
+        t = kiln.clock.frame / 30
         self.angle += 0.9 * self.speed / (self.radius + 20)   # inner fish circle faster
         r = self.radius + 6 * np.sin(3 * self.angle + 2 * t + self.lane)
         c, s = np.cos(self.angle), np.sin(self.angle)
@@ -202,11 +202,11 @@ class Galaxy(kiln.App):
         self.rows["heading"] = np.arctan2(0.8 * c, -1.45 * s)  # along the orbit
         self.rows["phase"] = self.rows["phase"] + 0.35 * self.speed
         for name, values in self.rows.items():                # all 4,096 rows, every frame
-            self.swarm.set_attribute(name, values, divisor=1)
+            self.swarm.upload_attribute(name, values, divisor=1)
 
     def draw(self):
         kiln.background(6, 8, 18)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         with self.shader:
             self.swarm.draw()
 

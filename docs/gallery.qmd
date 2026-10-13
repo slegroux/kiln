@@ -20,7 +20,7 @@ from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelea
 
 def example(filename):
     """Imports a file from ../examples, with kiln.random seeded so renders repeat."""
-    kiln.seed_random(0)
+    kiln.random_seed(0)
     path = Path("../examples") / filename
     spec = importlib.util.spec_from_file_location("gallery_" + filename[:2], path)
     module = importlib.util.module_from_spec(spec)
@@ -47,7 +47,7 @@ stealing focus from your terminal.
 
 ## Showcase
 
-![The whole of `examples/showcase.py` in one window: twenty panels and a sound row, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of twenty panels in a five by four grid: primitives and rect modes, colour, blend modes, transforms, the style stack, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader, a mesh, TrueType text, a GUI panel tuning a rose, instanced arrows in orbit, GPGPU particles and a flock grazing moss with its predator; under them a wide sound panel with a step sequencer and a spectrum."}
+![The whole of `examples/showcase.py` in one window: twenty panels and a sound row, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of twenty panels in a five by four grid: primitives and rect modes, colour, blend modes, transforms, style scopes, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader, a mesh, TrueType text, a GUI panel tuning a rose, instanced arrows in orbit, GPGPU particles and a flock grazing moss with its predator; under them a wide sound panel with a step sequencer and a spectrum."}
 
 [`examples/showcase.py`](https://github.com/slegroux/kiln/blob/main/examples/showcase.py)
 is Kiln's own feature map: one live window with twenty panels and a sound row, and every name in
@@ -114,7 +114,7 @@ The techniques: [custom shapes](tutorials/custom-shapes.qmd) with holes (`next_c
 for the lattice shells, [noise](tutorials/noise-and-randomness.qmd) to sway the tentacles
 and carry the plankton, [additive blending](tutorials/blending.qmd) for the glow and
 the god rays, and [bulk numpy draws](tutorials/performance.qmd) for the plankton, the
-marine snow and every tentacle (one `draw_lines` call each). The mouse stirs the
+marine snow and every tentacle (one `lines` call each). The mouse stirs the
 plankton, and a click, halfway through, flashes it with bioluminescence.
 
 **Controls.** Move the mouse to stir the plankton (the medusae grow curious and follow it),
@@ -337,7 +337,7 @@ show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=even
 A port of [`blendingExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/blendingExample):
 a rainbow follows the mouse and mixes with the text behind it. Keys `1` to `5`
 pick alpha, add, multiply, subtract and screen. The original uses an image and a
-TrueType font. This port predates Kiln's images and `TrueTypeFont`, so the rainbow is
+TrueType font. This port predates Kiln's images and `Font`, so the rainbow is
 drawn from rectangles and the text is bitmap text. Here is the Screen mode. Source:
 [`examples/03_blending.py`](https://github.com/slegroux/kiln/blob/main/examples/03_blending.py).
 
@@ -367,7 +367,7 @@ One picture, a Ming porcelain jar painted with a dragon in cobalt blue (The Met,
 public domain), used four ways: drawn as it is, read back as pixels and turned into a
 halftone of 3,600 circles in one call (the grey backdrop gets none), shrunk to
 grayscale and tinted, and faded in and out. Move the mouse over the original for a
-loupe (`draw_subsection`), press `c` to colour the halftone. Source: [`examples/05_image_loader.py`](https://github.com/slegroux/kiln/blob/main/examples/05_image_loader.py).
+loupe (`draw(source=)`), press `c` to colour the halftone. Source: [`examples/05_image_loader.py`](https://github.com/slegroux/kiln/blob/main/examples/05_image_loader.py).
 
 ```{python}
 #| echo: false

@@ -20,7 +20,7 @@ kiln.not_checked_in_code()
 | `random(array)` | `random.choice` | Python. |
 | `p5.Vector` | `np.ndarray` | numpy. |
 | `int` | `int` | A builtin. |
-| `mouseX` | `App.mouse_x` | `App.update` and `kiln.Key.LEFT in kiln.keys` are checked. |
+| `mouseX` | `kiln.mouse.x` | `App.update` and `kiln.Key.LEFT in kiln.keys` are checked. |
 """
 
 
@@ -57,10 +57,10 @@ def test_checker_reports_a_misspelled_name_in_the_table(tmp_path, capsys, monkey
 def test_checker_reports_a_misspelled_method_and_a_name_without_its_prefix(
     tmp_path, capsys, monkeypatch
 ):
-    text = TABLE.replace("`App.mouse_x`", "`App.mouse_xx`").replace("`int` |", "`circle` |")
+    text = TABLE.replace("`kiln.mouse.x`", "`kiln.mouse.xx`").replace("`int` |", "`circle` |")
     assert _check(text, tmp_path, monkeypatch) == 1
     out = capsys.readouterr().out
-    assert "cited but not in kiln: App.mouse_xx" in out
+    assert "cited but not in kiln: kiln.mouse.xx" in out
     assert "in the Kiln column but neither Kiln nor Python: circle" in out
 
 

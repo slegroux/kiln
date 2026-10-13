@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from check_api_map import CODE_SPAN, current, resolve, table_names  # noqa: E402
+from check_api_map import CODE_SPAN, resolve, table_names  # noqa: E402
 
 import kiln  # noqa: E402
 
@@ -113,15 +113,15 @@ def main() -> int:
     unknown = [f"a table without a Kiln column: {h}" for h in tables_without_kiln(text)]
     checked: set[str] = set()
     python: set[str] = set()
-    for span in filter(None, map(current, table_names(text))):
+    for span in table_names(text):
         if is_kiln_name(span):
             checked.add(re.sub(r"\(.*\)$", "", span))
         elif (name := python_name(span)) is not None:
             python.add(name)
         else:
             unknown.append(f"in the Kiln column but neither Kiln nor Python: {span}")
-    for span in filter(None, map(current, CODE_SPAN.findall(text))):
-        checked.update(filter(None, map(current, NESTED.findall(span))))
+    for span in CODE_SPAN.findall(text):
+        checked.update(NESTED.findall(span))
         if (name := kiln_class_name(span)) is not None:
             checked.add(name)
     for span in sorted(checked):

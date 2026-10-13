@@ -30,20 +30,20 @@
 </p>
 
 Kiln is a fast creative-coding framework for Python. You subclass `kiln.App`, fill in
-`setup`, `update` and `draw`, and call functions like `draw_circle` and `set_color`. If
-you know [openFrameworks](https://openframeworks.cc), you already know the API, renamed to
-Python style: `ofDrawCircle` is `kiln.draw_circle`, `ofBaseApp::keyPressed`
-is `App.key_pressed`, and `OF_BLENDMODE_ADD` is `kiln.BlendMode.ADD`. It runs on macOS
+`setup`, `update` and `draw`, and call functions like `kiln.fill`, `kiln.circle` and
+`kiln.rect`. Live state reads like data (`kiln.mouse.x`, `kiln.clock.time`), scopes are
+`with` blocks (`with kiln.transform():`), and modes are enums that also take strings
+(`kiln.blend("add")`). The [naming page](docs/naming.qmd) has the rules. It runs on macOS
 on Apple Silicon. It draws in 2D and puts the GPU in reach: pictures, offscreen buffers,
 your own shaders, meshes and instanced geometry, TrueType text and GUI panels. 3D comes later.
 
-**Why it's fast.** A `draw_*` call never talks to the GPU. It does a little arithmetic in
+**Why it's fast.** A drawing call never talks to the GPU. It does a little arithmetic in
 plain Python (it applies the current transform) and appends one record to a batch. At the
 end of the frame the whole batch is uploaded once and drawn in a handful of GPU calls, with
 each circle, rectangle, line or glyph evaluated as a signed distance field in the fragment
 shader, so there is no tessellation and edges are anti-aliased for free. For thousands
-of identical-style shapes, the bulk functions (`draw_circles`, `draw_rectangles`,
-`draw_lines`, `draw_ellipses`) take numpy arrays and build the records in one go.
+of identical-style shapes, the bulk functions (`circles`, `rects`,
+`lines`, `ellipses`) take numpy arrays and build the records in one go.
 The GL layer is [zengl](https://github.com/szabolcsdombi/zengl) with
 [glfw](https://pypi.org/project/glfw/).
 
@@ -84,12 +84,13 @@ so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`
 ## What's in it
 
 - **Shapes and style.** Circles, ellipses, rectangles, rounded rectangles, lines, triangles,
-  and custom shapes with holes, curves and beziers (`begin_shape`); a fill and a stroke in
-  two colours (`set_stroke_color`, `no_stroke`); transforms, a style stack, blend modes,
+  and custom shapes with holes, curves and beziers (`with kiln.shape()`); a fill and a stroke in
+  two colours (`fill`, `stroke`) and a `tint` for pictures; transforms and styles scoped by
+  `with`, blend modes,
   bitmap and TrueType text; mouse, keyboard and file-drop events; simplex noise and
   colour (HSB, hex).
 - **Images and textures.** `kiln.Image` and `kiln.Texture` load PNG, JPEG and the rest,
-  and draw them scaled, tinted, cropped (`draw_subsection`) and as thousands of sprites in
+  and draw them scaled, tinted, cropped (`draw(source=)`) and as thousands of sprites in
   one batch. Read and write pixels as numpy arrays, set filters, wrap modes and mipmaps,
   and copy the screen back (`grab_screen`, `save_screen`).
 - **Fbos.** `with fbo:` draws offscreen, in 8-bit or float, and the Fbo is a texture:
@@ -103,7 +104,7 @@ so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`
   draws every `PrimitiveMode`, loads `.obj` and `.ply` files, and warps a picture on a grid.
 - **Vbos.** `kiln.Vbo` keeps geometry on the GPU and draws it again without re-uploading,
   with partial updates and your own vertex attributes.
-- **Instancing.** `Vbo.draw_instanced` and per-instance attributes draw thousands of
+- **Instancing.** `Vbo.draw(instances=)` and per-instance attributes draw thousands of
   copies of one shape in one call: a swarm of 4,096 fish at 0.5 ms a frame.
 - **GPGPU.** Float Fbos and raw shaders simulate on the GPU: a quarter of a million
   particles in a curl-noise flow.
@@ -115,7 +116,7 @@ so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`
 - **Examples.** A live showcase of the whole API, six original scenes (*Abyss*, after
   Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and four agent scenes,
   *Embers in a draught*, *Shoal*, *Meadow* and *Neuroevolution*), a stress scene, nine
-  sketches ported from or inspired by the openFrameworks examples, seven sound examples,
+  ported sketches, seven sound examples,
   and nine
   [remixes](docs/remixes.qmd) of well-loved sketches, read through the kiln (`examples/`,
   rendered in the [gallery](docs/gallery.qmd)).
@@ -146,8 +147,8 @@ class Sketch(kiln.App):
     def draw(self):
         kiln.background(18, 16, 28)
         for i in range(12):
-            kiln.set_color(255, 140 + i * 8, 60, 200)
-            kiln.draw_circle(self.mouse_x + i * 20, self.mouse_y, 12 + i * 3)
+            kiln.fill(255, 140 + i * 8, 60, 200)
+            kiln.circle(kiln.mouse.x + i * 20, kiln.mouse.y, 12 + i * 3)
 
 
 kiln.run(Sketch(), 800, 600)
@@ -172,11 +173,9 @@ class Sketch(kiln.App):
 
     def draw(self):
         x, y = self.pos
-        kiln.set_color(self.ink)
-        if self.shape == "ring":
-            kiln.no_fill()
-        kiln.draw_circle(320 + x * 100, 240 + y * 100, self.radius)
-        kiln.fill()
+        ring = self.shape == "ring"
+        with kiln.style(fill=None if ring else self.ink, stroke=self.ink if ring else None):
+            kiln.circle(320 + x * 100, 240 + y * 100, self.radius)
 ```
 
 Click or drag a control, Shift for fine control, double-click to reset, Tab to hide the panel.
@@ -212,7 +211,7 @@ The site has:
   track). Every code cell is executed and its render shown; animations are short looping
   videos.
 - **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught, Shoal, Meadow and
-  Neuroevolution scenes and the nine openFrameworks ports, rendered, and the seven sound
+  Neuroevolution scenes and the nine ported sketches, rendered, and the seven sound
   examples, each linked to its tutorial. The stress scene is in the Performance tutorial.
 - **Remixes** (in the Gallery menu): [nine well-loved sketches](docs/remixes.qmd) read through the
   kiln, a picture of each.
@@ -221,9 +220,9 @@ The site has:
   (`scripts/check_api_map.py`, `scripts/check_p5_map.py`) keep both in step with the code.
 - **Reference**: the API, generated from the docstrings.
 
-**Public API.** Everything you need is in `kiln` (`kiln.draw_circle`, `kiln.App`, ...),
+**Public API.** Everything you need is in `kiln` (`kiln.circle`, `kiln.App`, ...),
 in `kiln.agents` for agents and behaviour trees, and in `kiln.testing` for offscreen renders
-in tests. Those three namespaces are the public API. Modules such as `kiln.window`, `kiln.graphics.renderer` or `kiln.graphics.tessellate`
+in tests. Those three namespaces are the public API. Modules such as `kiln._window`, `kiln.graphics.renderer` or `kiln.graphics.tessellate`
 are internals and may change without notice.
 
 ## Examples
@@ -242,7 +241,7 @@ uv run python examples/24_neuroevolution.py # foragers whose small neural brains
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
 ```
 
-Then nine sketches, ported from or inspired by the openFrameworks examples:
+Then nine ported sketches (their sources are credited in [NOTICE](NOTICE)):
 
 ```bash
 uv run python examples/01_graphics.py       # shapes, transparency, lines
@@ -251,7 +250,7 @@ uv run python examples/03_blending.py       # blend modes
 uv run python examples/04_noise_field.py    # 4,096 particles in a noise field
 uv run python examples/05_image_loader.py   # a Ming jar, a halftone of 3,600 circles, a loupe
 uv run python examples/06_fbo_trails.py     # 8-bit against float Fbo trails
-uv run python examples/07_shader.py         # oF's vertex shader on a Vbo, a print-line fragment shader
+uv run python examples/07_shader.py         # a vertex shader on a Vbo, a print-line fragment shader
 uv run python examples/08_vbo.py            # 25 lit reliefs: Mesh against Vbo
 uv run python examples/09_gui.py            # a panel of controls shapes a circle
 ```
@@ -281,13 +280,13 @@ jobs were running, so the bench flagged them as inflated; a quiet machine should
 
 | Scenario | Frame, median |
 |---|---:|
-| 10,000 `draw_circle` calls | 6.8 ms |
-| 10,000 `draw_rectangle` calls | 7.3 ms |
-| 1,000 five-vertex `begin_shape` polygons | 12.7 ms |
+| 10,000 `circle` calls | 6.8 ms |
+| 10,000 `rect` calls | 7.3 ms |
+| 1,000 five-vertex `shape` polygons | 12.7 ms |
 | 2,000 bitmap glyphs | 1.8 ms |
-| 10,000 `draw_circles` (bulk) | 0.41 ms |
-| 100,000 `draw_circles` (bulk) | 1.8 ms |
-| 200,000 `draw_circles` (bulk) | 3.9 ms |
+| 10,000 `circles` (bulk) | 0.41 ms |
+| 100,000 `circles` (bulk) | 1.8 ms |
+| 200,000 `circles` (bulk) | 3.9 ms |
 | 500 alternating SDF / custom-shape segments | 3.6 ms |
 | 10,000 sprites of one texture | 8.2 ms |
 | 1,000 sprites alternating two textures | 3.3 ms |

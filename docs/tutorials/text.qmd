@@ -5,6 +5,8 @@ title: "Text"
 ```{python}
 #| echo: false
 import sys
+import math
+
 sys.path.insert(0, "..")
 from _render import show
 ```
@@ -18,13 +20,13 @@ header("text")
 
 Kiln has two kinds of text. A tiny pixel font labels a sketch without loading anything:
 every character is an 8 by 8 grid of dots. For text that should look good, a title, a
-caption, a poster, `TrueTypeFont` draws smooth letters from a real font, and Kiln ships
+caption, a poster, `Font` draws smooth letters from a real font, and Kiln ships
 one, [Inter](https://rsms.me/inter/). Both draw in the current colour. The pixel font
 comes first; [TrueType fonts](#truetype-fonts) are further down.
 
 ## Hello, world
 
-`draw_bitmap_string(text, x, y)` puts the text at (x, y), where y is the baseline
+`text(s, x, y)` puts the text at (x, y), where y is the baseline
 of the first line: capital letters sit just above it. Anything that is not a
 string is shown with `str()`, so numbers just work.
 
@@ -33,10 +35,10 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(255, 220, 120)
-    kiln.draw_bitmap_string("Hello, Kiln!", 40, 60)
-    kiln.set_color(255)
-    kiln.draw_bitmap_string(3.14159, 40, 90)
+    kiln.fill(255, 220, 120)
+    kiln.text("Hello, Kiln!", 40, 60)
+    kiln.fill(255)
+    kiln.text(3.14159, 40, 90)
 
 show(draw)
 ```
@@ -51,35 +53,35 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(120, 220, 255)
-    kiln.draw_bitmap_string("name\tsize\nsun\t big\nmoon\t small", 40, 80)
+    kiln.fill(120, 220, 255)
+    kiln.text("name\tsize\nsun\t big\nmoon\t small", 40, 80)
 
 show(draw)
 ```
 
 ## A label that stays readable
 
-`draw_bitmap_string_highlight` puts the text on a box, white on black unless you
-pick other colours. It is the quickest way to label something on a busy picture.
+`text(s, x, y, background=...)` puts the text, in the fill colour, on a box of
+the `background` colour. It is the quickest way to label something on a busy picture.
 
 ```{python}
 import kiln
 
 def draw():
     kiln.background(30)
-    kiln.set_color(255, 107, 82)
-    kiln.draw_circle(200, 150, 90)
-    kiln.draw_bitmap_string_highlight("a big red circle", 100, 150)
-    kiln.draw_bitmap_string_highlight(
-        "tinted label", 100, 220, kiln.Color(40, 90, 200), kiln.Color(255, 240, 150)
-    )
+    kiln.fill(255, 107, 82)
+    kiln.circle(200, 150, 90)
+    with kiln.style(fill="white"):
+        kiln.text("a big red circle", 100, 150, background="black")
+    with kiln.style(fill=kiln.Color(255, 240, 150)):
+        kiln.text("tinted label", 100, 220, background=kiln.Color(40, 90, 200))
 
 show(draw)
 ```
 
 ## An FPS counter
 
-The classic corner readout, using `get_frame_rate()`:
+The classic corner readout, using `kiln.clock.fps`:
 
 ```{python}
 import kiln
@@ -87,9 +89,10 @@ import kiln
 class Sketch(kiln.App):
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 107, 82)
-        kiln.draw_circle(kiln.get_width() / 2, kiln.get_height() / 2, 60)
-        kiln.draw_bitmap_string_highlight(f"fps: {kiln.get_frame_rate():.0f}", 10, 20)
+        kiln.fill(255, 107, 82)
+        kiln.circle(kiln.window.width / 2, kiln.window.height / 2, 60)
+        with kiln.style(fill="white"):
+            kiln.text(f"fps: {kiln.clock.fps:.0f}", 10, 20, background="black")
 
 show(Sketch(), frames=3)
 ```
@@ -107,11 +110,11 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(255)
-    kiln.draw_bitmap_string("small", 20, 40)
-    kiln.draw_bitmap_string("twice", 20, 90, scale=2)
-    kiln.set_color(255, 220, 120)
-    kiln.draw_bitmap_string("3x", 20, 160, scale=3)
+    kiln.fill(255)
+    kiln.text("small", 20, 40)
+    kiln.text("twice", 20, 90, scale=2)
+    kiln.fill(255, 220, 120)
+    kiln.text("3x", 20, 160, scale=3)
 
 show(draw)
 ```
@@ -126,17 +129,16 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(120, 220, 255)
+    kiln.fill(120, 220, 255)
     text = "around and around and around "
     kiln.translate(200, 150)
-    kiln.rotate_deg(-90)
+    kiln.rotate(math.radians(-90))
     for ch in text:
-        kiln.push_matrix()
-        kiln.translate(100, 0)
-        kiln.rotate_deg(90)
-        kiln.draw_bitmap_string(ch, -4, 4)
-        kiln.pop_matrix()
-        kiln.rotate_deg(360 / len(text))
+        with kiln.transform():
+            kiln.translate(100, 0)
+            kiln.rotate(math.radians(90))
+            kiln.text(ch, -4, 4)
+        kiln.rotate(math.radians(360 / len(text)))
 
 show(draw)
 ```
@@ -150,39 +152,39 @@ import kiln
 
 def draw():
     kiln.background(245, 235, 215)
-    kiln.set_color(230, 80, 60)
-    kiln.draw_bitmap_string("KILN", 30, 110, scale=8)
-    kiln.set_color(30, 30, 50)
-    kiln.push_matrix()
-    kiln.translate(40, 150)
-    kiln.rotate_deg(-8)
-    kiln.draw_bitmap_string("pixels, fire,\nand a little code.", 0, 0, scale=2)
-    kiln.pop_matrix()
-    kiln.draw_bitmap_string_highlight("made with kiln", 230, 275, kiln.Color(30, 30, 50), kiln.Color(245, 235, 215))
+    kiln.fill(230, 80, 60)
+    kiln.text("KILN", 30, 110, scale=8)
+    kiln.fill(30, 30, 50)
+    with kiln.transform():
+        kiln.translate(40, 150)
+        kiln.rotate(math.radians(-8))
+        kiln.text("pixels, fire,\nand a little code.", 0, 0, scale=2)
+    with kiln.style(fill=kiln.Color(245, 235, 215)):
+        kiln.text("made with kiln", 230, 275, background=kiln.Color(30, 30, 50))
 
 show(draw)
 ```
 
 ## TrueType fonts
 
-`kiln.TrueTypeFont(name, size)` loads a font at a size in points. Kiln bundles Inter in
+`kiln.Font(name, size)` loads a font at a size in points. Kiln bundles Inter in
 three weights, `"Inter"`, `"Inter Medium"` and `"Inter SemiBold"`; any other name is the
 path to a `.ttf` or `.otf` file of your own. Make a font once, outside `draw` (or in
-`setup`), then call `draw_string(text, x, y)` as often as you like. As with the pixel
+`setup`), then call `kiln.text(s, x, y, font=font)` as often as you like. As with the pixel
 font, y is the baseline.
 
 ```{python}
 import kiln
 
-title = kiln.TrueTypeFont("Inter SemiBold", 40)
-body = kiln.TrueTypeFont("Inter", 16)
+title = kiln.Font("Inter SemiBold", 40)
+body = kiln.Font("Inter", 16)
 
 def draw():
     kiln.background(20, 20, 25)
-    kiln.set_color(255, 122, 69)
-    title.draw_string("Hello, Kiln!", 40, 120)
-    kiln.set_color(230)
-    body.draw_string("Smooth letters, in any colour.", 42, 160)
+    kiln.fill(255, 122, 69)
+    kiln.text("Hello, Kiln!", 40, 120, font=title)
+    kiln.fill(230)
+    kiln.text("Smooth letters, in any colour.", 42, 160, font=body)
 
 show(draw, pixel_ratio=2)
 ```
@@ -193,27 +195,27 @@ pixels.
 
 ## Measuring text
 
-`string_width(text)` is how far the text advances, so `(width - string_width(text)) / 2`
-centres it. `string_bounding_box(text, x, y)` returns the box around the ink as a
-`kiln.Rectangle` with `x`, `y`, `width` and `height`, handy for a label's background.
+`font.text_width(s)` is how far the text advances, so `(width - font.text_width(s)) / 2`
+centres it. `font.text_bounds(s, x, y)` returns the box around the ink as a
+`kiln.Rect` with `x`, `y`, `width` and `height`, handy for a label's background.
 
 ```{python}
 import kiln
 
-font = kiln.TrueTypeFont("Inter Medium", 32)
+font = kiln.Font("Inter Medium", 32)
 
 def draw():
     kiln.background(245, 240, 230)
     text = "Centred"
-    x = (kiln.get_width() - font.string_width(text)) / 2
+    x = (kiln.window.width - font.text_width(text)) / 2
     y = 160
-    box = font.string_bounding_box(text, x, y)
-    kiln.set_color(255, 122, 69, 70)
-    kiln.draw_rect_rounded(box.x - 10, box.y - 10, box.width + 20, box.height + 20, 8)
-    kiln.set_color(255, 122, 69)
-    kiln.draw_line(0, y, kiln.get_width(), y)  # the baseline
-    kiln.set_color(30, 30, 40)
-    font.draw_string(text, x, y)
+    box = font.text_bounds(text, x, y)
+    kiln.fill(255, 122, 69, 70)
+    kiln.rect(box.x - 10, box.y - 10, box.width + 20, box.height + 20, radius=8)
+    kiln.fill(255, 122, 69)
+    kiln.line(0, y, kiln.window.width, y)  # the baseline
+    kiln.fill(30, 30, 40)
+    kiln.text(text, x, y, font=font)
 
 show(draw, pixel_ratio=2)
 ```
@@ -226,17 +228,17 @@ below; set `line_height` to open the lines up or pack them tight.
 ```{python}
 import kiln
 
-weights = [kiln.TrueTypeFont(name, 24) for name in ("Inter", "Inter Medium", "Inter SemiBold")]
-note = kiln.TrueTypeFont("Inter", 13)
+weights = [kiln.Font(name, 24) for name in ("Inter", "Inter Medium", "Inter SemiBold")]
+note = kiln.Font("Inter", 13)
 note.line_height = 22
 
 def draw():
     kiln.background(20, 20, 25)
-    kiln.set_color(255)
+    kiln.fill(255)
     for i, (font, name) in enumerate(zip(weights, ("Regular", "Medium", "SemiBold"))):
-        font.draw_string(name, 40, 100 + 44 * i)
-    kiln.set_color(170)
-    note.draw_string("A newline starts\nthe next line,\nline_height below.", 230, 100)
+        kiln.text(name, 40, 100 + 44 * i, font=font)
+    kiln.fill(170)
+    kiln.text("A newline starts\nthe next line,\nline_height below.", 230, 100, font=note)
 
 show(draw, pixel_ratio=2)
 ```
@@ -250,22 +252,22 @@ whatever its fonts, so a thousand labels are as cheap as one.
 ```{python}
 import kiln
 
-font = kiln.TrueTypeFont("Inter SemiBold", 22)
+font = kiln.Font("Inter SemiBold", 22)
 
 def draw():
     kiln.background(20, 20, 25)
     kiln.translate(200, 150)
     for i in range(12):
-        kiln.set_color(kiln.Color.from_hsb(i * 18, 170, 255))
-        font.draw_string("kiln", 36, 8)
-        kiln.rotate_deg(30)
+        kiln.fill(kiln.Color.from_hsb(i * 18, 170, 255))
+        kiln.text("kiln", 36, 8, font=font)
+        kiln.rotate(math.radians(30))
 
 show(draw, pixel_ratio=2)
 ```
 
 ## Try this: a type ring
 
-Measure each character with `string_width`, and walk around a circle: turn, step out,
+Measure each character with `text_width`, and walk around a circle: turn, step out,
 stand the letter up, draw it centred. A big word sits in the middle, centred with its
 bounding box.
 
@@ -274,29 +276,28 @@ import math
 
 import kiln
 
-word = kiln.TrueTypeFont("Inter SemiBold", 64)
-small = kiln.TrueTypeFont("Inter Medium", 15)
+word = kiln.Font("Inter SemiBold", 64)
+small = kiln.Font("Inter Medium", 15)
 ring = "shape ideas in code  •  fire them into art  •  " * 2
 
 def draw():
     kiln.background(14, 14, 20)
     kiln.translate(200, 150)
     radius = 112
-    spread = 2 * math.pi * radius / small.string_width(ring)  # stretch the line around
+    spread = 2 * math.pi * radius / small.text_width(ring)  # stretch the line around
     pen = 0.0
     for i, ch in enumerate(ring):
-        w = small.string_width(ch)
-        kiln.push_matrix()
-        kiln.rotate_rad((pen + w / 2) * spread / radius - math.pi / 2)
-        kiln.translate(radius, 0)
-        kiln.rotate_deg(90)
-        kiln.set_color(kiln.Color.from_hsb(10 + 30 * math.sin(i / 6), 170, 255))
-        small.draw_string(ch, -w / 2, 0)
-        kiln.pop_matrix()
+        w = small.text_width(ch)
+        with kiln.transform():
+            kiln.rotate((pen + w / 2) * spread / radius - math.pi / 2)
+            kiln.translate(radius, 0)
+            kiln.rotate(math.radians(90))
+            kiln.fill(kiln.Color.from_hsb(10 + 30 * math.sin(i / 6), 170, 255))
+            kiln.text(ch, -w / 2, 0, font=small)
         pen += w
-    box = word.string_bounding_box("kiln", 0, 0)
-    kiln.set_color(255)
-    word.draw_string("kiln", -box.x - box.width / 2, -box.y - box.height / 2)
+    box = word.text_bounds("kiln", 0, 0)
+    kiln.fill(255)
+    kiln.text("kiln", -box.x - box.width / 2, -box.y - box.height / 2, font=word)
 
 show(draw, pixel_ratio=2)
 ```
