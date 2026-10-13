@@ -14,6 +14,8 @@ import os as _os
 # run before the submodules below are imported: beartype checks the modules imported after.
 if _os.environ.get("KILN_TYPECHECK") == "1":
     import numbers as _numbers
+    from typing import ForwardRef as _ForwardRef
+    from typing import Union as _Union
 
     from kiln import _modes  # before the hook: it holds only the modes' base and names
 
@@ -28,14 +30,16 @@ if _os.environ.get("KILN_TYPECHECK") == "1":
             "KILN_TYPECHECK=1 checks Kiln's types with beartype, which is not installed: "
             "pip install beartype (or unset KILN_TYPECHECK)"
         ) from _error
+    _parameter = _ForwardRef("kiln.gui.parameter.Parameter")  # imported when first checked
     _beartype_this_package(
         conf=_BeartypeConf(
             hint_overrides=_FrozenDict(
                 {
                     # A number is any real number, numpy's included (an int is a float, as
                     # type checkers read annotations, and so is a numpy float32).
-                    float: float | _numbers.Real,
-                    int: int | _numbers.Integral,
+                    # A number Parameter reads as its number (``kiln.circle(x, y, radius)``).
+                    float: _Union[float, _numbers.Real, _parameter],  # noqa: UP007
+                    int: _Union[int, _numbers.Integral, _parameter],  # noqa: UP007
                     # beartype 0.22 can't read numpy 2's NDArray[...] aliases: check them
                     # as arrays.
                     _npt.NDArray: _np.ndarray,

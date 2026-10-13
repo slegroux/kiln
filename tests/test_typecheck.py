@@ -24,3 +24,16 @@ def test_without_beartype_it_says_to_install_it():
     assert result.returncode != 0
     assert "KILN_TYPECHECK=1 checks Kiln's types with beartype" in result.stderr
     assert "pip install beartype" in result.stderr
+
+
+def test_numpy_numbers_and_number_parameters_pass_as_numbers():
+    # The check passes, so the call reaches Kiln, which wants a running App.
+    result = _run(
+        "import numpy as np, kiln\n"
+        "from kiln.gui.parameter import Parameter\n"
+        "r = Parameter('r', 5.0, 0.0, 10.0)\n"
+        "kiln.circle(np.float32(1), np.int64(2), r)"
+    )
+    assert result.returncode != 0
+    assert "Beartype" not in result.stderr
+    assert "need a running App" in result.stderr
