@@ -209,7 +209,7 @@ def test_curve_resolution_changes_the_vertex_count():
 
 def test_curve_resolution_is_part_of_the_style():
     def draw():
-        assert kiln.current_style().curve_resolution == 20  # oF's default
+        assert kiln.current_style().curve_resolution == 20  # the default
         with kiln.style():
             kiln.curve_resolution(3)
             kiln.winding(Winding.NONZERO)
@@ -539,7 +539,7 @@ def _edge_distance(q, a, b):
 
 
 def _winding_numbers(q, contours):
-    """Brute-force winding numbers of points q, normalised like oF's tessellator."""
+    """Brute-force winding numbers of points q, normalised like libtess2."""
     w = np.zeros(len(q), int)
     total = 0.0
     for c in contours:
@@ -613,7 +613,7 @@ def _reference_winding(contours, size):
     the column of each centre, on doubled coordinates. For integer vertices
     the centres are then odd and the vertices even, so no centre ever shares
     an x or a y with a vertex, and every product is an exact integer in
-    float64. Normalised like oF's tessellator, with a total area of exactly
+    float64. Normalised like libtess2, with a total area of exactly
     zero counting as positive.
     """
     yy, xx = np.mgrid[0:size, 0:size]
@@ -1012,7 +1012,7 @@ def test_shape_uses_the_transform_current_at_the_block_end():
 def test_bezier_vertex_needs_a_previous_point():
     def draw():
         with kiln.shape():
-            kiln.bezier_vertex(10, 10, 20, 20, 30, 30)  # ignored, as in oF
+            kiln.bezier_vertex(10, 10, 20, 20, 30, 30)  # ignored
             kiln.vertex(20, 20)
             kiln.bezier_vertex(120, 20, 120, 120, 20, 120)
 

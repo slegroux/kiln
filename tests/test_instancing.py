@@ -313,8 +313,8 @@ def test_draws_in_update_and_draw_share_a_frame_so_a_rewrite_in_draw_takes_a_new
 
     pixels = render_frames(Both(), frames=4, size=(64, 64))
     lit = pixels[..., 0] > 128
-    # With the automatic background on, the frame's clear covers update's draws (as in
-    # oF), but they were rendered at the frame start (one flush a frame, no other).
+    # With the automatic background on, the frame's clear covers update's draws, but
+    # they were rendered at the frame start (one flush a frame, no other).
     assert lit[20].all() and lit.sum() == n
     assert all(g >= 1 for g in generations), generations
     assert flushes == list(range(4)), flushes  # only begin_frame's, for update's draws

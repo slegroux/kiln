@@ -24,7 +24,7 @@ header("interaction")
 
 A sketch that reacts to you is a sketch that feels alive. In Kiln you override a
 method, and Kiln calls it when something happens: `mouse_moved`, `mouse_pressed`,
-`key_pressed`, and friends. The names are oF's, in `snake_case`.
+`key_pressed`, and friends: each names the event that happened.
 
 ## Scripted input
 
@@ -81,7 +81,7 @@ show_video(Trail(), frames=90, events=sweep)
 ## Click to spawn
 
 `mouse_pressed(x, y, button)` fires once per click. `kiln.MouseButton` has
-`LEFT`, `MIDDLE` and `RIGHT`, with oF's values.
+`LEFT`, `MIDDLE` and `RIGHT` (0, 1 and 2).
 
 ```{python}
 import kiln

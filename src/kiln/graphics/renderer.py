@@ -20,7 +20,7 @@ The SDF instance batch is an ``array('f')`` of 20-float records, one per shape:
   ``sdf.vert`` and the signed distance function in ``sdf.frag``.
 - ``stroke_w``: ``-1`` fills the shape (``STROKE_FILL``); a value ``>= 0``
   strokes its outline that many points wide, centred on the outline, whatever
-  the matrix's scale (as in oF). Width 0 draws nothing.
+  the matrix's scale. Width 0 draws nothing.
 
 Geometry slots per kind (the single source of truth; unused slots are 0):
 
@@ -101,8 +101,7 @@ per frame:
   coordinates (``RectMode`` and the texture's anchor are resolved in Python).
 - ``u0 v0 u1 v1``: the texture coordinates at those corners. Pixel rows are
   uploaded top row first, so ``v = 0`` is the image's top row.
-- ``r g b a``: the tint, the current colour as for every shape (oF tints
-  images with ``ofSetColor``), straight alpha in [0, 1].
+- ``r g b a``: the tint (``kiln.tint``), straight alpha in [0, 1].
 - ``u_max v_max``: the last texel centre of the texture's pixels, in texture
   coordinates. A texture's pixels sit in the top-left corner of a pooled
   image that may be larger (see ``TexturePool``), so ``tex.frag`` clamps
@@ -212,8 +211,8 @@ instead, so nothing the user defines (a ``#define`` above all) reaches Kiln's
 code. ``MATERIAL_KINDS`` lists the batches that run materials; every one of
 them must include both. A Shader's segments carry a
 ``ShaderState``, an immutable snapshot of its uniform values and bound
-textures: changing a uniform between draws starts a new segment, as oF's
-immediate-mode ``setUniform`` would. A state's cache key is the shader's
+textures: changing a uniform between draws starts a new segment, as an
+immediate-mode uniform set would. A state's cache key is the shader's
 ``_key``, or ``(shader key, bound TextureSlot keys...)`` when its uniforms
 bind textures, since samplers are baked into pipelines; the program, and so
 the template, is the shader's. Material uv per batch: the shape's local
@@ -331,7 +330,7 @@ from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
 
 _INV255 = 1.0 / 255.0
 
-# openFrameworks' default background, ofColor(60).
+# The default background, a dark gray (60).
 DEFAULT_BACKGROUND = (60 * _INV255, 60 * _INV255, 60 * _INV255, 1.0)
 
 
@@ -428,7 +427,7 @@ RAW_UNIFORMS = {
     "time": "float",
     "mouse": "vec2",
 }
-# The Kiln-only ones (not in oF): a user-set value, or another declared type, wins.
+# The Kiln-only ones: a user-set value, or another declared type, wins.
 RAW_USER_UNIFORMS = frozenset(("resolution", "pixelRatio", "time", "mouse"))
 _IDENTITY_4 = array("f", (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
 # The ones a raw draw record carries (Renderer2D.push_vbo), in record order.
@@ -522,7 +521,7 @@ def premultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
 
 
 class TextureSlot:
-    """A pooled zengl image that Textures store their pixels in. Kiln-specific, no oF equivalent.
+    """A pooled zengl image that Textures store their pixels in.
 
     A slot belongs to one Texture at a time, which uses its top-left corner.
     It owns the TEX pipelines that sample it (it has a pipeline-cache
@@ -570,7 +569,7 @@ class TextureSlot:
 
 
 class TexturePool:
-    """Reuses the zengl images of released Textures. Kiln-specific, no oF equivalent.
+    """Reuses the zengl images of released Textures.
 
     zengl keeps about 2 KB of memory per pipeline it builds, even after
     release, so a texture created and released every frame must not build a
@@ -733,7 +732,7 @@ class TexturePool:
 
 
 class VboStorage:
-    """The pooled GPU buffers of a Vbo. Kiln-specific, no oF equivalent.
+    """The pooled GPU buffers of a Vbo.
 
     Like a ``TextureSlot`` it belongs to one Vbo at a time and owns the
     pipelines that draw it (it has a pipeline-cache ``_key``), so they
@@ -780,7 +779,7 @@ class VboStorage:
 
 
 class VboBinding:
-    """What a Vbo segment's pipeline bakes in. Kiln-specific, no oF equivalent.
+    """What a Vbo segment's pipeline bakes in.
 
     Its ``_key`` is the pipeline-cache key part ``(storage key, texture slot
     key or 0, mode, indexed, gens)``; the first two are owners, so releasing
@@ -832,7 +831,7 @@ _MAX_GENERATIONS = 16
 
 
 class VboPool:
-    """Reuses the GPU buffers of released Vbos. Kiln-specific, no oF equivalent.
+    """Reuses the GPU buffers of released Vbos.
 
     The same idea as ``TexturePool``: zengl keeps memory for every pipeline it
     builds, and a pipeline bakes in its buffers, so a Vbo created and dropped
@@ -977,7 +976,7 @@ class VboPool:
 
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
-# opaque background. At k = 1 every mode equals openFrameworks' blend settings.
+# opaque background. At k = 1 every mode is the standard GL blend equation.
 _ALPHA_OVER = {"src_alpha": "one", "dst_alpha": "one_minus_src_alpha", "op_alpha": "add"}
 _BLEND = {
     Blend.REPLACE: None,
@@ -1055,7 +1054,7 @@ void main() {
 class Renderer2D:
     """Batches 2D drawing and renders it into a persistent offscreen image.
 
-    Equivalent to ofGLProgrammableRenderer. The target is an ``rgba8unorm``
+    The target is an ``rgba8unorm``
     image at least as large as the framebuffer; each frame draws into its
     ``pixel_size`` corner, which is blitted to the screen. Nothing clears it
     except the background, so turning the automatic background off keeps
@@ -1880,9 +1879,9 @@ class Renderer2D:
     def set_background(self, color: tuple[float, float, float, float]) -> None:
         """Sets the background colour and clears the target to it.
 
-        Like ofBackground, this erases everything drawn so far this frame.
+        This erases everything drawn so far this frame.
         Inside an Fbo it clears the Fbo, and the window's background colour
-        is left alone (where ofBackground would change it).
+        is left alone.
 
         Args:
             color: The colour as four floats in [0, 1].
@@ -1954,7 +1953,7 @@ class Renderer2D:
         """Renders this frame's draws so far if any of them uses ``owner``.
 
         Call it before changing or freeing a Texture (later an Fbo or Shader),
-        so draws already made keep what they drew, as in oF's immediate mode.
+        so draws already made keep what they drew.
         It is a set lookup, so calling it often is cheap.
 
         Args:
@@ -1967,7 +1966,7 @@ class Renderer2D:
         """Releases the cached pipelines of a Texture (later an Fbo or Shader) being released.
 
         Draws of ``owner`` already made this frame are rendered first, so
-        releasing it right after drawing it keeps the drawing, as in oF.
+        releasing it right after drawing it keeps the drawing.
 
         Args:
             owner: The object being released, with a ``_key``.
@@ -2047,9 +2046,8 @@ class Renderer2D:
     def _flush_target_draws(self) -> None:
         """Renders the draws made before the frame (in setup or update), so they are kept.
 
-        Window draws included: with the automatic background off they stay on
-        screen, whether or not Fbo draws are pending too; with it on, the
-        frame's clear covers them, as it would in oF.
+        Window draws included: with the automatic background off they stay on screen, whether or
+        not Fbo draws are pending too; with it on, the frame's clear covers them.
         """
         if self.segments:
             self.flush()
@@ -2146,7 +2144,7 @@ class Renderer2D:
         self.bound_texture = None
         self._discard_batches()
         if self.background_auto:
-            # As in oF, the frame's colour is fixed now; a later
+            # The frame's colour is fixed now; a later
             # window.background applies from the next frame.
             self._clear_color = self.bg_color
             self._clear_pending = True
@@ -2498,7 +2496,7 @@ class Renderer2D:
         return pixels.copy()
 
     def read_pixels(self, overlay: bool = False) -> np.ndarray:
-        """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.
+        """Returns the frame's pixels.
 
         Args:
             overlay: Read the frame as shown, Gui panels included, when this

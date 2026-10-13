@@ -1953,7 +1953,7 @@ def test_raw_load_takes_sources_or_files_and_reloads(tmp_path):
     def setup(app):
         app.vbo = kiln.Vbo(vertices=[(0, 0), (64, 0), (0, 64)])
         app.shader = kiln.Shader(GRADIENT)
-        app.shader.load(str(tmp_path / "flat.vert"), tmp_path / "red.frag")  # oF: file names
+        app.shader.load(str(tmp_path / "flat.vert"), tmp_path / "red.frag")  # file names
 
     def draw(app):
         with app.shader:

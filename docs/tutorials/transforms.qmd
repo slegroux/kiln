@@ -41,7 +41,7 @@ def draw():
 show(draw)
 ```
 
-`translate` also accepts a `z`, as openFrameworks does. Kiln is 2D, so it is ignored.
+`translate` also accepts a `z`. Kiln is 2D, so it is ignored.
 
 ## Rotate
 

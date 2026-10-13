@@ -100,8 +100,7 @@ class _FixedClock:
 class Clock:
     """Kiln's clock, live: ``kiln.clock.time``, ``kiln.clock.frame``. Times are in seconds.
 
-    Equivalent to oF's ofGetElapsedTimef, ofGetFrameNum, ofGetFrameRate and
-    ofSetFrameRate. Before ``kiln.run`` it reads the time since ``import kiln``
+    Before ``kiln.run`` it reads the time since ``import kiln``
     and frame 0; a run starts it again at 0.
     """
 
@@ -149,7 +148,7 @@ class Clock:
         _state.next_deadline = 0.0
 
     def reset(self) -> None:
-        """Restarts ``time`` at zero. Equivalent to ofResetElapsedTimeCounter."""
+        """Restarts ``time`` at zero."""
         _state.start_time = time.perf_counter()
 
     def fixed_steps(self, rate: float = 60, max_steps: int = 4) -> FixedSteps:
@@ -221,8 +220,7 @@ class Clock:
 class Window:
     """The window, live: ``kiln.window.width``, ``kiln.window.title = "..."``.
 
-    Equivalent to oF's ofGetWidth, ofSetWindowTitle, ofSetFullscreen and co. Its
-    properties need a running App and raise RuntimeError before ``kiln.run``,
+    Its properties need a running App and raise RuntimeError before ``kiln.run``,
     except ``exit_on_escape``, which may be set before.
     """
 
@@ -360,7 +358,7 @@ window: Final[Window] = Window()
 
 
 def exit() -> None:
-    """Asks the App to stop after the current frame. Equivalent to ofExit.
+    """Asks the App to stop after the current frame.
 
     The frame in progress finishes, then the loop ends and ``App.exit`` runs as
     usual. This shadows the builtin ``exit`` only inside the kiln namespace.

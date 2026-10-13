@@ -1,4 +1,4 @@
-"""Mesh: vertices, colours, texture coordinates and indices drawn in one call, like oF's ofMesh."""
+"""Mesh: vertices, colours, texture coordinates and indices drawn in one call."""
 
 import re
 import warnings
@@ -18,7 +18,7 @@ from kiln.graphics.renderer import KIND_CIRCLE, KIND_LINE, MESH, STROKE_FILL, TM
 
 
 class PrimitiveMode(Mode):
-    """How a mesh's vertices form shapes. Equivalent to ofPrimitiveMode.
+    """How a mesh's vertices form shapes.
 
     ``"lines"`` works as well as ``PrimitiveMode.LINES``.
 
@@ -100,7 +100,7 @@ def _as_array(name: str, values, cols: tuple[int, ...], dtype) -> np.ndarray:
 
 
 class Mesh:
-    """Vertices with optional colours, uv, normals, attributes and indices. Equivalent to ofMesh.
+    """Vertices with optional colours, uv, normals, attributes and indices.
 
     Build it incrementally with ``add_vertex`` and friends, or in one call from
     numpy arrays::
@@ -110,7 +110,7 @@ class Mesh:
 
     Triangle modes are filled, with colours interpolated across each triangle
     and uv sampling the texture bound with ``with texture:``. Triangles are
-    not anti-aliased (oF relies on MSAA). ``LINES``, ``LINE_STRIP`` and
+    not anti-aliased. ``LINES``, ``LINE_STRIP`` and
     ``LINE_LOOP`` are stroked ``stroke(width=)`` points wide
     whatever the transform, and ``POINTS`` are anti-aliased dots as wide as
     the line width. ``draw(wireframe=True)`` strokes the triangle edges. Wireframes
@@ -179,7 +179,7 @@ class Mesh:
     # --- Builders ---------------------------------------------------------------
 
     def add_vertex(self, x: float, y: float, z: float = 0.0) -> None:
-        """Appends a vertex. Equivalent to ofMesh::addVertex.
+        """Appends a vertex.
 
         Args:
             x: Position x.
@@ -189,7 +189,7 @@ class Mesh:
         self._vertices.append(x, y, z)
 
     def add_vertices(self, xy: ArrayLike) -> None:
-        """Appends many vertices. Equivalent to ofMesh::addVertices.
+        """Appends many vertices.
 
         Args:
             xy: An (n, 2) or (n, 3) array.
@@ -197,7 +197,7 @@ class Mesh:
         self.vertices = np.concatenate((self.vertices, self._vertices_from(xy)))
 
     def add_color(self, color: Iterable[float] | float) -> None:
-        """Appends a vertex colour. Equivalent to ofMesh::addColor.
+        """Appends a vertex colour.
 
         Args:
             color: A ``kiln.Color`` or an (r, g, b[, a]) sequence, 0-255; a
@@ -207,7 +207,7 @@ class Mesh:
         self._colors.append(c[0], c[1], c[2], c[3] if len(c) > 3 else 255.0)
 
     def add_colors(self, colors: ArrayLike) -> None:
-        """Appends many vertex colours. Equivalent to ofMesh::addColors.
+        """Appends many vertex colours.
 
         Args:
             colors: An (n, 3) or (n, 4) array, 0-255.
@@ -215,7 +215,7 @@ class Mesh:
         self.colors = np.concatenate((self.colors, self._colors_from(colors)))
 
     def add_tex_coord(self, u: float, v: float) -> None:
-        """Appends a texture coordinate. Equivalent to ofMesh::addTexCoord.
+        """Appends a texture coordinate.
 
         Args:
             u: Horizontal, 0 at the left edge and 1 at the right.
@@ -224,7 +224,7 @@ class Mesh:
         self._tex_coords.append(u, v)
 
     def add_tex_coords(self, uv: ArrayLike) -> None:
-        """Appends many texture coordinates. Equivalent to ofMesh::addTexCoords.
+        """Appends many texture coordinates.
 
         Args:
             uv: An (n, 2) array.
@@ -232,7 +232,7 @@ class Mesh:
         self.tex_coords = np.concatenate((self.tex_coords, self._tex_from(uv)))
 
     def add_normal(self, x: float, y: float, z: float) -> None:
-        """Appends a vertex normal. Equivalent to ofMesh::addNormal.
+        """Appends a vertex normal.
 
         Args:
             x: Normal x.
@@ -242,7 +242,7 @@ class Mesh:
         self._normals.append(x, y, z)
 
     def add_normals(self, normals: ArrayLike) -> None:
-        """Appends many vertex normals. Equivalent to ofMesh::addNormals.
+        """Appends many vertex normals.
 
         Args:
             normals: An (n, 3) array.
@@ -250,7 +250,7 @@ class Mesh:
         self.normals = np.concatenate((self.normals, self._normals_from(normals)))
 
     def add_index(self, i: int) -> None:
-        """Appends a vertex index. Equivalent to ofMesh::addIndex.
+        """Appends a vertex index.
 
         Args:
             i: The index of a vertex.
@@ -258,7 +258,7 @@ class Mesh:
         self._indices.append(i)
 
     def add_indices(self, indices: Iterable[int]) -> None:
-        """Appends many vertex indices. Equivalent to ofMesh::addIndices.
+        """Appends many vertex indices.
 
         Args:
             indices: Vertex indices.
@@ -329,7 +329,7 @@ class Mesh:
 
     @property
     def vertices(self) -> np.ndarray:
-        """The vertices. Equivalent to ofMesh::getVertices.
+        """The vertices.
 
         Reads as an (n, 3) float32 array, the mesh's own data: edit it in place
         to move vertices. Setting it (an (n, 2) or (n, 3) array; z is stored,
@@ -346,7 +346,7 @@ class Mesh:
 
     @property
     def colors(self) -> np.ndarray:
-        """The vertex colours, 0-255. Equivalent to ofMesh::getColors.
+        """The vertex colours, 0-255.
 
         Reads as an (n, 4) float32 array. Setting it (an (n, 3) or (n, 4)
         array, alpha 255 when omitted) replaces them.
@@ -362,7 +362,7 @@ class Mesh:
 
     @property
     def tex_coords(self) -> np.ndarray:
-        """The texture coordinates, normalised uv. Equivalent to ofMesh::getTexCoords.
+        """The texture coordinates, normalised uv.
 
         Reads as an (n, 2) float32 array. Setting it (an (n, 2) array)
         replaces them.
@@ -378,7 +378,7 @@ class Mesh:
 
     @property
     def normals(self) -> np.ndarray:
-        """The vertex normals. Equivalent to ofMesh::getNormals.
+        """The vertex normals.
 
         Raw shaders read them as ``in vec3 normal;``; Kiln's 2D drawing ignores
         them. Reads as an (n, 3) float32 array, the mesh's own data. Setting it
@@ -395,7 +395,7 @@ class Mesh:
 
     @property
     def indices(self) -> np.ndarray:
-        """The indices. Equivalent to ofMesh::getIndices.
+        """The indices.
 
         Reads as a flat int64 array. Setting it (an integer array of vertex
         indices, any shape: it is flattened) replaces them.
@@ -415,7 +415,7 @@ class Mesh:
 
         ``mesh.attributes["age"] = ages`` gives each vertex a value: a raw
         shader (``Shader.load``) that declares ``in float age;`` reads it, and
-        Kiln's own drawing ignores attributes (oF has them on ofVbo). Read one
+        Kiln's own drawing ignores attributes. Read one
         back with ``mesh.attributes["age"]`` (the mesh's own array), test with
         ``"age" in mesh.attributes``, list the names in the order set with
         ``list(mesh.attributes)``, and remove one with ``del``.
@@ -438,32 +438,32 @@ class Mesh:
 
     @property
     def vertex_count(self) -> int:
-        """Returns how many vertices there are. Equivalent to ofMesh::getNumVertices."""
+        """Returns how many vertices there are."""
         return len(self._vertices)
 
     @property
     def index_count(self) -> int:
-        """Returns how many indices there are. Equivalent to ofMesh::getNumIndices."""
+        """Returns how many indices there are."""
         return len(self._indices)
 
     def has_colors(self) -> bool:
-        """Returns whether the mesh has vertex colours. Equivalent to ofMesh::hasColors."""
+        """Returns whether the mesh has vertex colours."""
         return len(self._colors) > 0
 
     def has_tex_coords(self) -> bool:
-        """Returns whether the mesh has texture coordinates. Equivalent to ofMesh::hasTexCoords."""
+        """Returns whether the mesh has texture coordinates."""
         return len(self._tex_coords) > 0
 
     def has_indices(self) -> bool:
-        """Returns whether the mesh has indices. Equivalent to ofMesh::hasIndices."""
+        """Returns whether the mesh has indices."""
         return len(self._indices) > 0
 
     def has_normals(self) -> bool:
-        """Returns whether the mesh has normals. Equivalent to ofMesh::hasNormals."""
+        """Returns whether the mesh has normals."""
         return len(self._normals) > 0
 
     def clear(self) -> None:
-        """Removes all vertex data, attributes and indices. Equivalent to ofMesh::clear."""
+        """Removes all vertex data, attributes and indices."""
         for column in (
             self._vertices,
             self._colors,
@@ -477,7 +477,7 @@ class Mesh:
     # --- Files -------------------------------------------------------------------
 
     def load(self, path: str | PathLike) -> bool:
-        """Replaces the mesh with one read from an .obj or .ply file. Equivalent to ofMesh::load.
+        """Replaces the mesh with one read from an .obj or .ply file.
 
         Reads positions, normals, texture coordinates (flipped, so v = 0 is
         the top as in Kiln) and PLY vertex colours; polygons become triangle
@@ -514,7 +514,7 @@ class Mesh:
     # --- Drawing -----------------------------------------------------------------
 
     def draw(self, *, wireframe: bool = False) -> None:
-        """Draws the mesh in its ``mode``. Equivalent to ofMesh::draw.
+        """Draws the mesh in its ``mode``.
 
         Triangle modes are filled and, if a texture is bound, textured. The
         current transform, colour and blend mode apply (see the class
@@ -522,8 +522,8 @@ class Mesh:
         (``Shader.load``) the mesh is drawn as ``Vbo(mesh).draw()`` would draw
         it: by the program, with lines and points as the GPU draws them.
 
-        ``wireframe=True`` strokes the edges of the triangles instead
-        (ofMesh::drawWireframe): each edge once, ``stroke(width=)`` points wide
+        ``wireframe=True`` strokes the edges of the triangles instead:
+        each edge once, ``stroke(width=)`` points wide
         whatever the transform, in the ``tint`` colour (not the stroke colour).
         Line and point modes draw the same either way.
 

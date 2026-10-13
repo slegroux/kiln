@@ -1,4 +1,4 @@
-"""Texture: an image on the GPU that can be drawn as a tinted quad, like oF's ofTexture."""
+"""Texture: an image on the GPU that can be drawn as a tinted quad."""
 
 import warnings
 from typing import Literal
@@ -15,9 +15,9 @@ _SKIP = object()
 
 
 class TextureFormat(Mode):
-    """How a texture stores its pixels. Equivalent to the GL formats ofTexture::allocate takes.
+    """How a texture stores its pixels.
 
-    The members stand for the OpenGL internal formats oF passes (``GL_RGBA8``,
+    The members stand for the OpenGL internal formats (``GL_RGBA8``,
     ``GL_RGBA16F``, ``GL_RGBA32F``); ``"rgba8"`` works as well as ``TextureFormat.RGBA8``.
 
     - ``RGBA8``: four 8-bit channels, 0-255. The default, and what images use.
@@ -38,9 +38,6 @@ class TextureFormat(Mode):
 
 class TextureFilter(Mode):
     """How a texture is sampled when it is drawn smaller or larger than it is.
-
-    Equivalent to the GL filter constants ofTexture::setTextureMinMagFilter takes;
-    ``"nearest"`` works as well as ``TextureFilter.NEAREST``.
 
     - ``NEAREST``: the closest texel: crisp, blocky pixels when magnified.
     - ``LINEAR``: a blend of the four closest texels (the default).
@@ -63,7 +60,7 @@ class TextureFilter(Mode):
 class TextureWrap(Mode):
     """What a texture does for coordinates outside it. Equivalent to the GL wrap constants.
 
-    The members stand for the GL constants ofTexture::setTextureWrap takes;
+    The members stand for the GL wrap constants;
     ``"repeat"`` works as well as ``TextureWrap.REPEAT``.
 
     - ``CLAMP_TO_EDGE``: repeat the edge texels (the default).
@@ -116,7 +113,7 @@ _DTYPE = {
 }
 
 
-# oF's sampler defaults: linear filtering, clamped at the edges.
+# The sampler defaults: linear filtering, clamped at the edges.
 _DEFAULT_SAMPLER = {
     "min_filter": "linear",
     "mag_filter": "linear",
@@ -173,7 +170,7 @@ def _name(value, enum, what: str) -> str:
 
 
 class Texture:
-    """Pixels on the GPU, drawn as a quad tinted by the current colour. Equivalent to ofTexture.
+    """Pixels on the GPU, drawn as a quad tinted by the current colour.
 
     A texture belongs to the window that was open when it was allocated, so
     create it in ``App.setup`` (or later). ``Image`` keeps its pixels in
@@ -181,7 +178,7 @@ class Texture:
     the pixels only need to live on the GPU.
 
     Drawing many quads of one texture in a row costs a single draw call.
-    Sampling is linear and clamps at the edges (oF's defaults; change them with
+    Sampling is linear and clamps at the edges (change that with
     ``filter`` and ``wrap``). At a pixel
     ratio of 1, a texture drawn at its own size on whole-number coordinates
     is pixel exact. On a 2x (Retina) display a point is two pixels, so the
@@ -205,8 +202,8 @@ class Texture:
 
     Attributes:
         width: Width in pixels: 0 until allocated, and again after
-            ``release``. A texture whose window has closed keeps its size
-            (as oF's does), though ``allocated`` is then False.
+            ``release``. A texture whose window has closed keeps its size,
+            though ``allocated`` is then False.
         height: Height in pixels, like ``width``.
         format: The TextureFormat.
     """
@@ -242,8 +239,6 @@ class Texture:
         format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
         """Creates (or recreates) the texture's GPU storage, transparent black.
-
-        Equivalent to ofTexture::allocate.
 
         Args:
             width: Width in pixels, at least 1.
@@ -313,8 +308,6 @@ class Texture:
     def upload(self, pixels: np.ndarray) -> None:
         """Uploads pixels, allocating the texture first if it isn't, or is another size.
 
-        Equivalent to ofTexture::loadData.
-
         Args:
             pixels: An (h, w) or (h, w, c) array with c = 1 (gray), 2 (gray,
                 alpha), 3 (RGB) or 4 (RGBA), top row first. uint8 values are
@@ -346,7 +339,7 @@ class Texture:
             image.mipmaps()
 
     def read(self) -> np.ndarray:
-        """Returns the texture's pixels as a numpy array. Equivalent to ofTexture::readToPixels.
+        """Returns the texture's pixels as a numpy array.
 
         Reads only the texture's own pixels, not the spare area of the (pooled)
         GPU image behind it. A call stalls until the GPU has finished.
@@ -369,7 +362,7 @@ class Texture:
 
     @property
     def filter(self) -> tuple[TextureFilter, TextureFilter]:
-        """The sampling filters, ``(min, mag)``. Equivalent to ofTexture::setTextureMinMagFilter.
+        """The sampling filters, ``(min, mag)``.
 
         Set one filter for both (``texture.filter = "nearest"`` magnifies
         without blur, for pixel art) or a ``(min, mag)`` pair: ``min`` is used
@@ -411,7 +404,7 @@ class Texture:
 
     @property
     def wrap(self) -> tuple[TextureWrap, TextureWrap]:
-        """What the texture does outside its edges, ``(s, t)``. As ofTexture::setTextureWrap.
+        """What the texture does outside its edges, ``(s, t)``.
 
         Set one mode for both axes (``texture.wrap = "repeat"``) or an ``(s,
         t)`` pair. ``REPEAT`` and ``MIRRORED_REPEAT`` tile when a draw reaches
@@ -448,7 +441,7 @@ class Texture:
 
     @property
     def mipmaps(self) -> bool:
-        """Whether the texture keeps pre-shrunk copies. Equivalent to ofTexture::enableMipmap.
+        """Whether the texture keeps pre-shrunk copies.
 
         Drawing a detailed image much smaller than it is makes plain linear
         filtering shimmer and alias; with mipmaps it stays smooth. Turning them
@@ -470,7 +463,7 @@ class Texture:
             self._reconfigure({"min_filter": _UNMIPMAPPED.get(min_name, min_name)}, False)
 
     def generate_mipmaps(self) -> None:
-        """Rebuilds the mipmaps from the current pixels. Equivalent to ofTexture::generateMipmap.
+        """Rebuilds the mipmaps from the current pixels.
 
         Turns mipmaps on first if they aren't. Needed only after the pixels
         changed some other way; ``upload`` already does it.
@@ -499,7 +492,7 @@ class Texture:
 
     @property
     def allocated(self) -> bool:
-        """Returns whether the texture is ready to draw. Equivalent to ofTexture::isAllocated.
+        """Returns whether the texture is ready to draw.
 
         Returns:
             True once allocated, until released or its window closes.
@@ -515,11 +508,11 @@ class Texture:
         *,
         source: tuple[float, float] | tuple[float, float, float, float] | None = None,
     ) -> None:
-        """Draws the texture as a quad, tinted by the current colour. Equivalent to ofTexture::draw.
+        """Draws the texture as a quad, tinted by the current colour.
 
         (x, y) is the top-left corner, or the centre after
         ``rect_mode(RectMode.CENTER)``, then moved by the anchor (see
-        ``anchor``), as in oF. The current transform applies. The
+        ``anchor``). The current transform applies. The
         tint multiplies every pixel, so ``tint(255)`` (the default)
         draws the texture as it is and ``tint(255, 128)`` at half
         opacity. Drawing an unallocated texture warns and draws nothing.
@@ -530,10 +523,10 @@ class Texture:
 
         A negative ``w`` or ``h`` mirrors the texture: ``draw(x, y, -w, h)``
         flips it left to right, drawn from ``x`` leftwards (``x`` becomes its
-        right edge), as in oF.
+        right edge).
 
         ``source=(sx, sy, sw, sh)`` draws only that part of the texture, in
-        texture pixels (ofTexture::drawSubsection); ``sw`` and ``sh`` default to
+        texture pixels; ``sw`` and ``sh`` default to
         the drawn size. With ``TextureWrap.REPEAT`` or ``MIRRORED_REPEAT`` the
         part may reach past the texture, which tiles it: ``draw(0, 0, 400, 300,
         source=(0, 0, 1600, 1200))`` repeats a texture so that each copy is a
@@ -591,11 +584,9 @@ class Texture:
     def __enter__(self) -> "Texture":
         """Makes ``Mesh.draw`` sample this texture until the ``with`` block ends.
 
-        Equivalent to ofTexture::bind and ofTexture::unbind. Inside
-        ``with texture:``, triangle meshes are textured with their texture
+        Inside ``with texture:``, triangle meshes are textured with their texture
         coordinates, normalised so that (0, 0) is the top-left corner and
-        (1, 1) the bottom-right (oF's default rectangle textures use pixels;
-        its programmable renderer uses normalised, as Kiln does). The vertex
+        (1, 1) the bottom-right. The vertex
         colours, or the current colour, tint the texels. The end of the block
         restores the previous binding, so blocks nest. A binding kept open
         past the frame (through ``contextlib.ExitStack``) ends with it: each
@@ -651,13 +642,13 @@ class Texture:
 
     @property
     def anchor(self) -> tuple[float, float] | None:
-        """Where ``draw`` places (x, y), in fractions of the size. As ofTexture::setAnchorPercent.
+        """Where ``draw`` places (x, y), in fractions of the size.
 
         ``texture.anchor = (0.5, 0.5)`` centres the texture on (x, y); ``None``
         (the default) draws from the top-left corner again. Setting it clears
         ``anchor_point``. Reads None while the anchor is set in points.
 
-        ``None`` removes the anchor whichever kind is set (oF's ``resetAnchor``),
+        ``None`` removes the anchor whichever kind is set,
         so ``t.anchor = t.anchor`` drops an anchor set in points: copy
         ``anchor_point`` too to keep it.
         """
@@ -674,7 +665,7 @@ class Texture:
 
     @property
     def anchor_point(self) -> tuple[float, float] | None:
-        """Where ``draw`` places (x, y), as an offset in points. As ofTexture::setAnchorPoint.
+        """Where ``draw`` places (x, y), as an offset in points.
 
         ``(x, y)`` from the top-left edge, or ``None`` for none. Setting it
         clears ``anchor``. Reads None while the anchor is set in fractions.
@@ -692,7 +683,7 @@ class Texture:
         self._anchor = (float(x), float(y), False)
 
     def release(self) -> None:
-        """Frees the texture's GPU storage. Equivalent to ofTexture::clear.
+        """Frees the texture's GPU storage.
 
         Draws of it made earlier in the frame are kept. The storage goes back
         to a pool for the next texture of a similar size (and is freed for

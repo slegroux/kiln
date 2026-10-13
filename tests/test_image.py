@@ -100,7 +100,7 @@ def test_drawing_with_a_size_scales_the_image(tmp_path):
     lit = pixels[..., :3].max(axis=2) > 0
     assert lit[8:24, 8:24].all() and not lit[7].any() and not lit[24].any()
     assert not lit[:, 7].any() and not lit[:, 24].any()
-    # Each texel covers a 4x4 block. Sampling is bilinear, as in oF: the four
+    # Each texel covers a 4x4 block. Sampling is bilinear: the four
     # pixels around a block's centre sit 1/8 texel off it on each axis, so
     # they are at least (7/8)^2 = 49/64 their own texel (within 61 of 255).
     for ty in range(4):

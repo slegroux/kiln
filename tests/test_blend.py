@@ -76,7 +76,7 @@ def test_add_respects_alpha():
 
 
 def test_subtract():
-    # dst - src * a, per ofEnableBlendMode(OF_BLENDMODE_SUBTRACT).
+    # dst - src * a: SUBTRACT's formula.
     def draw():
         kiln.blend(Blend.SUBTRACT)
         kiln.fill(100, 50, 250)

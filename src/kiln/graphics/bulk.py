@@ -132,7 +132,7 @@ def _append(block: np.ndarray) -> None:
 
 
 def circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) -> None:
-    """Draws many circles in one call. Kiln-specific, no oF equivalent.
+    """Draws many circles in one call.
 
     The result is identical to calling ``circle`` for each row, in order,
     but is built with numpy and is far faster beyond a few thousand shapes.
@@ -170,7 +170,7 @@ def circles(xy: ArrayLike, radius: ArrayLike, color: ArrayLike | None = None) ->
 
 
 def ellipses(xy: ArrayLike, radii: ArrayLike, color: ArrayLike | None = None) -> None:
-    """Draws many ellipses in one call. Kiln-specific, no oF equivalent.
+    """Draws many ellipses in one call.
 
     Identical to calling ``ellipse`` for each row, in order. Ellipses are
     always centred on their point, whatever the rect mode.
@@ -206,7 +206,7 @@ def ellipses(xy: ArrayLike, radii: ArrayLike, color: ArrayLike | None = None) ->
 
 
 def rects(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> None:
-    """Draws many rectangles in one call. Kiln-specific, no oF equivalent.
+    """Draws many rectangles in one call.
 
     Identical to calling ``rect`` for each row, in order. ``xy`` is
     each top-left corner, or each centre after ``rect_mode(RectMode.CENTER)``.
@@ -244,7 +244,7 @@ def rects(xy: ArrayLike, size: ArrayLike, color: ArrayLike | None = None) -> Non
 
 
 def lines(p1: ArrayLike, p2: ArrayLike, color: ArrayLike | None = None) -> None:
-    """Draws many line segments in one call. Kiln-specific, no oF equivalent.
+    """Draws many line segments in one call.
 
     Identical to calling ``line`` for each pair, in order: always stroked
     with the stroke width, with flat ends. To draw an array of segments of shape

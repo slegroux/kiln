@@ -62,7 +62,7 @@ class GraphicsExample(kiln.App):
         # --- transparency
         kiln.fill("#00ff33")
         kiln.rect(400, 350, 100, 100)
-        # Alpha blending is on by default in Kiln; enabling it is harmless and mirrors oF.
+        # Alpha blending is on by default in Kiln; enabling it is harmless and mirrors the original.
         kiln.blend(kiln.Blend.ALPHA)
         kiln.fill(255, 0, 0, 127)  # red, 50% transparent
         kiln.rect(450, 430, 100, 33)

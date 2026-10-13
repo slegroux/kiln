@@ -38,7 +38,7 @@ jar_path = pathlib.Path("../assets/images/ming-jar-dragon.jpg")
 
 `image.pixels` gives you the image's pixels as a numpy array of shape
 `(height, width, channels)`, `uint8` from 0 to 255. Change the array in place, then call
-`image.update()` to send the change to the GPU. (`update()` is the oF name; it is cheap
+`image.update()` to send the change to the GPU. (`update()` is cheap
 enough to call every frame.) Keep an untouched copy so each frame starts from the original.
 
 This sketch thresholds a crop of the jar with a level that sweeps up and down, so the
@@ -197,7 +197,7 @@ fixed size would be cheaper.
 ## Grabbing the screen: feedback
 
 `image.grab_screen(x, y, w, h)` copies a rectangle of what you have drawn so far into an
-image (oF's `ofImage::grabScreen`), including everything drawn earlier in the same frame.
+image, including everything drawn earlier in the same frame.
 Coordinates are in points, like all drawing. `kiln.save_screen("shot.png")` writes the
 whole frame to a file. Inside an [Fbo](offscreen.qmd), both read the Fbo instead of the window.
 

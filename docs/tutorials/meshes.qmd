@@ -21,8 +21,7 @@ header("meshes")
 
 A circle is one number and a rectangle is four, but sometimes you want to say exactly where
 every corner goes. A `kiln.Mesh` is a list of points, optionally with a colour and a picture
-coordinate on each, that Kiln turns into triangles, lines or dots in one call. It works like
-oF's `ofMesh`, and it's the way to draw a warped photo, a ribbon or ten thousand triangles.
+coordinate on each, that Kiln turns into triangles, lines or dots in one call. It's the way to draw a warped photo, a ribbon or ten thousand triangles.
 
 ## Vertices and colours
 
@@ -393,7 +392,7 @@ print(f"{per_frame / 1000:.0f} KB uploaded per frame, against {100_000 * 4 / 100
 ```
 
 Do partial edits like this one at the top of the frame, in `update`, as above. Draws keep
-the data they were drawn with, as in oF's immediate mode: if you update part of a Vbo that
+the data they were drawn with, as in any immediate-mode drawing: if you update part of a Vbo that
 was already drawn *in the same frame*, Kiln first renders the frame so far and then writes
 into a buffer the GPU may still be reading, which on macOS stalls for about a tenth of a
 millisecond. Replacing a whole attribute doesn't wait, even mid-frame or after a draw in

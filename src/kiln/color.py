@@ -1,4 +1,4 @@
-"""Color: an RGBA colour with HSB, hex and interpolation, after openFrameworks' ofColor."""
+"""Color: an RGBA colour with HSB, hex and interpolation."""
 
 import difflib
 import re
@@ -9,7 +9,7 @@ import numpy.typing as npt
 
 
 class Color:
-    """An RGBA colour with channels in 0-255. Equivalent to ofColor.
+    """An RGBA colour with channels in 0-255.
 
     Channels are floats and are not clamped (see ``clamp``). A Color can
     be passed anywhere a colour is accepted, such as ``fill(c)`` and
@@ -58,10 +58,10 @@ class Color:
     def from_hsb(
         cls, hue: float, saturation: float, brightness: float, a: float = 255.0
     ) -> "Color":
-        """Makes a Color from hue, saturation and brightness. Equivalent to ofColor::fromHsb.
+        """Makes a Color from hue, saturation and brightness.
 
         Args:
-            hue: Hue, 0-255 as in oF (0 and 255 are both red; 85 is green, 170 is blue).
+            hue: Hue, 0-255 (0 and 255 are both red; 85 is green, 170 is blue).
             saturation: Saturation, 0-255.
             brightness: Brightness, 0-255.
             a: Alpha, 0-255.
@@ -75,7 +75,7 @@ class Color:
 
     @classmethod
     def from_hex(cls, hex_value: "int | str", a: float | None = None) -> "Color":
-        """Makes a Color from 0xRRGGBB or ``"#rrggbb[aa]"``. Equivalent to ofColor::fromHex.
+        """Makes a Color from 0xRRGGBB or ``"#rrggbb[aa]"``.
 
         Args:
             hex_value: The colour as an integer 0xRRGGBB, or a string ``"#rrggbb"`` or
@@ -96,7 +96,7 @@ class Color:
 
     @property
     def hex(self) -> int:
-        """The colour as a 0xRRGGBB integer, alpha dropped. Equivalent to ofColor::getHex.
+        """The colour as a 0xRRGGBB integer, alpha dropped.
 
         The channels are rounded and clamped to 0-255.
         """
@@ -139,8 +139,7 @@ class Color:
 
     @property
     def hue(self) -> float:
-        """The hue, 0-255; setting it keeps saturation and brightness. Equivalent to
-        ofColor::getHue and ofColor::setHue."""
+        """The hue, 0-255; setting it keeps saturation and brightness."""
         return self._hsb()[0]
 
     @hue.setter
@@ -150,8 +149,7 @@ class Color:
 
     @property
     def saturation(self) -> float:
-        """The HSB saturation, 0-255; setting it keeps hue and brightness. Equivalent to
-        ofColor::getSaturation and ofColor::setSaturation."""
+        """The HSB saturation, 0-255; setting it keeps hue and brightness."""
         return self._hsb()[1]
 
     @saturation.setter
@@ -162,7 +160,7 @@ class Color:
     @property
     def brightness(self) -> float:
         """The HSB brightness, 0-255, the largest of r, g and b; setting it keeps hue and
-        saturation. Equivalent to ofColor::getBrightness and ofColor::setBrightness."""
+        saturation."""
         return max(self.r, self.g, self.b)
 
     @brightness.setter
@@ -173,8 +171,7 @@ class Color:
     def lerp(self, other: "Color", amount: float) -> "Color":
         """Returns the colour ``amount`` of the way to ``other``, as a new Color.
 
-        Equivalent to ofColor::getLerped. Neither colour changes (unlike ofColor::lerp),
-        like ``kiln.lerp``. Alpha is interpolated too.
+        Neither colour changes, like ``kiln.lerp``. Alpha is interpolated too.
 
         Args:
             other: The colour at ``amount`` 1.
@@ -191,7 +188,7 @@ class Color:
         )
 
     def invert(self) -> "Color":
-        """Returns the inverted colour as a new Color. Equivalent to ofColor::getInverted.
+        """Returns the inverted colour as a new Color.
 
         Returns:
             A Color with r, g and b inverted and the same alpha; this one does not change.
@@ -199,7 +196,7 @@ class Color:
         return Color(255.0 - self.r, 255.0 - self.g, 255.0 - self.b, self.a)
 
     def clamp(self) -> "Color":
-        """Returns a copy with every channel clamped to 0-255. Equivalent to ofColor::getClamped.
+        """Returns a copy with every channel clamped to 0-255.
 
         Returns:
             The clamped Color; this one does not change.
@@ -242,8 +239,8 @@ class _Named:
         return Color(*self._rgb)
 
 
-# oF's named colours, with the exact values ofColor.cpp gives an 8-bit
-# ofColor: the CSS fractions times 255, truncated (so GRAY is 127, not 128).
+# The named colours: the CSS fractions times 255, truncated (so GRAY is 127,
+# not 128).
 _NAMED = {
     "WHITE": (255, 255, 255),
     "BLACK": (0, 0, 0),

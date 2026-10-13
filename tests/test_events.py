@@ -1,4 +1,4 @@
-"""Input events: GLFW callback handlers dispatch to the App with oF's arguments."""
+"""Input events: GLFW callback handlers dispatch to the App with Kiln's arguments."""
 
 import glfw
 import pytest
@@ -83,7 +83,7 @@ def test_mouse_x_updated_before_callback(win):
 def test_drag_vs_move_and_button_mapping(win):
     h = win._handle
     win._on_cursor_pos(h, 1, 2)
-    # GLFW right is 1 and middle 2; oF is the other way round.
+    # GLFW right is 1 and middle 2; MouseButton is the other way round.
     win._on_mouse_button(h, glfw.MOUSE_BUTTON_RIGHT, glfw.PRESS, 0)
     win._on_cursor_pos(h, 3, 4)
     win._on_mouse_button(h, glfw.MOUSE_BUTTON_RIGHT, glfw.RELEASE, 0)

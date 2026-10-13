@@ -84,7 +84,7 @@ show(draw)
 
 ## Hue, saturation, brightness
 
-HSB makes rainbows easy: change the hue and nothing else. Like openFrameworks,
+HSB makes rainbows easy: change the hue and nothing else.
 Kiln's hue runs 0 to 255 around the wheel.
 
 ```{python}

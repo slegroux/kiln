@@ -1,4 +1,4 @@
-"""Fbo: an offscreen image you draw into and then use as a texture, like oF's ofFbo."""
+"""Fbo: an offscreen image you draw into and then use as a texture."""
 
 import warnings
 import weakref
@@ -82,7 +82,7 @@ class _FboTexture(Texture):
         self._fbo.allocate(width, height, format)
 
     def upload(self, pixels: np.ndarray) -> None:
-        """Writes pixels into the Fbo, top row first. Equivalent to ofTexture::loadData.
+        """Writes pixels into the Fbo, top row first.
 
         Straight-alpha pixels, as for any texture: an ``RGBA8`` Fbo stores
         them premultiplied, so ``read`` gives them back (within
@@ -149,7 +149,7 @@ def _label(call: str) -> str:
 
 
 class Fbo:
-    """An offscreen image to draw into, then draw or sample. Equivalent to ofFbo.
+    """An offscreen image to draw into, then draw or sample.
 
     Draw into it in a ``with fbo:`` block, then show it with ``draw`` or use ``texture`` anywhere a
     Texture goes. Drawing into an Fbo and drawing it to the screen in the
@@ -238,7 +238,7 @@ class Fbo:
         height: int,
         format: TextureFormat | TextureFormatValue = TextureFormat.RGBA8,
     ) -> None:
-        """Creates (or recreates) the Fbo's image, transparent black. Equivalent to ofFbo::allocate.
+        """Creates (or recreates) the Fbo's image, transparent black.
 
         Args:
             width: Width in pixels, at least 1.
@@ -292,7 +292,7 @@ class Fbo:
 
     @property
     def allocated(self) -> bool:
-        """Returns whether the Fbo can be drawn into. Equivalent to ofFbo::isAllocated.
+        """Returns whether the Fbo can be drawn into.
 
         Returns:
             True once allocated, until released or its window closes.
@@ -329,10 +329,9 @@ class Fbo:
     def __enter__(self) -> "Fbo":
         """Draws into the Fbo until the ``with`` block ends.
 
-        Equivalent to ofFbo::begin and ofFbo::end. Inside ``with fbo:``,
-        every draw goes to the Fbo, with its own coordinates: the origin at its
-        top-left corner, y down, one unit per Fbo pixel. The transform starts
-        from identity, as ``ofFbo::begin`` sets up the screen, and the end of
+        Inside ``with fbo:``, every draw goes to the Fbo, with its own coordinates: the
+        origin at its top-left corner, y down, one unit per Fbo pixel. The transform
+        starts from identity, and the end of
         the block brings back the target, transform and style from before,
         even if the block raises (along with any Fbo entered inside, letting
         the exception through). Blocks nest: a ``with`` of another Fbo inside
@@ -372,11 +371,8 @@ class Fbo:
     ) -> None:
         """Clears the Fbo's pixels, in order with the draws around it.
 
-        Equivalent to ofFbo::clearColorBuffer (oF's ``ofFbo::clear`` frees
-        the storage; that is ``release`` here). Takes the arguments of
-        ``kiln.clear``, so ``fbo.clear()`` clears to transparent black and
-        ``fbo.clear(255, 0, 0)`` to opaque red. Works inside ``with fbo:``
-        or outside it.
+        Takes the arguments of ``kiln.clear``, so ``fbo.clear()`` clears to transparent black
+        and ``fbo.clear(255, 0, 0)`` to opaque red. Works inside ``with fbo:`` or outside it.
 
         Args:
             r: Red (0-255), or the gray level when ``g`` and ``b`` are omitted,
@@ -392,7 +388,7 @@ class Fbo:
             _clear(r, g, b, a)
 
     def draw(self, x: float, y: float, w: float | None = None, h: float | None = None) -> None:
-        """Draws the Fbo's pixels as a textured quad. Equivalent to ofFbo::draw.
+        """Draws the Fbo's pixels as a textured quad.
 
         It draws like ``Texture.draw``: tinted by the current colour, placed
         by ``RectMode`` and the anchor set on ``texture``, and
@@ -413,7 +409,7 @@ class Fbo:
 
     @property
     def texture(self) -> Texture:
-        """Returns the Fbo's pixels as a Texture. Equivalent to ofFbo::getTexture.
+        """Returns the Fbo's pixels as a Texture.
 
         The same object for as long as anything holds it, and it stays valid
         when the Fbo is allocated again. It draws, and can be bound, like any
@@ -430,7 +426,7 @@ class Fbo:
         return texture
 
     def read(self) -> np.ndarray:
-        """Returns the Fbo's pixels, top row first. Equivalent to ofFbo::readToPixels.
+        """Returns the Fbo's pixels, top row first.
 
         Draws into the Fbo made earlier in the frame are rendered first.
 
@@ -463,7 +459,7 @@ class Fbo:
         return pixels.copy()
 
     def release(self) -> None:
-        """Frees the Fbo's image. Equivalent to ofFbo::clear.
+        """Frees the Fbo's image.
 
         Draws made earlier in the frame that use it are kept. Like a
         Texture's, the image goes back to a pool, with its pipelines, for the

@@ -4,7 +4,7 @@
 // in local coordinates. Dividing d by its screen-space gradient turns it into
 // pixels on screen, whatever the transform. Fill covers d <= 0; a stroke of
 // width w points covers abs(d) <= w / 2 on screen, centred on the outline, so
-// it stays w points wide under any scale, rotation or shear, as in oF.
+// it stays w points wide under any scale, rotation or shear.
 // Anti-aliasing is the exact box-filter coverage of that region across one pixel.
 // Output is premultiplied, so coverage weights every blend mode.
 // The colour goes through shade() (the material hook, "kiln_material") before
@@ -77,7 +77,7 @@ float sd_ellipse(vec2 p, vec2 ab, out vec2 g) {
 }
 
 // iq's box with half extents b. With miter, the outside distance is the
-// Chebyshev one, so a stroke has sharp outer corners as with oF's rectangles.
+// Chebyshev one, so a stroke has sharp outer corners.
 float sd_box(vec2 p, vec2 b, bool miter, out vec2 g) {
     vec2 q = abs(p) - b;
     vec2 axis = q.x > q.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
@@ -205,7 +205,7 @@ void main() {
         coverage = clamp(0.5 - d / fw, 0.0, 1.0);
     }
     if (kiln_blend_disabled != 0) {
-        // Without blending, write the colour as is (glDisable(GL_BLEND) in oF)
+        // Without blending, write the colour as is (glDisable(GL_BLEND))
         // wherever the shape covers at least half the pixel. A stroke thinner than
         // a pixel can't cover half, so it needs only half its own width; the
         // epsilon (above the rasteriser's interpolation noise) keeps a thin line

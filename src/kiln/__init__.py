@@ -1,7 +1,7 @@
 """Kiln: shape ideas in code, fire them into art. Creative coding for Python.
 
-The API follows openFrameworks, renamed to Python style, and the module is the
-namespace: ``ofDrawCircle`` is ``kiln.circle`` and ``ofBaseApp`` is ``kiln.App``.
+The module is the namespace: ``kiln.circle``, ``kiln.App``, ``kiln.mouse``. The naming
+rules are on the docs' Naming page.
 """
 
 # The package version, read by hatch for the distribution's metadata.

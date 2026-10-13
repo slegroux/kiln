@@ -1036,7 +1036,7 @@ class Showcase(kiln.App):
                     dx, dy = follow
                 kiln.fill(*col)
                 kiln.circle(x0 + 49 + dx, y0 + 44 + dy, 20)
-            kiln.blend(Blend.REPLACE)  # back to REPLACE, oF's DISABLED
+            kiln.blend(Blend.REPLACE)  # back to REPLACE
             kiln.blend(Blend.ALPHA)
             text(mode.name, x0 + 4, y0 + 102)
 

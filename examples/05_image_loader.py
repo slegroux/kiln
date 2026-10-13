@@ -56,7 +56,7 @@ class ImageLoaderExample(kiln.App):
         rows, cols = brightness.shape
         gx, gy = np.meshgrid(np.arange(cols), np.arange(rows))
         self.centres = (np.column_stack([gx.ravel(), gy.ravel()]) + 0.5) * CELL
-        # Dark parts get big dots, light parts small ones, as in the oF loop.
+        # Dark parts get big dots, light parts small ones, as in the original loop.
         radii = (1 - brightness.ravel()) ** 1.2 * (CELL * 0.75)
         # Light parts get no dot at all, nor does the backdrop: it is pure grey, the glazed
         # porcelain is not. Unless nearly all the picture is grey: then nothing is masked.
@@ -69,7 +69,7 @@ class ImageLoaderExample(kiln.App):
         self.radii = radii[keep]
         self.cell_colours = cells.reshape(-1, 3)[keep] * 0.8  # a little deeper, like ink
 
-        # A quarter-size grayscale copy, tinted at draw time like oF's tdfSmall.
+        # A quarter-size grayscale copy, tinted at draw time like the original's small copy.
         gray = rgb[: rgb.shape[0] // 4 * 4, : rgb.shape[1] // 4 * 4] @ LUMA
         gray = gray.reshape(gray.shape[0] // 4, 4, gray.shape[1] // 4, 4).mean(axis=(1, 3))
         self.small = kiln.Image.from_pixels(gray.round().astype(np.uint8)[..., None])

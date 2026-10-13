@@ -98,7 +98,7 @@ def test_thin_ring_has_no_gaps(width):
 
 @pytest.mark.parametrize("matrix", [(10, 0, 0, 10, 0, 0), (0, -10, 10, 0, 128, 0)])
 def test_stroke_width_ignores_scale(matrix):
-    """A 2-point outline stays 2 points wide under a 10x scale (and a rotation), as in oF."""
+    """A 2-point outline stays 2 points wide under a 10x scale (and a rotation)."""
 
     def draw():
         _state.renderer.matrix = tuple(float(v) for v in matrix)

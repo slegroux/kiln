@@ -23,7 +23,7 @@ fade. This page tours the modes, then makes trails and a glow.
 
 ## Alpha: the default
 
-Kiln starts with alpha blending on, as openFrameworks does: a shape with
+Kiln starts with alpha blending on: a shape with
 alpha 128 lets half of what is below show through.
 
 ```{python}

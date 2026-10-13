@@ -34,7 +34,7 @@ holds one `center` and one `heading` per fish, and the vertex shader reads them 
 numbers the copies, 0 to 4,095; we use it for the colour and the size.
 
 Under the raw shader, `vbo.draw()` draws as many copies as the per-instance attributes
-have rows (or `vbo.draw(instances=n)`, oF's `drawInstanced`). Placed on a sunflower's
+have rows (or `vbo.draw(instances=n)`). Placed on a sunflower's
 spiral, 4,096 fish:
 
 ```{python}

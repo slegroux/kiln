@@ -18,7 +18,7 @@ from kiln.events import MouseButton
 
 @dataclass(frozen=True)
 class MouseMove:
-    """Scripted mouse move for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted mouse move for ``render_frames(events=...)``.
 
     Args:
         x: Mouse x in window points.
@@ -34,7 +34,7 @@ class MouseMove:
 
 @dataclass(frozen=True)
 class MousePress:
-    """Scripted mouse press for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted mouse press for ``render_frames(events=...)``.
 
     Args:
         button: A MouseButton.
@@ -52,7 +52,7 @@ class MousePress:
 
 @dataclass(frozen=True)
 class MouseRelease:
-    """Scripted mouse release for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted mouse release for ``render_frames(events=...)``.
 
     Args:
         button: A MouseButton.
@@ -70,7 +70,7 @@ class MouseRelease:
 
 @dataclass(frozen=True)
 class MouseScroll:
-    """Scripted scroll for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted scroll for ``render_frames(events=...)``.
 
     Args:
         scroll_x: Horizontal scroll amount.
@@ -86,7 +86,7 @@ class MouseScroll:
 
 @dataclass(frozen=True)
 class MouseEnter:
-    """Scripted cursor entering the window. Kiln-specific, no oF equivalent."""
+    """Scripted cursor entering the window."""
 
     def _steps(self) -> list[tuple[str, tuple]]:
         return [("mouse_enter", ())]
@@ -94,7 +94,7 @@ class MouseEnter:
 
 @dataclass(frozen=True)
 class MouseExit:
-    """Scripted cursor leaving the window. Kiln-specific, no oF equivalent."""
+    """Scripted cursor leaving the window."""
 
     def _steps(self) -> list[tuple[str, tuple]]:
         return [("mouse_exit", ())]
@@ -102,7 +102,7 @@ class MouseExit:
 
 @dataclass(frozen=True)
 class KeyPress:
-    """Scripted key press for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted key press for ``render_frames(events=...)``.
 
     Args:
         key: A Key member or a character code such as ``ord("a")``.
@@ -116,7 +116,7 @@ class KeyPress:
 
 @dataclass(frozen=True)
 class KeyRelease:
-    """Scripted key release for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted key release for ``render_frames(events=...)``.
 
     Args:
         key: A Key member or a character code such as ``ord("a")``.
@@ -130,7 +130,7 @@ class KeyRelease:
 
 @dataclass(frozen=True)
 class Drop:
-    """Scripted file drop for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted file drop for ``render_frames(events=...)``.
 
     Args:
         files: Paths of the dropped files.
@@ -182,7 +182,7 @@ def drain_calls() -> None:
 def pinned_clock(fps: float) -> Iterator[None]:
     """Runs Kiln's clock off the frame number: frame n starts at ``n / fps`` seconds.
 
-    Kiln-specific, no oF equivalent. For deterministic tests and renders: a run's
+    For deterministic tests and renders: a run's
     timing depends only on how many frames have passed, never on the machine's
     speed or load, so the same sketch gives the same pixels and the same state
     every time::
@@ -268,7 +268,6 @@ def render_frames(
 ) -> np.ndarray:
     """Runs ``app`` for ``frames`` frames in a hidden window and returns the last frame.
 
-    Kiln-specific, no oF equivalent (closest: ofSaveScreen into an ofPixels).
     The app's full lifecycle runs: setup, then update and draw per frame, then
     exit. Input can be scripted with ``events``, so tests and docs can drive
     mouse and keyboard handlers. To keep every frame, for an animation, pass ``on_frame``:

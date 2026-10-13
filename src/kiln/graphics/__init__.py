@@ -1,4 +1,4 @@
-"""Immediate-mode 2D drawing functions, named after openFrameworks' ofGraphics.
+"""Immediate-mode 2D drawing functions.
 
 None of these call GL: they update the current renderer's state or append to
 its batches, which are flushed once per frame.
@@ -72,9 +72,9 @@ def _unit(c) -> tuple[float, float, float, float]:
 def background(
     r: float | Iterable[float], g: float | None = None, b: float | None = None, a: float = 255
 ) -> None:
-    """Sets the background colour and clears the screen to it. Equivalent to ofBackground.
+    """Sets the background colour and clears the screen to it.
 
-    Like oF, it erases everything drawn so far this frame, and the colour is
+    It erases everything drawn so far this frame, and the colour is
     reused for the automatic clear at the start of every frame. Channel values
     are not clamped; the 8-bit target clamps them to 0-255. Inside an Fbo
     (``with fbo:``) it clears the Fbo instead, in order
@@ -113,12 +113,10 @@ def fill(color: None, /) -> None: ...
 def fill(r, g=None, b=None, a=None, /) -> None:
     """Sets the fill colour of subsequent shapes and text, or None for no fill.
 
-    Equivalent to ofSetColor plus ofFill (p5's ``fill``). Shapes (``circle``,
-    ``rect``, ``triangle``, ``with shape()`` and the rest) are filled in it and then
-    outlined in the ``stroke`` colour; text is drawn in it; lines take it when the
-    stroke is None. ``fill(None)`` stops filling (ofNoFill): with no stroke either,
-    shapes and text draw nothing. Images, textures, Fbos, meshes, Vbos and fields
-    take ``tint`` instead.
+    Shapes (``circle``, ``rect``, ``triangle``, ``with shape()`` and the rest) are filled in it
+    and then outlined in the ``stroke`` colour; text is drawn in it; lines take it when the
+    stroke is None. ``fill(None)`` stops filling: with no stroke either, shapes and text draw
+    nothing. Images, textures, Fbos, meshes, Vbos and fields take ``tint`` instead.
 
     The colour forms (every colour argument in Kiln takes them): ``fill(gray)``,
     ``fill(gray, alpha)``, ``fill(r, g, b[, a])``, and ``fill(color[, alpha])``
@@ -168,16 +166,15 @@ def stroke(*, width: float) -> None: ...
 def stroke(r=_KEEP, g=None, b=None, a=None, /, *, width=None) -> None:
     """Sets the outline colour and width of subsequent shapes and lines, or None for none.
 
-    Equivalent to p5's ``stroke`` and ``strokeWeight`` (ofSetColor plus ofNoFill and
-    ofSetLineWidth). Shapes are filled in ``fill`` and then outlined in this colour,
+    Shapes are filled in ``fill`` and then outlined in this colour,
     ``width`` points wide (1 by default), centred on the shape's edge, so a
     translucent stroke shows the fill through its inner half, as in SVG. Lines take
     this colour, or the fill colour when it is None. Text is never outlined.
     ``stroke(None)`` is the default: no outline. ``stroke(width=3)`` alone changes
     only the width, keeping the colour. The colour forms are ``fill``'s.
 
-    The width is in points on screen whatever the current transform (as oF's
-    ofSetLineWidth); a negative width counts as 0, which draws no outline.
+    The width is in points on screen whatever the current transform; a negative
+    width counts as 0, which draws no outline.
 
     Under a material, ``shade()`` runs once for the fill and once for the stroke,
     with ``m.color`` set to each colour in turn, so a stroked shape costs two
@@ -224,8 +221,7 @@ def tint(color: ColorLike, alpha: float | None = None, /) -> None: ...
 def tint(r, g=None, b=None, a=None, /) -> None:
     """Sets the colour that multiplies images, textures, Fbos, meshes, Vbos and fields.
 
-    Equivalent to p5's ``tint`` (in oF, ofSetColor before ofImage::draw). Every
-    ``.draw()`` of an ``Image``, ``Texture``, ``Fbo``, ``Mesh`` (its vertex colours
+    Every ``.draw()`` of an ``Image``, ``Texture``, ``Fbo``, ``Mesh`` (its vertex colours
     too), ``Vbo`` and agents ``Field`` is multiplied by it: white, the default,
     leaves them as they are, and an alpha below 255 fades them. Shapes and text
     take ``fill`` and ``stroke`` instead. The colour forms are ``fill``'s.
@@ -280,9 +276,9 @@ def clear(
     b: float | None = None,
     a: float | None = None,
 ) -> None:
-    """Clears the screen to a colour, alpha included. Equivalent to ofClear.
+    """Clears the screen to a colour, alpha included.
 
-    Unlike ``background``, the background colour is unchanged. Like oF,
+    Unlike ``background``, the background colour is unchanged.
     ``clear(gray)`` clears to a *transparent* gray (alpha 0) unless an alpha
     is given (``clear(gray, alpha)`` or ``clear(gray, a=alpha)``), while
     ``clear(r, g, b)`` and ``clear(color)`` use alpha 255 unless given.
@@ -307,7 +303,7 @@ def clear(
 
 
 def clear_alpha() -> None:
-    """Makes the whole screen opaque, keeping its colours. Equivalent to ofClearAlpha.
+    """Makes the whole screen opaque, keeping its colours.
 
     Useful after drawing with ``Blend.REPLACE`` or ``clear(gray)``, which
     leave alpha below 255. Inside an Fbo it makes the Fbo opaque.
@@ -316,8 +312,7 @@ def clear_alpha() -> None:
 
 
 def blend(mode: Blend | BlendValue | None) -> None:
-    """Sets how subsequent shapes blend with what is drawn. Equivalent to ofEnableBlendMode,
-    ofDisableBlendMode, ofEnableAlphaBlending and ofDisableAlphaBlending.
+    """Sets how subsequent shapes blend with what is drawn.
 
     ``kiln.blend(Blend.ADD)`` and ``kiln.blend("add")`` are the same.
     ``Blend.ALPHA`` is the default; ``None`` turns blending off, which is
@@ -334,7 +329,7 @@ def blend(mode: Blend | BlendValue | None) -> None:
 
 
 def circle(x: float, y: float, radius: float) -> None:
-    """Draws a circle centred on (x, y). Equivalent to ofDrawCircle.
+    """Draws a circle centred on (x, y).
 
     Filled in the ``fill`` colour, then outlined in the ``stroke`` colour, each
     when it is not None; outlines are ``stroke(width=)`` points wide and centred
@@ -374,10 +369,10 @@ def circle(x: float, y: float, radius: float) -> None:
 
 
 def ellipse(x: float, y: float, rx: float, ry: float) -> None:
-    """Draws an ellipse centred on (x, y). Equivalent to ofDrawEllipse.
+    """Draws an ellipse centred on (x, y).
 
     ``rx`` and ``ry`` are the radii, as ``circle`` takes a radius: ``ellipse(x, y,
-    r, r)`` is ``circle(x, y, r)``. (oF and p5 take the full width and height,
+    r, r)`` is ``circle(x, y, r)``. (Some frameworks take the full width and height,
     twice these.) The ellipse is always centred on (x, y), whatever the rect
     mode. The outline stays an even ``stroke(width=)`` points wide all the way
     round.
@@ -424,13 +419,13 @@ def rect(
     *,
     radius: float | tuple[float, float, float, float] | None = None,
 ) -> None:
-    """Draws a rectangle, with sharp or rounded corners. Equivalent to ofDrawRectangle.
+    """Draws a rectangle, with sharp or rounded corners.
 
     (x, y) is the top-left corner, or the centre after
     ``rect_mode(RectMode.CENTER)``. Outlines have sharp (mitred) corners.
     A negative ``w`` or ``h`` extends the rectangle the other way.
 
-    ``radius`` rounds the corners (ofDrawRectRounded): one radius for all four,
+    ``radius`` rounds the corners: one radius for all four,
     or ``(top_left, top_right, bottom_right, bottom_left)``. Radii are clamped
     to half the shorter side, and a negative radius counts as 0 (a sharp
     corner).
@@ -479,10 +474,10 @@ def rect(
 
 
 def line(x1: float, y1: float, x2: float, y2: float) -> None:
-    """Draws a line segment from (x1, y1) to (x2, y2). Equivalent to ofDrawLine.
+    """Draws a line segment from (x1, y1) to (x2, y2).
 
     Lines are ``stroke(width=)`` points wide (1 by default) and have flat (butt)
-    ends like oF's GL lines. They are drawn in the stroke colour, or in the fill
+    ends. They are drawn in the stroke colour, or in the fill
     colour when the stroke is None (a line has no inside, and Kiln's default has no
     stroke); with neither, nothing is drawn.
 
@@ -518,7 +513,7 @@ def line(x1: float, y1: float, x2: float, y2: float) -> None:
 
 
 def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -> None:
-    """Draws a triangle through three points. Equivalent to ofDrawTriangle.
+    """Draws a triangle through three points.
 
     Either winding works. Outline corners are rounded (the stroke is the
     exact distance band around the edges).
@@ -560,7 +555,7 @@ def triangle(x1: float, y1: float, x2: float, y2: float, x3: float, y3: float) -
 
 
 def rect_mode(mode: RectMode | RectModeValue) -> None:
-    """Sets how rectangle coordinates are read. Equivalent to ofSetRectMode.
+    """Sets how rectangle coordinates are read.
 
     Affects ``rect``, rounded or not; ellipses and circles are always centred.
 
@@ -575,10 +570,10 @@ def rect_mode(mode: RectMode | RectModeValue) -> None:
 
 
 def curve_resolution(n: int) -> None:
-    """Sets how many points make up each curve. Equivalent to ofSetCurveResolution.
+    """Sets how many points make up each curve.
 
     Used by ``curve_vertex`` (points per stretch), ``bezier_vertex``,
-    ``curve`` and ``bezier``. The default is 20, as in oF. Rounded
+    ``curve`` and ``bezier``. The default is 20. Rounded
     rectangles are signed distance fields and are smooth whatever the value.
 
     Args:
@@ -616,7 +611,7 @@ class _Transform:
 
 
 def transform() -> _Transform:
-    """Saves the transform for a ``with`` block. Equivalent to ofPushMatrix and ofPopMatrix.
+    """Saves the transform for a ``with`` block.
 
     Think of it as "save the coordinate system": inside the block, move, turn
     or scale freely; when the block ends, even through an exception or a
@@ -638,21 +633,21 @@ def transform() -> _Transform:
 
 
 def translate(x: float, y: float, z: float = 0.0) -> None:
-    """Moves the origin of the coordinate system. Equivalent to ofTranslate.
+    """Moves the origin of the coordinate system.
 
     Args:
         x: Offset along x, in the current (possibly rotated or scaled) axes.
         y: Offset along y.
-        z: Accepted for oF parity and ignored: Kiln is 2D.
+        z: Accepted and ignored: Kiln is 2D.
     """
     r = _state.renderer
     r.matrix = _m.then_translate(r.matrix, x, y)
 
 
 def rotate(radians: float) -> None:
-    """Rotates the coordinate system around the origin, in radians. Equivalent to ofRotateRad.
+    """Rotates the coordinate system around the origin, in radians.
 
-    As in oF, a positive angle turns clockwise on screen, because y points down:
+    A positive angle turns clockwise on screen, because y points down:
     after ``rotate(math.radians(90))`` a circle drawn at (50, 0) lands at (0, 50),
     below the origin. To rotate around a point, ``translate`` there first.
 
@@ -664,11 +659,11 @@ def rotate(radians: float) -> None:
 
 
 def scale(x: float, y: float | None = None) -> None:
-    """Scales the coordinate system around the origin. Equivalent to ofScale.
+    """Scales the coordinate system around the origin.
 
     Outline and line widths do not scale: ``stroke(width=)`` is in points on
     screen whatever the transform, including a non-uniform scale or a shear,
-    so every edge of a stretched shape keeps the same thickness (as in oF).
+    so every edge of a stretched shape keeps the same thickness.
 
     Args:
         x: Scale along x (and along y when ``y`` is omitted).
@@ -681,8 +676,7 @@ def scale(x: float, y: float | None = None) -> None:
 def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> None:
     """Resets the transform to identity, or replaces it with ``m``.
 
-    Equivalent to ofLoadIdentityMatrix and ofLoadMatrix. Inside
-    ``with transform():`` the end of the block still restores the transform
+    Inside ``with transform():`` the end of the block still restores the transform
     from before it.
 
     Args:
@@ -696,7 +690,7 @@ def reset_matrix(m: np.ndarray | Sequence[Sequence[float]] | None = None) -> Non
 
 
 def current_matrix() -> np.ndarray:
-    """Returns the current transform. Equivalent to ofGetCurrentMatrix(OF_MATRIX_MODELVIEW).
+    """Returns the current transform.
 
     Returns:
         A new 3x3 float64 numpy array in the column-vector convention,
@@ -708,7 +702,7 @@ def current_matrix() -> np.ndarray:
 
 
 def apply_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
-    """Applies a matrix inside the current coordinate system. Equivalent to ofMultMatrix.
+    """Applies a matrix inside the current coordinate system.
 
     The current transform becomes ``current @ m``, like ``translate`` and friends.
 
@@ -724,7 +718,7 @@ def apply_matrix(m: np.ndarray | Sequence[Sequence[float]]) -> None:
 
 
 def current_style() -> Style:
-    """Returns a copy of the current drawing style. Equivalent to ofGetStyle.
+    """Returns a copy of the current drawing style.
 
     Returns:
         A ``Style``; editing it does not change the current style until you
@@ -805,8 +799,7 @@ def _set_style_field(st: Style, name: str, value) -> None:
 
 
 def style(s: Style | None = None, /, **settings) -> _StyleScope:
-    """Sets the drawing style, for good or for a ``with`` block. Equivalent to ofSetStyle,
-    ofPushStyle and ofPopStyle.
+    """Sets the drawing style, for good or for a ``with`` block.
 
     Called on its own, it applies ``s`` (a ``Style``, typically from
     ``current_style``), then the keyword settings, and they stay applied.
@@ -865,7 +858,7 @@ def style(s: Style | None = None, /, **settings) -> _StyleScope:
 # --- bitmap text (item 10) ---------------------------------------------------
 
 _FONT_SIZE = 8.0
-_LINE_HEIGHT = _FONT_SIZE * 1.7  # oF's leading
+_LINE_HEIGHT = _FONT_SIZE * 1.7  # the leading
 _TAB_COLUMNS = 8
 _QUESTION_MARK = ord("?")
 
@@ -891,25 +884,20 @@ def text(
     scale: float = 1.0,
     background: ColorLike | None = None,
 ) -> None:
-    """Draws text in the fill colour. Equivalent to ofDrawBitmapString and
-    ofTrueTypeFont::drawString (p5's ``text``).
+    """Draws text in the fill colour.
 
     Text follows the current matrix and takes the ``fill`` colour; it is never
     outlined, and with ``fill(None)`` it is not drawn (a ``background`` box still
     is). ``"\\n"`` starts a new line at the original x. Anything that is not a
     ``str`` is converted with ``str()``.
 
-    With ``font=None``, the built-in 8x8 pixel font: as in oF's default
-    ``OF_BITMAPMODE_SIMPLE``, y is the baseline of the first line, and each glyph's
-    8x8 cell is the 8 rows just above it (y - 8 to y - 1), so capitals end at
-    y - 2 and nothing, not even a descender, goes below y. The font is font8x8,
-    not oF's 8x13 bitmap font, so text ported from oF sits about 3 points higher;
-    the advance, line height, tabs and the highlight box are oF's. (x, y) is
-    truncated to whole points and the glyphs are sampled without smoothing, so
-    they are crisp at ``scale`` 1, 2, 3... on an untransformed matrix. A glyph is
-    8 points wide and lines are 13.6 points apart (both times ``scale``).
-    ``"\\t"`` moves to the next multiple of 8 columns; other control characters
-    are skipped, and characters above 127 draw as ``?``.
+    With ``font=None``, the built-in 8x8 pixel font: y is the baseline of the first line, and
+    each glyph's 8x8 cell is the 8 rows just above it (y - 8 to y - 1), so capitals end at y - 2
+    and nothing, not even a descender, goes below y. The font is font8x8. (x, y) is truncated to
+    whole points and the glyphs are sampled without smoothing, so they are crisp at ``scale`` 1,
+    2, 3... on an untransformed matrix. A glyph is 8 points wide and lines are 13.6 points apart
+    (both times ``scale``). ``"\\t"`` moves to the next multiple of 8 columns; other control
+    characters are skipped, and characters above 127 draw as ``?``.
 
     With a ``kiln.Font``, its glyphs: (x, y) is the pen on the baseline of the first
     line; ``"\\t"`` advances by four spaces; on an untransformed matrix every glyph
@@ -924,7 +912,7 @@ def text(
         y: Baseline of the first line.
         font: A ``kiln.Font``, or None for the built-in 8x8 bitmap font.
         scale: Size multiplier (2 and 3 give the bitmap font crisp big pixels).
-        background: A colour to draw a box behind the text in (ofDrawBitmapStringHighlight):
+        background: A colour to draw a box behind the text in:
             the text's bounds plus 4 points of padding (times ``scale``).
 
     Raises:

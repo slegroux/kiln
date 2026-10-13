@@ -333,7 +333,7 @@ The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 ## Licence
 
 Kiln is licensed under the [Apache License 2.0](LICENSE); see [NOTICE](NOTICE) for
-third-party material: the examples ported from openFrameworks stay MIT, the bundled Inter
+third-party material: the ported examples stay MIT (see [examples/NOTICE](examples/NOTICE)), the bundled Inter
 font is under the SIL Open Font License 1.1, the bitmap font is public domain, and the
 sample image is dedicated to the public domain (CC0).
 

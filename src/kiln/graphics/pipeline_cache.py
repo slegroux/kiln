@@ -65,7 +65,7 @@ def _uses(key: tuple, k: int) -> bool:
 
 
 class PipelineCache:
-    """Gets or builds the zengl pipelines of the renderer. Kiln-specific, no oF equivalent.
+    """Gets or builds the zengl pipelines of the renderer.
 
     Each kind registers a builder, ``build(blend, target, texture, shader,
     template) -> Pipeline``. Called with ``template=None`` (and blend, target

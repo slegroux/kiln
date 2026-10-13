@@ -21,7 +21,7 @@ header("images")
 
 Shapes take you a long way, but sometimes you want a photo, a hand-drawn texture or a
 sprite. `kiln.Image` loads a picture from a file and draws it anywhere, at any size, in any
-colour. It works like oF's `ofImage`.
+colour.
 
 ## A picture to load
 
@@ -76,7 +76,7 @@ image pixel per screen pixel, and every brushstroke stays crisp.
 
 `draw(x, y)` without a size draws one image pixel per **point**. On a regular screen that's
 pixel for pixel. On a Retina screen each image pixel is stretched over 2 × 2 screen pixels
-and smoothed (linear filtering, as in oF), so it looks a little soft. Draw at half size, as
+and smoothed (linear filtering), so it looks a little soft. Draw at half size, as
 here, when you want it sharp. Crisp, blocky magnification (nearest filtering) is in
 [Pixels and screen](pixels.qmd).
 
@@ -112,8 +112,8 @@ A few things worth knowing about loading:
 
 ## Tint and transparency
 
-The current colour tints the image, as `ofSetColor` does in oF: each pixel is multiplied by
-it. White (the default) leaves the image as it is, a colour tints it, and the alpha makes
+`kiln.tint(...)` tints the image: each pixel is multiplied by
+the tint colour. White (the default) leaves the image as it is, a colour tints it, and the alpha makes
 it see-through. The dot's own transparency blends with what's underneath.
 
 ```{python}

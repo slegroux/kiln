@@ -122,7 +122,7 @@ def test_hex_color_reaches_the_screen():
     assert tuple(pixels[32, 32]) == (0x40, 0xA0, 0xE0, 255)
 
 
-# Values from oF's ofColor.cpp (8-bit ofColor: CSS fraction * 255, truncated).
+# Reference values: CSS fraction * 255, truncated.
 _OF_NAMED = {
     "WHITE": (255, 255, 255), "BLACK": (0, 0, 0), "GRAY": (127, 127, 127),
     "SILVER": (191, 191, 191), "RED": (255, 0, 0), "GREEN": (0, 255, 0),

@@ -71,7 +71,7 @@ def test_multiline_spacing():
 
     pixels = render(draw)
     bits = glyph_bits("A")
-    # oF's line height is 8 * 1.7 = 13.6; each line's top is truncated to whole points.
+    # The line height is 8 * 1.7 = 13.6; each line's top is truncated to whole points.
     for line, top in ((0, 12), (1, 25), (3, 52)):
         assert (lit(pixels, 8, top, 16, top + 8) == bits).all(), line
     assert not lit(pixels, 0, 38, 128, 50).any()  # the empty third line
@@ -99,7 +99,7 @@ def test_highlight_box_covers_text_bounds():
             kiln.text("Hello\nworld!", 20, 40, background=bg)
 
     pixels = render(draw)
-    # oF: box = [x - 4, y - 14] .. + (width + 8, height + 8), height = int(2 * 13.6 - 1)
+    # box = [x - 4, y - 14] .. + (width + 8, height + 8), height = int(2 * 13.6 - 1)
     x0, y0, w, h = 16, 26, 6 * 8 + 8, int(2 * 13.6 - 1) + 8
     box = pixels[y0 : y0 + h, x0 : x0 + w, :3].astype(int)
     on_bg = (np.abs(box - bg).sum(axis=2) == 0) | (box.min(axis=2) >= 250)

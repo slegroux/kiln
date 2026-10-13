@@ -1,4 +1,4 @@
-"""Shader: your own GLSL colour for anything Kiln draws, like oF's ofShader.
+"""Shader: your own GLSL colour for anything Kiln draws.
 
 Kiln's shaders are **materials**: instead of a whole fragment shader, you
 write one function,
@@ -12,7 +12,7 @@ renderer.py), and applies the anti-aliased edge after it, so every shape
 keeps its smooth outline under your material.
 
 A Shader can instead hold a **raw program** (``Shader.load(vertex,
-fragment)``, oF's ``ofShader::load``): your whole vertex and fragment shader,
+fragment)``): your whole vertex and fragment shader,
 for drawing Vbos and Meshes. Kiln binds the Vbo's data to named attributes
 and sets a few named uniforms (the tables are in the Shader docstring); see
 "Raw programs" in renderer.py.
@@ -114,7 +114,7 @@ _USER_SOURCE = 1
 
 
 class ShaderError(RuntimeError):
-    """A shader that doesn't compile. Kiln-specific (oF logs shader errors and returns false).
+    """A shader that doesn't compile.
 
     The message lists each error with the line number in **your** material,
     or in the vertex or fragment shader of a raw program, which it names
@@ -682,12 +682,11 @@ class _RawProgram:
     ``_Program``.
 
     Attributes:
-        vertex: The vertex _RawStage.
-        fragment: The fragment _RawStage.
-        name: How messages name the program.
-        uniforms: The user's non-sampler uniforms (both stages), name -> (type, length).
-        builtins: The oF uniforms (RAW_UNIFORMS) it declares, which Kiln sets and the user may not.
-        filled: The RAW_UNIFORMS it declares as Kiln's types, which Kiln sets: builtins, plus
+        vertex: The vertex _RawStage. fragment: The fragment _RawStage. name: How messages name
+        the program. uniforms: The user's non-sampler uniforms (both stages), name -> (type,
+        length). builtins: The standard uniforms (RAW_UNIFORMS) it declares, which Kiln sets and
+        the user may not. filled: The RAW_UNIFORMS it declares as Kiln's types, which Kiln sets:
+        builtins, plus
             the Kiln-only ones (RAW_USER_UNIFORMS) until the user sets them; those
             declared with another type are the user's, in ``uniforms``.
         samplers: Its sampler2D uniforms (both stages), in order.
@@ -805,10 +804,10 @@ class _RawProgram:
 
 
 class ShaderState:
-    """One snapshot of a Shader's uniform values and textures. Kiln-specific, no oF equivalent.
+    """One snapshot of a Shader's uniform values and textures.
 
     Segments keep the state current when they were opened, so each draw
-    renders with the values set before it, as with oF's immediate mode.
+    renders with the values set before it.
     A Shader replaces its state (copy on write) when a uniform changes while
     the current one is in a pending segment.
 
@@ -861,7 +860,7 @@ class ShaderState:
 
 
 class Shader:
-    """Your own GLSL colour for whatever is drawn inside ``with shader:``. Equivalent to ofShader.
+    """Your own GLSL colour for whatever is drawn inside ``with shader:``.
 
     Kiln shaders are *materials*: one GLSL function that receives each
     pixel's ``Material`` and returns its colour,
@@ -886,7 +885,7 @@ class Shader:
     your own uniforms and helper functions above ``shade``; set them with
     ``shader["name"] = value``. A thousand shapes drawn
     with one shader are still one draw call. Changing a uniform between two
-    draws gives each draw its own value, as in oF.
+    draws gives each draw its own value.
 
     Example:
 
@@ -905,7 +904,7 @@ class Shader:
                     kiln.circle(200, 150, 80)
 
     **Raw programs.** ``Shader(vertex=..., fragment=...)`` (or ``load``) is
-    the other mode, like ``ofShader::load``: a whole vertex and fragment
+    the other mode: a whole vertex and fragment
     shader, each with its own ``main()``, for drawing ``Vbo``s and ``Mesh``es
     your own way (GPGPU particles, displacement, instancing). A Shader is one
     or the other; shapes, text and images drawn under a raw program raise
@@ -949,15 +948,15 @@ class Shader:
         | float time                       | seconds since the app started               |
         | vec2 mouse                       | the mouse, in window points                 |
 
-    The first five (oF's) are Kiln's alone: ``shader[name] = value`` for one
+    The first five are Kiln's alone: ``shader[name] = value`` for one
     raises. The last four (``resolution``, ``pixelRatio``, ``time`` and
     ``mouse``) are Kiln additions: once you set one (``shader["time"] =
     t``), Kiln stops filling it for that shader and your value wins, and
     declaring one with another type (Shadertoy's ``uniform vec3
     resolution``) makes it entirely yours, never filled.
 
-    The fragment shader writes one ``out vec4``, a straight-alpha colour as
-    in oF; Kiln premultiplies it after your ``main()`` so every blend mode
+    The fragment shader writes one ``out vec4``, a straight-alpha colour;
+    Kiln premultiplies it after your ``main()`` so every blend mode
     works as for Kiln's own drawing, except under ``Blend.REPLACE``,
     which writes your value unchanged (data passes). Textures bound with
     ``shader["name"] = texture`` read as in a material (uv 0-1 and ``texelFetch``
@@ -1027,8 +1026,7 @@ class Shader:
     def load_material(self, material: "str | PathLike") -> None:
         """Loads a material: GLSL code defining ``vec4 shade(Material m)``. Kiln-specific.
 
-        The closest oF call is ofShader::setupShaderFromSource with a fragment
-        shader; a material is one function, which Kiln compiles into its own
+        A material is one function, which Kiln compiles into its own
         shaders so every kind of drawing keeps its anti-aliasing. Uniforms
         (``uniform float speed;``, ``uniform sampler2D photo;``) and helper
         functions go above ``shade``. Loading again replaces the material,
@@ -1057,12 +1055,12 @@ class Shader:
         self._load(_Program(material))
 
     def load(self, vertex: "str | PathLike", fragment: "str | PathLike") -> None:
-        """Loads a raw program: a whole vertex and fragment shader. Equivalent to ofShader::load.
+        """Loads a raw program: a whole vertex and fragment shader.
 
         See the class docstring for the attributes and uniforms Kiln
         provides. Each argument is GLSL source, or a file: a ``Path``, or a
-        one-line ``str`` without ``{``, ``;`` or a newline (as oF's
-        ``load("shader.vert", "shader.frag")``).
+        one-line ``str`` without ``{``, ``;`` or a newline
+        (``load("shader.vert", "shader.frag")``).
         It replaces whatever the shader had loaded, material or program, and
         resets its uniforms. With an App running it compiles right away;
         otherwise at the first ``with shader:``.
@@ -1144,7 +1142,7 @@ class Shader:
 
     @property
     def loaded(self) -> bool:
-        """Returns whether a material or raw program is loaded. Equivalent to ofShader::isLoaded.
+        """Returns whether a material or raw program is loaded.
 
         Returns:
             True after a successful ``load_material`` or ``load``, until ``release``.
@@ -1152,7 +1150,7 @@ class Shader:
         return self._program is not None
 
     def release(self) -> None:
-        """Frees the shader's GPU programs and pipelines. Equivalent to ofShader::unload.
+        """Frees the shader's GPU programs and pipelines.
 
         Draws made with it earlier in the frame are kept. The shader is
         unloaded and can load another material. Shaders are also released
@@ -1180,8 +1178,7 @@ class Shader:
     # --- Drawing with it ---------------------------------------------------------
 
     def __enter__(self) -> "Shader":
-        """Draws everything with this material until the ``with`` block ends. Equivalent to
-        ofShader::begin and ofShader::end.
+        """Draws everything with this material until the ``with`` block ends.
 
         The end of the block goes back to Kiln's built-in colouring, even if
         the drawing code raises.
@@ -1260,8 +1257,6 @@ class Shader:
     ) -> None:
         """``shader[name] = value``: sets a uniform the material declares.
 
-        Equivalent to ofShader::setUniform1f and the rest.
-
         The values must match the uniform's declared GLSL type: one number
         for ``float``/``int``/``bool``, 2-4 for vectors, 4/9/16 for
         ``mat2``/``mat3``/``mat4``, or that many times the length of an
@@ -1315,9 +1310,6 @@ class Shader:
 
     def _set_uniform_texture(self, name: str, texture: "Texture | Image") -> None:
         """``shader[name] = texture``: binds a texture to a sampler2D uniform.
-
-        Equivalent to ofShader::setUniformTexture, without oF's texture unit:
-        Kiln gives each sampler its own.
 
         ``texture(name, uv)`` in the material then samples it with uv 0-1
         across its pixels, top-left first (clamped at the edges), whatever

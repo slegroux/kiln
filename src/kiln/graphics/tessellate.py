@@ -24,15 +24,15 @@ can't be inset:
   vertex, a blob with spikes) fills its exact outline with a half fringe
   (0.5 to 0) outside it.
 
-A group whose area is under a quarter of a pixel draws nothing, as oF's
-tessellator draws nothing for a zero-area shape.
+A group whose area is under a quarter of a pixel draws nothing, as
+for a zero-area shape.
 
 Strokes are quad strips built in window points. Joins are mitred up to
 MITER_LIMIT and bevelled beyond it. On the inner side of a join the exact
 miter point is used while it lies within both segments; otherwise both
 segments end square there and overlap, which never leaves a gap. The overlap
 shows on a translucent stroke, and on any stroke under ADD, SCREEN, SUBTRACT
-or MULTIPLY, as oF's overlapping GL lines do.
+or MULTIPLY, as overlapping GL lines do.
 
 Fills follow the five winding rules of ``Winding`` exactly, including
 self-intersecting and self-touching paths:
@@ -51,7 +51,7 @@ self-intersecting and self-touching paths:
   crosses itself everywhere takes 60-100 ms to fill.
 
 The boundary loops are then triangulated with earcut, outer loops with their
-holes. Winding numbers are counted like oF's tessellator (libtess2 with an
+holes. Winding numbers are counted as libtess2 counts them (with an
 automatic normal): the orientation that gives the shape a positive total
 signed area counts as positive, so a single contour has winding +1 whichever
 way it is drawn.
@@ -65,7 +65,6 @@ import numpy as np
 
 # Joins whose miter is longer than MITER_LIMIT half-widths become bevels (the
 # SVG default ratio). The same limit caps the fill inset at sharp spikes.
-# oF's outlines are GL lines with no joins at all, so oF has no equivalent.
 MITER_LIMIT = 4.0
 _COS_LIMIT = 1.0 / MITER_LIMIT
 _S2_LIMIT = 4.0 * _COS_LIMIT * _COS_LIMIT
@@ -692,7 +691,7 @@ def _fill_groups(bounds: list[np.ndarray], fringe: float, color) -> np.ndarray |
         rings = [outer, *holes]
         area = sum(_area(r) for r in rings)  # holes count negative
         if area < fringe * fringe:
-            continue  # (nearly) zero area draws nothing, as with oF's tessellator
+            continue  # (nearly) zero area draws nothing
         perimeter = sum(_perimeter(r) for r in rings)
         ends = np.cumsum([len(r) for r in rings], dtype=np.uint32)
         exact = np.concatenate(rings) if holes else outer
@@ -784,7 +783,7 @@ def fill(contours: list[np.ndarray], mode: str, fringe: float, color) -> np.ndar
 def outline(paths: list[tuple[np.ndarray, bool]], mode: str) -> list[tuple[np.ndarray, bool]]:
     """The paths that a shape's stroke outlines under a winding rule other than ODD.
 
-    As oF's ofPath::getOutline does, the outline follows the boundary of the
+    The outline follows the boundary of the
     area ``fill`` would fill, so ``NONZERO`` outlines the union of overlapping
     contours and ``ABS_GEQ_TWO`` their intersection. (Under ODD every edge
     bounds the fill, so the contours are outlined as drawn and this is not
@@ -1044,7 +1043,7 @@ def stroke(paths: list[tuple[np.ndarray, bool]], width: float, fringe: float, co
     """Builds the outline of each path, ``width`` points wide, with mitred joins.
 
     Joins sharper than MITER_LIMIT become bevels. Open paths have butt ends at
-    their end points, like oF's GL lines.
+    their end points, like GL lines.
 
     Args:
         paths: ``(points, closed)`` pairs, points as (n, 2) float64 window points.

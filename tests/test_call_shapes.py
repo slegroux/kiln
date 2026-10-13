@@ -258,7 +258,7 @@ def test_anchors_are_properties_and_setting_one_clears_the_other():
 
 
 def test_none_on_either_anchor_removes_the_anchor_whichever_kind_is_set():
-    # ``None`` is oF's resetAnchor on either property, so copying the other kind's None
+    # ``None`` resets the anchor on either property, so copying the other kind's None
     # back drops the anchor (documented on Texture.anchor).
     t = kiln.Texture()
     t.anchor_point = (3, 4)

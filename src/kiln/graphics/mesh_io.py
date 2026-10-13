@@ -1,4 +1,4 @@
-"""Small numpy readers for .obj and .ply meshes (Mesh.load). Kiln-specific, no oF equivalent.
+"""Small numpy readers for .obj and .ply meshes (Mesh.load).
 
 ``read(path)`` returns a dict of numpy arrays: ``vertices`` (n, 3), and when
 the file has them ``normals`` (n, 3), ``tex_coords`` (n, 2, v = 0 at the top as

@@ -129,7 +129,7 @@ def test_powers_of_two():
     ]
 
 
-# Reference values from oF's ofNoise.h (_slang_library_noise1..4), compiled with clang++ at
+# Reference values from the C simplex noise (_slang_library_noise1..4), compiled with clang++ at
 # float32 on 2026-10-09: coordinates (1 to 4 of them) and the signed noise at that point.
 _OF_NOISE_GOLDEN = [
     ((0.300000012,), 0.39961064),

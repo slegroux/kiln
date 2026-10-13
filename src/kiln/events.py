@@ -11,11 +11,10 @@ from kiln import _state
 
 
 class Key(enum.IntEnum):
-    """Codes of the non-printable keys, with openFrameworks' values.
+    """Codes of the non-printable keys.
 
-    Printable keys have no member: as in oF, their code is the character they
-    type, so ``key == ord("a")`` and shift gives ``ord("A")``. Equivalent to
-    the OF_KEY_* constants.
+    Printable keys have no member: their code is the character they
+    type, so ``key == ord("a")`` and shift gives ``ord("A")``.
     """
 
     RETURN = 13
@@ -63,10 +62,7 @@ class Key(enum.IntEnum):
 
 
 class MouseButton(enum.IntEnum):
-    """Mouse buttons, with openFrameworks' values.
-
-    Equivalent to OF_MOUSE_BUTTON_LEFT, _MIDDLE and _RIGHT.
-    """
+    """Mouse buttons: ``LEFT`` 0, ``MIDDLE`` 1 and ``RIGHT`` 2."""
 
     LEFT = 0
     MIDDLE = 1
@@ -75,13 +71,13 @@ class MouseButton(enum.IntEnum):
 
 @dataclass
 class KeyEvent:
-    """A key press or release. Equivalent to ofKeyEventArgs.
+    """A key press or release.
 
     Attributes:
         key: The key code: a Key member, or the typed character's code.
         keycode: The GLFW key code of the physical key, independent of shift.
         scancode: The raw platform scancode.
-        modifiers: The modifier keys held, as oF's bits: ``Key.SHIFT``,
+        modifiers: The modifier keys held, as bits: ``Key.SHIFT``,
             ``Key.CONTROL``, ``Key.ALT`` and ``Key.SUPER`` (``Key.COMMAND``),
             so ``event.modifiers & kiln.Key.COMMAND`` tests for Command. Lock
             keys (Caps Lock, Num Lock) are not included.
@@ -95,7 +91,7 @@ class KeyEvent:
 
 @dataclass
 class MouseEvent:
-    """A mouse event. Equivalent to ofMouseEventArgs.
+    """A mouse event.
 
     Attributes:
         x: Mouse x in window points.
@@ -103,7 +99,7 @@ class MouseEvent:
         button: The button involved, or -1 for moves and scrolls.
         scroll_x: Horizontal scroll amount, 0 for other events.
         scroll_y: Vertical scroll amount, 0 for other events.
-        modifiers: The modifier keys held, as oF's bits (see ``KeyEvent.modifiers``).
+        modifiers: The modifier keys held, as bits (see ``KeyEvent.modifiers``).
     """
 
     x: float
@@ -116,7 +112,7 @@ class MouseEvent:
 
 @dataclass
 class DropInfo:
-    """Files dropped on the window. Equivalent to ofDragInfo.
+    """Files dropped on the window.
 
     Attributes:
         files: Paths of the dropped files.
@@ -164,7 +160,7 @@ _KEYPAD_CHARS = {
     glfw.KEY_KP_EQUAL: "=",
 }
 
-# oF's modifier bit for each GLFW modifier bit; the lock bits have none.
+# The Key modifier bit for each GLFW modifier bit; the lock bits have none.
 _GLFW_MODS = (
     (glfw.MOD_SHIFT, Key.SHIFT),
     (glfw.MOD_CONTROL, Key.CONTROL),
@@ -172,7 +168,7 @@ _GLFW_MODS = (
     (glfw.MOD_SUPER, Key.SUPER),
 )
 
-# The generic modifier code held while either side's key is down, as in oF.
+# The generic modifier code held while either side's key is down.
 MODIFIER_KEYS = {
     Key.LEFT_SHIFT: Key.SHIFT,
     Key.RIGHT_SHIFT: Key.SHIFT,
@@ -186,13 +182,13 @@ MODIFIER_KEYS = {
 
 
 def glfw_to_modifiers(mods: int) -> int:
-    """Converts GLFW modifier bits to oF's (``Key.SHIFT`` | ``Key.CONTROL`` ...).
+    """Converts GLFW modifier bits to Kiln's (``Key.SHIFT`` | ``Key.CONTROL`` ...).
 
     Args:
         mods: GLFW modifier bits, lock bits included or not.
 
     Returns:
-        The same modifiers as oF's OF_KEY_* bits, without the lock keys.
+        The same modifiers as ``Key`` bits, without the lock keys.
     """
     out = 0
     for glfw_bit, of_bit in _GLFW_MODS:
@@ -219,7 +215,7 @@ def glfw_to_key(key: int, scancode: int, mods: int) -> int | None:
         mods: GLFW modifier bits.
 
     Returns:
-        The key code, or None for keys oF has no code for (caps lock, menu...).
+        The key code, or None for keys ``Key`` has no code for (caps lock, menu...).
     """
     if key in _SPECIAL_KEYS:
         return int(_SPECIAL_KEYS[key])
@@ -290,7 +286,7 @@ class MouseButtons(Set):
 
 
 class Mouse:
-    """The mouse, live: ``kiln.mouse.x``, ``kiln.mouse.pressed``. Equivalent to ofGetMouseX and co.
+    """The mouse, live: ``kiln.mouse.x``, ``kiln.mouse.pressed``.
 
     Every read is the state now, so ``from kiln import mouse`` stays current.
     Before ``kiln.run`` the position reads 0 and no button is held.
@@ -342,7 +338,7 @@ class Mouse:
 class Keys(Set):
     """The keys held now, a live set view: ``Key.LEFT in kiln.keys``, ``ord("a") in kiln.keys``.
 
-    Equivalent to ofGetKeyPressed. It holds Key members and character codes, leaving out
+    It holds Key members and character codes, leaving out
     keys a Gui text field or an open popup took. Empty before ``kiln.run``. It is a view,
     not a value: it is not hashable, ``set(kiln.keys)`` takes a snapshot, and the set
     operators (``&``, ``|``, ``-``) give a frozenset.

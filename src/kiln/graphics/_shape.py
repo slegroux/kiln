@@ -1,13 +1,10 @@
 """Custom shapes: ``with shape()``, vertices, curves, beziers and contours.
 
-Named after openFrameworks' ofBeginShape family. A shape is collected in
-local coordinates and tessellated on the CPU at the end of the ``with
-shape()`` block, with the transform current at that moment, into the
-renderer's mesh batch. Fills are triangulated under the current
-``Winding``; outlines are mitred strokes ``stroke(width=)`` points
-wide whatever the scale, drawn over the fill when a stroke colour is set.
-Both get a one-pixel anti-aliased fringe, so their edges match the SDF
-shapes.
+A shape is collected in local coordinates and tessellated on the CPU at the end of the ``with
+shape()`` block, with the transform current at that moment, into the renderer's mesh batch.
+Fills are triangulated under the current ``Winding``; outlines are mitred strokes
+``stroke(width=)`` points wide whatever the scale, drawn over the fill when a stroke colour is
+set. Both get a one-pixel anti-aliased fringe, so their edges match the SDF shapes.
 """
 
 from collections.abc import Iterable
@@ -45,7 +42,7 @@ _shape = _Shape()
 
 
 def _catmull_rom(points: list[float], p0, p1, p2, p3, resolution: int) -> None:
-    """Appends oF's Catmull-Rom segment from p1 to p2 (ofPolyline::curveTo) to ``points``."""
+    """Appends the Catmull-Rom segment from p1 to p2 to ``points``."""
     (x0, y0), (x1, y1), (x2, y2), (x3, y3) = p0, p1, p2, p3
     ax = -x0 + 3.0 * x1 - 3.0 * x2 + x3
     ay = -y0 + 3.0 * y1 - 3.0 * y2 + y3
@@ -61,7 +58,7 @@ def _catmull_rom(points: list[float], p0, p1, p2, p3, resolution: int) -> None:
 
 
 def _bezier(points: list[float], cx1, cy1, cx2, cy2, x, y, resolution: int) -> None:
-    """Appends a cubic bezier from the last point of ``points`` (ofPolyline::bezierTo)."""
+    """Appends a cubic bezier from the last point of ``points``."""
     x0 = points[-2]
     y0 = points[-1]
     for i in range(1, resolution + 1):
@@ -173,9 +170,8 @@ class _ShapeScope:
 def shape(close: bool = False) -> _ShapeScope:
     """Builds a custom shape in a ``with`` block and draws it at the block's end.
 
-    Equivalent to ofBeginShape and ofEndShape. Add points inside the block
-    with ``vertex`` and friends; anything collected before the block is
-    discarded::
+    Add points inside the block with ``vertex`` and friends; anything collected before the block
+    is discarded::
 
         with kiln.shape(close=True):
             kiln.vertex(10, 10)
@@ -184,16 +180,14 @@ def shape(close: bool = False) -> _ShapeScope:
 
     If the block raises, the shape is dropped and nothing is drawn.
 
-    With a ``fill`` colour the shape is filled (every contour is implicitly
-    closed) following the current ``winding`` rule. With a ``stroke`` colour it
-    is outlined ``stroke(width=)`` points wide with mitred corners, on top of
-    its fill; ``close`` joins the last contour's end back to its start (the
-    outline is open unless ``close``). With the default
-    ``Winding.ODD`` each contour is outlined as drawn. With another
-    rule the outline follows the boundary of what that rule fills, as oF's
-    ofPath does: ``NONZERO`` outlines the union of overlapping contours and
-    ``ABS_GEQ_TWO`` their intersection, with no interior edges. The transform
-    is the one current at the end of the block, as in oF's ofEndShape.
+    With a ``fill`` colour the shape is filled (every contour is implicitly closed) following
+    the current ``winding`` rule. With a ``stroke`` colour it is outlined ``stroke(width=)``
+    points wide with mitred corners, on top of its fill; ``close`` joins the last contour's end
+    back to its start (the outline is open unless ``close``). With the default ``Winding.ODD``
+    each contour is outlined as drawn. With another rule the outline follows the boundary of
+    what that rule fills: ``NONZERO`` outlines the union of overlapping contours and
+    ``ABS_GEQ_TWO`` their intersection, with no interior edges. The transform is the one current
+    at the end of the block.
 
     Filling contours that cross or touch costs O(edges^2) or more, since
     every crossing splits edges: a scribble of 20 points that crosses itself
@@ -213,7 +207,7 @@ def shape(close: bool = False) -> _ShapeScope:
 
 
 def next_contour(close: bool = False) -> None:
-    """Ends the current contour and starts a new one in the same shape. Equivalent to ofNextContour.
+    """Ends the current contour and starts a new one in the same shape.
 
     Contours are filled together, so a contour inside another one makes a
     hole (under the default ``Winding.ODD``).
@@ -225,12 +219,12 @@ def next_contour(close: bool = False) -> None:
 
 
 def vertex(x: float, y: float, z: float = 0.0) -> None:
-    """Adds a corner point to the current shape. Equivalent to ofVertex.
+    """Adds a corner point to the current shape.
 
     Args:
         x: Point x.
         y: Point y.
-        z: Accepted for oF parity and ignored: Kiln is 2D.
+        z: Accepted and ignored: Kiln is 2D.
     """
     s = _shape
     s.points.append(x)
@@ -240,7 +234,7 @@ def vertex(x: float, y: float, z: float = 0.0) -> None:
 
 
 def vertices(points: Iterable[Iterable[float]] | np.ndarray) -> None:
-    """Adds many corner points to the current shape at once. Equivalent to ofVertices.
+    """Adds many corner points to the current shape at once.
 
     Args:
         points: An (n, 2) array-like of (x, y), or (n, 3) with z ignored.
@@ -256,9 +250,9 @@ def vertices(points: Iterable[Iterable[float]] | np.ndarray) -> None:
 
 
 def curve_vertex(x: float, y: float, z: float = 0.0) -> None:
-    """Adds a point of a smooth Catmull-Rom curve to the current shape. Equivalent to ofCurveVertex.
+    """Adds a point of a smooth Catmull-Rom curve to the current shape.
 
-    As in oF, the curve passes through every curve point except the first and
+    The curve passes through every curve point except the first and
     the last, which only steer its start and end: four curve points draw the
     stretch between the second and the third. ``curve_resolution`` sets
     the number of points per stretch. A ``vertex`` or ``bezier_vertex`` ends
@@ -267,7 +261,7 @@ def curve_vertex(x: float, y: float, z: float = 0.0) -> None:
     Args:
         x: Point x.
         y: Point y.
-        z: Accepted for oF parity and ignored: Kiln is 2D.
+        z: Accepted and ignored: Kiln is 2D.
     """
     s = _shape
     c = s.curve
@@ -278,12 +272,12 @@ def curve_vertex(x: float, y: float, z: float = 0.0) -> None:
 
 
 def bezier_vertex(cx1: float, cy1: float, cx2: float, cy2: float, x: float, y: float) -> None:
-    """Adds a cubic bezier from the shape's last point to (x, y). Equivalent to ofBezierVertex.
+    """Adds a cubic bezier from the shape's last point to (x, y).
 
-    (cx1, cy1) and (cx2, cy2) are the control points: the curve leaves the
-    last point towards the first and arrives at (x, y) from the second. As in
-    oF, it needs a previous point in the contour (start with ``vertex``) and
-    is ignored otherwise. ``curve_resolution`` sets its number of points.
+    (cx1, cy1) and (cx2, cy2) are the control points: the curve leaves the last point towards
+    the first and arrives at (x, y) from the second. It needs a previous point in the contour
+    (start with ``vertex``) and is ignored otherwise. ``curve_resolution`` sets its number of
+    points.
 
     Args:
         cx1: First control point x.
@@ -302,9 +296,9 @@ def bezier_vertex(cx1: float, cy1: float, cx2: float, cy2: float, x: float, y: f
 def bezier(
     x0: float, y0: float, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float
 ) -> None:
-    """Draws a cubic bezier from (x0, y0) to (x3, y3). Equivalent to ofDrawBezier.
+    """Draws a cubic bezier from (x0, y0) to (x3, y3).
 
-    (x1, y1) and (x2, y2) are the control points. Like oF it follows the fill
+    (x1, y1) and (x2, y2) are the control points. It follows the fill
     state: use ``fill(None)`` and a ``stroke`` colour for a curve line; with a
     fill colour it fills the area between the curve and its chord.
 
@@ -326,10 +320,10 @@ def bezier(
 def curve(
     x0: float, y0: float, x1: float, y1: float, x2: float, y2: float, x3: float, y3: float
 ) -> None:
-    """Draws a Catmull-Rom curve from (x1, y1) to (x2, y2). Equivalent to ofDrawCurve.
+    """Draws a Catmull-Rom curve from (x1, y1) to (x2, y2).
 
     (x0, y0) and (x3, y3) are control points that set the curve's direction
-    at its ends; the curve does not reach them. Like oF it follows the fill
+    at its ends; the curve does not reach them. It follows the fill
     state: use ``fill(None)`` and a ``stroke`` colour for a curve line.
 
     Args:
@@ -350,16 +344,16 @@ def curve(
 
 
 def winding(mode: Winding | WindingValue) -> None:
-    """Sets the winding rule that decides what a custom shape fills. Equivalent to ofSetPolyMode.
+    """Sets the winding rule that decides what a custom shape fills.
 
     Matters where contours overlap, touch or cross themselves. The default,
     ``Winding.ODD``, makes a contour inside another one a hole and
     leaves the centre of a self-crossing star empty; ``NONZERO`` fills them.
 
     ``POSITIVE`` and ``NEGATIVE`` depend on which direction counts as
-    positive: as in oF, the one that gives the whole shape a positive total
+    positive: the one that gives the whole shape a positive total
     area. When the areas cancel out, as for a symmetric figure-8, neither
-    direction wins. oF then picks one by rounding noise; Kiln counts the
+    direction wins, and Kiln counts the
     contours as drawn, so a part traced clockwise on screen is positive.
     Nearly cancelling areas can still tip either way.
 

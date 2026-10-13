@@ -504,7 +504,7 @@ def test_rect_mode_compares_by_value():
 
 
 def test_style_persists_across_frames_like_of():
-    """oF keeps the style from frame to frame; only the matrix resets."""
+    """The style is kept from frame to frame; only the matrix resets."""
     seen = []
 
     class A(kiln.App):

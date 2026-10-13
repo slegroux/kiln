@@ -33,7 +33,7 @@ compact_video("gallery", fps=30)  # videos as light files next to the page
 ```
 
 Kiln's examples live in `examples/`: a showcase of the whole API, six original scenes,
-a stress scene, nine sketches that began as openFrameworks examples, seven
+a stress scene, nine ported sketches, seven
 [sound examples](#sound), and nine remixes (on [their own page](remixes.qmd)). Every one runs with
 
 ```
@@ -288,15 +288,15 @@ numbers, in the [Performance tutorial](tutorials/performance.qmd#a-stress-scene)
 
 ## Remixes
 
-Nine well-loved sketches, from openFrameworks, Generative Design and the classics, read again
+Nine well-loved sketches, from classic example sets, Generative Design and the classics, read again
 through the kiln: fire, clay, glaze, glass and ash, with one shared palette and a
 pyrometric heat ramp. They have [their own page](remixes.qmd), with a picture of each.
 
-## openFrameworks ports
+## Ported examples {#ports}
 
-Nine sketches that began as openFrameworks examples. Kiln takes oF's model and names as
-inspiration, not as a specification, so these are ports in spirit: where Kiln has a clearer
-way to do something, they use it. They keep the mouse and keyboard interaction of the
+Nine sketches that began as another framework's examples, each linked below (the licence
+is in [`examples/NOTICE`](https://github.com/slegroux/kiln/blob/main/examples/NOTICE)). These are
+ports in spirit: where Kiln has a clearer way to do something, they use it. They keep the mouse and keyboard interaction of the
 originals. Each runs with `uv run python examples/0X_name.py`.
 
 ### Graphics
@@ -395,7 +395,7 @@ show(example("06_fbo_trails.py").FboTrailsExample(), frames=300, size=(1030, 680
 ### Shader
 
 Inspired by [`shaderExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/shaderExample).
-oF's noise vertex shader (every point shaken by noise and pushed away from the mouse)
+The original's noise vertex shader (every point shaken by noise and pushed away from the mouse)
 is run on the Ming jar laid over a grid of triangles, and the fragment shader
 keeps the screen-fixed pattern of the original as smooth lines whose width follows how
 dark the jar is. Press `s` to turn the shader off. Source:

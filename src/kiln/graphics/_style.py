@@ -7,13 +7,13 @@ from kiln._modes import Mode
 
 
 class Blend(Mode):
-    """How new shapes combine with what is already drawn. Equivalent to ofBlendMode.
+    """How new shapes combine with what is already drawn.
 
     ``kiln.blend(Blend.ADD)`` and ``kiln.blend("add")`` are the same. With
     colour ``src``, alpha ``a`` and the colour already drawn ``dst``:
 
-    - ``REPLACE``: ``src`` replaces ``dst``, alpha included (no anti-aliasing;
-      oF's OF_BLENDMODE_DISABLED). A pixel is drawn when the shape covers at
+    - ``REPLACE``: ``src`` replaces ``dst``, alpha included (no anti-aliasing). A pixel is drawn
+    when the shape covers at
       least half of it, and a stroke thinner than one pixel (1 pt, or 0.5 pt
       on a Retina display) when it covers half its own width, so a thin line
       still shows (one pixel wide). The target's alpha becomes ``src``'s,
@@ -37,13 +37,13 @@ class Blend(Mode):
 
 
 class RectMode(Mode):
-    """How ``rect`` and ``image.draw`` read their x, y. Equivalent to ofRectMode.
+    """How ``rect`` and ``image.draw`` read their x, y.
 
-    Ellipses and circles are always centred on (x, y) whatever the rect mode,
-    as in oF.
+     Ellipses and circles are always centred on (x, y) whatever the rect mode,
+    .
 
-    - ``CORNER``: (x, y) is the top-left corner, the default.
-    - ``CENTER``: (x, y) is the centre.
+     - ``CORNER``: (x, y) is the top-left corner, the default.
+     - ``CENTER``: (x, y) is the centre.
     """
 
     __module__ = "kiln"  # documented and pickled as kiln.RectMode
@@ -53,7 +53,7 @@ class RectMode(Mode):
 
 
 class Winding(Mode):
-    """Which parts of a custom shape are filled. Equivalent to ofPolyWindingMode.
+    """Which parts of a custom shape are filled.
 
     The winding number of a point counts how many times the shape's contours
     go around it, with the direction that gives the whole shape a positive
@@ -93,7 +93,7 @@ _RGBA = tuple[float, float, float, float]
 
 @dataclass(slots=True)
 class Style:
-    """The current drawing style. Equivalent to ofStyle.
+    """The current drawing style.
 
     ``current_style`` returns a copy and ``style`` applies one, so a style can
     be kept, compared and restored. A style is plain data: edit a copy's
@@ -142,12 +142,11 @@ class Style:
     _tint_rgba: _RGBA = field(default=(1.0, 1.0, 1.0, 1.0), init=False, repr=False, compare=False)
 
     def copy(self) -> "Style":
-        """Returns an independent copy with every field. Kiln-specific, no oF equivalent.
+        """Returns an independent copy with every field.
 
-        (oF copies an ofStyle by value.) Built field by field because
-        style() calls it on the hot path (dataclasses.replace is ~5x
-        slower). A new field must be added here; tests/test_transform_render.py
-        checks that every field is copied.
+        Built field by field because style() calls it on the hot path (dataclasses.replace is
+        ~5x slower). A new field must be added here; tests/test_transform_render.py checks that
+        every field is copied.
 
         Returns:
             A new Style equal to this one.

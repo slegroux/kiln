@@ -96,7 +96,7 @@ def _set_activation_policy(policy: int) -> None:
         pass
 
 
-# GLFW numbers right as 1 and middle as 2; oF numbers them the other way round.
+# GLFW numbers right as 1 and middle as 2; MouseButton numbers them the other way round.
 _GLFW_BUTTONS = {
     glfw.MOUSE_BUTTON_LEFT: MouseButton.LEFT,
     glfw.MOUSE_BUTTON_MIDDLE: MouseButton.MIDDLE,
@@ -106,7 +106,7 @@ _GLFW_BUTTONS = {
 
 _GLFW_BUTTON_OF = {of: glfw_button for glfw_button, of in _GLFW_BUTTONS.items()}
 
-# The GLFW modifier bit behind each of oF's generic modifier codes.
+# The GLFW modifier bit behind each generic modifier code (Key.SHIFT...).
 _OF_TO_GLFW_MODS = (
     (Key.SHIFT, glfw.MOD_SHIFT),
     (Key.CONTROL, glfw.MOD_CONTROL),
@@ -116,7 +116,7 @@ _OF_TO_GLFW_MODS = (
 
 
 class GlfwWindow:
-    """An OpenGL 4.1 core window driving an App. Equivalent to ofAppGLFWWindow.
+    """An OpenGL 4.1 core window driving an App.
 
     Logical coordinates are window points; the renderer draws at framebuffer
     pixels, so a Retina display gets twice the resolution with the same
@@ -142,7 +142,7 @@ class GlfwWindow:
         RuntimeError: GLFW or an OpenGL 4.1 core context is unavailable.
 
     Attributes:
-        escape_quits: When True, ESC closes the window. Equivalent to ofSetEscapeQuitsApp.
+        escape_quits: When True, ESC closes the window.
         renderer: The window's Renderer2D.
         ctx: The window's zengl context.
         gui_layer: The window's kiln.Gui panels (``kiln.gui.layer.GuiLayer``). It
@@ -209,7 +209,7 @@ class GlfwWindow:
             # Held mouse buttons in press order; held keys as Kiln key codes.
             self.buttons_down: list[int] = []
             self.keys_down: set[int] = set()
-            # The modifiers held, as oF bits, from the latest key or button event.
+            # The modifiers held, as Key bits, from the latest key or button event.
             self.modifiers = 0
             self._key_for_glfw: dict[int, int] = {}
             self.gui_layer = GuiLayer(self)
@@ -273,8 +273,8 @@ class GlfwWindow:
         """Updates held keys and modifiers, then offers the key to the Gui layer, then the App.
 
         A side-specific modifier key (``Key.LEFT_SHIFT``...) also holds its
-        generic code (``Key.SHIFT``...) while either side is down, as in oF,
-        so ``Key.SHIFT in kiln.keys`` works. Unlike oF, the App gets one
+        generic code (``Key.SHIFT``...) while either side is down,
+        so ``Key.SHIFT in kiln.keys`` works. The App gets one
         callback, with the side-specific code, not a second one with the
         generic code. Real and simulated keys both come here. In order:
         the held keys update; the Gui layer sees the key (Tab alone shows or
@@ -449,7 +449,7 @@ class GlfwWindow:
         for events in short sleeps: no update or draw runs and no frame is
         counted, and the frame clock restarts when the window comes back.
 
-        As in oF, the default frame rate is unlimited and vsync (on by
+        The default frame rate is unlimited and vsync (on by
         default) is the only throttle; ``clock.target_fps`` sets a target.
 
         Args:

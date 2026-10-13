@@ -20,7 +20,7 @@ header("shaders")
 Everything Kiln draws gets its colour from a tiny program on the GPU. A `kiln.Shader` lets
 you write that program yourself, in GLSL, so a circle can glow, a rectangle can fill with
 a flowing pattern and a photograph can turn into a two-tone print. It is Kiln's take on
-oF's `ofShader`.
+the classic GLSL shader object.
 
 In Kiln you don't write a whole shader. You write one function, a **material**:
 
@@ -120,7 +120,7 @@ class Pulse(kiln.App):
 show_video(Pulse(), size=(420, 290))
 ```
 
-Changing a uniform between two draws gives each draw its own value, just like oF: draws
+Changing a uniform between two draws gives each draw its own value: draws
 before the change keep the old value. Here every column gets its own colour:
 
 ```{python}
@@ -399,18 +399,18 @@ same name as one of Kiln's but different parameters.
 A material colours what Kiln draws. Sometimes you want more: to move the vertices
 yourself, or to draw 200,000 points whose positions live on the GPU. For that, a Shader
 can hold a **raw program** instead, a whole vertex and fragment shader with their own
-`main()`, as in oF's `ofShader::load`:
+`main()`, as in plain OpenGL:
 
 ```python
 shader = kiln.Shader(vertex=VERTEX_SOURCE, fragment=FRAGMENT_SOURCE)
-shader.load("wave.vert", "wave.frag")      # or from files, like oF
+shader.load("wave.vert", "wave.frag")      # or from files
 with shader:
     vbo.draw()                              # raw programs draw Vbos and Meshes
 ```
 
 Kiln passes the Vbo's data in as `position`, `color` and `texcoord`, and sets
 `modelViewProjectionMatrix`, `globalColor`, `resolution`, `time` and a few more if you
-declare them: the same names oF uses. A shader is one kind or the other: draw shapes, text
+declare them: the usual names of ported GL code. A shader is one kind or the other: draw shapes, text
 and images with a material. The [GPGPU particles](gpgpu.qmd) tutorial starts with a raw
 shader and builds up to a quarter of a million particles simulated on the GPU.
 

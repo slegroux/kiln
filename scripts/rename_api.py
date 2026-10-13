@@ -551,7 +551,7 @@ MODE_ROWS = {
     "get_rect_mode": "",
 }
 OLD_MEMBER = re.compile(r"\b(?:BlendMode|Blend)\.DISABLED\b")
-# The modes took oF's or GL's ints before 2b-5 (``rect_mode(1)``, ``Blend(2)``); they take names
+# The modes took ints before 2b-5 (``rect_mode(1)``, ``Blend(2)``); they take names
 # now, so ``--check`` flags an int literal given to one (or ``int(Blend.ADD)``, or a Style
 # field compared with an int, which is now always False).
 MODE_ENUMS = {"Blend", "BlendMode", "Winding", "PolyWindingMode", "RectMode", "TextureFormat"}

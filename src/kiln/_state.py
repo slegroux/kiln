@@ -1,6 +1,6 @@
 """Process-wide state shared by the window, the renderer and the drawing functions.
 
-Kiln mirrors openFrameworks' global-function style: ``kiln.circle`` and
+Kiln draws through module-level functions: ``kiln.circle`` and
 friends find the current renderer here instead of taking it as an argument.
 The window sets these attributes when it opens and resets them when it closes.
 """
@@ -131,7 +131,7 @@ def finish_frame() -> None:
     frame_num += 1
     if last_frame_time > 0:
         instant = 1.0 / last_frame_time
-        # Exponential smoothing, as oF does, so the reading doesn't jitter.
+        # Exponential smoothing, so the reading doesn't jitter.
         frame_rate = instant if frame_rate == 0.0 else 0.9 * frame_rate + 0.1 * instant
 
 

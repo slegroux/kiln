@@ -40,8 +40,8 @@ The third idea needs a *raw shader*, a whole GPU program of your own, so let's s
 
 The [Shaders](shaders.qmd) tutorial colours things with a *material*, one `shade()`
 function that Kiln builds into its own shaders. A **raw shader** is the other kind: a
-complete vertex shader and fragment shader, each with its own `main()`, exactly as in oF's
-`ofShader::load`. Kiln draws Vbos and Meshes with it. The vertex shader places each vertex,
+complete vertex shader and fragment shader, each with its own `main()`, as in plain
+OpenGL. Kiln draws Vbos and Meshes with it. The vertex shader places each vertex,
 the fragment shader colours each pixel.
 
 ```{python}
@@ -97,7 +97,7 @@ uniforms if you declare them. You declare only the ones you use:
 | `in vec2 texcoord;` | Its texture coordinates, 0-1; (0, 0) if it has none. |
 | `in vec3 normal;` | (0, 0, 1) for now. |
 | `uniform mat4 modelViewProjectionMatrix;` | Puts `position` on screen with the current `translate`/`rotate`/`scale`. Also `modelViewMatrix` and `projectionMatrix`, separately. |
-| `uniform mat4 textureMatrix;` | The identity, for ported oF code. |
+| `uniform mat4 textureMatrix;` | The identity, for ported GL code. |
 | `uniform vec4 globalColor;` | The current fill colour, 0-1. |
 | `uniform vec2 resolution;` | The size of what you draw into, in pixels (as `gl_FragCoord` counts). |
 | `uniform float pixelRatio;` | Pixels per point: 2 on a Retina display, 1 inside an Fbo. |

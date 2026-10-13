@@ -13,12 +13,12 @@ _MOVED = {"mouse_x": "kiln.mouse.x", "mouse_y": "kiln.mouse.y"}
 
 
 class App:
-    """Base class for a Kiln sketch. Equivalent to ofBaseApp.
+    """Base class for a Kiln sketch.
 
     Subclass it and override the lifecycle methods (``setup``, ``update``,
     ``draw``, ``exit``) and any event callbacks you need, then pass an instance
     to ``kiln.run``. Every method is a no-op by default. The mouse position is
-    ``kiln.mouse.x`` and ``kiln.mouse.y`` (oF's ofBaseApp::mouseX and mouseY).
+    ``kiln.mouse.x`` and ``kiln.mouse.y``.
     """
 
     def __init_subclass__(cls, **kwargs) -> None:
@@ -37,22 +37,22 @@ class App:
             raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     def setup(self) -> None:
-        """Called once, after the window opens. Equivalent to ofBaseApp::setup."""
+        """Called once, after the window opens."""
 
     def update(self) -> None:
-        """Called every frame before draw. Equivalent to ofBaseApp::update."""
+        """Called every frame before draw."""
 
     def draw(self) -> None:
-        """Called every frame to draw. Equivalent to ofBaseApp::draw."""
+        """Called every frame to draw."""
 
     def exit(self) -> None:
-        """Called once when the app stops, however it stops. Equivalent to ofBaseApp::exit.
+        """Called once when the app stops, however it stops.
 
         It also runs when setup, update or draw raises, and on Ctrl-C.
         """
 
     def key_pressed(self, key: int) -> None:
-        """Called when a key is pressed. Equivalent to ofBaseApp::keyPressed.
+        """Called when a key is pressed.
 
         Args:
             key: The key code.
@@ -60,8 +60,6 @@ class App:
 
     def key_pressed_event(self, event: KeyEvent) -> None:
         """Called with the full record of a key press.
-
-        Equivalent to ofBaseApp::keyPressed(ofKeyEventArgs&).
 
         Override it to see modifiers and scancodes. The default calls ``key_pressed(event.key)``.
 
@@ -73,8 +71,6 @@ class App:
     def key_released_event(self, event: KeyEvent) -> None:
         """Called with the full record of a key release.
 
-        Equivalent to ofBaseApp::keyReleased(ofKeyEventArgs&).
-
         The default calls ``key_released(event.key)``.
 
         Args:
@@ -83,14 +79,14 @@ class App:
         self.key_released(event.key)
 
     def key_released(self, key: int) -> None:
-        """Called when a key is released. Equivalent to ofBaseApp::keyReleased.
+        """Called when a key is released.
 
         Args:
             key: The key code.
         """
 
     def mouse_moved(self, x: float, y: float) -> None:
-        """Called when the mouse moves with no button held. Equivalent to ofBaseApp::mouseMoved.
+        """Called when the mouse moves with no button held.
 
         Args:
             x: Mouse x in window points.
@@ -98,7 +94,7 @@ class App:
         """
 
     def mouse_dragged(self, x: float, y: float, button: int) -> None:
-        """Called when the mouse moves with a button held. Equivalent to ofBaseApp::mouseDragged.
+        """Called when the mouse moves with a button held.
 
         Args:
             x: Mouse x in window points.
@@ -107,7 +103,7 @@ class App:
         """
 
     def mouse_pressed(self, x: float, y: float, button: int) -> None:
-        """Called when a mouse button is pressed. Equivalent to ofBaseApp::mousePressed.
+        """Called when a mouse button is pressed.
 
         Args:
             x: Mouse x in window points.
@@ -116,7 +112,7 @@ class App:
         """
 
     def mouse_released(self, x: float, y: float, button: int) -> None:
-        """Called when a mouse button is released. Equivalent to ofBaseApp::mouseReleased.
+        """Called when a mouse button is released.
 
         Args:
             x: Mouse x in window points.
@@ -125,7 +121,7 @@ class App:
         """
 
     def mouse_scrolled(self, x: float, y: float, scroll_x: float, scroll_y: float) -> None:
-        """Called on scroll-wheel or trackpad scroll. Equivalent to ofBaseApp::mouseScrolled.
+        """Called on scroll-wheel or trackpad scroll.
 
         Args:
             x: Mouse x in window points.
@@ -137,8 +133,6 @@ class App:
     def mouse_moved_event(self, event: MouseEvent) -> None:
         """Called with the full record of a mouse move.
 
-        Equivalent to ofBaseApp::mouseMoved(ofMouseEventArgs&).
-
         The default calls ``mouse_moved(event.x, event.y)``.
 
         Args:
@@ -148,8 +142,6 @@ class App:
 
     def mouse_dragged_event(self, event: MouseEvent) -> None:
         """Called with the full record of a drag.
-
-        Equivalent to ofBaseApp::mouseDragged(ofMouseEventArgs&).
 
         The default calls ``mouse_dragged(event.x, event.y, event.button)``.
 
@@ -161,8 +153,6 @@ class App:
     def mouse_pressed_event(self, event: MouseEvent) -> None:
         """Called with the full record of a press.
 
-        Equivalent to ofBaseApp::mousePressed(ofMouseEventArgs&).
-
         The default calls ``mouse_pressed(event.x, event.y, event.button)``.
 
         Args:
@@ -172,8 +162,6 @@ class App:
 
     def mouse_released_event(self, event: MouseEvent) -> None:
         """Called with the full record of a release.
-
-        Equivalent to ofBaseApp::mouseReleased(ofMouseEventArgs&).
 
         The default calls ``mouse_released(event.x, event.y, event.button)``.
 
@@ -185,8 +173,6 @@ class App:
     def mouse_scrolled_event(self, event: MouseEvent) -> None:
         """Called with the full record of a scroll.
 
-        Equivalent to ofBaseApp::mouseScrolled(ofMouseEventArgs&).
-
         The default calls ``mouse_scrolled(event.x, event.y, event.scroll_x, event.scroll_y)``.
 
         Args:
@@ -195,7 +181,7 @@ class App:
         self.mouse_scrolled(event.x, event.y, event.scroll_x, event.scroll_y)
 
     def mouse_entered(self, x: float, y: float) -> None:
-        """Called when the mouse enters the window. Equivalent to ofBaseApp::mouseEntered.
+        """Called when the mouse enters the window.
 
         Args:
             x: Mouse x in window points.
@@ -203,7 +189,7 @@ class App:
         """
 
     def mouse_exited(self, x: float, y: float) -> None:
-        """Called when the mouse leaves the window. Equivalent to ofBaseApp::mouseExited.
+        """Called when the mouse leaves the window.
 
         Args:
             x: Mouse x in window points.
@@ -211,7 +197,7 @@ class App:
         """
 
     def window_resized(self, w: int, h: int) -> None:
-        """Called after the window is resized. Equivalent to ofBaseApp::windowResized.
+        """Called after the window is resized.
 
         Args:
             w: New window width in points.
@@ -219,7 +205,7 @@ class App:
         """
 
     def files_dropped(self, info: DropInfo) -> None:
-        """Called when files are dropped on the window. Equivalent to ofBaseApp::dragEvent.
+        """Called when files are dropped on the window.
 
         Args:
             info: The dropped file paths and drop position.
@@ -262,8 +248,7 @@ def run(
 ) -> None:
     """Opens a window and runs ``app`` until the window closes.
 
-    Equivalent to ofSetupOpenGL followed by ofRunApp. Pressing ESC closes the
-    window, as in openFrameworks. ``app.exit()`` runs when the loop ends,
+    Pressing ESC closes the window. ``app.exit()`` runs when the loop ends,
     including on an exception or Ctrl-C, and the window is always closed.
     Ctrl-C then prints one line to stderr and ``run`` returns, with no
     traceback; any other exception propagates.
