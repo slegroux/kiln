@@ -35,8 +35,8 @@ class Picker(kiln.App):
 
     def draw(self):
         kiln.background(*BG)
-        kiln.set_color(self.color)
-        kiln.draw_rectangle(300, 100, 60, 60)
+        kiln.fill(self.color)
+        kiln.rect(300, 100, 60, 60)
 
 
 def run(app, events, frames=None, **kwargs):
@@ -167,7 +167,7 @@ def test_json_round_trips_through_the_kind():
 def test_a_picker_forgets_no_hue_when_the_colour_goes_grey():
     class Grey(Picker):
         def update(self):
-            if kiln.get_frame_num() == 2:
+            if kiln.clock.frame == 2:
                 self.color.value = (255, 255, 255)  # white has no hue of its own
 
     app = Grey()
@@ -299,7 +299,7 @@ class Counting(Picker):
 
 
 def esc(frame):
-    return [(frame, KeyPress(Key.ESC)), (frame + 1, KeyRelease(Key.ESC))]
+    return [(frame, KeyPress(Key.ESCAPE)), (frame + 1, KeyRelease(Key.ESCAPE))]
 
 
 def test_esc_closes_an_open_picker_and_does_not_quit():

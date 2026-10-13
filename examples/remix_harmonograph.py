@@ -34,7 +34,7 @@ from _common import run_example
 from _kiln_touch import EMBER, caption, glaze, heat
 
 import kiln
-from kiln import BlendMode, TextureFormat
+from kiln import Blend, TextureFormat
 
 W, H = 1280, 800
 SS = 2  # the canvas has twice the window's resolution
@@ -142,8 +142,8 @@ class Figure:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Luster")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Luster"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(1185)  # Song dynasty Jian ware, hare's fur tenmoku
         self.paused = False
         self.caption = True
@@ -173,7 +173,7 @@ class Remix(kiln.App):
             self.figure.detune = self.steer[1]
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         f = self.figure
@@ -191,7 +191,7 @@ class Remix(kiln.App):
             f.target, detune = self.steer
             f.detune += (detune - f.detune) * min(1.0, dt * 2.0)
         f.ratio += (f.target - f.ratio) * min(1.0, dt * 1.5)
-        f.detune += math.sin(kiln.get_elapsed_time() * 0.13) * 0.00004
+        f.detune += math.sin(kiln.clock.time * 0.13) * 0.00004
 
     def draw_figure(self):
         """Draws the figure so far into the canvas, as one bulk call of added light."""
@@ -217,29 +217,29 @@ class Remix(kiln.App):
         alpha = alpha[:-1] + 0.6 * hot
         colours = np.column_stack([rgb, np.clip(alpha, 0, 1) * 255])
         with self.canvas:
-            kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, FADE)
-            kiln.draw_rectangle(0, 0, W * SS, H * SS)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ALPHA)
+            kiln.fill(0, 0, 0, FADE)
+            kiln.rect(0, 0, W * SS, H * SS)
+            kiln.blend(Blend.ADD)
             kiln.scale(SS)
-            kiln.set_line_width(1.1)
-            kiln.draw_lines(xy[:-1], xy[1:], colours)
+            kiln.stroke(width=1.1)
+            kiln.lines(xy[:-1], xy[1:], colours)
 
     def draw(self):
         if not self.paused:
             self.draw_figure()
         self.tenmoku["glow"] = float(self.figure.pen * (1 - min(1.0, self.figure.age)))
-        kiln.set_color(255)
+        kiln.tint(255)
         with self.tenmoku:
             self.canvas.draw(0, 0, W, H)
         f = self.figure
         if f.age == 0.0:  # the pen, burning white-hot
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             x, y = self.head
             for r, a in ((26, 10), (12, 28), (5, 90), (2.2, 255)):
-                kiln.set_color(*heat(0.75 + 0.25 * (r < 6))[0], a)
-                kiln.draw_circle(x, y, r)
-            kiln.enable_alpha_blending()
+                kiln.fill(*heat(0.75 + 0.25 * (r < 6))[0], a)
+                kiln.circle(x, y, r)
+            kiln.blend(Blend.ALPHA)
         if self.caption:
             frac = Fraction(f.target).limit_denominator(6)
             caption(

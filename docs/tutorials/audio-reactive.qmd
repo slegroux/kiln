@@ -18,12 +18,12 @@ from _showcase import header
 header("audio-reactive")
 ```
 
-A sketch can listen to itself. Three functions read the sound that Kiln is playing
-(or your microphone) and hand it to `draw()` as plain numbers:
+A sketch can listen to itself. `kiln.master` reads the sound that Kiln is playing, and
+`kiln.mic` your microphone, and three methods on each hand it to `draw()` as plain numbers:
 
-- `kiln.get_level()` is how loud it is right now, from 0 to 1.
-- `kiln.get_waveform(n)` is the shape of the wave itself: the newest `n` samples, from -1 to 1.
-- `kiln.get_spectrum(n_bands)` is how loud each pitch is, as `n_bands` numbers from 0 to 1,
+- `kiln.master.level()` is how loud it is right now, from 0 to 1.
+- `kiln.master.waveform(n)` is the shape of the wave itself: the newest `n` samples, from -1 to 1.
+- `kiln.master.spectrum(bands)` is how loud each pitch is, as `bands` numbers from 0 to 1,
   lowest pitch first.
 
 Everything on this page is real: each animation is drawn from the spectrum of the
@@ -33,7 +33,7 @@ You need the sound extra: `pip install "kiln-gl[sound]"`.
 
 ## Loudness
 
-`get_level()` is the average loudness over the last 20 milliseconds or so. A circle
+`master.level()` is the average loudness over the last 20 milliseconds or so. A circle
 whose size follows it pumps with the beat. Here a synth plays a short note four times
 a second, and the circle swells with each one:
 
@@ -47,7 +47,7 @@ class Pulse(kiln.App):
         self.synth.cutoff = 1500
 
     def update(self):
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         if frame % 15 == 0:
             self.synth.note_on(110)
         elif frame % 15 == 8:
@@ -55,8 +55,8 @@ class Pulse(kiln.App):
 
     def draw(self):
         kiln.background(18, 16, 24)
-        kiln.set_color(255, 107, 82)
-        kiln.draw_circle(240, 135, 20 + 500 * kiln.get_level())
+        kiln.fill(255, 107, 82)
+        kiln.circle(240, 135, 20 + 500 * kiln.master.level())
 
 
 record_visual(Pulse(), frames=180)
@@ -67,7 +67,7 @@ frame, so the circle shrinks smoothly. Read it once per frame.
 
 ## Spectrum
 
-`get_spectrum(32)` splits the sound into 32 bands of pitch. Band 0 is the deepest
+`master.spectrum(32)` splits the sound into 32 bands of pitch. Band 0 is the deepest
 note you can hear and the last band is the highest, so a bar chart of the bands is
 the shape of the sound. Here the same synth, with its filter opening and closing
 (the low-pass `cutoff` from the Sound tutorial), shown as 32 bars:
@@ -80,10 +80,10 @@ import numpy as np
 class Bars(kiln.App):
     def setup(self):
         self.synth = kiln.Synth()
-        kiln.seed_random(3)
+        kiln.random_seed(3)
 
     def update(self):
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         self.synth.cutoff = 300 + 6000 * (0.5 + 0.5 * np.sin(frame * 0.03))
         if frame % 30 == 0:
             self.synth.note_on([110, 165, 220, 147][frame // 30 % 4])
@@ -92,11 +92,11 @@ class Bars(kiln.App):
 
     def draw(self):
         kiln.background(18, 16, 24)
-        bands = kiln.get_spectrum(32)
+        bands = kiln.master.spectrum(32)
         x = np.arange(32) * 15 + 0.0
         heights = bands * 230
-        kiln.set_color(255, 107, 82)
-        kiln.draw_rectangles(np.column_stack([x, 250 - heights]), np.column_stack([np.full(32, 12.0), heights]))
+        kiln.fill(255, 107, 82)
+        kiln.rects(np.column_stack([x, 250 - heights]), np.column_stack([np.full(32, 12.0), heights]))
 
 
 record_visual(Bars(), frames=240)
@@ -131,9 +131,9 @@ the audio thread is never involved, so a busy `draw()` can't make the sound stut
 four-chord loop, and you hear it. Every frame the sketch draws three things:
 
 - **the spectrum**, 64 bands as coloured bars with falling peak caps and a faint reflection;
-- **the waveform**, `kiln.get_waveform(512)`, a steady oscilloscope line (it starts at
+- **the waveform**, `kiln.master.waveform(512)`, a steady oscilloscope line (it starts at
   a rising zero crossing, like a scope's trigger, so a held note stands still);
-- **rings and a glowing core** that swell with `kiln.get_level()`.
+- **rings and a glowing core** that swell with `kiln.master.level()`.
 
 The sketch is also an instrument. Move the mouse up and down to turn the lead's filter,
 and the bars on the right rise and fall; move it left and right to transpose, and the
@@ -154,12 +154,12 @@ spec.loader.exec_module(example)
 ```{python}
 #| eval: false
 # the core of update() and draw(): read the sound, then draw it
-bands = kiln.get_spectrum(64)                # 64 numbers, 0..1, low pitch to high
-level = kiln.get_level()                     # one number, 0..1
-wave = kiln.get_waveform(512)                # 512 samples, -1..1
+bands = kiln.master.spectrum(64)                # 64 numbers, 0..1, low pitch to high
+level = kiln.master.level()                     # one number, 0..1
+wave = kiln.master.waveform(512)                # 512 samples, -1..1
 heights = tall * bands ** 1.2                # quiet bands stay low, loud ones leap
-kiln.draw_rectangles(corners, sizes, colors) # all 64 bars in one call
-kiln.draw_lines(points[:-1], points[1:])     # the waveform, one segment per sample
+kiln.rects(corners, sizes, colors) # all 64 bars in one call
+kiln.lines(points[:-1], points[1:])     # the waveform, one segment per sample
 ```
 
 ```{python}
@@ -192,12 +192,12 @@ feedback:
 ```python
 class Mic(kiln.App):
     def setup(self):
-        kiln.SoundStream().setup(input_channels=1)
+        kiln.SoundStream().open(input_channels=1)
 
     def draw(self):
         kiln.background(18, 16, 24)
-        bands = kiln.get_spectrum(64, source="input")
-        level = kiln.get_level("input")
+        bands = kiln.mic.spectrum(64)
+        level = kiln.mic.level()
         ...
 ```
 
@@ -208,7 +208,7 @@ microphone as its source. The first time, macOS asks whether your terminal may u
 
 - Change `n_bands` from 64 to 16 and the ring becomes chunky; make it 256 and it turns to
   velvet.
-- Colour by level instead of by band, or draw the bands as a line with `draw_lines`.
+- Colour by level instead of by band, or draw the bands as a line with `kiln.lines`.
 - Use `bands[:8].mean()` (the lows) to shake the whole picture with `translate`, and
   `bands[-16:].mean()` (the highs) to make sparkles.
 - Swap the synth for the mouse from the Sound tutorial and draw what you play.

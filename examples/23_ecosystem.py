@@ -26,7 +26,7 @@ and the moss and the agents end at the same edge.
 
 Each grazer is drawn as big as it is and coloured by its speed, from deep amber for slow
 to pale gold for fast, with a faint whisker as long as its sight. The steps run at a
-fixed 60 a second through ``kiln.fixed_steps``, so it lives the same at any frame rate.
+fixed 60 a second through ``kiln.clock.fixed_steps``, so it lives the same at any frame rate.
 
 Keys    p hunters in or out   space pause   h caption   esc quit
 
@@ -38,7 +38,7 @@ from _common import run_example
 from _kiln_touch import ASH, EMBER, caption, glaze, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, agents
+from kiln import Blend, agents
 
 W, H = 1280, 800
 WORLD = (1000, 800)  # the meadow; the panel of histograms is to its right
@@ -118,8 +118,8 @@ class World:
         self.moss = agents.Field(
             (nx, ny),
             WORLD,
-            diffuse=CREEP,
-            regrow=REGROW,
+            diffusion=CREEP,
+            regrowth=REGROW,
             cap=self.fertile,
             edge=agents.FieldEdge.CLOSED,
         )
@@ -296,16 +296,16 @@ class World:
 
 class Ecosystem(kiln.App):
     def setup(self):
-        kiln.set_window_title("Meadow")
-        kiln.set_frame_rate(60)
-        kiln.set_background_color(*GROUND)
+        kiln.window.title = "Meadow"
+        kiln.clock.target_fps = 60
+        kiln.window.background = GROUND
         self.world = World()
         self.paused = False
         self.caption = True
 
     def update(self):
         world = self.world
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             if self.paused:
                 continue
             world.step(dt)
@@ -316,37 +316,35 @@ class Ecosystem(kiln.App):
         size, speed, sight = world.traits()
         grazer = pop.kind == GRAZER
         hunter = ~grazer
-        kiln.push_style()
-        kiln.enable_alpha_blending()
-        kiln.set_color(*MOSS)
-        world.moss.draw(0, 0)  # one texture, smoothed: thick moss bright, bare ground dark
-        # Each grazer's sight: a faint whisker as long as it sees, along its heading.
-        v = np.linalg.norm(pop.vel, axis=1, keepdims=True)
-        heading = pop.vel / np.maximum(v, 1e-9)
-        tips = pop.pos + heading * sight[:, None]
-        kiln.set_line_width(1)
-        kiln.draw_lines(pop.pos[grazer], tips[grazer], (*ASH, 44))
-        # Grazers: as big as they are, deep amber when slow and pale gold when fast.
-        fast = world.genome["speed"]
-        kiln.draw_circles(pop.pos[grazer], size[grazer], with_alpha(swift(fast[grazer]), 240))
-        if hunter.any():
-            # Hunters: red coals in a glow, brighter while hungry.
-            at, r = pop.pos[hunter], size[hunter]
-            hungry = pop.full[hunter] <= 0
-            kiln.enable_blend_mode(BlendMode.ADD)
-            for grow, alpha in ((3.0, 16), (1.8, 36)):
-                kiln.draw_circles(at, r * grow, with_alpha(heat(0.3 + 0.1 * hungry), alpha))
-            kiln.enable_alpha_blending()
-            kiln.draw_circles(at, r, with_alpha(heat(0.38), 255))
-            kiln.draw_circles(at, r * 0.45, with_alpha(heat(0.6 + 0.2 * hungry), 255))
-        kiln.pop_style()
+        with kiln.style():
+            kiln.blend(Blend.ALPHA)
+            kiln.tint(*MOSS)
+            world.moss.draw(0, 0)  # one texture, smoothed: thick moss bright, bare ground dark
+            # Each grazer's sight: a faint whisker as long as it sees, along its heading.
+            v = np.linalg.norm(pop.vel, axis=1, keepdims=True)
+            heading = pop.vel / np.maximum(v, 1e-9)
+            tips = pop.pos + heading * sight[:, None]
+            kiln.stroke(width=1)
+            kiln.lines(pop.pos[grazer], tips[grazer], (*ASH, 44))
+            # Grazers: as big as they are, deep amber when slow and pale gold when fast.
+            fast = world.genome["speed"]
+            kiln.circles(pop.pos[grazer], size[grazer], with_alpha(swift(fast[grazer]), 240))
+            if hunter.any():
+                # Hunters: red coals in a glow, brighter while hungry.
+                at, r = pop.pos[hunter], size[hunter]
+                hungry = pop.full[hunter] <= 0
+                kiln.blend(Blend.ADD)
+                for grow, alpha in ((3.0, 16), (1.8, 36)):
+                    kiln.circles(at, r * grow, with_alpha(heat(0.3 + 0.1 * hungry), alpha))
+                kiln.blend(Blend.ALPHA)
+                kiln.circles(at, r, with_alpha(heat(0.38), 255))
+                kiln.circles(at, r * 0.45, with_alpha(heat(0.6 + 0.2 * hungry), 255))
         self.draw_panel()
         if self.caption:
-            kiln.push_style()
-            kiln.enable_alpha_blending()
-            kiln.set_color(*GROUND, 200)
-            kiln.draw_rectangle(0, H - 76, WORLD[0], 76)
-            kiln.pop_style()
+            with kiln.style():
+                kiln.blend(Blend.ALPHA)
+                kiln.fill(*GROUND, 200)
+                kiln.rect(0, H - 76, WORLD[0], 76)
             hunters = int(hunter.sum())
             caption(
                 "Meadow",
@@ -359,34 +357,33 @@ class Ecosystem(kiln.App):
         """The panel to the right: the population over time, and a histogram per trait."""
         world = self.world
         x, w = WORLD[0] + 24, W - WORLD[0] - 48
-        kiln.push_style()
-        kiln.enable_alpha_blending()
-        kiln.set_color(*PANEL)
-        kiln.draw_rectangle(WORLD[0], 0, W - WORLD[0], H)
-        kiln.set_color(*ASH, 40)
-        kiln.draw_line(WORLD[0], 0, WORLD[0], H)
-        y = 28
-        label(x, y, "POPULATION", f"{world.time / 60:.1f} min")
-        self.draw_history(x, y + 12, w, 80)
-        y += 130
-        grazer = world.pop.kind == GRAZER
-        genes = world.pop.genome[grazer]
-        start = world.start
-        for column, (name, (lo, hi)) in enumerate(GENES.items()):
-            unit = "pt/s" if name == "speed" else "pt"
-            label(x, y, name.upper(), f"{lo:g}-{hi:g} {unit}")
-            color = with_alpha(swift(CENTERS), 230) if name == "speed" else (*ASH, 150)
-            histogram(x, y + 12, w, 70, genes[:, column], start[:, column], color)
+        with kiln.style():
+            kiln.blend(Blend.ALPHA)
+            kiln.fill(*PANEL)
+            kiln.rect(WORLD[0], 0, W - WORLD[0], H)
+            kiln.fill(*ASH, 40)
+            kiln.line(WORLD[0], 0, WORLD[0], H)
+            y = 28
+            label(x, y, "POPULATION", f"{world.time / 60:.1f} min")
+            self.draw_history(x, y + 12, w, 80)
             y += 130
-        kiln.set_color(*ASH, 130)
-        for i, line in enumerate(LEGEND):
-            kiln.draw_bitmap_string(line, x, H - 92 + 14 * i)
-        kiln.pop_style()
+            grazer = world.pop.kind == GRAZER
+            genes = world.pop.genome[grazer]
+            start = world.start
+            for column, (name, (lo, hi)) in enumerate(GENES.items()):
+                unit = "pt/s" if name == "speed" else "pt"
+                label(x, y, name.upper(), f"{lo:g}-{hi:g} {unit}")
+                color = with_alpha(swift(CENTERS), 230) if name == "speed" else (*ASH, 150)
+                histogram(x, y + 12, w, 70, genes[:, column], start[:, column], color)
+                y += 130
+            kiln.fill(*ASH, 130)
+            for i, line in enumerate(LEGEND):
+                kiln.text(line, x, H - 92 + 14 * i)
 
     def draw_history(self, x, y, w, h):
         """Grazers (gold) and hunters (ember, ten times taller) over the last minutes."""
-        kiln.set_color(*ASH, 30)
-        kiln.draw_rectangle(x, y, w, h)
+        kiln.fill(*ASH, 30)
+        kiln.rect(x, y, w, h)
         history = self.world.history
         if len(history) < 2:
             return
@@ -395,13 +392,13 @@ class Ecosystem(kiln.App):
         t = np.linspace(x, x + w, HISTORY)[-len(counts) :]
         for series, color in ((counts[:, 0], GOLD), (counts[:, 1], EMBER)):
             pts = np.column_stack([t, y + h - series / top * (h - 4)])
-            kiln.set_line_width(1.5)
-            kiln.draw_lines(pts[:-1], pts[1:], (*color, 230))
+            kiln.stroke(width=1.5)
+            kiln.lines(pts[:-1], pts[1:], (*color, 230))
         grazers, hunters = history[-1]
-        kiln.set_color(*GOLD)
-        kiln.draw_bitmap_string(f"{int(grazers):,} grazers", x, y + h + 16)
-        kiln.set_color(*EMBER)
-        kiln.draw_bitmap_string(f"{int(hunters)} hunters x10", x + w - 104, y + h + 16)
+        kiln.fill(*GOLD)
+        kiln.text(f"{int(grazers):,} grazers", x, y + h + 16)
+        kiln.fill(*EMBER)
+        kiln.text(f"{int(hunters)} hunters x10", x + w - 104, y + h + 16)
 
     def key_pressed(self, key):
         if key == ord(" "):
@@ -422,10 +419,10 @@ def swift(gene):
 
 def label(x, y, name, detail):
     """A histogram's title on the left and its range on the right."""
-    kiln.set_color(*ASH, 220)
-    kiln.draw_bitmap_string(name, x, y)
-    kiln.set_color(*ASH, 120)
-    kiln.draw_bitmap_string(detail, x + W - WORLD[0] - 48 - 8 * len(detail), y)
+    kiln.fill(*ASH, 220)
+    kiln.text(name, x, y)
+    kiln.fill(*ASH, 120)
+    kiln.text(detail, x + W - WORLD[0] - 48 - 8 * len(detail), y)
 
 
 def histogram(x, y, w, h, genes, start, color):
@@ -437,17 +434,17 @@ def histogram(x, y, w, h, genes, start, color):
     left = x + np.arange(BINS) * step
     tall = now / top * h
     corner = np.column_stack([left, y + h - tall])
-    kiln.draw_rectangles(corner, np.column_stack([np.full(BINS, step - 1), tall]), color)
+    kiln.rects(corner, np.column_stack([np.full(BINS, step - 1), tall]), color)
     ghost = np.column_stack([left, y + h - was / top * h])
-    kiln.set_line_width(1.5)
-    kiln.draw_lines(ghost, ghost + (step - 1, 0), (*EMBER, 170))
-    kiln.set_color(*ASH, 60)
-    kiln.draw_line(x, y + h + 1, x + w, y + h + 1)
+    kiln.stroke(width=1.5)
+    kiln.lines(ghost, ghost + (step - 1, 0), (*EMBER, 170))
+    kiln.fill(*ASH, 60)
+    kiln.line(x, y + h + 1, x + w, y + h + 1)
     means = ((start.mean(), 90), (genes.mean(), 255)) if len(genes) else ((start.mean(), 90),)
     for mean, alpha in means:
         m = x + mean * w
-        kiln.set_color(*EMBER, alpha)
-        kiln.draw_triangle(m, y + h + 3, m - 4, y + h + 10, m + 4, y + h + 10)
+        kiln.fill(*EMBER, alpha)
+        kiln.triangle(m, y + h + 3, m - 4, y + h + 10, m + 4, y + h + 10)
 
 
 if __name__ == "__main__":

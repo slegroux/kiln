@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -100,19 +101,20 @@ def test_bad_options_or_value_raise():
             for options, value, error in [
                 ((), None, ValueError),
                 (("a", "a"), None, ValueError),
-                (("a", 2), None, TypeError),
                 (("a", "b"), "c", ValueError),
             ]:
                 with pytest.raises(error) as info:
                     gui.choice("c", options, value)
                 seen.append(str(info.value))
+            with raises_bad_type(TypeError, match="must be str", param="options"):
+                gui.choice("c", ("a", 2))
             gui.choice("c", ["a", "b"])
             with pytest.raises(ValueError, match="already has a control"):
                 gui.choice("c", ["x"])
 
     render_frames(Bad(), frames=1, size=SIZE)
-    assert "at least one" in seen[0] and "distinct" in seen[1] and "must be str" in seen[2]
-    assert "must be one of 'a', 'b', got 'c'" in seen[3]
+    assert "at least one" in seen[0] and "distinct" in seen[1]
+    assert "must be one of 'a', 'b', got 'c'" in seen[2]
 
 
 def test_presets_go_through_the_choice_kind():
@@ -216,7 +218,7 @@ def test_a_choice_changed_while_folded_shows_at_once(pinned_clock):
             self.row = self.gui._rows[1]
 
         def update(self):
-            n = kiln.get_frame_num()
+            n = kiln.clock.frame
             if n == 2:
                 self.row.folder.collapsed = False
             if n == 6:
@@ -269,11 +271,13 @@ def test_esc_closes_it_and_the_window_stays_open():
 
     class Count(Choices):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
     app = Count()
     run(
-        app, click(0, 200, PALETTE_Y) + [(3, KeyPress(Key.ESC)), (4, KeyRelease(Key.ESC))], frames=8
+        app,
+        click(0, 200, PALETTE_Y) + [(3, KeyPress(Key.ESCAPE)), (4, KeyRelease(Key.ESCAPE))],
+        frames=8,
     )
     assert app.layer.popup is None and app.palette.value == "Ember"
     assert len(frames) == 8 and app.log == []

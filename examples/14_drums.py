@@ -53,7 +53,7 @@ SYMBOLS = ".xX"
 
 class DrumsExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
+        kiln.clock.target_fps = 60
         self.names = [name for name, *_ in TRACKS]
         self.drums = []
         for _, make, volume, _ in TRACKS:
@@ -107,7 +107,7 @@ class DrumsExample(kiln.App):
             self.sparks.append([x, y, math.cos(angle) * speed, math.sin(angle) * speed, 1.0, hue])
 
     def update(self):
-        dt = min(max(kiln.get_last_frame_time(), 1 / 120), 0.1)
+        dt = min(max(kiln.clock.dt, 1 / 120), 0.1)
         if self.seq.playing:
             step = int(self.seq.beat * self.seq.steps_per_beat)
             for heard in range(self.heard + 1, step + 1):
@@ -127,25 +127,23 @@ class DrumsExample(kiln.App):
             spark[4] -= dt * 1.4
         # Sparks stop short of the grid: the picture above, the instrument below.
         self.sparks = [s for s in self.sparks if s[4] > 0 and s[1] < GRID_Y - 40]
-        self.bands = kiln.get_spectrum(N_BANDS)
+        self.bands = kiln.master.spectrum(N_BANDS)
 
     def draw(self):
         kiln.background(*(int(c + 26 * self.sky) for c in BACKGROUND))
         self.draw_spectrum()
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         self.draw_sun()
         for x, y, _, _, life, hue in self.sparks:
-            kiln.set_color(kiln.Color.from_hsb(hue, 120, 255, int(230 * life)))
-            kiln.draw_circle(x, y, 1.5 + 2.0 * life)
-        kiln.enable_blend_mode(kiln.BlendMode.ALPHA)
+            kiln.fill(kiln.Color.from_hsb(hue, 120, 255, int(230 * life)))
+            kiln.circle(x, y, 1.5 + 2.0 * life)
+        kiln.blend(kiln.Blend.ALPHA)
         self.draw_grid()
         stopped = "" if self.seq.playing else "   (stopped)"
-        kiln.set_color(255, 255, 255, 150)
-        kiln.draw_bitmap_string(
-            f"{self.seq.bpm:.0f} BPM   bar {self.seq.bar + 1}{stopped}", GRID_X, GRID_Y - 30
-        )
-        kiln.set_color(255, 255, 255, 90)
-        kiln.draw_bitmap_string(
+        kiln.fill(255, 255, 255, 150)
+        kiln.text(f"{self.seq.bpm:.0f} BPM   bar {self.seq.bar + 1}{stopped}", GRID_X, GRID_Y - 30)
+        kiln.fill(255, 255, 255, 90)
+        kiln.text(
             "click: hit, accent, off    space: stop / start    up / down: tempo",
             GRID_X,
             GRID_Y + len(TRACKS) * (CELL + GAP) + 14,
@@ -153,24 +151,24 @@ class DrumsExample(kiln.App):
 
     def draw_sun(self) -> None:
         pump = self.pump
-        kiln.no_fill()
-        kiln.set_line_width(2)
+        kiln.fill(None)
+        kiln.stroke(width=2)
         # Cymbal waves: wide, faint rings that travel out and fade.
         for age, strength in self.waves:
             alpha = int(110 * strength * (1 - age / WAVE_S))
-            kiln.set_color(kiln.Color.from_hsb(HUES[7], 110, 255, alpha))
-            kiln.draw_circle(SUN_X, SUN_Y, 80 + 110 * age / WAVE_S)
+            kiln.stroke(kiln.Color.from_hsb(HUES[7], 110, 255, alpha))
+            kiln.circle(SUN_X, SUN_Y, 80 + 110 * age / WAVE_S)
         # The kick's halo: rings that open with each beat.
         for k in range(5):
             alpha = int((0.12 + 0.5 * pump) * 255 * (1 - k / 5))
-            kiln.set_color(kiln.Color.from_hsb(10 + 6 * k, 200, 255, alpha))
-            kiln.draw_circle(SUN_X, SUN_Y, 62 + 22 * pump + k * (9 + 16 * pump))
-        kiln.fill()
+            kiln.stroke(kiln.Color.from_hsb(10 + 6 * k, 200, 255, alpha))
+            kiln.circle(SUN_X, SUN_Y, 62 + 22 * pump + k * (9 + 16 * pump))
+        kiln.stroke(None)
         # The sun: soft layers, brightest at the core.
         for k in range(6):
             radius = (58 + 26 * pump) * (1 - k / 7)
-            kiln.set_color(kiln.Color.from_hsb(14 + 5 * k, 220 - 25 * k, 255, 40 + 20 * k))
-            kiln.draw_circle(SUN_X, SUN_Y, radius)
+            kiln.fill(kiln.Color.from_hsb(14 + 5 * k, 220 - 25 * k, 255, 40 + 20 * k))
+            kiln.circle(SUN_X, SUN_Y, radius)
 
     def draw_spectrum(self) -> None:
         # A quiet horizon behind everything: short, faint bars along the bottom edge.
@@ -178,8 +176,8 @@ class DrumsExample(kiln.App):
         base = HEIGHT - 6
         for i, value in enumerate(self.bands):
             h = 3 + value * 36
-            kiln.set_color(kiln.Color.from_hsb(10 + 180 * i / N_BANDS, 150, 200, 45))
-            kiln.draw_rect_rounded(i * bar + 2, base - h, bar - 4, h, 2)
+            kiln.fill(kiln.Color.from_hsb(10 + 180 * i / N_BANDS, 150, 200, 45))
+            kiln.rect(i * bar + 2, base - h, bar - 4, h, radius=2)
 
     def draw_grid(self) -> None:
         current = self.heard % STEPS if self.seq.playing and self.heard >= 0 else -1
@@ -187,28 +185,28 @@ class DrumsExample(kiln.App):
             y = GRID_Y + row * (CELL + GAP)
             glow = self.flash[row]
             hue = HUES[row]
-            kiln.set_color(kiln.Color.from_hsb(hue, 150, 140 + int(115 * glow)))
-            kiln.draw_bitmap_string(name, GRID_X - 110, y + CELL * 0.65)
+            kiln.fill(kiln.Color.from_hsb(hue, 150, 140 + int(115 * glow)))
+            kiln.text(name, GRID_X - 110, y + CELL * 0.65)
             for column in range(STEPS):
                 x = GRID_X + column * (CELL + GAP)
                 cell = self.grid[row][column]
                 lit = column == current and cell
                 if cell:
                     brightness = (170, 255)[cell - 1]
-                    kiln.set_color(kiln.Color.from_hsb(hue, 170, brightness, 255 if lit else 200))
+                    kiln.fill(kiln.Color.from_hsb(hue, 170, brightness, 255 if lit else 200))
                 else:
                     shade = 34 if column % 4 else 46  # mark the beats
-                    kiln.set_color(shade, shade - 2, shade + 10)
-                kiln.draw_rect_rounded(x, y, CELL, CELL, 6)
+                    kiln.fill(shade, shade - 2, shade + 10)
+                kiln.rect(x, y, CELL, CELL, radius=6)
                 if lit:  # a glow around the cell that is sounding
-                    kiln.enable_blend_mode(kiln.BlendMode.ADD)
-                    kiln.set_color(kiln.Color.from_hsb(hue, 120, 255, int(150 * glow)))
-                    kiln.draw_rect_rounded(x - 4, y - 4, CELL + 8, CELL + 8, 9)
-                    kiln.enable_blend_mode(kiln.BlendMode.ALPHA)
+                    kiln.blend(kiln.Blend.ADD)
+                    kiln.fill(kiln.Color.from_hsb(hue, 120, 255, int(150 * glow)))
+                    kiln.rect(x - 4, y - 4, CELL + 8, CELL + 8, radius=9)
+                    kiln.blend(kiln.Blend.ALPHA)
         if current >= 0:  # the playhead: a thin bar over the column being heard
             x = GRID_X + current * (CELL + GAP)
-            kiln.set_color(255, 255, 255, 160)
-            kiln.draw_rect_rounded(x, GRID_Y - 10, CELL, 3, 1.5)
+            kiln.fill(255, 255, 255, 160)
+            kiln.rect(x, GRID_Y - 10, CELL, 3, radius=1.5)
 
     def cell_at(self, x: float, y: float):
         column = int((x - GRID_X) // (CELL + GAP))
@@ -239,5 +237,5 @@ class DrumsExample(kiln.App):
 
 if __name__ == "__main__":
     if "--frames" in sys.argv:
-        kiln.set_sound_volume(0.0)  # a scripted run plays silently
+        kiln.master.volume = 0.0  # a scripted run plays silently
     run_example(DrumsExample(), WIDTH, HEIGHT, "drums example")

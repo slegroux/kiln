@@ -1,6 +1,7 @@
 """``dsp.fx.reverb`` for the function table (``a``, ``b`` are the param and state records)."""
 
-from numba import carray, cfunc
+from numba import cfunc
+from numba.np.numpy_support import carray
 
 from kiln.sound._shared import FX_REVERB
 from kiln.sound.dsp import fx

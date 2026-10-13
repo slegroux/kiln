@@ -14,12 +14,15 @@ Tests that depend on time take the ``pinned_clock`` fixture (``conftest.py``): e
 frame lasts exactly 1/60 s, so fades and double-clicks don't depend on the machine's load.
 """
 
+import contextlib
+import math
 import sys
 import warnings
 from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 from PIL import Image as PILImage
 
 import kiln
@@ -33,7 +36,7 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
 
@@ -66,25 +69,24 @@ class NoGuiSketch(kiln.App):
     def draw(self):
         kiln.background(*BG)
         with self.fbo:
-            kiln.set_color(255, 200, 80)
+            kiln.fill(255, 200, 80)
             for x, y in self.marks:
-                kiln.draw_circle(x % 120, y % 80, 6)
-        kiln.set_color(255)
+                kiln.circle(x % 120, y % 80, 6)
+        kiln.tint(255)
         self.fbo.draw(260, 200)
-        kiln.push_matrix()
-        kiln.translate(200, 150)
-        kiln.rotate_deg(12)
-        kiln.set_color(255, 122, 69, 200)
-        kiln.draw_rect_rounded(-60, -30, 120, 60, 10)
-        kiln.pop_matrix()
-        kiln.no_fill()
-        kiln.set_line_width(2)
-        kiln.set_color(120, 200, 255)
+        with kiln.transform():
+            kiln.translate(200, 150)
+            kiln.rotate(math.radians(12))
+            kiln.fill(255, 122, 69, 200)
+            kiln.rect(-60, -30, 120, 60, radius=10)
+        kiln.fill(None)
+        kiln.stroke(width=2)
+        kiln.stroke(120, 200, 255)
         for x, y in self.marks:
-            kiln.draw_circle(x, y, 14)
-        kiln.fill()
-        kiln.set_color(230)
-        kiln.draw_bitmap_string(f"{len(self.log)} events", 10, 290)
+            kiln.circle(x, y, 14)
+        kiln.stroke(None)
+        kiln.fill(230)
+        kiln.text(f"{len(self.log)} events", 10, 290)
 
     def mouse_moved(self, x, y):
         self.log.append(f"moved {x:g} {y:g}")
@@ -254,7 +256,6 @@ def test_moves_always_reach_the_app():
     app = Sketch()
     run(app, [(0, MouseMove(ROW_X0 + 10, ROW_Y)), (1, MouseMove(100, HEADER_Y))])
     assert app.log == [f"moved {ROW_X0 + 10} {ROW_Y}", f"moved 100 {HEADER_Y}"]
-    assert (app.mouse_x, app.mouse_y) == (100, HEADER_Y)
 
 
 def test_a_drag_the_app_began_stays_the_apps_over_the_panel():
@@ -281,18 +282,18 @@ def test_a_scroll_over_a_panel_is_the_panels():
     app = Sketch()
     events = [
         (0, MouseMove(ROW_X0 + 10, ROW_Y)),
-        (1, Scroll(0, 1)),  # over the slider
+        (1, MouseScroll(0, 1)),  # over the slider
         (2, MouseMove(100, HEADER_Y)),
-        (3, Scroll(0, 2)),  # over the header
+        (3, MouseScroll(0, 2)),  # over the header
         (4, MouseMove(300, 250)),
-        (5, Scroll(0, 3)),  # outside: the App's
+        (5, MouseScroll(0, 3)),  # outside: the App's
         (6, MousePress(x=ROW_X0 + 10, y=ROW_Y)),
         (7, MouseMove(300, 250)),
-        (8, Scroll(0, 4)),  # outside, but the panel holds the pointer
+        (8, MouseScroll(0, 4)),  # outside, but the panel holds the pointer
         (9, MouseRelease()),
         (10, KeyPress(kiln.Key.TAB)),
         (11, MouseMove(ROW_X0 + 10, ROW_Y)),
-        (12, Scroll(0, 5)),  # where the hidden panel was
+        (12, MouseScroll(0, 5)),  # where the hidden panel was
     ]
     run(app, events)
     assert [e for e in app.log if e.startswith("scrolled")] == [
@@ -317,7 +318,7 @@ def test_tab_hides_and_shows_every_panel_and_still_reaches_key_pressed():
             super().setup()
 
         def update(self):
-            seen[kiln.get_frame_num()] = (self.gui.visible, self.other.visible)
+            seen[kiln.clock.frame] = (self.gui.visible, self.other.visible)
 
     app = TwoPanels()
     frames = []
@@ -362,13 +363,13 @@ def test_tab_with_a_modifier_is_an_ordinary_key(modifier):
 def test_esc_still_quits_with_a_panel_and_a_consuming_layer_keeps_it(monkeypatch):
     def frames_run(app):
         count = []
-        app.update = lambda: count.append(kiln.get_frame_num())
-        run(app, [(2, KeyPress(kiln.Key.ESC))], frames=6)
+        app.update = lambda: count.append(kiln.clock.frame)
+        run(app, [(2, KeyPress(kiln.Key.ESCAPE))], frames=6)
         return len(count), [e for e in app.log if e.startswith("key")]
 
     assert frames_run(Sketch()) == (3, ["key 27"])  # quits after frame 2, App saw the key
     # The layer sees keys before the Esc check: one it consumes neither quits nor reaches the App.
-    monkeypatch.setattr(GuiLayer, "key", lambda self, event, pressed: event.key == kiln.Key.ESC)
+    monkeypatch.setattr(GuiLayer, "key", lambda self, event, pressed: event.key == kiln.Key.ESCAPE)
     assert frames_run(Sketch()) == (6, [])
 
 
@@ -442,7 +443,7 @@ def test_letting_go_of_shift_mid_drag_does_not_jump():
 def test_hiding_a_panel_mid_drag_ends_the_drag(how):
     class Hide(Sketch):
         def update(self):
-            if how == "code" and kiln.get_frame_num() == 1:
+            if how == "code" and kiln.clock.frame == 1:
                 self.gui.visible = False
 
     app = Hide()
@@ -507,7 +508,7 @@ def test_a_panel_comes_back_on_screen_after_the_window_shrinks():
             self.gui.x, self.gui.y = 130, 200
 
         def update(self):
-            if kiln.get_frame_num() == 2:
+            if kiln.clock.frame == 2:
                 _state.renderer.resize((300, 220), (300, 220))
 
     app = Shrink()
@@ -591,14 +592,14 @@ def test_remove_takes_a_panel_off_the_window():
 
     class Remove(Sketch):
         def update(self):
-            if kiln.get_frame_num() == 2:
+            if kiln.clock.frame == 2:
                 self.gui.remove()
                 self.gui.remove()  # again: nothing
 
         def draw(self):
             super().draw()
             panels = _state.window.gui_layer.panels
-            out[kiln.get_frame_num()] = (len(panels), _state.renderer._screen)
+            out[kiln.clock.frame] = (len(panels), _state.renderer._screen)
 
     app = Remove()
     frames = []
@@ -637,17 +638,17 @@ class Painting(kiln.App):
         self.panel = panel
 
     def setup(self):
-        kiln.set_background_auto(False)
+        kiln.window.auto_clear = False
         if self.panel:
             self.gui = kiln.Gui()
             self.amount = self.gui.slider("amount", 0.5, 0.0, 1.0)
 
     def draw(self):
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             kiln.background(*BG)
             for i in range(0, SIZE[0], 10):
-                kiln.set_color(60 + i % 160, 200 - i % 120, 90)
-                kiln.draw_rectangle(i, 0, 5, SIZE[1])
+                kiln.fill(60 + i % 160, 200 - i % 120, 90)
+                kiln.rect(i, 0, 5, SIZE[1])
 
 
 def paint(app, events, frames=12, **kwargs):
@@ -702,7 +703,7 @@ def test_a_sketch_with_no_visible_panel_makes_no_presentation_image():
 
         def draw(self):
             super().draw()
-            out[kiln.get_frame_num()] = _state.renderer._screen
+            out[kiln.clock.frame] = _state.renderer._screen
 
     render_frames(Hidden(), frames=3, size=SIZE)
     assert set(out.values()) == {None}
@@ -710,7 +711,7 @@ def test_a_sketch_with_no_visible_panel_makes_no_presentation_image():
     class Shown(Sketch):
         def draw(self):
             super().draw()
-            out[kiln.get_frame_num()] = _state.renderer._screen
+            out[kiln.clock.frame] = _state.renderer._screen
 
     out.clear()
     render_frames(Shown(), frames=4, size=SIZE)
@@ -727,11 +728,11 @@ def test_screenshots_are_the_art_without_panels(tmp_path):
     class Shoot(Sketch):
         def draw(self):
             super().draw()
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 kiln.save_screen(tmp_path / "draw.png")
                 image = kiln.Image()
                 image.grab_screen(0, 0, *SIZE)
-                grabs["draw"] = image.get_pixels()
+                grabs["draw"] = image.pixels
 
         def key_pressed(self, key):
             super().key_pressed(key)
@@ -739,7 +740,7 @@ def test_screenshots_are_the_art_without_panels(tmp_path):
             kiln.save_screen(tmp_path / "key.png")
             image = kiln.Image()
             image.grab_screen(0, 0, *SIZE)
-            grabs["key"] = image.get_pixels()
+            grabs["key"] = image.pixels
 
     events = [(0, AWAY), (5, KeyPress(ord("s")))]
     app = Shoot()
@@ -768,7 +769,7 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
 
         def end_overlay(r):
             style = r.style
-            seen["overlay"] = (r.current_target, r.matrix, style.stroke_color, style.blend_mode)
+            seen["overlay"] = (r.current_target, r.matrix, style.stroke, style.blend)
             seen["into"] = {seg[4] for seg in r.segments}
             seen["screen"] = r._screen
             real_draw(r)
@@ -790,11 +791,12 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
             kiln.background(*BG)
             kiln.translate(500, 500)  # would push the panel off screen
             kiln.scale(3)
-            kiln.set_stroke_color(255, 0, 0)  # would outline every panel shape in red
-            kiln.set_color(0, 255, 0)
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
-            kiln.set_line_width(7)
-            self.fbo.begin()  # left begun: the frame's end ends it; the panel draws on screen
+            kiln.stroke(255, 0, 0)  # would outline every panel shape in red
+            kiln.fill(0, 255, 0)
+            kiln.blend(kiln.Blend.ADD)
+            kiln.stroke(width=7)
+            # left open: the frame's end ends it; the panel draws on screen
+            contextlib.ExitStack().enter_context(self.fbo)
 
     class Clean(kiln.App):
         def setup(self):
@@ -806,9 +808,9 @@ def test_the_panel_draws_in_window_points_whatever_state_the_sketch_left(monkeyp
 
     events = [(0, AWAY)]
     with warnings.catch_warnings(record=True):
-        warnings.simplefilter("always")  # the Fbo left begun warns once
+        warnings.simplefilter("always")  # the Fbo left open warns once
         pixels = render_frames(Messy(), frames=2, size=SIZE, events=events, with_gui=True)
-    assert seen["overlay"] == (None, IDENTITY, None, kiln.BlendMode.ALPHA)
+    assert seen["overlay"] == (None, IDENTITY, None, kiln.Blend.ALPHA)
     assert seen["into"] == {seen["screen"]}  # every overlay draw goes to the presentation image
     assert seen["after"][0] is seen["before"][0] and seen["after"][1] == seen["before"][1]
     assert seen["after"][2] is seen["before"][2]
@@ -839,13 +841,12 @@ def test_a_six_slider_panel_is_two_draws_within_the_budget(last, monkeypatch):
 
         def draw(self):
             kiln.background(*BG)
-            kiln.set_color(255, 122, 69)
+            kiln.fill(255, 122, 69)
             if last == "circle":
-                kiln.draw_circle(300, 200, 50)
+                kiln.circle(300, 200, 50)
             else:
-                kiln.begin_shape()
-                kiln.vertices([(250, 150), (350, 150), (300, 250)])
-                kiln.end_shape(True)
+                with kiln.shape(close=True):
+                    kiln.vertices([(250, 150), (350, 150), (300, 250)])
 
     calls = {}
     for with_gui in (False, True):
@@ -878,7 +879,7 @@ def test_the_value_text_stays_right_aligned_when_its_width_changes():
             self.n = self.gui.slider("n", 1.0, 0.0, 1000.0)  # shows "1.0"
 
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.n.value = 500.0  # "500.0": wider
 
     shown = []
@@ -909,7 +910,7 @@ def test_slider_kinds_and_bad_ranges():
             for bad in ((5, 5, 5), (0, 1, 0), (2.0, 0.0, 1.0)):
                 with pytest.raises(ValueError):
                     gui.slider("bad", *bad)
-            with pytest.raises(TypeError):
+            with raises_bad_type(TypeError, param="value"):
                 gui.slider("bad", "3", 0, 10)
 
     render_frames(Make(), size=SIZE)

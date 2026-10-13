@@ -5,6 +5,7 @@ import ctypes
 import ctypes.util
 import os
 import sys
+from typing import Any
 
 import glfw
 import zengl
@@ -12,7 +13,7 @@ import zengl
 from kiln import _state
 from kiln.events import (
     MODIFIER_KEYS,
-    DragInfo,
+    DropInfo,
     Key,
     KeyEvent,
     MouseButton,
@@ -79,12 +80,16 @@ def _set_activation_policy(policy: int) -> None:
     if sys.platform != "darwin" or policy == _activation_policy:
         return
     try:
-        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))
+        # find_library("objc") is never None on macOS; LoadLibrary(None) would open the
+        # process itself, which links objc anyway. The stub takes only a str.
+        objc = ctypes.cdll.LoadLibrary(ctypes.util.find_library("objc"))  # pyright: ignore[reportArgumentType]
         objc.objc_getClass.restype = ctypes.c_void_p
         objc.objc_getClass.argtypes = [ctypes.c_char_p]
         objc.sel_registerName.restype = ctypes.c_void_p
         objc.sel_registerName.argtypes = [ctypes.c_char_p]
         send = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+        if send is None:
+            return
         get = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(send)
         set_policy = ctypes.CFUNCTYPE(
             ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_long
@@ -96,17 +101,17 @@ def _set_activation_policy(policy: int) -> None:
         pass
 
 
-# GLFW numbers right as 1 and middle as 2; oF numbers them the other way round.
-_GLFW_BUTTONS = {
+# GLFW numbers right as 1 and middle as 2; MouseButton numbers them the other way round.
+_GLFW_BUTTONS: dict[int, MouseButton] = {
     glfw.MOUSE_BUTTON_LEFT: MouseButton.LEFT,
     glfw.MOUSE_BUTTON_MIDDLE: MouseButton.MIDDLE,
     glfw.MOUSE_BUTTON_RIGHT: MouseButton.RIGHT,
 }
 
 
-_GLFW_BUTTON_OF = {of: glfw_button for glfw_button, of in _GLFW_BUTTONS.items()}
+_GLFW_BUTTON_OF: dict[int, int] = {of: glfw_button for glfw_button, of in _GLFW_BUTTONS.items()}
 
-# The GLFW modifier bit behind each of oF's generic modifier codes.
+# The GLFW modifier bit behind each generic modifier code (Key.SHIFT...).
 _OF_TO_GLFW_MODS = (
     (Key.SHIFT, glfw.MOD_SHIFT),
     (Key.CONTROL, glfw.MOD_CONTROL),
@@ -116,7 +121,7 @@ _OF_TO_GLFW_MODS = (
 
 
 class GlfwWindow:
-    """An OpenGL 4.1 core window driving an App. Equivalent to ofAppGLFWWindow.
+    """An OpenGL 4.1 core window driving an App.
 
     Logical coordinates are window points; the renderer draws at framebuffer
     pixels, so a Retina display gets twice the resolution with the same
@@ -142,12 +147,16 @@ class GlfwWindow:
         RuntimeError: GLFW or an OpenGL 4.1 core context is unavailable.
 
     Attributes:
-        escape_quits: When True, ESC closes the window. Equivalent to ofSetEscapeQuitsApp.
+        escape_quits: When True, ESC closes the window.
         renderer: The window's Renderer2D.
         ctx: The window's zengl context.
         gui_layer: The window's kiln.Gui panels (``kiln.gui.layer.GuiLayer``). It
             sees every mouse, scroll and key event first; one it consumes stops there.
     """
+
+    # The GLFW window pointer while the window is open, None before and after. Every glfw
+    # call that takes it runs on an open window; glfw's stubs take a non-None pointer.
+    _handle: Any
 
     def __init__(
         self,
@@ -191,6 +200,8 @@ class GlfwWindow:
                 raise RuntimeError(f"glfw.create_window() failed. {_NO_GL_HINT}")
             glfw.make_context_current(self._handle)
             glfw.swap_interval(1 if vsync else 0)
+            self.vsync = vsync
+            self.title = title  # GLFW reads a title back only from 3.4
             # zengl.init() loads GL for the current GL context and creates a
             # fresh zengl Context for this window; the previous window's zengl
             # Context, if any, is marked lost.
@@ -207,7 +218,7 @@ class GlfwWindow:
             # Held mouse buttons in press order; held keys as Kiln key codes.
             self.buttons_down: list[int] = []
             self.keys_down: set[int] = set()
-            # The modifiers held, as oF bits, from the latest key or button event.
+            # The modifiers held, as Key bits, from the latest key or button event.
             self.modifiers = 0
             self._key_for_glfw: dict[int, int] = {}
             self.gui_layer = GuiLayer(self)
@@ -224,7 +235,9 @@ class GlfwWindow:
         glfw.set_scroll_callback(self._handle, self._on_scroll)
         glfw.set_cursor_enter_callback(self._handle, self._on_cursor_enter)
         glfw.set_window_focus_callback(self._handle, self._on_focus)
-        glfw.set_drop_callback(self._handle, self._on_drop)
+        # glfw's stub types the callback as (window, int, str); pyGLFW calls it with
+        # (window, paths), the list of dropped paths.
+        glfw.set_drop_callback(self._handle, self._on_drop)  # pyright: ignore[reportArgumentType]
         glfw.set_window_size_callback(self._handle, self._on_window_size)
         glfw.set_framebuffer_size_callback(self._handle, self._on_resize)
         _state.window = self
@@ -271,8 +284,8 @@ class GlfwWindow:
         """Updates held keys and modifiers, then offers the key to the Gui layer, then the App.
 
         A side-specific modifier key (``Key.LEFT_SHIFT``...) also holds its
-        generic code (``Key.SHIFT``...) while either side is down, as in oF,
-        so ``get_key_pressed(Key.SHIFT)`` works. Unlike oF, the App gets one
+        generic code (``Key.SHIFT``...) while either side is down,
+        so ``Key.SHIFT in kiln.keys`` works. The App gets one
         callback, with the side-specific code, not a second one with the
         generic code. Real and simulated keys both come here. In order:
         the held keys update; the Gui layer sees the key (Tab alone shows or
@@ -294,7 +307,7 @@ class GlfwWindow:
         self.modifiers = event.modifiers
         if self.gui_layer.key(event, pressed):
             return
-        if pressed and code == Key.ESC and self.escape_quits:
+        if pressed and code == Key.ESCAPE and self.escape_quits:
             glfw.set_window_should_close(self._handle, True)
         if self.app is not None:
             if pressed:
@@ -308,7 +321,6 @@ class GlfwWindow:
         app = self.app
         if app is None:
             return
-        app.mouse_x, app.mouse_y = x, y
         if self.gui_layer.move(x, y, self.modifiers):
             return  # a drag that started on a Gui panel is the panel's
         if self.buttons_down:
@@ -317,8 +329,8 @@ class GlfwWindow:
         else:
             app.mouse_moved_event(MouseEvent(x, y, modifiers=self.modifiers))
 
-    def _on_mouse_button(self, handle, button: int, action: int, mods: int) -> None:
-        button = _GLFW_BUTTONS.get(button)
+    def _on_mouse_button(self, handle, glfw_button: int, action: int, mods: int) -> None:
+        button = _GLFW_BUTTONS.get(glfw_button)
         if button is None:
             return
         x, y = self.mouse_x, self.mouse_y
@@ -362,7 +374,7 @@ class GlfwWindow:
 
     def _on_drop(self, handle, paths: list[str]) -> None:
         if self.app is not None:
-            self.app.drag_event(DragInfo(list(paths), (self.mouse_x, self.mouse_y)))
+            self.app.files_dropped(DropInfo(list(paths), (self.mouse_x, self.mouse_y)))
 
     def _on_window_size(self, handle, width: int, height: int) -> None:
         self._resized = True
@@ -425,7 +437,7 @@ class GlfwWindow:
 
     def should_close(self) -> bool:
         """Returns True once the window has been asked to close."""
-        return glfw.window_should_close(self._handle)
+        return bool(glfw.window_should_close(self._handle))
 
     def set_should_close(self) -> None:
         """Asks the frame loop to stop after the current frame."""
@@ -448,8 +460,8 @@ class GlfwWindow:
         for events in short sleeps: no update or draw runs and no frame is
         counted, and the frame clock restarts when the window comes back.
 
-        As in oF, the default frame rate is unlimited and vsync (on by
-        default) is the only throttle; ``set_frame_rate`` sets a target.
+        The default frame rate is unlimited and vsync (on by
+        default) is the only throttle; ``clock.target_fps`` sets a target.
 
         Args:
             app: The App to drive.
@@ -490,7 +502,6 @@ class GlfwWindow:
             else:
                 self.mouse_x, self.mouse_y = mouse
             self.previous_mouse_x, self.previous_mouse_y = self.mouse_x, self.mouse_y
-            app.mouse_x, app.mouse_y = self.mouse_x, self.mouse_y
             self.gui_layer.cancel()
             app.setup()
             _state.end_setup()

@@ -42,88 +42,85 @@ def _star(cx, cy, r_out, r_in, n=5):
 def baseline_scene():
     """Draws every shape kind filled (top half) and outlined (bottom half)."""
     rng = np.random.default_rng(7)
-    kiln.push_style()
-    for half, fill in enumerate((True, False)):
-        (kiln.fill if fill else kiln.no_fill)()
-        kiln.push_matrix()
-        kiln.translate(0, 120 * half)
-        kiln.set_line_width(3)
-        # SDF kinds.
-        kiln.set_color(255, 140, 40)
-        kiln.draw_circle(20, 20, 14)
-        kiln.set_color(40, 200, 255, 180)
-        kiln.draw_ellipse(55, 20, 36, 22)
-        kiln.set_color(120, 255, 120)
-        kiln.draw_rectangle(78, 6, 30, 28)
-        kiln.set_rect_mode(kiln.RectMode.CENTER)
-        kiln.draw_rect_rounded(130, 20, 30, 26, 8)
-        kiln.set_rect_mode(kiln.RectMode.CORNER)
-        kiln.draw_rect_rounded_corners(150, 6, 30, 28, 0, 4, 10, 14)
-        kiln.set_color(255, 80, 160)
-        kiln.draw_triangle(190, 34, 205, 6, 222, 30)
-        kiln.draw_line(230, 6, 260, 34)
-        kiln.set_color(255)
-        kiln.draw_bitmap_string("Kiln", 265, 24)
-        # Under a rotation and a non-uniform scale.
-        kiln.push_matrix()
-        kiln.translate(30, 62)
-        kiln.rotate_deg(25)
-        kiln.scale(1.6, 0.7)
-        kiln.set_color(200, 120, 255)
-        kiln.draw_circle(0, 0, 12)
-        kiln.draw_rectangle(16, -8, 16, 16)
-        kiln.draw_triangle(-20, 10, -8, 20, -24, 24)
-        kiln.draw_line(-10, -14, 10, -14)
-        kiln.pop_matrix()
-        # Custom shapes: small and large contours, holes, curves, beziers.
-        kiln.set_color(255, 220, 90)
-        kiln.begin_shape()
-        _star(80, 62, 16, 7)
-        kiln.end_shape(True)
-        kiln.begin_shape()
-        kiln.vertices([(102, 48), (120, 76), (128, 50), (140, 70)])
-        kiln.end_shape(False)
-        kiln.set_poly_mode(kiln.PolyWindingMode.NONZERO)
-        kiln.begin_shape()
-        kiln.vertices([(146, 46), (176, 46), (176, 76), (146, 76)])
-        kiln.next_contour(True)
-        kiln.vertices([(154, 54), (168, 54), (168, 68), (154, 68)])
-        kiln.next_contour(True)
-        kiln.vertices([(170, 40), (184, 60), (160, 64)])
-        kiln.end_shape(True)
-        kiln.set_poly_mode(kiln.PolyWindingMode.ODD)
-        kiln.set_color(90, 255, 200, 200)
-        kiln.begin_shape()
-        for x, y in ((186, 76), (186, 76), (196, 46), (210, 72), (220, 48), (220, 48)):
-            kiln.curve_vertex(x, y)
-        kiln.end_shape(False)
-        kiln.begin_shape()
-        kiln.vertex(224, 74)
-        kiln.bezier_vertex(224, 40, 256, 40, 256, 74)
-        kiln.end_shape(True)
-        t = np.linspace(0, 2 * np.pi, 60, endpoint=False)
-        kiln.begin_shape()
-        kiln.vertices(np.column_stack((280 + 16 * np.cos(t), 62 + 12 * np.sin(3 * t) + 4)))
-        kiln.end_shape(True)
-        kiln.set_color(255, 255, 255, 220)
-        kiln.draw_bezier(10, 112, 20, 84, 50, 84, 60, 112)
-        kiln.draw_curve(60, 130, 66, 112, 100, 90, 110, 120)
-        # Bulk calls, with per-shape colours and with the current one.
-        n = 12
-        xy = np.column_stack((np.linspace(120, 300, n), np.full(n, 96)))
-        colors = rng.integers(60, 256, (n, 4)).astype(float)
-        kiln.draw_circles(xy, rng.uniform(3, 7, n), colors)
-        kiln.draw_ellipses(xy + (6, 12), [[10, 5]])
-        kiln.draw_rectangles(xy + (-4, 14), rng.uniform(4, 8, (n, 2)), colors[::-1])
-        kiln.draw_lines(xy + (-6, -8), xy + (6, -14), colors)
-        kiln.pop_matrix()
-    kiln.fill()
-    kiln.draw_bitmap_string_highlight("hi", 296, 234)
-    kiln.enable_blend_mode(kiln.BlendMode.ADD)
-    kiln.set_color(120, 40, 20)
-    kiln.draw_circle(300, 180, 12)
-    kiln.draw_circle(308, 186, 12)
-    kiln.pop_style()
+    with kiln.style():
+        for half, fill in enumerate((True, False)):
+            # Filled in the colour (top), or outlined in it (bottom).
+            ink = kiln.fill if fill else kiln.stroke
+            if not fill:
+                kiln.fill(None)
+            with kiln.transform():
+                kiln.translate(0, 120 * half)
+                kiln.stroke(width=3)
+                # SDF kinds.
+                ink(255, 140, 40)
+                kiln.circle(20, 20, 14)
+                ink(40, 200, 255, 180)
+                kiln.ellipse(55, 20, 18, 11)
+                ink(120, 255, 120)
+                kiln.rect(78, 6, 30, 28)
+                kiln.rect_mode(kiln.RectMode.CENTER)
+                kiln.rect(130, 20, 30, 26, radius=8)
+                kiln.rect_mode(kiln.RectMode.CORNER)
+                kiln.rect(150, 6, 30, 28, radius=(0, 4, 10, 14))
+                ink(255, 80, 160)
+                kiln.triangle(190, 34, 205, 6, 222, 30)
+                kiln.line(230, 6, 260, 34)
+                with kiln.style(fill=255):
+                    kiln.text("Kiln", 265, 24)
+                # Under a rotation and a non-uniform scale.
+                with kiln.transform():
+                    kiln.translate(30, 62)
+                    kiln.rotate(math.radians(25))
+                    kiln.scale(1.6, 0.7)
+                    ink(200, 120, 255)
+                    kiln.circle(0, 0, 12)
+                    kiln.rect(16, -8, 16, 16)
+                    kiln.triangle(-20, 10, -8, 20, -24, 24)
+                    kiln.line(-10, -14, 10, -14)
+                # Custom shapes: small and large contours, holes, curves, beziers.
+                ink(255, 220, 90)
+                with kiln.shape(close=True):
+                    _star(80, 62, 16, 7)
+                with kiln.shape(close=False):
+                    kiln.vertices([(102, 48), (120, 76), (128, 50), (140, 70)])
+                kiln.winding(kiln.Winding.NONZERO)
+                with kiln.shape(close=True):
+                    kiln.vertices([(146, 46), (176, 46), (176, 76), (146, 76)])
+                    kiln.next_contour(True)
+                    kiln.vertices([(154, 54), (168, 54), (168, 68), (154, 68)])
+                    kiln.next_contour(True)
+                    kiln.vertices([(170, 40), (184, 60), (160, 64)])
+                kiln.winding(kiln.Winding.ODD)
+                ink(90, 255, 200, 200)
+                with kiln.shape(close=False):
+                    for x, y in ((186, 76), (186, 76), (196, 46), (210, 72), (220, 48), (220, 48)):
+                        kiln.curve_vertex(x, y)
+                with kiln.shape(close=True):
+                    kiln.vertex(224, 74)
+                    kiln.bezier_vertex(224, 40, 256, 40, 256, 74)
+                t = np.linspace(0, 2 * np.pi, 60, endpoint=False)
+                with kiln.shape(close=True):
+                    kiln.vertices(
+                        np.column_stack((280 + 16 * np.cos(t), 62 + 12 * np.sin(3 * t) + 4))
+                    )
+                ink(255, 255, 255, 220)
+                kiln.bezier(10, 112, 20, 84, 50, 84, 60, 112)
+                kiln.curve(60, 130, 66, 112, 100, 90, 110, 120)
+                # Bulk calls, with per-shape colours and with the current one.
+                n = 12
+                xy = np.column_stack((np.linspace(120, 300, n), np.full(n, 96)))
+                colors = rng.integers(60, 256, (n, 4)).astype(float)
+                kiln.circles(xy, rng.uniform(3, 7, n), colors)
+                kiln.ellipses(xy + (6, 12), [[5, 2.5]])
+                kiln.rects(xy + (-4, 14), rng.uniform(4, 8, (n, 2)), colors[::-1])
+                kiln.lines(xy + (-6, -8), xy + (6, -14), colors)
+        kiln.stroke(None)
+        with kiln.style(fill="white"):
+            kiln.text("hi", 296, 234, background="black")
+        kiln.blend(kiln.Blend.ADD)
+        kiln.fill(120, 40, 20)
+        kiln.circle(300, 180, 12)
+        kiln.circle(308, 186, 12)
 
 
 def capture(fn, size, pixel_ratio=1.0, background=(20, 24, 32)):
@@ -173,8 +170,8 @@ def test_no_stroke_color_is_identical_to_the_base_commit(ratio):
 
 def test_no_stroke_after_a_stroke_color_is_identical_to_the_base_commit():
     def scene():
-        kiln.set_stroke_color(0, 255, 0)
-        kiln.no_stroke()
+        kiln.stroke(0, 255, 0)
+        kiln.stroke(None)
         baseline_scene()
 
     base = np.load(BASELINE)
@@ -225,9 +222,9 @@ def assert_ring(img, cx, cy, radius, width, fill, stroke, background=(0, 0, 0), 
 
 
 def fill_and_stroke(width=4.0, stroke=BLUE):
-    kiln.set_color(*RED)
-    kiln.set_stroke_color(*stroke)
-    kiln.set_line_width(width)
+    kiln.fill(*RED)
+    kiln.stroke(*stroke)
+    kiln.stroke(width=width)
 
 
 # --- fill + stroke on the SDF kinds --------------------------------------------------
@@ -236,7 +233,7 @@ def fill_and_stroke(width=4.0, stroke=BLUE):
 def test_filled_circle_with_a_4pt_stroke():
     def draw():
         fill_and_stroke()
-        kiln.draw_circle(64, 64, 30)
+        kiln.circle(64, 64, 30)
 
     assert_ring(render(draw), 64, 64, 30, 4, RED, BLUE)
 
@@ -244,19 +241,20 @@ def test_filled_circle_with_a_4pt_stroke():
 def test_no_fill_with_a_stroke_color_outlines_in_the_stroke_color():
     def draw():
         fill_and_stroke()
-        kiln.no_fill()
-        kiln.draw_circle(64, 64, 30)
+        kiln.fill(None)
+        kiln.circle(64, 64, 30)
 
     assert_ring(render(draw), 64, 64, 30, 4, None, BLUE)
 
 
-def test_no_stroke_goes_back_to_one_color():
+def test_stroke_none_fills_only_and_fill_none_outlines_in_the_stroke():
     def draw():
         fill_and_stroke()
-        kiln.no_stroke()
-        kiln.draw_circle(40, 64, 20)  # filled, no ring
-        kiln.no_fill()
-        kiln.draw_circle(100, 64, 20)  # outlined in set_color, as in oF
+        kiln.stroke(None)
+        kiln.circle(40, 64, 20)  # filled, no ring
+        kiln.fill(None)
+        kiln.stroke(*RED)
+        kiln.circle(100, 64, 20)  # outlined only
 
     img = render(draw)
     d = distances(img, 40, 64)
@@ -270,9 +268,9 @@ def test_no_stroke_goes_back_to_one_color():
 def test_set_stroke_color_none_is_no_stroke():
     def draw():
         fill_and_stroke()
-        kiln.set_stroke_color(None)
-        seen.append(kiln.get_style().stroke_color)
-        kiln.draw_circle(64, 64, 30)
+        kiln.stroke(None)
+        seen.append(kiln.current_style().stroke)
+        kiln.circle(64, 64, 30)
 
     seen = []
     img = render(draw)
@@ -286,17 +284,17 @@ def test_get_style_reports_the_stroke_color():
     seen = []
 
     def draw():
-        seen.append(kiln.get_style().stroke_color)
-        kiln.set_stroke_color(10, 20, 30)
-        seen.append(kiln.get_style().stroke_color)
-        kiln.set_stroke_color(40, 128)  # gray, alpha
-        seen.append(kiln.get_style().stroke_color)
-        kiln.set_stroke_color(kiln.Color(1, 2, 3), 4)  # colour, alpha
-        seen.append(kiln.get_style().stroke_color)
-        kiln.set_stroke_color(5, 6, 7, 8)
-        seen.append(kiln.get_style().stroke_color)
-        kiln.no_stroke()
-        seen.append(kiln.get_style().stroke_color)
+        seen.append(kiln.current_style().stroke)
+        kiln.stroke(10, 20, 30)
+        seen.append(kiln.current_style().stroke)
+        kiln.stroke(40, 128)  # gray, alpha
+        seen.append(kiln.current_style().stroke)
+        kiln.stroke(kiln.Color(1, 2, 3), 4)  # colour, alpha
+        seen.append(kiln.current_style().stroke)
+        kiln.stroke(5, 6, 7, 8)
+        seen.append(kiln.current_style().stroke)
+        kiln.stroke(None)
+        seen.append(kiln.current_style().stroke)
 
     render(draw, size=(8, 8))
     assert seen == [None, (10, 20, 30, 255), (40, 40, 40, 128), (1, 2, 3, 4), (5, 6, 7, 8), None]
@@ -304,16 +302,16 @@ def test_get_style_reports_the_stroke_color():
 
 # One shape per SDF kind: (draw, a point inside, a point on the outline, outward normal).
 SDF_KINDS = {
-    "circle": (lambda: kiln.draw_circle(64, 64, 30), (64, 64), (94, 64)),
-    "ellipse": (lambda: kiln.draw_ellipse(64, 64, 80, 50), (64, 64), (64, 89)),
-    "rectangle": (lambda: kiln.draw_rectangle(24, 34, 80, 60), (64, 64), (104, 64)),
-    "rect_rounded": (lambda: kiln.draw_rect_rounded(24, 34, 80, 60, 12), (64, 64), (64, 34)),
+    "circle": (lambda: kiln.circle(64, 64, 30), (64, 64), (94, 64)),
+    "ellipse": (lambda: kiln.ellipse(64, 64, 40, 25), (64, 64), (64, 89)),
+    "rectangle": (lambda: kiln.rect(24, 34, 80, 60), (64, 64), (104, 64)),
+    "rect_rounded": (lambda: kiln.rect(24, 34, 80, 60, radius=12), (64, 64), (64, 34)),
     "rect_rounded_corners": (
-        lambda: kiln.draw_rect_rounded_corners(24, 34, 80, 60, 0, 10, 20, 5),
+        lambda: kiln.rect(24, 34, 80, 60, radius=(0, 10, 20, 5)),
         (64, 64),
         (24, 64),
     ),
-    "triangle": (lambda: kiln.draw_triangle(20, 100, 108, 100, 64, 20), (64, 70), (64, 100)),
+    "triangle": (lambda: kiln.triangle(20, 100, 108, 100, 64, 20), (64, 70), (64, 100)),
 }
 
 
@@ -324,7 +322,8 @@ def test_every_sdf_kind_strokes_in_the_stroke_color(kind, fill):
 
     def draw():
         fill_and_stroke(width=6)
-        (kiln.fill if fill else kiln.no_fill)()
+        if not fill:
+            kiln.fill(None)
         shape()
 
     img = render(draw)
@@ -337,24 +336,25 @@ def test_every_sdf_kind_strokes_in_the_stroke_color(kind, fill):
 def test_lines_are_strokes_drawn_in_the_stroke_color():
     def draw():
         fill_and_stroke()
-        kiln.draw_line(10, 20, 118, 20)
-        kiln.draw_lines([(10, 60)], [(118, 60)])
-        kiln.draw_lines([(10, 100)], [(118, 100)], color=YELLOW)  # an explicit colour wins
+        kiln.line(10, 20, 118, 20)
+        kiln.lines([(10, 60)], [(118, 60)])
+        kiln.lines([(10, 100)], [(118, 100)], color=YELLOW)  # an explicit colour wins
 
     img = render(draw)
-    assert_color(img[19:21, 20:108, :3].reshape(-1, 3), BLUE, "draw_line")
-    assert_color(img[59:61, 20:108, :3].reshape(-1, 3), BLUE, "draw_lines")
-    assert_color(img[99:101, 20:108, :3].reshape(-1, 3), YELLOW, "draw_lines color=")
+    assert_color(img[19:21, 20:108, :3].reshape(-1, 3), BLUE, "line")
+    assert_color(img[59:61, 20:108, :3].reshape(-1, 3), BLUE, "lines")
+    assert_color(img[99:101, 20:108, :3].reshape(-1, 3), YELLOW, "lines color=")
 
 
 def test_text_keeps_the_fill_color():
     def text(stroke):
         def draw():
-            kiln.set_color(*RED)
+            kiln.fill(*RED)
             if stroke:
-                kiln.set_stroke_color(*BLUE)
-            kiln.draw_bitmap_string("Kiln text", 8, 20)
-            kiln.draw_bitmap_string_highlight("box", 8, 50)
+                kiln.stroke(*BLUE)
+            kiln.text("Kiln text", 8, 20)
+            with kiln.style(fill="white"):
+                kiln.text("box", 8, 50, background="black")
 
         return draw
 
@@ -365,16 +365,16 @@ def test_text_keeps_the_fill_color():
 
 
 def square(close=True, x=34, y=34, side=60):
-    kiln.begin_shape()
-    kiln.vertices([(x, y), (x + side, y), (x + side, y + side), (x, y + side)])
-    kiln.end_shape(close)
+    with kiln.shape(close=close):
+        kiln.vertices([(x, y), (x + side, y), (x + side, y + side), (x, y + side)])
 
 
 @pytest.mark.parametrize("fill", [True, False])
 def test_custom_shape_fill_and_stroke(fill):
     def draw():
         fill_and_stroke()
-        (kiln.fill if fill else kiln.no_fill)()
+        if not fill:
+            kiln.fill(None)
         square()
 
     img = render(draw)
@@ -401,12 +401,11 @@ def test_the_stroke_follows_the_winding_rule_outline():
 
     def draw():
         fill_and_stroke()
-        kiln.set_poly_mode(kiln.PolyWindingMode.NONZERO)
-        kiln.begin_shape()
-        for i in range(5):
-            a = 2 * math.pi * 2 * i / 5 - math.pi / 2
-            kiln.vertex(64 + 50 * math.cos(a), 64 + 50 * math.sin(a))
-        kiln.end_shape(True)
+        kiln.winding(kiln.Winding.NONZERO)
+        with kiln.shape(close=True):
+            for i in range(5):
+                a = 2 * math.pi * 2 * i / 5 - math.pi / 2
+                kiln.vertex(64 + 50 * math.cos(a), 64 + 50 * math.sin(a))
 
     img = render(draw)
     # The inner pentagon (vertices 19 points out) is filled, with no stroke across it.
@@ -417,10 +416,10 @@ def test_the_stroke_follows_the_winding_rule_outline():
 @pytest.mark.parametrize(
     "curve",
     [
-        lambda: kiln.draw_bezier(14, 100, 30, 20, 98, 20, 114, 100),
-        lambda: kiln.draw_curve(14, 140, 14, 100, 114, 100, 114, 140),
+        lambda: kiln.bezier(14, 100, 30, 20, 98, 20, 114, 100),
+        lambda: kiln.curve(14, 140, 14, 100, 114, 100, 114, 140),
     ],
-    ids=["draw_bezier", "draw_curve"],
+    ids=["bezier", "curve"],
 )
 def test_curves_fill_and_stroke(curve):
     def draw():
@@ -447,25 +446,28 @@ def test_bulk_records_match_single_calls(fill):
 
     def setup():
         fill_and_stroke(width=2, stroke=(10, 200, 30, 180))
-        (kiln.fill if fill else kiln.no_fill)()
+        if not fill:
+            kiln.fill(None)
 
     def single():
         setup()
         for (x, y), (w, h), c in zip(xy, size, colors, strict=True):
-            kiln.set_color(c)
-            kiln.draw_circle(x, y, w)
-            kiln.draw_ellipse(x, y, w, h)
-            kiln.draw_rectangle(x, y, w, h)
-            kiln.draw_line(x, y, w, h)
+            if fill:  # under fill(None) the stroke colour outlines everything
+                kiln.fill(c)
+            kiln.circle(x, y, w)
+            kiln.ellipse(x, y, w / 2, h / 2)
+            kiln.rect(x, y, w, h)
+            kiln.line(x, y, w, h)
 
     def bulk():
         setup()
         for i in range(n):
-            kiln.set_color(colors[i])
-            kiln.draw_circles(xy[i : i + 1], size[i, 0])
-            kiln.draw_ellipses(xy[i : i + 1], size[i : i + 1])
-            kiln.draw_rectangles(xy[i : i + 1], size[i : i + 1])
-            kiln.draw_lines(xy[i : i + 1], size[i : i + 1])
+            if fill:
+                kiln.fill(colors[i])
+            kiln.circles(xy[i : i + 1], size[i, 0])
+            kiln.ellipses(xy[i : i + 1], size[i : i + 1] / 2)
+            kiln.rects(xy[i : i + 1], size[i : i + 1])
+            kiln.lines(xy[i : i + 1], size[i : i + 1])
 
     expected = records_of(single)
     assert len(expected) == 20 * n * (7 if fill else 4)
@@ -474,7 +476,7 @@ def test_bulk_records_match_single_calls(fill):
 
 @pytest.mark.parametrize("fill", [True, False])
 def test_bulk_draws_like_single_calls_in_order(fill):
-    """Per-circle fill colours under fill(); under no_fill() the outlines are the stroke colour."""
+    """Per-circle fill colours; under fill(None) the outlines are the stroke colour."""
     rng = np.random.default_rng(4)
     n = 300
     xy = rng.uniform(-10, 138, (n, 2))
@@ -483,17 +485,19 @@ def test_bulk_draws_like_single_calls_in_order(fill):
 
     def setup():
         fill_and_stroke(width=2, stroke=(255, 255, 255, 160))
-        (kiln.fill if fill else kiln.no_fill)()
+        if not fill:
+            kiln.fill(None)
 
     def single():
         setup()
         for (x, y), r, c in zip(xy, radius, colors, strict=True):
-            kiln.set_color(c)
-            kiln.draw_circle(x, y, r)
+            if fill:
+                kiln.fill(c)
+            kiln.circle(x, y, r)
 
     def bulk():
         setup()
-        kiln.draw_circles(xy, radius, colors if fill else None)
+        kiln.circles(xy, radius, colors if fill else None)
 
     a, b = capture(single, (128, 128)), capture(bulk, (128, 128))
     assert np.array_equal(a[1], b[1])
@@ -501,12 +505,12 @@ def test_bulk_draws_like_single_calls_in_order(fill):
 
 
 def test_a_bulk_color_is_the_outline_color_under_no_fill():
-    """A colour passed to the call wins over the stroke colour, as it does over set_color."""
+    """A colour passed to the call wins over the stroke colour, as it does over fill."""
 
     def draw():
         fill_and_stroke()
-        kiln.no_fill()
-        kiln.draw_circles([(64, 64)], 30, YELLOW)
+        kiln.fill(None)
+        kiln.circles([(64, 64)], 30, YELLOW)
 
     assert_ring(render(draw), 64, 64, 30, 4, None, YELLOW)
 
@@ -514,18 +518,17 @@ def test_a_bulk_color_is_the_outline_color_under_no_fill():
 # --- style stack, transforms, pixel ratio, Fbo, materials, blending ---------------------
 
 
-def test_push_and_pop_style_save_the_stroke_color():
+def test_with_style_saves_the_stroke_color():
     seen = []
 
     def draw():
         fill_and_stroke()
-        kiln.push_style()
-        kiln.no_stroke()
-        seen.append(kiln.get_style().stroke_color)
-        kiln.draw_circle(32, 64, 20)
-        kiln.pop_style()
-        seen.append(kiln.get_style().stroke_color)
-        kiln.draw_circle(96, 64, 20)
+        with kiln.style():
+            kiln.stroke(None)
+            seen.append(kiln.current_style().stroke)
+            kiln.circle(32, 64, 20)
+        seen.append(kiln.current_style().stroke)
+        kiln.circle(96, 64, 20)
 
     img = render(draw)
     assert seen == [None, (*BLUE, 255)]
@@ -535,25 +538,25 @@ def test_push_and_pop_style_save_the_stroke_color():
     assert_ring(img[:, 64:], 32, 64, 20, 4, RED, BLUE)
 
 
-def test_set_style_coerces_the_stroke_color():
+def test_style_coerces_the_stroke_color():
     seen = []
 
     def draw():
-        st = kiln.get_style()
-        st.stroke_color = kiln.Color(0, 128, 0)
-        kiln.set_style(st)
-        seen.append(kiln.get_style().stroke_color)
-        st.stroke_color = (0, 0, 255)
-        kiln.set_style(st)
-        seen.append(kiln.get_style().stroke_color)
-        kiln.set_color(*RED)
-        kiln.set_line_width(4)
-        kiln.draw_circle(64, 64, 30)
-        st = kiln.get_style()
-        st.stroke_color = None
-        kiln.set_style(st)
-        seen.append(kiln.get_style().stroke_color)
-        kiln.draw_circle(64, 64, 10)  # filled only, over the first circle's middle
+        st = kiln.current_style()
+        st.stroke = kiln.Color(0, 128, 0)
+        kiln.style(st)
+        seen.append(kiln.current_style().stroke)
+        st.stroke = (0, 0, 255)
+        kiln.style(st)
+        seen.append(kiln.current_style().stroke)
+        kiln.fill(*RED)
+        kiln.stroke(width=4)
+        kiln.circle(64, 64, 30)
+        st = kiln.current_style()
+        st.stroke = None
+        kiln.style(st)
+        seen.append(kiln.current_style().stroke)
+        kiln.circle(64, 64, 10)  # filled only, over the first circle's middle
 
     img = render(draw)
     assert seen == [(0, 128, 0, 255), (0, 0, 255, 255), None]
@@ -570,10 +573,10 @@ def test_fbo_begin_and_end_restore_the_stroke_color():
             self.fbo = kiln.Fbo(32, 32)
 
         def draw(self):
-            kiln.set_stroke_color(*BLUE)
+            kiln.stroke(*BLUE)
             with self.fbo:
-                kiln.no_stroke()
-            seen.append(kiln.get_style().stroke_color)
+                kiln.stroke(None)
+            seen.append(kiln.current_style().stroke)
 
     render_frames(A(), size=(32, 32))
     assert seen == [(*BLUE, 255)]
@@ -585,9 +588,9 @@ def test_stroke_width_is_constant_under_a_non_uniform_scale_and_rotation():
     def draw():
         fill_and_stroke()
         kiln.translate(128, 128)
-        kiln.rotate_deg(30)
+        kiln.rotate(math.radians(30))
         kiln.scale(3, 1.2)
-        kiln.draw_circle(0, 0, 30)
+        kiln.circle(0, 0, 30)
 
     img = render(draw, size=(256, 256)).astype(float) / 255
     a = math.radians(30)
@@ -620,7 +623,7 @@ def test_custom_shape_stroke_width_is_constant_under_a_non_uniform_scale():
 def test_pixel_ratio_2_draws_the_ring_in_points():
     def draw():
         fill_and_stroke()
-        kiln.draw_circle(64, 64, 30)
+        kiln.circle(64, 64, 30)
 
     assert_ring(render(draw, pixel_ratio=2), 64, 64, 30, 4, RED, BLUE, ratio=2)
 
@@ -636,8 +639,8 @@ def test_fill_and_stroke_inside_an_fbo():
             with self.fbo:
                 kiln.clear(0, 0, 0, 255)
                 fill_and_stroke()
-                kiln.draw_circle(64, 64, 30)
-            out["pixels"] = self.fbo.read_to_pixels()
+                kiln.circle(64, 64, 30)
+            out["pixels"] = self.fbo.read()
 
     render_frames(A(), size=(32, 32))
     assert_ring(out["pixels"], 64, 64, 30, 4, RED, BLUE)
@@ -652,7 +655,7 @@ def test_a_material_shades_fill_and_stroke():
             kiln.background(0)
             with self.shader:
                 fill_and_stroke(stroke=YELLOW)
-                kiln.draw_circle(64, 64, 30)
+                kiln.circle(64, 64, 30)
                 square(x=20, y=100, side=20)
 
     out = render_frames(A(), size=(128, 128))
@@ -663,11 +666,11 @@ def test_a_material_shades_fill_and_stroke():
 
 def test_blend_modes_apply_to_fill_and_stroke():
     def draw():
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        kiln.set_color(100, 0, 0)
-        kiln.set_stroke_color(0, 100, 0)
-        kiln.set_line_width(8)
-        kiln.draw_circle(64, 64, 30)
+        kiln.blend(kiln.Blend.ADD)
+        kiln.fill(100, 0, 0)
+        kiln.stroke(0, 100, 0)
+        kiln.stroke(width=8)
+        kiln.circle(64, 64, 30)
 
     img = render(draw, background=(0, 0, 50))
     d = distances(img, 64, 64)
@@ -684,9 +687,9 @@ def test_blend_modes_apply_to_fill_and_stroke():
 
 def test_blending_disabled_writes_fill_then_stroke():
     def draw():
-        kiln.disable_blend_mode()
+        kiln.blend(kiln.Blend.REPLACE)
         fill_and_stroke()
-        kiln.draw_circle(64, 64, 30)
+        kiln.circle(64, 64, 30)
 
     assert_ring(render(draw), 64, 64, 30, 4, RED, BLUE)
 
@@ -704,11 +707,11 @@ def test_a_translucent_stroke_over_a_fill_has_no_seam(shape):
     """
 
     def draw():
-        kiln.set_color(*RED)
-        kiln.set_stroke_color(255, 255, 255, 128)
-        kiln.set_line_width(8)
+        kiln.fill(*RED)
+        kiln.stroke(255, 255, 255, 128)
+        kiln.stroke(width=8)
         if shape == "circle":
-            kiln.draw_circle(64.3, 63.8, 40)
+            kiln.circle(64.3, 63.8, 40)
         else:
             square(x=24, y=24, side=80)
 
@@ -731,7 +734,7 @@ def test_a_translucent_stroke_over_a_fill_has_no_seam(shape):
 
 
 def test_10k_circles_with_a_stroke_cost_at_most_twice_as_much_to_build():
-    """The Python side of 10k draw_circle, fill + stroke against fill alone.
+    """The Python side of 10k circle, fill + stroke against fill alone.
 
     Frames alternate, so each loop starts from an empty record array as in a
     sketch; the fastest frame of each kind is compared, which is robust to load.
@@ -743,15 +746,15 @@ def test_10k_circles_with_a_stroke_cost_at_most_twice_as_much_to_build():
 
     class A(kiln.App):
         def draw(self):
-            stroke = kiln.get_frame_num() % 2 == 1
-            kiln.set_color(255, 160, 60)
+            stroke = kiln.clock.frame % 2 == 1
+            kiln.fill(255, 160, 60)
             if stroke:
-                kiln.set_stroke_color(255)
+                kiln.stroke(255)
             else:
-                kiln.no_stroke()
+                kiln.stroke(None)
             t = time.perf_counter()
             for x, y in pts:
-                kiln.draw_circle(x, y, 2.0)
+                kiln.circle(x, y, 2.0)
             times[stroke].append(time.perf_counter() - t)
 
     render_frames(A(), frames=16, size=(64, 64))

@@ -1,3 +1,6 @@
+# pyright: reportOptionalMemberAccess=false, reportOptionalSubscript=false
+# Typing debt: the GPU target, sizes and overlay image are None until the first resize;
+# the code reads them only once they are set.
 """Renderer2D: the offscreen target and the per-frame draw batches.
 
 All GL work in Kiln lives in this module, so a different backend is a one-file
@@ -15,12 +18,12 @@ The SDF instance batch is an ``array('f')`` of 20-float records, one per shape:
   to window points, ``world = (m00 x + m01 y + tx, m10 x + m11 y + ty)``.
 - ``g0..g7``: the shape's geometry in local coordinates, per kind (table below).
 - ``r g b a``: the colour, straight (not premultiplied) alpha, in [0, 1]
-  (the style's private ``_rgba``; the public ``Style.color`` is 0-255).
+  (the style's private ``_fill_rgba``; the public ``Style.fill`` is 0-255).
 - ``kind``: one of the ``KIND_*`` values; it selects the bounding quad in
   ``sdf.vert`` and the signed distance function in ``sdf.frag``.
 - ``stroke_w``: ``-1`` fills the shape (``STROKE_FILL``); a value ``>= 0``
   strokes its outline that many points wide, centred on the outline, whatever
-  the matrix's scale (as in oF). Width 0 draws nothing.
+  the matrix's scale. Width 0 draws nothing.
 
 Geometry slots per kind (the single source of truth; unused slots are 0):
 
@@ -69,7 +72,7 @@ uploads the whole frame's records once into an ``rgba32float`` image, 5 texels
 segment sets ``kiln_base`` to its first record, so no buffer is rewritten between
 draws (GL 4.1 has no base instance, and rewriting a buffer that an earlier draw
 in the same frame still reads stalls the GPU on macOS). A mid-frame flush
-(``load_data`` or ``release`` of a drawn texture, ``clear_alpha``) uploads only
+(``upload`` or ``release`` of a drawn texture, ``clear_alpha``) uploads only
 the records added since the last upload, at their own rows: the frame keeps
 an upload watermark, reset by ``begin_frame``, so records and mesh vertices
 already drawn are never overwritten within a frame.
@@ -77,12 +80,12 @@ already drawn are never overwritten within a frame.
 Mesh batch
 ----------
 
-Custom shapes (``end_shape``, ``draw_bezier``, ``draw_curve``) are tessellated
+Custom shapes (``with shape()``, ``bezier``, ``curve``) are tessellated
 on the CPU into triangles already in window points, 8 floats per vertex:
 ``[x y coverage stroke_px r g b a]``, colour straight alpha. ``coverage`` is 1
 inside and ramps to 0 across the one-pixel anti-aliasing fringe.
 ``stroke_px`` is the stroke width in pixels, or -1 for fills: with
-``BlendMode.DISABLED``, mesh.frag thresholds a stroke thinner than a pixel at
+``Blend.REPLACE``, mesh.frag thresholds a stroke thinner than a pixel at
 half its width, as sdf.frag does, so it doesn't vanish. ``end_frame``
 uploads the frame's vertices once into one vertex buffer (a mid-frame flush
 appends at the watermark, as for records), and each MESH segment is one draw
@@ -101,8 +104,7 @@ per frame:
   coordinates (``RectMode`` and the texture's anchor are resolved in Python).
 - ``u0 v0 u1 v1``: the texture coordinates at those corners. Pixel rows are
   uploaded top row first, so ``v = 0`` is the image's top row.
-- ``r g b a``: the tint, the current colour as for every shape (oF tints
-  images with ``ofSetColor``), straight alpha in [0, 1].
+- ``r g b a``: the tint (``kiln.tint``), straight alpha in [0, 1].
 - ``u_max v_max``: the last texel centre of the texture's pixels, in texture
   coordinates. A texture's pixels sit in the top-left corner of a pooled
   image that may be larger (see ``TexturePool``), so ``tex.frag`` clamps
@@ -114,7 +116,7 @@ as ``sdf.vert`` does), grown by one pixel on screen, and ``tex.frag`` outputs
 ``texel * tint`` times the quad's analytic edge coverage, premultiplied: a
 quad drawn on whole pixels covers its pixels exactly (coverage 1 inside, 0
 in the grown fringe), and a rotated or fractional edge is anti-aliased like
-every other shape. ``BlendMode.DISABLED`` writes the tinted texel as is
+every other shape. ``Blend.REPLACE`` writes the tinted texel as is
 wherever coverage is at least one half. TEX segments count records, like SDF
 ones, and are keyed by the texture's ``TextureSlot``.
 
@@ -126,8 +128,8 @@ are full, so TEX pipelines take it as the ``kiln_premultiplied`` uniform, which
 and ``tex.frag`` turns such a texel back to straight alpha before tinting.
 The slot's ``bottom_up`` flag (an Fbo's rows) reaches materials the same way,
 as ``kiln_bottom_up``, so Material.uv runs top-down on every texture.
-Under ``BlendMode.DISABLED`` texels are copied as they are, premultiplied or
-not, so a pass that writes data with DISABLED reads it back unchanged.
+Under ``Blend.REPLACE`` texels are copied as they are, premultiplied or
+not, so a pass that writes data with REPLACE reads it back unchanged.
 
 Textured mesh batch (TMESH)
 ---------------------------
@@ -142,7 +144,7 @@ vertices, ``first_vertex`` picks its range), but with a different layout:
   normalised 0-1 uv already scaled by ``texture._uv``); 0 when untextured.
 - ``rgba8``: the vertex colour as four unsigned bytes packed in one float's
   bits (read as ``4nu1``, never as a float, so no NaN pattern is a hazard),
-  straight alpha, already multiplied by the current colour.
+  straight alpha, already multiplied by the current tint.
 - ``u_max v_max``: the last texel centre of the texture's pixels, which
   ``tmesh.frag`` clamps to (``clamp_to_edge`` for the pixels, as ``tex.frag``).
   1 when untextured.
@@ -182,7 +184,7 @@ its storage draws a range of it.
 Rewrites without stalls (the watermark rule): a buffer an earlier draw of the
 same frame reads is never written again in that frame, because on macOS that
 write waits for the GPU (about 0.1 ms each). A whole rewrite of a buffer
-(``set_*``, or an ``update_*`` of all of it) goes instead to another
+(``upload_*``, or a ``write_*`` of all of it) goes instead to another
 *generation* of that buffer: ``VboPool.rewrite_target`` picks the lowest
 generation no draw of this frame has read, making one the first time it is
 needed, and the storage's ``current`` generations join the ``VboBinding``, so
@@ -203,7 +205,7 @@ Every built-in fragment shader (``sdf.frag``, ``mesh.frag``, ``tex.frag``,
 ``tmesh.frag``) includes ``shaders/material.glsl`` as ``"kiln_material"`` and passes the
 colour it computed (straight alpha) through ``kiln_shade(color, uv)``, which
 fills a ``Material`` and calls ``vec4 shade(Material m)``. Coverage is applied
-to shade()'s result afterwards, premultiplied, with the DISABLED rule, so a
+to shade()'s result afterwards, premultiplied, with the REPLACE rule, so a
 material keeps every shape's anti-aliased edge. ``shade()`` itself is the
 ``"kiln_shade"`` include, at the very end of each frag, after ``main()`` (the
 prelude forward-declares it). The built-in shade() returns ``m.color``, which
@@ -212,8 +214,8 @@ instead, so nothing the user defines (a ``#define`` above all) reaches Kiln's
 code. ``MATERIAL_KINDS`` lists the batches that run materials; every one of
 them must include both. A Shader's segments carry a
 ``ShaderState``, an immutable snapshot of its uniform values and bound
-textures: changing a uniform between draws starts a new segment, as oF's
-immediate-mode ``setUniform`` would. A state's cache key is the shader's
+textures: changing a uniform between draws starts a new segment, as an
+immediate-mode uniform set would. A state's cache key is the shader's
 ``_key``, or ``(shader key, bound TextureSlot keys...)`` when its uniforms
 bind textures, since samplers are baked into pipelines; the program, and so
 the template, is the shader's. Material uv per batch: the shape's local
@@ -251,7 +253,7 @@ an attribute only per vertex or per instance, so instance i of an instanced draw
 reads element i. Kiln's
 ``main`` wraps the user's fragment shader (``kiln_main``) to premultiply its
 straight-alpha output unless ``kiln_blend_disabled``, so every blend mode
-composes as for the built-in drawing and DISABLED writes data unchanged.
+composes as for the built-in drawing and REPLACE writes data unchanged.
 Lookups on the program's samplers are rewritten as for a material, top-left
 first over the texture's own pixels, but read texels as stored
 (``RAW_PRELUDE``). A RAW segment's key is ``(RAW, blend, target,
@@ -274,13 +276,13 @@ the blend mode, and both close the open segment when the mode changes.
 
 Shaders output premultiplied colour, ``(rgb * a * coverage, a * coverage)``, so
 anti-aliasing coverage weights every blend mode (see ``_BLEND``).
-``BlendMode.DISABLED`` writes the colour unchanged, as glDisable(GL_BLEND)
+``Blend.REPLACE`` writes the colour unchanged, as glDisable(GL_BLEND)
 does, and thresholds coverage at 0.5 instead of writing partial alpha.
 
 Offscreen targets (Fbo)
 -----------------------
 
-``Fbo.begin`` pushes the Fbo on the renderer's target stack
+``with fbo:`` pushes the Fbo on the renderer's target stack
 (``begin_target``): ``current_target`` becomes the Fbo, the matrix is reset
 to identity and the style saved, and ``end_target`` restores all three. A
 segment's ``target`` is the Fbo's ``TextureSlot``, an exact-size pooled image,
@@ -319,19 +321,24 @@ import re
 import warnings
 from array import array
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import zengl
 
 from kiln import _state
 from kiln.graphics import bitmap_font
+from kiln.graphics._style import Blend, Style
 from kiln.graphics.matrix import IDENTITY
 from kiln.graphics.pipeline_cache import PipelineCache, next_owner_key
-from kiln.graphics.style import BlendMode, Style
+
+if TYPE_CHECKING:
+    from kiln.graphics.shader import Shader
+    from kiln.graphics.texture import Texture
 
 _INV255 = 1.0 / 255.0
 
-# openFrameworks' default background, ofColor(60).
+# The default background, a dark gray (60).
 DEFAULT_BACKGROUND = (60 * _INV255, 60 * _INV255, 60 * _INV255, 1.0)
 
 
@@ -428,7 +435,7 @@ RAW_UNIFORMS = {
     "time": "float",
     "mouse": "vec2",
 }
-# The Kiln-only ones (not in oF): a user-set value, or another declared type, wins.
+# The Kiln-only ones: a user-set value, or another declared type, wins.
 RAW_USER_UNIFORMS = frozenset(("resolution", "pixelRatio", "time", "mouse"))
 _IDENTITY_4 = array("f", (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
 # The ones a raw draw record carries (Renderer2D.push_vbo), in record order.
@@ -522,7 +529,7 @@ def premultiply_rgba8(pixels: np.ndarray) -> np.ndarray:
 
 
 class TextureSlot:
-    """A pooled zengl image that Textures store their pixels in. Kiln-specific, no oF equivalent.
+    """A pooled zengl image that Textures store their pixels in.
 
     A slot belongs to one Texture at a time, which uses its top-left corner.
     It owns the TEX pipelines that sample it (it has a pipeline-cache
@@ -570,7 +577,7 @@ class TextureSlot:
 
 
 class TexturePool:
-    """Reuses the zengl images of released Textures. Kiln-specific, no oF equivalent.
+    """Reuses the zengl images of released Textures.
 
     zengl keeps about 2 KB of memory per pipeline it builds, even after
     release, so a texture created and released every frame must not build a
@@ -680,7 +687,7 @@ class TexturePool:
                     f"Kiln has freed {self._bytes_dropped} pooled textures to stay under "
                     f"{_POOL_BYTES >> 20} MB: textures are being created faster than they can "
                     "be reused, and each new one costs a pipeline build. Keep a Texture and "
-                    "load_data() into it instead. (Warned once.)",
+                    "upload() into it instead. (Warned once.)",
                     RuntimeWarning,
                     stacklevel=4,
                 )
@@ -733,7 +740,7 @@ class TexturePool:
 
 
 class VboStorage:
-    """The pooled GPU buffers of a Vbo. Kiln-specific, no oF equivalent.
+    """The pooled GPU buffers of a Vbo.
 
     Like a ``TextureSlot`` it belongs to one Vbo at a time and owns the
     pipelines that draw it (it has a pipeline-cache ``_key``), so they
@@ -780,7 +787,7 @@ class VboStorage:
 
 
 class VboBinding:
-    """What a Vbo segment's pipeline bakes in. Kiln-specific, no oF equivalent.
+    """What a Vbo segment's pipeline bakes in.
 
     Its ``_key`` is the pipeline-cache key part ``(storage key, texture slot
     key or 0, mode, indexed, gens)``; the first two are owners, so releasing
@@ -789,7 +796,7 @@ class VboBinding:
     Attributes:
         storage: The VboStorage drawn.
         slot: The TextureSlot sampled, or None.
-        mode: The PrimitiveMode value, which picks the topology.
+        mode: The PrimitiveMode value, zengl's name of the topology.
         indexed: Drawn with the storage's index buffer.
         gens: The storage's ``current`` generations when drawn, as sorted
             ``(buffer, generation)`` pairs; ``()`` when all are 0.
@@ -797,7 +804,7 @@ class VboBinding:
 
     __slots__ = ("storage", "slot", "mode", "indexed", "gens", "_key")
 
-    def __init__(self, storage, slot, mode: int, indexed: bool) -> None:
+    def __init__(self, storage, slot, mode: str, indexed: bool) -> None:
         self.storage = storage
         self.slot = slot
         self.mode = mode
@@ -824,15 +831,6 @@ _VBO_STRIDE = {"vertices": 12, "colors": 4, "tex_coords": 8, "normals": 12, "ind
 _VBO_FORMAT = {"vertices": "3f", "colors": "4nu1", "tex_coords": "2f", "normals": "3f"}
 # The uniforms vbo.vert reads; a Vbo draw record carries their values (Renderer2D.push_vbo).
 _VBO_UNIFORMS = ("kiln_matrix", "kiln_xf", "kiln_color", "kiln_uv", "kiln_tex")
-_VBO_TOPOLOGY = (
-    "triangles",
-    "triangle_strip",
-    "triangle_fan",
-    "lines",
-    "line_strip",
-    "line_loop",
-    "points",
-)
 # Free Vbo storages kept for reuse, up to this many bytes (the most recently freed is always kept).
 _VBO_POOL_BYTES = 128 << 20
 # At most this many generations of one buffer per frame (see "Vbo batch"); a rewrite
@@ -841,7 +839,7 @@ _MAX_GENERATIONS = 16
 
 
 class VboPool:
-    """Reuses the GPU buffers of released Vbos. Kiln-specific, no oF equivalent.
+    """Reuses the GPU buffers of released Vbos.
 
     The same idea as ``TexturePool``: zengl keeps memory for every pipeline it
     builds, and a pipeline bakes in its buffers, so a Vbo created and dropped
@@ -986,12 +984,12 @@ class VboPool:
 
 # Blend state per mode, for premultiplied shader output (k = a * coverage).
 # The alpha channel always composes "over", so the target stays opaque over an
-# opaque background. At k = 1 every mode equals openFrameworks' blend settings.
+# opaque background. At k = 1 every mode is the standard GL blend equation.
 _ALPHA_OVER = {"src_alpha": "one", "dst_alpha": "one_minus_src_alpha", "op_alpha": "add"}
 _BLEND = {
-    BlendMode.DISABLED: None,
+    Blend.REPLACE: None,
     # src * k + dst * (1 - k)
-    BlendMode.ALPHA: {
+    Blend.ALPHA: {
         "enable": True,
         "src_color": "one",
         "dst_color": "one_minus_src_alpha",
@@ -999,7 +997,7 @@ _BLEND = {
         **_ALPHA_OVER,
     },
     # dst + src * k
-    BlendMode.ADD: {
+    Blend.ADD: {
         "enable": True,
         "src_color": "one",
         "dst_color": "one",
@@ -1007,7 +1005,7 @@ _BLEND = {
         **_ALPHA_OVER,
     },
     # dst - src * k
-    BlendMode.SUBTRACT: {
+    Blend.SUBTRACT: {
         "enable": True,
         "src_color": "one",
         "dst_color": "one",
@@ -1015,7 +1013,7 @@ _BLEND = {
         **_ALPHA_OVER,
     },
     # dst * (1 - k + k * src): no bright halo at AA edges
-    BlendMode.MULTIPLY: {
+    Blend.MULTIPLY: {
         "enable": True,
         "src_color": "dst_color",
         "dst_color": "one_minus_src_alpha",
@@ -1023,7 +1021,7 @@ _BLEND = {
         **_ALPHA_OVER,
     },
     # dst + src * k * (1 - dst)
-    BlendMode.SCREEN: {
+    Blend.SCREEN: {
         "enable": True,
         "src_color": "one_minus_dst_color",
         "dst_color": "one",
@@ -1064,7 +1062,7 @@ void main() {
 class Renderer2D:
     """Batches 2D drawing and renders it into a persistent offscreen image.
 
-    Equivalent to ofGLProgrammableRenderer. The target is an ``rgba8unorm``
+    The target is an ``rgba8unorm``
     image at least as large as the framebuffer; each frame draws into its
     ``pixel_size`` corner, which is blitted to the screen. Nothing clears it
     except the background, so turning the automatic background off keeps
@@ -1083,11 +1081,8 @@ class Renderer2D:
         background_auto: Clear to ``bg_color`` at the start of every frame.
         style: The current style. Change its blend mode only through
             ``set_blend_mode`` or ``restore_style``, and its colour only
-            together with its ``_rgba`` (``set_color`` does both).
+            together with its ``_fill_rgba`` (``fill`` does both).
         matrix: The current 2x3 transform as six floats (m00, m01, m10, m11, tx, ty).
-        matrix_stack: Matrices saved by push_matrix and not yet popped.
-        style_stack: Styles saved by push_style and not yet popped.
-        warned_underflow: A pop without a matching push has been warned about.
         instances: This frame's SDF and TEX instance records.
         mesh_blocks: This frame's mesh vertex blocks not uploaded yet, (m, 8)
             float32 arrays.
@@ -1095,15 +1090,15 @@ class Renderer2D:
         open_batch: The batch of the last segment, or None when the next draw
             must start a new segment.
         open_texture: The Texture of the last segment (TEX, TMESH), else None.
-        bound_texture: The Texture that ``Mesh.draw`` samples (``Texture.bind``), or None.
+        bound_texture: The Texture that ``Mesh.draw`` samples (``with texture:``), or None.
         current_target: The Fbo draws go to; None is the window's target.
-        target_stack: The Fbos begun and not yet ended, outermost first, as
-            ``(fbo, previous target, matrix, matrix stack, style)``.
+        target_stack: The Fbos being drawn into (``with fbo:``), outermost first, as
+            ``(fbo, previous target, matrix, style)``.
         current_shader: The user shader draws run; None is the built-in one.
         pipelines: The PipelineCache every segment's pipeline comes from.
         textures: The TexturePool that Textures store their pixels in.
         vbos: The VboPool that Vbos keep their buffers in.
-        font_atlases: The glyph atlases every TrueTypeFont shares, by pixel
+        font_atlases: The glyph atlases every Font shares, by pixel
             ratio (see ``truetype.py``).
         vbo_draws: This frame's Vbo draw records not rendered yet.
         draw_calls: Draws issued so far this frame (after the frame: in it).
@@ -1111,19 +1106,19 @@ class Renderer2D:
             presentation image rather than ``target`` (see "Overlay").
     """
 
+    # Set by Shader and Texture scopes (``with shader:``, ``with texture:``); None outside them.
+    current_shader: "Shader | None"
+    bound_texture: "Texture | None"
+
     def __init__(self, ctx, size: tuple[int, int], pixel_size: tuple[int, int]) -> None:
         self.ctx = ctx
         self.bg_color = DEFAULT_BACKGROUND
         self.background_auto = True
         self.style = Style()
         self.matrix = IDENTITY
-        self.matrix_stack = []
-        self.style_stack = []
-        self._warned_unbalanced = False
         self._warned_unended_fbo = False
         # True while flush() renders mid-frame (end_frame then keeps the target stack).
         self._flushing = False
-        self.warned_underflow = False
         self.instances = array("f")
         self.segments = []
         self.open_batch = None
@@ -1138,7 +1133,7 @@ class Renderer2D:
         # --- Fbo targets (item 3): (fbo, previous target, matrix, matrix stack, style) ---
         self.target_stack = []
         self.current_shader = None
-        # --- Textured mesh batch: the Texture that Mesh.draw samples, set by Texture.bind ---
+        # --- Textured mesh batch: the Texture that Mesh.draw samples, set by ``with texture:`` ---
         self.bound_texture = None
         self.draw_calls = 0
         self.target = None
@@ -1147,13 +1142,14 @@ class Renderer2D:
         # The window segments' target key: None, or the presentation image in the overlay.
         self._window_slot = None
         self.overlay_shown = False
-        self.size = None
-        self.pixel_size = None
+        # Window size in points and framebuffer size in pixels: set by resize, below.
+        self.size: tuple[int, int] = (0, 0)
+        self.pixel_size: tuple[int, int] = (0, 0)
         self._oversized_frames = 0
         self._clear_pending = True
         # The pending clear's colour. None (the start-up and resize clears) means
         # bg_color as it is at end_frame, so with the automatic background off a
-        # set_background_color in setup still colours the first frame.
+        # window.background in setup still colours the first frame.
         self._clear_color = None
         # Each batch's current length in its own units, for segment first/count.
         self._batch_len = {
@@ -1316,7 +1312,7 @@ class Renderer2D:
         """The settings every built-in pipeline into ``target`` shares.
 
         Args:
-            blend: The BlendMode.
+            blend: The Blend.
             target: None for the window's target, the presentation image's
                 ``_ScreenSlot``, or an Fbo's TextureSlot.
         """
@@ -1393,7 +1389,7 @@ class Renderer2D:
             # Strokes are measured in pixels in sdf.frag: points times this ratio.
             "kiln_pixel_ratio": ratio,
             "kiln_base": 0,
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
         }
         self._material_settings(SDF, shader, kwargs, target)
         # The template's compiled program is reused (~55 us vs ~370 us per pipeline).
@@ -1415,7 +1411,7 @@ class Renderer2D:
         kwargs = self._target_settings(blend, target)
         kwargs["uniforms"] = {
             "kiln_size": self._projection(target)[0],
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3)
         self._material_settings(MESH, shader, kwargs, target)
@@ -1452,7 +1448,7 @@ class Renderer2D:
             # The anti-aliased edge is measured in pixels: points times this ratio.
             "kiln_pixel_ratio": ratio,
             "kiln_base": 0,
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
             # Set again before every draw (end_frame): the slot may change hands.
             "kiln_premultiplied": int(slot.premultiplied),
         }
@@ -1483,7 +1479,7 @@ class Renderer2D:
         kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
         kwargs["uniforms"] = {
             "kiln_size": self._projection(target)[0],
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
         }
         kwargs["vertex_buffers"] = zengl.bind(self._mesh_buffer, layout, 0, 1, 2, 3, 4)
         self._material_settings(TMESH, shader, kwargs, target)
@@ -1516,7 +1512,7 @@ class Renderer2D:
         kwargs["resources"] = [{"type": "sampler", "binding": 0, **sampler}]
         kwargs["uniforms"] = {
             "kiln_size": self._projection(target)[0],
-            "kiln_blend_disabled": int(blend == BlendMode.DISABLED),
+            "kiln_blend_disabled": int(blend == Blend.REPLACE),
             "kiln_matrix": (1.0, 0.0, 0.0, 1.0),
             "kiln_xf": (0.0, 0.0, 0.0, 0.0),
             "kiln_color": (1.0, 1.0, 1.0, 1.0),
@@ -1536,7 +1532,7 @@ class Renderer2D:
         else:
             vertex_buffers += zengl.bind(self._placeholder_buffer, "2f", 2, instance=True)
         kwargs["vertex_buffers"] = vertex_buffers
-        kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
+        kwargs["topology"] = binding.mode  # a PrimitiveMode value is zengl's name
         if binding.indexed:
             kwargs["index_buffer"] = buffer("indices")
         self._material_settings(VBO, shader, kwargs, target)
@@ -1549,7 +1545,7 @@ class Renderer2D:
             return self._compile(RAW, state, topology="triangles", **self._template_settings())
         buffers, buffer = binding.storage.buffers, binding.buffer
         kwargs = self._target_settings(blend, target)
-        kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == BlendMode.DISABLED)}
+        kwargs["uniforms"] = {"kiln_blend_disabled": int(blend == Blend.REPLACE)}
         vertex_buffers = []
         formats = binding.storage.formats
         for name, location in state.program.active_attributes.items():
@@ -1566,7 +1562,7 @@ class Renderer2D:
                     self._raw_defaults, layout, location, offset=offset, instance=True
                 )
         kwargs["vertex_buffers"] = vertex_buffers
-        kwargs["topology"] = _VBO_TOPOLOGY[binding.mode]
+        kwargs["topology"] = binding.mode  # a PrimitiveMode value is zengl's name
         if binding.indexed:
             kwargs["index_buffer"] = buffer("indices")
         self._material_settings(RAW, state, kwargs, target)
@@ -1744,7 +1740,7 @@ class Renderer2D:
                 vertex_count=3,
                 **self._template_settings(),
             )
-        settings = self._target_settings(BlendMode.DISABLED, target)
+        settings = self._target_settings(Blend.REPLACE, target)
         return self.ctx.pipeline(
             template=template, framebuffer=settings["framebuffer"], viewport=settings["viewport"]
         )
@@ -1763,8 +1759,8 @@ class Renderer2D:
             return
         if self.open_batch != SDF:
             self.open_segment(SDF)
-        # The memoryview shares the block's memory, so this is the only copy.
-        self.instances.frombytes(memoryview(block).cast("B"))
+        # block.data is a memoryview sharing the block's memory, so this is the only copy.
+        self.instances.frombytes(block.data.cast("B"))
 
     def _discard_batches(self) -> None:
         """Empties the frame's batches and resets the upload watermark (a new frame)."""
@@ -1788,7 +1784,7 @@ class Renderer2D:
         self.open_texture = None
 
     def open_segment(
-        self, batch: int, texture=None, vbo=None, mode: int = 0, indexed: bool = False
+        self, batch: int, texture=None, vbo=None, mode: str = "", indexed: bool = False
     ) -> None:
         """Starts a draw segment for ``batch`` with the current blend mode, target and shader.
 
@@ -1830,7 +1826,7 @@ class Renderer2D:
             if segments[-1][3] == 0:
                 segments.pop()
         self.open_texture = texture
-        blend = self.style.blend_mode
+        blend = self.style.blend
         used = self._used
         if texture is not None:
             used.add(texture)
@@ -1871,34 +1867,34 @@ class Renderer2D:
             seg = self.segments[-1]
             seg[3] = self._batch_len[seg[0]]() - seg[2]
 
-    def set_blend_mode(self, mode: BlendMode) -> None:
+    def set_blend_mode(self, mode: Blend) -> None:
         """Sets the blend mode for subsequent draws, starting a new segment if it changes.
 
         Args:
             mode: The new blend mode.
         """
-        if mode != self.style.blend_mode:
-            self.style.blend_mode = mode
+        if mode != self.style.blend:
+            self.style.blend = mode
             self.open_batch = None
 
     def restore_style(self, style: Style) -> None:
         """Makes ``style`` current, starting a new segment if the blend mode changes.
 
         Args:
-            style: The style to restore, typically one saved by push_style. Its
-                ``_rgba`` must match its ``color``, and its ``_stroke_rgba`` its
-                ``stroke_color`` (``set_style`` makes sure).
+            style: The style to restore, typically one saved by ``style()``. Its
+                ``_fill_rgba`` must match its ``fill``, ``_stroke_rgba`` its
+                ``stroke`` and ``_tint_rgba`` its ``tint`` (``style()`` makes sure).
         """
-        if style.blend_mode != self.style.blend_mode:
+        if style.blend != self.style.blend:
             self.open_batch = None
         self.style = style
 
     def set_background(self, color: tuple[float, float, float, float]) -> None:
         """Sets the background colour and clears the target to it.
 
-        Like ofBackground, this erases everything drawn so far this frame.
+        This erases everything drawn so far this frame.
         Inside an Fbo it clears the Fbo, and the window's background colour
-        is left alone (where ofBackground would change it).
+        is left alone.
 
         Args:
             color: The colour as four floats in [0, 1].
@@ -1959,21 +1955,18 @@ class Renderer2D:
 
     def flush(self) -> None:
         """Renders this frame's draws so far into the target, mid-frame."""
-        # Unpopped pushes and begun Fbos are normal mid-frame: don't warn or end them.
-        warned = self._warned_unbalanced
-        self._warned_unbalanced = True
+        # Fbos being drawn into are normal mid-frame: don't end them.
         self._flushing = True
         try:
             self.end_frame()
         finally:
-            self._warned_unbalanced = warned
             self._flushing = False
 
     def flush_if_used(self, owner) -> None:
         """Renders this frame's draws so far if any of them uses ``owner``.
 
         Call it before changing or freeing a Texture (later an Fbo or Shader),
-        so draws already made keep what they drew, as in oF's immediate mode.
+        so draws already made keep what they drew.
         It is a set lookup, so calling it often is cheap.
 
         Args:
@@ -1986,7 +1979,7 @@ class Renderer2D:
         """Releases the cached pipelines of a Texture (later an Fbo or Shader) being released.
 
         Draws of ``owner`` already made this frame are rendered first, so
-        releasing it right after drawing it keeps the drawing, as in oF.
+        releasing it right after drawing it keeps the drawing.
 
         Args:
             owner: The object being released, with a ``_key``.
@@ -1999,18 +1992,15 @@ class Renderer2D:
     def begin_target(self, fbo) -> None:
         """Redirects drawing into ``fbo`` until ``end_target(fbo)``; calls nest.
 
-        The matrix is reset to identity (with an empty matrix stack) and the
-        style is saved, so ``end_target`` brings back the state from before.
+        The matrix is reset to identity and the style is saved, so
+        ``end_target`` brings back the state from before.
 
         Args:
             fbo: An allocated Fbo of this renderer.
         """
-        self.target_stack.append(
-            (fbo, self.current_target, self.matrix, self.matrix_stack, self.style.copy())
-        )
+        self.target_stack.append((fbo, self.current_target, self.matrix, self.style.copy()))
         self.current_target = fbo
         self.matrix = IDENTITY
-        self.matrix_stack = []
         self.open_batch = None
 
     def end_target(self, fbo) -> None:
@@ -2025,22 +2015,15 @@ class Renderer2D:
         stack = self.target_stack
         if not stack or stack[-1][0] is not fbo:
             raise RuntimeError(
-                "Fbo.end() must end the Fbo begun last: end the Fbos in the reverse order "
-                "of their begin()"
+                "with fbo: the Fbos must end in the reverse order they began; this Fbo is "
+                "not the one entered last (check the order of an ExitStack's scopes)"
                 if stack
-                else "Fbo.end() without a matching begin()"
-            )
-        if self.matrix_stack:
-            warnings.warn(
-                f"Fbo.end(): {len(self.matrix_stack)} push_matrix calls made inside the Fbo "
-                "were not popped; they are dropped",
-                RuntimeWarning,
-                stacklevel=3,
+                else "with fbo: the Fbo is not being drawn into (the frame's end ended it?)"
             )
         self._pop_targets(1)
 
     def unwind_target(self, fbo) -> None:
-        """Ends ``fbo`` and every Fbo begun inside it, quietly (``with fbo:`` exiting on an error).
+        """Ends ``fbo`` and every Fbo entered in it, quietly (``with fbo:`` exiting on an error).
 
         Does nothing if ``fbo`` is not being drawn into.
 
@@ -2054,31 +2037,30 @@ class Renderer2D:
                 return
 
     def _pop_targets(self, n: int) -> None:
-        """Ends the ``n`` Fbos begun last, restoring the target, matrix and style from before."""
+        """Ends the ``n`` Fbos entered last, restoring the target, matrix and style from before."""
         stack = self.target_stack
         entry = stack[-n]
         del stack[-n:]
-        _, self.current_target, self.matrix, self.matrix_stack, style = entry
+        _, self.current_target, self.matrix, style = entry
         self.open_batch = None
         self.restore_style(style)
 
     def _end_unended_targets(self) -> None:
-        """Ends the Fbos still begun at the frame's end, so events and update draw to the window."""
+        """Ends the Fbos still open at the frame's end, so events and update draw to the window."""
         if not self._warned_unended_fbo:
             self._warned_unended_fbo = True
             self._warn_at_draw(
-                f"Frame {_state.frame_num} ended with {len(self.target_stack)} unended "
-                "Fbo.begin calls; Kiln ended them. Every begin needs an end in the same "
-                "frame. (Warned once.)"
+                f"Frame {_state.frame_num} ended inside {len(self.target_stack)} "
+                "`with fbo:` scopes; Kiln ended them. A scope kept open across methods "
+                "(contextlib.ExitStack) must close in the same frame. (Warned once.)"
             )
         self._pop_targets(len(self.target_stack))
 
     def _flush_target_draws(self) -> None:
         """Renders the draws made before the frame (in setup or update), so they are kept.
 
-        Window draws included: with the automatic background off they stay on
-        screen, whether or not Fbo draws are pending too; with it on, the
-        frame's clear covers them, as it would in oF.
+        Window draws included: with the automatic background off they stay on screen, whether or
+        not Fbo draws are pending too; with it on, the frame's clear covers them.
         """
         if self.segments:
             self.flush()
@@ -2092,8 +2074,8 @@ class Renderer2D:
         pixels copied into the presentation image (made on first use, then
         kept), which the overlay's draws go to: the sketch's canvas, ``target``,
         never holds a panel, so it keeps its art with the automatic background
-        off (see "Overlay"). Whatever the sketch left set (an Fbo begun, a
-        shader begun, a transform, a stroke colour, a blend mode) is put aside
+        off (see "Overlay"). Whatever the sketch left set (an Fbo open, a
+        shader active, a transform, a stroke colour, a blend mode) is put aside
         until ``end_overlay``, so the overlay always draws in window points,
         alpha blended, with the default style.
         """
@@ -2107,14 +2089,12 @@ class Renderer2D:
             self.current_target,
             self.current_shader,
             self.matrix,
-            self.matrix_stack,
             self.style,
         )
         self.current_target = None
         self._window_slot = screen
         self.current_shader = None
         self.matrix = IDENTITY
-        self.matrix_stack = []
         self.restore_style(Style())
         self.open_batch = None
 
@@ -2127,7 +2107,7 @@ class Renderer2D:
             self._render_segments()
         finally:
             self._window_slot = None
-            target, shader, self.matrix, self.matrix_stack, style = self._overlay_saved
+            target, shader, self.matrix, style = self._overlay_saved
             self.current_target = target
             self.current_shader = shader
             self.restore_style(style)
@@ -2157,7 +2137,7 @@ class Renderer2D:
         ``_flush_target_draws``).
         """
         self._flush_target_draws()
-        if self.target_stack:  # an Fbo begun in update (end_frame ends those left begun)
+        if self.target_stack:  # an Fbo entered in update (end_frame ends those left open)
             self.target_stack.clear()
             self.current_target = None
         self.overlay_shown = False
@@ -2166,21 +2146,19 @@ class Renderer2D:
         self.pipelines.drain()
         if self.current_shader is not None:
             self._warn_at_draw(
-                "A frame ended between Shader.begin() and Shader.end(); "
-                "the shader was ended for you."
+                "A frame ended inside a `with shader:` scope (kept open across methods "
+                "through contextlib.ExitStack?); the shader was ended for you."
             )
             self.current_shader = None
         self._shrink_if_oversized()
         self.draw_calls = 0
         self.matrix = IDENTITY
-        self.matrix_stack.clear()
-        self.style_stack.clear()
         # A texture binding lasts to the end of the frame, like the transform.
         self.bound_texture = None
         self._discard_batches()
         if self.background_auto:
-            # As in oF, the frame's colour is fixed now; a later
-            # set_background_color applies from the next frame.
+            # The frame's colour is fixed now; a later
+            # window.background applies from the next frame.
             self._clear_color = self.bg_color
             self._clear_pending = True
 
@@ -2192,18 +2170,10 @@ class Renderer2D:
         (``kiln_base`` and ``instance_count`` for SDF and TEX records,
         ``first_vertex`` and ``vertex_count`` for mesh vertices), with the
         pipeline the cache keeps for the segment's key.
-        Warns once if the frame left a push_matrix or push_style unpopped. At
-        the real end of a frame (not a ``flush``), an Fbo left begun is ended,
+        At the real end of a frame (not a ``flush``), an Fbo left open is ended,
         after the draws, with a warning once, so the next frame's events and
         ``update`` draw to the window.
         """
-        if (self.matrix_stack or self.style_stack) and not self._warned_unbalanced:
-            self._warned_unbalanced = True
-            self._warn_at_draw(
-                f"Frame {_state.frame_num} ended with {len(self.matrix_stack)} unpopped "
-                f"push_matrix and {len(self.style_stack)} unpopped push_style calls; every "
-                "push needs a pop in the same frame. (Warned once.)"
-            )
         self._render_segments()
         if not self._flushing:
             # The next frame's draws, from its update on, read generations afresh.
@@ -2360,7 +2330,7 @@ class Renderer2D:
         self,
         vbo,
         texture,
-        mode: int,
+        mode: str,
         indexed: bool,
         first: int,
         count: int,
@@ -2394,7 +2364,7 @@ class Renderer2D:
             tex = (*texture._uv_max, slot.premultiplied + 2.0 * slot.bottom_up)
         target = self.current_target
         point = (
-            self.style.line_width * self._projection(None if target is None else target._slot)[1]
+            self.style.stroke_width * self._projection(None if target is None else target._slot)[1]
         )
         self.vbo_draws.append(
             (
@@ -2408,7 +2378,7 @@ class Renderer2D:
                         float(texture is not None and vbo.has_tex_coords()),
                     ),
                 ),
-                array("f", self.style._rgba),
+                array("f", self.style._tint_rgba),
                 array("f", uv),
                 array("f", (*tex, point)),
                 first,
@@ -2417,15 +2387,14 @@ class Renderer2D:
         )
 
     def _push_raw(
-        self, vbo, texture, mode: int, indexed: bool, first: int, count: int, instances: int
+        self, vbo, texture, mode: str, indexed: bool, first: int, count: int, instances: int
     ) -> None:
         """Appends one draw of ``vbo`` under the current raw program (see "Raw programs")."""
         if texture is not None and not self._warned_raw_bind:
             self._warned_raw_bind = True
             self._warn_at_draw(
-                "A texture bound with Texture.bind() doesn't reach a raw shader (Shader.load); "
-                "give it to the shader with set_uniform_texture() (or shader['name'] = "
-                "texture). (Warned once.)"
+                "A texture bound with `with texture:` doesn't reach a raw shader (Shader.load); "
+                "give it to the shader with shader['name'] = texture. (Warned once.)"
             )
         self._raw_defaults_for(instances, vbo._storage, self.current_shader._program)
         self.open_segment(RAW, None, vbo, mode, indexed)
@@ -2445,7 +2414,7 @@ class Renderer2D:
                     "f",
                     (m00, m10, 0.0, 0.0, m01, m11, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, tx, ty, 0.0, 1.0),
                 ),
-                array("f", self.style._rgba),
+                array("f", self.style._tint_rgba),
                 first,
                 count,
                 instances,
@@ -2483,24 +2452,24 @@ class Renderer2D:
         Args:
             framebuffer_size: The window's framebuffer size in pixels.
         """
-        framebuffer_size = tuple(framebuffer_size)
+        fb_size = tuple(framebuffer_size)
         image = self._screen.image if self.overlay_shown else self.target
-        if framebuffer_size == self.pixel_size == image.size:
+        if fb_size == self.pixel_size == image.size:
             image.blit()
         else:
             image.blit(
-                size=framebuffer_size,
+                size=fb_size,
                 crop=(0, 0, *self.pixel_size),
-                filter=framebuffer_size != self.pixel_size,
+                filter=fb_size != self.pixel_size,
             )
 
     def read_region(self, x: float, y: float, w: float, h: float) -> np.ndarray:
-        """Returns a rectangle of the current target drawn so far: the window, or the Fbo begun.
+        """Returns a rectangle of the current target drawn so far: the window, or the open Fbo.
 
         From the window it reads the sketch's canvas, without the Gui panels.
 
         Draws made so far are rendered first. The rectangle is in drawing
-        units: window points, or the Fbo's pixels inside ``Fbo.begin``. It is
+        units: window points, or the Fbo's pixels inside ``with fbo:``. It is
         clipped to the target and rounded to whole pixels, so from the window
         the result has about ``w * pixel_ratio`` by ``h * pixel_ratio`` pixels.
 
@@ -2513,7 +2482,7 @@ class Renderer2D:
         Returns:
             An (h, w, 4) RGBA array in pixels, top row first: uint8, or float32
             from a float Fbo. From an 8-bit Fbo the colour is straight alpha,
-            as ``Fbo.read_to_pixels`` returns it; from a float Fbo it is the
+            as ``Fbo.read`` returns it; from a float Fbo it is the
             stored, premultiplied value.
 
         Raises:
@@ -2536,11 +2505,11 @@ class Renderer2D:
         dtype = np.float32 if image.format.endswith("float") else np.uint8
         pixels = np.frombuffer(data, dtype=dtype).reshape(y1 - y0, x1 - x0, 4)[::-1]
         if fbo is not None and dtype is np.uint8:
-            return unpremultiply_rgba8(pixels)  # as Fbo.read_to_pixels: straight alpha
+            return unpremultiply_rgba8(pixels)  # as Fbo.read: straight alpha
         return pixels.copy()
 
     def read_pixels(self, overlay: bool = False) -> np.ndarray:
-        """Returns the frame's pixels. Equivalent to ofGrabScreen into an ofPixels.
+        """Returns the frame's pixels.
 
         Args:
             overlay: Read the frame as shown, Gui panels included, when this

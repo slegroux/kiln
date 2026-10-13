@@ -108,6 +108,8 @@ website:
         menu:
           - { text: openFrameworks, href: of-to-kiln.qmd }
           - { text: p5.js, href: p5js-to-kiln.qmd }
+      - text: Naming
+        href: naming.qmd
       - text: Reference
         href: reference/index.qmd
     right:
@@ -163,37 +165,23 @@ quartodoc:
             desc: Immediate-mode 2D drawing and style.
           contents:
             - background
-            - set_color
             - fill
-            - no_fill
-            - set_line_width
-            - set_stroke_color
-            - no_stroke
-            - enable_blend_mode
-            - disable_blend_mode
-            - enable_alpha_blending
-            - disable_alpha_blending
-            - set_background_auto
-            - get_background_auto
-            - set_background_color
-            - get_background_color
+            - stroke
+            - tint
+            - blend
             - clear
             - clear_alpha
-            - draw_circle
-            - draw_ellipse
-            - draw_rectangle
-            - draw_rect_rounded
-            - draw_rect_rounded_corners
-            - draw_line
-            - draw_triangle
-            - draw_circles
-            - draw_ellipses
-            - draw_rectangles
-            - draw_lines
-            - set_rect_mode
-            - get_rect_mode
-            - set_circle_resolution
-            - set_curve_resolution
+            - circle
+            - ellipse
+            - rect
+            - line
+            - triangle
+            - circles
+            - ellipses
+            - rects
+            - lines
+            - rect_mode
+            - curve_resolution
     - title: Text
       desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
       contents:
@@ -203,10 +191,9 @@ quartodoc:
             name: Text
             desc: TrueType text (Inter is bundled), and bitmap text in the built-in 8x8 font.
           contents:
-            - TrueTypeFont
-            - Rectangle
-            - draw_bitmap_string
-            - draw_bitmap_string_highlight
+            - Font
+            - Rect
+            - text
     - title: Transforms
       desc: Moving, turning and scaling the coordinate system.
       contents:
@@ -216,31 +203,24 @@ quartodoc:
             name: Transforms
             desc: Moving, turning and scaling the coordinate system.
           contents:
-            - push_matrix
-            - pop_matrix
+            - transform
             - translate
-            - rotate_deg
-            - rotate_rad
-            - rotate_z_deg
-            - rotate_z_rad
+            - rotate
             - scale
-            - load_identity_matrix
-            - get_current_matrix
-            - mult_matrix
-            - load_matrix
-    - title: Style stack
+            - reset_matrix
+            - current_matrix
+            - apply_matrix
+    - title: Style scopes
       desc: Saving and restoring fill, stroke and the other drawing style.
       contents:
         - kind: page
-          path: style-stack
+          path: style-scopes
           summary:
-            name: Style stack
+            name: Style scopes
             desc: Saving and restoring fill, stroke and the other drawing style.
           contents:
-            - push_style
-            - pop_style
-            - get_style
-            - set_style
+            - style
+            - current_style
     - title: Events
       desc: Keys, mouse and files, and the polling functions.
       contents:
@@ -254,14 +234,9 @@ quartodoc:
             - MouseButton
             - KeyEvent
             - MouseEvent
-            - DragInfo
-            - get_mouse_x
-            - get_mouse_y
-            - get_previous_mouse_x
-            - get_previous_mouse_y
-            - get_mouse_pressed
-            - get_key_pressed
-            - set_escape_quits_app
+            - DropInfo
+            - mouse
+            - keys
     - title: Style types
       desc: The types a style is made of.
       contents:
@@ -271,9 +246,27 @@ quartodoc:
             name: Style types
             desc: The types a style is made of.
           contents:
-            - BlendMode
+            - Blend
             - RectMode
             - Style
+            - name: typing.ColorLike
+              package: kiln
+            - name: typing.BlendValue
+              package: kiln
+            - name: typing.RectModeValue
+              package: kiln
+            - name: typing.WindingValue
+              package: kiln
+            - name: typing.TextureFormatValue
+              package: kiln
+            - name: typing.TextureFilterValue
+              package: kiln
+            - name: typing.TextureWrapValue
+              package: kiln
+            - name: typing.PrimitiveModeValue
+              package: kiln
+            - name: typing.BufferUsageValue
+              package: kiln
     - title: Agents
       desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree. Import with `from kiln import agents`.
       contents:
@@ -414,7 +407,7 @@ quartodoc:
               package: kiln
             - name: testing.MouseRelease
               package: kiln
-            - name: testing.Scroll
+            - name: testing.MouseScroll
               package: kiln
             - name: testing.MouseEnter
               package: kiln
@@ -436,7 +429,6 @@ quartodoc:
             desc: The Color class.
           contents:
             - Color
-            - set_hex_color
     - title: Math
       desc: Random numbers, simplex noise and number helpers.
       contents:
@@ -447,9 +439,8 @@ quartodoc:
             desc: Random numbers, simplex noise and number helpers.
           contents:
             - random
-            - random_uniform
             - random_gaussian
-            - seed_random
+            - random_seed
             - noise
             - signed_noise
             - map
@@ -457,14 +448,12 @@ quartodoc:
             - lerp
             - dist
             - dist_squared
-            - deg_to_rad
-            - rad_to_deg
             - wrap
             - normalize
             - in_range
             - sign
             - is_power_of_two
-            - next_pow2
+            - next_power_of_two
     - title: Time and window
       desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
       contents:
@@ -474,43 +463,29 @@ quartodoc:
             name: Time and window
             desc: Elapsed time, fixed steps, frame rate, the window and calls from other threads.
           contents:
-            - get_elapsed_time
-            - get_elapsed_time_millis
-            - reset_elapsed_time_counter
-            - fixed_steps
+            - clock
+            - window
             - call_soon
-            - get_frame_num
-            - get_frame_rate
-            - set_frame_rate
-            - get_last_frame_time
-            - get_width
-            - get_height
-            - get_window_size
-            - set_window_title
-            - set_fullscreen
-            - toggle_fullscreen
-            - set_vertical_sync
             - exit
     - title: Custom shapes
-      desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
+      desc: Polygons, holes, curves and beziers in a with shape() block.
       contents:
         - kind: page
           path: custom-shapes
           summary:
             name: Custom shapes
-            desc: Polygons, holes, curves and beziers through begin_shape and end_shape.
+            desc: Polygons, holes, curves and beziers in a with shape() block.
           contents:
-            - begin_shape
-            - end_shape
+            - shape
             - vertex
             - vertices
             - curve_vertex
             - bezier_vertex
             - next_contour
-            - draw_bezier
-            - draw_curve
-            - set_poly_mode
-            - PolyWindingMode
+            - bezier
+            - curve
+            - winding
+            - Winding
     - title: Images and textures
       desc: Loading, drawing and tinting pictures; filters, wrap modes, pixels and screen grabs.
       contents:
@@ -548,7 +523,7 @@ quartodoc:
             - Mesh
             - PrimitiveMode
             - name: Vbo
-              exclude: [set_attribute, draw_instanced, draw_elements_instanced, get_num_instances]
+              exclude: [upload_attribute, instance_count]
             - BufferUsage
     - title: Instancing
       desc: One shape drawn many times in one call, each copy with its own attributes.
@@ -559,10 +534,8 @@ quartodoc:
             name: Instancing
             desc: One shape drawn many times in one call, each copy with its own attributes.
           contents:
-            - Vbo.set_attribute
-            - Vbo.draw_instanced
-            - Vbo.draw_elements_instanced
-            - Vbo.get_num_instances
+            - Vbo.upload_attribute
+            - Vbo.instance_count
     - title: Shader
       desc: Materials, your own GLSL colour for anything Kiln draws, and raw vertex and fragment programs.
       contents:
@@ -586,8 +559,6 @@ quartodoc:
             - Instrument
             - Synth
             - SoundStream
-            - set_sound_volume
-            - get_sound_volume
             - Sequencer
             - sound.note_to_freq
     - title: Drums
@@ -627,9 +598,10 @@ quartodoc:
             name: Analysis
             desc: Reading the sound back, to drive visuals.
           contents:
-            - get_spectrum
-            - get_level
-            - get_waveform
+            - Master.level
+            - Master.spectrum
+            - Master.waveform
+            - mic
     - title: Effects
       desc: Effects for one instrument or the master bus, and the master limiter.
       contents:

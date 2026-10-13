@@ -1,6 +1,7 @@
 """``dsp.fx.phaser`` for the function table (``a``, ``b`` are the param and state records)."""
 
-from numba import carray, cfunc
+from numba import cfunc
+from numba.np.numpy_support import carray
 
 from kiln.sound._shared import FX_PHASER
 from kiln.sound.dsp import fx

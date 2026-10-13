@@ -1,150 +1,162 @@
 """Kiln: shape ideas in code, fire them into art. Creative coding for Python.
 
-The API follows openFrameworks, renamed to Python style, and the module is the
-namespace: ``ofDrawCircle`` is ``kiln.draw_circle`` and ``ofBaseApp`` is ``kiln.App``.
+The module is the namespace: ``kiln.circle``, ``kiln.App``, ``kiln.mouse``. The naming
+rules are on the docs' Naming page.
 """
 
 # The package version, read by hatch for the distribution's metadata.
-__version__ = "0.1.0"
+__version__ = "0.2.0"
+
+import os as _os
+
+# KILN_TYPECHECK=1 checks every call into Kiln against its annotations, with beartype (the
+# tests run this way); true, yes and on work too, in any case. It costs time on every call, so
+# it is off unless asked for (0, false, no, off or empty). It must run before the submodules
+# below are imported: beartype checks the modules imported after.
+if _os.environ.get("KILN_TYPECHECK", "").strip().lower() in ("1", "true", "yes", "on"):
+    import numbers as _numbers
+    from typing import ForwardRef as _ForwardRef
+    from typing import Union as _Union
+
+    from kiln import _modes  # before the hook: it holds only the modes' base and names
+
+    try:
+        import numpy as _np
+        import numpy.typing as _npt
+        from beartype import BeartypeConf as _BeartypeConf
+        from beartype import FrozenDict as _FrozenDict
+        from beartype.claw import beartype_this_package as _beartype_this_package
+    except ImportError as _error:
+        raise ImportError(
+            "KILN_TYPECHECK=1 checks Kiln's types with beartype, which is not installed: "
+            "pip install beartype (or set KILN_TYPECHECK=0)"
+        ) from _error
+    _parameter = _ForwardRef("kiln.gui.parameter.Parameter")  # imported when first checked
+    _beartype_this_package(
+        conf=_BeartypeConf(
+            hint_overrides=_FrozenDict(
+                {
+                    # A number is any real number, numpy's included (an int is a float, as
+                    # type checkers read annotations, and so is a numpy float32).
+                    # A number Parameter reads as its number (``kiln.circle(x, y, radius)``).
+                    # The check passes any Parameter, a toggle's or a choice's too: which
+                    # kind it is depends on its value, which a type hint can't see.
+                    float: _Union[float, _numbers.Real, _parameter],  # noqa: UP007
+                    int: _Union[int, _numbers.Integral, _parameter],  # noqa: UP007
+                    # beartype 0.22 can't read numpy 2's NDArray[...] aliases: check them
+                    # as arrays.
+                    _npt.NDArray: _np.ndarray,
+                    _npt.NDArray[_np.number]: _np.ndarray,
+                    # Anything numpy.asarray takes; beartype can't check numpy's nested
+                    # sequence protocol, and Kiln checks the shape itself.
+                    _npt.ArrayLike: object,
+                    # A mode's name: its enum's lookup checks it (see kiln/_modes.py).
+                    **dict.fromkeys(_modes.VALUE_ALIASES, str),
+                }
+            ),
+            # The Numba-compiled modules: beartype's wrappers would be compiled with them.
+            claw_skip_package_names=(
+                "kiln.sound._atomics",
+                "kiln.sound._engine",
+                "kiln.sound._events",
+                "kiln.sound._fntable",
+                "kiln.sound._kernel",
+                "kiln.sound.analysis",
+                "kiln.sound.dsp",
+                "kiln.sound.fxc",
+            ),
+        )
+    )
 
 from typing import TYPE_CHECKING
 
 from kiln.app import App, run
 from kiln.color import Color
 from kiln.events import (
-    DragInfo,
+    DropInfo,
     Key,
     KeyEvent,
     MouseButton,
     MouseEvent,
-    get_key_pressed,
-    get_mouse_pressed,
-    get_mouse_x,
-    get_mouse_y,
-    get_previous_mouse_x,
-    get_previous_mouse_y,
-    set_escape_quits_app,
+    keys,
+    mouse,
 )
 from kiln.graphics import (
+    apply_matrix,
     background,
-    begin_shape,
+    bezier,
     bezier_vertex,
+    blend,
+    circle,
+    circles,
     clear,
     clear_alpha,
+    current_matrix,
+    current_style,
+    curve,
+    curve_resolution,
     curve_vertex,
-    disable_alpha_blending,
-    disable_blend_mode,
-    draw_bezier,
-    draw_bitmap_string,
-    draw_bitmap_string_highlight,
-    draw_circle,
-    draw_circles,
-    draw_curve,
-    draw_ellipse,
-    draw_ellipses,
-    draw_line,
-    draw_lines,
-    draw_rect_rounded,
-    draw_rect_rounded_corners,
-    draw_rectangle,
-    draw_rectangles,
-    draw_triangle,
-    enable_alpha_blending,
-    enable_blend_mode,
-    end_shape,
+    ellipse,
+    ellipses,
     fill,
-    get_background_auto,
-    get_background_color,
-    get_current_matrix,
-    get_rect_mode,
-    get_style,
-    load_identity_matrix,
-    load_matrix,
-    mult_matrix,
+    line,
+    lines,
     next_contour,
-    no_fill,
-    no_stroke,
-    pop_matrix,
-    pop_style,
-    push_matrix,
-    push_style,
-    rotate_deg,
-    rotate_rad,
-    rotate_z_deg,
-    rotate_z_rad,
+    rect,
+    rect_mode,
+    rects,
+    reset_matrix,
+    rotate,
     scale,
-    set_background_auto,
-    set_background_color,
-    set_circle_resolution,
-    set_color,
-    set_curve_resolution,
-    set_hex_color,
-    set_line_width,
-    set_poly_mode,
-    set_rect_mode,
-    set_stroke_color,
-    set_style,
+    shape,
+    stroke,
+    style,
+    text,
+    tint,
+    transform,
     translate,
+    triangle,
     vertex,
     vertices,
+    winding,
 )
+from kiln.graphics._style import Blend, RectMode, Style, Winding
 from kiln.graphics.fbo import Fbo
 from kiln.graphics.image import Image, save_screen
 from kiln.graphics.mesh import Mesh, PrimitiveMode
 from kiln.graphics.shader import Shader, ShaderError
-from kiln.graphics.style import BlendMode, PolyWindingMode, RectMode, Style
 from kiln.graphics.texture import Texture, TextureFilter, TextureFormat, TextureWrap
-from kiln.graphics.truetype import Rectangle, TrueTypeFont
+from kiln.graphics.truetype import Font, Rect
 from kiln.graphics.vbo import BufferUsage, Vbo
 from kiln.gui import Gui, Parameter
 from kiln.math import (
     clamp,
-    deg_to_rad,
     dist,
     dist_squared,
     in_range,
     is_power_of_two,
     lerp,
     map,
-    next_pow2,
+    next_power_of_two,
     noise,
     normalize,
-    rad_to_deg,
     random,
     random_gaussian,
-    random_uniform,
-    seed_random,
+    random_seed,
     sign,
     signed_noise,
     wrap,
 )
-from kiln.utils import (
-    call_soon,
-    exit,
-    fixed_steps,
-    get_elapsed_time,
-    get_elapsed_time_millis,
-    get_frame_num,
-    get_frame_rate,
-    get_height,
-    get_last_frame_time,
-    get_width,
-    get_window_size,
-    reset_elapsed_time_counter,
-    set_frame_rate,
-    set_fullscreen,
-    set_vertical_sync,
-    set_window_title,
-    toggle_fullscreen,
-)
+from kiln.utils import call_soon, clock, exit, window
 
 __all__ = [
     "App",
-    "BlendMode",
+    "Blend",
     "BufferUsage",
     "Color",
-    "DragInfo",
+    "DropInfo",
     "Fbo",
+    "Font",
     "Gui",
     "Image",
     "Key",
@@ -153,10 +165,10 @@ __all__ = [
     "MouseButton",
     "MouseEvent",
     "Parameter",
-    "PolyWindingMode",
+    "Winding",
     "PrimitiveMode",
+    "Rect",
     "RectMode",
-    "Rectangle",
     "Shader",
     "ShaderError",
     "Style",
@@ -164,113 +176,67 @@ __all__ = [
     "TextureFilter",
     "TextureFormat",
     "TextureWrap",
-    "TrueTypeFont",
     "Vbo",
+    "apply_matrix",
     "background",
-    "begin_shape",
+    "bezier",
     "bezier_vertex",
+    "call_soon",
+    "circle",
+    "circles",
     "clamp",
     "clear",
     "clear_alpha",
+    "clock",
+    "current_matrix",
+    "current_style",
+    "curve",
+    "curve_resolution",
     "curve_vertex",
-    "deg_to_rad",
-    "disable_alpha_blending",
-    "disable_blend_mode",
     "dist",
     "dist_squared",
-    "draw_bezier",
-    "draw_bitmap_string",
-    "draw_bitmap_string_highlight",
-    "draw_circle",
-    "draw_circles",
-    "draw_curve",
-    "draw_ellipse",
-    "draw_ellipses",
-    "draw_line",
-    "draw_lines",
-    "draw_rect_rounded",
-    "draw_rect_rounded_corners",
-    "draw_rectangle",
-    "draw_rectangles",
-    "draw_triangle",
-    "enable_alpha_blending",
-    "enable_blend_mode",
-    "end_shape",
-    "call_soon",
+    "ellipse",
+    "ellipses",
+    "blend",
     "exit",
-    "fixed_steps",
     "fill",
-    "get_background_auto",
-    "get_background_color",
-    "get_current_matrix",
-    "get_elapsed_time",
-    "get_elapsed_time_millis",
-    "get_frame_num",
-    "get_frame_rate",
-    "get_height",
-    "get_key_pressed",
-    "get_last_frame_time",
-    "get_mouse_pressed",
-    "get_mouse_x",
-    "get_mouse_y",
-    "get_previous_mouse_x",
-    "get_previous_mouse_y",
-    "get_rect_mode",
-    "get_style",
-    "get_width",
-    "get_window_size",
     "in_range",
     "is_power_of_two",
+    "keys",
     "lerp",
-    "load_identity_matrix",
-    "load_matrix",
+    "line",
+    "lines",
     "map",
-    "mult_matrix",
+    "mouse",
     "next_contour",
-    "next_pow2",
-    "no_fill",
-    "no_stroke",
+    "next_power_of_two",
     "noise",
     "normalize",
-    "pop_matrix",
-    "pop_style",
-    "push_matrix",
-    "push_style",
-    "rad_to_deg",
     "random",
     "random_gaussian",
-    "random_uniform",
-    "reset_elapsed_time_counter",
-    "rotate_deg",
-    "rotate_rad",
-    "rotate_z_deg",
-    "rotate_z_rad",
+    "random_seed",
+    "rect",
+    "rect_mode",
+    "rects",
+    "reset_matrix",
+    "rotate",
     "run",
     "save_screen",
     "scale",
-    "seed_random",
-    "set_background_auto",
-    "set_background_color",
-    "set_circle_resolution",
-    "set_color",
-    "set_curve_resolution",
-    "set_escape_quits_app",
-    "set_frame_rate",
-    "set_fullscreen",
-    "set_hex_color",
-    "set_line_width",
-    "set_poly_mode",
-    "set_rect_mode",
-    "set_stroke_color",
-    "set_style",
-    "set_vertical_sync",
-    "set_window_title",
+    "shape",
     "sign",
     "signed_noise",
-    "toggle_fullscreen",
+    "stroke",
+    "style",
+    "text",
+    "tint",
+    "transform",
     "translate",
+    "triangle",
     "vertex",
     "vertices",
+    "winding",
+    "window",
     "wrap",
 ]
 
@@ -295,7 +261,6 @@ if TYPE_CHECKING:
         Synth,  # noqa: F401
         Tom,  # noqa: F401
     )
-    from kiln.sound.analysis import get_level, get_spectrum, get_waveform  # noqa: F401
     from kiln.sound.effects import (
         Bitcrush,  # noqa: F401
         Chorus,  # noqa: F401
@@ -308,8 +273,8 @@ if TYPE_CHECKING:
         Phaser,  # noqa: F401
         Reverb,  # noqa: F401
         master,  # noqa: F401
+        mic,  # noqa: F401
     )
-    from kiln.sound.stream import get_sound_volume, set_sound_volume  # noqa: F401
 
 _SOUND_NAMES = (
     "Clap",
@@ -339,14 +304,8 @@ _EFFECT_NAMES = (
     "Phaser",
     "Reverb",
     "master",
+    "mic",
 )
-_FUNCTION_MODULES = {
-    "get_level": "kiln.sound.analysis",
-    "get_spectrum": "kiln.sound.analysis",
-    "get_waveform": "kiln.sound.analysis",
-    "get_sound_volume": "kiln.sound.stream",
-    "set_sound_volume": "kiln.sound.stream",
-}
 
 
 def __getattr__(name: str):
@@ -355,12 +314,8 @@ def __getattr__(name: str):
 
         sound = importlib.import_module("kiln.sound")
         return sound if name == "sound" else getattr(sound, name)
-    if name in _FUNCTION_MODULES:
-        import importlib
-
-        return getattr(importlib.import_module(_FUNCTION_MODULES[name]), name)
     raise AttributeError(f"module 'kiln' has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted({*globals(), *_SOUND_NAMES, *_EFFECT_NAMES, *_FUNCTION_MODULES, "sound"})
+    return sorted({*globals(), *_SOUND_NAMES, *_EFFECT_NAMES, "sound"})

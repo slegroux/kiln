@@ -5,6 +5,8 @@ title: "Tutorials"
 ```{python}
 #| echo: false
 import sys
+import math
+
 sys.path.insert(0, "..")
 from _render import show
 ```
@@ -28,41 +30,39 @@ def draw():
     for i in range(24):
         for j in range(10):
             n = kiln.noise(i * 0.15, j * 0.15)
-            kiln.set_color(kiln.Color.from_hsb(150 + 80 * n, 160, 255, 150))
-            kiln.draw_circle(20 + i * 25, 20 + j * 25, 3 + 9 * n)
+            kiln.fill(kiln.Color.from_hsb(150 + 80 * n, 160, 255, 150))
+            kiln.circle(20 + i * 25, 20 + j * 25, 3 + 9 * n)
 
     # Blending: additive light.
-    kiln.enable_blend_mode(kiln.BlendMode.ADD)
+    kiln.blend(kiln.Blend.ADD)
     for k, (r, g, b) in enumerate(((255, 60, 40), (40, 200, 90), (60, 90, 255))):
-        kiln.set_color(r, g, b, 200)
-        kiln.draw_circle(470 + 34 * k, 120 + 18 * (k % 2), 60)
-    kiln.enable_alpha_blending()
+        kiln.fill(r, g, b, 200)
+        kiln.circle(470 + 34 * k, 120 + 18 * (k % 2), 60)
+    kiln.blend(kiln.Blend.ALPHA)
 
     # Transforms: a ring of rotated rounded rectangles.
-    kiln.push_matrix()
-    kiln.translate(150, 150)
-    for k in range(12):
-        kiln.rotate_deg(30)
-        kiln.set_color(kiln.Color.from_hsb(k * 21, 200, 255))
-        kiln.draw_rect_rounded(40, -6, 50, 12, 6)
-    kiln.pop_matrix()
+    with kiln.transform():
+        kiln.translate(150, 150)
+        for k in range(12):
+            kiln.rotate(math.radians(30))
+            kiln.fill(kiln.Color.from_hsb(k * 21, 200, 255))
+            kiln.rect(40, -6, 50, 12, radius=6)
 
     # Custom shapes: a star with a round hole.
-    kiln.set_color(255, 210, 120)
-    kiln.begin_shape()
-    for k in range(10):
-        a = math.radians(k * 36 - 90)
-        r = 70 if k % 2 == 0 else 30
-        kiln.vertex(330 + r * math.cos(a), 160 + r * math.sin(a))
-    kiln.next_contour(close=True)
-    for k in range(16):
-        a = math.radians(k * 22.5)
-        kiln.vertex(330 + 12 * math.cos(a), 160 + 12 * math.sin(a))
-    kiln.end_shape(close=True)
+    kiln.fill(255, 210, 120)
+    with kiln.shape(close=True):
+        for k in range(10):
+            a = math.radians(k * 36 - 90)
+            r = 70 if k % 2 == 0 else 30
+            kiln.vertex(330 + r * math.cos(a), 160 + r * math.sin(a))
+        kiln.next_contour(close=True)
+        for k in range(16):
+            a = math.radians(k * 22.5)
+            kiln.vertex(330 + 12 * math.cos(a), 160 + 12 * math.sin(a))
 
     # Text.
-    kiln.set_color(255, 255, 255)
-    kiln.draw_bitmap_string("made with kiln", 20, 288, scale=2)
+    kiln.fill(255, 255, 255)
+    kiln.text("made with kiln", 20, 288, scale=2)
 
 
 show(draw, size=(620, 300))

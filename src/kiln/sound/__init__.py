@@ -2,7 +2,7 @@
 
 Needs the optional "sound" extra (``pip install "kiln-gl[sound]"``). Importing
 this package loads neither Numba nor PortAudio; the first instrument, the first
-``SoundStream.setup`` or the first ``offline.render`` does.
+``SoundStream.open`` or the first ``offline.render`` does.
 """
 
 from kiln.sound import offline
@@ -19,6 +19,7 @@ from kiln.sound.effects import (
     Phaser,
     Reverb,
     master,
+    mic,
 )
 from kiln.sound.instrument import Instrument, Pluck, Sfx, Synth
 from kiln.sound.sequencer import Sequencer, note_to_freq
@@ -50,6 +51,7 @@ __all__ = [
     "Synth",
     "Tom",
     "master",
+    "mic",
     "note_to_freq",
     "offline",
 ]

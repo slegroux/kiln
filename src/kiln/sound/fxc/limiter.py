@@ -1,6 +1,7 @@
 """``dsp.fx.limiter`` for the function table (``a`` is the limiter record, ``b`` its memory)."""
 
-from numba import carray, cfunc
+from numba import cfunc
+from numba.np.numpy_support import carray
 
 from kiln.sound._shared import LIM_LEN, LIM_W
 from kiln.sound.dsp import fx

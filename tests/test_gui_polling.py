@@ -30,10 +30,10 @@ class Poll(kiln.App):
         self.mouse, self.key_c, self.any_key = {}, {}, {}
 
     def update(self):
-        frame = kiln.get_frame_num()
-        self.mouse[frame] = kiln.get_mouse_pressed()
-        self.key_c[frame] = kiln.get_key_pressed(ord("c"))
-        self.any_key[frame] = kiln.get_key_pressed()
+        frame = kiln.clock.frame
+        self.mouse[frame] = kiln.mouse.pressed
+        self.key_c[frame] = ord("c") in kiln.keys
+        self.any_key[frame] = kiln.keys.pressed
 
 
 class NoGui(kiln.App):
@@ -105,7 +105,7 @@ class Collapse(Poll):
 
     def update(self):
         super().update()
-        if kiln.get_frame_num() == 5:
+        if kiln.clock.frame == 5:
             self.gui.collapsed = True
 
     def key_pressed(self, key):
@@ -139,7 +139,7 @@ class Picker(kiln.App):
         self.quits = quits
 
     def setup(self):
-        kiln.set_escape_quits_app(self.quits)
+        kiln.window.exit_on_escape = self.quits
         self.gui = kiln.Gui()
         self.color = self.gui.color("fill", kiln.Color(255, 122, 69))
         self.frames, self.keys = 0, []
@@ -155,7 +155,7 @@ class Picker(kiln.App):
 def test_esc_closes_a_picker_and_never_quits(quits):
     app = Picker(quits)
     events = [(0, MousePress(x=100, y=ROW_Y)), (1, MouseRelease())]
-    events += [(3, KeyPress(Key.ESC)), (4, KeyRelease(Key.ESC))]
+    events += [(3, KeyPress(Key.ESCAPE)), (4, KeyRelease(Key.ESCAPE))]
     run(app, events, 10)
     assert not app.gui._rows[0].open
     assert app.frames == 10 and app.keys == []  # consumed: not a quit, not the sketch's
@@ -163,8 +163,8 @@ def test_esc_closes_a_picker_and_never_quits(quits):
 
 def test_esc_with_escape_quits_off_and_no_picker_reaches_the_sketch():
     app = Picker(False)
-    run(app, [(2, KeyPress(Key.ESC)), (3, KeyRelease(Key.ESC))], 8)
-    assert app.frames == 8 and app.keys == [Key.ESC]
+    run(app, [(2, KeyPress(Key.ESCAPE)), (3, KeyRelease(Key.ESCAPE))], 8)
+    assert app.frames == 8 and app.keys == [Key.ESCAPE]
 
 
 # --- a preset flag ----------------------------------------------------------------------------

@@ -5,6 +5,8 @@ title: "Transforms"
 ```{python}
 #| echo: false
 import sys
+import math
+
 sys.path.insert(0, "..")
 from _render import compact_video, show, show_video
 compact_video("transforms", frames=60, fps=30)  # videos as light files next to the page
@@ -18,7 +20,7 @@ header("transforms")
 ```
 
 Instead of computing where every shape goes, move the *coordinate system* and
-draw as if nothing happened. `translate`, `rotate_deg` and `scale` change what
+draw as if nothing happened. `translate`, `rotate` and `scale` change what
 (0, 0) means, which way x points and how big a unit is. Everything you draw after
 them is carried along. (We use circles here; the same moves carry every shape.)
 
@@ -31,20 +33,20 @@ import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(255, 107, 82)
+    kiln.fill(255, 107, 82)
     kiln.translate(200, 150)
-    kiln.draw_circle(0, 0, 30)      # at the new origin
-    kiln.draw_circle(80, 0, 15)     # 80 to its right
+    kiln.circle(0, 0, 30)      # at the new origin
+    kiln.circle(80, 0, 15)     # 80 to its right
 
 show(draw)
 ```
 
-`translate` also accepts a `z`, as openFrameworks does. Kiln is 2D, so it is ignored.
+`translate` also accepts a `z`. Kiln is 2D, so it is ignored.
 
 ## Rotate
 
-`rotate_deg(degrees)` (or `rotate_rad`) turns the axes around the origin. As in
-openFrameworks, **positive is clockwise on screen**, because y points down. After
+`rotate(angle)` turns the axes around the origin, by an angle in radians
+(`math.radians(degrees)` converts). **Positive is clockwise on screen**, because y points down. After
 a 90 degree turn, the x axis points down, so a circle drawn at (80, 0) lands
 *below* the origin.
 
@@ -54,19 +56,18 @@ import kiln
 def draw():
     kiln.background(20)
     kiln.translate(200, 100)
-    kiln.set_color(90)
-    kiln.draw_circle(80, 0, 10)       # before turning: to the right
-    kiln.rotate_deg(90)
-    kiln.set_color(255, 107, 82)
-    kiln.draw_circle(80, 0, 10)       # after: below the origin
+    kiln.fill(90)
+    kiln.circle(80, 0, 10)       # before turning: to the right
+    kiln.rotate(math.radians(90))
+    kiln.fill(255, 107, 82)
+    kiln.circle(80, 0, 10)       # after: below the origin
 
 show(draw)
 ```
 
 To rotate around a point, translate there first, then rotate. Transforms
 stack up in the order you write them, each one working in the axes left by the
-previous ones. `rotate_z_deg` and `rotate_z_rad` are the same moves, under their
-openFrameworks names.
+previous ones.
 
 ```{python}
 import kiln
@@ -75,9 +76,9 @@ def draw():
     kiln.background(20)
     kiln.translate(200, 150)
     for i in range(12):
-        kiln.set_color(255, 107 + i * 10, 82)
-        kiln.draw_circle(100, 0, 8 + i)
-        kiln.rotate_deg(30)
+        kiln.fill(255, 107 + i * 10, 82)
+        kiln.circle(100, 0, 8 + i)
+        kiln.rotate(math.radians(30))
 
 show(draw)
 ```
@@ -85,31 +86,30 @@ show(draw)
 ## Scale
 
 `scale(s)` makes everything `s` times bigger from the origin, and `scale(sx, sy)`
-stretches each axis separately. Outlines and lines keep their `set_line_width`
-thickness on screen however you scale, rotate or stretch, even when one axis
-grows more than the other, as in oF.
+stretches each axis separately. Outlines and lines keep their stroke width
+on screen however you scale, rotate or stretch, even when one axis
+grows more than the other.
 
 ```{python}
 import kiln
 
 def draw():
     kiln.background(20)
-    kiln.set_color(255)
-    kiln.no_fill()
-    kiln.set_line_width(2)
+    kiln.fill(None)
+    kiln.stroke(255, width=2)
     kiln.translate(40, 150)
     for i in range(1, 6):
         kiln.scale(1.5)
-        kiln.draw_circle(5, 0, 4)       # grows, the ring stays 2 points thick
+        kiln.circle(5, 0, 4)       # grows, the ring stays 2 points thick
 
 show(draw)
 ```
 
-## Push and pop: save the coordinate system
+## `with transform()`: save the coordinate system
 
-Transforms pile up. `push_matrix()` saves the current coordinate system and
-`pop_matrix()` returns to it, so each shape can move around freely and leave no
-trace. Every push needs a pop in the same frame (Kiln warns once if you forget).
+Transforms pile up. `with kiln.transform():` saves the current coordinate system and
+returns to it at the end of the block, so each shape can move around freely and leave no
+trace.
 
 ```{python}
 import kiln
@@ -118,22 +118,21 @@ def draw():
     kiln.background(20)
     kiln.translate(200, 150)
     for i in range(8):
-        kiln.push_matrix()
-        kiln.rotate_deg(i * 45)
-        kiln.translate(110, 0)
-        kiln.set_color(80 + i * 22, 120, 255 - i * 22)
-        kiln.draw_circle(0, 0, 20)
-        kiln.pop_matrix()               # back to the centre for the next one
-    kiln.set_color(255)
-    kiln.draw_circle(0, 0, 12)
+        with kiln.transform():
+            kiln.rotate(math.radians(i * 45))
+            kiln.translate(110, 0)
+            kiln.fill(80 + i * 22, 120, 255 - i * 22)
+            kiln.circle(0, 0, 20)
+    kiln.fill(255)
+    kiln.circle(0, 0, 12)
 
 show(draw)
 ```
 
 ## Orbits
 
-Pushes nest. A moon is a push *inside* a planet's push: the planet's transform
-carries the moon along for free.
+`with transform()` blocks nest. A moon's block sits *inside* its planet's: the planet's
+transform carries the moon along for free.
 
 ```{python}
 import math
@@ -149,28 +148,26 @@ class Orbits(kiln.App):
     def draw(self):
         kiln.background(15)
         kiln.translate(200, 150)
-        kiln.set_color(255, 200, 80)
-        kiln.draw_circle(0, 0, 22)
+        kiln.fill(255, 200, 80)
+        kiln.circle(0, 0, 22)
         for planet in range(3):
-            kiln.push_matrix()
-            kiln.rotate_rad(self.t * (planet + 1) + planet * 2)
-            kiln.translate(55 + planet * 30, 0)
-            kiln.set_color(255, 107, 82)
-            kiln.draw_circle(0, 0, 9)
-            kiln.push_matrix()          # the moon
-            kiln.rotate_rad(self.t * 5)
-            kiln.translate(20, 0)
-            kiln.set_color(220)
-            kiln.draw_circle(0, 0, 4)
-            kiln.pop_matrix()
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.rotate(self.t * (planet + 1) + planet * 2)
+                kiln.translate(55 + planet * 30, 0)
+                kiln.fill(255, 107, 82)
+                kiln.circle(0, 0, 9)
+                with kiln.transform():          # the moon
+                    kiln.rotate(self.t * 5)
+                    kiln.translate(20, 0)
+                    kiln.fill(220)
+                    kiln.circle(0, 0, 4)
 
 show_video(Orbits(), frames=120, fps=40)
 ```
 
 ## A tree
 
-A function can push, grow and call itself (and uses `push_style`, explained
+A function can save the transform, grow and call itself (and uses `with style()`, explained
 just below, for the blossoms). Each branch is a line drawn upward (negative y),
 a little thinner at every level, with a dot to round off the joint; then two
 smaller branches are tilted left and right.
@@ -180,57 +177,54 @@ import kiln
 
 def branch(length, depth):
     width = 1.5 + depth * 1.2
-    kiln.set_line_width(width)
-    kiln.draw_line(0, 0, 0, -length)
-    kiln.draw_circle(0, 0, width / 2)   # round the elbow
+    kiln.stroke(width=width)
+    kiln.line(0, 0, 0, -length)
+    kiln.circle(0, 0, width / 2)   # round the elbow
     kiln.translate(0, -length)
     if depth == 0:
-        kiln.push_style()               # a blossom, without recolouring the branches
-        kiln.set_color(255, 150, 190)
-        kiln.draw_circle(0, 0, 4)
-        kiln.pop_style()
+        with kiln.style():               # a blossom, without recolouring the branches
+            kiln.fill(255, 150, 190)
+            kiln.circle(0, 0, 4)
         return
     for angle in (-25, 25):
-        kiln.push_matrix()
-        kiln.rotate_deg(angle)
-        branch(length * 0.72, depth - 1)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.rotate(math.radians(angle))
+            branch(length * 0.72, depth - 1)
 
 def draw():
     kiln.background(20)
-    kiln.set_color(210, 170, 120)
+    kiln.fill(210, 170, 120)
     kiln.translate(200, 290)
     branch(70, 6)
 
 show(draw)
 ```
 
-## Style: push_style and pop_style
+## Style: `with style()`
 
-Colour, fill, line width, rect mode, blend mode, poly winding mode and curve
-resolution are the *style*. `push_style()` and `pop_style()` save and restore
-them the same way, so a helper can set what it
-likes without disturbing the caller. `get_style()` returns a `Style` copy you can
-keep, and `set_style(style)` applies one.
+Fill, stroke, stroke width, tint, rect mode, blend mode, winding rule and curve
+resolution are the *style*. `with kiln.style(...):` saves them, applies the settings you
+pass, and restores them at the end of the block, so a helper can set what it
+likes without disturbing the caller. Called without `with`, `style(...)` just applies the
+settings. `current_style()` returns a `Style` copy you can keep, and `style(saved)` applies
+one.
 
 ```{python}
 import kiln
 
 def halo(x, y):
-    kiln.push_style()
-    kiln.no_fill()
-    kiln.set_line_width(3)
-    kiln.set_color(255, 220, 120)
-    kiln.enable_blend_mode(kiln.BlendMode.ADD)
-    kiln.draw_circle(x, y, 40)
-    kiln.pop_style()
+    with kiln.style():
+        kiln.fill(None)
+        kiln.stroke(255, 220, 120, width=3)
+        kiln.blend(kiln.Blend.ADD)
+        kiln.circle(x, y, 40)
 
 def draw():
     kiln.background(20)
-    kiln.set_color(230, 70, 50)
-    kiln.draw_circle(130, 150, 30)
+    kiln.fill(230, 70, 50)
+    kiln.circle(130, 150, 30)
     halo(130, 150)
-    kiln.draw_circle(270, 150, 30)    # still red, filled, normal blending
+    kiln.circle(270, 150, 30)    # still red, filled, normal blending
 
 show(draw)
 ```
@@ -254,16 +248,15 @@ class Spiral(kiln.App):
     def draw(self):
         kiln.background(12)
         kiln.translate(200, 150)
-        kiln.rotate_rad(self.t / 3)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.rotate(self.t / 3)
+        kiln.blend(kiln.Blend.ADD)
         for i in range(60):
-            kiln.push_matrix()
-            kiln.rotate_deg(i * 137.5)              # the golden angle
-            kiln.translate(i * 2.2, 0)
-            green = 60 + 80 * (0.5 + 0.5 * math.sin(self.t + i * 0.2))
-            kiln.set_color(120 + i * 2, green, 255 - i * 3, 200)
-            kiln.draw_circle(0, 0, 3 + 4 * (0.5 + 0.5 * math.sin(self.t * 2 - i * 0.3)))
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.rotate(math.radians(i * 137.5))              # the golden angle
+                kiln.translate(i * 2.2, 0)
+                green = 60 + 80 * (0.5 + 0.5 * math.sin(self.t + i * 0.2))
+                kiln.fill(120 + i * 2, green, 255 - i * 3, 200)
+                kiln.circle(0, 0, 3 + 4 * (0.5 + 0.5 * math.sin(self.t * 2 - i * 0.3)))
 
 show_video(Spiral(), frames=90, fps=30)
 ```

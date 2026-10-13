@@ -5,11 +5,11 @@
 // Coverage is the overlap of the pixel with the quad along each axis, so a
 // quad on whole pixels covers its pixels exactly (1 inside, 0 in the fringe
 // tex.vert adds) and rotated or fractional edges are anti-aliased.
-// Under BlendMode.DISABLED the tinted texel is written as is wherever the
+// Under Blend.REPLACE the tinted texel is written as is wherever the
 // quad covers at least half the pixel, as for the other shapes.
 // The tinted texel goes through shade() (the material hook) before coverage.
 
-uniform int kiln_blend_disabled;  // 1 for BlendMode.DISABLED
+uniform int kiln_blend_disabled;  // 1 for Blend.REPLACE
 uniform int kiln_premultiplied;   // 1: kiln_texture holds premultiplied colour (an Fbo's)
 uniform int kiln_bottom_up;       // 1: its rows are stored bottom first (an Fbo's); for Material.uv
 uniform sampler2D kiln_texture;   // straight alpha, or premultiplied (kiln_premultiplied)
@@ -42,7 +42,7 @@ void main() {
     vec2 uv = v_uv_max.x < 0.0 ? v_uv : clamp(v_uv, half_texel, v_uv_max);
     vec4 texel = texture(kiln_texture, uv);
     // An Fbo's pixels are premultiplied (blending stored colour times alpha):
-    // back to straight alpha, so they tint and blend like an image's. DISABLED
+    // back to straight alpha, so they tint and blend like an image's. REPLACE
     // copies texels as they are, so data passes read back what they wrote.
     if (kiln_premultiplied != 0 && kiln_blend_disabled == 0) {
         texel = texel.a > 0.0 ? vec4(texel.rgb / texel.a, texel.a) : vec4(0.0);

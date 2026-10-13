@@ -11,7 +11,7 @@ A page sets its video defaults once, in its hidden setup cell:
 next to the page as an H.264 file with a poster frame, and embedded as a
 muted, looping ``<video>``; Quarto copies the files with the site.
 
-Every render runs on a pinned clock, so ``kiln.get_elapsed_time()``,
+Every render runs on a pinned clock, so ``kiln.clock.time``,
 ``Material.time`` and the like depend only on the frame number: the same
 page renders to the same bytes every time.
 

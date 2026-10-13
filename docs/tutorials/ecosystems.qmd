@@ -46,8 +46,8 @@ from kiln import agents
 
 A [`Field`](../reference/fields.qmd#kiln.agents.Field) is a grid of values laid over the world:
 food, a scent, heat. Agents read it where they stand (`sample`, `gradient`), eat from it
-(`take`) and leave things in it (`deposit`). `step(dt)` lets it spread (`diffuse`), fade
-(`decay`) and grow back toward its `cap` (`regrow`). Here 150 grazers wander over moss and
+(`take`) and leave things in it (`deposit`). `step(dt)` lets it spread (`diffusion`), fade
+(`decay`) and grow back toward its `cap` (`regrowth`). Here 150 grazers wander over moss and
 eat what is under them, so they leave trails that slowly grow back.
 
 ```{python}
@@ -57,7 +57,7 @@ from kiln import agents
 
 W, H = 480, 300
 rng = np.random.default_rng(1)
-moss = agents.Field((96, 60), (W, H), diffuse=20.0, regrow=0.4, cap=1.0)
+moss = agents.Field((96, 60), (W, H), diffusion=20.0, regrowth=0.4, cap=1.0)
 moss.values[:] = 1.0  # a full meadow
 
 n = 150
@@ -81,9 +81,10 @@ print("under the first three:", moss.sample(grazers.pos[:3]).round(3))
 
 def draw():
     kiln.background(14, 12, 11)
-    kiln.set_color(96, 148, 92)
+    kiln.fill(96, 148, 92)
+    kiln.tint(96, 148, 92)
     moss.draw()  # one pixel per cell, as opaque as the cell is full
-    kiln.draw_circles(grazers.pos, 2.5, (212, 162, 72))
+    kiln.circles(grazers.pos, 2.5, (212, 162, 72))
 
 
 show(draw, size=(W, H), jpeg_quality=85)
@@ -110,7 +111,7 @@ through its range to a trait. Four calls make the life cycle:
 - the field's `step` grows the food back.
 
 ```{python}
-moss.regrow = 0.05  # slower: the meadow now feeds a few hundred
+moss.regrowth = 0.05  # slower: the meadow now feeds a few hundred
 grazers = agents.Population(
     n,
     pos=rng.uniform((0, 0), (W, H), (n, 2)),
@@ -153,11 +154,12 @@ for t in range(10, 70, 10):
 
 def draw():
     kiln.background(14, 12, 11)
-    kiln.set_color(96, 148, 92)
+    kiln.fill(96, 148, 92)
+    kiln.tint(96, 148, 92)
     moss.draw()
     swift = genome["speed"][:, None]
     colours = np.array([150, 70, 30]) * (1 - swift) + np.array([255, 226, 170]) * swift
-    kiln.draw_circles(grazers.pos, genome.trait("size") * 0.6, colours)
+    kiln.circles(grazers.pos, genome.trait("size") * 0.6, colours)
 
 
 show(draw, size=(W, H), jpeg_quality=85)
@@ -257,11 +259,11 @@ def draw():
     me = eyes.pos[0]
     for way, c in zip(ways[0], seen[0]):
         tip = me + way * 160 * (1 - c)  # to the hit, or the whole reach
-        kiln.set_line_width(1.5)
-        kiln.set_color(*((150, 196, 132, 255) if c > 0 else (150, 140, 130, 90)))
-        kiln.draw_line(*me, *tip)
-    kiln.draw_circles(eyes.pos[1:], 12, (150, 196, 132))
-    kiln.draw_circles(eyes.pos[:1], 6, (212, 162, 72))
+        kiln.stroke(width=1.5)
+        kiln.fill(*((150, 196, 132, 255) if c > 0 else (150, 140, 130, 90)))
+        kiln.line(*me, *tip)
+    kiln.circles(eyes.pos[1:], 12, (150, 196, 132))
+    kiln.circles(eyes.pos[:1], 6, (212, 162, 72))
 
 
 show(draw, size=(300, 300))

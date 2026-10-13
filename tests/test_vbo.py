@@ -1,10 +1,12 @@
 """Vbo: GPU-resident geometry that matches Mesh, uploads only when told to, and frees cheaply."""
 
 import gc
+import math
 import time
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
@@ -47,8 +49,8 @@ def checker():
 
 def make_texture(app):
     app.texture = kiln.Texture()
-    app.texture.load_data(checker())
-    app.texture.set_texture_min_mag_filter(kiln.TextureFilter.NEAREST, kiln.TextureFilter.NEAREST)
+    app.texture.upload(checker())
+    app.texture.filter = (kiln.TextureFilter.NEAREST, kiln.TextureFilter.NEAREST)
 
 
 @pytest.fixture
@@ -85,17 +87,17 @@ def colored_mesh():
 # --- No GL ---------------------------------------------------------------------------
 
 
-def test_usage_has_of_values():
-    assert kiln.BufferUsage.STATIC == 0x88E4
-    assert kiln.BufferUsage.DYNAMIC == 0x88E8
-    assert kiln.BufferUsage.STREAM == 0x88E0
+def test_usage_values_are_their_lower_case_names():
+    assert kiln.BufferUsage.STATIC == "static"
+    assert kiln.BufferUsage.DYNAMIC == "dynamic"
+    assert kiln.BufferUsage.STREAM == "stream"
 
 
 def test_an_empty_vbo_builds_without_a_window_but_uploading_needs_one():
     vbo = kiln.Vbo()
-    assert vbo.get_num_vertices() == 0 and not vbo.has_indices() and vbo.uploads == 0
+    assert vbo.vertex_count == 0 and not vbo.has_indices() and vbo.uploads == 0
     with pytest.raises(RuntimeError, match="App"):
-        vbo.set_vertex_data(TRI)
+        vbo.upload_vertices(TRI)
 
 
 def test_bad_arrays_are_rejected_before_any_gpu_work():
@@ -107,10 +109,10 @@ def test_bad_arrays_are_rejected_before_any_gpu_work():
 
 @pytest.mark.parametrize("bad", [99, -1, 3.5, "x"])
 def test_an_invalid_mode_raises_at_the_call_and_never_reaches_the_renderer(bad):
-    with pytest.raises((ValueError, TypeError)):
+    with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
         kiln.Vbo(mode=bad)
     vbo = kiln.Vbo()
-    with pytest.raises((ValueError, TypeError)):
+    with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
         vbo.mode = bad
     assert vbo.mode == kiln.PrimitiveMode.TRIANGLES
     vbo.mode = kiln.PrimitiveMode.LINES
@@ -124,9 +126,9 @@ def test_draw_with_an_invalid_mode_raises_at_the_call_not_at_end_of_frame():
 
     def draw(app):
         for bad in (99, -1):
-            with pytest.raises(ValueError):
+            with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
                 app.vbo.draw(mode=bad)
-            with pytest.raises(ValueError):
+            with raises_bad_type(ValueError, match="is not a PrimitiveMode", param="mode"):
                 app.vbo.draw_elements(mode=bad)
         assert not _state.renderer.vbo_draws  # nothing was recorded
         app.vbo.draw()
@@ -142,14 +144,14 @@ def test_non_integer_ranges_raise_a_clear_type_error():
     def draw(app):
         vbo = app.vbo
         for bad in (1.5, float("nan"), True, "1"):
-            with pytest.raises(TypeError, match="first"):
+            with raises_bad_type(TypeError, match="first", param="first"):
                 vbo.draw(first=bad)
-            with pytest.raises(TypeError, match="count"):
+            with raises_bad_type(TypeError, match="count", param="count"):
                 vbo.draw(count=bad)
-            with pytest.raises(TypeError, match="offset"):
+            with raises_bad_type(TypeError, match="offset", param="offset"):
                 vbo.draw_elements(offset=bad)
-            with pytest.raises(TypeError, match="offset"):
-                vbo.update_vertex_data(TRI, offset=bad)
+            with raises_bad_type(TypeError, match="offset", param="offset"):
+                vbo.write_vertices(TRI, offset=bad)
         vbo.draw(first=np.int64(0), count=np.int32(3))  # numpy integers are fine
 
     render(draw, setup)
@@ -186,16 +188,16 @@ def test_set_mesh_and_the_of_setters_agree_with_the_constructor():
 
     def via_set_mesh(app):
         app.vbo = kiln.Vbo()
-        app.vbo.set_mesh(mesh, kiln.BufferUsage.DYNAMIC)
+        app.vbo.upload_mesh(mesh, kiln.BufferUsage.DYNAMIC)
 
     def via_setters(app):
         app.vbo = kiln.Vbo()
-        app.vbo.set_vertex_data(mesh.get_vertices())
-        app.vbo.set_color_data(mesh.get_colors())
-        app.vbo.set_tex_coord_data(mesh.get_tex_coords())
+        app.vbo.upload_vertices(mesh.vertices)
+        app.vbo.upload_colors(mesh.colors)
+        app.vbo.upload_tex_coords(mesh.tex_coords)
 
     def via_keywords(app):
-        app.vbo = kiln.Vbo(vertices=SIX, colors=mesh.get_colors(), tex_coords=mesh.get_tex_coords())
+        app.vbo = kiln.Vbo(vertices=SIX, colors=mesh.colors, tex_coords=mesh.tex_coords)
 
     reference = render(draw, via_set_mesh)
     assert reference[..., :3].max() > 100
@@ -209,11 +211,11 @@ def test_the_current_matrix_colour_and_blend_apply_like_mesh():
 
     def style(app):
         kiln.translate(20, 5)
-        kiln.rotate_deg(15)
+        kiln.rotate(math.radians(15))
         kiln.scale(0.8, 1.1)
-        kiln.set_color(255, 180, 90, 200)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        kiln.draw_rectangle(0, 0, 64, 20)
+        kiln.fill(255, 180, 90, 200)
+        kiln.blend(kiln.Blend.ADD)
+        kiln.rect(0, 0, 64, 20)
 
     a = render(lambda app: (style(app), mesh.draw())).astype(int)
     b = render(
@@ -328,7 +330,7 @@ def test_drawing_an_fbo_texture_into_that_fbo_raises_as_for_mesh():
         app.vbo = kiln.Vbo(vertices=TRI, tex_coords=[(0, 0), (1, 0), (0, 1)])
 
     def draw(app):
-        with app.fbo, pytest.raises(ValueError, match="feedback"), app.fbo.get_texture():
+        with app.fbo, pytest.raises(ValueError, match="feedback"), app.fbo.texture:
             app.vbo.draw()
 
     render(draw, setup)
@@ -337,12 +339,12 @@ def test_drawing_an_fbo_texture_into_that_fbo_raises_as_for_mesh():
 @gpu
 def test_draw_order_is_kept_against_shapes_and_meshes():
     def draw(app):
-        kiln.set_color(255, 0, 0)
-        kiln.draw_rectangle(0, 0, 64, 64)
-        kiln.set_color(0, 255, 0)
+        kiln.fill(255, 0, 0)
+        kiln.rect(0, 0, 64, 64)
+        kiln.tint(0, 255, 0)
         app.vbo.draw()  # over the red
-        kiln.set_color(0, 0, 255)
-        kiln.draw_circle(12, 12, 6)  # over the green
+        kiln.fill(0, 0, 255)
+        kiln.circle(12, 12, 6)  # over the green
 
     def setup(app):
         app.vbo = kiln.Vbo(vertices=TRI)
@@ -359,7 +361,7 @@ def test_draw_order_is_kept_against_shapes_and_meshes():
 @gpu
 def test_draw_ranges_pick_vertices_and_indices():
     def draw(app):
-        kiln.set_color(255)
+        kiln.tint(255)
         app.vbo.draw(first=3, count=3)  # only the second triangle
         kiln.translate(0, 0)
 
@@ -375,7 +377,8 @@ def test_indices_reuse_vertices_and_draw_elements_takes_a_range():
     quad = [(4, 4), (28, 4), (28, 28), (4, 28)]
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         app.vbo.draw()
         kiln.translate(32, 32)
         app.vbo.draw_elements(count=3, offset=3)  # the second triangle only
@@ -391,11 +394,11 @@ def test_indices_reuse_vertices_and_draw_elements_takes_a_range():
 @gpu
 def test_a_quad_by_indices_equals_draw_rectangle():
     def a(app):
-        kiln.set_color(255, 128, 0)
-        kiln.draw_rectangle(10, 10, 30, 20)
+        kiln.fill(255, 128, 0)
+        kiln.rect(10, 10, 30, 20)
 
     def b(app):
-        kiln.set_color(255, 128, 0)
+        kiln.tint(255, 128, 0)
         app.vbo.draw()
 
     def setup(app):
@@ -427,8 +430,8 @@ def test_every_mode_draws_its_probe(mode, probe):
         pts = [(10, 10), (10, 55), (55, 55)]
 
     def draw(app):
-        kiln.set_color(255)
-        kiln.set_line_width(5)
+        kiln.tint(255)
+        kiln.stroke(width=5)
         app.vbo.draw()
 
     def setup(app):
@@ -461,7 +464,7 @@ def test_a_range_past_the_data_or_an_index_out_of_range_raises():
 def test_mismatched_colours_raise_at_draw():
     def setup(app):
         app.vbo = kiln.Vbo(vertices=SIX)
-        app.vbo.set_color_data(np.full((4, 4), 255))
+        app.vbo.upload_colors(np.full((4, 4), 255))
 
     def draw(app):
         with pytest.raises(ValueError, match="colors"):
@@ -479,12 +482,13 @@ def test_a_partial_update_changes_only_that_range_and_uploads_only_those_bytes(b
         app.vbo = kiln.Vbo(vertices=SIX)
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         vbo = app.vbo
-        if kiln.get_frame_num() == 1:
+        if kiln.clock.frame == 1:
             before = (vbo.uploads, vbo.uploaded_bytes)
             buffer_writes.clear()
-            vbo.update_vertex_data(np.array([(24, 4), (56, 4), (24, 20)], np.float32), offset=3)
+            vbo.write_vertices(np.array([(24, 4), (56, 4), (24, 20)], np.float32), offset=3)
             # The real GPU writes, not the Vbo's own counters: one, of exactly three vertices.
             assert [n for _, n in vbo_writes(buffer_writes, vbo)] == [3 * 12]
             assert vbo.uploads == before[0] + 1
@@ -506,9 +510,9 @@ def test_updating_colours_uvs_and_indices_by_range():
         )
 
     def draw(app):
-        if kiln.get_frame_num() == 1:
-            app.vbo.update_color_data([(255, 0, 0, 255)], offset=3)
-            app.vbo.update_index_data([0, 2, 1], offset=0)  # a flipped first triangle: still drawn
+        if kiln.clock.frame == 1:
+            app.vbo.write_colors([(255, 0, 0, 255)], offset=3)
+            app.vbo.write_indices([0, 2, 1], offset=0)  # a flipped first triangle: still drawn
         app.vbo.draw()
 
     px = render(draw, setup, frames=2).astype(int)
@@ -523,11 +527,11 @@ def test_updates_outside_the_data_raise():
 
     def draw(app):
         with pytest.raises(ValueError, match="range"):
-            app.vbo.update_vertex_data(np.zeros((2, 3)), offset=5)
+            app.vbo.write_vertices(np.zeros((2, 3)), offset=5)
         with pytest.raises(ValueError, match="range"):
-            app.vbo.update_index_data([0, 1], offset=2)
+            app.vbo.write_indices([0, 1], offset=2)
         with pytest.raises(ValueError, match="colors"):
-            app.vbo.update_color_data([(1, 2, 3, 4)])  # no colours were set
+            app.vbo.write_colors([(1, 2, 3, 4)])  # no colours were set
 
     render(draw, setup)
 
@@ -538,10 +542,11 @@ def test_an_update_after_a_draw_in_the_same_frame_keeps_the_earlier_draw():
         app.vbo = kiln.Vbo(vertices=TRI)
 
     def draw(app):
-        kiln.set_color(255, 0, 0)
+        kiln.fill(255, 0, 0)
+        kiln.tint(255, 0, 0)
         app.vbo.draw()
-        app.vbo.update_vertex_data(np.array(TRI2[:1], np.float32) + np.array([20, 0.0]), offset=0)
-        kiln.set_color(0, 255, 0)
+        app.vbo.write_vertices(np.array(TRI2[:1], np.float32) + np.array([20, 0.0]), offset=0)
+        kiln.tint(0, 255, 0)
         app.vbo.draw()
 
     px = render(draw, setup)
@@ -553,8 +558,8 @@ def test_an_update_after_a_draw_in_the_same_frame_keeps_the_earlier_draw():
 def test_growing_and_replacing_data_keeps_the_other_attributes():
     def setup(app):
         app.vbo = kiln.Vbo(vertices=TRI, colors=[(255, 0, 0, 255)] * 3)
-        app.vbo.set_vertex_data(np.array(SIX * 20, np.float32))  # grows past its capacity
-        app.vbo.set_color_data(np.tile([(0, 255, 0, 255)], (len(SIX) * 20, 1)))
+        app.vbo.upload_vertices(np.array(SIX * 20, np.float32))  # grows past its capacity
+        app.vbo.upload_colors(np.tile([(0, 255, 0, 255)], (len(SIX) * 20, 1)))
 
     def draw(app):
         app.vbo.draw()
@@ -581,10 +586,9 @@ def test_100_draws_a_frame_of_a_static_vbo_upload_nothing_and_stay_flat(buffer_w
     def draw(app):
         t = time.perf_counter()
         for i in range(100):
-            kiln.push_matrix()
-            kiln.translate(i * 0.1, 0)
-            app.vbo.draw()
-            kiln.pop_matrix()
+            with kiln.transform():
+                kiln.translate(i * 0.1, 0)
+                app.vbo.draw()
         cost.append(time.perf_counter() - t)
         uploads.append((app.vbo.uploads, app.vbo.uploaded_bytes))
         real_writes.append(len(vbo_writes(buffer_writes, app.vbo)))
@@ -607,12 +611,12 @@ def test_release_makes_it_empty_and_a_released_vbo_can_be_set_again():
     def setup(app):
         app.vbo = kiln.Vbo(vertices=TRI)
         app.vbo.release()
-        assert app.vbo.get_num_vertices() == 0
+        assert app.vbo.vertex_count == 0
         app.vbo.release()  # twice is fine
-        app.vbo.set_vertex_data(TRI)
+        app.vbo.upload_vertices(TRI)
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.tint(255)
         app.vbo.draw()
 
     assert render(draw, setup)[12, 12, 0] == 255
@@ -624,7 +628,8 @@ def test_release_right_after_a_draw_keeps_the_drawing():
         app.vbo = kiln.Vbo(vertices=TRI)
 
     def draw(app):
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         app.vbo.draw()
         app.vbo.release()
 
@@ -645,14 +650,14 @@ def test_a_vbo_made_in_a_closed_window_is_unusable_not_a_crash():
         with pytest.raises(RuntimeError, match="closed"):
             vbo.draw()
         # The messages name the methods that exist, not "update_vertice_data".
-        with pytest.raises(RuntimeError, match=r"Vbo\.update_vertex_data\(\)"):
-            vbo.update_vertex_data(TRI)
-        with pytest.raises(RuntimeError, match=r"Vbo\.update_color_data\(\)"):
-            vbo.update_color_data([(1, 2, 3, 4)] * 3)
-        with pytest.raises(RuntimeError, match=r"Vbo\.update_tex_coord_data\(\)"):
-            vbo.update_tex_coord_data([(0, 0)] * 3)
-        with pytest.raises(RuntimeError, match=r"Vbo\.update_index_data\(\)"):
-            vbo.update_index_data([0, 1, 2])
+        with pytest.raises(RuntimeError, match=r"Vbo\.write_vertices\(\)"):
+            vbo.write_vertices(TRI)
+        with pytest.raises(RuntimeError, match=r"Vbo\.write_colors\(\)"):
+            vbo.write_colors([(1, 2, 3, 4)] * 3)
+        with pytest.raises(RuntimeError, match=r"Vbo\.write_tex_coords\(\)"):
+            vbo.write_tex_coords([(0, 0)] * 3)
+        with pytest.raises(RuntimeError, match=r"Vbo\.write_indices\(\)"):
+            vbo.write_indices([0, 1, 2])
 
     render(draw)
     vbo.release()  # quiet: the window took the buffers with it
@@ -667,16 +672,16 @@ def test_500_frames_of_vbos_created_and_dropped_build_nothing_new():
 
     def setup(app):
         app.tex = kiln.Texture()
-        app.tex.load_data(checker())
+        app.tex.upload(checker())
 
     def draw(app):
-        n = kiln.get_frame_num()
+        n = kiln.clock.frame
         count = sizes[n % len(sizes)] * 3
         rng = np.random.default_rng(n)
         xy = rng.random((count, 2)) * 60
         vbo = kiln.Vbo(vertices=xy, colors=rng.integers(0, 256, (count, 4)))
         if n % 2:
-            vbo.set_index_data(np.arange(count)[::-1])
+            vbo.upload_indices(np.arange(count)[::-1])
         with app.tex:
             vbo.draw()
         vbo.draw(mode=kiln.PrimitiveMode.POINTS)

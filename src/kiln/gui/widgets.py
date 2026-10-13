@@ -1,8 +1,11 @@
+# pyright: reportOptionalMemberAccess=false
+# Typing debt: a widget's gui, and a popup's widget, are None until a panel adds them;
+# the code reads them only once they are set.
 """The controls a Gui panel lays out: each draws its shapes, then its text, and takes input.
 
 A panel draws in passes, all its shapes and then all its text, never control by
 control, so the whole panel is one SDF segment and one text segment (every
-TrueTypeFont shares one glyph atlas). A control therefore splits its drawing in
+Font shares one glyph atlas). A control therefore splits its drawing in
 two: ``draw_shapes`` and ``draw_text``.
 """
 
@@ -10,28 +13,22 @@ import colorsys
 import math
 import numbers
 from collections import deque
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
 from kiln import _state
 from kiln.color import Color
 from kiln.events import Key
-from kiln.graphics import (
-    draw_circle,
-    draw_line,
-    draw_lines,
-    draw_rect_rounded,
-    draw_rectangle,
-    draw_rectangles,
-    fill,
-    no_fill,
-    set_color,
-    set_line_width,
-)
+from kiln.graphics import circle, fill, line, lines, rect, rects, stroke, style, tint
+from kiln.graphics import text as _text
 from kiln.graphics.mesh import Mesh
 from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_RECT_ROUNDED, STROKE_FILL
 from kiln.gui import theme
 from kiln.gui.parameter import GridParameter, Parameter
+
+if TYPE_CHECKING:
+    from kiln.gui.panel import Gui
 
 # A key typed with one of these held is a shortcut, not text.
 _COMMAND_MODIFIERS = Key.CONTROL | Key.ALT | Key.SUPER
@@ -51,20 +48,26 @@ def ease(current: float, target: float, duration: float = theme.FADE) -> float:
 def rounded(x: float, y: float, w: float, h: float, r: float, rgba) -> None:
     """A filled rounded rectangle in ``rgba``; nothing when fully transparent."""
     if rgba[3] > 0:
-        set_color(rgba)
-        draw_rect_rounded(x, y, w, h, r)
+        fill(rgba)
+        rect(x, y, w, h, radius=r)
+
+
+def outline(x: float, y: float, w: float, h: float, r: float, rgba, width: float) -> None:
+    """A rounded rectangle's outline in ``rgba``, ``width`` points wide; the style is kept."""
+    with style(fill=None, stroke=rgba, stroke_width=width):
+        rect(x, y, w, h, radius=r)
 
 
 def chevron(cx: float, cy: float, down: bool, alpha: float) -> None:
     """A thin chevron centred on (cx, cy), pointing down when ``down``, else right."""
-    set_color(255, 255, 255, alpha)
-    set_line_width(1.5)
+    fill(255, 255, 255, alpha)
+    stroke(width=1.5)
     if down:
-        draw_line(cx - 4, cy - 2, cx, cy + 2)
-        draw_line(cx, cy + 2, cx + 4, cy - 2)
+        line(cx - 4, cy - 2, cx, cy + 2)
+        line(cx, cy + 2, cx + 4, cy - 2)
     else:
-        draw_line(cx - 2, cy - 4, cx + 2, cy)
-        draw_line(cx + 2, cy, cx - 2, cy + 4)
+        line(cx - 2, cy - 4, cx + 2, cy)
+        line(cx + 2, cy, cx - 2, cy + 4)
 
 
 def lerp(pair: tuple[float, float], t: float) -> float:
@@ -75,22 +78,22 @@ class Fonts:
     """The panel's four fonts, made once and shared by every panel, with their cap heights."""
 
     def __init__(self) -> None:
-        from kiln.graphics.truetype import TrueTypeFont
+        from kiln.graphics.truetype import Font
 
-        self.title = TrueTypeFont(*theme.TITLE_FONT)
-        self.label = TrueTypeFont(*theme.LABEL_FONT)
-        self.value = TrueTypeFont(*theme.VALUE_FONT)
-        self.caption = TrueTypeFont(*theme.CAPTION_FONT)
+        self.title = Font(*theme.TITLE_FONT)
+        self.label = Font(*theme.LABEL_FONT)
+        self.value = Font(*theme.VALUE_FONT)
+        self.caption = Font(*theme.CAPTION_FONT)
         # Half the cap height: a baseline at row centre + this centres capitals in the row.
         self.half_cap = {
-            font: -font.string_bounding_box("H", 0, 0).y / 2
+            font: -font.text_bounds("H", 0, 0).y / 2
             for font in (self.title, self.label, self.value, self.caption)
         }
 
-    def draw(self, font, text: str, x: float, cy: float, rgba) -> None:
-        """Draws ``text`` from ``x``, centred on ``cy``, snapped to whole points."""
-        set_color(rgba)
-        font.draw_string(text, round(x), round(cy + self.half_cap[font]))
+    def draw(self, font, s: str, x: float, cy: float, rgba) -> None:
+        """Draws ``s`` from ``x``, centred on ``cy``, snapped to whole points."""
+        fill(rgba)
+        _text(s, round(x), round(cy + self.half_cap[font]), font=font)
 
 
 def _format(value: float, lo: float, hi: float, integer: bool, fmt: str | None = None) -> str:
@@ -145,6 +148,9 @@ class Widget:
     height = theme.ROW
     cursor: str | None = None
     saved = True  # whether presets hold its Parameters; False for a read-only row
+    gui: "Gui | None"
+    # (time, x, y) of the last press, on the widgets that take a double-click.
+    _last_click: tuple[float, float, float]
 
     def __init__(self, tip: str | None = None) -> None:
         self.tip = tip or None
@@ -197,13 +203,13 @@ class Widget:
     def blur(self) -> None:
         pass
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         pass
 
     def draw_gradients(self) -> None:
         pass
 
-    def draw_marks(self, accent: tuple) -> None:
+    def draw_marks(self, accent: tuple[float, float, float]) -> None:
         pass
 
     def draw_text(self, fonts: Fonts) -> None:
@@ -305,12 +311,12 @@ class Slider(Widget):
     # --- value <-> position ---------------------------------------------------------------
 
     def fraction(self) -> float:
-        p = self.param
-        return min(1.0, max(0.0, (p.value - p.min) / (p.max - p.min)))
+        lo, hi = _bounds(self.param)
+        return min(1.0, max(0.0, (self.param.value - lo) / (hi - lo)))
 
     def _set_fraction(self, f: float) -> None:
-        p = self.param
-        p.value = p.min + min(1.0, max(0.0, f)) * (p.max - p.min)
+        lo, hi = _bounds(self.param)
+        self.param.value = lo + min(1.0, max(0.0, f)) * (hi - lo)
 
     # --- input ----------------------------------------------------------------------------
 
@@ -353,7 +359,7 @@ class Slider(Widget):
         """1 when [left, right] is clear of the name and the value, 0 under them."""
         x, _, w, _ = self.rect
         inset = theme.TEXT_INSET
-        name_end = x + inset + self._name_width
+        name_end = x + inset + (self._name_width or 0.0)  # measured by the first draw
         value_start = x + w - inset - self._value_width
         gap = min(
             max(x + inset - right, left - name_end),
@@ -361,14 +367,14 @@ class Slider(Widget):
         )
         return min(1.0, max(0.0, gap / theme.MARKER_CLEARANCE))
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         p = self.param
         if self._name_width is None:
-            self._name_width = fonts.label.string_width(p.name)
-        text = _format(p.value, p.min, p.max, self.integer, self.fmt)
+            self._name_width = fonts.label.text_width(p.name)
+        text = _format(p.value, *_bounds(p), self.integer, self.fmt)
         if text != self._value_text:
             self._value_text = text
-            self._value_width = fonts.value.string_width(text)
+            self._value_width = fonts.value.text_width(text)
         self.hover = ease(self.hover, 1.0 if hot or self.dragging else 0.0)
         self.pressed = ease(self.pressed, 1.0 if self.dragging else 0.0)
         hover, pressed = self.hover, self.pressed
@@ -420,7 +426,7 @@ class Toggle(Widget):
     def press(self, x: float, y: float, shift: bool) -> None:
         self.param.value = not self.param.value
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         self.hover = ease(self.hover, 1.0 if hot else 0.0)
         frame, target = _state.frame_num, float(self.param.value)
         if self._drawn is None or frame - self._drawn > 1:
@@ -434,8 +440,8 @@ class Toggle(Widget):
         rounded(px, py, pw, ph, ph / 2, (255, 255, 255, theme.PILL_OFF_ALPHA * (1 - k)))
         rounded(px, py, pw, ph, ph / 2, (*accent, theme.PILL_ON_ALPHA * k))
         edge = (ph - 2 * theme.KNOB_RADIUS) / 2 + theme.KNOB_RADIUS
-        set_color(255, 255, 255, lerp(theme.KNOB_ALPHA, k))
-        draw_circle(px + edge + (pw - 2 * edge) * k, py + ph / 2, theme.KNOB_RADIUS)
+        fill(255, 255, 255, lerp(theme.KNOB_ALPHA, k))
+        circle(px + edge + (pw - 2 * edge) * k, py + ph / 2, theme.KNOB_RADIUS)
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, _, h = self.rect
@@ -476,9 +482,9 @@ class Button(Widget):
     def cancel(self) -> None:
         self.down = self._inside = False
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         if self._name_width is None:
-            self._name_width = fonts.title.string_width(self.name)
+            self._name_width = fonts.title.text_width(self.name)
         self.hover = ease(self.hover, 1.0 if hot else 0.0)
         self.pressed = ease(self.pressed, 1.0 if self.down and self._inside else 0.0)
         x, y, w, h = self.rect
@@ -488,9 +494,8 @@ class Button(Widget):
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, w, h = self.rect
-        fonts.draw(
-            fonts.title, self.name, x + (w - self._name_width) / 2, y + h / 2, theme.BUTTON_INK
-        )
+        name_width = self._name_width or 0.0  # measured by draw_shapes
+        fonts.draw(fonts.title, self.name, x + (w - name_width) / 2, y + h / 2, theme.BUTTON_INK)
 
 
 class Label(Widget):
@@ -509,11 +514,11 @@ class Label(Widget):
         self._text = ""
         self._width = 0.0
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         text = self.param.value
         if text != self._text:
             self._text = text
-            self._width = fonts.value.string_width(text)
+            self._width = fonts.value.text_width(text)
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, w, h = self.rect
@@ -540,7 +545,7 @@ class Folder(Widget):
     def press(self, x: float, y: float, shift: bool) -> None:
         self.collapsed = not self.collapsed
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         self.hover = ease(self.hover, 1.0 if hot else 0.0)
         x, y, _, h = self.rect
         alpha = lerp(theme.FOLDER_CHEVRON_ALPHA, self.hover)
@@ -557,7 +562,7 @@ class Graph(Widget):
 
     Calls ``fn()`` once per frame it is drawn and keeps the last
     ``theme.GRAPH_HISTORY`` values, clamped to [lo, hi]. The line is one
-    ``draw_lines`` call, whatever its length. It takes no input.
+    ``lines`` call, whatever its length. It takes no input.
     """
 
     height = theme.GRAPH_ROW
@@ -571,7 +576,7 @@ class Graph(Widget):
         self._text = ""
         self._drawn: int | None = None  # the frame it last read fn()
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         if self._drawn != _state.frame_num:  # a second draw in one frame must not double-read
             self._drawn = _state.frame_num
             self.current = value = float(self.fn())
@@ -594,8 +599,8 @@ class Graph(Widget):
         px = gx + gw - pad - np.arange(n - 1, -1, -1) * spacing
         py = gy + gh - pad - fraction * (gh - 2 * pad)
         points = np.column_stack([px, py])
-        set_line_width(theme.GRAPH_LINE)
-        draw_lines(points[:-1], points[1:], (*accent, 255))
+        stroke(width=theme.GRAPH_LINE)
+        lines(points[:-1], points[1:], (*accent, 255))
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, _, h = self.rect
@@ -621,7 +626,7 @@ class Meter(Widget):
         self._hold = 0.0  # seconds of hold left on the peak
         self._drawn: int | None = None
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         if self._drawn != _state.frame_num:
             self._drawn = _state.frame_num
             value = float(self.fn())
@@ -675,7 +680,7 @@ class Spectrum(Widget):
     ``fn()`` returns magnitudes in [0, 1], read once per frame the row is drawn
     (see ``Gui.spectrum``). With as many bars as values they are drawn as given;
     ``log`` only shapes how a longer input is reduced to fewer bars. The bars are
-    one ``draw_rectangles`` call and the caps one more. A cap jumps to a higher bar,
+    one ``rects`` call and the caps one more. A cap jumps to a higher bar,
     stays ``theme.SPECTRUM_HOLD`` seconds, then falls at ``theme.SPECTRUM_FALL``
     per second, on the frame clock.
     """
@@ -706,7 +711,7 @@ class Spectrum(Widget):
         padded = np.append(values, 0.0)  # reduceat needs an index n for the last group's end
         return np.maximum.reduceat(padded, self._edges[1])[::2]
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         if self._drawn != _state.frame_num:
             self._drawn = _state.frame_num
             values = _clean(self.fn(), 0.0, 1.0)
@@ -745,13 +750,13 @@ class Spectrum(Widget):
         bottom = gy + gh - pad
         bar_w = max(step - theme.SPECTRUM_GAP, 1.0)
         heights = self.levels * inner_h
-        draw_rectangles(
+        rects(
             np.column_stack([left, bottom - heights]),
             np.column_stack([np.full(n, bar_w), heights]),
             (*accent, 235),
         )
         caps = np.maximum(self.peaks * inner_h, 0.0)
-        draw_rectangles(
+        rects(
             np.column_stack([left, bottom - caps - theme.SPECTRUM_PEAK]),
             np.column_stack([np.full(n, bar_w), np.full(n, float(theme.SPECTRUM_PEAK))]),
             theme.METER_PEAK,
@@ -766,7 +771,7 @@ class Scope(Widget):
     """A read-only display: the name on the left, the waveform of ``fn()`` in a well.
 
     ``fn()`` returns samples in [-1, 1], read once per frame the row is drawn.
-    The line is one ``draw_lines`` call whatever its length, spread across the
+    The line is one ``lines`` call whatever its length, spread across the
     well's width over a faint centre line.
     """
 
@@ -779,7 +784,7 @@ class Scope(Widget):
         self.samples = np.zeros(0)  # fn() as last read, clamped to [-1, 1]
         self._drawn: int | None = None
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         if self._drawn != _state.frame_num:
             self._drawn = _state.frame_num
             self.samples = _clean(self.fn(), -1.0, 1.0)
@@ -790,16 +795,16 @@ class Scope(Widget):
         rounded(gx, gy, gw, gh, theme.ROW_RADIUS, (255, 255, 255, theme.MONITOR_WELL_ALPHA))
         pad = theme.GRAPH_PAD
         mid = gy + gh / 2
-        set_color(255, 255, 255, 40)
-        draw_rectangle(gx + pad, mid - 0.5, gw - 2 * pad, 1)
+        fill(255, 255, 255, 40)
+        rect(gx + pad, mid - 0.5, gw - 2 * pad, 1)
         n = len(self.samples)
         if n < 2:
             return
         px = gx + pad + np.linspace(0.0, gw - 2 * pad, n)
         py = mid - self.samples * (gh / 2 - pad)
         points = np.column_stack([px, py])
-        set_line_width(theme.SCOPE_LINE)
-        draw_lines(points[:-1], points[1:], (*accent, 255))
+        stroke(width=theme.SCOPE_LINE)
+        lines(points[:-1], points[1:], (*accent, 255))
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, _, h = self.rect
@@ -934,15 +939,15 @@ class ColorPicker(Widget):
 
     # --- drawing ----------------------------------------------------------------------------
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         self._sync()
         if self._name_width is None:
-            self._name_width = fonts.label.string_width(self.param.name)
+            self._name_width = fonts.label.text_width(self.param.name)
         r, g, b, _ = self.param.value
         text = f"#{round(r):02X}{round(g):02X}{round(b):02X}"
         if text != self._hex:
             self._hex = text
-            self._hex_width = fonts.value.string_width(text)
+            self._hex_width = fonts.value.text_width(text)
         self.hover = ease(self.hover, 1.0 if hot or self.part else 0.0)
         x, y, w, _ = self.rect
         rounded(
@@ -951,19 +956,16 @@ class ColorPicker(Widget):
         sx, sy = x + w - 28, y + (theme.ROW - 14) / 2
         r, g, b, a = self.param.value
         rounded(sx, sy, 20, 14, 4, (r, g, b, a))
-        no_fill()
-        set_line_width(1)
-        rounded(sx, sy, 20, 14, 4, (255, 255, 255, 60))
-        fill()
+        outline(sx, sy, 20, 14, 4, (255, 255, 255, 60), 1)
         if self.open:
             _, _, alpha = self._parts()
             # A checkerboard under the alpha bar, so a see-through colour shows as such.
-            set_color(40, 40, 40)
-            draw_rectangle(*alpha)
-            set_color(70, 70, 70)
+            fill(40, 40, 40)
+            rect(*alpha)
+            fill(70, 70, 70)
             cells = int(alpha[2] // 5)
             for i in range(cells):
-                draw_rectangle(alpha[0] + i * 5, alpha[1] + (i % 2) * 5, 5, 5)
+                rect(alpha[0] + i * 5, alpha[1] + (i % 2) * 5, 5, 5)
 
     def draw_gradients(self) -> None:
         if not self.open:
@@ -972,7 +974,7 @@ class ColorPicker(Widget):
         if key != self._mesh_key:
             self._mesh_key = key
             self._build_mesh()
-        set_color(255, 255, 255)
+        tint(255, 255, 255)
         self._mesh.draw()
 
     def _build_mesh(self) -> None:
@@ -1006,22 +1008,23 @@ class ColorPicker(Widget):
             ):
                 vertices.append(point)
                 colors.append(color)
-        self._mesh.set_vertices(np.array(vertices, np.float32))
-        self._mesh.set_colors(np.array(colors, np.float32))
+        self._mesh.vertices = np.array(vertices, np.float32)
+        self._mesh.colors = np.array(colors, np.float32)
 
-    def draw_marks(self, accent: tuple) -> None:
+    def draw_marks(self, accent: tuple[float, float, float]) -> None:
         if not self.open:
             return
         square, hue, alpha = self._parts()
         kx, ky = square[0] + self.s * square[2], square[1] + (1 - self.v) * square[3]
-        no_fill()
-        set_line_width(2.5)
-        set_color(0, 0, 0, 90)
-        draw_circle(kx, ky, 7.5)
-        set_line_width(2)
-        set_color(255, 255, 255, 250)
-        draw_circle(kx, ky, 6.5)
-        fill()
+        fill(None)
+        stroke(width=2.5)
+        stroke(0, 0, 0, 90)
+        circle(kx, ky, 7.5)
+        stroke(width=2)
+        stroke(255, 255, 255, 250)
+        circle(kx, ky, 6.5)
+        fill(255, 255, 255, 250)
+        stroke(None)
         for (_, by, _, _), (bx0, _, bw, _), t in ((hue, hue, self.h), (alpha, alpha, self.a)):
             bx = bx0 + t * bw
             rounded(bx - 3.5, by - 3.5, 7, self.BAR + 7, 3, (0, 0, 0, 90))
@@ -1032,6 +1035,11 @@ class ColorPicker(Widget):
         cy = y + theme.ROW / 2
         fonts.draw(fonts.label, self.param.name, x + theme.TEXT_INSET, cy, theme.LABEL_INK)
         fonts.draw(fonts.value, self._hex, x + w - 36 - self._hex_width, cy, theme.VALUE_INK)
+
+
+def _bounds(p: Parameter) -> tuple[float, float]:
+    """A slider's, knob's, pad's or range's (min, max): their Parameters always have both."""
+    return cast(float, p.min), cast(float, p.max)
 
 
 def _decimals(lo: float, hi: float) -> int:
@@ -1089,14 +1097,13 @@ class XYPad(Widget):
         return px + i, py + i, pw - 2 * i, ph - 2 * i
 
     def fractions(self) -> tuple[float, float]:
-        p = self.param
-        span = p.max - p.min
-        return tuple(min(1.0, max(0.0, (v - p.min) / span)) for v in p.value)
+        lo, hi = _bounds(self.param)
+        x, y = (min(1.0, max(0.0, (v - lo) / (hi - lo))) for v in self.param.value)
+        return x, y
 
     def _set_fractions(self, fx: float, fy: float) -> None:
-        p = self.param
-        span = p.max - p.min
-        self.param.value = tuple(p.min + min(1.0, max(0.0, f)) * span for f in (fx, fy))
+        lo, hi = _bounds(self.param)
+        self.param.value = tuple(lo + min(1.0, max(0.0, f)) * (hi - lo) for f in (fx, fy))
 
     def contains_pad(self, x: float, y: float) -> bool:
         px, py, pw, ph = self._pad()
@@ -1137,27 +1144,27 @@ class XYPad(Widget):
     def cancel(self) -> None:
         self.dragging = False
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         p = self.param
-        decimals = _decimals(p.min, p.max)
+        decimals = _decimals(*_bounds(p))
         self._text = tuple(f"{v:+.{decimals}f}" for v in p.value)
         self.hover = ease(self.hover, 1.0 if hot or self.dragging else 0.0)
         px, py, pw, ph = self._pad()
         rounded(
             px, py, pw, ph, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover))
         )
-        set_color(255, 255, 255, 22)
-        draw_rectangle(px + pw / 2, py + 6, 1, ph - 12)
-        draw_rectangle(px + 6, py + ph / 2, pw - 12, 1)
+        fill(255, 255, 255, 22)
+        rect(px + pw / 2, py + 6, 1, ph - 12)
+        rect(px + 6, py + ph / 2, pw - 12, 1)
         sx, sy, sw, sh = self._span()
         fx, fy = self.fractions()
         kx, ky = sx + fx * sw, sy + fy * sh
-        set_color(*accent, 60)
-        draw_circle(kx, ky, 12)
-        set_color(*accent, 255)
-        draw_circle(kx, ky, 6)
-        set_color(255, 255, 255, 255)
-        draw_circle(kx, ky, 2.5)
+        fill(*accent, 60)
+        circle(kx, ky, 12)
+        fill(*accent, 255)
+        circle(kx, ky, 6)
+        fill(255, 255, 255, 255)
+        circle(kx, ky, 2.5)
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, _, _ = self.rect
@@ -1196,7 +1203,7 @@ class RangeSlider(Widget):
     def _format(self, lo: float, hi: float) -> str:
         if self.fmt:
             return f"{self.fmt.format(lo)} to {self.fmt.format(hi)}"
-        dec = _decimals(self.param.min, self.param.max)
+        dec = _decimals(*_bounds(self.param))
         return f"{lo:.{dec}f} to {hi:.{dec}f}"
 
     def _track(self) -> tuple[float, float]:
@@ -1204,21 +1211,22 @@ class RangeSlider(Widget):
         if not self._widest:
             # The track is sized for the widest text the range can show, so it never moves
             # while a handle is dragged and the text never runs under it.
-            p = self.param
-            ends = ((p.min, p.max), (p.max, p.max), (p.min, p.min))
+            lo, hi = _bounds(self.param)
+            ends = ((lo, hi), (hi, hi), (lo, lo))
             fonts = self.gui._layer.fonts
-            self._widest = max(fonts.value.string_width(self._format(a, b)) for a, b in ends)
+            self._widest = max(fonts.value.text_width(self._format(a, b)) for a, b in ends)
             self._value_w = max(float(self.VALUE_W), self._widest + 2 * theme.TEXT_INSET)
         return x + self.LABEL_W, w - self.LABEL_W - self._value_w
 
     def _x_of(self, value: float) -> float:
         tx, tw = self._track()
-        return tx + (value - self.param.min) / (self.param.max - self.param.min) * tw
+        lo, hi = _bounds(self.param)
+        return tx + (value - lo) / (hi - lo) * tw
 
     def _value_at(self, x: float) -> float:
-        p = self.param
+        lo, hi = _bounds(self.param)
         tx, tw = self._track()
-        return p.min + min(1.0, max(0.0, (x - tx) / tw)) * (p.max - p.min)
+        return lo + min(1.0, max(0.0, (x - tx) / tw)) * (hi - lo)
 
     def _nearest(self, x: float) -> int:
         lo, hi = self.param.value
@@ -1252,10 +1260,10 @@ class RangeSlider(Widget):
             ax, av = self._last_x, self.param.value[self.which]
             self._anchor = (ax, av, shift)
         scale = theme.FINE if shift else 1.0
-        p = self.param
+        lo, hi = _bounds(self.param)
         tw = self._track()[1]
-        v = av + (x - ax) / tw * (p.max - p.min) * scale
-        self._move(self.which, min(p.max, max(p.min, v)))
+        v = av + (x - ax) / tw * (hi - lo) * scale
+        self._move(self.which, min(hi, max(lo, v)))
         self._last_x = x
 
     def release(self, x: float, y: float) -> None:
@@ -1264,14 +1272,14 @@ class RangeSlider(Widget):
     def cancel(self) -> None:
         self.which = None
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         p = self.param
         lo, hi = p.value
         self._track()  # measures the widest text, once
         text = self._format(lo, hi)
         if text != self._text:
             self._text = text
-            self._text_width = fonts.value.string_width(text)
+            self._text_width = fonts.value.text_width(text)
         self.hover = ease(self.hover, 1.0 if hot or self.which is not None else 0.0)
         x, y, w, h = self.rect
         rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover)))
@@ -1281,10 +1289,10 @@ class RangeSlider(Widget):
         flo, fhi = self._x_of(lo), self._x_of(hi)
         rounded(flo, cy - 2, fhi - flo, 4, 2, (*accent, 255))
         for i, fx in enumerate((flo, fhi)):
-            set_color(0, 0, 0, 90)
-            draw_circle(fx, cy + 1, 7)
-            set_color(255, 255, 255, 250)
-            draw_circle(fx, cy, 6 if self.which != i else 7)
+            fill(0, 0, 0, 90)
+            circle(fx, cy + 1, 7)
+            fill(255, 255, 255, 250)
+            circle(fx, cy, 6 if self.which != i else 7)
 
     def draw_text(self, fonts: Fonts) -> None:
         x, y, w, h = self.rect
@@ -1342,12 +1350,14 @@ class Knobs(Widget):
 
     def fraction(self, i: int) -> float:
         p = self.params[i]
-        return min(1.0, max(0.0, (p.value - p.min) / (p.max - p.min)))
+        lo, hi = _bounds(p)
+        return min(1.0, max(0.0, (p.value - lo) / (hi - lo)))
 
     def _set_fraction(self, i: int, f: float) -> float:
         p = self.params[i]
         f = min(1.0, max(0.0, f))
-        p.value = p.min + f * (p.max - p.min)
+        lo, hi = _bounds(p)
+        p.value = lo + f * (hi - lo)
         return f
 
     def _on_knob(self, x: float, y: float) -> int | None:
@@ -1387,7 +1397,8 @@ class Knobs(Widget):
     def scroll(self, x: float, y: float, dx: float, dy: float) -> bool:
         i = self._nearest(x)
         p = self.params[i]
-        step = dy * self.SCROLL * (p.max - p.min)
+        lo, hi = _bounds(p)
+        step = dy * self.SCROLL * (hi - lo)
         if isinstance(p.default, int):  # small scrolls add up until they make a whole step
             if self._notches * step < 0:
                 self._notches = 0.0  # the wheel turned back
@@ -1405,27 +1416,27 @@ class Knobs(Widget):
         pts = np.stack([cx + np.cos(t) * self.ARC, cy + np.sin(t) * self.ARC], 1)
         return pts[:-1], pts[1:]
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         under = self._nearest(self.gui._layer.window.mouse_x) if hot else None
         for i, p in enumerate(self.params):
             target = 1.0 if under == i or self.which == i else 0.0
             self.hovers[i] = hover = ease(self.hovers[i], target)
             cx, cy = self._centre(i)
             f = self.fraction(i)
-            set_color(255, 255, 255, lerp((16, 26), hover))
-            draw_circle(cx, cy, self.FACE)
-            set_line_width(2.5)
+            fill(255, 255, 255, lerp((16, 26), hover))
+            circle(cx, cy, self.FACE)
+            stroke(width=2.5)
             starts, ends = self._arc(cx, cy, 1.0)
-            draw_lines(starts, ends, (255, 255, 255, 40))
+            lines(starts, ends, (255, 255, 255, 40))
             if f > 0.005:
                 starts, ends = self._arc(cx, cy, f)
-                draw_lines(starts, ends, (*accent, 255))
+                lines(starts, ends, (*accent, 255))
             angle = self.START + self.SWEEP * f
-            set_line_width(2)
-            set_color(255, 255, 255, 230)
+            stroke(width=2)
+            fill(255, 255, 255, 230)
             c, s = math.cos(angle), math.sin(angle)
-            draw_line(cx + c * 6, cy + s * 6, cx + c * 13, cy + s * 13)
-            decimals = _decimals(p.min, p.max)
+            line(cx + c * 6, cy + s * 6, cx + c * 13, cy + s * 13)
+            decimals = _decimals(*_bounds(p))
             held = self.which == i
             self._texts[i] = (
                 (f"{p.value:,}" if isinstance(p.default, int) else f"{p.value:.{decimals}f}")
@@ -1435,7 +1446,7 @@ class Knobs(Widget):
             if self._texts[i] not in self._widths:
                 if len(self._widths) >= self.WIDTH_CACHE:
                     self._widths.clear()
-                self._widths[self._texts[i]] = fonts.value.string_width(self._texts[i])
+                self._widths[self._texts[i]] = fonts.value.text_width(self._texts[i])
 
     def draw_text(self, fonts: Fonts) -> None:
         for i, text in enumerate(self._texts):
@@ -1446,9 +1457,9 @@ class Knobs(Widget):
 
 def _fit(font, text: str, width: float) -> str:
     """``text``, cut short with "..." if it is wider than ``width`` in ``font``."""
-    if font.string_width(text) <= width:
+    if font.text_width(text) <= width:
         return text
-    while text and font.string_width(text + "...") > width:
+    while text and font.text_width(text + "...") > width:
         text = text[:-1]
     return text + "..."
 
@@ -1473,7 +1484,7 @@ class _Field(Widget):
     def _field(self) -> tuple[float, float, float, float]:
         """The box: (x, y, w, h), the row right of the name column."""
         if self._name_width is None:
-            self._name_width = self.gui._layer.fonts.label.string_width(self.param.name)
+            self._name_width = self.gui._layer.fonts.label.text_width(self.param.name)
         x, y, w, h = self.rect
         fx = x + self.field_offset(self._name_width)
         return fx, y, x + w - fx, h
@@ -1512,9 +1523,9 @@ class Segmented(_Field):
         """Whether ``options`` show as segments on a row ``width`` wide: few, and short enough."""
         if len(options) > theme.SEGMENTS_MAX:
             return False
-        room = width - cls.field_offset(fonts.label.string_width(name))
+        room = width - cls.field_offset(fonts.label.text_width(name))
         segment = room / len(options) - 2 * theme.SEGMENT_TEXT_PAD
-        return all(fonts.value.string_width(option) <= segment for option in options)
+        return all(fonts.value.text_width(option) <= segment for option in options)
 
     def _segment_at(self, x: float) -> int | None:
         fx, _, fw, _ = self._field()
@@ -1535,9 +1546,9 @@ class Segmented(_Field):
         t = self._t
         return self._from + (self._to - self._from) * t * t * (3 - 2 * t)
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         if not self._widths:
-            self._widths = tuple(fonts.value.string_width(option) for option in self.options)
+            self._widths = tuple(fonts.value.text_width(option) for option in self.options)
         self.hover = ease(self.hover, 1.0 if hot else 0.0)
         index, frame = float(self.options.index(self.param.value)), _state.frame_num
         if self._drawn is not None and frame - self._drawn > 1:
@@ -1604,7 +1615,7 @@ class Dropdown(_Field):
             self.list = OptionList(self)
             self.gui._layer.open_popup(self.list)
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         self.hover = ease(self.hover, 1.0 if hot or self.list is not None else 0.0)
         self._box(lerp(theme.FIELD_ALPHA, self.hover))
         fx, y, fw, h = self._field()
@@ -1625,6 +1636,7 @@ class OptionList(Popup):
     """A dropdown's open list of options, drawn above every panel."""
 
     cursor = "hand"
+    widget: "Dropdown"
 
     def __init__(self, widget: Dropdown) -> None:
         super().__init__(widget)
@@ -1744,7 +1756,7 @@ class TextField(_Field):
         left = self._field()[0] + theme.FIELD_TEXT_X
         best, best_gap = start, math.inf
         for i in range(start, len(text) + 1):
-            gap = abs(left + font.string_width(text[start:i]) - x)
+            gap = abs(left + font.text_width(text[start:i]) - x)
             if gap < best_gap:
                 best, best_gap = i, gap
         self.caret = best
@@ -1753,11 +1765,11 @@ class TextField(_Field):
     def key(self, event) -> bool:
         code, text = event.key, self.param.value
         caret = min(self.caret, len(text))
-        if code in (Key.RETURN, Key.ESC, Key.TAB):
+        if code in (Key.RETURN, Key.ESCAPE, Key.TAB):
             self.gui._layer.focus = None
         elif code == Key.BACKSPACE and caret > 0:
             text, caret = text[: caret - 1] + text[caret:], caret - 1
-        elif code == Key.DEL:
+        elif code == Key.DELETE:
             text = text[:caret] + text[caret + 1 :]
         elif code == Key.LEFT:
             caret = max(0, caret - 1)
@@ -1774,24 +1786,22 @@ class TextField(_Field):
         self._since = _state.frame_start
         return True  # every key, typed or not: nothing reaches the App while editing
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         focused = self.focused
         self.hover = ease(self.hover, 1.0 if hot or focused else 0.0)
         fx, y, fw, h = self._field()
         if focused:
             self._box(theme.FIELD_FOCUS_ALPHA)
-            no_fill()
-            set_line_width(theme.FIELD_OUTLINE)
             inset = theme.FIELD_OUTLINE / 2
-            rounded(
+            outline(
                 fx + inset,
                 y + inset,
                 fw - 2 * inset,
                 h - 2 * inset,
                 theme.ROW_RADIUS,
                 (*accent, 255),
+                theme.FIELD_OUTLINE,
             )
-            fill()
         else:
             self._box(lerp(theme.FIELD_ALPHA, self.hover))
         text = self.param.value
@@ -1803,21 +1813,21 @@ class TextField(_Field):
             self._shown = self._window(fonts.value, text, caret, room)
         if focused and int((_state.frame_start - self._since) / theme.CARET_BLINK) % 2 == 0:
             cw, cy = theme.CARET
-            set_color(theme.CARET_INK)
-            draw_rectangle(fx + theme.FIELD_TEXT_X + self._shown[1], y + cy, cw, h - 2 * cy)
+            fill(theme.CARET_INK)
+            rect(fx + theme.FIELD_TEXT_X + self._shown[1], y + cy, cw, h - 2 * cy)
 
     def _window(self, font, text: str, caret: int, room: float) -> tuple[str, float]:
         """The part of ``text`` that fits ``room`` with the caret in it, and the caret's x."""
         start = min(self._start, caret)
-        while start < caret and font.string_width(text[start:caret]) > room:
+        while start < caret and font.text_width(text[start:caret]) > room:
             start += 1
-        while start > 0 and font.string_width(text[start - 1 :]) <= room:
+        while start > 0 and font.text_width(text[start - 1 :]) <= room:
             start -= 1  # room to spare on the right: show more on the left
         end = len(text)
-        while end > caret and font.string_width(text[start:end]) > room:
+        while end > caret and font.text_width(text[start:end]) > room:
             end -= 1
         self._start = start
-        return text[start:end], font.string_width(text[start:caret])
+        return text[start:end], font.text_width(text[start:caret])
 
     def draw_text(self, fonts: Fonts) -> None:
         super().draw_text(fonts)
@@ -1884,7 +1894,7 @@ class StepGrid(Widget):
             left, top, _ = self._cells()
             row = math.floor((y - top) / theme.STEPS_PITCH)
             if x < left and 0 <= row < len(self.param.tracks) and is_double_click(self, x, y):
-                self.param.set_pattern(row, "." * self.param.steps)
+                self.param.patterns[row] = "." * self.param.steps
             return
         row, col = cell
         current = self.param.value[row][col]
@@ -1914,7 +1924,7 @@ class StepGrid(Widget):
 
     # --- drawing ----------------------------------------------------------------------------
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         x, y, w, h = self.rect
         p = self.param
         rounded(x, y, w, h, theme.ROW_RADIUS, (255, 255, 255, theme.ROW_ALPHA[0]))
@@ -1924,9 +1934,9 @@ class StepGrid(Widget):
         # Bar lines every four steps, between the cells.
         bars = np.arange(4, steps, 4)
         if len(bars):
-            set_color(255, 255, 255, theme.STEPS_BAR)
+            fill(255, 255, 255, theme.STEPS_BAR)
             lines = np.stack([left + bars * pitch - 0.5, np.full(len(bars), top + 1)], 1)
-            draw_rectangles(lines, [[1, rows * theme.STEPS_PITCH - 2]])
+            rects(lines, [[1, rows * theme.STEPS_PITCH - 2]])
         # Every cell in one block of rounded-rectangle records.
         grid = np.asarray(p.value, dtype=np.intp).reshape(-1)
         light = tuple(min(255, c + 90) for c in accent)
@@ -1951,13 +1961,13 @@ class StepGrid(Widget):
         block[:, 19] = STROKE_FILL
         _state.renderer.append_records(block)
         if p.playhead is not None and 0 <= p.playhead < steps:
-            set_color(255, 255, 255, theme.STEPS_PLAYHEAD)
-            draw_rect_rounded(
+            fill(255, 255, 255, theme.STEPS_PLAYHEAD)
+            rect(
                 left + p.playhead * pitch,
                 top,
                 pitch,
                 rows * theme.STEPS_PITCH,
-                theme.STEPS_CELL_RADIUS,
+                radius=theme.STEPS_CELL_RADIUS,
             )
 
     def draw_text(self, fonts: Fonts) -> None:
@@ -2134,7 +2144,7 @@ class Keyboard(_Notes):
 
     def key(self, event) -> bool:
         code = event.key
-        if code in (Key.ESC, Key.TAB):
+        if code in (Key.ESCAPE, Key.TAB):
             self.gui._layer.focus = None
             return True
         if event.modifiers & _COMMAND_MODIFIERS or not 32 <= code <= 126:
@@ -2159,7 +2169,7 @@ class Keyboard(_Notes):
         if note is not None:
             self._off(note)
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         x, y, w, h = self.rect
         unit = w / self.whites
         held = self.held
@@ -2174,13 +2184,18 @@ class Keyboard(_Notes):
                 xy = np.array([(kx, top) for _, kx, _ in keys])
                 size = np.array([(kw, height) for _, _, kw in keys])
                 colors = np.array([lit if n in held else rest for n, _, _ in keys], float)
-                draw_rectangles(xy, size, colors)
+                rects(xy, size, colors)
         if self.focused:
-            no_fill()
-            set_line_width(theme.KEY_RING)
             inset = theme.KEY_RING / 2
-            rounded(x + inset, y + inset, w - 2 * inset, h - 2 * inset, 2, (*accent, 255))
-            fill()
+            outline(
+                x + inset,
+                y + inset,
+                w - 2 * inset,
+                h - 2 * inset,
+                2,
+                (*accent, 255),
+                theme.KEY_RING,
+            )
 
 
 class Pads(_Notes):
@@ -2223,7 +2238,7 @@ class Pads(_Notes):
         if index is not None:
             self._off(self.base + index)
 
-    def draw_shapes(self, fonts: Fonts, accent: tuple, hot: bool) -> None:
+    def draw_shapes(self, fonts: Fonts, accent: tuple[float, float, float], hot: bool) -> None:
         x, y, _, _ = self.rect
         cell, gap = self._cell(), theme.PAD_GAP
         n = self.rows * self.cols

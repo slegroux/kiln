@@ -21,7 +21,7 @@ FRAMES = 240  # four seconds on the stills' 60 fps clock
 
 def remix(name, events=()):
     """Shows remix_<name>.py four seconds in, as a light JPEG, with kiln.random seeded."""
-    kiln.seed_random(0)
+    kiln.random_seed(0)
     path = Path("../examples") / f"remix_{name}.py"
     spec = importlib.util.spec_from_file_location("remix_" + name, path)
     module = importlib.util.module_from_spec(spec)
@@ -31,7 +31,7 @@ def remix(name, events=()):
     show(module.Remix(), frames=FRAMES, size=size, events=events, jpeg_quality=82, width=800)
 ```
 
-Nine well-loved creative-coding sketches, from openFrameworks, Generative Design and the classics,
+Nine well-loved creative-coding sketches, from classic example sets, Generative Design and the classics,
 read again through the kiln: fire, clay, glaze, glass and ash. They share one palette (a
 dark clay ground, ash white, ember, and traditional glazes), a pyrometric heat ramp for
 anything with energy, from dull red through cherry and orange to white heat, and canvases
@@ -48,7 +48,7 @@ pauses, `h` hides the caption and `esc` quits. Each runs with
 
 A bowl rises on the potter's wheel, seen from above: 72 noisy rings of wet clay turn at
 wheel speed, and your fingertip dents them, marks the closest point of each ring and pulls
-the wall up, throwing glowing slip onto the splash pan. It reworks openFrameworks'
+the wall up, throwing glowing slip onto the splash pan. It reworks
 [`polylineBlobsExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/polylineBlobsExample),
 whose blob outlines become throwing ridges.
 
@@ -67,7 +67,7 @@ the wheel speed, `r` wedges new clay. Source:
 
 A quarter of a million sparks lift off a bed of coals on a curl-noise draught, glowing by
 their temperature on the heat ramp until they cool to grey flakes of ash. It keeps the
-mechanism of openFrameworks'
+mechanism of
 [`gpuParticleSystemExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gl/gpuParticleSystemExample),
 positions and velocities in float textures stepped by a ping-pong of Fbos, and fires it.
 
@@ -86,7 +86,6 @@ them. Click for a burst of white heat. Source:
 Octave noise laid down as a cross-section of glaze and clay: fifteen bands flow, pinch out
 and fold over one another, and the seam where glaze meets the clay body stays molten. On
 the right, eight test tiles show the octaves of the seam with their weights. It reworks
-openFrameworks'
 [`noise1dOctaveExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/math/noise1dOctaveExample),
 which sums eight streams of noise weighted by sliders.
 

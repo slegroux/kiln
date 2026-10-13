@@ -41,14 +41,14 @@ def two_fbos(app):
 
 def test_screen_draws_before_and_after_an_fbo_pass_keep_their_order():
     def draw(app):
-        kiln.set_color(255, 0, 0)
-        kiln.draw_rectangle(0, 0, 40, 32)  # under
+        kiln.fill(255, 0, 0)
+        kiln.rect(0, 0, 40, 32)  # under
         with app.a:
             kiln.clear(0, 255, 0)
-        kiln.set_color(255)
+        kiln.tint(255)
         app.a.draw(8, 8)  # over the red
-        kiln.set_color(0, 0, 255)
-        kiln.draw_rectangle(16, 0, 8, 32)  # over the Fbo
+        kiln.fill(0, 0, 255)
+        kiln.rect(16, 0, 8, 32)  # over the Fbo
 
     pixels, _ = render(draw, two_fbos)
     assert tuple(pixels[2, 2]) == RED
@@ -61,13 +61,14 @@ def test_an_fbo_drawn_before_and_after_a_mid_frame_clear_shows_each_state():
     def draw(app):
         with app.a:
             kiln.clear(255, 0, 0)
-        kiln.set_color(255)
+        kiln.fill(255)
+        kiln.tint(255)
         app.a.draw(0, 0)  # red
         with app.a:
             kiln.clear(0, 0, 255)  # an ordered clear: the draw above keeps red
-            kiln.set_color(0, 255, 0)
-            kiln.draw_rectangle(4, 4, 8, 8)
-        kiln.set_color(255)
+            kiln.fill(0, 255, 0)
+            kiln.rect(4, 4, 8, 8)
+        kiln.tint(255)
         app.a.draw(32, 0)  # blue with a green square
         app.segments = [seg[0] for seg in _state.renderer.segments]
 
@@ -80,12 +81,12 @@ def test_an_fbo_drawn_before_and_after_a_mid_frame_clear_shows_each_state():
 def test_a_clear_between_draws_into_an_fbo_erases_only_what_came_before():
     def draw(app):
         with app.a:
-            kiln.set_color(255, 0, 0)
-            kiln.draw_rectangle(0, 0, 16, 16)
+            kiln.fill(255, 0, 0)
+            kiln.rect(0, 0, 16, 16)
             kiln.clear(0, 0, 0, 255)
-            kiln.set_color(0, 255, 0)
-            kiln.draw_rectangle(0, 0, 8, 8)
-        app.read = app.a.read_to_pixels()
+            kiln.fill(0, 255, 0)
+            kiln.rect(0, 0, 8, 8)
+        app.read = app.a.read()
 
     _, app = render(draw, two_fbos)
     assert tuple(app.read[2, 2]) == GREEN
@@ -96,10 +97,10 @@ def test_a_window_clear_after_fbo_draws_keeps_them():
     def draw(app):
         with app.a:
             kiln.clear(0, 255, 0)
-        kiln.set_color(255, 0, 0)
-        kiln.draw_rectangle(0, 0, 96, 32)  # erased by the background below
+        kiln.fill(255, 0, 0)
+        kiln.rect(0, 0, 96, 32)  # erased by the background below
         kiln.background(0, 0, 255)
-        kiln.set_color(255)
+        kiln.tint(255)
         app.a.draw(0, 0)
 
     pixels, _ = render(draw, two_fbos)
@@ -109,8 +110,8 @@ def test_a_window_clear_after_fbo_draws_keeps_them():
 
 def test_a_window_clear_with_no_fbo_draws_pending_still_drops_the_erased_draws():
     def draw(app):
-        kiln.set_color(255, 0, 0)
-        kiln.draw_rectangle(0, 0, 96, 32)
+        kiln.fill(255, 0, 0)
+        kiln.rect(0, 0, 96, 32)
         kiln.background(0, 0, 255)
         app.segments = list(_state.renderer.segments)
 
@@ -125,18 +126,18 @@ def test_interleaved_fbos_each_get_their_own_draws_in_order():
             kiln.clear(255, 0, 0)
         with app.b:
             kiln.clear(0, 0, 255)
-            kiln.set_color(255)
+            kiln.tint(255)
             app.a.draw(0, 0, 8, 16)  # b's left half is a's red
         with app.a:
-            kiln.set_color(0, 255, 0)
-            kiln.draw_rectangle(0, 0, 16, 8)  # after b sampled it: b keeps red
+            kiln.fill(0, 255, 0)
+            kiln.rect(0, 0, 16, 8)  # after b sampled it: b keeps red
         with app.b:
-            kiln.set_color(255)
+            kiln.tint(255)
             app.a.draw(8, 0, 8, 16)  # b's right half: a's new state
-        kiln.set_color(255)
+        kiln.tint(255)
         app.a.draw(0, 0)
         app.b.draw(32, 0)
-        app.ra, app.rb = app.a.read_to_pixels(), app.b.read_to_pixels()
+        app.ra, app.rb = app.a.read(), app.b.read()
 
     pixels, app = render(draw, two_fbos)
     assert tuple(app.ra[2, 2]) == GREEN and tuple(app.ra[12, 2]) == RED
@@ -150,7 +151,7 @@ def test_many_draws_of_one_fbo_into_another_are_one_segment():
     def draw(app):
         app.a.clear(255, 255, 255)
         with app.b:
-            kiln.set_color(255)
+            kiln.tint(255)
             for i in range(100):
                 app.a.draw(i % 16, 0, 1, 1)
         app.renderer = _state.renderer
@@ -171,12 +172,12 @@ def test_fbo_ping_pong_trails_accumulate_over_frames():
     def draw(app):
         with app.b:
             kiln.clear(0, 0, 0, 255)
-            kiln.set_color(128)  # half as bright each frame
+            kiln.tint(128)  # half as bright each frame
             app.a.draw(0, 0)
-            kiln.set_color(255)
-            kiln.draw_circle(8 + 16 * kiln.get_frame_num(), 8, 4)
+            kiln.fill(255)
+            kiln.circle(8 + 16 * kiln.clock.frame, 8, 4)
         app.a, app.b = app.b, app.a
-        kiln.set_color(255)
+        kiln.tint(255)
         app.a.draw(0, 0)
 
     pixels, _ = render(draw, setup, size=(64, 16), frames=4)

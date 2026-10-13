@@ -20,7 +20,7 @@ import numpy as np
 from _common import run_example
 
 import kiln
-from kiln import BlendMode, Color, MouseButton
+from kiln import Blend, Color, MouseButton
 
 W, H = 1280, 800
 DEEP_TOP = np.array((10, 24, 46), dtype=float)
@@ -41,7 +41,7 @@ def glow(x, y, r, color, strength=1.0, layers=6):
     radii = r * (0.35 + 0.65 * (k + 1) / layers) ** 1.6
     colors = np.tile(np.array(color[:3], dtype=float), (layers, 1))
     alpha = strength * 9 / (k + 1)
-    kiln.draw_circles(np.tile((x, y), (layers, 1)), radii, np.column_stack([colors, alpha]))
+    kiln.circles(np.tile((x, y), (layers, 1)), radii, np.column_stack([colors, alpha]))
 
 
 class Medusa:
@@ -92,81 +92,78 @@ class Medusa:
         tint = Color.from_hsb(self.hue, 150, 255)
         pale = Color.from_hsb(self.hue, 60, 255)
 
-        kiln.push_matrix()
-        kiln.translate(self.x, self.y)
-        # Lean into the direction of travel.
-        kiln.rotate_rad(kiln.clamp(math.atan2(self.vx, -self.vy) * 0.6, -0.6, 0.6))
+        with kiln.transform():
+            kiln.translate(self.x, self.y)
+            # Lean into the direction of travel.
+            kiln.rotate(kiln.clamp(math.atan2(self.vx, -self.vy) * 0.6, -0.6, 0.6))
 
-        # Tentacles: every segment of every tentacle in one draw_lines call,
-        # fading with length.
-        segs = 28
-        k = np.arange(self.tentacles)[:, None]
-        sgrid = np.linspace(0, 1, segs + 1)[None, :]
-        base_x = w * np.linspace(-0.85, 0.85, self.tentacles)[:, None]
-        length = s * (2.4 + 0.6 * np.sin(k * 1.7)) * (1 - 0.2 * c)
-        sway = kiln.signed_noise(self.seed + k * 3.1, sgrid * 1.6 - t * 0.7) * s * 0.7 * sgrid
-        px = base_x * (1 - 0.35 * sgrid) + sway - self.vx * sgrid * 0.6
-        py = 3 + sgrid * length
-        pts = np.stack([px, py], axis=-1)
-        p1 = pts[:, :-1].reshape(-1, 2)
-        p2 = pts[:, 1:].reshape(-1, 2)
-        fade = np.tile(1 - sgrid[0, :-1], self.tentacles)
-        colors = np.column_stack(
-            [np.full_like(fade, tint.r), np.full_like(fade, tint.g), np.full_like(fade, tint.b),
-             150 * fade]
-        )  # fmt: skip
-        kiln.set_line_width(1.1)
-        kiln.draw_lines(p1, p2, colors)
+            # Tentacles: every segment of every tentacle in one lines call,
+            # fading with length.
+            segs = 28
+            k = np.arange(self.tentacles)[:, None]
+            sgrid = np.linspace(0, 1, segs + 1)[None, :]
+            base_x = w * np.linspace(-0.85, 0.85, self.tentacles)[:, None]
+            length = s * (2.4 + 0.6 * np.sin(k * 1.7)) * (1 - 0.2 * c)
+            sway = kiln.signed_noise(self.seed + k * 3.1, sgrid * 1.6 - t * 0.7) * s * 0.7 * sgrid
+            px = base_x * (1 - 0.35 * sgrid) + sway - self.vx * sgrid * 0.6
+            py = 3 + sgrid * length
+            pts = np.stack([px, py], axis=-1)
+            p1 = pts[:, :-1].reshape(-1, 2)
+            p2 = pts[:, 1:].reshape(-1, 2)
+            fade = np.tile(1 - sgrid[0, :-1], self.tentacles)
+            colors = np.column_stack(
+                [np.full_like(fade, tint.r), np.full_like(fade, tint.g), np.full_like(fade, tint.b),
+                 150 * fade]
+            )  # fmt: skip
+            kiln.stroke(width=1.1)
+            kiln.lines(p1, p2, colors)
 
-        # Oral arms: four frilled Catmull-Rom curves under the bell.
-        kiln.no_fill()
-        kiln.set_line_width(2.2)
-        kiln.set_color(pale.r, pale.g, pale.b, 90)
-        kiln.set_curve_resolution(5)  # nine short stretches per arm: 5 points each is plenty
-        for arm in range(4):
-            off = (arm - 1.5) * w * 0.18
-            kiln.begin_shape()
-            kiln.curve_vertex(off, 0)
-            for i in range(8):
-                f = i / 7
-                frill = math.sin(f * 9 + t * 2 + arm) * s * 0.12 * f
-                drift = kiln.signed_noise(self.seed + arm * 7, f - t * 0.5) * s * 0.4 * f
-                kiln.curve_vertex(off * (1 - f) + frill + drift, f * s * 1.4)
-            kiln.curve_vertex(off * 0.2, s * 1.5)
-            kiln.end_shape()
+            # Oral arms: four frilled Catmull-Rom curves under the bell.
+            kiln.fill(None)
+            kiln.stroke(width=2.2)
+            kiln.stroke(pale.r, pale.g, pale.b, 90)
+            kiln.curve_resolution(5)  # nine short stretches per arm: 5 points each is plenty
+            for arm in range(4):
+                off = (arm - 1.5) * w * 0.18
+                with kiln.shape():
+                    kiln.curve_vertex(off, 0)
+                    for i in range(8):
+                        f = i / 7
+                        frill = math.sin(f * 9 + t * 2 + arm) * s * 0.12 * f
+                        drift = kiln.signed_noise(self.seed + arm * 7, f - t * 0.5) * s * 0.4 * f
+                        kiln.curve_vertex(off * (1 - f) + frill + drift, f * s * 1.4)
+                    kiln.curve_vertex(off * 0.2, s * 1.5)
 
-        # The bell: a dome over a scalloped margin.
-        a = np.linspace(math.pi, math.tau, 30)
-        dome = np.column_stack([w * np.cos(a), h * np.sin(a)])
-        m = np.linspace(1, -1, 33)
-        margin = np.column_stack([w * m, 2 + 5 * np.abs(np.sin(m * math.pi * 4))])
-        bell = np.vstack([dome, margin])
-        kiln.fill()
-        kiln.set_color(tint.r, tint.g, tint.b, 22 + 30 * c)
-        kiln.begin_shape()
-        kiln.vertices(bell)
-        kiln.end_shape(True)
-        kiln.no_fill()
-        kiln.set_line_width(1.4)
-        kiln.set_color(pale.r, pale.g, pale.b, 120)
-        kiln.begin_shape()
-        kiln.vertices(bell)
-        kiln.end_shape(True)
+            # The bell: a dome over a scalloped margin.
+            a = np.linspace(math.pi, math.tau, 30)
+            dome = np.column_stack([w * np.cos(a), h * np.sin(a)])
+            m = np.linspace(1, -1, 33)
+            margin = np.column_stack([w * m, 2 + 5 * np.abs(np.sin(m * math.pi * 4))])
+            bell = np.vstack([dome, margin])
+            kiln.stroke(None)
+            kiln.fill(tint.r, tint.g, tint.b, 22 + 30 * c)
+            with kiln.shape(close=True):
+                kiln.vertices(bell)
+            kiln.fill(None)
+            kiln.stroke(width=1.4)
+            kiln.stroke(pale.r, pale.g, pale.b, 120)
+            with kiln.shape(close=True):
+                kiln.vertices(bell)
 
-        # Radial canals and the four gonads, Haeckel's cross in the bell.
-        canal = np.linspace(-0.8, 0.8, 9)
-        tips = np.column_stack([w * canal, np.full_like(canal, 2)])
-        kiln.set_line_width(0.8)
-        kiln.draw_lines(np.tile((0.0, -h * 0.9), (9, 1)), tips, (pale.r, pale.g, pale.b, 70))
-        kiln.set_line_width(1.2)
-        kiln.set_color(255, 220, 200, 120)
-        for g in range(4):
-            ang = math.pi + (g + 0.5) * math.pi / 4
-            kiln.draw_ellipse(w * 0.5 * math.cos(ang), h * 0.55 * math.sin(ang), s * 0.22, s * 0.12)
+            # Radial canals and the four gonads, Haeckel's cross in the bell.
+            canal = np.linspace(-0.8, 0.8, 9)
+            tips = np.column_stack([w * canal, np.full_like(canal, 2)])
+            kiln.stroke(width=0.8)
+            kiln.lines(np.tile((0.0, -h * 0.9), (9, 1)), tips, (pale.r, pale.g, pale.b, 70))
+            kiln.stroke(width=1.2)
+            kiln.stroke(255, 220, 200, 120)
+            for g in range(4):
+                ang = math.pi + (g + 0.5) * math.pi / 4
+                kiln.ellipse(w * 0.5 * math.cos(ang), h * 0.55 * math.sin(ang), s * 0.11, s * 0.06)
 
-        kiln.fill()
-        glow(0, -h * 0.4, s * 2.2, tint, 0.4 + 0.6 * c)
-        kiln.pop_matrix()
+            kiln.fill(255, 220, 200, 120)
+            kiln.stroke(None)
+            glow(0, -h * 0.4, s * 2.2, tint, 0.4 + 0.6 * c)
 
 
 class Radiolarian:
@@ -189,59 +186,56 @@ class Radiolarian:
         r = self.r
         tint = Color.from_hsb(self.hue, 120, 255)
 
-        kiln.push_matrix()
-        kiln.translate(x, y)
-        kiln.rotate_rad(t * self.spin * (1 + 3 * near))
-        kiln.scale(1 + 0.04 * math.sin(t * 0.8 + self.seed))
+        with kiln.transform():
+            kiln.translate(x, y)
+            kiln.rotate(t * self.spin * (1 + 3 * near))
+            kiln.scale(1 + 0.04 * math.sin(t * 0.8 + self.seed))
 
-        # The shell with two rings of holes, filled faintly, then outlined.
-        centres = [(r * 0.32 * math.cos(a), r * 0.32 * math.sin(a), r * 0.13)
-                   for a in np.linspace(0, math.tau, 6, endpoint=False)]  # fmt: skip
-        centres += [(r * 0.7 * math.cos(a), r * 0.7 * math.sin(a), r * 0.14)
-                    for a in np.linspace(0, math.tau, 11, endpoint=False) + 0.3]  # fmt: skip
-        kiln.fill()
-        kiln.set_color(tint.r, tint.g, tint.b, 20 + 30 * near)
-        kiln.begin_shape()
-        kiln.vertices(ring(0, 0, r, 48))
-        for hx, hy, hr in centres:
-            kiln.next_contour(True)
-            kiln.vertices(ring(hx, hy, hr, 10))
-        kiln.end_shape(True)
-        # The outlines are circles, and circles are SDFs: crisp and nearly free.
-        kiln.no_fill()
-        kiln.set_line_width(1.2)
-        kiln.set_color(tint.r, tint.g, tint.b, 120)
-        kiln.draw_circle(0, 0, r)
-        for hx, hy, hr in centres:
-            kiln.draw_circle(hx, hy, hr)
+            # The shell with two rings of holes, filled faintly, then outlined.
+            centres = [(r * 0.32 * math.cos(a), r * 0.32 * math.sin(a), r * 0.13)
+                       for a in np.linspace(0, math.tau, 6, endpoint=False)]  # fmt: skip
+            centres += [(r * 0.7 * math.cos(a), r * 0.7 * math.sin(a), r * 0.14)
+                        for a in np.linspace(0, math.tau, 11, endpoint=False) + 0.3]  # fmt: skip
+            kiln.stroke(None)
+            kiln.fill(tint.r, tint.g, tint.b, 20 + 30 * near)
+            with kiln.shape(close=True):
+                kiln.vertices(ring(0, 0, r, 48))
+                for hx, hy, hr in centres:
+                    kiln.next_contour(True)
+                    kiln.vertices(ring(hx, hy, hr, 10))
+            # The outlines are circles, and circles are SDFs: crisp and nearly free.
+            kiln.fill(None)
+            kiln.stroke(width=1.2)
+            kiln.stroke(tint.r, tint.g, tint.b, 120)
+            kiln.circle(0, 0, r)
+            for hx, hy, hr in centres:
+                kiln.circle(hx, hy, hr)
 
-        # Spines with beaded tips.
-        a = np.linspace(0, math.tau, self.spines, endpoint=False)
-        unit = np.column_stack([np.cos(a), np.sin(a)])
-        reach = r * (1.5 + 0.25 * np.sin(a * 3 + t))
-        kiln.set_line_width(1)
-        kiln.draw_lines(unit * r, unit * reach[:, None], (tint.r, tint.g, tint.b, 130))
-        kiln.draw_circles(unit * reach[:, None], 1.8, (255, 240, 220, 200))
+            # Spines with beaded tips.
+            a = np.linspace(0, math.tau, self.spines, endpoint=False)
+            unit = np.column_stack([np.cos(a), np.sin(a)])
+            reach = r * (1.5 + 0.25 * np.sin(a * 3 + t))
+            kiln.stroke(width=1)
+            kiln.lines(unit * r, unit * reach[:, None], (tint.r, tint.g, tint.b, 130))
+            kiln.circles(unit * reach[:, None], 1.8, (255, 240, 220, 200))
 
-        # An inner star turning the other way.
-        kiln.rotate_rad(-t * self.spin * 3)
-        kiln.fill()
-        kiln.set_color(255, 230, 200, 70)
-        kiln.begin_shape()
-        for i in range(self.points * 2):
-            rr = r * (0.2 if i % 2 else 0.08)
-            ang = i / (self.points * 2) * math.tau
-            kiln.vertex(rr * math.cos(ang), rr * math.sin(ang))
-        kiln.end_shape(True)
-        glow(0, 0, r * 1.8, tint, 0.3 + 0.7 * near)
-        kiln.pop_matrix()
+            # An inner star turning the other way.
+            kiln.rotate(-t * self.spin * 3)
+            kiln.stroke(None)
+            kiln.fill(255, 230, 200, 70)
+            with kiln.shape(close=True):
+                for i in range(self.points * 2):
+                    rr = r * (0.2 if i % 2 else 0.08)
+                    ang = i / (self.points * 2) * math.tau
+                    kiln.vertex(rr * math.cos(ang), rr * math.sin(ang))
+            glow(0, 0, r * 1.8, tint, 0.3 + 0.7 * near)
 
 
 class Abyss(kiln.App):
     def setup(self):
-        kiln.set_window_title("Kunstformen der Tiefe")
-        kiln.set_frame_rate(60)
-        kiln.set_background_auto(False)
+        kiln.window.title = "Kunstformen der Tiefe"
+        kiln.clock.target_fps = 60
+        kiln.window.auto_clear = False
         kiln.background(*DEEP_BOTTOM)
         self.rng = np.random.default_rng(1904)  # the year Haeckel's plates were collected
         self.t = 0.0
@@ -269,11 +263,11 @@ class Abyss(kiln.App):
 
     def mouse(self):
         """The mouse on the canvas, or None when it is outside the window."""
-        x, y = self.mouse_x, self.mouse_y
+        x, y = kiln.mouse.x, kiln.mouse.y
         return (x, y) if 0 <= x < W and 0 <= y < H else None
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 20)
+        dt = min(kiln.clock.dt, 1 / 20)
         if self.paused:
             return
         self.t += dt
@@ -294,7 +288,7 @@ class Abyss(kiln.App):
         self.excite *= 1 - 1.4 * dt
         if mouse is not None:
             speed = kiln.dist(
-                kiln.get_previous_mouse_x(), kiln.get_previous_mouse_y(), *mouse
+                kiln.mouse.previous_x, kiln.mouse.previous_y, *mouse
             )  # fmt: skip
             if speed > 0.5:
                 d = np.hypot(p[:, 0] - mouse[0], p[:, 1] - mouse[1])
@@ -318,24 +312,25 @@ class Abyss(kiln.App):
         mouse = self.mouse()
 
         # Water: redraw the gradient translucently, so the past fades, not vanishes.
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         alpha = 60 if self.trails else 255
-        kiln.draw_rectangles(
+        kiln.rects(
             self.band_xy, self.band_size, np.column_stack([self.band_rgb, np.full(40, alpha)])
         )
 
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
 
         # God rays from the surface, swaying.
         for i in range(5):
             x = W * (0.15 + 0.18 * i) + kiln.signed_noise(i * 5.3, t * 0.07) * 120
             spread = 60 + 50 * kiln.noise(i * 2.1, t * 0.1)
-            kiln.set_color(120, 170, 220, 2)
-            kiln.begin_shape()
-            kiln.vertices([(x - 18, -10), (x + 18, -10), (x + spread * 3, H), (x - spread * 2, H)])
-            kiln.end_shape(True)
+            kiln.fill(120, 170, 220, 2)
+            with kiln.shape(close=True):
+                kiln.vertices(
+                    [(x - 18, -10), (x + 18, -10), (x + spread * 3, H), (x - spread * 2, H)]
+                )
 
-        kiln.draw_circles(self.snow, self.snow_size, (200, 210, 230, 70))
+        kiln.circles(self.snow, self.snow_size, (200, 210, 230, 70))
 
         for r in self.radiolaria:
             r.draw(t, mouse)
@@ -343,24 +338,22 @@ class Abyss(kiln.App):
         # Plankton: dim specks that flare white-blue when excited.
         e = self.excite
         colors = np.column_stack([60 + 195 * e, 160 + 95 * e, np.full_like(e, 255), 22 + 200 * e])
-        kiln.draw_circles(self.plankton, 0.9 + 1.6 * e, colors)
+        kiln.circles(self.plankton, 0.9 + 1.6 * e, colors)
         lit = e > 0.25
         if lit.any():
             halo = np.column_stack([np.full(lit.sum(), 80), np.full(lit.sum(), 200),
                                     np.full(lit.sum(), 255), 30 * e[lit]])  # fmt: skip
-            kiln.draw_circles(self.plankton[lit], 7 * e[lit], halo)
+            kiln.circles(self.plankton[lit], 7 * e[lit], halo)
 
         for m in sorted(self.medusae, key=lambda m: m.size):  # small ones behind
             m.draw(t)
 
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
         if self.caption:
-            kiln.set_color(170, 190, 210, 110)
-            kiln.draw_bitmap_string("K U N S T F O R M E N   D E R   T I E F E", 40, H - 40)
-            kiln.set_color(120, 140, 160, 90)
-            kiln.draw_bitmap_string(
-                "after Ernst Haeckel, 1904  -  drawn live with kiln", 40, H - 24
-            )
+            kiln.fill(170, 190, 210, 110)
+            kiln.text("K U N S T F O R M E N   D E R   T I E F E", 40, H - 40)
+            kiln.fill(120, 140, 160, 90)
+            kiln.text("after Ernst Haeckel, 1904  -  drawn live with kiln", 40, H - 24)
 
     def key_pressed(self, key):
         if key == ord(" "):

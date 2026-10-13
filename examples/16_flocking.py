@@ -11,7 +11,7 @@ into forces (``flee``, or ``separate``, ``align`` and ``cohere``), and every spa
 little ``wander``, a pull toward cruising speed, a slow swirl of air that it leans into
 and an oval arena that turns it back from the edges. Then ``pop.step`` moves the sparks.
 The air bends the flocks into ribbons; cohesion is kept weak so they stream rather than
-ball up. The steps run at a fixed 60 a second through ``kiln.fixed_steps``, so the flight
+ball up. The steps run at a fixed 60 a second through ``kiln.clock.fixed_steps``, so the flight
 is the same at any frame rate. A spark glows hotter the more neighbours crowd it, from dull
 red at the edge of a flock to yellow heat in its heart, and white-hot while it flees. It
 leaves a short fading trail.
@@ -27,7 +27,7 @@ from _common import run_example
 from _kiln_touch import ASH, CLAY, caption, heat, with_alpha
 
 import kiln
-from kiln import BlendMode, TextureFormat, agents
+from kiln import Blend, TextureFormat, agents
 
 W, H = 1280, 800
 N = 2000
@@ -74,9 +74,9 @@ SPARK = agents.Selector(
 
 class Flocking(kiln.App):
     def setup(self):
-        kiln.set_window_title("Embers in a draught")
-        kiln.set_frame_rate(60)
-        kiln.set_background_color(*CLAY)
+        kiln.window.title = "Embers in a draught"
+        kiln.clock.target_fps = 60
+        kiln.window.background = CLAY
         self.trails = kiln.Fbo(W, H, TextureFormat.RGBA16F)  # floats fade out cleanly
         self.trails.clear()
         self.rng = np.random.default_rng(1987)
@@ -126,7 +126,7 @@ class Flocking(kiln.App):
         self.steps += 1
 
     def update(self):
-        for dt in kiln.fixed_steps(60):
+        for dt in kiln.clock.fixed_steps(60):
             if not self.paused:
                 self.step(dt)
 
@@ -134,28 +134,27 @@ class Flocking(kiln.App):
         pop = self.pop
         t = 0.2 + 0.6 * self.glow
         with self.trails:
-            kiln.enable_alpha_blending()
-            kiln.set_color(0, 0, 0, FADE)
-            kiln.draw_rectangle(0, 0, W, H)
-            kiln.enable_blend_mode(BlendMode.ADD)
-            kiln.set_line_width(1.6)
-            kiln.draw_lines(pop.pos - pop.vel * STREAK, pop.pos, with_alpha(heat(t), 110))
-        kiln.push_style()
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.set_color(255)
-        self.trails.draw(0, 0, W, H)
-        # A faint halo, then the spark itself, a little hotter than its trail.
-        kiln.draw_circles(pop.pos, 4.5, with_alpha(heat(t), 10 + 26 * self.glow))
-        kiln.enable_alpha_blending()
-        kiln.draw_circles(pop.pos, 1.3, with_alpha(heat(t + 0.2), 255))
-        kiln.pop_style()
+            kiln.blend(Blend.ALPHA)
+            kiln.fill(0, 0, 0, FADE)
+            kiln.rect(0, 0, W, H)
+            kiln.blend(Blend.ADD)
+            kiln.stroke(width=1.6)
+            kiln.lines(pop.pos - pop.vel * STREAK, pop.pos, with_alpha(heat(t), 110))
+        with kiln.style():
+            kiln.blend(Blend.ADD)
+            kiln.fill(255)
+            kiln.tint(255)
+            self.trails.draw(0, 0, W, H)
+            # A faint halo, then the spark itself, a little hotter than its trail.
+            kiln.circles(pop.pos, 4.5, with_alpha(heat(t), 10 + 26 * self.glow))
+            kiln.blend(Blend.ALPHA)
+            kiln.circles(pop.pos, 1.3, with_alpha(heat(t + 0.2), 255))
         if np.isfinite(pop.threat[0]):
-            kiln.push_style()
-            kiln.no_fill()
-            kiln.set_line_width(1)
-            kiln.set_color(*ASH, 40)
-            kiln.draw_circle(*pop.threat, FEAR)
-            kiln.pop_style()
+            with kiln.style():
+                kiln.fill(None)
+                kiln.stroke(width=1)
+                kiln.stroke(*ASH, 40)
+                kiln.circle(*pop.threat, FEAR)
         if self.show_tree:
             self.tree.draw(24, 24)
         if self.caption:

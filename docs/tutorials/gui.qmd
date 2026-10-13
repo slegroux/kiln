@@ -39,7 +39,7 @@ It ends with [a sketch that uses most of them](#try-this).
 | `gui.toggle(name, value=False)` | a bool `Parameter` | `if halo:` |
 | `gui.button(name, on_click)` | nothing; calls `on_click()` | |
 | `gui.label(name, value="")` | a text `Parameter` | set `.value` to show something |
-| `gui.color(name, value)` | a `Parameter` holding a `kiln.Color` | `kiln.set_color(ink)` |
+| `gui.color(name, value)` | a `Parameter` holding a `kiln.Color` | `kiln.fill(ink)` |
 | `gui.xy(name, value, min, max)` | a `Parameter` holding `(x, y)` | `x, y = pad` |
 | `gui.range(name, value, min, max)` | a `Parameter` holding `(low, high)` | `low, high = span` |
 | `gui.knobs((name, value, min, max), ...)` | one number `Parameter` per knob | a number |
@@ -71,8 +71,8 @@ class Sketch(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(360, 170, self.radius)
+        kiln.fill(255, 122, 69)
+        kiln.circle(360, 170, self.radius)
 
 show(Sketch(), size=(480, 300), pixel_ratio=2, with_gui=True)
 ```
@@ -99,7 +99,7 @@ class Probe(kiln.App):
 
     def draw(self):
         p = self.size
-        if kiln.get_frame_num() == 0:
+        if kiln.clock.frame == 0:
             p.value = 500            # too big: clamped to the max
             p.value = 25
             p.reset()                # back to the default
@@ -110,8 +110,8 @@ class Probe(kiln.App):
             f"min/max {p.min} / {p.max}",
             *self.log,
         ]
-        kiln.set_color(255, 220, 160)
-        kiln.draw_bitmap_string("\n".join(lines), 300, 40)
+        kiln.fill(255, 220, 160)
+        kiln.text("\n".join(lines), 300, 40)
 
 show(Probe(), size=(560, 160), with_gui=True)
 ```
@@ -150,9 +150,9 @@ class Kinds(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(120, 220, 255)
+        kiln.fill(120, 220, 255)
         for i in range(self.count):          # an int slider works in range()
-            kiln.draw_circle(250 + i * 20, 170, 8 * self.scale)
+            kiln.circle(250 + i * 20, 170, 8 * self.scale)
 
 show(Kinds(), size=(480, 240), pixel_ratio=2, with_gui=True)
 ```
@@ -199,10 +199,10 @@ class Halo(kiln.App):
         kiln.background(20)
         if self.halo:
             for i in range(10, 0, -1):
-                kiln.set_color(255, 122, 69, 8)
-                kiln.draw_circle(360, 170, 50 + i * 8)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(360, 170, 50)
+                kiln.fill(255, 122, 69, 8)
+                kiln.circle(360, 170, 50 + i * 8)
+        kiln.fill(255, 122, 69)
+        kiln.circle(360, 170, 50)
 
 # The toggle's row is the first one: y = 76. Frame 3 clicks it; it is on from then.
 click = [(3, MousePress(x=100, y=76)), (4, MouseRelease())]
@@ -229,8 +229,8 @@ class Next(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(*COLOURS[self.index])
-        kiln.draw_circle(360, 170, 70)
+        kiln.fill(*COLOURS[self.index])
+        kiln.circle(360, 170, 70)
 
 # Two clicks on the button (the first row, y = 76): orange, blue, then green.
 clicks = [(3, MousePress(x=100, y=76)), (4, MouseRelease()),
@@ -251,7 +251,7 @@ class Counter(kiln.App):
         self.frame = self.gui.label("frame")
 
     def update(self):
-        self.frame.value = kiln.get_frame_num()
+        self.frame.value = kiln.clock.frame
 
     def draw(self):
         kiln.background(20)
@@ -269,7 +269,7 @@ the square's corners are white, black and the pure hue, and the bars set the hue
 see-through. Click the row again to close it; the panel grows and shrinks to fit.
 
 It returns a `Parameter` that holds a `kiln.Color`, so you can hand it straight to
-`set_color` or `background`. To change it from code, assign a new colour (a `kiln.Color`
+`fill` or `background`. To change it from code, assign a new colour (a `kiln.Color`
 or a tuple of 0-255 channels).
 
 ```{python}
@@ -282,8 +282,8 @@ class Paint(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(self.ink)
-        kiln.draw_circle(360, 170, 70)
+        kiln.fill(self.ink)
+        kiln.circle(360, 170, 70)
 
 # Frame 2 opens the picker (the first row, y = 76); frame 6 picks a deep orange in its square.
 events = [(2, MousePress(x=100, y=76)), (3, MouseRelease()),
@@ -323,10 +323,10 @@ class Aim(kiln.App):
         kiln.background(20)
         x, y = self.pos
         low, high = self.size
-        kiln.set_color(255, 122, 69, 90)
-        kiln.draw_circle(370 + x * 50, 150 + y * 50, high)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(370 + x * 50, 150 + y * 50, low)
+        kiln.fill(255, 122, 69, 90)
+        kiln.circle(370 + x * 50, 150 + y * 50, high)
+        kiln.fill(255, 122, 69)
+        kiln.circle(370 + x * 50, 150 + y * 50, low)
 
 # Frame 2 drops the handle on the pad's upper right (the pad spans x 100..266, y 64..174);
 # frame 6 pulls the high end of the range out to about 50 (the range's row is at y 186).
@@ -359,10 +359,10 @@ class Bloom(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(kiln.Color.from_hsb(self.hue * 255, 200, 255, 200))
+        kiln.fill(kiln.Color.from_hsb(self.hue * 255, 200, 255, 200))
         for i in range(12):
             a = i / 12 * math.tau
-            kiln.draw_circle(380 + self.spread * math.cos(a), 150 + self.spread * math.sin(a), self.size)
+            kiln.circle(380 + self.spread * math.cos(a), 150 + self.spread * math.sin(a), self.size)
 
 # The knobs sit at x 66, 146 and 226 (y 90). Frames 2-5 pull "hue" up, frames 8-10 pull "spread" up.
 events = [(2, MousePress(x=66, y=90)), (3, MouseMove(66, 70)), (4, MouseMove(66, 50)), (5, MouseRelease()),
@@ -415,17 +415,15 @@ class Marks(kiln.App):
         for i in range(90):
             a, r = i * 0.5, 6 + i * 1.25
             x, y = 385 + r * math.cos(a), 150 + r * math.sin(a)
-            kiln.set_color(*colours[i % 3])
+            kiln.fill(*colours[i % 3])
             if self.shape == "dots":
-                kiln.draw_circle(x, y, 4)
+                kiln.circle(x, y, 4)
             elif self.shape == "dashes":
-                kiln.set_line_width(3)
-                kiln.draw_line(x, y, x + 9 * math.cos(a + 1.6), y + 9 * math.sin(a + 1.6))
+                kiln.stroke(width=3)
+                kiln.line(x, y, x + 9 * math.cos(a + 1.6), y + 9 * math.sin(a + 1.6))
             else:
-                kiln.no_fill()
-                kiln.set_line_width(1.5)
-                kiln.draw_circle(x, y, 5)
-                kiln.fill()
+                with kiln.style(fill=None, stroke=colours[i % 3], stroke_width=1.5):
+                    kiln.circle(x, y, 5)
 
 # Click "dashes" (frame 2), then open the palette (frame 5) and rest on "Moss".
 events = [(2, MousePress(x=183, y=76)), (3, MouseRelease()),
@@ -467,17 +465,17 @@ class Caption(kiln.App):
     def setup(self):
         self.gui = kiln.Gui("Poster")
         self.caption = self.gui.text("caption", "kiln")
-        self.font = kiln.TrueTypeFont("Inter SemiBold", 60)
+        self.font = kiln.Font("Inter SemiBold", 60)
 
     def draw(self):
         kiln.background(18, 16, 24)
         text = self.caption.value
-        x = 360 - self.font.string_width(text) / 2
+        x = 360 - self.font.text_width(text) / 2
         for i in range(6, 0, -1):  # a long shadow, fading out
-            kiln.set_color(255, 122, 69, 40 + 30 * (6 - i))
-            self.font.draw_string(text, x + i * 2, 200 + i * 2)
-        kiln.set_color(255, 240, 230)
-        self.font.draw_string(text, x, 200)
+            kiln.fill(255, 122, 69, 40 + 30 * (6 - i))
+            kiln.text(text, x + i * 2, 200 + i * 2, font=self.font)
+        kiln.fill(255, 240, 230)
+        kiln.text(text, x, 200, font=self.font)
 
 # Click after "kiln" (frame 2), type " 2" and rest: the caret blinks after the 2.
 typing = [(5, KeyPress(ord(" "))), (6, KeyRelease(ord(" "))),
@@ -509,18 +507,18 @@ class Watch(kiln.App):
         self.t = 0.0
 
     def update(self):
-        self.t = kiln.get_elapsed_time()
+        self.t = kiln.clock.time
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(380, 150, 30 + 25 * math.sin(self.t * 3))
+        kiln.fill(255, 122, 69)
+        kiln.circle(380, 150, 30 + 25 * math.sin(self.t * 3))
 
 show(Watch(), frames=150, size=(480, 240), pixel_ratio=2, with_gui=True)
 ```
 
 The monitors read your own variables, so any number you can compute can go on a graph:
-the frame rate (`kiln.get_frame_rate`), a particle count, the loudness of a sound.
+the frame rate (`kiln.clock.fps`), a particle count, the loudness of a sound.
 
 ## Step grid
 
@@ -534,9 +532,9 @@ across tracks. A double-click on a track's name clears the track. A brighter lin
 every four steps.
 
 The `Parameter` it returns holds the cells as a tuple of tuples of 0 (off), 1 (hit) and 2
-(accent), so `grid[0]` is the first track. For the string form a sequencer reads, `grid.pattern("kick")`
+(accent), so `grid[0]` is the first track. For the string form a sequencer reads, `grid.patterns["kick"]`
 gives `"x...X..."` (`x` a hit, `X` an accent, `.` a rest, one character a step) and
-`grid.set_pattern("kick", "x... x... X... x...")` sets it (spaces and `|` are ignored, so
+`grid.patterns["kick"] = "x... x... X... x..."` sets it (spaces and `|` are ignored, so
 you can group a bar). Set `grid.playhead = step` each frame to light the column that is
 playing, or `None` for none. The grid is saved in presets like any other control.
 
@@ -550,12 +548,12 @@ class Beat(kiln.App):
     def setup(self):
         self.gui = kiln.Gui("Beat")
         self.grid = self.gui.steps("beat", ["kick", "snare", "hat"], tip="click, shift-click, drag")
-        self.grid.set_pattern("kick", "x...x...x...x..x")
-        self.grid.set_pattern("snare", "....X.......X...")
+        self.grid.patterns["kick"] = "x...x...x...x..x"
+        self.grid.patterns["snare"] = "....X.......X..."
         self.step = 0
 
     def update(self):
-        if kiln.get_frame_num() % 4 == 0:
+        if kiln.clock.frame % 4 == 0:
             self.step = (self.step + 1) % 16      # a sequencer would give this
         self.grid.playhead = self.step
 
@@ -564,8 +562,8 @@ class Beat(kiln.App):
         for row, track in enumerate(self.grid.tracks):
             cell = self.grid[row][self.step]       # 0 rest, 1 hit, 2 accent
             if cell:
-                kiln.set_color(255, 122, 69, 255 if cell == 2 else 160)
-                kiln.draw_circle(150 + row * 90, 190, 14 + 12 * cell)
+                kiln.fill(255, 122, 69, 255 if cell == 2 else 160)
+                kiln.circle(150 + row * 90, 190, 14 + 12 * cell)
 
 # Cells: step c of track r is at x = 86 + 11 (c + 0.5), y = 68 + 14 (r + 0.5).
 # Frames 2-4 drag a run of hats across steps 2-8; frame 8 shift-clicks step 10 of the hats.
@@ -585,7 +583,7 @@ to high. A thin cap on every bar holds the recent peak for a moment, then falls.
 Values outside the range are clamped, and NaN or infinity reads as 0.
 
 Neither needs any sound: they take a function that returns an array. Here the arrays are
-made of sines. With `kiln.sound`, pass `lambda: kiln.sound.get_spectrum(64)` to the
+made of sines. With `kiln.sound`, pass `lambda: kiln.master.spectrum(64)` to the
 spectrum, and the output samples to the scope. That spectrum is already banded by
 frequency (log-spaced), so the bars are drawn as given. `log` only matters when you pass
 more values than bars: `gui.spectrum("fft", fn, bands=64)` with a 512-bin linear FFT
@@ -604,7 +602,7 @@ class Sines(kiln.App):
         self.t = 0.0
 
     def update(self):
-        self.t = kiln.get_elapsed_time()
+        self.t = kiln.clock.time
 
     def bands(self):
         k = np.arange(32)
@@ -664,13 +662,13 @@ class Chord(kiln.App):
 
     def draw(self):
         kiln.background(18, 16, 24)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         for note, velocity in self.held.items():
             x, y = 380 + (note - 48) * 15, 160 + 60 * ((note % 12) % 2 - 0.5)
             for r in (46, 30, 16):
-                kiln.set_color(255, 122, 69, 40 + 60 * velocity)
-                kiln.draw_circle(x, y, r * (0.5 + velocity))
-        kiln.disable_blend_mode()
+                kiln.fill(255, 122, 69, 40 + 60 * velocity)
+                kiln.circle(x, y, r * (0.5 + velocity))
+        kiln.blend(kiln.Blend.REPLACE)
 
 # Click the strip to focus it (frame 2), then play a C major chord from the computer keyboard.
 chord = [(f, KeyPress(ord(c))) for f, c in ((6, "a"), (7, "d"), (8, "g"), (9, "k"))]
@@ -713,8 +711,8 @@ class Grouped(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69, 255 if not self.soft else 160)
-        kiln.draw_circle(380, 170, self.size)
+        kiln.fill(255, 122, 69, 255 if not self.soft else 160)
+        kiln.circle(380, 170, self.size)
 
 show(Grouped(), size=(480, 300), pixel_ratio=2, with_gui=True)
 ```
@@ -762,8 +760,8 @@ class Drag(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(360, 170, self.radius)
+        kiln.fill(255, 122, 69)
+        kiln.circle(360, 170, self.radius)
 
 # The slider row spans x = 26..266 at y = 76 (see the panel's x, y and width).
 events = [(2, MousePress(x=60, y=76))]
@@ -789,8 +787,8 @@ class Two(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 100 + self.hue // 2, 70)
-        kiln.draw_circle(240 + self.shift, 220, self.size)
+        kiln.fill(255, 100 + self.hue // 2, 70)
+        kiln.circle(240 + self.shift, 220, self.size)
 
 show(Two(), size=(480, 300), pixel_ratio=2, with_gui=True)
 ```
@@ -816,8 +814,8 @@ class Hide(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(360, 170, self.radius)
+        kiln.fill(255, 122, 69)
+        kiln.circle(360, 170, self.radius)
 
 tab = [(5, KeyPress(kiln.Key.TAB)), (6, KeyRelease(kiln.Key.TAB))]
 show(Hide(), frames=10, size=(480, 300), events=tab, with_gui=True)
@@ -845,8 +843,8 @@ class Tips(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(380, 170, self.radius)
+        kiln.fill(255, 122, 69)
+        kiln.circle(380, 170, self.radius)
 
 # Park the pointer on the slider and wait: the frames are timed, so frame 60 is 1 s.
 show(Tips(), frames=60, size=(480, 300), pixel_ratio=2, events=[(1, MouseMove(100, 76))],
@@ -884,8 +882,8 @@ class Tuned(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(390, 170, self.radius)
+        kiln.fill(255, 122, 69)
+        kiln.circle(390, 170, self.radius)
 
 app = Tuned()
 render_frames(app, frames=1, size=(480, 300))
@@ -947,10 +945,10 @@ class Clicks(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(*self.centre, self.radius)
-        kiln.set_color(255)
-        kiln.draw_bitmap_string(f"clicks that reached the sketch: {self.clicks}", 16, 280)
+        kiln.fill(255, 122, 69)
+        kiln.circle(*self.centre, self.radius)
+        kiln.fill(255)
+        kiln.text(f"clicks that reached the sketch: {self.clicks}", 16, 280)
 
 # One click on the panel, one on the canvas.
 events = [
@@ -962,19 +960,19 @@ show(Clicks(), frames=10, size=(480, 300), pixel_ratio=2, events=events, with_gu
 
 Two clicks, one counted: the click on the slider stayed with the panel.
 
-**Polling agrees.** `kiln.get_mouse_pressed()` is False while a panel holds the pointer
-(dragging a slider, say), so `if kiln.get_mouse_pressed(): paint(...)` does not paint under
-the panel. `kiln.get_key_pressed(k)` is False for a key a focused text field or an open
-dropdown took, so typing a "c" in a field does not trip `if kiln.get_key_pressed(ord("c"))`.
+**Polling agrees.** `kiln.mouse.pressed` is False while a panel holds the pointer
+(dragging a slider, say), so `if kiln.mouse.pressed: paint(...)` does not paint under
+the panel. A key a focused text field or an open dropdown took is not `in kiln.keys`, so
+typing a "c" in a field does not trip `if ord("c") in kiln.keys`.
 A click or key the panel did not take reads as usual, and a sketch with no `Gui` is
-unchanged. (`get_mouse_x()` and `get_mouse_y()` stay truthful.)
+unchanged. (`kiln.mouse.x` and `kiln.mouse.y` stay truthful.)
 
 **There is no `gui.draw()`.** Kiln draws every panel after your `draw()` finishes, on
 top of everything, with its own colours and transform. You do not need to be careful
-about your own `set_color`, `translate` or an unfinished `Fbo`.
+about your own `fill`, `translate` or an unfinished `Fbo`.
 
 **The panel never ends up in your art.** It is drawn on a copy of the frame, so a
-sketch that keeps its frames with `set_background_auto(False)` keeps its trails
+sketch that keeps its frames with `auto_clear=False` keeps its trails
 *under* the panel, not smeared through it. Here a dot circles for a hundred frames and
 the panel sits on top of the trail:
 
@@ -984,16 +982,16 @@ import kiln
 
 class Trails(kiln.App):
     def setup(self):
-        kiln.set_background_auto(False)
+        kiln.window.auto_clear = False
         kiln.background(20)
         self.gui = kiln.Gui("Orbit", x=16, y=16, width=200)
         self.radius = self.gui.slider("radius", 100.0, 20.0, 140.0)
 
     def draw(self):
-        t = kiln.get_frame_num() * 0.07
+        t = kiln.clock.frame * 0.07
         r = self.radius
-        kiln.set_color(255, 122, 69, 160)
-        kiln.draw_circle(240 + r * math.cos(t), 170 + r * 0.8 * math.sin(t * 1.3), 5)
+        kiln.fill(255, 122, 69, 160)
+        kiln.circle(240 + r * math.cos(t), 170 + r * 0.8 * math.sin(t * 1.3), 5)
 
 show(Trails(), frames=200, size=(480, 340), pixel_ratio=2, with_gui=True)
 ```
@@ -1018,8 +1016,8 @@ class Plain(kiln.App):
 
     def draw(self):
         kiln.background(20)
-        kiln.set_color(255, 122, 69)
-        kiln.draw_circle(360, 170, self.radius)
+        kiln.fill(255, 122, 69)
+        kiln.circle(360, 170, self.radius)
 
 art = render_frames(Plain(), size=(480, 300))
 window = render_frames(Plain(), size=(480, 300), with_gui=True)
@@ -1074,19 +1072,19 @@ class Rose(kiln.App):
         kiln.background(14, 12, 22)
         glow = self.look == "glow"
         if glow:
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.blend(kiln.Blend.ADD)
         ink, cool = self.ink.value, (90, 160, 255)
         small, big = self.dots
         cx, cy = 490 + self.centre[0] * 60, 230 + self.centre[1] * 60
         n, swing, twist = self.petals, self.swing, self.twist
         for layer in range(1, 25):
             f = layer / 24                       # 0 at the centre, 1 at the rim
-            kiln.set_color(*(ink[c] * (1 - f) + cool[c] * f for c in range(3)), 9 if glow else 40)
+            kiln.fill(*(ink[c] * (1 - f) + cool[c] * f for c in range(3)), 9 if glow else 40)
             for i in range(160):
                 a = i / 160 * math.tau
                 r = 120 * f * (1 + swing * math.cos(n * a + twist * f * 3))
-                kiln.draw_circle(cx + r * math.cos(a), cy + r * math.sin(a), small + (big - small) * f)
-        kiln.enable_alpha_blending()
+                kiln.circle(cx + r * math.cos(a), cy + r * math.sin(a), small + (big - small) * f)
+        kiln.blend(kiln.Blend.ALPHA)
 
 show(Rose(), size=(700, 460), pixel_ratio=2, with_gui=True)
 ```

@@ -1,0 +1,487 @@
+# Changelog
+
+All notable changes to Kiln are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Kiln uses
+[semantic versioning](https://semver.org/) (before 1.0, a minor version may break the API).
+
+## [0.2.0] - 2026-10-12
+
+Kiln gets its own vocabulary. The names inherited from openFrameworks (`get_`/`set_` pairs,
+`push_`/`pop_` calls, `draw_` prefixes, on/off pairs) are replaced by names a Python
+programmer would type first: live state on small objects, scopes as `with` blocks, modes as
+enums that also take strings, and one name per setting. The rules are on the
+[Naming page](docs/naming.qmd), and every renamed or removed name is in the
+[table below](#old--new). There are no compatibility aliases: old names raise
+`AttributeError` (or `TypeError`, where noted).
+
+### Breaking changes
+
+#### Live state on objects
+
+- Live state moves onto `kiln.mouse`, `kiln.keys`, `kiln.clock` and `kiln.window`, and the
+  sound's `kiln.master` and `kiln.mic`. They stay live after `from kiln import mouse`.
+  - `get_mouse_x()` → `mouse.x`, `get_previous_mouse_x()` → `mouse.previous_x`,
+    `get_mouse_pressed(b)` → `b in mouse.buttons` (`mouse.pressed` with no button);
+    `mouse.pos` is new.
+  - `get_key_pressed(k)` → `k in keys` (`keys.pressed` with no key).
+  - `get_elapsed_time()` → `clock.time`, `get_frame_num()` → `clock.frame`,
+    `get_frame_rate()` → `clock.fps`, `set_frame_rate(f)` → `clock.target_fps = f`,
+    `get_last_frame_time()` → `clock.dt`, `fixed_steps` → `clock.fixed_steps`.
+  - `get_width()` → `window.width`, `set_window_title(t)` → `window.title = t`,
+    `set_fullscreen`, `set_vertical_sync`, `set_escape_quits_app`, `set_background_color`
+    and `set_background_auto` → `window.fullscreen`, `.vsync`, `.exit_on_escape`,
+    `.background`, `.auto_clear`.
+  - `get_level()`, `get_spectrum()`, `get_waveform()` → `master.level()`,
+    `master.spectrum(bands=)`, `master.waveform(n=)`; the input's analysis is `mic.level()`
+    and so on; `get_sound_volume`/`set_sound_volume` → `master.volume`.
+- `Key.ESC` → `Key.ESCAPE`, `Key.DEL` → `Key.DELETE`.
+
+#### Scopes are `with` blocks
+
+- `push_matrix()`/`pop_matrix()` → `with transform():`.
+- `push_style()`/`pop_style()` → `with style():`. `style()` also takes settings,
+  `with style(fill=None, stroke="red"):`, and called without `with` it applies a `Style`.
+  `get_style()` → `current_style()`.
+- `begin_shape()`/`end_shape()` → `with shape(close=False):`.
+- `Fbo.begin()`/`end()`, `Shader.begin()`/`end()`, `Texture.bind()`/`unbind()` and
+  `Image.bind()`/`unbind()` are removed: use `with fbo:`, `with shader:`, `with texture:`,
+  `with image:`.
+- A bare `kiln.transform()`, `shape(...)` or argument-less `style()` statement does nothing;
+  the codemod's `--check` flags one.
+
+#### The colour model
+
+- Fill, stroke and tint are three separate colours:
+  - **fill** colours shapes (`circle`, `rect`, `with shape()` and the rest) and text, and lines
+    when the stroke is `None`;
+  - **stroke** outlines shapes and colours lines, `width` points wide (1 by default), centred
+    on the edge; text is never outlined;
+  - **tint** multiplies every `.draw()` of an `Image`, `Texture`, `Fbo`, `Mesh` (its vertex
+    colours too), `Vbo` and agents `Field`; white, the default, leaves them as they are.
+  - `None` means off: `fill(None)` and `stroke(None)` (the default). With neither, shapes and
+    text draw nothing. `tint(None)` is a `TypeError`: white is no tint.
+- `set_color(c)` → `fill(c)` for shapes and text, but `tint(c)` before an image, Fbo or mesh
+  is drawn: the codemod rewrites to `fill` and prints a note at each `.draw()` that may need
+  `tint`. `no_fill()` → `fill(None)`, `set_stroke_color(c)`/`no_stroke()` →
+  `stroke(c)`/`stroke(None)`, `set_line_width(w)` → `stroke(width=w)`, `set_hex_color` →
+  `fill("#rrggbb")`.
+- Every colour argument takes the same forms: `(gray)`, `(gray, alpha)`, `(r, g, b[, a])`, or
+  `(color[, alpha])`, where `color` is a `Color`, an iterable, a hex string `"#rrggbb"` or
+  `"#rrggbbaa"`, or the lower-case name of a `Color` constant (`"tomato"`, `"sky_blue"`). An
+  unknown string raises `ValueError`.
+- `Style` fields follow: `color` → `fill`, `stroke_color` → `stroke`, `line_width` →
+  `stroke_width`, `blend_mode` → `blend`, `poly_mode` → `winding`; `Style.tint` is new.
+- `Color`'s getters and setters are properties (`hex`, `hue`, `saturation`, `brightness`);
+  `get_lerped`/`get_inverted`/`get_clamped` → `lerp`/`invert`/`clamp`;
+  `set_hsb` → the classmethod `Color.from_hsb`; `Color.limit` is removed (always 255).
+- `draw_bitmap_string(s, x, y)` → `text(s, x, y)` (`scale=`, `background=` for the highlight
+  form); `TrueTypeFont` → `Font`, and `font.draw_string(s, x, y)` → `text(s, x, y, font=font)`.
+  Text takes the fill colour.
+
+#### Modes are enums that take strings
+
+- Each mode is a `StrEnum` named after its setting, and every setter takes the member or its
+  lower-case string: `Blend`, `RectMode`, `Winding`, `TextureFilter`, `TextureWrap`,
+  `TextureFormat`, `PrimitiveMode`, `BufferUsage`, and in `kiln.agents` `Selection`,
+  `Activation`, `Crossover`, `FieldEdge`. An unknown string raises a `ValueError` listing the
+  valid ones. Comparing a mode with an int no longer works.
+- `BlendMode` → `Blend`, `BlendMode.DISABLED` → `Blend.REPLACE`; `PolyWindingMode` → `Winding`.
+- `enable_blend_mode(m)`, `enable_alpha_blending()`, `disable_alpha_blending()` and
+  `disable_blend_mode()` → `blend(m)`, `blend(Blend.ALPHA)`, `blend(Blend.REPLACE)`.
+  `set_rect_mode` → `rect_mode`, `set_poly_mode` → `winding`, `set_curve_resolution` →
+  `curve_resolution`.
+- `run()` takes the starting values of the runtime properties as keywords:
+  `run(app, width, height, *, title, fullscreen, vsync, fps, frames, background, auto_clear,
+  exit_on_escape)`. `fps` starts `clock.target_fps`; the rest start the `window` property of
+  the same name.
+
+#### Call shapes
+
+- **Round things take a radius.** `ellipse(x, y, rx, ry)` takes two radii where
+  `draw_ellipse` took a width and height, and `ellipses(xy, radii)` likewise: halve the old
+  sizes. `circle(x, y, r)` was already a radius.
+- `draw_rect_rounded(x, y, w, h, r)` and `draw_rect_rounded_corners` → `rect(x, y, w, h,
+  radius=r)` (or `radius=(tl, tr, br, bl)`).
+- Shapes are nouns: `draw_circle`, `draw_rectangle`, `draw_line`, ... → `circle`, `rect`,
+  `line`, ...; the bulk forms `draw_circles`, `draw_rectangles`, ... → `circles`, `rects`, ....
+- **Variants are keywords on `.draw()`:** `img.draw_subsection(...)` →
+  `img.draw(x, y, w, h, source=(sx, sy, sw, sh))` (and on `Texture`),
+  `mesh.draw_wireframe()` → `mesh.draw(wireframe=True)`, `vbo.draw_instanced(...)` →
+  `vbo.draw(..., instances=n)`, `draw_elements_instanced` → `draw_elements(..., instances=n)`.
+- **State is a property:** `Image.pixels` (read and write), `.texture`, `.allocated`;
+  `Image`/`Texture` `.anchor = (fx, fy)`, `.anchor_point = (x, y)`, `.anchor = None` to reset;
+  `Texture.filter`, `.wrap`, `.mipmaps`; `Mesh.vertices`, `.colors`, `.indices`, `.normals`,
+  `.tex_coords` (read and write; an in-place edit is drawn on the next frame),
+  `.vertex_count`, `.index_count`; `Vbo.attribute_names`, `.vertex_count`, ...;
+  `Shader.loaded`, `Fbo.texture`.
+- **Keyed state is subscription:**
+  - `shader.set_uniform(name, v)` and `set_uniform_texture(name, tex)` →
+    `shader[name] = v`; `shader[name]` reads it back (`KeyError` if nothing was set).
+  - `mesh.get_attribute(name)`, `set_attribute`, `has_attribute`, `get_attribute_names` →
+    the mapping `mesh.attributes` (`mesh.attributes[name]`, `name in mesh.attributes`).
+  - `grid.pattern(track)`/`set_pattern(track, s)` → the mapping `grid.patterns[track]`; an
+    unknown track raises `KeyError`.
+- Work is a method with a specific verb: `Vbo.set_*_data` → `upload_*`, `Vbo.update_*_data`
+  → `write_*`, `Texture.load_data` → `upload`, `read_to_pixels` → `read()`,
+  `Shader.load_material_file(path)` → `load_material(path)` (which takes GLSL or a file).
+- `load_identity_matrix()` → `reset_matrix()`, `mult_matrix` → `apply_matrix`,
+  `get_current_matrix` → `current_matrix`; `rotate_rad`/`rotate_z_rad` → `rotate`, and
+  `rotate_deg(d)` → `rotate(math.radians(d))`.
+
+#### Removed
+
+- `deg_to_rad`, `rad_to_deg` → `math.radians`, `math.degrees` (`np.radians` for arrays).
+- `random_uniform(low, high)` → `random(low, high)`.
+- `set_circle_resolution` (a no-op: circles are signed distance fields).
+- `toggle_fullscreen()` → `window.fullscreen = not window.fullscreen`;
+  `get_elapsed_time_millis()` → `int(clock.time * 1000)`.
+- `kiln.testing`'s older `(frame, "mouse_move", x, y)` event tuples.
+- Other renames: `next_pow2` → `next_power_of_two`, `seed_random` → `random_seed`,
+  `Rectangle` → `Rect`, `DragInfo` → `DropInfo`, `testing.Scroll` → `testing.MouseScroll`,
+  `SoundStream.setup` → `open`, `Field.diffuse`/`regrow` → `diffusion`/`regrowth`.
+
+#### App hooks
+
+- `App.drag_event` → `App.files_dropped(info: DropInfo)`: it is a file drop, not a mouse
+  drag. A subclass that still defines `drag_event` raises `TypeError` when the class is
+  created, so the hook can't silently stop being called.
+- `App.mouse_x`/`mouse_y` are removed: read `kiln.mouse.x`/`y`. Reading `self.mouse_x` on an
+  App raises an `AttributeError` that names the replacement (a sketch's own `self.mouse_x`
+  attribute still works).
+
+#### Modules
+
+- `kiln.window` is the live window object; the module is now the internal `kiln._window`.
+- `kiln.graphics.style` and `kiln.graphics.shape` are the scope functions; their modules are
+  the internal `kiln.graphics._style` and `kiln.graphics._shape`. `Style` is
+  `kiln.Style`.
+
+### Added
+
+- `kiln.typing`: `ColorLike` and a `*Value` alias per mode (`BlendValue`, `WindingValue`,
+  ...), the `Literal` of its strings, for annotating code that calls Kiln. Import it as
+  `from kiln.typing import ...`, not `from kiln import typing`.
+- `py.typed`: type checkers read Kiln's annotations. `pyright` (basic mode) runs over `src`
+  in CI.
+- `KILN_TYPECHECK=1` (or `true`, `yes`, `on`) checks every call into Kiln against its
+  annotations with [beartype](https://github.com/beartype/beartype) (install it separately).
+  The tests run this way; it costs time on every call, so it is off by default.
+- `tint`, `style()` with settings, `Style.tint`, `mouse.pos`, `Color.from_hsb`, and the
+  `run()` keywords above.
+
+### Migration
+
+`scripts/rename_api.py` rewrites code from the 0.1 names to the 0.2 names. It is an internal
+tool, written to migrate this repo and its sibling `swarm`, and is **best effort** on other
+code: read its "Known limits" in the module docstring first. From a Kiln checkout with the
+dev dependencies (`uv sync`):
+
+```bash
+uv run python scripts/rename_api.py --check path/to/your/code   # list what would change
+uv run python scripts/rename_api.py path/to/your/code           # rewrite in place, then ruff
+uv run python scripts/rename_api.py --check path/to/your/code   # 0 old names left?
+```
+
+Commit or back up first. Then go through the notes it prints: each is a site it could not
+decide alone, most often a `.draw()` of an image, Fbo or mesh after a `fill(c)` that should
+become `tint(c)`. Run your sketches and look at them: colours and ellipse sizes are where a
+mechanical rewrite can be wrong.
+
+#### Old → new
+
+Every renamed or removed public name, generated from [`docs/naming.yml`](docs/naming.yml)
+(names that did not change are left out). To regenerate after editing the spec:
+`uv run python scripts/changelog_table.py` (`--check` tells you whether it is stale; a test
+runs it).
+
+<!-- naming-table:start (generated by scripts/changelog_table.py; do not edit) -->
+##### window/app
+
+| 0.1 | 0.2 |
+|---|---|
+| `set_window_title` | `window.title = t` |
+| `set_fullscreen` | `window.fullscreen = b` |
+| `toggle_fullscreen` | `window.fullscreen = not window.fullscreen` |
+| `set_vertical_sync` | `window.vsync = b` |
+| `get_width` | `window.width` |
+| `get_height` | `window.height` |
+| `get_window_size` | `window.size` |
+| `set_escape_quits_app` | `window.exit_on_escape = b` |
+| `set_background_color` | `window.background = c` |
+| `get_background_color` | `window.background` |
+| `set_background_auto` | `window.auto_clear = b` |
+| `get_background_auto` | `window.auto_clear` |
+| `App.drag_event` | `App.files_dropped` |
+| `App.mouse_x` | `mouse.x` |
+| `App.mouse_y` | `mouse.y` |
+
+##### input
+
+| 0.1 | 0.2 |
+|---|---|
+| `get_mouse_x` | `mouse.x` |
+| `get_mouse_y` | `mouse.y` |
+| `get_previous_mouse_x` | `mouse.previous_x` |
+| `get_previous_mouse_y` | `mouse.previous_y` |
+| `get_mouse_pressed` | `mouse.pressed` |
+| `get_key_pressed` | `keys.pressed` |
+| `Key.ESC` | `Key.ESCAPE` |
+| `Key.DEL` | `Key.DELETE` |
+| `DragInfo` | `DropInfo` |
+| `DragInfo.files` | `DropInfo.files` |
+| `DragInfo.position` | `DropInfo.position` |
+
+##### time
+
+| 0.1 | 0.2 |
+|---|---|
+| `get_elapsed_time` | `clock.time` |
+| `get_elapsed_time_millis` | `int(clock.time * 1000)` |
+| `reset_elapsed_time_counter` | `clock.reset()` |
+| `get_frame_num` | `clock.frame` |
+| `get_frame_rate` | `clock.fps` |
+| `set_frame_rate` | `clock.target_fps = f` |
+| `get_last_frame_time` | `clock.dt` |
+| `fixed_steps` | `clock.fixed_steps` |
+
+##### colour/style
+
+| 0.1 | 0.2 |
+|---|---|
+| `Color.get_hex` | `Color.hex` |
+| `Color.get_hue` | `Color.hue` |
+| `Color.set_hue` | `Color.hue = h` |
+| `Color.get_saturation` | `Color.saturation` |
+| `Color.set_saturation` | `Color.saturation = s` |
+| `Color.get_brightness` | `Color.brightness` |
+| `Color.set_brightness` | `Color.brightness = b` |
+| `Color.set_hsb` | `Color.from_hsb(h, s, b, a)` |
+| `Color.get_lerped` | `Color.lerp` |
+| `Color.get_inverted` | `Color.invert` |
+| `Color.get_clamped` | `Color.clamp` |
+| `Color.limit` | `255` |
+| `set_color` | `fill(c)` |
+| `set_hex_color` | `fill("#RRGGBB")` |
+| `fill` | `fill(c) / fill(None)` |
+| `no_fill` | `fill(None)` |
+| `set_stroke_color` | `stroke(c)` |
+| `no_stroke` | `stroke(None)` |
+| `set_line_width` | `stroke(width=w)` |
+| `enable_alpha_blending` | `blend(Blend.ALPHA)` |
+| `disable_alpha_blending` | `blend(Blend.REPLACE)` |
+| `enable_blend_mode` | `blend(mode)` |
+| `disable_blend_mode` | `blend(Blend.REPLACE)` |
+| `BlendMode` | `Blend` |
+| `BlendMode.DISABLED` | `Blend.REPLACE` |
+| `BlendMode.ALPHA` | `Blend.ALPHA` |
+| `BlendMode.ADD` | `Blend.ADD` |
+| `BlendMode.SUBTRACT` | `Blend.SUBTRACT` |
+| `BlendMode.MULTIPLY` | `Blend.MULTIPLY` |
+| `BlendMode.SCREEN` | `Blend.SCREEN` |
+| `set_rect_mode` | `rect_mode(mode)` |
+| `get_rect_mode` | `current_style().rect_mode` |
+| `set_poly_mode` | `winding(mode)` |
+| `PolyWindingMode` | `Winding` |
+| `set_curve_resolution` | `curve_resolution(n)` |
+| `set_circle_resolution` | removed |
+| `push_style` | `with style():` |
+| `pop_style` | (end of the with block) |
+| `get_style` | `current_style()` |
+| `set_style` | `style(s)` |
+| `Style.color` | `Style.fill` |
+| `Style.stroke_color` | `Style.stroke` |
+| `Style.line_width` | `Style.stroke_width` |
+| `Style.blend_mode` | `Style.blend` |
+| `Style.poly_mode` | `Style.winding` |
+
+##### shapes
+
+| 0.1 | 0.2 |
+|---|---|
+| `draw_circle` | `circle(x, y, radius)` |
+| `draw_ellipse` | `ellipse(x, y, rx, ry)` |
+| `draw_rectangle` | `rect(x, y, w, h)` |
+| `draw_rect_rounded` | `rect(x, y, w, h, radius=r)` |
+| `draw_rect_rounded_corners` | `rect(x, y, w, h, radius=(tl, tr, br, bl))` |
+| `draw_line` | `line` |
+| `draw_triangle` | `triangle` |
+| `draw_bezier` | `bezier` |
+| `draw_curve` | `curve` |
+| `begin_shape` | `with shape(close=False):` |
+| `end_shape` | (end of the with block) |
+
+##### bulk
+
+| 0.1 | 0.2 |
+|---|---|
+| `draw_circles` | `circles(xy, radius, color=None)` |
+| `draw_ellipses` | `ellipses(xy, radii, color=None)` |
+| `draw_rectangles` | `rects(xy, size, color=None)` |
+| `draw_lines` | `lines(p1, p2, color=None)` |
+
+##### transforms
+
+| 0.1 | 0.2 |
+|---|---|
+| `push_matrix` | `with transform():` |
+| `pop_matrix` | (end of the with block) |
+| `rotate_rad` | `rotate(angle)` |
+| `rotate_deg` | `rotate(math.radians(d))` |
+| `rotate_z_rad` | `rotate(angle)` |
+| `rotate_z_deg` | `rotate(math.radians(d))` |
+| `load_identity_matrix` | `reset_matrix()` |
+| `load_matrix` | `reset_matrix(m)` |
+| `mult_matrix` | `apply_matrix(m)` |
+| `get_current_matrix` | `current_matrix()` |
+
+##### text
+
+| 0.1 | 0.2 |
+|---|---|
+| `draw_bitmap_string` | `text(s, x, y, scale=1)` |
+| `draw_bitmap_string_highlight` | `text(s, x, y, background=bg)` |
+| `TrueTypeFont` | `Font` |
+| `TrueTypeFont.draw_string` | `text(s, x, y, font=f)` |
+| `TrueTypeFont.string_width` | `Font.text_width` |
+| `TrueTypeFont.string_bounding_box` | `Font.text_bounds` |
+| `TrueTypeFont.ascender_height` | `Font.ascent` |
+| `TrueTypeFont.descender_height` | `Font.descent` |
+| `TrueTypeFont.line_height` | `Font.line_height` |
+| `TrueTypeFont.size` | `Font.size` |
+| `Rectangle` | `Rect` |
+| `Rectangle.x` | `Rect.x` |
+| `Rectangle.y` | `Rect.y` |
+| `Rectangle.width` | `Rect.width` |
+| `Rectangle.height` | `Rect.height` |
+
+##### images/textures
+
+| 0.1 | 0.2 |
+|---|---|
+| `Image.draw_subsection` | `Image.draw(x, y, w, h, source=(sx, sy, sw, sh))` |
+| `Image.get_pixels` | `Image.pixels` |
+| `Image.set_from_pixels` | `Image.pixels = px` |
+| `Image.get_texture` | `Image.texture` |
+| `Image.is_allocated` | `Image.allocated` |
+| `Image.bind` | `with image:` |
+| `Image.unbind` | (end of the with block) |
+| `Image.set_anchor_percent` | `Image.anchor = (fx, fy)` |
+| `Image.set_anchor_point` | `Image.anchor_point = (x, y)` |
+| `Image.reset_anchor` | `Image.anchor = None` |
+| `Texture.load_data` | `Texture.upload(pixels)` |
+| `Texture.read_to_pixels` | `Texture.read()` |
+| `Texture.set_texture_min_mag_filter` | `Texture.filter = f` |
+| `Texture.set_texture_wrap` | `Texture.wrap = w` |
+| `Texture.enable_mipmaps` | `Texture.mipmaps = True` |
+| `Texture.disable_mipmaps` | `Texture.mipmaps = False` |
+| `Texture.is_allocated` | `Texture.allocated` |
+| `Texture.draw_subsection` | `Texture.draw(x, y, w, h, source=(sx, sy, sw, sh))` |
+| `Texture.bind` | `with texture:` |
+| `Texture.unbind` | (end of the with block) |
+| `Texture.set_anchor_percent` | `Texture.anchor = (fx, fy)` |
+| `Texture.set_anchor_point` | `Texture.anchor_point = (x, y)` |
+| `Texture.reset_anchor` | `Texture.anchor = None` |
+
+##### fbo/shader/mesh/vbo
+
+| 0.1 | 0.2 |
+|---|---|
+| `Fbo.begin` | `with fbo:` |
+| `Fbo.end` | (end of the with block) |
+| `Fbo.get_texture` | `Fbo.texture` |
+| `Fbo.is_allocated` | `Fbo.allocated` |
+| `Fbo.read_to_pixels` | `Fbo.read()` |
+| `Shader.begin` | `with shader:` |
+| `Shader.end` | (end of the with block) |
+| `Shader.is_loaded` | `Shader.loaded` |
+| `Shader.load_material_file` | `Shader.load_material(path)` |
+| `Shader.set_uniform` | `shader[name] = value` |
+| `Shader.set_uniform_texture` | `shader[name] = texture` |
+| `Mesh.draw_wireframe` | `Mesh.draw(wireframe=True)` |
+| `Mesh.get_vertices` | `Mesh.vertices` |
+| `Mesh.set_vertices` | `Mesh.vertices = xy` |
+| `Mesh.get_colors` | `Mesh.colors` |
+| `Mesh.set_colors` | `Mesh.colors = c` |
+| `Mesh.get_indices` | `Mesh.indices` |
+| `Mesh.set_indices` | `Mesh.indices = i` |
+| `Mesh.get_normals` | `Mesh.normals` |
+| `Mesh.set_normals` | `Mesh.normals = n` |
+| `Mesh.get_tex_coords` | `Mesh.tex_coords` |
+| `Mesh.set_tex_coords` | `Mesh.tex_coords = uv` |
+| `Mesh.get_num_vertices` | `Mesh.vertex_count` |
+| `Mesh.get_num_indices` | `Mesh.index_count` |
+| `Mesh.get_attribute` | `Mesh.attributes[name]` |
+| `Mesh.set_attribute` | `Mesh.attributes[name] = data` |
+| `Mesh.has_attribute` | `name in Mesh.attributes` |
+| `Mesh.get_attribute_names` | `list(Mesh.attributes)` |
+| `Vbo.draw_instanced` | `Vbo.draw(mode, first, count, instances=n)` |
+| `Vbo.draw_elements_instanced` | `Vbo.draw_elements(mode, count, instances=n)` |
+| `Vbo.get_attribute_names` | `Vbo.attribute_names` |
+| `Vbo.has_attribute` | `name in Vbo.attribute_names` |
+| `Vbo.get_num_vertices` | `Vbo.vertex_count` |
+| `Vbo.get_num_indices` | `Vbo.index_count` |
+| `Vbo.get_num_instances` | `Vbo.instance_count` |
+| `Vbo.set_vertex_data` | `Vbo.upload_vertices(v, usage=None)` |
+| `Vbo.set_color_data` | `Vbo.upload_colors` |
+| `Vbo.set_tex_coord_data` | `Vbo.upload_tex_coords` |
+| `Vbo.set_normal_data` | `Vbo.upload_normals` |
+| `Vbo.set_index_data` | `Vbo.upload_indices` |
+| `Vbo.set_attribute` | `Vbo.upload_attribute(name, data, divisor=0, usage=None)` |
+| `Vbo.set_attribute_data` | `Vbo.upload_attribute` |
+| `Vbo.set_mesh` | `Vbo.upload_mesh` |
+| `Vbo.update_vertex_data` | `Vbo.write_vertices(v, offset=0)` |
+| `Vbo.update_color_data` | `Vbo.write_colors` |
+| `Vbo.update_tex_coord_data` | `Vbo.write_tex_coords` |
+| `Vbo.update_normal_data` | `Vbo.write_normals` |
+| `Vbo.update_index_data` | `Vbo.write_indices` |
+| `Vbo.update_attribute_data` | `Vbo.write_attribute` |
+
+##### gui
+
+| 0.1 | 0.2 |
+|---|---|
+| `GridParameter.pattern` | `GridParameter.patterns[track]` |
+| `GridParameter.set_pattern` | `GridParameter.patterns[track] = s` |
+
+##### math/random
+
+| 0.1 | 0.2 |
+|---|---|
+| `deg_to_rad` | `math.radians` |
+| `rad_to_deg` | `math.degrees` |
+| `next_pow2` | `next_power_of_two` |
+| `random_uniform` | `random(low, high)` |
+| `seed_random` | `random_seed` |
+
+##### sound
+
+| 0.1 | 0.2 |
+|---|---|
+| `get_level` | `master.level()` |
+| `get_spectrum` | `master.spectrum(bands=128)` |
+| `get_waveform` | `master.waveform(n=512)` |
+| `get_sound_volume` | `master.volume` |
+| `set_sound_volume` | `master.volume = v` |
+| `SoundStream.setup` | `SoundStream.open` |
+
+##### agents
+
+| 0.1 | 0.2 |
+|---|---|
+| `Field.diffuse` | `Field.diffusion` |
+| `Field.regrow` | `Field.regrowth` |
+
+##### testing
+
+| 0.1 | 0.2 |
+|---|---|
+| `Scroll` | `MouseScroll` |
+| `(frame, "mouse_move", x, y) tuples` | removed |
+| `Scroll.scroll_x` | `MouseScroll.scroll_x` |
+| `Scroll.scroll_y` | `MouseScroll.scroll_y` |
+<!-- naming-table:end -->
+
+## [0.1.0]
+
+The first version: a 2D creative-coding framework on zengl and glfw, with images, Fbos,
+shaders, meshes and Vbos, TrueType and bitmap text, GUI panels, sound, and agents.

@@ -12,6 +12,7 @@ import re
 import sys
 import warnings
 from collections import deque
+from typing import TYPE_CHECKING
 
 from kiln import _state
 from kiln.sound import _shared
@@ -36,8 +37,11 @@ _NOTE = re.compile(r"([A-Ga-g])([#b]?)(-?\d+)")
 _SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
 
 MIN_BPM = 20.0  # a step stays well inside how far ahead an event may be scheduled
-_running: "set[Sequencer]" = set()  # started and not stopped: held, so they play on when dropped
-_clock = {"heard": None}  # live: the sample reaching the speaker, read once per frame
+if TYPE_CHECKING:  # declared here, as beartype can't resolve the class before it is defined
+    _running: "set[Sequencer]"
+_running = set()  # started and not stopped: held, so they play on when dropped
+# live: the sample reaching the speaker, read once per frame
+_clock: dict[str, float | None] = {"heard": None}
 _warned_no_loop = False
 
 
@@ -82,7 +86,9 @@ class _Track:
         self.instrument = instrument
         self.steps = steps
         self.gate = gate
-        self.open = None  # the pitches held across a tie, until its last step
+        self.open: tuple[float, ...] | None = (
+            None  # the pitches held across a tie, until its last step
+        )
 
 
 class _Ramp:
@@ -515,7 +521,7 @@ class Sequencer:
             step, length = self._step, self._step_len()
             on = round(self._grid + self._swing_of(step, length))
             following = round(self._grid + length + self._swing_of(step + 1, length))
-            late = on < now + margin  # its time has passed (the main thread stalled): skip it
+            late = bool(on < now + margin)  # its time has passed (the main thread stalled): skip it
             self._skipped += late
             # The step is done before anything is pushed: an error can't replay it.
             self._map.append((self._grid, step, length))
@@ -616,6 +622,7 @@ class Sequencer:
         end = None  # (at, freqs): the release of the notes this step plays
         if token == TIE:
             freqs = track.open
+            assert freqs is not None  # a tie with nothing open returned above
             if late:  # its end has passed: release it now
                 release, track.open = (0.0, freqs), None
                 freqs = ()

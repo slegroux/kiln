@@ -5,6 +5,8 @@ title: "Offscreen drawing"
 ```{python}
 #| echo: false
 import sys
+import math
+
 sys.path.insert(0, "..")
 from _render import compact_video, show, show_video
 compact_video("offscreen", fps=30)  # videos as light files next to the page
@@ -18,7 +20,7 @@ header("offscreen")
 ```
 
 Everything so far has been drawn straight onto the window. A `kiln.Fbo` (a *framebuffer
-object*, oF's `ofFbo`) is a canvas of its own, off screen. Draw into it with the usual
+object*) is a canvas of its own, off screen. Draw into it with the usual
 functions, then show it, as many times as you like, at any size, tinted or turned like an
 image. And since it keeps its pixels from frame to frame, it can also remember things:
 trails, glows, simulations.
@@ -51,16 +53,16 @@ class Poster(kiln.App):
         with self.fbo:  # until the block ends, everything is drawn into the Fbo
             kiln.clear(250, 245, 235)
             self.jar.draw(0, 0, 300, 430)
-            kiln.no_fill()
-            kiln.set_line_width(6)
-            kiln.set_color(20, 20, 30)
-            kiln.draw_circle(150, 200, 120)
-            kiln.fill()
+            kiln.fill(None)
+            kiln.stroke(20, 20, 30, width=6)
+            kiln.circle(150, 200, 120)
+            kiln.fill(20, 20, 30)
+            kiln.stroke(None)
 
         kiln.background(20)
         tints = [(255, 255, 255), (255, 150, 140), (140, 210, 255), (255, 225, 120)]
         for i, tint in enumerate(tints):
-            kiln.set_color(*tint)
+            kiln.tint(*tint)
             self.fbo.draw(10 + i * 157.5, 42, 150, 215)  # shown at half its size
 
 show(Poster(), size=(640, 300), pixel_ratio=2)
@@ -69,11 +71,10 @@ show(Poster(), size=(640, 300), pixel_ratio=2)
 Inside the block the Fbo is its own little world: the origin is its top-left corner, y
 points down, and the transform starts from scratch, so a `translate` made before the block
 doesn't move what you draw inside. When the block ends, the transform and the style come
-back as they were. `fbo.begin()` and `fbo.end()` do the same as `with fbo:`, if you prefer
-oF's way, and Fbos nest: begin another one inside, and its end comes back to this one.
+back as they were. Fbos nest: open another `with` inside, and its end comes back to this one.
 
 An Fbo's size is in its own pixels, whatever the screen: a 300 × 430 Fbo is 300 × 430
-pixels on any display, and `fbo.read_to_pixels()` returns exactly that as a numpy array.
+pixels on any display, and `fbo.read()` returns exactly that as a numpy array.
 `fbo.draw(x, y)` without a size shows it at 300 × 430 points, which on a 2× screen is
 magnified a little softly, like an image. So, as here, allocate it at twice the size and
 show it at half size when crispness matters.
@@ -108,24 +109,24 @@ class Trails(kiln.App):
         self.write = kiln.Fbo(400, 300)
 
     def draw(self):
-        t = kiln.get_frame_num() / 30  # seconds, at the video's 30 fps
+        t = kiln.clock.frame / 30  # seconds, at the video's 30 fps
         with self.write:
             kiln.clear(8, 6, 16)
             # Last frame, a bit darker, grown by 3% and turned 2 degrees around the centre.
-            kiln.set_color(246, 240, 250)
+            kiln.tint(246, 240, 250)
             kiln.translate(200, 150)
-            kiln.rotate_deg(2)
+            kiln.rotate(math.radians(2))
             kiln.scale(1.03, 1.03)
             self.read.draw(-200, -150)
-            kiln.load_identity_matrix()
+            kiln.reset_matrix()
             # Something new on top: three dots on an orbit.
             for i in range(3):
                 angle = t * 2 + i * 2.094
-                kiln.set_color(kiln.Color.from_hsb((i * 85 + t * 40) % 255, 200, 255))
-                kiln.draw_circle(200 + 60 * np.cos(angle), 150 + 60 * np.sin(angle), 7)
+                kiln.fill(kiln.Color.from_hsb((i * 85 + t * 40) % 255, 200, 255))
+                kiln.circle(200 + 60 * np.cos(angle), 150 + 60 * np.sin(angle), 7)
         self.read, self.write = self.write, self.read  # swap: what we drew is read next
 
-        kiln.set_color(255)
+        kiln.tint(255)
         self.read.draw(0, 0)
 
 show_video(Trails(), frames=90)
@@ -142,7 +143,7 @@ does the same. A **float** Fbo, `kiln.Fbo(w, h, kiln.TextureFormat.RGBA16F)`, st
 numbers instead: values above 1.0 (and below 0) are kept.
 
 Both halves below add up the same 600 dots, a spiral galaxy, then show the result at a
-quarter of its brightness (`set_color(64)` as a tint). On the left the 8-bit Fbo had
+quarter of its brightness (`tint(64)`). On the left the 8-bit Fbo had
 already clipped, so the core is a flat, dull patch. On the right the float Fbo still knows
 how bright each spot was, and the galaxy keeps its glowing core.
 
@@ -157,23 +158,23 @@ class Galaxy(kiln.App):
         for fbo in (self.clipped, self.float):
             with fbo:
                 kiln.clear(0, 0, 0, 255)
-                kiln.enable_blend_mode(kiln.BlendMode.ADD)
+                kiln.blend(kiln.Blend.ADD)
                 for i in range(600):
                     arm = i % 2 * np.pi
                     r = rng.gamma(2.0, 28)
                     angle = arm + r / 40 + rng.normal(0, 0.25)
                     x, y = 150 + r * np.cos(angle), 150 + r * np.sin(angle)
-                    kiln.set_color(255, 190, 120, 60)
-                    kiln.draw_circle(x, y, 18 - min(r, 120) / 10)
-        self.peak = self.float.read_to_pixels()[..., 0].max()
+                    kiln.fill(255, 190, 120, 60)
+                    kiln.circle(x, y, 18 - min(r, 120) / 10)
+        self.peak = self.float.read()[..., 0].max()
 
         kiln.background(0)
-        kiln.set_color(64)  # a quarter of the brightness: an exposure control
+        kiln.tint(64)  # a quarter of the brightness: an exposure control
         self.clipped.draw(10, 0)
         self.float.draw(330, 0)
-        kiln.set_color(200)
-        kiln.draw_bitmap_string("8-bit Fbo", 20, 290)
-        kiln.draw_bitmap_string(f"float Fbo, peak {self.peak:.1f}", 340, 290)
+        kiln.fill(200)
+        kiln.text("8-bit Fbo", 20, 290)
+        kiln.text(f"float Fbo, peak {self.peak:.1f}", 340, 290)
 
 galaxy = Galaxy()
 show(galaxy, size=(640, 300))
@@ -189,13 +190,13 @@ and four shifted one pixel up, down, left and right at an eighth each, so every 
 becomes a blend of itself and its neighbours, and heat spreads out. Nothing here is
 special to graphics: it's the discrete heat equation, and numpy agrees with the GPU.
 
-One rule makes numbers survive: **keep alpha at 255, or draw with `BlendMode.DISABLED`.**
+One rule makes numbers survive: **keep alpha at 255, or draw with `Blend.REPLACE`.**
 Blended modes store colour times alpha, so a value drawn at alpha 128 is stored halved
 (and alpha itself is blended "over"). Here every colour, the clear and the loaded data are
 opaque, so the values pass through untouched. To keep four independent numbers per pixel,
 alpha included, use `DISABLED`, which writes and copies them exactly from Fbo to Fbo.
 To read such data back on the CPU, use a float Fbo: it returns the values as stored. An
-8-bit Fbo's `read_to_pixels` always returns straight alpha (what a PNG holds), so it divides
+8-bit Fbo's `read` always returns straight alpha (what a PNG holds), so it divides
 the colour by an alpha below 255.
 
 ```{python}
@@ -210,10 +211,10 @@ def diffuse(src, dst):
     """One step: dst = src / 2 + (the sum of src's four neighbours) / 8."""
     with dst:
         kiln.clear(0, 0, 0, 255)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
-        kiln.set_color(127.5, 127.5, 127.5, 255)  # a tint of 0.5: half of itself
+        kiln.blend(kiln.Blend.ADD)
+        kiln.tint(127.5, 127.5, 127.5, 255)  # a tint of 0.5: half of itself
         src.draw(0, 0)
-        kiln.set_color(31.875, 31.875, 31.875, 255)  # 0.125: an eighth of each neighbour
+        kiln.tint(31.875, 31.875, 31.875, 255)  # 0.125: an eighth of each neighbour
         for dx, dy in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
             src.draw(dx, dy)
 
@@ -221,14 +222,14 @@ class Heat(kiln.App):
     def setup(self):
         fmt = kiln.TextureFormat.RGBA32F
         self.src, self.dst = kiln.Fbo(size, size, fmt), kiln.Fbo(size, size, fmt)
-        self.src.get_texture().load_data(heat)  # numpy -> Fbo
+        self.src.texture.upload(heat)  # numpy -> Fbo
 
     def draw(self):
         for _ in range(4):
             diffuse(self.src, self.dst)
             self.src, self.dst = self.dst, self.src
         kiln.background(0)
-        kiln.set_color(255, 120, 30)  # tint the heat: red first, then orange, then yellow
+        kiln.tint(255, 120, 30)  # tint the heat: red first, then orange, then yellow
         self.src.draw(0, 0, 300, 300)
 
 show_video(Heat(), frames=60, size=(300, 300))
@@ -242,13 +243,13 @@ class Check(kiln.App):
     def setup(self):
         fmt = kiln.TextureFormat.RGBA32F
         self.src, self.dst = kiln.Fbo(size, size, fmt), kiln.Fbo(size, size, fmt)
-        self.src.get_texture().load_data(heat)
+        self.src.texture.upload(heat)
 
     def draw(self):
         for _ in range(3):
             diffuse(self.src, self.dst)
             self.src, self.dst = self.dst, self.src
-        self.result = self.src.read_to_pixels()  # Fbo -> numpy
+        self.result = self.src.read()  # Fbo -> numpy
 
 def numpy_diffuse(a):
     out = a / 2
@@ -269,8 +270,8 @@ render_frames(check, frames=1, size=(64, 64))
 print("largest difference from numpy:", np.abs(check.result[..., 0] - expected).max())
 ```
 
-This is the idea behind GPU simulations on hardware without compute shaders, which is how
-oF does it on macOS too: particle positions and velocities live in float Fbos, and each
+This is the idea behind GPU simulations on hardware without compute shaders, the classic
+OpenGL technique: particle positions and velocities live in float Fbos, and each
 step is a full-screen draw from one Fbo into the other. With your own shaders the step can
 be any formula, for a quarter of a million particles at once: see
 [GPGPU particles](gpgpu.qmd).
@@ -279,36 +280,36 @@ be any formula, for a quarter of a million particles at once: see
 
 Mix the two ideas. A slowly turning Ming jar feeds a trail Fbo, and the Fbo is
 shown four times, mirrored (a negative width or height flips a draw), into a kaleidoscope.
-Try other turns and scales in the feedback, a float Fbo with `BlendMode.ADD`, or six tiles.
+Try other turns and scales in the feedback, a float Fbo with `Blend.ADD`, or six tiles.
 
 ```{python}
 class Kaleidoscope(kiln.App):
     def setup(self):
         self.jar = kiln.Image(jar_path)
-        self.jar.set_anchor_percent(0.5, 0.5)
+        self.jar.anchor = (0.5, 0.5)
         self.read = kiln.Fbo(200, 150)
         self.write = kiln.Fbo(200, 150)
 
     def draw(self):
-        t = kiln.get_frame_num() / 30
+        t = kiln.clock.frame / 30
         with self.write:
             kiln.clear(6, 4, 14)
             # The trail: last frame, faded, turned and grown around the bottom-right
             # corner, which becomes the kaleidoscope's centre.
-            kiln.set_color(236, 232, 244)
+            kiln.tint(236, 232, 244)
             kiln.translate(200, 150)
-            kiln.rotate_deg(1.2)
+            kiln.rotate(math.radians(1.2))
             kiln.scale(1.012, 1.012)
             self.read.draw(-200, -150)
-            kiln.load_identity_matrix()
+            kiln.reset_matrix()
             # The jar, tinted with a slowly changing hue.
             kiln.translate(150 + 35 * np.cos(t * 0.9), 108 + 28 * np.sin(1.4 * t))
-            kiln.rotate_deg(t * 50)
-            kiln.set_color(kiln.Color.from_hsb(t * 25 % 255, 170, 255))
+            kiln.rotate(math.radians(t * 50))
+            kiln.tint(kiln.Color.from_hsb(t * 25 % 255, 170, 255))
             self.jar.draw(0, 0, 42, 60)
         self.read, self.write = self.write, self.read
 
-        kiln.set_color(255)
+        kiln.tint(255)
         w, h = 200, 150
         self.read.draw(0, 0, w, h)
         self.read.draw(2 * w, 0, -w, h)            # mirrored left-right

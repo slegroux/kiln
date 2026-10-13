@@ -23,20 +23,20 @@ natural. This page goes from one to the other.
 ## Random scatter
 
 `kiln.random(max)` gives a number from 0 up to `max`, and `kiln.random(min, max)`
-gives one between the two. `seed_random` makes the sequence repeatable, so a
+gives one between the two. `random_seed` makes the sequence repeatable, so a
 sketch you like keeps looking the same.
 
 ```{python}
 import kiln
 
-kiln.seed_random(3)
+kiln.random_seed(3)
 dots = [(kiln.random(400), kiln.random(300), kiln.random(3, 14)) for _ in range(160)]
 
 def draw():
     kiln.background(18, 20, 32)
     for x, y, r in dots:
-        kiln.set_color(255, 190 + kiln.random(60), 90, 170)
-        kiln.draw_circle(x, y, r)
+        kiln.fill(255, 190 + kiln.random(60), 90, 170)
+        kiln.circle(x, y, r)
 
 show(draw)
 ```
@@ -65,8 +65,8 @@ tint = kiln.noise(xs * 0.012 + 40, ys * 0.012 + 40)
 def draw():
     kiln.background(14, 16, 28)
     for x, y, s, t in zip(xs.ravel(), ys.ravel(), size.ravel(), tint.ravel()):
-        kiln.set_color(kiln.lerp(60, 255, t), kiln.lerp(90, 120, t), kiln.lerp(255, 70, t))
-        kiln.draw_circle(x, y, kiln.map(s, 0, 1, 1, 10))
+        kiln.fill(kiln.lerp(60, 255, t), kiln.lerp(90, 120, t), kiln.lerp(255, 70, t))
+        kiln.circle(x, y, kiln.map(s, 0, 1, 1, 10))
 
 show(draw)
 ```
@@ -95,8 +95,8 @@ class Flow(kiln.App):
         kiln.background(14, 16, 28)
         n = kiln.noise(self.xs * 0.01, self.ys * 0.01, self.t)
         for x, y, v in zip(self.xs.ravel(), self.ys.ravel(), n.ravel()):
-            kiln.set_color(kiln.lerp(70, 255, v), 150, kiln.lerp(255, 90, v), 230)
-            kiln.draw_circle(x, y, kiln.map(v, 0, 1, 0, 11))
+            kiln.fill(kiln.lerp(70, 255, v), 150, kiln.lerp(255, 90, v), 230)
+            kiln.circle(x, y, kiln.map(v, 0, 1, 0, 11))
 
 show_video(Flow(), frames=90, fps=30)
 ```
@@ -113,7 +113,7 @@ import kiln
 
 class Drift(kiln.App):
     def setup(self):
-        kiln.seed_random(11)
+        kiln.random_seed(11)
         self.p = np.array([[kiln.random(400), kiln.random(300)] for _ in range(70)])
         self.t = 0.0
 
@@ -126,8 +126,8 @@ class Drift(kiln.App):
     def draw(self):
         kiln.background(14, 16, 28)
         for i, (x, y) in enumerate(self.p):
-            kiln.set_color(255, kiln.lerp(120, 220, i / 70), 110, 200)
-            kiln.draw_circle(x, y, 4)
+            kiln.fill(255, kiln.lerp(120, 220, i / 70), 110, 200)
+            kiln.circle(x, y, 4)
 
 show_video(Drift(), frames=120, fps=30)
 ```

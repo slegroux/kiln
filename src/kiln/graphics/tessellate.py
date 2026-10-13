@@ -5,7 +5,7 @@ stroke widths and the anti-aliasing fringe stay constant whatever the scale.
 The output is a block of triangle vertices, an (m, 8) float32 array of
 ``[x, y, coverage, stroke_px, r, g, b, a]`` that the mesh batch draws as is.
 ``stroke_px`` is the stroke width in pixels (-1 for fills); with
-BlendMode.DISABLED, mesh.frag thresholds coverage with it as sdf.frag does.
+Blend.REPLACE, mesh.frag thresholds coverage with it as sdf.frag does.
 
 Anti-aliasing is nanovg-style fringe AA: every edge of a fill or stroke gets
 an extra one-pixel quad strip whose per-vertex coverage ramps from 1 to 0, so
@@ -24,17 +24,17 @@ can't be inset:
   vertex, a blob with spikes) fills its exact outline with a half fringe
   (0.5 to 0) outside it.
 
-A group whose area is under a quarter of a pixel draws nothing, as oF's
-tessellator draws nothing for a zero-area shape.
+A group whose area is under a quarter of a pixel draws nothing, as
+for a zero-area shape.
 
 Strokes are quad strips built in window points. Joins are mitred up to
 MITER_LIMIT and bevelled beyond it. On the inner side of a join the exact
 miter point is used while it lies within both segments; otherwise both
 segments end square there and overlap, which never leaves a gap. The overlap
 shows on a translucent stroke, and on any stroke under ADD, SCREEN, SUBTRACT
-or MULTIPLY, as oF's overlapping GL lines do.
+or MULTIPLY, as overlapping GL lines do.
 
-Fills follow the five winding rules of ``PolyWindingMode`` exactly, including
+Fills follow the five winding rules of ``Winding`` exactly, including
 self-intersecting and self-touching paths:
 
 - A single contour of at most 12 points whose edges never touch takes a
@@ -51,7 +51,7 @@ self-intersecting and self-touching paths:
   crosses itself everywhere takes 60-100 ms to fill.
 
 The boundary loops are then triangulated with earcut, outer loops with their
-holes. Winding numbers are counted like oF's tessellator (libtess2 with an
+holes. Winding numbers are counted as libtess2 counts them (with an
 automatic normal): the orientation that gives the shape a positive total
 signed area counts as positive, so a single contour has winding +1 whichever
 way it is drawn.
@@ -65,7 +65,6 @@ import numpy as np
 
 # Joins whose miter is longer than MITER_LIMIT half-widths become bevels (the
 # SVG default ratio). The same limit caps the fill inset at sharp spikes.
-# oF's outlines are GL lines with no joins at all, so oF has no equivalent.
 MITER_LIMIT = 4.0
 _COS_LIMIT = 1.0 / MITER_LIMIT
 _S2_LIMIT = 4.0 * _COS_LIMIT * _COS_LIMIT
@@ -79,14 +78,14 @@ SMALL = 12
 # Contact tolerance relative to the shape's size.
 _REL_TOL = 1e-9
 
-# Winding rules by PolyWindingMode value: ODD, NONZERO, POSITIVE, NEGATIVE, ABS_GEQ_TWO.
-_RULES = (
-    lambda w: (w & 1) != 0,
-    lambda w: w != 0,
-    lambda w: w > 0,
-    lambda w: w < 0,
-    lambda w: np.abs(w) >= 2,
-)
+# Winding rules by Winding value (a Winding is its string).
+_RULES = {
+    "odd": lambda w: (w & 1) != 0,
+    "nonzero": lambda w: w != 0,
+    "positive": lambda w: w > 0,
+    "negative": lambda w: w < 0,
+    "abs_geq_two": lambda w: np.abs(w) >= 2,
+}
 
 # The stroke_px value of fill vertices.
 _FILL_PX = -1.0
@@ -171,7 +170,7 @@ def _is_convex(d: np.ndarray) -> bool:
     if not ((cross >= 0.0).all() or (cross <= 0.0).all()):
         return False
     turning = np.arctan2(np.abs(cross), np.einsum("ij,ij->i", d, e)).sum()
-    return abs(turning - math.tau) < 1e-6
+    return bool(abs(turning - math.tau) < 1e-6)
 
 
 def _is_simple_small(pts: list[list[float]]) -> bool:
@@ -692,7 +691,7 @@ def _fill_groups(bounds: list[np.ndarray], fringe: float, color) -> np.ndarray |
         rings = [outer, *holes]
         area = sum(_area(r) for r in rings)  # holes count negative
         if area < fringe * fringe:
-            continue  # (nearly) zero area draws nothing, as with oF's tessellator
+            continue  # (nearly) zero area draws nothing
         perimeter = sum(_perimeter(r) for r in rings)
         ends = np.cumsum([len(r) for r in rings], dtype=np.uint32)
         exact = np.concatenate(rings) if holes else outer
@@ -755,12 +754,12 @@ def _fill_groups(bounds: list[np.ndarray], fringe: float, color) -> np.ndarray |
     return out
 
 
-def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndarray | None:
+def fill(contours: list[np.ndarray], mode: str, fringe: float, color) -> np.ndarray | None:
     """Triangulates the area enclosed by ``contours`` under a winding rule.
 
     Args:
         contours: (n, 2) float64 arrays of window points, implicitly closed.
-        mode: A PolyWindingMode value.
+        mode: A Winding value.
         fringe: Half a pixel, in points: the inset of the fill and half the
             width of its anti-aliasing fringe.
         color: Straight-alpha RGBA floats.
@@ -781,10 +780,10 @@ def fill(contours: list[np.ndarray], mode: int, fringe: float, color) -> np.ndar
     return _fill_groups(bounds, fringe, color) if bounds else None
 
 
-def outline(paths: list[tuple[np.ndarray, bool]], mode: int) -> list[tuple[np.ndarray, bool]]:
-    """The paths that a ``no_fill()`` shape outlines under a winding rule other than ODD.
+def outline(paths: list[tuple[np.ndarray, bool]], mode: str) -> list[tuple[np.ndarray, bool]]:
+    """The paths that a shape's stroke outlines under a winding rule other than ODD.
 
-    As oF's ofPath::getOutline does, the outline follows the boundary of the
+    The outline follows the boundary of the
     area ``fill`` would fill, so ``NONZERO`` outlines the union of overlapping
     contours and ``ABS_GEQ_TWO`` their intersection. (Under ODD every edge
     bounds the fill, so the contours are outlined as drawn and this is not
@@ -794,7 +793,7 @@ def outline(paths: list[tuple[np.ndarray, bool]], mode: int) -> list[tuple[np.nd
 
     Args:
         paths: ``(points, closed)`` pairs, points as (n, 2) float64 window points.
-        mode: A PolyWindingMode value.
+        mode: A Winding value.
 
     Returns:
         The ``(points, closed)`` pairs to stroke.
@@ -824,7 +823,7 @@ def outline(paths: list[tuple[np.ndarray, bool]], mode: int) -> list[tuple[np.nd
     return out
 
 
-def fill_points(points: list[list[float]], mode: int, fringe: float, color) -> np.ndarray | None:
+def fill_points(points: list[list[float]], mode: str, fringe: float, color) -> np.ndarray | None:
     """``fill`` for a single contour given as a list of ``[x, y]`` window points.
 
     A short simple contour, the most common custom shape, is tessellated in
@@ -1044,7 +1043,7 @@ def stroke(paths: list[tuple[np.ndarray, bool]], width: float, fringe: float, co
     """Builds the outline of each path, ``width`` points wide, with mitred joins.
 
     Joins sharper than MITER_LIMIT become bevels. Open paths have butt ends at
-    their end points, like oF's GL lines.
+    their end points, like GL lines.
 
     Args:
         paths: ``(points, closed)`` pairs, points as (n, 2) float64 window points.

@@ -52,11 +52,11 @@ def smoothstep(e0: float, e1: float, x: np.ndarray) -> np.ndarray:
 
 class Remix(kiln.App):
     def setup(self):
-        kiln.set_window_title("Throwing")
-        kiln.set_frame_rate(60)
-        kiln.set_background_auto(False)
+        kiln.window.title = "Throwing"
+        kiln.clock.target_fps = 60
+        kiln.window.auto_clear = False
         kiln.background(*CLAY)
-        self.w, self.h = kiln.get_width(), kiln.get_height()
+        self.w, self.h = kiln.window.width, kiln.window.height
         self.k = min(self.w, self.h) / 800  # one size for the window and the test's half size
         self.cx, self.cy = self.w / 2, self.h / 2
         self.rim = 270 * self.k
@@ -118,7 +118,7 @@ class Remix(kiln.App):
 
     def finger(self):
         """The mouse in polar coordinates around the wheel, or None off the window."""
-        x, y = self.mouse_x, self.mouse_y
+        x, y = kiln.mouse.x, kiln.mouse.y
         if not (0 <= x < self.w and 0 <= y < self.h):
             return None
         return math.hypot(x - self.cx, y - self.cy), math.atan2(y - self.cy, x - self.cx)
@@ -130,7 +130,7 @@ class Remix(kiln.App):
         self.t += dt
         self.spin += self.omega * dt
         touch = self.finger()
-        pressing = kiln.get_mouse_pressed() and touch is not None and touch[0] < self.rim * 1.05
+        pressing = kiln.mouse.pressed and touch is not None and touch[0] < self.rim * 1.05
         if pressing:
             rf = touch[0]
             near = np.exp(-(((self.base + self.pull - rf) / (34 * self.k)) ** 2))
@@ -186,7 +186,7 @@ class Remix(kiln.App):
             behind = gap * np.sign(self.omega)
             along = np.where(behind > 0, np.exp(-behind / 0.5), np.exp(-((behind / 0.12) ** 2)))
             across = np.exp(-(((r - rf) / (18 * self.k)) ** 2))
-            depth = (11 if kiln.get_mouse_pressed() else 4) * self.k
+            depth = (11 if kiln.mouse.pressed else 4) * self.k
             r -= depth * across * along[None, :]
 
         # A taller wall sits closer to the eye, so from above it leans outward.
@@ -216,20 +216,21 @@ class Remix(kiln.App):
         k = self.k
         touch = self.finger()
         fade(self.w, self.h, 90)  # what turned last frame lingers a moment
-        kiln.enable_alpha_blending()
-        kiln.fill()
+        kiln.blend(kiln.Blend.ALPHA)
 
         # The splash pan and the wheel head.
-        kiln.set_color(14, 9, 8)
-        kiln.draw_circle(self.cx, self.cy, self.rim * 1.42)
-        kiln.set_color(52, 46, 44, 255)
-        kiln.draw_circle(self.cx, self.cy, self.rim * 1.20)
-        kiln.no_fill()
-        kiln.set_line_width(1)
+        kiln.fill(14, 9, 8)
+        kiln.circle(self.cx, self.cy, self.rim * 1.42)
+        kiln.fill(52, 46, 44, 255)
+        kiln.circle(self.cx, self.cy, self.rim * 1.20)
+        kiln.fill(None)
+        kiln.stroke(52, 46, 44, 255)
+        kiln.stroke(width=1)
         radii = self.rim * np.linspace(0.3, 1.18, 12)
-        kiln.draw_circles(np.tile((self.cx, self.cy), (12, 1)), radii, (*ASH, 14))
-        kiln.fill()
-        kiln.draw_circles(self.spatter[:, :2], self.spatter[:, 2], (*SLIP, 150))
+        kiln.circles(np.tile((self.cx, self.cy), (12, 1)), radii, (*ASH, 14))
+        kiln.fill(52, 46, 44, 255)
+        kiln.stroke(None)
+        kiln.circles(self.spatter[:, :2], self.spatter[:, 2], (*SLIP, 150))
 
         # The wheel head's rim marks glow with its speed.
         marks = 48
@@ -237,29 +238,29 @@ class Remix(kiln.App):
         u = np.column_stack([np.cos(a), np.sin(a)])
         centre = np.array([self.cx, self.cy])
         glow = heat(np.full(marks, 0.16 + 0.12 * abs(self.omega)))
-        kiln.set_line_width(1.4)
-        kiln.draw_lines(
+        kiln.stroke(width=1.4)
+        kiln.lines(
             centre + u * self.rim * 1.155, centre + u * self.rim * 1.185, with_alpha(glow, 150)
         )
 
         # The bowl: a floor disc, then the rings as one mesh, then the fine throwing lines.
         xy, light = self.rings(touch)
         rgb = self.colors(light)
-        kiln.set_color(*(CLAY_DARK + (CLAY_LIGHT - CLAY_DARK) * 0.46))
-        kiln.draw_circle(self.cx, self.cy, self.base[0] * 1.2)
-        kiln.set_color(255, 255, 255, 225)  # a little of the last turn shows through
-        self.bowl.set_vertex_data(xy.reshape(-1, 2).astype(np.float32))
-        self.bowl.set_color_data(rgb.reshape(-1, 3))
+        kiln.fill(*(CLAY_DARK + (CLAY_LIGHT - CLAY_DARK) * 0.46))
+        kiln.circle(self.cx, self.cy, self.base[0] * 1.2)
+        kiln.tint(255, 255, 255, 225)  # a little of the last turn shows through
+        self.bowl.upload_vertices(xy.reshape(-1, 2).astype(np.float32))
+        self.bowl.upload_colors(rgb.reshape(-1, 3))
         self.bowl.draw()
 
         p1 = xy.reshape(-1, 2)
         p2 = np.roll(xy, -1, axis=1).reshape(-1, 2)
         groove = rgb.reshape(-1, 3) * 0.55
-        kiln.set_line_width(0.7)
-        kiln.draw_lines(p1, p2, with_alpha(groove, 70))
+        kiln.stroke(width=0.7)
+        kiln.lines(p1, p2, with_alpha(groove, 70))
         lit = light.reshape(-1) > 0.72
-        kiln.set_line_width(0.5)
-        kiln.draw_lines(p1[lit], p2[lit], (*ASH, 60))
+        kiln.stroke(width=0.5)
+        kiln.lines(p1[lit], p2[lit], (*ASH, 60))
 
         if touch is not None:
             self.draw_touch(xy, touch)
@@ -268,8 +269,8 @@ class Remix(kiln.App):
         if len(self.drops):
             d = self.drops
             speed = np.hypot(d[:, 2], d[:, 3])
-            kiln.set_line_width(1.8)
-            kiln.draw_lines(
+            kiln.stroke(width=1.8)
+            kiln.lines(
                 d[:, :2],
                 d[:, :2] - d[:, 2:4] * 0.03,
                 with_alpha(heat(0.25 + speed / (650 * k)), 230),
@@ -284,7 +285,7 @@ class Remix(kiln.App):
 
     def draw_touch(self, xy, touch):
         """The fingertip: a bead on each nearby ring's closest point, a rib along the nearest."""
-        mouse = np.array([self.mouse_x, self.mouse_y])
+        mouse = np.array([kiln.mouse.x, kiln.mouse.y])
         d = np.linalg.norm(xy - mouse, axis=2)
         j = d.argmin(axis=1)
         closest = xy[np.arange(RINGS), j]
@@ -293,7 +294,7 @@ class Remix(kiln.App):
         if reach.any():
             alpha = 230 * (1 - dist[reach] / (70 * self.k))
             ember = np.tile(EMBER, (reach.sum(), 1))
-            kiln.draw_circles(closest[reach], 1.5 * self.k, with_alpha(ember, alpha))
+            kiln.circles(closest[reach], 1.5 * self.k, with_alpha(ember, alpha))
 
         # The nearest ring's normals, a short stretch either side of the finger: the rib.
         i = int(dist.argmin())
@@ -302,15 +303,15 @@ class Remix(kiln.App):
         tangent = xy[i, (span + 1) % POINTS] - xy[i, (span - 1) % POINTS]
         normal = np.column_stack([tangent[:, 1], -tangent[:, 0]])
         normal /= np.linalg.norm(normal, axis=1, keepdims=True) + 1e-9
-        kiln.set_line_width(0.8)
-        kiln.draw_lines(p - normal * 7 * self.k, p + normal * 7 * self.k, (*ASH, 120))
+        kiln.stroke(width=0.8)
+        kiln.lines(p - normal * 7 * self.k, p + normal * 7 * self.k, (*ASH, 120))
 
-        pressing = kiln.get_mouse_pressed()
-        kiln.no_fill()
-        kiln.set_line_width(1.2)
-        kiln.set_color(*ASH, 200 if pressing else 110)
-        kiln.draw_circle(*mouse, (9 if pressing else 13) * self.k)
-        kiln.fill()
+        pressing = kiln.mouse.pressed
+        kiln.fill(None)
+        kiln.stroke(width=1.2)
+        kiln.stroke(*ASH, 200 if pressing else 110)
+        kiln.circle(*mouse, (9 if pressing else 13) * self.k)
+        kiln.stroke(None)
 
     def key_pressed(self, key):
         if key == ord(" "):

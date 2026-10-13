@@ -27,7 +27,7 @@ vec4 kiln_shade(vec4 color, vec2 uv) {
 }
 
 // A texel as straight alpha: an Fbo's premultiplied texels are divided by
-// their alpha, as tex.frag does, except under BlendMode.DISABLED, which reads
+// their alpha, as tex.frag does, except under Blend.REPLACE, which reads
 // them as stored (so data passes see exactly what they wrote). The lookups
 // that call it (kiln_sample and the rest) are in sampling.glsl, which
 // renderer.py appends to this file; raw programs share them.

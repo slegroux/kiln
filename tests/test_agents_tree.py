@@ -1,8 +1,11 @@
 """The vectorized behaviour tree: composites, memory, halt, and agreement with py_trees."""
 
+import math
+
 import numpy as np
 import py_trees
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state, agents
@@ -307,9 +310,9 @@ def test_a_root_leaf_cannot_change_the_trees_indices():
 
 
 def test_nodes_must_be_tree_nodes():
-    with pytest.raises(TypeError, match="agents.leaf"):
+    with raises_bad_type(TypeError, match="agents.leaf"):
         Sequence(lambda pop, idx: S)
-    with pytest.raises(TypeError, match="agents.leaf"):
+    with raises_bad_type(TypeError, match="agents.leaf", param="root"):
         agents.Tree(Pop(1), lambda pop, idx: S)
 
 
@@ -381,19 +384,19 @@ def test_a_name_set_on_a_node_after_the_tree_is_built_is_not_seen():
 @pytest.mark.parametrize("bad", [3, b"x", ["a"], 1.5])
 def test_a_name_must_be_a_str(bad):
     fn = act("a", S)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         Sequence(fn, name=bad)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         Selector(fn, name=bad)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.leaf(lambda pop, idx: S, name=bad)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.leaf(name=bad)(lambda pop, idx: S)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.condition(lambda pop, idx: True, name=bad)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.condition(name=bad)(lambda pop, idx: True)
-    with pytest.raises(TypeError, match="name"):
+    with raises_bad_type(TypeError, match="name", param="name"):
         agents.is_kind("prey", name=bad)
 
 
@@ -732,22 +735,18 @@ class Scene(kiln.App):
         kiln.background(*GROUND)
         if self.tree is not None:
             self.tree.tick()
-            kiln.set_color(10, 200, 30, 128)
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.fill(10, 200, 30, 128)
+            kiln.blend(kiln.Blend.ADD)
             kiln.translate(0, 0)
-            before = (kiln.get_style(), _state.renderer.matrix, len(_state.renderer.style_stack))
+            before = (kiln.current_style(), _state.renderer.matrix)
             self.tree.draw(40, 30)
-            self.after = (
-                kiln.get_style(),
-                _state.renderer.matrix,
-                len(_state.renderer.style_stack),
-            )
+            self.after = (kiln.current_style(), _state.renderer.matrix)
             self.before = before
         if self.probe:
             # Drawn after the overlay with whatever colour and blend it left behind.
-            kiln.set_color(10, 200, 30, 128)
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
-            kiln.draw_rectangle(560, 250, 60, 60)
+            kiln.fill(10, 200, 30, 128)
+            kiln.blend(kiln.Blend.ADD)
+            kiln.rect(560, 250, 60, 60)
 
 
 def overlay_leaf(status):
@@ -858,6 +857,24 @@ def test_overlay_leaves_the_callers_style_matrix_and_blending_alone():
     np.testing.assert_array_equal(with_overlay[250:310, 560:620], plain[250:310, 560:620])
 
 
+class InkedScene(Scene):
+    """Scene with a wide red stroke and a blue tint set before the overlay."""
+
+    def draw(self):
+        kiln.stroke(255, 0, 0, width=6)
+        kiln.tint(0, 0, 255)
+        super().draw()
+        kiln.stroke(None)
+        kiln.tint(255)
+
+
+@pytest.mark.gpu
+def test_overlay_ignores_the_callers_stroke_and_tint():
+    plain = render(Scene(overlay_tree(Status.SUCCESS)))
+    inked = render(InkedScene(overlay_tree(Status.SUCCESS)))
+    assert np.array_equal(plain, inked)
+
+
 @pytest.mark.gpu
 def test_overlay_of_an_empty_population_and_a_lone_leaf_draws():
     empty = agents.Tree(agents.Population(0), overlay_leaf(Status.SUCCESS))
@@ -940,31 +957,30 @@ class Distorted(kiln.App):
 
     @staticmethod
     def state():
-        return (kiln.get_style(), _state.renderer.matrix, len(_state.renderer.style_stack))
+        return (kiln.current_style(), _state.renderer.matrix)
 
     def draw(self):
         kiln.background(*GROUND)
         self.tree.tick()
-        kiln.push_matrix()
-        kiln.translate(300, 100)
-        kiln.rotate_deg(12)
-        kiln.scale(1.25, 1.25)
-        kiln.set_color(10, 200, 30, 128)
-        kiln.enable_blend_mode(kiln.BlendMode.MULTIPLY)
-        before = self.state()
-        if self.canvas is None:
-            self.tree.draw(0, 0)
-            self.same = before == self.state()
-        else:
-            with self.canvas:
-                kiln.background(*GROUND)
-                inside = self.state()
-                self.tree.draw(40, 30)
-                self.same = inside == self.state()
-            kiln.enable_alpha_blending()
-            kiln.set_color(255)
-            self.canvas.draw(0, 0)
-        kiln.pop_matrix()
+        with kiln.transform():
+            kiln.translate(300, 100)
+            kiln.rotate(math.radians(12))
+            kiln.scale(1.25, 1.25)
+            kiln.fill(10, 200, 30, 128)
+            kiln.blend(kiln.Blend.MULTIPLY)
+            before = self.state()
+            if self.canvas is None:
+                self.tree.draw(0, 0)
+                self.same = before == self.state()
+            else:
+                with self.canvas:
+                    kiln.background(*GROUND)
+                    inside = self.state()
+                    self.tree.draw(40, 30)
+                    self.same = inside == self.state()
+                kiln.blend(kiln.Blend.ALPHA)
+                kiln.tint(255)
+                self.canvas.draw(0, 0)
 
 
 @pytest.mark.gpu

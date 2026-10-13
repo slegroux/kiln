@@ -5,6 +5,8 @@ title: "GPGPU particles"
 ```{python}
 #| echo: false
 import sys
+import math
+
 sys.path.insert(0, "..")
 from _render import compact_video, show, show_video
 compact_video("gpgpu", fps=30)
@@ -38,8 +40,8 @@ The third idea needs a *raw shader*, a whole GPU program of your own, so let's s
 
 The [Shaders](shaders.qmd) tutorial colours things with a *material*, one `shade()`
 function that Kiln builds into its own shaders. A **raw shader** is the other kind: a
-complete vertex shader and fragment shader, each with its own `main()`, exactly as in oF's
-`ofShader::load`. Kiln draws Vbos and Meshes with it. The vertex shader places each vertex,
+complete vertex shader and fragment shader, each with its own `main()`, as in plain
+OpenGL. Kiln draws Vbos and Meshes with it. The vertex shader places each vertex,
 the fragment shader colours each pixel.
 
 ```{python}
@@ -78,7 +80,7 @@ class RawTriangle(kiln.App):
     def draw(self):
         kiln.background(18, 16, 28)
         kiln.translate(200, 155)
-        kiln.rotate_deg(8)
+        kiln.rotate(math.radians(8))
         with self.shader:
             self.triangle.draw()
 
@@ -95,8 +97,8 @@ uniforms if you declare them. You declare only the ones you use:
 | `in vec2 texcoord;` | Its texture coordinates, 0-1; (0, 0) if it has none. |
 | `in vec3 normal;` | (0, 0, 1) for now. |
 | `uniform mat4 modelViewProjectionMatrix;` | Puts `position` on screen with the current `translate`/`rotate`/`scale`. Also `modelViewMatrix` and `projectionMatrix`, separately. |
-| `uniform mat4 textureMatrix;` | The identity, for ported oF code. |
-| `uniform vec4 globalColor;` | The current `set_color` colour, 0-1. |
+| `uniform mat4 textureMatrix;` | The identity, for ported GL code. |
+| `uniform vec4 globalColor;` | The current fill colour, 0-1. |
 | `uniform vec2 resolution;` | The size of what you draw into, in pixels (as `gl_FragCoord` counts). |
 | `uniform float pixelRatio;` | Pixels per point: 2 on a Retina display, 1 inside an Fbo. |
 | `uniform float time;` and `uniform vec2 mouse;` | Seconds since the start, and the mouse in points. |
@@ -125,7 +127,7 @@ particle. A 256 × 256 texture holds 65,536 particles.
 
 Colours are bytes, 0 to 255, which is no good for positions. An Fbo with
 `TextureFormat.RGBA32F` stores 32-bit floats, the same numbers numpy uses, any size, any
-sign. And `get_texture().load_data` fills it from a numpy array:
+sign. And `texture.upload` fills it from a numpy array:
 
 ```python
 SIDE = 256
@@ -133,7 +135,7 @@ state = np.zeros((SIDE, SIDE, 4), np.float32)    # one row of the array = one ro
 state[..., 0:2] = positions                      # x, y
 state[..., 2:4] = velocities                     # vx, vy
 fbo = kiln.Fbo(SIDE, SIDE, kiln.TextureFormat.RGBA32F)
-fbo.get_texture().load_data(state)
+fbo.texture.upload(state)
 ```
 
 Particle `i` is the pixel at column `i % SIDE`, row `i // SIDE`, counting from the
@@ -149,7 +151,7 @@ parallel. Each run reads its own particle with `texelFetch` (the texel at
 
 Two settings make it a computation rather than a drawing:
 
-- **`BlendMode.DISABLED`**: the result is written as is, instead of being blended with
+- **`Blend.REPLACE`**: the result is written as is, instead of being blended with
   what was there. (Kiln also reads the input as stored, so nothing gets divided by an alpha
   that is really a velocity.)
 - **A float Fbo**: nothing is rounded or clamped to 0-1.
@@ -174,15 +176,15 @@ class OneStep(kiln.App):
         self.before = rng.uniform(-10, 10, (4, 4, 4)).astype(np.float32)
         f32 = kiln.TextureFormat.RGBA32F
         self.a, self.b = kiln.Fbo(4, 4, f32), kiln.Fbo(4, 4, f32)
-        self.a.get_texture().load_data(self.before)
+        self.a.texture.upload(self.before)
         self.step = kiln.Shader(STEP)
 
     def draw(self):
         self.step["state"] = self.a        # read from a...
         with self.b, self.step:            # ...write into b
-            kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, 4, 4)
-        self.after = self.b.read_to_pixels()
+            kiln.blend(kiln.Blend.REPLACE)
+            kiln.rect(0, 0, 4, 4)
+        self.after = self.b.read()
 
 check = OneStep()
 render_frames(check, size=(64, 64))
@@ -298,7 +300,7 @@ class Fountain(kiln.App):
         state = np.concatenate([p, v], axis=1).astype(np.float32).reshape(SIDE, SIDE, 4)
         f32 = kiln.TextureFormat.RGBA32F
         self.state = [kiln.Fbo(SIDE, SIDE, f32), kiln.Fbo(SIDE, SIDE, f32)]
-        self.state[0].get_texture().load_data(state)
+        self.state[0].texture.upload(state)
         self.step = kiln.Shader(FOUNTAIN)
         self.points = kiln.Vbo(vertices=np.zeros((N, 2)), mode=kiln.PrimitiveMode.POINTS)
         self.sparks = kiln.Shader(vertex=SPARK_VERTEX, fragment=SPARK_FRAGMENT)
@@ -306,15 +308,15 @@ class Fountain(kiln.App):
     def update(self):
         src, dst = self.state
         self.step["state"] = src
-        self.step["frame"] = kiln.get_frame_num()
+        self.step["frame"] = kiln.clock.frame
         with dst, self.step:
-            kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, SIDE, SIDE)
+            kiln.blend(kiln.Blend.REPLACE)
+            kiln.rect(0, 0, SIDE, SIDE)
         self.state.reverse()                          # ping-pong
 
     def draw(self):
         kiln.background(10, 8, 14)
-        kiln.enable_blend_mode(kiln.BlendMode.ADD)
+        kiln.blend(kiln.Blend.ADD)
         self.sparks["state"] = self.state[0]
         with self.sparks:
             self.points.draw()
@@ -430,7 +432,7 @@ class CurlFlow(kiln.App):
         state[..., 1] = rng.uniform(0, H, (SIDE_Y, SIDE_X))
         f32 = kiln.TextureFormat.RGBA32F
         self.state = [kiln.Fbo(SIDE_X, SIDE_Y, f32), kiln.Fbo(SIDE_X, SIDE_Y, f32)]
-        self.state[0].get_texture().load_data(state)
+        self.state[0].texture.upload(state)
         self.flow = kiln.Shader(FLOW)
         self.flow["canvas"] = (W, H)
         self.points = kiln.Vbo(vertices=np.zeros((N, 2)), mode=kiln.PrimitiveMode.POINTS)
@@ -447,14 +449,15 @@ class CurlFlow(kiln.App):
         self.flow["state"] = src
         self.flow["frame"] = self.frame
         with dst, self.flow:
-            kiln.enable_blend_mode(kiln.BlendMode.DISABLED)
-            kiln.draw_rectangle(0, 0, SIDE_X, SIDE_Y)
+            kiln.blend(kiln.Blend.REPLACE)
+            kiln.rect(0, 0, SIDE_X, SIDE_Y)
         self.state.reverse()
         self.frame += 1
         with self.canvas:
-            kiln.set_color(0, 0, 0, 40)                 # fade the trails a little
-            kiln.draw_rectangle(0, 0, W, H)
-            kiln.enable_blend_mode(kiln.BlendMode.ADD)
+            kiln.fill(0, 0, 0, 40)                 # fade the trails a little
+            kiln.tint(0, 0, 0, 40)
+            kiln.rect(0, 0, W, H)
+            kiln.blend(kiln.Blend.ADD)
             self.glow["state"] = self.state[0]
             with self.glow:
                 self.points.draw()
@@ -478,7 +481,7 @@ Things to try:
 - Change `2.2` (the size of the swirls) and `0.003` (how fast the flow drifts).
 - Push `0.1` toward 1 for particles that turn sharply, or toward 0 for heavy, lazy ones.
 - Make the fade alpha `40` smaller for long silk trails, or larger for sparks.
-- Add the mouse: a `uniform vec2 target;` in `FLOW`, set from `kiln.get_mouse_x()` and
-  `get_mouse_y()`, and pull `v` toward it.
+- Add the mouse: a `uniform vec2 target;` in `FLOW`, set from `kiln.mouse.x` and
+  `kiln.mouse.y`, and pull `v` toward it.
 - Store more per particle: a second state Fbo pair for colour or age, read with a second
   `sampler2D` in the same step.

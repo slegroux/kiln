@@ -1,13 +1,13 @@
 """Vbo: geometry kept in OpenGL vertex buffer objects (VBOs), drawn without re-uploading."""
 
 import operator
-from enum import IntEnum
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln import _state
-from kiln.graphics.mesh import Mesh, PrimitiveMode
+from kiln._modes import BufferUsageValue, Mode
+from kiln.graphics.mesh import Mesh, PrimitiveMode, PrimitiveModeValue
 from kiln.graphics.renderer import (
     _VBO_FORMAT,
     _VBO_STRIDE,
@@ -17,21 +17,24 @@ from kiln.graphics.renderer import (
 )
 
 
-class BufferUsage(IntEnum):
+class BufferUsage(Mode):
     """How often a Vbo's data changes, a hint to the driver. Equivalent to GL_*_DRAW.
 
-    Values match the OpenGL constants ofVbo takes (``GL_STATIC_DRAW`` and
-    friends). On Apple's drivers the hint changes nothing you can measure; it
-    is kept so oF code ports unchanged.
+    The members stand for the OpenGL usage hints (``GL_STATIC_DRAW``
+    and friends); ``"dynamic"`` works as well as ``BufferUsage.DYNAMIC``. On
+    Apple's drivers the hint changes nothing you can measure; it is kept so
+    ported GL code keeps its hints.
 
     - ``STATIC``: set once, drawn many times (the default).
     - ``DYNAMIC``: changed now and then, drawn many times.
     - ``STREAM``: changed every frame.
     """
 
-    STATIC = 0x88E4
-    DYNAMIC = 0x88E8
-    STREAM = 0x88E0
+    __module__ = "kiln"  # documented and pickled as kiln.BufferUsage
+
+    STATIC = "static"
+    DYNAMIC = "dynamic"
+    STREAM = "stream"
 
 
 _ACCESS = {
@@ -40,11 +43,11 @@ _ACCESS = {
     BufferUsage.STREAM: "stream_draw",
 }
 _UPDATE_METHODS = {
-    "vertices": "update_vertex_data",
-    "colors": "update_color_data",
-    "tex_coords": "update_tex_coord_data",
-    "normals": "update_normal_data",
-    "indices": "update_index_data",
+    "vertices": "write_vertices",
+    "colors": "write_colors",
+    "tex_coords": "write_tex_coords",
+    "normals": "write_normals",
+    "indices": "write_indices",
 }
 _ATTRIBUTES = tuple(_VBO_STRIDE)  # vertices, colors, tex_coords, normals, indices
 _MAX_INDEX = 2**32 - 1
@@ -122,7 +125,7 @@ _EMPTY = {
 
 
 class Vbo:
-    """Vertices, colours, texture coordinates and indices kept in GPU buffers. Equivalent to ofVbo.
+    """Vertices, colours, texture coordinates and indices kept in GPU buffers.
 
     A Mesh is uploaded again every time it is drawn. A Vbo is uploaded once,
     when you give it data, and drawing it afterwards costs one draw call and
@@ -133,16 +136,16 @@ class Vbo:
 
         vbo = kiln.Vbo(mesh)          # or Vbo(vertices=xy, colors=rgb, indices=tri)
         ...
-        kiln.rotate_deg(angle)
+        kiln.rotate(angle)            # radians
         vbo.draw()
 
     A Vbo draws exactly as the Mesh it came from would: positions in the
     current transform's local coordinates (z is stored and ignored in 2D),
     vertex colours times the current colour, a texture bound with
-    ``Texture.bind`` (or ``with texture:``) sampled with the texture
+    ``with texture:`` sampled with the texture
     coordinates, any blend mode, inside an Fbo, and under a Shader material.
     The differences: lines are one pixel wide hairlines and points are
-    squares ``set_line_width`` pixels across (a Mesh strokes real lines and
+    squares ``stroke(width=)`` pixels across (a Mesh strokes real lines and
     round dots; the GPU draws only these), and triangles are not
     anti-aliased, as for Mesh. Vertex colours are stored as 8 bits per channel.
 
@@ -152,9 +155,9 @@ class Vbo:
     vertices=xy)`` takes the mesh's colours, texture coordinates and indices
     and the new vertices; ``mode`` overrides the mesh's mode too.
 
-    Change data with the ``set_*_data`` methods (they replace an attribute,
+    Change data with the ``upload_*`` methods (they replace an attribute,
     possibly with a different size) or, for a few vertices, the
-    ``update_*_data`` methods, which upload only the range you give. Earlier
+    ``write_*`` methods, which upload only the range you give. Earlier
     draws of the frame always keep the data they were drawn with. Replacing
     a whole attribute costs only its upload, even after the Vbo was drawn in
     the same frame (in ``update`` or ``draw``): it goes into a fresh copy of
@@ -172,7 +175,7 @@ class Vbo:
 
     For raw shaders (``Shader.load``) a Vbo also holds normals and *named
     attributes*, per-vertex values of your own (``attributes={"age": ages}``
-    or ``set_attribute("age", ages)``), which reach the vertex inputs of the
+    or ``upload_attribute("age", ages)``), which reach the vertex inputs of the
     same name: ``in vec3 normal;``, ``in float age;``. Kiln's own drawing
     ignores them, and z.
 
@@ -187,13 +190,13 @@ class Vbo:
             swarm.draw()                   # len(xy) fish; or draw(instances=n)
 
     Rewriting per-instance data every frame is cheap, even after a draw in
-    the same frame: a whole rewrite (``set_attribute``, or an
-    ``update_attribute_data`` of all of it) goes into another copy of the
+    the same frame: a whole rewrite (``upload_attribute``, or a
+    ``write_attribute`` of all of it) goes into another copy of the
     buffer while the earlier draw keeps reading its own, so nothing waits
     for the GPU (within the two limits above).
 
     Args:
-        mesh: Optional Mesh to copy (see ``set_mesh``); its mode becomes the
+        mesh: Optional Mesh to copy (see ``upload_mesh``); its mode becomes the
             Vbo's.
         vertices: Optional (n, 2) or (n, 3) array of positions.
         colors: Optional (n, 3) or (n, 4) array, 0-255.
@@ -203,9 +206,9 @@ class Vbo:
         usage: A ``BufferUsage`` hint.
         normals: Optional (n, 3) array of normals.
         attributes: Optional named per-vertex attributes, ``{name: array}``
-            (see ``set_attribute``).
+            (see ``upload_attribute``).
         instance_attributes: Optional named per-instance attributes, ``{name:
-            array}``, one row per instance (``set_attribute(..., divisor=1)``).
+            array}``, one row per instance (``upload_attribute(..., divisor=1)``).
 
     Attributes:
         mode: The default PrimitiveMode of ``draw``.
@@ -222,8 +225,8 @@ class Vbo:
         colors: ArrayLike | None = None,
         tex_coords: ArrayLike | None = None,
         indices: ArrayLike | None = None,
-        mode: PrimitiveMode | None = None,
-        usage: BufferUsage = BufferUsage.STATIC,
+        mode: PrimitiveMode | PrimitiveModeValue | None = None,
+        usage: BufferUsage | BufferUsageValue = BufferUsage.STATIC,
         normals: ArrayLike | None = None,
         attributes: dict | None = None,
         instance_attributes: dict | None = None,
@@ -270,31 +273,29 @@ class Vbo:
         return self._mode
 
     @mode.setter
-    def mode(self, mode: PrimitiveMode) -> None:
+    def mode(self, mode: PrimitiveMode | PrimitiveModeValue) -> None:
         self._mode = PrimitiveMode(mode)
 
     # --- Setting data -----------------------------------------------------------------
 
     def _mesh_arrays(self, mesh: Mesh) -> dict:
         """A Mesh's arrays by buffer name, its named attributes' formats into ``_formats``."""
-        arrays = {"vertices": _vertices(mesh.get_vertices())}
-        arrays["colors"] = _colors(mesh.get_colors()) if mesh.has_colors() else _EMPTY["colors"]
+        arrays = {"vertices": _vertices(mesh.vertices)}
+        arrays["colors"] = _colors(mesh.colors) if mesh.has_colors() else _EMPTY["colors"]
         arrays["tex_coords"] = (
-            _tex_coords(mesh.get_tex_coords()) if mesh.has_tex_coords() else _EMPTY["tex_coords"]
+            _tex_coords(mesh.tex_coords) if mesh.has_tex_coords() else _EMPTY["tex_coords"]
         )
-        arrays["normals"] = mesh.get_normals() if mesh.has_normals() else _EMPTY["normals"]
-        arrays["indices"] = (
-            _indices(mesh.get_indices()) if mesh.has_indices() else _EMPTY["indices"]
-        )
+        arrays["normals"] = mesh.normals if mesh.has_normals() else _EMPTY["normals"]
+        arrays["indices"] = _indices(mesh.indices) if mesh.has_indices() else _EMPTY["indices"]
         self._formats = {}
-        for name in mesh.get_attribute_names():
-            key, array, layout = _named(name, mesh.get_attribute(name))
+        for name in mesh.attributes:
+            key, array, layout = _named(name, mesh.attributes[name])
             arrays[key] = array
             self._formats[key] = layout
         return arrays
 
-    def set_mesh(self, mesh: Mesh, usage: BufferUsage | None = None) -> None:
-        """Replaces everything with a Mesh's data and mode. Equivalent to ofVbo::setMesh.
+    def upload_mesh(self, mesh: Mesh, usage: BufferUsage | BufferUsageValue | None = None) -> None:
+        """Replaces everything with a Mesh's data and mode.
 
         Args:
             mesh: The Mesh to copy: its vertices, colours (if it has any),
@@ -315,8 +316,10 @@ class Vbo:
             self._formats = formats  # _mesh_arrays replaced them
             raise
 
-    def set_vertex_data(self, vertices: ArrayLike, usage: BufferUsage | None = None) -> None:
-        """Replaces the vertex positions. Equivalent to ofVbo::setVertexData.
+    def upload_vertices(
+        self, vertices: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
+    ) -> None:
+        """Replaces the vertex positions.
 
         Args:
             vertices: An (n, 2) or (n, 3) array; z is stored, ignored in 2D.
@@ -328,8 +331,10 @@ class Vbo:
         """
         self._set("vertices", vertices, usage)
 
-    def set_color_data(self, colors: ArrayLike, usage: BufferUsage | None = None) -> None:
-        """Replaces the vertex colours. Equivalent to ofVbo::setColorData.
+    def upload_colors(
+        self, colors: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
+    ) -> None:
+        """Replaces the vertex colours.
 
         Args:
             colors: An (n, 3) or (n, 4) array, 0-255 (alpha 255 when omitted), n
@@ -342,8 +347,10 @@ class Vbo:
         """
         self._set("colors", colors, usage)
 
-    def set_tex_coord_data(self, tex_coords: ArrayLike, usage: BufferUsage | None = None) -> None:
-        """Replaces the texture coordinates. Equivalent to ofVbo::setTexCoordData.
+    def upload_tex_coords(
+        self, tex_coords: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
+    ) -> None:
+        """Replaces the texture coordinates.
 
         Args:
             tex_coords: An (n, 2) array of normalised uv (0, 0 top-left), n the vertex count.
@@ -355,8 +362,10 @@ class Vbo:
         """
         self._set("tex_coords", tex_coords, usage)
 
-    def set_normal_data(self, normals: ArrayLike, usage: BufferUsage | None = None) -> None:
-        """Replaces the normals. Equivalent to ofVbo::setNormalData.
+    def upload_normals(
+        self, normals: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
+    ) -> None:
+        """Replaces the normals.
 
         A raw shader reads them as ``in vec3 normal;``; Kiln's 2D drawing ignores them.
 
@@ -370,23 +379,21 @@ class Vbo:
         """
         self._set("normals", normals, usage)
 
-    def set_attribute(
+    def upload_attribute(
         self,
         name: str,
         data: ArrayLike,
         divisor: int = 0,
-        usage: BufferUsage | None = None,
+        usage: BufferUsage | BufferUsageValue | None = None,
     ) -> None:
         """Gives each vertex, or each instance, a named value for raw shaders.
 
-        Equivalent to ofVbo::setAttributeData and ofVbo::setAttributeDivisor.
         A raw shader (``Shader.load``) that declares ``in float age;`` reads
-        the Vbo's ``"age"``. oF binds attributes by location; Kiln binds them
+        the Vbo's ``"age"``. Kiln binds attributes
         by name, and gives each named input a location from 4 up. Setting a
         name again replaces it (with another size or type if you like); a
         rewrite of the same size is cheap even after a draw in the same frame
-        (see the class docstring). ``set_attribute_data`` is the same method
-        under oF's name.
+        (see the class docstring).
 
         Args:
             name: The GLSL input's name (not ``position``, ``color``,
@@ -396,7 +403,7 @@ class Vbo:
                 (signed) or ``uint``/``uvecK`` (unsigned). n is the vertex
                 count, or the instance count with ``divisor=1``.
             divisor: 0 for one value per vertex, 1 for one per instance
-                (``draw(instances=...)``); oF's other divisors aren't supported.
+                (``draw(instances=...)``); other divisors aren't supported.
             usage: A ``BufferUsage`` hint; the current one if omitted.
 
         Raises:
@@ -414,10 +421,8 @@ class Vbo:
             self._formats = formats
             raise
 
-    set_attribute_data = set_attribute
-
-    def update_attribute_data(self, name: str, data: ArrayLike, offset: int = 0) -> None:
-        """Overwrites some values of a named attribute. Equivalent to ofVbo::updateAttributeData.
+    def write_attribute(self, name: str, data: ArrayLike, offset: int = 0) -> None:
+        """Overwrites some values of a named attribute.
 
         Args:
             name: The attribute's name.
@@ -433,13 +438,15 @@ class Vbo:
         key, array, layout = _named(name, data, int(_per_instance(have)))
         if have and layout != have:
             raise ValueError(
-                f"Vbo.update_attribute_data(): {name} holds {have.split()[0]} values, not "
-                f"{layout.split()[0]}; use set_attribute to change its type"
+                f"Vbo.write_attribute(): {name} holds {have.split()[0]} values, not "
+                f"{layout.split()[0]}; use upload_attribute to change its type"
             )
-        self._update(key, array, offset, f"update_attribute_data({name!r})")
+        self._update(key, array, offset, f"write_attribute({name!r})")
 
-    def set_index_data(self, indices: ArrayLike, usage: BufferUsage | None = None) -> None:
-        """Replaces the indices. Equivalent to ofVbo::setIndexData.
+    def upload_indices(
+        self, indices: ArrayLike, usage: BufferUsage | BufferUsageValue | None = None
+    ) -> None:
+        """Replaces the indices.
 
         Args:
             indices: An integer array of vertex indices, any shape (it is flattened).
@@ -476,9 +483,9 @@ class Vbo:
         """Gives the Vbo ``arrays`` (buffer name -> converted array), replacing those buffers.
 
         ``_formats`` already has the named attributes' formats; ``replace_all``
-        drops every buffer not in ``arrays`` (``set_mesh``).
+        drops every buffer not in ``arrays`` (``upload_mesh``).
         """
-        r = self._live("set_*_data")
+        r = self._live("upload_*")
         counts = dict.fromkeys(_ATTRIBUTES, 0) if replace_all else dict(self._counts)
         counts.update({k: len(a) for k, a in arrays.items()})
         keep = () if replace_all else tuple(k for k in counts if k not in arrays)
@@ -542,7 +549,9 @@ class Vbo:
 
     def _write(self, attribute: str, array: np.ndarray, offset: int, buffer=None) -> None:
         array = np.ascontiguousarray(array)
-        buffer = self._storage.buffers[attribute] if buffer is None else buffer
+        if buffer is None:
+            assert self._storage is not None  # written only once the storage is allocated
+            buffer = self._storage.buffers[attribute]
         buffer.write(array, offset=offset * self._stride(attribute))
         self.uploads += 1
         self.uploaded_bytes += array.nbytes
@@ -556,8 +565,8 @@ class Vbo:
 
     # --- Partial updates --------------------------------------------------------------
 
-    def update_vertex_data(self, vertices: ArrayLike, offset: int = 0) -> None:
-        """Overwrites some vertex positions in place. Equivalent to ofVbo::updateVertexData.
+    def write_vertices(self, vertices: ArrayLike, offset: int = 0) -> None:
+        """Overwrites some vertex positions in place.
 
         Only the bytes of ``vertices`` are uploaded. See the class docstring for
         the cost of updating a Vbo that was drawn earlier in the same frame.
@@ -573,8 +582,8 @@ class Vbo:
         """
         self._update("vertices", vertices, offset)
 
-    def update_color_data(self, colors: ArrayLike, offset: int = 0) -> None:
-        """Overwrites some vertex colours in place. Equivalent to ofVbo::updateColorData.
+    def write_colors(self, colors: ArrayLike, offset: int = 0) -> None:
+        """Overwrites some vertex colours in place.
 
         Args:
             colors: An (m, 3) or (m, 4) array, 0-255.
@@ -586,8 +595,8 @@ class Vbo:
         """
         self._update("colors", colors, offset)
 
-    def update_tex_coord_data(self, tex_coords: ArrayLike, offset: int = 0) -> None:
-        """Overwrites some texture coordinates in place. Equivalent to ofVbo::updateTexCoordData.
+    def write_tex_coords(self, tex_coords: ArrayLike, offset: int = 0) -> None:
+        """Overwrites some texture coordinates in place.
 
         Args:
             tex_coords: An (m, 2) array.
@@ -599,8 +608,8 @@ class Vbo:
         """
         self._update("tex_coords", tex_coords, offset)
 
-    def update_normal_data(self, normals: ArrayLike, offset: int = 0) -> None:
-        """Overwrites some normals in place. Equivalent to ofVbo::updateNormalData.
+    def write_normals(self, normals: ArrayLike, offset: int = 0) -> None:
+        """Overwrites some normals in place.
 
         Args:
             normals: An (m, 3) array.
@@ -612,8 +621,8 @@ class Vbo:
         """
         self._update("normals", normals, offset)
 
-    def update_index_data(self, indices: ArrayLike, offset: int = 0) -> None:
-        """Overwrites some indices in place. Equivalent to ofVbo::updateIndexData.
+    def write_indices(self, indices: ArrayLike, offset: int = 0) -> None:
+        """Overwrites some indices in place.
 
         Args:
             indices: An integer array (flattened).
@@ -627,13 +636,14 @@ class Vbo:
         self._update("indices", indices, offset)
 
     def _update(self, attribute: str, data: ArrayLike, offset: int, call: str = "") -> None:
-        array = _CONVERT[attribute](data) if attribute in _CONVERT else data
+        # A named attribute arrives converted (write_attribute); asarray returns it as is.
+        array = _CONVERT[attribute](data) if attribute in _CONVERT else np.asarray(data)
         r = self._live(call or _UPDATE_METHODS[attribute])
         n = self._counts.get(attribute, 0)
         if n == 0:
             what = attribute.removeprefix(_NAMED)
             raise ValueError(
-                f"Vbo has no {what} to update: give it some with the set_* methods first"
+                f"Vbo has no {what} to write: give it some with the upload_* methods first"
             )
         offset = _integer(offset, "offset")
         if offset < 0 or offset + len(array) > n:
@@ -654,40 +664,43 @@ class Vbo:
 
     # --- Queries ------------------------------------------------------------------------
 
-    def get_num_vertices(self) -> int:
-        """Returns how many vertices there are. Equivalent to ofVbo::getNumVertices."""
+    @property
+    def vertex_count(self) -> int:
+        """Returns how many vertices there are."""
         return self._counts["vertices"]
 
-    def get_num_indices(self) -> int:
-        """Returns how many indices there are. Equivalent to ofVbo::getNumIndices."""
+    @property
+    def index_count(self) -> int:
+        """Returns how many indices there are."""
         return self._counts["indices"]
 
     def has_colors(self) -> bool:
-        """Returns whether the Vbo has vertex colours. Equivalent to ofVbo::getUsingColors."""
+        """Returns whether the Vbo has vertex colours."""
         return self._counts["colors"] > 0
 
     def has_tex_coords(self) -> bool:
-        """Returns whether it has texture coordinates. Equivalent to ofVbo::getUsingTexCoords."""
+        """Returns whether it has texture coordinates."""
         return self._counts["tex_coords"] > 0
 
     def has_indices(self) -> bool:
-        """Returns whether the Vbo has indices. Equivalent to ofVbo::getUsingIndices."""
+        """Returns whether the Vbo has indices."""
         return self._counts["indices"] > 0
 
     def has_normals(self) -> bool:
-        """Returns whether the Vbo has normals. Equivalent to ofVbo::getUsingNormals."""
+        """Returns whether the Vbo has normals."""
         return self._counts["normals"] > 0
 
-    def has_attribute(self, name: str) -> bool:
-        """Returns whether the Vbo has a named attribute. Equivalent to ofVbo::hasAttribute."""
-        return self._counts.get(_NAMED + name, 0) > 0
+    @property
+    def attribute_names(self) -> list[str]:
+        """The names of the Vbo's named attributes, in the order set. Kiln-specific.
 
-    def get_attribute_names(self) -> list[str]:
-        """Returns the names of the Vbo's named attributes, in the order set. Kiln-specific."""
+        ``"age" in vbo.attribute_names`` tests for one.
+        """
         return [k[1:] for k in self._formats if self._counts.get(k)]
 
-    def get_num_instances(self) -> int:
-        """Returns how many instances a draw can have. Kiln-specific, no oF equivalent.
+    @property
+    def instance_count(self) -> int:
+        """Returns how many instances a draw can have.
 
         Returns:
             The smallest per-instance attribute's count, or 0 without any.
@@ -699,16 +712,15 @@ class Vbo:
 
     def draw(
         self,
-        mode: PrimitiveMode | None = None,
+        mode: PrimitiveMode | PrimitiveModeValue | None = None,
         first: int = 0,
         count: int | None = None,
         instances: int | None = None,
     ) -> None:
-        """Draws the Vbo, or a range of it. Equivalent to ofVbo::draw.
+        """Draws the Vbo, or a range of it.
 
-        With indices the range counts indices, otherwise vertices (oF's
-        ``draw`` always reads vertices; its ``drawElements`` reads indices, as
-        ``draw_elements`` does here). The current transform, colour, blend
+        With indices the range counts indices, otherwise vertices
+        (``draw_elements`` always reads indices). The current transform, colour, blend
         mode, target, bound texture and shader apply, as for ``Mesh.draw``.
         Under a raw shader (``Shader.load``) the program draws it, reading
         the Vbo's data through its attributes (see ``Shader``), once per
@@ -718,8 +730,8 @@ class Vbo:
             mode: How to read the vertices; the Vbo's own ``mode`` if omitted.
             first: The first vertex (or index) to draw.
             count: How many; all from ``first`` on if omitted.
-            instances: How many copies a raw shader draws, in one draw call
-                (``draw_instanced``); if omitted, as many as the per-instance
+            instances: How many copies a raw shader draws, in one draw call;
+                if omitted, as many as the per-instance
                 attributes have, or one without them. 0 draws nothing.
 
         Raises:
@@ -735,12 +747,12 @@ class Vbo:
 
     def draw_elements(
         self,
-        mode: PrimitiveMode | None = None,
+        mode: PrimitiveMode | PrimitiveModeValue | None = None,
         count: int | None = None,
         offset: int = 0,
         instances: int | None = None,
     ) -> None:
-        """Draws a range of the indices. Equivalent to ofVbo::drawElements.
+        """Draws a range of the indices.
 
         Args:
             mode: How to read the vertices; the Vbo's own ``mode`` if omitted.
@@ -756,33 +768,6 @@ class Vbo:
         if not self.has_indices():
             raise ValueError("Vbo.draw_elements(): the Vbo has no indices; use draw()")
         self._draw("draw_elements", mode, True, offset, count, instances)
-
-    def draw_instanced(self, mode: PrimitiveMode | None, first: int, count: int, instances: int):
-        """Draws a range ``instances`` times, in one call. Equivalent to ofVbo::drawInstanced.
-
-        The same as ``draw(mode, first, count, instances=instances)``: needs a
-        raw shader, which tells the copies apart by ``gl_InstanceID`` or by
-        per-instance attributes.
-
-        Args:
-            mode: How to read the vertices; the Vbo's own ``mode`` if None.
-            first: The first vertex (or index, with indices) to draw.
-            count: How many.
-            instances: How many instances.
-        """
-        self._draw("draw_instanced", mode, self._counts["indices"] > 0, first, count, instances)
-
-    def draw_elements_instanced(self, mode: PrimitiveMode | None, count: int, instances: int):
-        """Draws ``count`` indices ``instances`` times. Equivalent to ofVbo::drawElementsInstanced.
-
-        Args:
-            mode: How to read the vertices; the Vbo's own ``mode`` if None.
-            count: How many indices, from the first.
-            instances: How many instances.
-        """
-        if not self.has_indices():
-            raise ValueError("Vbo.draw_elements_instanced(): the Vbo has no indices")
-        self._draw("draw_elements_instanced", mode, True, 0, count, instances)
 
     def _instances(self, call: str, instances, raw: bool) -> int:
         """The draw's instance count, checked against the per-instance attributes."""
@@ -845,7 +830,7 @@ class Vbo:
         instances = self._instances(call, instances, raw)
         if instances == 0:
             return
-        if raw and self._checked != (shader._program, self._formats):
+        if raw and shader is not None and self._checked != (shader._program, self._formats):
             self._check_raw(r, shader)
         tex = r.bound_texture
         if tex is not None and (tex._slot is None or tex._renderer is not r):
@@ -854,7 +839,7 @@ class Vbo:
             raise ValueError(f"Vbo has {counts['tex_coords']} tex_coords for {n} vertices")
         if indexed and self._index_max >= n:
             self._check_indices(r, n)
-        r.push_vbo(self, tex, int(mode), indexed, first, count, instances)
+        r.push_vbo(self, tex, mode.value, indexed, first, count, instances)
 
     def _check_raw(self, r, shader) -> None:
         """Checks a raw program's named inputs against the Vbo's attributes (once per layout).
@@ -874,7 +859,7 @@ class Vbo:
                 built_in = ", ".join(RAW_ATTRIBUTES)
                 raise ValueError(
                     f"the raw shader reads `in {gltype} {name};` but the {noun} has no {name}: "
-                    f"give it one with set_attribute({name!r}, values) (Kiln's own inputs are "
+                    f"give it one with upload_attribute({name!r}, values) (Kiln's own inputs are "
                     f"{built_in})"
                 )
             kind, components = RAW_INPUT_TYPES[gltype]
@@ -902,6 +887,7 @@ class Vbo:
     def _check_indices(self, r, n: int) -> None:
         """Raises if an index is out of range, finding the true maximum after updates."""
         if not self._index_max_exact:
+            assert self._storage is not None  # inexact only after an update, so uploaded
             data = self._storage.buffers["indices"].read(size=self._counts["indices"] * 4)
             self._index_max = int(np.frombuffer(data, np.uint32).max())
             self._index_max_exact = True
@@ -914,7 +900,7 @@ class Vbo:
     # --- Lifetime -----------------------------------------------------------------------
 
     def release(self) -> None:
-        """Frees the GPU buffers and empties the Vbo. Equivalent to ofVbo::clear.
+        """Frees the GPU buffers and empties the Vbo.
 
         Draws made earlier in the frame are kept. The buffers go back to a
         pool, with their pipelines, for the next Vbo of a similar size, so
@@ -925,6 +911,7 @@ class Vbo:
         storage = self._storage
         if storage is not None:
             r = self._renderer
+            assert r is not None  # set and cleared with the storage
             if r is _state.renderer:  # otherwise the window closed and took the buffers with it
                 r.flush_if_used(self)
                 r.vbos.release(storage)
@@ -936,11 +923,11 @@ class Vbo:
 
     def __del__(self) -> None:
         try:
-            storage = self._storage
-            if storage is not None and self._renderer is _state.renderer:
+            storage, r = self._storage, self._renderer
+            if storage is not None and r is not None and r is _state.renderer:
                 # No GL calls in a finaliser: the pool takes the buffers back at the
                 # next frame start (a collected Vbo has no pending draws).
-                self._renderer.vbos.release_later(storage)
+                r.vbos.release_later(storage)
         except Exception:  # never raise from a finaliser (at exit, say)
             pass
 

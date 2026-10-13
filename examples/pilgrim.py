@@ -23,7 +23,7 @@ import numpy as np
 from _common import run_example
 
 import kiln
-from kiln import BlendMode, Key, MouseButton
+from kiln import Blend, Key, MouseButton
 
 W, H = 1280, 760
 GROUND = H * 0.80
@@ -84,7 +84,7 @@ class Chain:
         """A tapering strip of SDF triangles; ``glow`` lights marks along it."""
         p = self.pos - cam
         n = len(p)
-        kiln.set_color(*color)
+        kiln.fill(*color)
         for i in range(n - 1):
             (x1, y1), (x2, y2) = p[i], p[i + 1]
             dx, dy = x2 - x1, y2 - y1
@@ -96,13 +96,13 @@ class Chain:
             b = (x1 - nx * w1, y1 - ny * w1)
             c = (x2 - nx * w2, y2 - ny * w2)
             e = (x2 + nx * w2, y2 + ny * w2)
-            kiln.draw_triangle(*a, *b, *c)
-            kiln.draw_triangle(*a, *c, *e)
+            kiln.triangle(*a, *b, *c)
+            kiln.triangle(*a, *c, *e)
         if glow is not None:
             marks = p[2::4]
             lit = np.arange(len(marks)) / max(len(marks), 1) < glow
             colors = np.where(lit[:, None], (*GOLD, 255), (120, 60, 40, 200))
-            kiln.draw_rectangles(marks - 1.5, 3, colors)
+            kiln.rects(marks - 1.5, 3, colors)
 
 
 class Cloth:
@@ -142,8 +142,8 @@ class Traveller:
 
 class Pilgrim(kiln.App):
     def setup(self):
-        kiln.set_window_title("Pilgrim")
-        kiln.set_frame_rate(60)
+        kiln.window.title = "Pilgrim"
+        kiln.clock.target_fps = 60
         self.rng = np.random.default_rng(2012)
         self.me = Traveller()
         self.cam = np.array([self.me.x - W * 0.35, 0.0])
@@ -171,18 +171,18 @@ class Pilgrim(kiln.App):
     # --- simulation ----------------------------------------------------------
 
     def held(self, *keys):
-        return any(kiln.get_key_pressed(k) for k in keys)
+        return any(k in kiln.keys for k in keys)
 
     def update(self):
-        dt = min(kiln.get_last_frame_time(), 1 / 30) or 1 / 60
+        dt = min(kiln.clock.dt, 1 / 30) or 1 / 60
         self.t += dt
         me = self.me
 
         # Intent, from the keys or the held mouse.
         walk = self.held(Key.RIGHT, ord("d")) - self.held(Key.LEFT, ord("a"))
         fly = self.held(Key.UP, ord("w"))
-        if kiln.get_mouse_pressed(MouseButton.LEFT):
-            mx, my = self.mouse_x + self.cam[0], self.mouse_y + self.cam[1]
+        if MouseButton.LEFT in kiln.mouse.buttons:
+            mx, my = kiln.mouse.x + self.cam[0], kiln.mouse.y + self.cam[1]
             if abs(mx - me.x) > 20:
                 walk = 1 if mx > me.x else -1
             fly = fly or my < me.y - 120
@@ -294,31 +294,31 @@ class Pilgrim(kiln.App):
     def draw(self):
         t = self.t
         cx, cy = self.cam
-        kiln.enable_alpha_blending()
-        kiln.draw_rectangles(self.band_xy, self.band_size, self.band_rgb)
+        kiln.blend(Blend.ALPHA)
+        kiln.rects(self.band_xy, self.band_size, self.band_rgb)
 
         # The sun, low and huge, and the mountain with its beam.
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         self.halo(W * 0.80, H * 0.48 - cy * 0.05, 260, (255, 190, 120), 1.2)
         mx = W * 0.70 - cx * 0.02
         my = H * 0.30 - cy * 0.04
-        kiln.set_color(255, 240, 210, 26)
+        kiln.fill(255, 240, 210, 26)
         for k in range(6):
-            kiln.draw_rectangle(mx - 1 - k * 1.5, my - 900, 2 + k * 3, 900)
+            kiln.rect(mx - 1 - k * 1.5, my - 900, 2 + k * 3, 900)
         self.halo(mx, my, 40, (255, 240, 200), 1.0 + 0.3 * math.sin(t * 2))
-        kiln.enable_alpha_blending()
-        kiln.set_color(178, 116, 132)
-        kiln.begin_shape()
-        kiln.vertices([(mx - 260, H * 0.62), (mx - 70, my + 70), (mx - 12, my + 6), (mx, my),
-                       (mx + 16, my + 10), (mx + 90, my + 90), (mx + 300, H * 0.62)])  # fmt: skip
-        kiln.end_shape(True)
+        kiln.blend(Blend.ALPHA)
+        kiln.fill(178, 116, 132)
+        with kiln.shape(close=True):
+            kiln.vertices([(mx - 260, H * 0.62), (mx - 70, my + 70), (mx - 12, my + 6),
+                           (mx, my), (mx + 16, my + 10), (mx + 90, my + 90),
+                           (mx + 300, H * 0.62)])  # fmt: skip
 
         for layer in LAYERS:
             self.dunes(*layer)
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         far = self.sand[:, 2] < 0.8
-        kiln.draw_circles(self.sand[far, :2], 0.6 * self.sand[far, 2], (255, 220, 170, 40))
-        kiln.enable_alpha_blending()
+        kiln.circles(self.sand[far, :2], 0.6 * self.sand[far, 2], (255, 220, 170, 40))
+        kiln.blend(Blend.ALPHA)
 
         self.dunes(1.0, None, None, None, None, GROUND_COLOR)
 
@@ -326,61 +326,58 @@ class Pilgrim(kiln.App):
         if self.prints:
             pr = np.array(self.prints)
             alpha = 70 * (1 - pr[:, 2] / 9)
-            kiln.draw_ellipses(
-                pr[:, :2] - (cx, cy), [[6, 2.5]],
-                np.column_stack([np.full((len(pr), 3), (170, 104, 70)), alpha]),
-            )  # fmt: skip
+            kiln.ellipses(
+                pr[:, :2] - (cx, cy), [[3, 1.25]],
+                np.column_stack([np.full((len(pr), 3), (170, 104, 70)), alpha]))  # fmt: skip
 
         self.glitter()
         self.draw_glyphs()
 
         for c in self.cloths:
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             if c.awake > 0.05:
                 self.halo(*(c.head() - self.cam), 30, GOLD, c.awake)
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
             c.chain.draw(self.cam, 5, (*CLOTH, 235), glow=c.awake)
 
         self.draw_traveller()
 
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.no_fill()
+        kiln.blend(Blend.ADD)
+        kiln.fill(None)
         for x, y, age, strength in self.songs:
             f = age / (1.1 * strength)
-            kiln.set_line_width(3 * (1 - f) + 0.5)
-            kiln.set_color(*GOLD, 220 * (1 - f))
-            kiln.draw_circle(x - cx, y - cy, age * 420)
-        kiln.fill()
+            kiln.stroke(width=3 * (1 - f) + 0.5)
+            kiln.stroke(*GOLD, 220 * (1 - f))
+            kiln.circle(x - cx, y - cy, age * 420)
+        kiln.stroke(None)
         if len(self.spray):
             sp = self.spray
-            kiln.draw_circles(
+            kiln.circles(
                 sp[:, :2] - (cx, cy), 1.4,
                 np.column_stack([np.full((len(sp), 3), (255, 214, 160)), 200 * sp[:, 4]]),
             )  # fmt: skip
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
 
         self.dunes(*FOREGROUND)
-        kiln.enable_blend_mode(BlendMode.ADD)
+        kiln.blend(Blend.ADD)
         near = ~far
-        kiln.draw_circles(self.sand[near, :2], 0.8 * self.sand[near, 2], (255, 226, 180, 70))
-        kiln.enable_alpha_blending()
+        kiln.circles(self.sand[near, :2], 0.8 * self.sand[near, 2], (255, 226, 180, 70))
+        kiln.blend(Blend.ALPHA)
 
         if self.title:
             fade = kiln.clamp(1 - (t - 6) / 3, 0, 1)
             if fade > 0:
-                kiln.set_color(255, 244, 228, 220 * fade)
-                kiln.draw_bitmap_string("P I L G R I M", W / 2 - 104, H * 0.22, 2)
-                kiln.set_color(255, 244, 228, 150 * fade)
-                kiln.draw_bitmap_string(
-                    "walk: arrows   fly: up   sing: space", W / 2 - 144, H * 0.22 + 28
-                )  # fmt: skip
+                kiln.fill(255, 244, 228, 220 * fade)
+                kiln.text("P I L G R I M", W / 2 - 104, H * 0.22, scale=2)
+                kiln.fill(255, 244, 228, 150 * fade)
+                kiln.text("walk: arrows   fly: up   sing: space", W / 2 - 144, H * 0.22 + 28)
 
     def halo(self, x, y, r, color, strength):
         k = np.arange(7)
         radii = r * ((k + 1) / 7) ** 1.5
         alpha = strength * 14 / (k + 1)
         colors = np.column_stack([np.tile(np.array(color, dtype=float), (7, 1)), alpha])
-        kiln.draw_circles(np.tile((x, y), (7, 1)), radii, colors)
+        kiln.circles(np.tile((x, y), (7, 1)), radii, colors)
 
     def dunes(self, p, base, amp, freq, seed, color):
         """One dune layer as a filled shape, with its sunlit slopes picked out."""
@@ -390,12 +387,11 @@ class Pilgrim(kiln.App):
             sy = ground_y(wx) - self.cam[1]
         else:
             sy = base - amp * ridge(wx, freq, seed) - self.cam[1] * p
-        kiln.set_color(*color)
-        kiln.begin_shape()
-        kiln.vertices(np.column_stack([sx, sy]))
-        kiln.vertex(W + 24, H + 400)
-        kiln.vertex(-12, H + 400)
-        kiln.end_shape(True)
+        kiln.fill(*color)
+        with kiln.shape(close=True):
+            kiln.vertices(np.column_stack([sx, sy]))
+            kiln.vertex(W + 24, H + 400)
+            kiln.vertex(-12, H + 400)
 
         # Slopes that rise toward the sun catch the light; the others fall into shade.
         pts = np.column_stack([sx, sy])
@@ -405,8 +401,8 @@ class Pilgrim(kiln.App):
         colors = np.column_stack(
             [np.full_like(lit, 255), 236 - 30 * shade, 200 - 60 * shade, 130 * lit + 50 * shade]
         )
-        kiln.set_line_width(2)
-        kiln.draw_lines(pts[:-1], pts[1:], colors)
+        kiln.stroke(width=2)
+        kiln.lines(pts[:-1], pts[1:], colors)
 
     def glitter(self):
         """Sand that sparkles: random glints just under the walkable crest."""
@@ -415,70 +411,71 @@ class Pilgrim(kiln.App):
         depth = self.rng.exponential(30, n)
         sy = ground_y(sx + self.cam[0]) - self.cam[1] + 3 + depth
         alpha = self.rng.uniform(80, 255, n) * np.exp(-depth / 60)
-        kiln.enable_blend_mode(BlendMode.ADD)
-        kiln.draw_circles(
+        kiln.blend(Blend.ADD)
+        kiln.circles(
             np.column_stack([sx, sy]), self.rng.uniform(0.4, 1.3, n),
             np.column_stack([np.full((n, 3), (255, 250, 230)), alpha]),
         )  # fmt: skip
-        kiln.enable_alpha_blending()
+        kiln.blend(Blend.ALPHA)
 
     def draw_glyphs(self):
         for k, gx, gy in self.visible_glyphs():
             x, y = gx - self.cam[0], gy - self.cam[1] + 6 * math.sin(self.t * 2 + k)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             self.halo(x, y, 46, GOLD, 1.0)
-            kiln.push_matrix()
-            kiln.translate(x, y)
-            kiln.rotate_rad(self.t * 0.6)
-            kiln.set_line_width(2)
-            kiln.set_color(*GOLD, 230)
-            for _ in range(3):
-                kiln.rotate_deg(120)
-                kiln.draw_line(0, 0, 0, -12)
-                kiln.draw_circle(0, -14, 2.5)
-            kiln.no_fill()
-            kiln.draw_circle(0, 0, 18)
-            kiln.fill()
-            kiln.pop_matrix()
-            kiln.enable_alpha_blending()
+            with kiln.transform():
+                kiln.translate(x, y)
+                kiln.rotate(self.t * 0.6)
+                kiln.stroke(width=2)
+                kiln.fill(*GOLD, 230)
+                for _ in range(3):
+                    kiln.rotate(math.radians(120))
+                    kiln.line(0, 0, 0, -12)
+                    kiln.circle(0, -14, 2.5)
+                kiln.fill(None)
+                kiln.stroke(*GOLD, 230)
+                kiln.circle(0, 0, 18)
+                kiln.fill(*GOLD, 230)
+                kiln.stroke(None)
+            kiln.blend(Blend.ALPHA)
 
     def draw_traveller(self):
         me = self.me
         x, y = me.x - self.cam[0], me.y - self.cam[1]
         me.scarf.draw(self.cam, 4.5, (*CLOTH, 245), glow=me.energy)
 
-        kiln.push_matrix()
-        kiln.translate(x, y)
-        kiln.scale(1.3 * me.facing, 1.3)
-        stride = math.sin(me.walk) * (5 if me.on_ground else 2)
-        sway = kiln.clamp(-me.vx * 0.012, -6, 6) * me.facing
+        with kiln.transform():
+            kiln.translate(x, y)
+            kiln.scale(1.3 * me.facing, 1.3)
+            stride = math.sin(me.walk) * (5 if me.on_ground else 2)
+            sway = kiln.clamp(-me.vx * 0.012, -6, 6) * me.facing
 
-        kiln.set_line_width(2)
-        kiln.set_color(40, 20, 24)
-        kiln.draw_line(-3, -6, -3 + stride, 0)
-        kiln.draw_line(3, -6, 3 - stride, 0)
+            kiln.stroke(width=2)
+            kiln.fill(40, 20, 24)
+            kiln.line(-3, -6, -3 + stride, 0)
+            kiln.line(3, -6, 3 - stride, 0)
 
-        # The robe, its gold hem, the hood and the bright slit of the eyes.
-        kiln.set_color(*CLOTH)
-        kiln.begin_shape()
-        kiln.vertices([(0, -36), (11 + sway, -4), (6, -1), (0, -4), (-6, -1), (-11 + sway, -4)])
-        kiln.end_shape(True)
-        kiln.set_color(*GOLD)
-        kiln.draw_line(-10 + sway, -6, 10 + sway, -6)
-        kiln.set_color(130, 30, 34)
-        kiln.draw_triangle(-6, -32, 6, -32, 2, -46)
-        kiln.draw_circle(0, -32, 6.5)
-        kiln.set_color(28, 16, 20)
-        kiln.draw_ellipse(1.5, -32, 7, 8)
-        kiln.set_color(255, 250, 235)
-        kiln.draw_rect_rounded(1, -33, 4, 1.6, 0.8)
-        kiln.pop_matrix()
+            # The robe, its gold hem, the hood and the bright slit of the eyes.
+            kiln.fill(*CLOTH)
+            with kiln.shape(close=True):
+                kiln.vertices(
+                    [(0, -36), (11 + sway, -4), (6, -1), (0, -4), (-6, -1), (-11 + sway, -4)]
+                )
+            kiln.fill(*GOLD)
+            kiln.line(-10 + sway, -6, 10 + sway, -6)
+            kiln.fill(130, 30, 34)
+            kiln.triangle(-6, -32, 6, -32, 2, -46)
+            kiln.circle(0, -32, 6.5)
+            kiln.fill(28, 16, 20)
+            kiln.ellipse(1.5, -32, 3.5, 4)
+            kiln.fill(255, 250, 235)
+            kiln.rect(1, -33, 4, 1.6, radius=0.8)
 
         if self.sing_start is not None:  # a glyph flickers over the head while singing
             hold = min(self.t - self.sing_start, 1.5)
-            kiln.enable_blend_mode(BlendMode.ADD)
+            kiln.blend(Blend.ADD)
             self.halo(x, y - 60, 22 + hold * 20, GOLD, 0.8 + hold)
-            kiln.enable_alpha_blending()
+            kiln.blend(Blend.ALPHA)
 
     # --- input ---------------------------------------------------------------
 

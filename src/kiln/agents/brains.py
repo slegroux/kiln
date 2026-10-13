@@ -21,15 +21,12 @@ Davis, *Training Feedforward Neural Networks Using Genetic Algorithms* (1989).
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 
 import numpy as np
-from numpy.typing import ArrayLike
+from numpy.typing import ArrayLike, DTypeLike
 
-from kiln.agents._modes import Mode
-
-if TYPE_CHECKING:
-    from kiln.agents.population import Population
+from kiln._modes import Mode
+from kiln.agents.population import Population
 
 
 class Activation(Mode):
@@ -125,7 +122,7 @@ class Brains:
         return self._count
 
     def forward(
-        self, weights: ArrayLike, inputs: ArrayLike, *, dtype: type = np.float64
+        self, weights: ArrayLike, inputs: ArrayLike, *, dtype: DTypeLike = np.float64
     ) -> np.ndarray:
         """Runs every agent's network on its inputs, all at once.
 

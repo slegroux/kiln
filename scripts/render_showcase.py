@@ -42,7 +42,7 @@ from kiln.testing import (  # noqa: E402
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
 
@@ -62,7 +62,7 @@ def script() -> tuple[list, int]:
         (6, MouseRelease()),
         (8, KeyPress(ord("x"))),
         (9, KeyRelease(ord("x"))),
-        (10, Scroll(0, -6)),
+        (10, MouseScroll(0, -6)),
     ]
     text_x, text_y = showcase.origin(showcase.slot("p_text"))
     for i in range(8):  # across the text panel, right to left: its column narrows to 229
@@ -103,7 +103,7 @@ def script() -> tuple[list, int]:
 
 
 def main() -> None:
-    kiln.seed_random(0)
+    kiln.random_seed(0)
     events, frames = script()
     with pinned_clock(STILL_FPS):
         pixels = render_frames(

@@ -31,9 +31,9 @@ class Panel(kiln.App):
 
     def draw(self):
         kiln.background(10, 10, 20)
-        kiln.set_color(255, 160, 60)
+        kiln.fill(255, 160, 60)
         for i in range(30):
-            kiln.draw_circle(40 + i * 8, 600, 6)
+            kiln.circle(40 + i * 8, 600, 6)
         if self.gui is not None:
             self.counts.append(len(_state.renderer.ctx.gc()))
 
@@ -114,7 +114,7 @@ def test_gpu_objects_stay_flat_over_500_frames_of_showing_hiding_folding_and_pop
 
     class Cycling(Panel):
         def update(self):
-            self.gui.visible = kiln.get_frame_num() % cycle not in (1, 2)  # hidden two frames
+            self.gui.visible = kiln.clock.frame % cycle not in (1, 2)  # hidden two frames
 
     app = Cycling()
     render_frames(app, frames=500, size=SIZE, events=events)

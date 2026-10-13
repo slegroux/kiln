@@ -19,17 +19,13 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln.agents import grid
-from kiln.agents.fields import FlowField
-
-if TYPE_CHECKING:
-    from kiln.agents.fields import Field
-    from kiln.agents.population import Population
+from kiln.agents.fields import Field, FlowField
+from kiln.agents.population import Population
 
 
 def _seers(pop: Population, who: ArrayLike | None) -> np.ndarray:
@@ -48,7 +44,8 @@ def _fan(pop: Population, k: object, fov: float) -> int:
     if pop.dim != 2:
         raise ValueError(f"rays are cast in 2D, not {pop.dim}D")
     try:
-        k = operator.index(k)
+        # Any object: a non-integer's TypeError is the check.
+        k = operator.index(k)  # pyright: ignore[reportArgumentType]
     except TypeError:
         raise ValueError(f"k is the number of rays, a whole number, got {k!r}") from None
     if k < 1:

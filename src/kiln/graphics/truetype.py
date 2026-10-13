@@ -1,11 +1,11 @@
-"""TrueTypeFont: anti-aliased text from a TrueType or OpenType font.
+"""Font: anti-aliased text from a TrueType or OpenType font.
 
 Pillow's FreeType rasterizer draws each glyph once per pixel ratio, as a
 coverage mask. Every font's glyphs, whatever the file, size or weight, go
 into one shared atlas per window and pixel ratio (``_SharedAtlas``): white
 RGB with the coverage in alpha (straight alpha), so the current colour tints
 it like any texture. A string is then a run of TEX records (see
-``renderer.py``, "Textured quads") that ``draw_string`` appends in one go,
+``renderer.py``, "Textured quads") that ``kiln.text(..., font=)`` appends in one go,
 so all the text drawn in a row, in any number of fonts, is one draw call. A
 string's layout is kept per font and atlas, so text drawn every frame
 (labels) costs only the copying of its records.
@@ -69,12 +69,12 @@ _PAGES = 4
 _RATIO_STEP = 64
 _RATIOS = 3
 # Kerning is measured without ligatures or contextual alternates, which
-# draw_string can't draw (it places one glyph per character). They need libraqm;
+# text(font=) can't draw (it places one glyph per character). They need libraqm;
 # Pillow's basic layout applies neither (nor kerning).
 _NO_LIGATURES = ["-liga", "-calt"] if _pil_features.check_feature("raqm") else None
 
 
-class Rectangle(NamedTuple):
+class Rect(NamedTuple):
     """An axis-aligned rectangle: top-left corner and size.
 
     A plain named tuple, so ``x, y, w, h = rect`` works; it has no methods
@@ -133,7 +133,7 @@ def _font_path(font: str | Path) -> Path:
     path = Path(font).expanduser()
     if not path.is_file():
         raise FileNotFoundError(
-            f"TrueTypeFont: no font file {str(font)!r}; give a path to a .ttf or .otf file, "
+            f"Font: no font file {str(font)!r}; give a path to a .ttf or .otf file, "
             f"or a bundled font: {', '.join(repr(n) for n in BUNDLED_FONTS)}"
         )
     return path
@@ -257,15 +257,15 @@ class _Page:
         if self.texture is None:
             self.width, self.height = width, height
             self.texture = Texture()
-            self.texture.load_data(_blank(width, height))
+            self.texture.upload(_blank(width, height))
         elif (width, height) != (self.width, self.height):
             # A new texture rather than a reallocation: draws already
             # recorded this frame still sample the old one, unchanged.
-            old = self.texture.read_to_pixels()
+            old = self.texture.read()
             pixels = _blank(width, height)
             pixels[: old.shape[0], : old.shape[1]] = old
             texture = Texture()
-            texture.load_data(pixels)
+            texture.upload(pixels)
             self.texture = texture
             self.width, self.height = width, height
             self.gen += 1
@@ -276,11 +276,13 @@ class _Page:
         h, w = coverage.shape
         block = np.full((h, w, 4), 255, np.uint8)
         block[..., 3] = coverage
-        self.texture._slot.image.write(block, size=(w, h), offset=(x, y))
+        texture = self.texture
+        assert texture is not None and texture._slot is not None  # fit() made and uploaded it
+        texture._slot.image.write(block, size=(w, h), offset=(x, y))
 
 
 class _SharedAtlas:
-    """The glyphs of every TrueTypeFont drawn in one window at one pixel ratio.
+    """The glyphs of every Font drawn in one window at one pixel ratio.
 
     Fonts of every file, size and weight pack into one page, so all the text
     of a frame, drawn in a row, is one TEX segment. A font that doesn't fit
@@ -304,7 +306,7 @@ class _SharedAtlas:
         self.fonts = {}
 
     def add(self, key: tuple, glyphs: dict):
-        """Packs a font's glyphs (see ``TrueTypeFont._rasterize``) into one page.
+        """Packs a font's glyphs (see ``Font._rasterize``) into one page.
 
         Returns:
             ``(page, places)`` as kept in ``fonts``, or None if the glyphs
@@ -344,7 +346,7 @@ class _SharedAtlas:
 
 
 class _Glyphs:
-    """One font's glyphs in a shared atlas at one pixel ratio: what ``draw_string`` reads.
+    """One font's glyphs in a shared atlas at one pixel ratio: what ``text(font=)`` reads.
 
     Attributes:
         renderer: The renderer (window) of the atlas.
@@ -371,6 +373,7 @@ class _Glyphs:
         self.gen = page.gen
         self.ratio = ratio
         self.places = places
+        assert page.texture is not None  # the page has fitted the glyphs
         u0, v0, u1, v1 = page.texture._uv
         ku, kv = (u1 - u0) / page.width, (v1 - v0) / page.height
         inv = 1.0 / ratio
@@ -391,14 +394,14 @@ class _Glyphs:
         self.run_glyphs = 0
 
     @property
-    def texture(self) -> Texture:
-        return self.page.texture
+    def texture(self) -> Texture | None:
+        return self.page.texture  # None once the atlas drops the page
 
 
-class TrueTypeFont:
+class Font:
     """A TrueType or OpenType font at one size, for anti-aliased text.
 
-    ``TrueTypeFont("Inter", 14)`` loads the bundled Inter at 14 points; the
+    ``Font("Inter", 14)`` loads the bundled Inter at 14 points; the
     names ``"Inter"``, ``"Inter Medium"`` and ``"Inter SemiBold"`` are bundled,
     and any other string is a path to a ``.ttf`` or ``.otf`` file. Loading
     reads the font's metrics only, so a font can be made anywhere, even before
@@ -429,11 +432,11 @@ class TrueTypeFont:
         path: The font file.
         size: The size in points (read-only).
         line_height: The distance between baselines in points, at first the
-            font's ascent plus descent; set it to space lines differently
-            (settable).
-        ascender_height: How far the font rises above the baseline, in points
+            font's ascent minus its descent (descent is negative); set it to
+            space lines differently (settable).
+        ascent: How far the font rises above the baseline, in points
             (read-only).
-        descender_height: How far it goes below, negative (read-only).
+        descent: How far it goes below, negative (read-only).
 
     Raises:
         FileNotFoundError: ``font`` is neither a bundled name nor a file.
@@ -444,7 +447,7 @@ class TrueTypeFont:
     def __init__(self, font: str | Path = "Inter", size: float = 14.0) -> None:
         size = float(size)
         if not 0.0 < size < math.inf:
-            raise ValueError(f"TrueTypeFont size must be a positive finite number, got {size!r}")
+            raise ValueError(f"Font size must be a positive finite number, got {size!r}")
         self.path = _font_path(font)
         self._size = size
         self._metric = _PILImageFont.truetype(str(self.path), size)
@@ -480,12 +483,12 @@ class TrueTypeFont:
         return self._size
 
     @property
-    def ascender_height(self) -> float:
+    def ascent(self) -> float:
         """How far the font rises above the baseline, in points."""
         return self._ascender
 
     @property
-    def descender_height(self) -> float:
+    def descent(self) -> float:
         """How far the font goes below the baseline, in points: negative."""
         return self._descender
 
@@ -493,7 +496,7 @@ class TrueTypeFont:
     def line_height(self) -> float:
         """The distance between baselines, in points; set it to space lines differently.
 
-        It starts as the font's ascent plus descent.
+        It starts as the font's ascent minus its descent (descent is negative).
 
         Raises:
             ValueError: Set to a value that is not a positive finite number.
@@ -541,7 +544,7 @@ class TrueTypeFont:
             prev = ch
         yield glyphs, pen
 
-    def string_width(self, text: object) -> float:
+    def text_width(self, text: object) -> float:
         """Returns how far ``text`` advances, in points.
 
         The sum of the glyph advances and kerning, which is where the next
@@ -554,15 +557,14 @@ class TrueTypeFont:
         Returns:
             The width in points.
         """
-        if text.__class__ is not str:
-            text = str(text)
+        text = str(text)  # the same object when it is already a str
         return max(width for _, width in self._lines(text))
 
-    def string_bounding_box(self, text: object, x: float, y: float) -> Rectangle:
+    def text_bounds(self, text: object, x: float, y: float) -> Rect:
         """Returns the box around the ink of ``text`` drawn at (x, y).
 
         The box hugs the glyph outlines (to 1/16 point), as if drawn with
-        ``draw_string(text, x, y)`` on an untransformed matrix: y is the
+        ``kiln.text(s, x, y, font=f)`` on an untransformed matrix: y is the
         baseline, so the box's top is above it. It is the same at every pixel
         ratio; the drawn ink may reach a device pixel past it, for the
         anti-aliased edge and the snap to whole pixels. Text with no ink
@@ -570,14 +572,13 @@ class TrueTypeFont:
 
         Args:
             text: The text, or any object to show with ``str()``.
-            x: Left of the pen, as for ``draw_string``.
+            x: Left of the pen, as for ``kiln.text``.
             y: Baseline of the first line.
 
         Returns:
-            A ``Rectangle`` in points.
+            A ``Rect`` in points.
         """
-        if text.__class__ is not str:
-            text = str(text)
+        text = str(text)  # the same object when it is already a str
         ink = self._ink
         if ink is None:
             ink = self._ink = {}
@@ -600,8 +601,8 @@ class TrueTypeFont:
                     bottom = max(bottom, base + box[3])
             base += self._line_height
         if left == math.inf:
-            return Rectangle(float(x), float(y), 0.0, 0.0)
-        return Rectangle(left, top, right - left, bottom - top)
+            return Rect(float(x), float(y), 0.0, 0.0)
+        return Rect(left, top, right - left, bottom - top)
 
     # --- drawing --------------------------------------------------------------
 
@@ -622,7 +623,7 @@ class TrueTypeFont:
                 glyphs[ch] = glyph
         if not glyphs:
             raise ValueError(
-                f"TrueTypeFont: {self.path.name} draws nothing for printable ASCII "
+                f"Font: {self.path.name} draws nothing for printable ASCII "
                 "(a blank or symbol-only font?)"
             )
         return glyphs
@@ -654,7 +655,7 @@ class TrueTypeFont:
             placed = atlas.add(self._key, rasters)
             if placed is None:
                 raise ValueError(
-                    f"TrueTypeFont: {self._size:g} pt at pixel ratio {ratio:g} needs more than "
+                    f"Font: {self._size:g} pt at pixel ratio {ratio:g} needs more than "
                     f"one {_MAX_SIDE}x{_MAX_SIDE} texture; use a smaller size and kiln.scale()"
                 )
         glyphs = _Glyphs(r, placed[0], ratio, placed[1])
@@ -687,33 +688,19 @@ class TrueTypeFont:
         glyphs.run_glyphs += len(run)
         return run
 
-    def draw_string(self, text: object, x: float, y: float) -> None:
-        """Draws text in the current colour.
+    def _draw(self, text: str, x: float, y: float) -> None:
+        """Appends ``text``'s glyphs in the fill colour; ``kiln.text(s, x, y, font=self)`` calls it.
 
-        (x, y) is the pen position on the baseline of the first line, and the
-        current matrix applies, as for every shape. ``"\\n"`` starts a new
-        line ``line_height`` below, at x; ``"\\t"`` advances by four spaces.
-        Other control characters are skipped, and characters
-        the font doesn't hold draw as ``?``. Anything that is not a ``str`` is
-        converted with ``str()``.
-
-        On an untransformed matrix (translations only) every glyph lands on
-        whole device pixels, so text is crisp at any position; rotated or
-        scaled it is smooth. Text drawn in a row is one draw call, whatever
-        its fonts, so draw text together rather than between shapes.
-
-        Args:
-            text: The text, or any object to show with ``str()``.
-            x: Left of the pen.
-            y: Baseline of the first line.
+        (x, y) is the pen on the baseline of the first line, and the current matrix
+        applies. On an untransformed matrix (translations only) every glyph lands on
+        whole device pixels, so text is crisp at any position; rotated or scaled it is
+        smooth. Text drawn in a row is one draw call, whatever its fonts.
 
         Raises:
             RuntimeError: No App is running.
             ValueError: The font draws nothing (a blank font), or its glyphs at
                 this size need more than the largest texture.
         """
-        if text.__class__ is not str:
-            text = str(text)
         r = _state.renderer
         if r.current_target is not None:
             ratio = 1.0  # an Fbo's pixels are points
@@ -723,6 +710,7 @@ class TrueTypeFont:
         if glyphs is None or glyphs.renderer is not r or glyphs.gen != glyphs.page.gen:
             glyphs = self._glyphs(r, ratio)  # a new ratio or window, or the atlas page grew
         texture = glyphs.page.texture
+        assert texture is not None  # the page has fitted the glyphs
         if r.open_batch != TEX or r.open_texture is not texture:
             r.open_segment(TEX, texture)
         m00, m01, m10, m11, tx, ty = r.matrix
@@ -739,7 +727,9 @@ class TrueTypeFont:
         # The origin goes into the matrix's translation, so a laid-out glyph's
         # record is three ready-made pieces: no arithmetic per glyph.
         head = (m00, m01, m10, m11, tx + m00 * x + m01 * y, ty + m10 * x + m11 * y)
-        tail = r.style._rgba + texture._uv_max  # the tint, then the clamp
+        fill = r.style._fill_rgba
+        assert fill is not None  # kiln.text draws nothing without a fill
+        tail = fill + texture._uv_max  # the colour, then the clamp
         buf = []
         add = buf.extend  # three extends per glyph beat building one 20-tuple
         for glyph in run:
@@ -749,4 +739,4 @@ class TrueTypeFont:
         r.instances.fromlist(buf)  # several times faster than extend(list)
 
 
-__all__ = ["BUNDLED_FONTS", "CHARSET", "Rectangle", "TrueTypeFont"]
+__all__ = ["BUNDLED_FONTS", "CHARSET", "Rect", "Font"]

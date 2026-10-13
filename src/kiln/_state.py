@@ -1,18 +1,24 @@
 """Process-wide state shared by the window, the renderer and the drawing functions.
 
-Kiln mirrors openFrameworks' global-function style: ``kiln.draw_circle`` and
+Kiln draws through module-level functions: ``kiln.circle`` and
 friends find the current renderer here instead of taking it as an argument.
 The window sets these attributes when it opens and resets them when it closes.
 """
 
 import time
 from collections import deque
+from typing import TYPE_CHECKING, NoReturn, cast
+
+if TYPE_CHECKING:
+    from kiln._window import GlfwWindow
+    from kiln.app import App
+    from kiln.graphics.renderer import Renderer2D
 
 
 class _NotRunning:
     """Placeholder renderer that explains why drawing outside an App fails."""
 
-    def __getattr__(self, name: str):
+    def __getattr__(self, name: str) -> NoReturn:
         raise RuntimeError(
             "Kiln drawing functions need a running App: call them from App.setup, "
             "App.update or App.draw, inside kiln.run() or kiln.testing.render_frames()."
@@ -21,8 +27,15 @@ class _NotRunning:
 
 NOT_RUNNING = _NotRunning()
 
-# The current Renderer2D, or NOT_RUNNING when no window is open.
-renderer = NOT_RUNNING
+# Declared for type checkers only: the annotations name classes that import this module,
+# and a runtime annotation would have beartype check NOT_RUNNING against Renderer2D.
+if TYPE_CHECKING:
+    renderer: Renderer2D
+    window: GlfwWindow | None
+    app: App | None
+# The current Renderer2D, or NOT_RUNNING when no window is open. NOT_RUNNING stands in for
+# a renderer (hence the cast), and any use of it raises the error above.
+renderer = cast("Renderer2D", NOT_RUNNING)
 # The current GlfwWindow, or None.
 window = None
 # The App being run, or None.
@@ -42,7 +55,7 @@ next_deadline = 0.0
 # Calls queued by kiln.call_soon, as (fn, args), drained by the frame loop. A deque's
 # append and popleft are atomic, so any thread can append without a lock.
 inbox: deque = deque()
-# kiln.fixed_steps accumulators, one per rate; emptied when an App starts running.
+# kiln.clock.fixed_steps accumulators, one per rate; emptied when an App starts running.
 fixed_clocks: dict = {}
 # Whether ESC closes the window; kept here so it can be set before the window exists.
 escape_quits = True
@@ -78,12 +91,12 @@ def drain_inbox() -> None:
 
 
 def start_frame_loop() -> None:
-    """Forgets the ``kiln.fixed_steps`` accumulators when a window starts running an App."""
+    """Forgets the ``kiln.clock.fixed_steps`` accumulators when a window starts running an App."""
     fixed_clocks.clear()
 
 
 def end_setup() -> None:
-    """Forgets the ``kiln.fixed_steps`` accumulators when ``setup`` ends.
+    """Forgets the ``kiln.clock.fixed_steps`` accumulators when ``setup`` ends.
 
     Setup and the first frame both have frame number 0, so a call made in
     setup would otherwise stand in for the first frame's, and the time setup
@@ -131,18 +144,22 @@ def finish_frame() -> None:
     frame_num += 1
     if last_frame_time > 0:
         instant = 1.0 / last_frame_time
-        # Exponential smoothing, as oF does, so the reading doesn't jitter.
+        # Exponential smoothing, so the reading doesn't jitter.
         frame_rate = instant if frame_rate == 0.0 else 0.9 * frame_rate + 0.1 * instant
 
 
 def reset() -> None:
-    """Forgets the current window, renderer and app."""
+    """Forgets the current window, renderer and app, and zeroes the frame counters."""
     global renderer, window, app, target_fps, next_deadline, escape_quits
+    global frame_num, frame_rate, last_frame_time
     for hook in tuple(reset_hooks):
         hook()
-    renderer = NOT_RUNNING
+    renderer = cast("Renderer2D", NOT_RUNNING)
     window = None
     app = None
+    frame_num = 0
+    frame_rate = 0.0
+    last_frame_time = 0.0
     target_fps = 0.0
     next_deadline = 0.0
     escape_quits = True

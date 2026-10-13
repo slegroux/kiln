@@ -1,9 +1,10 @@
-"""Analysis of the sound: get_spectrum and get_level, offline."""
+"""Analysis of the sound: master.spectrum and master.level, offline."""
 
 import math
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln.sound import _shared, offline
@@ -45,7 +46,7 @@ def play_sine(freq: float, amplitude: float, seconds: float = 0.2) -> np.ndarray
 
 def test_sine_peaks_in_the_band_that_contains_it():
     play_sine(1000.0, 0.5)
-    bands = kiln.get_spectrum(64)
+    bands = kiln.master.spectrum(64)
     edges = an._band_edges(64, SR)
     expected = int(np.searchsorted(edges, 1000.0) - 1)
     assert edges[expected] <= 1000.0 < edges[expected + 1]
@@ -60,7 +61,7 @@ def test_sine_peak_band_holds_at_other_resolutions():
     for n_bands in (16, 128):
         an._reset()
         play_sine(1000.0, 0.5)
-        bands = kiln.get_spectrum(n_bands)
+        bands = kiln.master.spectrum(n_bands)
         edges = an._band_edges(n_bands, SR)
         peak = int(np.argmax(bands))
         assert edges[peak] <= 1000.0 * 1.06 and edges[peak + 1] >= 1000.0 / 1.06
@@ -74,19 +75,19 @@ def test_band_edges_are_log_spaced_from_40_to_16k():
 
 def test_level_of_a_minus_6_dbfs_sine():
     play_sine(1000.0, 10 ** (-6 / 20))
-    assert kiln.get_level() == pytest.approx(0.354, rel=0.02)
+    assert kiln.master.level() == pytest.approx(0.354, rel=0.02)
 
 
 def test_silence_reads_zero():
-    assert kiln.get_level() == 0.0
-    assert kiln.get_spectrum(32).max() == 0.0
+    assert kiln.master.level() == 0.0
+    assert kiln.master.spectrum(32).max() == 0.0
 
 
 def test_values_fall_back_slowly():
     play_sine(1000.0, 0.5)
-    loud = kiln.get_level()
+    loud = kiln.master.level()
     play_sine(1000.0, 0.0, seconds=0.12)  # silence for about one time constant
-    quieter = kiln.get_level()
+    quieter = kiln.master.level()
     assert 0.25 * loud < quieter < 0.5 * loud  # 1/e = 0.37
 
 
@@ -106,22 +107,22 @@ def test_reads_the_samples_the_kernel_wrote():
     samples, pos = an._latest("output", 1024)
     assert np.allclose(samples, audio[-1024:, 0], atol=1e-6)
     assert pos == int(_shared.block[_shared.H_FRAMES])
-    assert kiln.get_level() > 0.02
-    assert kiln.get_spectrum(16).max() > 0.2
+    assert kiln.master.level() > 0.02
+    assert kiln.master.spectrum(16).max() > 0.2
     del synth
 
 
 def test_input_source_is_silent_without_a_microphone():
     offline.render(0.05)
-    assert kiln.get_level("input") == 0.0
-    assert kiln.get_spectrum(8, "input").max() == 0.0
+    assert kiln.mic.level() == 0.0
+    assert kiln.mic.spectrum(8).max() == 0.0
 
 
 def test_bad_arguments():
     with pytest.raises(ValueError, match="source"):
-        kiln.get_level("speaker")
-    with pytest.raises(ValueError, match="n_bands"):
-        kiln.get_spectrum(0)
+        an._level("speaker")
+    with pytest.raises(ValueError, match="bands"):
+        kiln.master.spectrum(0)
 
 
 @pytest.mark.audio
@@ -130,9 +131,9 @@ def test_spectrum_follows_the_running_device_stream(monkeypatch):
     monkeypatch.delenv("KILN_AUDIO", raising=False)  # setup opens the device
     import time
 
-    kiln.set_sound_volume(0.0)
+    kiln.master.volume = 0.0
     stream = kiln.SoundStream()
-    stream.setup(sample_rate=48000, buffer_size=256)
+    stream.open(sample_rate=48000, buffer_size=256)
     try:
         synth = kiln.Synth()
         synth.cutoff = 8000
@@ -141,7 +142,7 @@ def test_spectrum_follows_the_running_device_stream(monkeypatch):
         seen = []
         while time.perf_counter() < deadline:
             time.sleep(1 / 60)
-            seen.append((kiln.get_level(), kiln.get_spectrum(32)))
+            seen.append((kiln.master.level(), kiln.master.spectrum(32)))
         level, bands = seen[-1]
         assert level > 0.02
         # 440 Hz sits in the lower half of 40 Hz-16 kHz, in log spacing (band 15 of 32 is ~800 Hz).
@@ -150,7 +151,7 @@ def test_spectrum_follows_the_running_device_stream(monkeypatch):
         synth.note_off()
     finally:
         stream.close()
-        kiln.set_sound_volume(1.0)
+        kiln.master.volume = 1.0
 
 
 def test_kernel_survives_an_empty_input_buffer():
@@ -170,7 +171,7 @@ def test_kernel_survives_an_empty_input_buffer():
 
 def test_waveform_starts_at_a_rising_zero_crossing():
     x = play_sine(440.0, 0.5, seconds=0.1)
-    wave = kiln.get_waveform(256)
+    wave = kiln.master.waveform(256)
     assert wave.shape == (256,)
     # The trigger is the rising crossing of the window's own mean (a partial cycle leaves
     # a small offset), so the line starts near zero and on the way up.
@@ -180,11 +181,11 @@ def test_waveform_starts_at_a_rising_zero_crossing():
 
 
 def test_waveform_of_silence_and_bad_sizes():
-    assert not kiln.get_waveform(64).any()
+    assert not kiln.master.waveform(64).any()
     with pytest.raises(ValueError, match="n must"):
-        kiln.get_waveform(1)
+        kiln.master.waveform(1)
     with pytest.raises(ValueError, match="source"):
-        kiln.get_waveform(64, "speaker")
+        an._waveform(64, "speaker")
 
 
 @pytest.mark.slow
@@ -236,7 +237,7 @@ def test_waveform_never_reads_the_chunk_being_written():
 
     assert 2 * an.MAX_WAVEFORM + MAX_FRAMES <= RING_LEN
     with pytest.raises(ValueError, match="n must"):
-        kiln.get_waveform(an.MAX_WAVEFORM + 1)
+        kiln.master.waveform(an.MAX_WAVEFORM + 1)
     # A chunk half written: the samples before the counter are a ramp, the chunk ahead of it
     # (what the writer is filling) is garbage. The widest read must see only the ramp.
     pos = int(block[_shared.H_RING_POS])
@@ -245,7 +246,7 @@ def test_waveform_never_reads_the_chunk_being_written():
     block[RING_OFF + idx] = ramp / an.MAX_WAVEFORM
     ahead = (pos + np.arange(MAX_FRAMES)) % RING_LEN
     block[RING_OFF + ahead] = 99.0
-    wave = kiln.get_waveform(an.MAX_WAVEFORM)
+    wave = kiln.master.waveform(an.MAX_WAVEFORM)
     assert wave.shape == (an.MAX_WAVEFORM,) and np.abs(wave).max() <= 1.0
 
 
@@ -298,9 +299,9 @@ def test_device_data_is_at_most_a_buffer_and_a_frame_old(monkeypatch):
     monkeypatch.delenv("KILN_AUDIO", raising=False)  # setup opens the device
     import time
 
-    kiln.set_sound_volume(0.0)
+    kiln.master.volume = 0.0
     stream = kiln.SoundStream()
-    stream.setup(sample_rate=48000, buffer_size=256)
+    stream.open(sample_rate=48000, buffer_size=256)
     try:
         synth = kiln.Synth()
         synth.note_on(220)
@@ -325,25 +326,25 @@ def test_device_data_is_at_most_a_buffer_and_a_frame_old(monkeypatch):
         synth.note_off()
     finally:
         stream.close()
-        kiln.set_sound_volume(1.0)
+        kiln.master.volume = 1.0
 
 
 def test_volume_is_clamped_and_does_not_blank_the_analysis():
     try:
-        kiln.set_sound_volume(2.0)
-        assert kiln.get_sound_volume() == 1.0
-        kiln.set_sound_volume(-1.0)
-        assert kiln.get_sound_volume() == 0.0
+        kiln.master.volume = 2.0
+        assert kiln.master.volume == 1.0
+        kiln.master.volume = -1.0
+        assert kiln.master.volume == 0.0
         synth = kiln.Synth()
         synth.note_on(220)
         audio = offline.render(0.1)
         assert not audio.any()  # muted
-        assert kiln.get_level() > 0.02  # but the ring was written before the gain
+        assert kiln.master.level() > 0.02  # but the ring was written before the gain
         del synth
     finally:
-        kiln.set_sound_volume(1.0)
+        kiln.master.volume = 1.0
 
 
-def test_n_bands_must_be_an_int():
-    with pytest.raises(ValueError, match="n_bands"):
-        kiln.get_spectrum(8.5)
+def test_bands_must_be_an_int():
+    with raises_bad_type(ValueError, match="bands", param="bands"):
+        kiln.master.spectrum(8.5)

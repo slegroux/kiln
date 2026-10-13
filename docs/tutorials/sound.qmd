@@ -143,15 +143,17 @@ version of `examples/10_synth.py`, where left to right is pitch and up and down 
 cutoff:
 
 ```python
+import kiln
+
 class SynthExample(kiln.App):
     def setup(self):
         self.synth = kiln.Synth()
 
     def update(self):
-        self.synth.cutoff = kiln.map(self.mouse_y, kiln.get_height(), 0, 200, 8000)
+        self.synth.cutoff = kiln.map(kiln.mouse.y, kiln.window.height, 0, 200, 8000)
 
     def mouse_pressed(self, x, y, button):
-        self.synth.note_on(kiln.map(x, 0, kiln.get_width(), 55, 880))
+        self.synth.note_on(kiln.map(x, 0, kiln.window.width, 55, 880))
 
     def mouse_released(self, x, y, button):
         self.synth.note_off()
@@ -402,11 +404,11 @@ SCALE = [220.0, 247.0, 277.0, 330.0, 370.0, 440.0]  # A major pentatonic
 
 class Wander(kiln.App):
     def setup(self):
-        kiln.seed_random(7)
+        kiln.random_seed(7)
         self.synth = kiln.Synth()
 
     def update(self):
-        frame = kiln.get_frame_num()
+        frame = kiln.clock.frame
         self.synth.cutoff = 300 + 4000 * kiln.noise(frame * 0.015)
         if frame % 10 == 0:
             self.synth.note_on(SCALE[int(kiln.random(len(SCALE)))])
@@ -415,8 +417,8 @@ class Wander(kiln.App):
 
     def draw(self):
         kiln.background(18, 16, 24)
-        kiln.set_color(255, 107, 82)
-        kiln.draw_circle(200, 150, self.synth.cutoff / 40)
+        kiln.fill(255, 107, 82)
+        kiln.circle(200, 150, self.synth.cutoff / 40)
 
 
 record_app(Wander(), frames=240)
@@ -512,8 +514,8 @@ class Panel(kiln.App):
 
     def draw(self):
         kiln.background(18, 16, 24)
-        kiln.set_color(255, 107, 82)
-        kiln.draw_circle(380, 150, self.synth.cutoff / 50)   # it reads back what the slider set
+        kiln.fill(255, 107, 82)
+        kiln.circle(380, 150, self.synth.cutoff / 50)   # it reads back what the slider set
 
 show(Panel(), size=(520, 300), pixel_ratio=2, with_gui=True)
 ```

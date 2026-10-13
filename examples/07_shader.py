@@ -126,15 +126,15 @@ void main() {
 
 class ShaderExample(kiln.App):
     def setup(self):
-        kiln.set_frame_rate(60)
-        kiln.enable_alpha_blending()
+        kiln.clock.target_fps = 60
+        kiln.blend(kiln.Blend.ALPHA)
         self.use_shader = True
         self.jar = kiln.Image(JAR)
         self.shader = kiln.Shader(vertex=VERTEX, fragment=FRAGMENT)
         self.shader["jar"] = self.jar
         self.shader["line_spacing"] = LINE
         # The backdrop mask, unless nearly all the picture is grey.
-        chroma = np.ptp(self.jar.get_pixels()[..., :3], axis=-1)
+        chroma = np.ptp(self.jar.pixels[..., :3], axis=-1)
         has_colour = np.percentile(chroma, 95) > NEUTRAL_CHROMA
         self.shader["mask_backdrop"] = 1.0 if has_colour else 0.0
 
@@ -151,16 +151,16 @@ class ShaderExample(kiln.App):
     def draw(self):
         kiln.background(*PAPER)
         # Time is the app's clock; setting it here lets a render pin it.
-        self.shader["time"] = kiln.get_elapsed_time()
+        self.shader["time"] = kiln.clock.time
         if self.use_shader:
             with self.shader:
                 self.grid.draw()
         else:
-            kiln.set_color(255)
+            kiln.tint(255)
             with self.jar:
                 self.grid.draw()
-        kiln.set_color(28, 30, 52)
-        kiln.draw_bitmap_string("'s' toggles shader\nmove the mouse to push the lines", 20, 24)
+        kiln.fill(28, 30, 52)
+        kiln.text("'s' toggles shader\nmove the mouse to push the lines", 20, 24)
 
     def key_pressed(self, key):
         if key == ord("s"):

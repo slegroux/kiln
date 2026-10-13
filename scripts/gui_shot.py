@@ -32,7 +32,7 @@ class Sketch(kiln.App):
 
     def setup(self):
         if self.trails:
-            kiln.set_background_auto(False)
+            kiln.window.auto_clear = False
             kiln.background(20)
         self.gui = kiln.Gui("Controls", x=20, y=20, width=260)
         self.radius = self.gui.slider("radius", 0.7, 0.0, 1.0)
@@ -43,13 +43,13 @@ class Sketch(kiln.App):
         if not self.trails:
             kiln.background(20)
             return
-        t = kiln.get_frame_num() * 0.07
-        kiln.set_color(255, 122, 69, 150)
+        t = kiln.clock.frame * 0.07
+        kiln.fill(255, 122, 69, 150)
         for k in range(3):
             a = t + k * 2.1
-            kiln.draw_circle(150 + 110 * math.cos(a), 110 + 60 * math.sin(a * 1.3), 7)
-        kiln.set_color(120, 200, 255, 120)
-        kiln.draw_circle(150 + 100 * math.cos(-t), 140 + 20 * math.sin(t), 5)
+            kiln.circle(150 + 110 * math.cos(a), 110 + 60 * math.sin(a * 1.3), 7)
+        kiln.fill(120, 200, 255, 120)
+        kiln.circle(150 + 100 * math.cos(-t), 140 + 20 * math.sin(t), 5)
 
 
 class Widgets(Sketch):

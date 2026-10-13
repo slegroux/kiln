@@ -171,7 +171,7 @@ import kiln
 import kiln.sound
 from kiln.sound.offline import render
 
-for use in (kiln.Synth, lambda: render(0.1), lambda: kiln.SoundStream().setup()):
+for use in (kiln.Synth, lambda: render(0.1), lambda: kiln.SoundStream().open()):
     try:
         use()
     except ImportError as error:

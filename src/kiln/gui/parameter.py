@@ -13,7 +13,7 @@ picks it (``infer``), and which protocol the Parameter speaks:
 - ``BOOL`` (bool): ``bool()``, ``int()`` and ``float()``; no arithmetic.
 - ``STR`` (str): ``str()`` and ``format()`` only.
 - ``TUPLE`` (color, xy, range): ``len()``, indexing and iteration, so
-  ``x, y = param`` and ``kiln.set_color(param)`` work; no arithmetic.
+  ``x, y = param`` and ``kiln.fill(param)`` work; no arithmetic.
 
 Every kind also gets ``==`` and ``!=`` against its value, ``bool()``, ``str()``,
 ``format()`` (so ``f"{param:.2f}"`` works) and ``__array__`` (so numpy reads
@@ -58,9 +58,9 @@ equal* Parameter, not *this* one. Code that searches Parameters uses ``is``,
 import math
 import numbers
 import operator
-from collections.abc import Callable
+from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 
@@ -82,7 +82,7 @@ def _real(value: Any) -> Any:
     return value
 
 
-def _integral(value: Any) -> bool:
+def _integral(value: Any) -> TypeGuard[int]:  # a Python or numpy int, not a bool
     return isinstance(value, numbers.Integral) and not isinstance(value, bool | np.bool_)
 
 
@@ -322,7 +322,7 @@ class Parameter:
     Parameter are fine values.
 
     A number Parameter reads like the number it holds, so
-    ``kiln.draw_circle(x, y, radius)`` works without ``.value``. Arithmetic with
+    ``kiln.circle(x, y, radius)`` works without ``.value``. Arithmetic with
     numbers (on either side), unary ``-``/``+``/``abs``, ``round``, comparisons,
     ``float()``, ``int()`` and ``bool()`` all use the current value and give a
     plain number (or bool), never a Parameter. An int Parameter also works as an
@@ -362,28 +362,30 @@ class Parameter:
         self,
         name: str,
         value: Any,
-        min: float | None = None,
-        max: float | None = None,
+        min: float | numbers.Real | None = None,
+        max: float | numbers.Real | None = None,
         *,
         kind: "str | Kind | None" = None,
     ) -> None:
         if isinstance(value, Parameter):
             value = value._value
         k = _kind_for(name, value, min, max, kind)
+        lo: float | None = None  # the bounds as the kind keeps them (an int's are ints)
+        hi: float | None = None
         if k.bound is None:
             if min is not None or max is not None:
                 raise TypeError(f"Parameter {name!r}: a {k.name} has no min or max")
         else:
-            min = None if min is None else _checked(name, "min", k.bound, min)
-            max = None if max is None else _checked(name, "max", k.bound, max)
-            if min is not None and max is not None and min > max:
-                raise ValueError(f"Parameter {name!r}: min {min} is greater than max {max}")
+            lo = None if min is None else _checked(name, "min", k.bound, min)
+            hi = None if max is None else _checked(name, "max", k.bound, max)
+            if lo is not None and hi is not None and lo > hi:
+                raise ValueError(f"Parameter {name!r}: min {lo} is greater than max {hi}")
         start = _checked(name, "value", k.coerce, value, None, None)
-        if k.coerce(start, min, max) != start:
-            raise ValueError(f"Parameter {name!r}: value {value} is outside [{min}, {max}]")
+        if k.coerce(start, lo, hi) != start:
+            raise ValueError(f"Parameter {name!r}: value {value} is outside [{lo}, {hi}]")
         self._kind = k
         self._name = self._path = name
-        self._min, self._max = min, max
+        self._min, self._max = lo, hi
         self._default = self._value = start
         self._listeners: list[Callable[[Any], None]] = []
         if k.protocol == TUPLE and type(self) is Parameter:
@@ -676,33 +678,28 @@ class GridParameter(_SequenceParameter):
             raise ValueError(f"Parameter {self._name!r}: no track {track!r}")
         return int(track)
 
-    def pattern(self, track: "str | int") -> str:
-        """A row as a string, one character a step: ``x`` hit, ``X`` accent, ``.`` rest.
+    @property
+    def patterns(self) -> "GridPatterns":
+        """The rows as strings, keyed by track name or index: ``grid.patterns["kick"]``.
 
-        Args:
-            track: The row's name or index.
+        A row reads as one character a step: ``x`` hit, ``X`` accent, ``.`` rest
+        (``"x...X..x..x.X..."``). Setting one, ``grid.patterns["kick"] = "x... x... |
+        X..x ...."``, ignores spaces and ``|``, so it reads like a bar.
 
-        Returns:
-            For example ``"x...X..x..x.X..."``.
+        ``patterns`` is a mutable mapping (see ``GridPatterns``): ``"kick" in
+        grid.patterns``, ``dict(grid.patterns)``, ``grid.patterns.update(...)``.
 
         Raises:
-            ValueError: No such track.
+            KeyError: No such track.
+            ValueError: A character that is not ``x``, ``X`` or ``.``, or the wrong
+                number of steps.
         """
+        return GridPatterns(self)
+
+    def _pattern(self, track: "str | int") -> str:
         return "".join(_GLYPHS[cell] for cell in self._value[self._row(track)])
 
-    def set_pattern(self, track: "str | int", pattern: str) -> None:
-        """Sets a row from a string in the form ``pattern`` returns.
-
-        Spaces and ``|`` are ignored, so ``"x... x... | X..x ...."`` reads like a bar.
-
-        Args:
-            track: The row's name or index.
-            pattern: One of ``x``, ``X`` and ``.`` per step.
-
-        Raises:
-            ValueError: No such track, a character that is not ``x``, ``X`` or ``.``, or the
-                wrong number of steps.
-        """
+    def _set_pattern(self, track: "str | int", pattern: str) -> None:
         row = self._row(track)
         text = "".join(c for c in pattern if c not in " |")
         if len(text) != self._steps or any(c not in _GLYPHS for c in text):
@@ -711,3 +708,51 @@ class GridParameter(_SequenceParameter):
             )
         cells = tuple(_GLYPHS.index(c) for c in text)
         self.value = (*self._value[:row], cells, *self._value[row + 1 :])
+
+
+class GridPatterns(MutableMapping):
+    """``GridParameter.patterns``: a grid's rows as strings, keyed by track name or index.
+
+    A mutable mapping over the grid's fixed tracks: ``in``, ``get``, ``keys``,
+    ``items``, ``update`` and ``dict()`` work, with the track names as keys
+    (an index in range is accepted too). An unknown track raises ``KeyError``.
+    Deleting raises ``TypeError``: the tracks are fixed by the grid, so a row
+    cannot go; set it to rests (``"." * steps``) to clear it.
+    """
+
+    __slots__ = ("_grid",)
+
+    def __init__(self, grid: GridParameter) -> None:
+        self._grid = grid
+
+    def __contains__(self, track: object) -> bool:
+        if isinstance(track, str):
+            return track in self._grid.tracks
+        return _integral(track) and 0 <= track < len(self._grid.tracks)
+
+    def _check(self, track: "str | int") -> None:
+        if track not in self:
+            raise KeyError(f"Parameter {self._grid._name!r}: no track {track!r}")
+
+    def __getitem__(self, track: "str | int") -> str:
+        self._check(track)
+        return self._grid._pattern(track)
+
+    def __setitem__(self, track: "str | int", pattern: str) -> None:
+        self._check(track)
+        self._grid._set_pattern(track, pattern)
+
+    def __delitem__(self, track: "str | int") -> None:
+        raise TypeError(
+            f"Parameter {self._grid._name!r}: a grid's tracks are fixed; set "
+            "patterns[track] to rests ('.' * steps) to clear one"
+        )
+
+    def __iter__(self):
+        return iter(self._grid.tracks)
+
+    def __len__(self) -> int:
+        return len(self._grid.tracks)
+
+    def __repr__(self) -> str:
+        return f"<GridParameter.patterns {dict(self)}>"

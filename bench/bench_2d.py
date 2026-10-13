@@ -7,10 +7,10 @@ buffer swap); "build" is the time spent inside the drawing calls.
 
     uv run python bench/bench_2d.py [--frames 120] [--json out.json] [--check]
 
---check exits 1 if a plan gate fails: 10k draw_circle, 200k draw_circles, 10k
+--check exits 1 if a plan gate fails: 10k circle, 200k circles, 10k
 same-texture sprites and 4,096 instances with all 12 floats of each rewritten
 every frame must each take at most 16.7 ms per frame (median), and the same 10k
-draw_circle filled and stroked (set_stroke_color) at most twice as long as
+circle filled and stroked (set_stroke_color) at most twice as long as
 filled only. The 200k bulk circles with a stroke are reported next to the
 unstroked ones with their ratio, not gated. The Fbo, material, Vbo and
 two-texture scenarios are reported but not gated. The "gui panel, 40 widgets" scenario
@@ -33,7 +33,7 @@ import time
 import numpy as np
 
 import kiln
-from kiln.window import GlfwWindow
+from kiln._window import GlfwWindow
 
 GATE_MS = 16.7
 # A scenario with ``relative_to`` passes when its median frame is at most this
@@ -71,9 +71,9 @@ def circles_loop(n):
         radii = rng.uniform(1, 4, n).tolist()
 
         def draw():
-            kiln.set_color(255, 160, 60)
+            kiln.fill(255, 160, 60)
             for (x, y), r in zip(pts, radii, strict=True):
-                kiln.draw_circle(x, y, r)
+                kiln.circle(x, y, r)
 
         return draw
 
@@ -88,9 +88,9 @@ def stroked_circles_loop(n):
         draw = filled()
 
         def stroked():
-            kiln.set_stroke_color(40, 20, 10)
+            kiln.stroke(40, 20, 10)
             draw()
-            kiln.no_stroke()
+            kiln.stroke(None)
 
         return stroked
 
@@ -103,9 +103,9 @@ def rectangles_loop(n):
         rects = rng.uniform(0, (*SIZE, 12, 12), (n, 4)).tolist()
 
         def draw():
-            kiln.set_color(80, 200, 255)
+            kiln.fill(80, 200, 255)
             for x, y, w, h in rects:
-                kiln.draw_rectangle(x, y, w, h)
+                kiln.rect(x, y, w, h)
 
         return draw
 
@@ -120,12 +120,11 @@ def polygons_loop(n):
         offsets = [(8 * math.cos(a), 8 * math.sin(a)) for a in angles]
 
         def draw():
-            kiln.set_color(120, 255, 140)
+            kiln.fill(120, 255, 140)
             for cx, cy in centres:
-                kiln.begin_shape()
-                for dx, dy in offsets:
-                    kiln.vertex(cx + dx, cy + dy)
-                kiln.end_shape(True)
+                with kiln.shape(close=True):
+                    for dx, dy in offsets:
+                        kiln.vertex(cx + dx, cy + dy)
 
         return draw
 
@@ -138,8 +137,8 @@ def glyphs(n):
         text = "\n".join([line] * (n // 50))
 
         def draw():
-            kiln.set_color(255, 255, 255)
-            kiln.draw_bitmap_string(text, 2, 12)
+            kiln.fill(255, 255, 255)
+            kiln.text(text, 2, 12)
 
         return draw
 
@@ -153,7 +152,7 @@ def circles_bulk(n):
         radius = rng.uniform(1, 4, n)
 
         def draw():
-            kiln.draw_circles(xy, radius, (255, 160, 60))
+            kiln.circles(xy, radius, (255, 160, 60))
 
         return draw
 
@@ -168,9 +167,9 @@ def stroked_circles_bulk(n):
         draw = filled()
 
         def stroked():
-            kiln.set_stroke_color(40, 20, 10)
+            kiln.stroke(40, 20, 10)
             draw()
-            kiln.no_stroke()
+            kiln.stroke(None)
 
         return stroked
 
@@ -185,18 +184,16 @@ def segments(n):
         pts = rng.uniform(20, (SIZE[0] - 20, SIZE[1] - 20), (n, 2)).tolist()
 
         def draw():
-            kiln.fill()
             for i, (x, y) in enumerate(pts):
                 if i % 2 == 0:
-                    kiln.set_color(255, 160, 60)
-                    kiln.draw_circle(x, y, 6)
+                    kiln.fill(255, 160, 60)
+                    kiln.circle(x, y, 6)
                 else:
-                    kiln.set_color(80, 200, 255)
-                    kiln.begin_shape()
-                    kiln.vertex(x - 6, y - 6)
-                    kiln.vertex(x + 6, y - 6)
-                    kiln.vertex(x, y + 6)
-                    kiln.end_shape(True)
+                    kiln.fill(80, 200, 255)
+                    with kiln.shape(close=True):
+                        kiln.vertex(x - 6, y - 6)
+                        kiln.vertex(x + 6, y - 6)
+                        kiln.vertex(x, y + 6)
 
         return draw
 
@@ -256,7 +253,7 @@ def instanced_swarm(n):
             data["shape"][:, 1] = 0.3 * np.sin(data["phase"] * 0.5)
             vbo = state["vbo"]
             for name, values in data.items():
-                vbo.set_attribute(name, values, divisor=1)
+                vbo.upload_attribute(name, values, divisor=1)
             with state["shader"]:
                 vbo.draw()
 
@@ -287,7 +284,7 @@ def sprites(n, textures):
                     kiln.Image.from_pixels(soft_dot() // (k + 1)) for k in range(textures)
                 ]
             images = state["images"]
-            kiln.set_color(255, 200, 120)
+            kiln.tint(255, 200, 120)
             for i, (x, y) in enumerate(pts):
                 images[i % textures].draw(x - 4, y - 4, 8, 8)
 
@@ -310,8 +307,8 @@ def fbo_pass(n):
                 state["fbo"] = kiln.Fbo(*SIZE)
             with state["fbo"]:
                 kiln.clear(10, 10, 20, 255)
-                kiln.draw_circles(xy, radius, (255, 160, 60))
-            kiln.set_color(255)
+                kiln.circles(xy, radius, (255, 160, 60))
+            kiln.fill(255)
             state["fbo"].draw(0, 0)
 
         return draw
@@ -347,7 +344,7 @@ def full_screen_material():
             if not state:
                 state["shader"] = kiln.Shader(RIPPLES)
             with state["shader"]:
-                kiln.draw_rectangle(0, 0, *SIZE)
+                kiln.rect(0, 0, *SIZE)
 
         return draw
 
@@ -369,7 +366,7 @@ def static_vbo(vertices):
         def draw():
             if not state:
                 state["vbo"] = kiln.Vbo(vertices=xy, colors=colors)
-            kiln.set_color(255)
+            kiln.fill(255)
             state["vbo"].draw()
 
         return draw
@@ -449,20 +446,18 @@ def gui_panel(with_panel):
 
 
 SCENARIOS = [
-    Scenario("10k draw_circle", circles_loop(10_000), gate=True),
-    Scenario(
-        "10k draw_circle + stroke", stroked_circles_loop(10_000), relative_to="10k draw_circle"
-    ),
-    Scenario("10k draw_rectangle", rectangles_loop(10_000)),
-    Scenario("1k begin_shape polygons (5 vertices)", polygons_loop(1_000)),
+    Scenario("10k circle", circles_loop(10_000), gate=True),
+    Scenario("10k circle + stroke", stroked_circles_loop(10_000), relative_to="10k circle"),
+    Scenario("10k rect", rectangles_loop(10_000)),
+    Scenario("1k shape() polygons (5 vertices)", polygons_loop(1_000)),
     Scenario("2k bitmap glyphs", glyphs(2_000)),
-    Scenario("10k draw_circles (bulk)", circles_bulk(10_000)),
-    Scenario("100k draw_circles (bulk)", circles_bulk(100_000)),
-    Scenario("200k draw_circles (bulk)", circles_bulk(200_000), gate=True),
+    Scenario("10k circles (bulk)", circles_bulk(10_000)),
+    Scenario("100k circles (bulk)", circles_bulk(100_000)),
+    Scenario("200k circles (bulk)", circles_bulk(200_000), gate=True),
     Scenario(
-        "200k draw_circles (bulk) + stroke",
+        "200k circles (bulk) + stroke",
         stroked_circles_bulk(200_000),
-        relative_to="200k draw_circles (bulk)",
+        relative_to="200k circles (bulk)",
         report_only=True,
     ),
     Scenario("500 alternating SDF/mesh segments", segments(500)),

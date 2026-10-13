@@ -1,6 +1,5 @@
 """Helpers for testing sketches: render an App offscreen and read the pixels."""
 
-import inspect
 import math
 import numbers
 from collections.abc import Callable, Iterator, Sequence
@@ -11,14 +10,15 @@ from types import SimpleNamespace
 import numpy as np
 
 from kiln import _state, utils
-from kiln.app import App
+from kiln._window import GlfwWindow
+from kiln.app import App, start_values
+from kiln.color import ColorLike
 from kiln.events import MouseButton
-from kiln.window import GlfwWindow
 
 
 @dataclass(frozen=True)
 class MouseMove:
-    """Scripted mouse move for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted mouse move for ``render_frames(events=...)``.
 
     Args:
         x: Mouse x in window points.
@@ -34,7 +34,7 @@ class MouseMove:
 
 @dataclass(frozen=True)
 class MousePress:
-    """Scripted mouse press for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted mouse press for ``render_frames(events=...)``.
 
     Args:
         button: A MouseButton.
@@ -52,7 +52,7 @@ class MousePress:
 
 @dataclass(frozen=True)
 class MouseRelease:
-    """Scripted mouse release for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted mouse release for ``render_frames(events=...)``.
 
     Args:
         button: A MouseButton.
@@ -69,8 +69,8 @@ class MouseRelease:
 
 
 @dataclass(frozen=True)
-class Scroll:
-    """Scripted scroll for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+class MouseScroll:
+    """Scripted scroll for ``render_frames(events=...)``.
 
     Args:
         scroll_x: Horizontal scroll amount.
@@ -86,7 +86,7 @@ class Scroll:
 
 @dataclass(frozen=True)
 class MouseEnter:
-    """Scripted cursor entering the window. Kiln-specific, no oF equivalent."""
+    """Scripted cursor entering the window."""
 
     def _steps(self) -> list[tuple[str, tuple]]:
         return [("mouse_enter", ())]
@@ -94,7 +94,7 @@ class MouseEnter:
 
 @dataclass(frozen=True)
 class MouseExit:
-    """Scripted cursor leaving the window. Kiln-specific, no oF equivalent."""
+    """Scripted cursor leaving the window."""
 
     def _steps(self) -> list[tuple[str, tuple]]:
         return [("mouse_exit", ())]
@@ -102,7 +102,7 @@ class MouseExit:
 
 @dataclass(frozen=True)
 class KeyPress:
-    """Scripted key press for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted key press for ``render_frames(events=...)``.
 
     Args:
         key: A Key member or a character code such as ``ord("a")``.
@@ -116,7 +116,7 @@ class KeyPress:
 
 @dataclass(frozen=True)
 class KeyRelease:
-    """Scripted key release for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted key release for ``render_frames(events=...)``.
 
     Args:
         key: A Key member or a character code such as ``ord("a")``.
@@ -130,7 +130,7 @@ class KeyRelease:
 
 @dataclass(frozen=True)
 class Drop:
-    """Scripted file drop for ``render_frames(events=...)``. Kiln-specific, no oF equivalent.
+    """Scripted file drop for ``render_frames(events=...)``.
 
     Args:
         files: Paths of the dropped files.
@@ -152,17 +152,12 @@ def _at(x: float | None, y: float | None) -> list[tuple[str, tuple]]:
 
 def _steps(event) -> list[tuple[str, tuple]]:
     """Turns one typed event into ``(name, args)`` steps, raising ValueError if it is bad."""
-    if hasattr(event, "_steps"):
-        return event._steps()
-    name, *args = event
-    method = getattr(GlfwWindow, "simulate_" + name, None) if isinstance(name, str) else None
-    if method is None:
-        raise ValueError(f"unknown simulated event {name!r}")
-    try:
-        inspect.signature(method).bind(None, *args)
-    except TypeError as error:
-        raise ValueError(f"bad arguments for simulated event {name!r}: {error}") from None
-    return [(name, tuple(args))]
+    if not hasattr(event, "_steps"):
+        raise ValueError(
+            f"an event is a typed event such as MouseMove(x, y) or KeyPress(key), not {event!r} "
+            "(the (frame, name, *args) tuples were removed in 0.2.0)"
+        )
+    return event._steps()
 
 
 def drain_calls() -> None:
@@ -187,7 +182,7 @@ def drain_calls() -> None:
 def pinned_clock(fps: float) -> Iterator[None]:
     """Runs Kiln's clock off the frame number: frame n starts at ``n / fps`` seconds.
 
-    Kiln-specific, no oF equivalent. For deterministic tests and renders: a run's
+    For deterministic tests and renders: a run's
     timing depends only on how many frames have passed, never on the machine's
     speed or load, so the same sketch gives the same pixels and the same state
     every time::
@@ -199,12 +194,11 @@ def pinned_clock(fps: float) -> Iterator[None]:
         assert (first == second).all()
 
     Inside the block, for an App that starts running there, every frame lasts
-    exactly ``1 / fps`` seconds: ``kiln.get_elapsed_time`` and
-    ``get_elapsed_time_millis`` (and so ``Material.time``, a shader's
-    ``kiln_time``) read ``n / fps`` during frame n, ``get_last_frame_time`` reads
-    ``1 / fps`` from the first frame on, ``get_frame_rate`` reads ``fps``, and
-    ``fixed_steps(rate)`` gives exactly ``rate`` steps per second of pinned time
-    (``fps / rate`` frames). Frames are not paced: ``set_frame_rate`` waits for
+    exactly ``1 / fps`` seconds: ``kiln.clock.time`` (and so ``Material.time``, a shader's
+    ``kiln_time``) reads ``n / fps`` during frame n, ``clock.dt`` reads
+    ``1 / fps`` from the first frame on, ``clock.fps`` reads ``fps``, and
+    ``clock.fixed_steps(rate)`` gives exactly ``rate`` steps per second of pinned time
+    (``fps / rate`` frames). Frames are not paced: ``clock.target_fps`` waits for
     nothing, so a long pinned run takes only as long as its drawing.
 
     Only an App started inside the block is pinned, and the clock moves only
@@ -265,12 +259,15 @@ def render_frames(
     *,
     pixel_ratio: float = 1.0,
     on_frame: Callable[[np.ndarray], None] | None = None,
-    events: Sequence[tuple] = (),
+    events: Sequence[tuple[int, object]] = (),
     with_gui: bool = False,
+    fps: float | None = None,
+    background: ColorLike | None = None,
+    auto_clear: bool = True,
+    exit_on_escape: bool | None = None,
 ) -> np.ndarray:
     """Runs ``app`` for ``frames`` frames in a hidden window and returns the last frame.
 
-    Kiln-specific, no oF equivalent (closest: ofSaveScreen into an ofPixels).
     The app's full lifecycle runs: setup, then update and draw per frame, then
     exit. Input can be scripted with ``events``, so tests and docs can drive
     mouse and keyboard handlers. To keep every frame, for an animation, pass ``on_frame``:
@@ -293,19 +290,17 @@ def render_frames(
         events: Scripted input, a sequence of ``(frame, event)`` pairs where
             ``event`` is a typed event (``MouseMove(x, y)``,
             ``MousePress(button, x=None, y=None)``, ``MouseRelease``,
-            ``Scroll(scroll_x, scroll_y)``, ``MouseEnter()``, ``MouseExit()``,
+            ``MouseScroll(scroll_x, scroll_y)``, ``MouseEnter()``, ``MouseExit()``,
             ``KeyPress(key)``, ``KeyRelease(key)``,
-            ``Drop(files)``), or the older ``(frame, name, *args)`` tuples.
-            Each fires through the same dispatch as real input, right before
-            that frame's ``update`` (frames count from 0). Arity and names are
-            checked before the window opens. Tuple names and args:
-            ``"mouse_move", x, y``; ``"mouse_press"`` and ``"mouse_release"``
-            with an optional MouseButton (default LEFT), at the current mouse
-            position; ``"scroll", scroll_x, scroll_y``; ``"mouse_enter"``;
-            ``"mouse_exit"``; ``"key_press", key`` and ``"key_release", key``
-            with a Key or a character code; ``"drop", [paths]``.
+            ``Drop(files)``). Each fires through the same dispatch as real
+            input, right before that frame's ``update`` (frames count from 0).
+            The events are checked before the window opens.
         with_gui: Include the Gui panels in the returned frame and in the
             frames given to ``on_frame``, as they were shown.
+        fps: The starting ``kiln.clock.target_fps``, as ``kiln.run`` takes it.
+        background: The starting ``kiln.window.background``, as ``kiln.run`` takes it.
+        auto_clear: The starting ``kiln.window.auto_clear``, as ``kiln.run`` takes it.
+        exit_on_escape: The starting ``kiln.window.exit_on_escape``, as ``kiln.run`` takes it.
 
     Returns:
         The final frame as an (h, w, 4) uint8 RGBA array, top row first, where
@@ -319,18 +314,25 @@ def render_frames(
     if frames < 1:
         raise ValueError(f"render_frames needs at least 1 frame, got {frames}")
     schedule: dict[int, list] = {}
-    for frame, *rest in events:
+    for pair in events:
+        if not isinstance(pair, (tuple, list)) or len(pair) != 2:
+            raise ValueError(
+                f"bad simulated event {pair!r}: give (frame, event) pairs such as "
+                "(0, MouseMove(x, y)); the (frame, name, *args) tuples were removed in 0.2.0"
+            )
+        frame, event = pair
         if not 0 <= frame < frames:
-            raise ValueError(f"simulated event {(frame, *rest)!r} is outside {frames} frames")
+            raise ValueError(f"simulated event {pair!r} is outside {frames} frames")
         try:
-            steps = _steps(rest[0] if len(rest) == 1 and not isinstance(rest[0], str) else rest)
+            steps = _steps(event)
         except (ValueError, TypeError) as error:
-            raise ValueError(f"bad simulated event {(frame, *rest)!r}: {error}") from None
+            raise ValueError(f"bad simulated event {pair!r}: {error}") from None
         schedule.setdefault(frame, []).extend(steps)
     window = GlfwWindow(
         size[0], size[1], title="kiln-test", visible=False, vsync=False, pixel_ratio=pixel_ratio
     )
     try:
+        start_values(fps, background, auto_clear, exit_on_escape)
         # The mouse starts outside the window, so a run never depends on where the real
         # pointer rests (it could otherwise hover a panel and open a tooltip).
         window.loop(
@@ -355,7 +357,7 @@ __all__ = [
     "MouseMove",
     "MousePress",
     "MouseRelease",
-    "Scroll",
+    "MouseScroll",
     "drain_calls",
     "pinned_clock",
     "render_frames",

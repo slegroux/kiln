@@ -175,7 +175,7 @@ def bench_tree(ticks):
 def bench_ecosystem(steps):
     rng = np.random.default_rng(0)
     n = ECO_AGENTS
-    food = agents.Field((256, 256), ECO_WORLD, diffuse=20.0, regrow=0.15, cap=1.0)
+    food = agents.Field((256, 256), ECO_WORLD, diffusion=20.0, regrowth=0.15, cap=1.0)
     food.values[:] = rng.uniform(0.0, 0.6, food.values.shape)
     pop = agents.Population(
         n,

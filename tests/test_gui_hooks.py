@@ -18,7 +18,7 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    Scroll,
+    MouseScroll,
     render_frames,
 )
 
@@ -34,7 +34,7 @@ GREEN = (0, 255, 0, 255)
 class Probe(widgets.Widget):
     """Records every hook; its left half shows a hand, its right half a resize arrow."""
 
-    takes = (Key.ESC, Key.TAB, ord("a"))
+    takes = (Key.ESCAPE, Key.TAB, ord("a"))
 
     def __init__(self):
         super().__init__()
@@ -89,8 +89,8 @@ class Box(widgets.Popup):
         self.events.append("close")
 
     def draw_shapes(self, fonts):
-        kiln.set_color(*GREEN)
-        kiln.draw_rectangle(150, 150, 100, 100)
+        kiln.fill(*GREEN)
+        kiln.rect(150, 150, 100, 100)
 
 
 class Opener(widgets.Widget):
@@ -174,10 +174,10 @@ def test_a_widget_chooses_its_cursor_by_position(cursor_calls):
 
 def test_a_scroll_reaches_the_row_under_the_pointer_and_never_the_app():
     app = Hooks()
-    events = [(0, MouseMove(100, PROBE_Y)), (1, Scroll(0, 2))]
-    events += [(2, MouseMove(100, SLIDER_Y)), (3, Scroll(0, 3))]  # a row without scroll
-    events += [(4, MouseMove(100, 30)), (5, Scroll(0, 4))]  # the header
-    events += [(6, AWAY), (7, Scroll(0, 5))]  # off the panel: the App's
+    events = [(0, MouseMove(100, PROBE_Y)), (1, MouseScroll(0, 2))]
+    events += [(2, MouseMove(100, SLIDER_Y)), (3, MouseScroll(0, 3))]  # a row without scroll
+    events += [(4, MouseMove(100, 30)), (5, MouseScroll(0, 4))]  # the header
+    events += [(6, AWAY), (7, MouseScroll(0, 5))]  # off the panel: the App's
     run(app, events)
     assert app.probe.events == [("scroll", 2)]
     assert app.log == [("scrolled", 5)]
@@ -189,13 +189,16 @@ def test_a_scroll_reaches_the_row_under_the_pointer_and_never_the_app():
 def test_a_focused_widget_takes_keys_first_and_their_releases_too():
     app = Hooks()
     events = click(0, PROBE_Y)  # focus the probe
-    events += key(2, ord("a")) + key(4, Key.ESC) + key(6, Key.TAB)  # taken
+    events += key(2, ord("a")) + key(4, Key.ESCAPE) + key(6, Key.TAB)  # taken
     events += key(8, ord("b"))  # declined: the App gets it, press and release
     run(app, events, frames=12)
     assert app.layer.focus is app.probe
-    assert app.probe.events == ["press", ("key", ord("a")), ("key", Key.ESC), ("key", Key.TAB)] + [
-        ("key", ord("b"))
-    ]
+    assert app.probe.events == [
+        "press",
+        ("key", ord("a")),
+        ("key", Key.ESCAPE),
+        ("key", Key.TAB),
+    ] + [("key", ord("b"))]
     assert app.log == [("key", ord("b")), ("key up", ord("b"))]
     assert app.gui.visible  # Tab was the widget's, not the panels' toggle
 
@@ -205,9 +208,9 @@ def test_esc_taken_by_the_focus_does_not_quit():
 
     class Count(Hooks):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
-    run(Count(), click(0, PROBE_Y) + key(3, Key.ESC), frames=8)
+    run(Count(), click(0, PROBE_Y) + key(3, Key.ESCAPE), frames=8)
     assert len(frames) == 8
 
 
@@ -225,7 +228,7 @@ def test_a_press_elsewhere_or_hiding_the_panel_ends_the_focus():
 
     class Hide(Hooks):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.visible = False
 
     app = Hide()
@@ -239,10 +242,10 @@ def test_with_no_focus_tab_and_esc_behave_as_before():
 
     class Count(Hooks):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
     app = Count()
-    run(app, key(0, Key.TAB) + key(2, Key.ESC), frames=8)
+    run(app, key(0, Key.TAB) + key(2, Key.ESCAPE), frames=8)
     assert not app.gui.visible and len(frames) == 3  # Tab hid the panels; Esc quit
 
 
@@ -271,7 +274,7 @@ def test_a_popup_takes_presses_drags_and_scrolls_first():
     events = click(0, OPENER_Y)
     # Panel B's slider row is y 188..212 under the popup: B must not see any of this.
     events += [(2, MouseMove(200, 200)), (3, MousePress(x=200, y=200))]
-    events += [(4, MouseMove(210, 205)), (5, MouseRelease()), (6, Scroll(0, 1))]
+    events += [(4, MouseMove(210, 205)), (5, MouseRelease()), (6, MouseScroll(0, 1))]
     run(app, events)
     box = app.opener.box
     assert box.events == [("press", 200, 200), ("drag", 210, 205), ("release", 210, 205)] + [
@@ -297,10 +300,10 @@ def test_esc_closes_a_popup_without_quitting_or_reaching_the_app():
 
     class Count(WithB):
         def update(self):
-            frames.append(kiln.get_frame_num())
+            frames.append(kiln.clock.frame)
 
     app = Count()
-    run(app, click(0, OPENER_Y) + key(3, Key.ESC), frames=8)
+    run(app, click(0, OPENER_Y) + key(3, Key.ESCAPE), frames=8)
     assert app.layer.popup is None and app.opener.box.events == ["close"]
     assert len(frames) == 8 and app.log == []
 
@@ -308,7 +311,7 @@ def test_esc_closes_a_popup_without_quitting_or_reaching_the_app():
 def test_hiding_the_panel_of_its_widget_closes_the_popup():
     class Hide(WithB):
         def update(self):
-            if kiln.get_frame_num() == 3:
+            if kiln.clock.frame == 3:
                 self.gui.visible = False
 
     app = Hide()

@@ -79,10 +79,12 @@ class Senses:
 
     def _sees(self, pos, src, dst, dist) -> np.ndarray:
         """Which of the pairs ``src -> dst``, ``dist`` apart at ``pos``, are in view."""
+        heading = self._heading
+        assert heading is not None  # asked only when the sense has a view cone
         ahead = np.zeros(len(src))
         for c in range(pos.shape[1]):
             column = np.ascontiguousarray(pos[:, c])
-            ahead += (column[dst] - column[src]) * self._heading[src, c]
+            ahead += (column[dst] - column[src]) * heading[src, c]
         return (ahead >= self._cos * dist) | self._still[src]
 
     @functools.cached_property

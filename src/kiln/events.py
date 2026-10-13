@@ -1,7 +1,9 @@
-"""Input events: key and mouse codes, event records and polling functions."""
+"""Input events: key and mouse codes, event records, the live ``kiln.mouse`` and ``kiln.keys``."""
 
 import enum
+from collections.abc import Iterator, Set
 from dataclasses import dataclass, field
+from typing import Final
 
 import glfw
 
@@ -9,18 +11,17 @@ from kiln import _state
 
 
 class Key(enum.IntEnum):
-    """Codes of the non-printable keys, with openFrameworks' values.
+    """Codes of the non-printable keys.
 
-    Printable keys have no member: as in oF, their code is the character they
-    type, so ``key == ord("a")`` and shift gives ``ord("A")``. Equivalent to
-    the OF_KEY_* constants.
+    Printable keys have no member: their code is the character they
+    type, so ``key == ord("a")`` and shift gives ``ord("A")``.
     """
 
     RETURN = 13
-    ESC = 27
+    ESCAPE = 27
     TAB = 9
     BACKSPACE = 8
-    DEL = 127
+    DELETE = 127
     SPACE = 32
     SHIFT = 0x1
     CONTROL = 0x2
@@ -61,10 +62,7 @@ class Key(enum.IntEnum):
 
 
 class MouseButton(enum.IntEnum):
-    """Mouse buttons, with openFrameworks' values.
-
-    Equivalent to OF_MOUSE_BUTTON_LEFT, _MIDDLE and _RIGHT.
-    """
+    """Mouse buttons: ``LEFT`` 0, ``MIDDLE`` 1 and ``RIGHT`` 2."""
 
     LEFT = 0
     MIDDLE = 1
@@ -73,13 +71,13 @@ class MouseButton(enum.IntEnum):
 
 @dataclass
 class KeyEvent:
-    """A key press or release. Equivalent to ofKeyEventArgs.
+    """A key press or release.
 
     Attributes:
         key: The key code: a Key member, or the typed character's code.
         keycode: The GLFW key code of the physical key, independent of shift.
         scancode: The raw platform scancode.
-        modifiers: The modifier keys held, as oF's bits: ``Key.SHIFT``,
+        modifiers: The modifier keys held, as bits: ``Key.SHIFT``,
             ``Key.CONTROL``, ``Key.ALT`` and ``Key.SUPER`` (``Key.COMMAND``),
             so ``event.modifiers & kiln.Key.COMMAND`` tests for Command. Lock
             keys (Caps Lock, Num Lock) are not included.
@@ -93,7 +91,7 @@ class KeyEvent:
 
 @dataclass
 class MouseEvent:
-    """A mouse event. Equivalent to ofMouseEventArgs.
+    """A mouse event.
 
     Attributes:
         x: Mouse x in window points.
@@ -101,7 +99,7 @@ class MouseEvent:
         button: The button involved, or -1 for moves and scrolls.
         scroll_x: Horizontal scroll amount, 0 for other events.
         scroll_y: Vertical scroll amount, 0 for other events.
-        modifiers: The modifier keys held, as oF's bits (see ``KeyEvent.modifiers``).
+        modifiers: The modifier keys held, as bits (see ``KeyEvent.modifiers``).
     """
 
     x: float
@@ -113,8 +111,8 @@ class MouseEvent:
 
 
 @dataclass
-class DragInfo:
-    """Files dropped on the window. Equivalent to ofDragInfo.
+class DropInfo:
+    """Files dropped on the window.
 
     Attributes:
         files: Paths of the dropped files.
@@ -128,10 +126,10 @@ class DragInfo:
 _SPECIAL_KEYS = {
     glfw.KEY_ENTER: Key.RETURN,
     glfw.KEY_KP_ENTER: Key.RETURN,
-    glfw.KEY_ESCAPE: Key.ESC,
+    glfw.KEY_ESCAPE: Key.ESCAPE,
     glfw.KEY_TAB: Key.TAB,
     glfw.KEY_BACKSPACE: Key.BACKSPACE,
-    glfw.KEY_DELETE: Key.DEL,
+    glfw.KEY_DELETE: Key.DELETE,
     glfw.KEY_LEFT_SHIFT: Key.LEFT_SHIFT,
     glfw.KEY_RIGHT_SHIFT: Key.RIGHT_SHIFT,
     glfw.KEY_LEFT_CONTROL: Key.LEFT_CONTROL,
@@ -162,7 +160,7 @@ _KEYPAD_CHARS = {
     glfw.KEY_KP_EQUAL: "=",
 }
 
-# oF's modifier bit for each GLFW modifier bit; the lock bits have none.
+# The Key modifier bit for each GLFW modifier bit; the lock bits have none.
 _GLFW_MODS = (
     (glfw.MOD_SHIFT, Key.SHIFT),
     (glfw.MOD_CONTROL, Key.CONTROL),
@@ -170,8 +168,8 @@ _GLFW_MODS = (
     (glfw.MOD_SUPER, Key.SUPER),
 )
 
-# The generic modifier code held while either side's key is down, as in oF.
-MODIFIER_KEYS = {
+# The generic modifier code held while either side's key is down.
+MODIFIER_KEYS: dict[int, Key] = {
     Key.LEFT_SHIFT: Key.SHIFT,
     Key.RIGHT_SHIFT: Key.SHIFT,
     Key.LEFT_CONTROL: Key.CONTROL,
@@ -184,13 +182,13 @@ MODIFIER_KEYS = {
 
 
 def glfw_to_modifiers(mods: int) -> int:
-    """Converts GLFW modifier bits to oF's (``Key.SHIFT`` | ``Key.CONTROL`` ...).
+    """Converts GLFW modifier bits to Kiln's (``Key.SHIFT`` | ``Key.CONTROL`` ...).
 
     Args:
         mods: GLFW modifier bits, lock bits included or not.
 
     Returns:
-        The same modifiers as oF's OF_KEY_* bits, without the lock keys.
+        The same modifiers as ``Key`` bits, without the lock keys.
     """
     out = 0
     for glfw_bit, of_bit in _GLFW_MODS:
@@ -217,7 +215,7 @@ def glfw_to_key(key: int, scancode: int, mods: int) -> int | None:
         mods: GLFW modifier bits.
 
     Returns:
-        The key code, or None for keys oF has no code for (caps lock, menu...).
+        The key code, or None for keys ``Key`` has no code for (caps lock, menu...).
     """
     if key in _SPECIAL_KEYS:
         return int(_SPECIAL_KEYS[key])
@@ -240,86 +238,137 @@ def glfw_to_key(key: int, scancode: int, mods: int) -> int | None:
     return ord(_US_SHIFTED.get(char, char) if shift else char)
 
 
-def get_mouse_x() -> float:
-    """Returns the mouse x in window points. Equivalent to ofGetMouseX.
-
-    Returns:
-        The x of the last mouse position, 0 before the window sees the mouse.
-    """
+def _held_buttons() -> frozenset[int]:
     window = _state.window
-    return window.mouse_x if window else 0.0
+    if window is None or window.gui_layer.holds_pointer:
+        return frozenset()  # no App, or a panel has the gesture: the sketch does not
+    return frozenset(window.buttons_down)
 
 
-def get_mouse_y() -> float:
-    """Returns the mouse y in window points, origin top-left. Equivalent to ofGetMouseY.
-
-    Returns:
-        The y of the last mouse position, 0 before the window sees the mouse.
-    """
-    window = _state.window
-    return window.mouse_y if window else 0.0
-
-
-def get_previous_mouse_x() -> float:
-    """Returns the mouse x before the latest move. Equivalent to ofGetPreviousMouseX.
-
-    Returns:
-        The previous x in window points.
-    """
-    window = _state.window
-    return window.previous_mouse_x if window else 0.0
-
-
-def get_previous_mouse_y() -> float:
-    """Returns the mouse y before the latest move. Equivalent to ofGetPreviousMouseY.
-
-    Returns:
-        The previous y in window points.
-    """
-    window = _state.window
-    return window.previous_mouse_y if window else 0.0
-
-
-def get_mouse_pressed(button: int | None = None) -> bool:
-    """Tells whether a mouse button is held. Equivalent to ofGetMousePressed.
-
-    Args:
-        button: A MouseButton, or None for any button.
-
-    Returns:
-        True if that button (or any button) is down and no Gui panel holds the gesture.
-    """
+def _held_keys() -> frozenset[int]:
     window = _state.window
     if window is None:
-        return False
-    if window.gui_layer.holds_pointer:
-        return False  # a panel has the gesture: the sketch does not
-    return bool(window.buttons_down) if button is None else button in window.buttons_down
+        return frozenset()
+    return frozenset(window.keys_down - window.gui_layer.keys_taken)
 
 
-def get_key_pressed(key: int | None = None) -> bool:
-    """Tells whether a key is held. Equivalent to ofGetKeyPressed.
+def _member(enum_cls, code: int) -> int:
+    """``code`` as a member of ``enum_cls`` when it has one (``Key.LEFT``), else the plain code."""
+    return enum_cls._value2member_map_.get(code, code)
 
-    Args:
-        key: A Key member or character code such as ``ord("a")``, or None for any key.
 
-    Returns:
-        True if that key (or any key) is down, leaving out keys a Gui text field or open
-        popup took.
+class MouseButtons(Set):
+    """The mouse buttons held now, a live set view: ``MouseButton.LEFT in kiln.mouse.buttons``.
+
+    Empty before ``kiln.run`` and while a Gui panel holds the gesture. It is a view,
+    not a value: it is not hashable, ``set(kiln.mouse.buttons)`` takes a snapshot, and
+    the set operators (``&``, ``|``, ``-``) give a frozenset.
     """
-    window = _state.window
-    if window is None:
-        return False
-    keys = window.keys_down - window.gui_layer.keys_taken
-    return bool(keys) if key is None else key in keys
+
+    @classmethod
+    def _from_iterable(cls, it) -> frozenset:
+        return frozenset(it)
+
+    def __contains__(self, button: object) -> bool:
+        window = _state.window
+        if window is None or window.gui_layer.holds_pointer:
+            return False
+        return button in window.buttons_down
+
+    def __iter__(self) -> Iterator[int]:
+        return (_member(MouseButton, b) for b in _held_buttons())
+
+    def __len__(self) -> int:
+        return len(_held_buttons())
+
+    def __repr__(self) -> str:
+        return f"<kiln.mouse.buttons {set(_held_buttons())}>"
 
 
-def set_escape_quits_app(quits: bool) -> None:
-    """Sets whether ESC closes the window (it does by default). Equivalent to ofSetEscapeQuitsApp.
+class Mouse:
+    """The mouse, live: ``kiln.mouse.x``, ``kiln.mouse.pressed``.
 
-    Args:
-        quits: True to close on ESC, False to hand ESC to ``key_pressed`` only.
+    Every read is the state now, so ``from kiln import mouse`` stays current.
+    Before ``kiln.run`` the position reads 0 and no button is held.
     """
-    _state.escape_quits = quits
-    if _state.window is not None:
-        _state.window.escape_quits = quits
+
+    @property
+    def x(self) -> float:
+        """The mouse x in window points, 0 before the window sees the mouse."""
+        window = _state.window
+        return window.mouse_x if window else 0.0
+
+    @property
+    def y(self) -> float:
+        """The mouse y in window points, origin top-left, 0 before the window sees the mouse."""
+        window = _state.window
+        return window.mouse_y if window else 0.0
+
+    @property
+    def pos(self) -> tuple[float, float]:
+        """The mouse position ``(x, y)`` in window points."""
+        return (self.x, self.y)
+
+    @property
+    def previous_x(self) -> float:
+        """The mouse x before the latest move, in window points."""
+        window = _state.window
+        return window.previous_mouse_x if window else 0.0
+
+    @property
+    def previous_y(self) -> float:
+        """The mouse y before the latest move, in window points."""
+        window = _state.window
+        return window.previous_mouse_y if window else 0.0
+
+    @property
+    def pressed(self) -> bool:
+        """True while any button is held and no Gui panel holds the gesture."""
+        return bool(_held_buttons())
+
+    @property
+    def buttons(self) -> MouseButtons:
+        """The buttons held: ``MouseButton.LEFT in kiln.mouse.buttons``."""
+        return _BUTTONS
+
+    def __repr__(self) -> str:
+        return f"<kiln.mouse x={self.x} y={self.y} pressed={self.pressed}>"
+
+
+class Keys(Set):
+    """The keys held now, a live set view: ``Key.LEFT in kiln.keys``, ``ord("a") in kiln.keys``.
+
+    It holds Key members and character codes, leaving out
+    keys a Gui text field or an open popup took. Empty before ``kiln.run``. It is a view,
+    not a value: it is not hashable, ``set(kiln.keys)`` takes a snapshot, and the set
+    operators (``&``, ``|``, ``-``) give a frozenset.
+    """
+
+    @classmethod
+    def _from_iterable(cls, it) -> frozenset:
+        return frozenset(it)
+
+    def __contains__(self, key: object) -> bool:
+        window = _state.window
+        if window is None:
+            return False
+        return key in window.keys_down and key not in window.gui_layer.keys_taken
+
+    def __iter__(self) -> Iterator[int]:
+        return (_member(Key, k) for k in _held_keys())
+
+    def __len__(self) -> int:
+        return len(_held_keys())
+
+    @property
+    def pressed(self) -> bool:
+        """True while any key is held."""
+        return bool(_held_keys())
+
+    def __repr__(self) -> str:
+        return f"<kiln.keys {set(_held_keys())}>"
+
+
+_BUTTONS = MouseButtons()
+mouse: Final[Mouse] = Mouse()
+keys: Final[Keys] = Keys()
