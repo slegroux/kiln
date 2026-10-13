@@ -689,6 +689,17 @@ events = [(2, MouseMove(150, 135)), (2, MousePress(x=150, y=135))]
 show(Hits(), frames=6, size=(300, 260), pixel_ratio=2, events=events, with_gui=True)
 ```
 
+### A panel for a synth
+
+The sound widgets add up to an instrument. `examples/20_gui_synth.py` is one panel with
+sliders and a waveform choice bound to a `Synth` (`synth.bind("cutoff", cutoff)`), a keyboard
+that plays it, and a spectrum and a scope that read `kiln.master`, so turning a knob changes
+the picture as it changes the sound. The sketch itself is a glow that swells with the level.
+
+```bash
+uv run python examples/20_gui_synth.py
+```
+
 ## Folders
 
 A panel with a dozen controls wants some order.

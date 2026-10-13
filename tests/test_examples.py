@@ -773,22 +773,23 @@ def test_showcase_gpu_keys():
     assert re.match(r"line 5\b", app.shader_error)  # Kiln's line number, not the compiler's words
 
 
-def test_gui_synth_example_keys_play_and_the_panel_drives_the_synth():
+def test_gui_synth_example_keyboard_plays_and_the_panel_drives_the_synth():
     from kiln.sound import note_to_freq
 
     module = load_example("20_gui_synth.py")
     app = module.GuiSynthExample()
-    events = [(1, KeyPress(ord("a"))), (3, KeyRelease(ord("a")))]
+    events = [(1, MousePress(x=60, y=300)), (3, MouseRelease())]  # a white key on the panel's strip
     held = []
     pixels = render_frames(
         app,
         frames=5,
-        size=(1024, 640),
+        size=(module.WIDTH, module.HEIGHT),
+        with_gui=True,
         events=events,
         on_frame=lambda _: held.append(app.held.copy()),
     )
     assert not_blank(pixels)
-    assert [bool(h) for h in held] == [False, True, True, False, False]  # middle C, while down
+    assert [bool(h) for h in held] == [False, True, True, False, False]  # while the key is down
     app.gui._params["Filter/cutoff"].value = 777.0
     app.gui._params["wave"].value = "pulse"
     assert app.synth.cutoff == 777.0 and app.synth.osc2_wave == "pulse"
