@@ -1,4 +1,4 @@
-"""Gui.choice: a segmented control for a few short options, a dropdown otherwise (item 10)."""
+"""Gui.choice: a segmented control for a few short options, a dropdown otherwise."""
 
 import numpy as np
 import pytest

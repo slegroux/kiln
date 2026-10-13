@@ -1,4 +1,4 @@
-"""Gui.text: a single-line text field with keyboard focus (item 14)."""
+"""Gui.text: a single-line text field with keyboard focus."""
 
 import glfw
 import pytest

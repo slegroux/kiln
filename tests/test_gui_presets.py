@@ -1,6 +1,6 @@
-"""kiln.Gui presets: save and load JSON, keyed by Parameter.path (item 6).
+"""kiln.Gui presets: save and load JSON, keyed by Parameter.path.
 
-The polish half of the item (double-click reset, Shift fine-drag, ``on_change``) is covered
+The polish features (double-click reset, Shift fine-drag, ``on_change``) are covered
 where each lives: ``test_gui_input.py`` for the slider's Shift-drag and reset, and
 ``test_gui_widgets.py`` for the toggle and the int slider. Here: presets go through the same
 setter, so they clamp, coerce and call listeners.

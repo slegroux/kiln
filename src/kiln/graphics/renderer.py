@@ -348,7 +348,7 @@ MESH = 2  # custom-shape triangles, counted in vertices
 TEX = 3  # textured quads, records in the SDF instance array
 _OPAQUE = 4  # the clear_alpha pass (not a batch: never in a segment)
 TMESH = 5  # Mesh triangles with uv and smooth colour, counted in vertices (MESH's buffer)
-CLEAR = 6  # an ordered clear of a segment's target (Fbo item 3); its blend slot holds the colour
+CLEAR = 6  # an ordered clear of a segment's target; its blend slot holds the colour
 VBO = 7  # Vbo draws, counted in draw records (Renderer2D.vbo_draws)
 RAW = 8  # Vbo draws under a raw program (Shader.load), also records in Renderer2D.vbo_draws
 # The batches that run materials (see "Materials"), and how ShaderError names
@@ -1130,7 +1130,7 @@ class Renderer2D:
         self._records_uploaded = 0
         self._mesh_uploaded = 0
         self.current_target = None
-        # --- Fbo targets (item 3): (fbo, previous target, matrix, matrix stack, style) ---
+        # --- Fbo targets: (fbo, previous target, matrix, matrix stack, style) ---
         self.target_stack = []
         self.current_shader = None
         # --- Textured mesh batch: the Texture that Mesh.draw samples, set by ``with texture:`` ---
@@ -1170,7 +1170,7 @@ class Renderer2D:
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
         self._sdf_frag = (_SHADER_DIR / "sdf.frag").read_text()
         self._records = ctx.image((_TEXELS_PER_ROW, 1), "rgba32float")
-        # --- glyph kind (item 10): the bitmap font atlas, created once ---
+        # --- glyph kind: the bitmap font atlas, created once ---
         self._glyph_atlas = ctx.image(bitmap_font.ATLAS_SIZE, "r8unorm", bitmap_font.atlas_pixels())
         # --- end glyph kind ---
         # Mesh batch state.
@@ -1367,7 +1367,7 @@ class Renderer2D:
                 includes=self._includes,
                 layout=[
                     {"name": "kiln_records", "binding": 0},
-                    {"name": "kiln_atlas", "binding": 1},  # glyph kind (item 10)
+                    {"name": "kiln_atlas", "binding": 1},  # glyph kind
                 ],
                 resources=[
                     self._records_sampler(self._placeholder),
@@ -1380,7 +1380,7 @@ class Renderer2D:
         kwargs = self._target_settings(blend, target)
         kwargs["resources"] = [
             self._records_sampler(),
-            # glyph kind (item 10): the bitmap font atlas, sampled with texelFetch
+            # glyph kind: the bitmap font atlas, sampled with texelFetch
             {"type": "sampler", "binding": 1, "image": self._glyph_atlas},
         ]
         size, ratio = self._projection(target)
@@ -1614,7 +1614,7 @@ class Renderer2D:
 
     # ---------------------------------------------------------------------------
 
-    # --- Materials (item 4): a Shader's code in the built-in pipelines -------------
+    # --- Materials: a Shader's code in the built-in pipelines -------------
 
     def _compile(self, kind: int, state, **kwargs):
         """Builds ``kind``'s template from source: built in, or with ``state``'s material.
@@ -1848,7 +1848,7 @@ class Renderer2D:
             target = self._window_slot  # None, or the presentation image in the overlay
         if shader is not None:
             used.add(shader)
-            # The snapshot of its uniforms and textures (Materials, item 4).
+            # The snapshot of its uniforms and textures.
             shader = shader._segment_state(used)
         last = segments[-1] if segments else None
         if not (
@@ -1987,7 +1987,7 @@ class Renderer2D:
         self.flush_if_used(owner)
         self.pipelines.release_owner(owner)
 
-    # --- Fbo targets (item 3) -------------------------------------------------------
+    # --- Fbo targets -------------------------------------------------------
 
     def begin_target(self, fbo) -> None:
         """Redirects drawing into ``fbo`` until ``end_target(fbo)``; calls nest.
@@ -2197,7 +2197,7 @@ class Renderer2D:
         get = self.pipelines.get
         draws = 0
         for batch, blend, first, count, target, texture, shader in self.segments:
-            if batch == CLEAR:  # an ordered clear (Fbo item 3); blend holds the colour
+            if batch == CLEAR:  # an ordered clear; blend holds the colour
                 image = self.target if target is None else target.image
                 image.clear_value = blend
                 image.clear()
@@ -2206,7 +2206,7 @@ class Renderer2D:
                 continue
             pipeline, base = get(batch, blend, target, texture, shader)
             if shader is not None:
-                shader.apply(pipeline)  # the segment's uniform values (Materials, item 4)
+                shader.apply(pipeline)  # the segment's uniform values
             if batch == VBO or batch == RAW:
                 uniforms = pipeline.uniforms
                 names = _VBO_UNIFORMS if batch == VBO else _RAW_DRAW_UNIFORMS

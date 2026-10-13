@@ -18,7 +18,7 @@ flat in float v_flags;  // 1: premultiplied colour, + 2: rows stored bottom firs
 
 layout (location = 0) out vec4 out_color;
 
-// --- material hook (item 4): struct Material and kiln_shade(); shade() is at the end ---
+// --- material hook: struct Material and kiln_shade(); shade() is at the end ---
 #include "kiln_material"
 // --- end material hook ---
 
@@ -48,6 +48,6 @@ void main() {
     out_color = vec4(c.rgb * c.a, c.a);
 }
 
-// --- material hook (item 4): shade(), built in or the user's. It comes after main(), so
+// --- material hook: shade(), built in or the user's. It comes after main(), so
 // nothing in the material (its #defines, say) can change Kiln's code above. ---
 #include "kiln_shade"

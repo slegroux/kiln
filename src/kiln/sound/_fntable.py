@@ -10,7 +10,7 @@ into ``mix``, so ``mix`` still caches, and the effects no longer sit inside ``mi
 compiled module (they made its cold compile 10 s longer). Calling a cfunc object, or a
 ctypes pointer, from ``mix`` would bake the address in as a constant instead.
 
-The same table is ready for item 4: a ``@kiln.voice`` compiled as a cfunc can be
+The same table is ready for user voices: a ``@kiln.voice`` compiled as a cfunc can be
 registered at ``FN_USER + j`` and called the same way, with no recompile of ``mix``.
 """
 

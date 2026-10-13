@@ -1,4 +1,4 @@
-"""kiln.Gui.xy and kiln.Gui.range: the XY pad and the range slider (kiln-gui item 11).
+"""kiln.Gui.xy and kiln.Gui.range: the XY pad and the range slider.
 
 The default panel sits at (16, 16), 260 wide: its rows span x 26..266 and the first starts at
 y 64. An XY pad is 110 pt tall with its pad on the right (x 100..266); its handle travels 8 pt in

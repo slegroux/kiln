@@ -1,4 +1,4 @@
-"""Effects, stereo buses and the master limiter, measured offline (item 11's gates).
+"""Effects, stereo buses and the master limiter, measured offline.
 
 Two levels: the compiled effects and limiter (``kiln.sound.fxc``, called as the kernel calls them
 on a small array, fed impulses, sines and noise), and the whole kernel through
@@ -510,7 +510,7 @@ def steps_around_a_swap(chain_before, chain_after) -> tuple[float, float]:
     """(largest sample step in the 40 ms after an fx change, the note's own 99th percentile
     step: the larger of the 100 ms before the change and the 50 ms after the fade).
 
-    The reviewer's click metric, on a sine note: a click is a step far above the
+    The click metric, on a sine note: a click is a step far above the
     signal's own steps.
     """
     synth = kiln.Synth()
@@ -689,7 +689,7 @@ def test_effects_fading_out_of_a_list_give_their_memory_up_when_it_runs_short(ma
 def test_with_a_stream_running_fading_effects_still_give_their_memory_up(
     master, monkeypatch, master_last
 ):
-    """The re-review's probe: 8 master Delays fading out, then more Delays than the free
+    """The probe: 8 master Delays fading out, then more Delays than the free
     memory holds, while a stream runs (faked: the engine says it runs, and each sleep
     lets the sample clock move on, as the audio thread would)."""
     import sys
@@ -757,7 +757,7 @@ def test_the_master_lets_its_effects_go_when_a_run_ends(master):
 
 
 def test_the_limiter_keeps_8_stacked_chords_under_the_ceiling(master):
-    """The plan's stress gate. 32 notes is over the 24-voice budget (some are faded out)
+    """The stress gate. 32 notes is over the 24-voice budget (some are faded out)
     and about 10 dB over full scale: a brickwall check, not a musical mix (the chord
     distortion test and the Effects page use realistic ones)."""
     chords = [(220.0, 261.63, 329.63, 392.0), (174.61, 220.0, 261.63, 329.63)] * 4

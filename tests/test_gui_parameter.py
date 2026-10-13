@@ -1,4 +1,4 @@
-"""Parameter reads like the number it holds (kiln-gui item 3). No window needed."""
+"""Parameter reads like the number it holds. No window needed."""
 
 import math
 
@@ -92,7 +92,7 @@ def test_value_stays_the_way_to_set_it_and_augmented_assignment_rebinds():
     assert p.value == 5  # clamped, as ever
 
 
-# --- text and numpy (review H1, H2) ----------------------------------------------------------
+# --- text and numpy ----------------------------------------------------------
 
 
 def test_f_strings_and_str_read_the_value():
@@ -133,7 +133,7 @@ def test_bool_and_str_parameters_read_sensibly_and_refuse_arithmetic():
         round(on)
 
 
-# --- setting from numpy and from another Parameter (review L3) ---------------------------------
+# --- setting from numpy and from another Parameter ---------------------------------
 
 
 def test_numpy_scalars_and_parameters_are_values():
@@ -156,7 +156,7 @@ def test_numpy_scalars_and_parameters_are_values():
         n.value = np.bool_(True)  # a bool is not a number
 
 
-# --- the kind table (review M1) ----------------------------------------------------------------
+# --- the kind table ----------------------------------------------------------------
 
 
 def test_each_built_in_kind_comes_from_the_table():

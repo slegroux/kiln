@@ -1,4 +1,4 @@
-"""kiln.Gui widgets: int slider, toggle, button, label, folders, panels, cursors, tooltips (item 4).
+"""kiln.Gui widgets: int slider, toggle, button, label, folders, panels, cursors, tooltips.
 
 Time-dependent tests take the ``pinned_clock`` fixture (every frame lasts 1/60 s), so the
 toggle's knob, the pressed fade and the tooltip delay don't depend on the machine's load.
@@ -366,7 +366,7 @@ def test_folders_and_hover_work_in_every_panel(pinned_clock):
     assert heights[-1] == heights[0] - (theme.ROW + theme.GAP) and not before
 
 
-# --- layer fixes (carried from item 2) -------------------------------------------------------
+# --- layer fixes -------------------------------------------------------
 
 
 def test_a_panel_clamps_with_its_own_windows_renderer_size(monkeypatch):
@@ -584,7 +584,7 @@ def test_every_widget_is_two_draws_and_a_tooltip_adds_two(pinned_clock, monkeypa
     assert len(kinds[-1]) - len(kinds[10]) <= theme.POPUP_SEGMENTS
 
 
-# --- review fixes (items 3 and 4) -------------------------------------------------------------
+# --- fixes -------------------------------------------------------------
 
 
 def test_a_folded_rows_stale_rect_never_takes_input_from_the_row_now_there(pinned_clock):

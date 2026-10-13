@@ -647,7 +647,7 @@ def test_stroke_width_is_constant_under_any_transform(name, transform):
 
 @pytest.mark.parametrize("width_pt", [2.0, 4.0])
 def test_stroke_width_under_non_uniform_scale_is_in_points_on_retina(width_pt):
-    """width_px = width_pt * pixel_ratio on every edge, as for mesh strokes (item 7)."""
+    """width_px = width_pt * pixel_ratio on every edge, as for mesh strokes."""
     cov, screen = _rect_outline(lambda: kiln.scale(3, 1), width_pt, pixel_ratio=2.0)
     width_px = width_pt * 2.0
     for i in range(4):

@@ -1,4 +1,4 @@
-"""The GUI's draw cost: a 40-widget panel's segments, and no GPU object growth (kiln-gui item 7)."""
+"""The GUI's draw cost: a 40-widget panel's segments, and no GPU object growth."""
 
 import importlib.util
 from pathlib import Path

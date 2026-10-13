@@ -1,4 +1,4 @@
-"""kiln.Gui.knobs: a row of rotary controls (kiln-gui item 12).
+"""kiln.Gui.knobs: a row of rotary controls.
 
 The default panel sits at (16, 16), 260 wide: a knobs row spans x 26..266, is 70 pt tall and starts
 at y 64. Three knobs share it in columns 80 wide: their centres are x 66, 146 and 226, y 90.

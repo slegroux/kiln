@@ -1,6 +1,6 @@
-"""Polling agrees with the panel (kiln-gui final review): input the panel took is not polled.
+"""Polling agrees with the panel: input the panel took is not polled.
 
-Also from the same review: collapsing a panel from code ends its focus and popup, Esc with a
+Also: collapsing a panel from code ends its focus and popup, Esc with a
 picker open never quits, and a preset flag must be a real bool.
 """
 

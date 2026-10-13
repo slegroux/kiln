@@ -1,6 +1,6 @@
 """Kiln's DSP units and the analog Synth voice, measured against their analytic behaviour.
 
-Every gate of the plan's item 3 is here, on the units directly and through
+Every gate of the DSP units is here, on the units directly and through
 ``offline.render`` (the real-time kernel, no audio device). Run with ``-s`` to
 see the measured values.
 """
@@ -875,7 +875,7 @@ def test_many_instruments_stay_within_the_total_budget():
     audio = mono(render(0.2))
     report("sounding voices with 48 held notes", _sounding())
     assert _sounding() <= SOUNDING_MAX
-    assert np.all(np.isfinite(audio))  # 32 voices at volume 0.5 may clip: item 11's limiter
+    assert np.all(np.isfinite(audio))  # 32 voices at volume 0.5 may clip: the master limiter
     for s in synths:
         s.note_off()
     del synths

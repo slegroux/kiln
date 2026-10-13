@@ -1,4 +1,4 @@
-"""kiln.Gui: the panel, the slider, the gui layer's input rules and the overlay (kiln-gui item 2).
+"""kiln.Gui: the panel, the slider, the gui layer's input rules and the overlay.
 
 The no-Gui path is checked two ways. ``test_gui_hooks_are_inert_without_a_gui`` runs a
 sketch with scripted input twice in one process, with the gui layer's hooks present and

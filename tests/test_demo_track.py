@@ -1,4 +1,4 @@
-"""The demo track (examples/19_melodic_techno.py): item 14's gates, measured on offline renders.
+"""The demo track (examples/19_melodic_techno.py): its gates, measured on offline renders.
 
 The track is rendered once for the module, and every part once alone (a stem), so each
 part can be checked where it should be heard and where it should not.

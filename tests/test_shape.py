@@ -679,7 +679,7 @@ def _lemniscate(n):
 
 
 SQUARE = [(20, 20), (108, 20), (108, 108), (20, 108)]
-# Shapes whose edges touch without properly crossing (review of item 7).
+# Shapes whose edges touch without properly crossing.
 TOUCHING = {
     "notch_hole_touching_top_edge": [SQUARE, [(40, 20), (80, 20), (80, 60), (40, 60)]],
     "grid_2x2_cells_sharing_edges": [
@@ -1078,7 +1078,7 @@ def test_many_mesh_segments_flush_within_budget():
     assert median < 8.0
 
 
-# --- with shape() (slice 2b-3) -------------------------------------------------------------
+# --- with shape() -------------------------------------------------------------------------
 
 BASELINE = Path(__file__).parent / "data" / "shape_close_baseline.npz"
 POLY = [(12, 10), (80, 18), (70, 84), (40, 50), (14, 76)]
