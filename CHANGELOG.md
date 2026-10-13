@@ -4,7 +4,7 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Kiln uses
 [semantic versioning](https://semver.org/) (before 1.0, a minor version may break the API).
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-10-12
 
 Kiln gets its own vocabulary. The names inherited from openFrameworks (`get_`/`set_` pairs,
 `push_`/`pop_` calls, `draw_` prefixes, on/off pairs) are replaced by names a Python
