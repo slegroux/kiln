@@ -149,7 +149,7 @@ class Widget:
     saved = True  # whether presets hold its Parameters; False for a read-only row
     gui: "Gui | None"
     # (time, x, y) of the last press, on the widgets that take a double-click.
-    _last_click: tuple[float, float, float]
+    _last_click: tuple[float, float, float] = (-math.inf, 0.0, 0.0)
 
     def __init__(self, tip: str | None = None) -> None:
         self.tip = tip or None
@@ -157,6 +157,11 @@ class Widget:
         self.hover = 0.0  # eased 0..1
         self.gui = None
         self.folder: Folder | None = None
+
+    @property
+    def focused(self) -> bool:
+        """True while the widget has the keyboard focus."""
+        return self.gui is not None and self.gui._layer.focus is self
 
     @property
     def hidden(self) -> bool:
@@ -302,7 +307,6 @@ class Slider(Widget):
         # While dragging: value = anchor fraction + (x - anchor x) / width * scale.
         self._anchor = (0.0, 0.0, False)  # (x, fraction, shift)
         self._last_x = 0.0
-        self._last_click = (-math.inf, 0.0, 0.0)  # (time, x, y)
         self._value_text = ""
         self._value_width = 0.0
         self._name_width: float | None = None  # measured on the first draw
@@ -320,14 +324,9 @@ class Slider(Widget):
     # --- input ----------------------------------------------------------------------------
 
     def press(self, x: float, y: float, shift: bool) -> None:
-        now = _state.frame_start
-        t, cx, cy = self._last_click
-        slop = theme.DOUBLE_CLICK_SLOP
-        if now - t < theme.DOUBLE_CLICK and abs(x - cx) <= slop and abs(y - cy) <= slop:
+        if is_double_click(self, x, y):
             self.param.reset()
-            self._last_click = (-math.inf, 0.0, 0.0)  # a third click starts afresh
             return
-        self._last_click = (now, x, y)
         rx, _, rw, _ = self.rect
         self._set_fraction((x - rx) / rw)
         self._anchor = (x, self.fraction(), shift)
@@ -1048,7 +1047,7 @@ def _decimals(lo: float, hi: float) -> int:
 def is_double_click(widget: Widget, x: float, y: float) -> bool:
     """True when this press (x, y) is the second of a double-click on ``widget``.
 
-    Timed by the frame clock, like the slider's; a third click starts afresh. The
+    Timed by the frame clock (the frame start); a third click starts afresh. The
     widget keeps its last click in ``_last_click`` (``(time, x, y)``).
     """
     now = _state.frame_start
@@ -1081,7 +1080,6 @@ class XYPad(Widget):
         self.dragging = False
         self._anchor = (0.0, 0.0, 0.0, 0.0, False)  # (pointer x, y, fraction x, y, shift)
         self._last = (0.0, 0.0)
-        self._last_click = (-math.inf, 0.0, 0.0)
         self._text = ("", "")
 
     def _pad(self) -> tuple[float, float, float, float]:
@@ -1192,7 +1190,6 @@ class RangeSlider(Widget):
         self.which: int | None = None  # 0 (low) or 1 (high) while a handle is held
         self._anchor = (0.0, 0.0, False)  # (pointer x, the handle's value, shift)
         self._last_x = 0.0
-        self._last_click = (-math.inf, 0.0, 0.0)
         self._text = ""
         self._text_width = 0.0
         self._widest = 0.0
@@ -1328,7 +1325,6 @@ class Knobs(Widget):
         self._f = 0.0  # its fraction, kept here so an int knob doesn't round small drags away
         self.hovers = [0.0] * len(params)
         self._last_y = 0.0
-        self._last_click = (-math.inf, 0.0, 0.0)
         self._widths: dict[str, float] = {}  # text -> width, cleared past WIDTH_CACHE entries
         self._notches = 0.0  # an int knob's scroll, kept until it adds up to a whole step
         self._texts = [""] * len(params)
@@ -1742,10 +1738,6 @@ class TextField(_Field):
         self._key = None  # what the shown text was worked out from
         self._shown = ("", 0.0)  # the text shown, and the caret's x from the text's left
 
-    @property
-    def focused(self) -> bool:
-        return self.gui is not None and self.gui._layer.focus is self
-
     def press(self, x: float, y: float, shift: bool) -> None:
         layer = self.gui._layer
         font, text = layer.fonts.value, self.param.value
@@ -1851,7 +1843,6 @@ class StepGrid(Widget):
         self.height = theme.STEPS_PITCH * len(param.tracks) + 2 * theme.STEPS_PAD
         self.painting: int | None = None  # the value the press set, while the button is down
         self._last = (0.0, 0.0)
-        self._last_click = (-math.inf, 0.0, 0.0)
         self._names: dict[str, str] = {}
 
     # --- geometry ---------------------------------------------------------------------------
@@ -2075,10 +2066,6 @@ class Keyboard(_Notes):
         self.mouse: int | None = None  # the note the pointer holds
         self.typed: dict[int, int | None] = {}  # key code -> its note (None: Z, X or out of range)
         self.octave = 0  # the computer keyboard's octave shift
-
-    @property
-    def focused(self) -> bool:
-        return self.gui is not None and self.gui._layer.focus is self
 
     @property
     def held(self) -> set[int]:
