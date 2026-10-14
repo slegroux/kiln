@@ -546,7 +546,7 @@ class Voices:
         fading = (rows < 0) & (self._row_free > now) & np.isin(owner, ids)  # agent alive
         held = np.flatnonzero((rows >= 0) | fading)
         agents = np.searchsorted(ids, owner[held])
-        table[held, BK_FREQ] = np.clip(pitch[agents], 0.0, 0.45 * sr)
+        table[held, BK_FREQ] = np.clip(pitch[agents], 20.0, 0.45 * sr)  # as the crowd: no DC
         table[held, BK_LEVEL] = np.where(rows[held] >= 0, _PARTIAL, 0.0)
         angle = (pan[agents] + 1.0) * (0.25 * math.pi)  # equal power, as the buses pan
         table[held, BK_LEFT] = np.cos(angle)

@@ -1799,3 +1799,19 @@ def test_a_dropped_bank_fades_out_at_its_pitch_while_another_publishes(hooks):
     del b
     gc.collect()
     offline.render(0.1)
+
+
+def test_a_bank_pitch_below_20_hz_sounds_at_20_never_as_dc(hooks):
+    """A pitch of 0 or below plays at 20 Hz, as the crowd's does: the partials put out no
+    offset (at 0 Hz they were a constant, moved only by the breath)."""
+    pop = agents.Population(64, pitch=np.where(np.arange(64) % 2, 0.0, -50.0))
+    voices = agents.Voices(pop, voice=sine, foreground=0, bank=64, crowd=False)
+    voices.bind(pitch="pitch")
+    audio = frames_of(voices, 60)[-24000:]  # 0.5 s: ten cycles of 20 Hz
+    table = _shared.bank_rows[voices._first : voices._first + 64]
+    np.testing.assert_array_equal(table[:, _shared.BK_FREQ], 20.0)
+    print(f"\nmean {audio.mean(axis=0)}, rms {rms(audio):.3e}")
+    assert np.abs(audio.mean(axis=0)).max() < 0.05 * rms(audio)
+    del voices
+    gc.collect()
+    offline.render(0.1)
