@@ -139,6 +139,17 @@ def test_saw_and_square_cross_their_edges_without_a_step():
         del synth
 
 
+@pytest.mark.parametrize("wave", [2, 3])
+def test_the_edge_window_meets_the_wave_on_both_sides(wave):
+    """Review 2's LOW-3: the saw's window ended at +-1 where the ramp is at 1 - 2 edge."""
+    from kiln.sound._kernel import _rhythm_wave
+
+    edge, tiny = 0.0025, 1e-9
+    for at in (0.5 - edge, 0.5 + edge) + ((edge, 1.0 - edge) if wave == 3 else ()):
+        before, after = _rhythm_wave(wave, at - tiny, edge), _rhythm_wave(wave, at + tiny, edge)
+        assert abs(before - after) < 1e-6, (wave, at, before, after)
+
+
 # --- Voices: the slots
 
 

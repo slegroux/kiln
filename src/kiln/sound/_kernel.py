@@ -490,8 +490,8 @@ def _rhythm_wave(wave, phase, edge):
         return 4.0 * abs(x - 0.5) - 1.0
     d = phase - 0.5
     if wave == 2:
-        if abs(d) < edge:  # down, 1 to -1, over a raised cosine
-            return math.cos(0.5 * math.pi * (d / edge + 1.0))
+        if abs(d) < edge:  # down over a raised cosine, from the ramp's value at each end
+            return (1.0 - 2.0 * edge) * math.cos(0.5 * math.pi * (d / edge + 1.0))
         x = phase + 0.5
         return 2.0 * (x - math.floor(x)) - 1.0
     if abs(d) < edge:
