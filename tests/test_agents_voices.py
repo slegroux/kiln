@@ -1852,3 +1852,27 @@ def test_a_partial_s_overtones_fade_below_nyquist_without_a_step(monkeypatch):
     print(f"\novertones from {level[0]:.3f} to {level[-1]:.3f}, largest step {step:.4f}")
     assert level[0] == pytest.approx(1.0) and level[-1] < 0.5
     assert step < 0.01
+
+
+def test_a_starting_bank_counts_its_rows_for_the_notes_that_start_beside_it(hooks):
+    """In its first chunk a bank of 1,024 rows has sounded nothing yet, and costs 12.8
+    voices from its first render on: 30 notes starting beside it count it, so what the
+    first chunk sounds stays within the admission's 24 + 8 (it was 42.8)."""
+    from kiln.sound._kernel import ADMIT_SLACK
+
+    pop = agents.Population(1024, pitch=300.0)
+    voices = agents.Voices(pop, voice=sine, foreground=0, bank=1024, crowd=False)
+    voices.bind(pitch="pitch")
+    voices.update()  # the bank's note, at once
+    music = [sine() for _ in range(30)]
+    for k, synth in enumerate(music):
+        synth.note_on(220.0 * 2 ** (k / 12))
+    offline.render(256 / float(_shared.block[H_SR]))
+    first = kernel_cost()
+    print(f"\nthe first chunk sounds {first:.2f} voices")
+    assert first <= _shared.SOUNDING_MAX + ADMIT_SLACK
+    for synth in music:
+        synth.note_off()
+    del voices, music
+    gc.collect()
+    offline.render(0.3)

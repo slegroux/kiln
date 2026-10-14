@@ -119,7 +119,8 @@ through the function table (``FN_BANK``, ``FN_CROWD``), so it compiles in its ow
 published a new one (the read side of its seqlock), and a bank voice renders its rows from
 that copy into scratch and the right scratch, which ``_render_agents`` adds to the pair
 instrument's bus. The budget counts a bank voice at ``BANK_ROW_COST`` per row that sounded
-in its last chunk and a crowd at ``CROWD_COST``. Both are its victims of last resort: it
+in its last chunk (before its first, per row its instrument holds) and a crowd at
+``CROWD_COST``. Both are its victims of last resort: it
 fades them only when nothing else is left to fade, so a bank a Voices sized within the
 budget never goes out for a music note.
 
@@ -257,6 +258,7 @@ from kiln.sound._shared import (
     BANK_PAIR_GEN,
     BANK_RETRIES,
     BANK_ROW_COST,
+    BANK_ROWS,
     BANK_STATE,
     BANK_W,
     BUS_OFF,
@@ -947,8 +949,8 @@ def _fading(block, v):
 def _kind_cost(kind):
     """What a new voice of ``kind`` costs against the budget, in analog voices.
 
-    A bank starts with no row sounding, so at 0; from its first chunk on it costs what
-    ``_cost`` says.
+    A bank is admitted at 0, so it never waits for music notes (it goes last); from then
+    on it costs what ``_cost`` says.
     """
     if _is_drum(kind):
         return drums.COST[kind - KIND_KICK]
@@ -963,9 +965,16 @@ def _kind_cost(kind):
 
 @njit(**_JIT)
 def _cost(block, v):
-    """What voice ``v`` costs against the budget now, in analog voices."""
+    """What voice ``v`` costs against the budget now, in analog voices.
+
+    A bank costs the rows that sounded in its last chunk; before its first, every row its
+    instrument holds, so the notes admitted beside a starting bank count it.
+    """
     kind = int(block[v + V_KIND])
     if kind == KIND_BANK:
+        if _fresh(block, v):
+            p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W + P_CTRL
+            return min(max(block[p + BANK_ROWS], 0.0), BANK_MAX) * BANK_ROW_COST
         return block[v + V_STATE + AG_ROWS] * BANK_ROW_COST
     return _kind_cost(kind)
 
