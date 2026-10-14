@@ -44,7 +44,8 @@ On the heard clock:
 - The source changes only at that reading, at a frame, by a pure shift of the time base:
   every phase carries over, with no jump and no frozen frame, also when the device's
   ``stop()`` blocks ``App.update`` while it drains its buffers (the frame that switches
-  is drawn at the reading, after it).
+  is drawn at the reading, after it, and a change in the next frame's fixed steps, whose
+  times come before that reading, takes effect there).
 - A change takes effect at the render horizon, the heard time the audio can still play
   it at exactly, which the drawing reaches a little later (the lag: the device's
   latency, the limiter's lookahead and a buffer or two). Until then a reading sees the
@@ -131,6 +132,7 @@ _latch: dict = {
     "kiln": None,
     "frame": None,  # the frame number the frame hook read the clocks in
     "switched": None,  # the frame number the source last changed in
+    "switched_at": None,  # Kiln's time the frame hook read then: what that frame drew
     "sound": False,
     "pair": None,
     "lag": 0.0,
@@ -178,6 +180,7 @@ def _latch_clocks(*, frame: bool = False) -> None:
     switched = [rhythm._follow() for rhythm in tuple(_rhythms)]
     if any(switched) and _state.app is not None:
         _latch["switched"] = _state.frame_num
+        _latch["switched_at"] = kiln_time
 
 
 def _anchor_steps() -> None:
@@ -204,7 +207,9 @@ def _end_of_run() -> None:
     _latch["sound"] = False
     for rhythm in tuple(_rhythms):
         rhythm._follow()
-    _latch.update(kiln=None, frame=None, switched=None, pair=None, lag=0.0, frame_dt=0.0)
+    _latch.update(
+        kiln=None, frame=None, switched=None, switched_at=None, pair=None, lag=0.0, frame_dt=0.0
+    )
 
 
 def _watch(rhythm: Rhythm) -> None:
@@ -547,6 +552,12 @@ class Rhythm:
         self._seen = now
         _watch(self)
         time = self._default() if time is None else float(time)
+        if (  # the frame after a switch: its first steps come before what that one drew
+            self._clock == "kiln"
+            and _state.app is not None
+            and _latch["switched"] == _state.frame_num - 1
+        ):
+            time = max(time, _latch["switched_at"])
         if self._clock == "sound" and self._sent is not None:
             time = max(time, self._sent)  # the audio has played up to there already
         if len(changed):

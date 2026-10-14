@@ -860,3 +860,50 @@ def test_a_fixed_step_change_never_lands_before_what_was_drawn(monkeypatch):
 
     errors = [abs(circular(p, truth(t))) for t, p in drawn[5:]]
     assert max(errors) < 1e-9
+
+
+def test_a_step_change_after_a_stop_never_rewrites_what_the_stop_frame_drew(monkeypatch):
+    """Review 4's M-A: ``stop()`` blocks 120 ms in App.update, after the fixed steps, and
+    the next frame's first step changes the rate. That step's time falls before the stop
+    frame's drawn time (the hook's reading, after the block); the change must not land
+    there, or the next frame shows the drawn phase rewritten."""
+    from types import SimpleNamespace
+
+    from kiln import utils
+    from kiln.agents import rhythm
+    from kiln.sound import effects
+
+    state = {"real": 0.0, "live": True}
+    heard = lambda: state["real"] - OFFSET  # noqa: E731
+    monkeypatch.setattr(utils, "time", SimpleNamespace(perf_counter=lambda: state["real"]))
+    monkeypatch.setattr(_state, "app", object())
+    monkeypatch.setattr(_state, "start_time", 0.0)
+    monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(_state, "step_hooks", [])
+    monkeypatch.setattr(_state, "fixed_clocks", {})
+    monkeypatch.setattr(effects, "_in_use", lambda: state["live"])
+    monkeypatch.setattr(effects, "_heard_horizon", lambda: (heard(), heard() + LAG))
+    monkeypatch.setattr(
+        rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None, switched=None)
+    )
+    pop = agents.Population(1, s=1.0)
+    r = agents.Rhythm(pop, rate="s")
+    fps, stop = 60, 60
+    rewrites, last = [], None
+    for frame in range(2 * fps):
+        _state.frame_num = frame
+        _state.frame_start = state["real"]
+        for k, _ in enumerate(kiln.clock.fixed_steps(60)):
+            if frame == stop + 1 and k == 0:
+                pop.s[:] = 2.5
+        state["real"] += 0.001  # the rest of App.update
+        if frame == stop:  # the device stops, draining its buffers
+            state["live"] = False
+            state["real"] += 0.120
+        _state.run_frame_hooks()
+        if last is not None and last[2] == r._clock:  # what the last frame drew, read again
+            rewrites.append(abs(circular(float(r.phase(time=last[0])[0]), last[1])))
+        last = (r._now(), float(r.phase()[0]), r._clock)  # App.draw
+        state["real"] += 1.0 / fps - 0.001
+    assert r._clock == "kiln" and pop.rhythm_rate[0] == 2.5
+    assert max(rewrites) < 1e-9, max(rewrites)
