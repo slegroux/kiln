@@ -846,10 +846,12 @@ def alloc_bank(rows: int) -> int:
 def free_bank(first: int, rows: int) -> None:
     """Gives a run of rows back, silent from the next publication. Safe in a finalizer.
 
-    It only clears the rows and appends to a list: the garbage collector may call it in
-    the middle of an allocation. The rows are merged back at the next ``alloc_bank``.
+    It only zeroes the rows' levels and appends to a list: the garbage collector may call
+    it in the middle of an allocation. The rows keep their pitch, pan and rule, so a bank
+    still fading out when another ``Voices`` publishes fades at its own pitch (a new owner's
+    rows start silent, at their own). The rows are merged back at the next ``alloc_bank``.
     """
-    bank_rows[first : first + rows] = 0.0
+    bank_rows[first : first + rows, BK_LEVEL] = 0.0
     _dropped_bank.append((first, rows))
 
 

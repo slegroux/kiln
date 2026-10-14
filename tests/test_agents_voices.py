@@ -1766,3 +1766,36 @@ def test_the_bank_and_the_crowd_sound_again_after_a_run_s_end(hooks):
     del voices
     gc.collect()
     offline.render(0.1)
+
+
+def test_a_dropped_bank_fades_out_at_its_pitch_while_another_publishes(hooks):
+    """Freeing a dropped Voices' rows silences them (their level) and keeps their pitch: a
+    Voices publishing meanwhile never makes the fading bank glide down to 0 Hz."""
+    first = agents.Population(8, pitch=1000.0)
+    a = agents.Voices(first, voice=sine, foreground=0, bank=8, crowd=False)
+    a.bind(pitch="pitch")
+    b = agents.Voices(agents.Population(4, pitch=300.0), voice=sine, foreground=0, bank=4)
+    b.bind(pitch="pitch")
+    for _ in range(30):
+        a.update()
+        b.update()
+        _state.run_frame_hooks()
+        offline.render(1 / 60)
+    v = bank_voice(a)
+    k = (v - _shared.VOICE_OFF) // _shared.VOICE_W
+    m = _shared.VOICE_MEM_OFF + k * _shared.VOICE_MEM_LEN
+    del a
+    gc.collect()
+    pitches = []
+    for _ in range(12):
+        b.update()
+        _state.run_frame_hooks()
+        offline.render(256 / float(_shared.block[H_SR]))
+        if abs(_shared.block[m + 1]) + abs(_shared.block[m + 2]) > 1e-6:  # row 0 still sounds
+            pitches.append(float(_shared.block[m + 3]))
+    print(f"\nthe dropped bank's row 0 while it fades: {np.round(pitches, 1).tolist()} Hz")
+    assert len(pitches) >= 4
+    np.testing.assert_allclose(pitches, 1000.0)
+    del b
+    gc.collect()
+    offline.render(0.1)
