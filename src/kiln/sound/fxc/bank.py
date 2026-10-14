@@ -93,6 +93,13 @@ def _rule(st, row, s, sr, wave, depth, bright):
 
 
 @njit(**_JIT)
+def _below_nyquist(f, sr):
+    """How much of the overtones a partial at ``f`` Hz keeps: 1, down to 0 as its third
+    harmonic nears Nyquist (0.45 * sr)."""
+    return min(max((0.45 - 3.0 * f / sr) / 0.15, 0.0), 1.0)
+
+
+@njit(**_JIT)
 def _toward(x, target, e):
     """One chunk of a glide of ``x`` to ``target`` (``e`` = exp(-chunk / time constant))."""
     y = target + (x - target) * e
@@ -133,15 +140,19 @@ def render(st, v, t0, left, right, n, sr):
         f1 = _toward(f0, st[row + BK_FREQ], e)
         inc, dinc = f0 / sr, (f1 - f0) / (sr * n)
         depth = st[row + BK_DEPTH]
-        # the overtones (up to the third) stay below Nyquist: they fade out on the way
-        bright = st[row + BK_BRIGHT] * min(max((0.45 - 3.0 * f1 / sr) / 0.15, 0.0), 1.0)
+        # the overtones (up to the third) stay below Nyquist: they fade out on the way,
+        # from the chunk's first pitch to its last, as the pitch glides
+        n0, n1 = _below_nyquist(f0, sr), _below_nyquist(f1, sr)
+        bright = st[row + BK_BRIGHT] if n0 != 0.0 or n1 != 0.0 else 0.0
         ruled = depth != 0.0 or bright != 0.0
         ga, ba = _rule(st, row, t0, sr, wave, depth, bright) if ruled else (1.0, 0.0)
+        ba *= n0
         ph = st[m]
         j = 0
         while j < n:
             jb = min(n, ((t0 + j) // KNOT + 1) * KNOT - t0)
             gb, bb = _rule(st, row, t0 + jb, sr, wave, depth, bright) if ruled else (1.0, 0.0)
+            bb *= n0 + (n1 - n0) * jb / n
             span = jb - j
             xl = (al + (al1 - al) * j / n) * ga
             xr = (ar + (ar1 - ar) * j / n) * ga

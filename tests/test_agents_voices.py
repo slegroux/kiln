@@ -1815,3 +1815,40 @@ def test_a_bank_pitch_below_20_hz_sounds_at_20_never_as_dc(hooks):
     del voices
     gc.collect()
     offline.render(0.1)
+
+
+def test_a_partial_s_overtones_fade_below_nyquist_without_a_step(monkeypatch):
+    """The overtones' fade below Nyquist follows the pitch's glide across each chunk:
+    gliding from 4.8 to 7.2 kHz (where they fade out), their level never steps at a
+    chunk's edge. ``bank.render`` runs in Python on a copy of the block, its sine held at
+    1, so each sample is ``1 + 0.2 * level``."""
+    from kiln.sound import _kernel
+    from kiln.sound import _shared as s
+    from kiln.sound.fxc import bank
+
+    monkeypatch.setattr(bank, "_sine", lambda phase: 1.0)
+    st, sr, n = s.block.copy(), 48000.0, 256
+    v, slot = s.VOICE_OFF, 0
+    st[v + s.V_INSTR], st[v + s.V_GATE], st[v + s.V_STATE + s.AG_GAIN] = slot, 1.0, 1.0
+    p = s.PARAM_OFF + slot * s.PARAM_W + s.P_CTRL
+    st[p + s.BANK_FIRST], st[p + s.BANK_ROWS], st[p + s.BANK_WAVE] = 0, 1, 0
+    copy = s.BANK_COPY_OFF + 2 + int(st[s.BANK_COPY_OFF + 1]) * s.BANK_HALF
+    st[copy], row = 1, copy + 1
+    steady = {s.BK_LEVEL: 1.0, s.BK_LEFT: 1.0, s.BK_RIGHT: 0.0, s.BK_FREQ: 7200.0}
+    steady.update({s.BK_DEPTH: 0.0, s.BK_BRIGHT: 1.0, s.BK_RATE: 0.0, s.BK_PHASE: 0.25})
+    steady[s.BK_SWITCH] = math.inf  # a steady rule at the wave's top: brightness 1
+    for index, value in steady.items():
+        st[row + index] = value
+    m = _kernel._memory(v)
+    st[m : m + 4] = (0.0, 1.0, 0.0, 4800.0)  # phase, amplitudes at their level, pitch
+    level = []
+    for chunk in range(4):
+        left, right = s.SCRATCH_OFF, s.SCRATCH_R_OFF
+        st[left : left + n] = st[right : right + n] = 0.0
+        bank.render.py_func(st, v, chunk * n, left, right, n, sr)
+        level.append((st[left : left + n] - 1.0) / 0.2)
+    level = np.concatenate(level)
+    step = np.abs(np.diff(level)).max()
+    print(f"\novertones from {level[0]:.3f} to {level[-1]:.3f}, largest step {step:.4f}")
+    assert level[0] == pytest.approx(1.0) and level[-1] < 0.5
+    assert step < 0.01
