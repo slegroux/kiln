@@ -77,6 +77,7 @@ _MIX2 = np.uint64(0x94D049BB133111EB)
 # Live, the heard clock steps back by sub-millisecond jitter against Kiln's; a larger step
 # back (a restarted device learning its latency, a new stream) is absorbed (``_slip``).
 _SOUND_JITTER = 0.002
+_SLIP_MAX = 0.25  # a step back larger than this is a clock's jump, not a latency learned
 _RING_MAX = 64  # past segments kept per agent, at most
 
 
@@ -162,11 +163,14 @@ def _latch_clocks(*, frame: bool = False) -> None:
     slip = 0.0
     if effects is not None:
         heard, horizon = effects._heard_horizon()
-        if was_sound and pair is not None:
+        if was_sound and pair is not None and kiln_time >= pair[1]:
             # the heard clock against Kiln's since the last reading: it may run a little
             # fast or slow, but a step back (a restarted device learning its latency, a
-            # stream reopened) would move the drawing back; the rhythms absorb it
+            # stream reopened) would move the drawing back; the rhythms absorb it. Not
+            # across a jump of Kiln's own clock (kiln.clock.reset()), which is no slip.
             slip = (heard - pair[0]) - (kiln_time - pair[1])
+            if slip < -_SLIP_MAX:
+                slip = 0.0
         _latch["pair"] = (heard, kiln_time)
         _latch["lag"] = max(horizon - heard, 0.0)
     for rhythm in tuple(_rhythms):

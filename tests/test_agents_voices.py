@@ -532,3 +532,18 @@ def test_many_anchors_ahead_neither_flood_the_queue_nor_drift(hooks):
 
     error_ms, jump = fine_run(60, 160, before=ahead)
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def test_a_clock_reset_while_sound_plays_is_no_slip(hooks):
+    """Review 2's E2: Kiln's clock jumping is no step of the heard clock to absorb."""
+
+    def reset(frame, pop, breath):
+        if frame == 30:
+            pop.rate[:] = 2.0
+        if frame == 50:
+            kiln.clock.reset()
+        if frame == 55:
+            pop.rate[:] = 0.7
+
+    error_ms, jump = fine_run(60, 120, before=reset)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
