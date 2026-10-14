@@ -10,7 +10,7 @@ import sys
 
 sys.path.insert(0, "..")
 from IPython.display import HTML, display
-from _render import _write_audio, record, save_frame, sound_page, wait
+from _render import _write_audio, record, record_visual, sound_page, wait
 
 sound_page("melodic-techno")
 examples = pathlib.Path("../../examples").resolve()
@@ -41,22 +41,27 @@ name = _write_audio(pathlib.Path("media/melodic-techno-track"), track, example.S
 display(HTML(f'<audio controls preload="none" src="media/{name}"></audio>'))
 ```
 
-And this is the sketch playing it, `examples/19_melodic_techno.py`, a few bars into the
-drop:
+And this is the sketch playing it, `examples/19_melodic_techno.py`: eight seconds from the end of the
+breakdown into the drop, with its sound:
 
 ```{python}
 #| echo: false
-class Snapshot(example.MelodicTechno):
-    """Starts the picture 38 s in: the music is rendered ahead before the first frame."""
+from kiln.sound.offline import render
+
+
+class Drop(example.MelodicTechno):
+    """Starts the picture just before the drop, at 29.5 s: the music is rendered ahead, unrecorded."""
 
     def setup(self):
         super().setup()
-        wait(38.0)
+        render(29.5)
 
 
-snapshot = Snapshot()
-save_frame(snapshot, "melodic-techno-live", frames=40, size=(1280, 800))
-snapshot.track.close()
+sound_page("melodic-techno-live")  # its own file name, so the cells below keep theirs
+drop = Drop()
+record_visual(drop, frames=480, size=(1280, 800), width=640, crf=30)
+drop.track.close()
+sound_page("melodic-techno")
 ```
 
 The glowing core thumps with each kick. The spectrum fans out around it as rays, and the
