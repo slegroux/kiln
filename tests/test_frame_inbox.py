@@ -405,7 +405,7 @@ def test_step_time_is_each_steps_time_while_its_body_runs_and_none_outside(stepp
         assert kiln.clock.step_time is None
     assert seen == [0 / 60, 1 / 60, 2 / 60, 3 / 60, 4 / 60, 5 / 60]  # 2 steps a frame from frame 1
     assert [kiln.clock.step_time for _ in stepping(3)] == seen[-2:]  # the same steps again
-    assert hooked == seen + seen[-2:]  # after every body, the second pass's too
+    assert hooked == seen  # after every body, once: the second pass runs none again
 
 
 def test_a_step_hook_never_runs_outside_a_step(stepping):
@@ -421,12 +421,16 @@ def test_a_step_hook_never_runs_outside_a_step(stepping):
 
 
 def test_a_step_loop_left_early_or_nested_puts_the_step_time_back(stepping):
+    hooked = []
+    _state.step_hooks.append(lambda: hooked.append(kiln.clock.step_time))
     stepping(0)
     kiln.clock.fixed_steps(120)
     steps = stepping(1)
     for _ in steps:
         break
     assert kiln.clock.step_time is None
+    assert hooked == [0.0]  # the step left by break still ran its hooks, at its time
+    hooked.clear()
     inner = []
     for _ in steps:
         outer = kiln.clock.step_time
@@ -435,6 +439,17 @@ def test_a_step_loop_left_early_or_nested_puts_the_step_time_back(stepping):
         assert kiln.clock.step_time == outer
     assert inner == [0 / 120, 1 / 120, 2 / 120, 3 / 120] * 2  # the same frame's steps twice
     assert kiln.clock.step_time is None
+    assert hooked == [0 / 120, 1 / 120, 2 / 120, 3 / 120, 1 / 60]  # inner first; none twice
+
+
+def test_a_step_iterator_held_part_way_is_cleared_by_the_frame_loop(stepping):
+    stepping(0)
+    held = iter(stepping(1))
+    next(held)
+    assert kiln.clock.step_time == 0.0  # the step's body, as far as Kiln can tell
+    _state.run_frame_hooks()  # after App.update
+    assert kiln.clock.step_time is None
+    del held
 
 
 def test_a_step_hook_that_raises_is_warned_about_and_removed(stepping):
@@ -443,7 +458,8 @@ def test_a_step_hook_that_raises_is_warned_about_and_removed(stepping):
 
     _state.step_hooks.append(boom)
     stepping(0)
-    with pytest.warns(RuntimeWarning, match="step hook .*boom.* was removed"):
+    with pytest.warns(RuntimeWarning, match="step hook .*boom.* was removed") as caught:
         for _ in stepping(1):
             pass
     assert boom not in _state.step_hooks
+    assert caught[0].filename == __file__  # the warning points at the step loop

@@ -5,6 +5,8 @@ friends find the current renderer here instead of taking it as an argument.
 The window sets these attributes when it opens and resets them when it closes.
 """
 
+import os
+import sys
 import time
 import warnings
 from collections import deque
@@ -86,28 +88,49 @@ def _hook_name(hook) -> str:
     return getattr(hook, "__qualname__", None) or repr(hook)
 
 
-def _run_hooks(hooks: list, what: str) -> None:
-    for hook in tuple(hooks):
+def run_frame_hooks() -> None:
+    """Runs ``frame_hooks``; one that raises is warned about once and dropped.
+
+    It first clears ``step_time``, which a step loop left unfinished (an iterator held
+    part way) would otherwise leave set past ``App.update``.
+    """
+    global step_time
+    step_time = None
+    for hook in tuple(frame_hooks):
         try:
             hook()
         except Exception as error:
-            if hook in hooks:
-                hooks.remove(hook)
+            if hook in frame_hooks:
+                frame_hooks.remove(hook)
             warnings.warn(
-                f"{what} hook {_hook_name(hook)} raised {error!r} and was removed",
+                f"frame hook {_hook_name(hook)} raised {error!r} and was removed",
                 RuntimeWarning,
-                stacklevel=3,
+                stacklevel=2,
             )
 
 
-def run_frame_hooks() -> None:
-    """Runs ``frame_hooks``; one that raises is warned about once and dropped."""
-    _run_hooks(frame_hooks, "frame")
+# Kiln's own modules and beartype's call wrappers, which a warning should point past
+_INSIDE = (os.path.dirname(__file__) + os.sep, "<@beartype")
 
 
 def run_step_hooks() -> None:
     """Runs ``step_hooks``; one that raises is warned about once and dropped."""
-    _run_hooks(step_hooks, "step")
+    for hook in tuple(step_hooks):
+        try:
+            hook()
+        except Exception as error:
+            if hook in step_hooks:
+                step_hooks.remove(hook)
+            # Point at the sketch's step loop: the first frame outside Kiln, counted, as
+            # type checking wraps every call into Kiln in a frame of its own.
+            level, frame = 2, sys._getframe(1)
+            while frame is not None and frame.f_code.co_filename.startswith(_INSIDE):
+                level, frame = level + 1, frame.f_back
+            warnings.warn(
+                f"step hook {_hook_name(hook)} raised {error!r} and was removed",
+                RuntimeWarning,
+                stacklevel=level,
+            )
 
 
 def run_reset_hooks() -> None:
