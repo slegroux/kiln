@@ -71,7 +71,7 @@ _JIT = {"cache": True, "nogil": True, "error_model": "numpy"}
 def _sine(phase):
     """The table's sine at ``phase``, cycles in [0, 1)."""
     x = phase * TABLE
-    i = min(int(x), TABLE - 1)
+    i = min(max(int(x), 0), TABLE - 1)  # inside the table, whatever the phase
     return SINE[i] + (SINE[i + 1] - SINE[i]) * (x - i)
 
 
@@ -117,6 +117,12 @@ def render(st, v, t0, left, right, n, sr):
         level = st[row + BK_LEVEL]
         to_l, to_r = level * st[row + BK_LEFT], level * st[row + BK_RIGHT]
         al, ar = st[m + 1], st[m + 2]
+        given = to_l + to_r + st[row + BK_FREQ] + st[row + BK_DEPTH] + st[row + BK_BRIGHT]
+        if not (math.isfinite(given) and math.isfinite(st[m] + al + ar + st[m + 3])):
+            # a NaN would spread to the whole bank, and stay: this row starts afresh, silent
+            st[m] = ((r - first) * 0.6180339887498949) % 1.0  # as _start_agents spreads it
+            st[m + 1] = st[m + 2] = st[m + 3] = 0.0
+            continue
         if al == 0.0 and ar == 0.0 and to_l == 0.0 and to_r == 0.0:
             continue  # silent, and staying so
         sounding += 1

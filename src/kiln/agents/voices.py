@@ -283,7 +283,7 @@ class Voices:
                 live ``Voices`` (a rhythm plays through one at a time; ``bind()`` with
                 no rhythm frees it), ``low`` and ``high`` are not
                 20 Hz or more with ``low <= high``, or ``pitch`` or ``pan`` names no
-                numeric field.
+                numeric field or is not finite.
         """
         rhythms = [r for r in (amp, None if cutoff is None else cutoff[0]) if r is not None]
         if len({id(r) for r in rhythms}) > 1:
@@ -324,7 +324,14 @@ class Voices:
             values = getattr(self.pop, source)
             if values.shape != (n,) or values.dtype.kind not in "fiu":
                 raise ValueError(f"{what} field {source!r} must be a numeric (n,) array")
-            return values.astype(np.float64, copy=False)
+            values = values.astype(np.float64, copy=False)
+            bad = ~np.isfinite(values)
+            if bad.any():  # one NaN in the bank would silence every partial
+                raise ValueError(
+                    f"{what} field {source!r} must be finite, got {values[bad][0]} for agent"
+                    f" {int(self.pop.id[bad][0])}"
+                )
+            return values
         value = float(source)
         if not math.isfinite(value):
             raise ValueError(f"{what} must be a finite number, got {source!r}")
@@ -397,8 +404,8 @@ class Voices:
                 same, so the slots keep their agents and fill by id.
 
         Raises:
-            ValueError: If ``salience`` has not one value per agent, or the bound
-                rhythm's rate is invalid.
+            ValueError: If ``salience`` has not one value per agent, an agent's pitch or
+                pan is not finite (NaN or infinite), or the bound rhythm's rate is invalid.
         """
         from kiln.sound import effects
         from kiln.sound._shared import (

@@ -1591,3 +1591,81 @@ def test_a_full_bank_is_freed_by_a_voices_lost_in_a_reference_cycle():
         agents.Voices(pop, foreground=0, bank=_shared.BANK_MAX, crowd=False)
     del again
     gc.collect()
+
+
+# --- the review of item 6: one bad value, a dropped Voices, two Voices
+
+
+def rms(audio):
+    return float(np.sqrt(np.mean(np.square(audio.astype(np.float64)))))
+
+
+def frames_of(voices, frames, salience=None):
+    """``frames`` frames of ``voices.update(salience)``, 1/60 s of sound each; the sound."""
+    out = []
+    for _ in range(frames):
+        voices.update(salience)
+        _state.run_frame_hooks()
+        out.append(offline.render(1 / 60).astype(np.float64))
+    return np.concatenate(out)
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+@pytest.mark.parametrize("field", ["pitch", "pan"])
+def test_a_non_finite_pitch_or_pan_is_refused_in_every_tier(hooks, field, bad):
+    """One agent's NaN or infinite pitch or pan raises in ``update``, in a slot, in the
+    bank or in the crowd alike (a NaN in the bank silenced it for good, and said nothing)."""
+    pop = agents.Population(40, pitch=300.0, pan=0.0)
+    voices = agents.Voices(pop, voice=sine, foreground=2, bank=8)
+    voices.bind(pitch="pitch", pan="pan")
+    salience = -np.arange(40.0)  # 0 and 1 in the slots, 2 to 9 in the bank, the rest the crowd
+    voices.update(salience)
+    values = getattr(pop, field)
+    for agent in (0, 5, 30):
+        good = values[agent]
+        values[agent] = bad
+        with pytest.raises(ValueError, match=f"{field} field .* finite"):
+            voices.update(salience)
+        values[agent] = good
+    voices.update(salience)
+    del voices
+    gc.collect()
+    offline.render(0.1)
+
+
+def test_a_bad_bank_row_costs_that_row_and_never_the_bank(hooks):
+    """A NaN pitch and a NaN pan written into two rows of the table (past ``update``'s
+    checks) silence those rows while they are there, and only them: the other partials
+    play on, and once the rows are finite again the bank sounds as before."""
+    from kiln.sound._shared import BK_FREQ, BK_LEFT
+
+    pop = agents.Population(40, pitch=np.linspace(200.0, 800.0, 40))
+    voices = agents.Voices(pop, voice=sine, foreground=0, bank=16, crowd=False)
+    voices.bind(pitch="pitch")
+    salience = -np.arange(40.0)
+    before = rms(frames_of(voices, 60, salience)[-24000:])  # 0.5 s: many beats long
+    during = []
+    for _ in range(40):
+        voices.update(salience)
+        _shared.bank_rows[voices._first + 3, BK_FREQ] = np.nan
+        _shared.bank_rows[voices._first + 7, BK_LEFT] = np.nan
+        _shared.publish_bank()
+        _state.run_frame_hooks()
+        during.append(offline.render(1 / 60).astype(np.float64))
+    during = rms(np.concatenate(during)[-24000:])
+    after = rms(frames_of(voices, 60, salience)[-24000:])
+    print(f"\nbank rms {before:.3e}, two rows NaN {during:.3e}, finite again {after:.3e}")
+    assert during == pytest.approx(before * math.sqrt(14 / 16), rel=0.1)  # 14 of 16 partials
+    assert after == pytest.approx(before, rel=0.1)
+    assert np.isfinite(bank_amplitude(voices, 0)).all()
+    del voices
+    gc.collect()
+    offline.render(0.1)
+
+
+def test_the_bank_wavetable_never_reads_outside_its_table():
+    """Any phase reads inside the table (in Python, an index out of it raises)."""
+    from kiln.sound.fxc import bank
+
+    for phase in (-3.0, -1e-9, 0.0, 0.999999, 1.0, 7.5):
+        assert math.isfinite(bank._sine.py_func(phase))
