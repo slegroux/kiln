@@ -285,16 +285,23 @@ class Voices:
 
     @staticmethod
     def _send_rule(instrument, rhythm: Rhythm, row: int, horizon: float, at: float) -> None:
-        """Sends agent ``row``'s rule from ``horizon`` on: the segment it is in there, and
-        its current anchor too if that one starts later. Each anchor is three controls on
-        one sample, the anchor's own or, for a segment begun earlier, the horizon's."""
+        """Sends agent ``row``'s rule from ``horizon`` on: the segment it is in there, then
+        every segment that starts later, oldest first, the current anchor last. Each
+        anchor is three controls on one sample, the anchor's own or, for the segment
+        begun before the horizon, the horizon's."""
         from kiln.sound import effects
         from kiln.sound._shared import A_RHYTHM_PHASE, A_RHYTHM_RATE, A_RHYTHM_SAMPLE, P_CTRL
 
+        anchor_time, anchor_phase, anchor_rate, ring, _ = rhythm._anchors()
+        later = [tuple(map(float, seg)) for seg in ring[row, ::-1] if seg[0] > horizon]
+        if anchor_time[row] > horizon:
+            later.append(
+                (float(anchor_time[row]), float(anchor_phase[row]), float(anchor_rate[row]))
+            )
         segments = [rhythm._segment_at(row, horizon)]
-        start = float(getattr(rhythm.pop, rhythm._field("time"))[row])
-        if start > horizon:
-            segments.append(rhythm._segment_at(row, start))
+        for seg in sorted(later, key=lambda seg: seg[0]):  # stable: the newer last on a tie
+            if seg != segments[-1]:  # a ring can hold copies of one anchor
+                segments.append(seg)
         for time, phase, rate in segments:
             sample = effects._sample_at(time)
             when = max(sample, at)

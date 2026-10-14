@@ -371,6 +371,21 @@ def test_an_anchor_after_the_update_never_rewrites_what_the_audio_played(hooks):
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
 
 
+def test_every_future_anchor_is_sent_in_order(hooks):
+    """Probe D: two anchors ahead of the horizon in one frame; the audio plays both."""
+
+    def ahead(frame, pop, breath):
+        if frame == 30:
+            sent = breath._sent
+            pop.rate[:] = 2.0
+            breath.anchor(time=sent + 0.1)
+            pop.rate[:] = 0.5
+            breath.anchor(time=sent + 0.2)
+
+    error_ms, jump = fine_run(60, 60, after=ahead)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
 def test_an_anchor_already_sent_is_never_replaced_by_an_earlier_change(hooks):
     """Probe E: a future anchor is sent, then a change comes before it."""
 
