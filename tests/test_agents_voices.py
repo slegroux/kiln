@@ -1669,3 +1669,41 @@ def test_the_bank_wavetable_never_reads_outside_its_table():
 
     for phase in (-3.0, -1e-9, 0.0, 0.999999, 1.0, 7.5):
         assert math.isfinite(bank._sine.py_func(phase))
+
+
+def dropped_bank(take_right=False):
+    """A Voices with a bank of 64 partials, centred, dropped mid-run: the peaks ``|L|, |R|``
+    of each of the next 60 chunks of 64 samples. ``take_right`` makes a new instrument in
+    the slot of the bank's right instrument at once (with no note: it adds nothing)."""
+    pop = agents.Population(64, pitch=np.linspace(200.0, 900.0, 64))
+    voices = agents.Voices(pop, voice=sine, foreground=0, bank=64, crowd=False)
+    voices.bind(pitch="pitch")
+    frames_of(voices, 40)
+    right = voices._pair[1]._slot
+    del voices
+    gc.collect()
+    newcomer = None
+    if take_right:
+        _shared._free_slots.remove(right)
+        _shared._free_slots.insert(0, right)
+        newcomer = sine()
+        assert newcomer._slot == right
+    sr = float(_shared.block[H_SR])
+    latency = _shared.limiter_latency()
+    out = np.concatenate([offline.render(64 / sr) for _ in range(61 + latency // 64)])
+    out = out[latency:][: 60 * 64]  # made after the drop
+    peaks = np.abs(out).reshape(60, 64, 2).max(axis=1)
+    del newcomer
+    offline.render(0.1)
+    return peaks
+
+
+def test_dropping_a_voices_fades_both_channels_of_its_bank(hooks):
+    """Its right channel fades out with its left, over the note's 50 ms, with no step to 0
+    (it was cut at once: the pair instrument was already dropped)."""
+    peaks = dropped_bank()
+    loud = peaks[:, 0] > 1e-4
+    print(f"\npeaks |L|, |R| per 64 samples after the drop: {peaks[:8].round(4).tolist()}")
+    assert loud.sum() >= 20  # the fade lasts its 50 ms (37 chunks), not one chunk
+    ratio = peaks[loud, 1] / peaks[loud, 0]
+    assert (ratio > 0.5).all() and (ratio < 2.0).all(), ratio

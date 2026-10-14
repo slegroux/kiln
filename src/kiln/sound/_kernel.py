@@ -1528,7 +1528,12 @@ def _bank(block):
 @njit(**_JIT)
 def _render_agents(block, v, n, sr, t0):
     """Renders a bank or crowd voice through the function table; a bank's right channel
-    goes to its pair instrument's bus."""
+    goes to its pair instrument's bus.
+
+    The pair is fed while its slot is still the pair's (its generation), dropped or not:
+    a dropped Voices' bank fades out on both channels, and a new owner of the slot gets
+    none of it.
+    """
     kind = int(block[v + V_KIND])
     address = int(block[FN_OFF + FN_BANK + kind - KIND_BANK])
     if address == 0:
@@ -1541,11 +1546,7 @@ def _render_agents(block, v, n, sr, t0):
         p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W + P_CTRL
         pair = int(block[p + BANK_PAIR])
         q = PARAM_OFF + pair * PARAM_W
-        if (
-            0 <= pair < MAX_INSTR
-            and block[q + P_GEN] == block[p + BANK_PAIR_GEN]
-            and block[q + P_ACTIVE] != 0.0
-        ):
+        if 0 <= pair < MAX_INSTR and block[q + P_GEN] == block[p + BANK_PAIR_GEN]:
             _bus_add(block, pair, SCRATCH_R_OFF, n)
 
 
