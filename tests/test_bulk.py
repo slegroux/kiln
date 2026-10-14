@@ -1,29 +1,20 @@
 """Bulk numpy drawing must match the immediate draw calls pixel for pixel."""
 
 import math
+from functools import partial
 
 import numpy as np
 import pytest
+from _sketch import DrawSketch, render
 
 import kiln
-from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu
 
 SIZE = (200, 160)
 
 
-class Sketch(kiln.App):
-    def __init__(self, fn):
-        self.fn = fn
-
-    def draw(self):
-        kiln.background(10, 20, 30)
-        self.fn()
-
-
-def render(fn):
-    return render_frames(Sketch(fn), frames=1, size=SIZE)
+render = partial(render, sketch=DrawSketch, size=SIZE, bg=(10, 20, 30))
 
 
 def make(n, seed=1):

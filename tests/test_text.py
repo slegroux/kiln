@@ -1,28 +1,20 @@
 """Bitmap text: the glyph kind in the SDF batch, font8x8 pixel for pixel."""
 
+from functools import partial
+
 import numpy as np
 import pytest
+from _sketch import DrawSketch, render
 
 import kiln
 from kiln import _state
 from kiln.graphics.bitmap_font import FONT_8X8
 from kiln.graphics.renderer import FLOATS_PER_INSTANCE, KIND_GLYPH
-from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu
 
 
-class Sketch(kiln.App):
-    def __init__(self, fn):
-        self.fn = fn
-
-    def draw(self):
-        kiln.background(0)
-        self.fn()
-
-
-def render(fn, size=(128, 96)):
-    return render_frames(Sketch(fn), frames=1, size=size)
+render = partial(render, sketch=DrawSketch, size=(128, 96))
 
 
 def glyph_bits(ch):

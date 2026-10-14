@@ -2,9 +2,12 @@
 
 import math
 import warnings
+from functools import partial
 
 import numpy as np
 import pytest
+from _sketch import DrawSketch, render
+from _sketch import rgb as px
 from conftest import raises_bad_type
 
 import kiln
@@ -17,21 +20,7 @@ RED = (255, 0, 0)
 BLACK = (0, 0, 0)
 
 
-class Sketch(kiln.App):
-    def __init__(self, fn):
-        self.fn = fn
-
-    def draw(self):
-        kiln.background(0)
-        self.fn()
-
-
-def render(fn, size=(128, 128), frames=1):
-    return render_frames(Sketch(fn), frames=frames, size=size)
-
-
-def px(img, x, y):
-    return tuple(int(v) for v in img[y, x, :3])
+render = partial(render, sketch=DrawSketch, size=(128, 128))
 
 
 def test_translate():
@@ -622,7 +611,7 @@ def _rect_outline(transform, width, pixel_ratio=1.0, bulk=False):
         else:
             kiln.rect(-15, -30, 30, 60)
 
-    img = render_frames(Sketch(draw), frames=1, size=(256, 256), pixel_ratio=pixel_ratio)
+    img = render_frames(DrawSketch(draw), frames=1, size=(256, 256), pixel_ratio=pixel_ratio)
     cov = img[:, :, 0].astype(float) / 255
     screen = [(seen["m"] @ [x, y, 1])[:2] * pixel_ratio for x, y in corners]
     return cov, screen
