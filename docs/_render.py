@@ -180,6 +180,12 @@ def show_video(
     time: the clock still runs at ``fps``, so a ``kiln.clock.fixed_steps`` simulation keeps its
     pace. ``events`` count every rendered frame, from 0, the skipped ones included.
 
+    Known exception: a silent clip that accumulates on the GPU (gallery's Blue and White)
+    can differ by 1 LSB on a few pixels when it is the first use of the render pipelines,
+    and x264 amplifies that into different mp4 bytes. A warm-up render did not make it
+    repeat on the page, so the committed mp4 is kept when the decoded frames are within
+    a max difference of 2 on at most 0.01% of the pixels.
+
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame, the
     shown one before it plays: ``poster="middle"`` (the default) or ``"last"`` (the moment
     the clip ends on, for a gallery piece whose clip ends at its picture). It is written
