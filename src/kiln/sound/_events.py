@@ -15,7 +15,9 @@ from kiln.sound._shared import EVENT_CAP, EVENT_OFF, EVENT_W, H_EV_READ, H_EV_WR
 
 @njit(cache=True)
 def push_event(block, instrument, kind, a, b, at):
-    """Appends one event record; returns False, writing nothing, when the queue is full.
+    """Appends one event record; returns its id, or 0.0 (writing nothing) when the queue is full.
+
+    The id is the record's queue index + 1, which is never 0.
 
     Args:
         block: The shared float64 block.
@@ -29,7 +31,7 @@ def push_event(block, instrument, kind, a, b, at):
     r = block[H_EV_READ]
     fence()  # the reader finished reading a row before it published the read index
     if w - r >= EVENT_CAP:
-        return False
+        return 0.0
     e = EVENT_OFF + int(w % EVENT_CAP) * EVENT_W
     block[e] = instrument
     block[e + 1] = kind
@@ -38,7 +40,7 @@ def push_event(block, instrument, kind, a, b, at):
     block[e + 4] = at
     fence()  # the record is visible before the index that announces it
     block[H_EV_WRITE] = w + 1.0
-    return True
+    return w + 1.0
 
 
 @njit(cache=True, nogil=True)

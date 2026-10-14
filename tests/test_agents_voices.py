@@ -1943,7 +1943,7 @@ def pans_of(voices):
         def push(kind, a, b, at, c=c, send=caller._push):
             if kind == EV_CONTROL and a == P_PAN:
                 pans.append((c, b))
-            send(kind, a, b, at)
+            return send(kind, a, b, at)
 
         caller._push = push
     return pans

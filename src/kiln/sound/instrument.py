@@ -325,8 +325,7 @@ class Instrument(Bindable):
         if not math.isfinite(velocity):
             raise ValueError(f"velocity must be a finite number, 0 to 1, got {velocity}")
         freq = min(freq, 0.5 * _shared.block[_shared.H_SR])  # above Nyquist: Nyquist
-        self._push(EV_NOTE_ON, freq, min(max(velocity, 0.0), 1.0), float(at))
-        return float(_shared.block[_shared.H_EV_WRITE])  # its queue index + 1 (one producer)
+        return self._push(EV_NOTE_ON, freq, min(max(velocity, 0.0), 1.0), float(at))
 
     def note_off(self, freq: float | None = None, velocity: float = 0.0) -> None:
         """Releases held notes.
@@ -358,11 +357,12 @@ class Instrument(Bindable):
             freq = min(freq, 0.5 * _shared.block[_shared.H_SR])  # as note_on stored it
         self._push(EV_NOTE_OFF, freq, float(note), float(at))
 
-    def _push(self, kind: int, a: float, b: float, at: float) -> None:
+    def _push(self, kind: int, a: float, b: float, at: float) -> float:
         """Queues an event for the audio thread, waiting while the queue is full.
 
         ``at`` is a sample of the stream clock (``_events.sample_time``), 0 for "now", at
         most ``MAX_AHEAD_S`` ahead: the schedule holds ``SCHED_CAP`` future events.
+        Returns the event's id (its queue index + 1).
         """
         block = _shared.block
         if not math.isfinite(at):
@@ -371,7 +371,7 @@ class Instrument(Bindable):
             raise ValueError(f"at is more than {MAX_AHEAD_S:g} s ahead of the stream clock")
         instrument = float(self._slot + MAX_INSTR * self._gen)
         deadline = None
-        while not self._push_event(block, instrument, float(kind), a, b, at):
+        while not (event_id := self._push_event(block, instrument, float(kind), a, b, at)):
             engine = sys.modules.get("kiln.sound._engine")
             if engine is None or not engine.is_running():
                 raise RuntimeError(
@@ -384,6 +384,7 @@ class Instrument(Bindable):
                 raise RuntimeError("the audio thread stopped draining the note queue")
             time.sleep(0.001)
         _shared.publish()
+        return event_id
 
     def control_change(self, name: str, value: float | str) -> None:
         """Sets a named control; the sound glides to it over about 5 ms.
