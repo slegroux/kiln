@@ -12,7 +12,9 @@ import pytest
 from kiln import MouseButton
 from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames
 
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES = ROOT / "examples"
+DOCS = ROOT / "docs"
 REMIXES = sorted(p.stem for p in EXAMPLES.glob("remix_*.py"))
 FRAMES = 40
 # Mean absolute change, in 0-255 levels, between the last frame and the one LAG frames
@@ -93,3 +95,23 @@ def test_hiding_the_caption_leaves_the_backdrop(stem):
     hidden = render(stem, hide_caption=True)[1][CORNER].mean(axis=(0, 1))
     shift = np.abs(shown - hidden)
     assert shift.max() < CORNER_LEVELS, f"{stem}: hiding the caption moves the backdrop by {shift}"
+
+
+def test_every_remix_is_a_badged_credited_video_card_in_the_gallery():
+    gallery = (DOCS / "gallery.qmd").read_text()
+    cards = [c for c in gallery.split("::: {.gallery-card") if c.startswith(" .remix}")]
+    assert len(cards) == len(REMIXES)
+    for stem in REMIXES:
+        name = stem.removeprefix("remix_")
+        (card,) = [c for c in cards if f'remix("{name}"' in c]
+        assert "[Remix]{.remix-badge}" in card, f"{stem}: no Remix badge"
+        credit = card.split("::: {.remix-credit}\n")[1].split("\n")[0]
+        assert credit.startswith("Remix of "), f"{stem}: no credit line"
+        assert f"examples/{stem}.py" in card, f"{stem}: no link to its source"
+
+
+def test_the_old_remixes_page_only_redirects_to_the_gallery():
+    old = (DOCS / "remixes.qmd").read_text()
+    assert 'http-equiv="refresh" content="0; url=gallery.html"' in old
+    assert "```" not in old  # no code cells: nothing to freeze, no media
+    assert "remixes.qmd" not in (DOCS / "_quarto.yml").read_text()

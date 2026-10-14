@@ -13,10 +13,11 @@ ROOT = Path(__file__).resolve().parent.parent
 # Raised from 10 for the gallery and remix videos (plan kiln-docs-gallery-videos, 2026-10-12).
 # Raised from 15 for videos with sound in the gallery and sound tutorials (user, 2026-10-14).
 # Total raised from 25 to 30, and the gallery's page limit from 4 to 7 (user decision 2026-10-14).
+# The gallery's limit raised from 7 to 9 for the remixes merged into it (user, 2026-10-14).
 MEDIA_MB = 20  # the videos, posters, images and sounds under docs/**/media
 TOTAL_MB = 30  # those plus the executed pages' output in docs/_freeze
 PAGE_MB = 4  # one page's media and freeze output
-PAGE_MB_OVERRIDES = {"gallery": 7}  # pages with a bigger limit
+PAGE_MB_OVERRIDES = {"gallery": 9}  # pages with a bigger limit
 
 
 _UNTRACKED = {"_site", ".quarto", "reference"}  # docs/ build output, git-ignored

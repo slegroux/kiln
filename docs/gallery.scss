@@ -1,0 +1,405 @@
+/*-- scss:defaults --*/
+
+/*-- scss:rules --*/
+
+/* The gallery as a grid of tiles (docs/gallery.qmd, docs/_gallery.lua, assets/gallery.js).
+   A layer of both themes, after brand-light.scss and brand-dark.scss, so one set of rules
+   takes each theme's colours. Everything is scoped to .kiln-gallery-js, which the gallery
+   sets on <html> before it paints: without JavaScript the cards read as they were written. */
+
+$kg-light: lightness($body-bg) > 50%;
+// The pressed filter: white on a deeper ember in the light theme, dark on ember in the dark.
+$kg-pressed-bg: if($kg-light, shade-color($primary, 18%), $primary);
+$kg-pressed-fg: if($kg-light, #fff, #1a0d09);
+
+.kiln-gallery-js {
+  --kg-ember: #{$primary};
+  --kg-ground: #0e0a08;  /* the remixes' dark clay ground: every tile is dark artwork */
+  --kg-ash: #f4ece4;     /* ash white, for type on the artwork */
+  --kg-celadon: #8fd6c4; /* glaze colours for the badges */
+  --kg-cobalt: #9db7ff;
+  --kg-radius: 10px;
+  /* The pyrometric heat ramp of the remixes: dull red, cherry, orange, white heat. */
+  --kg-heat: linear-gradient(90deg, #5c0d08 0%, #b3201a 30%, #ee5a1f 58%, #ffae45 80%, #fff3d6 100%);
+  --kg-ease: cubic-bezier(.2, .7, .2, 1);
+}
+
+/* The page is the tiles: the long "on this page" list of every card gives way to the filters,
+   and the filters (.column-page-right, from _gallery.lua) and the themes take its room. */
+.kiln-gallery-js #quarto-margin-sidebar { display: none; }
+.kiln-gallery-js main.content > section.gallery-theme { grid-column: body-content-start / page-end; }
+
+/* --- Filters ---------------------------------------------------------------------------- */
+
+.gallery-filters { display: none; }
+.kiln-gallery-js .gallery-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin: 3rem 0 .25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid rgba($body-color, .12);
+  scroll-margin-top: 5rem; /* gallery.html#remixes lands below the navbar */
+}
+.gallery-filter {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .45rem;
+  padding: .38rem .9rem .4rem;
+  border: 1px solid rgba($body-color, .2);
+  border-radius: 999px;
+  background: transparent;
+  color: $body-color;
+  font-size: .92rem;
+  font-weight: 500;
+  line-height: 1.2;
+  transition: background-color .2s, border-color .2s, color .2s;
+  &:hover { border-color: var(--kg-ember); color: $body-color; }
+  &:focus-visible { outline: 3px solid var(--kg-ember); outline-offset: 2px; }
+  &[aria-pressed="true"] {
+    background: $kg-pressed-bg;
+    border-color: $kg-pressed-bg;
+    color: $kg-pressed-fg;
+  }
+}
+.gallery-filter-count {
+  font-family: $font-family-monospace;
+  font-size: .74rem;
+  opacity: .7;
+}
+
+/* --- The grid --------------------------------------------------------------------------- */
+
+.kiln-gallery-js section.gallery-theme {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.1rem;
+  align-content: start;
+  margin-bottom: 1.5rem;
+  > * { grid-column: 1 / -1; }
+  > h2 { margin-top: 2.2rem; margin-bottom: 0; }
+  > p { max-width: 46rem; margin-bottom: .2rem; }
+  > .gallery-card { grid-column: auto; }
+}
+@media (max-width: 991.98px) {
+  .kiln-gallery-js section.gallery-theme { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .9rem; }
+}
+@media (max-width: 575.98px) {
+  .kiln-gallery-js section.gallery-theme { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* --- A tile ----------------------------------------------------------------------------- */
+
+.kiln-gallery-js .gallery-card[data-tags] {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  margin: 0;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: var(--kg-radius);
+  background: var(--kg-ground);
+  box-shadow: 0 0 0 1px rgba($body-color, if($kg-light, .1, .14)), 0 10px 26px -16px rgba(0, 0, 0, .55);
+  transition: transform .4s var(--kg-ease), box-shadow .4s var(--kg-ease);
+  scroll-margin-top: 5rem;
+
+  /* The grid shows the picture, the title and the badges; the lightbox shows the rest. */
+  > * { display: none; }
+  > h3, > .gallery-badges, > .gallery-media, > .gallery-open { display: block; }
+
+  > .gallery-media {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    margin: 0;
+    .cell-output, .cell-output > div, figure, figure > p { height: 100%; margin: 0; }
+    video, img {
+      display: block;
+      width: 100% !important;
+      height: 100% !important;
+      max-width: none;
+      object-fit: cover;
+      transition: transform .9s var(--kg-ease), filter .4s;
+    }
+  }
+
+  > h3 {
+    position: absolute;
+    inset: auto 0 0 0;
+    z-index: 2;
+    margin: 0;
+    padding: 2.6rem .95rem .8rem;
+    border: 0;
+    color: var(--kg-ash);
+    font-size: 1.02rem;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: .01em;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, .7);
+    background: linear-gradient(to top, rgba(10, 6, 4, .92) 0%, rgba(10, 6, 4, .62) 48%, rgba(10, 6, 4, 0) 100%);
+    pointer-events: none;
+    .anchorjs-link { display: none; }
+  }
+
+  > .gallery-badges {
+    position: absolute;
+    top: .6rem;
+    left: .6rem;
+    right: 3rem;
+    z-index: 2;
+    margin: 0;
+    line-height: 1;
+    pointer-events: none;
+  }
+
+  /* The whole tile is one button over everything: click, Enter or Space opens it. */
+  > .gallery-open {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: inherit;
+    background: transparent;
+    cursor: zoom-in;
+    &:focus-visible { outline: 3px solid var(--kg-ember); outline-offset: -3px; }
+    /* A heat line along the bottom edge, from dull red to white heat, as the tile warms. */
+    &::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 3px;
+      background: var(--kg-heat);
+      transform: scaleX(0);
+      transform-origin: left;
+      transition: transform .55s var(--kg-ease);
+    }
+    /* An "open" mark in the corner. */
+    &::after {
+      content: "";
+      position: absolute;
+      top: .55rem;
+      right: .55rem;
+      width: 1.9rem;
+      height: 1.9rem;
+      border-radius: 50%;
+      background: rgba(10, 6, 4, .58) no-repeat center / 1rem
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23f4ece4' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7'/%3E%3C/svg%3E");
+      opacity: 0;
+      transform: scale(.85);
+      transition: opacity .25s, transform .25s var(--kg-ease);
+    }
+  }
+
+  &:hover, &:focus-within {
+    transform: translateY(-3px);
+    box-shadow: 0 0 0 1px rgba($primary, .75), 0 18px 38px -18px rgba($primary, .75), 0 10px 26px -16px rgba(0, 0, 0, .55);
+    > .gallery-media video, > .gallery-media img { transform: scale(1.035); }
+    > .gallery-open::before { transform: scaleX(1); }
+    > .gallery-open::after { opacity: 1; transform: none; }
+  }
+
+  &:target { box-shadow: 0 0 0 2px var(--kg-ember), 0 18px 38px -18px rgba($primary, .75); }
+}
+
+/* Badges: small glazed labels, on the artwork in the grid and on the page in the lightbox. */
+.gallery-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: .35em;
+  margin: 0 .25rem .25rem 0;
+  padding: .32em .6em .3em;
+  border-radius: 999px;
+  font-family: $font-family-monospace;
+  font-size: .66rem;
+  font-weight: 600;
+  letter-spacing: .08em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  &::before {
+    content: "";
+    width: .5em;
+    height: .5em;
+    border-radius: 50%;
+    background: currentColor;
+  }
+}
+.kiln-gallery-js .gallery-card .gallery-badge {
+  color: var(--kg-ash);
+  background: rgba(10, 6, 4, .62);
+  box-shadow: inset 0 0 0 1px rgba(244, 236, 228, .16);
+  backdrop-filter: blur(4px);
+}
+.kiln-gallery-js .gallery-card .gallery-badge-sound::before { background: var(--kg-celadon); }
+.kiln-gallery-js .gallery-card .remix-badge::before { background: #ff8a52; }
+.kiln-gallery-js .gallery-card .gallery-badge-gui::before { background: var(--kg-cobalt); }
+
+/* --- The lightbox ----------------------------------------------------------------------- */
+
+.gallery-box-locked { overflow: hidden; }
+
+.gallery-box {
+  /* The dialog is the whole viewport, so a click around the frame lands on it: that closes it. */
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  max-height: none;
+  margin: 0;
+  padding: clamp(.75rem, 3vw, 2.5rem);
+  border: 0;
+  background: transparent;
+  color: $body-color;
+  overflow: hidden;
+  &[open] { display: grid; place-items: center; }
+  &::backdrop {
+    background: rgba(8, 5, 4, .84);
+    backdrop-filter: blur(6px);
+  }
+}
+
+.gallery-box-frame {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(19rem, 23rem);
+  width: min(1320px, 100%);
+  max-height: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: $body-bg;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .06), 0 40px 90px -30px rgba(0, 0, 0, .8);
+}
+.gallery-box[open] .gallery-box-frame { animation: kg-rise .32s var(--kg-ease) both; }
+.gallery-box[open]::backdrop { animation: kg-fade .25s ease-out both; }
+@keyframes kg-rise { from { opacity: 0; transform: translateY(14px) scale(.975); } }
+@keyframes kg-fade { from { opacity: 0; } }
+
+.gallery-box-media {
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  background: var(--kg-ground);
+  video, img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: calc(100dvh - 2 * clamp(.75rem, 3vw, 2.5rem));
+    object-fit: contain;
+  }
+}
+
+.gallery-box-text {
+  min-height: 0;
+  max-height: calc(100dvh - 2 * clamp(.75rem, 3vw, 2.5rem));
+  overflow-y: auto;
+  padding: 1.6rem 1.5rem 1.5rem;
+  font-size: .95rem;
+  border-top: 3px solid transparent;
+  border-image: var(--kg-heat) 1;
+}
+.gallery-box-title {
+  margin: 0 2.5rem .7rem 0;
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.15;
+  border: 0;
+  padding: 0;
+}
+.gallery-box-badges:empty, .gallery-box-credit:empty, .gallery-box-links:empty { display: none; }
+.gallery-box-badges .gallery-badges { margin-bottom: .6rem; }
+.gallery-box-text .gallery-badge {
+  color: $body-color;
+  background: rgba($body-color, .07);
+  box-shadow: inset 0 0 0 1px rgba($body-color, .14);
+}
+.gallery-box-text .gallery-badge-sound::before { background: if($kg-light, #1f8f78, var(--kg-celadon)); }
+.gallery-box-text .remix-badge::before { background: var(--kg-ember); }
+.gallery-box-text .gallery-badge-gui::before { background: if($kg-light, #3557c9, var(--kg-cobalt)); }
+.gallery-box-credit .remix-credit {
+  margin: 0 0 .9rem;
+  padding-left: .75rem;
+  border-left: 3px solid var(--kg-ember);
+  font-style: italic;
+  p { margin: 0; }
+}
+.gallery-box-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin: 0 0 1.1rem;
+}
+.gallery-box-link {
+  padding: .32rem .75rem;
+  border: 1px solid rgba($body-color, .22);
+  border-radius: 999px;
+  font-size: .85rem;
+  text-decoration: none;
+  &:hover, &:focus-visible { border-color: var(--kg-ember); }
+}
+.gallery-box-body {
+  p:last-child { margin-bottom: 0; }
+}
+
+.gallery-box-close {
+  position: absolute;
+  top: .7rem;
+  right: .7rem;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 2.4rem;
+  height: 2.4rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--kg-ash);
+  background: rgba(10, 6, 4, .66);
+  box-shadow: inset 0 0 0 1px rgba(244, 236, 228, .18);
+  &:hover { background: rgba(10, 6, 4, .85); }
+  &:focus-visible { outline: 3px solid var(--kg-ember); outline-offset: 2px; }
+}
+
+@media (max-width: 899.98px) {
+  .gallery-box { padding: 0; }
+  .gallery-box-frame {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border-radius: 0;
+    overflow-y: auto;
+    align-content: start;
+  }
+  .gallery-box-media video, .gallery-box-media img { max-height: 62dvh; }
+  .gallery-box-text { max-height: none; overflow: visible; padding: 1.25rem 1rem 2rem; }
+}
+
+/* Reduced motion: posters only in the grid (assets/gallery.js never plays them), and no
+   movement on hover or when the lightbox opens. */
+@media (prefers-reduced-motion: reduce) {
+  .kiln-gallery-js .gallery-card,
+  .kiln-gallery-js .gallery-card > .gallery-media video,
+  .kiln-gallery-js .gallery-card > .gallery-media img,
+  .kiln-gallery-js .gallery-card > .gallery-open::before,
+  .kiln-gallery-js .gallery-card > .gallery-open::after { transition: none; }
+  .kiln-gallery-js .gallery-card:hover, .kiln-gallery-js .gallery-card:focus-within { transform: none; }
+  .kiln-gallery-js .gallery-card:hover > .gallery-media video,
+  .kiln-gallery-js .gallery-card:hover > .gallery-media img,
+  .kiln-gallery-js .gallery-card:focus-within > .gallery-media video,
+  .kiln-gallery-js .gallery-card:focus-within > .gallery-media img { transform: none; }
+  .gallery-box[open] .gallery-box-frame, .gallery-box[open]::backdrop { animation: none; }
+}
+
+/* --- The Showcase panel table on a phone -------------------------------------------------
+   Three columns do not fit 390 px: the tutorial links broke mid-word. Below 576 px each row
+   stacks as a small card (panel, what it shows, then its tutorials), words kept whole. */
+@media (max-width: 575.98px) {
+  .gallery-showcase table, .gallery-showcase table tbody, .gallery-showcase table tr, .gallery-showcase table td { display: block; width: 100%; }
+  .gallery-showcase table thead { display: none; }
+  .gallery-showcase table tr { padding: .6rem 0; border-bottom: 1px solid rgba(128, 128, 128, .3); }
+  .gallery-showcase table td { padding: 0 !important; border: 0 !important; text-align: left !important; overflow-wrap: normal; word-break: normal; hyphens: none; }
+  .gallery-showcase table td:first-child { font-weight: 600; }
+  .gallery-showcase table td:last-child::before { content: "Learn more: "; opacity: .65; }
+}
