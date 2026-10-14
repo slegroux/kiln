@@ -26,8 +26,9 @@ The clock is Kiln's: in a running sketch the start of the frame (so every readin
 frame agrees), inside a fixed step the step's time (``kiln.clock.step_time``), and
 elsewhere ``kiln.clock.time``. A pinned clock makes it deterministic. When the clock goes
 back (a new run, ``kiln.clock.reset()``), the anchors move with it, so every phase
-carries over. Following the heard clock, ``kiln.master.time``, so the sound and the
-drawing share one rule, is added with ``agents.Voices``.
+carries over. A Rhythm follows Kiln's clock only. Following the heard clock
+(``kiln.master.time``), so that the sound and the drawing share one rule, is planned
+for a later release.
 """
 
 from __future__ import annotations
