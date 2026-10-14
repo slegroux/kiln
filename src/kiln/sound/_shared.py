@@ -469,10 +469,10 @@ AG_ROWS = 2  # rows that sounded in its last chunk (the bank's): what it costs
 AG_PRIV = 3  # from here, the kind's own
 AG_FADE_S = 0.05  # the note fades in from its start and out from its release over this
 # What they cost against SOUNDING_MAX, in analog voices, measured in the real kernel
-# (bench/agents_av.py --part kinds, 2026-10-14): a row of the bank 0.81 us a 256-frame
-# buffer with its rule on its loudness and brightness, 1/101 of an analog voice's 81 us;
-# the crowd 0.032 of one. Rounded up.
-BANK_ROW_COST = 0.01
+# (bench/agents_av.py --part kinds, 2026-10-14, two runs): a row of the bank 0.79 to
+# 0.81 us a 256-frame buffer with its rule on its loudness and brightness, 1/93 to 1/101
+# of an analog voice (74 to 81 us); the crowd 0.032 to 0.035 of one. Rounded up.
+BANK_ROW_COST = 1.0 / 80.0
 CROWD_COST = 0.04
 
 VOICE_OFF = HEADER_LEN

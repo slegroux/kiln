@@ -19,7 +19,7 @@ loudness and its cutoff, and fields for its pitch and its pan::
 
 A population of thousands is heard as a whole in three tiers, inside the kernel's budget
 of 24 sounding voices: the ``foreground`` agents with full voices; the ``bank``, the
-agents ranked just below them, as one quiet partial each (1/100 of a voice); and the
+agents ranked just below them, as one quiet partial each (1/80 of a voice); and the
 ``crowd``, everyone else, as one texture made from their statistics.
 
 The rhythm is shared, not streamed: the audio thread evaluates the same rule per sample
@@ -92,8 +92,8 @@ class Voices:
     salience with the same ``hold`` and ``margin``. A partial never steps: it fades in
     and out over about 20 ms, and a row that its agent leaves (a death, a move to the
     foreground, another agent ranked above it) passes to another only once it has faded
-    out, so it never slides from one agent's pitch to another's. A partial costs 1/100
-    of a voice, so 256 cost 2.56. The ``crowd`` hears everyone else, the agents
+    out, so it never slides from one agent's pitch to another's. A partial costs 1/80
+    of a voice, so 256 cost 3.2. The ``crowd`` hears everyone else, the agents
     with neither a slot nor a row, as statistics only: their number, mean pitch and its
     spread, their mean pan and the rhythm's mean loudness over them make one band of
     noise, as loud as that many agents together. A bank partial and a crowd agent are
