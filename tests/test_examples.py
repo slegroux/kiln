@@ -205,6 +205,7 @@ def test_vbo_matches_mesh():
         "17_predators.py",
         "23_ecosystem.py",
         "24_neuroevolution.py",
+        "27_paths.py",
         "showcase.py",
         "stress.py",
         "abyss.py",

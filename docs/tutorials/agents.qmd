@@ -496,6 +496,26 @@ show_video(shoal.Predators(), frames=96, size=(1280, 800), fps=24, events=click,
 Run it with `uv run python examples/17_predators.py`. Press `t` to hide the tree, space to
 pause, and click to call the embers.
 
+## Paths and obstacles
+
+Three more forces steer around the world rather than the neighbours. `follow_path(pop, path,
+radius, max_speed, closed=...)` keeps agents within `radius` of a line of points and sends
+them along it, in the order of the points; `closed=True` makes the path a loop. `avoid(pop,
+centers, radii)` swerves each agent round the round obstacles ahead of it. `contain(pop,
+bounds, margin, max_speed)` turns agents back before they reach the walls of a box.
+
+`avoid` should win while an obstacle is ahead, so pick it over the others with `np.where`
+instead of adding it to them, or the others pull agents into the rock. Give the radii the
+agent's own size too, as the agents graze the edge. Here 260 agents follow a loop with three
+rocks on it; the rings are the radii that `avoid` gets.
+
+```{python}
+paths = example("27_paths.py")
+show_video(paths.Paths(), frames=90, start=210, size=(paths.W, paths.H), fps=30, width=640, crf=28, poster="last")
+```
+
+The whole sketch is `examples/27_paths.py`: run it with `uv run python examples/27_paths.py`.
+
 ## Try this
 
 Every name on this page is in the [reference](../reference/index.qmd), under Agents and Behaviour trees.

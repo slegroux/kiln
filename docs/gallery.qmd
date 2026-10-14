@@ -285,6 +285,25 @@ all batched over the population.
 Run it with `uv run python examples/24_neuroevolution.py`. Source:
 [`examples/24_neuroevolution.py`](https://github.com/slegroux/kiln/blob/main/examples/24_neuroevolution.py).
 
+### Down the track
+
+A flock of 260 follows a looping track and splits round three rocks that sit on it, then
+meets again behind them. Three steering forces make all of it: `follow_path` keeps the agents
+on the track and sends them round it, `avoid` swerves them round the rocks (the rings are the
+radii it is given), and `contain` turns them back from the window's edge. It is an original
+piece, after Craig Reynolds' path following and obstacle avoidance (1999).
+
+```{python}
+#| echo: false
+show_video(example("27_paths.py").Paths(), frames=120, start=181, size=(1000, 640), fps=30, width=640, crf=28, poster="last")
+```
+
+The techniques: [`follow_path`, `avoid` and `contain`](tutorials/agents.qmd#paths-and-obstacles),
+with `avoid` taking priority over the other forces while a rock is ahead.
+
+Run it with `uv run python examples/27_paths.py`. Source:
+[`examples/27_paths.py`](https://github.com/slegroux/kiln/blob/main/examples/27_paths.py).
+
 ### Stress
 
 Another example, [`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py),
