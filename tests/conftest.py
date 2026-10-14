@@ -57,7 +57,7 @@ def _sound_clock_starts_level(request):
 
 
 @pytest.fixture(autouse=True)
-def _sound_falls_silent():
+def _sound_falls_silent(_sound_clock_starts_level):  # set up after it, torn down before
     """Each test starts from silence, whatever the one before it left playing.
 
     A dropped instrument's notes fade out over their release instead of stopping, and an
