@@ -399,6 +399,19 @@ quartodoc:
               package: kiln
             - name: agents.Wave
               package: kiln
+    - title: Messages
+      desc: Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+      contents:
+        - kind: page
+          path: messages
+          summary:
+            name: Messages
+            desc: Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+          contents:
+            - name: agents.Messages
+              package: kiln
+            - name: agents.Inbox
+              package: kiln
     - title: Testing
       desc: Rendering frames and feeding events to a sketch in tests.
       contents:

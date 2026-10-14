@@ -19,7 +19,9 @@ gives the rays' directions), ``drive`` turns its outputs into velocities, and
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
 composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. A ``Rhythm``
 gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
-through a ``Wave`` and drawn by ``rhythm.value()``.
+through a ``Wave`` and drawn by ``rhythm.value()``. ``Messages`` carries discrete events
+between agents, in topics with payload columns: ``send`` queues them, ``deliver`` turns a
+step's sends into inboxes for the next, and ``count`` and ``inbox`` read them.
 """
 
 from kiln.agents.brains import Activation, Brains, drive
@@ -27,6 +29,7 @@ from kiln.agents.evolve import Selection, next_generation
 from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
+from kiln.agents.messages import Inbox, Messages
 from kiln.agents.population import Population
 from kiln.agents.rhythm import Rhythm, Wave
 from kiln.agents.senses import Senses
@@ -56,6 +59,8 @@ __all__ = [
     "FieldEdge",
     "FlowField",
     "Genome",
+    "Inbox",
+    "Messages",
     "Population",
     "Rhythm",
     "Selection",
