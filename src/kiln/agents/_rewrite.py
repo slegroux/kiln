@@ -21,6 +21,8 @@ import types
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from kiln.agents import _checks
+
 ROW = "_kiln_i"  # the agent's row
 COUNT = "_kiln_n"  # the number of agents, in the loop
 ONE = "_kiln_one"  # the rewritten step, in the loop
@@ -73,8 +75,8 @@ class Step:
 class _Rows(ast.NodeTransformer):
     """Rewrites one agent's step so that ``self.<field>`` reads that agent's row."""
 
-    def __init__(self, me: str, where: str, top: ast.FunctionDef):
-        self.me, self.where, self.top = me, where, top
+    def __init__(self, me: str, where: str, top: ast.FunctionDef, glob: dict):
+        self.me, self.where, self.top, self.glob = me, where, top, glob
         self.fields: list[str] = []
         self.lines: dict[str, int] = {}
 
@@ -116,6 +118,19 @@ class _Rows(ast.NodeTransformer):
         new = ast.Subscript(self._row(name, node), ast.Name(ROW, ast.Load()), node.ctx)
         return ast.copy_location(new, node)
 
+    def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
+        passed = [*node.args, *(k.value for k in node.keywords)]
+        if any(isinstance(a, ast.Name) and a.id == self.me for a in passed):
+            raise TypeError(
+                _checks.passes_self(self.where, node.lineno, self.me, node.func, self.glob)
+            )
+        return self.generic_visit(node)
+
+    def visit_Name(self, node):  # what is left of self once its fields are rewritten
+        if node.id == self.me:
+            raise TypeError(_checks.bare_self(self.where, node.lineno, self.me))
+        return node
+
     def visit_Return(self, node):
         if node.value is not None:
             raise TypeError(
@@ -124,14 +139,20 @@ class _Rows(ast.NodeTransformer):
             )
         return node
 
+    def _inner(self, node):  # a function inside step is left as it is, but can't use self
+        message = _checks.self_in_function(self.where, node, self.me)
+        if message:
+            raise TypeError(message)
+        return node
+
     def visit_FunctionDef(self, node):  # a helper inside step keeps its own returns
-        return self.generic_visit(node) if node is self.top else node
+        return self.generic_visit(node) if node is self.top else self._inner(node)
 
     def visit_AsyncFunctionDef(self, node):
-        return node
+        return self._inner(node)
 
     def visit_Lambda(self, node):
-        return node
+        return self._inner(node)
 
 
 def _plain_parameters(fn: ast.FunctionDef, where: str) -> list[str]:
@@ -156,11 +177,18 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         The rewritten step and what it reads.
 
     Raises:
-        TypeError: If the step uses variables of a function around the class, takes
-            anything but plain positional parameters, or returns a value.
+        TypeError: If the step uses variables of a function around the class or
+            ``super()``, takes anything but plain positional parameters, returns a value,
+            or uses ``self`` as an object: on its own, passed to a call, or inside a
+            function in the step.
     """
     path = inspect.getsourcefile(step) or "<step>"
     where = f"{step.__qualname__} ({path})"
+    if "__class__" in step.__code__.co_freevars:
+        raise TypeError(
+            f"{where}: step calls super(), which a compiled step can't; a subclass without "
+            "a step of its own runs its base's step, or write the base's lines here"
+        )
     if step.__code__.co_freevars:
         # The rewritten step is compiled at module level, where a closure's variables
         # would turn into module globals of the same name.
@@ -175,7 +203,7 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
     if not isinstance(fn, ast.FunctionDef):
         raise TypeError(f"{where}: write step as a def, such as def step(self, dt):")
     me, *extra = _plain_parameters(fn, where)
-    rows = _Rows(me, where, fn)
+    rows = _Rows(me, where, fn, step.__globals__)
     rows.visit(fn)
     passed = [*(column(f) for f in rows.fields), *extra]
     fn.args = ast.arguments(
