@@ -20,7 +20,6 @@ from kiln.agents import _checks, _rewrite
 from kiln.agents.population import Population
 
 _BUILT_IN = ("pos", "vel")  # what population() sets after making the population
-_RESERVED = ("neighbours", "distance")  # self.neighbours, other.distance
 _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
 
 # From this many agents, run() spreads them over all cores. Starting the threads costs about
@@ -134,7 +133,7 @@ class Agent:
             if base in (object, Agent):
                 continue
             for name, kind in inspect.get_annotations(base).items():
-                if name in _RESERVED:
+                if name in _checks.RESERVED:
                     raise TypeError(f"{cls.__qualname__}: {name} is taken; use another name")
                 if not name.startswith("_"):
                     fields[name] = (_dtype(kind, cls, name), getattr(cls, name, 0))

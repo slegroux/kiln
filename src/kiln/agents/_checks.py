@@ -35,6 +35,7 @@ import types
 from kiln.agents import _rewrite
 
 KNOWN = ("pos", "vel", "kind", "id")  # what every population has
+RESERVED = ("neighbours", "distance")  # self.neighbours, other.distance: not field names
 # Plain Python functions that numba compiles in their place (np.ones, math.hypot, ...).
 _ALLOWED = ("math", "cmath", "numpy", "numba", "random")
 _KEEP_ID = "keep its id in an int field (target: int = -1, then {me}.target = other.id)"
@@ -97,16 +98,13 @@ def fields(step: _rewrite.Step, cls: type) -> None:
     """
     known = {*cls._fields, *KNOWN}
     me = step.me
-    for field, line in step.lines.items():
+    seen = [(me, f, n) for f, n in step.lines.items()]
+    seen += [(step.other, f, n) for f, n in step.old_lines.items()]
+    for who, field, line in sorted(seen, key=lambda s: s[2]):
         if field in known:
             continue
-        at = f"{step.where}, line {line}: {me}.{field}"
-        if field == "neighbours":
-            raise TypeError(
-                f"{at} can only be looped over, as for other in {me}.neighbours: (count them "
-                "inside the loop)"
-            )
-        if field == "distance":
+        at = f"{step.where}, line {line}: {who}.{field}"
+        if field == "distance":  # self.distance; _rewrite refuses self.neighbours
             raise TypeError(
                 f"{at} isn't a field: distance is how far a neighbour is, other.distance "
                 f"inside for other in {me}.neighbours:"
@@ -136,7 +134,7 @@ def fields(step: _rewrite.Step, cls: type) -> None:
             )
         close = difflib.get_close_matches(field, sorted(known), n=1)
         if close:
-            hint = f"; did you mean {me}.{close[0]}?"
+            hint = f"; did you mean {who}.{close[0]}?"
         else:
             hint = f"; declare it in the class with a type, such as {field}: float = 0.0"
         raise TypeError(f"{at} isn't a field of {cls.__qualname__}{hint}")

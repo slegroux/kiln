@@ -653,6 +653,59 @@ def test_neighbour_loop_misuse_is_refused_on_its_line():
                     o.vel[0] += 1.0
 
 
+def test_the_neighbour_itself_is_refused_on_its_line():
+    with pytest.raises(TypeError, match=r"line \d+: other is a neighbour, and can't be used on"):
+
+        class Keeps(agents.Agent):
+            target: int = -1
+
+            def step(self):
+                for other in self.neighbours:
+                    self.target = other  # its row, not its id
+
+    with pytest.raises(TypeError, match=r"line \d+: other is a neighbour, and can't be rebound"):
+
+        class Rebinds(agents.Agent):
+            def step(self):
+                for other in self.neighbours:
+                    other = 0
+                    self.vel[0] += other.vel[0]
+
+    with pytest.raises(TypeError, match=r"line \d+: name the neighbour something other than self"):
+
+        class Shadows(agents.Agent):
+            def step(self):
+                for self in self.neighbours:  # noqa: B007, B020
+                    pass
+
+    with pytest.raises(TypeError, match=r"line \d+: neighbours is a name Kiln keeps for self"):
+
+        class Deeper(agents.Agent):
+            def step(self):
+                for other in self.neighbours:
+                    for _ in other.neighbours:
+                        pass
+
+
+class Misspells(agents.Agent):
+    energy: float = 0.0
+
+    def step(self):
+        for other in self.neighbours:
+            self.energy += other.enrgy
+
+
+def test_a_misspelt_neighbour_field_is_named_as_written():
+    pop = Misspells.population(2)
+    pop.sense(1.0)
+    with pytest.raises(
+        TypeError,
+        match=r"line \d+: other.enrgy isn't a field of Misspells; "
+        r"did you mean other.energy\?",
+    ):
+        Misspells.run(pop)
+
+
 def test_a_neighbour_step_without_senses_says_to_sense():
     pop = Loops.population(3)
     with pytest.raises(RuntimeError, match=r"pop.sense\(radius\) finds; call it before"):

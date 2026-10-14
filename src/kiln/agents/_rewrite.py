@@ -56,7 +56,7 @@ class Step:
         fields: The fields it reads or writes through ``self``, in the order it passes them.
         olds: The fields it reads through a neighbour, ``other.<field>``, likewise.
         neighbours: Whether it loops over ``self.neighbours``.
-        lines: Each field's first line, through ``self`` or a neighbour, for messages.
+        lines: Each field's first line through ``self``, for messages.
         passed: The parameters after the row: the columns, the neighbours' copies, the
             neighbour lists if it loops over them, then the step's own.
         params: The step's own parameters after ``self``, which ``run`` passes.
@@ -71,6 +71,7 @@ class Step:
         cached: Whether numba keeps the kernel on disk.
         checked: The classes whose fields were checked against this step.
         other: What the step calls a neighbour (``other``), if it loops over them.
+        old_lines: Each field's first line through a neighbour, for messages.
     """
 
     one: Callable
@@ -92,6 +93,7 @@ class Step:
     cached: bool = False
     checked: set = field(default_factory=set)
     other: str | None = None
+    old_lines: dict[str, int] = field(default_factory=dict)
 
 
 class _Rows(ast.NodeTransformer):
@@ -106,6 +108,7 @@ class _Rows(ast.NodeTransformer):
         self.fields: list[str] = []
         self.olds: list[str] = []
         self.lines: dict[str, int] = {}
+        self.old_lines: dict[str, int] = {}
         self.neighbours = False
         self.other: str | None = None  # the neighbour's name, inside its loop
         self.them: str | None = None  # and after it, for messages
@@ -142,7 +145,13 @@ class _Rows(ast.NodeTransformer):
                 f"{self.where}, line {node.lineno}: an agent changes only itself; "
                 f"{self.other}.{name} can be read, not written"
             )
-        self.lines.setdefault(name, node.lineno)
+        if name == "neighbours":
+            raise TypeError(
+                f"{self.where}, line {node.lineno}: neighbours is a name Kiln keeps for "
+                f"{self.me}.neighbours; an agent sees only its own neighbours, not "
+                f"{self.other}'s"
+            )
+        self.old_lines.setdefault(name, node.lineno)
         if name not in self.olds:
             self.olds.append(name)
         return ast.Name(old(name), ast.Load())
@@ -190,6 +199,11 @@ class _Rows(ast.NodeTransformer):
                 f"{self.where}, line {node.lineno}: loop over the neighbours one at a time, "
                 f"as for other in {self.me}.neighbours:, and not inside another such loop"
             )
+        if node.target.id == self.me:
+            raise TypeError(
+                f"{self.where}, line {node.lineno}: name the neighbour something other than "
+                f"{self.me}, as for other in {self.me}.neighbours:"
+            )
         self.neighbours = True
         self.other = self.them = node.target.id
         body = [self.visit(s) for s in node.body]
@@ -223,7 +237,16 @@ class _Rows(ast.NodeTransformer):
             )
         return self.generic_visit(node)
 
-    def visit_Name(self, node):  # what is left of self once its fields are rewritten
+    def visit_Name(self, node):  # what is left of self, or of other, once fields are rewritten
+        them = self.other
+        if them is not None and node.id == them:  # other.<field> never gets here
+            what = "rebound" if isinstance(node.ctx, (ast.Store, ast.Del)) else "used on its own"
+            raise TypeError(
+                f"{self.where}, line {node.lineno}: {them} is a neighbour, and can't be "
+                f"{what}: it stands for the neighbour's row, which changes when agents are "
+                f"killed. Read its fields ({them}.pos, {them}.distance), and keep {them}.id "
+                "to remember it"
+            )
         if node.id == self.me:
             raise TypeError(_checks.bare_self(self.where, node.lineno, self.me))
         return node
@@ -340,4 +363,5 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         owner=owner,
         debug=debug,
         other=rows.them,
+        old_lines=rows.old_lines,
     )
