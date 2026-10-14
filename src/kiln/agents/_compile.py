@@ -37,14 +37,17 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "2"
+VERSION = "3"
 
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
+# On all cores numba drops an error raised in a thread (an index out of range): the rest of
+# that thread's agents are skipped, silently. So each agent marks itself done.
+DONE = "_kiln_done"
 
 _LOOP = """
 def {name}({header}):
     for {row} in {loop}({count}):
-        {one}({call})
+        {one}({call}){done}
 """
 
 
@@ -184,13 +187,50 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
     ]
     return _LOOP.format(
         name=name,
-        header=", ".join([COUNT, *passed]),
+        header=", ".join([COUNT, *([DONE] if cores else []), *passed]),
         row=ROW,
         loop=PRANGE if cores else "range",
         count=COUNT,
         one=ONE,
         call=", ".join([ROW, *passed]),
+        done=f"\n        {DONE}[{ROW}] = True" if cores else "",
     )
+
+
+def freeze(step: Step) -> None:
+    """Gives the step a copy of its module's globals, as they are at its first build.
+
+    numba reads a global's value when it compiles, and the one-core and all-cores kernels
+    compile when each is first needed: with the module's live globals, a constant changed
+    in between would give the two kernels different values. A module's attributes
+    (``cfg.K``) and a helper's own globals are still read at each compile.
+    """
+    one = step.one
+    step.one = types.FunctionType(one.__code__, dict(one.__globals__), one.__name__)
+
+
+def replay(step: Step, n: int, arrays: list, args: tuple) -> Exception | None:
+    """The step as plain Python, agent by agent, on copies: what the first failing one raised.
+
+    The compiled step names no line when it fails while it runs; this finds it.
+
+    Args:
+        step: The rewritten step.
+        n: The number of agents.
+        arrays: The columns, the neighbours' copies and the neighbour lists, as passed.
+        args: The step's own parameters, as passed.
+
+    Returns:
+        The error, with its traceback, or None if every agent's step runs.
+    """
+    arrays = [a.copy() for a in arrays]
+    args = tuple(a.copy() if isinstance(a, np.ndarray) else a for a in args)
+    for row in range(n):
+        try:
+            step.one(row, *arrays, *args)
+        except Exception as error:
+            return error
+    return None
 
 
 def build(step: Step, cores: bool = False) -> Callable:
@@ -204,7 +244,8 @@ def build(step: Step, cores: bool = False) -> Callable:
         cores: Whether the loop runs on all cores.
 
     Returns:
-        The kernel, called as ``kernel(n, *columns, *olds, *lists, *args)``.
+        The kernel, called as ``kernel(n, *columns, *olds, *lists, *args)``, and on all
+        cores ``kernel(n, done, ...)``, with ``done`` an (n,) bool array it sets.
     """
     one = step.one
     if step.debug:
@@ -229,7 +270,9 @@ def build(step: Step, cores: bool = False) -> Callable:
     # The step reaches the loop as a global, not a closure: numba's cache key hashes a
     # closure's contents, which for a compiled function differ in every process. It is
     # inlined, so it needs no cache of its own.
-    inner = one if step.debug else numba.njit(one, inline="always")
+    # An index out of range raises IndexError, as in Python, rather than writing into
+    # another agent's row.
+    inner = one if step.debug else numba.njit(one, inline="always", boundscheck=True)
     namespace = {"__name__": one.__module__, ONE: inner, PRANGE: numba.prange}
     exec(compile(tree, step.path, "exec"), namespace)
     loop = namespace[name]
@@ -238,7 +281,7 @@ def build(step: Step, cores: bool = False) -> Callable:
     # A module loaded from its path without being registered in sys.modules can't be
     # imported again, so numba could save its kernel but never load it.
     step.cached = CACHE and pinned is not None and inspect.getmodule(one) is not None
-    return numba.njit(cache=step.cached, parallel=cores)(loop)
+    return numba.njit(cache=step.cached, parallel=cores, boundscheck=True)(loop)
 
 
 def _writes_flag(step: Step) -> str | None:

@@ -415,6 +415,35 @@ def calls(step: kiln.agents._rewrite.Step) -> None:
 
 # -- when the kernel raises: numba's error in a line --------------------------------------
 
+
+def stopped(
+    step: kiln.agents._rewrite.Step, found: BaseException | None, error: BaseException | None
+) -> str:
+    """An agent's step that failed as it ran, said on its line.
+
+    Args:
+        step: The rewritten step.
+        found: What the step raised as plain Python, with its traceback; None if it ran.
+        error: What the compiled kernel raised; None if it stopped silently, on all cores.
+
+    Returns:
+        The message.
+    """
+    if found is None:
+        what = f"an index is out of range ({error})" if error else "an agent's step stopped"
+        return f"{step.where}: {what}; run the class with debug=True to see the line"
+    frames = [f for f in traceback.extract_tb(found.__traceback__) if f.filename == step.path]
+    what = f"an index is out of range: {found}" if isinstance(found, IndexError) else str(found)
+    if not frames or frames[-1].lineno is None:
+        return f"{step.where}: {what}"
+    line = frames[-1].lineno
+    if step.first <= line < step.first + len(step.source):
+        code = step.source[line - step.first].strip()
+    else:
+        code = linecache.getline(step.path, line).strip()
+    return f"{step.where}, line {line}: `{code}`: {what}"
+
+
 # The lines of numba's message that say what went wrong, as opposed to where.
 _REASONS = (
     "NameError",

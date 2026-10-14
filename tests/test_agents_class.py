@@ -273,7 +273,7 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("031308595611", "2")
+    assert (digest, _compile.VERSION) == ("031308595611", "3")
 
 
 class RangeParameter(agents.Agent):
@@ -1242,3 +1242,60 @@ def test_two_threads_running_all_cores_take_turns(tmp_path):
     assert child(tmp_path / "threads.py", tmp_path / "cache", tmp_path) == [
         "True", "200.0", "200.0"
     ]  # fmt: skip
+
+
+class Overreaches(agents.Agent):
+    def step(self):
+        self.pos[2] = 99.0  # a 2D world: pos[0] and pos[1]
+
+
+class DebugOverreaches(Overreaches, debug=True):
+    pass
+
+
+class OverreachesSometimes(agents.Agent):
+    def step(self, last):
+        k = 2 if self.id == last else 0
+        self.pos[k] = 1.0
+
+
+@pytest.mark.parametrize("kind", [Overreaches, DebugOverreaches])
+@pytest.mark.parametrize("cores", [False, True])
+def test_an_index_out_of_range_is_an_index_error_on_its_line(monkeypatch, kind, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = kind.population(4)
+    at = Overreaches.step.__code__.co_firstlineno + 1
+    with pytest.raises(IndexError, match=rf"line {at}: `self.pos\[2\] = 99.0  #.*`: an index is "
+                       r"out of range: index 2 is out of bounds"):  # fmt: skip
+        kind.run(pop)
+    assert not pop.pos.any()  # no other agent's row was reached
+
+
+def test_one_agent_out_of_range_on_all_cores_is_not_lost(monkeypatch):
+    # numba drops an error raised in one of its threads, and skips that thread's agents
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
+    pop = OverreachesSometimes.population(10_000)
+    with pytest.raises(IndexError, match=r"line \d+: `self.pos\[k\] = 1.0`: an index is out"):
+        OverreachesSometimes.run(pop, 5)
+
+
+K = 1.0
+
+
+class ReadsK(agents.Agent):
+    x: float = 0.0
+
+    def step(self):
+        self.x = K
+
+
+def test_one_core_and_all_cores_read_the_same_globals(monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 10**12)
+    small = ReadsK.population(10)
+    ReadsK.run(small)  # the first build: K is read now
+    monkeypatch.setitem(globals(), "K", 2.0)
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
+    large = ReadsK.population(10)
+    ReadsK.run(large)  # all cores, built later: the same K
+    assert ReadsK._step.kernel_cores is not None
+    assert small.x.tolist() == large.x.tolist() == [1.0] * 10

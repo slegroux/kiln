@@ -126,6 +126,9 @@ class Agent:
 
     The first ``run`` compiles the step, which takes a few tenths of a second; the
     compiled step is kept on disk, so the next run of the sketch starts at once.
+    An index out of range, such as ``self.pos[2]`` in a 2D world, raises ``IndexError``
+    on its line, compiled or not, rather than reaching another agent's row.
+
     ``class Grazer(agents.Agent, debug=True)`` runs the same step as plain Python,
     slowly, with Python's own tracebacks, on one core, with the arrays passed to ``run``
     writable.
@@ -205,6 +208,7 @@ class Agent:
                 of the module's arrays); or numba can't compile the step,
                 said on the step's line (the class with ``debug=True`` runs it as plain
                 Python, with Python's errors).
+            IndexError: If the step indexes an array out of its range, said on its line.
             RuntimeError: If the step loops over ``self.neighbours`` and ``pop.senses``
                 is None: before the first ``pop.sense(radius)``, or after agents were
                 spawned or killed.
@@ -245,6 +249,8 @@ class Agent:
 
         if first:  # a parallel helper inside a parallel loop would abort the process
             step.parallel = _compile.calls_parallel(step)
+            if not step.debug:  # both kernels see the globals as they are now
+                _compile.freeze(step)
         if step.writes is None and step.kernel is None and not step.debug:
             step.kernel = _compile.build(step)  # compiles nothing until it is called
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
@@ -261,13 +267,15 @@ class Agent:
                 step.kernel_cores = kernel
             else:
                 step.kernel = kernel
+        n, arrays = len(pop), [*columns, *olds, *lists]
+        done = np.zeros(n, np.bool_) if cores else None
         try:
             with threads:
-                kernel(len(pop), *columns, *olds, *lists, *shared)
+                kernel(n, *(() if done is None else (done,)), *arrays, *shared)
         except Exception as error:
             passed = any(isinstance(a, np.ndarray) for a in args)
             if shared is args or not passed or not _checks.writes_shared(error):
-                _raise(cls, step, error)
+                _raise(cls, step, error, n, arrays, args)
             # numba refused a write into an array the agents share. If it is one passed
             # to run(), the step runs on one core from now on, agent by agent, with the
             # arrays writable; if not, the same refusal comes back and is said.
@@ -275,15 +283,36 @@ class Agent:
                 step.kernel = _compile.build(step)
             try:
                 with _ALL_CORES if step.parallel else contextlib.nullcontext():
-                    step.kernel(len(pop), *columns, *olds, *lists, *args)
+                    step.kernel(n, *arrays, *args)
             except Exception as again:
-                _raise(cls, step, again)
+                _raise(cls, step, again, n, arrays, args)
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
+            return
+        if done is not None and not done.all():  # an agent's error, dropped by numba
+            _raise(cls, step, None, n, arrays, args)
 
 
-def _raise(cls: type, step: _rewrite.Step, error: Exception) -> NoReturn:
-    """Raises the kernel's ``error``, as Kiln's message on the user's line if numba's."""
+def _raise(
+    cls: type, step: _rewrite.Step, error: Exception | None, n: int, arrays: list, args: tuple
+) -> NoReturn:
+    """Raises what the kernel raised, as Kiln's message on the user's line where it can.
+
+    numba's error is said in a line. An index out of range, or an agent's step that
+    stopped on all cores (``error`` None), is found again by running the step as plain
+    Python on copies of the arrays, which names the line.
+    """
+    if error is None or isinstance(error, IndexError):
+        from kiln.agents import _compile
+
+        found = error if step.debug else _compile.replay(step, n, arrays, args)
+        message = _checks.stopped(step, found, error)
+        kind = type(found) if found is not None else type(error or RuntimeError())
+        try:
+            new = kind(message)
+        except Exception:  # an error that takes other arguments
+            new = RuntimeError(message)
+        raise new from found or error
     message = _checks.compile_error(cls, step, error)
     if message is None:
         raise error
