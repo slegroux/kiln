@@ -159,6 +159,10 @@ class SynthExample(kiln.App):
         self.synth.note_off()
 ```
 
+When the window closes, Kiln releases every note still held, each with its own
+release, so a note you forgot to turn off doesn't keep sounding in the REPL or a
+notebook after the sketch ends.
+
 ## Shaping the sound
 
 ```{python}
