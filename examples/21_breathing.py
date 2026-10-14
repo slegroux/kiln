@@ -7,12 +7,14 @@ read the same rule of time, so an ember is heard to breathe in when it is seen t
 audio thread plays the rule per sample, and nothing is streamed from the frames.
 
 Only the eight embers most salient to the listener sound (``foreground=8``): the closest
-to the mouse, or to a listener that wanders while the mouse is away. An ember keeps its
-voice until another is closer than it by more than ``MARGIN`` points (``margin=``), so two
+to the mouse, or to a listener that wanders while the mouse is away. An ember keeps a
+voice it has taken for a quarter of a second at least (``Voices``' ``hold``), and then
+until another is closer than it by more than ``MARGIN`` points (``margin=``), so two
 embers at the same distance never trade a voice back and forth. A voice that passes to
 another ember releases its note while the new one swells in, without a click. Embers live
-for a while, fade and die (``pop.kill``), and new ones are born (``pop.spawn``): a dying
-ember's voice goes to the next closest, and a newborn can take one. The silent embers
+for a while, fade and die (``pop.kill``), and new ones are born (``pop.spawn``). Salience
+is heard as it is seen: a fading ember counts as far away, so its voice goes to the next
+closest before it dies, and a newborn takes one only once it glows. The silent embers
 smoulder; the heard ones burn, each tied to the listener by a thread, and the most salient
 wears a ring.
 
@@ -71,6 +73,7 @@ class Breathing(kiln.App):
         self.mouse = None  # where the mouse is, while it is in the window
         self.listener = np.array([W / 2, H / 2])
         self.salience = np.zeros(N)
+        self.glow = np.zeros(N)
         self.caption = True
 
     def newborn(self, k):
@@ -109,14 +112,18 @@ class Breathing(kiln.App):
         self.listener = np.array(self.mouse if self.mouse is not None else wandering)
         pop = self.pop
         pop.pan[:] = np.clip(2 * pop.pos[:, 0] / W - 1, -1, 1) * 0.8  # heard where it is
-        self.salience = -np.linalg.norm(pop.pos - self.listener, axis=1)
+        self.glow = np.clip(pop.age / BORN, 0, 1) * np.clip((pop.life - pop.age) / DYING, 0, 1)
+        # Heard as it is seen: an ember that is fading out, or only glowing up, counts as
+        # far away, so it gives its voice up before it dies and takes one once it shows.
+        distance = np.linalg.norm(pop.pos - self.listener, axis=1)
+        self.salience = -distance - 2 * W * (1 - self.glow)
         self.voices.update(salience=self.salience)  # once a frame, after the steps
 
     def draw(self):
         pop = self.pop
         swell = self.breath.value() / DEPTH  # -1 breathed out, 1 breathed in
         radius = pop.size * (1 + DEPTH * swell)
-        glow = np.clip(pop.age / BORN, 0, 1) * np.clip((pop.life - pop.age) / DYING, 0, 1)
+        glow = self.glow
         heard = np.isin(pop.id, self.voices.ids)
         # The silent embers smoulder dull red; the heard ones burn orange, and every one
         # brightens as it breathes in.

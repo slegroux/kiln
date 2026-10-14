@@ -397,8 +397,9 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
 
 
 def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clock):
-    """Example 21: of 64 embers the 8 nearest the mouse are heard (within the margin),
-    breathing on the heard clock while sound is in use; deaths and births pass voices on."""
+    """Example 21: of 64 embers the 8 most salient to the mouse are heard (within the hold
+    and the margin), breathing on the heard clock while sound is in use; deaths and births
+    pass voices on, and no faded ember is heard."""
     from kiln.sound import offline
 
     module = load_example("21_breathing.py")
@@ -425,8 +426,14 @@ def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clo
     assert app.pop.id.max() >= module.N  # embers were born
     assert np.isin(ids[-1], app.pop.id).all()
     assert app.listener.tolist() == [500, 380]
-    held = np.isin(app.pop.id, ids[-1])  # the heard are the nearest, but for the margin
-    assert app.salience[held].min() >= app.salience[~held].max() - module.MARGIN
+    # The heard are the most salient, but for the margin and for holders still in their hold
+    hold = round(app.voices.hold * 60)  # in frames, at the pinned 60 fps
+    young = ids[-1][(ids[-hold - 1 :] != ids[-1]).any(axis=0)]
+    settled = np.isin(app.pop.id, ids[-1]) & ~np.isin(app.pop.id, young)
+    silent = ~np.isin(app.pop.id, ids[-1])
+    assert app.salience[settled].min() >= app.salience[silent].max() - module.MARGIN
+    # Heard as seen: no heard ember is fading out or only glowing up (glow 1 is full)
+    assert (app.glow[np.isin(app.pop.id, ids[-1])] > 0.5).all()
     assert np.sqrt(np.mean(np.concatenate(audio[60:]) ** 2)) > 0.005
     offline.render(1.5)
 
