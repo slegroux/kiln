@@ -559,6 +559,7 @@ class Voices:
             depth = rhythm._read(rhythm.depth, "depth")[rest]
             loudness = float(np.maximum(1.0 + depth * w, 0.0).mean())
         crowd = self._crowd
+        assert crowd is not None  # update calls this only with a crowd
         for index, value in (
             (CROWD_COUNT, count),
             (CROWD_PITCH, 2.0 ** octaves.mean()),
