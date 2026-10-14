@@ -425,7 +425,7 @@ class Wander(kiln.App):
         kiln.circle(200, 150, self.synth.cutoff / 40)
 
 
-record_visual(Wander(), frames=240, size=(400, 300), crf=28)
+record_visual(Wander(), frames=240, size=(400, 300), crf=28, loudness=-18)
 ```
 
 ## Chords

@@ -204,6 +204,7 @@ record_visual(
     size=(1024, 768),
     width=640,
     crf=30,
+    loudness=-18,
     events=[(10, MouseMove(760, 230)), (300, KeyPress(ord(" ")))],
 )
 ```

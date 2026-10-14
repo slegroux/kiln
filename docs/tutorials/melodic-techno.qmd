@@ -59,7 +59,7 @@ class Drop(example.MelodicTechno):
 
 sound_page("melodic-techno-live")  # its own file name, so the cells below keep theirs
 drop = Drop()
-record_visual(drop, frames=480, size=(1280, 800), width=640, crf=30)
+record_visual(drop, frames=480, size=(1280, 800), width=640, crf=30, loudness=-18)
 drop.track.close()
 sound_page("melodic-techno")
 ```
