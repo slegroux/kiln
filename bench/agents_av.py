@@ -315,6 +315,117 @@ def part_slots(config: str) -> dict:
     }
 
 
+# --- 2b. the bank and the crowd in the real kernel ----------------------------------------
+
+KIND_ROWS = (64, 256, 512, 1024)  # bank sizes measured
+
+
+def part_kinds() -> dict:
+    """What the bank and the crowd cost in the real kernel (``mix``, offline, no device).
+
+    The kernel's CPU per buffer (``thread_time`` around ``mix``, median of 300) for: no
+    voice; 8 held single-voice ``Synth`` notes (the analog voice, the budget's unit); a
+    ``Voices`` bank of each size in ``KIND_ROWS`` (no foreground, no crowd), every
+    partial breathing by a ``Rhythm`` bound to its loudness and its brightness (the
+    dearest case), its table published once per 60 Hz frame (3 buffers); and the crowd
+    alone. Also ``Voices.update``'s own time at 2,000 agents with 8 slots, a bank of 256
+    and the crowd. A partial's cost against the budget is its slope over the bank sizes
+    divided by one analog voice's CPU.
+    """
+    os.environ["KILN_AUDIO"] = "offline"
+    import kiln
+    from kiln import _state, agents
+    from kiln.sound import _shared, offline
+    from kiln.sound._kernel import mix
+    from kiln.testing import pinned_clock
+
+    block = _shared.block
+    out, silence = np.zeros(BUFFER * 2, np.float32), np.zeros(0, np.float32)
+    rng = np.random.default_rng(6)
+
+    def cpu(buffers=300, frame=None):
+        times = []
+        for b in range(buffers):
+            if frame is not None and b % 3 == 0:
+                frame(b // 3)
+            now = block[_shared.H_FRAMES] / SAMPLE_RATE
+            t = time.thread_time()
+            mix(block, out, silence, BUFFER, now, now)
+            times.append(time.thread_time() - t)
+        return float(np.median(times))
+
+    result = {"buffer": BUFFER, "sample_rate": SAMPLE_RATE}
+    cpu(40)
+    result["idle_s"] = cpu()
+    synths = [kiln.Synth(polyphony=1) for _ in range(8)]
+    for k, synth in enumerate(synths):
+        synth.volume = 0.01
+        synth.note_on(110.0 * 2 ** (k / 12))
+    cpu(40)
+    result["analog_s"] = (cpu() - result["idle_s"]) / len(synths)  # one voice
+    for synth in synths:
+        synth.note_off()
+    del synths
+    offline.render(1.0)
+
+    def breathing(n):
+        pop = agents.Population(n, rate=rng.uniform(0.2, 0.6, n), pitch=rng.uniform(110, 880, n))
+        pop.add_field("pan", rng.uniform(-1, 1, n))
+        return pop, agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
+
+    with pinned_clock(60), offline.rendering():
+        result["bank_s"] = {}
+        for rows in KIND_ROWS:
+            pop, breath = breathing(rows)
+            voices = agents.Voices(pop, foreground=0, bank=rows, crowd=False)
+            voices.bind(amp=breath, cutoff=(breath, 400.0, 2400.0), pitch="pitch", pan="pan")
+
+            def frame(k, voices=voices):
+                _state.start_time, _state.frame_num = 0.0, k
+                voices.update()
+                _state.run_frame_hooks()
+
+            cpu(60, frame)  # every row faded in
+            result["bank_s"][rows] = cpu(frame=frame) - result["idle_s"]
+            voices = frame = None
+            offline.render(0.3)
+        pop, breath = breathing(AGENTS)
+        crowd = agents.Voices(pop, foreground=0, bank=0)
+        crowd.bind(amp=breath, pitch="pitch", pan="pan")
+
+        def frame(k, voices=crowd):
+            _state.start_time, _state.frame_num = 0.0, k
+            voices.update()
+            _state.run_frame_hooks()
+
+        cpu(60, frame)
+        result["crowd_s"] = cpu(frame=frame) - result["idle_s"]
+        crowd = frame = None
+        offline.render(0.3)
+        voices = agents.Voices(pop, voice=plain_sine, foreground=VOICES, bank=256)
+        voices.bind(amp=breath, cutoff=(breath, 400.0, 2400.0), pitch="pitch", pan="pan")
+        update = []
+        for k in range(200):
+            _state.start_time, _state.frame_num = 0.0, k
+            salience = -np.abs(pop.id - (k * 7) % AGENTS).astype(float)
+            t = time.perf_counter()
+            voices.update(salience)
+            update.append(time.perf_counter() - t)
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+        result["update_s"] = float(np.median(update[20:]))
+        for synth in voices.instruments:
+            synth.note_off()
+        offline.render(0.3)
+    sizes = np.array(KIND_ROWS, dtype=float)
+    slope, intercept = np.polyfit(sizes, [result["bank_s"][r] for r in KIND_ROWS], 1)
+    result["row_s"] = float(slope)
+    result["bank_intercept_s"] = float(intercept)
+    result["row_cost"] = float(slope / result["analog_s"])  # in analog voices
+    result["crowd_cost"] = result["crowd_s"] / result["analog_s"]
+    return result
+
+
 # --- 3. the whole loop ---------------------------------------------------------------------
 
 
@@ -551,6 +662,18 @@ PHASE_CASES = {
         {300: 2.0, 301: 0.8, 450: 1.5},
         {"steps": True},
     ),
+    "bank partial, 60 fps, 30 s, 3 rate changes": (
+        60,
+        30.0,
+        {433: 2.0, 905: 0.7, 1344: 1.6},
+        {"tier": "bank"},
+    ),
+    "bank partial, 144 fps, 15 s, changes on 6 consecutive frames": (
+        144,
+        15.0,
+        {1440 + i: rate for i, rate in enumerate([2.2, 0.4, 1.9, 0.6, 2.5, 1.2])},
+        {"tier": "bank"},
+    ),
 }
 
 
@@ -564,13 +687,17 @@ def plain_sine():
     return synth
 
 
-def breathing_run(fps, seconds, changes, *, steps=False, lookahead=None, latency=0.0):
+def breathing_run(
+    fps, seconds, changes, *, steps=False, lookahead=None, latency=0.0, tier="foreground"
+):
     """One breathing agent, drawn and heard offline, frame by frame as record_visual does.
 
     A frame loop of its own: ``App.update`` changes the rates (at the frames in
     ``changes``, or with ``steps`` inside the fixed steps of those numbers) and calls
     ``voices.update``; the frame hooks run; ``App.draw`` reads ``breath.value()``; then
     1/fps of sound is rendered, inside ``offline.rendering``. Needs ``KILN_AUDIO=offline``.
+    The agent is heard in the foreground, as a plain sine voice, or with ``tier="bank"``
+    as a partial of the bank (a sine too).
 
     Returns the audio (mono), the sample clock at its first sample, the sample rate, the
     limiter's latency in samples, and the drawing: ``(heard time, value, rate in force)``
@@ -590,7 +717,10 @@ def breathing_run(fps, seconds, changes, *, steps=False, lookahead=None, latency
     kiln.master.display_latency = latency
     try:
         with pinned_clock(fps), offline.rendering():
-            voices = agents.Voices(pop, voice=plain_sine, foreground=1)
+            if tier == "bank":
+                voices = agents.Voices(pop, foreground=0, bank=1, crowd=False)
+            else:
+                voices = agents.Voices(pop, voice=plain_sine, foreground=1, crowd=False)
             voices.bind(amp=breath, pitch="pitch")
             start = float(_shared.block[_shared.H_FRAMES])
             for frame in range(int(seconds * fps)):
@@ -607,7 +737,8 @@ def breathing_run(fps, seconds, changes, *, steps=False, lookahead=None, latency
                 now = breath._now()  # App.draw, and the rate in force there
                 drawn.append((now, float(breath.value()[0]), breath._segment_at(0, now)[2]))
                 audio.append(offline.render(1 / fps)[:, 0])
-            voices.instruments[0].note_off()
+            for synth in voices.instruments:
+                synth.note_off()
         compensation = _shared.limiter_latency()
     finally:
         kiln.master.limiter.lookahead = 0.002
@@ -893,6 +1024,8 @@ def main():
             out = part_bank()
         elif name == "slots":
             out = part_slots(rest[0])
+        elif name == "kinds":
+            out = part_kinds()
         elif name == "phase":
             os.environ["KILN_AUDIO"] = "offline"  # before kiln is imported: no device
             out = part_phase()

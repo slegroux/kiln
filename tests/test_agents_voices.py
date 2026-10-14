@@ -1104,3 +1104,436 @@ def test_foreground_drawing_and_audio_stay_in_phase_through_swaps(hooks):
     )
     assert stats["swaps"] >= 40, stats["swaps"]
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+# --- the bank and the crowd (item 6)
+
+
+def bank_rule(voices, s):
+    """The bank's rows as the kernel plays them at sample ``s``: ``(phase, rate, audible)``,
+    from the copy of the table the kernel is using (the seqlock's whole read) and the
+    rows' amplitudes in its bank voice's memory."""
+    block, w = _shared.block, _shared.BANK_W
+    c = _shared.BANK_COPY_OFF
+    copy = c + 2 + int(block[c + 1]) * _shared.BANK_HALF + 1 + voices._first * w
+    rows = block[copy : copy + voices.bank * w].reshape(voices.bank, w)
+    later = s >= rows[:, _shared.BK_SWITCH]
+    rate = np.where(later, rows[:, _shared.BK_NEXT_RATE], rows[:, _shared.BK_RATE])
+    phase = np.where(later, rows[:, _shared.BK_NEXT_PHASE], rows[:, _shared.BK_PHASE])
+    sr = float(block[H_SR])
+    return (phase + rate * s / sr) % 1.0, rate, bank_amplitude(voices) > 1e-6
+
+
+def bank_voice(voices):
+    """The offset of the voice record of ``voices``' bank (its held note), or None."""
+    left = voices._pair[0]
+    for k in range(_shared.MAX_VOICES):
+        v = _shared.VOICE_OFF + k * _shared.VOICE_W
+        row = _shared.block[v : v + _shared.V_STATE]
+        if row[_shared.V_ACTIVE] and row[_shared.V_INSTR] == left._slot and row[_shared.V_GATE]:
+            return v
+    return None
+
+
+def bank_amplitude(voices, part=None):
+    """Each bank row's amplitude in the kernel now, ``|left| + |right|`` (or the state slot
+    ``part``: 0 phase, 1 left, 2 right, 3 pitch); zeros before the bank voice starts."""
+    v = bank_voice(voices)
+    if v is None:
+        return np.zeros(voices.bank)
+    k = (v - _shared.VOICE_OFF) // _shared.VOICE_W
+    m = _shared.VOICE_MEM_OFF + k * _shared.VOICE_MEM_LEN
+    state = _shared.block[m : m + voices.bank * _shared.BANK_STATE].reshape(voices.bank, -1)
+    return state[:, part] if part is not None else np.abs(state[:, 1]) + np.abs(state[:, 2])
+
+
+def tier_run(fps, frames, *, rates, foreground, bank, before=None, salience=None, settle=0.3):
+    """``fine_run`` for every tier: breathing agents with a Voices of ``foreground`` slots
+    and ``bank`` rows; every slot's and every audible row's rule is read back from the
+    kernel every CHUNK samples, with the agent it plays (a row fading out, the one it
+    played last).
+
+    Returns ``(error_ms, jump, tiers, moves)``: the largest drawing-versus-audio error
+    over the agents heard (the phase gap at each drawn heard time over the rate the audio
+    plays there; a row fading out is in it, while its agent lives); the largest jump of a
+    slot's or a row's audio phase between chunks while it plays one agent; the largest
+    gap between two tiers playing one agent at once (the crossfade of a move between the
+    bank and the foreground), in cycles; and how many such moves there were.
+    """
+    import inspect
+
+    rates = np.asarray(rates, dtype=np.float64)
+    pop = agents.Population(len(rates), rate=rates, pitch=1000.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.5)
+    sr = float(_shared.block[H_SR])
+    two = salience is not None and len(inspect.signature(salience).parameters) == 2
+    drawn, heard = [], []  # per frame (time, {id: phase}); per chunk (sample, plays)
+    with pinned_clock(fps), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=foreground, bank=bank, crowd=False)
+        voices.bind(amp=breath, pitch="pitch")
+        held = {}  # slot -> [(the heard time it plays an agent from, its id)]
+        owner = np.full(bank, -1)  # the agent each row plays, or played last
+        for frame in range(frames):
+            at(frame)
+            if before:
+                before(frame, pop, breath)
+            _, horizon = effects._heard_horizon()
+            old = voices.ids
+            chosen = None if salience is None else salience(frame, pop) if two else salience(frame)
+            voices.update(chosen)
+            for k, new in enumerate(voices.ids):
+                if new != old[k]:
+                    held.setdefault(k, []).append((horizon, int(new)))
+            rows = voices.bank_ids
+            owner = np.where(rows >= 0, rows, owner)
+            _state.run_frame_hooks()
+            now = breath._now()
+            drawn.append((now, dict(zip(pop.id.tolist(), breath.phase().tolist(), strict=True))))
+            total, done = int(round(sr / fps)), 0
+            while done < total:
+                n = min(CHUNK, total - done)
+                offline.render(n / sr)
+                done += n
+                s = float(_shared.block[H_FRAMES]) - 1.0
+                plays = []  # (stream, agent, phase, rate)
+                for k, synth in enumerate(voices.instruments):
+                    agent = [i for t, i in held.get(k, []) if t * sr <= s][-1:] or [-1]
+                    if agent[0] >= 0:
+                        r = param(synth, P_CTRL + A_RHYTHM_RATE)
+                        p = (param(synth, P_CTRL + A_RHYTHM_PHASE) + r * s / sr) % 1.0
+                        plays.append((("slot", k), agent[0], p, r))
+                phase, rate, audible = bank_rule(voices, s)
+                for r in np.flatnonzero(audible & (owner >= 0)):
+                    plays.append((("row", r), int(owner[r]), phase[r], rate[r]))
+                heard.append((s, plays))
+        for synth in voices.instruments:
+            synth.note_off()
+        offline.render(0.05)
+    samples = np.array([s for s, _ in heard])
+    error_ms = jump = tiers = 0.0
+    for t, phases in drawn[int(settle * fps) :]:
+        i = min(int(np.searchsorted(samples, t * sr)), len(heard) - 1)
+        s, plays = heard[i]
+        for _, agent, p, r in plays:
+            if agent in phases:
+                gap = abs((p - r * (s - t * sr) / sr - phases[agent] + 0.5) % 1.0 - 0.5)
+                error_ms = max(error_ms, 1e3 * gap / max(r, 1e-9))
+    last, where, moves = {}, {}, 0
+    for s, plays in heard:
+        if s < settle * sr:
+            continue
+        by_agent = {}
+        for stream, agent, p, r in plays:
+            if stream in last and last[stream][1] == agent:
+                s0, _, p0 = last[stream]
+                jump = max(jump, abs((p - p0 - r * (s - s0) / sr + 0.5) % 1.0 - 0.5))
+            last[stream] = (s, agent, p)
+            by_agent.setdefault(agent, []).append((stream[0], p))
+        for agent, places in by_agent.items():
+            tiers = max(tiers, max(abs((p - places[0][1] + 0.5) % 1.0 - 0.5) for _, p in places))
+            kinds = {kind for kind, _ in places}
+            moves += agent in where and kinds != where[agent] and len(kinds) == 1
+            where[agent] = kinds
+        for stream in [k for k, (s0, _, _) in last.items() if s0 < s]:
+            del last[stream]  # it stopped: its next chunk starts afresh
+    return error_ms, jump, tiers, moves
+
+
+def test_the_bank_table_is_never_read_torn():
+    """A reader thread copies the bank with the kernel's own ``_bank`` (no GIL) while
+    Python publishes it as fast as it can, every slot of every row of its run the same
+    number each time: every copy the kernel takes is one whole publication."""
+    import threading
+    import time
+
+    from numba import njit
+
+    from kiln.sound._kernel import _bank
+
+    rows = 256
+    first = _shared.alloc_bank(rows)
+    w, half, c = _shared.BANK_W, _shared.BANK_HALF, _shared.BANK_COPY_OFF
+
+    @njit(nogil=True)
+    def reader(block, first, rows, counts, stop):
+        while stop[0] == 0.0:
+            seen = block[c]
+            _bank(block)
+            if block[c] == seen:
+                counts[2] += 1  # nothing new, or Python kept writing: the old copy plays on
+                continue
+            copy = c + 2 + int(block[c + 1]) * half + 1 + first * w
+            run = block[copy : copy + rows * w]
+            counts[0 if np.all(run == run[0]) else 1] += 1  # whole, or torn
+
+    counts = np.zeros(3, np.int64)
+    stop = np.ones(1)
+    reader(_shared.block, first, rows, counts, stop)  # compiled here, not in the thread
+    stop[0] = 0.0
+    thread = threading.Thread(target=reader, args=(_shared.block, first, rows, counts, stop))
+    thread.start()
+    published = 0
+    end = time.perf_counter() + 1.5
+    try:
+        while time.perf_counter() < end:
+            published += 1
+            _shared.bank_rows[first : first + rows] = float(published)
+            _shared.publish_bank()
+    finally:
+        stop[0] = 1.0
+        thread.join()
+        _shared.free_bank(first, rows)
+        _shared.publish_bank()
+    print(f"\nbank seqlock: {published} publications; copies whole {counts[0]}, torn"
+          f" {counts[1]}, none new {counts[2]}")  # fmt: skip
+    assert counts[1] == 0 and counts[0] > 1000
+
+
+def kernel_cost():
+    """What the sounding voices cost, worked out here from the voice table, not from the
+    kernel's own sums: an analog voice 1, a drum its share, a bank its rows that sound
+    at BANK_ROW_COST each, a crowd CROWD_COST; voices the budget is fading out are free."""
+    from kiln.sound.dsp import drums
+
+    total = 0.0
+    for k in range(_shared.MAX_VOICES):
+        v = _shared.VOICE_OFF + k * _shared.VOICE_W
+        row = _shared.block[v : v + _shared.VOICE_W]
+        kind = int(row[_shared.V_KIND])
+        if not row[_shared.V_ACTIVE]:
+            continue
+        if kind == _shared.KIND_BANK:
+            if row[_shared.V_STATE + _shared.AG_FADING]:
+                continue
+            m = _shared.VOICE_MEM_OFF + k * _shared.VOICE_MEM_LEN
+            state = _shared.block[m : m + _shared.BANK_MAX * _shared.BANK_STATE].reshape(-1, 4)
+            total += np.count_nonzero(state[:, 1:3].any(axis=1)) * _shared.BANK_ROW_COST
+        elif kind == _shared.KIND_CROWD:
+            total += 0.0 if row[_shared.V_STATE + _shared.AG_FADING] else _shared.CROWD_COST
+        elif kind == _shared.KIND_ANALOG:
+            total += 0.0 if row[_shared.V_STATE + 85] else 1.0  # S_FADE: the budget's fade
+        elif _shared.KIND_KICK <= kind <= _shared.KIND_CYMBAL:
+            total += drums.COST[kind - _shared.KIND_KICK]
+    return total
+
+
+def test_the_budget_of_24_sounding_voices_is_never_exceeded(hooks):
+    """2,000 agents heard as 8 voices with their release tails, a bank of 1,024 partials
+    (the cap) and the crowd, the listener sweeping fast, and 12 music notes held on top:
+    after every frame the voices sounding cost no more than the budget (24, and less than
+    one voice over, as a drum hit makes it), the bank's partials counted at their
+    measured cost; the bank and the crowd keep sounding (they go last); and a Voices whose
+    tiers alone would cost more than 24 is refused."""
+    rng = np.random.default_rng(6)
+    n = 2000
+    pop = agents.Population(n, rate=rng.uniform(0.2, 0.6, n), pitch=rng.uniform(110.0, 880.0, n))
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
+    with pytest.raises(ValueError, match="sounding voices"):
+        agents.Voices(pop, voice=sine, foreground=14, bank=1024)  # 24.28 voices
+    worst, rows, music = 0.0, [], []
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=8, bank=1024, hold=0.0)
+        voices.bind(amp=breath, pitch="pitch")
+        for frame in range(240):
+            at(frame)
+            if frame == 60:  # music on top: the budget makes room by fading others
+                music = [sine() for _ in range(12)]
+                for k, synth in enumerate(music):
+                    synth.note_on(220.0 * 2 ** (k / 12))
+            listener = (frame * 37) % n  # a listener sweeping along the agents
+            voices.update(-np.abs(pop.id - listener).astype(float))
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+            if frame >= 2:  # past the first frame's notes, which the budget admits a buffer late
+                worst = max(worst, kernel_cost())
+                rows.append(np.count_nonzero(bank_amplitude(voices) > 0.0))
+        assert bank_voice(voices) is not None and voices._crowd is not None
+        for synth in [*voices.instruments, *music]:
+            synth.note_off()
+        offline.render(0.3)
+    print(f"\nworst cost {worst:.2f} voices; bank rows sounding {min(rows)} to {max(rows)}")
+    assert worst < _shared.SOUNDING_MAX + 1.0
+    assert min(rows[60:]) >= 1000  # the bank was never what made room
+    del voices
+    gc.collect()
+
+
+def test_bank_partials_breathe_in_phase_with_the_drawing(hooks):
+    """64 agents, 8 slots and 24 bank rows, the listener sweeping, agents dying and being
+    born, rates changing every 30 frames: every slot and every partial plays its agent's
+    rule where it is drawn (the 2 ms gate), with no jump within a row, and an agent in two
+    tiers at once (its partial fading out as its voice comes in) plays one phase in both."""
+    rng = np.random.default_rng(65)
+
+    def churn(frame, pop, breath):
+        if frame % 9 == 4:
+            pop.kill(rng.choice(len(pop), size=2, replace=False))
+            pop.spawn(2, rate=rng.uniform(0.3, 1.5, 2), pitch=1000.0)
+        if frame % 30 == 15:
+            pop.rate[:] = pop.rate * rng.uniform(0.8, 1.25, len(pop))
+
+    def salience(frame, pop):
+        return -np.abs((pop.id % 64) - (frame * 0.4) % 64)
+
+    error_ms, jump, tiers, moves = tier_run(
+        60, 240, rates=rng.uniform(0.3, 1.5, 64), foreground=8, bank=24, before=churn,
+        salience=salience,
+    )  # fmt: skip
+    assert moves >= 20, moves
+    assert error_ms <= 2.0 and jump < 1e-3 and tiers < 1e-9, (error_ms, jump, tiers)
+
+
+def test_an_agent_moving_between_the_bank_and_the_foreground_keeps_its_phase(hooks):
+    """Three agents, one slot and two rows: each in turn takes the slot for 20 frames and
+    goes back to the bank. While it crossfades, its partial and its voice play the same
+    phase, and each plays it where it is drawn."""
+
+    def salience(frame):
+        top = (frame // 20) % 3
+        return np.where(np.arange(3) == top, 1.0, 0.0)
+
+    rates = [0.7, 1.1, 1.6]
+    error_ms, jump, tiers, moves = tier_run(60, 240, rates=rates, foreground=1, bank=2,
+                                            salience=salience)  # fmt: skip
+    assert moves >= 15, moves
+    assert tiers < 1e-9, tiers  # at once in two tiers: one phase
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def test_bank_rows_change_agents_without_a_click(hooks):
+    """Click-free, for a partial: its amplitude never steps (it glides in and out over
+    about 20 ms, so a swap's second difference stays 40 dB under the partial's own
+    level, on both channels), and a row passes to another agent only once its last one
+    has faded out, so the new partial starts at its own pitch instead of sliding there.
+    Six agents, two rows, no foreground: the two most salient trade places every 12
+    frames, and every 24 frames one of them dies and a newborn takes its row."""
+    from kiln.agents.voices import _DRAIN_S, _PARTIAL
+
+    rng = np.random.default_rng(13)
+    pitch = np.array([220.0, 277.0, 330.0, 392.0, 440.0, 523.0])
+    pan = np.array([-0.8, 0.8, -0.8, 0.8, -0.8, 0.8])
+    pop = agents.Population(6, rate=rng.uniform(0.6, 1.4, 6), pitch=pitch, pan=pan)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
+    sr = float(_shared.block[H_SR])
+    lookahead = _shared.limiter_latency() / sr
+    out, swaps, left = [], [], {}  # left: row -> the sample its agent left it
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=0, bank=2, crowd=False, hold=0.0)
+        voices.bind(amp=breath, pitch="pitch", pan="pan")
+        start = float(_shared.block[H_FRAMES])
+        for frame in range(420):
+            at(frame)
+            if frame % 24 == 12:  # a partial's agent dies, and a newborn is the most salient
+                pop.kill(pop.id == voices.bank_ids[0])
+                pop.spawn(1, rate=rng.uniform(0.6, 1.4), pitch=rng.choice(pitch), pan=0.8)
+            salience = np.zeros(len(pop))
+            top = (frame // 12) % len(pop)
+            salience[[top, (top + 1) % len(pop)]] = 1.0
+            salience[pop.id == pop.id.max()] = 2.0 if frame % 24 >= 12 else 0.0  # newborn
+            before = voices.bank_ids
+            now = float(_shared.block[H_FRAMES])
+            voices.update(salience)
+            after = voices.bank_ids
+            for r in range(2):
+                if before[r] >= 0 and after[r] != before[r]:
+                    left[r] = now
+                    swaps.append((now - start) / sr + lookahead)
+                if after[r] >= 0 and after[r] != before[r]:
+                    assert now - left.get(r, -np.inf) >= _DRAIN_S * sr  # faded out first
+            _state.run_frame_hooks()
+            out.append(offline.render(1 / 60).astype(np.float64))
+            for r in np.flatnonzero((after >= 0) & (after != before)):  # a new partial
+                row = int(np.searchsorted(pop.id, after[r]))
+                assert bank_amplitude(voices, 3)[r] == pop.pitch[row]  # at its own pitch
+        offline.render(0.3)
+    assert len(swaps) >= 25
+    audio = np.concatenate(out)
+    for channel in (audio[:, 0], audio[:, 1]):
+        step, normal = second_difference_excess(channel, swaps, sr)
+        assert step - 20 * np.log10(_PARTIAL) < -40.0, (step, normal)
+    del voices
+    gc.collect()
+
+
+def test_the_crowd_hears_everyone_else_as_statistics(hooks):
+    """40 agents, 2 slots and 8 bank rows: the crowd is the other 30. Its instrument holds
+    their count, mean pitch (geometric) and its spread in octaves, one agent's loudness
+    and the rhythm's mean gain over them, and its pan is theirs; and the kernel plays
+    them: alone, the crowd sounds about as loud as its 40 agents together, then 20, and
+    half its power is below and half above a frequency between its two bands."""
+    from kiln.agents.voices import _FAR, _PARTIAL
+    from kiln.sound._shared import (
+        CROWD_COUNT,
+        CROWD_LEVEL,
+        CROWD_LOUDNESS,
+        CROWD_PITCH,
+        CROWD_SPREAD,
+    )
+
+    rng = np.random.default_rng(40)
+    pitch, pan = rng.uniform(150.0, 600.0, 40), rng.uniform(-1.0, 1.0, 40)
+    pop = agents.Population(40, pitch=pitch, pan=pan)
+    salience = -np.arange(40.0)  # agents 0 and 1 in the slots, 2 to 9 in the bank
+    voices = agents.Voices(pop, voice=sine, foreground=2, bank=8)
+    voices.bind(pitch="pitch", pan="pan")
+    voices.update(salience)
+    crowd = voices._crowd
+    rest = np.log2(pitch[10:])
+    assert sorted(voices.bank_ids.tolist()) == list(range(2, 10))
+    assert param(crowd, P_CTRL + CROWD_COUNT) == 30
+    assert param(crowd, P_CTRL + CROWD_PITCH) == pytest.approx(2 ** rest.mean())
+    assert param(crowd, P_CTRL + CROWD_SPREAD) == pytest.approx(rest.std())
+    assert param(crowd, P_CTRL + CROWD_LEVEL) == pytest.approx(_PARTIAL / math.sqrt(2) * _FAR)
+    assert param(crowd, P_CTRL + CROWD_LOUDNESS) == 1.0  # no rhythm: steady
+    assert param(crowd, P_PAN) == pytest.approx(pan[10:].mean())
+    del voices, crowd
+    gc.collect()
+    offline.render(0.1)
+    alone = agents.Voices(pop, foreground=0, bank=0)  # only the crowd: all 40
+    alone.bind(pitch="pitch", pan="pan")
+    level = []
+    for _ in range(2):
+        alone.update()
+        audio = offline.render(2.0)[24000:].astype(np.float64).mean(axis=1)
+        level.append(audio.std())
+        pop.kill(np.arange(0, len(pop), 2))  # half of them go
+    one = _PARTIAL / math.sqrt(2) * _FAR
+    assert level[0] == pytest.approx(one * math.sqrt(40), rel=0.25)
+    assert level[0] / level[1] == pytest.approx(math.sqrt(2), rel=0.1)
+    spectrum = np.abs(np.fft.rfft(audio)) ** 2
+    freq = np.fft.rfftfreq(len(audio), 1 / float(_shared.block[H_SR]))
+    centre = 2 ** np.log2(pop.pitch).mean()
+    median = freq[np.searchsorted(np.cumsum(spectrum), spectrum.sum() / 2)]  # half the power
+    assert centre < median < 2 * centre, (centre, median)
+    del alone
+    gc.collect()
+    offline.render(0.1)
+
+
+def test_the_crowd_breathes_when_its_agents_breathe_together(hooks):
+    """Every agent at one rate and phase: the crowd's loudness is the rhythm's gain,
+    1 + depth * wave, at each frame's horizon."""
+    from kiln.sound._shared import CROWD_LOUDNESS
+
+    pop = agents.Population(50, rate=0.8, pitch=300.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.4)  # no rng: all at phase 0
+    seen, expected = [], []
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=1, bank=4)
+        voices.bind(amp=breath, pitch="pitch")
+        for frame in range(90):
+            at(frame)
+            _, horizon = effects._heard_horizon()
+            voices.update()
+            _state.run_frame_hooks()
+            seen.append(param(voices._crowd, P_CTRL + CROWD_LOUDNESS))
+            expected.append(
+                1.0 + 0.4 * math.sin(2 * math.pi * breath._phases(np.array([0]), horizon)[0])
+            )
+            offline.render(1 / 60)
+        voices.instruments[0].note_off()
+        offline.render(0.05)
+    np.testing.assert_allclose(seen[5:], expected[5:], atol=1e-9)
+    assert np.ptp(seen[5:]) > 0.6
+    del voices
+    gc.collect()

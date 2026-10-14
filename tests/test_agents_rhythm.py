@@ -676,7 +676,9 @@ def test_the_sound_breathes_in_phase_with_the_drawing(case):
     Rate changes at chosen frames, on consecutive frames (at 144 fps, several anchors are
     in flight within the lag) and inside fixed steps at 30 and 144 fps; one case with a
     5 ms limiter lookahead, taken off the sound's times, and a display latency of 30 ms,
-    by which the drawing leads the sound (above the lag: changes land at the drawn time).
+    by which the drawing leads the sound (above the lag: changes land at the drawn time);
+    and two with the agent heard as a partial of the bank, whose row carries the segment
+    in force and the next.
     """
     fps, seconds, changes, options = AV.PHASE_CASES[case]
     run = AV.breathing_run(fps, seconds, changes, **options)

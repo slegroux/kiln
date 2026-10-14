@@ -11,17 +11,23 @@ loudness and its cutoff, and fields for its pitch and its pan::
         return synth
 
     breath = agents.Rhythm(pop, rate="breath_rate", depth=0.3, rng=rng)
-    voices = agents.Voices(pop, voice=voice, foreground=8)
+    voices = agents.Voices(pop, voice=voice, foreground=8, bank=256)
     voices.bind(amp=breath, cutoff=(breath, 400.0, 2400.0), pitch="pitch", pan="pan")
     ...
     voices.update(salience=-np.linalg.norm(pop.pos - listener, axis=1))  # once per frame
     kiln.circles(pop.pos, 6 * (1 + breath.value()))                       # in draw
 
+A population of thousands is heard as a whole in three tiers, inside the kernel's budget
+of 24 sounding voices: the ``foreground`` agents with full voices; the ``bank``, the
+agents ranked just below them, as one quiet partial each (1/100 of a voice); and the
+``crowd``, everyone else, as one texture made from their statistics.
+
 The rhythm is shared, not streamed: the audio thread evaluates the same rule per sample
 (``A_RHYTHM_*`` in ``kiln.sound._shared``), from anchors that ``update`` sends as timed
-controls on the sample where they take effect, the render horizon. So the shape you see
-breathing and the sound you hear breathe in phase, at any frame rate, and a change of
-rate carries the phase on without a jump.
+events on the sample where they take effect, the render horizon, and the bank's partials
+play the same rule from their rows. So the shape you see breathing and the sound you hear
+breathe in phase, at any frame rate, a change of rate carries the phase on without a
+jump, and an agent that moves between the bank and the foreground keeps its phase.
 
 ``kiln.sound`` is imported when a ``Voices`` is made, not before: ``kiln.agents`` stays
 importable without the sound extra.
@@ -30,6 +36,7 @@ importable without the sound extra.
 from __future__ import annotations
 
 import math
+import weakref
 from collections.abc import Callable
 from typing import Any
 
@@ -37,9 +44,12 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln.agents.population import Population
-from kiln.agents.rhythm import Rhythm, Wave, _kiln_frame_time
+from kiln.agents.rhythm import Rhythm, Wave, _kiln_frame_time, _wave
 
 _WAVES = tuple(Wave)  # the kernel's numbering of A_RHYTHM_WAVE
+_PARTIAL = 0.0035  # a bank partial's amplitude: about -52 dBFS RMS, 256 of them about -28
+_FAR = 0.5  # a crowd agent is half as loud as a partial: it is farther away
+_DRAIN_S = 0.25  # a bank row whose agent has left is silent by then, and can pass on
 
 
 class Voices:
@@ -74,6 +84,20 @@ class Voices:
     while the pluck rings. The release tails sound beside the held notes, within the
     kernel's budget of 24 sounding voices.
 
+    The ``bank`` hears the agents ranked next, the most salient after the foreground,
+    each as one wavetable partial at its pitch and pan (``bind``) whose loudness and
+    brightness follow the same rhythm, per sample, in phase with the drawing and with
+    the agent's own voice when it moves to the foreground or back. Its rows go by
+    salience with the same ``hold`` and ``margin``. A partial never steps: it fades in
+    and out over about 20 ms, and a row that its agent leaves (a death, a move to the
+    foreground, another agent ranked above it) passes to another only once it has faded
+    out, so it never slides from one agent's pitch to another's. A partial costs 1/100
+    of a voice, so 256 cost 2.56. The ``crowd`` hears everyone else, the agents
+    with neither a slot nor a row, as statistics only: their number, mean pitch and its
+    spread, their mean pan and the rhythm's mean loudness over them make one band of
+    noise, as loud as that many agents together. A bank partial and a crowd agent are
+    quieter than a voice, about -52 and -58 dBFS each.
+
     What the voices play comes from ``bind``: a ``Rhythm`` that moves the loudness
     (``amp``) and the cutoff (``cutoff``), on the audio thread, per sample, in phase with
     what is drawn by ``rhythm.value()`` (the drawing ahead by
@@ -88,7 +112,12 @@ class Voices:
         voice: Makes one slot's instrument, called ``foreground`` times, here: a class
             or a function returning a ``kiln.Synth`` or a ``kiln.Pluck`` (the voices that
             play a rhythm). None makes a default ``kiln.Synth``.
-        foreground: How many agents sound at once, 0 or more (0: none).
+        foreground: How many agents sound at once with a voice of their own, 0 or more
+            (0: none).
+        bank: How many agents sound next, as a partial each, 0 to 1,024 (0: none).
+            ``foreground``, the bank and the crowd together must fit the 24 sounding
+            voices.
+        crowd: Whether everyone else sounds together, as one texture (False: silent).
         hold: Seconds an agent keeps a slot it has taken before another can take it, 0
             or more (0: no hold). Its death frees the slot sooner.
         margin: How much more salient than an agent holding a slot another agent must be
@@ -99,15 +128,23 @@ class Voices:
     Attributes:
         pop: The population.
         foreground: How many slots there are.
+        bank: How many bank rows there are.
+        crowd: Whether the crowd sounds.
         hold: The least time an agent keeps a slot, seconds.
         margin: The salience a challenger must beat a holder by.
         instruments: The slots' instruments, a tuple.
         ids: The ``(foreground,)`` int64 ids of the agents the slots play, -1 for a
             free slot (read-only; a copy).
+        bank_ids: The ``(bank,)`` int64 ids of the agents the bank's rows play, -1 for a
+            row that is free or fading out (read-only; a copy).
 
     Raises:
         ValueError: If ``foreground``, ``hold`` or ``margin`` is negative or not
-            finite, or ``voice`` makes an instrument that can't play a rhythm.
+            finite, ``bank`` is not 0 to 1,024, the tiers together cost more than the
+            24 sounding voices, or ``voice`` makes an instrument that can't play a
+            rhythm.
+        RuntimeError: Other ``Voices`` hold so much of the bank's 1,024 rows that
+            ``bank`` of them are not free in a row.
         ImportError: The "sound" extra is not installed.
     """
 
@@ -117,15 +154,27 @@ class Voices:
         voice: Callable[[], Any] | None = None,
         *,
         foreground: int = 8,
+        bank: int = 256,
+        crowd: bool = True,
         hold: float = 0.25,
         margin: float = 0.0,
     ):
         import kiln
-        from kiln.sound._shared import KIND_ANALOG
+        from kiln.sound import _fntable, _shared
+        from kiln.sound._shared import BANK_MAX, KIND_ANALOG, SOUNDING_MAX
+        from kiln.sound.instrument import _Bank, _Crowd
 
-        foreground = int(foreground)
+        foreground, bank, crowd = int(foreground), int(bank), bool(crowd)
         if foreground < 0:
             raise ValueError(f"foreground must be 0 or more, got {foreground}")
+        if not 0 <= bank <= BANK_MAX:
+            raise ValueError(f"bank must be 0 to {BANK_MAX}, got {bank}")
+        cost = foreground + bank * _shared.BANK_ROW_COST + crowd * _shared.CROWD_COST
+        if cost > SOUNDING_MAX:
+            raise ValueError(
+                f"foreground={foreground}, bank={bank} and the crowd cost {cost:.1f} sounding"
+                f" voices, more than the {SOUNDING_MAX} the kernel plays: give fewer"
+            )
         hold, margin = float(hold), float(margin)
         for name, value in (("hold", hold), ("margin", margin)):
             if not (math.isfinite(value) and value >= 0.0):
@@ -157,14 +206,49 @@ class Voices:
         self._ruled = np.zeros(foreground, bool)  # the slot plays its agent's rhythm
         # what each slot has queued ahead of the horizon: {sample: (time, phase, rate)}
         self._ahead: list[dict[float, tuple]] = [{} for _ in range(foreground)]
+        self.bank = bank
+        self.crowd = crowd
+        self._rows = np.full(bank, -1, np.int64)  # the agent each bank row plays, -1: none
+        self._owner = np.full(bank, -1, np.int64)  # ... or played last, while it fades out
+        self._row_since = np.full(bank, -np.inf)  # when it took the row, on Kiln's clock
+        self._row_free = np.zeros(bank)  # the sample a row's last agent is silent by
+        self._noted: dict[int, float] = {}  # instrument slot -> the sample its note was sent
+        self._pair: tuple = ()
+        if bank:
+            _fntable.install(_shared.FN_BANK)
+            self._first = _shared.alloc_bank(bank)
+            weakref.finalize(self, _shared.free_bank, self._first, bank)
+            left, right = _Bank(polyphony=1), _Bank(polyphony=1)  # panned hard left, right
+            left.pan, right.pan = -1.0, 1.0
+            for index, value in (
+                (_shared.BANK_FIRST, self._first),
+                (_shared.BANK_ROWS, bank),
+                (_shared.BANK_PAIR, right._slot),
+                (_shared.BANK_PAIR_GEN, right._gen),
+            ):
+                _shared.block[_shared.param(left._slot, _shared.P_CTRL + index)] = value
+            _shared.publish()
+            self._pair = (left, right)
+        self._crowd = None
+        if crowd:
+            _fntable.install(_shared.FN_CROWD)
+            self._crowd = _Crowd(polyphony=1)
 
     def __repr__(self) -> str:
-        return f"<Voices foreground={self.foreground} sounding={int((self._ids >= 0).sum())}>"
+        return (
+            f"<Voices foreground={self.foreground} sounding={int((self._ids >= 0).sum())}"
+            f" bank={self.bank} crowd={self.crowd}>"
+        )
 
     @property
     def ids(self) -> np.ndarray:
         """The ids of the agents the slots play, -1 for a free slot."""
         return self._ids.copy()
+
+    @property
+    def bank_ids(self) -> np.ndarray:
+        """The ids of the agents the bank's rows play, -1 for a free or fading row."""
+        return self._rows.copy()
 
     def bind(
         self,
@@ -241,28 +325,44 @@ class Voices:
             raise ValueError(f"{what} must be a finite number, got {source!r}")
         return np.full(n, value)
 
-    def _chosen(self, salience: ArrayLike | None, now: float) -> np.ndarray:
-        """The ids of the agents to sound at Kiln's time ``now``, most salient first.
+    def _score(self, salience: ArrayLike | None) -> np.ndarray:
+        """``salience`` as an (n,) float64 array, NaN as -inf; None is 0 for every agent."""
+        n = len(self.pop)
+        if salience is None:
+            return np.zeros(n)
+        score = np.asarray(salience, dtype=np.float64)
+        if score.shape != (n,):
+            raise ValueError(f"salience needs shape ({n},), got {score.shape}")
+        return np.where(np.isnan(score), -np.inf, score)
 
-        A holder that took its slot less than ``hold`` ago counts as infinitely salient,
-        so it stays; any other holder counts ``margin`` more salient than it is, so
-        another agent takes its slot only by beating it by more than that. Ties go to
-        holders, then to the lower id (``pop.id`` stays sorted, so the lower index too).
+    def _ranked(
+        self, score: np.ndarray, holders: np.ndarray, since: np.ndarray, now: float
+    ) -> np.ndarray:
+        """The agents' indices, most salient first, with ``holders``' hysteresis.
+
+        A holder that took its place (slot or row) less than ``hold`` before Kiln's time
+        ``now`` counts as infinitely salient, so it stays; any other holder counts
+        ``margin`` more salient than it is, so another agent takes its place only by
+        beating it by more than that. Ties go to holders, then to the lower id
+        (``pop.id`` stays sorted, so the lower index too).
         """
         ids = self.pop.id
-        if salience is None:
-            score = np.zeros(len(ids))
-        else:
-            score = np.asarray(salience, dtype=np.float64)
-            if score.shape != ids.shape:
-                raise ValueError(f"salience needs shape ({len(ids)},), got {score.shape}")
-            score = np.where(np.isnan(score), -np.inf, score)
-        held = np.isin(ids, self._ids)
-        age = now - self._since  # a clock gone back (a new run) holds nothing
-        young = self._ids[(self._ids >= 0) & (age >= 0.0) & (age < self.hold - 1e-9)]
+        held = np.isin(ids, holders)
+        age = now - since  # a clock gone back (a new run) holds nothing
+        young = holders[(holders >= 0) & (age >= 0.0) & (age < self.hold - 1e-9)]
         score = np.where(np.isin(ids, young), np.inf, score + self.margin * held)
-        order = np.lexsort((~held, -score))  # stable: the lower id first on a tie
-        return ids[order[: self.foreground]]
+        return np.lexsort((~held, -score))  # stable: the lower id first on a tie
+
+    def _chosen(self, score: np.ndarray, now: float) -> np.ndarray:
+        """The ids of the agents to sound at Kiln's time ``now``, most salient first."""
+        order = self._ranked(score, self._ids, self._since, now)
+        return self.pop.id[order[: self.foreground]]
+
+    def _banked(self, score: np.ndarray, chosen: np.ndarray, now: float) -> np.ndarray:
+        """The ids of the agents for the bank, most salient first: the next after ``chosen``."""
+        order = self._ranked(score, self._rows, self._row_since, now)
+        ids = self.pop.id[order]
+        return ids[~np.isin(ids, chosen)][: self.bank]
 
     def update(self, salience: ArrayLike | None = None) -> None:
         """Gives the slots to the most salient agents and sends what they play. Once a frame.
@@ -278,13 +378,18 @@ class Voices:
         update's horizon, within a frame of when it was written, the earliest the audio
         can play it exactly.
 
+        The bank's rows go to the next most salient agents, by the same rules; each row
+        then carries its agent's rhythm as the segment in force and the next one, and
+        the table is published whole (a seqlock). The crowd's statistics are worked out
+        over everyone else.
+
         Args:
             salience: One number per agent, larger for more salient (NaN ranks last,
                 like -inf): the agents of highest salience sound, an agent holding a
-                slot keeping it for ``hold`` seconds at least, and then until another
-                beats it by more than ``margin`` (ties go to an agent already sounding,
-                then to the lower id). None ranks every agent the same, so the slots
-                keep their agents and fill by id.
+                slot (or a bank row) keeping it for ``hold`` seconds at least, and then
+                until another beats it by more than ``margin`` (ties go to an agent
+                already sounding, then to the lower id). None ranks every agent the
+                same, so the slots keep their agents and fill by id.
 
         Raises:
             ValueError: If ``salience`` has not one value per agent, or the bound
@@ -301,7 +406,8 @@ class Voices:
         )
 
         frame_time = _kiln_frame_time()  # the hold's clock: Kiln's, at the frame's start
-        chosen = self._chosen(salience, frame_time)
+        score = self._score(salience)
+        chosen = self._chosen(score, frame_time)
         _, horizon = effects._heard_horizon()
         rhythm = self._rhythm()
         resend = np.zeros(0, np.int64)
@@ -359,6 +465,137 @@ class Voices:
             if last is None or last[0] != now[0]:
                 instrument._note_on_at(at, now[0], 1.0)  # legato: a held note glides there
             self._last[k] = now
+        rows = np.zeros(0, np.int64)
+        if self.bank:
+            rule = (rhythm, depth, wave) if ruled else None
+            rows = self._update_bank(score, chosen, frame_time, pitch, pan, rule)
+        if self._crowd is not None:
+            rest = np.ones(len(ids), bool)
+            rest[np.searchsorted(ids, chosen)] = False
+            rest[rows] = False
+            self._update_crowd(np.flatnonzero(rest), pitch, pan, rhythm if ruled else None, horizon)
+
+    def _update_bank(self, score, chosen, frame_time, pitch, pan, rule) -> np.ndarray:
+        """Gives the bank's rows to the next most salient agents and publishes the table.
+
+        A row whose agent leaves fades out (its level goes to 0) at the agent's pitch,
+        pan and rule, which follow it while it lives (a dead one's stay as they were),
+        and passes on only after ``_DRAIN_S`` on the sample clock, when it is silent; an
+        agent waiting for a row meanwhile is in the crowd. Returns the indices of the
+        agents the rows play.
+        """
+        from kiln.sound import _shared
+        from kiln.sound._shared import (
+            BANK_WAVE,
+            BK_BRIGHT,
+            BK_DEPTH,
+            BK_FREQ,
+            BK_LEFT,
+            BK_LEVEL,
+            BK_NEXT_PHASE,
+            BK_RATE,
+            BK_RIGHT,
+            H_FRAMES,
+            H_SR,
+            P_CTRL,
+        )
+
+        block = _shared.block
+        sr, now = float(block[H_SR]), float(block[H_FRAMES])
+        members = self._banked(score, chosen, frame_time)  # most salient first
+        rows = self._rows
+        table = _shared.bank_rows[self._first : self._first + self.bank]  # a view
+        gone = (rows >= 0) & ~np.isin(rows, members)
+        rows[gone] = -1
+        self._row_free[gone] = now + _DRAIN_S * sr
+        table[gone, BK_LEVEL] = 0.0  # it fades out at its own pitch, pan and rule
+        waiting = members[~np.isin(members, rows)]
+        free = np.flatnonzero((rows < 0) & (self._row_free <= now))[: len(waiting)]
+        rows[free] = waiting[: len(free)]
+        self._row_since[free] = frame_time
+        owner = self._owner
+        owner[rows >= 0] = rows[rows >= 0]
+        ids = self.pop.id
+        fading = (rows < 0) & (self._row_free > now) & np.isin(owner, ids)  # agent alive
+        held = np.flatnonzero((rows >= 0) | fading)
+        agents = np.searchsorted(ids, owner[held])
+        table[held, BK_FREQ] = np.clip(pitch[agents], 0.0, 0.45 * sr)
+        table[held, BK_LEVEL] = np.where(rows[held] >= 0, _PARTIAL, 0.0)
+        angle = (pan[agents] + 1.0) * (0.25 * math.pi)  # equal power, as the buses pan
+        table[held, BK_LEFT] = np.cos(angle)
+        table[held, BK_RIGHT] = np.sin(angle)
+        wave = 0.0
+        if rule is None:  # no rhythm on the heard clock: a steady partial
+            table[held, BK_RATE : BK_NEXT_PHASE + 1] = (0.0, 0.0, math.inf, 0.0, 0.0)
+            table[held, BK_DEPTH] = table[held, BK_BRIGHT] = 0.0
+        else:
+            rhythm, depth, wave = rule
+            table[held, BK_RATE : BK_NEXT_PHASE + 1] = _rules(rhythm, agents, now / sr, sr)
+            table[held, BK_DEPTH] = depth[agents] if self._amp is not None else 0.0
+            table[held, BK_BRIGHT] = 0.0 if self._cutoff is None else 1.0
+        left = self._pair[0]
+        block[_shared.param(left._slot, P_CTRL + BANK_WAVE)] = wave
+        _shared.publish_bank()
+        self._hold_note(left)
+        return agents[rows[held] >= 0]
+
+    def _update_crowd(self, rest, pitch, pan, rhythm, horizon) -> None:
+        """Writes the statistics of the agents at ``rest`` (everyone else) to the crowd."""
+        from kiln.sound import _shared
+        from kiln.sound._shared import (
+            CROWD_COUNT,
+            CROWD_LEVEL,
+            CROWD_LOUDNESS,
+            CROWD_PITCH,
+            CROWD_SPREAD,
+            P_CTRL,
+        )
+
+        count = len(rest)
+        octaves = np.log2(np.maximum(pitch[rest], 20.0)) if count else np.zeros(1)
+        loudness = 1.0
+        if count and rhythm is not None and self._amp is not None:  # the mass breathes too
+            w = _wave(rhythm.wave, rhythm._phases(rest, horizon))
+            depth = rhythm._read(rhythm.depth, "depth")[rest]
+            loudness = float(np.maximum(1.0 + depth * w, 0.0).mean())
+        crowd = self._crowd
+        for index, value in (
+            (CROWD_COUNT, count),
+            (CROWD_PITCH, 2.0 ** octaves.mean()),
+            (CROWD_SPREAD, octaves.std()),
+            (CROWD_LEVEL, _PARTIAL / math.sqrt(2.0) * _FAR),
+            (CROWD_LOUDNESS, loudness),
+        ):
+            _shared.block[_shared.param(crowd._slot, P_CTRL + index)] = value
+        crowd.pan = float(pan[rest].mean()) if count else 0.0  # publishes
+        self._hold_note(crowd)
+
+    def _hold_note(self, instrument) -> None:
+        """Starts the one note a bank or crowd instrument holds, when it isn't sounding.
+
+        A new ``Voices``, or a run's end (which releases every note), leaves it silent; a
+        note sent within the last two buffers is not sent again.
+        """
+        from kiln.sound import _shared
+        from kiln.sound._shared import (
+            H_BUFFER,
+            H_FRAMES,
+            V_ACTIVE,
+            V_GATE,
+            V_GEN,
+            V_INSTR,
+        )
+
+        block = _shared.block
+        voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(_shared.MAX_VOICES, -1)
+        mine = (voices[:, V_INSTR] == instrument._slot) & (voices[:, V_GEN] == instrument._gen)
+        if (mine & (voices[:, V_ACTIVE] != 0.0) & (voices[:, V_GATE] > 0.0)).any():
+            return
+        sent = self._noted.get(instrument._slot)
+        if sent is not None and block[H_FRAMES] < sent + 2 * block[H_BUFFER]:
+            return
+        instrument._note_on_at(0.0, 1.0, 1.0)
+        self._noted[instrument._slot] = float(block[H_FRAMES])
 
     @staticmethod
     def _send_rule(
@@ -416,6 +653,31 @@ class Voices:
             if when > at:
                 queued[when] = seg
         return queued
+
+
+def _rules(rhythm: Rhythm, rows: np.ndarray, time: float, sr: float) -> np.ndarray:
+    """The bank's rule for agents ``rows`` from ``time`` (seconds, on the sample clock) on.
+
+    One row of ``(rate, phase at sample 0, the next segment's first sample, its rate,
+    its phase at sample 0)`` per agent: the segment in force at ``time`` and the earliest
+    one after it (``inf`` and the same segment when there is none), as
+    ``Rhythm._segment_at`` reads them.
+    """
+    anchor_time, anchor_phase, anchor_rate, ring, _ = rhythm._anchors()
+    times = np.concatenate([anchor_time[rows, None], ring[rows, :, 0]], axis=1)  # newest first
+    phases = np.concatenate([anchor_phase[rows, None], ring[rows, :, 1]], axis=1)
+    rates = np.concatenate([anchor_rate[rows, None], ring[rows, :, 2]], axis=1)
+    k = np.arange(len(rows))
+    began = times <= time
+    now = np.where(began.any(axis=1), began.argmax(axis=1), times.shape[1] - 1)
+    switch = np.where(times > time, times, np.inf).min(axis=1)
+    then = (times <= switch[:, None]).argmax(axis=1)  # the newest begun by the switch
+    out = np.empty((len(rows), 5))
+    for column, j in ((0, now), (3, then)):
+        out[:, column] = rates[k, j]
+        out[:, column + 1] = (phases[k, j] - rates[k, j] * times[k, j]) % 1.0
+    out[:, 2] = switch * sr
+    return out
 
 
 def _control(instrument, index: int, value: float, at: float) -> None:
