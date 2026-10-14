@@ -16,7 +16,7 @@ SR = 48000
 
 
 @pytest.fixture(autouse=True)
-def _fresh_master():
+def _fresh_master(keeps_the_sample_clock):
     kiln.master.display_latency = 0.0
     yield
     kiln.master.display_latency = 0.0
@@ -24,7 +24,7 @@ def _fresh_master():
 
 
 def test_offline_it_is_the_sample_clock_less_the_limiter_lookahead():
-    render(0.4)
+    render(0.5)
     expected = (sample_time(block) - _shared.limiter_latency()) / block[_shared.H_SR]
     assert kiln.master.time == pytest.approx(expected, abs=1e-12)
     assert _shared.limiter_latency() == round(_shared.LIMITER_LOOKAHEAD_S * SR)

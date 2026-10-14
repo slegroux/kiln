@@ -119,7 +119,7 @@ def test_two_runs_of_an_app_on_a_pinned_clock_are_identical(no_sound):
     assert len(runs[0]) == 30 and runs[0].std() > 0
 
 
-def test_it_reads_the_heard_clock_when_the_sound_engine_is_loaded():
+def test_it_reads_the_heard_clock_when_the_sound_engine_is_loaded(keeps_the_sample_clock):
     from kiln.sound import _engine  # noqa: F401  (loaded: sys.modules has it from here on)
     from kiln.sound.offline import render
 

@@ -74,6 +74,30 @@ def _sound_falls_silent():
         warnings.warn("release tails still sounding 2 s after the test", stacklevel=1)
 
 
+@pytest.fixture
+def keeps_the_sample_clock():
+    """For a test that renders sound: leaves the sample clock and the note count as it found them.
+
+    The kernel seeds each note's noise from them, and some tests (a pluck's decay time, a
+    noisy filter's peak) pass or fail by a hair on the seed. A new test that renders would
+    shift every seed after it; this puts them back, once its own voices have died away.
+    """
+    from kiln.sound import _shared
+    from kiln.sound.offline import render
+
+    block = _shared.block
+    saved = {i: block[i] for i in (_shared.H_FRAMES, _shared.H_NOTES_ON, _shared.H_RING_POS)}
+    yield
+    voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, _shared.VOICE_W)
+    gc.collect()
+    for _ in range(20):  # 2 s of release tails at most
+        render(0.1)
+        if not voices[:, _shared.V_ACTIVE].any():
+            break
+    for i, value in saved.items():
+        block[i] = value
+
+
 PINNED_FPS = 60.0
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
