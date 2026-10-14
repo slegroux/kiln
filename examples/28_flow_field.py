@@ -27,6 +27,7 @@ SCALE = 0.004  # the noise frequency: swirls about 250 points across
 DRIFT = 0.04  # how fast the swirls change, noise units per second
 FADE = 14  # how much of the trails fades each frame, 0-255
 LIFE = (1.5, 5.0)  # how long, in seconds, an agent rides before it starts again
+PULL = 3.0  # follow's weight: how fast agents turn into the flow
 STREAK = 0.04  # seconds of flight drawn behind each agent
 
 
@@ -37,8 +38,7 @@ class FlowFieldExample(kiln.App):
         kiln.window.background = CLAY
         self.trails = kiln.Fbo(W, H, TextureFormat.RGBA16F)  # floats fade out cleanly
         self.trails.clear()
-        rng = np.random.default_rng(28)
-        self.rng = rng
+        self.rng = rng = np.random.default_rng(28)
         self.pop = agents.Population(N, pos=rng.uniform((0, 0), (W, H), (N, 2)))
         self.age = rng.uniform(0, LIFE[0], N)
         self.life = rng.uniform(*LIFE, N)
@@ -54,7 +54,7 @@ class FlowFieldExample(kiln.App):
             self.time += dt
             self.flow.fill_noise(SCALE, self.time * DRIFT)
             pop = self.pop
-            pop.vel += 3.0 * agents.follow(pop, self.flow, SPEED) * dt
+            pop.vel += PULL * agents.follow(pop, self.flow, SPEED) * dt
             pop.step(dt, SPEED)
             pop.pos %= (W, H)  # the world wraps around
             self.age += dt

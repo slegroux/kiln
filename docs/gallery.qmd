@@ -308,7 +308,7 @@ Run it with `uv run python examples/27_paths.py`. Source:
 
 1500 agents ride the currents of a noise `FlowField` and leave trails of light, which the
 window never clears but fades a little each frame. Where the currents meet, the agents gather
-into bright rivers; an agent that has ridden for a few seconds starts again somewhere new, so
+into bright ribbons; an agent that has ridden for a few seconds starts again somewhere new, so
 the picture keeps filling in. It is an original piece, after Craig Reynolds' flow field
 following (1999).
 

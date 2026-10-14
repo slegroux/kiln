@@ -165,8 +165,10 @@ makes it under it. The top row of each pair is filled and the bottom row is outl
 `fill(None)` and a `stroke`; only text is always filled. The first six are the plain shapes
 above. The second six are paths: `vertices` and `next_contour` build a polygon with a hole
 inside a [`shape()`](custom-shapes.qmd), `bezier_vertex` and `curve_vertex` add curved
-edges, and `bezier` draws a single curve (`curve` is its smooth cousin). A filled curve closes
-itself with a straight edge.
+edges, and `bezier` draws a single curve (`curve` draws the same smooth Catmull-Rom curve between the middle two of four points).
+A filled curve closes itself with a straight edge. A line has no area, so its "filled"
+cell is drawn in the stroke colour, the fill colour here, and looks the same as its
+outlined one.
 
 ```{python}
 #| code-fold: true
@@ -178,10 +180,10 @@ CELL, LEFT, GAP = 112, 72, 78  # a column's width, the row names' width, the gap
 INK = (255, 140, 60)
 
 
-def star(n=5, r_out=30, r_in=13):
-    for i in range(2 * n):
-        r = r_out if i % 2 == 0 else r_in
-        a = math.pi * i / n - math.pi / 2
+def star():
+    for i in range(10):  # five points, outer and inner corners alternating
+        r = 30 if i % 2 == 0 else 13
+        a = math.pi * i / 5 - math.pi / 2
         kiln.vertex(r * math.cos(a), r * math.sin(a))
 
 
@@ -210,7 +212,7 @@ def line():
     kiln.line(-30, 26, 30, -26)
 
 
-def polygon():
+def star_shape():
     with kiln.shape(close=True):
         star()
 
@@ -222,13 +224,13 @@ def hole():
         kiln.vertices([(-14, -10), (-14, 10), (14, 10), (14, -10)])
 
 
-def path():
+def bezier_vertices():
     with kiln.shape(close=True):
         kiln.vertex(-30, 24)
         kiln.bezier_vertex(-30, -40, 30, -40, 30, 24)
 
 
-def curve():
+def curve_vertices():
     with kiln.shape(close=False):
         for x, y in ((-40, 0), (-40, 0), (-14, -26), (14, 26), (40, 0), (40, 0)):
             kiln.curve_vertex(x, y)
@@ -245,8 +247,8 @@ def text():
 SHEET = [
     [("circle", circle), ("ellipse", ellipse), ("rect", rect), ("rect radius=", rounded),
      ("triangle", triangle), ("line", line)],
-    [("vertices", polygon), ("next_contour", hole), ("bezier_vertex", path),
-     ("curve_vertex", curve), ("bezier", bezier), ("text", text)],
+    [("vertices", star_shape), ("next_contour", hole), ("bezier_vertex", bezier_vertices),
+     ("curve_vertex", curve_vertices), ("bezier", bezier), ("text", text)],
 ]
 
 
@@ -260,6 +262,8 @@ def draw():
             with kiln.style(fill=255):
                 kiln.text(row, 8, y + 4)
             for c, (name, fn) in enumerate(shapes):
+                if r == 1 and name == "text":
+                    continue  # text is only ever filled
                 with kiln.style(), kiln.transform():
                     kiln.translate(LEFT + c * CELL + CELL // 2, y)
                     if r == 0:
@@ -268,8 +272,6 @@ def draw():
                     else:
                         kiln.fill(None)
                         kiln.stroke(*INK)
-                    if r == 1 and name == "text":
-                        continue  # text is only ever filled
                     fn()
         for c, (name, _) in enumerate(shapes):
             with kiln.style(fill=(170, 170, 180)):
