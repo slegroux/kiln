@@ -328,7 +328,7 @@ Run it with `uv run python examples/28_flow_field.py`. Source:
 
 These examples need the sound extra (`pip install "kiln-gl[sound]"`) and play through your
 speakers. Each card is a video of the example running, with its sound rendered offline
-(press play: the videos start silent and paused). Each has a tutorial with the sound on it.
+(the tiles play silently; open one to hear it). Each has a tutorial with the sound on it.
 
 ::: {.gallery-card}
 ### Mouse synth
@@ -480,20 +480,18 @@ A port of [`polygonExample`](https://github.com/openframeworks/openFrameworks/tr
 winding rules, a star that follows the mouse, a spiral, a Catmull-Rom curve with
 draggable points, a bezier, holes and constructive-solid-geometry-style
 contours. Source: [`examples/02_polygon.py`](https://github.com/slegroux/kiln/blob/main/examples/02_polygon.py).
-Here the mouse sits over the star and one curve point has been dragged.
-The picture was rendered with a fixed 60 fps clock, so it is reproducible.
+In the video the star follows the mouse, then one curve point is dragged.
 
 ```{python}
 #| echo: false
-events = [
-    (0, MouseMove(700, 150)),
-    (1, MouseMove(326, 209)),
-    (2, MousePress(x=326, y=209)),
-    (3, MouseMove(380, 160)),
-    (4, MouseRelease()),
-    (5, MouseMove(700, 150)),
-]
-show(example("02_polygon.py").PolygonExample(), frames=8, size=SIZE, events=events)
+events = (
+    [(i, MouseMove(700 - 5 * i, 150 + 2 * i)) for i in range(30)]
+    + [(30, MouseMove(326, 209)), (31, MousePress(x=326, y=209))]
+    + [(32 + i, MouseMove(326 + 54 * (i + 1) / 20, 209 - 49 * (i + 1) / 20)) for i in range(20)]
+    + [(52, MouseRelease())]
+    + [(53 + i, MouseMove(380 + 6 * i, 160 - i)) for i in range(37)]
+)
+show_video(example("02_polygon.py").PolygonExample(), frames=90, size=SIZE, fps=30, events=events, width=640, poster="last")
 ```
 :::
 
@@ -504,13 +502,15 @@ A port of [`blendingExample`](https://github.com/openframeworks/openFrameworks/t
 a rainbow follows the mouse and mixes with the text behind it. Keys `1` to `5`
 pick alpha, add, multiply, subtract and screen. The original uses an image and a
 TrueType font. This port predates Kiln's images and `Font`, so the rainbow is
-drawn from rectangles and the text is bitmap text. Here is the Screen mode. Source:
+drawn from rectangles and the text is bitmap text. The video sweeps the mouse and steps through the five modes. Source:
 [`examples/03_blending.py`](https://github.com/slegroux/kiln/blob/main/examples/03_blending.py).
 
 ```{python}
 #| echo: false
-events = [(0, MouseMove(60, 120)), (1, KeyPress(ord("5")))]
-show(example("03_blending.py").BlendingExample(), frames=4, size=SIZE, events=events)
+events = [(i, MouseMove(round(340 + 280 * math.sin(i / 14)), round(170 + 70 * math.sin(i / 9)))) for i in range(120)] + [
+    (24 * k, KeyPress(ord(str(k + 1)))) for k in range(5)
+]
+show_video(example("03_blending.py").BlendingExample(), frames=120, size=SIZE, fps=30, events=events, width=640, poster="last")
 ```
 :::
 
@@ -859,19 +859,21 @@ Inspired by [`guiExample`](https://github.com/openframeworks/openFrameworks/tree
 a panel of controls shapes a circle. The radius, colour and resolution (the circle's
 sides: three is a triangle) sliders, "filled" and "two circles" toggles, a button, two
 labels and a folder of rings are all `kiln.Gui` controls, and the panel draws itself on
-top of the sketch. A click off the panel moves the circle. Here the resolution is down to
-seven sides and a second circle is on. Source:
+top of the sketch. A click off the panel moves the circle. In the video the resolution slider
+is dragged down to a few sides, a second circle is switched on and a click moves the circle. Source:
 [`examples/09_gui.py`](https://github.com/slegroux/kiln/blob/main/examples/09_gui.py).
 Learn more in the [GUI tutorial](tutorials/gui.qmd).
 
 ```{python}
 #| echo: false
 # The resolution slider is the third row (y 132), the "two circles" toggle the fifth (y 188).
-events = [
-    (1, MousePress(x=26 + 240 * 0.05, y=132)), (2, MouseRelease()),
-    (3, MousePress(x=100, y=188)), (4, MouseRelease()),
-    (5, MouseMove(700, 700)),
-]
-show(example("09_gui.py").GuiExample(), frames=40, size=SIZE, events=events, with_gui=True)
+events = (
+    [(10, MousePress(x=26 + 240 * 0.9, y=132))]
+    + [(11 + i, MouseMove(26 + 240 * (0.9 - 0.85 * (i + 1) / 25), 132)) for i in range(25)]
+    + [(36, MouseRelease()), (50, MousePress(x=100, y=188)), (51, MouseRelease())]
+    + [(70, MouseMove(700, 500)), (71, MousePress(x=700, y=500)), (72, MouseRelease())]
+    + [(73 + i, MouseMove(700 - 8 * i, 500 - 4 * i)) for i in range(40)]
+)
+show_video(example("09_gui.py").GuiExample(), frames=120, size=SIZE, fps=30, events=events, width=640, with_gui=True, poster="last")
 ```
 :::

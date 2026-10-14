@@ -391,3 +391,15 @@ $kg-pressed-fg: if($kg-light, #fff, #1a0d09);
   .kiln-gallery-js .gallery-card:focus-within > .gallery-media img { transform: none; }
   .gallery-box[open] .gallery-box-frame, .gallery-box[open]::backdrop { animation: none; }
 }
+
+/* --- The Showcase panel table on a phone -------------------------------------------------
+   Three columns do not fit 390 px: the tutorial links broke mid-word. Below 576 px each row
+   stacks as a small card (panel, what it shows, then its tutorials), words kept whole. */
+@media (max-width: 575.98px) {
+  #showcase table, #showcase table tbody, #showcase table tr, #showcase table td { display: block; width: 100%; }
+  #showcase table thead { display: none; }
+  #showcase table tr { padding: .6rem 0; border-bottom: 1px solid rgba(128, 128, 128, .3); }
+  #showcase table td { padding: 0 !important; border: 0 !important; text-align: left !important; overflow-wrap: normal; word-break: normal; hyphens: none; }
+  #showcase table td:first-child { font-weight: 600; }
+  #showcase table td:last-child::before { content: "Learn more: "; opacity: .65; }
+}

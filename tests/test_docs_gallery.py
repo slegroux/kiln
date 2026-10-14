@@ -131,14 +131,15 @@ def test_every_card_is_a_tile_with_lazy_media_and_its_poster(tiles):
             (source,) = video.find_all("source")
             assert (SITE / source.attrs["src"]).is_file(), f"{name}: no video file"
         else:
-            # A still scene (Polygons, Blending, GUI): its picture is the tile.
+            # A still figure: its picture is the tile (none today; test_every_tile_is_a_video).
             (img,) = media.find_all("img")
             assert (SITE / img.attrs["src"]).is_file(), f"{name}: no picture {img.attrs['src']!r}"
 
 
-def test_most_tiles_are_videos(tiles):
+def test_every_tile_is_a_video(tiles):
+    """Everything on the gallery moves, so every tile is a video (no still is allowed)."""
     stills = [_title(c) for c in tiles if not _media(c)[0].find_all("video")]
-    assert len(stills) <= 3, f"more stills than before: {stills}"
+    assert not stills, f"stills among the tiles: {stills}"
 
 
 def test_sound_tiles_have_a_sound_badge(tiles):
