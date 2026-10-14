@@ -21,9 +21,12 @@ them to a report (``~/.omc/reports/2026-10-10-kiln-multimodal-agents/probe-<date
    control write.
 3. The whole loop at 2,000 agents with the sound running, on the audio device at gain 0:
    per frame ``pop.sense``, a small tree, steering, ``pop.step``, the salience pick that
-   moves 8 single-voice instruments (pitch, cutoff, volume and pan), and ``kiln.circles``.
+   gives 8 single-voice instruments to the nearest agents (cutoff, volume and pan every
+   frame; a new note only when a slot changes hands), and ``kiln.circles``.
    Over ``--seconds`` it reports the frame work (update to the end of draw) as median, p95
    and max, the frame period, and the lost buffers, counted as ``bench_sound`` counts them.
+   The frame work is the CPU side only: it stops at the end of ``draw``, before the GPU
+   renders and the frame is presented, so it excludes the GPU and present time.
 
 The header and the report carry the load average and a load gauge, ``bench/agents.py``'s
 tree tick (0.60 ms when the machine is quiet), measured before every part: timings run high
@@ -107,7 +110,10 @@ def run_part(*args: str) -> dict:
     """
     env = dict(os.environ, KILN_BACKGROUND="1")
     cmd = [sys.executable, str(pathlib.Path(__file__).resolve()), "--part", *args]
-    out = subprocess.run(cmd, env=env, check=True, capture_output=True, text=True)
+    out = subprocess.run(cmd, env=env, check=False, capture_output=True, text=True)
+    if out.returncode:
+        print(f"part {' '.join(args)} failed ({out.returncode}):\n{out.stderr}", file=sys.stderr)
+        raise subprocess.CalledProcessError(out.returncode, cmd, out.stdout, out.stderr)
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
@@ -358,6 +364,7 @@ def part_loop(seconds: float) -> dict:
             self.tree = agents.Tree(self.pop, tree_root)
             self.listener = np.array([w / 2, h / 2])
             self.synths = [kiln.Synth(polyphony=1) for _ in range(VOICES)]
+            self.holders = [-1] * VOICES  # the id of the agent sounding in each slot
             for synth in self.synths:
                 synth.volume = 0.01
                 synth.note_on(220.0)
@@ -397,18 +404,32 @@ def part_loop(seconds: float) -> dict:
             self.steps += 1
 
         def voices(self):
-            """What ``Voices.update`` does: rank by salience, move 8 slots' four controls."""
+            """What ``Voices.update`` does: rank by salience, give 8 slots to the nearest agents.
+
+            An agent keeps its slot while it stays among the nearest; one that enters takes
+            a slot that was freed, and only then the slot's note is retriggered (a new
+            pitch). Every frame, each slot's pan, cutoff and volume follow its agent.
+            """
             t = time.perf_counter()
             pop = self.pop
             distance = np.linalg.norm(pop.pos - self.listener, axis=1)
             top = np.argpartition(distance, VOICES)[:VOICES]
-            top = top[np.argsort(distance[top])]
-            for synth, i in zip(self.synths, top, strict=True):
+            ids = pop.id[top]
+            held = {holder: slot for slot, holder in enumerate(self.holders)}
+            free = [slot for slot, holder in enumerate(self.holders) if holder not in ids]
+            for i, agent in zip(top, ids.tolist(), strict=True):
+                if agent in held:
+                    slot, entering = held[agent], False
+                else:
+                    slot, entering = free.pop(), True
+                    self.holders[slot] = agent
+                synth = self.synths[slot]
                 x, y = pop.pos[i]
                 synth.pan = float(np.clip((x - w / 2) / (w / 2), -1.0, 1.0))
                 synth.cutoff = 300.0 + 2400.0 * float(y / h)
                 synth.volume = 0.01 + 0.02 * float(1.0 - distance[i] / w)
-                synth.note_on(110.0 + 220.0 * float(np.hypot(*pop.vel[i]) / MAX_SPEED))
+                if entering:
+                    synth.note_on(110.0 + 220.0 * float(np.hypot(*pop.vel[i]) / MAX_SPEED))
             self.tick("voices", t)
 
         def update(self):
@@ -585,7 +606,8 @@ def report_text(r: dict) -> str:
         "",
         "| | median | p95 | max |",
         "|---|---:|---:|---:|",
-        f"| frame work ms (update to end of draw) | {loop['work_ms']['median']:.2f} | "
+        "| frame work ms (update to end of draw; no GPU or present time) | "
+        f"{loop['work_ms']['median']:.2f} | "
         f"{loop['work_ms']['p95']:.2f} | {loop['work_ms']['max']:.2f} |",
         f"| frame period ms | {loop['period_ms']['median']:.2f} | "
         f"{loop['period_ms']['p95']:.2f} | {loop['period_ms']['max']:.2f} |",
