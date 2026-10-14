@@ -206,6 +206,7 @@ def test_vbo_matches_mesh():
         "21_breathing.py",
         "23_ecosystem.py",
         "24_neuroevolution.py",
+        "26_chorus.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -730,8 +731,8 @@ def test_showcase_names_every_public_api():
         # showcase (the agents panel breathes and calls).
         "Rhythm": "breathing: examples/21_breathing.py; the tutorial is item 9",
         "Wave": "breathing: examples/21_breathing.py; the tutorial is item 9",
-        "Messages": "calls: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
-        "Inbox": "calls: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
+        "Messages": "calls: examples/26_chorus.py; the tutorial is item 9",
+        "Inbox": "calls: examples/26_chorus.py; the tutorial is item 9",
         "Voices": "heard: examples/21_breathing.py; the tutorial is item 9",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
