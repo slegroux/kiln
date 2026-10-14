@@ -83,109 +83,30 @@ def phases_on_a_pinned_clock():
     with pinned_clock(60):
         for frame in (30, 90):
             at(frame)
-            r.update()
+            r.anchor()
             out.append(r.phase())
     return pop, out
 
 
-def test_without_sound_it_reads_kilns_clock():
+def test_it_reads_kilns_clock():
     pop, (first, second) = phases_on_a_pinned_clock()
     expected = circular(pop.breath_rate % 1.0, 0.0)  # a second of the rate, round the circle
     np.testing.assert_allclose(circular(circular(second, first), expected), 0.0, atol=1e-9)
 
 
-@pytest.mark.parametrize("engine", ["unloaded", "loaded"])
-def test_a_stopped_sound_engine_leaves_it_on_kilns_clock_whatever_was_imported(engine, monkeypatch):
-    if engine == "unloaded":
-        monkeypatch.delitem(sys.modules, "kiln.sound._engine", raising=False)
-    else:
-        from kiln.sound import _engine
-
-        assert not _engine.is_running()
-    _, phases = phases_on_a_pinned_clock()
-    _, reference = phases_on_a_pinned_clock()
-    assert all(a.tobytes() == b.tobytes() for a, b in zip(phases, reference, strict=True))
-    pop, r = make(name="still")
-    with pinned_clock(60):
-        at(600)
-        r.update()
-        before = r.phase()
-        at(660)  # a second of Kiln's clock, and no sound at all
-        assert r.update().size == 0
-        after = r.phase()
-    np.testing.assert_allclose(circular(after, before), circular(pop.breath_rate, 0.0), atol=1e-9)
-
-
-@pytest.fixture
-def sound_clock(monkeypatch):
-    """A device that can be started and stopped by hand: ``[running, heard seconds]``."""
-    from kiln.sound import effects
-
-    state = [False, 0.0]
-    monkeypatch.setattr(effects, "_live", lambda: state[0])
-    monkeypatch.setattr(type(effects.master), "time", property(lambda self: state[1]))
-    return state
-
-
-def test_sound_starting_and_stopping_mid_run_keeps_the_phase_continuous(hooks, sound_clock):
-    rate, dt = 0.5, 1 / 60
-    pop = agents.Population(3, speed=rate)
+def test_the_clock_goes_back_and_the_phases_carry_over():
+    pop = agents.Population(2, speed=np.array([0.3, 0.7]))
     r = agents.Rhythm(pop, rate="speed")
-    steps, changed = [], {}
     with pinned_clock(60):
-        at(7200)  # two minutes in, when the first Synth starts
-        previous = r.phase()
-        for frame in range(7201, 7300):
-            at(frame)
-            if frame == 7220:
-                sound_clock[0] = True  # the device starts: the heard clock reads 0
-            elif 7220 < frame < 7260:
-                sound_clock[1] += 2 * dt  # it runs fast, to show the rhythm follows it
-            elif frame == 7260:
-                sound_clock[0] = False  # the device stops: the heard clock stands still
-            changed[frame] = r.update()
-            now = r.phase()
-            steps.append(circular(now, previous)[0])
-            previous = now
-    steps = np.array(steps)
-    expected = np.full(len(steps), rate * dt)
-    expected[20:59] = 2 * rate * dt  # frames 7221 to 7259, on the fast heard clock
-    expected[59] = 0.0  # frame 7260: the heard clock stood still since the last reading
-    np.testing.assert_allclose(steps, expected, atol=1e-9)  # never a jump, never frozen
-    assert changed[7220].tolist() == [0, 1, 2] and changed[7260].tolist() == [0, 1, 2]
-    assert changed[7221].size == 0 and changed[7261].size == 0
-
-
-@pytest.fixture
-def same_sample_clock():
-    """Leaves the sample clock as the test found it (the kernel seeds notes' noise from it)."""
-    from kiln.sound import _shared
-
-    block = _shared.block
-    saved = {i: block[i] for i in (_shared.H_FRAMES, _shared.H_RING_POS)}
-    yield
-    for i, value in saved.items():
-        block[i] = value
-
-
-def test_rendering_offline_selects_the_heard_clock(same_sample_clock):
-    from kiln.sound.offline import render
-
-    pop = agents.Population(2, speed=np.array([1.0, 0.5]))
-    r = agents.Rhythm(pop, rate="speed", name="heard")
-    assert r.update().size == 0  # nothing rendered yet: Kiln's clock
-    render(0.05)
-    assert r.update().tolist() == [0, 1]  # rendering: the anchors move to the heard clock
-    start = r.phase()
-    render(0.25)
-    assert r.update().size == 0
-    np.testing.assert_allclose(circular(r.phase(), start), [0.25, 0.125], atol=1e-9)
-    np.testing.assert_allclose(r.phase(), r.phase(time=kiln.master.time), atol=0)
-    kiln.master.display_latency = 0.2
-    try:  # draw a fifth of a second ahead
-        np.testing.assert_allclose(circular(r.phase(), start), [0.45, 0.225], atol=1e-9)
-    finally:
-        kiln.master.display_latency = 0.0
+        at(120)  # two seconds into a run
+        r.anchor()
+        before = r.phase()
+        at(0)  # a new run starts the clock again
+        assert r.anchor().tolist() == [0, 1]
+        np.testing.assert_allclose(r.phase(), before, atol=1e-12)
+        at(30)
+        np.testing.assert_allclose(circular(r.phase(), before), [0.15, 0.35], atol=1e-9)
+        assert r.anchor().size == 0
 
 
 # --- rate changes
@@ -201,7 +122,7 @@ def test_a_rate_change_lands_at_its_time_at_any_frame_rate(fps):
         t = frame / fps
         if not changed and t >= change:
             pop.speed[:] = 0.9
-            r.update(time=change)
+            r.anchor(time=change)
             changed = True
         r.phase(time=t)  # reading, as often as the frame rate says, changes nothing
     ideal = (0.3 * change + 0.9 * (end - change)) % 1.0
@@ -255,7 +176,7 @@ def test_a_change_with_no_reading_in_between_is_kept():
     pop = agents.Population(1, speed=0.3)
     r = agents.Rhythm(pop, rate="speed")
     pop.speed[:] = 0.9
-    r.update(time=1.0)
+    r.anchor(time=1.0)
     np.testing.assert_allclose(r.phase(time=3.0), (0.3 * 1.0 + 0.9 * 2.0) % 1.0, atol=1e-12)
 
 
@@ -263,27 +184,27 @@ def test_reading_before_a_change_sees_the_old_segment():
     pop = agents.Population(1, speed=0.3)
     r = agents.Rhythm(pop, rate="speed")
     pop.speed[:] = 0.9
-    r.update(time=1.0)  # placed ahead of the readings, as sound places it
+    r.anchor(time=1.0)  # placed ahead of the readings
     np.testing.assert_allclose(r.phase(time=0.8), 0.24, atol=1e-12)
     np.testing.assert_allclose(r.phase(time=1.5), 0.3 + 0.45, atol=1e-12)
     assert pop.rhythm_rate_before[0] == 0.3 and pop.rhythm_rate[0] == 0.9
 
 
-def test_reading_after_an_unrecorded_change_says_to_update():
+def test_outside_a_sketch_reading_after_an_unrecorded_change_says_to_anchor():
     pop = agents.Population(3, speed=1.0)
     r = agents.Rhythm(pop, rate="speed")
     pop.speed[1] = 2.0
-    with pytest.raises(RuntimeError, match=r"1 rate\(s\) changed .* call rhythm.update\(\)"):
+    with pytest.raises(RuntimeError, match=r"1 rate\(s\) changed .* call rhythm.anchor\(\)"):
         r.phase(time=1.0)
     pop.speed[1] = np.nan
     with pytest.raises(ValueError, match="rate must be"):
         r.value(time=1.0)
     with pytest.raises(ValueError, match="rate must be"):
-        r.update(time=1.0)
-    assert pop.rhythm_rate.tolist() == [1.0, 1.0, 1.0]  # a refused update changes nothing
+        r.anchor(time=1.0)
+    assert pop.rhythm_rate.tolist() == [1.0, 1.0, 1.0]  # a refused anchoring changes nothing
     pop.speed[1] = 2.0
-    assert r.update(time=0.5).tolist() == [1]
-    assert r.update(time=0.6).size == 0
+    assert r.anchor(time=0.5).tolist() == [1]
+    assert r.anchor(time=0.6).size == 0
 
 
 def test_the_phase_never_jumps_when_a_rate_changes():
@@ -301,7 +222,7 @@ def test_the_phase_never_jumps_when_a_rate_changes():
             if frame % 7 == 0:  # many agents change rate, by a lot
                 change = rng.random(n) < 0.5
                 pop.speed[change] = rng.uniform(0.0, 3.0, change.sum())
-            r.update()
+            r.anchor()
             after = r.phase()
             bound = np.maximum(old, pop.speed) * dt + 1e-9
             jumps.append((np.abs(circular(after, before)) - bound).max())
@@ -313,7 +234,7 @@ def test_a_rate_of_zero_holds_the_phase():
     pop = agents.Population(1, speed=1.0)
     r = agents.Rhythm(pop, rate="speed")
     pop.speed[:] = 0.0
-    r.update(time=0.3)
+    r.anchor(time=0.3)
     held = r.phase(time=0.3)
     np.testing.assert_allclose(r.phase(time=5.0), held)
     np.testing.assert_allclose(held, 0.3)
@@ -327,7 +248,7 @@ def run_pinned(frames=240, fps=60):
             at(frame)
             if frame == 100:
                 pop.breath_rate = pop.breath_rate * 1.7
-            r.update()
+            r.anchor()
             out.append(r.value())
     return np.array(out)
 
@@ -347,7 +268,7 @@ def test_two_runs_of_an_app_on_a_pinned_clock_are_identical():
 
         def update(self):
             if kiln.clock.frame == 10:
-                self.pop.breath_rate = self.pop.breath_rate * 1.7  # the frame loop updates
+                self.pop.breath_rate = self.pop.breath_rate * 1.7  # the frame loop anchors it
 
         def draw(self):
             kiln.background(0)
@@ -363,6 +284,60 @@ def test_two_runs_of_an_app_on_a_pinned_clock_are_identical():
     assert len(runs[0]) == 30 and runs[0].std() > 0
 
 
+class Writer(kiln.App):
+    """Changes the rates at 1 s, where ``where`` says, and reads the rhythm every frame."""
+
+    def __init__(self, fps, where):
+        self.fps, self.where = fps, where
+
+    def setup(self):
+        self.pop = agents.Population(3, speed=0.3)
+        self.rhythm = agents.Rhythm(self.pop, rate="speed")
+
+    def change(self):
+        if self.where == "spawn":
+            self.pop.spawn(2, speed=0.9)
+        else:
+            self.pop.speed[1:] = [0.9, 1.6]
+
+    def mouse_moved(self, x, y):
+        if self.where == "callback":
+            self.change()
+
+    def update(self):
+        frame = kiln.clock.frame
+        if self.where == "call_soon" and frame == self.fps - 1:
+            kiln.call_soon(self.change)  # runs at the top of the frame at 1 s
+        if self.where in ("update", "spawn") and frame == self.fps:
+            self.change()
+        self.rhythm.value()  # write then read, in the same update
+
+    def draw(self):
+        kiln.background(0)
+        if self.where == "draw" and kiln.clock.frame == self.fps:
+            self.change()
+        self.last = self.rhythm.phase()
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("where", ["update", "callback", "call_soon", "draw", "spawn"])
+def test_in_a_running_sketch_a_reading_anchors_a_waiting_change_at_the_frames_time(where):
+    from kiln.testing import MouseMove
+
+    phases = []
+    for fps in (30, 144):
+        app = Writer(fps, where)
+        with pinned_clock(fps):
+            render_frames(app, frames=2 * fps + 1, size=(32, 32), events=[(fps, MouseMove(5, 5))])
+        phases.append(app.last)  # read at 2 s, a second after the change
+    if where == "spawn":
+        ideal = [0.6, 0.6, 0.6, 0.9, 0.9]  # the newborns start at phase 0 at 1 s
+    else:
+        ideal = [0.6, 0.3 + 0.9, 0.3 + 1.6]
+    np.testing.assert_allclose(circular(phases[0], np.array(ideal) % 1.0), 0.0, atol=1e-9)
+    np.testing.assert_allclose(circular(phases[0], phases[1]), 0.0, atol=1e-9)
+
+
 # --- anchors and starting phases
 
 
@@ -371,7 +346,7 @@ def test_anchors_survive_spawn_and_kill():
     with pinned_clock(60):
         at(70)
         pop.breath_rate = pop.breath_rate * 1.5  # a segment per agent
-        r.update()
+        r.anchor()
         at(100)
         before = r.phase()
         ids = pop.id.copy()
@@ -381,7 +356,7 @@ def test_anchors_survive_spawn_and_kill():
         born = pop.spawn(3, breath_rate=0.5)
         with pytest.raises(RuntimeError, match="3 agent"):
             r.phase()
-        assert r.update().tolist() == [16, 17, 18]
+        assert r.anchor().tolist() == [16, 17, 18]
         after = r.phase()
     keep = ~dead
     np.testing.assert_array_equal(pop.id[:16], ids[keep])
@@ -395,8 +370,8 @@ def test_a_newborn_starts_at_phase_zero_without_an_rng_and_scattered_with_one():
     plain = agents.Rhythm(pop, rate=1.0, name="plain")
     scattered = agents.Rhythm(pop, rate=1.0, name="scattered", rng=np.random.default_rng(1))
     pop.spawn(200)
-    plain.update(time=2.0)
-    scattered.update(time=2.0)
+    plain.anchor(time=2.0)
+    scattered.anchor(time=2.0)
     assert (plain.phase(time=2.0) == 0.0).all()
     phases = scattered.phase(time=2.0)
     assert phases.min() < 0.05 and phases.max() > 0.95 and 0.4 < phases.mean() < 0.6
@@ -413,7 +388,7 @@ def test_the_starting_phases_follow_the_seed_not_the_readings_or_other_draws():
         r = agents.Rhythm(pop, rate=0.0, rng=rng)
         rng.random(extra)
         pop.spawn(5)
-        r.update(time=1.0)
+        r.anchor(time=1.0)
         births.append(r.phase(time=1.0))
     assert births[0].tobytes() == births[1].tobytes() and births[0].std() > 0.1
 
@@ -429,7 +404,7 @@ def run_sim(steps_per_frame, total_steps=10):
             pop.vel += agents.wander(pop, 50.0, rng) * (1 / 60)
             pop.step(1 / 60, 200.0)
             done += 1
-        r.update(time=done / 60)
+        r.anchor(time=done / 60)
         r.phase(time=done / 60)
     return pop.pos.copy()
 
@@ -472,7 +447,7 @@ def test_two_rhythms_need_two_names():
 def test_importing_agents_does_not_import_numba():
     code = (
         "import kiln, sys; from kiln import agents; agents.Rhythm; agents.Wave;"
-        "p = agents.Population(3); r = agents.Rhythm(p, rate=1.0); r.update(); r.value();"
+        "p = agents.Population(3); r = agents.Rhythm(p, rate=1.0); r.anchor(); r.value();"
         "assert 'numba' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
