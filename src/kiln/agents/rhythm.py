@@ -544,9 +544,11 @@ class Rhythm:
         out = [fresh, changed]
         now = self._frame_now()  # not the step's: step times trail the frame by up to a step
         if self._went_back():
-            self._shift(now - self._seen)
+            assert self._seen is not None  # a clock goes back only from a reading
+            back = now - self._seen
+            self._shift(back)
             if self._sent is not None:  # the horizon sent is in the old time base too
-                self._sent += now - self._seen
+                self._sent += back
             out.append(np.arange(len(self.pop)))
             self._resend = True
         self._seen = now
