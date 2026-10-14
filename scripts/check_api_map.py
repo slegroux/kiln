@@ -42,6 +42,7 @@ AGENT_ATTRIBUTES = {
     "Genome": ("pop",),
     "Brains": ("layers", "activation", "output"),
     "Tree": ("pop", "root"),
+    "Rhythm": ("pop", "rate", "depth", "wave", "name"),
 }
 
 

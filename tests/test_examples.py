@@ -683,6 +683,10 @@ def test_showcase_names_every_public_api():
         "follow": "flow fields; the panel has none: the agents reference page",
         "FlowField": "flow fields; the panel has none: the fields reference page",
         "follow_path": "paths; the panel has none: the agents reference page",
+        # kiln-multimodal-agents: item 9 removes these exemptions by teaching them in the
+        # showcase (the agents panel breathes and calls).
+        "Rhythm": "breathing: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
+        "Wave": "breathing: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []

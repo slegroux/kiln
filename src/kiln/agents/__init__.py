@@ -17,7 +17,9 @@ gives the rays' directions), ``drive`` turns its outputs into velocities, and
 ``next_generation`` breeds a scored population's genes into the next one's
 (``Selection``). A ``Tree`` ticks every
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
-composites and leaves made with ``@agents.leaf`` and ``@agents.condition``.
+composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. A ``Rhythm``
+gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
+through a ``Wave`` and drawn by ``rhythm.value()``.
 """
 
 from kiln.agents.brains import Activation, Brains, drive
@@ -26,6 +28,7 @@ from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
 from kiln.agents.population import Population
+from kiln.agents.rhythm import Rhythm, Wave
 from kiln.agents.senses import Senses
 from kiln.agents.sensors import ray_directions, rays
 from kiln.agents.steer import (
@@ -54,12 +57,14 @@ __all__ = [
     "FlowField",
     "Genome",
     "Population",
+    "Rhythm",
     "Selection",
     "Selector",
     "Senses",
     "Sequence",
     "Status",
     "Tree",
+    "Wave",
     "align",
     "arrive",
     "avoid",

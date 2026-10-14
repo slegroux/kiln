@@ -386,6 +386,19 @@ quartodoc:
               package: kiln
             - name: agents.Status
               package: kiln
+    - title: Rhythm
+      desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+      contents:
+        - kind: page
+          path: rhythm
+          summary:
+            name: Rhythm
+            desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+          contents:
+            - name: agents.Rhythm
+              package: kiln
+            - name: agents.Wave
+              package: kiln
     - title: Testing
       desc: Rendering frames and feeding events to a sketch in tests.
       contents:
