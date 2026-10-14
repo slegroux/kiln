@@ -460,7 +460,7 @@ class Rhythm:
         if self._seen is None:
             return False
         slack = _HOLD_MAX if self._clock == "sound" else _KILN_SLACK
-        return self._frame_now() < self._seen - slack
+        return bool(self._frame_now() < self._seen - slack)  # the heard clock is numpy's
 
     def _bound(self) -> bool:
         """Whether a Voices plays the rhythm on the heard clock: it anchors the changes."""
