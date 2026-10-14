@@ -112,27 +112,53 @@ _DEFAULT_SAMPLER = {
 }
 
 
+def _check_pixels(pixels, shape_error: str, dtype_error: str) -> np.ndarray:
+    """Returns ``pixels`` as an (h, w, 1|2|3|4) uint8 or float array, (h, w) given a channel.
+
+    Raises the ValueError ``shape_error`` or the TypeError ``dtype_error``, each formatted
+    with the shape or dtype given.
+    """
+    pixels = np.asarray(pixels)
+    if pixels.ndim == 2:
+        pixels = pixels[:, :, None]
+    if pixels.ndim != 3 or pixels.shape[2] not in (1, 2, 3, 4) or 0 in pixels.shape:
+        raise ValueError(shape_error.format(pixels.shape))
+    if pixels.dtype != np.uint8 and not np.issubdtype(pixels.dtype, np.floating):
+        raise TypeError(dtype_error.format(pixels.dtype))
+    return pixels
+
+
+def _release_later(self) -> None:
+    """A Texture's and an Fbo's ``__del__``: hands the image back to the pool, never raises.
+
+    No GL calls in a finaliser: the pool takes the image back at the next frame start
+    (a collected texture or Fbo has no pending draws).
+    """
+    try:
+        slot = self._slot
+        if slot is not None and self._renderer is _state.renderer:
+            self._renderer.textures.release_later(slot)
+    except Exception:  # never raise from a finaliser (at exit, say)
+        pass
+
+
 def _rgba(pixels: np.ndarray, format: TextureFormat) -> np.ndarray:
     """Converts (h, w[, 1|2|3|4]) uint8 or float pixels to contiguous RGBA in ``format``'s dtype.
 
     uint8 is 0-255 and floats are 0-1 (any value, for the float formats). Gray
     fills r, g and b; a missing alpha is opaque.
     """
-    pixels = np.asarray(pixels)
-    if pixels.ndim == 2:
-        pixels = pixels[:, :, None]
-    if pixels.ndim != 3 or pixels.shape[2] not in (1, 2, 3, 4) or 0 in pixels.shape:
-        raise ValueError(
-            f"upload() needs (h, w) or (h, w, 1|2|3|4) pixels, got shape {pixels.shape}"
-        )
+    pixels = _check_pixels(
+        pixels,
+        "upload() needs (h, w) or (h, w, 1|2|3|4) pixels, got shape {}",
+        "upload() needs uint8 or float pixels, got {}",
+    )
     if pixels.dtype == np.uint8:
         floats = format != TextureFormat.RGBA8
         if floats:
             pixels = pixels.astype(np.float32) / 255.0
-    elif np.issubdtype(pixels.dtype, np.floating):
-        floats = True
     else:
-        raise TypeError(f"upload() needs uint8 or float pixels, got {pixels.dtype}")
+        floats = True
     channels = pixels.shape[2]
     if channels != 4:
         rgba = np.empty((*pixels.shape[:2], 4), pixels.dtype)
@@ -694,12 +720,4 @@ class Texture:
         self._renderer = None
         self.width = self.height = 0
 
-    def __del__(self) -> None:
-        try:
-            slot = self._slot
-            if slot is not None and self._renderer is _state.renderer:
-                # No GL calls in a finaliser: the pool takes the image back at the
-                # next frame start (a collected texture has no pending draws).
-                self._renderer.textures.release_later(slot)
-        except Exception:  # never raise from a finaliser (at exit, say)
-            pass
+    __del__ = _release_later
