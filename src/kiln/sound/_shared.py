@@ -23,6 +23,7 @@ kernel:
     | control log   | [CTRL_LOG_LEN, 4]  | audio      | when the audio thread saw a control  |
     | schedule      | [SCHED_CAP, 6]     | audio      | events waiting for their sample time |
     | scratch       | [MAX_FRAMES]       | audio      | the voice being rendered (mono)      |
+    | right scratch | [MAX_FRAMES]       | audio      | a bank voice's right channel         |
     | effect params | [FX_SLOTS, 24]     | Python     | one record per Effect (FXP_*)        |
     | effect state  | [FX_SLOTS, 128]    | audio      | glided params, filters (FXS_*)       |
     | chains        | [MAX_INSTR+1, 35]  | Python     | each bus's effects, a seqlock        |
@@ -32,6 +33,8 @@ kernel:
     | limiter       | [LIM_W]            | both       | settings (Python), state (audio)     |
     | limiter memory| [5, LIM_LEN]       | audio      | lookahead delay L/R, min deque, box  |
     | functions     | [FN_SLOTS]         | Python     | addresses the kernel calls (FN_*)    |
+    | bank          | [BANK_LEN]         | Python     | the agents' partials, a seqlock      |
+    | bank copy     | [BANK_COPY_LEN]    | audio      | the bank as last read whole, twice   |
     | effect memory | [FX_MEM_LEN]       | audio      | delay lines and reverb tanks         |
     | voice memory  | [MAX_VOICES, 4096] | audio      | each voice's own line (sfx)   |
 
@@ -181,12 +184,45 @@ int64 left, int64 right, int64 n, double sample_rate)``:
   0 in the table falls back to a hard clip at the ceiling.
 - ``FX_*`` (1 to 7): each effect (``fxc.<name>``), ``(block, ., param record, state record,
   bus L, R, ...)``, installed when the first effect of its type is created.
-- ``FN_BANK`` (8), ``FN_CROWD`` (9): reserved for the agents' bank of partials and their
-  crowd (``KIND_BANK``, ``KIND_CROWD``; plan kiln-multimodal-agents, item 6). 10 to 15 are free.
+- ``FN_BANK`` (8), ``FN_CROWD`` (9): the agents' bank of partials and their crowd
+  (``fxc.bank``, ``fxc.crowd``), ``(block, ., voice record, its chunk's first sample,
+  scratch, right scratch, ...)``, installed when the first ``kiln.agents.Voices`` with a
+  bank or a crowd is made. 10 to 15 are free.
 - ``FN_USER`` + j (16 to 31): reserved for ``@kiln.voice`` kinds
   (``KIND_USER + j``), so a new voice is compiled on its own and swapped in by writing
   its address, with no recompile of ``mix``. Its arguments are for the user voices to define
   within the same C signature (for example the voice row and the scratch offset).
+
+The bank and the crowd
+---------------------
+
+``kiln.agents.Voices`` hears the agents ranked below its foreground as a bank of
+partials, one per agent, and everyone else as a crowd: statistics only.
+
+The bank table (``BANK_LEN`` slots) is ``[version | count, BANK_MAX rows of BANK_W |
+count, rows]``, a seqlock as the chain rows are: Python fills the half the version does
+not publish (``bank_rows``, then ``publish_bank``) and publishes ``version + 1`` after a
+fence. At each chunk the kernel (``_kernel._bank``) copies the published half, when the
+version moved, into the copy it is not playing (``BANK_COPY_LEN`` slots: ``[version
+copied, copy in use | count, rows | count, rows]``), and checks the version again: a
+change means Python wrote meanwhile, so it copies again, at most ``BANK_RETRIES`` times,
+and otherwise plays on from the copy it has. So no voice ever reads a torn row, and a
+failed read costs nothing but a chunk's delay. A row (``BK_*``) is one agent's partial:
+its pitch, its level and pan, and its rhythm's rule as two segments, the one in force and
+the next with the sample it starts on (the analog rhythm's rule: a rate and the phase at
+sample 0). Each ``Voices`` takes its own run of rows (``alloc_bank``).
+
+A bank voice (``KIND_BANK``) renders its rows, ``[BANK_FIRST, BANK_FIRST + BANK_ROWS)``
+from its instrument's controls, into scratch (left) and right scratch; the kernel adds the
+right one to the bus of the pair instrument (``BANK_PAIR``), so the two buses, panned hard
+left and right, carry each partial at its own pan. Each row keeps ``BANK_STATE`` slots in
+the voice's memory: the oscillator's phase, the left and right amplitudes and the pitch,
+each gliding over ``BANK_GLIDE_S``, so no row ever steps. A crowd voice (``KIND_CROWD``)
+renders a band of noise from the statistics its instrument's controls hold
+(``CROWD_*``), which Python writes. Both voices keep ``AG_*`` slots of state: their
+note's gain, which fades in from the start and out from the release over ``AG_FADE_S``,
+whether the budget is fading them, and the bank's rows sounding, which is what it costs
+(``BANK_ROW_COST`` a row, ``CROWD_COST`` for the crowd, in analog voices).
 
 The analysis ring keeps the output (after the limiter, before the device gain;
 the mid ``(L + R) / 2``) in row 0 and
@@ -387,9 +423,57 @@ LIMITER_LOOKAHEAD_S = 0.002
 FN_SLOTS = 32
 FN_LIMITER = 0  # the master limiter
 # 1 .. 7: the effects, at their FX_* type
-FN_BANK = 8  # reserved: the agents' bank of partials (KIND_BANK)
-FN_CROWD = 9  # reserved: the agents' crowd (KIND_CROWD)
+FN_BANK = 8  # the agents' bank of partials (KIND_BANK, fxc.bank)
+FN_CROWD = 9  # the agents' crowd (KIND_CROWD, fxc.crowd)
 FN_USER = 16  # 16 .. 31: reserved for user voices (KIND_USER + j at FN_USER + j)
+
+# The agents' bank (layout and protocol above): a table of rows, one partial each.
+BANK_MAX = 1024  # rows in the table, for every Voices together
+BANK_W = 12
+BK_FREQ = 0  # the partial's pitch, Hz
+BK_LEVEL = 1  # its amplitude (0: it fades out, and the row can then pass to another agent)
+BK_LEFT = 2  # its pan's equal-power gains: cos and sin of (pan + 1) pi / 4
+BK_RIGHT = 3
+BK_RATE = 4  # the rhythm's segment in force: its rate, cycles per second
+BK_PHASE = 5  # and its phase at sample 0, cycles (A_RHYTHM_PHASE's meaning)
+BK_SWITCH = 6  # the sample the next segment starts on (inf: there is none)
+BK_NEXT_RATE = 7  # the next segment's rate
+BK_NEXT_PHASE = 8  # and its phase at sample 0
+BK_DEPTH = 9  # how far the wave moves the partial's gain (A_RHYTHM_DEPTH_AMP's meaning)
+BK_BRIGHT = 10  # how far it brightens it: from a sine at the wave's bottom to this much
+# of two overtones at its top (0: none). 11 is free.
+BANK_HALF = 1 + BANK_MAX * BANK_W  # [count | rows]
+BANK_LEN = 1 + 2 * BANK_HALF  # [version | half 0 | half 1]
+BANK_COPY_LEN = 2 + 2 * BANK_HALF  # [version copied, copy in use | copy 0 | copy 1]
+BANK_RETRIES = 4  # the kernel's attempts at a whole read of the bank, per chunk
+BANK_STATE = 4  # slots per row in a bank voice's memory: phase, left and right amplitude, pitch
+assert BANK_MAX * BANK_STATE <= VOICE_MEM_LEN
+BANK_GLIDE_S = 0.02  # a row's amplitude and pitch glide over this (time constant)
+# A bank instrument's controls, at P_CTRL + BANK_*: what its voice plays.
+BANK_FIRST = 0  # its first row
+BANK_ROWS = 1  # how many rows from there
+BANK_WAVE = 2  # the rhythm's wave (A_RHYTHM_WAVE's numbering)
+BANK_PAIR = 3  # the instrument slot whose bus takes the right channel
+BANK_PAIR_GEN = 4  # that instrument's generation (P_GEN), so a reused slot is never fed
+# The agents' crowd: a crowd instrument's controls, at P_CTRL + CROWD_*, its statistics.
+CROWD_COUNT = 0  # how many agents it is
+CROWD_PITCH = 1  # their mean pitch, Hz (geometric)
+CROWD_SPREAD = 2  # how widely their pitches spread, octaves (a standard deviation)
+CROWD_LEVEL = 3  # one agent's loudness (RMS): the crowd sounds at sqrt(count) times it
+CROWD_LOUDNESS = 4  # the rhythm's mean gain over them (1: steady)
+CROWD_GLIDE_S = 0.05  # the statistics glide over this (time constant): they move per frame
+# The bank and crowd voices' state, from V_STATE.
+AG_GAIN = 0  # the note's gain, 0 to 1
+AG_FADING = 1  # 1 once the voice budget fades the voice out
+AG_ROWS = 2  # rows that sounded in its last chunk (the bank's): what it costs
+AG_PRIV = 3  # from here, the kind's own
+AG_FADE_S = 0.05  # the note fades in from its start and out from its release over this
+# What they cost against SOUNDING_MAX, in analog voices, measured in the real kernel
+# (bench/agents_av.py --part kinds, 2026-10-14): a row of the bank 0.81 us a 256-frame
+# buffer with its rule on its loudness and brightness, 1/101 of an analog voice's 81 us;
+# the crowd 0.032 of one. Rounded up.
+BANK_ROW_COST = 0.01
+CROWD_COST = 0.04
 
 VOICE_OFF = HEADER_LEN
 PARAM_OFF = VOICE_OFF + MAX_VOICES * VOICE_W
@@ -398,7 +482,8 @@ RING_OFF = EVENT_OFF + EVENT_CAP * EVENT_W
 CTRL_LOG_OFF = RING_OFF + 2 * RING_LEN
 SCHED_OFF = CTRL_LOG_OFF + CTRL_LOG_LEN * CTRL_LOG_W
 SCRATCH_OFF = SCHED_OFF + SCHED_CAP * SCHED_W
-FXP_OFF = SCRATCH_OFF + MAX_FRAMES
+SCRATCH_R_OFF = SCRATCH_OFF + MAX_FRAMES
+FXP_OFF = SCRATCH_R_OFF + MAX_FRAMES
 FXS_OFF = FXP_OFF + FX_SLOTS * FXP_W
 CHAIN_OFF = FXS_OFF + FX_SLOTS * FXS_W
 CHAIN_COPY_OFF = CHAIN_OFF + CHAIN_ROWS * CHAIN_W  # [CHAIN_SLOTS]: the kernel's copy of a chain
@@ -411,7 +496,9 @@ MASTER_R = MASTER_L + MAX_FRAMES
 LIM_OFF = MASTER_R + MAX_FRAMES
 LIM_MEM_OFF = LIM_OFF + LIM_W
 FN_OFF = LIM_MEM_OFF + 5 * LIM_LEN
-FX_MEM_OFF = FN_OFF + FN_SLOTS
+BANK_OFF = FN_OFF + FN_SLOTS
+BANK_COPY_OFF = BANK_OFF + BANK_LEN
+FX_MEM_OFF = BANK_COPY_OFF + BANK_COPY_LEN
 VOICE_MEM_OFF = FX_MEM_OFF + FX_MEM_LEN  # voice k's line is row k (VOICE_MEM_LEN slots)
 BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
 
@@ -429,8 +516,8 @@ KIND_TOM = 8
 KIND_RIMSHOT = 9
 KIND_COWBELL = 10
 KIND_CYMBAL = 11
-KIND_BANK = 12  # reserved: the agents' bank of partials (kiln.agents.Voices, bank=)
-KIND_CROWD = 13  # reserved: the agents' crowd (kiln.agents.Voices, crowd=)
+KIND_BANK = 12  # the agents' bank of partials (kiln.agents.Voices, bank=)
+KIND_CROWD = 13  # the agents' crowd (kiln.agents.Voices, crowd=)
 KIND_USER = 16
 
 # The analog kind's controls (Synth), at P_CTRL + A_*; the table is in _kernel.
@@ -726,3 +813,74 @@ def _free_effect(slot: int, offset: int, memory: int) -> None:
             else:
                 merged.append((start, length))
         _free_memory[:] = merged
+
+
+# The bank's rows as Python last wrote them (publish_bank copies them into the free half),
+# and the runs of rows no Voices holds: (first row, rows), sorted and merged.
+bank_rows = np.zeros((BANK_MAX, BANK_W))
+_free_bank = [(0, BANK_MAX)]
+_dropped_bank: list = []  # runs given back, not yet merged (free_bank only appends)
+
+
+def alloc_bank(rows: int) -> int:
+    """Takes a run of ``rows`` free rows of the bank table (first fit); returns its first row.
+
+    Raises:
+        RuntimeError: No free run is that long.
+    """
+    _merge_bank()
+    for i, (first, length) in enumerate(_free_bank):
+        if length >= rows:
+            if length == rows:
+                del _free_bank[i]
+            else:
+                _free_bank[i] = (first + rows, length - rows)
+            return first
+    free = sum(length for _, length in _free_bank)
+    raise RuntimeError(
+        f"the bank has {free} free rows of {BANK_MAX}, none {rows} in a row: drop a Voices"
+        " (or give it a smaller bank)"
+    )
+
+
+def free_bank(first: int, rows: int) -> None:
+    """Gives a run of rows back, silent from the next publication. Safe in a finalizer.
+
+    It only clears the rows and appends to a list: the garbage collector may call it in
+    the middle of an allocation. The rows are merged back at the next ``alloc_bank``.
+    """
+    bank_rows[first : first + rows] = 0.0
+    _dropped_bank.append((first, rows))
+
+
+def _merge_bank() -> None:
+    while _dropped_bank:
+        _free_bank.append(_dropped_bank.pop())
+    _free_bank.sort()
+    merged = []
+    for first, length in _free_bank:
+        if merged and merged[-1][0] + merged[-1][1] == first:
+            merged[-1] = (merged[-1][0], merged[-1][1] + length)
+        else:
+            merged.append((first, length))
+    _free_bank[:] = merged
+
+
+def publish_bank() -> None:
+    """Publishes ``bank_rows`` through the seqlock: the free half, then the version.
+
+    Only the rows up to the last one a Voices holds are copied. Main thread only.
+    """
+    from kiln.sound._atomics import publish
+
+    _merge_bank()
+    last = _free_bank[-1] if _free_bank else (BANK_MAX, 0)
+    count = last[0] if last[0] + last[1] == BANK_MAX else BANK_MAX
+    version = block[BANK_OFF]
+    # A fence first (republishing the same version), so the writes below cannot become
+    # visible before the last publication.
+    publish(block, BANK_OFF, version)
+    half = BANK_OFF + 1 + ((int(version) + 1) & 1) * BANK_HALF
+    block[half + 1 : half + 1 + count * BANK_W] = bank_rows[:count].ravel()
+    block[half] = count
+    publish(block, BANK_OFF, version + 1.0)

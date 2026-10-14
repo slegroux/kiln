@@ -48,6 +48,8 @@ from kiln.sound._shared import (
     EV_NOTE_OFF,
     EV_NOTE_ON,
     KIND_ANALOG,
+    KIND_BANK,
+    KIND_CROWD,
     KIND_SFX,
     MAX_INSTR,
     P_ACTIVE,
@@ -829,6 +831,27 @@ class Sfx(Instrument):
             if control.number(value) != self._values[control.index]:
                 self.control_change(name, value)
         self.hit()
+
+
+class _Bank(Instrument):
+    """The agents' bank of partials: one voice plays a run of the bank table's rows.
+
+    ``kiln.agents.Voices`` makes two, a pair panned hard left and right, and holds one note
+    on the first; its controls (``_shared``, ``BANK_*``) say which rows it plays and which
+    instrument takes the right channel. Not public.
+    """
+
+    _KIND = KIND_BANK
+
+
+class _Crowd(Instrument):
+    """The agents' crowd: one voice sounds the statistics in its controls (``CROWD_*``).
+
+    ``kiln.agents.Voices`` makes it, holds one note on it and writes the statistics each
+    frame. Not public.
+    """
+
+    _KIND = KIND_CROWD
 
 
 def _check_polyphony(value) -> int:
