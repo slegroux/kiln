@@ -173,6 +173,7 @@ import kiln
 def draw():
     kiln.background(20)
     kiln.fill(255)
+    kiln.stroke(None)                  # the style lasts from frame to frame
     kiln.circle(100, 150, 60)          # filled
 
     kiln.fill(None)
