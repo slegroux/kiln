@@ -746,3 +746,63 @@ def test_only_the_frame_hook_measures_the_frames_length(heard):
     r.anchor()  # on the real clock now, microseconds apart
     r.anchor()
     assert rhythm._latch["frame_dt"] == pytest.approx(1 / 60)
+
+
+# --- a device stopped and started live (the live smoke of item 4)
+
+
+@pytest.fixture
+def live(monkeypatch):
+    """A running sketch on a real clock with a fake device, driven frame by frame.
+
+    ``state["real"]`` is the real clock (``kiln.clock.time``); ``state["live"]`` whether
+    the device runs. While it runs, the heard clock follows the real one less 0.5 s and
+    ``state["late"]`` (the device latency the heard clock learns a frame after a start).
+    """
+    from kiln.agents import rhythm
+    from kiln.sound import effects
+
+    state = {"real": 0.0, "live": True, "late": 0.0}
+    monkeypatch.setattr(type(kiln.clock), "time", property(lambda self: state["real"]))
+    monkeypatch.setattr(_state, "app", object())  # a running sketch
+    monkeypatch.setattr(_state, "start_time", 0.0)
+    monkeypatch.setattr(effects, "_in_use", lambda: state["live"])
+    heard = lambda: state["real"] - 0.5 - state["late"]  # noqa: E731
+    monkeypatch.setattr(effects, "_heard_horizon", lambda: (heard(), heard() + LAG))
+    monkeypatch.setattr(rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None))
+    monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(_state, "step_hooks", [])
+    monkeypatch.setattr(_state, "fixed_clocks", {})
+    return state
+
+
+def test_a_device_stopped_and_started_live_keeps_the_drawn_phase_continuous(live):
+    """``stop()`` blocks 120 ms in App.update; the restarted heard clock steps back 6 ms.
+
+    A frame's drawing is shown when it is drawn, so between two drawings the phase must
+    move on by rate times the real time between them, at the switches too.
+    """
+    fps, rate = 60, 1.1
+    pop = agents.Population(1, s=rate)
+    r = agents.Rhythm(pop, rate="s")
+    drawn = []
+    for frame in range(3 * fps):
+        _state.frame_num = frame
+        _state.frame_start = live["real"]  # the frame loop starts the frame
+        if frame == fps:  # App.update: the device stops, draining its buffers
+            live["live"] = False
+            live["real"] += 0.120
+        if frame == 2 * fps:  # App.update: the device starts again
+            live["live"] = True
+            live["real"] += 0.002
+        if frame == 2 * fps + 1:  # the first DAC time arrives: 6 ms of latency
+            live["late"] = 0.006
+        _state.run_frame_hooks()
+        drawn.append((live["real"], float(r.phase()[0]), r._clock))  # App.draw
+        live["real"] += 1.0 / fps  # the frame ends
+    t = np.array([d[0] for d in drawn])
+    p = np.array([d[1] for d in drawn])
+    assert [d[2] for d in drawn[fps - 1 : fps + 1]] == ["sound", "kiln"]
+    assert [d[2] for d in drawn[2 * fps - 1 : 2 * fps + 1]] == ["kiln", "sound"]
+    step = circular(p[1:], p[:-1])
+    np.testing.assert_allclose(step, rate * np.diff(t), atol=1e-3)

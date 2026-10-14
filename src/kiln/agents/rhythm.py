@@ -22,9 +22,10 @@ frame's time; a reading in a running sketch that finds a change still waiting an
 first, at that same time. In a loop of your own (a test, a script), call ``anchor()``
 after changing a rate: there a reading with a change waiting raises.
 
-The clock is Kiln's (in a running sketch the start of the frame, so every reading in a
-frame agrees; inside a fixed step the step's time, ``kiln.clock.step_time``; elsewhere
-``kiln.clock.time``), except while sound is in use: the audio device is playing, or an
+The clock is Kiln's (in a running sketch the frame's time: its start, until the frame
+loop reads the clocks after ``App.update``, then that reading, so ``App.draw`` reads at
+about the time it draws; inside a fixed step the step's time, ``kiln.clock.step_time``;
+elsewhere ``kiln.clock.time``), except while sound is in use: the audio device is playing, or an
 offline render is in progress (``kiln.sound.offline.rendering``). Then it is the heard
 clock, ``kiln.master.time``, so a drawing follows what is heard, and an
 ``agents.Voices`` plays the same rule on the audio thread, per sample. Sound in use is
@@ -37,7 +38,10 @@ On the heard clock:
   clock (a fixed step's, the frame's) onto the heard clock through it, so a change
   written in a step lands at the same heard time at any frame rate.
 - The source changes only there, at a frame, by a pure shift of the time base: every
-  phase carries over, with no jump and no frozen frame.
+  phase carries over, with no jump and no frozen frame, also when the device's ``stop()``
+  blocks ``App.update`` while it drains its buffers. A step back of the heard clock
+  against Kiln's (a restarted device learning its latency) is absorbed the same way, and
+  the audio is given every anchor again.
 - A change takes effect at the render horizon, the heard time the audio can still play
   it at exactly, which the drawing reaches a little later (the lag: the device's
   latency, the limiter's lookahead and a buffer or two). Until then a reading sees the
@@ -70,9 +74,9 @@ _GOLDEN = np.uint64(0x9E3779B97F4A7C15)
 _MIX1 = np.uint64(0xBF58476D1CE4E5B9)
 _MIX2 = np.uint64(0x94D049BB133111EB)
 
-# Live, the heard clock steps back by sub-millisecond jitter; only a larger step back is
-# a new clock (a new stream) to move the anchors with.
-_SOUND_JITTER = 0.01
+# Live, the heard clock steps back by sub-millisecond jitter against Kiln's; a larger step
+# back (a restarted device learning its latency, a new stream) is absorbed (``_slip``).
+_SOUND_JITTER = 0.002
 _RING_MAX = 64  # past segments kept per agent, at most
 
 
@@ -117,7 +121,14 @@ _rhythms = weakref.WeakSet()
 # is in use, and while it is, the heard time and the lag to the render horizon. ``pair``
 # is the latest (heard, kiln) reading taken while sound was in use: the map between the
 # two clocks. ``frame_dt`` is the latest frame's length on Kiln's clock.
-_latch: dict = {"kiln": None, "sound": False, "pair": None, "lag": 0.0, "frame_dt": 0.0}
+_latch: dict = {
+    "kiln": None,
+    "frame": None,  # the frame number the frame hook read the clocks in
+    "sound": False,
+    "pair": None,
+    "lag": 0.0,
+    "frame_dt": 0.0,
+}
 
 
 def _sound_effects():
@@ -139,19 +150,29 @@ def _latch_clocks(*, frame: bool = False) -> None:
     too. Only the frame hook measures the frame's length: two readings a few
     microseconds apart, in a loop of the caller's own, would shrink it to nothing.
     """
-    kiln_time = _frame_time()
+    kiln_time = utils.clock.time  # now: both clocks are read at one instant
     effects = _sound_effects()
     last = _latch["kiln"]
     if frame and last is not None and kiln_time > last:
         _latch["frame_dt"] = kiln_time - last
+    was_sound, pair = _latch["sound"], _latch["pair"]
     _latch["kiln"] = kiln_time
+    _latch["frame"] = _state.frame_num if frame and _state.app is not None else None
     _latch["sound"] = effects is not None
+    slip = 0.0
     if effects is not None:
         heard, horizon = effects._heard_horizon()
+        if was_sound and pair is not None:
+            # the heard clock against Kiln's since the last reading: it may run a little
+            # fast or slow, but a step back (a restarted device learning its latency, a
+            # stream reopened) would move the drawing back; the rhythms absorb it
+            slip = (heard - pair[0]) - (kiln_time - pair[1])
         _latch["pair"] = (heard, kiln_time)
         _latch["lag"] = max(horizon - heard, 0.0)
     for rhythm in tuple(_rhythms):
         rhythm._follow()
+        if slip < -_SOUND_JITTER and rhythm._clock == "sound":
+            rhythm._slip(slip)
 
 
 def _anchor_steps() -> None:
@@ -178,7 +199,7 @@ def _end_of_run() -> None:
     _latch["sound"] = False
     for rhythm in tuple(_rhythms):
         rhythm._follow()
-    _latch.update(kiln=None, pair=None, lag=0.0, frame_dt=0.0)
+    _latch.update(kiln=None, frame=None, pair=None, lag=0.0, frame_dt=0.0)
 
 
 def _watch(rhythm: Rhythm) -> None:
@@ -193,8 +214,16 @@ def _watch(rhythm: Rhythm) -> None:
 
 
 def _frame_time() -> float:
-    """Now, outside a step: the frame's start in a running sketch, else ``clock.time``."""
+    """Now, outside a step: the frame's time in a running sketch, else ``clock.time``.
+
+    The frame's time is its start until the frame hook reads the clocks, after
+    ``App.update``, and that reading from then on, so ``App.draw`` reads at about the time
+    it draws: a long ``App.update`` (a device's ``stop()`` draining its buffers) is
+    counted in the frame it happens in, not in the next one.
+    """
     if _state.app is not None:
+        if _latch["frame"] == _state.frame_num and _latch["kiln"] is not None:
+            return _latch["kiln"]
         return _state.frame_start - _state.start_time
     return utils.clock.time
 
@@ -373,6 +402,20 @@ class Rhythm:
             self._seen += delta
         self._clock = clock
         self._sent = None
+        self._resend = True
+
+    def _slip(self, delta: float) -> None:
+        """Absorbs a step of ``delta`` s (back) of the heard clock against Kiln's.
+
+        The time base moves with it, so the drawing reads on without a jump, and every
+        anchor goes to the audio again, on its new samples (the Voices also covers what
+        it had scheduled), so the sound follows the drawing from the next update on.
+        """
+        self._shift(delta)
+        if self._seen is not None:
+            self._seen += delta
+        if self._sent is not None:
+            self._sent += delta
         self._resend = True
 
     def _shift(self, delta: float) -> None:
@@ -582,7 +625,7 @@ class Rhythm:
 
         Args:
             time: The time to read at, in seconds on the rhythm's clock; None, the
-                default, is now: the frame's start in a running sketch (the step's time
+                default, is now: the frame's time in a running sketch (the step's time
                 inside a fixed step), else ``kiln.clock.time``; on the heard clock, the
                 same times mapped onto it.
 
@@ -629,7 +672,7 @@ class Rhythm:
 
         Args:
             time: The time to read at, in seconds on the rhythm's clock; None, the
-                default, is now: the frame's start in a running sketch (the step's time
+                default, is now: the frame's time in a running sketch (the step's time
                 inside a fixed step), else ``kiln.clock.time``; on the heard clock, the
                 same times mapped onto it.
 
