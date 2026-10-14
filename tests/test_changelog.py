@@ -1,16 +1,14 @@
 """The CHANGELOG's old -> new table is generated from docs/naming.yml and kept in step."""
 
-import importlib.util
 from pathlib import Path
+
+from conftest import load_module
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "changelog_table.py"
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location("changelog_table", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_module("changelog_table", SCRIPT)
 
 
 def test_changelog_table_matches_the_naming_spec(capsys):

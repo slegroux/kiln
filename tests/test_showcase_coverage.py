@@ -5,26 +5,20 @@ teach them are ``docs/_showcase.py``. A tutorial with no panel, or a theme none 
 tutorials has one, fails here. No GPU needed.
 """
 
-import importlib.util
 import sys
 from pathlib import Path
+
+from conftest import load_module
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 
 
-def _load(name, path):
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-themes = _load("docs_themes", DOCS / "_themes.py")
-panels = _load("docs_showcase_coverage", DOCS / "_showcase.py")
+themes = load_module("docs_themes", DOCS / "_themes.py")
+panels = load_module("docs_showcase_coverage", DOCS / "_showcase.py")
 if str(ROOT / "examples") not in sys.path:  # the showcase's _common helper sits next to it
     sys.path.insert(0, str(ROOT / "examples"))
-showcase = _load("showcase_coverage", ROOT / "examples" / "showcase.py")
+showcase = load_module("showcase_coverage", ROOT / "examples" / "showcase.py")
 
 TAUGHT = {page for panel in panels.PANELS.values() for _, page in panel.tutorials}
 
