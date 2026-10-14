@@ -16,17 +16,20 @@ through ``spawn`` and ``kill``.
 Reading is pure: ``phase()`` and ``value()`` change nothing. Changes go through
 ``update()``, which starts a new segment for every agent whose rate changed, all at one
 time, from the phase the old segment had reached. So the phase never jumps, and when a
-change takes effect does not depend on when or how often the rhythm is read. A sketch's
-frame loop calls ``update()`` on every rhythm once per frame, after ``App.update`` and
-before ``App.draw``; in a loop of your own (a test, a script), call it after changing a
-rate.
+change takes effect does not depend on when or how often the rhythm is read. Kiln calls
+``update()`` on every rhythm after each fixed step (``kiln.clock.fixed_steps``), at the
+step's time, and once per frame, after ``App.update`` and before ``App.draw``, for what
+was written outside a step. In a loop of your own (a test, a script), call it after
+changing a rate.
 
 The clock is ``kiln.master.time`` (the sound as heard) while sound is in use, so a
 drawing follows what is heard, and ``kiln.clock.time`` otherwise, which a pinned clock
-makes deterministic. Sound is in use while the audio device is running, or while sound
-is rendered offline (the sample clock has moved since the rhythm began watching it).
-When ``update()`` finds that the clock has changed, it moves the anchors onto the new
-one, so every phase carries over.
+makes deterministic. Inside a fixed step, "now" is the step's time
+(``kiln.clock.step_time``), so a step reads and writes the rhythm at the same time at
+any frame rate. Sound is in use while the audio device is running, or while sound is
+rendered offline (the sample clock has moved since the rhythm began watching it). When
+``update()`` finds that the clock has changed, it moves the anchors onto the new one,
+so every phase carries over.
 """
 
 from __future__ import annotations
@@ -87,18 +90,26 @@ def _check_rates(rate: np.ndarray) -> None:
 _rhythms = weakref.WeakSet()
 
 
-def _update_all() -> None:
-    """Frame hook: every rhythm's ``update()``, once per frame, before ``App.draw``.
+def _update_each() -> None:
+    """Step hook: every rhythm's ``update()``, at the step's time.
 
     A rhythm whose rate is invalid is left as it is, so that its next reading raises, in
-    the sketch's own code. The hook keeps itself last, after the sound's frame clock, so
-    it reads the same heard time as the drawing does.
+    the sketch's own code.
     """
     for rhythm in tuple(_rhythms):
         try:
             rhythm.update()
         except ValueError:
             pass
+
+
+def _update_all() -> None:
+    """Frame hook: every rhythm's ``update()``, once per frame, before ``App.draw``.
+
+    It keeps itself last, after the sound's frame clock, so it reads the same heard time
+    as the drawing does.
+    """
+    _update_each()
     hooks = _state.frame_hooks
     if hooks and hooks[-1] is not _update_all and _update_all in hooks:
         hooks.remove(_update_all)
@@ -106,10 +117,12 @@ def _update_all() -> None:
 
 
 def _watch(rhythm: Rhythm) -> None:
-    """Has the frame loop update ``rhythm`` once per frame."""
+    """Has Kiln update ``rhythm`` after every fixed step and once per frame."""
     _rhythms.add(rhythm)
     if _update_all not in _state.frame_hooks:
         _state.frame_hooks.append(_update_all)
+    if _update_each not in _state.step_hooks:
+        _state.step_hooks.append(_update_each)
 
 
 class Rhythm:
@@ -120,9 +133,11 @@ class Rhythm:
     depth scales the wave the same way. ``value()`` is ``depth * wave(phase)``, in
     ``[-depth, depth]``; ``phase()`` is the phase itself.
 
-    A rate change takes effect at the next ``update()``. A sketch's frame loop calls it
-    once per frame, so a rate written in ``App.update`` (or in one of its fixed steps)
-    takes effect at that frame's time; ``update(time=t)`` places a change exactly.
+    A rate change takes effect at the next ``update()``, which Kiln calls after every
+    fixed step and once per frame: a rate written in a step of
+    ``kiln.clock.fixed_steps`` takes effect at that step's time, the same at any frame
+    rate, and one written elsewhere in ``App.update`` at the frame's time.
+    ``update(time=t)`` places a change exactly.
     Reading a rhythm whose rate changed, or whose population gained agents, since its
     last update raises ``RuntimeError``, so a change is never lost, nor timed by when it
     happens to be read.
@@ -249,12 +264,13 @@ class Rhythm:
         return effects.master.time if samples != self._rendered else None
 
     def _now(self) -> float:
-        """The time now on the clock the anchors are on."""
+        """The time now on the clock the anchors are on: inside a fixed step, the step's."""
+        step = _state.step_time
         if self._clock == "sound":
             from kiln.sound.effects import master
 
-            return master.time
-        return utils.clock.time
+            return master.time if step is None else master.time + step - utils.clock.time
+        return utils.clock.time if step is None else step
 
     def _pending(
         self, rate: np.ndarray, anchor_rate: np.ndarray, anchored: np.ndarray
@@ -268,18 +284,17 @@ class Rhythm:
         """Starts a segment at ``time`` for every agent whose rate changed or that is new.
 
         A changed agent's new segment starts from the phase its old one had reached at
-        ``time``, so the phase never jumps; a new agent starts at its starting phase. A
-        sketch's frame loop calls it once per frame, after ``App.update`` and before
-        ``App.draw``, so a rate written in ``App.update`` takes effect at that frame's
-        time. Call it yourself to place a change exactly (``time=``), or after changing a
-        rate where no frame loop runs.
+        ``time``, so the phase never jumps; a new agent starts at its starting phase. Kiln
+        calls it after every fixed step, at the step's time, and once per frame, after
+        ``App.update`` and before ``App.draw``. Call it yourself to place a change
+        exactly (``time=``), or after changing a rate where no frame loop runs.
 
         It also follows the sound: when sound starts or stops being in use, it moves the
         anchors onto the new clock, keeping every phase.
 
         Args:
             time: When the changes take effect, in seconds on the rhythm's clock; None,
-                the default, is now.
+                the default, is now (inside a fixed step, the step's time).
 
         Returns:
             The ``(k,)`` int64 indices of the agents whose anchor changed, in order:
@@ -321,7 +336,7 @@ class Rhythm:
         Args:
             time: The time to read at, in seconds on the rhythm's clock; None, the
                 default, is now: ``kiln.master.time`` while sound is in use, else
-                ``kiln.clock.time``.
+                ``kiln.clock.time`` (inside a fixed step, the step's time).
 
         Returns:
             An ``(n,)`` float64 array.
@@ -339,7 +354,7 @@ class Rhythm:
             raise RuntimeError(
                 f"rhythm {self.name!r}: {len(moved)} rate(s) changed and {len(fresh)} agent(s)"
                 " were born since its last update(); call rhythm.update() after changing"
-                " them (a sketch's frame loop calls it once per frame, before draw)"
+                " them (Kiln calls it after every fixed step, and once per frame before draw)"
             )
         _watch(self)
         dt = (self._now() if time is None else float(time)) - anchor_time
@@ -351,7 +366,7 @@ class Rhythm:
         Args:
             time: The time to read at, in seconds on the rhythm's clock; None, the
                 default, is now: ``kiln.master.time`` while sound is in use, else
-                ``kiln.clock.time``.
+                ``kiln.clock.time`` (inside a fixed step, the step's time).
 
         Returns:
             An ``(n,)`` float64 array.

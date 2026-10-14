@@ -13,8 +13,9 @@ from kiln.testing import pinned_clock, render_frames
 
 @pytest.fixture
 def hooks(monkeypatch):
-    """A frame loop of the test's own: no frame hooks but the ones the test adds."""
+    """A frame loop of the test's own: no frame or step hooks but the ones the test adds."""
     monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(_state, "step_hooks", [])
     monkeypatch.setattr(_state, "fixed_clocks", {})
 
 
@@ -207,45 +208,47 @@ def test_a_rate_change_lands_at_its_time_at_any_frame_rate(fps):
     assert abs(r.phase(time=end)[0] - ideal) < 1e-9
 
 
-def run_fixed_steps(fps, *, place):
+def run_fixed_steps(fps, *, outside=False):
     """A sketch's frames on a pinned clock: 60 fixed steps a second, then the frame hooks.
 
-    The rate changes inside the step that ends at 61/60 s, the first past 1.013 s; with
-    ``place``, that step calls ``update(time=)`` with its own time.
+    The rates change inside the 61st step, whose time is 1 s, with no call to the
+    rhythm; with ``outside``, in ``App.update`` after the steps of the frame at 1 s.
     """
     pop = agents.Population(4, speed=0.3)
     r = agents.Rhythm(pop, rate="speed")
-    steps, seen = 0, []
+    steps, seen, inside = 0, [], []
     with pinned_clock(fps):
         for frame in range(3 * fps + 1):
             at(frame)
-            for _ in kiln.clock.fixed_steps(60, max_steps=16):
+            for _ in kiln.clock.fixed_steps(60):
                 steps += 1
-                if steps == 61:
+                if steps == 61 and not outside:
+                    assert kiln.clock.step_time == 1.0
                     pop.speed[1:] = [0.9, 0.0, 1.7]
-                    if place:
-                        r.update(time=steps / 60)
+                elif steps % 7 == 0:  # a step reads the rhythm at its own time
+                    inside.append(r.phase().tobytes() == r.phase(kiln.clock.step_time).tobytes())
+            if outside and frame == fps:
+                pop.speed[1:] = [0.9, 0.0, 1.7]
+            assert kiln.clock.step_time is None
             _state.run_frame_hooks()  # what the frame loop does after App.update
             seen.append(r.value())  # and what draw does
-        assert kiln.clock.time == 3.0
+        assert kiln.clock.time == 3.0 and all(inside) and inside
         return r.phase(time=3.0), np.array(seen)
 
 
-@pytest.mark.parametrize("fps", [10, 30, 60, 144])
-def test_a_rate_written_in_a_fixed_step_and_placed_there_is_the_same_at_any_frame_rate(hooks, fps):
-    phase, _ = run_fixed_steps(fps, place=True)
-    ts = 61 / 60
-    ideal = (0.3 * ts + np.array([0.3, 0.9, 0.0, 1.7]) * (3.0 - ts)) % 1.0
-    np.testing.assert_allclose(circular(phase, ideal), 0.0, atol=1e-9)
-
-
-def test_the_frame_loop_times_a_change_at_its_frame_with_no_call(hooks):
-    first, seen_first = run_fixed_steps(30, place=False)
-    second, seen_second = run_fixed_steps(30, place=False)
-    assert seen_first.tobytes() == seen_second.tobytes()
-    tf = 31 / 30  # the 61st step runs in frame 31, at 31/30 s
-    ideal = (0.3 * tf + np.array([0.3, 0.9, 0.0, 1.7]) * (3.0 - tf)) % 1.0
-    np.testing.assert_allclose(circular(first, ideal), 0.0, atol=1e-9)
+@pytest.mark.parametrize("outside", [False, True])
+def test_a_rate_written_in_a_fixed_step_or_a_frame_lands_at_its_time_at_any_frame_rate(
+    hooks, outside
+):
+    ideal = (0.3 * 1.0 + np.array([0.3, 0.9, 0.0, 1.7]) * 2.0) % 1.0
+    phases = {}
+    for fps in (30, 60, 144):
+        phases[fps], seen = run_fixed_steps(fps, outside=outside)
+        np.testing.assert_allclose(circular(phases[fps], ideal), 0.0, atol=1e-9)
+        assert seen[fps:].std() > 0.05  # and they do move
+    np.testing.assert_allclose(circular(phases[30], phases[144]), 0.0, atol=1e-9)
+    first, _ = run_fixed_steps(144, outside=outside)
+    assert first.tobytes() == phases[144].tobytes()
 
 
 def test_a_change_with_no_reading_in_between_is_kept():

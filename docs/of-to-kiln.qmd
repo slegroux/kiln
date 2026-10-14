@@ -745,7 +745,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Rhythm.wave` | The shape of the cycle, a `Wave`. |
 | none | `kiln.agents.Rhythm.name` | The prefix of the rhythm's population fields: `<name>_time`, `_phase` and `_rate` (each agent's anchor), `_rate_before` (the rate before it) and `_anchored`. |
 | none | `kiln.agents.Rhythm.phase` | `rhythm.phase(time=None)` is every agent's phase in cycles, from 0 to below 1. A pure reading: it raises if a rate changed since the last `update`. |
-| none | `kiln.agents.Rhythm.update` | `rhythm.update(time=None)` starts a segment at `time` for every agent whose rate changed or that was just born, from the phase reached, so the phase never jumps; returns their indices. The frame loop calls it once per frame, before `draw`; call it yourself to place a change exactly. |
+| none | `kiln.agents.Rhythm.update` | `rhythm.update(time=None)` starts a segment at `time` for every agent whose rate changed or that was just born, from the phase reached, so the phase never jumps; returns their indices. Kiln calls it after every fixed step, at the step's time, and once per frame, before `draw`; call it yourself to place a change exactly. |
 | none | `kiln.agents.Rhythm.value` | `rhythm.value(time=None)` is `depth * wave(phase)` for every agent, from `-depth` to `depth`: draw by it. |
 | none | `kiln.agents.Wave` | The shape of a rhythm's cycle. |
 | none | `kiln.agents.Wave.SINE` | A sine. |
