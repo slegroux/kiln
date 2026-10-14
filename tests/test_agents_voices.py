@@ -400,3 +400,27 @@ def test_an_anchor_already_sent_is_never_replaced_by_an_earlier_change(hooks):
 
     error_ms, jump = fine_run(60, 80, before=earlier, after=ahead)
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def test_a_rhythm_plays_through_one_voices_at_a_time():
+    """Probe C: a second Voices on the same rhythm would never hear its changes."""
+    pop = agents.Population(1, rate=1.0)
+    breath = agents.Rhythm(pop, rate="rate")
+    lead = agents.Voices(pop, voice=sine, foreground=1)
+    lead.bind(amp=breath)
+    pad = agents.Voices(pop, voice=sine, foreground=1)
+    with pytest.raises(ValueError, match="already played by another Voices"):
+        pad.bind(amp=breath)
+    with pytest.raises(ValueError, match="already played by another Voices"):
+        pad.bind(cutoff=(breath, 400.0, 1600.0))
+    lead.bind(amp=breath)  # the same Voices again is fine
+    lead.bind()  # it lets go
+    pad.bind(amp=breath)
+    del lead
+    gc.collect()
+    other = agents.Voices(pop, voice=sine, foreground=1)
+    del pad
+    gc.collect()
+    other.bind(amp=breath)  # once the one that played it is gone
+    del other
+    gc.collect()

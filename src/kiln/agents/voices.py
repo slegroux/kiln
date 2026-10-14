@@ -142,7 +142,9 @@ class Voices:
 
         Raises:
             ValueError: If ``amp`` and ``cutoff`` name two rhythms (a voice plays one
-                rule), a rhythm is of another population, ``low`` and ``high`` are not
+                rule), a rhythm is of another population or already played by another
+                live ``Voices`` (a rhythm plays through one at a time; ``bind()`` with
+                no rhythm frees it), ``low`` and ``high`` are not
                 20 Hz or more with ``low <= high``, or ``pitch`` or ``pan`` names no
                 numeric field.
         """
@@ -151,6 +153,11 @@ class Voices:
             raise ValueError("amp and cutoff must be the same Rhythm: a voice plays one rule")
         if any(r.pop is not self.pop for r in rhythms):
             raise ValueError("the rhythm belongs to another population")
+        if any(v is not self for r in rhythms for v in r._voices):
+            raise ValueError(
+                f"rhythm {rhythms[0].name!r} is already played by another Voices: a rhythm"
+                " plays through one Voices at a time (bind that one to nothing to free it)"
+            )
         if cutoff is not None:
             rhythm, low, high = cutoff
             low, high = float(low), float(high)
