@@ -737,19 +737,20 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Tree.nodes` | The nodes in pre-order as `(depth, name)` pairs. |
 | none | `kiln.agents.Tree.counts` | `(len(nodes), 3)` how many agents each node returned FAILURE, SUCCESS and RUNNING for at the last tick. |
 | none | `kiln.agents.Tree.draw` | `tree.draw(x, y)` draws the tree on screen with its live counts: a panel in the look of `Gui`. |
-| none | `kiln.agents.Rhythm` | A periodic quantity per agent (breathing, a wingbeat, a pulse) as a rule of time: a phase advancing at each agent's own rate, read through a `Wave`. `Rhythm(pop, rate, depth=1.0, wave=Wave.SINE, *, name="rhythm", rng=None)`; `rate` and `depth` are a number or the name of a field of `pop`. Reads `kiln.master.time` when the sound engine is loaded and `kiln.clock.time` otherwise. |
+| none | `kiln.agents.Rhythm` | A periodic quantity per agent (breathing, a wingbeat, a pulse) as a rule of time: a phase advancing at each agent's own rate, read through a `Wave`. `Rhythm(pop, rate, depth=1.0, wave=Wave.SINE, *, name="rhythm", rng=None)`; `rate` and `depth` are a number or the name of a field of `pop`. Runs on `kiln.master.time` while sound is in use (the device running, or a render offline) and on `kiln.clock.time` otherwise, with no jump when that changes. |
 | none | `kiln.agents.Rhythm.pop` | The population whose agents carry the rhythm. |
 | none | `kiln.agents.Rhythm.rate` | Cycles per second, as given: a number or a field name. |
 | none | `kiln.agents.Rhythm.depth` | The wave's amplitude, as given: a number or a field name. |
 | none | `kiln.agents.Rhythm.wave` | The shape of the cycle, a `Wave`. |
-| none | `kiln.agents.Rhythm.name` | The prefix of the rhythm's population fields (`<name>_time`, `_phase`, `_rate`, `_set`: each agent's anchor). |
-| none | `kiln.agents.Rhythm.phase` | `rhythm.phase(time=None)` is every agent's phase in cycles, from 0 to below 1. A rate change starts a new segment from the phase reached, so it never jumps. |
+| none | `kiln.agents.Rhythm.name` | The prefix of the rhythm's population fields: `<name>_time`, `_phase` and `_rate` (each agent's anchor), `_rate_before` (the rate before it) and `_anchored`. |
+| none | `kiln.agents.Rhythm.phase` | `rhythm.phase(time=None)` is every agent's phase in cycles, from 0 to below 1. A pure reading: it raises if a rate changed since the last `update`. |
+| none | `kiln.agents.Rhythm.update` | `rhythm.update(time=None)` starts a segment at `time` for every agent whose rate changed or that was just born, from the phase reached, so the phase never jumps; returns their indices. The frame loop calls it once per frame, before `draw`; call it yourself to place a change exactly. |
 | none | `kiln.agents.Rhythm.value` | `rhythm.value(time=None)` is `depth * wave(phase)` for every agent, from `-depth` to `depth`: draw by it. |
 | none | `kiln.agents.Wave` | The shape of a rhythm's cycle. |
 | none | `kiln.agents.Wave.SINE` | A sine. |
 | none | `kiln.agents.Wave.TRIANGLE` | A triangle, rising and falling at the same speed. |
 | none | `kiln.agents.Wave.SAW` | A sawtooth, rising from -1 to 1 and then jumping back. |
-| none | `kiln.agents.Wave.SQUARE` | 1 for the first half of the cycle and -1 for the second. |
+| none | `kiln.agents.Wave.SQUARE` | 1 for the first half of the cycle and -1 for the second: unlike the other waves, it starts high, not at 0. |
 | none | `kiln.agents.Messages` | Discrete events between the agents of a population, in topics, with payload columns (text allowed): where a `Field` holds what is there all the time, a message happens once, with a sender. `Messages(pop, topics, payload=None)`, `payload={"pitch": float}`. |
 | none | `kiln.agents.Messages.pop` | The population whose agents send and receive. |
 | none | `kiln.agents.Messages.topics` | The topics, a tuple. |
