@@ -9,12 +9,12 @@ from kiln.sound import _shared
 from kiln.sound._shared import (
     BLOCK_LEN,
     CHAIN_OFF,
-    CTRL_LOG_OFF,
     EVENT_OFF,
     FN_OFF,
     FX_MEM_OFF,
     FXS_OFF,
     H_BUFFER,
+    H_CTRL_LOGN,
     H_EV_READ,
     H_EV_WRITE,
     H_FRAMES,
@@ -100,7 +100,8 @@ def _reset() -> None:
     every pending note is dropped; effects and the limiter forget their tails; the
     sample clock, the note counter and the analysis ring restart at 0. Instruments,
     effects and their settings stay, so they can play on. Call it before a cell's
-    first engine call: a ``Sequencer`` started before it keeps a grid on the old clock.
+    first engine call. A ``Sequencer`` is stopped (its notes released first); one
+    started again afterwards runs on the new clock.
 
     Raises:
         RuntimeError: A device stream is running; the audio thread owns the block.
@@ -109,7 +110,9 @@ def _reset() -> None:
         raise RuntimeError(
             "the audio device is running; close it (SoundStream.close) before resetting"
         )
-    gc.collect()  # frees the instruments and effects that reference cycles keep alive
+    # Deliberate: collecting first frees the instruments and effects that reference cycles
+    # keep alive, so their voices and slots are released before the block is zeroed.
+    gc.collect()
     _shared.reclaim_effects()
     sequencer = sys.modules.get("kiln.sound.sequencer")
     if sequencer is not None:
@@ -127,7 +130,8 @@ def _reset() -> None:
     block[LIM_OFF + LIM_REDUCTION] = 1.0
     block[LIM_MEM_OFF:FN_OFF] = 0.0
     block[H_FRAMES] = block[H_NOTES_ON] = block[H_RING_POS] = 0.0
-    block[RING_OFF:CTRL_LOG_OFF] = 0.0
+    block[RING_OFF:SCHED_OFF] = 0.0  # the analysis ring, then the control log
+    block[H_CTRL_LOGN] = 0.0  # no stream runs, so nothing reads or writes the log
     analysis = sys.modules.get("kiln.sound.analysis")
     if analysis is not None:
         analysis._state.clear()

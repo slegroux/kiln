@@ -165,14 +165,25 @@ def test_reset_keeps_the_function_table_and_settings():
             ],
             "limiter settings": range(_shared.LIM_OFF, _shared.LIM_OFF + _shared.LIM_C),
             "function table": range(_shared.FN_OFF, _shared.FX_MEM_OFF),
+            "instrument params": range(_shared.PARAM_OFF, _shared.EVENT_OFF),
+            "effect params": range(_shared.FXP_OFF, _shared.FXS_OFF),
+            "effect chains": range(_shared.CHAIN_OFF, _shared.CHAIN_COPY_OFF),
         }
         before = {name: block[list(slots)].copy() for name, slots in kept.items()}
         assert before["function table"].any()
+        assert before["instrument params"].any()
+        assert before["effect chains"].any()
+        free = list(_shared._free_slots), list(_shared._free_effects)
         _reset()
+        assert (list(_shared._free_slots), list(_shared._free_effects)) == free
         for name, slots in kept.items():
             np.testing.assert_array_equal(block[list(slots)], before[name], err_msg=name)
         assert block[_shared.H_FRAMES] == 0.0
         assert not block[_shared.VOICE_OFF : _shared.PARAM_OFF].any()
+        assert block[_shared.H_CTRL_LOGN] == 0.0
+        assert not block[_shared.CTRL_LOG_OFF : _shared.SCHED_OFF].any()
+        synth.note_on(330)  # the instrument plays on after the reset
+        assert np.abs(render(0.2)).max() > 0.01
     finally:
         kiln.master.limiter.ceiling, kiln.master.gain = ceiling, gain
         synth.note_off()
