@@ -718,6 +718,7 @@ def breathing_run(
     """
     import kiln
     from kiln import _state, agents
+    from kiln.agents import rhythm
     from kiln.sound import _shared, offline
     from kiln.testing import pinned_clock
 
@@ -756,6 +757,9 @@ def breathing_run(
     finally:
         kiln.master.limiter.lookahead = 0.002
         kiln.master.display_latency = 0.0
+        # A run's end, as Kiln's reset hooks have it: the clocks it latched go, so the next
+        # run does not start on this one's pair of clocks.
+        rhythm._end_of_run()
     sr = float(_shared.block[_shared.H_SR])
     return np.concatenate(audio).astype(np.float64), start, sr, compensation, np.array(drawn)
 

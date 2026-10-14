@@ -35,6 +35,7 @@ importable without the sound extra.
 
 from __future__ import annotations
 
+import gc
 import math
 import weakref
 from collections.abc import Callable
@@ -216,7 +217,11 @@ class Voices:
         self._pair: tuple = ()
         if bank:
             _fntable.install(_shared.FN_BANK)
-            self._first = _shared.alloc_bank(bank)
+            try:
+                self._first = _shared.alloc_bank(bank)
+            except RuntimeError:  # a dropped Voices held in a reference cycle frees its rows
+                gc.collect()  # only when collected, as an App re-run in a REPL leaves them
+                self._first = _shared.alloc_bank(bank)
             weakref.finalize(self, _shared.free_bank, self._first, bank)
             left, right = _Bank(polyphony=1), _Bank(polyphony=1)  # panned hard left, right
             left.pan, right.pan = -1.0, 1.0
