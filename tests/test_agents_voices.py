@@ -1576,3 +1576,18 @@ def test_2000_agents_heard_in_three_tiers_lose_no_buffer_under_draw():
     assert r["work_ms"]["p95"] <= 1000 / 60 and r["fps"] > 55
     assert heard["held"]["min"] == 8 and heard["partials"]["median"] >= 250
     assert heard["crowd"]["median"] >= 2000 - 8 - 256
+
+
+def test_a_full_bank_is_freed_by_a_voices_lost_in_a_reference_cycle():
+    """A dropped Voices held in a cycle (an App re-run in a REPL) frees its bank rows only
+    when collected: a new Voices collects before it says the bank is full."""
+    pop = agents.Population(4)
+    lost = agents.Voices(pop, foreground=0, bank=_shared.BANK_MAX, crowd=False)
+    lost.cycle = lost
+    del lost
+    again = agents.Voices(pop, foreground=0, bank=256, crowd=False)
+    assert again.bank == 256
+    with pytest.raises(RuntimeError, match="free rows"):
+        agents.Voices(pop, foreground=0, bank=_shared.BANK_MAX, crowd=False)
+    del again
+    gc.collect()
