@@ -1,6 +1,8 @@
 """Probe (not shipped): agents as a class with a compiled step, against kiln.agents.
 
-    uv run python bench/each_probe/run.py forage [--check]
+    uv run python bench/each_probe/run.py forage|flock [--check]
+
+"flock" is in flock.py, whose docstring says what it checks.
 
 "forage": hungry agents seek the food, the others wander, all pay energy. It checks:
 
@@ -205,11 +207,14 @@ def time_forage():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("scenario", choices=("forage",))
+    parser.add_argument("scenario", choices=("forage", "flock"))
     parser.add_argument("--check", action="store_true", help="exit 1 if a result differs")
     args = parser.parse_args()
     load = os.getloadavg()
     print(f"load average {load[0]:.2f} {load[1]:.2f} {load[2]:.2f}")
+    if args.scenario == "flock":
+        main_flock(args.check)
+        return
 
     t = time.perf_counter()
     pos, vel, energy = start(10)
@@ -226,6 +231,23 @@ def main():
     print(f"match ≤{TOLERANCE:.0e}: {'pass' if ok else 'FAIL'}")
     time_forage()
     if args.check and not ok:
+        sys.exit(1)
+
+
+def main_flock(check):
+    import flock
+
+    one_step, cores, debug, drift, capped, refused = flock.check()
+    print(f"agents starting above the speed cap: {capped}")
+    print(f"a shared-array write on all cores is refused: {refused}")
+    print(f"one step, class vs kiln.agents: {one_step:.1e}")
+    print(f"one step, class on one core vs all cores: {cores:.1e}")
+    print(f"3 steps, compiled vs debug: {debug:.1e}")
+    print(f"60 steps, class vs kiln.agents (chaotic, not gated): {drift:.1e}")
+    ok = max(one_step, cores, debug) <= TOLERANCE and capped > 0 and refused
+    print(f"match ≤{TOLERANCE:.0e}: {'pass' if ok else 'FAIL'}")
+    flock.time_flock()
+    if check and not ok:
         sys.exit(1)
 
 
