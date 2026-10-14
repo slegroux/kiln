@@ -425,3 +425,22 @@ def test_a_rhythm_plays_through_one_voices_at_a_time():
     other.bind(amp=breath)  # once the one that played it is gone
     del other
     gc.collect()
+
+
+def test_an_unsent_anchor_never_goes_before_the_segment_it_follows(hooks):
+    """Review 2's G1: a later change replaces an unsent anchor, earlier than a sent one."""
+    state = {}
+
+    def changes(frame, pop, breath):
+        if frame == 30:
+            state["T"] = breath._sent + 0.5
+            pop.rate[:] = 2.0
+            breath.anchor(time=state["T"])  # A, sent at this frame's update
+        if frame == 34:
+            pop.rate[:] = 0.5
+            breath.anchor(time=state["T"])  # B, unsent: A goes into the ring
+            pop.rate[:] = 1.6
+            breath.anchor(time=breath._sent + 0.02)  # C, unsent, asked for before A
+
+    error_ms, jump = fine_run(60, 140, before=changes)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)

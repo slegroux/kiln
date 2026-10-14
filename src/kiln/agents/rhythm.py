@@ -495,12 +495,15 @@ class Rhythm:
 
         An anchor the audio already has is never changed: the new segment starts no
         earlier than it and goes after it, with the sent one kept in the ring (so the
-        drawing reads, and ``_take`` continues from, what the audio plays). Any other
-        segment that starts after ``time`` is dropped and replaced.
+        drawing reads, and ``_take`` continues from, what the audio plays). An unsent
+        anchor is replaced, but never by one earlier than the segment before it.
         """
-        anchor_time = getattr(self.pop, self._field("time"))
+        anchor_time, _, _, ring, _ = self._anchors()
         sent = self._sent_rows(rows)
-        times = np.where(sent, np.maximum(time, anchor_time[rows]), time)
+        # never before the segment it follows: a sent anchor, or the one before an
+        # unsent anchor it replaces (which may itself be sent), so the ring stays in order
+        floor = np.where(sent, anchor_time[rows], ring[rows, 0, 0])
+        times = np.maximum(time, floor)
         phase = self._phases(rows, times)
         later = rows[(times > anchor_time[rows]) | sent]
         if len(later):
