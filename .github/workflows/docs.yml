@@ -59,6 +59,9 @@ jobs:
           for dir in media tutorials/media assets; do
             mkdir -p "_site/$dir" && cp -R "$dir/." "_site/$dir/"
           done
+      # The rendered gallery's tile invariants (no GPU needed); they skip locally until rendered.
+      - name: Gallery tests
+        run: uv run --no-sync pytest -q tests/test_docs_gallery.py
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/_site

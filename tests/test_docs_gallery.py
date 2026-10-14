@@ -6,6 +6,9 @@
 (``scripts/docs_publish.sh --render``). No GPU needed.
 """
 
+import re
+import shutil
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -14,8 +17,8 @@ import pytest
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 SITE = DOCS / "_site"
 PAGE = SITE / "gallery.html"
-# The examples whose scene draws a kiln.Gui panel.
-GUI_SOURCES = {"09_gui.py", "20_gui_synth.py"}
+EXAMPLES = DOCS.parent / "examples"
+EXAMPLE_LINK = re.compile(r"github\.com/slegroux/kiln/blob/main/examples/(\w+\.py)$")
 
 
 class _Node:
@@ -122,9 +125,14 @@ def test_every_card_is_a_tile_with_lazy_media_and_its_poster(tiles):
             assert video.attrs.get("preload") == "none", (
                 f"{name}: the video loads before it is on screen"
             )
-            for attr in ("muted", "loop", "playsinline"):
-                assert attr in video.attrs, f"{name}: the tile video is not {attr}"
-            assert "autoplay" not in video.attrs and "controls" not in video.attrs, name
+            # The page as rendered is also the no-JavaScript fallback: the card's video keeps
+            # its controls, and a video with sound is not muted. gallery.js makes the tile.
+            for attr in ("loop", "playsinline", "controls"):
+                assert attr in video.attrs, f"{name}: the video has no {attr}"
+            assert "autoplay" not in video.attrs, name
+            assert ("muted" in video.attrs) != ("data-sound" in video.attrs), (
+                f"{name}: a video with sound is muted, or a silent one is not"
+            )
             assert "gallery-video" in video.classes, name
             poster = video.attrs.get("poster", "")
             assert poster and (SITE / poster).is_file(), f"{name}: no poster file {poster!r}"
@@ -168,10 +176,50 @@ def test_remix_tiles_have_a_remix_badge_and_a_credit(tiles):
             assert credit.text().strip().startswith("Remix of "), name
 
 
-def test_gui_badge_marks_the_scenes_with_a_panel(tiles):
+def _uses_gui(card):
+    """Whether an example the card links to builds a kiln.Gui panel."""
+    names = set()
+    for a in card.find_all("a"):
+        m = EXAMPLE_LINK.search(a.attrs.get("href", ""))
+        if m and not m.group(1).startswith("_"):
+            names.add(m.group(1))
+    return any("Gui(" in (EXAMPLES / n).read_text(encoding="utf-8") for n in names)
+
+
+def test_gui_cards_and_examples_agree(tiles):
+    """A card is marked .gui in the .qmd; its example must build a Gui, and the reverse."""
     for card in tiles:
-        sources = {a.attrs.get("href", "").rsplit("/", 1)[-1] for a in card.find_all("a")}
-        assert ("GUI" in _badges(card)) == bool(sources & GUI_SOURCES), _title(card)
+        marked = "gui" in card.classes
+        assert marked == _uses_gui(card), f"{_title(card)}: .gui and the example disagree"
+        assert ("GUI" in _badges(card)) == marked, _title(card)
+
+
+@pytest.mark.skipif(shutil.which("ffprobe") is None, reason="ffprobe not installed")
+def test_sound_badge_matches_the_audio_stream(tiles):
+    """The Sound badge says what the file holds, not what its markup says."""
+    for card in tiles:
+        (video,) = card.find_all("video")
+        (source,) = video.find_all("source")
+        out = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-select_streams",
+                "a",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "csv=p=0",
+                str(SITE / source.attrs["src"]),
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        assert bool(out) == ("Sound" in _badges(card)), (
+            f"{_title(card)}: Sound badge and audio stream disagree"
+        )
 
 
 def test_every_tile_falls_under_a_filter(page, tiles):
@@ -214,6 +262,8 @@ def test_theme_sections_keep_their_anchors(page, tiles):
 def test_gallery_js_is_included(page):
     scripts = [s.attrs.get("src", "") for s in page.find_all("script")]
     assert "assets/gallery.js" in scripts
+    (tag,) = [s for s in page.find_all("script") if s.attrs.get("src") == "assets/gallery.js"]
+    assert "kiln-gallery-js" in tag.attrs.get("onerror", ""), "no fallback if the script fails"
     assert (SITE / "assets" / "gallery.js").is_file()
     assert any("kiln-gallery-js" in s.text() for s in page.find_all("script")), (
         "no first-paint class"

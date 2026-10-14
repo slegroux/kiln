@@ -90,7 +90,7 @@ $kg-pressed-fg: if($kg-light, #fff, #1a0d09);
 
 /* --- A tile ----------------------------------------------------------------------------- */
 
-.kiln-gallery-js .gallery-card {
+.kiln-gallery-js .gallery-card[data-tags] {
   position: relative;
   aspect-ratio: 16 / 10;
   margin: 0;
@@ -396,10 +396,10 @@ $kg-pressed-fg: if($kg-light, #fff, #1a0d09);
    Three columns do not fit 390 px: the tutorial links broke mid-word. Below 576 px each row
    stacks as a small card (panel, what it shows, then its tutorials), words kept whole. */
 @media (max-width: 575.98px) {
-  #showcase table, #showcase table tbody, #showcase table tr, #showcase table td { display: block; width: 100%; }
-  #showcase table thead { display: none; }
-  #showcase table tr { padding: .6rem 0; border-bottom: 1px solid rgba(128, 128, 128, .3); }
-  #showcase table td { padding: 0 !important; border: 0 !important; text-align: left !important; overflow-wrap: normal; word-break: normal; hyphens: none; }
-  #showcase table td:first-child { font-weight: 600; }
-  #showcase table td:last-child::before { content: "Learn more: "; opacity: .65; }
+  .gallery-showcase table, .gallery-showcase table tbody, .gallery-showcase table tr, .gallery-showcase table td { display: block; width: 100%; }
+  .gallery-showcase table thead { display: none; }
+  .gallery-showcase table tr { padding: .6rem 0; border-bottom: 1px solid rgba(128, 128, 128, .3); }
+  .gallery-showcase table td { padding: 0 !important; border: 0 !important; text-align: left !important; overflow-wrap: normal; word-break: normal; hyphens: none; }
+  .gallery-showcase table td:first-child { font-weight: 600; }
+  .gallery-showcase table td:last-child::before { content: "Learn more: "; opacity: .65; }
 }

@@ -1,7 +1,9 @@
 ---
 title: "Remixes"
+search: false
 include-in-header:
   - text: |
+      <script>location.replace("gallery.html" + location.hash)</script>
       <meta http-equiv="refresh" content="0; url=gallery.html">
       <link rel="canonical" href="gallery.html">
 ---

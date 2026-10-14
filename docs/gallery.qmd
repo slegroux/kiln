@@ -90,7 +90,7 @@ ash. They share one palette (a dark clay ground, ash white, ember, and tradition
 pyrometric heat ramp for anything with energy, from dull red through cherry and orange to
 white heat, and canvases that fade rather than clear. Each keeps its source's idea and
 interaction, runs at 60 fps with thousands of elements drawn through numpy bulk calls, and
-credits and links to its original. The shared palette and ramp are in
+credits its original, with a link where there is one. The shared palette and ramp are in
 [`examples/_kiln_touch.py`](https://github.com/slegroux/kiln/blob/main/examples/_kiln_touch.py).
 All nine play as videos of their first four seconds, as the piece builds up. In every remix
 `space` pauses, `h` hides the caption and `esc` quits. Each runs with
@@ -101,7 +101,7 @@ is in [`examples/NOTICE`](https://github.com/slegroux/kiln/blob/main/examples/NO
 ports in spirit: where Kiln has a clearer way to do something, they use it. They keep the mouse and keyboard interaction of the
 originals. Each runs with `uv run python examples/0X_name.py`.
 
-## Showcase
+## Showcase {.gallery-showcase}
 ![The whole of `examples/showcase.py` in one window: twenty panels and a sound row, one for each part of the API.](media/showcase.jpg){fig-alt="A dark window of twenty panels in a five by four grid: primitives and rect modes, colour, blend modes, transforms, style scopes, winding rules, curves, bulk draws, noise, math helpers, input events, images, an Fbo, a shader, a mesh, TrueType text, a GUI panel tuning a rose, instanced arrows in orbit, GPGPU particles and a flock grazing moss with its predator; under them a wide sound panel with a step sequencer and a spectrum."}
 
 [`examples/showcase.py`](https://github.com/slegroux/kiln/blob/main/examples/showcase.py)
@@ -415,7 +415,7 @@ drop.track.close()
 [`19_melodic_techno.py`](https://github.com/slegroux/kiln/blob/main/examples/19_melodic_techno.py): a one-minute melodic techno track with visuals on its beat. See [Making a track](tutorials/melodic-techno.qmd).
 :::
 
-::: {.gallery-card}
+::: {.gallery-card .gui}
 ### GUI synth
 
 ```{python}
@@ -852,7 +852,7 @@ fresh plate out of the kiln. Source:
 [`examples/remix_plate.py`](https://github.com/slegroux/kiln/blob/main/examples/remix_plate.py).
 :::
 
-::: {.gallery-card}
+::: {.gallery-card .gui}
 ### GUI
 
 Inspired by [`guiExample`](https://github.com/openframeworks/openFrameworks/tree/master/examples/gui/guiExample):

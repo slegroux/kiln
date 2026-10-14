@@ -1,8 +1,9 @@
 // The gallery's tiles, filters and lightbox, on top of the cards in gallery.qmd.
 //
 // docs/_gallery.lua has already turned each card into a tile at render time: tagged with
-// its filters (data-tags), badged, and its video muted, looping and unloaded
-// (preload="none"). This script plays a tile only while it is on screen, filters the tiles,
+// its filters (data-tags), badged, and its video unloaded (preload="none"). The video keeps
+// its controls and sound there, so the cards work without this script; this script makes
+// each one a muted, looping tile with no controls, plays it only while it is on screen, filters the tiles,
 // and opens a card in a lightbox: its video from the start with sound and controls, and the
 // card's own text, credit and links. Readers who ask for reduced motion get posters only.
 (function () {
@@ -55,7 +56,11 @@
     var picture = video ? null : card.querySelector(".gallery-media img");
 
     if (video) {
+      video.removeAttribute("controls");
+      video.controls = false;
+      video.setAttribute("muted", "");
       video.muted = true;
+      video.loop = true;
       video.setAttribute("aria-hidden", "true");
       video.tabIndex = -1;
       if (watcher) watcher.observe(video);
@@ -124,7 +129,12 @@
   // Deep links: #sound (a theme) or #remixes selects that filter; #shoal (a card) makes sure
   // its card is shown. A link to a theme scrolls to its heading as before.
   function follow() {
-    var id = decodeURIComponent(location.hash.slice(1));
+    var id;
+    try {
+      id = decodeURIComponent(location.hash.slice(1));
+    } catch (e) {
+      id = location.hash.slice(1); // a malformed escape: use it as written
+    }
     if (keys.indexOf(id) >= 0) {
       select(id);
       var target = document.getElementById(id) || document.querySelector(".gallery-filters");
@@ -134,9 +144,6 @@
     var card = id && document.getElementById(id);
     if (card && card.hidden) select("all");
   }
-  window.addEventListener("hashchange", follow);
-  if (location.hash) follow();
-
   // --- Lightbox --------------------------------------------------------------------------
 
   var box = document.createElement("dialog");
@@ -274,8 +281,13 @@
   part("close").addEventListener("click", close);
 
   // A click on the backdrop (the dialog itself, around the frame) closes it.
+  // (Both the press and the click must be on the backdrop, so a text-selection drag that
+  // ends there does not close it.)
+  var pressed = null;
+  box.addEventListener("mousedown", function (event) { pressed = event.target; });
   box.addEventListener("click", function (event) {
-    if (event.target === box) close();
+    if (event.target === box && pressed === box) close();
+    pressed = null;
   });
 
   // Tab and Shift+Tab stay inside the lightbox while it is open.
@@ -295,4 +307,8 @@
       first.focus();
     }
   });
+
+  // Deep links last, once the lightbox exists.
+  window.addEventListener("hashchange", follow);
+  if (location.hash) follow();
 })();

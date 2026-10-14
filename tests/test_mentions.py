@@ -101,7 +101,7 @@ SOURCE_LINK = re.compile(r"https://github\.com/openframeworks/\S*")
 CREDIT = re.compile(r"\bafter openFrameworks' \w+Example\b")
 CREDITED = ("examples/",)
 CREDIT_LINE = re.compile(
-    r"Remix of \[\*\w+\*\]\(https://github\.com/openframeworks/\S+\) by openFrameworks"
+    r"Remix of \[\*\w+Example\*\]\(https://github\.com/openframeworks/[^\s)]+\) by openFrameworks"
 )
 CREDIT_LINE_FILE = "docs/gallery.qmd"
 # The one origin sentence.
@@ -305,6 +305,15 @@ def test_the_changelog_and_the_credit_rules():
     assert _violations({"docs/gallery.qmd": line}) == []
     assert len(_violations({"docs/gallery.qmd": line.replace("Remix", "A remix")})) == 1
     assert len(_violations({"docs/gallery.qmd": line.rstrip() + " and oF's\n"})) == 1
+    # The link text is a *<Name>Example* and the URL has no ")": nothing else passes as a credit.
+    for name in ("ofDrawCircle", "ofxGui", "OF_BLENDMODE_ADD"):
+        planted = line.replace("gpuParticleSystemExample", name)
+        assert len(_violations({"docs/gallery.qmd": planted})) == 1, name
+    smuggled = (
+        f"Remix of [*fooExample*]({source})ofDrawCircle(https://github.com/openframeworks/y)"
+        " by openFrameworks\n"
+    )
+    assert len(_violations({"docs/gallery.qmd": smuggled})) == 1
     assert len(_violations({"docs/index.qmd": line})) == 1
     assert len(_violations({"docs/remixes.qmd": line})) == 1
     assert len(_violations({"src/kiln/gui.py": "# after openFrameworks' guiExample\n"})) == 1

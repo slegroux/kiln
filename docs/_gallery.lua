@@ -8,16 +8,14 @@ it works on the rendered output, frozen or not, so the page's code never runs ag
   heading it sits under (agents, sound, graphics, interaction), plus `sound` when its video
   has sound and `remixes` when it is a remix;
 - each card gets a row of badges under its title: Sound, Remix (the card's own
-  `[Remix]{.remix-badge}` moves into the row) and GUI (its example builds a `kiln.Gui`);
-- each video is a muted, looping, inline tile that loads nothing until it is on screen
-  (`preload="none"`, the poster first), and `assets/gallery.js` plays it;
+  `[Remix]{.remix-badge}` moves into the row) and GUI (the card is marked `.gui` in the .qmd: its example builds a `kiln.Gui`);
+- each video loads nothing until it is on screen (`preload="none"`, the poster first) and
+  keeps its controls and sound; `assets/gallery.js` makes it a muted, looping tile and plays it;
 - the filter buttons go just before the first theme, and the page loads assets/gallery.js.
 
 The cards' text, credits and links stay in the .qmd: assets/gallery.js shows them in the
 lightbox, and without JavaScript the page reads as the cards did.
 ]]
-
-local EXAMPLE_LINK = "github%.com/slegroux/kiln/blob/main/examples/([%w_]+%.py)"
 
 local function has_class(el, name)
   return el.classes ~= nil and el.classes:includes(name)
@@ -27,32 +25,18 @@ local function is_card(block)
   return block.t == "Div" and has_class(block, "gallery-card")
 end
 
--- Whether the example a card links to as its source builds a GUI panel.
-local function uses_gui(card)
-  local found = false
-  pandoc.walk_block(card, {
-    Link = function(link)
-      local name = link.target:match(EXAMPLE_LINK)
-      if found or not name then return end
-      local file = io.open(quarto.project.directory .. "/../examples/" .. name, "r")
-      if file then
-        found = file:read("a"):find("Gui(", 1, true) ~= nil
-        file:close()
-      end
-    end,
-  })
-  return found
-end
-
--- The opening <video ...> tag rewritten for a tile: no autoplay, no controls, nothing
--- loaded before it is on screen, muted, looping, inline. Returns it and whether it has sound.
+-- The opening <video ...> tag rewritten for a tile: no autoplay, nothing loaded before it
+-- is on screen, looping, inline. It keeps its controls, and a video with sound stays
+-- unmuted, so the card still plays (with its sound) without JavaScript or <dialog>;
+-- assets/gallery.js strips the controls and mutes it when it builds the tile.
+-- Returns the tag and whether the video has sound.
 local function tile_video(tag)
   local sound = not tag:find("%smuted[%s=>]")
   tag = tag:gsub('%s+autoplay=""', ""):gsub("%s+autoplay(%f[%s>])", "%1")
-  tag = tag:gsub('%s+controls=""', ""):gsub("%s+controls(%f[%s>])", "%1")
   tag = tag:gsub('%s+preload="[^"]*"', "")
   local add = ' preload="none"'
-  for _, attr in ipairs({ "muted", "loop", "playsinline" }) do
+  if not tag:find("%scontrols[%s=>]") then add = add .. " controls" end
+  for _, attr in ipairs({ "loop", "playsinline" }) do
     if not tag:find("%s" .. attr .. "[%s=>]") then add = add .. " " .. attr end
   end
   if sound then add = add .. " data-sound" end
@@ -61,7 +45,6 @@ local function tile_video(tag)
   else
     add = ' class="gallery-video"' .. add
   end
-  tag = tag:gsub('%saria%-label="[^"]*"', "")
   return tag:gsub("^<video", "<video" .. add, 1), sound
 end
 
@@ -102,7 +85,7 @@ end
 local function make_tile(card, theme)
   local remix = has_class(card, "remix")
   local sound = tile_media(card)
-  local gui = uses_gui(card)
+  local gui = has_class(card, "gui") -- declared in the .qmd; tests/test_docs_gallery.py checks it
 
   local tags = { theme }
   if sound and theme ~= "sound" then table.insert(tags, "sound") end
@@ -130,7 +113,7 @@ local function make_tile(card, theme)
     end
     local row = pandoc.Div({ pandoc.Plain(inlines) }, pandoc.Attr("", { "gallery-badges" }))
     -- Right after the title, which stays first so the card is still its section.
-    kept:insert(kept[1].t == "Header" and 2 or 1, row)
+    kept:insert(#kept > 0 and kept[1].t == "Header" and 2 or 1, row)
     card.content = kept
   end
   return card, tags
@@ -184,6 +167,8 @@ function Pandoc(doc)
   -- shows the long cards first; without JavaScript it stays as written.
   quarto.doc.include_text("in-header",
     "<script>document.documentElement.classList.add('kiln-gallery-js')</script>")
-  quarto.doc.include_text("after-body", '<script src="assets/gallery.js"></script>')
+  -- If the script cannot load, the cards stay as written (their text and controls shown).
+  quarto.doc.include_text("after-body", '<script src="assets/gallery.js" '
+    .. 'onerror="document.documentElement.classList.remove(\'kiln-gallery-js\')"></script>')
   return doc
 end

@@ -229,8 +229,8 @@ The site has:
   sound (instruments, effects, a sequencer, drums, audio-reactive visuals and a whole
   track). Every code cell is executed and its render shown; animations are short looping
   videos.
-- **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught, Shoal, Meadow and
-  Neuroevolution scenes and the nine ported sketches, rendered, and the seven sound
+- **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught, Shoal, Meadow,
+  Neuroevolution, Down the track and Ink scenes and the nine ported sketches, rendered, and the seven sound
   examples, each linked to its tutorial. The stress scene is in the Performance tutorial.
 - **Remixes** (in the Gallery, with a Remix badge): nine well-loved sketches read through the
   kiln, each a video with a credit and a link to its original.
