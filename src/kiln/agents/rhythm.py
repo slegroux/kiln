@@ -179,6 +179,12 @@ def _latch_clocks(*, frame: bool = False) -> None:
         if pair is not None and pair[0] - pair[2] - _HOLD_MAX <= sound < pair[0] - pair[2]:
             sound = pair[0] - pair[2]  # held: a step back waits for the clock
         heard = sound + latency
+        # A change of the knob is no step of the clock, however large: the last readings
+        # move with it. (Not ``_sent``: the audio's map of time has no latency in it.)
+        if pair is not None and latency != pair[2]:
+            for rhythm in tuple(_rhythms):
+                if rhythm._clock == "sound" and rhythm._seen is not None:
+                    rhythm._seen += latency - pair[2]
         _latch["pair"] = (heard, kiln_time, latency)
         _latch["lag"] = max(horizon - heard, 0.0)
     switched = [rhythm._follow() for rhythm in tuple(_rhythms)]

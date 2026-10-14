@@ -660,9 +660,11 @@ def test_a_recording_that_renders_nothing_for_a_while_freezes_the_rhythm(hooks):
     assert np.ptp(phases[31:]) == 0.0  # the heard clock stands still, and so does the rhythm
 
 
-@pytest.mark.parametrize("latency", [-0.02, 0.02])
+@pytest.mark.parametrize("latency", [-0.02, 0.02, -0.3])
 def test_a_change_of_display_latency_moves_the_drawing_by_it_at_once(hooks, latency):
-    """Review 3's MEDIUM-3: the knob is set live, both ways; it is no step of the clock."""
+    """Review 3's MEDIUM-3: the knob is set live, both ways; it is no step of the clock,
+    also when it goes down by more than a step back the clock holds (review 4's LOW-1:
+    wireless speakers can need -0.3)."""
     pop = agents.Population(1, rate=1.0, pitch=1000.0)
     breath = agents.Rhythm(pop, rate="rate", depth=0.5)
     phases = []
