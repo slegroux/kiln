@@ -1,5 +1,6 @@
 """``agents.Rhythm`` and ``agents.Wave``: a periodic quantity per agent, as a rule of time."""
 
+import math
 import subprocess
 import sys
 
@@ -187,7 +188,7 @@ def test_reading_before_a_change_sees_the_old_segment():
     r.anchor(time=1.0)  # placed ahead of the readings
     np.testing.assert_allclose(r.phase(time=0.8), 0.24, atol=1e-12)
     np.testing.assert_allclose(r.phase(time=1.5), 0.3 + 0.45, atol=1e-12)
-    assert pop.rhythm_rate_before[0] == 0.3 and pop.rhythm_rate[0] == 0.9
+    assert pop.rhythm_ring[0, 0].tolist() == [0.0, 0.0, 0.3] and pop.rhythm_rate[0] == 0.9
 
 
 def test_outside_a_sketch_reading_after_an_unrecorded_change_says_to_anchor():
@@ -451,3 +452,202 @@ def test_importing_agents_does_not_import_numba():
         "assert 'numba' not in sys.modules"
     )
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+# --- the heard clock: sound in use (item 4 of kiln-multimodal-agents)
+
+OFFSET, LAG = 0.5, 0.02  # the fake heard clock: Kiln's clock less 0.5 s, its horizon 20 ms on
+
+
+@pytest.fixture
+def heard(monkeypatch):
+    """A fake heard clock, read once per frame after ``App.update`` as ``master.time`` is.
+
+    ``state["live"]`` says whether sound is in use; ``state["speed"]`` is how fast the
+    heard clock runs against Kiln's while it is (it stands still while it isn't, as a
+    stopped device does). The test's own frame loop runs only the hooks it adds.
+    """
+    from kiln.agents import rhythm
+    from kiln.sound import effects
+
+    state = {"live": True, "heard": -OFFSET, "speed": 1.0, "kiln": 0.0}
+
+    def frame_clock():  # like effects._frame_clock: once per frame, before the rhythms
+        now = kiln.clock.time
+        if state["live"]:
+            state["heard"] += state["speed"] * (now - state["kiln"])
+        state["kiln"] = now
+
+    monkeypatch.setattr(effects, "_in_use", lambda: state["live"])
+    monkeypatch.setattr(effects, "_heard_horizon", lambda: (state["heard"], state["heard"] + LAG))
+    monkeypatch.setattr(rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None))
+    monkeypatch.setattr(_state, "frame_hooks", [frame_clock])
+    monkeypatch.setattr(_state, "step_hooks", [])
+    monkeypatch.setattr(_state, "fixed_clocks", {})
+    return state
+
+
+def written_in_step_61(fps, heard):
+    """The reviewer's H-a case: a rate changes in the step at 1 s, with sound in use."""
+    from kiln.agents import rhythm
+
+    heard.update(heard=-OFFSET, kiln=0.0)  # each run starts from scratch
+    rhythm._latch.update(kiln=None, sound=False, pair=None)
+    pop = agents.Population(1, s=0.3)
+    r = agents.Rhythm(pop, rate="s")
+    steps, placed = 0, None
+    with pinned_clock(fps):
+        for frame in range(3 * fps + 1):
+            at(frame)
+            for _ in kiln.clock.fixed_steps(60):  # App.update
+                steps += 1
+                if steps == 61:
+                    pop.s[:] = 0.9
+                    placed = r._default()  # where the step hook will anchor it
+            _state.run_frame_hooks()
+        assert r._clock == "sound"
+        return float(r.phase(time=3.0 - OFFSET)[0]), placed
+
+
+def test_a_frame_latched_heard_clock_puts_a_step_written_change_at_one_time_at_any_fps(heard):
+    got = {fps: written_in_step_61(fps, heard) for fps in (30, 60, 144)}
+    landed = 1.0 - OFFSET + LAG  # the step's heard time, at the render horizon
+    ideal = (0.3 * (landed + OFFSET) + 0.9 * (3.0 - OFFSET - landed)) % 1.0
+    for phase, placed in got.values():
+        assert abs(placed - landed) < 1e-12
+        assert abs(circular(phase, ideal)) < 1e-9
+    assert got[30][0] == pytest.approx(got[144][0], abs=1e-12)
+
+
+def test_an_idle_sample_clock_never_freezes_a_rhythm(hooks):
+    from kiln.agents import rhythm as module
+    from kiln.sound import offline
+
+    pop = agents.Population(1, s=0.5)
+    r = agents.Rhythm(pop, rate="s")
+    steps = []
+    with pinned_clock(60):
+        last = None
+        for frame in range(240):
+            at(frame)
+            if frame == 0:
+                offline.render(0.1)  # a sound made once, then left idle: not "in use"
+            if frame == 60:
+                session = offline.rendering()
+                session.__enter__()  # a recording starts: the heard clock from here
+            if 60 <= frame < 120:
+                offline.render(1 / 60)
+            if frame == 120:
+                session.__exit__(None, None, None)  # it ends; the sample clock stops
+            _state.run_frame_hooks()
+            assert r._clock == ("sound" if 60 <= frame < 120 else "kiln"), frame
+            phase = float(r.phase()[0])
+            if last is not None:
+                steps.append(circular(phase, last))
+            last = phase
+    # every frame moves on by rate * dt: before, during and after the recording, and at
+    # both switches, where the time base moves and the phase carries over
+    np.testing.assert_allclose(steps, 0.5 / 60, atol=1e-9)
+    assert module._latch["sound"] is False
+
+
+@pytest.mark.parametrize("fps", [30, 60, 144])
+def test_a_source_switch_inside_a_step_does_not_jump(heard, fps):
+    """The device starts and stops inside a fixed step; the heard clock runs 2x meanwhile."""
+    heard["live"] = False
+    heard["speed"] = 2.0
+    pop = agents.Population(1, s=1.0)
+    r = agents.Rhythm(pop, rate="s")
+    frames, steps_read = [], []
+    n = 0
+    with pinned_clock(fps):
+        for frame in range(3 * fps):
+            at(frame)
+            for _ in kiln.clock.fixed_steps(60):
+                n += 1
+                before = r._clock
+                if n == 61:
+                    heard["live"] = True  # the device starts, in the middle of a step
+                if n == 121:
+                    heard["live"] = False  # and stops in another
+                assert r._clock == before  # the source changes only at the frame
+                steps_read.append((kiln.clock.step_time, float(r.phase()[0])))
+            _state.run_frame_hooks()
+            frames.append((r._clock, float(r.phase()[0])))
+    clocks = [c for c, _ in frames]
+    phases = np.array([p for _, p in frames])
+    step = circular(phases[1:], phases[:-1])
+    on = np.array([c == "sound" for c in clocks[1:]]) & np.array(
+        [c == "sound" for c in clocks[:-1]]
+    )
+    np.testing.assert_allclose(step[~on], 1.0 / fps, atol=1e-9)  # Kiln's clock, and switches
+    np.testing.assert_allclose(step[on], 2.0 / fps, atol=1e-9)  # the heard clock at 2x
+    assert "sound" in clocks and clocks[-1] == "kiln"
+    # inside the steps, a reading moves on with the step's time, mapped through the
+    # frame's pair: never a jump where the device started or stopped
+    t = np.array([s for s, _ in steps_read])
+    p = np.array([p for _, p in steps_read])
+    gap = circular(p[1:], p[:-1])
+    assert (gap > 0).all() and gap.max() <= 2.0 * (1 / 60 + 1 / fps) + 1e-9
+    assert (np.diff(t) > 0).all()
+
+
+def test_the_ring_keeps_the_segments_a_lagging_reading_still_needs(heard):
+    """Rates change on consecutive frames while readings lag the anchors (M-c)."""
+    heard["live"] = True
+    pop = agents.Population(1, s=0.5)
+    r = agents.Rhythm(pop, rate="s")
+    rates = [0.5, 1.5, 0.2, 2.5, 0.9, 1.1, 3.0]
+    seen = []
+    with pinned_clock(144):  # a frame of 6.9 ms against a lag of 20 ms: three in flight
+        for frame in range(200):
+            at(frame)
+            if 100 <= frame < 100 + len(rates):
+                pop.s[:] = rates[frame - 100]
+            _state.run_frame_hooks()
+            seen.append((r._now(), float(r.phase()[0])))
+    # the ideal: each rate from its frame's horizon on, integrated exactly
+    changes = [(-OFFSET + (100 + i) / 144 + LAG, rate) for i, rate in enumerate(rates)]
+
+    def ideal(t):
+        phase, start, rate = 0.0, -OFFSET, 0.5
+        for when, new in changes:
+            if t < when:
+                break
+            phase += rate * (when - start)
+            start, rate = when, new
+        return (phase + rate * (t - start)) % 1.0
+
+    for t, phase in seen:
+        assert abs(circular(phase, ideal(t))) < 1e-9, t
+    assert pop.rhythm_ring.shape[1] >= math.ceil(LAG * 144) + 1
+
+
+def test_on_the_heard_clock_an_anchor_never_goes_before_the_last_one_sent(heard):
+    heard["live"] = True
+    pop = agents.Population(2, s=1.0)
+    r = agents.Rhythm(pop, rate="s")
+    with pinned_clock(60):
+        at(60)
+        _state.run_frame_hooks()
+        horizon = r._now() + LAG
+        assert r._take(horizon).tolist() == [0, 1]  # what a Voices does: sent up to here
+        pop.s[0] = 2.0
+        r.anchor(time=horizon - 0.1)  # too early: the audio played that already
+        assert pop.rhythm_time[0] == horizon
+        pop.s[1] = 3.0
+        r.anchor()  # the default, on the heard clock: the render horizon
+        assert pop.rhythm_time[1] == pytest.approx(horizon, abs=1e-12)
+
+
+def test_outside_a_sketch_a_reading_after_the_clock_went_back_says_to_anchor(hooks):
+    pop = agents.Population(1, s=1.0)
+    r = agents.Rhythm(pop, rate="s")
+    with pinned_clock(60):
+        at(120)
+        r.anchor()
+        at(0)  # kiln.clock.reset(), a new run
+        with pytest.raises(RuntimeError, match="clock went back"):
+            r.phase()
+        assert r.anchor().tolist() == [0]
+        r.phase()

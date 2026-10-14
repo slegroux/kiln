@@ -22,18 +22,39 @@ frame's time; a reading in a running sketch that finds a change still waiting an
 first, at that same time. In a loop of your own (a test, a script), call ``anchor()``
 after changing a rate: there a reading with a change waiting raises.
 
-The clock is Kiln's: in a running sketch the start of the frame (so every reading in a
-frame agrees), inside a fixed step the step's time (``kiln.clock.step_time``), and
-elsewhere ``kiln.clock.time``. A pinned clock makes it deterministic. When the clock goes
-back (a new run, ``kiln.clock.reset()``), the anchors move with it, so every phase
-carries over. A Rhythm follows Kiln's clock only. Following the heard clock
-(``kiln.master.time``), so that the sound and the drawing share one rule, is planned
-for a later release.
+The clock is Kiln's (in a running sketch the start of the frame, so every reading in a
+frame agrees; inside a fixed step the step's time, ``kiln.clock.step_time``; elsewhere
+``kiln.clock.time``), except while sound is in use: the audio device is playing, or an
+offline render is in progress (``kiln.sound.offline.rendering``). Then it is the heard
+clock, ``kiln.master.time``, so a drawing follows what is heard, and an
+``agents.Voices`` plays the same rule on the audio thread, per sample. Sound in use is
+an explicit state: an engine loaded but stopped, or a sample clock that once moved,
+leaves a rhythm on Kiln's clock, so a rhythm never freezes on an idle sample clock.
+
+On the heard clock:
+
+- The frame loop reads both clocks once per frame, as a pair, and maps a time of Kiln's
+  clock (a fixed step's, the frame's) onto the heard clock through it, so a change
+  written in a step lands at the same heard time at any frame rate.
+- The source changes only there, at a frame, by a pure shift of the time base: every
+  phase carries over, with no jump and no frozen frame.
+- A change takes effect at the render horizon, the heard time the audio can still play
+  it at exactly, which the drawing reaches a little later (the lag: the device's
+  latency, the limiter's lookahead and a buffer or two). Until then a reading sees the
+  old segment: each agent keeps a few past segments, as many as its changes within the
+  lag need, so the drawing and the sound agree through a run of changes on consecutive
+  frames.
+- An anchor is never placed before the last one sent to the audio: an earlier time is
+  moved up to it.
+
+When a clock goes back (a new run, ``kiln.clock.reset()``), the anchors move with it, so
+every phase carries over.
 """
 
 from __future__ import annotations
 
 import math
+import sys
 import weakref
 
 import numpy as np
@@ -42,12 +63,17 @@ from kiln import _state, utils
 from kiln._modes import Mode
 from kiln.agents.population import Population
 
-_ANCHORS = ("time", "phase", "rate", "rate_before", "anchored")
+_ANCHORS = ("time", "phase", "rate", "ring", "anchored")
 
 # An agent's starting phase hashes its id with the rhythm's seed (splitmix64's mixer).
 _GOLDEN = np.uint64(0x9E3779B97F4A7C15)
 _MIX1 = np.uint64(0xBF58476D1CE4E5B9)
 _MIX2 = np.uint64(0x94D049BB133111EB)
+
+# Live, the heard clock steps back by sub-millisecond jitter; only a larger step back is
+# a new clock (a new stream) to move the anchors with.
+_SOUND_JITTER = 0.01
+_RING_MAX = 64  # past segments kept per agent, at most
 
 
 class Wave(Mode):
@@ -87,27 +113,81 @@ def _check_rates(rate: np.ndarray) -> None:
 # every live rhythm, anchored by the step and frame hooks
 _rhythms = weakref.WeakSet()
 
+# The clocks, read once per frame (``_latch_clocks``): Kiln's frame time, whether sound
+# is in use, and while it is, the heard time and the lag to the render horizon. ``pair``
+# is the latest (heard, kiln) reading taken while sound was in use: the map between the
+# two clocks. ``frame_dt`` is the latest frame's length on Kiln's clock.
+_latch: dict = {"kiln": None, "sound": False, "pair": None, "lag": 0.0, "frame_dt": 0.0}
 
-def _anchor_each() -> None:
-    """Step and frame hook: anchors every rhythm, at the step's time or the frame's.
+
+def _sound_effects():
+    """``kiln.sound.effects`` while sound is in use (live, or an offline render), else None.
+
+    Nothing is imported: with the sound modules not loaded, sound is not in use.
+    """
+    effects = sys.modules.get("kiln.sound.effects")
+    if effects is not None and effects._in_use():
+        return effects
+    return None
+
+
+def _latch_clocks() -> None:
+    """Reads the clocks once, as a pair, and moves every rhythm whose source changed.
+
+    The frame hook calls it, so a source changes only at a frame, at the frame's own
+    time, never in the middle of a step.
+    """
+    kiln_time = _frame_time()
+    effects = _sound_effects()
+    last = _latch["kiln"]
+    if last is not None and kiln_time > last:
+        _latch["frame_dt"] = kiln_time - last
+    _latch["kiln"] = kiln_time
+    _latch["sound"] = effects is not None
+    if effects is not None:
+        heard, horizon = effects._heard_horizon()
+        _latch["pair"] = (heard, kiln_time)
+        _latch["lag"] = max(horizon - heard, 0.0)
+    for rhythm in tuple(_rhythms):
+        rhythm._follow()
+
+
+def _anchor_steps() -> None:
+    """Step hook: anchors every rhythm at the step's time.
 
     A rhythm whose rate is invalid is left as it is, so that its next reading raises, in
     the sketch's own code.
     """
     for rhythm in tuple(_rhythms):
         try:
-            rhythm.anchor()
+            rhythm._anchor(None, moved=not rhythm._bound())
         except ValueError:
             pass
+
+
+def _anchor_frame() -> None:
+    """Frame hook: reads the clocks, then anchors every rhythm at the frame's time."""
+    _latch_clocks()
+    _anchor_steps()
+
+
+def _end_of_run() -> None:
+    """Reset hook: a rhythm on the heard clock goes back to Kiln's, which a new run resets."""
+    _latch["sound"] = False
+    for rhythm in tuple(_rhythms):
+        rhythm._follow()
+    _latch.update(kiln=None, pair=None, lag=0.0, frame_dt=0.0)
 
 
 def _watch(rhythm: Rhythm) -> None:
     """Has Kiln anchor ``rhythm`` after every fixed step and once per frame."""
     _rhythms.add(rhythm)
-    if _anchor_each not in _state.frame_hooks:
-        _state.frame_hooks.append(_anchor_each)
-    if _anchor_each not in _state.step_hooks:
-        _state.step_hooks.append(_anchor_each)
+    if _anchor_frame not in _state.frame_hooks:
+        _state.frame_hooks.append(_anchor_frame)
+    if _anchor_steps not in _state.step_hooks:
+        _state.step_hooks.append(_anchor_steps)
+    if _end_of_run not in _state.reset_hooks:
+        _state.reset_hooks.append(_end_of_run)
 
 
 def _frame_time() -> float:
@@ -115,6 +195,11 @@ def _frame_time() -> float:
     if _state.app is not None:
         return _state.frame_start - _state.start_time
     return utils.clock.time
+
+
+def _outside_a_frame() -> bool:
+    """Neither in a running sketch nor in a fixed step: a loop of the caller's own."""
+    return _state.app is None and _state.step_time is None
 
 
 class Rhythm:
@@ -136,15 +221,23 @@ class Rhythm:
     anchored raises ``RuntimeError``, so a change is never lost, nor timed by when it
     happens to be read.
 
+    While sound is in use (the audio device plays, or ``kiln.sound.offline.rendering``)
+    the rhythm runs on the heard clock, ``kiln.master.time``, so what is drawn by it
+    lines up with what is heard, and a change takes effect at the render horizon, a
+    little ahead of the heard time (the module docstring has the details). With an
+    ``agents.Voices`` playing the rhythm, the changes the sketch writes take effect at
+    the horizon of its next ``update``, where the sound can follow them exactly.
+
     The rhythm adds five fields to the population, named after ``name``: ``<name>_time``,
     ``<name>_phase`` and ``<name>_rate``, the anchor of the agent's current segment;
-    ``<name>_rate_before``, the rate before the anchor's time, so that a reading earlier
-    than a change still sees the old segment; and ``<name>_anchored``, whether the agent
-    has an anchor yet. The agents present when the rhythm is made are anchored at time 0
-    of its clock; an agent spawned later is anchored when the rhythm next is. Each starts
-    at phase 0, or, when ``rng`` is given, at a phase drawn from its id and a seed taken
-    from ``rng`` once, here. So a crowd does not breathe in unison, and the phases depend
-    neither on when the rhythm is read nor on what else draws from ``rng``.
+    ``<name>_ring``, the agent's past segments, newest first, as ``(time, phase, rate)``
+    rows, so that a reading earlier than a change still sees the segment it falls in;
+    and ``<name>_anchored``, whether the agent has an anchor yet. The agents present
+    when the rhythm is made are anchored at time 0 of its clock; an agent spawned later
+    is anchored when the rhythm next is. Each starts at phase 0, or, when ``rng`` is
+    given, at a phase drawn from its id and a seed taken from ``rng`` once, here. So a
+    crowd does not breathe in unison, and the phases depend neither on when the rhythm
+    is read nor on what else draws from ``rng``.
 
     Args:
         pop: The population whose agents carry the rhythm.
@@ -195,11 +288,18 @@ class Rhythm:
             raise ValueError(f"the population already has {taken}: give this rhythm its own name")
         self._seed = None if rng is None else np.uint64(rng.integers(0, 2**63))
         self._seen = None  # the clock at the last anchoring, to notice it going back
+        # the clock the anchors are on: "kiln", or "sound" (the heard clock)
+        self._clock = "sound" if _latch["sound"] and _sound_effects() is not None else "kiln"
+        self._voices = weakref.WeakSet()  # the Voices that play it
+        self._sent = None  # the latest render horizon the audio was given anchors up to
+        self._unsent = np.zeros(0, np.int64)  # ids anchored since then
+        self._resend = False  # every agent's anchor is new to the audio (the clock changed)
         n = len(pop)
+        start = self._start(pop.id)
         pop.add_field(fields[0], np.zeros(n))
-        pop.add_field(fields[1], self._start(pop.id))
+        pop.add_field(fields[1], start)
         pop.add_field(fields[2], rates.copy())
-        pop.add_field(fields[3], rates.copy())
+        pop.add_field(fields[3], np.stack([np.zeros(n), start, rates], axis=1)[:, None, :])
         pop.add_field(fields[4], np.ones(n, bool))
         _watch(self)
 
@@ -237,18 +337,65 @@ class Rhythm:
         z ^= z >> np.uint64(31)
         return (z >> np.uint64(11)).astype(np.float64) / 2.0**53
 
+    # --- the clock
+
+    def _on_heard(self, kiln_time: float) -> float:
+        """A time of Kiln's clock mapped onto the heard clock, through the latched pair."""
+        heard, kiln = _latch["pair"]
+        return heard + (kiln_time - kiln)
+
+    def _frame_now(self) -> float:
+        """The frame's time on the rhythm's clock (never a step's)."""
+        now = _frame_time()
+        return now if self._clock == "kiln" else self._on_heard(now)
+
     def _now(self) -> float:
         """The rhythm's time now: the step's inside a fixed step, else the frame's."""
         step = _state.step_time
-        return _frame_time() if step is None else step
+        now = _frame_time() if step is None else step
+        return now if self._clock == "kiln" else self._on_heard(now)
+
+    def _default(self) -> float:
+        """When a change takes effect by default: now, or on the heard clock the horizon."""
+        return self._now() + (_latch["lag"] if self._clock == "sound" else 0.0)
+
+    def _follow(self) -> None:
+        """Puts the anchors on the clock the latch says sound calls for, keeping every phase."""
+        clock = "sound" if _latch["sound"] else "kiln"
+        if clock == self._clock:
+            return
+        heard, kiln = _latch["pair"] if _latch["pair"] is not None else (0.0, 0.0)
+        delta = heard - kiln if clock == "sound" else kiln - heard
+        self._shift(delta)
+        if self._seen is not None:
+            self._seen += delta
+        self._clock = clock
+        self._sent = None
+        self._resend = True
 
     def _shift(self, delta: float) -> None:
         """Moves every anchor ``delta`` seconds: a new time base, with every phase kept."""
         anchor_time = getattr(self.pop, self._field("time"))
         anchor_time += delta
+        ring = getattr(self.pop, self._field("ring"))
+        ring[:, :, 0] += delta
 
     def _went_back(self) -> bool:
-        return self._seen is not None and _frame_time() < self._seen
+        if self._seen is None:
+            return False
+        slack = _SOUND_JITTER if self._clock == "sound" else 0.0
+        return self._frame_now() < self._seen - slack
+
+    def _bound(self) -> bool:
+        """Whether a Voices plays the rhythm on the heard clock: it anchors the changes."""
+        return self._clock == "sound" and len(self._voices) > 0
+
+    def _sync(self) -> None:
+        """Outside any frame (a loop of the caller's own), reads the clocks now."""
+        if _outside_a_frame():
+            _latch_clocks()
+
+    # --- the segments
 
     def _pending(
         self, rate: np.ndarray, anchor_rate: np.ndarray, anchored: np.ndarray
@@ -257,6 +404,126 @@ class Rhythm:
         fresh = np.flatnonzero(~anchored)
         moved = np.flatnonzero(anchored & (rate != anchor_rate))  # NaN is always "moved"
         return fresh, moved
+
+    def _phases(self, rows: np.ndarray, time: float | np.ndarray) -> np.ndarray:
+        """The phases of the agents at ``rows`` at ``time``, from the segment it falls in."""
+        anchor_time, anchor_phase, anchor_rate, ring, _ = self._anchors()
+        dt = time - anchor_time[rows]
+        out = anchor_phase[rows] + anchor_rate[rows] * dt
+        back = np.flatnonzero(dt < 0.0)
+        if len(back):  # earlier than the anchor: the newest past segment that began by then
+            past = ring[rows[back]]
+            t = time if np.ndim(time) == 0 else np.asarray(time)[back]
+            began = past[:, :, 0] <= np.reshape(t, (-1, 1))
+            j = np.where(began.any(axis=1), began.argmax(axis=1), past.shape[1] - 1)
+            seg = past[np.arange(len(back)), j]
+            out[back] = seg[:, 1] + seg[:, 2] * (t - seg[:, 0])
+        return out % 1.0
+
+    def _room(self, rows: np.ndarray) -> None:
+        """Adds a past segment to every agent's ring if ``rows``' oldest may still be read.
+
+        A reading can come as far back as a frame or a fixed step before the frame's
+        time; a segment that ends after that is kept.
+        """
+        anchor_time, _, _, ring, _ = self._anchors()
+        size = ring.shape[1]
+        if size >= _RING_MAX:
+            return
+        after = ring[rows, size - 2, 0] if size >= 2 else anchor_time[rows]
+        steps = [1.0 / rate for rate in _state.fixed_clocks]
+        floor = self._frame_now() - max([_latch["frame_dt"], *steps])
+        if ((after > floor) & (ring[rows, size - 1, 0] < after)).any():
+            name = self._field("ring")
+            wider = np.concatenate([ring, ring[:, -1:]], axis=1)
+            object.__setattr__(self.pop, name, wider)
+            self.pop._shapes[name] = wider.shape[1:]
+
+    def _segment(self, rows: np.ndarray, time: float, rate: np.ndarray) -> None:
+        """Starts a segment at ``time`` for ``rows``, from the phase reached by then."""
+        phase = self._phases(rows, time)
+        anchor_time = getattr(self.pop, self._field("time"))
+        later = rows[time > anchor_time[rows]]  # else the segment it replaces is dropped
+        if len(later):
+            self._room(later)
+        anchor_time, anchor_phase, anchor_rate, ring, _ = self._anchors()
+        if len(later):
+            ring[later, 1:] = ring[later, :-1]
+            ring[later, 0, 0] = anchor_time[later]
+            ring[later, 0, 1] = anchor_phase[later]
+            ring[later, 0, 2] = anchor_rate[later]
+        anchor_time[rows] = time
+        anchor_phase[rows] = phase
+        anchor_rate[rows] = rate[rows]
+
+    def _anchor(self, time: float | None, *, moved: bool) -> np.ndarray:
+        """``anchor``, with the changed rates left waiting when ``moved`` is False."""
+        anchor_time, anchor_phase, anchor_rate, ring, anchored = self._anchors()
+        rate = self._read(self.rate, "rate")
+        fresh, changed = self._pending(rate, anchor_rate, anchored)
+        if not moved:
+            changed = changed[:0]
+        _check_rates(rate[np.concatenate([fresh, changed])])
+        out = [fresh, changed]
+        now = self._frame_now()  # not the step's: step times trail the frame by up to a step
+        if self._went_back():
+            self._shift(now - self._seen)
+            out.append(np.arange(len(self.pop)))
+            self._resend = True
+        self._seen = now
+        _watch(self)
+        time = self._default() if time is None else float(time)
+        if self._clock == "sound" and self._sent is not None:
+            time = max(time, self._sent)  # the audio has played up to there already
+        if len(changed):
+            self._segment(changed, time, rate)
+        if len(fresh):
+            anchor_time, anchor_phase, anchor_rate, ring, anchored = self._anchors()
+            start = self._start(self.pop.id[fresh])
+            anchor_time[fresh] = time
+            anchor_phase[fresh] = start
+            anchor_rate[fresh] = rate[fresh]
+            ring[fresh] = np.stack([anchor_time[fresh], start, rate[fresh]], axis=1)[:, None, :]
+            anchored[fresh] = True
+        both = np.concatenate([fresh, changed])
+        if len(both):
+            self._unsent = np.union1d(self._unsent, self.pop.id[both])
+        return np.unique(np.concatenate(out)).astype(np.int64)
+
+    def _take(self, horizon: float) -> np.ndarray:
+        """For ``Voices``: the agents whose anchors the audio has not had, as of ``horizon``.
+
+        An anchor made since the last call, earlier than ``horizon``, moves up to it (the
+        audio can't play it earlier; the drawing has not reached it yet), keeping the
+        phase continuous. From then on no anchor goes before ``horizon``.
+        """
+        if self._resend:
+            rows = np.arange(len(self.pop))
+        else:
+            rows = np.flatnonzero(np.isin(self.pop.id, self._unsent))
+            anchor_time = getattr(self.pop, self._field("time"))
+            late = rows[anchor_time[rows] < horizon]
+            if len(late):
+                _, anchor_phase, anchor_rate, ring, _ = self._anchors()
+                anchor_phase[late] = (
+                    ring[late, 0, 1] + ring[late, 0, 2] * (horizon - ring[late, 0, 0])
+                ) % 1.0
+                anchor_time[late] = horizon
+        self._unsent = np.zeros(0, np.int64)
+        self._resend = False
+        self._sent = horizon if self._sent is None else max(self._sent, horizon)
+        return rows
+
+    def _segment_at(self, row: int, time: float) -> tuple[float, float, float]:
+        """The ``(time, phase, rate)`` anchor of the segment agent ``row`` is in at ``time``."""
+        anchor_time, anchor_phase, anchor_rate, ring, _ = self._anchors()
+        if anchor_time[row] <= time:
+            return float(anchor_time[row]), float(anchor_phase[row]), float(anchor_rate[row])
+        began = np.flatnonzero(ring[row, :, 0] <= time)
+        seg = ring[row, began[0] if len(began) else -1]
+        return float(seg[0]), float(seg[1]), float(seg[2])
+
+    # --- the public surface
 
     def anchor(self, time: float | None = None) -> np.ndarray:
         """Starts a segment at ``time`` for every agent whose rate changed or that is new.
@@ -268,13 +535,15 @@ class Rhythm:
         time. Call it yourself to place a change exactly (``time=``), or after changing a
         rate where no sketch runs.
 
-        When Kiln's clock has gone back since the last anchoring (a new run,
+        When the rhythm's clock has gone back since the last anchoring (a new run,
         ``kiln.clock.reset()``), it first moves every anchor with it, keeping every
-        phase.
+        phase. On the heard clock (while sound is in use) the default time is the render
+        horizon, and a time before the last one the audio was given is moved up to it.
 
         Args:
             time: When the changes take effect, in seconds on the rhythm's clock; None,
-                the default, is now (inside a fixed step, the step's time).
+                the default, is now (inside a fixed step, the step's time), or on the
+                heard clock the render horizon.
 
         Returns:
             The ``(k,)`` int64 indices of the agents whose anchor changed, in order:
@@ -283,57 +552,43 @@ class Rhythm:
         Raises:
             ValueError: If a changed rate is negative or not finite. Nothing changes.
         """
-        anchor_time, anchor_phase, anchor_rate, before, anchored = self._anchors()
-        rate = self._read(self.rate, "rate")
-        fresh, moved = self._pending(rate, anchor_rate, anchored)
-        _check_rates(rate[np.concatenate([fresh, moved])])
-        changed = [fresh, moved]
-        now = _frame_time()  # not the step's: step times trail the frame by up to a step
-        if self._went_back():
-            self._shift(now - self._seen)
-            changed.append(np.arange(len(self.pop)))
-        self._seen = now
-        _watch(self)
-        time = self._now() if time is None else float(time)
-        if len(moved):  # the old segment, up to now: the new one starts where it got to
-            dt = time - anchor_time[moved]
-            old = np.where(dt >= 0.0, anchor_rate[moved], before[moved])
-            anchor_phase[moved] = (anchor_phase[moved] + old * dt) % 1.0
-            before[moved] = old
-        if len(fresh):
-            anchor_phase[fresh] = self._start(self.pop.id[fresh])
-            before[fresh] = rate[fresh]
-            anchored[fresh] = True
-        both = np.concatenate([fresh, moved])
-        anchor_time[both] = time
-        anchor_rate[both] = rate[both]
-        return np.unique(np.concatenate(changed)).astype(np.int64)
+        self._sync()
+        return self._anchor(time, moved=True)
 
     def phase(self, time: float | None = None) -> np.ndarray:
         """Returns every agent's phase, in cycles from 0 to below 1.
 
         A reading changes nothing, except in a running sketch, where a change still
         waiting (a rate written, agents spawned) is anchored first, at the time the frame
-        loop would have used.
+        loop would have used. On the heard clock a waiting rate change is left for the
+        frame loop (or ``Voices.update``): it takes effect at the horizon, after any
+        reading at the heard time.
 
         Args:
             time: The time to read at, in seconds on the rhythm's clock; None, the
                 default, is now: the frame's start in a running sketch (the step's time
-                inside a fixed step), else ``kiln.clock.time``.
+                inside a fixed step), else ``kiln.clock.time``; on the heard clock, the
+                same times mapped onto it.
 
         Returns:
             An ``(n,)`` float64 array.
 
         Raises:
             RuntimeError: Outside a running sketch, if a rate changed, or agents were
-                spawned, since the rhythm was last anchored.
+                spawned, since the rhythm was last anchored, or its clock went back.
             ValueError: If such a changed rate is negative or not finite.
         """
-        anchor_time, anchor_phase, anchor_rate, before, anchored = self._anchors()
+        _, _, anchor_rate, _, anchored = self._anchors()
         rate = self._read(self.rate, "rate")
         fresh, moved = self._pending(rate, anchor_rate, anchored)
-        if _state.app is not None and (len(fresh) or len(moved) or self._went_back()):
-            self.anchor()  # what the frame loop would do, at the same time
+        went_back = self._went_back()
+        if _state.app is not None:
+            if self._clock == "kiln" and (len(fresh) or len(moved) or went_back):
+                self.anchor()  # what the frame loop would do, at the same time
+            elif self._clock == "sound":
+                _check_rates(rate[moved])
+                if len(fresh) or went_back:
+                    self._anchor(None, moved=False)
         elif len(fresh) or len(moved):
             _check_rates(rate[np.concatenate([fresh, moved])])
             raise RuntimeError(
@@ -341,9 +596,15 @@ class Rhythm:
                 " were born since it was last anchored; call rhythm.anchor() after changing"
                 " them (a running sketch does it for you)"
             )
+        elif went_back:
+            raise RuntimeError(
+                f"rhythm {self.name!r}: its clock went back since it was last anchored"
+                " (kiln.clock.reset(), a new run); call rhythm.anchor() to carry the phases"
+                " over"
+            )
         _watch(self)
-        dt = (self._now() if time is None else float(time)) - anchor_time
-        return (anchor_phase + np.where(dt >= 0.0, anchor_rate, before) * dt) % 1.0
+        time = self._now() if time is None else float(time)
+        return self._phases(np.arange(len(self.pop)), time)
 
     def value(self, time: float | None = None) -> np.ndarray:
         """Returns ``depth * wave(phase)`` for every agent, from ``-depth`` to ``depth``.
@@ -353,14 +614,15 @@ class Rhythm:
         Args:
             time: The time to read at, in seconds on the rhythm's clock; None, the
                 default, is now: the frame's start in a running sketch (the step's time
-                inside a fixed step), else ``kiln.clock.time``.
+                inside a fixed step), else ``kiln.clock.time``; on the heard clock, the
+                same times mapped onto it.
 
         Returns:
             An ``(n,)`` float64 array.
 
         Raises:
             RuntimeError: Outside a running sketch, if a rate changed, or agents were
-                spawned, since the rhythm was last anchored.
+                spawned, since the rhythm was last anchored, or its clock went back.
             ValueError: If such a changed rate is negative or not finite, or ``depth``
                 is not.
         """
