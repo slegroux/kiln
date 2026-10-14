@@ -779,8 +779,10 @@ def live(monkeypatch):
 def test_a_device_stopped_and_started_live_keeps_the_drawn_phase_continuous(live):
     """``stop()`` blocks 120 ms in App.update; the restarted heard clock steps back 6 ms.
 
-    A frame's drawing is shown when it is drawn, so between two drawings the phase must
-    move on by rate times the real time between them, at the switches too.
+    A frame's drawing is shown when it is drawn, so between two drawings the phase moves
+    on by rate times the real time between them, at the switches too. The restart's
+    step back is a short pause, never a jump back, and no lasting offset: from then on
+    the drawing follows the heard clock, as the audio does.
     """
     fps, rate = 60, 1.1
     pop = agents.Population(1, s=rate)
@@ -805,4 +807,56 @@ def test_a_device_stopped_and_started_live_keeps_the_drawn_phase_continuous(live
     assert [d[2] for d in drawn[fps - 1 : fps + 1]] == ["sound", "kiln"]
     assert [d[2] for d in drawn[2 * fps - 1 : 2 * fps + 1]] == ["kiln", "sound"]
     step = circular(p[1:], p[:-1])
-    np.testing.assert_allclose(step, rate * np.diff(t), atol=1e-3)
+    expected = rate * np.diff(t)
+    pause = 2 * fps  # the step to the first frame with the latency known
+    others = np.ones(len(step), bool)
+    others[pause] = False
+    np.testing.assert_allclose(step[others], expected[others], atol=1e-3)
+    assert 0.0 <= step[pause] and expected[pause] - step[pause] <= rate * 0.006 + 1e-9
+    # no lasting offset: the last drawing is where the heard clock says, from the restart
+    restart = p[2 * fps] + rate * ((t[-1] - 0.006) - t[2 * fps])
+    assert abs(circular(p[-1], restart)) < 1e-9
+
+
+def test_a_fixed_step_change_never_lands_before_what_was_drawn(monkeypatch):
+    """Review 3's MEDIUM-4: on Kiln's clock, with App.update going on after its steps (a
+    real clock, moving within the frame), every change lands at its step's time."""
+    from types import SimpleNamespace
+
+    from kiln import utils
+    from kiln.agents import rhythm
+
+    state = {"real": 0.0}
+    monkeypatch.setattr(utils, "time", SimpleNamespace(perf_counter=lambda: state["real"]))
+    monkeypatch.setattr(_state, "app", object())
+    monkeypatch.setattr(_state, "start_time", 0.0)
+    monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(_state, "step_hooks", [])
+    monkeypatch.setattr(_state, "fixed_clocks", {})
+    monkeypatch.setattr(rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None))
+    pop = agents.Population(1, s=1.0)
+    r = agents.Rhythm(pop, rate="s")
+    changes, drawn, k = [(0.0, 1.0)], [], 0
+    for frame in range(240):
+        _state.frame_num = frame
+        _state.frame_start = state["real"]
+        for _ in kiln.clock.fixed_steps(60):
+            k += 1
+            if k % 7 == 0:
+                pop.s[:] = 2.5 if pop.s[0] == 1.0 else 1.0
+                changes.append((kiln.clock.step_time, float(pop.s[0])))
+        state["real"] += 0.008  # the rest of App.update
+        _state.run_frame_hooks()
+        drawn.append((r._now(), float(r.phase()[0])))  # App.draw
+        state["real"] += 1.0 / 60 - 0.008
+
+    def truth(t):  # every change at its step's time
+        phase = 0.0
+        for (t0, rate), (t1, _) in zip(changes, changes[1:] + [(math.inf, 0.0)], strict=True):
+            if t <= t0:
+                break
+            phase += rate * (min(t, t1) - t0)
+        return phase % 1.0
+
+    errors = [abs(circular(p, truth(t))) for t, p in drawn[5:]]
+    assert max(errors) < 1e-9

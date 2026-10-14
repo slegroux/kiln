@@ -74,10 +74,12 @@ _GOLDEN = np.uint64(0x9E3779B97F4A7C15)
 _MIX1 = np.uint64(0xBF58476D1CE4E5B9)
 _MIX2 = np.uint64(0x94D049BB133111EB)
 
-# Live, the heard clock steps back by sub-millisecond jitter against Kiln's; a larger step
-# back (a restarted device learning its latency, a new stream) is absorbed (``_slip``).
-_SOUND_JITTER = 0.002
-_SLIP_MAX = 0.25  # a step back larger than this is a clock's jump, not a latency learned
+# A heard reading earlier than the last one, within a stream (jitter, a stale reading, a
+# restarted device learning its latency), is held at the last one until the clock catches
+# up. A step back larger than this is a new clock: the anchors move with it (went back).
+_HOLD_MAX = 0.25
+# On Kiln's clock any step back is a new clock (a new run, kiln.clock.reset()).
+_KILN_SLACK = 0.0
 _RING_MAX = 64  # past segments kept per agent, at most
 
 
@@ -125,6 +127,7 @@ _rhythms = weakref.WeakSet()
 _latch: dict = {
     "kiln": None,
     "frame": None,  # the frame number the frame hook read the clocks in
+    "switched": None,  # the frame number the source last changed in
     "sound": False,
     "pair": None,
     "lag": 0.0,
@@ -156,27 +159,22 @@ def _latch_clocks(*, frame: bool = False) -> None:
     last = _latch["kiln"]
     if frame and last is not None and kiln_time > last:
         _latch["frame_dt"] = kiln_time - last
-    was_sound, pair = _latch["sound"], _latch["pair"]
+    pair = _latch["pair"] if _latch["sound"] else None
     _latch["kiln"] = kiln_time
     _latch["frame"] = _state.frame_num if frame and _state.app is not None else None
     _latch["sound"] = effects is not None
-    slip = 0.0
     if effects is not None:
         heard, horizon = effects._heard_horizon()
-        if was_sound and pair is not None and kiln_time >= pair[1]:
-            # the heard clock against Kiln's since the last reading: it may run a little
-            # fast or slow, but a step back (a restarted device learning its latency, a
-            # stream reopened) would move the drawing back; the rhythms absorb it. Not
-            # across a jump of Kiln's own clock (kiln.clock.reset()), which is no slip.
-            slip = (heard - pair[0]) - (kiln_time - pair[1])
-            if slip < -_SLIP_MAX:
-                slip = 0.0
-        _latch["pair"] = (heard, kiln_time)
+        latency = effects.master.display_latency  # a knob: its changes apply at once
+        sound = heard - latency
+        if pair is not None and pair[0] - pair[2] - _HOLD_MAX <= sound < pair[0] - pair[2]:
+            sound = pair[0] - pair[2]  # held: a step back waits for the clock
+        heard = sound + latency
+        _latch["pair"] = (heard, kiln_time, latency)
         _latch["lag"] = max(horizon - heard, 0.0)
-    for rhythm in tuple(_rhythms):
-        rhythm._follow()
-        if slip < -_SOUND_JITTER and rhythm._clock == "sound":
-            rhythm._slip(slip)
+    switched = [rhythm._follow() for rhythm in tuple(_rhythms)]
+    if any(switched) and _state.app is not None:
+        _latch["switched"] = _state.frame_num
 
 
 def _anchor_steps() -> None:
@@ -203,7 +201,7 @@ def _end_of_run() -> None:
     _latch["sound"] = False
     for rhythm in tuple(_rhythms):
         rhythm._follow()
-    _latch.update(kiln=None, frame=None, pair=None, lag=0.0, frame_dt=0.0)
+    _latch.update(kiln=None, frame=None, switched=None, pair=None, lag=0.0, frame_dt=0.0)
 
 
 def _watch(rhythm: Rhythm) -> None:
@@ -221,15 +219,24 @@ def _frame_time() -> float:
     """Now, outside a step: the frame's time in a running sketch, else ``clock.time``.
 
     The frame's time is its start until the frame hook reads the clocks, after
-    ``App.update``, and that reading from then on, so ``App.draw`` reads at about the time
-    it draws: a long ``App.update`` (a device's ``stop()`` draining its buffers) is
-    counted in the frame it happens in, not in the next one.
+    ``App.update``, and that reading from then on. The heard clock maps it through the
+    pair read there, so ``App.draw`` reads the heard time the hook read.
     """
     if _state.app is not None:
         if _latch["frame"] == _state.frame_num and _latch["kiln"] is not None:
             return _latch["kiln"]
         return _state.frame_start - _state.start_time
     return utils.clock.time
+
+
+def _kiln_frame_time() -> float:
+    """The frame's time on Kiln's clock: its start, so every reading of a frame agrees and a
+    fixed step's change never lands before a time already drawn; but in the frame whose
+    hook switched the source, the hook's reading, so that a long ``App.update`` before
+    the switch (a device's ``stop()`` draining its buffers) is drawn where it ended."""
+    if _state.app is not None and _latch["switched"] != _state.frame_num:
+        return _state.frame_start - _state.start_time
+    return _frame_time()
 
 
 def _outside_a_frame() -> bool:
@@ -379,30 +386,35 @@ class Rhythm:
 
     def _on_heard(self, kiln_time: float) -> float:
         """A time of Kiln's clock mapped onto the heard clock, through the latched pair."""
-        heard, kiln = _latch["pair"]
+        heard, kiln, _ = _latch["pair"]
         return heard + (kiln_time - kiln)
 
     def _frame_now(self) -> float:
         """The frame's time on the rhythm's clock (never a step's)."""
-        now = _frame_time()
-        return now if self._clock == "kiln" else self._on_heard(now)
+        if self._clock == "kiln":
+            return _kiln_frame_time()
+        return self._on_heard(_frame_time())
 
     def _now(self) -> float:
         """The rhythm's time now: the step's inside a fixed step, else the frame's."""
         step = _state.step_time
-        now = _frame_time() if step is None else step
-        return now if self._clock == "kiln" else self._on_heard(now)
+        if step is None:
+            return self._frame_now()
+        return step if self._clock == "kiln" else self._on_heard(step)
 
     def _default(self) -> float:
         """When a change takes effect by default: now, or on the heard clock the horizon."""
         return self._now() + (_latch["lag"] if self._clock == "sound" else 0.0)
 
-    def _follow(self) -> None:
-        """Puts the anchors on the clock the latch says sound calls for, keeping every phase."""
+    def _follow(self) -> bool:
+        """Puts the anchors on the clock the latch says sound calls for, keeping every phase.
+
+        Returns whether the source changed.
+        """
         clock = "sound" if _latch["sound"] else "kiln"
         if clock == self._clock:
-            return
-        heard, kiln = _latch["pair"] if _latch["pair"] is not None else (0.0, 0.0)
+            return False
+        heard, kiln, _ = _latch["pair"] if _latch["pair"] is not None else (0.0, 0.0, 0.0)
         delta = heard - kiln if clock == "sound" else kiln - heard
         self._shift(delta)
         if self._seen is not None:
@@ -410,20 +422,7 @@ class Rhythm:
         self._clock = clock
         self._sent = None
         self._resend = True
-
-    def _slip(self, delta: float) -> None:
-        """Absorbs a step of ``delta`` s (back) of the heard clock against Kiln's.
-
-        The time base moves with it, so the drawing reads on without a jump, and every
-        anchor goes to the audio again, on its new samples (the Voices also covers what
-        it had scheduled), so the sound follows the drawing from the next update on.
-        """
-        self._shift(delta)
-        if self._seen is not None:
-            self._seen += delta
-        if self._sent is not None:
-            self._sent += delta
-        self._resend = True
+        return True
 
     def _shift(self, delta: float) -> None:
         """Moves every anchor ``delta`` seconds: a new time base, with every phase kept."""
@@ -436,7 +435,7 @@ class Rhythm:
     def _went_back(self) -> bool:
         if self._seen is None:
             return False
-        slack = _SOUND_JITTER if self._clock == "sound" else 0.0
+        slack = _HOLD_MAX if self._clock == "sound" else _KILN_SLACK
         return self._frame_now() < self._seen - slack
 
     def _bound(self) -> bool:
@@ -538,6 +537,8 @@ class Rhythm:
         now = self._frame_now()  # not the step's: step times trail the frame by up to a step
         if self._went_back():
             self._shift(now - self._seen)
+            if self._sent is not None:  # the horizon sent is in the old time base too
+                self._sent += now - self._seen
             out.append(np.arange(len(self.pop)))
             self._resend = True
         self._seen = now

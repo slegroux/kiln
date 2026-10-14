@@ -23,6 +23,7 @@ from kiln.sound._shared import (
     P_CTRL,
     P_PAN,
 )
+from kiln.sound._shared import H_SCHED_N as H_SCHED
 from kiln.testing import pinned_clock
 
 
@@ -308,7 +309,9 @@ def test_voices_import_sound_only_when_made():
 CHUNK = 8  # the audio's rule is read back from the kernel every CHUNK samples
 
 
-def fine_run(fps, frames, *, rate=1.0, before=None, after=None, salience=None, settle=0.3):
+def fine_run(
+    fps, frames, *, rate=1.0, before=None, after=None, salience=None, settle=0.3, stats=None
+):
     """Breathing agents with a one-slot Voices; the kernel's rule is read every CHUNK samples.
 
     ``before(frame, pop, breath)`` runs in App.update before ``voices.update``, and
@@ -318,7 +321,9 @@ def fine_run(fps, frames, *, rate=1.0, before=None, after=None, salience=None, s
     it the slot).
     Returns the largest drawing-versus-audio error in ms (the phase gap at each drawn
     heard time over the rate the audio plays there) and the largest jump of the audio's
-    phase between chunks, in cycles, but at a frame whose slot changed hands.
+    phase between chunks, in cycles, but at a frame whose slot changed hands. A ``stats``
+    dict gets the drawing, ``(heard time, phase)`` per frame, and the most events ever
+    waiting in the queue and rows in use in the schedule.
     """
     rates = np.atleast_1d(np.asarray(rate, dtype=np.float64))
     pop = agents.Population(len(rates), rate=rates, pitch=1000.0)
@@ -357,9 +362,15 @@ def fine_run(fps, frames, *, rate=1.0, before=None, after=None, salience=None, s
                 p = param(synth, P_CTRL + A_RHYTHM_PHASE)
                 p += r * (s - param(synth, P_CTRL + A_RHYTHM_SAMPLE)) / sr
                 heard.append((s, p % 1.0, r))
+            if stats is not None:
+                waiting = _shared.block[_shared.H_EV_WRITE] - _shared.block[_shared.H_EV_READ]
+                stats["queue"] = max(stats.get("queue", 0), int(waiting))
+                stats["schedule"] = max(stats.get("schedule", 0), int(_shared.block[H_SCHED]))
         synth.note_off()
         offline.render(0.05)
     heard, drawn = np.array(heard), np.array(drawn)
+    if stats is not None:
+        stats["drawn"] = drawn
     settled = slice(int(settle * fps), None)  # past the first frames, before the rule is on
     samples = drawn[settled, 0] * sr
     i = np.searchsorted(heard[:, 0], samples).clip(1, len(heard) - 1)
@@ -504,21 +515,24 @@ def test_two_unsent_anchors_before_the_horizon_continue_from_what_was_sent(hooks
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
 
 
-def test_a_resend_after_a_slip_covers_the_anchors_queued_before_it(hooks):
-    """Review 2's LOW-2: the resend path (a clock switch, a slip) may move a sent future
-    anchor; whatever was queued for it is covered by the rule sent again."""
+def test_a_resend_after_a_clock_switch_covers_the_anchors_queued_before_it(hooks):
+    """Review 2's LOW-2: a clock switch moves every anchor (a new time base) and sends
+    them all again; whatever the slot had queued is covered by the rule sent again."""
 
     def ahead(frame, pop, breath):
         if frame == 30:
             pop.rate[:] = 2.0
             breath.anchor(time=breath._sent + 0.5)
+        if frame == 41:
+            effects._offline_renders += 1  # sound in use again: the heard clock is back
 
-    def slip(frame, pop, breath):
-        if frame == 40:
-            breath._slip(-0.006)  # what a 6 ms step back of the heard clock does
+    def off(frame, pop, breath):
+        if frame == 40:  # one frame with sound not in use, and 6 ms more heard meanwhile
+            effects._offline_renders -= 1
+            offline.render(0.006)
 
-    # measured from frame 45 on: the slip itself moves the drawing on purpose
-    error_ms, _ = fine_run(60, 90, before=ahead, after=slip, settle=0.75)
+    # measured from frame 45 on: the switch frames' own drawing is on Kiln's clock
+    error_ms, _ = fine_run(60, 90, before=ahead, after=off, settle=0.75)
     assert error_ms <= 2.0, error_ms
 
 
@@ -547,3 +561,106 @@ def test_a_clock_reset_while_sound_plays_is_no_slip(hooks):
 
     error_ms, jump = fine_run(60, 120, before=reset)
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def noisy(monkeypatch, error):
+    """The heard clock read with ``error(frame)`` seconds less than it is (a jittery DAC
+    time, a stale reading, an offline render in two-frame chunks); the horizon as it is."""
+    real = effects._heard_horizon
+    frame = {"n": 0}
+
+    def reading():
+        heard, horizon = real()
+        return heard - error(frame["n"]), horizon
+
+    monkeypatch.setattr(effects, "_heard_horizon", reading)
+    return frame
+
+
+@pytest.mark.parametrize(
+    "noise",
+    ["alternating 0/3 ms", "a stall every other frame", "one stale reading of 3 ms"],
+)
+def test_noise_on_the_heard_clock_never_drifts_the_rhythm_nor_floods_the_queue(
+    hooks, monkeypatch, noise
+):
+    """Review 3's MEDIUM-2: a reading a little behind is transient; the rhythm keeps its
+    time base (no drift), and the audio gets nothing it didn't need (a bounded queue)."""
+
+    def error(frame):
+        if not 30 <= frame < 100:
+            return 0.0
+        if noise.startswith("alternating"):
+            return 0.003 * (frame % 2)
+        if noise.startswith("a stall"):
+            return (frame % 2) / 60  # the heard clock stands still on odd frames
+        return 0.003 if frame == 40 else 0.0
+
+    def changes(frame, pop, breath):
+        clock["n"] = frame
+        if frame in (35, 70, 100):
+            pop.rate[:] = {35: 1.5, 70: 0.7, 100: 1.2}[frame]
+        for t in range(1, 4):  # anchors ahead every frame, as D1' has them
+            if 30 <= frame < 70 and frame % 10 == t:
+                breath.anchor(time=breath._sent + 0.1 * t)
+
+    clock = {"n": 0}
+    clean = {}
+    fine_run(60, 140, before=changes, stats=clean)
+    clock = noisy(monkeypatch, error)
+    stats = {}
+    error_ms, _ = fine_run(60, 140, before=changes, stats=stats, settle=1.75)
+    drift = (stats["drawn"][-1, 1] - clean["drawn"][-1, 1] + 0.5) % 1.0 - 0.5
+    assert abs(drift) < 1e-9, drift  # in cycles, at the last frame, the noise long gone
+    assert error_ms <= 2.0, error_ms
+    assert stats["queue"] <= clean["queue"] and stats["schedule"] <= clean["schedule"] + 3
+
+
+def test_a_recording_that_renders_nothing_for_a_while_freezes_the_rhythm(hooks):
+    """Review 3's r3_frozen: offline.rendering() is on, frames run, nothing is rendered."""
+    pop = agents.Population(1, rate=1.0, pitch=1000.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.5)
+    phases, waiting = [], 0
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=1)
+        voices.bind(amp=breath, pitch="pitch")
+        for frame in range(1500):
+            at(frame)
+            voices.update()
+            _state.run_frame_hooks()
+            phases.append(float(breath.phase()[0]))
+            if frame < 30:
+                offline.render(1 / 60)
+            queued = _shared.block[_shared.H_EV_WRITE] - _shared.block[_shared.H_EV_READ]
+            waiting = max(waiting, int(queued))
+        voices.instruments[0].note_off()
+        offline.render(0.05)
+    assert waiting < 32  # the queue holds a frame's controls at most
+    assert np.ptp(phases[31:]) == 0.0  # the heard clock stands still, and so does the rhythm
+
+
+@pytest.mark.parametrize("latency", [-0.02, 0.02])
+def test_a_change_of_display_latency_moves_the_drawing_by_it_at_once(hooks, latency):
+    """Review 3's MEDIUM-3: the knob is set live, both ways; it is no step of the clock."""
+    pop = agents.Population(1, rate=1.0, pitch=1000.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.5)
+    phases = []
+    try:
+        with pinned_clock(60), offline.rendering():
+            voices = agents.Voices(pop, voice=sine, foreground=1)
+            voices.bind(amp=breath, pitch="pitch")
+            for frame in range(60):
+                at(frame)
+                if frame == 40:
+                    kiln.master.display_latency = latency
+                voices.update()
+                _state.run_frame_hooks()
+                phases.append(float(breath.phase()[0]))
+                offline.render(1 / 60)
+            voices.instruments[0].note_off()
+            offline.render(0.05)
+    finally:
+        kiln.master.display_latency = 0.0
+    step = (np.diff(phases) + 0.5) % 1.0 - 0.5
+    assert step[39] == pytest.approx(1 / 60 + latency, abs=1e-9)  # moved by it, at once
+    np.testing.assert_allclose(step[40:], 1 / 60, atol=1e-9)  # then on as before
