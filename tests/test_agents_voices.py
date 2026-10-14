@@ -999,11 +999,15 @@ def second_difference_excess(audio, swaps, sr):
 
 
 def test_foreground_swaps_are_click_free(hooks):
-    """Two breathing agents trade one slot every 12 frames, by salience or by a death and
-    a birth, at every phase of their rules: the step a swap makes is below -60 dBFS.
+    """Two breathing agents, each at its own pan, trade one slot every 12 frames (or as
+    soon as the hold lets them), by salience or by a death and a birth, at every phase of
+    their rules: on both channels the step a swap makes is below -60 dBFS.
 
-    Without each released note keeping its own rule, the old note's tail jumped to the new
-    agent's gain on the swap's sample: -29 dBFS here."""
+    The measure is for a sine voice, whose own curvature is tiny: a voice with edges (a
+    saw) or a busy cutoff raises the "normal" steps it is measured against, and would
+    hide a small step. On this voice it catches a 0.5 dB step of gain put in after a swap.
+    Without each released note keeping its own rule, the old note's tail jumped to the
+    new agent's gain on the swap's sample: -29 dBFS here."""
 
     def voice():
         synth = sine()
@@ -1011,20 +1015,22 @@ def test_foreground_swaps_are_click_free(hooks):
         return synth
 
     rng = np.random.default_rng(12)
-    pop = agents.Population(2, rate=np.array([0.9, 1.3]), pitch=np.array([220.0, 330.0]))
+    pan = np.array([-0.8, 0.8])
+    pop = agents.Population(2, rate=np.array([0.9, 1.3]), pitch=np.array([220.0, 330.0]), pan=pan)
     breath = agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
     sr = float(_shared.block[H_SR])
     lookahead = _shared.limiter_latency() / sr
     out, swaps = [], []
     with pinned_clock(60), offline.rendering():
         voices = agents.Voices(pop, voice=voice, foreground=1)
-        voices.bind(amp=breath, pitch="pitch")
+        voices.bind(amp=breath, pitch="pitch", pan="pan")
         start = float(_shared.block[H_FRAMES]) / sr
         for frame in range(420):
             at(frame)
             if frame % 24 == 12:  # the one sounding dies, and one is born
                 pop.kill(pop.id == voices.ids[0])
-                pop.spawn(1, rate=rng.uniform(0.5, 1.5), pitch=rng.choice([220.0, 330.0]))
+                pitch, side = rng.choice([220.0, 330.0]), rng.choice(pan)
+                pop.spawn(1, rate=rng.uniform(0.5, 1.5), pitch=pitch, pan=side)
             salience = (pop.id == pop.id[(frame // 12) % len(pop)]).astype(float)
             held = voices.ids[0]
             _, horizon = effects._heard_horizon()
@@ -1032,12 +1038,19 @@ def test_foreground_swaps_are_click_free(hooks):
             if frame and voices.ids[0] != held:
                 swaps.append(horizon - start + lookahead)  # where it is in the output
             _state.run_frame_hooks()
-            out.append(offline.render(1 / 60)[:, 0].astype(np.float64))
+            out.append(offline.render(1 / 60).astype(np.float64))
         voices.instruments[0].note_off()
         offline.render(0.3)
     assert len(swaps) >= 30
-    step, normal = second_difference_excess(np.concatenate(out), swaps, sr)
-    assert step < -60.0, (step, normal)
+    audio = np.concatenate(out)
+    for channel in (audio[:, 0], audio[:, 1], audio.sum(axis=1)):  # left, right, both
+        step, normal = second_difference_excess(channel, swaps, sr)
+        assert step < -60.0, (step, normal)
+    both = audio.sum(axis=1)  # the measure's own check: a small gain step at a swap,
+    first = int(swaps[len(swaps) // 2] * sr)  # where the swap's sound peaks
+    peak = first + int(np.argmax(np.abs(both[first : first + int(0.06 * sr)])))
+    both[peak:] *= 10 ** (0.5 / 20)
+    assert second_difference_excess(both, swaps, sr)[0] > -60.0
     del voices
     gc.collect()
 
