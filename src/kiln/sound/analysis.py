@@ -101,8 +101,8 @@ def _latest(source: str, n: int) -> tuple[np.ndarray, int]:
 def _band_edges(n_bands: int, sample_rate: float) -> np.ndarray:
     """Returns the ``n_bands + 1`` band edges in Hz, log-spaced from 40 Hz to 16 kHz.
 
-    Edge ``i`` is ``LOW_HZ * (HIGH_HZ / LOW_HZ) ** (i / n_bands)``. The top
-    edge is capped at 0.45 of the sample rate.
+    Edge ``i`` is ``LOW_HZ * (high / LOW_HZ) ** (i / n_bands)``, where ``high`` is
+    ``HIGH_HZ`` or 0.45 of the sample rate if that is lower, so every edge moves with it.
     """
     high = min(HIGH_HZ, 0.45 * sample_rate)
     return LOW_HZ * (high / LOW_HZ) ** (np.arange(n_bands + 1) / n_bands)

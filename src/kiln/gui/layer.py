@@ -384,8 +384,8 @@ class GuiLayer:
         """Offers a key press to the open popup, then to the focus, then Esc to open pickers.
 
         An open popup takes every key but Tab (Esc closes it). Esc with a colour picker open
-        closes the pickers and goes no further, so it never quits, even with ``escape_quits``
-        True; with nothing open it is the App's.
+        closes the pickers and goes no further, so it never quits, even with
+        ``kiln.window.exit_on_escape`` True; with nothing open it is the App's.
         """
         popup = self._popup
         if popup is not None:

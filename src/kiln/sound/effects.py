@@ -606,7 +606,7 @@ class _Listened:
     _source = "output"
 
     def level(self) -> float:
-        """Returns how loud the sound is right now, from 0 to 1 (the RMS of the newest 21 ms).
+        """Returns how loud the sound is right now, from 0 to 1.
 
         The level is the RMS (root mean square) of the newest 1024 samples (21 ms
         at 48 kHz), so a sine of peak 0.5 (-6 dBFS) reads 0.354 and a full-scale
@@ -641,8 +641,9 @@ class _Listened:
         - **Window and FFT:** a Hann window, then a real FFT. Each bin is scaled so a
           full-scale sine reads 0 dB, whatever the window.
         - **Bands:** log-spaced, so each band is the same musical interval wide:
-          edge ``i`` is ``40 * (16000 / 40) ** (i / bands)`` Hz (128 bands are about
-          0.8 of a semitone each). The top edge is at most 0.45 of the sample rate.
+          edge ``i`` is ``40 * (top / 40) ** (i / bands)`` Hz, where ``top`` is 16 kHz,
+          or 0.45 of the sample rate if that is lower (at 48 kHz, 128 bands are about
+          0.8 of a semitone each).
           A band reads the larger of its loudest bin and the spectrum at its centre;
           a band narrower than one bin (the lowest ones) reads only its centre, so
           low bands move smoothly.
@@ -658,7 +659,7 @@ class _Listened:
             bands: How many bands to return, 1 to 1024.
 
         Returns:
-            A float64 NumPy array of ``bands`` values.
+            A float64 NumPy array of ``bands`` values from 0 to 1, lowest pitch first.
 
         Raises:
             ImportError: The "sound" extra is not installed.
