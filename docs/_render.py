@@ -272,10 +272,29 @@ _SOUND_MEDIA = Path("media")  # relative to the page: Quarto runs cells in its f
 _sound = {"page": "sound", "count": 0, "clip": None}
 
 
+def reset_sound(*_) -> None:
+    """Puts the offline engine back to silence at sample 0 (``kiln.sound.offline._reset``)."""
+    from kiln.sound.offline import _reset
+
+    _reset()
+
+
 def sound_page(slug: str) -> None:
-    """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1."""
+    """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1.
+
+    Also resets the offline engine before every later code cell, so a cell renders the
+    same whatever the cells before it played (the sample clock seeds the notes' phases,
+    and effect tails and held notes carry over). It runs as an IPython ``pre_run_cell``
+    hook, which Quarto's Jupyter kernel fires, and so before a cell's first engine call.
+    Instruments, effects and settings made by earlier cells stay.
+    """
     _sound["page"] = slug
     _sound["count"] = 0
+    from IPython import get_ipython
+
+    shell = get_ipython()
+    if shell is not None and reset_sound not in shell.events.callbacks["pre_run_cell"]:
+        shell.events.register("pre_run_cell", reset_sound)
 
 
 def wait(seconds: float) -> None:
@@ -465,7 +484,6 @@ def record_visual(
     crf: int = 25,
     with_gui: bool = False,
     loudness: float | None = None,
-    fade_in: float = 0.0,
 ):
     """Runs an App offscreen and shows one video: its animation with the sound it made.
 
@@ -477,8 +495,7 @@ def record_visual(
     ``crf`` is the H.264 quality (higher is smaller and softer), and ``with_gui=True``
     includes the ``kiln.Gui`` panels, as in ``show``. ``loudness`` (LUFS, e.g. -18) applies
     one fixed gain that brings the sound to that integrated loudness, never above a -1 dBFS
-    true peak; ``None`` (the default) keeps the engine's level. ``fade_in`` (seconds) ramps
-    the sound up from silence, to hide a click at the start.
+    true peak; ``None`` (the default) keeps the engine's level.
     """
     import soundfile
 
@@ -503,10 +520,6 @@ def record_visual(
     _SOUND_MEDIA.mkdir(exist_ok=True)
     rate = int(_shared.block[_shared.H_SR])
     audio = np.concatenate(clip)[:, 0]
-    if fade_in > 0:
-        ramp = min(len(audio), round(fade_in * rate))
-        audio = audio.copy()
-        audio[:ramp] *= np.linspace(0.0, 1.0, ramp, dtype=audio.dtype)
     if loudness is not None:
         audio = audio * _loudness_gain(audio, rate, loudness)
     audio = np.clip(audio, -1, 1)

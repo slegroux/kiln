@@ -420,7 +420,7 @@ drop.track.close()
 
 ```{python}
 #| echo: false
-record_visual(example("20_gui_synth.py").GuiSynthExample(demo=True), frames=420, size=(640, 500), crf=28, with_gui=True, loudness=-18, fade_in=0.05)
+record_visual(example("20_gui_synth.py").GuiSynthExample(demo=True), frames=420, size=(640, 500), crf=28, with_gui=True, loudness=-18)
 ```
 
 [`20_gui_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/20_gui_synth.py): a synth you play and shape from a panel, with the sound drawn live. See the [Sound tutorial](tutorials/sound.qmd).
