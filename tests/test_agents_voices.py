@@ -289,3 +289,99 @@ def test_voices_import_sound_only_when_made():
     )
     subprocess.run([sys.executable, "-c", code], check=True)
     assert math.isfinite(1.0)
+
+
+# --- explicit anchors while a Voices plays the rhythm (review of item 4: probes B to E)
+
+CHUNK = 8  # the audio's rule is read back from the kernel every CHUNK samples
+
+
+def fine_run(fps, frames, *, rate=1.0, before=None, after=None):
+    """One breathing agent with a Voices; the kernel's rule is read every CHUNK samples.
+
+    ``before(frame, pop, breath)`` runs in App.update before ``voices.update``, and
+    ``after`` after it. Returns the largest drawing-versus-audio error in ms (the phase
+    gap at each drawn heard time over the rate the audio plays there) and the largest
+    jump of the audio's phase between chunks, in cycles.
+    """
+    pop = agents.Population(1, rate=rate, pitch=1000.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.5)
+    sr = float(_shared.block[H_SR])
+    heard, drawn = [], []
+    with pinned_clock(fps), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=1)
+        voices.bind(amp=breath, pitch="pitch")
+        synth = voices.instruments[0]
+        for frame in range(frames):
+            at(frame)
+            if before:
+                before(frame, pop, breath)
+            voices.update()
+            if after:
+                after(frame, pop, breath)
+            _state.run_frame_hooks()
+            drawn.append((breath._now(), float(breath.phase()[0])))
+            total, done = int(round(sr / fps)), 0
+            while done < total:
+                n = min(CHUNK, total - done)
+                offline.render(n / sr)
+                done += n
+                s = float(_shared.block[H_FRAMES]) - 1.0  # the last sample made
+                r = param(synth, P_CTRL + A_RHYTHM_RATE)
+                p = param(synth, P_CTRL + A_RHYTHM_PHASE)
+                p += r * (s - param(synth, P_CTRL + A_RHYTHM_SAMPLE)) / sr
+                heard.append((s, p % 1.0, r))
+        synth.note_off()
+        offline.render(0.05)
+    heard, drawn = np.array(heard), np.array(drawn)
+    settled = slice(int(0.3 * fps), None)  # past the first frames, before the rule is on
+    samples = drawn[settled, 0] * sr
+    i = np.searchsorted(heard[:, 0], samples).clip(1, len(heard) - 1)
+    audio = heard[i, 1] - heard[i, 2] * (heard[i, 0] - samples) / sr  # back to the sample
+    gap = np.abs((audio - drawn[settled, 1] + 0.5) % 1.0 - 0.5)
+    error_ms = 1e3 * (gap / np.maximum(heard[i, 2], 1e-9)).max()
+    expected = heard[1:, 2] * np.diff(heard[:, 0]) / sr
+    jump = np.abs((np.diff(heard[:, 1]) - expected + 0.5) % 1.0 - 0.5)
+    jump[: int(0.3 * sr / CHUNK)] = 0.0
+    return error_ms, jump.max()
+
+
+def test_a_change_before_the_update_is_heard_where_it_is_drawn(hooks):
+    def change(frame, pop, breath):
+        if frame == 30:
+            pop.rate[:] = 2.0
+
+    error_ms, jump = fine_run(60, 60, before=change)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def test_an_anchor_after_the_update_never_rewrites_what_the_audio_played(hooks):
+    """Probe B: 0.2 -> 2.5 Hz before the update is sent; back to 0.2 after it, anchored."""
+
+    def change(frame, pop, breath):
+        if frame == 30:
+            pop.rate[:] = 2.5
+
+    def back(frame, pop, breath):
+        if frame == 30:
+            pop.rate[:] = 0.2
+            breath.anchor()
+
+    error_ms, jump = fine_run(60, 60, rate=0.2, before=change, after=back)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def test_an_anchor_already_sent_is_never_replaced_by_an_earlier_change(hooks):
+    """Probe E: a future anchor is sent, then a change comes before it."""
+
+    def ahead(frame, pop, breath):
+        if frame == 30:
+            pop.rate[:] = 2.0
+            breath.anchor(time=breath._sent + 0.3)
+
+    def earlier(frame, pop, breath):
+        if frame == 33:
+            pop.rate[:] = 0.5
+
+    error_ms, jump = fine_run(60, 80, before=earlier, after=ahead)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)

@@ -439,11 +439,25 @@ class Rhythm:
             object.__setattr__(self.pop, name, wider)
             self.pop._shapes[name] = wider.shape[1:]
 
+    def _sent_rows(self, rows: np.ndarray) -> np.ndarray:
+        """Which of ``rows`` have a current anchor the audio already has (a Voices sent it)."""
+        if self._clock != "sound" or self._sent is None or self._resend:
+            return np.zeros(len(rows), bool)
+        return ~np.isin(self.pop.id[rows], self._unsent)
+
     def _segment(self, rows: np.ndarray, time: float, rate: np.ndarray) -> None:
-        """Starts a segment at ``time`` for ``rows``, from the phase reached by then."""
-        phase = self._phases(rows, time)
+        """Starts a segment at ``time`` for ``rows``, from the phase reached by then.
+
+        An anchor the audio already has is never changed: the new segment starts no
+        earlier than it and goes after it, with the sent one kept in the ring (so the
+        drawing reads, and ``_take`` continues from, what the audio plays). Any other
+        segment that starts after ``time`` is dropped and replaced.
+        """
         anchor_time = getattr(self.pop, self._field("time"))
-        later = rows[time > anchor_time[rows]]  # else the segment it replaces is dropped
+        sent = self._sent_rows(rows)
+        times = np.where(sent, np.maximum(time, anchor_time[rows]), time)
+        phase = self._phases(rows, times)
+        later = rows[(times > anchor_time[rows]) | sent]
         if len(later):
             self._room(later)
         anchor_time, anchor_phase, anchor_rate, ring, _ = self._anchors()
@@ -452,7 +466,7 @@ class Rhythm:
             ring[later, 0, 0] = anchor_time[later]
             ring[later, 0, 1] = anchor_phase[later]
             ring[later, 0, 2] = anchor_rate[later]
-        anchor_time[rows] = time
+        anchor_time[rows] = times
         anchor_phase[rows] = phase
         anchor_rate[rows] = rate[rows]
 
