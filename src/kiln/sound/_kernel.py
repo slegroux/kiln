@@ -564,20 +564,20 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     # The rhythm: the phase at this chunk's first sample, t0, exact; then a step a sample.
     # A held voice plays its instrument's rule; a released one keeps the rule it last
     # played, so the tail of a slot's old note never takes on the next note's rule.
-    r = s + S_RULE - A_RHYTHM_RATE  # r + A_RHYTHM_* is the voice's copy of the control
+    rule = s + S_RULE - A_RHYTHM_RATE  # rule + A_RHYTHM_* is the voice's copy of the control
     if gate > 0.0:
         for i in range(A_RHYTHM_RATE, A_RHYTHM_WAVE + 1):
-            block[r + i] = block[c + i]
-    t_rda = block[r + A_RHYTHM_DEPTH_AMP]
-    t_rdc = block[r + A_RHYTHM_DEPTH_CUTOFF]
+            block[rule + i] = block[c + i]
+    t_rda = block[rule + A_RHYTHM_DEPTH_AMP]
+    t_rdc = block[rule + A_RHYTHM_DEPTH_CUTOFF]
     rda = block[s + S_RHYTHM]
     rdc = block[s + S_RHYTHM + 1]
     rhythm = t_rda != 0.0 or t_rdc != 0.0 or rda != 0.0 or rdc != 0.0
-    r_rate = max(block[r + A_RHYTHM_RATE], 0.0)
-    r_wave = int(block[r + A_RHYTHM_WAVE])
+    r_rate = max(block[rule + A_RHYTHM_RATE], 0.0)
+    r_wave = int(block[rule + A_RHYTHM_WAVE])
     r_inc = r_rate / sr
     r_edge = min(r_rate * RHYTHM_EDGE_S, 0.25)
-    r_ph = block[r + A_RHYTHM_PHASE] + r_rate * (t0 - block[r + A_RHYTHM_SAMPLE]) / sr
+    r_ph = block[rule + A_RHYTHM_PHASE] + r_rate * (t0 - block[rule + A_RHYTHM_SAMPLE]) / sr
     r_ph -= math.floor(r_ph)
 
     logf = math.log2(max(block[s_frq], 1e-3))
