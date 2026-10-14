@@ -749,14 +749,16 @@ def _in_use() -> bool:
 
 
 def _heard_horizon() -> tuple[float, float]:
-    """``(heard, horizon)`` in seconds on ``master.time``'s base, read now, not clamped at 0.
+    """``(heard, horizon)`` in seconds, read now, not clamped at 0.
 
-    ``heard`` is ``master.time`` read fresh (not the frame's reading); ``horizon`` is the
-    earliest time a timed event written now still sounds on its sample:
-    ``HORIZON_BUFFERS`` buffers past the samples rendered. A rule of time anchored at the
-    horizon is heard exactly; the visuals, which follow ``heard``, meet the anchor
-    ``horizon - heard`` later (the lag: the device's latency, the limiter's lookahead
-    and the buffers ahead).
+    ``heard`` is ``master.time`` read fresh (not the frame's reading), ``display_latency``
+    included: the time to draw by. ``horizon`` is the earliest time a timed event written
+    now still sounds on its sample, ``HORIZON_BUFFERS`` buffers past the samples rendered,
+    on the sample clock's own base (``_sample_at``), which the latency does not move. A
+    rule of time anchored at the horizon is heard exactly; the visuals, which follow
+    ``heard``, meet the anchor ``horizon - heard`` later (the lag: the device's latency,
+    the limiter's lookahead and the buffers ahead, less ``display_latency``; below 0 when
+    the latency is larger, as the drawing is ahead of the sound by it).
     """
     from kiln.sound._events import sample_time
 
@@ -771,13 +773,18 @@ def _heard_horizon() -> tuple[float, float]:
         heard = now - _shared.limiter_latency()
     sr = float(block[H_SR])
     ahead = HORIZON_BUFFERS * float(block[_shared.H_BUFFER])
-    latency = master._display_latency
-    return heard / sr + latency, (now + ahead) / sr + latency
+    return heard / sr + master._display_latency, (now + ahead) / sr
 
 
 def _sample_at(seconds: float) -> float:
-    """The sample of the clock (``H_FRAMES``) heard at ``seconds`` of ``master.time``."""
-    return (seconds - master._display_latency) * float(_shared.block[H_SR])
+    """The sample of the clock (``H_FRAMES``) that plays a rule's time ``seconds``.
+
+    The audio plays a rule of the heard clock on the sample clock as it is, so
+    ``display_latency`` moves only the drawing, never the sound: the sample is heard when
+    ``master.time`` reads ``seconds`` plus the latency, which is when a frame drawn at
+    ``seconds`` is seen.
+    """
+    return seconds * float(_shared.block[H_SR])
 
 
 def _hook_clock() -> None:

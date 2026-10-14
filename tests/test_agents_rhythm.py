@@ -675,11 +675,12 @@ def test_the_sound_breathes_in_phase_with_the_drawing(case):
 
     Rate changes at chosen frames, on consecutive frames (at 144 fps, several anchors are
     in flight within the lag) and inside fixed steps at 30 and 144 fps; one case with a
-    5 ms limiter lookahead and a display latency, both compensated.
+    5 ms limiter lookahead, taken off the sound's times, and a display latency of 30 ms,
+    by which the drawing leads the sound (above the lag: changes land at the drawn time).
     """
     fps, seconds, changes, options = AV.PHASE_CASES[case]
     run = AV.breathing_run(fps, seconds, changes, **options)
-    crossings, frames = AV.phase_error_ms(*run, latency=options.get("latency", 0.0))
+    crossings, frames = AV.phase_error_ms(*run)
     assert crossings <= AV.PHASE_GATE_MS and frames <= AV.PHASE_GATE_MS, (crossings, frames)
 
 

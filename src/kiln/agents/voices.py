@@ -54,7 +54,9 @@ class Voices:
 
     What the voices play comes from ``bind``: a ``Rhythm`` that moves the loudness
     (``amp``) and the cutoff (``cutoff``), on the audio thread, per sample, in phase with
-    what is drawn by ``rhythm.value()``; the pitch; and the pan. The rhythm follows the
+    what is drawn by ``rhythm.value()`` (the drawing ahead by
+    ``kiln.master.display_latency``, the time a frame takes to be seen); the pitch; and
+    the pan. The rhythm follows the
     heard clock while sound is in use (the device plays, or
     ``kiln.sound.offline.rendering``); until it does, the voices play with the rhythm
     off.
@@ -218,14 +220,15 @@ class Voices:
         """Gives the slots to the most salient agents and sends what they play. Once a frame.
 
         Call it in ``App.update``, after the simulation's steps. It anchors the bound
-        rhythm at the render horizon (``Rhythm.anchor(time=horizon)``), so the rate
-        changes of this frame take effect where the audio can play them exactly, and
-        sends each sounding agent's anchors that the audio has not had yet as timed
-        controls on their samples. A slot that changes hands gets its note, pitch, pan and
-        rhythm on the same sample. With a Voices playing a rhythm, a rate written in a
-        fixed step (or anywhere in a frame) takes effect at the next update's horizon,
-        within a frame of when it was written, the earliest the audio can play it
-        exactly.
+        rhythm at the render horizon (``Rhythm.anchor(time=horizon)``), or at the
+        frame's time when the drawing is past it (a ``display_latency`` above the lag),
+        so the rate changes of this frame take effect where the audio can play them
+        exactly, and sends each sounding agent's anchors that the audio has not had yet
+        as timed controls on their samples. A slot that changes hands gets its note,
+        pitch, pan and rhythm on the same sample. With a Voices playing a rhythm, a rate
+        written in a fixed step (or anywhere in a frame) takes effect at the next
+        update's horizon, within a frame of when it was written, the earliest the audio
+        can play it exactly.
 
         Args:
             salience: One number per agent: the agents of highest salience sound (ties
@@ -248,16 +251,18 @@ class Voices:
 
         chosen = self._chosen(salience)
         _, horizon = effects._heard_horizon()
-        at = effects._sample_at(horizon)
         rhythm = self._rhythm()
         resend = np.zeros(0, np.int64)
         ruled = False  # the rhythm is on the heard clock, so the audio can play it
         if rhythm is not None:
             rhythm._sync()
             if rhythm._clock == "sound":
+                # with a display latency above the lag the drawing is past the horizon
+                horizon = max(horizon, rhythm._now())  # never before what was drawn
                 rhythm.anchor(time=horizon)
                 resend = rhythm._take(horizon)
                 ruled = True
+        at = effects._sample_at(horizon)
         ids = self.pop.id
         pitch = self._values(self._pitch, "pitch")
         pan = np.clip(self._values(self._pan, "pan"), -1.0, 1.0)
@@ -345,9 +350,8 @@ class Voices:
         for seg in segments:
             final[max(effects._sample_at(seg[0]), at)] = seg
         sr = float(_shared.block[_shared.H_SR])
-        latency = effects.master.display_latency
         for when in sorted(set(ahead) - set(final)):  # queued from before: reconciled
-            final[when] = rhythm._segment_at(row, when / sr + latency)
+            final[when] = rhythm._segment_at(row, when / sr)
         # a sample whose last queued trio is the one in force already needs nothing more
         sends = [(when, seg) for when, seg in final.items() if ahead.get(when) != seg]
         queued = dict(ahead)

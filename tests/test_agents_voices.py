@@ -687,6 +687,32 @@ def test_a_change_of_display_latency_moves_the_drawing_by_it_at_once(hooks, late
     np.testing.assert_allclose(step[40:], 1 / 60, atol=1e-9)  # then on as before
 
 
+@pytest.mark.parametrize("latency", [-0.02, 0.02])
+def test_display_latency_moves_the_drawing_and_never_the_sound(hooks, latency):
+    """Review 4's LOW-2: with a Voices bound, a change of the knob moves the drawing by it,
+    at once; the audio plays on with no jump; and from then on, through later changes of
+    rate, the audio plays on sample ``t * sr`` what the drawing reads at ``t``. That
+    sample is heard when ``master.time`` is ``t + display_latency``: the picture leads the
+    sound by the knob's value, the time a frame takes to be seen."""
+
+    def changes(frame, pop, breath):
+        if frame in (35, 70, 100):
+            pop.rate[:] = {35: 1.5, 70: 0.7, 100: 1.2}[frame]
+        if frame == 40:
+            kiln.master.display_latency = latency
+
+    stats = {}
+    try:
+        error_ms, jump = fine_run(60, 140, before=changes, stats=stats)
+    finally:
+        kiln.master.display_latency = 0.0
+    drawn = stats["drawn"]
+    assert drawn[40, 0] - drawn[39, 0] == pytest.approx(1 / 60 + latency, abs=1e-9)
+    moved = (drawn[40, 1] - drawn[39, 1] + 0.5) % 1.0 - 0.5
+    assert moved == pytest.approx(1.5 * (1 / 60 + latency), abs=1e-9)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
 @pytest.mark.parametrize("how", ["kill", "hand-over"])
 def test_a_rule_queued_ahead_for_a_new_holder_follows_its_later_changes(hooks, how):
     """Review 4's M-B: A has an anchor 0.4 s ahead; the slot passes to B (A dies, or B is

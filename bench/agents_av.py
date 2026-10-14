@@ -44,7 +44,9 @@ and inside fixed steps, at 30, 60 and 144 fps. The envelope (demodulated at the
 carrier, averaged without delay over two of its periods) is set against the drawn value
 two ways: the times both cross their middle, and frame by frame, the least phase error
 the gap between the two values implies at the rate in force there. The limiter's
-lookahead is taken off the sound's times. The sound the loop plays is 8 slot voices only;
+lookahead is taken off the sound's times; the drawing should lead the sound by
+``display_latency`` (a frame drawn is seen that much later), so a frame is set against
+the sound made for the time it is drawn at. The sound the loop plays is 8 slot voices only;
 the bank and the crowd arrive with plan item 6.
 
 The loop part plays on the audio device (silently: master gain 0) and opens a window, so it
@@ -621,8 +623,13 @@ def zero_crossings(t, y):
     return t[i] + (y[i] / (y[i] - y[i + 1])) * (t[i + 1] - t[i]), np.where(up[i + 1], 1, -1)
 
 
-def phase_error_ms(audio, start, sr, compensation, drawn, latency=0.0, skip=1.0):
+def phase_error_ms(audio, start, sr, compensation, drawn, skip=1.0):
     """The phase error between the drawing and the sound, in ms, measured two ways.
+
+    The drawing's times are ``master.time``'s, ``display_latency`` included: a frame
+    drawn at ``t`` is seen that much later, when the sound made for ``t`` is heard. So the
+    frame drawn at ``t`` is set against the sound at ``t`` of the sample clock, and a
+    picture that leads the sound by the latency, as the knob asks, has no error.
 
     Returns the largest time between the drawing's and the sound's crossings of their
     middle, and the least phase error the frames' values imply between the crossings.
@@ -639,8 +646,8 @@ def phase_error_ms(audio, start, sr, compensation, drawn, latency=0.0, skip=1.0)
     q = np.convolve(audio * np.sin(2 * np.pi * CARRIER_HZ * t), twice, "same")
     envelope = 2.0 * np.hypot(i, q)
     # output sample i left the limiter `compensation` samples after it was made, and was
-    # made at the heard time master.time gives it
-    heard = (start + np.arange(n) - compensation) / sr + latency
+    # made at the heard time of the sample clock (master.time less display_latency)
+    heard = (start + np.arange(n) - compensation) / sr
     lo, hi = heard[0] + skip, heard[-1] - 0.5
     keep = (heard > lo) & (heard < hi)
     middle = 0.5 * (envelope[keep].max() + envelope[keep].min())
@@ -666,7 +673,7 @@ def part_phase() -> dict:
     out = {}
     for name, (fps, seconds, changes, options) in PHASE_CASES.items():
         run = breathing_run(fps, seconds, changes, **options)
-        crossings, frames = phase_error_ms(*run, latency=options.get("latency", 0.0))
+        crossings, frames = phase_error_ms(*run)
         out[name] = {"crossings_ms": crossings, "frames_ms": frames}
     return out
 

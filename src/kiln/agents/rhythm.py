@@ -40,7 +40,10 @@ On the heard clock:
 - The heard clock never goes back within a stream: a reading earlier than the last one
   (jitter, a stale reading, a restarted device learning its latency) is held at the last
   one until the clock catches up, a short pause. A change of
-  ``kiln.master.display_latency`` is no step of the clock: it applies at once, exactly.
+  ``kiln.master.display_latency`` is no step of the clock: it applies at once, exactly,
+  and moves only the drawing. An ``agents.Voices`` plays the rule on the sample clock
+  as it is, so the sound never jumps, and the picture leads it by the latency, the
+  time a frame takes to be seen.
 - The source changes only at that reading, at a frame, by a pure shift of the time base:
   every phase carries over, with no jump and no frozen frame, also when the device's
   ``stop()`` blocks ``App.update`` while it drains its buffers (the frame that switches
@@ -48,10 +51,11 @@ On the heard clock:
   times come before that reading, takes effect there).
 - A change takes effect at the render horizon, the heard time the audio can still play
   it at exactly, which the drawing reaches a little later (the lag: the device's
-  latency, the limiter's lookahead and a buffer or two). Until then a reading sees the
-  old segment: each agent keeps a few past segments, as many as its changes within the
-  lag need, so the drawing and the sound agree through a run of changes on consecutive
-  frames.
+  latency, the limiter's lookahead and a buffer or two, less a display latency; with
+  one above that, the drawing is past the horizon, and a change takes effect at the
+  drawn time). Until then a reading sees the old segment: each agent keeps a few past
+  segments, as many as its changes within the lag need, so the drawing and the sound
+  agree through a run of changes on consecutive frames.
 - An anchor is never placed before the last one sent to the audio: an earlier time is
   moved up to it.
 
