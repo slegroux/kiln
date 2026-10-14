@@ -248,10 +248,16 @@ def _frame_time() -> float:
 
 
 def _kiln_frame_time() -> float:
-    """The frame's time on Kiln's clock: its start, so every reading of a frame agrees and a
-    fixed step's change never lands before a time already drawn; but in the frame whose
-    hook switched the source, the hook's reading, so that a long ``App.update`` before
-    the switch (a device's ``stop()`` draining its buffers) is drawn where it ended."""
+    """The frame's time on Kiln's clock: its start, so every reading of a frame agrees.
+
+    What ``App.update`` does after its fixed steps then never moves where a step's change
+    lands: at the step's time. With frames on the step grid that is never before what
+    the last frame drew; off it, as on any real clock, a step can trail that by up to a
+    step (it runs once its whole length has passed). In the frame whose hook switched
+    the source it is the hook's reading instead, so that a long ``App.update`` before
+    the switch (a device's ``stop()`` draining its buffers) is drawn where it ended; a
+    change in the next frame's steps lands no earlier than that (``Rhythm._anchor``).
+    """
     if _state.app is not None and _latch["switched"] != _state.frame_num:
         return _state.frame_start - _state.start_time
     return _frame_time()

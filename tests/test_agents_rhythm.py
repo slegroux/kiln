@@ -819,9 +819,11 @@ def test_a_device_stopped_and_started_live_keeps_the_drawn_phase_continuous(live
     assert abs(circular(p[-1], restart)) < 1e-9
 
 
-def test_a_fixed_step_change_never_lands_before_what_was_drawn(monkeypatch):
+def test_the_rest_of_update_never_moves_a_step_change_off_its_steps_time(monkeypatch):
     """Review 3's MEDIUM-4: on Kiln's clock, with App.update going on after its steps (a
-    real clock, moving within the frame), every change lands at its step's time."""
+    real clock, moving within the frame), every change lands at its step's time. The
+    frames are on the step grid, so none lands before what was drawn (review 4's LOW-3:
+    off the grid a step trails the last frame by up to a step)."""
     from types import SimpleNamespace
 
     from kiln import utils
