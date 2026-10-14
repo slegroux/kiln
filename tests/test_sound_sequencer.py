@@ -61,7 +61,7 @@ class Recorder:
     def _note_on_at(self, at, freq, velocity):
         self.events.append(("on", at, round(freq, 3), velocity))
 
-    def _note_off_at(self, at, freq, velocity=0.0):
+    def _note_off_at(self, at, freq, note=0.0):
         self.events.append(("off", at, round(freq, 3)))
 
     def _controls(self):

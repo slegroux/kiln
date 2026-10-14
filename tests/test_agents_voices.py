@@ -2044,9 +2044,9 @@ def test_calls_past_the_polyphony_are_dropped_and_the_oldest_note_is_stolen_call
         offs = []
         for c, caller in enumerate(voices._callers):
 
-            def note_off(at, freq, velocity=0.0, note=0.0, c=c, off=caller._note_off_at):
+            def note_off(at, freq, note=0.0, c=c, off=caller._note_off_at):
                 offs.append((c, at, freq))
-                off(at, freq, velocity, note)
+                off(at, freq, note)
 
             caller._note_off_at = note_off
 

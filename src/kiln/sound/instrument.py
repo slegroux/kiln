@@ -338,11 +338,9 @@ class Instrument(Bindable):
                 so releasing it is silence even if an earlier key is still down.
             velocity: Release velocity, accepted and unused for now.
         """
-        self._note_off_at(0.0, freq, velocity)
+        self._note_off_at(0.0, freq)
 
-    def _note_off_at(
-        self, at: float, freq: float | None, velocity: float = 0.0, note: float = 0.0
-    ) -> None:
+    def _note_off_at(self, at: float, freq: float | None, note: float = 0.0) -> None:
         """``note_off`` on sample ``at`` of the stream clock; 0 is now.
 
         A ``note`` from ``_note_on_at`` releases that note only, not a later one at
