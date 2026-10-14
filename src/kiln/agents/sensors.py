@@ -25,6 +25,7 @@ from numpy.typing import ArrayLike
 
 from kiln.agents import grid
 from kiln.agents.fields import Field, FlowField
+from kiln.agents.life import _per_agent
 from kiln.agents.population import Population
 
 
@@ -188,12 +189,8 @@ def rays(
                 "rays read a Field's values at their tips; a FlowField holds directions "
                 "(use its sample, or a Field)"
             )
-    radii = np.asarray(radii, np.float64)
     n = len(pop)
-    if radii.ndim and radii.shape != (n,):
-        raise ValueError(f"radii must be one number or one per agent ({n},), got {radii.shape}")
-    if not (np.isfinite(radii).all() and (radii >= 0).all()):
-        raise ValueError("radii must be finite and 0 or more")
+    radii = _per_agent("radii", radii, n)
     seers = _seers(pop, who)
     m = len(seers)
     ways = ray_directions(pop, k, fov, who=who)  # (m, k, 2)

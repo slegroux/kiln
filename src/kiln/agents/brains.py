@@ -26,6 +26,7 @@ import numpy as np
 from numpy.typing import ArrayLike, DTypeLike
 
 from kiln._modes import Mode
+from kiln.agents.life import _per_agent
 from kiln.agents.population import Population
 
 
@@ -224,11 +225,7 @@ def drive(
         raise ValueError(f"dt must be finite and 0 or more, got {dt!r}")
     if not 0 <= max_turn < np.inf:
         raise ValueError(f"max_turn must be finite and 0 or more, got {max_turn!r}")
-    top = np.asarray(max_speed, np.float64)
-    if top.ndim and top.shape != (n,):
-        raise ValueError(f"max_speed must be one number or one per agent ({n},), got {top.shape}")
-    if not (np.isfinite(top).all() and (top >= 0).all()):
-        raise ValueError("max_speed must be finite and 0 or more")
+    top = _per_agent("max_speed", max_speed, n)
     out = np.clip(out[:, :2], -1.0, 1.0)
     angle = np.arctan2(pop.vel[:, 1], pop.vel[:, 0]) + out[:, 0] * (float(max_turn) * dt)
     speed = np.maximum(top * (out[:, 1] + 1.0) * 0.5, top * 1e-6)

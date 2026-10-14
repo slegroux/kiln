@@ -31,6 +31,7 @@ from typing import cast
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents._vec import _headings, _norms
 from kiln.agents.fields import FlowField
 from kiln.agents.population import Population
 from kiln.agents.senses import current, neighbour_pairs, neighbours
@@ -59,7 +60,7 @@ def _positive(value: ArrayLike, what: str) -> np.ndarray:
 
 def _towards(offset: np.ndarray, speed: ArrayLike) -> np.ndarray:
     """Velocities of length ``speed`` along each row of ``offset``; zero where it is."""
-    length = np.sqrt(np.einsum("ij,ij->i", offset, offset))[:, None]
+    length = _norms(offset)[:, None]
     return offset * (_per_agent(speed) / np.where(length > 0, length, np.inf))
 
 
@@ -112,7 +113,7 @@ def arrive(
             f"got shape {slow_radius.shape}"
         )
     offset = np.asarray(target, np.float64) - pop.pos
-    dist = np.sqrt(np.einsum("ij,ij->i", offset, offset))
+    dist = _norms(offset)
     speed = _speed(max_speed) * np.minimum(dist / slow_radius, 1.0)
     return _towards(offset, speed) - pop.vel
 
@@ -160,8 +161,7 @@ def wander(pop: Population, strength: float, rng: np.random.Generator) -> np.nda
         (n, dim) forces in world units per second squared.
     """
     push = rng.standard_normal(pop.vel.shape)
-    speed = np.sqrt(np.einsum("ij,ij->i", pop.vel, pop.vel))[:, None]
-    heading = pop.vel / np.where(speed > 0, speed, np.inf)
+    _, heading = _headings(pop.vel)
     push -= np.einsum("ij,ij->i", push, heading)[:, None] * heading
     return push * strength
 
@@ -292,7 +292,7 @@ def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray
     """
     speed = _per_agent(_speed(max_speed))
     along = flow.sample(pop.pos)
-    length = np.sqrt(np.einsum("ij,ij->i", along, along))[:, None]
+    length = _norms(along)[:, None]
     return along * (speed / np.maximum(length, 1.0)) - pop.vel
 
 
@@ -301,7 +301,7 @@ def _ahead(offset: np.ndarray, speed: np.ndarray, max_lead: float | None) -> np.
 
     At most ``max_lead`` seconds, unless that is None.
     """
-    dist = np.sqrt(np.einsum("ij,ij->i", offset, offset))
+    dist = _norms(offset)
     lead = dist / np.where(speed > 0, speed, np.inf)
     if max_lead is not None:
         if not max_lead >= 0:
@@ -557,8 +557,7 @@ def avoid(
     if n == 0 or len(centers) == 0:
         return force
     vel = pop.vel
-    speed = np.sqrt(np.einsum("ij,ij->i", vel, vel))
-    heading = vel / np.where(speed > 0, speed, np.inf)[:, None]
+    speed, heading = _headings(vel)
 
     # Every agent against every obstacle, (n, k): which ones its look-ahead runs into,
     # and how far along it each one starts. One it is inside started behind it, the
@@ -580,7 +579,7 @@ def avoid(
     which = np.argmin(np.where(hit[who], first[who], np.inf), axis=1)
 
     to = centers[which] - pop.pos[who]
-    dist = np.sqrt(np.einsum("ij,ij->i", to, to))
+    dist = _norms(to)
     h = heading[who]
     # At an obstacle's very centre, out is the way the agent is heading.
     u = np.where((dist > 0)[:, None], to / np.where(dist > 0, dist, 1.0)[:, None], -h)

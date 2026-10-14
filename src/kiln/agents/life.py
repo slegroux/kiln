@@ -60,6 +60,7 @@ def _indices(pop: Population, mask: ArrayLike) -> np.ndarray:
 
 
 def _per_agent(name: str, value: ArrayLike, n: int) -> np.ndarray:
+    """``value`` as floats, one number or one per agent, each finite and 0 or more."""
     value = np.asarray(value, np.float64)
     if value.ndim and value.shape != (n,):
         raise ValueError(f"{name} must be one number or one per agent ({n},), got {value.shape}")
