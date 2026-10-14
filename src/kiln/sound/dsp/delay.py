@@ -1,7 +1,8 @@
 """The delay line, ported from STK (the Synthesis ToolKit, Perry Cook and Gary Scavone).
 
-STK's licence is MIT-style; the credit is in Kiln's ``NOTICE``. Echo and chorus
-build on ``delay_l`` (STK's DelayL).
+STK's licence is MIT-style; the credit is in Kiln's ``NOTICE``. The sfx phaser comb
+(``dsp.sfxr``) runs on ``delay_l`` (STK's DelayL); the effects' lines (``dsp.fx``) use
+the same interpolation on power-of-two buffers.
 
 Stateful units take ``(st, o, ...)``: their state lives at ``st[o:]`` (see
 ``kiln.sound.dsp``).

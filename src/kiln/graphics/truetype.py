@@ -739,4 +739,4 @@ class Font:
         r.instances.fromlist(buf)  # several times faster than extend(list)
 
 
-__all__ = ["BUNDLED_FONTS", "CHARSET", "Rect", "Font"]
+__all__ = ["BUNDLED_FONTS", "CHARSET", "Font", "Rect"]

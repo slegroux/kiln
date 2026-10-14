@@ -1,7 +1,10 @@
 """Ellipse, rectangle, rounded rectangle, line and triangle through the SDF batch."""
 
+from functools import partial
+
 import numpy as np
 import pytest
+from _sketch import DrawSketch, render, rgb
 
 import kiln
 from kiln.testing import render_frames
@@ -12,21 +15,7 @@ BG = (0, 0, 0)
 RED = (255, 0, 0)
 
 
-class Sketch(kiln.App):
-    def __init__(self, fn):
-        self.fn = fn
-
-    def draw(self):
-        kiln.background(*BG)
-        self.fn()
-
-
-def render(fn, size=(128, 128), **kwargs):
-    return render_frames(Sketch(fn), frames=1, size=size, **kwargs)
-
-
-def rgb(pixels, x, y):
-    return tuple(int(c) for c in pixels[y, x, :3])
+render = partial(render, sketch=DrawSketch, size=(128, 128), bg=BG)
 
 
 def red(pixels):

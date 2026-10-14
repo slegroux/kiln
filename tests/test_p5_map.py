@@ -1,7 +1,8 @@
 """Every Kiln name the p5.js page cites exists in ``kiln``."""
 
-import importlib.util
 from pathlib import Path
+
+from conftest import load_module
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_p5_map.py"
 
@@ -25,10 +26,7 @@ kiln.not_checked_in_code()
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location("check_p5_map", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_module("check_p5_map", SCRIPT)
 
 
 def _check(text, tmp_path, monkeypatch):

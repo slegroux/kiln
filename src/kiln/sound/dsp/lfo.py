@@ -25,8 +25,6 @@ SAW = 2
 SQUARE = 3
 SAMPLE_HOLD = 4
 
-LFO_SLOTS = 2
-
 
 @njit(**_JIT)
 def lfo(st, o, inc, shape, rng):

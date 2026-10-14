@@ -441,20 +441,6 @@ def test_the_range_track_does_not_move_while_a_handle_is_dragged():
     assert app.gui._rows[0]._track() == (TRACK_X, TRACK_W)
 
 
-@pytest.fixture
-def cursor_calls(monkeypatch):
-    """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
-    import glfw
-
-    calls = []
-    kinds = {glfw.HAND_CURSOR: "hand", glfw.HRESIZE_CURSOR: "resize"}
-    kinds[glfw.CROSSHAIR_CURSOR] = "crosshair"
-    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
-    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
-    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
-    return calls
-
-
 def test_the_pad_shows_a_crosshair_cursor(cursor_calls):
     run(Pads(), [(0, AWAY), (1, MouseMove(*CENTRE))], frames=3)
     assert cursor_calls == ["crosshair"]

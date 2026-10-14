@@ -2,9 +2,11 @@
 
 import statistics
 import time
+from functools import partial
 
 import numpy as np
 import pytest
+from _sketch import DrawSketch, render, rgb
 
 import kiln
 from kiln import _state
@@ -18,23 +20,7 @@ RED = (255, 0, 0)
 BLUE = (0, 0, 255)
 
 
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw on a black background."""
-
-    def __init__(self, fn):
-        self.fn = fn
-
-    def draw(self):
-        kiln.background(0)
-        self.fn()
-
-
-def render(fn, size=(128, 128)):
-    return render_frames(Sketch(fn), frames=1, size=size)
-
-
-def rgb(pixels, x, y):
-    return tuple(int(c) for c in pixels[y, x, :3])
+render = partial(render, sketch=DrawSketch, size=(128, 128))
 
 
 def segment_list():

@@ -8,8 +8,10 @@ returned SUCCESS, RUNNING and FAILURE for at the last tick.
 
 from __future__ import annotations
 
-from kiln.graphics import Blend, blend, fill, lines, rect, stroke, style, text, transform, translate
+from kiln.agents.tree import _LEAF
+from kiln.graphics import Blend, blend, fill, lines, rect, stroke, style, transform, translate
 from kiln.gui import theme
+from kiln.gui.widgets import Fonts, shadow
 
 # Sizes in points.
 PAD = 12  # panel edge to content
@@ -29,24 +31,16 @@ HEADS = ("SUCCESS", "RUNNING", "FAILURE")
 COLUMNS = (1, 2, 0)  # the Status each column counts
 
 
-class _Type:
-    """The overlay's fonts, made once for every tree, with their cap heights."""
+class _Type(Fonts):
+    """The panel's fonts plus the column heads' smaller one, made once.
+
+    The title is in the caption font, a composite's name in the label font, and a
+    leaf's name and the counts in the value font.
+    """
 
     def __init__(self) -> None:
-        from kiln.graphics.truetype import Font
-
-        self.title = Font(*theme.CAPTION_FONT)
-        self.head = Font("Inter SemiBold", 9)
-        self.composite = Font(*theme.LABEL_FONT)
-        self.leaf = Font(*theme.VALUE_FONT)
-        self.count = Font(*theme.VALUE_FONT)
-        self.half_cap = {
-            f: -f.text_bounds("H", 0, 0).y / 2
-            for f in (self.title, self.head, self.composite, self.leaf, self.count)
-        }
-
-    def draw(self, font, s: str, x: float, cy: float) -> None:
-        text(s, round(x), round(cy + self.half_cap[font]), font=font)
+        super().__init__()
+        self.head = self._add("Inter SemiBold", 9)
 
 
 _type: _Type | None = None
@@ -77,11 +71,11 @@ def draw(tree, x: float, y: float) -> None:
     type_ = _fonts()
     nodes = tree.nodes
     counts = tree.counts
-    is_leaf = tree._kind
+    leaf = [kind == _LEAF for kind in tree._kind]
     cx = [PAD + INDENT * depth + (1 if depth else 0) for depth, _ in nodes]
-    names = [type_.leaf if is_leaf[i] == 0 else type_.composite for i in range(len(nodes))]
+    names = [type_.value if leaf[i] else type_.label for i in range(len(nodes))]
     shown = [_fit(names[i], name, NAME_MAX - cx[i]) for i, (_, name) in enumerate(nodes)]
-    longest = max(cx[i] + names[i].text_width(text) for i, text in enumerate(shown))
+    longest = max(cx[i] + names[i].text_width(label) for i, label in enumerate(shown))
     bar_x = longest + GAP
     first = bar_x + BAR[0] + BAR_GAP  # left edge of the first count column
     width = first + COLUMN * 3 + PAD - 8
@@ -92,9 +86,7 @@ def draw(tree, x: float, y: float) -> None:
         blend(Blend.ALPHA)
 
         # Pass 1: every shape (one segment).
-        for grow, drop, alpha in theme.SHADOW:
-            fill(0, 0, 0, alpha)
-            rect(-grow, -grow + drop, width + 2 * grow, height + 2 * grow, radius=10 + grow)
+        shadow(0, 0, width, height, 10, theme.SHADOW)
         fill(theme.PANEL_FILL)
         rect(0, 0, width, height, radius=10)
         fill(None)
@@ -139,19 +131,17 @@ def draw(tree, x: float, y: float) -> None:
                         at += w
 
         # Pass 2: every piece of text (one segment).
-        fill(255, 255, 255, 120)
-        type_.draw(type_.title, "BEHAVIOUR TREE", PAD, HEADER / 2 - 3)
+        type_.draw(type_.caption, "BEHAVIOUR TREE", PAD, HEADER / 2 - 3, (255, 255, 255, 120))
         for c, (head, ink) in enumerate(zip(HEADS, INK, strict=True)):
-            fill(*ink, 200)
             right = first + COLUMN * (c + 1) - 8
-            type_.draw(type_.head, head, right - type_.head.text_width(head), HEADER / 2 - 3)
-        for i, text in enumerate(shown):
+            left = right - type_.head.text_width(head)
+            type_.draw(type_.head, head, left, HEADER / 2 - 3, (*ink, 200))
+        for i, label in enumerate(shown):
             cy = HEADER + ROW * i + ROW / 2
-            fill(255, 255, 255, 235 if is_leaf[i] == 0 else 245)
-            type_.draw(names[i], text, cx[i], cy)
+            type_.draw(names[i], label, cx[i], cy, (255, 255, 255, 235 if leaf[i] else 245))
             for c, (status, ink) in enumerate(zip(COLUMNS, INK, strict=True)):
                 n = int(counts[i, status])
-                text = _count(n)
-                fill(*ink, 235 if n else 90)
+                count = _count(n)
                 right = first + COLUMN * (c + 1) - 8
-                type_.draw(type_.count, text, right - type_.count.text_width(text), cy)
+                left = right - type_.value.text_width(count)
+                type_.draw(type_.value, count, left, cy, (*ink, 235 if n else 90))

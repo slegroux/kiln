@@ -43,14 +43,15 @@ from kiln.gui.widgets import (
     note_number,
     outline,
     rounded,
+    shadow,
 )
 
 
 class Gui:
     """A panel of controls drawn by Kiln on top of the sketch.
 
-    Make it in ``setup`` and add controls; each control returns the
-    ``Parameter`` it edits, so the sketch reads it like a number (``param.value`` sets it)::
+    Make it in ``setup`` and add controls; each control returns the ``Parameter`` it edits,
+    so the sketch reads it like a number (``param.value`` sets it)::
 
         def setup(self):
             self.gui = kiln.Gui("Circle")
@@ -59,12 +60,12 @@ class Gui:
         def draw(self):
             kiln.circle(320, 240, self.radius)
 
-    There is no ``draw`` call: every panel is drawn after
-    ``App.draw``, on top, on the window (even if an Fbo was left open), with
-    its own transform and style, which are put back afterwards. The panels are
-    drawn on a copy of the frame, never into the sketch's canvas, so a sketch
-    that keeps its frames (``window.auto_clear = False``, trails) keeps its art
-    under them. A sketch with no Gui renders exactly as before.
+    There is no ``draw`` call: every panel is drawn after ``App.draw``, on top,
+    on the window (even if an Fbo was left open), with its own transform and
+    style, which are put back afterwards. The panels are drawn on a copy of the
+    frame, never into the sketch's canvas, so a sketch that keeps its frames
+    (``window.auto_clear = False``, trails) keeps its art under them. A sketch
+    with no Gui is unaffected.
 
     The panels are a tool, not part of the art: ``save_screen``,
     ``Image.grab_screen`` and ``kiln.testing.render_frames`` return the sketch
@@ -91,11 +92,10 @@ class Gui:
     control whose path is taken raises ValueError, so the same name may appear
     in different folders but not twice in one.
 
-    Hovering a control shows a pointing hand (clickable), a horizontal-resize
-    arrow (slider), a vertical-resize arrow (knob) or a crosshair (XY pad), and after about
-    0.6 s its ``tip`` if it has one. The cursor
-    changes only when the pointer enters or leaves a control, so a sketch that sets
-    its own cursor is not fought every frame.
+    Hovering a control shows a pointing hand (clickable), a horizontal-resize arrow
+    (slider), a vertical-resize arrow (knob) or a crosshair (XY pad), and after about
+    0.6 s its ``tip`` if it has one. The cursor changes only when the pointer enters or
+    leaves a control, so a sketch that sets its own cursor is not fought every frame.
 
     Args:
         title: The header's text.
@@ -233,24 +233,8 @@ class Gui:
             TypeError: A bound or the value is not a number, or ``format`` is not a str.
         """
         param = Parameter(name, value, min, max)
-        lo, hi = _bounds(param)
-        if not lo < hi:
-            raise ValueError(f"slider {name!r}: min {min} must be less than max {max}")
-        if format is not None:
-            if not isinstance(format, str):
-                raise TypeError(f"slider {name!r}: format must be a str, got {format!r}")
-            for sample in (param.value, param.min, param.max):
-                try:
-                    format.format(sample)
-                except (
-                    ValueError,
-                    IndexError,
-                    KeyError,
-                    AttributeError,
-                    TypeError,
-                    OverflowError,
-                ) as error:
-                    raise ValueError(f"slider {name!r}: bad format {format!r}: {error}") from error
+        self._check_span("slider", name, param, min, max)
+        self._check_format("slider", name, format, (param.value, param.min, param.max))
         self._add(Slider(param, format, tip))
         return param
 
@@ -371,9 +355,7 @@ class Gui:
             TypeError: ``value`` is not a pair of numbers.
         """
         param = Parameter(name, value, min, max, kind="xy")
-        lo, hi = _bounds(param)
-        if not lo < hi:
-            raise ValueError(f"xy {name!r}: min {min} must be less than max {max}")
+        self._check_span("xy", name, param, min, max)
         self._add(XYPad(param, tip))
         return param
 
@@ -414,24 +396,8 @@ class Gui:
             TypeError: ``value`` is not a pair of numbers.
         """
         param = Parameter(name, value, min, max, kind="range")
-        lo, hi = _bounds(param)
-        if not lo < hi:
-            raise ValueError(f"range {name!r}: min {min} must be less than max {max}")
-        if format is not None:
-            if not isinstance(format, str):
-                raise TypeError(f"range {name!r}: format must be a str, got {format!r}")
-            for sample in (*param.value, param.min, param.max):
-                try:
-                    format.format(sample)
-                except (
-                    ValueError,
-                    IndexError,
-                    KeyError,
-                    AttributeError,
-                    TypeError,
-                    OverflowError,
-                ) as error:
-                    raise ValueError(f"range {name!r}: bad format {format!r}: {error}") from error
+        self._check_span("range", name, param, min, max)
+        self._check_format("range", name, format, (*param.value, param.min, param.max))
         self._add(RangeSlider(param, format, tip))
         return param
 
@@ -468,9 +434,7 @@ class Gui:
                 raise TypeError(f"each knob is a (name, value, min, max) tuple, got {knob!r}")
             name, value, low, high = knob
             param = Parameter(name, value, low, high)
-            lo, hi = _bounds(param)
-            if not lo < hi:
-                raise ValueError(f"knob {name!r}: min {low} must be less than max {high}")
+            self._check_span("knob", name, param, low, high)
             params.append(param)
         self._add(Knobs(params, tip))
         return params
@@ -510,9 +474,9 @@ class Gui:
 
         Raises:
             ValueError: No tracks, repeated track names, ``steps`` below 1 or too many to
-                fit the panel (a cell under 1 pt wide), ``value`` of
-                the wrong shape or with a cell that is not 0, 1 or 2, or a name already
-                used at this path in the panel.
+                fit the panel (a cell under 1 pt wide), ``value`` of the wrong shape or
+                with a cell that is not 0, 1 or 2, or a name already used at this path in
+                the panel.
             TypeError: ``tracks`` holds something that is not a string, or ``steps`` is
                 not an int.
         """
@@ -619,8 +583,8 @@ class Gui:
     ) -> Iterator[None]:
         """Groups the controls made inside a ``with`` block under a foldable caption.
 
-        Clicking the caption folds the group, and
-        the panel's height follows. Folders nest::
+        Clicking the caption folds the group, and the panel's height follows.
+        Folders nest::
 
             with self.gui.folder("Flow"):
                 self.scale = self.gui.slider("scale", 0.5, 0.0, 1.0)
@@ -647,12 +611,12 @@ class Gui:
     ) -> None:
         """Adds a live graph: a line of ``fn()`` over the last two seconds or so.
 
-        The panel calls
-        ``fn()`` once per frame it draws, keeps the last ``theme.GRAPH_HISTORY``
-        values (two seconds at 60 fps) and draws them as one line from ``min``
-        (the bottom) to ``max`` (the top); a value outside them is clamped on
-        the graph. The row also shows the current value as text. It is
-        read-only: it takes no input, and a click on it never reaches the App.
+        The panel calls ``fn()`` once per frame it draws, keeps the last
+        ``theme.GRAPH_HISTORY`` values (two seconds at 60 fps) and draws them as
+        one line from ``min`` (the bottom) to ``max`` (the top); a value outside
+        them is clamped on the graph. The row also shows the current value as
+        text. It is read-only: it takes no input, and a click on it never
+        reaches the App.
 
         Args:
             name: The name shown on the row.
@@ -678,10 +642,10 @@ class Gui:
     def meter(self, name: str, fn: Callable[[], float], *, tip: str | None = None) -> None:
         """Adds a level meter: a row of segments lit up to ``fn()``, a number in [0, 1].
 
-        The panel calls ``fn()`` once per frame
-        it draws; a value outside [0, 1] is clamped. A thin marker holds the
-        highest recent level for about ``theme.METER_HOLD`` seconds, then falls
-        back, timed by the frame clock. Read-only, like ``graph``.
+        The panel calls ``fn()`` once per frame it draws; a value outside [0, 1]
+        is clamped. A thin marker holds the highest recent level for about
+        ``theme.METER_HOLD`` seconds, then falls back, timed by the frame clock.
+        Read-only, like ``graph``.
 
         Args:
             name: The name shown on the row.
@@ -871,6 +835,33 @@ class Gui:
         self._add(Pads(name, rows, cols, first, on_note, on_release, width, tip))
 
     @staticmethod
+    def _check_span(kind: str, name: str, param: Parameter, low: float, high: float) -> None:
+        """Raises unless the Parameter's min is less than its max (``Parameter`` allows equal)."""
+        lo, hi = _bounds(param)
+        if not lo < hi:
+            raise ValueError(f"{kind} {name!r}: min {low} must be less than max {high}")
+
+    @staticmethod
+    def _check_format(kind: str, name: str, format: object, samples: tuple) -> None:
+        """Raises unless ``format`` is None or a ``str.format`` pattern for each sample."""
+        if format is None:
+            return
+        if not isinstance(format, str):
+            raise TypeError(f"{kind} {name!r}: format must be a str, got {format!r}")
+        for sample in samples:
+            try:
+                format.format(sample)
+            except (
+                ValueError,
+                IndexError,
+                KeyError,
+                AttributeError,
+                TypeError,
+                OverflowError,
+            ) as error:
+                raise ValueError(f"{kind} {name!r}: bad format {format!r}: {error}") from error
+
+    @staticmethod
     def _check_callbacks(kind: str, name: str, *callbacks) -> None:
         for fn in callbacks:
             if fn is not None and not callable(fn):
@@ -879,11 +870,10 @@ class Gui:
     def save(self, path: str | Path) -> None:
         """Writes every control's value to a JSON file, keyed by path.
 
-        The file is one
-        object, ``{"radius": 80.0, "Flow/speed": 0.4}``: each control's
-        ``Parameter.path`` and its value in a form JSON holds (a colour, a pair
-        and a choice have theirs). Read-only rows (labels, graphs, meters) are
-        not saved.
+        The file is one object, ``{"radius": 80.0, "Flow/speed": 0.4}``: each
+        control's ``Parameter.path`` and its value in a form JSON holds (a
+        colour, a pair and a choice have theirs). Read-only rows (labels,
+        graphs, meters) are not saved.
 
         Args:
             path: The file to write, replacing it if it exists (it is written whole or not at all).
@@ -897,11 +887,11 @@ class Gui:
     def load(self, path: str | Path) -> None:
         """Sets the controls from a file ``save`` wrote.
 
-        Each value goes
-        through its Parameter's setter, so it is converted and clamped to the
-        Parameter's range, and ``on_change`` listeners run. A control missing
-        from the file keeps its value. A key with no control here, or a value
-        its control cannot take, gives a warning and is skipped; the rest load.
+        Each value goes through its Parameter's setter, so it is converted and
+        clamped to the Parameter's range, and ``on_change`` listeners run. A
+        control missing from the file keeps its value. A key with no control
+        here, or a value its control cannot take, gives a warning and is
+        skipped; the rest load.
 
         Args:
             path: The file to read.
@@ -1087,15 +1077,7 @@ class Gui:
         # Pass 1: every shape (one SDF segment).
         x, y, w, h = self.x, self.y, self.width, self.height
         radius = theme.PANEL_RADIUS
-        for grow, drop, alpha in theme.SHADOW:
-            rounded(
-                x - grow,
-                y - grow + drop,
-                w + 2 * grow,
-                h + 2 * grow,
-                radius + grow,
-                (0, 0, 0, alpha),
-            )
+        shadow(x, y, w, h, radius, theme.SHADOW)
         rounded(x, y, w, h, radius, theme.PANEL_FILL)
         outline(x + 0.5, y + 0.5, w - 1, h - 1, radius - 0.5, theme.HAIRLINE, 1)
         fill(theme.GRIP)

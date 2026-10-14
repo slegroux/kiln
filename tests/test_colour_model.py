@@ -14,6 +14,7 @@ The table every kind follows (hard question C of the naming principles):
 import numpy as np
 import numpy.typing as npt
 import pytest
+from _sketch import rgb
 
 import kiln
 from kiln import _state, agents
@@ -253,10 +254,6 @@ def render(fn, size=SIZE):
 def setup_case(fill, stroke):
     kiln.fill(fill)
     kiln.stroke(stroke, width=4)
-
-
-def rgb(pixels, x, y):
-    return tuple(int(v) for v in pixels[y, x, :3])
 
 
 def star():

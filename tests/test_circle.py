@@ -1,6 +1,9 @@
 """Circles through the SDF instance batch: fill, stroke, AA, order, batching."""
 
+from functools import partial
+
 import pytest
+from _sketch import DrawSketch, render, rgb
 
 import kiln
 from kiln import _state
@@ -14,23 +17,7 @@ BG = (0, 0, 0)
 RED = (255, 0, 0)
 
 
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw on a black background."""
-
-    def __init__(self, fn):
-        self.fn = fn
-
-    def draw(self):
-        kiln.background(*BG)
-        self.fn()
-
-
-def render(fn, size=(128, 128), **kwargs):
-    return render_frames(Sketch(fn), frames=1, size=size, **kwargs)
-
-
-def rgb(pixels, x, y):
-    return tuple(int(c) for c in pixels[y, x, :3])
+render = partial(render, sketch=DrawSketch, size=(128, 128), bg=BG)
 
 
 def test_filled_circle_centre_and_outside():

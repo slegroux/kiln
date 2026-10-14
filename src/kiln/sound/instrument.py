@@ -2,7 +2,6 @@
 
 import itertools
 import math
-import sys
 import time
 import weakref
 from typing import Any
@@ -173,9 +172,9 @@ _release_all._reset_order = 0  # type: ignore[attr-defined]  (before the sequenc
 class Instrument(Bindable):
     """Something you play with notes and shape with named controls.
 
-    Subclasses (``Synth``) choose the sound; this
-    base class carries what every instrument shares: ``note_on``, ``note_off``,
-    ``control_change`` and the ``volume`` control.
+    Subclasses (``Synth``) choose the sound; this base class carries what every
+    instrument shares: ``note_on``, ``note_off``, ``control_change`` and the
+    ``volume`` control.
 
     Creating an instrument loads the sound engine and, unless ``KILN_AUDIO`` is
     ``offline``, opens the default audio device (see ``SoundStream``). It sounds
@@ -283,7 +282,7 @@ class Instrument(Bindable):
 
     @fx.setter
     def fx(self, effects_list) -> None:
-        self._fx = effects._set_chain(self._slot, effects_list, self._fx)
+        self._fx = effects._set_chain(self._slot, effects_list)
 
     @classmethod
     def _controls(cls) -> dict[str, _Control]:
@@ -331,7 +330,7 @@ class Instrument(Bindable):
                 held note. A pitch that is not held does nothing. With
                 ``polyphony=1`` only the latest pitch is held: there is no note stack,
                 so releasing it is silence even if an earlier key is still down.
-            velocity: Release velocity, accepted and unused for now.
+            velocity: Release velocity, accepted for MIDI compatibility; the voices ignore it.
         """
         self._note_off_at(0.0, freq, velocity)
 
@@ -360,8 +359,7 @@ class Instrument(Bindable):
         instrument = float(self._slot + MAX_INSTR * self._gen)
         deadline = None
         while not self._push_event(block, instrument, float(kind), a, b, at):
-            engine = sys.modules.get("kiln.sound._engine")
-            if engine is None or not engine.is_running():
+            if not _shared.engine_running():
                 raise RuntimeError(
                     f"{_shared.EVENT_CAP} notes are waiting and no audio stream is playing"
                     " them: start the stream, or render offline (kiln.sound.offline.render)"
@@ -436,8 +434,8 @@ class Instrument(Bindable):
 class Synth(Instrument):
     """A classic analog synth voice: two oscillators, a resonant filter, two envelopes, an LFO.
 
-    Built the way a Minimoog or a Prophet is, from
-    virtual-analog models (see ``kiln.sound.dsp``):
+    Built the way a Minimoog or a Prophet is, from virtual-analog models (see
+    ``kiln.sound.dsp``):
 
         osc1, osc2, sub, noise -> mixer -> drive -> filter -> amp
 
@@ -673,13 +671,12 @@ class _Queued(_Control):
         return instrument._values[self.index]
 
 
-class _QueuedChoice(_Choice):
-    """A ``_Queued`` control that picks one of a few named options."""
+class _QueuedChoice(_Choice, _Queued):
+    """A ``_Queued`` control that picks one of a few named options.
 
-    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
-        if instrument is None:
-            return self
-        return self.choices[int(instrument._values[self.index])]
+    ``_Choice.__get__``'s ``super()`` reaches ``_Queued.__get__``, so it reads the
+    queued value back as the option's name.
+    """
 
 
 def _sfx(index: int, default: float, low: float, high: float, doc: str) -> _Queued:
@@ -793,7 +790,7 @@ class Sfx(Instrument):
             ValueError: ``name`` is not a control of this instrument, or ``value`` is NaN.
         """
         control, number = self._checked_control(name, value)
-        if not isinstance(control, _Queued | _QueuedChoice):
+        if not isinstance(control, _Queued):
             super().control_change(name, value)
             return
         self._values[control.index] = number

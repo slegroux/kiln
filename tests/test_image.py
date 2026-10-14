@@ -10,6 +10,7 @@ import warnings
 
 import numpy as np
 import pytest
+from _sketch import render_app as render
 from PIL import Image as PILImage
 
 import kiln
@@ -30,30 +31,6 @@ CHECKER = np.array(
     * 2,
     dtype=np.uint8,
 )
-
-
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw on a black background and keeps the renderer."""
-
-    def __init__(self, fn, setup=None):
-        self.fn = fn
-        self._setup = setup
-        self.renderer = None
-
-    def setup(self):
-        if self._setup:
-            self._setup(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.renderer = _state.renderer
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), frames=1, **kwargs):
-    app = Sketch(fn, setup)
-    pixels = render_frames(app, frames=frames, size=size, **kwargs)
-    return pixels, app
 
 
 def save_png(tmp_path, pixels, name="image.png", mode=None):
@@ -1038,6 +1015,11 @@ def test_size_classes_round_up_by_at_most_a_quarter():
     ]
     for n in range(17, 5000):
         assert n <= _size_class(n) < 1.25 * n + 4
+
+
+def test_size_classes_stop_at_the_largest_texture_side():
+    # A class above 16384 texels (the GL 4.1 minimum) would not fit: the side stays as given.
+    assert [_size_class(n) for n in (15000, 16384, 16385, 20000)] == [16384, 16384, 16385, 20000]
 
 
 @pytest.mark.parametrize("mode", ["release", "drop"])

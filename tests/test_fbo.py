@@ -6,6 +6,7 @@ import warnings
 
 import numpy as np
 import pytest
+from _sketch import render_app as render
 
 import kiln
 from kiln import _state
@@ -16,33 +17,6 @@ pytestmark = pytest.mark.gpu
 RED = (255, 0, 0, 255)
 GREEN = (0, 255, 0, 255)
 BLUE = (0, 0, 255, 255)
-
-
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw on a black background; ``setup_fn`` in setup."""
-
-    def __init__(self, fn, setup_fn=None, update_fn=None):
-        self.fn = fn
-        self.setup_fn = setup_fn
-        self.update_fn = update_fn
-
-    def setup(self):
-        if self.setup_fn:
-            self.setup_fn(self)
-
-    def update(self):
-        if self.update_fn:
-            self.update_fn(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), frames=1, update=None, **kwargs):
-    app = Sketch(fn, setup, update)
-    pixels = render_frames(app, frames=frames, size=size, **kwargs)
-    return pixels, app
 
 
 def quadrants(app):
@@ -578,6 +552,40 @@ def test_100_fbo_create_release_cycles_reuse_one_image_and_its_pipelines(mode):
     pixels, _ = render(draw, frames=105)
     assert counts[0] == counts[1]
     assert tuple(pixels[10, 10]) == GREEN
+
+
+def test_a_collected_fbo_gives_its_image_back_to_the_pool():
+    seen = {}
+
+    def setup(app):
+        app.fbo = kiln.Fbo(24, 24)
+
+    def draw(app):
+        frame = kiln.clock.frame
+        if frame == 0:
+            quadrants_24(app.fbo)
+            app.fbo.draw(0, 0)
+        elif frame == 1:
+            seen["slot"] = app.fbo._slot
+            del app.fbo
+            gc.collect()
+            seen["collected"] = seen["slot"] in _state.renderer.textures._collected
+        elif frame == 2:
+            fbo = kiln.Fbo(24, 24)
+            quadrants_24(fbo)
+            seen["reused"] = fbo._slot is seen["slot"]
+            seen["created"] = _state.renderer.textures.created
+
+    def quadrants_24(fbo):
+        with fbo:
+            kiln.fill(0, 255, 0)
+            kiln.rect(0, 0, 24, 24)
+
+    render(draw, setup, frames=3)
+    assert seen["slot"] is not None
+    assert seen["collected"]  # the finaliser queues the image, with no GL call
+    assert seen["reused"]  # the next frame's Fbo of that size takes it back
+    assert seen["created"] == 1
 
 
 def test_an_fbo_whose_window_closed_is_unallocated_and_releases_quietly():

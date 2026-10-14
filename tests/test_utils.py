@@ -125,8 +125,11 @@ def test_window_setters_run_in_a_hidden_window():
         def setup(self):
             kiln.window.title = "hello"
             kiln.window.vsync = False
+            seen.append((kiln.window.title, kiln.window.vsync))
 
+    seen = []
     render_frames(Setters())
+    assert seen == [("hello", False)]
 
 
 def test_frame_limiter_holds_the_mean_rate_without_drifting():

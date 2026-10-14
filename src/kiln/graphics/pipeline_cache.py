@@ -13,9 +13,9 @@ for the one a segment needs, keyed by
   number from ``next_owner_key``), or None for the window's render target, no
   texture and the built-in shader.
 
-Owners are keyed by serial number, not by the object, so the cache never
-keeps a ``Texture`` (or, later, an ``Fbo`` or ``Shader``) alive. An owner
-releases its pipelines with ``release_owner`` when it is released.
+Owners are keyed by serial number, not by the object, so the cache never keeps a
+Texture, Fbo, Vbo or Shader alive. An owner releases its pipelines with
+``release_owner`` when it is released.
 
 zengl 2.7.3 cannot point an existing pipeline's sampler at a different image
 (resources become a fixed descriptor set at creation, and ``Pipeline`` exposes
@@ -190,7 +190,7 @@ class PipelineCache:
         A shader owner's template goes too, since nothing can use it again.
 
         Args:
-            owner: A TextureSlot, Fbo or Shader with a ``_key``.
+            owner: A TextureSlot, Fbo, Vbo storage or Shader with a ``_key``.
         """
         self._release_key(owner._key)
 

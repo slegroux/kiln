@@ -7,7 +7,7 @@ import numpy as np
 from PIL import Image as _PILImage
 
 from kiln import _state
-from kiln.graphics.texture import _SKIP, Texture, TextureFormat
+from kiln.graphics.texture import _SKIP, Texture, TextureFormat, _check_pixels
 
 # Pillow modes kept as they are; everything else is converted (see _pixels_from_pil).
 _KEPT_MODES = {"L": 1, "RGB": 3, "RGBA": 4}
@@ -203,16 +203,12 @@ class Image:
 
     @pixels.setter
     def pixels(self, pixels: np.ndarray) -> None:
-        pixels = np.asarray(pixels)
-        if pixels.ndim == 2:
-            pixels = pixels[:, :, None]
-        if pixels.ndim != 3 or pixels.shape[2] not in (1, 2, 3, 4) or 0 in pixels.shape:
-            raise ValueError(
-                f"Image.pixels needs (h, w) or (h, w, 1|2|3|4) pixels, got {pixels.shape}"
-            )
+        pixels = _check_pixels(
+            pixels,
+            "Image.pixels needs (h, w) or (h, w, 1|2|3|4) pixels, got {}",
+            "Image.pixels needs uint8 or float, got {}",
+        )
         if pixels.dtype != np.uint8:
-            if not np.issubdtype(pixels.dtype, np.floating):
-                raise TypeError(f"Image.pixels needs uint8 or float, got {pixels.dtype}")
             pixels = pixels.astype(np.float32)
         self._pixels = np.array(pixels, order="C", copy=True)
         if _state.window is not None:

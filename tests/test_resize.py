@@ -285,11 +285,22 @@ def test_several_window_size_events_in_one_frame_resize_once(monkeypatch):
         for w, h in [(110, 90), (130, 100), (150, 120), (140, 110)]:
             glfw.set_window_size(window._handle, w, h)
             glfw.poll_events()
-            window._on_window_size(window._handle, w, h)  # in case GLFW defers the event
-            window._on_resize(window._handle, w, h)
+            window._on_resize(window._handle, w, h)  # in case GLFW defers the event
         assert resizes == [] and sizes == []  # the callbacks only note the change
         window.loop(Watch(), frames=1)
         assert len(resizes) == 1
         assert sizes == [(140, 110)]
+    finally:
+        window.close()
+
+
+def test_both_size_callbacks_are_registered_as_on_resize():
+    window = GlfwWindow(100, 80, visible=False, vsync=False, pixel_ratio=1.0)
+    try:
+        # pyGLFW's setters return the callback they replace: put it straight back.
+        for setter in (glfw.set_window_size_callback, glfw.set_framebuffer_size_callback):
+            previous = setter(window._handle, None)
+            setter(window._handle, previous)
+            assert previous == window._on_resize
     finally:
         window.close()

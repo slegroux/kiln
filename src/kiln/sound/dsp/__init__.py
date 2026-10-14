@@ -12,7 +12,7 @@ locks or touches Python objects, so every unit is safe on the audio thread.
 - ``filter``: Zavalishin's TPT state-variable filter and a Moog-style ladder
   with saturation in the feedback path, STK-style one-pole and DC blocker, and
   the polyphase half-band decimator the oversampled voice ends with.
-- ``env``: ADSR with exponential RC segments, and a one-pole glide.
+- ``env``: ADSR with exponential RC segments, and a one-pole glide coefficient.
 - ``lfo``: sine, triangle, saw, square and sample-and-hold.
 - ``delay``: STK's linearly interpolating delay line (``DelayL``).
 

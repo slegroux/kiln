@@ -1423,14 +1423,10 @@ def _check_window(texture, name: str) -> None:
 
 
 def _is_texture(value) -> bool:
-    from kiln.graphics.texture import Texture
-
     return isinstance(value, Texture) or hasattr(type(value), "texture")
 
 
 def _as_texture(value):
-    from kiln.graphics.texture import Texture
-
     if isinstance(value, Texture):
         return value
     if not hasattr(type(value), "texture"):
