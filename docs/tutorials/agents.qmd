@@ -516,6 +516,24 @@ show_video(paths.Paths(), frames=90, start=210, size=(paths.W, paths.H), fps=30,
 
 The whole sketch is `examples/27_paths.py`: run it with `uv run python examples/27_paths.py`.
 
+### Flow fields
+
+A `FlowField` is a grid of directions over the world, and `follow(pop, flow, max_speed)`
+steers each agent along the direction where it is. `flow.fill_noise(scale, t)` fills it with
+noise that turns smoothly across the window; moving `t` a little each step makes the currents
+drift. A flow of length 1 or more asks for `max_speed`, and a weaker one for that fraction of
+it. Here 1500 agents ride the currents and leave trails. The window is never cleared: each
+frame draws a nearly transparent rectangle over the last, so the trails fade. Agents that have
+ridden for a few seconds start again somewhere new, or the currents would gather everyone into
+a few rivers.
+
+```{python}
+flow = example("28_flow_field.py")
+show_video(flow.FlowFieldExample(), frames=60, start=240, size=(flow.W, flow.H), fps=30, width=560, crf=34, poster="last")
+```
+
+The whole sketch is `examples/28_flow_field.py`: run it with `uv run python examples/28_flow_field.py`.
+
 ## Try this
 
 Every name on this page is in the [reference](../reference/index.qmd), under Agents and Behaviour trees.

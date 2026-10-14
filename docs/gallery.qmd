@@ -304,6 +304,27 @@ with `avoid` taking priority over the other forces while a rock is ahead.
 Run it with `uv run python examples/27_paths.py`. Source:
 [`examples/27_paths.py`](https://github.com/slegroux/kiln/blob/main/examples/27_paths.py).
 
+### Ink in the draught
+
+1500 agents ride the currents of a noise `FlowField` and leave trails of light, which the
+window never clears but fades a little each frame. Where the currents meet, the agents gather
+into bright rivers; an agent that has ridden for a few seconds starts again somewhere new, so
+the picture keeps filling in. It is an original piece, after Craig Reynolds' flow field
+following (1999).
+
+```{python}
+#| echo: false
+show_video(example("28_flow_field.py").FlowFieldExample(), frames=90, start=211, size=(1000, 640), fps=30, width=560, crf=34, poster="last")
+```
+
+The techniques: a [`FlowField`](tutorials/agents.qmd#flow-fields) filled with `fill_noise`,
+`follow` to steer along it, and a faded `Fbo` for the trails.
+
+**Controls.** `space` pauses, `esc` quits.
+
+Run it with `uv run python examples/28_flow_field.py`. Source:
+[`examples/28_flow_field.py`](https://github.com/slegroux/kiln/blob/main/examples/28_flow_field.py).
+
 ### Stress
 
 Another example, [`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py),
