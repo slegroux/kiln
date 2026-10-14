@@ -6,17 +6,20 @@ loudness and the brightness (the filter's cutoff) of its voice. The drawing and 
 read the same rule of time, so an ember is heard to breathe in when it is seen to: the
 audio thread plays the rule per sample, and nothing is streamed from the frames.
 
-Only the eight embers most salient to the listener sound (``foreground=8``): the closest
-to the mouse, or to a listener that wanders while the mouse is away. An ember keeps a
+The eight embers most salient to the listener sound with a voice each (``foreground=8``):
+the closest to the mouse, or to a listener that wanders while the mouse is away. The next
+24 hum, each a quiet partial at its own pitch that breathes by the same rule
+(``bank=24``), and the farthest breathe together as one soft murmur (the crowd), some 20 dB
+under the voices. An ember keeps a
 voice it has taken for a quarter of a second at least (``Voices``' ``hold``), and then
 until another is closer than it by more than ``MARGIN`` points (``margin=``), so two
 embers at the same distance never trade a voice back and forth. A voice that passes to
 another ember releases its note while the new one swells in, without a click. Embers live
 for a while, fade and die (``pop.kill``), and new ones are born (``pop.spawn``). Salience
 is heard as it is seen: a fading ember counts as far away, so its voice goes to the next
-closest before it dies, and a newborn takes one only once it glows. The silent embers
-smoulder; the heard ones burn, each tied to the listener by a thread, and the most salient
-wears a ring.
+closest before it dies, and a newborn takes one only once it glows. The far embers
+smoulder, the humming ones warm a little, and the heard ones burn, each tied to the
+listener by a thread; the most salient wears a ring.
 
 Mouse   move it among the embers to listen to them
 Keys    h caption   esc quit
@@ -33,7 +36,8 @@ from kiln import Blend, agents
 
 W, H = 1280, 800
 N = 64
-VOICED = 8  # embers heard at once
+VOICED = 8  # embers heard at once with a voice each
+HUMMING = 24  # the next ones, heard as a partial each; the rest are the crowd
 MARGIN = 28.0  # how much closer, in points, an ember must be to take another's voice
 DEPTH = 0.35  # how far a breath swells an ember, and its voice
 SIZE = (7.0, 15.0)  # embers' radii, points, before the breath
@@ -66,7 +70,9 @@ class Breathing(kiln.App):
         self.pop = agents.Population(N, **self.newborn(N))
         self.pop.age[:] = self.rng.uniform(0, 1, N) * self.pop.life  # already a while alive
         self.breath = agents.Rhythm(self.pop, rate="breath_rate", depth=DEPTH, rng=self.rng)
-        self.voices = agents.Voices(self.pop, voice=voice, foreground=VOICED, margin=MARGIN)
+        self.voices = agents.Voices(
+            self.pop, voice=voice, foreground=VOICED, bank=HUMMING, margin=MARGIN
+        )
         self.voices.bind(
             amp=self.breath, cutoff=(self.breath, 350.0, 2400.0), pitch="pitch", pan="pan"
         )
@@ -125,9 +131,11 @@ class Breathing(kiln.App):
         radius = pop.size * (1 + DEPTH * swell)
         glow = self.glow
         heard = np.isin(pop.id, self.voices.ids)
-        # The silent embers smoulder dull red; the heard ones burn orange, and every one
-        # brightens as it breathes in.
-        t = np.where(heard, 0.5, 0.16) + np.where(heard, 0.18, 0.08) * swell
+        humming = np.isin(pop.id, self.voices.bank_ids)
+        # The far embers smoulder dull red, the humming ones warm a little, the heard ones
+        # burn orange, and every one brightens as it breathes in.
+        t = np.where(heard, 0.5, np.where(humming, 0.22, 0.16))
+        t = t + np.where(heard, 0.18, 0.08) * swell
         halo = np.where(heard, 1.0, 0.35) * glow
         reach = np.where(heard, 4.2, 2.6)  # a heard ember's glow reaches further
         with kiln.style():
@@ -160,8 +168,8 @@ class Breathing(kiln.App):
         if self.caption:
             caption(
                 "Breathing",
-                f"{len(pop)} embers, {int(heard.sum())} heard: each breathes seen and heard"
-                " by one rule",
+                f"{len(pop)} embers: {int(heard.sum())} heard, {int(humming.sum())} humming, the"
+                " rest a murmur; each breathes seen and heard by one rule",
                 "move the mouse to listen; a voice passes on only to an ember clearly closer",
             )
 
