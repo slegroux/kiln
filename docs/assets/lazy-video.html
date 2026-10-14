@@ -1,8 +1,9 @@
 <script>
 // The docs' animations are muted looping videos. Play them only while they are on
 // screen (and not at all for readers who ask for reduced motion, who get controls).
+// The gallery's tiles are left to assets/gallery.js.
 (function () {
-  var videos = document.querySelectorAll("video.kiln-video");
+  var videos = document.querySelectorAll("video.kiln-video:not(.gallery-video)");
   if (window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches) {
     videos.forEach(function (v) { v.pause(); v.autoplay = false; v.controls = true; });
     return;
