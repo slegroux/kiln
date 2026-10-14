@@ -1242,7 +1242,11 @@ def tier_run(fps, frames, *, rates, foreground, bank, before=None, salience=None
 def test_the_bank_table_is_never_read_torn():
     """A reader thread copies the bank with the kernel's own ``_bank`` (no GIL) while
     Python publishes it as fast as it can, every slot of every row of its run the same
-    number each time: every copy the kernel takes is one whole publication."""
+    number each time: every copy the kernel takes is one whole publication.
+
+    It catches a reader that skips the version's re-read (the protocol), not one missing
+    its fences: no stress test on this hardware reliably would. The fences hold by
+    construction (``_atomics.fence`` is LLVM's ``fence seq_cst``, ``dmb ish`` on arm64)."""
     import threading
     import time
 
@@ -1722,5 +1726,43 @@ def test_the_24_voices_are_shared_by_every_live_voices(hooks):
     gc.collect()
     again = agents.Voices(pop, voice=sine, foreground=8, bank=256)
     del small, again
+    gc.collect()
+    offline.render(0.1)
+
+
+def test_a_new_instrument_in_the_slot_of_a_dropped_bank_s_pair_gets_none_of_it(hooks):
+    """The bank's right channel goes to its pair only while the slot is still the pair's
+    (its generation): a new owner of the slot, within the fade, hears nothing of it."""
+    peaks = dropped_bank(take_right=True)
+    assert peaks[:, 0].max() > 1e-3  # the left channel is still fading out
+    assert peaks[:, 1].max() == 0.0
+
+
+def held_by(instrument):
+    """Whether ``instrument`` (of this generation) holds a note in the kernel now."""
+    voices = _shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(_shared.MAX_VOICES, -1)
+    mine = (voices[:, _shared.V_INSTR] == instrument._slot) & (
+        voices[:, _shared.V_GEN] == instrument._gen
+    )
+    return bool((mine & (voices[:, _shared.V_ACTIVE] != 0) & (voices[:, _shared.V_GATE] > 0)).any())
+
+
+def test_the_bank_and_the_crowd_sound_again_after_a_run_s_end(hooks):
+    """A run's end releases every note (``_release_all``), the bank's and the crowd's too;
+    the next run's updates start them again, so a re-run hears them as the first did."""
+    from kiln.sound.instrument import _release_all
+
+    pop = agents.Population(40, pitch=np.linspace(200.0, 800.0, 40))
+    voices = agents.Voices(pop, voice=sine, foreground=0, bank=16)
+    voices.bind(pitch="pitch")
+    salience = -np.arange(40.0)
+    first = rms(frames_of(voices, 30, salience)[-8000:])
+    _release_all()  # the run ends
+    offline.render(0.3)
+    assert not held_by(voices._pair[0]) and not held_by(voices._crowd)
+    again = rms(frames_of(voices, 30, salience)[-8000:])
+    assert held_by(voices._pair[0]) and held_by(voices._crowd)
+    assert again == pytest.approx(first, rel=0.2)
+    del voices
     gc.collect()
     offline.render(0.1)
