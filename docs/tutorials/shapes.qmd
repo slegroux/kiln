@@ -98,6 +98,8 @@ import kiln
 
 def draw():
     kiln.background(20)
+    kiln.stroke(None)
+    kiln.rect_mode(kiln.RectMode.CORNER)
     kiln.fill(255, 107, 82)
     kiln.rect(100, 100, 100, 100)          # corner mode (the default)
 
@@ -144,7 +146,7 @@ import kiln
 def draw():
     kiln.background(20)
     kiln.fill(255, 220, 120)
-    kiln.stroke(width=1)
+    kiln.stroke(None, width=1)
     for i in range(0, 400, 20):
         kiln.line(i, 0, 400 - i, 300)
     kiln.fill(255, 107, 82)

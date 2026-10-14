@@ -62,8 +62,8 @@ class Poster(kiln.App):
         kiln.background(20)
         tints = [(255, 255, 255), (255, 150, 140), (140, 210, 255), (255, 225, 120)]
         for i, tint in enumerate(tints):
-            kiln.tint(*tint)
-            self.fbo.draw(10 + i * 157.5, 42, 150, 215)  # shown at half its size
+            with kiln.style(tint=tint):
+                self.fbo.draw(10 + i * 157.5, 42, 150, 215)  # shown at half its size
 
 show(Poster(), size=(640, 300), pixel_ratio=2)
 ```
