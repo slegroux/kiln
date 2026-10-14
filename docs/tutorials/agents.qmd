@@ -266,7 +266,7 @@ class Flock(kiln.App):
         kiln.circles(pop.pos, 1.6, (255, 226, 170, 255))
 
 
-show(Flock(), size=(W, H), pixel_ratio=2)
+show_video(Flock(), frames=90, size=(W, H))
 ```
 
 Each step senses, steers and moves, and `fixed_steps(60)` runs that 60 times a second

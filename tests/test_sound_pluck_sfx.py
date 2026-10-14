@@ -113,14 +113,24 @@ def test_brightness_0_and_1_differ_in_centroid_by_2x():
 
 
 def test_pluck_pitch_is_within_1_percent_from_82_hz_to_2_khz():
-    lead = kiln.Pluck()
-    lead.decay = 2.0
-    errors = {}
-    for freq in (82.41, 110.0, 146.83, 220.0, 329.63, 440.0, 659.26, 1000.0, 1500.0, 2000.0):
-        x = played(lambda f=freq: lead.note_on(f), 0.5)
-        errors[freq] = 100 * (fundamental(x[2400:], freq) / freq - 1)
-        lead.note_off()
-        render(0.2)
+    """Each note's start phase is seeded from the sample clock and the note counter, and the
+    measured pitch of a short note moves with it by a fraction of a percent. Both start from
+    fixed values, so the ten notes are the same ten on every run, wherever the tests before
+    this one left the clock: a pass passes always, and a failure is a change in the sound.
+    """
+    saved = block[_shared.H_FRAMES], block[_shared.H_NOTES_ON]
+    block[_shared.H_FRAMES], block[_shared.H_NOTES_ON] = 0.0, 0.0
+    try:
+        lead = kiln.Pluck()
+        lead.decay = 2.0
+        errors = {}
+        for freq in (82.41, 110.0, 146.83, 220.0, 329.63, 440.0, 659.26, 1000.0, 1500.0, 2000.0):
+            x = played(lambda f=freq: lead.note_on(f), 0.5)
+            errors[freq] = 100 * (fundamental(x[2400:], freq) / freq - 1)
+            lead.note_off()
+            render(0.2)
+    finally:
+        block[_shared.H_FRAMES], block[_shared.H_NOTES_ON] = saved
     report("pluck pitch error, %", {f: round(e, 3) for f, e in errors.items()})
     assert max(abs(e) for e in errors.values()) < 1.0
 

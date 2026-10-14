@@ -237,6 +237,9 @@ If the main thread stalls for longer than that (a slow load, a long computation 
 burst; the music carries on in time from the next step. Changes you make (a new
 pattern, `bpm`, `stop()`) apply to the steps not yet scheduled, about 0.1 s ahead.
 
+If one sequencer fails while scheduling its steps, Kiln warns, stops that sequencer
+(releasing its notes) and the others play on.
+
 ## Try this
 
 - Give the hat `"x.x.x.x.x.x.x.xX"` and slide `swing` from 0 to 0.4 with the mouse.

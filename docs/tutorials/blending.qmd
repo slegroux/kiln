@@ -107,6 +107,7 @@ def circles():
 
 def draw():
     kiln.background(60)                       # left half: SCREEN on dark
+    kiln.blend(Blend.ALPHA)
     kiln.fill(215)
     kiln.rect(200, 0, 200, 200)     # right half: SUBTRACT on light
     with kiln.transform():

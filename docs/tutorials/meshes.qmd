@@ -205,7 +205,7 @@ class Both(Water):
         with kiln.style(tint=(255, 255, 255, 70), stroke_width=1):
             self.mesh.draw(wireframe=True)
 
-show(Both(), frames=20, size=(400, 460))
+show_video(Both(), frames=105, size=(400, 460))
 ```
 
 ## Meshes into Fbos
