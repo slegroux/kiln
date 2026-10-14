@@ -1031,13 +1031,18 @@ def test_foreground_swaps_are_click_free(hooks):
 
     The measure is for a sine voice, whose own curvature is tiny: a voice with edges (a
     saw) or a busy cutoff raises the "normal" steps it is measured against, and would
-    hide a small step. On this voice it catches a 0.5 dB step of gain put in after a swap.
-    Without each released note keeping its own rule, the old note's tail jumped to the
-    new agent's gain on the swap's sample: -29 dBFS here."""
+    hide a small step. On this voice it catches a 0.5 dB step of gain put in after a swap
+    (-40 dBFS). Without each released note keeping its own rule, the old note's tail
+    jumped to the new agent's gain on the swap's sample: -29 dBFS here.
+
+    The new note's attack is 20 ms, not Synth's 5 ms: the corner where a linear attack
+    starts is a step of the measure's own, of the note's level over the attack, so -61
+    to -63 dBFS at 5 ms by where the sine and the breath stand at the swap (where the
+    sample clock stood when the test began), and -72 to -79 at 20 ms. Not the swap's."""
 
     def voice():
         synth = sine()
-        synth.attack, synth.release = 0.005, 0.15  # Synth's defaults
+        synth.attack, synth.release = 0.02, 0.15  # Synth's release
         return synth
 
     rng = np.random.default_rng(12)
