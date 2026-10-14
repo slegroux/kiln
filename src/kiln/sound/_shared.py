@@ -218,7 +218,7 @@ right one to the bus of the pair instrument (``BANK_PAIR``), so the two buses, p
 left and right, carry each partial at its own pan. Each row keeps ``BANK_STATE`` slots in
 the voice's memory: the oscillator's phase, the left and right amplitudes and the pitch,
 each gliding over ``BANK_GLIDE_S``, so no row ever steps. A crowd voice (``KIND_CROWD``)
-renders a band of noise from the statistics its instrument's controls hold
+renders two bands of noise from the statistics its instrument's controls hold
 (``CROWD_*``), which Python writes. Both voices keep ``AG_*`` slots of state: their
 note's gain, which fades in from the start and out from the release over ``AG_FADE_S``,
 whether the budget is fading them, and the bank's rows sounding, which is what it costs

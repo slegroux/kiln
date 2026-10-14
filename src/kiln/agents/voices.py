@@ -98,9 +98,10 @@ class Voices:
     out, so it never slides from one agent's pitch to another's. A partial costs 1/80
     of a voice, so 256 cost 3.2. The ``crowd`` hears everyone else, the agents
     with neither a slot nor a row, as statistics only: their number, mean pitch and its
-    spread, their mean pan and the rhythm's mean loudness over them make one band of
-    noise, as loud as that many agents together. A bank partial and a crowd agent are
-    quieter than a voice, about -52 and -58 dBFS each.
+    spread, their mean pan and the rhythm's mean loudness over them make two bands of
+    noise, at their mean pitch and an octave above, as loud as that many agents
+    together. A bank partial and a crowd agent are quieter than a voice, about -52 and
+    -58 dBFS each.
 
     What the voices play comes from ``bind``: a ``Rhythm`` that moves the loudness
     (``amp``) and the cutoff (``cutoff``), on the audio thread, per sample, in phase with
