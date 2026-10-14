@@ -527,7 +527,7 @@ a number Parameter drives a numeric one, clamped to its range; any other pairing
 A binding lasts as long as the synth does: delete the synth and the slider lets go. Hiding
 a panel changes nothing, because its Parameters keep working.
 
-To play notes from keys or the mouse, `kiln.sound.note_to_freq` turns a MIDI number or a
+To play notes from keys or the mouse, `kiln.note_to_freq` turns a MIDI number or a
 name into the Hz that `note_on` takes: `synth.note_on(note_to_freq("C#3"))`. The full
 example, `examples/20_gui_synth.py`, adds a keyboard and draws the spectrum and waveform
 of what you play.

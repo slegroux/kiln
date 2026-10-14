@@ -280,12 +280,23 @@ def test_100_hits_vary_but_stay_within_1_db(make):
 
     The closed hat is the exception, by design: its six oscillators run free between
     hits, as on the 808, and over its 70 ms the phases they meet each other at swing
-    its level by up to about 1.7 dB (standard deviation about 0.55 dB). It is held to
-    +-2 dB.
+    its level by up to about 1.8 dB (standard deviation about 0.5 dB; over 2000 hits
+    the spread was -1.74 to +1.78 dB). It is held to +-2 dB.
+
+    The phases, like every other per-hit random draw, follow from the stream clock and
+    the note counter at the hit. The test starts both from fixed values, so the 100 hits
+    are the same 100 hits on every run, wherever the tests before it left the clock: a
+    spread that passes passes always, and one that fails is a change in the sound.
     """
-    drum = make()
-    closed = isinstance(drum, kiln.HiHat) and not drum.open
-    hits = [hit(drum, 0.25 if isinstance(drum, kiln.HiHat) else 0.6) for _ in range(100)]
+    block = _shared.block
+    saved = block[_shared.H_FRAMES], block[_shared.H_NOTES_ON]
+    block[_shared.H_FRAMES], block[_shared.H_NOTES_ON] = 0.0, 0.0
+    try:
+        drum = make()
+        closed = isinstance(drum, kiln.HiHat) and not drum.open
+        hits = [hit(drum, 0.25 if isinstance(drum, kiln.HiHat) else 0.6) for _ in range(100)]
+    finally:
+        block[_shared.H_FRAMES], block[_shared.H_NOTES_ON] = saved
     levels = np.array([rms_db(x) for x in hits])
     spread = levels - np.median(levels)
     identical = sum(np.array_equal(hits[0], x) for x in hits[1:])

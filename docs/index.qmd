@@ -122,7 +122,7 @@ puts the GPU in reach:
 - **Sound.** Play [instruments](tutorials/sound.qmd) from Python, add effects, a
   [sequencer](tutorials/sequencer.qmd) and [drums](tutorials/drums.qmd), and draw from the
   sound ([audio-reactive visuals](tutorials/audio-reactive.qmd)). Install it with
-  `pip install "kiln-gl[sound]"`, then:
+  `pip install "kiln-gl[sound]"`, then, in a Python shell:
 
   ```python
   import kiln

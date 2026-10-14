@@ -6,6 +6,7 @@ The window sets these attributes when it opens and resets them when it closes.
 """
 
 import time
+import warnings
 from collections import deque
 from typing import TYPE_CHECKING, NoReturn, cast
 
@@ -61,11 +62,49 @@ fixed_clocks: dict = {}
 escape_quits = True
 # Called with no arguments every frame, after App.update and before App.draw, on the
 # main thread, and on every pass of the loop while the window is minimised (the sound
-# Sequencer schedules its next notes here).
+# Sequencer schedules its next notes here). A hook that raises a plain Exception is
+# warned about once and removed from this list, so it cannot fail every frame; the
+# frame loop carries on (KeyboardInterrupt and SystemExit still propagate).
 frame_hooks: list = []
 # Called with no arguments when a run ends (``reset``, as the window closes): the sound
-# Sequencer stops there, so nothing a sketch started outlives it.
+# Sequencer stops there, so nothing a sketch started outlives it. A hook that raises is
+# warned about and the rest still run, so one failure never leaves the next run stale.
+# They run in order of their ``_reset_order`` attribute (default 1, ties in the order
+# added): the sound hooks release notes (0), then stop sequencers (1), then clear the
+# master (2), so notes are released while the effects they ring through still stand.
 reset_hooks: list = []
+
+
+def _hook_name(hook) -> str:
+    return getattr(hook, "__qualname__", None) or repr(hook)
+
+
+def run_frame_hooks() -> None:
+    """Runs ``frame_hooks``; one that raises is warned about once and dropped."""
+    for hook in tuple(frame_hooks):
+        try:
+            hook()
+        except Exception as error:
+            if hook in frame_hooks:
+                frame_hooks.remove(hook)
+            warnings.warn(
+                f"frame hook {_hook_name(hook)} raised {error!r} and was removed",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+
+def run_reset_hooks() -> None:
+    """Runs ``reset_hooks``; one that raises is warned about, and the rest still run."""
+    for hook in sorted(reset_hooks, key=lambda hook: getattr(hook, "_reset_order", 1)):
+        try:
+            hook()
+        except Exception as error:
+            warnings.warn(
+                f"reset hook {_hook_name(hook)} raised {error!r}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
 
 def start_run() -> None:
@@ -152,8 +191,7 @@ def reset() -> None:
     """Forgets the current window, renderer and app, and zeroes the frame counters."""
     global renderer, window, app, target_fps, next_deadline, escape_quits
     global frame_num, frame_rate, last_frame_time
-    for hook in tuple(reset_hooks):
-        hook()
+    run_reset_hooks()
     renderer = cast("Renderer2D", NOT_RUNNING)
     window = None
     app = None

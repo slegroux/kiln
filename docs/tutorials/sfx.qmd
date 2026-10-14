@@ -37,7 +37,7 @@ import kiln
 with record():
     lead = kiln.Pluck()
     for note in ("E3", "G3", "A3", "B3", "D4", "E4"):
-        lead.note_on(kiln.sound.note_to_freq(note))
+        lead.note_on(kiln.note_to_freq(note))
         wait(0.25)
     wait(1.0)
 ```
@@ -55,7 +55,7 @@ strum, then an arpeggio:
 ```{python}
 import kiln
 
-hz = kiln.sound.note_to_freq
+hz = kiln.note_to_freq
 with record():
     lead = kiln.Pluck()
     for note in ("A2", "E3", "A3", "C4", "E4"):      # strum: 30 ms apart
@@ -81,7 +81,7 @@ The same chord three ways: short and dark, the default, then long and bright:
 ```{python}
 import kiln
 
-hz = kiln.sound.note_to_freq
+hz = kiln.note_to_freq
 with record():
     lead = kiln.Pluck()
     for decay, brightness in ((0.2, 0.0), (0.5, 0.5), (1.5, 1.0)):
@@ -224,7 +224,7 @@ class Toy(kiln.App):
 
     def mouse_pressed(self, x, y, button):
         midi = 40 + int(36 * x / kiln.window.width)   # E2 .. E5
-        self.lead.note_on(kiln.sound.note_to_freq(midi))
+        self.lead.note_on(kiln.note_to_freq(midi))
         if y < kiln.window.height / 2:
             self.coin.play("coin", seed=7)
 

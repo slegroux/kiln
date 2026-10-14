@@ -51,7 +51,7 @@ def note_to_freq(note) -> float:
     ``note_to_freq("A4")`` and ``note_to_freq(69)`` are both 440.0, and a MIDI number
     may be fractional (69.5 is a quarter tone up). It is what ``synth.note_on`` wants::
 
-        synth.note_on(kiln.sound.note_to_freq("C#3"))
+        synth.note_on(kiln.note_to_freq("C#3"))
 
     Raises:
         ValueError: Not a note name or a finite number.
@@ -723,6 +723,17 @@ def _tick_all() -> None:
         if heard is not None:  # else keep the last reading (a stream being reopened)
             _clock["heard"] = heard
     for sequencer in list(_running):
-        sequencer._tick(now)
+        try:
+            sequencer._tick(now)
+        except Exception as error:  # one sequencer's failure must not freeze the others
+            warnings.warn(
+                f"a sequencer raised {error!r} and was stopped",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            try:
+                sequencer.stop()
+            except Exception:  # noqa: S110  (its notes stay; the run end releases them)
+                _running.discard(sequencer)
     if live:
         _shared.publish()  # a fresh control-log entry: a fresh DAC time for ``beat``

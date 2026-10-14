@@ -200,6 +200,10 @@ class GlfwWindow:
             glfw.window_hint(glfw.OPENGL_PROFILE, glfw.OPENGL_CORE_PROFILE)
             glfw.window_hint(glfw.OPENGL_FORWARD_COMPAT, True)
             glfw.window_hint(glfw.VISIBLE, visible)
+            if not visible:
+                # A title bar makes the OS clamp the height to the display; a hidden window
+                # (tests, docs renders) must keep the size it was asked for on any display.
+                glfw.window_hint(glfw.DECORATED, False)
             if background:
                 glfw.window_hint(glfw.FOCUSED, False)
                 glfw.window_hint(glfw.FOCUS_ON_SHOW, False)
@@ -538,8 +542,7 @@ class GlfwWindow:
                 ):
                     glfw.wait_events_timeout(_MINIMISED_WAIT)
                     minimised = True
-                    for hook in tuple(_state.frame_hooks):  # sound keeps time, unseen
-                        hook()
+                    _state.run_frame_hooks()  # sound keeps time, unseen
                     continue
                 if minimised:
                     minimised = False
@@ -554,8 +557,7 @@ class GlfwWindow:
                     for name, args in events.get(count, ()):
                         getattr(self, "simulate_" + name)(*args)
                 app.update()
-                for hook in tuple(_state.frame_hooks):
-                    hook()
+                _state.run_frame_hooks()
                 ctx.new_frame()
                 renderer.begin_frame()
                 app.draw()

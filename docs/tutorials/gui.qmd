@@ -646,7 +646,7 @@ from where you press: low on a key (or pad) is louder, as on a real key.
 
 The panel makes no sound by itself. Use the callbacks to print the notes or draw
 something, as below. With `kiln.sound`, turn the number into a frequency in Hz,
-`440 * 2 ** ((note - 69) / 12)`, and play that: `synth.note_on(kiln.sound.note_to_freq(note),
+`440 * 2 ** ((note - 69) / 12)`, and play that: `synth.note_on(kiln.note_to_freq(note),
 velocity)` does both. A pad maps naturally to a drum, `drum.hit(velocity)`.
 
 ```{python}

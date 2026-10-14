@@ -65,7 +65,7 @@ def note_hue(note: str) -> float:
 class Ball:
     def __init__(self, x: float, note: str, eighths: float, vx: float, y: float | None = None):
         self.note = note
-        self.freq = kiln.sound.note_to_freq(note)
+        self.freq = kiln.note_to_freq(note)
         self.radius = 26 - 1.6 * NOTES.index(note)  # low notes are big balls
         self.period = eighths * EIGHTH  # seconds between bounces
         self.v0 = GRAVITY * self.period / 2  # the launch speed that keeps that time
