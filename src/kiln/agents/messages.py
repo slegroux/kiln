@@ -165,6 +165,7 @@ class Messages:
         self._delivered = 0  # bumped by deliver: the readings below are cached against it
         self._cache: dict[tuple, Any] = {}
         self._warned = False
+        self._players: dict[str, Any] = {}  # topic -> weakref to the Voices that plays it
 
     def __repr__(self) -> str:
         return (
@@ -269,8 +270,10 @@ class Messages:
         goes to every other agent closer than that when ``deliver`` runs. With ``to``,
         it goes to the agent with that id, whatever the distance. A recipient that has
         died by ``deliver`` does not get it; a sender that has died still delivers it
-        (a death cry), from where it stood at ``send``. Call it on the main thread; from
-        another thread, use ``kiln.call_soon``.
+        (a death cry), from where it stood at ``send``. On a topic an ``agents.Voices``
+        plays (``Voices.play_calls``), each sender's message is also one note, heard at
+        the next ``Voices.update``. Call it on the main thread; from another thread, use
+        ``kiln.call_soon``.
 
         Args:
             mask: The senders: a boolean mask of ``len(pop)`` or their indices.
@@ -286,8 +289,10 @@ class Messages:
         Raises:
             RuntimeError: If called off the main thread.
             ValueError: If the topic is unknown, not exactly one of ``radius`` and ``to``
-                is given, the radius is not above 0, the ``to`` is of the wrong shape, or
-                the payload columns are not the messages' own or hold the wrong values.
+                is given, the radius is not above 0, the ``to`` is of the wrong shape,
+                the payload columns are not the messages' own or hold the wrong values, or
+                on a topic a ``Voices`` plays, a sender's pitch or pan is not finite (then
+                nothing is sent).
             IndexError: If a sender index is out of range.
         """
         self._main_thread("send")
@@ -315,6 +320,10 @@ class Messages:
                 raise ValueError(f"to needs one id or one per sender ({k}), got {targets.shape}")
             targets = targets.astype(np.int64)
         columns = {name: self._column(name, value, k) for name, value in payload.items()}
+        player = self._players.get(topic)
+        voices = None if player is None else player()
+        if k and voices is not None:  # heard: Voices.play_calls; it raises before the queue
+            voices._called(senders, columns)
         if k:
             self._pending.append(
                 {

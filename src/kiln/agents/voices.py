@@ -17,6 +17,15 @@ loudness and its cutoff, and fields for its pitch and its pan::
     voices.update(salience=-np.linalg.norm(pop.pos - listener, axis=1))  # once per frame
     kiln.circles(pop.pos, 6 * (1 + breath.value()))                       # in draw
 
+Agents call to each other with sounds that are messages too: ``play_calls`` plays every
+call sent on a topic of an ``agents.Messages`` as one short note from its sender, heard
+on the frame it is drawn::
+
+    msgs = agents.Messages(pop, topics=("call",), payload={"pitch": float})
+    voices.play_calls(msgs, "call", instrument=chirp)  # once; update plays them
+    ...
+    msgs.send(callers, "call", radius=120.0, pitch=pop.pitch[callers])  # in a step
+
 A population of thousands is heard as a whole in three tiers, inside the kernel's budget
 of 24 sounding voices: the ``foreground`` agents with full voices; the ``bank``, the
 agents ranked just below them, as one quiet partial each (1/80 of a voice); and the
@@ -46,6 +55,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents.messages import Messages
 from kiln.agents.population import Population
 from kiln.agents.rhythm import Rhythm, Wave, _kiln_frame_time, _wave
 
@@ -112,6 +122,11 @@ class Voices:
     ``kiln.sound.offline.rendering``); until it does, the voices play with the rhythm
     off.
 
+    Calls are heard through it too: ``play_calls(msgs, topic, instrument=...)`` plays each
+    message sent on a topic as one short note from its sender, on a few instruments of
+    their own (``polyphony``, 4 by default), and ``update`` plays the calls sent since the
+    last one at the render horizon, so a call drawn on this frame is heard with it.
+
     Args:
         pop: The population whose agents get the voices.
         voice: Makes one slot's instrument, called ``foreground`` times, here: a class
@@ -142,6 +157,12 @@ class Voices:
             free slot (read-only; a copy).
         bank_ids: The ``(bank,)`` int64 ids of the agents the bank's rows play, -1 for a
             row that is free or fading out (read-only; a copy).
+        call_ids: The int64 ids of the agents whose calls the last ``update`` played, in
+            the order they were sent (read-only; a copy).
+        call_time: When those calls are heard, in seconds on ``kiln.clock.time``: draw a
+            call as starting then and it is seen with its sound. None before any call.
+        calls_dropped: How many calls were not played because more were sent in a frame
+            than ``play_calls``' ``polyphony``.
 
     Raises:
         ValueError: If ``foreground``, ``hold`` or ``margin`` is negative or not
@@ -166,7 +187,7 @@ class Voices:
     ):
         import kiln
         from kiln.sound import _fntable, _shared
-        from kiln.sound._shared import BANK_MAX, KIND_ANALOG, SOUNDING_MAX
+        from kiln.sound._shared import BANK_MAX, KIND_ANALOG
         from kiln.sound.instrument import _Bank, _Crowd
 
         foreground, bank, crowd = int(foreground), int(bank), bool(crowd)
@@ -175,21 +196,7 @@ class Voices:
         if not 0 <= bank <= BANK_MAX:
             raise ValueError(f"bank must be 0 to {BANK_MAX}, got {bank}")
         cost = foreground + bank * _shared.BANK_ROW_COST + crowd * _shared.CROWD_COST
-        if cost > SOUNDING_MAX:
-            raise ValueError(
-                f"foreground={foreground}, bank={bank} and the crowd cost {cost:.1f} sounding"
-                f" voices, more than the {SOUNDING_MAX} the kernel plays: give fewer"
-            )
-        if cost + sum(v._cost for v in _live) > SOUNDING_MAX:
-            gc.collect()  # a dropped Voices held in a reference cycle, as for the bank's rows
-            left = SOUNDING_MAX - sum(v._cost for v in _live)
-            if cost > left:
-                raise ValueError(
-                    f"foreground={foreground}, bank={bank} and the crowd cost {cost:.1f}"
-                    f" sounding voices, but the other live Voices hold {SOUNDING_MAX - left:.1f}"
-                    f" of the {SOUNDING_MAX} the kernel plays and {left:.1f} are left: give"
-                    " fewer, or drop a Voices"
-                )
+        _check_cost(cost, f"foreground={foreground}, bank={bank} and the crowd cost")
         hold, margin = float(hold), float(margin)
         for name, value in (("hold", hold), ("margin", margin)):
             if not (math.isfinite(value) and value >= 0.0):
@@ -253,6 +260,14 @@ class Voices:
         if crowd:
             _fntable.install(_shared.FN_CROWD)
             self._crowd = _Crowd(polyphony=1)
+        self._calls: tuple | None = None  # (msgs, topic) that play_calls plays
+        self._callers: tuple = ()  # the calls' instruments, one voice each
+        self._duration = 0.0
+        self._caller_start = self._caller_end = self._caller_pitch = np.zeros(0)
+        self._sent: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []  # calls not played yet
+        self._call_ids = np.empty(0, np.int64)
+        self._call_time: float | None = None
+        self._dropped = 0  # calls past the polyphony of a frame
         _live.add(self)
 
     def __repr__(self) -> str:
@@ -270,6 +285,182 @@ class Voices:
     def bank_ids(self) -> np.ndarray:
         """The ids of the agents the bank's rows play, -1 for a free or fading row."""
         return self._rows.copy()
+
+    @property
+    def call_ids(self) -> np.ndarray:
+        """The ids of the agents whose calls the last ``update`` played, in send order."""
+        return self._call_ids.copy()
+
+    @property
+    def call_time(self) -> float | None:
+        """When the last ``update``'s calls are heard, on ``kiln.clock.time``; None before any."""
+        return self._call_time
+
+    @property
+    def calls_dropped(self) -> int:
+        """How many calls were not played: those past ``polyphony`` in a frame."""
+        return self._dropped
+
+    def play_calls(
+        self,
+        msgs: Messages | None,
+        topic: str | None = None,
+        *,
+        instrument: Callable[[], Any] | None = None,
+        polyphony: int = 4,
+        duration: float = 0.2,
+    ) -> None:
+        """Plays every message sent on ``topic`` as one note from its sender. Once.
+
+        From then on, each sender of a ``msgs.send(..., topic)`` call plays one note of
+        ``duration`` seconds, at the pitch of the messages' ``pitch`` payload column when
+        they have one and the bound pitch (``bind``) otherwise, panned at the sender's
+        bound pan. Both are read at ``send``, so a sender that dies before its call is
+        heard is still heard. ``update`` plays the calls sent since the last ``update`` on
+        one sample, the render horizon, where the rhythms' anchors go: a call sent in
+        this frame's steps is heard when this frame is seen (``call_time``), and every
+        call is one note and one message to each of its recipients.
+
+        The calls play on ``polyphony`` instruments of their own, one voice each, so every
+        call has its own pan. A call takes an instrument whose note is over, or else
+        steals the note that started first. A frame's calls past ``polyphony`` are not
+        played (``calls_dropped`` counts them): a frame never starts more notes than the
+        instruments, which count as ``polyphony`` of the 24 sounding voices. While sound
+        is not in use (no device playing, no offline render in progress) nothing is
+        heard, and calls play no note; ``call_ids`` and ``call_time`` still say which
+        would. One ``Voices`` plays a topic at a time; calling it again replaces what it
+        played, and ``play_calls(None)`` stops it.
+
+        Args:
+            msgs: The ``agents.Messages`` of this population whose calls are heard, or
+                None to stop.
+            topic: One of its topics.
+            instrument: Makes one of the calls' instruments, called ``polyphony`` times
+                here: a class or a function returning a ``kiln.Synth``, a ``kiln.Pluck``
+                or any instrument with notes. None makes a default ``kiln.Synth``.
+            polyphony: How many calls sound at once, 1 or more.
+            duration: How long each call's note is held, in seconds, above 0 and up to 5
+                (its release follows).
+
+        Raises:
+            ValueError: If ``msgs`` is of another population, ``topic`` is not one of its
+                topics or is played by another live ``Voices``, ``polyphony`` or
+                ``duration`` is out of range, the instruments would cost more of the 24
+                sounding voices than the live ``Voices`` leave, or ``instrument`` makes no
+                instrument with notes.
+        """
+        import kiln
+        from kiln.sound._shared import KIND_BANK, KIND_CROWD
+        from kiln.sound.instrument import Instrument
+
+        if msgs is None:
+            self._stop_calls()
+            self._cost -= len(self._callers)
+            self._callers = ()
+            return
+        if msgs.pop is not self.pop:
+            raise ValueError("the messages belong to another population")
+        topic = msgs._topic(str(topic))
+        player = msgs._players.get(topic)
+        if player is not None and player() not in (None, self):
+            raise ValueError(
+                f"topic {topic!r} is already played by another Voices: a topic plays through"
+                " one Voices at a time (play_calls(None) on that one frees it)"
+            )
+        if int(polyphony) != polyphony or polyphony < 1:
+            raise ValueError(f"polyphony must be a whole number, 1 or more, got {polyphony}")
+        duration = float(duration)
+        if not (math.isfinite(duration) and 0.0 < duration <= 5.0):
+            raise ValueError(f"duration must be above 0 and up to 5 seconds, got {duration}")
+        polyphony = int(polyphony)
+        cost = self._cost - len(self._callers) + polyphony
+        _check_cost(cost, f"these Voices with calls of polyphony={polyphony} cost", mine=self)
+        make = kiln.Synth if instrument is None else instrument
+        callers = []
+        for _ in range(polyphony):
+            caller = make()
+            if not isinstance(caller, Instrument) or caller._KIND in (KIND_BANK, KIND_CROWD):
+                raise ValueError(f"instrument must make an instrument with notes, got {caller!r}")
+            caller.polyphony = 1
+            callers.append(caller)
+        self._stop_calls()
+        self._cost = cost
+        self._calls = (msgs, topic)
+        msgs._players[topic] = weakref.ref(self)
+        self._callers = tuple(callers)
+        self._duration = duration
+        self._caller_start = np.full(polyphony, -np.inf)  # the sample each note started on
+        self._caller_end = np.full(polyphony, -np.inf)  # ... and is released on
+        self._caller_pitch = np.zeros(polyphony)
+
+    def _stop_calls(self) -> None:
+        """Stops playing the calls of ``play_calls``; their instruments are kept."""
+        if self._calls is not None:
+            msgs, topic = self._calls
+            if msgs._players.get(topic, lambda: None)() is self:
+                del msgs._players[topic]
+        self._calls = None
+        self._sent = []
+
+    def _called(self, senders: np.ndarray, columns: dict[str, np.ndarray]) -> None:
+        """Keeps the calls of agents ``senders`` for ``update``: what ``Messages.send`` sends.
+
+        Their pitch and pan are read now, at the send, while every sender is alive.
+        """
+        if "pitch" in columns:
+            pitch = np.asarray(columns["pitch"], np.float64)
+        else:
+            pitch = self._values(self._pitch, "pitch")[senders]
+        bad = ~(np.isfinite(pitch) & (pitch > 0.0))
+        if bad.any():
+            raise ValueError(
+                f"a call's pitch must be a positive, finite number of Hz, got {pitch[bad][0]}"
+                f" from agent {int(self.pop.id[senders][bad][0])}"
+            )
+        pan = np.clip(self._values(self._pan, "pan")[senders], -1.0, 1.0)
+        self._sent.append((self.pop.id[senders].copy(), pitch.copy(), pan))
+
+    def _play_calls(self, at: float, frame_time: float, delay: float) -> None:
+        """Plays the calls sent since the last update on sample ``at``, heard ``delay``
+        seconds after the frame's ``frame_time`` on Kiln's clock."""
+        from kiln.sound import _shared, effects
+        from kiln.sound._kernel import NOTE_MATCH
+        from kiln.sound._shared import H_SR, P_PAN
+
+        sent, self._sent = self._sent, []
+        if not sent:
+            self._call_ids = np.empty(0, np.int64)
+            return
+        ids, pitch, pan = (np.concatenate(part) for part in zip(*sent, strict=True))
+        k = len(self._callers)
+        self._dropped += max(len(ids) - k, 0)
+        self._call_ids = ids[:k]
+        heard = effects._in_use()
+        self._call_time = frame_time + (delay if heard else 0.0)
+        if not heard:
+            return  # nothing hears them: no note waits in the queue for a stream
+        end = at + self._duration * float(_shared.block[H_SR])
+        free = np.ones(k, bool)
+        for freq, side in zip(pitch[:k], pan[:k], strict=False):
+            order = [int(c) for c in np.argsort(self._caller_start, kind="stable") if free[c]]
+            # one whose note is over, else the oldest note whose release, still queued,
+            # can't match the new pitch and cut it short
+            c = next(
+                (c for c in order if self._caller_end[c] <= at),
+                next(
+                    (c for c in order if abs(self._caller_pitch[c] - freq) > NOTE_MATCH * freq),
+                    order[0],
+                ),
+            )
+            free[c] = False
+            caller = self._callers[c]
+            if self._caller_end[c] > at:
+                caller._note_off_at(at, None)  # stolen: its note ends here
+            _control(caller, P_PAN, float(side), at)
+            caller._note_on_at(at, float(freq), 1.0)
+            caller._note_off_at(end, float(freq))
+            self._caller_start[c], self._caller_end[c] = at, end
+            self._caller_pitch[c] = freq
 
     def bind(
         self,
@@ -409,7 +600,8 @@ class Voices:
         The bank's rows go to the next most salient agents, by the same rules; each row
         then carries its agent's rhythm as the segment in force and the next one, and
         the table is published whole (a seqlock). The crowd's statistics are worked out
-        over everyone else.
+        over everyone else. The calls sent since the last update (``play_calls``) start
+        on the horizon's sample too.
 
         Args:
             salience: One number per agent, larger for more salient (NaN ranks last,
@@ -436,7 +628,7 @@ class Voices:
         frame_time = _kiln_frame_time()  # the hold's clock: Kiln's, at the frame's start
         score = self._score(salience)
         chosen = self._chosen(score, frame_time)
-        _, horizon = effects._heard_horizon()
+        heard, horizon = effects._heard_horizon()
         rhythm = self._rhythm()
         resend = np.zeros(0, np.int64)
         ruled = False  # the rhythm is on the heard clock, so the audio can play it
@@ -502,6 +694,7 @@ class Voices:
             rest[np.searchsorted(ids, chosen)] = False
             rest[rows] = False
             self._update_crowd(np.flatnonzero(rest), pitch, pan, rhythm if ruled else None, horizon)
+        self._play_calls(at, frame_time, horizon - heard)
 
     def _update_bank(self, score, chosen, frame_time, pitch, pan, rule) -> np.ndarray:
         """Gives the bank's rows to the next most salient agents and publishes the table.
@@ -707,6 +900,30 @@ def _rules(rhythm: Rhythm, rows: np.ndarray, time: float, sr: float) -> np.ndarr
         out[:, column + 1] = (phases[k, j] - rates[k, j] * times[k, j]) % 1.0
     out[:, 2] = switch * sr
     return out
+
+
+def _check_cost(cost: float, what: str, mine: Voices | None = None) -> None:
+    """Raises ValueError unless ``cost`` sounding voices fit beside the other live Voices.
+
+    ``what`` names what costs it, for the message; ``mine`` is a Voices whose own cost
+    ``cost`` replaces.
+    """
+    from kiln.sound._shared import SOUNDING_MAX
+
+    if cost > SOUNDING_MAX:
+        raise ValueError(
+            f"{what} {cost:.1f} sounding voices, more than the {SOUNDING_MAX} the kernel"
+            " plays: give fewer"
+        )
+    if cost + sum(v._cost for v in _live if v is not mine) > SOUNDING_MAX:
+        gc.collect()  # a dropped Voices held in a reference cycle, as for the bank's rows
+        left = SOUNDING_MAX - sum(v._cost for v in _live if v is not mine)
+        if cost > left:
+            raise ValueError(
+                f"{what} {cost:.1f} sounding voices, but the other live Voices hold"
+                f" {SOUNDING_MAX - left:.1f} of the {SOUNDING_MAX} the kernel plays and"
+                f" {left:.1f} are left: give fewer, or drop a Voices"
+            )
 
 
 def _control(instrument, index: int, value: float, at: float) -> None:

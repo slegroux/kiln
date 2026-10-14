@@ -1917,3 +1917,319 @@ def test_a_starting_bank_counts_its_rows_for_the_notes_that_start_beside_it(hook
     del voices, music
     gc.collect()
     offline.render(0.3)
+
+
+# --- calls: messages heard, one note each
+
+
+def notes_of(voices):
+    """Records every note the calls' instruments start: a list of ``(caller, sample, Hz)``."""
+    notes = []
+    for c, caller in enumerate(voices._callers):
+
+        def note_on(at, freq, velocity, c=c, play=caller._note_on_at):
+            notes.append((c, at, freq))
+            play(at, freq, velocity)
+
+        caller._note_on_at = note_on
+    return notes
+
+
+def pans_of(voices):
+    """Records the pan each call's instrument is given: a list of ``(caller, pan)``."""
+    pans = []
+    for c, caller in enumerate(voices._callers):
+
+        def push(kind, a, b, at, c=c, send=caller._push):
+            if kind == EV_CONTROL and a == P_PAN:
+                pans.append((c, b))
+            send(kind, a, b, at)
+
+        caller._push = push
+    return pans
+
+
+def test_one_call_is_one_note_and_one_inbox_row_per_recipient_calls(hooks):
+    """Agents on a line call over 200 frames, a few each frame: every sender of a frame's
+    sends plays one note on that frame's update, at its payload's pitch, in send order;
+    and the next step's inbox has one row per sender and recipient, as a brute-force
+    search of the radius finds them."""
+    rng = np.random.default_rng(8)
+    n, radius = 30, 25.0
+    pop = agents.Population(n, pos=np.column_stack([np.arange(n) * 10.0, np.zeros(n)]))
+    msgs = agents.Messages(pop, topics=("call", "alarm"), payload={"pitch": float})
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
+        voices.play_calls(msgs, "call", instrument=sine, polyphony=4, duration=0.05)
+        notes = notes_of(voices)
+        total, senders = 0, np.zeros(0, np.int64)
+        for frame in range(200):
+            at(frame)
+            msgs.deliver()  # last frame's calls
+            if frame:
+                inbox = msgs.inbox("call")
+                rows = sorted(zip(inbox.recipient.tolist(), inbox.sender_id.tolist(), strict=True))
+                expected = sorted(
+                    (r, int(pop.id[s]))
+                    for s in senders
+                    for r in range(n)
+                    if r != s and abs(pop.pos[r, 0] - pop.pos[s, 0]) < radius
+                )
+                assert rows == expected, frame
+                assert msgs.count("call").sum() == len(expected)
+            senders = np.sort(rng.choice(n, size=int(rng.integers(0, 5)), replace=False))
+            pitch = rng.uniform(200.0, 800.0, len(senders))
+            msgs.send(senders, "call", radius=radius, pitch=pitch)
+            msgs.send(np.array([0]), "alarm", radius=radius, pitch=100.0)  # not played
+            before = len(notes)
+            _, horizon = effects._heard_horizon()
+            voices.update()
+            new = notes[before:]
+            assert [f for _, _, f in new] == pytest.approx(pitch.tolist())  # one each, in order
+            assert {s for _, s, _ in new} <= {effects._sample_at(horizon)}
+            assert voices.call_ids.tolist() == pop.id[senders].tolist()
+            total += len(senders)
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+        assert len(notes) == total > 300 and voices.calls_dropped == 0
+    del voices
+    gc.collect()
+    offline.render(0.1)
+
+
+def test_a_caller_killed_before_delivery_still_sounds_and_is_delivered_calls(hooks):
+    """A call takes its sender's bound pitch and pan at ``send``: an agent that dies
+    before the next step's ``deliver`` and the frame's ``update`` is still heard, at its
+    own pitch and pan, and its call still reaches the agents around it."""
+    pop = agents.Population(
+        4,
+        pos=np.array([[0.0, 0.0], [5.0, 0.0], [10.0, 0.0], [100.0, 0.0]]),
+        pitch=np.array([200.0, 300.0, 400.0, 500.0]),
+        pan=np.array([0.1, -0.7, 0.3, 0.9]),
+    )
+    msgs = agents.Messages(pop, topics=("call",))  # no pitch column: the bound pitch
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
+        voices.bind(pitch="pitch", pan="pan")
+        voices.play_calls(msgs, "call", instrument=sine)
+        notes, pans = notes_of(voices), pans_of(voices)
+        at(0)
+        msgs.send(np.array([1]), "call", radius=8.0)
+        caller = int(pop.id[1])
+        pop.kill(np.array([1]))  # dies in the same step
+        msgs.deliver()
+        voices.update()
+        assert [f for _, _, f in notes] == [300.0]
+        assert [p for _, p in pans] == [-0.7]
+        assert voices.call_ids.tolist() == [caller]
+        inbox = msgs.inbox("call")
+        assert inbox.sender_id.tolist() == [caller, caller]
+        assert pop.id[inbox.recipient].tolist() == [0, 2]
+        offline.render(0.3)
+    del voices
+    gc.collect()
+
+
+def test_calls_past_the_polyphony_are_dropped_and_the_oldest_note_is_stolen_calls(hooks):
+    """Two instruments: three calls in one frame play the first two sent and drop the
+    third (counted); a call while both still hold their notes steals the one that started
+    first, releasing it on the new note's sample, and one after a note is over takes
+    that one's instrument; a frame never starts more notes than the instruments."""
+    pop = agents.Population(6, pitch=300.0)
+    msgs = agents.Messages(pop, topics=("call",), payload={"pitch": float})
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
+        voices.play_calls(msgs, "call", instrument=sine, polyphony=2, duration=0.2)
+        notes = notes_of(voices)
+        offs = []
+        for c, caller in enumerate(voices._callers):
+
+            def note_off(at, freq, velocity=0.0, c=c, off=caller._note_off_at):
+                offs.append((c, at, freq))
+                off(at, freq, velocity)
+
+            caller._note_off_at = note_off
+
+        def frame(k, senders, pitch, voices=voices):
+            at(k)
+            if senders:
+                msgs.send(np.array(senders), "call", radius=1.0, pitch=pitch)
+            before = len(notes)
+            voices.update()
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+            return notes[before:]
+
+        new = frame(0, [0, 1, 2], [400.0, 500.0, 600.0])
+        assert [(c, f) for c, _, f in new] == [(0, 400.0), (1, 500.0)]
+        assert voices.calls_dropped == 1 and voices.call_ids.tolist() == [0, 1]
+        frame(1, [], [])
+        assert voices.call_ids.tolist() == []
+        new = frame(2, [3], [700.0])  # both notes held: the first started is stolen
+        assert [(c, f) for c, _, f in new] == [(0, 700.0)]
+        stolen = new[0][1]
+        assert (0, stolen, None) in offs  # released on the new note's sample
+        new = frame(3, [4], [800.0])  # caller 1's note is now the oldest
+        assert [(c, f) for c, _, f in new] == [(1, 800.0)]
+        for k in range(4, 30):
+            frame(k, [], [])  # every note is over
+        new = frame(30, [5, 0], [900.0, 1000.0])
+        assert sorted(c for c, _, _ in new) == [0, 1] and voices.calls_dropped == 1
+        assert len(offs) == 6 + 2  # each of the 6 notes's own release, and two steals
+        offline.render(0.5)
+    del voices, frame
+    gc.collect()
+
+
+def test_the_budget_is_never_exceeded_with_calls_on_top_of_every_tier_calls(hooks):
+    """8 voices, a bank of 768 and the crowd (17.6 voices), 4 call instruments called
+    past their polyphony every frame with long release tails, and 12 music notes on top:
+    the voices sounding never cost more than the budget; and calls that would not fit
+    beside the tiers, in this Voices or beside another, are refused."""
+    rng = np.random.default_rng(9)
+    n = 2000
+    pop = agents.Population(n, rate=rng.uniform(0.2, 0.6, n), pitch=rng.uniform(110.0, 880.0, n))
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
+    msgs = agents.Messages(pop, topics=("call",))
+
+    def chirp():
+        synth = sine()
+        synth.release = 0.6
+        return synth
+
+    full = agents.Voices(pop, voice=sine, foreground=8, bank=1024)  # 20.84 voices
+    with pytest.raises(ValueError, match="sounding voices"):
+        full.play_calls(msgs, "call", polyphony=4)
+    full.play_calls(msgs, "call", polyphony=3)  # 23.84: fits
+    with pytest.raises(ValueError, match="already played"):
+        agents.Voices(pop, foreground=0, bank=0, crowd=False).play_calls(msgs, "call")
+    del full
+    gc.collect()
+    worst, music = 0.0, []
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=8, bank=768, hold=0.0)
+        voices.bind(amp=breath, pitch="pitch")
+        voices.play_calls(msgs, "call", instrument=chirp, polyphony=4, duration=0.1)
+        with pytest.raises(ValueError, match=r"2\.4 are left"):
+            agents.Voices(pop, voice=sine, foreground=3, bank=0, crowd=False)
+        for frame in range(240):
+            at(frame)
+            if frame == 60:
+                music = [sine() for _ in range(12)]
+                for k, synth in enumerate(music):
+                    synth.note_on(220.0 * 2 ** (k / 12))
+            msgs.send(rng.choice(n, size=6, replace=False), "call", radius=10.0)
+            msgs.deliver()
+            listener = (frame * 37) % n
+            voices.update(-np.abs(pop.id - listener).astype(float))
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+            if frame >= 2:
+                worst = max(worst, kernel_cost())
+        assert voices.calls_dropped == 2 * 240
+        for synth in [*voices.instruments, *music]:
+            synth.note_off()
+        offline.render(0.8)
+    print(f"\nworst cost with calls {worst:.2f} voices")
+    assert worst < _shared.SOUNDING_MAX + 1.0
+    del voices
+    gc.collect()
+
+
+def test_a_call_is_heard_at_the_horizon_of_the_frame_it_was_sent_calls(hooks):
+    """A call sent in a frame's step starts its note on that frame's horizon, the sample
+    a rhythm's anchor of the frame goes on: in the output (the limiter's lookahead
+    compensated) within the 2 ms gate of the heard clock, at 30, 60 and 144 fps; and
+    ``call_time`` is when the drawing reaches it, on Kiln's clock."""
+    sr = float(_shared.block[H_SR])
+    lookahead = _shared.limiter_latency() / sr
+    for fps in (30, 60, 144):
+        pop = agents.Population(3, pitch=1000.0, rate=0.5)
+        breath = agents.Rhythm(pop, rate="rate", depth=0.2)
+        msgs = agents.Messages(pop, topics=("call",))
+        out, sent = [], []
+        with pinned_clock(fps), offline.rendering():
+            voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
+            voices.bind(amp=breath, pitch="pitch")  # the horizon as the rhythm's anchors'
+            voices.play_calls(msgs, "call", instrument=sine, duration=0.05)
+            start = float(_shared.block[H_FRAMES]) / sr
+            for frame in range(int(1.2 * fps)):
+                at(frame)
+                if frame in (int(0.3 * fps), int(0.8 * fps)):
+                    msgs.send(np.array([1]), "call", radius=1.0)
+                    _, horizon = effects._heard_horizon()
+                    voices.update()
+                    sent.append(horizon - start + lookahead)  # where it is in the output
+                    drawn = breath._now()
+                    assert voices.call_time == pytest.approx(
+                        frame / fps + horizon - drawn, abs=1e-6
+                    )
+                else:
+                    voices.update()
+                _state.run_frame_hooks()
+                out.append(offline.render(1 / fps).astype(np.float64)[:, 0])
+            offline.render(0.3)
+        audio = np.concatenate(out)
+        for onset in sent:
+            first = int((onset - 0.02) * sr)
+            window = np.abs(audio[first : first + int(0.04 * sr)])
+            assert window.max() > 0.05 and window[: int(0.01 * sr)].max() == 0.0, fps
+            heard = (first + int(np.argmax(window > 1e-5)) - 1) / sr  # the sine's first sample
+            assert abs(heard - onset) * 1e3 <= 2.0, (fps, (heard - onset) * 1e3)
+        del voices
+        gc.collect()
+
+
+@pytest.mark.parametrize("where", ["payload", "pitch", "pan"])
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+def test_a_non_finite_call_raises_and_sends_nothing_calls(hooks, where, bad):
+    """A call whose pitch (its payload's, or the bound field's) or pan is not finite
+    raises ``ValueError`` at ``send``, which then queues nothing: neither a message nor
+    a note."""
+    pop = agents.Population(4, pitch=300.0, pan=0.0)
+    payload = {"pitch": float} if where == "payload" else None
+    msgs = agents.Messages(pop, topics=("call",), payload=payload)
+    voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
+    voices.bind(pitch="pitch", pan="pan")
+    voices.play_calls(msgs, "call", instrument=sine)
+    extra = {"pitch": [300.0, bad]} if where == "payload" else {}
+    if where != "payload":
+        getattr(pop, where)[1] = bad
+    with pytest.raises(ValueError, match="finite"):
+        msgs.send(np.array([0, 1]), "call", radius=5.0, **extra)
+    assert msgs._pending == [] and voices._sent == []
+    pop.pitch[:], pop.pan[:] = 300.0, 0.0
+    pop.pitch[0] = -1.0  # and a pitch of 0 Hz or below
+    with pytest.raises(ValueError, match="positive"):
+        msgs.send(np.array([0]), "call", radius=5.0, **({"pitch": -1.0} if payload else {}))
+    assert msgs._pending == [] and voices._sent == []
+    with pytest.raises(ValueError, match="another population"):
+        voices.play_calls(agents.Messages(agents.Population(2), topics=("call",)), "call")
+    with pytest.raises(ValueError, match="not a topic"):
+        voices.play_calls(msgs, "song")
+    del voices
+    gc.collect()
+
+
+def test_calls_without_sound_in_use_play_no_note_calls(hooks):
+    """While nothing renders the sound (no device, no offline render in progress) a call
+    plays no note, so none waits in the queue, but ``call_ids`` and ``call_time`` still
+    say what would be heard, on Kiln's clock; ``play_calls(None)`` stops the calls."""
+    pop = agents.Population(3, pitch=300.0)
+    msgs = agents.Messages(pop, topics=("call",))
+    voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
+    voices.play_calls(msgs, "call", instrument=sine)
+    notes = notes_of(voices)
+    with pinned_clock(60):
+        at(12)
+        msgs.send(np.array([2]), "call", radius=1.0)
+        voices.update()
+    assert notes == [] and voices.call_ids.tolist() == [2]
+    assert voices.call_time == pytest.approx(12 / 60)
+    voices.play_calls(None)
+    assert voices._cost == 0.0 and voices._callers == ()
+    msgs.send(np.array([2]), "call", radius=1.0)
+    voices.update()
+    assert voices.call_ids.tolist() == []
+    del voices
+    gc.collect()
