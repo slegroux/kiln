@@ -27,12 +27,12 @@ import inspect
 import linecache
 import os
 import re
-import textwrap
 import traceback
 import types
+from typing import TYPE_CHECKING
 
-# _rewrite imports this module first, so it is half made here: Step is read at call time.
-from kiln.agents import _rewrite
+if TYPE_CHECKING:  # _rewrite imports this module; only the annotations need it back
+    import kiln.agents._rewrite
 
 KNOWN = ("pos", "vel", "kind", "id")  # what every population has
 RESERVED = ("neighbours", "distance")  # self.neighbours, other.distance: not field names
@@ -53,8 +53,9 @@ def bare_self(where: str, line: int, me: str) -> str:
     )
 
 
-def passes_self(where: str, line: int, me: str, func: ast.expr, glob: dict) -> str:
+def passes_self(where: str, me: str, node: ast.Call, glob: dict) -> str:
     """``f(self, ...)``: the agent passed to a call, with a hint chosen by what ``f`` is."""
+    func = node.func
     call = ast.unparse(func)
     if _module_of(resolve(func, glob)).startswith("kiln.agents"):
         hint = (
@@ -66,8 +67,8 @@ def passes_self(where: str, line: int, me: str, func: ast.expr, glob: dict) -> s
     else:
         hint = f"pass it {me}'s fields ({me}.pos, {me}.energy) instead"
     return (
-        f"{where}, line {line}: {call}({me}, ...) passes the agent itself, which isn't an "
-        f"object here; {hint}"
+        f"{where}, line {node.lineno}: {ast.unparse(node)} passes the agent itself, which "
+        f"isn't an object here; {hint}"
     )
 
 
@@ -85,7 +86,7 @@ def self_in_function(where: str, node: ast.AST, me: str) -> str | None:
 # -- at the first run of a class: fields --------------------------------------------------
 
 
-def fields(step: _rewrite.Step, cls: type) -> None:
+def fields(step: kiln.agents._rewrite.Step, cls: type) -> None:
     """Refuses a ``self.<name>`` the class doesn't declare, saying what was probably meant.
 
     Args:
@@ -114,6 +115,12 @@ def fields(step: _rewrite.Step, cls: type) -> None:
                 f"{at}: a field's name can't start with _; name it {field.lstrip('_') or 'x'}"
             )
         value = inspect.getattr_static(cls, field, None)
+        if isinstance(value, staticmethod) and hasattr(value.__func__, "py_func"):
+            raise TypeError(
+                f"{at} is an @numba.njit function kept in the class, which a compiled step "
+                f"can't reach through {who}; move it out of the class, keeping @numba.njit, "
+                f"and call it as {field}(...)"
+            )
         if isinstance(value, property):
             raise TypeError(f"{at} is a property, which a compiled step can't run; make it a field")
         if isinstance(value, (staticmethod, classmethod)) or callable(value):
@@ -167,13 +174,11 @@ def _root(node: ast.expr) -> ast.expr:
     return node
 
 
-def _source(step: _rewrite.Step) -> ast.FunctionDef:
-    """The step as the user wrote it, with the file's line numbers."""
-    lines, first = inspect.getsourcelines(step.one)
-    fn = ast.parse(textwrap.dedent("".join(lines))).body[0]
-    ast.increment_lineno(fn, first - 1)
-    assert isinstance(fn, ast.FunctionDef)
-    return fn
+def _source(step: kiln.agents._rewrite.Step) -> ast.FunctionDef:
+    """The step as the user wrote it when the class was made, with the file's line numbers."""
+    if step.tree is None:
+        raise TypeError(f"{step.where}: the step's source wasn't kept when the class was made")
+    return step.tree
 
 
 def _locals(fn: ast.FunctionDef) -> set[str]:
@@ -204,7 +209,7 @@ def _call_hint(call: str, module: str) -> str:
     return f"Mark {call} @numba.njit if it only does arithmetic"
 
 
-def calls(step: _rewrite.Step) -> None:
+def calls(step: kiln.agents._rewrite.Step) -> None:
     """Refuses what a compiled step can't do with a global, before numba tries.
 
     A call is judged by what it resolves to in the step's module: a plain Python function
@@ -290,7 +295,7 @@ def _lines(text: str, path: str) -> list[int]:
     ]
 
 
-def _reason(text: str, step: _rewrite.Step) -> str:
+def _reason(text: str, step: kiln.agents._rewrite.Step) -> str:
     """What numba couldn't do, in the user's names, in a sentence."""
     lines = [s.strip() for s in text.splitlines() if s.strip()]
     found = [s for s in lines if s.startswith(_REASONS)]
@@ -306,15 +311,22 @@ def _reason(text: str, step: _rewrite.Step) -> str:
     reason = re.sub(r"'?_kiln_(k|nbr|start)(\.\d+)?'?(?=\W|$)", "the neighbour loop", reason)
     reason = re.sub(r"'_kiln_one_v\d+_(\w+?)(\.\d+)?'", r"\1", reason)  # a local of the step
     reason = re.sub(r"'?_kiln_\w+(\.\d+)?'?", "the step", reason)
-    reason = re.sub(r"Function\(<(?:built-in )?function (\w+)[^>]*>\)", r"\1", reason)
+    reason = re.sub(
+        r"Function\(<(?:built-in )?(?:function|class) '?([\w.]+?)'?(?: at[^>]*)?>\)", r"\1", reason
+    )
+    reason = re.sub(r"Module\(<module '([\w.]+)'[^>]*>\)", r"module \1", reason)
+    reason = re.sub(r"<[\w.]+ object(?: at 0x[0-9a-f]+)?>,? ?", "", reason)  # numba's own
     reason = re.sub(r",? (defined at|Raised from) .*$", "", reason)  # where: said already
     reason = re.sub(r" at 0x[0-9a-f]+", "", reason).rstrip(" .:")
-    if "setitem" in reason and "unicode" in text:
-        reason = "a field holds numbers, and this puts text in one"
-    return reason[:160]
+    if len(reason) > _LONGEST:  # cut at a word, not inside one
+        reason = reason[:_LONGEST].rsplit(" ", 1)[0].rstrip(" ,.:(") + " ..."
+    return reason
 
 
-def _shared_write(step: _rewrite.Step, text: str, cores: bool) -> str | None:
+_LONGEST = 200  # characters of numba's reason a message keeps
+
+
+def _shared_write(step: kiln.agents._rewrite.Step, text: str, cores: bool) -> str | None:
     """What to say when numba refuses a write into a read-only array; None if it isn't one.
 
     On all cores every array the agents share is read-only: those passed to ``run``,
@@ -341,7 +353,7 @@ def _shared_write(step: _rewrite.Step, text: str, cores: bool) -> str | None:
 
 
 def compile_error(
-    cls: type, step: _rewrite.Step, error: Exception, cores: bool = False
+    cls: type, step: kiln.agents._rewrite.Step, error: Exception, cores: bool = False
 ) -> str | None:
     """numba's error from the kernel, said in a line on the user's line; None if not numba's.
 
@@ -367,7 +379,9 @@ def compile_error(
     # numba names the user's lines in its message; failing that, a debug step's frames do
     frames = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == path]
     named = _lines(text, path) or [n for n in reversed(frames) if n]
-    named = [n for n in named if n != step.first]  # the def line is the generated loop's
+    one_line = step.tree is not None and step.tree.body[0].lineno == step.first
+    if not one_line:  # the def line is the generated loop's, unless the step is all on it
+        named = [n for n in named if n != step.first]
     shared = _shared_write(step, text, cores)
     if shared is not None:
         return f"{step.where}{f', line {named[0]}' if named else ''}: {shared}"
@@ -376,11 +390,15 @@ def compile_error(
     if not named:
         return f"{step.where}: numba can't compile step: {reason}{hint}"
     line = named[0]  # numba names the innermost place first
-    last = max((n for _, _, n in step.one.__code__.co_lines() if n), default=step.first)
-    code = linecache.getline(path, line).strip()
-    if step.first < line <= last:
+    last = step.first + len(step.source) - 1
+    if (step.first < line or one_line) and line <= last:
+        code = step.source[line - step.first].strip()
+        if "setitem" in reason and "unicode" in text:
+            what = "a field" if f"{step.me}." in code.split("=")[0] else "an array"
+            reason = f"{what} holds numbers, and this puts text in one"
         return f"{step.where}, line {line}: numba can't compile `{code}`: {reason}{hint}"
-    return (  # in a function the step calls, in the same file
+    code = linecache.getline(path, line).strip()
+    return (  # in a function the step calls, in the same file: debug mode can't help there
         f"{step.where} calls a function numba can't compile, {path}, line {line}: "
-        f"`{code}`: {reason}{hint}"
+        f"`{code}`: {reason}"
     )

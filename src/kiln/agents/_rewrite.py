@@ -18,6 +18,7 @@ first run.
 from __future__ import annotations
 
 import ast
+import copy
 import inspect
 import textwrap
 import types
@@ -72,6 +73,9 @@ class Step:
         checked: The classes whose fields were checked against this step.
         other: What the step calls a neighbour (``other``), if it loops over them.
         old_lines: Each field's first line through a neighbour, for messages.
+        tree: The step as the user wrote it, with the file's line numbers, for the checks
+            at the first build: the file may have changed since the class was made.
+        source: Its lines as the user wrote them, for messages.
     """
 
     one: Callable
@@ -94,6 +98,8 @@ class Step:
     checked: set = field(default_factory=set)
     other: str | None = None
     old_lines: dict[str, int] = field(default_factory=dict)
+    tree: ast.FunctionDef | None = None
+    source: list[str] = field(default_factory=list)
 
 
 class _Rows(ast.NodeTransformer):
@@ -232,9 +238,7 @@ class _Rows(ast.NodeTransformer):
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
         passed = [*node.args, *(k.value for k in node.keywords)]
         if any(isinstance(a, ast.Name) and a.id == self.me for a in passed):
-            raise TypeError(
-                _checks.passes_self(self.where, node.lineno, self.me, node.func, self.glob)
-            )
+            raise TypeError(_checks.passes_self(self.where, self.me, node, self.glob))
         return self.generic_visit(node)
 
     def visit_Name(self, node):  # what is left of self, or of other, once fields are rewritten
@@ -323,6 +327,7 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
     if not isinstance(fn, ast.FunctionDef):
         raise TypeError(f"{where}: write step as a def, such as def step(self, dt):")
     me, *extra = _plain_parameters(fn, where)
+    written = copy.deepcopy(fn)  # before the rewrite changes it
     rows = _Rows(me, where, fn, step.__globals__)
     rows.visit(fn)
     passed = [
@@ -364,4 +369,6 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         debug=debug,
         other=rows.them,
         old_lines=rows.old_lines,
+        tree=written,
+        source=lines,
     )

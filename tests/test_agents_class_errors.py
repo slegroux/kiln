@@ -80,6 +80,40 @@ Grazer.run(pop, 0.5)
 print("ran", float(pop.energy[0]))
 """
 
+# The checks read the step as it was when the class was made, not the file at the first
+# run: here the file changes in between, and a drawing call lands on the step's line.
+EDITED = """import pathlib
+
+from kiln import agents
+
+
+class Grazer(agents.Agent{debug}):
+    energy: float = 1.0
+
+    def step(self, dt):
+        self.energy -= dt
+
+
+path = pathlib.Path(__file__)
+path.write_text(path.read_text().replace("self.energy -= dt", "kiln.circles(self.pos, 3.0)"))
+pop = Grazer.population(4)
+Grazer.run(pop, 0.5)
+print("ran", float(pop.energy[0]))
+"""
+
+ONE_LINE = """from kiln import agents
+
+
+class Grazer(agents.Agent{debug}):
+    energy: float = 1.0
+
+    def step(self, dt): self.energy = "full"  # here
+
+
+pop = Grazer.population(4)
+Grazer.run(pop, 0.5)
+"""
+
 KILN_CALL = "which runs only in plain Python"
 NOT_AN_OBJECT = "isn't an object here"
 
@@ -95,11 +129,11 @@ MISTAKES = {
         says="field trail is a float, an int or a bool, got list.*dict keyed by the agent's id",
     ),
     "print(self)": dict(
-        body="        print(self)  # here", says=f"print\\(self, ...\\) .*{NOT_AN_OBJECT}"
+        body="        print(self)  # here", says=f"print\\(self\\) passes .*{NOT_AN_OBJECT}"
     ),
     "keeping self": dict(
         body="        SEEN.append(self)  # here",
-        says=f"SEEN.append\\(self, ...\\) .*{NOT_AN_OBJECT}.*keep its id in an int field",
+        says=f"SEEN.append\\(self\\) passes .*{NOT_AN_OBJECT}.*keep its id in an int field",
     ),
     "a misspelt field": dict(
         body="        self.enrgy -= 0.1 * dt  # here", says="did you mean self.energy\\?"
@@ -173,6 +207,7 @@ CORRECT = {
         body="        s = 'e' + str(self.energy)\n        self.energy -= dt"
     ),
     "a base step using a subclass's field": dict(text=SUBCLASS),
+    "a sketch edited after the class is made": dict(text=EDITED),
 }
 
 # The reviewers' mistakes, beyond the eight. Left out because numba compiles them, so
@@ -211,12 +246,12 @@ REFUSED = {
     ),
     "getattr(self, ...)": dict(
         body="        self.energy = getattr(self, 'energy') + dt  # here",
-        says=f"getattr\\(self, ...\\) .*{NOT_AN_OBJECT}",
+        says=f"getattr\\(self, 'energy'\\) passes .*{NOT_AN_OBJECT}",
     ),
     "self passed by keyword": dict(
         imports="\n\ndef helper(x=None):\n    return 1.0\n",
         body="        self.energy += helper(x=self)  # here",
-        says=f"helper\\(self, ...\\) .*{NOT_AN_OBJECT}",
+        says=f"helper\\(x=self\\) passes .*{NOT_AN_OBJECT}",
     ),
     "self in a lambda": dict(
         body="        f = lambda: self  # here\n        self.energy += dt",
@@ -342,6 +377,21 @@ class Grazer(Animal):
         body="        self.energy = np.clip(self.energy + dt, 0.0, 1.0)  # here",
         says="No implementation of function clip for clip\\(float64, float64, float64\\)",
         debug_runs=True,
+    ),
+    "an njit function kept in the class": dict(
+        fields="    @staticmethod\n    @numba.njit\n    def grow(x):\n        return x\n",
+        body="        self.energy = self.grow(1.0)  # here",
+        says="self.grow is an @numba.njit function kept in the class.*call it as grow",
+    ),
+    "a one-line step": dict(
+        text=ONE_LINE,
+        says="a field holds numbers, and this puts text in one",
+        debug_python="ValueError: could not convert string to float",
+    ),
+    "text in a local array": dict(
+        body="        a = np.zeros(2)\n        a[0] = 'x'  # here\n        self.energy = a[0]",
+        says="an array holds numbers, and this puts text in one",
+        debug_python="ValueError: could not convert string to float",
     ),
     "with": dict(
         body="        with open('x') as f:\n            self.energy -= dt",
