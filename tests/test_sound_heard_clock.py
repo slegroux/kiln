@@ -16,7 +16,7 @@ SR = 48000
 
 
 @pytest.fixture(autouse=True)
-def _fresh_master(keeps_the_sample_clock):
+def _fresh_master():
     kiln.master.display_latency = 0.0
     yield
     kiln.master.display_latency = 0.0

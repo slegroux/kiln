@@ -69,9 +69,9 @@ def centroid(x: np.ndarray) -> float:
     return float((spec * np.fft.rfftfreq(len(x), 1 / SR)).sum() / spec.sum())
 
 
-def t40(x: np.ndarray) -> float:
-    """Seconds from the start until the level is 40 dB below its peak (10 ms windows)."""
-    times, db = envelope_db(x)
+def t40(x: np.ndarray, window: float = 0.01) -> float:
+    """Seconds from the start until the level is 40 dB below its peak (``window``-s RMS)."""
+    times, db = envelope_db(x, window)
     peak = np.argmax(db)
     below = np.flatnonzero(db[peak:] < db[peak] - 40.0)
     return float(times[peak + below[0]]) if len(below) else float("inf")
@@ -80,10 +80,14 @@ def t40(x: np.ndarray) -> float:
 @pytest.mark.parametrize("freq", [110.0, 220.0, 440.0])
 @pytest.mark.parametrize("decay", [0.25, 0.5, 1.5])
 def test_pluck_falls_40_db_within_its_decay(freq, decay):
+    # The level is an RMS over a window of at least 2 periods of the note: a shorter one
+    # follows the ripple of a low note, and where the -40 dB crossing lands in the ripple
+    # changed with the noise burst the note is seeded with (110 Hz: 0.81 to 1.05 of decay
+    # at 10 ms, 0.91 to 1.11 smoothed).
     lead = kiln.Pluck()
     lead.decay = decay
     x = played(lambda: lead.note_on(freq), decay * 1.5 + 0.1)
-    got = t40(x)
+    got = t40(x, max(0.01, 2.0 / freq))
     report(f"pluck {freq} Hz, decay {decay} s: -40 dB at (s)", round(got, 3))
     assert abs(got / decay - 1) <= 0.15
 
