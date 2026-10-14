@@ -133,8 +133,9 @@ def test_saw_and_square_cross_their_edges_without_a_step():
         synth.note_on(1000.0)
         level = envelope(offline.render(1.0)[:, 0].astype(np.float64))[2400:-2400]
         synth.note_off()
-        # an edge from 0.5 to 1.5 over 2 ms moves the gain by at most 1/96 a sample
-        assert np.abs(np.diff(level)).max() < level.max() / 96 * 1.5, wave
+        # an edge from 0.5 to 1.5 over a 2 ms raised cosine (96 samples) moves the gain by
+        # at most pi/2 / 96 of its swing a sample, and at its middle, not at its ends
+        assert np.abs(np.diff(level)).max() < level.max() / 96 * np.pi / 2 * 1.05, wave
         del synth
 
 

@@ -100,8 +100,9 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   the loudness follows the rule with no delay, and adds ``depth_cutoff * w`` octaves to
   the cutoff. The two depths glide like the other controls; the phase is exact at the
   start of each chunk and steps by ``rate / sr`` per sample within it. Saw and square
-  jump twice a cycle: there the wave crosses linearly over ``RHYTHM_EDGE_S`` either side
-  of the edge (symmetric, so the rule keeps its timing), so the loudness never clicks.
+  jump twice a cycle: there the wave crosses over a raised cosine, ``RHYTHM_EDGE_S``
+  either side of the edge (symmetric, so the rule keeps its timing), as the kernel's
+  fades do, so the loudness never clicks.
   With both depths 0 (a new instrument) the rule costs nothing.
 
 The drum kinds
@@ -427,7 +428,7 @@ assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
 assert V_STATE + sfxr.SLOTS <= VOICE_W, (V_STATE, sfxr.SLOTS, VOICE_W)
 assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
-# The rhythm's saw and square cross their edges linearly over this long either side.
+# The rhythm's saw and square cross their edges over a raised cosine this long either side.
 RHYTHM_EDGE_S = 0.001
 
 
@@ -478,7 +479,7 @@ def _start_analog(block, v, p):
 def _rhythm_wave(wave, phase, edge):
     """The rhythm's wave at ``phase`` (cycles, in [0, 1)), -1 to 1, as ``agents.Wave`` has it.
 
-    ``edge`` (cycles) is the half-width of the linear crossing at the saw's and the
+    ``edge`` (cycles) is the half-width of the raised-cosine crossing at the saw's and the
     square's jumps; 0 keeps them sharp.
     """
     if wave == 0:
@@ -489,15 +490,15 @@ def _rhythm_wave(wave, phase, edge):
         return 4.0 * abs(x - 0.5) - 1.0
     d = phase - 0.5
     if wave == 2:
-        if abs(d) < edge:
-            return -d / edge
+        if abs(d) < edge:  # down, 1 to -1, over a raised cosine
+            return math.cos(0.5 * math.pi * (d / edge + 1.0))
         x = phase + 0.5
         return 2.0 * (x - math.floor(x)) - 1.0
     if abs(d) < edge:
-        return -d / edge
+        return math.cos(0.5 * math.pi * (d / edge + 1.0))
     d = phase if phase < 0.5 else phase - 1.0
-    if abs(d) < edge:
-        return d / edge
+    if abs(d) < edge:  # up, -1 to 1
+        return -math.cos(0.5 * math.pi * (d / edge + 1.0))
     return 1.0 if phase < 0.5 else -1.0
 
 
