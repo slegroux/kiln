@@ -114,8 +114,8 @@ class Voices:
         # what each slot was last sent: (pitch, pan, depth_amp, depth_cutoff, wave, base)
         self._last: list[tuple | None] = [None] * foreground
         self._ruled = np.zeros(foreground, bool)  # the slot plays its agent's rhythm
-        # the samples ahead of the horizon each slot has rule controls queued on
-        self._ahead: list[list[float]] = [[] for _ in range(foreground)]
+        # what each slot has queued ahead of the horizon: {sample: (time, phase, rate)}
+        self._ahead: list[dict[float, tuple]] = [{} for _ in range(foreground)]
 
     def __repr__(self) -> str:
         return f"<Voices foreground={self.foreground} sounding={int((self._ids >= 0).sum())}>"
@@ -252,10 +252,12 @@ class Voices:
         rhythm = self._rhythm()
         resend = np.zeros(0, np.int64)
         ruled = False  # the rhythm is on the heard clock, so the audio can play it
+        moved = False  # the rhythm moved its anchors (a clock switch, a slip)
         if rhythm is not None:
             rhythm._sync()
             if rhythm._clock == "sound":
                 rhythm.anchor(time=horizon)
+                moved = rhythm._resend
                 resend = rhythm._take(horizon)
                 ruled = True
         ids = self.pop.id
@@ -285,10 +287,11 @@ class Voices:
             amp = float(depth[row]) if ruled and self._amp is not None else 0.0
             now = (float(pitch[row]), float(pan[row]), amp, octaves, wave, base)
             last = self._last[k]
+            ahead = {t: seg for t, seg in self._ahead[k].items() if t > at}
             if ruled and (not self._ruled[k] or row in resend):
-                self._ahead[k] = self._send_rule(
-                    instrument, rhythm, row, horizon, at, [t for t in self._ahead[k] if t > at]
-                )
+                cover = moved or not self._ruled[k]  # a new agent, or anchors moved
+                ahead = self._send_rule(instrument, rhythm, row, horizon, at, ahead, cover)
+            self._ahead[k] = ahead
             self._ruled[k] = ruled
             if last is None or last[1] != now[1]:
                 _control(instrument, P_PAN, now[1], at)
@@ -304,19 +307,28 @@ class Voices:
 
     @staticmethod
     def _send_rule(
-        instrument, rhythm: Rhythm, row: int, horizon: float, at: float, queued: list[float]
-    ) -> list[float]:
-        """Sends agent ``row``'s rule from ``horizon`` on; returns the samples ahead it used.
+        instrument,
+        rhythm: Rhythm,
+        row: int,
+        horizon: float,
+        at: float,
+        ahead: dict[float, tuple],
+        cover: bool,
+    ) -> dict[float, tuple]:
+        """Sends agent ``row``'s rule from ``horizon`` on; returns what is then queued ahead.
 
         The segment the agent is in at the horizon goes on the horizon's sample, then
         every segment that starts later, oldest first, the current anchor last, each on
-        its own sample. Each is three controls on one sample (rate, phase, anchor sample).
+        its own sample, as three controls (rate, phase, anchor sample). ``ahead`` is what
+        the slot already has queued past the horizon, ``{sample: (time, phase, rate)}``:
+        a segment queued there already, the same, is not sent again.
 
-        ``queued`` are the samples ahead on which the slot still has rule controls from
-        before: another agent's, when the slot changed hands, or anchors the rhythm has
-        since moved (a clock switch, a slip). On each of them it also sends the segment
-        this agent is in there, after the old ones in the queue: events due on one sample
-        apply in queue order, so the old ones never sound.
+        With ``cover`` (the slot changed hands, or the rhythm moved its anchors: a clock
+        switch, a slip), every sample in ``ahead`` the rule doesn't send on also gets the
+        segment this agent is in there, after the old one in the queue: events due on one
+        sample apply in queue order, so nothing queued before sounds. Without it the
+        queued samples are right as they are: an anchor the audio has is never changed,
+        and a new one starts no earlier than it.
         """
         from kiln.sound import _shared, effects
         from kiln.sound._shared import A_RHYTHM_PHASE, A_RHYTHM_RATE, A_RHYTHM_SAMPLE, P_CTRL
@@ -332,19 +344,23 @@ class Voices:
             if seg != segments[-1]:  # a ring can hold copies of one anchor
                 segments.append(seg)
         sends = [(max(effects._sample_at(seg[0]), at), seg) for seg in segments]
-        sr = float(_shared.block[_shared.H_SR])
-        latency = effects.master.display_latency
-        for when in queued:  # what is queued from before, covered by this agent's rule
-            sends.append((when, rhythm._segment_at(row, when / sr + latency)))
-        ahead = []
-        for when, (time, phase, rate) in sends:
+        sends = [(when, seg) for when, seg in sends if cover or ahead.get(when) != seg]
+        if cover:
+            sr = float(_shared.block[_shared.H_SR])
+            latency = effects.master.display_latency
+            sending = {when for when, _ in sends}
+            for when in sorted(set(ahead) - sending):  # queued from before: covered
+                sends.append((when, rhythm._segment_at(row, when / sr + latency)))
+        queued = dict(ahead)
+        for when, seg in sends:
+            time, phase, rate = seg
             sample = effects._sample_at(time)
             _control(instrument, P_CTRL + A_RHYTHM_RATE, rate, when)
             _control(instrument, P_CTRL + A_RHYTHM_PHASE, phase, when)
             _control(instrument, P_CTRL + A_RHYTHM_SAMPLE, sample, when)
             if when > at:
-                ahead.append(when)
-        return ahead
+                queued[when] = seg
+        return queued
 
 
 def _control(instrument, index: int, value: float, at: float) -> None:

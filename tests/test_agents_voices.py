@@ -520,3 +520,15 @@ def test_a_resend_after_a_slip_covers_the_anchors_queued_before_it(hooks):
     # measured from frame 45 on: the slip itself moves the drawing on purpose
     error_ms, _ = fine_run(60, 90, before=ahead, after=slip, settle=0.75)
     assert error_ms <= 2.0, error_ms
+
+
+def test_many_anchors_ahead_neither_flood_the_queue_nor_drift(hooks):
+    """Review 2's D1': a new anchor ahead every frame for 40 frames, each one sent."""
+
+    def ahead(frame, pop, breath):
+        if 30 <= frame < 70:
+            pop.rate[:] = 1.0 + 0.01 * frame
+            breath.anchor(time=breath._sent + 0.3 + 0.002 * frame)
+
+    error_ms, jump = fine_run(60, 160, before=ahead)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
