@@ -520,4 +520,8 @@ def show_still(
         picture = picture.resize((width, height), PILImage.Resampling.LANCZOS)
     _SOUND_MEDIA.mkdir(exist_ok=True)
     picture.save(_SOUND_MEDIA / f"{name}.jpg", format="JPEG", quality=quality, optimize=True)
-    display(HTML(f'<img src="media/{name}.jpg" width="{picture.width}" alt="{name}" style="max-width: 100%; height: auto">'))
+    img = (
+        f'<img src="media/{name}.jpg" width="{picture.width}" alt="{name}" '
+        'style="max-width: 100%; height: auto">'
+    )
+    display(HTML(img))
