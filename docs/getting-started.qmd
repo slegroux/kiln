@@ -259,7 +259,7 @@ how Kiln's names are chosen, so you can guess the ones you haven't met. The
   [a whole track](tutorials/melodic-techno.qmd).
 
 The [Gallery](gallery.qmd) runs the examples: a showcase of the whole API, four original
-scenes and nine ported sketches. Nine [remixes](remixes.qmd) of well-loved
-sketches have a page of their own, and every function is listed in the
+scenes and nine ported sketches. Nine [remixes](gallery.qmd) of well-loved
+sketches sit among them with a Remix badge, and every function is listed in the
 [Reference](reference/index.qmd). Coming from [openFrameworks](of-to-kiln.qmd) or [p5.js](p5js-to-kiln.qmd)?
 A page for each maps its names to Kiln's.

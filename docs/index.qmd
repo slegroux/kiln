@@ -134,8 +134,8 @@ puts the GPU in reach:
 
 The [Gallery](gallery.qmd) shows the examples running: the showcase above, six original
 scenes (*Abyss*, after Haeckel, *Pilgrim*, inspired by thatgamecompany's *Journey*, and four
-agent scenes) and nine ported sketches, and it lists the seven sound examples; nine [remixes](remixes.qmd) of
-well-loved sketches, read through the kiln, have a page of their own. The
+agent scenes) and nine ported sketches, and it lists the seven sound examples; nine [remixes](gallery.qmd) of
+well-loved sketches, read through the kiln, sit among them with a Remix badge. The
 [Performance](tutorials/performance.qmd) page
 has a stress scene that drives all of it as hard as it goes. Coming from
 [openFrameworks](of-to-kiln.qmd) or [p5.js](p5js-to-kiln.qmd)? A page for each maps its names to Kiln's.

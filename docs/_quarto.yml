@@ -101,9 +101,7 @@ website:
             href: tutorials/performance.qmd
           # END tutorials menu
       - text: Gallery
-        menu:
-          - { text: Showcase and examples, href: gallery.qmd }
-          - { text: Remixes, href: remixes.qmd }
+        href: gallery.qmd
       - text: Coming from
         menu:
           - { text: openFrameworks, href: of-to-kiln.qmd }

@@ -6,9 +6,11 @@ identifier such as ``ofDrawCircle`` or ``ofxGui``, ``of::``, an ``OF_`` constant
 
 - licence attribution for ported code: ``NOTICE``, ``examples/NOTICE``, the header (the
   module docstring) of a ported example, a link to an original example's source
-  (``https://github.com/openframeworks/...``, as the gallery and remix pages give), and a
-  remix's on-screen credit (``after openFrameworks' polylineBlobsExample``), in ``examples/``
-  or ``docs/remixes.qmd``;
+  (``https://github.com/openframeworks/...``, as the gallery gives), a remix's on-screen
+  credit (``after openFrameworks' polylineBlobsExample``) in ``examples/``, and the credit
+  line of a remix card in ``docs/gallery.qmd``, which is the whole line
+  ``Remix of [*polylineBlobsExample*](https://github.com/openframeworks/...) by openFrameworks``
+  and nothing else;
 - ``CHANGELOG.md``, which is history: it records the names Kiln inherited and replaced;
 - its migration page, ``docs/of-to-kiln.qmd``, its checker ``scripts/check_api_map.py`` and
   that checker's test;
@@ -93,11 +95,15 @@ RULES = (
         },
     ),
 )
-# Attribution: a link to a ported example's source, and a remix's on-screen credit (in the
-# examples and on the remixes page only).
+# Attribution: a link to a ported example's source, a remix's on-screen credit (in the
+# examples only), and a remix card's credit line (in the gallery only, as the whole line).
 SOURCE_LINK = re.compile(r"https://github\.com/openframeworks/\S*")
 CREDIT = re.compile(r"\bafter openFrameworks' \w+Example\b")
-CREDITED = ("examples/", "docs/remixes.qmd")
+CREDITED = ("examples/",)
+CREDIT_LINE = re.compile(
+    r"Remix of \[\*\w+\*\]\(https://github\.com/openframeworks/\S+\) by openFrameworks"
+)
+CREDIT_LINE_FILE = "docs/gallery.qmd"
 # The one origin sentence.
 ORIGIN = ("docs/naming.qmd", "started from openFrameworks' and was redesigned for Python")
 
@@ -164,6 +170,8 @@ def _violations(files: dict[str, str]) -> list[str]:
                     rest = SOURCE_LINK.sub("", line)
                     if path.startswith(CREDITED):
                         rest = CREDIT.sub("", rest)
+                    if path == CREDIT_LINE_FILE and CREDIT_LINE.fullmatch(line.strip()):
+                        continue
                     origin = path == ORIGIN[0] and ORIGIN[1] in line
                     if n <= header or origin or not OF.search(rest):
                         continue
@@ -290,6 +298,13 @@ def test_the_changelog_and_the_credit_rules():
     assert _violations({"CHANGELOG.md": "The names inherited from openFrameworks.\n"}) == []
     credit = '    "after openFrameworks\' gpuParticleSystemExample",\n'
     assert _violations({"examples/remix_sparks.py": credit}) == []
-    assert _violations({"docs/remixes.qmd": credit}) == []
+    # The on-screen credit is for the examples only; the gallery has its credit lines.
     assert len(_violations({"docs/gallery.qmd": credit})) == 1
+    source = "https://github.com/openframeworks/x/y"
+    line = f"Remix of [*gpuParticleSystemExample*]({source}) by openFrameworks\n"
+    assert _violations({"docs/gallery.qmd": line}) == []
+    assert len(_violations({"docs/gallery.qmd": line.replace("Remix", "A remix")})) == 1
+    assert len(_violations({"docs/gallery.qmd": line.rstrip() + " and oF's\n"})) == 1
+    assert len(_violations({"docs/index.qmd": line})) == 1
+    assert len(_violations({"docs/remixes.qmd": line})) == 1
     assert len(_violations({"src/kiln/gui.py": "# after openFrameworks' guiExample\n"})) == 1

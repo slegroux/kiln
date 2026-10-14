@@ -119,7 +119,7 @@ so two thousand sparks flock and run from the mouse in `examples/16_flocking.py`
   *Embers in a draught*, *Shoal*, *Meadow* and *Neuroevolution*), a stress scene, nine
   ported sketches, seven sound examples,
   and nine
-  [remixes](https://slegroux.github.io/kiln/remixes.html) of well-loved sketches, read through the kiln (`examples/`,
+  remixes of well-loved sketches, read through the kiln (`examples/`,
   rendered in the [gallery](https://slegroux.github.io/kiln/gallery.html)).
 
 ## Install
@@ -232,8 +232,8 @@ The site has:
 - **Gallery**: the showcase, the Abyss, Pilgrim, Embers in a draught, Shoal, Meadow and
   Neuroevolution scenes and the nine ported sketches, rendered, and the seven sound
   examples, each linked to its tutorial. The stress scene is in the Performance tutorial.
-- **Remixes** (in the Gallery menu): [nine well-loved sketches](https://slegroux.github.io/kiln/remixes.html) read through the
-  kiln, a picture of each.
+- **Remixes** (in the Gallery, with a Remix badge): nine well-loved sketches read through the
+  kiln, each a video with a credit and a link to its original.
 - **Coming from**: [openFrameworks](https://slegroux.github.io/kiln/of-to-kiln.html) and [p5.js](https://slegroux.github.io/kiln/p5js-to-kiln.html), a page each:
   every name and its Kiln name, and every place Kiln behaves differently. Checkers
   (`scripts/check_api_map.py`, `scripts/check_p5_map.py`) keep both in step with the code.
@@ -246,7 +246,7 @@ are internals and may change without notice.
 
 ## Examples
 
-Twenty-four examples live in `examples/`, with nine [remixes](https://slegroux.github.io/kiln/remixes.html) (`remix_*.py`)
+Twenty-four examples live in `examples/`, with nine [remixes](https://slegroux.github.io/kiln/gallery.html) (`remix_*.py`)
 and `logo.py`, which draws the logo. First, Kiln's own:
 
 ```bash
