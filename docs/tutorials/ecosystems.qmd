@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../../examples")
-from _render import show
+from _render import compact_video, show, show_video
 
 
 def example(filename):
@@ -19,6 +19,9 @@ def example(filename):
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+compact_video("ecosystems", fps=30)  # videos as light files next to the page
 ```
 
 ```{python}
@@ -189,7 +192,7 @@ eat the smaller grazers they catch. Now speed pays its way.
 
 Here the same meadow, from the same seed, runs twice for 100 seconds: once with the hunters
 let in after 20 seconds, and once with none. `World.run(steps, hunters_at=...)` steps it
-headless. The picture is the run with hunters. The histograms on the right are the grazers'
+headless. The video is the run with hunters. The histograms on the right are the grazers'
 genes, with red dashes where they started.
 
 ```{python}
@@ -215,7 +218,7 @@ class Later(meadow.Ecosystem):
         self.world = hunted
 
 
-show(Later(), size=(1280, 800), jpeg_quality=80, width=720)
+show_video(Later(), frames=120, size=(1280, 800), width=720, crf=28)
 ```
 
 The hunters select for speed, and for speed only: it climbs to 0.71 with them and to 0.54
@@ -350,7 +353,7 @@ With the elite kept, the best never gets worse.
 puts it all together. 240 foragers each have a brain of 16 ray readings in (8 toward food,
 8 toward hunters), 12 hidden and 2 out to `drive`. A forager scores a point for each piece of
 food it eats and loses two when a hunter catches it. Each generation lives 20 seconds. This is the
-thirteenth generation, ten seconds in, with the best forager ringed and its rays drawn, and
+thirteenth generation from ten seconds in, with the best forager ringed and its rays drawn, and
 the best (gold) and mean (ash) score of each of the twelve before it on the right.
 
 ```{python}
@@ -368,7 +371,7 @@ class Thirteenth(neuro.Neuroevolution):
                 print(f"generation {g:>2}: best {best:.0f}, mean {mean:.2f}")
 
 
-show(Thirteenth(), size=(1280, 800), jpeg_quality=80, width=720)
+show_video(Thirteenth(), frames=120, size=(1280, 800), width=720)
 ```
 
 The first generation's weights are random, so most foragers spin or wander. Within a few

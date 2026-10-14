@@ -242,17 +242,17 @@ different cost in the pipeline:
    winding rule, the costliest fill there is.
 
 The panel at the top left times each layer's Python record-building and plots the frame
-time. The picture below is a frame of the scene with the galaxy doubled twice, to 400,000
+time. The video below is the scene with the galaxy doubled twice, to 400,000
 particles (press `+` twice). The ms column is real, measured while this page was
-rendered, on a computer that was busy with other jobs (a quiet one is several times faster). The big "fps" and "frame" figures are not: the docs render on a pinned
-clock of 60 fps, so those two always read 60.0 and 16.7 ms. Run the example to see yours.
+rendered, on a computer that was busy with other jobs (a quiet one is several times faster). The big "fps" and "frame" figures are not: the docs render this video on a pinned
+clock of 30 fps, so those two always read 30.0 and 33.3 ms. Run the example to see yours.
 
 ```{python}
 #| echo: false
 events = [(0, MouseMove(500, 450)), (2, KeyPress(ord("+"))), (3, KeyPress(ord("+")))]
 events += [(i, MouseMove(500 + 250 * math.sin(i / 30), 450 + 120 * math.cos(i / 30))) for i in range(1, 120)]
 kiln.random_seed(0)
-show(example("stress.py").Supernova(), frames=120, size=(1440, 900), events=events, jpeg_quality=82)
+show_video(example("stress.py").Supernova(), frames=120, size=(1440, 900), events=events, width=640, crf=28)
 ```
 
 **Keys.** `1` to `5` toggle a layer, `+` and `-` double or halve the particles, `a`
