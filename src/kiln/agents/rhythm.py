@@ -22,10 +22,9 @@ frame's time; a reading in a running sketch that finds a change still waiting an
 first, at that same time. In a loop of your own (a test, a script), call ``anchor()``
 after changing a rate: there a reading with a change waiting raises.
 
-The clock is Kiln's (in a running sketch the frame's time: its start, until the frame
-loop reads the clocks after ``App.update``, then that reading, so ``App.draw`` reads at
-about the time it draws; inside a fixed step the step's time, ``kiln.clock.step_time``;
-elsewhere ``kiln.clock.time``), except while sound is in use: the audio device is playing, or an
+The clock is Kiln's (in a running sketch the start of the frame, so every reading in a
+frame agrees; inside a fixed step the step's time, ``kiln.clock.step_time``; elsewhere
+``kiln.clock.time``), except while sound is in use: the audio device is playing, or an
 offline render is in progress (``kiln.sound.offline.rendering``). Then it is the heard
 clock, ``kiln.master.time``, so a drawing follows what is heard, and an
 ``agents.Voices`` plays the same rule on the audio thread, per sample. Sound in use is
@@ -34,14 +33,18 @@ leaves a rhythm on Kiln's clock, so a rhythm never freezes on an idle sample clo
 
 On the heard clock:
 
-- The frame loop reads both clocks once per frame, as a pair, and maps a time of Kiln's
-  clock (a fixed step's, the frame's) onto the heard clock through it, so a change
-  written in a step lands at the same heard time at any frame rate.
-- The source changes only there, at a frame, by a pure shift of the time base: every
-  phase carries over, with no jump and no frozen frame, also when the device's ``stop()``
-  blocks ``App.update`` while it drains its buffers. A step back of the heard clock
-  against Kiln's (a restarted device learning its latency) is absorbed the same way, and
-  the audio is given every anchor again.
+- The frame loop reads both clocks once per frame, at one instant after ``App.update``,
+  as a pair, and maps a time of Kiln's clock (a fixed step's, the frame's) onto the
+  heard clock through it, so a change written in a step lands at the same heard time at
+  any frame rate. ``App.draw`` reads at the heard time read there.
+- The heard clock never goes back within a stream: a reading earlier than the last one
+  (jitter, a stale reading, a restarted device learning its latency) is held at the last
+  one until the clock catches up, a short pause. A change of
+  ``kiln.master.display_latency`` is no step of the clock: it applies at once, exactly.
+- The source changes only at that reading, at a frame, by a pure shift of the time base:
+  every phase carries over, with no jump and no frozen frame, also when the device's
+  ``stop()`` blocks ``App.update`` while it drains its buffers (the frame that switches
+  is drawn at the reading, after it).
 - A change takes effect at the render horizon, the heard time the audio can still play
   it at exactly, which the drawing reaches a little later (the lag: the device's
   latency, the limiter's lookahead and a buffer or two). Until then a reading sees the
@@ -659,7 +662,9 @@ class Rhythm:
         waiting (a rate written, agents spawned) is anchored first, at the time the frame
         loop would have used. On the heard clock a waiting rate change is left for the
         frame loop (or ``Voices.update``): it takes effect at the horizon, after any
-        reading at the heard time.
+        reading at the heard time. There, readings in ``App.update`` and in ``App.draw``
+        of one frame differ: update reads the frame's start mapped through the last
+        frame's clocks, draw the heard time read after ``App.update``.
 
         Args:
             time: The time to read at, in seconds on the rhythm's clock; None, the
