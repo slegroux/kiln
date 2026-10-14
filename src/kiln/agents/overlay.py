@@ -32,18 +32,14 @@ COLUMNS = (1, 2, 0)  # the Status each column counts
 
 
 class _Type(Fonts):
-    """The panel's fonts but its title one, plus the column heads' smaller one, made once.
+    """The panel's fonts plus the column heads' smaller one, made once.
 
     The title is in the caption font, a composite's name in the label font, and a
-    leaf's name and the counts in the value font. Nothing is in the panel's title font,
-    so it is not made: ``Fonts.__init__`` is not called.
+    leaf's name and the counts in the value font.
     """
 
     def __init__(self) -> None:
-        self.half_cap = {}
-        self.label = self._add(*theme.LABEL_FONT)
-        self.value = self._add(*theme.VALUE_FONT)
-        self.caption = self._add(*theme.CAPTION_FONT)
+        super().__init__()
         self.head = self._add("Inter SemiBold", 9)
 
 
