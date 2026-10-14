@@ -1,11 +1,41 @@
 """Offline rendering: the real-time kernel, run from Python with no audio device."""
 
+import gc
 import sys
 
 import numpy as np
 
 from kiln.sound import _shared
-from kiln.sound._shared import H_BUFFER, H_FRAMES, H_IN_CH, H_OUT_CH, H_SR
+from kiln.sound._shared import (
+    BLOCK_LEN,
+    CHAIN_OFF,
+    CTRL_LOG_OFF,
+    EVENT_OFF,
+    FN_OFF,
+    FX_MEM_OFF,
+    FXS_OFF,
+    H_BUFFER,
+    H_EV_READ,
+    H_EV_WRITE,
+    H_FRAMES,
+    H_IN_CH,
+    H_NOTES_ON,
+    H_OUT_CH,
+    H_RING_POS,
+    H_SCHED_N,
+    H_SR,
+    LIM_C,
+    LIM_MEM_OFF,
+    LIM_OFF,
+    LIM_REDUCTION,
+    LIM_W,
+    PARAM_OFF,
+    RING_OFF,
+    SCHED_OFF,
+    SCRATCH_OFF,
+    VOICE_MEM_OFF,
+    VOICE_OFF,
+)
 
 
 def render(seconds: float) -> np.ndarray:
@@ -60,3 +90,44 @@ def render(seconds: float) -> np.ndarray:
         if not mix(block, flat[start * channels : (start + n) * channels], silence, n, now, now):
             raise RuntimeError(_shared.STALE_MESSAGE)
     return out
+
+
+def _reset() -> None:
+    """Puts the offline engine back to silence at sample 0, as if just imported.
+
+    Private: for deterministic offline renders, in the docs and the tests, so that
+    a render does not depend on what was played before it. Every voice stops and
+    every pending note is dropped; effects and the limiter forget their tails; the
+    sample clock, the note counter and the analysis ring restart at 0. Instruments,
+    effects and their settings stay, so they can play on. Call it before a cell's
+    first engine call: a ``Sequencer`` started before it keeps a grid on the old clock.
+
+    Raises:
+        RuntimeError: A device stream is running; the audio thread owns the block.
+    """
+    if _shared.engine_running():
+        raise RuntimeError(
+            "the audio device is running; close it (SoundStream.close) before resetting"
+        )
+    gc.collect()  # frees the instruments and effects that reference cycles keep alive
+    _shared.reclaim_effects()
+    sequencer = sys.modules.get("kiln.sound.sequencer")
+    if sequencer is not None:
+        sequencer._stop_all()  # before the queue is dropped: it releases its notes
+    block = _shared.block
+    block[VOICE_OFF:PARAM_OFF] = 0.0
+    block[VOICE_MEM_OFF:BLOCK_LEN] = 0.0
+    block[H_EV_READ] = block[H_EV_WRITE]
+    block[H_SCHED_N] = 0.0
+    block[EVENT_OFF:RING_OFF] = 0.0
+    block[SCHED_OFF:SCRATCH_OFF] = 0.0
+    block[FXS_OFF:CHAIN_OFF] = 0.0  # each effect starts again from its targets
+    block[FX_MEM_OFF:VOICE_MEM_OFF] = 0.0
+    block[LIM_OFF + LIM_C : LIM_OFF + LIM_W] = 0.0  # its settings, before LIM_C, are kept
+    block[LIM_OFF + LIM_REDUCTION] = 1.0
+    block[LIM_MEM_OFF:FN_OFF] = 0.0
+    block[H_FRAMES] = block[H_NOTES_ON] = block[H_RING_POS] = 0.0
+    block[RING_OFF:CTRL_LOG_OFF] = 0.0
+    analysis = sys.modules.get("kiln.sound.analysis")
+    if analysis is not None:
+        analysis._state.clear()
