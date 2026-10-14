@@ -1,10 +1,11 @@
 """Down the track: a flock follows a looping path, round the rocks, inside the window.
 
-Three steering forces and nothing else. ``follow_path`` keeps every agent in its own lane of the
-track, a band of clay, and sends it round the loop. ``avoid`` swerves it round the round rocks that
-sit on the track, and wins over the others while a rock is ahead. ``contain`` turns it back
-before it leaves the window. Nobody is told where the others are: the flock is a stream
-that splits round a rock and meets again behind it.
+Three steering forces and a little separation. ``follow_path`` keeps every agent in its own
+lane of the track, a band of clay, and sends it round the loop. ``avoid`` swerves it round the
+round rocks that sit on the track, and wins over the others while a rock is ahead. ``contain``
+turns it back before it leaves the window. Apart from keeping a little clear of each other,
+nobody is told where the others are: the flock is a stream that splits round a rock and meets
+again behind it.
 
 Keys    esc quit
 
