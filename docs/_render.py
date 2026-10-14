@@ -488,3 +488,36 @@ def save_frame(
     picture = picture.quantize(128, method=PILImage.Quantize.FASTOCTREE)
     picture.save(_SOUND_MEDIA / f"{name}.png", optimize=True)
     display(HTML(f'<img src="media/{name}.png" width="{size[0] // 2 + 200}" alt="{name}">'))
+
+
+def show_still(
+    app,
+    name: str,
+    frames: int = 1,
+    size: tuple[int, int] = (1024, 768),
+    width: int = 640,
+    events=(),
+    with_gui: bool = False,
+    quality: int = 72,
+) -> None:
+    """Runs an App (sound included) and shows its last frame as media/<name>.jpg.
+
+    A small JPEG stands in for a video on gallery cards for sound examples, which the
+    page cannot play: ``width`` scales it down, ``quality`` is the JPEG quality.
+    """
+    with pinned_clock(STILL_FPS):
+        pixels = render_frames(
+            _as_app(app),
+            frames=frames,
+            size=size,
+            events=events,
+            with_gui=with_gui,
+            on_frame=lambda _: wait(1 / STILL_FPS),
+        )
+    picture = PILImage.fromarray(pixels, "RGBA").convert("RGB")
+    if width < picture.width:
+        height = round(picture.height * width / picture.width)
+        picture = picture.resize((width, height), PILImage.Resampling.LANCZOS)
+    _SOUND_MEDIA.mkdir(exist_ok=True)
+    picture.save(_SOUND_MEDIA / f"{name}.jpg", format="JPEG", quality=quality, optimize=True)
+    display(HTML(f'<img src="media/{name}.jpg" width="{picture.width}" alt="{name}" style="max-width: 100%; height: auto">'))
