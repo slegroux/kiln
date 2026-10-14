@@ -20,9 +20,9 @@ them to a report (``~/.omc/reports/2026-10-10-kiln-multimodal-agents/probe-<date
    controls of every instrument moved once per 60 Hz frame, plus the Python cost of one
    control write.
 3. The whole loop at 2,000 agents with the sound running, on the audio device at gain 0:
-   per frame ``pop.sense``, a small tree, steering, ``pop.step``, the salience pick that
-   gives 8 single-voice instruments to the nearest agents (cutoff, volume and pan every
-   frame; a new note only when a slot changes hands), and ``kiln.circles``.
+   per frame ``pop.sense``, a small tree, steering, ``pop.step``, ``agents.Voices.update``
+   (8 slots to the agents nearest a listener, the next 256 as bank partials, everyone else
+   the crowd, all breathing by one ``Rhythm``), and ``kiln.circles`` sized by the rhythm.
    Over ``--seconds`` it reports the frame work (update to the end of draw) as median, p95
    and max, the frame period, and the lost buffers, counted as ``bench_sound`` counts them.
    The frame work is the CPU side only: it stops at the end of ``draw``, before the GPU
@@ -46,8 +46,11 @@ two ways: the times both cross their middle, and frame by frame, the least phase
 the gap between the two values implies at the rate in force there. The limiter's
 lookahead is taken off the sound's times; the drawing should lead the sound by
 ``display_latency`` (a frame drawn is seen that much later), so a frame is set against
-the sound made for the time it is drawn at. The sound the loop plays is 8 slot voices only;
-the bank and the crowd arrive with plan item 6.
+the sound made for the time it is drawn at. Two cases hear the agent as a partial of the
+bank instead.
+
+``--part kinds`` (and the probe) measures what the bank and the crowd cost in the real
+kernel, against one analog voice: the costs ``kiln.sound._shared`` charges the budget.
 
 The loop part plays on the audio device (silently: master gain 0) and opens a window, so it
 is a bench, not a test: nothing in the test suite or CI runs it.
@@ -76,6 +79,7 @@ SLOT_CONFIGS = ("0", "8x1", "1x8", "16x1", "1x16")  # instruments x voices each
 FRAME_HZ = 60
 AGENTS = 2000
 VOICES = 8
+BANK = 256  # the loop's bank rows (Voices' default); everyone else is the crowd
 WORLD = (1280.0, 800.0)
 SIGHT = 32.0
 SPACE = 18.0
@@ -447,6 +451,24 @@ def lost_buffers(deficit: list[float]) -> tuple[float, float]:
     return lost, residual
 
 
+def sounding(voices) -> tuple[int, int, int, int]:
+    """What the kernel sounds for ``voices`` now: its held slot notes, their release tails,
+    the bank's rows sounding in its last chunk, and the agents in the crowd."""
+    from kiln.sound import _shared
+
+    block = _shared.block
+    table = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(_shared.MAX_VOICES, -1)
+    active = table[:, _shared.V_ACTIVE] != 0.0
+    slots = np.isin(table[:, _shared.V_INSTR], [i._slot for i in voices.instruments])
+    gate = table[:, _shared.V_GATE] > 0.0
+    bank = active & (table[:, _shared.V_KIND] == _shared.KIND_BANK) & gate
+    rows = int(table[bank, _shared.V_STATE + _shared.AG_ROWS].sum())
+    crowd = 0
+    if voices._crowd is not None:
+        crowd = int(block[_shared.param(voices._crowd._slot, _shared.P_CTRL)])
+    return int((active & slots & gate).sum()), int((active & slots & ~gate).sum()), rows, crowd
+
+
 def part_loop(seconds: float) -> dict:
     import kiln
     from kiln import agents
@@ -484,12 +506,16 @@ def part_loop(seconds: float) -> dict:
                 mode=np.zeros(AGENTS, np.int8),
             )
             self.tree = agents.Tree(self.pop, tree_root)
+            self.pop.add_field("rate", self.rng.uniform(0.2, 0.6, AGENTS))
+            self.pop.add_field("pitch", 110.0 * 2 ** self.rng.uniform(0, 3, AGENTS))
+            self.pop.add_field("pan", np.zeros(AGENTS))
+            self.breath = agents.Rhythm(self.pop, rate="rate", depth=0.3, rng=self.rng)
             self.listener = np.array([w / 2, h / 2])
-            self.synths = [kiln.Synth(polyphony=1) for _ in range(VOICES)]
-            self.holders = [-1] * VOICES  # the id of the agent sounding in each slot
-            for synth in self.synths:
-                synth.volume = 0.01
-                synth.note_on(220.0)
+            self.voices = agents.Voices(self.pop, foreground=VOICES, bank=BANK, margin=8.0)
+            self.voices.bind(
+                amp=self.breath, cutoff=(self.breath, 400.0, 2400.0), pitch="pitch", pan="pan"
+            )
+            self.counts = []  # per frame: held voices, release tails, bank rows sounding, crowd
             self.steps = 0
             self.start = time.perf_counter()
             self.cpu0 = time.process_time()
@@ -525,34 +551,15 @@ def part_loop(seconds: float) -> dict:
             self.tick("step", t)
             self.steps += 1
 
-        def voices(self):
-            """What ``Voices.update`` does: rank by salience, give 8 slots to the nearest agents.
-
-            An agent keeps its slot while it stays among the nearest; one that enters takes
-            a slot that was freed, and only then the slot's note is retriggered (a new
-            pitch). Every frame, each slot's pan, cutoff and volume follow its agent.
-            """
+        def hear(self):
+            """``Voices.update``: 8 slots to the agents nearest the listener, the next 256 as
+            bank partials, everyone else the crowd; then what the kernel sounds."""
             t = time.perf_counter()
             pop = self.pop
-            distance = np.linalg.norm(pop.pos - self.listener, axis=1)
-            top = np.argpartition(distance, VOICES)[:VOICES]
-            ids = pop.id[top]
-            held = {holder: slot for slot, holder in enumerate(self.holders)}
-            free = [slot for slot, holder in enumerate(self.holders) if holder not in ids]
-            for i, agent in zip(top, ids.tolist(), strict=True):
-                if agent in held:
-                    slot, entering = held[agent], False
-                else:
-                    slot, entering = free.pop(), True
-                    self.holders[slot] = agent
-                synth = self.synths[slot]
-                x, y = pop.pos[i]
-                synth.pan = float(np.clip((x - w / 2) / (w / 2), -1.0, 1.0))
-                synth.cutoff = 300.0 + 2400.0 * float(y / h)
-                synth.volume = 0.01 + 0.02 * float(1.0 - distance[i] / w)
-                if entering:
-                    synth.note_on(110.0 + 220.0 * float(np.hypot(*pop.vel[i]) / MAX_SPEED))
+            pop.pan[:] = np.clip((pop.pos[:, 0] - w / 2) / (w / 2), -1.0, 1.0)
+            self.voices.update(salience=-np.linalg.norm(pop.pos - self.listener, axis=1))
             self.tick("voices", t)
+            self.counts.append(sounding(self.voices))
 
         def update(self):
             self.u0 = time.perf_counter()
@@ -560,7 +567,7 @@ def part_loop(seconds: float) -> dict:
                 kiln.exit()
             for dt in kiln.clock.fixed_steps(FRAME_HZ):
                 self.step(dt)
-            self.voices()
+            self.hear()
             if block[_shared.H_CALLS] > 0:
                 expected = (block[_shared.H_TLAST] - block[_shared.H_T0]) * SAMPLE_RATE / BUFFER + 1
                 self.deficit.append(expected - block[_shared.H_CALLS])
@@ -569,7 +576,7 @@ def part_loop(seconds: float) -> dict:
             t = time.perf_counter()
             self.starts.append(t)
             pop = self.pop
-            breath = 1.0 + 0.3 * np.sin(self.steps / FRAME_HZ * 2.0 * np.pi * 0.4 + pop.id * 0.1)
+            breath = 1.0 + self.breath.value()
             crowd = 0.0 if pop.senses is None else pop.senses.count / 24.0
             heat = np.clip(crowd, 0.0, 1.0) * np.ones(len(pop))
             color = np.column_stack(
@@ -606,9 +613,15 @@ def part_loop(seconds: float) -> dict:
             "max": float(a.max()),
         }
 
+    counts = np.array(app.counts[FRAME_HZ:])  # past the first second's start
     return {
         "agents": AGENTS,
         "voices": VOICES,
+        "bank": BANK,
+        "sounding": {
+            name: {"median": float(np.median(c)), "max": float(c.max()), "min": float(c.min())}
+            for name, c in zip(("held", "tails", "partials", "crowd"), counts.T, strict=True)
+        },
         "frames": len(work),
         "seconds": float(wall),
         "work_ms": stats(work),
@@ -903,6 +916,31 @@ def report_text(r: dict) -> str:
         f"{slots['8x1']['control_write_us']:.1f} us",
         "",
     ]
+    kinds = r.get("kinds")
+    if kinds:
+        lines += [
+            "## 2b. The bank and the crowd (real kernel, offline)",
+            "",
+            "Kernel CPU per buffer above idle, median of 300 buffers; every partial breathing",
+            "by a rhythm bound to its loudness and brightness, its table published every 3",
+            "buffers (a 60 Hz frame).",
+            "",
+            "| bank rows | ms per buffer | share of a core |",
+            "|---:|---:|---:|",
+        ]
+        for rows, cost in kinds["bank_s"].items():
+            lines.append(f"| {rows} | {ms(cost)} | {cost / BUFFER_S:.1%} |")
+        lines += [
+            "",
+            f"- one analog voice: {kinds['analog_s'] * 1e6:.1f} us per buffer",
+            f"- one partial (the slope): {kinds['row_s'] * 1e6:.3f} us per buffer, "
+            f"{kinds['row_cost']:.4f} of an analog voice (1/{1 / kinds['row_cost']:.0f})",
+            f"- the crowd of {AGENTS:,}: {kinds['crowd_s'] * 1e6:.1f} us per buffer, "
+            f"{kinds['crowd_cost']:.3f} of an analog voice",
+            f"- `Voices.update` at {AGENTS:,} agents ({VOICES} slots, a bank of {BANK}, the "
+            f"crowd): {kinds['update_s'] * 1e3:.2f} ms median",
+            "",
+        ]
     loop = r["loop"]
     lines += [
         f"## 3. The loop: {loop['agents']:,} agents, {loop['voices']} voices sounding",
@@ -923,6 +961,10 @@ def report_text(r: dict) -> str:
         f"{loop['process_cpu_share']:.0%} of one core "
         "(main thread plus the audio thread)",
         "- median ms per part: " + ", ".join(f"{k} {v:.2f}" for k, v in loop["parts_ms"].items()),
+        "- sounding (median, max): "
+        + ", ".join(
+            f"{k} {v['median']:.0f}, {v['max']:.0f}" for k, v in loop.get("sounding", {}).items()
+        ),
         f"- buffers: {loop['buffers']:.0f} rendered, {loop['expected_buffers']:.1f} expected "
         f"from the stream clock ({loop['lost_buffers_raw']:.2f} short); "
         f"**lost {loop['lost_buffers']:.0f}** (end to end net of drift "
@@ -946,6 +988,7 @@ def probe(args) -> None:
         return run_part(*part)
 
     result["bank"] = measure("bank", "bank")
+    result["kinds"] = measure("kinds", "kinds")
     result["slots"] = {c: measure(f"slots {c}", "slots", c) for c in SLOT_CONFIGS}
     result["loop"] = measure("loop", "loop", "--seconds", str(args.seconds))
     result["uptime_end"] = uptime()
@@ -973,7 +1016,10 @@ def probe(args) -> None:
 def check(args) -> int:
     """A stub of the plan's acceptance: frame work p95 at most 16.7 ms, 0 lost buffers."""
     load = os.getloadavg()[0]
-    print(f"load average {load:.2f}; {AGENTS} agents, {VOICES} slot voices, {args.seconds:.0f} s")
+    print(
+        f"load average {load:.2f}; {AGENTS} agents, {VOICES} slot voices, a bank of {BANK} and"
+        f" the crowd, {args.seconds:.0f} s"
+    )
     r = run_part("loop", "--seconds", str(args.seconds))
     frame_ok = r["work_ms"]["p95"] <= FRAME_GATE_MS
     lost_ok = r["lost_buffers"] == 0 and abs(r["end_to_end_residual"]) < 0.5
@@ -983,6 +1029,11 @@ def check(args) -> int:
         f"max {r['work_ms']['max']:.2f})"
     )
     print(f"{'PASS' if lost_ok else 'FAIL'}  0 lost buffers (lost {r['lost_buffers']:.0f})")
+    print(
+        "      sounding (median, max): "
+        + ", ".join(f"{k} {v['median']:.0f}, {v['max']:.0f}" for k, v in r["sounding"].items())
+        + f"; process CPU {100 * r['process_cpu_share']:.0f}% of one core"
+    )
     phase = run_part("phase")  # offline, so the load does not move it
     worst = max(max(case.values()) for case in phase.values())
     phase_ok = worst <= PHASE_GATE_MS
@@ -992,7 +1043,6 @@ def check(args) -> int:
             f"      {name}: {case['crossings_ms']:.3f} ms by crossings, "
             f"{case['frames_ms']:.3f} ms by frames"
         )
-    print("deferred: the bank and the crowd in the loop (item 6)")
     if not phase_ok:
         return 1
     if frame_ok and lost_ok:

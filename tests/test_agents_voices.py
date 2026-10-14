@@ -1539,3 +1539,40 @@ def test_the_crowd_breathes_when_its_agents_breathe_together(hooks):
     assert np.ptp(seen[5:]) > 0.6
     del voices
     gc.collect()
+
+
+@pytest.mark.audio
+@pytest.mark.gpu
+@pytest.mark.timeout(300)
+def test_2000_agents_heard_in_three_tiers_lose_no_buffer_under_draw():
+    """On the audio device (silent: master gain 0), 60 s of ``bench/agents_av.py``'s loop:
+    2,000 agents sensing, ticking a tree, steering and drawn every frame, heard as 8
+    voices, a bank of 256 partials and the crowd of everyone else, all breathing by one
+    rhythm. Not one buffer is lost, the frames keep 60 fps, and every tier sounds."""
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    bench = Path(__file__).resolve().parent.parent / "bench" / "agents_av.py"
+    env = {k: v for k, v in os.environ.items() if k != "KILN_AUDIO"}  # the device opens
+    env.update(KILN_BACKGROUND="1", KILN_TYPECHECK="0")  # timed as a sketch runs, unchecked
+    done = subprocess.run(
+        [sys.executable, str(bench), "--part", "loop", "--seconds", "60"],
+        capture_output=True, text=True, env=env, timeout=240,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr[-3000:]
+    r = json.loads(done.stdout.strip().splitlines()[-1])
+    heard = r["sounding"]
+    print(
+        f"\n{r['frames']} frames, {r['fps']:.1f} fps, frame work p95 {r['work_ms']['p95']:.2f}"
+        f" ms; lost {r['lost_buffers']:.0f} buffers (residual {r['end_to_end_residual']:+.2f});"
+        f" CPU {100 * r['process_cpu_share']:.0f}% of a core; sounding: held"
+        f" {heard['held']['median']:.0f}, tails {heard['tails']['max']:.0f} at most, partials"
+        f" {heard['partials']['median']:.0f}, crowd {heard['crowd']['median']:.0f}"
+    )
+    assert r["lost_buffers"] == 0 and abs(r["end_to_end_residual"]) < 0.5
+    assert r["work_ms"]["p95"] <= 1000 / 60 and r["fps"] > 55
+    assert heard["held"]["min"] == 8 and heard["partials"]["median"] >= 250
+    assert heard["crowd"]["median"] >= 2000 - 8 - 256
