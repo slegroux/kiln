@@ -17,9 +17,12 @@ gives the rays' directions), ``drive`` turns its outputs into velocities, and
 ``next_generation`` breeds a scored population's genes into the next one's
 (``Selection``). A ``Tree`` ticks every
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
-composites and leaves made with ``@agents.leaf`` and ``@agents.condition``.
+composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. An
+``Agent`` class declares its fields with types and a ``step`` written for one agent;
+``Agent.run`` runs that step for every agent of its population, compiled.
 """
 
+from kiln.agents.agent import Agent
 from kiln.agents.brains import Activation, Brains, drive
 from kiln.agents.evolve import Selection, next_generation
 from kiln.agents.fields import Field, FieldEdge, FlowField
@@ -47,6 +50,7 @@ from kiln.agents.tree import Selector, Sequence, Status, Tree, condition, is_kin
 
 __all__ = [
     "Activation",
+    "Agent",
     "Brains",
     "Crossover",
     "Field",

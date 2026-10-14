@@ -268,14 +268,16 @@ quartodoc:
             - name: typing.BufferUsageValue
               package: kiln
     - title: Agents
-      desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree. Import with `from kiln import agents`.
+      desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree, or written as one class (`agents.Agent`). Import with `from kiln import agents`.
       contents:
         - kind: page
           path: agents
           summary:
             name: Agents
-            desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree. Import with `from kiln import agents`.
+            desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree, or written as one class (`agents.Agent`). Import with `from kiln import agents`.
           contents:
+            - name: agents.Agent
+              package: kiln
             - name: agents.Population
               package: kiln
             - name: agents.Senses

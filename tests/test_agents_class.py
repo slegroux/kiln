@@ -1,0 +1,593 @@
+"""agents.Agent: a class with typed fields and a step for one agent, compiled and cached.
+
+The forager is checked against the same model written with arrays (``seek``, ``wander``,
+``pop.step``), and the compiled step against the same step run as plain Python
+(``debug=True``). The cache is checked in fresh processes, each with numba's cache in a
+directory of its own.
+"""
+
+import hashlib
+import math
+import os
+import subprocess
+import sys
+
+import numba
+import numpy as np
+import pytest
+from conftest import raises_bad_type
+
+from kiln import agents
+from kiln.agents import _compile
+
+MAX_SPEED = 90.0
+DT = 1 / 60
+FOOD = (500.0, 500.0)
+GATE_S = 1.0  # a warm process's first step
+
+
+class Forager(agents.Agent):
+    energy: float = 1.5
+
+    def step(self, dt, fx, fy, wander):
+        if self.energy < 1.0:  # seek the food at full speed; on the food, stop
+            dx, dy = fx - self.pos[0], fy - self.pos[1]
+            d = math.hypot(dx, dy)
+            k = MAX_SPEED / d if d > 0 else 0.0
+            ax = dx * k - self.vel[0]
+            ay = dy * k - self.vel[1]
+        else:  # wander: a random push, sideways to the velocity if the agent moves
+            ax, ay = np.random.normal(0.0, 1.0), np.random.normal(0.0, 1.0)
+            s = math.hypot(self.vel[0], self.vel[1])
+            if s > 0:
+                along = (ax * self.vel[0] + ay * self.vel[1]) / (s * s)
+                ax -= along * self.vel[0]
+                ay -= along * self.vel[1]
+            ax *= wander
+            ay *= wander
+        self.vel[0] += ax * dt
+        self.vel[1] += ay * dt
+        s = math.hypot(self.vel[0], self.vel[1])
+        if s > MAX_SPEED:
+            self.vel[0] *= MAX_SPEED / s
+            self.vel[1] *= MAX_SPEED / s
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
+        self.energy -= 0.05 * dt
+
+
+class DebugForager(Forager, debug=True):
+    pass
+
+
+class EarlyReturn(agents.Agent):
+    energy: float = 0.0
+
+    def step(self):
+        for k in range(3):
+            if k == 0:
+                return  # ends this agent's step, not the loop
+        self.energy += 1.0
+
+
+class DebugEarlyReturn(EarlyReturn, debug=True):
+    pass
+
+
+class SameNames(agents.Agent):
+    energy: float = 0.0
+
+    def step(self):
+        energy = self.energy  # a local named like the field
+        for _i in range(2):  # and one named like a row index
+            energy += 1.0
+        self.energy = energy + 1.0
+
+
+class RangeField(agents.Agent):
+    range: float = 0.0  # a field named like a builtin the generated loop uses
+
+    def step(self):
+        for _ in range(3):
+            self.range += 1.0
+
+
+def arrays_forage(pop, food, wander, rng):
+    hungry = pop.energy < 1.0
+    force = np.where(
+        hungry[:, None], agents.seek(pop, food, MAX_SPEED), agents.wander(pop, wander, rng)
+    )
+    pop.vel += force * DT
+    pop.step(DT, MAX_SPEED)
+    pop.energy -= 0.05 * DT
+
+
+@numba.njit
+def seed_numba(seed):
+    np.random.seed(seed)
+
+
+def edge_start(n, seed=2):
+    """Inputs that reach every path: branch switches, still agents, agents on the food."""
+    rng = np.random.default_rng(seed)
+    pos = rng.uniform(0, 1000, (n, 2))
+    vel = rng.normal(0, 40, (n, 2))
+    energy = np.where(rng.random(n) < 0.5, 0.5, 1.5)  # half of them hungry
+    sated = energy >= 1.0
+    energy[sated] = rng.uniform(1.0, 1.04, sated.sum())  # 60 steps take 0.05 off
+    vel[: n // 10] = 0.0
+    pos[n // 10 : n // 10 + 5] = FOOD
+    return pos, vel, energy
+
+
+def largest_difference(a, b):
+    return max(float(np.abs(getattr(a, f) - getattr(b, f)).max()) for f in ("pos", "vel", "energy"))
+
+
+def test_forage_class_matches_arrays():
+    n = 5_000
+    pos, vel, energy = edge_start(n)
+    ours = Forager.population(n, pos=pos, vel=vel, energy=energy)
+    theirs = agents.Population(n, energy=energy.copy())
+    theirs.pos[:], theirs.vel[:] = pos, vel
+    switched = ((energy >= 1.0) & (energy - 60 * 0.05 * DT < 1.0)).sum()
+    rng = np.random.default_rng(0)
+    for _ in range(60):
+        Forager.run(ours, DT, *FOOD, 0.0)  # wander 0: no random push on either side
+        arrays_forage(theirs, np.array(FOOD), 0.0, rng)
+    assert switched > 0
+    assert largest_difference(ours, theirs) <= 1e-9
+
+
+def test_debug_runs_the_same_step_as_compiled():
+    n = 500
+    pos, vel, energy = edge_start(n)
+    fast = Forager.population(n, pos=pos, vel=vel, energy=energy)
+    slow = DebugForager.population(n, pos=pos, vel=vel, energy=energy)
+    assert DebugForager._step is not Forager._step and DebugForager._step.debug
+    seed_numba(7)  # numba's generator, for the compiled step
+    np.random.seed(7)  # numpy's, for the step run as plain Python
+    for _ in range(10):
+        Forager.run(fast, DT, *FOOD, 30.0)
+        DebugForager.run(slow, DT, *FOOD, 30.0)
+    assert not isinstance(DebugForager._step.kernel, numba.core.registry.CPUDispatcher)
+    assert largest_difference(fast, slow) <= 1e-12
+
+
+def test_population_has_the_fields_at_their_defaults():
+    pop = Forager.population(3, energy=[0.5, 1.0, 2.0])
+    assert pop.energy.dtype == np.float64 and pop.energy.tolist() == [0.5, 1.0, 2.0]
+    assert Forager.population(2).energy.tolist() == [1.5, 1.5]
+    with pytest.raises(ValueError, match="no fields"):
+        Forager.population(2, hunger=1.0)
+
+
+@pytest.mark.parametrize("kind", [EarlyReturn, DebugEarlyReturn])
+def test_return_inside_a_loop_ends_the_agents_step(kind):
+    pop = kind.population(4)
+    kind.run(pop)
+    assert pop.energy.tolist() == [0.0] * 4
+
+
+def test_locals_named_like_a_field_or_a_row_index_change_nothing():
+    pop = SameNames.population(4)
+    SameNames.run(pop)
+    assert pop.energy.tolist() == [3.0] * 4
+
+
+def test_a_field_may_be_named_like_a_builtin():
+    pop = RangeField.population(4)
+    RangeField.run(pop)
+    assert pop.range.tolist() == [3.0] * 4
+
+
+def test_a_base_step_reads_the_fields_its_subclass_declares():
+    class Base(agents.Agent):
+        def step(self, dt):
+            self.size += dt
+
+    class Sized(Base):
+        size: float = 1.0
+
+    pop = Sized.population(2)
+    Sized.run(pop, 0.5)
+    assert pop.size.tolist() == [1.5, 1.5]
+    with pytest.raises(TypeError, match=r"line \d+: self.size isn.t a field of .*Base"):
+        Base.run(Base.population(2), 0.5)
+
+
+def test_step_returning_a_value_is_refused():
+    with pytest.raises(TypeError, match="step returns nothing"):
+
+        class Returns(agents.Agent):
+            energy: float = 0.0
+
+            def step(self):
+                return self.energy
+
+
+def test_step_using_the_enclosing_functions_variables_is_refused():
+    def make(speed):
+        class Mover(agents.Agent):
+            x: float = 0.0
+
+            def step(self, dt):
+                self.x += speed * dt
+
+        return Mover
+
+    with pytest.raises(TypeError, match="uses speed from the function around the class"):
+        make(2.0)
+
+
+def test_step_with_keyword_only_parameters_is_refused():
+    with pytest.raises(TypeError, match="plain parameters"):
+
+        class KeywordOnly(agents.Agent):
+            def step(self, dt, *, wander):
+                pass
+
+
+def test_step_with_defaults_is_refused():
+    with pytest.raises(TypeError, match="plain parameters"):
+
+        class Defaults(agents.Agent):
+            def step(self, dt=0.5):
+                pass
+
+
+def test_step_with_star_args_is_refused():
+    with pytest.raises(TypeError, match="plain parameters"):
+
+        class StarArgs(agents.Agent):
+            def step(self, *args):
+                pass
+
+
+def test_fields_are_float_int_or_bool_and_some_names_are_taken():
+    with pytest.raises(TypeError, match="float, an int or a bool, got str"):
+
+        class Named(agents.Agent):
+            name: str = ""
+
+    with pytest.raises(TypeError, match="neighbours is taken"):
+
+        class Taken(agents.Agent):
+            neighbours: int = 0
+
+
+def test_neighbours_in_a_step_wait_for_a_later_version():
+    with pytest.raises(TypeError, match="arrives with a later version"):
+
+        class Social(agents.Agent):
+            count: int = 0
+
+            def step(self):
+                for _other in self.neighbours:
+                    self.count += 1
+
+
+def test_cache_version_is_pinned_to_the_rewrite():
+    # When this fails, the rewrite or the loop changed: bump _compile.VERSION, so kernels
+    # cached by the old one aren't loaded, and pin the new digest and version here.
+    text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
+    digest = hashlib.sha1(text.encode()).hexdigest()[:12]
+    assert (digest, _compile.VERSION) == ("031308595611", "2")
+
+
+class RangeParameter(agents.Agent):
+    seen: float = 0.0
+
+    def step(self, dt, range, _kiln_one):  # named like what the generated loop uses
+        self.seen = range * dt + _kiln_one
+
+
+class DebugRangeParameter(RangeParameter, debug=True):
+    pass
+
+
+@pytest.mark.parametrize("kind", [RangeParameter, DebugRangeParameter])
+def test_step_parameters_may_be_named_like_the_loops_own_names(kind):
+    pop = kind.population(3)
+    kind.run(pop, 0.5, 4.0, 1.0)
+    assert pop.seen.tolist() == [3.0] * 3
+
+
+class Slices(agents.Agent):
+    def step(self, dt):
+        self.pos[:] += self.vel[:] * dt  # the whole row
+        self.vel[0:1] *= 2.0  # a slice of it
+        self.pos[-1] += 1.0
+
+
+class DebugSlices(Slices, debug=True):
+    pass
+
+
+@pytest.mark.parametrize("kind", [Slices, DebugSlices])
+def test_a_step_takes_slices_of_a_two_axis_field(kind):
+    pop = kind.population(2, pos=[[1.0, 2.0], [3.0, 4.0]], vel=[[10.0, 20.0], [30.0, 40.0]])
+    kind.run(pop, 0.5)
+    assert pop.pos.tolist() == [[6.0, 13.0], [18.0, 25.0]]
+    assert pop.vel.tolist() == [[20.0, 20.0], [60.0, 40.0]]
+
+
+def test_run_names_what_is_wrong_with_its_inputs():
+    pop = Forager.population(3)
+    with raises_bad_type(
+        TypeError, match=r"Forager.run takes the agents.*got ndarray", param="pop"
+    ):
+        Forager.run(np.zeros((3, 2)), DT, *FOOD, 0.0)
+    with pytest.raises(TypeError, match="the population has no field energy"):
+        Forager.run(agents.Population(3), DT, *FOOD, 0.0)
+    with pytest.raises(TypeError, match=r"step takes dt, fx, fy, wander after self; run got 1 "):
+        Forager.run(pop, DT)
+    with pytest.raises(TypeError, match=r"step takes nothing after self; run got 1 value"):
+        EarlyReturn.run(EarlyReturn.population(2), DT)
+
+
+# A compiled helper with no source file, as exec (or a notebook cell) makes one.
+_made: dict = {}
+exec("import numba\n\n@numba.njit\ndef twice(x):\n    return 2.0 * x\n", _made)
+twice = _made["twice"]
+
+
+def test_cache_off_for_a_helper_without_a_source_file():
+    class Twice(agents.Agent):
+        x: float = 0.0
+
+        def step(self):
+            self.x = twice(1.5)
+
+    pop = Twice.population(2)
+    Twice.run(pop)
+    assert pop.x.tolist() == [3.0, 3.0] and not Twice._step.cached
+
+
+def test_cache_off_never_pins_the_globals(monkeypatch):
+    class Off(agents.Agent):
+        x: float = 0.0
+
+        def step(self):
+            self.x = twice(2.0)
+
+    def fail(step):
+        raise AssertionError("fingerprint ran with the cache off")
+
+    monkeypatch.setattr(_compile, "CACHE", False)
+    monkeypatch.setattr(_compile, "fingerprint", fail)
+    pop = Off.population(2)
+    Off.run(pop)
+    assert pop.x.tolist() == [4.0, 4.0] and not Off._step.cached
+
+
+# --- In fresh processes: what imports numba, and numba's cache on disk.
+
+IMPORTS = """
+import sys
+from kiln import agents
+
+class Grower(agents.Agent):
+    size: float = 0.0
+
+    def step(self, dt):
+        self.size += dt
+
+assert "numba" not in sys.modules, "defining an Agent class imported numba"
+pop = Grower.population(2)
+Grower.run(pop, 1.0)
+assert "numba" in sys.modules and pop.size.tolist() == [1.0, 1.0]
+"""
+
+CONSTS = """
+import os
+
+import numpy as np
+
+OTHER = {other}
+F32 = np.float32({f32})  # a numpy scalar
+I64 = np.int64(os.environ["SKETCH_I64"])  # a numpy scalar computed at start-up
+"""
+
+PARAMS = "P = {p}\n"  # read by a helper, not by the step
+
+WORLD = "SIZE = {size}\n"  # cfg/world.py, a package's submodule
+
+HELPERS = """
+import os
+
+import numba
+from params import P
+
+HK = float(os.environ["HELPER_K"])
+
+
+@numba.njit
+def bump(x):
+    return x * {bump}
+
+
+@numba.njit
+def from_env(x):
+    return x * HK
+
+
+@numba.njit
+def from_params(x):
+    return x * P
+"""
+
+SKETCH = """
+import os
+from math import hypot
+
+import cfg.world
+import consts
+from helpers import bump, from_env, from_params
+
+from kiln import agents
+
+BONUS = {bonus}
+SCALE = float(os.environ["SKETCH_SCALE"])
+
+
+class Grower(agents.Agent):
+    size: float = 0.0
+
+    def step(self, dt):
+        outside = consts.OTHER + consts.F32 + consts.I64 + cfg.world.SIZE + hypot(3.0, 4.0)
+        helpers = bump(1.0) + from_env(1.0) + from_params(1.0)
+        self.size += (BONUS + SCALE + outside + helpers) * dt
+"""
+
+RUN_SKETCH = """
+import time
+
+import sketch
+
+pop = sketch.Grower.population(4)
+t = time.perf_counter()
+sketch.Grower.run(pop, 1.0)
+seconds = time.perf_counter() - t
+hits = sum(sketch.Grower._step.kernel.stats.cache_hits.values())
+print(f"{float(pop.size[0])!r} {hits} {seconds!r}")
+"""
+
+# Each run changes one input (or none); the result must be their sum, plus 5 for hypot.
+START = dict(
+    bonus=1.0, scale=10.0, other=100.0, bump=1000.0, f32=0.5, i64=20000, size=3e5,
+    henv=4e6, p=5e7,
+)  # fmt: skip
+EDITS = []
+for what, change in (
+    ("first run", {}),
+    ("nothing changed", {}),
+    ("environment", dict(scale=20.0)),
+    ("other module's constant", dict(other=200.0)),
+    ("helper in another file", dict(bump=2000.0)),
+    ("helper's global from the environment", dict(henv=8e6)),
+    ("helper's global from a third file", dict(p=6e7)),
+    ("a numpy float32 constant", dict(f32=0.25)),
+    ("a numpy int64 from the environment", dict(i64=30000)),
+    ("a package submodule's constant", dict(size=4e5)),
+    ("the sketch's own constant", dict(bonus=2.0)),
+    ("nothing changed", {}),
+):
+    EDITS.append((what, {**(EDITS[-1][1] if EDITS else START), **change}))
+
+
+def child(path, cache, folder, **env):
+    """Runs the script at ``path`` in a fresh Python, with numba's cache in ``cache``.
+
+    Python's .pyc files are off, so an edited module is always read again: a .pyc is
+    trusted when the source's size and time in whole seconds match, which two quick
+    edits of the same length do.
+    """
+    inherited = {k: v for k, v in os.environ.items() if k != "KILN_AGENTS_CACHE"}
+    env = dict(inherited, **env, NUMBA_CACHE_DIR=str(cache), PYTHONDONTWRITEBYTECODE="1")
+    env["PYTHONPATH"] = os.pathsep.join([str(folder), env.get("PYTHONPATH", "")])
+    done = subprocess.run(
+        [sys.executable, str(path)], env=env, capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    return done.stdout.split()
+
+
+def write(path, text):
+    """Writes ``text`` only if it differs, so an unchanged file keeps its time, as an
+    unedited file would."""
+    if not path.exists() or path.read_text() != text:
+        path.write_text(text)
+
+
+def sketch(folder, v):
+    """Writes the sketch's files for the values ``v``; returns the environment it reads."""
+    (folder / "cfg").mkdir(exist_ok=True)
+    write(folder / "cfg" / "__init__.py", "")
+    write(folder / "cfg" / "world.py", WORLD.format(size=v["size"]))
+    write(folder / "sketch.py", SKETCH.format(bonus=v["bonus"]))
+    write(folder / "consts.py", CONSTS.format(other=v["other"], f32=v["f32"]))
+    write(folder / "params.py", PARAMS.format(p=v["p"]))
+    write(folder / "helpers.py", HELPERS.format(bump=v["bump"]))
+    write(folder / "run_sketch.py", RUN_SKETCH)
+    return dict(SKETCH_SCALE=str(v["scale"]), HELPER_K=str(v["henv"]), SKETCH_I64=str(v["i64"]))
+
+
+def expected(v):
+    return sum(v.values()) + 5.0  # hypot(3, 4)
+
+
+def test_import_and_class_load_no_numba_until_the_first_run(tmp_path):
+    write(tmp_path / "imports.py", IMPORTS)
+    child(tmp_path / "imports.py", tmp_path / "cache", tmp_path)
+
+
+def test_cache_cold_misses_warm_hits_and_edits_give_the_new_result(tmp_path):
+    cache = tmp_path / "cache"
+    seen = []
+    for what, v in EDITS:
+        env = sketch(tmp_path, v)
+        result, hits, seconds = child(tmp_path / "run_sketch.py", cache, tmp_path, **env)
+        seen.append((what, float(result), expected(v), int(hits), float(seconds)))
+    for what, result, wanted, hits, seconds in seen:
+        assert result == wanted, f"{what}: stale result, {seen}"
+        if what == "nothing changed":
+            assert hits > 0, f"{what}: missed the cache, {seen}"
+            assert seconds < GATE_S, f"{what}: warm first step took {seconds:.2f} s"
+        else:
+            assert hits == 0, f"{what}: loaded a kernel from before the change, {seen}"
+
+
+def test_cache_off_nothing_hits(tmp_path):
+    env = sketch(tmp_path, START)
+    for _ in range(2):
+        _, hits, _ = child(
+            tmp_path / "run_sketch.py", tmp_path / "cache", tmp_path, **env, KILN_AGENTS_CACHE="0"
+        )
+        assert int(hits) == 0
+
+
+MAIN = """
+from kiln import agents
+
+
+class Grower(agents.Agent):
+    size: float = 0.0
+
+    def step(self, dt):
+        self.size += dt
+
+
+if __name__ == "__main__":
+    pop = Grower.population(2)
+    Grower.run(pop, 1.0)
+    print(sum(Grower._step.kernel.stats.cache_hits.values()), Grower._step.cached)
+"""
+
+
+def test_cache_holds_a_sketch_run_as_main(tmp_path):
+    write(tmp_path / "main.py", MAIN)
+    runs = [child(tmp_path / "main.py", tmp_path / "cache", tmp_path) for _ in range(2)]
+    assert runs == [["0", "True"], ["1", "True"]]
+
+
+def test_cache_off_for_a_module_loaded_by_path(tmp_path):
+    # numba rebuilds a cached kernel by importing its module: one that isn't registered
+    # in sys.modules would save a kernel that no process could load.
+    import importlib.util
+
+    path = tmp_path / "unregistered.py"
+    path.write_text(
+        "from kiln import agents\n\n\n"
+        "class Grower(agents.Agent):\n"
+        "    size: float = 0.0\n\n"
+        "    def step(self, dt):\n"
+        "        self.size += dt\n\n\n"
+        "Grower.run(Grower.population(2), 1.0)\n"
+    )
+    spec = importlib.util.spec_from_file_location("unregistered", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert "unregistered" not in sys.modules
+    assert module.Grower._step.kernel is not None and not module.Grower._step.cached
+    assert not list(tmp_path.rglob("*.nbi"))

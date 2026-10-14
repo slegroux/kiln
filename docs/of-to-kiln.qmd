@@ -625,6 +625,9 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 
 | oF | Kiln | Notes |
 |---|---|---|
+| none | `kiln.agents.Agent` | The base of an agent class: fields declared with types (float, int or bool) and a `step(self, ...)` written for one agent, which Kiln runs for every agent, compiled. `class Grazer(agents.Agent, debug=False)`; `debug=True` runs the step as plain Python. |
+| none | `kiln.agents.Agent.population` | `Grazer.population(n, **values)` makes an `agents.Population` with a column for every field, each at its default unless given. |
+| none | `kiln.agents.Agent.run` | `Grazer.run(pop, *args)` runs every agent's `step`, passing `args` after `self`; the first run compiles it, or loads it from the cache on disk. |
 | none | `kiln.agents.Population` | Agents kept as numpy arrays, one row per agent: `pos`, `vel`, a stable `id`, a `kind` and your own fields. `Population(n, dim=2, kinds=("agent",), intent=(), **fields)`. |
 | none | `kiln.agents.Population.pos` | `(n, dim)` positions. |
 | none | `kiln.agents.Population.vel` | `(n, dim)` velocities, in world units per second. |

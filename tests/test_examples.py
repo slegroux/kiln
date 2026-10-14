@@ -207,6 +207,7 @@ def test_vbo_matches_mesh():
         "24_neuroevolution.py",
         "27_paths.py",
         "28_flow_field.py",
+        "30_foragers.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -368,6 +369,24 @@ def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_
     render_frames(out, frames=20, size=(module.W, module.H), events=events)
     assert not out.world.hunting and not (out.world.pop.kind == module.HUNTER).any()
     assert app.caption and not out.caption
+
+
+def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clock):
+    module = load_example("30_foragers.py")
+    app = module.Foragers()
+    size = (module.W, module.H)
+    lead = [(0, MouseMove(300, 200))]
+    render_frames(app, frames=1, size=size, events=lead)
+    start = app.pop.energy.copy()
+    pixels = render_frames(app, frames=121, size=size, events=lead)
+    assert not_blank(pixels)
+    assert app.coal == (300, 200)
+    # 120 steps burn the same from every moth; the ones that reached the coal filled up.
+    fed = app.pop.energy > start - 120 * module.BURN / 60 + 1e-9
+    assert fed.any() and (app.pop.energy <= module.FULL).all()
+    paused = module.Foragers()
+    render_frames(paused, frames=10, size=size, events=[(3, KeyPress(ord(" ")))])
+    assert paused.paused and paused.time == pytest.approx(2 / 60)
 
 
 def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monkeypatch):
@@ -670,6 +689,7 @@ def test_showcase_names_every_public_api():
     # The agents names the panel has no place for, each with where it is shown instead.
     neuroevolution = "evolution and brains: examples/24_neuroevolution.py"
     elsewhere = {
+        "Agent": "agents written as a class: examples/30_foragers.py",
         "Genome": "genes and traits: examples/23_ecosystem.py and 24_neuroevolution.py",
         "Crossover": neuroevolution,
         "Selection": neuroevolution,
