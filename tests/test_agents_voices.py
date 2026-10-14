@@ -2277,7 +2277,8 @@ def test_a_non_finite_call_raises_and_sends_nothing_calls(hooks, where, bad):
 def test_calls_without_sound_in_use_play_no_note_calls(hooks):
     """While nothing renders the sound (no device, no offline render in progress) a call
     plays no note, so none waits in the queue, but ``call_ids`` and ``call_time`` still
-    say what would be heard, on Kiln's clock; ``play_calls(None)`` stops the calls."""
+    say what would be heard, on Kiln's clock (None on a frame with no call);
+    ``play_calls(None)`` stops the calls."""
     pop = agents.Population(3, pitch=300.0)
     msgs = agents.Messages(pop, topics=("call",))
     voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
@@ -2289,6 +2290,10 @@ def test_calls_without_sound_in_use_play_no_note_calls(hooks):
         voices.update()
     assert notes == [] and voices.call_ids.tolist() == [2]
     assert voices.call_time == pytest.approx(12 / 60)
+    with pinned_clock(60):
+        at(13)
+        voices.update()  # a frame with no call: no call time
+    assert voices.call_ids.tolist() == [] and voices.call_time is None
     voices.play_calls(None)
     assert voices._cost == 0.0 and voices._callers == ()
     msgs.send(np.array([2]), "call", radius=1.0)

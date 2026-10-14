@@ -293,12 +293,14 @@ class Voices:
 
     @property
     def call_time(self) -> float | None:
-        """When the last ``update``'s calls are heard, on ``kiln.clock.time``; None before any."""
+        """When the last ``update``'s calls are heard, on ``kiln.clock.time``; None when it
+        played none."""
         return self._call_time
 
     @property
     def calls_dropped(self) -> int:
-        """How many calls were not played: those past ``polyphony`` in a frame."""
+        """How many calls were not played, those past ``polyphony`` in a frame: a running
+        total since ``Voices`` was made, never reset (compare two frames' for one frame's)."""
         return self._dropped
 
     def play_calls(
@@ -319,7 +321,8 @@ class Voices:
         heard is still heard. ``update`` plays the calls sent since the last ``update`` on
         one sample, the render horizon, where the rhythms' anchors go: a call sent in
         this frame's steps is heard when this frame is seen (``call_time``), and every
-        call is one note and one message to each of its recipients.
+        call is one note and one message to each of its recipients. The calls sent wait
+        for the next ``update``, so call it every frame while calls are played.
 
         The calls play on ``polyphony`` instruments of their own, one voice each, so every
         call has its own pan. A call takes an instrument whose note is over, or else
@@ -428,6 +431,7 @@ class Voices:
         sent, self._sent = self._sent, []
         if not sent:
             self._call_ids = np.empty(0, np.int64)
+            self._call_time = None
             return
         ids, pitch, pan = (np.concatenate(part) for part in zip(*sent, strict=True))
         k = len(self._callers)
