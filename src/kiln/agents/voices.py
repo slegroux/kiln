@@ -509,8 +509,9 @@ class Voices:
         self._pitch, self._pan = pitch, pan
         if old is not None:
             old._voices.discard(self)
-        if self._rhythm() is not None:
-            self._rhythm()._voices.add(self)
+        new = self._rhythm()
+        if new is not None:
+            new._voices.add(self)
         self._ruled[:] = False  # every slot gets the new binding at the next update
         self._last = [None] * self.foreground
 
@@ -660,11 +661,13 @@ class Voices:
             if new < 0:
                 continue
             row = int(np.searchsorted(ids, new))
-            amp = float(depth[row]) if ruled and self._amp is not None else 0.0
+            amp = (
+                float(depth[row]) if depth is not None and ruled and self._amp is not None else 0.0
+            )
             now = (float(pitch[row]), float(pan[row]), amp, octaves, wave, base)
             last = self._last[k]
             ahead = {t: seg for t, seg in self._ahead[k].items() if t > at}
-            if ruled and (not self._ruled[k] or row in resend):
+            if rhythm is not None and ruled and (not self._ruled[k] or row in resend):
                 ahead = self._send_rule(instrument, rhythm, row, horizon, at, ahead)
             self._ahead[k] = ahead
             self._ruled[k] = ruled
@@ -844,7 +847,11 @@ class Voices:
         from kiln.sound._shared import EV_RULE
 
         anchor_time, anchor_phase, anchor_rate, ring, _ = rhythm._anchors()
-        later = [tuple(map(float, seg)) for seg in ring[row, ::-1] if seg[0] > horizon]
+        later = [
+            (float(seg[0]), float(seg[1]), float(seg[2]))
+            for seg in ring[row, ::-1]
+            if seg[0] > horizon
+        ]
         if anchor_time[row] > horizon:
             later.append(
                 (float(anchor_time[row]), float(anchor_phase[row]), float(anchor_rate[row]))
