@@ -9,8 +9,10 @@ code it replaces.
 from __future__ import annotations
 
 import ast
+import contextlib
 import inspect
 import textwrap
+import threading
 from typing import ClassVar, NoReturn
 
 import numpy as np
@@ -29,6 +31,9 @@ _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
 # 1.4x slower at 5,000, by 0.02 ms. 5,000 favours the steps that cost the most. One
 # threshold serves every step: one per kind of step waits for quieter timings.
 _CORES_FROM = 5_000
+# numba's threads on macOS (workqueue) abort the process if two Python threads run
+# parallel kernels at once, so Kiln runs one at a time.
+_ALL_CORES = threading.Lock()
 
 
 def _dtype(kind, cls: type, field: str) -> type:
@@ -104,6 +109,8 @@ class Agent:
 
     From about 5,000 agents, ``run`` spreads the agents over all cores, and each agent
     writes only its own fields; an array passed to ``run`` is read-only to them. A step
+    that calls an ``@numba.njit(parallel=True)`` function stays on one core, since that
+    function already uses them, and Kiln runs one all-cores step at a time. A step
     that writes into an array passed to ``run``, such as ants laying scent in a grid,
     always runs on one core instead, at any number of agents: the agents take their turns
     in order, each one seeing what the ones before it wrote, the same from run to run.
@@ -231,14 +238,18 @@ class Agent:
                 f"{step.where}: {step.me}.neighbours are the agents pop.sense(radius) finds; "
                 f"call it before {name}.run, and again after agents are spawned or killed"
             )
-        if step.kernel is None and step.kernel_cores is None:
+        first = step.kernel is None and step.kernel_cores is None
+        if first:
             _checks.calls(step)  # the module's globals are all defined by now
         from kiln.agents import _compile  # numba loads here, not when kiln.agents does
 
+        if first:  # a parallel helper inside a parallel loop would abort the process
+            step.parallel = _compile.calls_parallel(step)
         if step.writes is None and step.kernel is None and not step.debug:
             step.kernel = _compile.build(step)  # compiles nothing until it is called
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
-        cores = len(pop) >= _CORES_FROM and not step.writes and not step.debug
+        cores = len(pop) >= _CORES_FROM and not (step.writes or step.parallel or step.debug)
+        threads = _ALL_CORES if cores or step.parallel else contextlib.nullcontext()
         columns = [getattr(pop, f) for f in step.fields]
         olds = [_read_only(getattr(pop, f).copy()) for f in step.olds]
         lists = _compile.neighbour_lists(pop) if step.neighbours else ()
@@ -251,7 +262,8 @@ class Agent:
             else:
                 step.kernel = kernel
         try:
-            kernel(len(pop), *columns, *olds, *lists, *shared)
+            with threads:
+                kernel(len(pop), *columns, *olds, *lists, *shared)
         except Exception as error:
             passed = any(isinstance(a, np.ndarray) for a in args)
             if shared is args or not passed or not _checks.writes_shared(error):
@@ -262,7 +274,8 @@ class Agent:
             if step.kernel is None:
                 step.kernel = _compile.build(step)
             try:
-                step.kernel(len(pop), *columns, *olds, *lists, *args)
+                with _ALL_CORES if step.parallel else contextlib.nullcontext():
+                    step.kernel(len(pop), *columns, *olds, *lists, *args)
             except Exception as again:
                 _raise(cls, step, again)
             step.writes, step.kernel_cores = True, None  # all cores never runs it

@@ -78,6 +78,8 @@ class Step:
         source: Its lines as the user wrote them, for messages.
         writes: True once the step is known to write into an array passed to ``run``,
             which keeps it on one core.
+        parallel: Whether it calls an ``@numba.njit(parallel=True)`` function, which
+            keeps it on one core too.
     """
 
     one: Callable
@@ -103,6 +105,7 @@ class Step:
     tree: ast.FunctionDef | None = None
     source: list[str] = field(default_factory=list)
     writes: bool | None = None
+    parallel: bool = False
 
 
 class _Rows(ast.NodeTransformer):

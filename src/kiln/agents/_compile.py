@@ -146,6 +146,32 @@ def fingerprint(step: Step) -> str | None:
     return _scope(step.one.__globals__, _names(step.one.__code__), set())
 
 
+def _parallel(space: dict, names: frozenset, seen: set) -> bool:
+    for name in names:
+        value = space.get(name)
+        if id(value) in seen:
+            continue
+        seen.add(id(value))
+        if isinstance(value, CPUDispatcher):
+            if value.targetoptions.get("parallel"):
+                return True
+            inner = value.py_func
+            if _parallel(inner.__globals__, frozenset(_names(inner.__code__)), seen):
+                return True
+        elif isinstance(value, types.ModuleType) and _parallel(vars(value), names, seen):
+            return True
+    return False
+
+
+def calls_parallel(step: Step) -> bool:
+    """Whether the step reaches an ``@numba.njit(parallel=True)`` function, however deep.
+
+    numba's threads on macOS (the workqueue layer) abort the process when a parallel
+    kernel starts another, or when two Python threads run parallel kernels at once.
+    """
+    return _parallel(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
+
+
 def loop_source(step: Step, name: str, cores: bool = False) -> str:
     """The source of the loop that calls the step for every agent, as function ``name``."""
     # The loop names the step's parameters its own way, so a parameter named like a name

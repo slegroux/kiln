@@ -1161,3 +1161,84 @@ def test_a_step_writing_into_an_array_starts_warm_from_the_cache(tmp_path):
     assert cold[:3] == ["0", "2", "10.0"]  # read-only arguments refused, then writable
     assert warm[:3] == ["1", "0", "10.0"]  # straight to the writable kernel on disk
     assert float(warm[3]) < GATE_S
+
+
+# numba's threads on macOS abort the process (rc 134, no traceback) on a parallel kernel
+# inside another, or on two Python threads in parallel kernels at once: in a subprocess.
+NESTED = """
+import numba
+import numpy as np
+
+from kiln import agents
+from kiln.agents import agent
+
+agent._CORES_FROM = 4
+
+
+@numba.njit(parallel=True)
+def total(a):
+    s = 0.0
+    for i in numba.prange(len(a)):
+        s += a[i]
+    return s
+
+
+class Summer(agents.Agent):
+    x: float = 0.0
+
+    def step(self, w):
+        self.x = total(w)
+
+
+pop = Summer.population(1000)
+Summer.run(pop, np.ones(10_000))
+step = Summer._step
+print(step.parallel, step.kernel_cores is None, float(pop.x.min()))
+"""
+
+THREADS = """
+import threading
+
+from kiln import agents
+from kiln.agents import agent
+
+agent._CORES_FROM = 4
+
+
+class Clock(agents.Agent):
+    t: float = 0.0
+
+    def step(self, dt):
+        self.t += dt
+
+
+pops = [Clock.population(20_000) for _ in range(2)]
+Clock.run(pops[0], 0.0)  # compiled once, before the threads
+
+
+def go(pop):
+    for _ in range(200):
+        Clock.run(pop, 1.0)
+
+
+threads = [threading.Thread(target=go, args=(p,)) for p in pops]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join()
+print(Clock._step.kernel_cores is not None, float(pops[0].t.min()), float(pops[1].t.max()))
+"""
+
+
+def test_a_step_calling_a_parallel_function_stays_on_one_core(tmp_path):
+    write(tmp_path / "nested.py", NESTED)
+    assert child(tmp_path / "nested.py", tmp_path / "cache", tmp_path) == [
+        "True", "True", "10000.0"
+    ]  # fmt: skip
+
+
+def test_two_threads_running_all_cores_take_turns(tmp_path):
+    write(tmp_path / "threads.py", THREADS)
+    assert child(tmp_path / "threads.py", tmp_path / "cache", tmp_path) == [
+        "True", "200.0", "200.0"
+    ]  # fmt: skip
