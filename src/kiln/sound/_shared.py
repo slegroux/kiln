@@ -57,13 +57,14 @@ Voice records (``VOICE_W`` = 128 slots):
 
 Param records (``PARAM_W`` = 64 slots), the targets Python writes:
 
-    [active kind volume pan | 4..8 unused | 12 polyphony, 13 gen | controls from P_CTRL]
+    [active kind volume pan | 4..11 unused | 12 polyphony, 13 gen | 14..15 unused |
+     controls from P_CTRL]
 
 - ``active``: 1 while the ``Instrument`` object exists; 0 releases its voices.
 - ``kind``: the kind its notes start with.
 - ``volume``, ``pan``: glided like every control (``pan`` is reserved).
-- ``freq`` .. ``note_seen``: the old monophonic note slots, now unused: notes
-  travel through the event queue. Kept so the offsets of later slots hold.
+- Slots 4..11 and 14..15 are unused (notes travel through the event queue); they stay
+  reserved so the later slots keep their offsets.
 - ``polyphony``: how many notes the instrument holds at once (1 is mono legato).
 - ``gen``: a number Python never reuses, written when an instrument takes the
   slot. Events and voices carry it, so nothing of a dropped instrument reaches
@@ -253,15 +254,9 @@ P_ACTIVE = 0
 P_KIND = 1
 P_VOLUME = 2
 P_PAN = 3
-P_FREQ = 4
-P_VELOCITY = 5
-P_GATE = 6
-P_NOTE_SEQ = 7
-P_NOTE_SEEN = 8
 P_POLYPHONY = 12
 P_GEN = 13
 P_CTRL = 16
-MAX_CONTROLS = PARAM_W - P_CTRL
 
 # Event queue: (instrument, type, a, b) records.
 EVENT_CAP = 4096
@@ -408,11 +403,10 @@ FX_MEM_OFF = FN_OFF + FN_SLOTS
 VOICE_MEM_OFF = FX_MEM_OFF + FX_MEM_LEN  # voice k's line is row k (VOICE_MEM_LEN slots)
 BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
 
-# Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
-# 0 was the first prototype's saw kind, since removed; no voice has it, and the kernel
-# deactivates any kind it has no branch for.
+# Voice kinds, pre-assigned so kinds added independently never collide (table in _kernel).
+# 0: free. No voice has it, and the kernel deactivates any kind it has no branch for.
 KIND_ANALOG = 1
-# 2 was Pluck's own kind, since removed: Pluck is an analog patch.
+# 2: free.
 KIND_SFX = 3
 KIND_KICK = 4  # the drums, KIND_KICK to KIND_CYMBAL; dsp.drums renders them
 KIND_SNARE = 5
@@ -499,7 +493,6 @@ SFX_CUTOFF_SWEEP = 19
 SFX_RESONANCE = 20
 SFX_HP_CUTOFF = 21
 SFX_HP_SWEEP = 22
-SFX_CONTROLS = 23
 
 # Control glide time constant, seconds.
 GLIDE_S = 0.005
@@ -591,14 +584,12 @@ def param(slot: int, index: int) -> int:
     return PARAM_OFF + slot * PARAM_W + index
 
 
-def publish() -> float:
-    """Bumps the control sequence counter and returns its new value.
+def publish() -> None:
+    """Bumps the control sequence counter.
 
     Called after every control or note write; the kernel logs when it first sees each value.
     """
-    seq = block[H_CTRL_SEQ] + 1.0
-    block[H_CTRL_SEQ] = seq
-    return seq
+    block[H_CTRL_SEQ] += 1.0
 
 
 def alloc_slot() -> int:

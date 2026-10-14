@@ -42,7 +42,6 @@ returns; then the watchdog closes it (``_reap_stuck``).
 
 import atexit
 import ctypes
-import ctypes.util
 import sys
 import threading
 import time

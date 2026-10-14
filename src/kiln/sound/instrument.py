@@ -173,9 +173,9 @@ _release_all._reset_order = 0  # type: ignore[attr-defined]  (before the sequenc
 class Instrument(Bindable):
     """Something you play with notes and shape with named controls.
 
-    Subclasses (``Synth``) choose the sound; this
-    base class carries what every instrument shares: ``note_on``, ``note_off``,
-    ``control_change`` and the ``volume`` control.
+    Subclasses (``Synth``) choose the sound; this base class carries what every
+    instrument shares: ``note_on``, ``note_off``, ``control_change`` and the
+    ``volume`` control.
 
     Creating an instrument loads the sound engine and, unless ``KILN_AUDIO`` is
     ``offline``, opens the default audio device (see ``SoundStream``). It sounds
@@ -283,7 +283,7 @@ class Instrument(Bindable):
 
     @fx.setter
     def fx(self, effects_list) -> None:
-        self._fx = effects._set_chain(self._slot, effects_list, self._fx)
+        self._fx = effects._set_chain(self._slot, effects_list)
 
     @classmethod
     def _controls(cls) -> dict[str, _Control]:
@@ -331,7 +331,7 @@ class Instrument(Bindable):
                 held note. A pitch that is not held does nothing. With
                 ``polyphony=1`` only the latest pitch is held: there is no note stack,
                 so releasing it is silence even if an earlier key is still down.
-            velocity: Release velocity, accepted and unused for now.
+            velocity: Release velocity, accepted for MIDI compatibility; the voices ignore it.
         """
         self._note_off_at(0.0, freq, velocity)
 
@@ -436,8 +436,8 @@ class Instrument(Bindable):
 class Synth(Instrument):
     """A classic analog synth voice: two oscillators, a resonant filter, two envelopes, an LFO.
 
-    Built the way a Minimoog or a Prophet is, from
-    virtual-analog models (see ``kiln.sound.dsp``):
+    Built the way a Minimoog or a Prophet is, from virtual-analog models (see
+    ``kiln.sound.dsp``):
 
         osc1, osc2, sub, noise -> mixer -> drive -> filter -> amp
 

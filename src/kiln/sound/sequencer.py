@@ -86,9 +86,8 @@ class _Track:
         self.instrument = instrument
         self.steps = steps
         self.gate = gate
-        self.open: tuple[float, ...] | None = (
-            None  # the pitches held across a tie, until its last step
-        )
+        # The pitches held across a tie, until its last step.
+        self.open: tuple[float, ...] | None = None
 
 
 class _Ramp:
@@ -205,12 +204,12 @@ class Sequencer:
     def pattern(self, instrument, steps: str, note=None, gate: float = DEFAULT_GATE) -> None:
         """Gives ``instrument`` a rhythm: one character per step.
 
-        ``x`` is a hit, ``X`` an accented (louder)
-        hit, ``.`` a rest; spaces and ``|`` are ignored, so ``"x... x... | x... x..."``
-        reads in beats. A hit is a ``note_on`` at ``note`` (drums, which are one-shots,
-        get no ``note_off``); synths are released after ``gate`` of the step. The
-        pattern replaces the instrument's previous pattern or notes, from the next step;
-        an empty pattern removes the instrument.
+        ``x`` is a hit, ``X`` an accented (louder) hit, ``.`` a rest; spaces and ``|``
+        are ignored, so ``"x... x... | x... x..."`` reads in beats. A hit is a
+        ``note_on`` at ``note`` (drums, which are one-shots, get no ``note_off``);
+        synths are released after ``gate`` of the step. The pattern replaces the
+        instrument's previous pattern or notes, from the next step; an empty pattern
+        removes the instrument.
 
         Args:
             instrument: The instrument to play (a ``Synth``, a drum, ...).
@@ -241,11 +240,11 @@ class Sequencer:
     def notes(self, instrument, notes: list, gate: float = DEFAULT_GATE) -> None:
         """Gives ``instrument`` a line of notes, one per step.
 
-        Each step is a note name (``"A1"``, ``"C#4"``,
-        ``"Eb3"``; A4 is 440 Hz), a MIDI number (``45``), ``None`` for a rest, or
-        ``"-"`` to hold the note before it for one more step (a tie). A note is released
-        after ``gate`` of its last step. The line replaces the instrument's previous
-        pattern or notes, from the next step; an empty list removes the instrument.
+        Each step is a note name (``"A1"``, ``"C#4"``, ``"Eb3"``; A4 is 440 Hz), a MIDI
+        number (``45``), ``None`` for a rest, or ``"-"`` to hold the note before it for
+        one more step (a tie). A note is released after ``gate`` of its last step. The
+        line replaces the instrument's previous pattern or notes, from the next step; an
+        empty list removes the instrument.
 
         Args:
             instrument: The instrument to play.
@@ -399,10 +398,10 @@ class Sequencer:
     def start(self) -> None:
         """Starts playing from step 0, bar 0. Does nothing while it plays.
 
-        The first step sounds ``LOOKAHEAD_S`` (0.1 s)
-        after the call on an audio device, at once when rendering offline. It plays on a
-        kiln sketch's frames (``kiln.run``) or in ``offline.render``; started on an audio
-        device with no sketch running, it warns, because nothing would play past 0.1 s.
+        The first step sounds ``LOOKAHEAD_S`` (0.1 s) after the call on an audio device,
+        at once when rendering offline. It plays on a kiln sketch's frames (``kiln.run``)
+        or in ``offline.render``; started on an audio device with no sketch running, it
+        warns, because nothing would play past 0.1 s.
         """
         if self._running:
             return
@@ -467,8 +466,8 @@ class Sequencer:
 
         Live, it follows the sound reaching the speaker (the device's output latency and
         the master limiter's lookahead are taken off), so what you draw on a beat lines
-        up with what you hear; offline, the limiter's lookahead. 0 before
-        the first step, and it stays where the music stopped after ``stop()``.
+        up with what you hear; offline, the limiter's lookahead. 0 before the first
+        step, and it stays where the music stopped after ``stop()``.
         """
         if not self._map:
             return 0.0

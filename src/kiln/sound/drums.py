@@ -70,11 +70,11 @@ class _Drum(Instrument):
 class Kick(_Drum):
     """A bass drum: a pinged resonator with a falling pitch, a click and optional drive.
 
-    The TR-808 bass drum as Werner, Abel and Smith
-    model it (DAFx 2014): an impulse rings a resonator whose pitch falls from
-    ``tune * drop`` to ``tune`` over ``drop_time``, with the trigger's click
-    through a tone low-pass. A deep, fast drop with ``drive`` is the TR-909's punch;
-    a long ``decay`` with little drop is the 808's boom (Reid, *Synth Secrets* 34).
+    The TR-808 bass drum as Werner, Abel and Smith model it (DAFx 2014): an impulse
+    rings a resonator whose pitch falls from ``tune * drop`` to ``tune`` over
+    ``drop_time``, with the trigger's click through a tone low-pass. A deep, fast
+    drop with ``drive`` is the TR-909's punch; a long ``decay`` with little drop is
+    the 808's boom (Reid, *Synth Secrets* 34).
 
         kick = kiln.Kick()
         kick.decay = 1.2        # a long, booming tail
@@ -109,9 +109,9 @@ class Kick(_Drum):
 class Snare(_Drum):
     """A snare drum: two pinged membrane modes and high-passed noise for the wires.
 
-    The TR-808 snare (Reid, *Synth Secrets* 35): two
-    resonators, at ``tune`` and about 1.83 times it, give the drum's body, and
-    high-passed white noise gives the snappy wires, which ring a little longer.
+    The TR-808 snare (Reid, *Synth Secrets* 35): two resonators, at ``tune``
+    and about 1.83 times it, give the drum's body, and high-passed white noise
+    gives the snappy wires, which ring a little longer.
 
     Args:
         polyphony: Hits that ring at once (default 1).
@@ -137,9 +137,9 @@ class Snare(_Drum):
 class Clap(_Drum):
     """A hand clap: band-passed noise that strikes four times, about 10 ms apart.
 
-    The TR-808 clap (Reid, *Synth Secrets* 36):
-    several hands never clap at once, so the noise's envelope restarts three times,
-    about 10 ms apart, and the last strike rings out as the room.
+    The TR-808 clap (Reid, *Synth Secrets* 36): several hands never clap at once,
+    so the noise's envelope restarts three times, about 10 ms apart, and the last
+    strike rings out as the room.
 
     Args:
         polyphony: Hits that ring at once (default 1).
@@ -161,12 +161,11 @@ class Clap(_Drum):
 class HiHat(_Drum):
     """A hi-hat: the TR-808's six inharmonic square waves, band-passed and high-passed.
 
-    Six square waves at the 808's metallic
-    frequencies (205.3 to 800 Hz, scaled by ``tune``) through a band-pass near
-    9 kHz and a high-pass (Werner, Abel and Smith, ICMC 2014; Reid, *Synth
-    Secrets* 37). A closed hat is short and an open one rings; every hi-hat is in
-    one choke group, so a closed hat cuts a ringing open one short, as on the
-    machine.
+    Six square waves at the 808's metallic frequencies (205.3 to 800 Hz, scaled
+    by ``tune``) through a band-pass near 9 kHz and a high-pass (Werner, Abel and
+    Smith, ICMC 2014; Reid, *Synth Secrets* 37). A closed hat is short and an
+    open one rings; every hi-hat is in one choke group, so a closed hat cuts a
+    ringing open one short, as on the machine.
 
         closed = kiln.HiHat()
         opened = kiln.HiHat(open=True)
@@ -207,9 +206,9 @@ class HiHat(_Drum):
 class Tom(_Drum):
     """A tom: a pinged resonator with a small pitch drop, a click and a little noise.
 
-    The TR-808 toms (Reid, *Synth Secrets* 34): the
-    kick's recipe, higher and shorter, with some noise for the skin. Toms are made to
-    be played at pitches: ``note_on(freq)`` plays a hit at ``freq``.
+    The TR-808 toms (Reid, *Synth Secrets* 34): the kick's recipe, higher and
+    shorter, with some noise for the skin. Toms are made to be played at pitches:
+    ``note_on(freq)`` plays a hit at ``freq``.
 
     Args:
         polyphony: Hits that ring at once (default 1).
@@ -237,8 +236,7 @@ class Tom(_Drum):
 class Rimshot(_Drum):
     """A rimshot: two short pinged resonators, a click, a high-pass and drive.
 
-    After the TR-808 rim shot (Reid, *Synth
-    Secrets* 35): a hard, woody knock.
+    After the TR-808 rim shot (Reid, *Synth Secrets* 35): a hard, woody knock.
 
     Args:
         polyphony: Hits that ring at once (default 1).
@@ -263,9 +261,8 @@ class Rimshot(_Drum):
 class Cowbell(_Drum):
     """A cowbell: two square waves a fifth-ish apart, band-passed, struck and ringing.
 
-    The TR-808 cowbell (Reid, *Synth Secrets* 37):
-    squares at 540 and 800 Hz through a band-pass, with a sharp strike that falls to
-    a longer ring.
+    The TR-808 cowbell (Reid, *Synth Secrets* 37): squares at 540 and 800 Hz through
+    a band-pass, with a sharp strike that falls to a longer ring.
 
     Args:
         polyphony: Hits that ring at once (default 1).
@@ -287,9 +284,9 @@ class Cowbell(_Drum):
 class Cymbal(_Drum):
     """A cymbal: the 808 metallic bank in two bands, the low one dying first.
 
-    Werner, Abel and Smith's TR-808 cymbal (ICMC
-    2014): the hi-hat's six squares, split into a band near 3.5 kHz with a short
-    envelope and one near 8.5 kHz that shimmers for the whole ``decay``.
+    Werner, Abel and Smith's TR-808 cymbal (ICMC 2014): the hi-hat's six
+    squares, split into a band near 3.5 kHz with a short envelope and one near
+    8.5 kHz that shimmers for the whole ``decay``.
 
     Args:
         polyphony: Hits that ring at once (default 1).

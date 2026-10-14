@@ -252,8 +252,8 @@ class Delay(Effect):
 class Reverb(Effect):
     """A plate reverb: the sound blooms into a room-like tail.
 
-    Jon Dattorro's plate (1997), the classic
-    studio-plate algorithm, not FreeVerb.
+    Jon Dattorro's plate (1997), the classic studio-plate algorithm, not
+    FreeVerb.
 
         synth.fx = [kiln.Reverb(size=0.8, decay=3.0, mix=0.3)]
 
@@ -282,8 +282,8 @@ class Reverb(Effect):
 class Chorus(Effect):
     """The Roland Juno-60's chorus: a slow shimmer that spreads the sound wide.
 
-    A bucket-brigade-style delay swept by a
-    triangle, read in opposite phase on left and right.
+    A bucket-brigade-style delay swept by a triangle, read in opposite phase on
+    left and right.
 
     Args:
         rate: LFO speed, Hz, 0.05 to 10 (0.513 is the Juno's mode I, 0.863 mode II).
@@ -327,8 +327,7 @@ class Flanger(Effect):
 class Phaser(Effect):
     """A phaser: notches that sweep up and down the spectrum.
 
-    Four swept all-pass stages, as in the MXR
-    Phase 90.
+    Four swept all-pass stages, as in the MXR Phase 90.
 
     Args:
         rate: LFO speed, Hz, 0.01 to 10.
@@ -353,8 +352,8 @@ class Phaser(Effect):
 class Drive(Effect):
     """Saturation: from warm to fuzzy, adding odd harmonics.
 
-    A ``tanh`` waveshaper, oversampled four
-    times and anti-aliased, so loud driven highs do not fold back as grit.
+    A ``tanh`` waveshaper, oversampled four times and anti-aliased, so loud
+    driven highs do not fold back as grit.
 
     Args:
         drive: 0 (gentle) to 1 (36 dB into the curve: fuzz).
@@ -393,17 +392,17 @@ class Bitcrush(Effect):
 _rows: dict[int, list] = {}
 
 
-def _set_chain(row: int, effects, current: list) -> list:
+def _set_chain(row: int, effects) -> list:
     """Publishes ``effects`` as chain ``row`` and returns the new list (the owner keeps it).
 
     The old chain and the new list are merged in order: an effect that leaves stays in
     the chain, fading out over ``FX_FADE_S``, and one that arrives fades in, so the
-    change is smooth (``current``, the old list, is only for the call's symmetry). An
-    effect fading out of another list is taken from it at once; if the audio thread is
-    in the middle of a buffer it may still run it there once more, so in that one
-    buffer it runs in both lists (a moved effect's sound can stutter once). An effect
-    back in a list after it faded out starts silent, with its memory cleared. The chain is written
-    through the seqlock (``_shared``), so the kernel always reads a whole chain.
+    change is smooth. An effect fading out of another list is taken from it at once; if
+    the audio thread is in the middle of a buffer it may still run it there once more,
+    so in that one buffer it runs in both lists (a moved effect's sound can stutter
+    once). An effect back in a list after it faded out starts silent, with its memory
+    cleared. The chain is written through the seqlock (``_shared``), so the kernel
+    always reads a whole chain.
     """
     effects = list(effects)
     for effect in effects:
@@ -545,12 +544,11 @@ def _clear_chain(row: int) -> None:
 class Limiter:
     """The master limiter: always on, it keeps the output at or under ``ceiling``.
 
-    A lookahead brickwall limiter on the master
-    bus, after ``kiln.master.fx``. It sees each peak ``lookahead`` seconds before
-    it plays and turns the gain down smoothly just enough, so no sample goes over
-    the ceiling and nothing clips; below the ceiling it changes nothing. The price
-    is ``lookahead`` seconds of latency (2 ms by default). Reach it as
-    ``kiln.master.limiter``.
+    A lookahead brickwall limiter on the master bus, after ``kiln.master.fx``. It
+    sees each peak ``lookahead`` seconds before it plays and turns the gain down
+    smoothly just enough, so no sample goes over the ceiling and nothing clips;
+    below the ceiling it changes nothing. The price is ``lookahead`` seconds of
+    latency (2 ms by default). Reach it as ``kiln.master.limiter``.
 
     Attributes:
         ceiling: The highest output level, dBFS, -40 to 0 (default -1).
@@ -754,7 +752,7 @@ class Master(_Listened):
 
     @fx.setter
     def fx(self, effects) -> None:
-        self._fx = _set_chain(MASTER, effects, self._fx)
+        self._fx = _set_chain(MASTER, effects)
         if self._fx:
             _register_clear_master()
 

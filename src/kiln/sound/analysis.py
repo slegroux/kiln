@@ -1,12 +1,11 @@
 """Reading the sound back to drive visuals: the private ``_spectrum``, ``_level`` and ``_waveform``.
 
 Sketches call them as ``kiln.master.spectrum()`` (the mix) and ``kiln.mic.spectrum()``
-(the microphone), the one public way. The audio thread copies every buffer it plays (and the first
-microphone channel, when the stream has an input) into the analysis ring in
-``_shared``. These readings run on the main thread, usually in ``draw()``: they
-read the newest samples from the ring, analyse them with NumPy and return numbers between 0 and
-1. They never touch the audio thread, so a slow ``draw()`` cannot make the
-sound stutter.
+(the microphone), the one public way. The audio thread copies every buffer it plays (and
+the first microphone channel, when the stream has an input) into the analysis ring in
+``_shared``. These readings run on the main thread, usually in ``draw()``: they read the
+newest samples from the ring, analyse them with NumPy and return numbers between 0 and 1.
+They never touch the audio thread, so a slow ``draw()`` cannot make the sound stutter.
 
 Reading is lock-free. The writer stores the samples, runs a fence, then bumps
 ``H_RING_POS`` (the number of samples ever written). The reader reads

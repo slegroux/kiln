@@ -6,9 +6,9 @@ module (``kiln.sound.fxc``). Its address goes into the block's function table
 before any buffer is rendered, and an effect's when the first effect of its type is
 created. ``mix`` calls it with ``call``: an ``inttoptr`` and an indirect call.
 Because the address is read from the block at run time, nothing about it is baked
-into ``mix``, so ``mix`` still caches, and the effects no longer sit inside ``mix``'s
-compiled module (they made its cold compile 10 s longer). Calling a cfunc object, or a
-ctypes pointer, from ``mix`` would bake the address in as a constant instead.
+into ``mix``, so ``mix`` still caches, and the effects are compiled apart from ``mix``
+(inside it they add ~10 s to its cold compile). Calling a cfunc object, or a ctypes
+pointer, from ``mix`` would bake the address in as a constant instead.
 
 The same table is ready for user voices: a ``@kiln.voice`` compiled as a cfunc can be
 registered at ``FN_USER + j`` and called the same way, with no recompile of ``mix``.
@@ -82,14 +82,13 @@ def function(entry: int):
     return importlib.import_module(f"kiln.sound.fxc.{MODULES[entry]}").function
 
 
-def install(entry: int, block=None) -> None:
-    """Writes table ``entry``'s function address into ``block`` (the shared block).
+def install(entry: int) -> None:
+    """Writes table ``entry``'s function address into the shared block.
 
     An effect's entry is installed when the first effect of its type is created, so
     the kernel only calls functions that exist; the limiter's when this module loads.
     """
-    block = _shared.block if block is None else block
-    block[_shared.FN_OFF + entry] = float(function(entry).address)
+    _shared.block[_shared.FN_OFF + entry] = float(function(entry).address)
 
 
 install(_shared.FN_LIMITER)
