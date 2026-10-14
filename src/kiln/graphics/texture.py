@@ -128,7 +128,7 @@ def _check_pixels(pixels, shape_error: str, dtype_error: str) -> np.ndarray:
     return pixels
 
 
-def _release_later(self) -> None:
+def _release_on_collect(self) -> None:
     """A Texture's and an Fbo's ``__del__``: hands the image back to the pool, never raises.
 
     No GL calls in a finaliser: the pool takes the image back at the next frame start
@@ -720,4 +720,4 @@ class Texture:
         self._renderer = None
         self.width = self.height = 0
 
-    __del__ = _release_later
+    __del__ = _release_on_collect

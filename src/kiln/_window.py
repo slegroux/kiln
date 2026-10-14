@@ -3,6 +3,8 @@
 import atexit
 import ctypes
 import ctypes.util
+import functools
+import operator
 import os
 import sys
 from typing import Any
@@ -301,7 +303,7 @@ class GlfwWindow:
         generic code. Real and simulated keys both come here. In order:
         the held keys update; the Gui layer sees the key (Tab alone shows or
         hides the panels), and a key it consumes stops there; Esc closes the
-        window when ``escape_quits``; then the App gets the key.
+        window when ``kiln.window.exit_on_escape``; then the App gets the key.
         """
         keys = self.keys_down
         generic = MODIFIER_KEYS.get(code)
@@ -427,7 +429,7 @@ class GlfwWindow:
         held = {MODIFIER_KEYS[k] for k in self.keys_down if k in MODIFIER_KEYS and k != key}
         if pressed and key in MODIFIER_KEYS:
             held.add(MODIFIER_KEYS[key])
-        return KeyEvent(key, modifiers=sum(held))  # distinct bits: the sum is their OR
+        return KeyEvent(key, modifiers=functools.reduce(operator.or_, held, 0))
 
     def simulate_key_press(self, key: int) -> None:
         key = int(key)

@@ -18,7 +18,7 @@ from kiln.graphics.texture import (
     Texture,
     TextureFormat,
     TextureFormatValue,
-    _release_later,
+    _release_on_collect,
     _rgba,
 )
 
@@ -494,4 +494,4 @@ class Fbo:
         self._slot = self._renderer = None
         self.width = self.height = 0
 
-    __del__ = _release_later
+    __del__ = _release_on_collect
