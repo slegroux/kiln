@@ -373,21 +373,22 @@ class Voices:
 
         The segment the agent is in at the horizon goes on the horizon's sample, then
         every segment that starts later, oldest first, the current anchor last, each on
-        its own sample, as three controls (rate, phase, anchor sample). Two segments on
-        one sample (an anchor and a later one at the same time) send only the later, the
-        one in force. ``ahead`` is what the slot already has queued past the horizon, the
-        last trio on each sample, ``{sample: (time, phase, rate)}``: a sample whose last
-        queued trio is already the one in force is not sent again.
+        its own sample, as one ``EV_RULE`` event (the rate, and the phase at sample 0),
+        so it never applies in part. Two segments on one sample (an anchor and a later
+        one at the same time) send only the later, the one in force. ``ahead`` is what
+        the slot already has queued past the horizon, the last segment on each sample,
+        ``{sample: (time, phase, rate)}``: a sample whose last queued segment is already
+        the one in force is not sent again.
 
         Every sample in ``ahead`` the rule doesn't send on is reconciled too: it gets the
-        segment this agent is in there, after the old trio in the queue (events due on
+        segment this agent is in there, after the old one in the queue (events due on
         one sample apply in queue order), unless that is the one queued already. So
         nothing queued before sounds stale: not the last agent's rule, when the slot
-        changed hands, nor anchors the rhythm moved (a clock switch), nor a trio queued
-        for this agent that a later change of its rate came before.
+        changed hands, nor anchors the rhythm moved (a clock switch), nor a segment
+        queued for this agent that a later change of its rate came before.
         """
         from kiln.sound import _shared, effects
-        from kiln.sound._shared import A_RHYTHM_PHASE, A_RHYTHM_RATE, A_RHYTHM_SAMPLE, P_CTRL
+        from kiln.sound._shared import EV_RULE
 
         anchor_time, anchor_phase, anchor_rate, ring, _ = rhythm._anchors()
         later = [tuple(map(float, seg)) for seg in ring[row, ::-1] if seg[0] > horizon]
@@ -399,21 +400,19 @@ class Voices:
         for seg in sorted(later, key=lambda seg: seg[0]):  # stable: the newer last on a tie
             if seg != segments[-1]:  # a ring can hold copies of one anchor
                 segments.append(seg)
-        final = {}  # the trio in force on each sample: the last one sent there
+        final = {}  # the segment in force on each sample: the last one sent there
         for seg in segments:
             final[max(effects._sample_at(seg[0]), at)] = seg
         sr = float(_shared.block[_shared.H_SR])
         for when in sorted(set(ahead) - set(final)):  # queued from before: reconciled
             final[when] = rhythm._segment_at(row, when / sr)
-        # a sample whose last queued trio is the one in force already needs nothing more
+        # a sample whose last queued segment is the one in force already needs nothing more
         sends = [(when, seg) for when, seg in final.items() if ahead.get(when) != seg]
         queued = dict(ahead)
         for when, seg in sends:
             time, phase, rate = seg
-            sample = effects._sample_at(time)
-            _control(instrument, P_CTRL + A_RHYTHM_RATE, rate, when)
-            _control(instrument, P_CTRL + A_RHYTHM_PHASE, phase, when)
-            _control(instrument, P_CTRL + A_RHYTHM_SAMPLE, sample, when)
+            at_zero = (phase - rate * effects._sample_at(time) / sr) % 1.0  # at sample 0
+            instrument._push(EV_RULE, rate, at_zero, float(when))
             if when > at:
                 queued[when] = seg
         return queued

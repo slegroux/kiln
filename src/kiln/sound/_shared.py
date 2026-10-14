@@ -78,8 +78,10 @@ Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
 
 - ``instrument``: ``slot + MAX_INSTR * gen``, so a stale event is recognised.
 - ``type``: ``EV_NOTE_ON`` (``a`` = freq, ``b`` = velocity) or ``EV_NOTE_OFF``
-  (``a`` = freq, 0 for every held note), or ``EV_CONTROL`` (``a`` = the control's
-  index in the param record, ``b`` = its new value; voices then glide to it).
+  (``a`` = freq, 0 for every held note), ``EV_CONTROL`` (``a`` = the control's
+  index in the param record, ``b`` = its new value; voices then glide to it), or
+  ``EV_RULE`` (``a`` = the rhythm's rate, ``b`` = its phase at sample 0: one event,
+  so a rule's two numbers always apply together).
 - ``at``: the sample (on the ``H_FRAMES`` clock) the event fires on. 0, or a
   time already past, fires at the start of the next buffer. A later time fires
   on exactly that sample: the kernel moves the event to the schedule and splits
@@ -271,6 +273,7 @@ EVENT_W = 5
 EV_NOTE_ON = 1
 EV_NOTE_OFF = 2
 EV_CONTROL = 3  # a named control takes a value on its sample (a = its index, b = the value)
+EV_RULE = 4  # the analog rhythm's rule on its sample (a = A_RHYTHM_RATE, b = A_RHYTHM_PHASE)
 AGE_STEP = 1e-4  # orders the notes started in one buffer (at most 4096 * 1e-4 < 0.5 sample)
 DEFAULT_POLYPHONY = 8
 # The sounding-voice budget (_kernel._budget): at most SOUNDING_PER_INSTRUMENT voices
@@ -482,26 +485,23 @@ A_PLUCK_BRIGHTNESS = 32
 
 # The analog kind's rhythm (kiln.agents.Voices binds an agents.Rhythm to it): one rule of
 # time, evaluated per sample on the sample clock, that moves the voice's loudness and its
-# cutoff. Not Synth attributes: Voices writes them through timed EV_CONTROL events, and a
-# new Synth starts with them at 0 (no rhythm). The rule at sample s is the phase
-#   phase(s) = A_RHYTHM_PHASE + A_RHYTHM_RATE * (s - A_RHYTHM_SAMPLE) / sample rate
+# cutoff. Not Synth attributes: Voices writes them through timed events, and a new Synth
+# starts with them at 0 (no rhythm). The rule at sample s is the phase
+#   phase(s) = A_RHYTHM_PHASE + A_RHYTHM_RATE * s / sample rate
 # (cycles), through the wave A_RHYTHM_WAVE (agents.Wave's order: sine, triangle, saw,
 # square) as w in [-1, 1]; the voice's gain is max(1 + depth_amp * w, 0) and its cutoff
-# moves by depth_cutoff * w octaves. A re-anchor is three events on one sample (rate,
-# phase, anchor sample): the kernel applies the events due on a sample before it renders
-# that sample, and each event is published whole, after a fence. They can still tear in
-# one case: the schedule applies at most SCHED_BUDGET (_kernel) events per buffer, so a
-# trio that straddles the budget's end applies in part, and for one buffer the rule pairs
-# a new rate with an old anchor sample. The foreground sends far fewer events than that;
-# a single-event anchor (rate and the phase at sample 0) is planned with the bank (plan
-# kiln-multimodal-agents, item 6), which adds event traffic.
+# moves by depth_cutoff * w octaves. A re-anchor is one EV_RULE event on its sample,
+# carrying the rate and the phase at sample 0, which the kernel applies before it renders
+# that sample. Being one event it never tears: the schedule applies at most SCHED_BUDGET
+# (_kernel) events per buffer, and an anchor past the budget waits for the next buffer
+# whole, where three events (rate, phase, anchor sample) could split across it and pair a
+# new rate with an old anchor for a buffer. The bank's rows carry the same rule.
 A_RHYTHM_RATE = 33  # cycles per second, 0 or more
 A_RHYTHM_DEPTH_AMP = 34  # how far the wave moves the gain (gliding over GLIDE_S); 0: none
 A_RHYTHM_DEPTH_CUTOFF = 35  # how far it moves the cutoff, octaves (gliding); 0: none
-A_RHYTHM_PHASE = 36  # the phase at the anchor sample, cycles
-A_RHYTHM_SAMPLE = 37  # the anchor's sample, on the H_FRAMES clock (fractional)
-A_RHYTHM_WAVE = 38  # 0 sine, 1 triangle, 2 saw, 3 square
-assert A_RHYTHM_WAVE < MAX_CONTROLS  # 39 of the 48 control slots
+A_RHYTHM_PHASE = 36  # the phase the rule has at sample 0 of the H_FRAMES clock, cycles
+A_RHYTHM_WAVE = 37  # 0 sine, 1 triangle, 2 saw, 3 square
+assert A_RHYTHM_WAVE < MAX_CONTROLS  # 38 of the 48 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.

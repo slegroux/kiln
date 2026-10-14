@@ -15,9 +15,9 @@ from kiln.sound._shared import (
     A_RHYTHM_DEPTH_CUTOFF,
     A_RHYTHM_PHASE,
     A_RHYTHM_RATE,
-    A_RHYTHM_SAMPLE,
     A_RHYTHM_WAVE,
     EV_CONTROL,
+    EV_RULE,
     H_FRAMES,
     H_SR,
     P_CTRL,
@@ -53,6 +53,12 @@ def sine():
 
 def control(instrument, index, value, at=0.0):
     instrument._push(EV_CONTROL, float(index), float(value), float(at))
+
+
+def rule(instrument, rate, phase, at):
+    """Anchors ``instrument``'s rhythm on sample ``at``: ``rate``, at ``phase`` there."""
+    sr = float(_shared.block[H_SR])
+    instrument._push(EV_RULE, float(rate), (phase - rate * at / sr) % 1.0, float(at))
 
 
 def param(instrument, index):
@@ -93,9 +99,7 @@ def test_the_analog_voice_plays_the_rule_on_every_sample_from_its_anchor(wave):
     control(synth, P_CTRL + A_RHYTHM_DEPTH_AMP, 0.5)
     control(synth, P_CTRL + A_RHYTHM_WAVE, wave)
     for when, rate, phase in ((a, 3.0, 0.0), (b, 7.0, p2)):
-        control(synth, P_CTRL + A_RHYTHM_RATE, rate, when)
-        control(synth, P_CTRL + A_RHYTHM_PHASE, phase, when)
-        control(synth, P_CTRL + A_RHYTHM_SAMPLE, when, when)
+        rule(synth, rate, phase, when)
     synth.note_on(1000.0)
     out = offline.render(0.6)[:, 0].astype(np.float64)
     synth.note_off()
@@ -129,8 +133,7 @@ def test_saw_and_square_cross_their_edges_without_a_step():
         start = float(_shared.block[H_FRAMES])
         control(synth, P_CTRL + A_RHYTHM_DEPTH_AMP, 0.5)
         control(synth, P_CTRL + A_RHYTHM_WAVE, wave)
-        control(synth, P_CTRL + A_RHYTHM_RATE, 2.0, start)
-        control(synth, P_CTRL + A_RHYTHM_SAMPLE, start, start)
+        rule(synth, 2.0, 0.0, start)
         synth.note_on(1000.0)
         level = envelope(offline.render(1.0)[:, 0].astype(np.float64))[2400:-2400]
         synth.note_off()
@@ -220,7 +223,6 @@ def test_bind_refuses_what_a_voice_cannot_play():
 def test_the_audio_gets_the_slot_agents_rule_at_the_render_horizon(hooks):
     pop = agents.Population(3, rate=np.array([0.5, 1.5, 0.25]), pitch=np.array([200.0, 300.0, 400]))
     breath = agents.Rhythm(pop, rate="rate", depth=0.3, wave=agents.Wave.TRIANGLE)
-    sr = float(_shared.block[H_SR])
     with pinned_clock(60), offline.rendering():
         voices = agents.Voices(pop, voice=sine, foreground=1)
         voices.bind(amp=breath, cutoff=(breath, 400.0, 1600.0), pitch="pitch", pan=-0.5)
@@ -237,8 +239,8 @@ def test_the_audio_gets_the_slot_agents_rule_at_the_render_horizon(hooks):
         assert breath._clock == "sound" and voices.ids.tolist() == [pop.id[1]]
         assert pop.rhythm_time[1] == pytest.approx(horizon, abs=1e-12)
         assert param(synth, P_CTRL + A_RHYTHM_RATE) == 3.0
-        assert param(synth, P_CTRL + A_RHYTHM_PHASE) == pytest.approx(pop.rhythm_phase[1])
-        assert param(synth, P_CTRL + A_RHYTHM_SAMPLE) == pytest.approx(horizon * sr)
+        at_zero = (pop.rhythm_phase[1] - 3.0 * horizon) % 1.0  # the rule's phase at sample 0
+        assert param(synth, P_CTRL + A_RHYTHM_PHASE) == pytest.approx(at_zero, abs=1e-9)
         assert param(synth, P_CTRL + A_RHYTHM_DEPTH_AMP) == pytest.approx(0.3)
         assert param(synth, P_CTRL + A_RHYTHM_DEPTH_CUTOFF) == pytest.approx(1.0)  # 2 octaves
         assert param(synth, P_CTRL + A_CUTOFF) == pytest.approx(800.0)  # their middle
@@ -286,7 +288,9 @@ def test_a_change_written_after_the_voices_update_is_heard_at_the_next_horizon(h
             _state.run_frame_hooks()
             offline.render(1 / 60)
         assert param(voices.instruments[0], P_CTRL + A_RHYTHM_RATE) == 2.0
-        assert param(voices.instruments[0], P_CTRL + A_RHYTHM_SAMPLE) >= sent * 48000 - 1e-6
+        assert pop.rhythm_time[0] >= sent  # never rewound; and the audio plays that anchor
+        anchored = param(voices.instruments[0], P_CTRL + A_RHYTHM_PHASE) + 2.0 * pop.rhythm_time[0]
+        assert (anchored - pop.rhythm_phase[0] + 0.5) % 1.0 - 0.5 == pytest.approx(0.0, abs=1e-9)
         voices.instruments[0].note_off()
     del voices
     gc.collect()
@@ -383,8 +387,7 @@ def fine_run(
                 s = float(_shared.block[H_FRAMES]) - 1.0  # the last sample made
                 for k, synth in enumerate(synths):
                     r = param(synth, P_CTRL + A_RHYTHM_RATE)
-                    p = param(synth, P_CTRL + A_RHYTHM_PHASE)
-                    p += r * (s - param(synth, P_CTRL + A_RHYTHM_SAMPLE)) / sr
+                    p = param(synth, P_CTRL + A_RHYTHM_PHASE) + r * s / sr
                     heard[k].append((s, p % 1.0, r))
             if stats is not None:
                 waiting = _shared.block[_shared.H_EV_WRITE] - _shared.block[_shared.H_EV_READ]
@@ -612,6 +615,29 @@ def test_two_trios_on_one_sample_are_never_resent_out_of_order(hooks):
             breath.anchor(time=state["T"] + 0.2)  # B
 
     error_ms, jump = fine_run(60, 120, before=changes)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+@pytest.mark.parametrize("before", [254, 255])
+def test_an_anchor_is_one_event_so_a_full_budget_never_tears_it(hooks, before):
+    """Item 4's LOW, carried to item 6: ``before`` other events fall due on the sample of a
+    rate change, just short of the ``SCHED_BUDGET`` (256) a buffer applies. The anchor is
+    one event (rate and phase at sample 0), so it applies whole on its sample; sent as
+    three (rate, phase, anchor sample), it straddled the budget's end and for one buffer
+    played the new rate from the old anchor."""
+    from kiln.sound._kernel import SCHED_BUDGET
+
+    filler = sine()  # another instrument whose controls take up the budget
+
+    def change(frame, pop, breath):
+        if frame == 30:
+            pop.rate[:] = 2.0
+            _, horizon = effects._heard_horizon()
+            for _ in range(before):  # queued first, so they apply first on that sample
+                control(filler, P_PAN, 0.0, effects._sample_at(horizon))
+
+    assert before < SCHED_BUDGET
+    error_ms, jump = fine_run(60, 60, before=change)
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
 
 

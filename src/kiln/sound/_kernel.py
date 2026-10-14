@@ -104,7 +104,7 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   either side of the edge (symmetric, so the rule keeps its timing), as the kernel's
   fades do, so the loudness never clicks.
   With both depths 0 (a new instrument) the rule costs nothing. A held voice plays its
-  instrument's rule; a released one keeps the rule it last played (state slots 89..94).
+  instrument's rule; a released one keeps the rule it last played (state slots 89..93).
   So when a ``Voices`` slot passes to another agent, whose rule comes with its note, the
   old note's release tail plays on as it was instead of jumping to the new rule.
 
@@ -144,9 +144,9 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     23 filter_env_amount,
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide, then Pluck's own 31 and 32, and the
-    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase, 37 anchor sample, 38 wave
+    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave
 
-State slots, from ``V_STATE`` (95 of the 120):
+State slots, from ``V_STATE`` (94 of the 120):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -178,7 +178,7 @@ State slots, from ``V_STATE`` (95 of the 120):
     | 85     | 0, or 1 + samples into the voice budget's fade-out                |
     | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
     | 87, 88 | the rhythm's glided depths: loudness, cutoff (octaves)            |
-    | 89..94 | the rhythm's controls the voice plays (rate to wave)              |
+    | 89..93 | the rhythm's controls the voice plays (rate to wave)              |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended.
@@ -224,7 +224,6 @@ from kiln.sound._shared import (
     A_RHYTHM_DEPTH_CUTOFF,
     A_RHYTHM_PHASE,
     A_RHYTHM_RATE,
-    A_RHYTHM_SAMPLE,
     A_RHYTHM_WAVE,
     A_SUB_LEVEL,
     A_SUSTAIN,
@@ -254,6 +253,7 @@ from kiln.sound._shared import (
     EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
+    EV_RULE,
     EVENT_CAP,
     EVENT_OFF,
     EVENT_W,
@@ -376,8 +376,8 @@ S_COEF_CALL = 84  # the H_CALLS they were computed in
 S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
 S_FADE_N = 86  # that fade's length, samples
 S_RHYTHM = 87  # the rhythm's glided depths (2 slots): loudness, cutoff
-S_RULE = 89  # the rhythm's controls the voice plays (6 slots, from A_RHYTHM_RATE on)
-S_END = 95
+S_RULE = 89  # the rhythm's controls the voice plays (5 slots, from A_RHYTHM_RATE on)
+S_END = 94
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -577,7 +577,7 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     r_wave = int(block[rule + A_RHYTHM_WAVE])
     r_inc = r_rate / sr
     r_edge = min(r_rate * RHYTHM_EDGE_S, 0.25)
-    r_ph = block[rule + A_RHYTHM_PHASE] + r_rate * (t0 - block[rule + A_RHYTHM_SAMPLE]) / sr
+    r_ph = block[rule + A_RHYTHM_PHASE] + r_rate * t0 / sr
     r_ph -= math.floor(r_ph)
 
     logf = math.log2(max(block[s_frq], 1e-3))
@@ -1234,6 +1234,10 @@ def _apply(block, e, started):
         # The named controls: volume, pan, and the kind's own; never the gen or active words.
         if index == P_VOLUME or index == P_PAN or P_CTRL <= index < PARAM_W:
             block[p + index] = block[e + 3]
+        return 1
+    if kind == EV_RULE:  # both numbers of the rule, together: it never tears
+        block[p + P_CTRL + A_RHYTHM_RATE] = block[e + 2]
+        block[p + P_CTRL + A_RHYTHM_PHASE] = block[e + 3]
         return 1
     return 1
 
