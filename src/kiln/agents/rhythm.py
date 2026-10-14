@@ -354,12 +354,17 @@ class Rhythm:
             raise ValueError(f"the population already has {taken}: give this rhythm its own name")
         self._seed = None if rng is None else np.uint64(rng.integers(0, 2**63))
         self._seen = None  # the clock at the last anchoring, to notice it going back
-        # the clock the anchors are on: "kiln", or "sound" (the heard clock)
+        # the clock the anchors are on: "kiln", or "sound" (the heard clock). Outside a
+        # frame the latch is whatever the last loop left: read the clocks now. Inside one
+        # the frame hook owns it (one reading a frame).
+        if _outside_a_frame():
+            _latch_clocks()
         self._clock = "sound" if _latch["sound"] and _sound_effects() is not None else "kiln"
         self._voices = weakref.WeakSet()  # the Voices that play it
         self._sent = None  # the latest render horizon the audio was given anchors up to
         self._unsent = np.zeros(0, np.int64)  # ids anchored since then
-        self._resend = False  # every agent's anchor is new to the audio (the clock changed)
+        self._resend = True  # every agent's anchor is new to the audio (none sent, or the
+        # clock changed)
         # each agent's anchor as the audio was last given it: (ids, (time, phase, rate))
         self._played_ids = np.zeros(0, np.int64)
         self._played = np.zeros((0, 3))
@@ -467,7 +472,10 @@ class Rhythm:
         return self._clock == "sound" and len(self._voices) > 0
 
     def _sync(self) -> None:
-        """Outside any frame (a loop of the caller's own), reads the clocks now."""
+        """Outside any frame (a loop of the caller's own), reads the clocks now.
+
+        ``phase()`` and ``value()`` don't: they read the anchors and change nothing.
+        """
         if _outside_a_frame():
             _latch_clocks()
 

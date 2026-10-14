@@ -514,7 +514,9 @@ def written_in_step_61(fps, heard):
 def test_a_frame_latched_heard_clock_puts_a_step_written_change_at_one_time_at_any_fps(heard):
     got = {fps: written_in_step_61(fps, heard) for fps in (30, 60, 144)}
     landed = 1.0 - OFFSET + LAG  # the step's heard time, at the render horizon
-    ideal = (0.3 * (landed + OFFSET) + 0.9 * (3.0 - OFFSET - landed)) % 1.0
+    # made with sound in use, outside a frame: on the heard clock from the start, its
+    # phase 0 at the heard clock's 0
+    ideal = (0.3 * landed + 0.9 * (3.0 - OFFSET - landed)) % 1.0
     for phase, placed in got.values():
         assert abs(placed - landed) < 1e-12
         assert abs(circular(phase, ideal)) < 1e-9
@@ -612,7 +614,7 @@ def test_the_ring_keeps_the_segments_a_lagging_reading_still_needs(heard):
     changes = [(-OFFSET + (100 + i) / 144 + LAG, rate) for i, rate in enumerate(rates)]
 
     def ideal(t):
-        phase, start, rate = 0.0, -OFFSET, 0.5
+        phase, start, rate = 0.0, 0.0, 0.5  # made on the heard clock: phase 0 at its 0
         for when, new in changes:
             if t < when:
                 break
@@ -916,3 +918,25 @@ def test_a_step_change_after_a_switch_never_rewrites_what_the_switch_frame_drew(
         state["real"] += 1.0 / fps - 0.001
     assert r._clock == ("kiln" if switch == "stop" else "sound") and pop.rhythm_rate[0] == 2.5
     assert max(rewrites) < 1e-9, max(rewrites)
+
+
+def test_a_new_rhythm_outside_a_frame_reads_the_clocks_afresh(hooks, monkeypatch):
+    """A loop of one's own that ran with sound and left without a run's end (no reset
+    hooks) leaves the clocks' latch stale; a Rhythm made after it reads them again, so its
+    frame's time is the heard time now, not where the loop left it (2 s before)."""
+    from kiln.agents import rhythm
+    from kiln.sound import effects, offline
+
+    monkeypatch.setattr(rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None))
+    pop = agents.Population(4, s=0.5)
+    with pinned_clock(60), offline.rendering():
+        agents.Rhythm(pop, rate="s")
+        for frame in range(30):
+            at(frame)
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+        offline.render(2.0)
+        later = agents.Rhythm(pop, rate="s", name="later")
+        heard, _ = effects._heard_horizon()
+        assert later._clock == "sound"
+        assert later._frame_now() == pytest.approx(heard - effects.master.display_latency, abs=1e-9)
