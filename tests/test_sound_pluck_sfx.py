@@ -254,6 +254,17 @@ def test_sfx_controls_are_dsp_sfxrs_parameters():
     assert kiln.Sfx.wave.choices == sfxr.WAVES
 
 
+def test_sfx_wave_reads_back_the_queued_name_at_once():
+    from kiln.sound.instrument import _Queued
+
+    assert isinstance(kiln.Sfx.wave, _Queued)  # the class gets the control itself
+    sfx = kiln.Sfx()
+    assert sfx.wave == "square"
+    for name in sfxr.WAVES:
+        sfx.wave = name
+        assert sfx.wave == name  # from the queued value, before the audio thread runs
+
+
 def test_sfx_play_coin_seed_1_renders_bit_identical_twice():
     sfx = kiln.Sfx()
     first = played(lambda: sfx.play("coin", seed=1), 1.0)

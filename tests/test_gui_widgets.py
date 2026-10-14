@@ -5,9 +5,9 @@ toggle's knob, the pressed fade and the tooltip delay don't depend on the machin
 Cursor tests replace GLFW's cursor calls with a recorder: a real cursor can't be read back.
 """
 
+import re
 from types import SimpleNamespace
 
-import glfw
 import numpy as np
 import pytest
 
@@ -411,17 +411,6 @@ def test_removing_or_hiding_a_panel_clears_its_capture(how):
 # --- cursors ---------------------------------------------------------------------------------
 
 
-@pytest.fixture
-def cursor_calls(monkeypatch):
-    """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
-    calls = []
-    kinds = {glfw.HAND_CURSOR: "hand", glfw.HRESIZE_CURSOR: "resize"}
-    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
-    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
-    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
-    return calls
-
-
 def test_the_cursor_follows_the_control_under_the_pointer(cursor_calls):
     app = Widgets()
     events = [
@@ -681,6 +670,25 @@ def test_a_format_that_fails_on_any_value_is_rejected_when_the_slider_is_made(ba
                 gui.slider("n", value, lo, hi, format=bad)  # "{:c}" fails only at the max
 
     render_frames(Bad(), size=SIZE)
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (lambda g: g.slider("n", 1.0, 1.0, 1.0), "slider 'n': min 1.0 must be less than max 1.0"),
+        (lambda g: g.xy("p", (0.5, 0.5), 0.5, 0.5), "xy 'p': min 0.5 must be less than max 0.5"),
+        (lambda g: g.range("r", (2, 2), 2, 2), "range 'r': min 2 must be less than max 2"),
+        (lambda g: g.knobs(("k", 3, 3, 3)), "knob 'k': min 3 must be less than max 3"),
+    ],
+)
+def test_a_span_with_min_equal_to_max_is_rejected(make, message):
+    class Empty(kiln.App):
+        def setup(self):
+            gui = kiln.Gui()
+            with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+                make(gui)
+
+    render_frames(Empty(), size=SIZE)
 
 
 def test_leaving_the_window_clears_hover_and_the_tooltip(pinned_clock):

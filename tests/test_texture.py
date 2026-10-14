@@ -4,6 +4,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from _sketch import Sketch
+from _sketch import render_app as render
 from conftest import raises_bad_type
 from PIL import Image as PILImage
 
@@ -14,26 +16,6 @@ from kiln.testing import render_frames
 pytestmark = pytest.mark.gpu
 
 JAR = Path(__file__).parent.parent / "docs" / "assets" / "images" / "ming-jar-dragon.jpg"
-
-
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw on a black background; ``setup_fn`` runs in setup."""
-
-    def __init__(self, fn, setup_fn=None):
-        self.fn, self.setup_fn = fn, setup_fn
-
-    def setup(self):
-        if self.setup_fn:
-            self.setup_fn(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), **kwargs):
-    app = Sketch(fn, setup)
-    return render_frames(app, size=size, **kwargs), app
 
 
 def checker(n=4, cell=1):

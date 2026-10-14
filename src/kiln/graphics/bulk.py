@@ -16,6 +16,7 @@ from numpy.typing import ArrayLike
 from kiln import _state
 from kiln.graphics._style import RectMode
 from kiln.graphics.renderer import (
+    _INV255,
     FLOATS_PER_INSTANCE,
     KIND_CIRCLE,
     KIND_ELLIPSE,
@@ -23,8 +24,6 @@ from kiln.graphics.renderer import (
     KIND_RECT,
     STROKE_FILL,
 )
-
-_INV255 = 1.0 / 255.0
 
 # Column slots of the record (see the table in renderer.py).
 _MATRIX = slice(0, 6)

@@ -376,3 +376,24 @@ def test_fixed_steps_called_in_setup_does_not_stand_in_for_frame_zero(monkeypatc
     render_frames(app, frames=3)
     # Setup's time does not count, and frame 1 is not handed the half second.
     assert [(count, dropped) for count, dropped, _ in app.frames] == [(0, 0), (1, 0), (1, 0)]
+
+
+@pytest.mark.gpu
+def test_fixed_steps_in_the_setup_of_the_next_run_starts_fresh():
+    # A one-frame run ends with its frame-0 result still stored. The next run's frame 0 is
+    # also frame 0, so setup must not be handed that result back.
+    seen = []
+
+    class Update(kiln.App):
+        def update(self):
+            seen.append(kiln.clock.fixed_steps(60))
+
+    class Setup(kiln.App):
+        def setup(self):
+            seen.append(kiln.clock.fixed_steps(60))
+
+    render_frames(Update(), frames=1)
+    render_frames(Setup(), frames=1)
+    left_over, fresh = seen
+    assert fresh is not left_over
+    assert (fresh.rate, fresh.count) == (60, 0)

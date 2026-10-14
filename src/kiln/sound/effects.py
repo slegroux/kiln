@@ -99,12 +99,8 @@ class _Param:
         return float(_shared.block[effect._record + FXP_PARAM + self.index])
 
     def __set__(self, effect, value: float) -> None:
-        value = float(value)
-        if math.isnan(value):
-            raise ValueError(f"{self.name} cannot be NaN")
-        _shared.block[effect._record + FXP_PARAM + self.index] = min(
-            max(value, self.low), self.high
-        )
+        value = _shared.clamped(value, self.low, self.high, self.name)
+        _shared.block[effect._record + FXP_PARAM + self.index] = value
         _shared.publish()
 
 
@@ -252,8 +248,8 @@ class Delay(Effect):
 class Reverb(Effect):
     """A plate reverb: the sound blooms into a room-like tail.
 
-    Jon Dattorro's plate (1997), the classic
-    studio-plate algorithm, not FreeVerb.
+    Jon Dattorro's plate (1997), the classic studio-plate algorithm, not
+    FreeVerb.
 
         synth.fx = [kiln.Reverb(size=0.8, decay=3.0, mix=0.3)]
 
@@ -282,8 +278,8 @@ class Reverb(Effect):
 class Chorus(Effect):
     """The Roland Juno-60's chorus: a slow shimmer that spreads the sound wide.
 
-    A bucket-brigade-style delay swept by a
-    triangle, read in opposite phase on left and right.
+    A bucket-brigade-style delay swept by a triangle, read in opposite phase on
+    left and right.
 
     Args:
         rate: LFO speed, Hz, 0.05 to 10 (0.513 is the Juno's mode I, 0.863 mode II).
@@ -327,8 +323,7 @@ class Flanger(Effect):
 class Phaser(Effect):
     """A phaser: notches that sweep up and down the spectrum.
 
-    Four swept all-pass stages, as in the MXR
-    Phase 90.
+    Four swept all-pass stages, as in the MXR Phase 90.
 
     Args:
         rate: LFO speed, Hz, 0.01 to 10.
@@ -353,8 +348,8 @@ class Phaser(Effect):
 class Drive(Effect):
     """Saturation: from warm to fuzzy, adding odd harmonics.
 
-    A ``tanh`` waveshaper, oversampled four
-    times and anti-aliased, so loud driven highs do not fold back as grit.
+    A ``tanh`` waveshaper, oversampled four times and anti-aliased, so loud
+    driven highs do not fold back as grit.
 
     Args:
         drive: 0 (gentle) to 1 (36 dB into the curve: fuzz).
@@ -393,17 +388,17 @@ class Bitcrush(Effect):
 _rows: dict[int, list] = {}
 
 
-def _set_chain(row: int, effects, current: list) -> list:
+def _set_chain(row: int, effects) -> list:
     """Publishes ``effects`` as chain ``row`` and returns the new list (the owner keeps it).
 
     The old chain and the new list are merged in order: an effect that leaves stays in
     the chain, fading out over ``FX_FADE_S``, and one that arrives fades in, so the
-    change is smooth (``current``, the old list, is only for the call's symmetry). An
-    effect fading out of another list is taken from it at once; if the audio thread is
-    in the middle of a buffer it may still run it there once more, so in that one
-    buffer it runs in both lists (a moved effect's sound can stutter once). An effect
-    back in a list after it faded out starts silent, with its memory cleared. The chain is written
-    through the seqlock (``_shared``), so the kernel always reads a whole chain.
+    change is smooth. An effect fading out of another list is taken from it at once; if
+    the audio thread is in the middle of a buffer it may still run it there once more,
+    so in that one buffer it runs in both lists (a moved effect's sound can stutter
+    once). An effect back in a list after it faded out starts silent, with its memory
+    cleared. The chain is written through the seqlock (``_shared``), so the kernel
+    always reads a whole chain.
     """
     effects = list(effects)
     for effect in effects:
@@ -443,12 +438,10 @@ def _drop_fading() -> None:
     The fade is cut, so it may click; it frees their slots and memory, after the
     audio thread is done with them (up to ``RECLAIM_BUFFERS`` buffers, waited for here).
     """
-    import sys
     import time
 
     _cut_fading()  # in a function: no reference to the dropped effects survives it
-    engine = sys.modules.get("kiln.sound._engine")
-    if engine is not None and engine.is_running():
+    if _shared.engine_running():
         block = _shared.block
         wait = (_shared.RECLAIM_BUFFERS + 1) * block[_shared.H_BUFFER] / block[_shared.H_SR]
         time.sleep(wait)
@@ -545,12 +538,11 @@ def _clear_chain(row: int) -> None:
 class Limiter:
     """The master limiter: always on, it keeps the output at or under ``ceiling``.
 
-    A lookahead brickwall limiter on the master
-    bus, after ``kiln.master.fx``. It sees each peak ``lookahead`` seconds before
-    it plays and turns the gain down smoothly just enough, so no sample goes over
-    the ceiling and nothing clips; below the ceiling it changes nothing. The price
-    is ``lookahead`` seconds of latency (2 ms by default). Reach it as
-    ``kiln.master.limiter``.
+    A lookahead brickwall limiter on the master bus, after ``kiln.master.fx``. It
+    sees each peak ``lookahead`` seconds before it plays and turns the gain down
+    smoothly just enough, so no sample goes over the ceiling and nothing clips;
+    below the ceiling it changes nothing. The price is ``lookahead`` seconds of
+    latency (2 ms by default). Reach it as ``kiln.master.limiter``.
 
     Attributes:
         ceiling: The highest output level, dBFS, -40 to 0 (default -1).
@@ -600,10 +592,7 @@ class Limiter:
 
 
 def _set_setting(index: int, value: float, low: float, high: float, name: str) -> None:
-    value = float(value)
-    if math.isnan(value):
-        raise ValueError(f"{name} cannot be NaN")
-    _shared.block[LIM_OFF + index] = min(max(value, low), high)
+    _shared.block[LIM_OFF + index] = _shared.clamped(value, low, high, name)
     _shared.publish()
     _register_clear_master()
 
@@ -617,10 +606,16 @@ class _Listened:
     _source = "output"
 
     def level(self) -> float:
-        """Returns how loud the sound is right now, from 0 to 1 (the RMS of the newest 21 ms).
+        """Returns how loud the sound is right now, from 0 to 1.
 
-        Linear in amplitude; a rise shows at once and a fall decays by 1/e every 0.12 s.
-        Call it once per frame. ``kiln.sound.analysis`` has the details.
+        The level is the RMS (root mean square) of the newest 1024 samples (21 ms
+        at 48 kHz), so a sine of peak 0.5 (-6 dBFS) reads 0.354 and a full-scale
+        square wave reads 1.0. It is linear in amplitude, not decibels: quiet
+        sounds read small, which suits sizes and brightness. A rise shows at once
+        and a fall decays by 1/e every 0.12 s. Call it once per frame.
+
+        The 21 ms window is shorter than the beating of a ``Synth``'s detuned voices,
+        so its level moves by about 15% around its mean.
 
         Raises:
             ImportError: The "sound" extra is not installed.
@@ -632,14 +627,39 @@ class _Listened:
     def spectrum(self, bands: int = 128) -> "NDArray":
         """Returns the loudness of ``bands`` log-spaced pitch bands (40 Hz to 16 kHz), each 0 to 1.
 
-        Decibels from -80 dB (0) to 0 dB (1), lowest pitch first, smoothed as ``level``.
-        Call it once per frame. ``kiln.sound.analysis`` has the details.
+        Ready-to-draw log bands in decibels, not raw linear FFT bins. Call it in
+        ``draw()`` and size circles or bars by the values:
+
+            levels = kiln.master.spectrum(32)
+            for i, level in enumerate(levels):
+                kiln.rect(i * 20, 400, 16, -level * 300)
+
+        How it is measured:
+
+        - **Samples:** the newest 2048 (42.7 ms at 48 kHz), at most one audio
+          buffer old.
+        - **Window and FFT:** a Hann window, then a real FFT. Each bin is scaled so a
+          full-scale sine reads 0 dB, whatever the window.
+        - **Bands:** log-spaced, so each band is the same musical interval wide:
+          edge ``i`` is ``40 * (top / 40) ** (i / bands)`` Hz, where ``top`` is 16 kHz,
+          or 0.45 of the sample rate if that is lower (at 48 kHz, 128 bands are about
+          0.8 of a semitone each).
+          A band reads the larger of its loudest bin and the spectrum at its centre;
+          a band narrower than one bin (the lowest ones) reads only its centre, so
+          low bands move smoothly.
+        - **Scaling:** decibels from -80 dB (0.0) to 0 dB (1.0), linear in dB, so
+          quiet detail shows and a sine at -6 dBFS reads 0.93.
+        - **Smoothing:** as ``level``'s, a rise shows at once and a fall decays by
+          1/e every 0.12 s. Call it once per frame, as the smoothing runs by the
+          sound's clock, not by calls.
+
+        The detuned voices of a ``Synth`` beat, so single harmonics shimmer a little.
 
         Args:
             bands: How many bands to return, 1 to 1024.
 
         Returns:
-            A float64 NumPy array of ``bands`` values.
+            A float64 NumPy array of ``bands`` values from 0 to 1, lowest pitch first.
 
         Raises:
             ImportError: The "sound" extra is not installed.
@@ -652,8 +672,15 @@ class _Listened:
     def waveform(self, n: int = 512) -> "NDArray":
         """Returns ``n`` of the newest samples (-1 to 1), for an oscilloscope line.
 
-        The line starts at a rising zero crossing, so the picture holds still.
-        ``kiln.sound.analysis`` has the details.
+        The samples are not smoothed. To keep a steady picture, the line starts at
+        the first rising zero crossing (the wave going from below zero to above it,
+        after removing any DC offset) within the newest ``2 * n`` samples, as an
+        oscilloscope's trigger does; a sound with no crossing (silence) returns the
+        newest ``n`` samples as they are. At 48 kHz, 512 samples are 10.7 ms: two
+        cycles of a 190 Hz note.
+
+            wave = kiln.master.waveform(256)
+            points = np.column_stack([np.linspace(0, 1024, 256), 384 - 200 * wave])
 
         Args:
             n: How many samples to return, 2 to 2048.
@@ -738,13 +765,11 @@ class Master(_Listened):
 
     @volume.setter
     def volume(self, volume: float) -> None:
-        volume = float(volume)
-        if math.isnan(volume):
-            raise ValueError("master.volume cannot be NaN")
+        volume = _shared.clamped(volume, 0.0, 1.0, "master.volume")
         _shared.require_sound_extra()
         from kiln.sound._atomics import publish
 
-        publish(_shared.block, _shared.H_OUT_GAIN, min(max(volume, 0.0), 1.0))
+        publish(_shared.block, _shared.H_OUT_GAIN, volume)
         _register_clear_master()
 
     @property
@@ -754,7 +779,7 @@ class Master(_Listened):
 
     @fx.setter
     def fx(self, effects) -> None:
-        self._fx = _set_chain(MASTER, effects, self._fx)
+        self._fx = _set_chain(MASTER, effects)
         if self._fx:
             _register_clear_master()
 
@@ -784,7 +809,6 @@ def _clear_master() -> None:
     master row lets them go, so they don't outlive the sketch until the next
     assignment.
     """
-    import sys
     import time
 
     block = _shared.block
@@ -803,8 +827,7 @@ def _clear_master() -> None:
         master.fx = []
     if MASTER not in _rows:
         return
-    engine = sys.modules.get("kiln.sound._engine")
-    if engine is not None and engine.is_running():
+    if _shared.engine_running():
         block = _shared.block
         time.sleep(FX_FADE_S + 2 * block[_shared.H_BUFFER] / block[_shared.H_SR])
     _clear_chain(MASTER)

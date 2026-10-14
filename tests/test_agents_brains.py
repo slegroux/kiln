@@ -123,6 +123,20 @@ def test_drive_turns_and_sets_the_speed():
         agents.drive(pop, out, 0.1, max_speed=-1, max_turn=1)
 
 
+def test_a_bad_per_agent_value_is_named_by_its_agent_in_a_short_message():
+    pop = agents.Population(300)
+    out = np.zeros((300, 2))
+    top = np.ones(300)
+    top[217] = -1.0
+    with pytest.raises(ValueError) as caught:
+        agents.drive(pop, out, 0.1, max_speed=top, max_turn=1)
+    message = str(caught.value)
+    assert message == "max_speed must be finite and 0 or more, got -1.0 for agent 217"
+    assert len(message) < 120
+    with pytest.raises(ValueError, match=r"^max_speed must be finite and 0 or more, got nan$"):
+        agents.drive(pop, out, 0.1, max_speed=np.nan, max_turn=1)
+
+
 # --- Rays
 
 

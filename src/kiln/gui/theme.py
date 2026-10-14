@@ -1,9 +1,9 @@
 """The one look of kiln.Gui: colours, sizes, type and motion.
 
-One theme, dark and translucent, with one
-accent colour that each panel can change (``Gui.accent``). Sizes are in points,
-so a panel is the same size at 1x and 2x and its text is rasterized at the
-window's pixel ratio. Colours are 0-255 (r, g, b, a) tuples.
+One theme, dark and translucent, with one accent colour that each panel can
+change (``Gui.accent``). Sizes are in points, so a panel is the same size at 1x
+and 2x and its text is rasterized at the window's pixel ratio. Colours are
+0-255 (r, g, b, a) tuples.
 """
 
 # Accent: ember orange, #FF7A45.

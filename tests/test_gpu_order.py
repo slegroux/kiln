@@ -1,12 +1,14 @@
 """Draw order across targets: screen draws, Fbo draws, Fbo clears and Fbo samples in one frame."""
 
+from functools import partial
+
 import numpy as np
 import pytest
+from _sketch import render_app
 
 import kiln
 from kiln import _state
 from kiln.graphics.renderer import CLEAR, TEX
-from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu
 
@@ -16,22 +18,7 @@ BLUE = (0, 0, 255, 255)
 WHITE = (255, 255, 255, 255)
 
 
-class Sketch(kiln.App):
-    def __init__(self, fn, setup_fn):
-        self.fn = fn
-        self.setup_fn = setup_fn
-
-    def setup(self):
-        self.setup_fn(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.fn(self)
-
-
-def render(fn, setup, size=(96, 32), frames=1):
-    app = Sketch(fn, setup)
-    return render_frames(app, frames=frames, size=size), app
+render = partial(render_app, size=(96, 32))
 
 
 def two_fbos(app):

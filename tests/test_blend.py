@@ -1,7 +1,10 @@
 """Blend modes, background control and the trails idiom."""
 
+from functools import partial
+
 import numpy as np
 import pytest
+from _sketch import DrawSketch, render
 
 import kiln
 from kiln import _state
@@ -14,20 +17,7 @@ pytestmark = pytest.mark.gpu
 C = (64, 64)  # circle centre in a 128x128 window
 
 
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw, on a ``bg`` background."""
-
-    def __init__(self, fn, bg=0):
-        self.fn = fn
-        self.bg = bg
-
-    def draw(self):
-        kiln.background(self.bg)
-        self.fn()
-
-
-def render(fn, bg=0, size=(128, 128)):
-    return render_frames(Sketch(fn, bg), frames=1, size=size)
+render = partial(render, sketch=DrawSketch, size=(128, 128))
 
 
 def px(pixels, x=C[0], y=C[1]):

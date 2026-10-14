@@ -42,7 +42,6 @@ returns; then the watchdog closes it (``_reap_stuck``).
 
 import atexit
 import ctypes
-import ctypes.util
 import sys
 import threading
 import time
@@ -59,12 +58,10 @@ from kiln.sound._portaudio import StreamParameters as _StreamParameters
 from kiln.sound._portaudio import check as _check
 from kiln.sound._shared import (
     BLOCK_LEN,
-    H_BUFFER,
     H_CALLS,
     H_IN_CH,
     H_LAYOUT,
     H_OUT_CH,
-    H_SR,
     H_UNDERFLOWS,
     LAYOUT_ID,
 )
@@ -249,10 +246,7 @@ def _open(pa, sample_rate, buffer_size, output_channels, input_channels, device)
     if input_channels > 0:
         in_params = _params(pa, _find_device(pa, device, False), input_channels, False)
     block = _shared.block
-    block[H_SR] = sample_rate
-    block[H_BUFFER] = buffer_size
-    block[H_OUT_CH] = output_channels
-    block[H_IN_CH] = input_channels
+    _shared.apply_settings(sample_rate, buffer_size, output_channels, input_channels)
     block[H_UNDERFLOWS] = 0.0
     stream = ctypes.c_void_p()
     err = pa.Pa_OpenStream(

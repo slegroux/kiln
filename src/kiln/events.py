@@ -191,9 +191,9 @@ def glfw_to_modifiers(mods: int) -> int:
         The same modifiers as ``Key`` bits, without the lock keys.
     """
     out = 0
-    for glfw_bit, of_bit in _GLFW_MODS:
+    for glfw_bit, kiln_bit in _GLFW_MODS:
         if mods & glfw_bit:
-            out |= of_bit
+            out |= kiln_bit
     return out
 
 
@@ -226,9 +226,8 @@ def glfw_to_key(key: int, scancode: int, mods: int) -> int | None:
     if key == glfw.KEY_SPACE:
         return int(Key.SPACE)
     name = glfw.get_key_name(key, scancode)
-    char = name.lower() if name and len(name) == 1 else chr(key).lower()
-    if len(char) != 1:
-        char = chr(key).lower()
+    # One character, else the key code's ("İ" lower-cases to two characters).
+    char = name.lower() if name and len(name.lower()) == 1 else chr(key).lower()
     shift = bool(mods & glfw.MOD_SHIFT)
     if char.isalpha():
         caps = bool(mods & glfw.MOD_CAPS_LOCK)

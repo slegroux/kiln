@@ -18,6 +18,7 @@ from kiln.graphics.texture import (
     Texture,
     TextureFormat,
     TextureFormatValue,
+    _release_on_collect,
     _rgba,
 )
 
@@ -493,12 +494,4 @@ class Fbo:
         self._slot = self._renderer = None
         self.width = self.height = 0
 
-    def __del__(self) -> None:
-        try:
-            slot = self._slot
-            if slot is not None and self._renderer is _state.renderer:
-                # No GL calls in a finaliser: the pool takes the image back at the
-                # next frame start (a collected Fbo has no pending draws).
-                self._renderer.textures.release_later(slot)
-        except Exception:  # never raise from a finaliser (at exit, say)
-            pass
+    __del__ = _release_on_collect

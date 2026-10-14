@@ -373,13 +373,13 @@ def winding(mode: Winding | WindingValue) -> None:
 
 
 __all__ = [
-    "shape",
-    "bezier_vertex",
-    "curve_vertex",
     "bezier",
+    "bezier_vertex",
     "curve",
+    "curve_vertex",
     "next_contour",
-    "winding",
+    "shape",
     "vertex",
     "vertices",
+    "winding",
 ]
