@@ -1,6 +1,7 @@
 """kiln.testing.pinned_clock: Kiln's clock run off the frame number."""
 
 import time
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -81,6 +82,18 @@ def test_fixed_steps_gives_exactly_rate_steps_per_pinned_second(fps):
     assert sum(app.steps[: fps + 1]) == rate
     assert sum(app.steps) == 2 * rate
     assert all(abs(n - rate / fps) < 1 for n in app.steps[1:])
+
+
+@pytest.mark.gpu
+@pytest.mark.parametrize("fps", [Fraction(60), np.float32(30)])
+def test_every_clock_reads_a_plain_float_whatever_the_fps_type(fps):
+    app = Clocked()
+    with pinned_clock(fps):
+        render_frames(app, frames=3, size=(80, 60))
+    for frame, elapsed, _millis, last, rate, frame_start in app.seen:
+        assert type(elapsed) is float and type(frame_start) is float
+        assert type(last) is float and type(rate) is float
+        assert elapsed == frame / float(fps)
 
 
 @pytest.mark.gpu

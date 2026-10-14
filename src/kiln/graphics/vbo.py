@@ -66,20 +66,8 @@ def _integer(value, name: str) -> int:
         raise TypeError(f"{name} must be an integer, got {value!r}") from None
 
 
-def _vertices(xy: ArrayLike) -> np.ndarray:
-    return Mesh._vertices_from(xy)
-
-
 def _colors(colors: ArrayLike) -> np.ndarray:
     return np.rint(np.clip(Mesh._colors_from(colors), 0.0, 255.0)).astype(np.uint8)
-
-
-def _tex_coords(uv: ArrayLike) -> np.ndarray:
-    return Mesh._tex_from(uv)
-
-
-def _normals(normals: ArrayLike) -> np.ndarray:
-    return Mesh._normals_from(normals)
 
 
 def _named(name: str, data: ArrayLike, divisor=0) -> tuple[str, np.ndarray, str]:
@@ -109,10 +97,10 @@ def _indices(indices: ArrayLike) -> np.ndarray:
 
 
 _CONVERT = {
-    "vertices": _vertices,
+    "vertices": Mesh._vertices_from,
     "colors": _colors,
-    "tex_coords": _tex_coords,
-    "normals": _normals,
+    "tex_coords": Mesh._tex_from,
+    "normals": Mesh._normals_from,
     "indices": _indices,
 }
 _EMPTY = {
@@ -280,10 +268,10 @@ class Vbo:
 
     def _mesh_arrays(self, mesh: Mesh) -> dict:
         """A Mesh's arrays by buffer name, its named attributes' formats into ``_formats``."""
-        arrays = {"vertices": _vertices(mesh.vertices)}
+        arrays = {"vertices": Mesh._vertices_from(mesh.vertices)}
         arrays["colors"] = _colors(mesh.colors) if mesh.has_colors() else _EMPTY["colors"]
         arrays["tex_coords"] = (
-            _tex_coords(mesh.tex_coords) if mesh.has_tex_coords() else _EMPTY["tex_coords"]
+            Mesh._tex_from(mesh.tex_coords) if mesh.has_tex_coords() else _EMPTY["tex_coords"]
         )
         arrays["normals"] = mesh.normals if mesh.has_normals() else _EMPTY["normals"]
         arrays["indices"] = _indices(mesh.indices) if mesh.has_indices() else _EMPTY["indices"]

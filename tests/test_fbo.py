@@ -580,6 +580,40 @@ def test_100_fbo_create_release_cycles_reuse_one_image_and_its_pipelines(mode):
     assert tuple(pixels[10, 10]) == GREEN
 
 
+def test_a_collected_fbo_gives_its_image_back_to_the_pool():
+    seen = {}
+
+    def setup(app):
+        app.fbo = kiln.Fbo(24, 24)
+
+    def draw(app):
+        frame = kiln.clock.frame
+        if frame == 0:
+            quadrants_24(app.fbo)
+            app.fbo.draw(0, 0)
+        elif frame == 1:
+            seen["slot"] = app.fbo._slot
+            del app.fbo
+            gc.collect()
+            seen["collected"] = seen["slot"] in _state.renderer.textures._collected
+        elif frame == 2:
+            fbo = kiln.Fbo(24, 24)
+            quadrants_24(fbo)
+            seen["reused"] = fbo._slot is seen["slot"]
+            seen["created"] = _state.renderer.textures.created
+
+    def quadrants_24(fbo):
+        with fbo:
+            kiln.fill(0, 255, 0)
+            kiln.rect(0, 0, 24, 24)
+
+    render(draw, setup, frames=3)
+    assert seen["slot"] is not None
+    assert seen["collected"]  # the finaliser queues the image, with no GL call
+    assert seen["reused"]  # the next frame's Fbo of that size takes it back
+    assert seen["created"] == 1
+
+
 def test_an_fbo_whose_window_closed_is_unallocated_and_releases_quietly():
     def setup(app):
         app.fbo = kiln.Fbo(4, 4)

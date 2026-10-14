@@ -2,7 +2,6 @@
 
 import itertools
 import math
-import sys
 import time
 import weakref
 from typing import Any
@@ -360,8 +359,7 @@ class Instrument(Bindable):
         instrument = float(self._slot + MAX_INSTR * self._gen)
         deadline = None
         while not self._push_event(block, instrument, float(kind), a, b, at):
-            engine = sys.modules.get("kiln.sound._engine")
-            if engine is None or not engine.is_running():
+            if not _shared.engine_running():
                 raise RuntimeError(
                     f"{_shared.EVENT_CAP} notes are waiting and no audio stream is playing"
                     " them: start the stream, or render offline (kiln.sound.offline.render)"
@@ -673,13 +671,12 @@ class _Queued(_Control):
         return instrument._values[self.index]
 
 
-class _QueuedChoice(_Choice):
-    """A ``_Queued`` control that picks one of a few named options."""
+class _QueuedChoice(_Choice, _Queued):
+    """A ``_Queued`` control that picks one of a few named options.
 
-    def __get__(self, instrument, owner=None) -> Any:  # the control, or its value
-        if instrument is None:
-            return self
-        return self.choices[int(instrument._values[self.index])]
+    ``_Choice.__get__``'s ``super()`` reaches ``_Queued.__get__``, so it reads the
+    queued value back as the option's name.
+    """
 
 
 def _sfx(index: int, default: float, low: float, high: float, doc: str) -> _Queued:
@@ -793,7 +790,7 @@ class Sfx(Instrument):
             ValueError: ``name`` is not a control of this instrument, or ``value`` is NaN.
         """
         control, number = self._checked_control(name, value)
-        if not isinstance(control, _Queued | _QueuedChoice):
+        if not isinstance(control, _Queued):
             super().control_change(name, value)
             return
         self._values[control.index] = number

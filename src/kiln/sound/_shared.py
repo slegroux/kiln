@@ -206,6 +206,8 @@ old offsets. ``offline.render`` and opening the stream raise instead, and
 """
 
 import hashlib
+import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -567,6 +569,30 @@ def require_sound_extra() -> None:
         raise ImportError(EXTRA_MESSAGE) from error
 
 
+def apply_settings(
+    sample_rate: int, buffer_size: int, output_channels: int, input_channels: int
+) -> None:
+    """Writes a stream's settings into the block header, for the kernel and the Sequencer."""
+    block[H_SR] = sample_rate
+    block[H_BUFFER] = buffer_size
+    block[H_OUT_CH] = output_channels
+    block[H_IN_CH] = input_channels
+
+
+def engine_running() -> bool:
+    """Whether a device stream is running; False when none was ever opened (nothing loaded)."""
+    engine = sys.modules.get("kiln.sound._engine")
+    return engine is not None and engine.is_running()
+
+
+def clamped(value, low: float, high: float, name: str) -> float:
+    """``value`` as a float clamped to ``[low, high]``; a ValueError naming ``name`` for NaN."""
+    value = float(value)
+    if math.isnan(value):
+        raise ValueError(f"{name} cannot be NaN")
+    return min(max(value, low), high)
+
+
 def check_settings(
     sample_rate: int, buffer_size: int, output_channels: int, input_channels: int
 ) -> None:
@@ -660,10 +686,7 @@ def release_effect(slot: int, offset: int, memory: int) -> None:
 
 def reclaim_effects() -> None:
     """Frees the dropped effects the audio thread is done with (all, when no stream runs)."""
-    import sys
-
-    engine = sys.modules.get("kiln.sound._engine")
-    running = engine is not None and engine.is_running()
+    running = engine_running()
     wait = RECLAIM_BUFFERS * block[H_BUFFER]
     for _ in range(len(_pending_effects)):  # appends during the loop wait for the next call
         slot, offset, memory, dropped = _pending_effects[0]

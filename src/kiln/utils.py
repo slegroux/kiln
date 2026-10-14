@@ -343,8 +343,6 @@ class Window:
     @exit_on_escape.setter
     def exit_on_escape(self, quits: bool) -> None:
         _state.escape_quits = bool(quits)
-        if _state.window is not None:
-            _state.window.escape_quits = bool(quits)
 
     def __repr__(self) -> str:
         if _state.window is None:

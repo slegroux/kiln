@@ -462,10 +462,11 @@ SHADER_MACROS = {**{k: int(v) for k, v in _KINDS.items()}, "RECORDS_PER_ROW": RE
 # after this many frames at under half its area (see Renderer2D.resize).
 _TARGET_STEP = 256
 _SHRINK_AFTER_FRAMES = 120
+_MAX_TEXTURE_SIDE = 16384
 
 
 def _round_up(n: int) -> int:
-    return min(-(-n // _TARGET_STEP) * _TARGET_STEP, 16384)
+    return min(-(-n // _TARGET_STEP) * _TARGET_STEP, _MAX_TEXTURE_SIDE)
 
 
 # Texture pool: free images kept for reuse, up to this many bytes (the most
@@ -481,7 +482,6 @@ _POOL_EXACT_FREE = 32
 _EXACT_CHURN_SIZES = 32
 _EXACT_CHURN_FRAMES = 300
 _BYTES_PER_PIXEL = {"rgba8unorm": 4, "rgba32float": 16}
-_MAX_TEXTURE_SIDE = 16384
 
 
 def _one() -> int:
@@ -493,10 +493,7 @@ def _size_class(n: int) -> int:
 
     17-20 -> 20, 390 -> 448, 560 -> 640, 1920 -> 2048: at most 25% more per side.
     """
-    if n <= 16:
-        return 16
-    step = (1 << ((n - 1).bit_length() - 1)) // 4
-    size = -(-n // step) * step
+    size = _count_class(n)
     return size if size <= _MAX_TEXTURE_SIDE else n
 
 

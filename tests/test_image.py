@@ -1040,6 +1040,11 @@ def test_size_classes_round_up_by_at_most_a_quarter():
         assert n <= _size_class(n) < 1.25 * n + 4
 
 
+def test_size_classes_stop_at_the_largest_texture_side():
+    # A class above 16384 texels (the GL 4.1 minimum) would not fit: the side stays as given.
+    assert [_size_class(n) for n in (15000, 16384, 16385, 20000)] == [16384, 16384, 16385, 20000]
+
+
 @pytest.mark.parametrize("mode", ["release", "drop"])
 @pytest.mark.slow
 def test_texture_churn_memory_stays_bounded_over_1000_frames(mode):

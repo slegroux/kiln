@@ -375,11 +375,7 @@ class Sequencer:
             raise ValueError(f"bars must be above 0, got {bars}")
         if not (math.isfinite(float(start)) and math.isfinite(float(end))):
             raise ValueError(f"start and end must be finite numbers, got {start} and {end}")
-        if control not in instrument._controls():
-            known = ", ".join(sorted(instrument._controls()))
-            raise ValueError(
-                f"{type(instrument).__name__} has no control {control!r}; it has {known}"
-            )
+        instrument._control(control)  # raises ValueError for an unknown control
         if at_bar is not None:
             if not float(at_bar) >= 0.0:
                 raise ValueError(f"at_bar is a bar number from 0, got {at_bar}")
@@ -670,9 +666,7 @@ def _load_event_path() -> None:
     sample_time(scratch)
 
 
-def _live() -> bool:
-    engine = sys.modules.get("kiln.sound._engine")
-    return engine is not None and engine.is_running()
+_live = _shared.engine_running  # a module name, so tests can pin it
 
 
 def _heard(now: float) -> float | None:
