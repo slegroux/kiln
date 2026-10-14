@@ -325,6 +325,9 @@ class Rhythm:
         self._sent = None  # the latest render horizon the audio was given anchors up to
         self._unsent = np.zeros(0, np.int64)  # ids anchored since then
         self._resend = False  # every agent's anchor is new to the audio (the clock changed)
+        # each agent's anchor as the audio was last given it: (ids, (time, phase, rate))
+        self._played_ids = np.zeros(0, np.int64)
+        self._played = np.zeros((0, 3))
         n = len(pop)
         start = self._start(pop.id)
         pop.add_field(fields[0], np.zeros(n))
@@ -424,6 +427,7 @@ class Rhythm:
         anchor_time += delta
         ring = getattr(self.pop, self._field("ring"))
         ring[:, :, 0] += delta
+        self._played[:, 0] += delta
 
     def _went_back(self) -> bool:
         if self._seen is None:
@@ -564,17 +568,43 @@ class Rhythm:
         else:
             rows = np.flatnonzero(np.isin(self.pop.id, self._unsent))
             anchor_time = getattr(self.pop, self._field("time"))
-            late = rows[anchor_time[rows] < horizon]
-            if len(late):
-                _, anchor_phase, anchor_rate, ring, _ = self._anchors()
-                anchor_phase[late] = (
-                    ring[late, 0, 1] + ring[late, 0, 2] * (horizon - ring[late, 0, 0])
-                ) % 1.0
-                anchor_time[late] = horizon
+            for row in rows[anchor_time[rows] < horizon]:
+                self._move_up(int(row), horizon)
+        # Every agent's anchor counts as given to the audio from here on, though a Voices
+        # sends only its slots' agents: an agent that takes a slot later is sent whole
+        # then, so for it this is only a little stricter (its anchors are kept, not
+        # replaced, and its ring may grow a segment).
         self._unsent = np.zeros(0, np.int64)
         self._resend = False
         self._sent = horizon if self._sent is None else max(self._sent, horizon)
+        anchor_time, anchor_phase, anchor_rate, _, _ = self._anchors()
+        self._played_ids = self.pop.id.copy()
+        self._played = np.stack([anchor_time, anchor_phase, anchor_rate], axis=1)
         return rows
+
+    def _move_up(self, row: int, horizon: float) -> None:
+        """Moves agent ``row``'s anchor, made since the last ``_take``, up to ``horizon``.
+
+        The audio has played, up to the horizon, the segment it was last given (or, for
+        an agent it never had, the one before the anchor), so the moved anchor continues
+        from that one; any segment made since then, before the horizon, is dropped (the
+        drawing has not reached it).
+        """
+        anchor_time, anchor_phase, _, ring, _ = self._anchors()
+        i = int(np.searchsorted(self._played_ids, self.pop.id[row]))
+        if i < len(self._played_ids) and self._played_ids[i] == self.pop.id[row]:
+            base = self._played[i].copy()
+            newer = int(np.count_nonzero(ring[row, :, 0] > base[0]))  # newest first
+            if newer:  # out of the ring, the oldest entry copied into the space
+                ring[row, : len(ring[row]) - newer] = ring[row, newer:].copy()
+                ring[row, len(ring[row]) - newer :] = ring[row, -1]
+            if ring[row, 0, 0] != base[0] or ring[row, 0, 2] != base[2]:
+                ring[row, 1:] = ring[row, :-1].copy()
+                ring[row, 0] = base
+        else:
+            base = ring[row, 0].copy()
+        anchor_phase[row] = (base[1] + base[2] * (horizon - base[0])) % 1.0
+        anchor_time[row] = horizon
 
     def _segment_at(self, row: int, time: float) -> tuple[float, float, float]:
         """The ``(time, phase, rate)`` anchor of the segment agent ``row`` is in at ``time``."""

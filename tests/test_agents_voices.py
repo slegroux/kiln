@@ -475,3 +475,19 @@ def test_a_slot_that_changes_hands_plays_nothing_scheduled_for_its_last_agent(ho
 
     error_ms, jump = fine_run(60, 120, rate=[1.0, 1.7], before=ahead, salience=salience)
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def test_two_unsent_anchors_before_the_horizon_continue_from_what_was_sent(hooks):
+    """Review 2's C1: both land between the last horizon and the next; the audio played
+    neither, so the next update continues from the segment it did play."""
+
+    def two(frame, pop, breath):
+        if frame == 30:
+            sent = breath._sent
+            pop.rate[:] = 2.5
+            breath.anchor(time=sent + 0.001)
+            pop.rate[:] = 0.4
+            breath.anchor(time=sent + 0.002)
+
+    error_ms, jump = fine_run(60, 80, before=two)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
