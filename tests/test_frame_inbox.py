@@ -376,3 +376,74 @@ def test_fixed_steps_called_in_setup_does_not_stand_in_for_frame_zero(monkeypatc
     render_frames(app, frames=3)
     # Setup's time does not count, and frame 1 is not handed the half second.
     assert [(count, dropped) for count, dropped, _ in app.frames] == [(0, 0), (1, 0), (1, 0)]
+
+
+@pytest.fixture
+def stepping(monkeypatch):
+    """A pinned 30 fps clock started at 0, fresh accumulators, and no step hooks."""
+    from kiln.testing import pinned_clock
+
+    monkeypatch.setattr(_state, "fixed_clocks", {})
+    monkeypatch.setattr(_state, "step_hooks", [])
+    with pinned_clock(30):
+        _state.start_time = 0.0
+
+        def frame(n):
+            _state.frame_num = n
+            return kiln.clock.fixed_steps(60)
+
+        yield frame
+
+
+def test_step_time_is_each_steps_time_while_its_body_runs_and_none_outside(stepping):
+    seen, hooked = [], []
+    _state.step_hooks.append(lambda: hooked.append(kiln.clock.step_time))
+    assert kiln.clock.step_time is None
+    for n in range(4):
+        for _ in stepping(n):
+            seen.append(kiln.clock.step_time)
+        assert kiln.clock.step_time is None
+    assert seen == [0 / 60, 1 / 60, 2 / 60, 3 / 60, 4 / 60, 5 / 60]  # 2 steps a frame from frame 1
+    assert [kiln.clock.step_time for _ in stepping(3)] == seen[-2:]  # the same steps again
+    assert hooked == seen + seen[-2:]  # after every body, the second pass's too
+
+
+def test_a_step_hook_never_runs_outside_a_step(stepping):
+    calls = []
+    _state.step_hooks.append(lambda: calls.append(kiln.clock.step_time))
+    stepping(0)  # no step due
+    _state.run_frame_hooks()
+    stepping(1)  # two steps due, never iterated
+    assert calls == []
+    for _ in stepping(2):
+        assert calls == [] or calls == [2 / 60]  # a hook runs after its step's body
+    assert calls == [2 / 60, 3 / 60] and None not in calls
+
+
+def test_a_step_loop_left_early_or_nested_puts_the_step_time_back(stepping):
+    stepping(0)
+    kiln.clock.fixed_steps(120)
+    steps = stepping(1)
+    for _ in steps:
+        break
+    assert kiln.clock.step_time is None
+    inner = []
+    for _ in steps:
+        outer = kiln.clock.step_time
+        for _ in kiln.clock.fixed_steps(120):  # another rate, inside a step of the first
+            inner.append(kiln.clock.step_time)
+        assert kiln.clock.step_time == outer
+    assert inner == [0 / 120, 1 / 120, 2 / 120, 3 / 120] * 2  # the same frame's steps twice
+    assert kiln.clock.step_time is None
+
+
+def test_a_step_hook_that_raises_is_warned_about_and_removed(stepping):
+    def boom():
+        raise ValueError("boom")
+
+    _state.step_hooks.append(boom)
+    stepping(0)
+    with pytest.warns(RuntimeWarning, match="step hook .*boom.* was removed"):
+        for _ in stepping(1):
+            pass
+    assert boom not in _state.step_hooks

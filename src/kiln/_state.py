@@ -66,6 +66,13 @@ escape_quits = True
 # warned about once and removed from this list, so it cannot fail every frame; the
 # frame loop carries on (KeyboardInterrupt and SystemExit still propagate).
 frame_hooks: list = []
+# Called with no arguments after the body of every fixed step (``kiln.clock.fixed_steps``),
+# while ``step_time`` still reads that step's time, and never outside a step: a rhythm
+# starts the segments that step's rate changes call for there. A hook that raises is
+# warned about once and removed, as a frame hook is.
+step_hooks: list = []
+# The time of the fixed step whose body is running, on Kiln's clock; None outside a step.
+step_time: float | None = None
 # Called with no arguments when a run ends (``reset``, as the window closes): the sound
 # Sequencer stops there, so nothing a sketch started outlives it. A hook that raises is
 # warned about and the rest still run, so one failure never leaves the next run stale.
@@ -79,19 +86,28 @@ def _hook_name(hook) -> str:
     return getattr(hook, "__qualname__", None) or repr(hook)
 
 
-def run_frame_hooks() -> None:
-    """Runs ``frame_hooks``; one that raises is warned about once and dropped."""
-    for hook in tuple(frame_hooks):
+def _run_hooks(hooks: list, what: str) -> None:
+    for hook in tuple(hooks):
         try:
             hook()
         except Exception as error:
-            if hook in frame_hooks:
-                frame_hooks.remove(hook)
+            if hook in hooks:
+                hooks.remove(hook)
             warnings.warn(
-                f"frame hook {_hook_name(hook)} raised {error!r} and was removed",
+                f"{what} hook {_hook_name(hook)} raised {error!r} and was removed",
                 RuntimeWarning,
-                stacklevel=2,
+                stacklevel=3,
             )
+
+
+def run_frame_hooks() -> None:
+    """Runs ``frame_hooks``; one that raises is warned about once and dropped."""
+    _run_hooks(frame_hooks, "frame")
+
+
+def run_step_hooks() -> None:
+    """Runs ``step_hooks``; one that raises is warned about once and dropped."""
+    _run_hooks(step_hooks, "step")
 
 
 def run_reset_hooks() -> None:

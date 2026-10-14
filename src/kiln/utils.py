@@ -58,7 +58,10 @@ def call_soon(fn: Callable[..., object], *args: object) -> None:
 class FixedSteps:
     """The fixed steps due in one frame, from ``kiln.clock.fixed_steps``.
 
-    Iterating gives ``dt`` once per step due, and it can be iterated again.
+    Iterating gives ``dt`` once per step due, and it can be iterated again. While a
+    step's body runs, ``kiln.clock.step_time`` is that step's time; after the body,
+    Kiln's step hooks run (a ``Rhythm`` starts the segments the step's rate changes
+    call for there).
 
     Attributes:
         rate: Steps per second.
@@ -68,14 +71,25 @@ class FixedSteps:
             were skipped.
     """
 
-    def __init__(self, rate: float, count: int, dropped: int) -> None:
+    def __init__(
+        self, rate: float, count: int, dropped: int, start: float = 0.0, taken: int = 0
+    ) -> None:
         self.rate = rate
         self.dt = 1.0 / rate
         self.count = count
         self.dropped = dropped
+        self._start = start  # the accumulator's start, and the steps it had before these
+        self._taken = taken
 
     def __iter__(self) -> Iterator[float]:
-        return iter([self.dt] * self.count)
+        outer = _state.step_time  # a step of another rate, if this loop runs inside one
+        try:
+            for i in range(self.count):
+                _state.step_time = self._start + (self._taken + i) * self.dt
+                yield self.dt
+                _state.run_step_hooks()
+        finally:
+            _state.step_time = outer
 
     def __len__(self) -> int:
         return self.count
@@ -145,6 +159,17 @@ class Clock:
         _state.target_fps = max(fps, 0.0)
         _state.next_deadline = 0.0
 
+    @property
+    def step_time(self) -> float | None:
+        """The time of the fixed step running now, in seconds on ``time``'s clock.
+
+        Inside ``for dt in kiln.clock.fixed_steps(rate):`` it is the step's start,
+        ``first call + steps taken * dt``, the same at any frame rate; outside a step it
+        is None. A ``Rhythm`` reads it, so a rate written in a step takes effect at that
+        step's time.
+        """
+        return _state.step_time
+
     def reset(self) -> None:
         """Restarts ``time`` at zero."""
         _state.start_time = time.perf_counter()
@@ -180,6 +205,10 @@ class Clock:
         frames. The number dropped is ``dropped`` on the result, for an overlay or a
         warning.
 
+        While a step's body runs, ``kiln.clock.step_time`` is that step's time: the
+        first call's time plus ``dt`` for every step taken before it, so step k has
+        the same time at any frame rate. Outside a step it is None.
+
         Args:
             rate: Steps per second, above 0.
             max_steps: Most steps to give in one frame, at least 1.
@@ -206,9 +235,9 @@ class Clock:
         # The epsilon keeps a step that falls exactly on a frame from being lost to rounding.
         due = max(math.floor((now - clock.start) * rate + 1e-9) - clock.taken, 0)
         count = min(due, max_steps)
+        clock.result = FixedSteps(rate, count, due - count, clock.start, clock.taken)
         clock.taken += due
         clock.frame = _state.frame_num
-        clock.result = FixedSteps(rate, count, due - count)
         return clock.result
 
     def __repr__(self) -> str:
