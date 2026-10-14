@@ -232,24 +232,8 @@ class Gui:
             TypeError: A bound or the value is not a number, or ``format`` is not a str.
         """
         param = Parameter(name, value, min, max)
-        lo, hi = _bounds(param)
-        if not lo < hi:
-            raise ValueError(f"slider {name!r}: min {min} must be less than max {max}")
-        if format is not None:
-            if not isinstance(format, str):
-                raise TypeError(f"slider {name!r}: format must be a str, got {format!r}")
-            for sample in (param.value, param.min, param.max):
-                try:
-                    format.format(sample)
-                except (
-                    ValueError,
-                    IndexError,
-                    KeyError,
-                    AttributeError,
-                    TypeError,
-                    OverflowError,
-                ) as error:
-                    raise ValueError(f"slider {name!r}: bad format {format!r}: {error}") from error
+        self._check_span("slider", name, param, min, max)
+        self._check_format("slider", name, format, (param.value, param.min, param.max))
         self._add(Slider(param, format, tip))
         return param
 
@@ -370,9 +354,7 @@ class Gui:
             TypeError: ``value`` is not a pair of numbers.
         """
         param = Parameter(name, value, min, max, kind="xy")
-        lo, hi = _bounds(param)
-        if not lo < hi:
-            raise ValueError(f"xy {name!r}: min {min} must be less than max {max}")
+        self._check_span("xy", name, param, min, max)
         self._add(XYPad(param, tip))
         return param
 
@@ -413,24 +395,8 @@ class Gui:
             TypeError: ``value`` is not a pair of numbers.
         """
         param = Parameter(name, value, min, max, kind="range")
-        lo, hi = _bounds(param)
-        if not lo < hi:
-            raise ValueError(f"range {name!r}: min {min} must be less than max {max}")
-        if format is not None:
-            if not isinstance(format, str):
-                raise TypeError(f"range {name!r}: format must be a str, got {format!r}")
-            for sample in (*param.value, param.min, param.max):
-                try:
-                    format.format(sample)
-                except (
-                    ValueError,
-                    IndexError,
-                    KeyError,
-                    AttributeError,
-                    TypeError,
-                    OverflowError,
-                ) as error:
-                    raise ValueError(f"range {name!r}: bad format {format!r}: {error}") from error
+        self._check_span("range", name, param, min, max)
+        self._check_format("range", name, format, (*param.value, param.min, param.max))
         self._add(RangeSlider(param, format, tip))
         return param
 
@@ -467,9 +433,7 @@ class Gui:
                 raise TypeError(f"each knob is a (name, value, min, max) tuple, got {knob!r}")
             name, value, low, high = knob
             param = Parameter(name, value, low, high)
-            lo, hi = _bounds(param)
-            if not lo < hi:
-                raise ValueError(f"knob {name!r}: min {low} must be less than max {high}")
+            self._check_span("knob", name, param, low, high)
             params.append(param)
         self._add(Knobs(params, tip))
         return params
@@ -868,6 +832,33 @@ class Gui:
         self._check_callbacks("pads", name, on_note, on_release)
         width = self.width - 2 * theme.PAD
         self._add(Pads(name, rows, cols, first, on_note, on_release, width, tip))
+
+    @staticmethod
+    def _check_span(kind: str, name: str, param: Parameter, low, high) -> None:
+        """Raises unless the Parameter's min is less than its max (``Parameter`` allows equal)."""
+        lo, hi = _bounds(param)
+        if not lo < hi:
+            raise ValueError(f"{kind} {name!r}: min {low} must be less than max {high}")
+
+    @staticmethod
+    def _check_format(kind: str, name: str, format, samples: tuple) -> None:
+        """Raises unless ``format`` is None or a ``str.format`` pattern for each sample."""
+        if format is None:
+            return
+        if not isinstance(format, str):
+            raise TypeError(f"{kind} {name!r}: format must be a str, got {format!r}")
+        for sample in samples:
+            try:
+                format.format(sample)
+            except (
+                ValueError,
+                IndexError,
+                KeyError,
+                AttributeError,
+                TypeError,
+                OverflowError,
+            ) as error:
+                raise ValueError(f"{kind} {name!r}: bad format {format!r}: {error}") from error
 
     @staticmethod
     def _check_callbacks(kind: str, name: str, *callbacks) -> None:
