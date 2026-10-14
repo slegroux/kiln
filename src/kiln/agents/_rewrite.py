@@ -1,9 +1,12 @@
 """An agent class's ``step``, rewritten as the function of one agent of a population.
 
 ``self`` is not an object: ``self.energy`` reads row ``i`` of the population's ``energy``
-and ``self.pos[0]`` reads ``pos[i, 0]``. The rewritten step takes the row and the columns
-it reads as parameters, so ``return`` ends that one agent's step wherever it is, and a
-loop (``_compile``) calls it for every agent. Every name the rewrite adds starts with
+and ``self.pos[0]`` reads ``pos[i, 0]``. In ``for other in self.neighbours:``, ``other`` is a
+neighbour's row: ``other.vel`` reads a read-only copy of ``vel`` taken when the run began,
+so every agent sees the others as they were, and ``other.distance`` how far away it was
+sensed. The rewritten step takes the row and the columns it reads as parameters, so
+``return`` ends that one agent's step wherever it is, and a loop (``_compile``) calls it
+for every agent. Every name the rewrite adds starts with
 ``_kiln_``, so it can't clash with the user's names. The step keeps the source's file and
 line numbers, so errors point at the line the user wrote, and it reads the module's
 globals as they are when it runs, not as they were when the class was made.
@@ -26,11 +29,21 @@ from kiln.agents import _checks
 ROW = "_kiln_i"  # the agent's row
 COUNT = "_kiln_n"  # the number of agents, in the loop
 ONE = "_kiln_one"  # the rewritten step, in the loop
+SLOT = "_kiln_k"  # the place in the agent's neighbour list
+START = "_kiln_start"  # agent i's neighbours are NEIGHBOUR[START[i]:START[i + 1]]
+NEIGHBOUR = "_kiln_nbr"
+DISTANCE = "_kiln_dist"
+LISTS = (START, NEIGHBOUR, DISTANCE)
 
 
 def column(name: str) -> str:
     """The parameter that holds field ``name``'s column."""
     return f"_kiln_col_{name}"
+
+
+def old(name: str) -> str:
+    """The parameter that holds the read-only copy of field ``name``, for ``other.<name>``."""
+    return f"_kiln_old_{name}"
 
 
 @dataclass
@@ -41,8 +54,11 @@ class Step:
         one: The rewritten step, one agent's function, with the step's module globals.
         rewritten: Its source, part of the cache key.
         fields: The fields it reads or writes through ``self``, in the order it passes them.
-        lines: Each of those fields' first line, for messages.
-        passed: The parameters after the row: the columns, then the step's own.
+        olds: The fields it reads through a neighbour, ``other.<field>``, likewise.
+        neighbours: Whether it loops over ``self.neighbours``.
+        lines: Each field's first line, through ``self`` or a neighbour, for messages.
+        passed: The parameters after the row: the columns, the neighbours' copies, the
+            neighbour lists if it loops over them, then the step's own.
         params: The step's own parameters after ``self``, which ``run`` passes.
         me: What the step calls the agent (``self``).
         where: The step's name and file, for messages.
@@ -50,14 +66,18 @@ class Step:
         first: The line of its ``def``.
         owner: The class's name, part of the loop's name.
         debug: Whether it runs as plain Python.
-        kernel: The loop over the agents, built at the first run.
+        kernel: The loop over the agents on one core, built at its first run.
+        kernel_cores: The loop on all cores, built at its first run.
         cached: Whether numba keeps the kernel on disk.
         checked: The classes whose fields were checked against this step.
+        other: What the step calls a neighbour (``other``), if it loops over them.
     """
 
     one: Callable
     rewritten: str
     fields: list[str]
+    olds: list[str]
+    neighbours: bool
     lines: dict[str, int]
     passed: list[str]
     params: list[str]
@@ -68,55 +88,132 @@ class Step:
     owner: str
     debug: bool
     kernel: Callable | None = None
+    kernel_cores: Callable | None = None
     cached: bool = False
     checked: set = field(default_factory=set)
+    other: str | None = None
 
 
 class _Rows(ast.NodeTransformer):
-    """Rewrites one agent's step so that ``self.<field>`` reads that agent's row."""
+    """Rewrites one agent's step so that ``self.<field>`` reads that agent's row.
+
+    In ``for other in self.neighbours:``, ``other.<field>`` reads the neighbour's row of
+    the field's read-only copy, and ``other.distance`` the sensed distance.
+    """
 
     def __init__(self, me: str, where: str, top: ast.FunctionDef, glob: dict):
         self.me, self.where, self.top, self.glob = me, where, top, glob
         self.fields: list[str] = []
+        self.olds: list[str] = []
         self.lines: dict[str, int] = {}
+        self.neighbours = False
+        self.other: str | None = None  # the neighbour's name, inside its loop
+        self.them: str | None = None  # and after it, for messages
 
-    def _field(self, node: ast.expr) -> str | None:
-        """The field's name if ``node`` is ``self.<field>``, else None."""
+    def _named(self, node: ast.expr, name: str | None) -> str | None:
+        """The attribute if ``node`` is ``<name>.<attribute>``, else None."""
         if (
-            isinstance(node, ast.Attribute)
+            name is not None
+            and isinstance(node, ast.Attribute)
             and isinstance(node.value, ast.Name)
-            and node.value.id == self.me
+            and node.value.id == name
         ):
             return node.attr
         return None
 
+    def _field(self, node: ast.expr) -> str | None:
+        """The field's name if ``node`` is ``self.<field>``, else None."""
+        return self._named(node, self.me)
+
     def _row(self, name: str, node: ast.expr) -> ast.Name:
         if name == "neighbours":
             raise TypeError(
-                f"{self.where}, line {node.lineno}: {self.me}.neighbours isn't available in "
-                "a step yet; it arrives with a later version of Kiln"
+                f"{self.where}, line {node.lineno}: {self.me}.neighbours can only be looped "
+                f"over, as for other in {self.me}.neighbours: (count them inside the loop)"
             )
         self.lines.setdefault(name, node.lineno)
         if name not in self.fields:
             self.fields.append(name)
         return ast.Name(column(name), ast.Load())
 
+    def _old_row(self, name: str, node: ast.expr, ctx: ast.expr_context) -> ast.Name:
+        if isinstance(ctx, (ast.Store, ast.Del)):
+            raise TypeError(
+                f"{self.where}, line {node.lineno}: an agent changes only itself; "
+                f"{self.other}.{name} can be read, not written"
+            )
+        self.lines.setdefault(name, node.lineno)
+        if name not in self.olds:
+            self.olds.append(name)
+        return ast.Name(old(name), ast.Load())
+
     def visit_Subscript(self, node):  # self.pos[0] -> col_pos[i, 0]; self.m[a, b] -> m[i, a, b]
         name = self._field(node.value)
-        if name is None:
+        them = self.other
+        other = self._named(node.value, them)
+        if name is not None:
+            table, row = self._row(name, node), ROW
+        elif them is not None and other is not None and other != "distance":
+            table, row = self._old_row(other, node, node.ctx), them  # old_pos[other, 0]
+        else:
             return self.generic_visit(node)
-        table = self._row(name, node)
         index = self.visit(node.slice)
         rest = index.elts if isinstance(index, ast.Tuple) else [index]
-        at = ast.Tuple([ast.Name(ROW, ast.Load()), *rest], ast.Load())
+        at = ast.Tuple([ast.Name(row, ast.Load()), *rest], ast.Load())
         return ast.copy_location(ast.Subscript(table, at, node.ctx), node)
 
-    def visit_Attribute(self, node):  # self.energy -> col_energy[i]
+    def visit_Attribute(self, node):  # self.energy -> col_energy[i]; other.vel -> old_vel[other]
         name = self._field(node)
-        if name is None:
+        if name is not None:
+            new = ast.Subscript(self._row(name, node), ast.Name(ROW, ast.Load()), node.ctx)
+            return ast.copy_location(new, node)
+        them = self.other
+        other = self._named(node, them)
+        if them is None or other is None:
             return self.generic_visit(node)
-        new = ast.Subscript(self._row(name, node), ast.Name(ROW, ast.Load()), node.ctx)
-        return ast.copy_location(new, node)
+        if other == "distance":
+            if isinstance(node.ctx, (ast.Store, ast.Del)):
+                raise TypeError(
+                    f"{self.where}, line {node.lineno}: {them}.distance is how far away "
+                    "the neighbour was sensed; it can be read, not written"
+                )
+            table, at = ast.Name(DISTANCE, ast.Load()), ast.Name(SLOT, ast.Load())
+        else:
+            table, at = self._old_row(other, node, node.ctx), ast.Name(them, ast.Load())
+        return ast.copy_location(ast.Subscript(table, at, ast.Load()), node)
+
+    def visit_For(self, node):  # for other in self.neighbours: -> a loop over row i's list
+        if self._field(node.iter) != "neighbours":
+            return self.generic_visit(node)
+        if self.other is not None or not isinstance(node.target, ast.Name):
+            raise TypeError(
+                f"{self.where}, line {node.lineno}: loop over the neighbours one at a time, "
+                f"as for other in {self.me}.neighbours:, and not inside another such loop"
+            )
+        self.neighbours = True
+        self.other = self.them = node.target.id
+        body = [self.visit(s) for s in node.body]
+        self.other = None
+        orelse = [self.visit(s) for s in node.orelse]  # runs after the loop, as Python's does
+        row = ast.Name(ROW, ast.Load())
+        span = ast.Call(
+            ast.Name("range", ast.Load()),
+            [
+                ast.Subscript(ast.Name(START, ast.Load()), row, ast.Load()),
+                ast.Subscript(
+                    ast.Name(START, ast.Load()),
+                    ast.BinOp(row, ast.Add(), ast.Constant(1)),
+                    ast.Load(),
+                ),
+            ],
+            [],
+        )
+        which = ast.Assign(
+            [ast.Name(node.target.id, ast.Store())],
+            ast.Subscript(ast.Name(NEIGHBOUR, ast.Load()), ast.Name(SLOT, ast.Load()), ast.Load()),
+        )
+        new = ast.For(ast.Name(SLOT, ast.Store()), span, [which, *body], orelse)
+        return ast.fix_missing_locations(ast.copy_location(new, node))
 
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
         passed = [*node.args, *(k.value for k in node.keywords)]
@@ -205,7 +302,12 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
     me, *extra = _plain_parameters(fn, where)
     rows = _Rows(me, where, fn, step.__globals__)
     rows.visit(fn)
-    passed = [*(column(f) for f in rows.fields), *extra]
+    passed = [
+        *(column(f) for f in rows.fields),
+        *(old(f) for f in rows.olds),
+        *(LISTS if rows.neighbours else ()),
+        *extra,
+    ]
     fn.args = ast.arguments(
         posonlyargs=[],
         args=[ast.arg(p) for p in [ROW, *passed]],
@@ -226,6 +328,8 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         one=one,
         rewritten=ast.unparse(fn),
         fields=rows.fields,
+        olds=rows.olds,
+        neighbours=rows.neighbours,
         lines=rows.lines,
         passed=passed,
         params=extra,
@@ -235,4 +339,5 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         first=first,
         owner=owner,
         debug=debug,
+        other=rows.them,
     )

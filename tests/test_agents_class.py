@@ -1,9 +1,9 @@
 """agents.Agent: a class with typed fields and a step for one agent, compiled and cached.
 
 The forager is checked against the same model written with arrays (``seek``, ``wander``,
-``pop.step``), and the compiled step against the same step run as plain Python
-(``debug=True``). The cache is checked in fresh processes, each with numba's cache in a
-directory of its own.
+``pop.step``), the flock against ``separate + align + cohere``, the compiled step against
+the same step run as plain Python (``debug=True``), and all cores against one. The cache is
+checked in fresh processes, each with numba's cache in a directory of its own.
 """
 
 import hashlib
@@ -19,6 +19,8 @@ from conftest import raises_bad_type
 
 from kiln import agents
 from kiln.agents import _compile
+from kiln.agents import agent as agent_module
+from kiln.agents import senses as agent_senses
 
 MAX_SPEED = 90.0
 DT = 1 / 60
@@ -256,15 +258,14 @@ def test_fields_are_float_int_or_bool_and_some_names_are_taken():
             neighbours: int = 0
 
 
-def test_neighbours_in_a_step_wait_for_a_later_version():
-    with pytest.raises(TypeError, match="arrives with a later version"):
+def test_neighbours_can_only_be_looped_over():
+    with pytest.raises(TypeError, match=r"line \d+: self.neighbours can only be looped over"):
 
         class Social(agents.Agent):
             count: int = 0
 
             def step(self):
-                for _other in self.neighbours:
-                    self.count += 1
+                self.count = len(self.neighbours)
 
 
 def test_cache_version_is_pinned_to_the_rewrite():
@@ -359,6 +360,364 @@ def test_cache_off_never_pins_the_globals(monkeypatch):
     pop = Off.population(2)
     Off.run(pop)
     assert pop.x.tolist() == [4.0, 4.0] and not Off._step.cached
+
+
+# --- Neighbours and all cores.
+
+R, R_SEP = 25.0, 12.0  # the flock: aligns and coheres within R, separates within R_SEP
+
+
+class Boid(agents.Agent):
+    def step(self, dt, w, h):
+        sx = sy = mvx = mvy = cx = cy = 0.0
+        count = 0
+        for other in self.neighbours:
+            d = other.distance
+            count += 1
+            mvx += other.vel[0]
+            mvy += other.vel[1]
+            cx += other.pos[0]
+            cy += other.pos[1]
+            if 0 < d < R_SEP:  # push apart, harder the closer
+                sx += (self.pos[0] - other.pos[0]) / d * (R_SEP - d)
+                sy += (self.pos[1] - other.pos[1]) / d * (R_SEP - d)
+        ax, ay = sx, sy
+        if count > 0:  # align with the neighbours' velocity, pull to their centre
+            ax += mvx / count - self.vel[0] + cx / count - self.pos[0]
+            ay += mvy / count - self.vel[1] + cy / count - self.pos[1]
+        self.vel[0] += ax * dt
+        self.vel[1] += ay * dt
+        s = math.hypot(self.vel[0], self.vel[1])
+        if s > MAX_SPEED:
+            self.vel[0] *= MAX_SPEED / s
+            self.vel[1] *= MAX_SPEED / s
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % w
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % h
+
+
+class DebugBoid(Boid, debug=True):
+    pass
+
+
+def flock(n, seed=1):
+    """A 16:9 world in which ``n`` boids have about 10 neighbours each; 1 in 20 too fast."""
+    w = math.sqrt(n * math.pi * R * R / 10 * 16 / 9)
+    h = w * 9 / 16
+    rng = np.random.default_rng(seed)
+    pos = rng.uniform((0, 0), (w, h), (n, 2))
+    angle = rng.uniform(0, 2 * np.pi, n)
+    vel = np.stack([np.cos(angle), np.sin(angle)], 1) * 60
+    vel[: n // 20] *= 2.0  # above MAX_SPEED, so the cap is reached
+    return w, h, pos, vel
+
+
+def class_flock(kind, pop, w, h):
+    pop.sense(R)
+    kind.run(pop, DT, w, h)
+
+
+def arrays_flock(pop, w, h):
+    pop.sense(R)
+    force = agents.separate(pop, R_SEP) + agents.align(pop, R) + agents.cohere(pop, R)
+    pop.vel += force * DT
+    pop.step(DT, MAX_SPEED)
+    pop.pos %= np.array([w, h])
+
+
+def pos_vel_difference(a, b):
+    return max(float(np.abs(getattr(a, f) - getattr(b, f)).max()) for f in ("pos", "vel"))
+
+
+@pytest.fixture
+def one_core(monkeypatch):
+    monkeypatch.setattr(agent_module, "CORES_FROM", 10**12)
+
+
+@pytest.fixture
+def all_cores(monkeypatch):
+    monkeypatch.setattr(agent_module, "CORES_FROM", 1)
+
+
+def test_flock_one_step_matches_separate_align_cohere(one_core):
+    w, h, pos, vel = flock(3_000)
+    theirs = agents.Population(len(pos))
+    theirs.pos[:], theirs.vel[:] = pos, vel
+    ours = Boid.population(len(pos), pos=pos, vel=vel)
+    arrays_flock(theirs, w, h)
+    class_flock(Boid, ours, w, h)
+    assert (np.hypot(*vel.T) > MAX_SPEED).sum() > 0
+    assert np.isclose(np.hypot(*ours.vel.T), MAX_SPEED).sum() > 0  # capped
+    assert (theirs.senses.nearest_dist < R_SEP).sum() > 0  # separated
+    assert pos_vel_difference(ours, theirs) <= 1e-12
+
+
+def test_flock_on_all_cores_is_the_flock_on_one(monkeypatch):
+    w, h, pos, vel = flock(3_000)
+    one = Boid.population(len(pos), pos=pos, vel=vel)
+    every = Boid.population(len(pos), pos=pos, vel=vel)
+    for _ in range(3):
+        monkeypatch.setattr(agent_module, "CORES_FROM", 10**12)
+        class_flock(Boid, one, w, h)
+        monkeypatch.setattr(agent_module, "CORES_FROM", 1)
+        class_flock(Boid, every, w, h)
+    step = Boid._step
+    assert step.kernel is not step.kernel_cores
+    assert step.kernel_cores.py_func.__name__.startswith("_kiln_rows_Boid_cores_")
+    assert pos_vel_difference(one, every) == 0.0
+
+
+def test_flock_compiled_matches_debug(one_core):
+    w, h, pos, vel = flock(400)
+    fast = Boid.population(len(pos), pos=pos, vel=vel)
+    slow = DebugBoid.population(len(pos), pos=pos, vel=vel)
+    for _ in range(3):
+        class_flock(Boid, fast, w, h)
+        class_flock(DebugBoid, slow, w, h)
+    assert pos_vel_difference(fast, slow) <= 1e-12
+
+
+@numba.njit
+def deposit(grid, k):
+    grid[k] += 1.0
+
+
+class WritesDirectly(agents.Agent):
+    def step(self, grid):
+        grid[0] += 1.0
+
+
+class WritesThroughAHelper(agents.Agent):
+    def step(self, grid):
+        deposit(grid, 0)
+
+
+class WritesInANestedDef(agents.Agent):
+    def step(self, grid):
+        def put(g):
+            g[0] += 1.0
+
+        put(grid)
+
+
+class WritesWithOut(agents.Agent):
+    def step(self, grid):
+        np.add(grid, 1.0, grid)
+
+
+class WritesASlice(agents.Agent):
+    def step(self, grid):
+        grid[:] = 1.0
+
+
+class WritesInATuple(agents.Agent):
+    x: float = 0.0
+
+    def step(self, grid):
+        grid[0], self.x = 1.0, 2.0
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        WritesDirectly,
+        WritesThroughAHelper,
+        WritesInANestedDef,
+        WritesWithOut,
+        WritesASlice,
+        WritesInATuple,
+    ],
+)
+def test_a_shared_write_on_all_cores_is_refused(all_cores, kind):
+    grid = np.zeros(4)
+    with pytest.raises(TypeError, match=r"line \d+: on all cores an agent writes only its own"):
+        kind.run(kind.population(8), grid)
+    assert grid.tolist() == [0.0] * 4
+
+
+class Scratch(agents.Agent):
+    size: float = 0.0
+
+    def step(self, grid):
+        scratch = np.zeros(2)  # the agent's own
+        scratch[0] = grid[0] + 1.0
+        self.size = scratch[0]
+
+
+class OwnRow(agents.Agent):
+    def step(self, grid):
+        v = self.vel  # the agent's own row
+        v[0] = grid[0] + 1.0
+
+
+def test_scratch_arrays_and_the_agents_own_row_are_written_on_all_cores(all_cores):
+    pop = Scratch.population(8)
+    Scratch.run(pop, np.zeros(4))
+    assert pop.size.tolist() == [1.0] * 8
+    pop = OwnRow.population(8)
+    OwnRow.run(pop, np.zeros(4))
+    assert pop.vel[:, 0].tolist() == [1.0] * 8
+
+
+class WritesANeighbourAlias(agents.Agent):
+    def step(self):
+        for other in self.neighbours:
+            v = other.vel
+            v[0] = 1.0
+
+
+class DebugWritesANeighbourAlias(WritesANeighbourAlias, debug=True):
+    pass
+
+
+def line(n=4, gap=1.0):
+    """``n`` still agents on a line, ``gap`` apart, each sensing the ones within 1.5 gaps."""
+    return [[k * gap, 0.0] for k in range(n)], 1.5 * gap
+
+
+@pytest.mark.parametrize(
+    "kind, error, match",
+    [
+        (WritesANeighbourAlias, TypeError, "a neighbour's fields .* can be read, not written"),
+        (DebugWritesANeighbourAlias, ValueError, "read-only"),
+    ],
+)
+def test_a_neighbours_fields_are_read_only(one_core, kind, error, match):
+    pos, radius = line()
+    pop = kind.population(len(pos), pos=pos)
+    pop.sense(radius)
+    with pytest.raises(error, match=match):
+        kind.run(pop)
+    assert not pop.vel.any()
+
+
+class Loops(agents.Agent):
+    first: int = -1  # the first neighbour with a higher id
+    seen: int = 0  # the neighbours before it, or all of them
+    none: int = 0  # 1 if it has no neighbour with a higher id
+
+    def step(self):
+        for other in self.neighbours:
+            if other.id < self.id:
+                continue
+            self.first = other.id
+            break
+        else:
+            self.none = 1
+        for _ in self.neighbours:
+            self.seen += 1
+
+
+class DebugLoops(Loops, debug=True):
+    pass
+
+
+@pytest.mark.parametrize("kind", [Loops, DebugLoops])
+def test_break_continue_and_else_in_a_neighbour_loop(kind):
+    pos, radius = line()
+    pop = kind.population(len(pos), pos=pos)
+    pop.sense(radius)
+    kind.run(pop)
+    assert pop.first.tolist() == [1, 2, 3, -1]
+    assert pop.none.tolist() == [0, 0, 0, 1]
+    assert pop.seen.tolist() == [1, 2, 2, 1]
+
+
+def test_neighbour_loop_misuse_is_refused_on_its_line():
+    with pytest.raises(TypeError, match=r"line \d+: loop over the neighbours one at a time"):
+
+        class Nested(agents.Agent):
+            def step(self):
+                for other in self.neighbours:
+                    for _ in self.neighbours:
+                        self.vel[0] += other.vel[0]
+
+    with pytest.raises(TypeError, match=r"line \d+: loop over the neighbours one at a time"):
+
+        class Unpacked(agents.Agent):
+            def step(self):
+                for a, b in self.neighbours:
+                    self.vel[0] += a + b
+
+    with pytest.raises(TypeError, match=r"line \d+: other.distance is how far away"):
+
+        class Moves(agents.Agent):
+            def step(self):
+                for other in self.neighbours:
+                    other.distance = 0.0
+
+    with pytest.raises(TypeError, match=r"line \d+: an agent changes only itself; o.vel can"):
+
+        class Pushes(agents.Agent):
+            def step(self):
+                for o in self.neighbours:
+                    o.vel[0] += 1.0
+
+
+def test_a_neighbour_step_without_senses_says_to_sense():
+    pop = Loops.population(3)
+    with pytest.raises(RuntimeError, match=r"pop.sense\(radius\) finds; call it before"):
+        Loops.run(pop)
+    pop.sense(1.0)
+    agents.die(pop, np.array([True, False, False]))  # senses stop applying
+    with pytest.raises(RuntimeError, match="spawned or killed"):
+        Loops.run(pop)
+
+
+@pytest.mark.parametrize("n", [0, 1])
+def test_neighbour_lists_of_no_agent_and_of_one(n):
+    pop = Loops.population(n)
+    pop.sense(1.0)
+    start, neighbour, distance = _compile.neighbour_lists(pop)
+    assert start.tolist() == [0] * (n + 1) and len(neighbour) == len(distance) == 0
+    Loops.run(pop)
+    assert pop.seen.tolist() == [0] * n
+
+
+def brute_neighbours(pos, vel, radius, fov=None):
+    """Each agent's neighbours as a set of (index, distance), one pair at a time."""
+    found = []
+    for i in range(len(pos)):
+        speed = math.hypot(*vel[i])
+        mine = set()
+        for j in range(len(pos)):
+            d = math.dist(pos[i], pos[j])
+            if j == i or not d < radius:
+                continue
+            if fov is not None and speed > 0:
+                ahead = np.dot(pos[j] - pos[i], vel[i] / speed)
+                if ahead < math.cos(fov / 2) * d:
+                    continue
+            mine.add((j, round(d, 9)))
+        found.append(mine)
+    return found
+
+
+def lists_as_sets(start, neighbour, distance):
+    return [
+        {(int(j), round(float(d), 9)) for j, d in zip(neighbour[a:b], distance[a:b], strict=True)}
+        for a, b in zip(start[:-1], start[1:], strict=True)
+    ]
+
+
+@pytest.mark.parametrize("fov", [None, np.pi / 2])
+def test_neighbour_lists_hold_every_pair_seen(fov):
+    rng = np.random.default_rng(3)
+    pop = agents.Population(300, pos=rng.uniform(0, 200, (300, 2)))
+    pop.vel[:] = rng.normal(0, 1, (300, 2))
+    pop.vel[:20] = 0.0  # still agents see all around
+    pop.sense(25.0, fov=fov)
+    lists = _compile.neighbour_lists(pop)
+    want = brute_neighbours(pop.pos, pop.vel, 25.0, fov)
+    assert sum(map(len, want)) > 1000
+    assert lists_as_sets(*lists) == want
+    pop.pos += 3.0 * pop.vel  # moved since sense: measured again, as senses.neighbours does
+    src, dst, dist, _ = agent_senses.neighbours(pop, 25.0)
+    moved = lists_as_sets(*_compile.neighbour_lists(pop))
+    assert sum(map(len, moved)) == len(src)
+    assert moved == [
+        {(int(j), round(float(d), 9)) for j, d in zip(dst[src == a], dist[src == a], strict=True)}
+        for a in range(len(pop))
+    ]
 
 
 # --- In fresh processes: what imports numba, and numba's cache on disk.
@@ -591,3 +950,36 @@ def test_cache_off_for_a_module_loaded_by_path(tmp_path):
     assert "unregistered" not in sys.modules
     assert module.Grower._step.kernel is not None and not module.Grower._step.cached
     assert not list(tmp_path.rglob("*.nbi"))
+
+
+CORES = """
+from kiln import agents
+from kiln.agents import agent
+
+agent.CORES_FROM = 4
+
+
+class Grower(agents.Agent):
+    size: float = 0.0
+
+    def step(self, dt):
+        self.size += dt
+
+
+small, large = Grower.population(2), Grower.population(4)
+Grower.run(small, 1.0)
+Grower.run(large, 1.0)
+step = Grower._step
+print(
+    sum(step.kernel.stats.cache_hits.values()),
+    sum(step.kernel_cores.stats.cache_hits.values()),
+    step.kernel.py_func.__name__ != step.kernel_cores.py_func.__name__,
+    float(small.size.sum() + large.size.sum()),
+)
+"""
+
+
+def test_cache_keeps_one_core_and_all_cores_apart(tmp_path):
+    write(tmp_path / "cores.py", CORES)
+    runs = [child(tmp_path / "cores.py", tmp_path / "cache", tmp_path) for _ in range(2)]
+    assert runs == [["0", "0", "True", "6.0"], ["1", "1", "True", "6.0"]]

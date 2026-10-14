@@ -20,8 +20,15 @@ from kiln.agents import _checks, _rewrite
 from kiln.agents.population import Population
 
 _BUILT_IN = ("pos", "vel")  # what population() sets after making the population
-_RESERVED = ("neighbours", "distance")  # for the neighbours, in a later version
+_RESERVED = ("neighbours", "distance")  # self.neighbours, other.distance
 _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
+
+# From this many agents, run() spreads them over all cores. Starting the threads costs about
+# 0.06 ms a run, so a small population is faster on one. Measured on a 12-core M3 Pro, all
+# cores against one: a flock (10 neighbours each) breaks even at about 5,000 agents and is
+# 1.2x faster at 10,000; a forager (no neighbours) breaks even at about 10,000, and is
+# 1.4x slower at 5,000, by 0.02 ms. 5,000 favours the steps that cost the most.
+CORES_FROM = 5_000
 
 
 def _dtype(kind, cls: type, field: str) -> type:
@@ -73,6 +80,31 @@ class Agent:
 
     ``self`` is not an object: Kiln keeps the agents as rows of the population's arrays,
     and ``step`` reads and writes one agent's row. ``return`` ends that agent's step.
+
+    ``for other in self.neighbours:`` loops over the agents ``pop.sense(radius)`` found
+    near this one. ``other.<field>`` is that neighbour's field as it was when ``run``
+    began, so every agent sees the others as they were, wherever the run has got to, and
+    ``other.distance`` is how far away it was sensed. An agent changes only itself: the
+    neighbours' fields can be read, not written::
+
+        class Boid(agents.Agent):
+            def step(self, dt):
+                count, cx = 0, 0.0
+                for other in self.neighbours:
+                    count += 1
+                    cx += other.pos[0]
+                if count > 0:
+                    self.vel[0] += (cx / count - self.pos[0]) * dt
+
+        pop.sense(25.0)
+        Boid.run(pop, dt)
+
+    From ``CORES_FROM`` agents (5,000), ``run`` spreads the agents over all cores. Each
+    agent then writes only its own fields: an array passed to ``run`` is shared, and is
+    read-only, so a step that writes into it is refused (write to it before or after
+    ``run``). Random draws on all cores depend on how the agents fall to the threads, so
+    they aren't the same from run to run.
+
     ``step`` takes plain parameters after ``self``, which ``run`` passes to every agent,
     and reads numbers, tuples, numpy arrays and ``@numba.njit`` functions from the
     module's globals. Compiled, their values are read when the class first runs and fixed
@@ -81,7 +113,8 @@ class Agent:
     The first ``run`` compiles the step, which takes a few tenths of a second; the
     compiled step is kept on disk, so the next run of the sketch starts at once.
     ``class Grazer(agents.Agent, debug=True)`` runs the same step as plain Python,
-    slowly, with Python's own tracebacks.
+    slowly, with Python's own tracebacks, on one core; from ``CORES_FROM`` agents the
+    arrays passed to ``run`` are read-only there too, as on all cores.
 
     Raises:
         TypeError: When the class is made: if a field's type is not float, int or bool,
@@ -141,7 +174,8 @@ class Agent:
     def run(cls, pop: Population, *args) -> None:
         """Runs every agent's ``step``, passing ``args`` after ``self``.
 
-        The first run compiles the step, or loads it from numba's cache on disk.
+        The first run compiles the step, or loads it from numba's cache on disk; from
+        ``CORES_FROM`` agents it runs on all cores, compiled again the first time.
 
         Args:
             pop: The agents, a population with the class's fields (``population``).
@@ -152,8 +186,13 @@ class Agent:
                 doesn't declare, calls a function that runs only in plain Python or reads
                 a list, dict or set global; ``pop`` is not a population with the class's
                 fields; ``args`` are not as many as the step's parameters after ``self``;
-                or numba can't compile the step, said on the step's line (the class with
-                ``debug=True`` runs it as plain Python, with Python's errors).
+                the step writes into an array that is read-only (a neighbour's field, or on
+                all cores an array passed to ``run``); or numba can't compile the step,
+                said on the step's line (the class with ``debug=True`` runs it as plain
+                Python, with Python's errors).
+            RuntimeError: If the step loops over ``self.neighbours`` and ``pop.senses``
+                is None: before the first ``pop.sense(radius)``, or after agents were
+                spawned or killed.
         """
         name = cls.__qualname__
         step = cls._step
@@ -179,16 +218,40 @@ class Agent:
         if cls not in step.checked:  # a base's step may use fields its subclasses declare
             _checks.fields(step, cls)
             step.checked.add(cls)
-        columns = [getattr(pop, f) for f in step.fields]
-        if step.kernel is None:
+        if step.neighbours and pop.senses is None:
+            raise RuntimeError(
+                f"{step.where}: {step.me}.neighbours are the agents pop.sense(radius) finds; "
+                f"call it before {name}.run, and again after agents are spawned or killed"
+            )
+        if step.kernel is None and step.kernel_cores is None:
             _checks.calls(step)  # the module's globals are all defined by now
-            from kiln.agents import _compile  # numba loads here, not when kiln.agents does
+        from kiln.agents import _compile  # numba loads here, not when kiln.agents does
 
-            step.kernel = _compile.build(step)
+        cores = len(pop) >= CORES_FROM
+        columns = [getattr(pop, f) for f in step.fields]
+        olds = [_read_only(getattr(pop, f).copy()) for f in step.olds]
+        lists = _compile.neighbour_lists(pop) if step.neighbours else ()
+        if cores:  # the agents on other cores share these
+            args = tuple(_read_only(a) for a in args)
+        kernel = step.kernel_cores if cores else step.kernel
+        if kernel is None:
+            kernel = _compile.build(step, cores)
+            if cores:
+                step.kernel_cores = kernel
+            else:
+                step.kernel = kernel
         try:
-            step.kernel(len(pop), *columns, *args)
+            kernel(len(pop), *columns, *olds, *lists, *args)
         except Exception as error:
-            message = _checks.compile_error(cls, step, error)
+            message = _checks.compile_error(cls, step, error, cores)
             if message is None:
                 raise
             raise TypeError(message) from error
+
+
+def _read_only(value):
+    """``value`` as a read-only view if it is an array, else as it is."""
+    if isinstance(value, np.ndarray):
+        value = value.view()
+        value.flags.writeable = False
+    return value

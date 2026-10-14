@@ -1,7 +1,9 @@
 """Compiles an agent class's rewritten step: the loop over the agents, and numba's cache.
 
 The first run of a class builds a loop that calls the rewritten step for every agent, and
-numba compiles both, the step inlined into the loop. Compiling takes a few tenths of a
+numba compiles both, the step inlined into the loop. The loop runs on one core, or on all
+of them (numba's ``prange``) for a large population; each is compiled the first time it
+is needed, and cached under a key of its own. Compiling takes a few tenths of a
 second, so numba keeps the result on disk, next to the sketch (``__pycache__``), and the
 next run of the sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
 
@@ -26,7 +28,7 @@ import numba
 import numpy as np
 from numba.core.registry import CPUDispatcher
 
-from kiln.agents._rewrite import COUNT, ONE, ROW, Step, column
+from kiln.agents._rewrite import COUNT, LISTS, ONE, ROW, Step, column, old
 
 # Whether compiled agent steps are kept on disk: on unless KILN_AGENTS_CACHE is 0, false,
 # no or off.
@@ -37,9 +39,11 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
 VERSION = "2"
 
+PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
+
 _LOOP = """
 def {name}({header}):
-    for {row} in range({count}):
+    for {row} in {loop}({count}):
         {one}({call})
 """
 
@@ -142,35 +146,39 @@ def fingerprint(step: Step) -> str | None:
     return _scope(step.one.__globals__, _names(step.one.__code__), set())
 
 
-def loop_source(step: Step, name: str) -> str:
+def loop_source(step: Step, name: str, cores: bool = False) -> str:
     """The source of the loop that calls the step for every agent, as function ``name``."""
     # The loop names the step's parameters its own way, so a parameter named like a name
     # the loop uses (range, or one of Kiln's) can't hide it.
     passed = [
         *(column(f) for f in step.fields),
+        *(old(f) for f in step.olds),
+        *(LISTS if step.neighbours else ()),
         *(f"_kiln_arg_{k}" for k in range(len(step.params))),
     ]
     return _LOOP.format(
         name=name,
         header=", ".join([COUNT, *passed]),
         row=ROW,
+        loop=PRANGE if cores else "range",
         count=COUNT,
         one=ONE,
         call=", ".join([ROW, *passed]),
     )
 
 
-def build(step: Step) -> Callable:
+def build(step: Step, cores: bool = False) -> Callable:
     """The loop over the agents, compiled, and cached on disk when what it reads is pinned.
 
-    In debug mode the loop and the step stay plain Python. The step's globals are pinned
-    only while the cache is on.
+    In debug mode the loop and the step stay plain Python, on one core. The step's
+    globals are pinned only while the cache is on.
 
     Args:
         step: The rewritten step.
+        cores: Whether the loop runs on all cores.
 
     Returns:
-        The kernel, called as ``kernel(n, *columns, *args)``.
+        The kernel, called as ``kernel(n, *columns, *olds, *lists, *args)``.
     """
     one = step.one
     if step.debug:
@@ -181,10 +189,11 @@ def build(step: Step) -> Callable:
         # step, what the step reads from outside, and the module's name. numba rebuilds a
         # cached kernel by importing the module it was saved from, so a file run as a
         # script (__main__) and imported (by its name) each keep their own.
-        key = [VERSION, loop_source(step, ""), step.rewritten, pinned or "", one.__module__]
+        loop = loop_source(step, "", cores)
+        key = [VERSION, loop, step.rewritten, pinned or "", one.__module__]
         digest = hashlib.sha1("\n".join(key).encode()).hexdigest()[:12]
-        name = f"_kiln_rows_{step.owner}_{digest}"
-    source = loop_source(step, name)
+        name = f"_kiln_rows_{step.owner}_{'cores_' if cores else ''}{digest}"
+    source = loop_source(step, name, cores and not step.debug)
     # numba's cache ties a function to a source file and line, and reads the code there
     # when it saves: give the loop the user's file, every line at the step's ``def``.
     tree = ast.parse(source)
@@ -195,7 +204,7 @@ def build(step: Step) -> Callable:
     # closure's contents, which for a compiled function differ in every process. It is
     # inlined, so it needs no cache of its own.
     inner = one if step.debug else numba.njit(one, inline="always")
-    namespace = {"__name__": one.__module__, ONE: inner}
+    namespace = {"__name__": one.__module__, ONE: inner, PRANGE: numba.prange}
     exec(compile(tree, step.path, "exec"), namespace)
     loop = namespace[name]
     if step.debug:
@@ -203,4 +212,77 @@ def build(step: Step) -> Callable:
     # A module loaded from its path without being registered in sys.modules can't be
     # imported again, so numba could save its kernel but never load it.
     step.cached = CACHE and pinned is not None and inspect.getmodule(one) is not None
-    return numba.njit(cache=step.cached)(loop)
+    return numba.njit(cache=step.cached, parallel=cores)(loop)
+
+
+def neighbour_lists(pop) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Every agent's sensed neighbours, as ``(start, neighbour, distance)``.
+
+    Agent ``i``'s neighbours are ``neighbour[start[i]:start[i + 1]]``, at ``distance``,
+    in the order of the pairs both ways, as ``senses.neighbours`` gives them. While the
+    agents haven't moved since ``sense`` and it had no view cone, the lists come straight
+    from the sensed pairs in one compiled pass; otherwise from ``senses.neighbours``,
+    which measures the pairs again and keeps those in view.
+
+    Args:
+        pop: The agents, with ``pop.senses`` set.
+
+    Returns:
+        ``start``, (n + 1,) ints, and ``neighbour`` and ``distance``, one per pair seen.
+
+    Raises:
+        RuntimeError: If the lists don't hold every pair once from each end.
+    """
+    from kiln.agents import senses as _senses
+
+    sensed = pop.senses
+    if sensed._heading is None and np.array_equal(pop.pos, sensed._pos):
+        lists = _both_ways_by_agent(sensed._i, sensed._j, sensed._d, len(pop))
+        _cover(lists[0], 2 * len(sensed._i))
+        return lists
+    src, dst, dist, count = _senses.neighbours(pop, sensed.radius)
+    start = np.zeros(len(pop) + 1, np.int64)
+    np.cumsum(count, out=start[1:])
+    _cover(start, len(src))  # before _by_agent's unchecked writes
+    return (start, *_by_agent(src, dst, dist, start))
+
+
+def _cover(start: np.ndarray, pairs: int) -> None:
+    if start[-1] != pairs:
+        raise RuntimeError(f"the neighbour counts cover {start[-1]} of {pairs} pairs")
+
+
+@numba.njit(cache=CACHE)
+def _both_ways_by_agent(i, j, d, n):
+    """The pairs ``i < j``, from each end, grouped by agent: one pass, no sort."""
+    start = np.zeros(n + 1, np.int64)
+    for k in range(len(i)):
+        start[i[k] + 1] += 1
+        start[j[k] + 1] += 1
+    for a in range(n):
+        start[a + 1] += start[a]
+    fill = start[:-1].copy()
+    neighbour = np.empty(2 * len(i), np.int64)
+    distance = np.empty(2 * len(i))
+    for k in range(len(i)):  # from i, then from j: the order senses.neighbours gives
+        at = fill[i[k]]
+        neighbour[at], distance[at] = j[k], d[k]
+        fill[i[k]] = at + 1
+    for k in range(len(i)):
+        at = fill[j[k]]
+        neighbour[at], distance[at] = i[k], d[k]
+        fill[j[k]] = at + 1
+    return start, neighbour, distance
+
+
+@numba.njit(cache=CACHE)
+def _by_agent(src, dst, dist, start):
+    """The pairs ``src -> dst`` grouped by ``src``, in their order: one pass, no sort."""
+    fill = start[:-1].copy()
+    neighbour = np.empty(len(src), np.int64)
+    distance = np.empty(len(src))
+    for k in range(len(src)):
+        at = fill[src[k]]
+        neighbour[at], distance[at] = dst[k], dist[k]
+        fill[src[k]] = at + 1
+    return neighbour, distance

@@ -292,7 +292,7 @@ def _lines(text: str, path: str) -> list[int]:
     ]
 
 
-def _reason(text: str) -> str:
+def _reason(text: str, step: _rewrite.Step) -> str:
     """What numba couldn't do, in the user's names, in a sentence."""
     lines = [s.strip() for s in text.splitlines() if s.strip()]
     found = [s for s in lines if s.startswith(_REASONS)]
@@ -301,7 +301,11 @@ def _reason(text: str) -> str:
     if reason.startswith("No implementation"):  # and the call it has none for, next
         signature = next((s for s in lines if s.startswith(">>> ")), "")
         reason = reason.replace(" found for signature:", f" for {signature[4:]}")
-    reason = re.sub(r"_kiln_col_(\w+)", r"self.\1", reason)  # the user's names, not Kiln's
+    me, other = step.me, step.other or "other"
+    reason = re.sub(r"_kiln_col_(\w+)", rf"{me}.\1", reason)  # the user's names, not Kiln's
+    reason = re.sub(r"'?_kiln_old_(\w+?)(\.\d+)?'?(?=\W|$)", rf"{other}.\1", reason)
+    reason = re.sub(r"'?_kiln_dist(\.\d+)?'?", f"{other}.distance", reason)
+    reason = re.sub(r"'?_kiln_(k|nbr|start)(\.\d+)?'?(?=\W|$)", "the neighbour loop", reason)
     reason = re.sub(r"'_kiln_one_v\d+_(\w+?)(\.\d+)?'", r"\1", reason)  # a local of the step
     reason = re.sub(r"'?_kiln_\w+(\.\d+)?'?", "the step", reason)
     reason = re.sub(r"Function\(<(?:built-in )?function (\w+)[^>]*>\)", r"\1", reason)
@@ -312,16 +316,45 @@ def _reason(text: str) -> str:
     return reason[:160]
 
 
-def compile_error(cls: type, step: _rewrite.Step, error: Exception) -> str | None:
+def _shared_write(step: _rewrite.Step, text: str, cores: bool) -> str | None:
+    """What to say when numba refuses a write into a read-only array; None if it isn't one.
+
+    On all cores every array the agents share is read-only: those passed to ``run``,
+    those read from the module, and the neighbours' copies, so numba refuses a write into
+    one however the step spells it. On one core only the neighbours' copies and the
+    module's arrays are.
+    """
+    if "readonly" not in text.lower():
+        return None
+    me = step.me
+    if cores:
+        return (
+            f"on all cores an agent writes only its own fields ({me}.<field>); an array "
+            "passed to run() is shared, and writing into it would lose writes when two "
+            "agents reach it at once. Write to shared arrays before or after run(), or keep "
+            f"the value in a field of {me}"
+        )
+    if step.olds:
+        return (
+            f"an agent changes only itself; a neighbour's fields ({step.other}.<field>) are a "
+            "copy taken when run() began, and can be read, not written"
+        )
+    return None
+
+
+def compile_error(
+    cls: type, step: _rewrite.Step, error: Exception, cores: bool = False
+) -> str | None:
     """numba's error from the kernel, said in a line on the user's line; None if not numba's.
 
-    ``run`` raises the message as a ``TypeError``, from numba's error. A case that needs
-    its own wording goes before the general one, here.
+    ``run`` raises the message as a ``TypeError``, from numba's error. A write into a
+    read-only array, which the agents share, has its own wording, and goes first.
 
     Args:
         cls: The class being run.
         step: Its rewritten step.
         error: What the kernel raised.
+        cores: Whether it ran on all cores.
 
     Returns:
         The message, or None for an error that isn't numba's (a debug step's Python
@@ -337,8 +370,11 @@ def compile_error(cls: type, step: _rewrite.Step, error: Exception) -> str | Non
     frames = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == path]
     named = _lines(text, path) or [n for n in reversed(frames) if n]
     named = [n for n in named if n != step.first]  # the def line is the generated loop's
+    shared = _shared_write(step, text, cores)
+    if shared is not None:
+        return f"{step.where}{f', line {named[0]}' if named else ''}: {shared}"
     hint = "" if step.debug else ". Run the class with debug=True to try the step as plain Python"
-    reason = _reason(text)
+    reason = _reason(text, step)
     if not named:
         return f"{step.where}: numba can't compile step: {reason}{hint}"
     line = named[0]  # numba names the innermost place first

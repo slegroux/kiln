@@ -31,9 +31,20 @@ from genes: in float64 (the default) from a contiguous array, in float64 from a
 in float32 (the genes cast once per generation, as ``Brains.forward`` advises). --check
 exits 1 if either float64 median is above FORWARD_GATE_MS or the float32 median is above
 FORWARD32_GATE_MS.
+
+"class" runs two models written both ways, as arrays and as an ``agents.Agent`` class, at
+1,000 and 10,000 agents. The flock senses at 25 units, separates within 12, aligns and
+coheres, in a world that grows with the agents so each has about 10 neighbours; its rows
+time the whole step, sensing included. The forager seeks the food when hungry and wanders
+when fed (``seek``, ``wander`` and ``np.where`` as arrays). The class runs where ``run``
+puts it (all cores from ``CORES_FROM`` agents); at 10,000 the flock is also timed forced
+onto one core and onto all of them. --check exits 1 if the class's median is above the
+arrays' at any size.
 """
 
 import argparse
+import contextlib
+import math
 import os
 import statistics
 import sys
@@ -43,6 +54,7 @@ import numpy as np
 
 from kiln import agents
 from kiln.agents import Status
+from kiln.agents import agent as agent_module
 
 BOIDS_GATE_MS = 5.0
 BOIDS = 10_000
@@ -58,6 +70,9 @@ FORWARD32_GATE_MS = 0.6
 CHURN = 0.5  # the least share of timed ecosystem steps that must have a death
 BRAINS = 5_000
 LOAD_WARN = 2.0
+CLASS_SIZES = (1_000, 10_000)
+R, R_SEP, MAX_SPEED = 25.0, 12.0, 90.0  # the flock's radii and speed cap
+FOOD = (500.0, 500.0)
 
 
 class Swarm:
@@ -247,6 +262,142 @@ def bench_forward(steps):
     return result
 
 
+class Boid(agents.Agent):
+    def step(self, dt, w, h):
+        sx = sy = mvx = mvy = cx = cy = 0.0
+        count = 0
+        for other in self.neighbours:
+            d = other.distance
+            count += 1
+            mvx += other.vel[0]
+            mvy += other.vel[1]
+            cx += other.pos[0]
+            cy += other.pos[1]
+            if 0 < d < R_SEP:
+                sx += (self.pos[0] - other.pos[0]) / d * (R_SEP - d)
+                sy += (self.pos[1] - other.pos[1]) / d * (R_SEP - d)
+        ax, ay = sx, sy
+        if count > 0:
+            ax += mvx / count - self.vel[0] + cx / count - self.pos[0]
+            ay += mvy / count - self.vel[1] + cy / count - self.pos[1]
+        self.vel[0] += ax * dt
+        self.vel[1] += ay * dt
+        s = math.hypot(self.vel[0], self.vel[1])
+        if s > MAX_SPEED:
+            self.vel[0] *= MAX_SPEED / s
+            self.vel[1] *= MAX_SPEED / s
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % w
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % h
+
+
+class Forager(agents.Agent):
+    energy: float = 1.5
+
+    def step(self, dt, fx, fy, wander):
+        if self.energy < 1.0:
+            dx, dy = fx - self.pos[0], fy - self.pos[1]
+            d = math.hypot(dx, dy)
+            k = MAX_SPEED / d if d > 0 else 0.0
+            ax = dx * k - self.vel[0]
+            ay = dy * k - self.vel[1]
+        else:
+            ax, ay = np.random.normal(0.0, 1.0), np.random.normal(0.0, 1.0)
+            s = math.hypot(self.vel[0], self.vel[1])
+            if s > 0:
+                along = (ax * self.vel[0] + ay * self.vel[1]) / (s * s)
+                ax -= along * self.vel[0]
+                ay -= along * self.vel[1]
+            ax *= wander
+            ay *= wander
+        self.vel[0] += ax * dt
+        self.vel[1] += ay * dt
+        s = math.hypot(self.vel[0], self.vel[1])
+        if s > MAX_SPEED:
+            self.vel[0] *= MAX_SPEED / s
+            self.vel[1] *= MAX_SPEED / s
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
+        self.energy -= 0.05 * dt
+
+
+@contextlib.contextmanager
+def cores_from(n):
+    """Runs the class on all cores from ``n`` agents, instead of from CORES_FROM."""
+    was, agent_module.CORES_FROM = agent_module.CORES_FROM, n
+    try:
+        yield
+    finally:
+        agent_module.CORES_FROM = was
+
+
+def median_ms(step, steps):
+    times = []
+    for i in range(steps + WARMUP):
+        t0 = time.perf_counter()
+        step()
+        if i >= WARMUP:
+            times.append((time.perf_counter() - t0) * 1000.0)
+    return statistics.median(times), min(times)
+
+
+def bench_class(steps):
+    """Median and fastest ms per step, by (model, agents, version)."""
+    dt = 1 / 60
+    result = {}
+    for n in CLASS_SIZES:
+        w = math.sqrt(n * math.pi * R * R / 10 * 16 / 9)  # about 10 neighbours each
+        h = w * 9 / 16
+        rng = np.random.default_rng(1)
+        pos = rng.uniform((0, 0), (w, h), (n, 2))
+        angle = rng.uniform(0, 2 * np.pi, n)
+        vel = np.stack([np.cos(angle), np.sin(angle)], 1) * 60
+        extent = np.array([w, h])
+
+        arrays = agents.Population(n)
+        arrays.pos[:], arrays.vel[:] = pos, vel
+
+        def arrays_flock(pop=arrays, extent=extent):
+            pop.sense(R)
+            force = agents.separate(pop, R_SEP) + agents.align(pop, R) + agents.cohere(pop, R)
+            pop.vel += force * dt
+            pop.step(dt, MAX_SPEED)
+            pop.pos %= extent
+
+        def class_flock(pop, w=w, h=h):
+            pop.sense(R)
+            Boid.run(pop, dt, w, h)
+
+        ours = Boid.population(n, pos=pos, vel=vel)
+        result["flock", n, "arrays"] = median_ms(arrays_flock, steps)
+        result["flock", n, "class"] = median_ms(lambda pop=ours: class_flock(pop), steps)
+        if n >= 10_000:
+            for name, at in (("class, one core", n + 1), ("class, all cores", 1)):
+                ours = Boid.population(n, pos=pos, vel=vel)
+                with cores_from(at):
+                    result["flock", n, name] = median_ms(lambda p=ours: class_flock(p), steps)
+
+        energy = np.where(rng.random(n) < 0.5, 0.5, 1.5)
+        theirs = agents.Population(n, energy=energy.copy())
+        theirs.pos[:], theirs.vel[:] = pos, vel
+        food = np.array(FOOD)
+
+        def arrays_forage(pop=theirs, food=food, rng=rng):
+            hungry = pop.energy < 1.0
+            force = np.where(
+                hungry[:, None], agents.seek(pop, food, MAX_SPEED), agents.wander(pop, 30.0, rng)
+            )
+            pop.vel += force * dt
+            pop.step(dt, MAX_SPEED)
+            pop.energy -= 0.05 * dt
+
+        mine = Forager.population(n, pos=pos, vel=vel, energy=energy)
+        result["forager", n, "arrays"] = median_ms(arrays_forage, steps)
+        result["forager", n, "class"] = median_ms(
+            lambda pop=mine: Forager.run(pop, dt, *FOOD, 30.0), steps
+        )
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ticks", type=int, default=300)
@@ -306,7 +457,19 @@ def main():
         f"brain forward, {BRAINS} brains 16-16-4, float32: median {median:.3f} ms, "
         f"fastest {fastest:.3f} ms (gate {FORWARD32_GATE_MS} ms: {'pass' if single_ok else 'FAIL'})"
     )
-    gates = (ok, boids_ok, eco_ok, churn_ok, forward_ok, view_ok, single_ok)
+    timings = bench_class(args.ticks)
+    class_ok = True
+    print(f"class against arrays (all cores from {agent_module.CORES_FROM} agents):")
+    for model, n, version in timings:
+        median, fastest = timings[model, n, version]
+        line = f"  {model}, {n} agents, {version}: median {median:.3f} ms, fastest {fastest:.3f} ms"
+        if version == "class":
+            arrays = timings[model, n, "arrays"][0]
+            fast_enough = median <= arrays
+            class_ok &= fast_enough
+            line += f" ({arrays / median:.1f}x the arrays: {'pass' if fast_enough else 'FAIL'})"
+        print(line)
+    gates = (ok, boids_ok, eco_ok, churn_ok, forward_ok, view_ok, single_ok, class_ok)
     if args.check and not all(gates):
         sys.exit(1)
 
