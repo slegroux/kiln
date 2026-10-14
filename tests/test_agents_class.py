@@ -368,6 +368,7 @@ R, R_SEP = 25.0, 12.0  # the flock: aligns and coheres within R, separates withi
 
 
 class Boid(agents.Agent):
+    # bench/agents.py times a copy of this flock: a change to one belongs in the other.
     def step(self, dt, w, h):
         sx = sy = mvx = mvy = cx = cy = 0.0
         count = 0
@@ -1299,3 +1300,34 @@ def test_one_core_and_all_cores_read_the_same_globals(monkeypatch):
     ReadsK.run(large)  # all cores, built later: the same K
     assert ReadsK._step.kernel_cores is not None
     assert small.x.tolist() == large.x.tolist() == [1.0] * 10
+
+
+def test_neighbour_lists_keep_the_order_of_senses_neighbours():
+    # Sums run in this order, so a reorder changes the flock by about 1e-14: the sets above
+    # and the 1e-12 tolerance can't see it, so the order is checked exactly.
+    for n in (0, 1, 2, 50, 3_000):
+        rng = np.random.default_rng(n)
+        pop = agents.Population(n, pos=rng.uniform(0, 4 * math.sqrt(n + 1), (n, 2)))
+        pop.sense(3.0)
+        start, neighbour, distance = _compile.neighbour_lists(pop)
+        src, dst, dist, count = agent_senses.neighbours(pop, 3.0)
+        assert np.array_equal(start, np.concatenate([[0], np.cumsum(count)]))
+        order = np.argsort(src, kind="stable")  # by agent, each in the order given
+        assert np.array_equal(neighbour, dst[order]) and np.array_equal(distance, dist[order])
+
+
+@pytest.mark.parametrize("n", [0, 1])
+def test_no_agent_and_one_run_on_all_cores(monkeypatch, n):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 0)
+    pop = Loops.population(n)
+    pop.sense(1.0)
+    Loops.run(pop)
+    assert Loops._step.kernel_cores is not None and pop.seen.tolist() == [0] * n
+
+
+def test_a_sensed_pair_beyond_the_population_is_refused():
+    pop = Loops.population(4, pos=[[0.0, 0.0], [0.5, 0.0], [5.0, 0.0], [9.0, 0.0]])
+    pop.sense(1.0)
+    pop.senses._j[0] = 4  # what a population changed behind sense's back would give
+    with pytest.raises(RuntimeError, match="name agents beyond the population's 4"):
+        _compile.neighbour_lists(pop)

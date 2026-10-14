@@ -331,25 +331,28 @@ def neighbour_lists(pop) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         ``start``, (n + 1,) ints, and ``neighbour`` and ``distance``, one per pair seen.
 
     Raises:
-        RuntimeError: If the lists don't hold every pair once from each end.
+        RuntimeError: If a sensed pair names an agent the population doesn't have.
     """
     from kiln.agents import senses as _senses
 
-    sensed = pop.senses
+    sensed, n = pop.senses, len(pop)
     if sensed._heading is None and np.array_equal(pop.pos, sensed._pos):
-        lists = _both_ways_by_agent(sensed._i, sensed._j, sensed._d, len(pop))
-        _cover(lists[0], 2 * len(sensed._i))
-        return lists
+        _in_range(n, sensed._i, sensed._j)  # before the unchecked writes below
+        return _both_ways_by_agent(sensed._i, sensed._j, sensed._d, n)
     src, dst, dist, count = _senses.neighbours(pop, sensed.radius)
-    start = np.zeros(len(pop) + 1, np.int64)
+    _in_range(n, src, dst)
+    start = np.zeros(n + 1, np.int64)
     np.cumsum(count, out=start[1:])
-    _cover(start, len(src))  # before _by_agent's unchecked writes
     return (start, *_by_agent(src, dst, dist, start))
 
 
-def _cover(start: np.ndarray, pairs: int) -> None:
-    if start[-1] != pairs:
-        raise RuntimeError(f"the neighbour counts cover {start[-1]} of {pairs} pairs")
+def _in_range(n: int, *agents: np.ndarray) -> None:
+    for which in agents:
+        if len(which) and not 0 <= which.min() <= which.max() < n:
+            raise RuntimeError(
+                f"the sensed pairs name agents beyond the population's {n}: call pop.sense "
+                "again after changing the population"
+            )
 
 
 @numba.njit(cache=CACHE)

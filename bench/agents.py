@@ -38,8 +38,9 @@ coheres, in a world that grows with the agents so each has about 10 neighbours; 
 time the whole step, sensing included. The forager seeks the food when hungry and wanders
 when fed (``seek``, ``wander`` and ``np.where`` as arrays). The class runs where ``run``
 puts it (all cores from about 5,000 agents); at 10,000 the flock is also timed forced
-onto one core and onto all of them. --check exits 1 if the class's median is above the
-arrays' at any size.
+onto one core and onto all of them. The arrays and the class take turns, one step each,
+so a burst of load from elsewhere lands on both; --check exits 1 if the median of the
+per-step ratios, arrays over class, is below 1 at any size.
 """
 
 import argparse
@@ -263,6 +264,8 @@ def bench_forward(steps):
 
 
 class Boid(agents.Agent):
+    # The flock of tests/test_agents_class.py, copied so the bench doesn't import the
+    # tests: a change to one belongs in the other.
     def step(self, dt, w, h):
         sx = sy = mvx = mvy = cx = cy = 0.0
         count = 0
@@ -330,6 +333,23 @@ def cores_from(n):
         agent_module._CORES_FROM = was
 
 
+def paired(a, b, steps):
+    """Median and fastest ms of ``a`` and of ``b``, run in turns, and the median of a / b."""
+    ta, tb, ratio = [], [], []
+    for i in range(steps + WARMUP):
+        t0 = time.perf_counter()
+        a()
+        t1 = time.perf_counter()
+        b()
+        t2 = time.perf_counter()
+        if i >= WARMUP:
+            ta.append((t1 - t0) * 1000.0)
+            tb.append((t2 - t1) * 1000.0)
+            ratio.append((t1 - t0) / (t2 - t1))
+    a_ms = (statistics.median(ta), min(ta))
+    return a_ms, (statistics.median(tb), min(tb)), statistics.median(ratio)
+
+
 def median_ms(step, steps):
     times = []
     for i in range(steps + WARMUP):
@@ -341,9 +361,13 @@ def median_ms(step, steps):
 
 
 def bench_class(steps):
-    """Median and fastest ms per step, by (model, agents, version)."""
+    """Median and fastest ms per step, by (model, agents, version), and the paired ratios.
+
+    Returns:
+        The timings, and arrays / class per step (median) by (model, agents).
+    """
     dt = 1 / 60
-    result = {}
+    result, ratios = {}, {}
     for n in CLASS_SIZES:
         w = math.sqrt(n * math.pi * R * R / 10 * 16 / 9)  # about 10 neighbours each
         h = w * 9 / 16
@@ -368,8 +392,8 @@ def bench_class(steps):
             Boid.run(pop, dt, w, h)
 
         ours = Boid.population(n, pos=pos, vel=vel)
-        result["flock", n, "arrays"] = median_ms(arrays_flock, steps)
-        result["flock", n, "class"] = median_ms(lambda pop=ours: class_flock(pop), steps)
+        timed = paired(arrays_flock, lambda pop=ours: class_flock(pop), steps)
+        result["flock", n, "arrays"], result["flock", n, "class"], ratios["flock", n] = timed
         if n >= 10_000:
             for name, at in (("class, one core", n + 1), ("class, all cores", 1)):
                 ours = Boid.population(n, pos=pos, vel=vel)
@@ -391,11 +415,10 @@ def bench_class(steps):
             pop.energy -= 0.05 * dt
 
         mine = Forager.population(n, pos=pos, vel=vel, energy=energy)
-        result["forager", n, "arrays"] = median_ms(arrays_forage, steps)
-        result["forager", n, "class"] = median_ms(
-            lambda pop=mine: Forager.run(pop, dt, *FOOD, 30.0), steps
-        )
-    return result
+        timed = paired(arrays_forage, lambda pop=mine: Forager.run(pop, dt, *FOOD, 30.0), steps)
+        result["forager", n, "arrays"], result["forager", n, "class"] = timed[:2]
+        ratios["forager", n] = timed[2]
+    return result, ratios
 
 
 def main():
@@ -457,17 +480,17 @@ def main():
         f"brain forward, {BRAINS} brains 16-16-4, float32: median {median:.3f} ms, "
         f"fastest {fastest:.3f} ms (gate {FORWARD32_GATE_MS} ms: {'pass' if single_ok else 'FAIL'})"
     )
-    timings = bench_class(args.ticks)
+    timings, ratios = bench_class(args.ticks)
     class_ok = True
-    print(f"class against arrays (all cores from {agent_module._CORES_FROM} agents):")
+    print(f"class against arrays, in turns (all cores from {agent_module._CORES_FROM} agents):")
     for model, n, version in timings:
         median, fastest = timings[model, n, version]
         line = f"  {model}, {n} agents, {version}: median {median:.3f} ms, fastest {fastest:.3f} ms"
         if version == "class":
-            arrays = timings[model, n, "arrays"][0]
-            fast_enough = median <= arrays
+            ratio = ratios[model, n]
+            fast_enough = ratio >= 1.0
             class_ok &= fast_enough
-            line += f" ({arrays / median:.1f}x the arrays: {'pass' if fast_enough else 'FAIL'})"
+            line += f" ({ratio:.2f}x the arrays, per step: {'pass' if fast_enough else 'FAIL'})"
         print(line)
     gates = (ok, boids_ok, eco_ok, churn_ok, forward_ok, view_ok, single_ok, class_ok)
     if args.check and not all(gates):
