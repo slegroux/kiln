@@ -5,8 +5,13 @@ slot instrument (a ``kiln.Synth`` by default) that holds a note while its agent 
 foreground. ``bind`` says what of the body the voice plays: a ``Rhythm`` that moves its
 loudness and its cutoff, and fields for its pitch and its pan::
 
+    def voice():  # a Synth's controls are attributes, set on the new instrument
+        synth = kiln.Synth()
+        synth.cutoff = 900.0
+        return synth
+
     breath = agents.Rhythm(pop, rate="breath_rate", depth=0.3, rng=rng)
-    voices = agents.Voices(pop, voice=lambda: kiln.Synth(cutoff=900), foreground=1)
+    voices = agents.Voices(pop, voice=voice, foreground=1)
     voices.bind(amp=breath, cutoff=(breath, 400.0, 2400.0), pitch="pitch", pan="pan")
     ...
     voices.update(salience=-np.linalg.norm(pop.pos - listener, axis=1))  # once per frame
