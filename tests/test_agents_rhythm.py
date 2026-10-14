@@ -671,7 +671,7 @@ AV = _bench()
 
 @pytest.mark.parametrize("case", list(AV.PHASE_CASES))
 def test_the_sound_breathes_in_phase_with_the_drawing(case):
-    """Offline, the envelope's phase is the drawing's within 2 ms (measured: 0.3 to 0.9).
+    """Offline, the envelope's phase is the drawing's within 2 ms (measured: 0.02 to 0.55).
 
     Rate changes at chosen frames, on consecutive frames (at 144 fps, several anchors are
     in flight within the lag) and inside fixed steps at 30 and 144 fps; one case with a
@@ -703,7 +703,8 @@ class Breathing(kiln.App):
 
     def draw(self):
         kiln.background(0)
-        self.drawn.append((self.breath._now(), float(self.breath.value()[0])))
+        now = self.breath._now()
+        self.drawn.append((now, float(self.breath.value()[0]), self.breath._segment_at(0, now)[2]))
         kiln.circle(16, 16, 8 * (1 + self.breath.value()[0]))
 
 

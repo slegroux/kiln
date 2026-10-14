@@ -40,11 +40,12 @@ agent's drawing and its sound is at most PHASE_GATE_MS. The phase is measured of
 (``part_phase``, ``tests/test_agents_rhythm.py`` runs the same cases): one agent, its
 ``Rhythm`` bound to a plain sine ``Synth`` by ``agents.Voices``, rendered frame by frame
 as the docs record a sketch, with rate changes at chosen frames, on consecutive frames
-and inside fixed steps, at 30, 60 and 144 fps. The envelope (the analytic signal's
-magnitude, smoothed without delay) is set against the drawn value two ways: the times
-both cross their middle, and frame by frame, the least phase error the gap between the
-two values implies. The limiter's lookahead is taken off the sound's times. The sound
-the loop plays is 8 slot voices only; the bank and the crowd arrive with plan item 6.
+and inside fixed steps, at 30, 60 and 144 fps. The envelope (demodulated at the
+carrier, averaged without delay over two of its periods) is set against the drawn value
+two ways: the times both cross their middle, and frame by frame, the least phase error
+the gap between the two values implies at the rate in force there. The limiter's
+lookahead is taken off the sound's times. The sound the loop plays is 8 slot voices only;
+the bank and the crowd arrive with plan item 6.
 
 The loop part plays on the audio device (silently: master gain 0) and opens a window, so it
 is a bench, not a test: nothing in the test suite or CI runs it.
@@ -514,6 +515,7 @@ def part_loop(seconds: float) -> dict:
 # --- 4. seen and heard: the phase error -------------------------------------------------
 
 PHASE_GATE_MS = 2.0
+CARRIER_HZ = 1000.0  # the breathing voice's pitch: its envelope is demodulated there
 # Each case: fps, seconds, the rate changes (frame -> rate, or fixed step -> rate), keywords.
 PHASE_CASES = {
     "60 fps, 30 s, 3 rate changes": (60, 30.0, {433: 2.0, 905: 0.7, 1344: 1.6}, {}),
@@ -569,14 +571,15 @@ def breathing_run(fps, seconds, changes, *, steps=False, lookahead=None, latency
     1/fps of sound is rendered, inside ``offline.rendering``. Needs ``KILN_AUDIO=offline``.
 
     Returns the audio (mono), the sample clock at its first sample, the sample rate, the
-    limiter's latency in samples, and the drawing: ``(heard time, value)`` per frame.
+    limiter's latency in samples, and the drawing: ``(heard time, value, rate in force)``
+    per frame.
     """
     import kiln
     from kiln import _state, agents
     from kiln.sound import _shared, offline
     from kiln.testing import pinned_clock
 
-    pop = agents.Population(1, rate=1.0, pitch=1000.0)
+    pop = agents.Population(1, rate=1.0, pitch=CARRIER_HZ)
     breath = agents.Rhythm(pop, rate="rate", depth=0.5)
 
     audio, drawn = [], []
@@ -599,7 +602,8 @@ def breathing_run(fps, seconds, changes, *, steps=False, lookahead=None, latency
                     pop.rate[:] = changes[frame]
                 voices.update()
                 _state.run_frame_hooks()
-                drawn.append((breath._now(), float(breath.value()[0])))  # App.draw
+                now = breath._now()  # App.draw, and the rate in force there
+                drawn.append((now, float(breath.value()[0]), breath._segment_at(0, now)[2]))
                 audio.append(offline.render(1 / fps)[:, 0])
             voices.instruments[0].note_off()
         compensation = _shared.limiter_latency()
@@ -617,7 +621,7 @@ def zero_crossings(t, y):
     return t[i] + (y[i] / (y[i] - y[i + 1])) * (t[i + 1] - t[i]), np.where(up[i + 1], 1, -1)
 
 
-def phase_error_ms(audio, start, sr, compensation, drawn, latency=0.0, skip=1.0, top_rate=2.5):
+def phase_error_ms(audio, start, sr, compensation, drawn, latency=0.0, skip=1.0):
     """The phase error between the drawing and the sound, in ms, measured two ways.
 
     Returns the largest time between the drawing's and the sound's crossings of their
@@ -625,16 +629,15 @@ def phase_error_ms(audio, start, sr, compensation, drawn, latency=0.0, skip=1.0,
     """
     depth = 0.5
     n = len(audio)
-    spectrum = np.fft.fft(audio)  # the envelope: the analytic signal's magnitude
-    analytic = np.zeros(n)
-    analytic[0] = 1.0
-    analytic[1 : (n + 1) // 2] = 2.0
-    if n % 2 == 0:
-        analytic[n // 2] = 1.0
-    envelope = np.abs(np.fft.ifft(spectrum * analytic))
-    smooth = np.fft.rfft(envelope)
-    smooth[np.fft.rfftfreq(n, 1 / sr) > 40.0] = 0.0  # zero-phase: no delay added
-    envelope = np.fft.irfft(smooth, n)
+    # The envelope: demodulated at the voice's 1 kHz, then averaged over one carrier
+    # period twice, centred (no delay; it smooths over 2 ms, so a kink stays sharp).
+    t = np.arange(n) / sr
+    period = np.ones(int(round(sr / CARRIER_HZ)))
+    twice = np.convolve(period, period)
+    twice /= twice.sum()
+    i = np.convolve(audio * np.cos(2 * np.pi * CARRIER_HZ * t), twice, "same")
+    q = np.convolve(audio * np.sin(2 * np.pi * CARRIER_HZ * t), twice, "same")
+    envelope = 2.0 * np.hypot(i, q)
     # output sample i left the limiter `compensation` samples after it was made, and was
     # made at the heard time master.time gives it
     heard = (start + np.arange(n) - compensation) / sr + latency
@@ -653,7 +656,8 @@ def phase_error_ms(audio, start, sr, compensation, drawn, latency=0.0, skip=1.0,
     # 2 pi rate depth e, so the gap over that bound is the least phase error it implies.
     frames = (drawn[:, 0] > lo) & (drawn[:, 0] < hi)
     swing = np.interp(drawn[frames, 0], heard[keep], envelope[keep]) / middle - 1.0
-    gap = np.abs(swing - drawn[frames, 1]) / (2.0 * np.pi * top_rate * depth)
+    rate = np.maximum(drawn[frames, 2], 1e-3)  # the rate in force at each frame
+    gap = np.abs(swing - drawn[frames, 1]) / (2.0 * np.pi * rate * depth)
     return 1e3 * max(errors), 1e3 * gap.max()
 
 
