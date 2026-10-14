@@ -425,6 +425,9 @@ def record_visual(
     fps: int = 60,
     video_fps: int = 30,
     events=(),
+    width: int | None = None,
+    crf: int = 25,
+    with_gui: bool = False,
 ):
     """Runs an App offscreen and shows one video: its animation with the sound it made.
 
@@ -432,7 +435,9 @@ def record_visual(
     video keeps every ``fps // video_fps``-th frame and the sound as an AAC track, and is
     written with ``show_video``'s encoder to ``media/<page>-<n>.mp4``, with a poster
     (``media/<page>-<n>.jpg``, the middle frame). It plays with controls, not by itself,
-    because it has sound.
+    because it has sound. ``width`` scales the video down to that many pixels across,
+    ``crf`` is the H.264 quality (higher is smaller and softer), and ``with_gui=True``
+    includes the ``kiln.Gui`` panels, as in ``show``.
     """
     import soundfile
 
@@ -447,7 +452,9 @@ def record_visual(
     _sound["clip"] = []
     try:
         with pinned_clock(fps):
-            render_frames(app, frames=frames, size=size, events=events, on_frame=on_frame)
+            render_frames(
+                app, frames=frames, size=size, events=events, on_frame=on_frame, with_gui=with_gui
+            )
     finally:
         clip, _sound["clip"] = _sound["clip"], None
     _sound["count"] += 1
@@ -456,15 +463,19 @@ def record_visual(
     rate = int(_shared.block[_shared.H_SR])
     audio = np.clip(np.concatenate(clip)[:, 0], -1, 1)
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels[:: fps // video_fps]]
+    if width is not None and width < images[0].width:
+        height = round(images[0].height * width / images[0].width)
+        images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
     poster = images[len(images) // 2]
     poster.save(_SOUND_MEDIA / f"{name}.jpg", format="JPEG", quality=80, optimize=True)
     with tempfile.TemporaryDirectory() as folder:
         wav = Path(folder) / "sound.wav"
         soundfile.write(wav, audio, rate, subtype="PCM_16")
-        _encode_mp4(images, video_fps, _SOUND_MEDIA / f"{name}.mp4", audio=wav)
+        _encode_mp4(images, video_fps, _SOUND_MEDIA / f"{name}.mp4", audio=wav, crf=crf)
+    shown, high = images[0].size
     display(
         HTML(
-            f'<video controls loop preload="metadata" width="{size[0]}" height="{size[1]}" '
+            f'<video controls loop preload="metadata" width="{shown}" height="{high}" '
             f'poster="media/{name}.jpg" style="max-width: 100%; height: auto">'
             f'<source src="media/{name}.mp4" type="video/mp4"></video>'
         )
@@ -488,40 +499,3 @@ def save_frame(
     picture = picture.quantize(128, method=PILImage.Quantize.FASTOCTREE)
     picture.save(_SOUND_MEDIA / f"{name}.png", optimize=True)
     display(HTML(f'<img src="media/{name}.png" width="{size[0] // 2 + 200}" alt="{name}">'))
-
-
-def show_still(
-    app,
-    name: str,
-    frames: int = 1,
-    size: tuple[int, int] = (1024, 768),
-    width: int = 640,
-    events=(),
-    with_gui: bool = False,
-    quality: int = 72,
-) -> None:
-    """Runs an App (sound included) and shows its last frame as media/<name>.jpg.
-
-    A small JPEG stands in for a video on gallery cards for sound examples, which the
-    page cannot play: ``width`` scales it down, ``quality`` is the JPEG quality.
-    """
-    with pinned_clock(STILL_FPS):
-        pixels = render_frames(
-            _as_app(app),
-            frames=frames,
-            size=size,
-            events=events,
-            with_gui=with_gui,
-            on_frame=lambda _: wait(1 / STILL_FPS),
-        )
-    picture = PILImage.fromarray(pixels, "RGBA").convert("RGB")
-    if width < picture.width:
-        height = round(picture.height * width / picture.width)
-        picture = picture.resize((width, height), PILImage.Resampling.LANCZOS)
-    _SOUND_MEDIA.mkdir(exist_ok=True)
-    picture.save(_SOUND_MEDIA / f"{name}.jpg", format="JPEG", quality=quality, optimize=True)
-    img = (
-        f'<img src="media/{name}.jpg" width="{picture.width}" alt="{name}" '
-        'style="max-width: 100%; height: auto">'
-    )
-    display(HTML(img))

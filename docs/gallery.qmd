@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../examples")
-from _render import compact_video, show, show_still, show_video, wait
+from _render import compact_video, record_visual, show, show_video, sound_page
 
 import kiln
 from kiln import Key
@@ -30,6 +30,7 @@ def example(filename):
 
 SIZE = (1024, 768)
 compact_video("gallery", fps=30)  # videos as light files next to the page
+sound_page("gallery-sound")  # the sound examples' videos (with sound): gallery-sound-1.mp4, ...
 ```
 
 Kiln's examples live in `examples/`: a showcase of the whole API, six original scenes,
@@ -494,24 +495,30 @@ show(example("09_gui.py").GuiExample(), frames=40, size=SIZE, events=events, wit
 ## Sound
 
 These examples need the sound extra (`pip install "kiln-gl[sound]"`) and play through your
-speakers, so the page cannot play them: each card is a still of the example running, with
-its sound rendered offline. Each has a tutorial with the sound on it.
+speakers. Each card is a video of the example running, with its sound rendered offline
+(press play: the videos start silent and paused). Each has a tutorial with the sound on it.
 
 ### Mouse synth
 
 ```{python}
 #| echo: false
-show_still(example("10_synth.py").SynthExample(), "gallery-s10", frames=60, size=(1024, 768), events=[(5, MousePress(x=700, y=250)), (40, MouseMove(300, 500))])
+# The mouse holds a note, slides it across the pitch grid, then down to close the filter.
+events = [(5, MousePress(x=200, y=200))]
+events += [(i, MouseMove(200 + 600 * (i - 30) / 200, 200)) for i in range(30, 230)]
+events += [(i, MouseMove(800, 200 + 400 * (i - 230) / 150)) for i in range(230, 380)]
+events += [(400, MouseRelease())]
+record_visual(example("10_synth.py").SynthExample(), frames=420, size=(1024, 768), width=640, crf=28, events=events)
 ```
 
-[`10_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/10_synth.py): a mouse synth, pitch across and filter cutoff up. The picture is deliberately plain: a dot that follows the held note over a pitch grid, with the readout above. See the [Sound tutorial](tutorials/sound.qmd).
+[`10_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/10_synth.py): a mouse synth, pitch across and filter cutoff up. The picture is deliberately plain: a dot that follows the held note over a pitch grid, with the readout above; in the video the mouse holds a note, slides it up, then closes the filter. See the [Sound tutorial](tutorials/sound.qmd).
 
 
 ### Audio-reactive
 
 ```{python}
 #| echo: false
-show_still(example("11_audio_reactive.py").AudioReactiveExample(), "gallery-s11", frames=250, size=(1024, 768), events=[(0, MouseMove(512, 150))])
+events = [(0, MouseMove(512, 150))] + [(i, MouseMove(512 + 200 * math.sin(i / 60), 150 + 120 * (1 + math.sin(i / 90)))) for i in range(120, 420)]
+record_visual(example("11_audio_reactive.py").AudioReactiveExample(), frames=420, size=(1024, 768), width=640, crf=30, events=events)
 ```
 
 [`11_audio_reactive.py`](https://github.com/slegroux/kiln/blob/main/examples/11_audio_reactive.py): a spectrum, waveform and level drawn live from a synth. See [Audio-reactive visuals](tutorials/audio-reactive.qmd).
@@ -521,7 +528,7 @@ show_still(example("11_audio_reactive.py").AudioReactiveExample(), "gallery-s11"
 
 ```{python}
 #| echo: false
-show_still(example("13_sfx.py").SfxExample(), "gallery-s13", frames=40, size=(1024, 768), events=[(10, MouseMove(760, 230))])
+record_visual(example("13_sfx.py").SfxExample(), frames=420, size=(1024, 768), width=640, crf=30, events=[(10, MouseMove(760, 230)), (300, KeyPress(ord(" ")))])
 ```
 
 [`13_sfx.py`](https://github.com/slegroux/kiln/blob/main/examples/13_sfx.py): bouncing balls pluck a melody and everything they touch goes bling. See [Plucks and sound effects](tutorials/sfx.qmd).
@@ -531,7 +538,7 @@ show_still(example("13_sfx.py").SfxExample(), "gallery-s13", frames=40, size=(10
 
 ```{python}
 #| echo: false
-show_still(example("14_drums.py").DrumsExample(), "gallery-s14", frames=300, size=(1024, 768))
+record_visual(example("14_drums.py").DrumsExample(), frames=420, size=(1024, 768), width=640, crf=30)
 ```
 
 [`14_drums.py`](https://github.com/slegroux/kiln/blob/main/examples/14_drums.py): a 16-step drum machine at 122 BPM that lights the picture. See [Drums](tutorials/drums.qmd).
@@ -541,7 +548,7 @@ show_still(example("14_drums.py").DrumsExample(), "gallery-s14", frames=300, siz
 
 ```{python}
 #| echo: false
-show_still(example("18_sequencer.py").SequencerExample(), "gallery-s18", frames=240, size=(1024, 768), events=[(0, MouseMove(500, 300))])
+record_visual(example("18_sequencer.py").SequencerExample(), frames=420, size=(1024, 768), width=640, crf=30, events=[(0, MouseMove(500, 300))])
 ```
 
 [`18_sequencer.py`](https://github.com/slegroux/kiln/blob/main/examples/18_sequencer.py): a step sequencer whose picture pulses exactly with the beat. See [Sequencer](tutorials/sequencer.qmd).
@@ -551,17 +558,20 @@ show_still(example("18_sequencer.py").SequencerExample(), "gallery-s18", frames=
 
 ```{python}
 #| echo: false
-class Snapshot(example("19_melodic_techno.py").MelodicTechno):
-    """Starts the picture 38 s in: the music is rendered ahead before the first frame."""
+from kiln.sound.offline import render
+
+
+class Drop(example("19_melodic_techno.py").MelodicTechno):
+    """Starts the picture just before the drop, at 29.5 s: the music is rendered ahead, unrecorded."""
 
     def setup(self):
         super().setup()
-        wait(38.0)
+        render(29.5)
 
 
-snapshot = Snapshot()
-show_still(snapshot, "gallery-s19", frames=40, size=(1280, 800))
-snapshot.track.close()
+drop = Drop()
+record_visual(drop, frames=480, size=(1280, 800), width=640, crf=30)
+drop.track.close()
 ```
 
 [`19_melodic_techno.py`](https://github.com/slegroux/kiln/blob/main/examples/19_melodic_techno.py): a one-minute melodic techno track with visuals on its beat. See [Making a track](tutorials/melodic-techno.qmd).
@@ -571,7 +581,7 @@ snapshot.track.close()
 
 ```{python}
 #| echo: false
-show_still(example("20_gui_synth.py").GuiSynthExample(demo=True), "gallery-s20", frames=100, size=(640, 500), with_gui=True)
+record_visual(example("20_gui_synth.py").GuiSynthExample(demo=True), frames=420, size=(640, 500), crf=28, with_gui=True)
 ```
 
 [`20_gui_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/20_gui_synth.py): a synth you play and shape from a panel, with the sound drawn live. See the [Sound tutorial](tutorials/sound.qmd).

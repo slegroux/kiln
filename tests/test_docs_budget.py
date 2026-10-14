@@ -10,7 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # Raised from 6 for the sound pages (user, 2026-10-10).
 # Raised from 10 for the gallery and remix videos (plan kiln-docs-gallery-videos, 2026-10-12).
-MEDIA_MB = 15  # the videos, posters, images and sounds under docs/**/media
+# Raised from 15 for videos with sound in the gallery and sound tutorials (user, 2026-10-14).
+MEDIA_MB = 20  # the videos, posters, images and sounds under docs/**/media
 TOTAL_MB = 25  # those plus the executed pages' output in docs/_freeze
 PAGE_MB = 4  # one page's media and freeze output
 
