@@ -207,7 +207,7 @@ def test_reset_without_collect_zeroes_the_same_things():
     kept.note_on(220)
     render(0.2)
     _reset(collect=False)
-    for (a, b), expected in zip(_ZEROED, with_gc):
+    for (a, b), expected in zip(_ZEROED, with_gc, strict=True):
         assert np.array_equal(_shared.block[a:b], expected), (a, b)
     assert _shared.block[_shared.H_FRAMES] == _shared.block[_shared.H_NOTES_ON] == 0.0
     del kept
