@@ -46,8 +46,8 @@ AA match every other kind. A line is always stroked (its SDF is unsigned), so
 its record carries the line width in ``stroke_w`` even under ``fill()``.
 
 Every kind's ``KIND_*`` value is pre-assigned in ``_KINDS`` below (circle 0,
-ellipse 1, rect 2, rounded rect 3, line 4, triangle 5, glyph 6), so slices that
-add kinds in parallel never collide. Implementing a kind means a ``case`` in
+ellipse 1, rect 2, rounded rect 3, line 4, triangle 5, glyph 6), so kinds added
+independently never collide. Implementing a kind means a ``case`` in
 ``sdf.vert`` (its oriented bounding quad) and a ``case`` in ``sdf.frag`` (its
 signed distance). ``KIND_*`` are floats in the record and ints in the shaders'
 ``#define``.
@@ -195,8 +195,8 @@ frame, building nothing new. A frame here runs from the end of the last real
 ``end_frame`` (``frame_serial`` advances there, not during a ``flush``), so
 draws made in ``update`` and in ``draw`` count as one frame: a rewrite in
 ``draw`` never writes the generation ``update``'s draws, rendered at the frame
-start, are reading. A partial update of a buffer read this frame
-still renders the frame so far first (``flush_if_used``), as before.
+start, are reading. A partial update of a buffer read this frame still
+renders the frame so far first (``flush_if_used``).
 
 Materials (user shaders)
 ------------------------
@@ -1123,21 +1123,21 @@ class Renderer2D:
         self.segments = []
         self.open_batch = None
         self.open_texture = None
-        # The owners (Textures, later Fbos and Shaders) the pending segments use;
+        # The owners (Textures, Fbos, Vbos and Shaders) the pending segments use;
         # it also keeps a drawn Texture alive until its draws are rendered.
         self._used = set()
         # Records and mesh vertices already uploaded this frame (the watermark).
         self._records_uploaded = 0
         self._mesh_uploaded = 0
         self.current_target = None
-        # --- Fbo targets: (fbo, previous target, matrix, matrix stack, style) ---
+        # Fbo targets: (fbo, previous target, matrix, matrix stack, style).
         self.target_stack = []
         self.current_shader = None
-        # --- Textured mesh batch: the Texture that Mesh.draw samples, set by ``with texture:`` ---
+        # Textured mesh batch: the Texture that Mesh.draw samples, set by ``with texture:``.
         self.bound_texture = None
         self.draw_calls = 0
         self.target = None
-        # --- Overlay (kiln.Gui): the presentation image, made on the first overlay ---
+        # Overlay (kiln.Gui): the presentation image, made on the first overlay.
         self._screen = None
         # The window segments' target key: None, or the presentation image in the overlay.
         self._window_slot = None
@@ -1170,9 +1170,8 @@ class Renderer2D:
         self._sdf_vert = (_SHADER_DIR / "sdf.vert").read_text()
         self._sdf_frag = (_SHADER_DIR / "sdf.frag").read_text()
         self._records = ctx.image((_TEXELS_PER_ROW, 1), "rgba32float")
-        # --- glyph kind: the bitmap font atlas, created once ---
+        # Glyph kind: the bitmap font atlas, created once.
         self._glyph_atlas = ctx.image(bitmap_font.ATLAS_SIZE, "r8unorm", bitmap_font.atlas_pixels())
-        # --- end glyph kind ---
         # Mesh batch state.
         self.mesh_blocks = []
         self._mesh_count = 0
@@ -1612,8 +1611,6 @@ class Renderer2D:
         projection += (0.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 1.0)
         return array("f", projection), array("f", pixels), array("f", (ratio,))
 
-    # ---------------------------------------------------------------------------
-
     # --- Materials: a Shader's code in the built-in pipelines -------------
 
     def _compile(self, kind: int, state, **kwargs):
@@ -1718,8 +1715,6 @@ class Renderer2D:
                 sampler.update(image=slot.image, **slot.sampler)
             samplers.append(sampler)
         kwargs["resources"] = kwargs.get("resources", []) + samplers
-
-    # --- end materials -------------------------------------------------------------
 
     def _build_opaque(self, blend, target, texture, shader, template):
         if template is None:
@@ -1965,18 +1960,18 @@ class Renderer2D:
     def flush_if_used(self, owner) -> None:
         """Renders this frame's draws so far if any of them uses ``owner``.
 
-        Call it before changing or freeing a Texture (later an Fbo or Shader),
+        Call it before changing or freeing a Texture, Fbo, Vbo or Shader,
         so draws already made keep what they drew.
         It is a set lookup, so calling it often is cheap.
 
         Args:
-            owner: A Texture (or, later, an Fbo or Shader).
+            owner: A Texture, Fbo, Vbo or Shader.
         """
         if owner in self._used:
             self.flush()
 
     def release_owner(self, owner) -> None:
-        """Releases the cached pipelines of a Texture (later an Fbo or Shader) being released.
+        """Releases the cached pipelines of a Texture, Fbo, Vbo or Shader being released.
 
         Draws of ``owner`` already made this frame are rendered first, so
         releasing it right after drawing it keeps the drawing.
@@ -2126,8 +2121,6 @@ class Renderer2D:
         self.overlay_shown = False
         self.pipelines.release_owner(screen)
         self.ctx.release(screen.image)
-
-    # ---------------------------------------------------------------------------
 
     def begin_frame(self) -> None:
         """Starts a frame: resets the transform and batches, schedules the automatic clear.
@@ -2440,8 +2433,6 @@ class Renderer2D:
         self._mesh_buffer.write(data, offset=self._mesh_uploaded * vertex_bytes)
         self._mesh_uploaded = self._mesh_count
         blocks.clear()
-
-    # ---------------------------------------------------------------------------
 
     def present(self, framebuffer_size: tuple[int, int]) -> None:
         """Blits the frame (the ``pixel_size`` corner) to the window's framebuffer.

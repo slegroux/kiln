@@ -103,8 +103,7 @@ def _format(value: float, lo: float, hi: float, integer: bool, fmt: str | None =
         return f"{value:,}"
     # Two decimals of the range, at least one: 0-5 shows 1.60, 0.001-0.02 shows 0.0060,
     # 10-300 shows 140.0.
-    decimals = max(1, min(6, 2 - math.floor(math.log10(hi - lo))))
-    return f"{value:.{decimals}f}"
+    return f"{value:.{_decimals(lo, hi)}f}"
 
 
 class Widget:
@@ -408,11 +407,10 @@ class Slider(Widget):
 class Toggle(Widget):
     """A pill switch: the name on the left, the pill on the right.
 
-    A press flips the Parameter (a bool). The knob travels over
-    ``theme.TOGGLE_FADE``, timed by the frame clock, and the pill fills with the
-    accent as it goes. A toggle that was not drawn last frame (its first draw, or its
-    folder or panel folded or hidden) shows its state at once rather than easing from a
-    stale one.
+    A press flips the Parameter (a bool). The knob travels over ``theme.TOGGLE_FADE``,
+    timed by the frame clock, and the pill fills with the accent as it goes. A toggle
+    that was not drawn last frame (its first draw, or its folder or panel folded or
+    hidden) shows its state at once rather than easing from a stale one.
     """
 
     cursor = "hand"

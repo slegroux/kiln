@@ -36,6 +36,7 @@ from kiln.graphics._style import (
 )
 from kiln.graphics.bulk import circles, ellipses, lines, rects
 from kiln.graphics.renderer import (
+    _INV255,
     KIND_CIRCLE,
     KIND_ELLIPSE,
     KIND_GLYPH,
@@ -48,8 +49,6 @@ from kiln.graphics.renderer import (
 )
 from kiln.graphics.truetype import Font
 
-_INV255 = 1.0 / 255.0
-
 
 def _rgba(r, g, b, a) -> tuple[float, float, float, float]:
     """Any colour form (0-255, see ``fill``) as four floats in [0, 1], without clamping."""
@@ -61,10 +60,6 @@ def _rgba(r, g, b, a) -> tuple[float, float, float, float]:
         if r.__class__ is str or hasattr(r, "__iter__")
         else to_rgba255(r, g, None, a)
     )
-    return (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
-
-
-def _unit(c) -> tuple[float, float, float, float]:
     return (c[0] * _INV255, c[1] * _INV255, c[2] * _INV255, c[3] * _INV255)
 
 
@@ -1008,14 +1003,12 @@ def text(
     r.instances.extend(buf)
 
 
-# --- end bitmap text -----------------------------------------------------------
-
-
 __all__ = [
     "apply_matrix",
     "background",
     "bezier",
     "bezier_vertex",
+    "blend",
     "circle",
     "circles",
     "clear",
@@ -1027,7 +1020,6 @@ __all__ = [
     "curve_vertex",
     "ellipse",
     "ellipses",
-    "blend",
     "fill",
     "line",
     "lines",

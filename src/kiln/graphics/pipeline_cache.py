@@ -14,7 +14,7 @@ for the one a segment needs, keyed by
   texture and the built-in shader.
 
 Owners are keyed by serial number, not by the object, so the cache never
-keeps a ``Texture`` (or, later, an ``Fbo`` or ``Shader``) alive. An owner
+keeps a Texture, Fbo, Vbo or Shader alive. An owner
 releases its pipelines with ``release_owner`` when it is released.
 
 zengl 2.7.3 cannot point an existing pipeline's sampler at a different image

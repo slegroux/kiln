@@ -1,8 +1,8 @@
 """GuiLayer: a window's Gui panels, and the input and drawing rules they share.
 
-The window owns one layer and offers it every
-input event before anything else sees it, through five hooks that each return
-True when the layer consumed the event:
+The window owns one layer and offers it every input event before anything else
+sees it, through five hooks that each return True when the layer consumed the
+event:
 
 - ``press(x, y, button, modifiers)``, ``move(x, y, modifiers)`` and
   ``release(x, y, button)``: mouse buttons and the pointer. A consumed move
@@ -85,8 +85,7 @@ _TAB_MODIFIERS = Key.SHIFT | Key.CONTROL | Key.ALT | Key.SUPER
 class GuiLayer:
     """The Gui panels of one window, fed input before the App and drawn after it.
 
-    Made by the window; see the module docstring
-    for its hooks and rules.
+    Made by the window; see the module docstring for its hooks and rules.
 
     Args:
         window: The GlfwWindow it belongs to.
@@ -196,12 +195,10 @@ class GuiLayer:
             self.close_popup()
         if self._focus is not None and self._focus.gui is gui:
             self.focus = None
+        gui._cancel()
         if self._captured is gui:
-            gui._cancel()
             self._captured = self._button = None
             self._orphan = bool(self.window.buttons_down)
-        else:
-            gui._cancel()
         self._update_cursor(self.window.mouse_x, self.window.mouse_y)
 
     def cancel(self) -> None:

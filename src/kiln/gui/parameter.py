@@ -35,9 +35,9 @@ immutable) or raises TypeError/ValueError with a message that reads after
 not None. ``Parameter`` rejects a starting value that ``coerce`` would clamp.
 A kind with ``infer=None`` is chosen by name: ``Parameter(..., kind="xy")``,
 which ``Gui.xy`` passes. A kind that needs data of its own (a choice's
-options) is made per Parameter, ``Kind("choice", STR, coerce_one_of(options))``,
-and passed as ``kind=`` itself. Register a kind after ``str`` unless its
-``infer`` must win over the built-in ones.
+options) is made per Parameter, by ``choice_kind(options)``, and passed as
+``kind=`` itself. Register a kind after ``str`` unless its ``infer`` must win
+over the built-in ones.
 
 Paths and presets
 -----------------
@@ -222,7 +222,6 @@ register(
         TUPLE,
         _coerce_color,
         to_json=list,
-        from_json=lambda data: data,
         infer=lambda value, lo, hi: isinstance(value, Color),
     )
 )
@@ -309,17 +308,15 @@ def _unary(op: Callable[[Any], Any], *protocols: str) -> Callable[["Parameter"],
 class Parameter:
     """A named value with a range, a default and change listeners.
 
-    ``Gui.slider`` (and every other ``Gui`` control) makes one and returns it; read
-    it wherever the sketch needs it. It has one of nine kinds: ``float``, ``int``,
-    ``bool``, ``str``, ``color``, ``xy``, ``range``, ``choice`` and ``grid``. The starting
-    value picks ``int`` (the value and both bounds are ints), ``float`` (other
-    numbers), ``bool`` (a toggle's), ``str`` (a label's or text field's) and
-    ``color`` (a ``Color``); ``Gui.xy``, ``Gui.range`` and ``Gui.choice`` name
-    theirs. Setting ``value``
-    converts to that kind and clamps to ``[min, max]``, so a Parameter never
-    holds a value its control can't show, whoever set it (the panel, the
-    sketch, or later a preset or an OSC message). numpy numbers and another
-    Parameter are fine values.
+    ``Gui.slider`` (and every other ``Gui`` control) makes one and returns it; read it
+    wherever the sketch needs it. It has one of nine kinds: ``float``, ``int``, ``bool``,
+    ``str``, ``color``, ``xy``, ``range``, ``choice`` and ``grid``. The starting value
+    picks ``int`` (the value and both bounds are ints), ``float`` (other numbers),
+    ``bool`` (a toggle's), ``str`` (a label's or text field's) and ``color`` (a
+    ``Color``); ``Gui.xy``, ``Gui.range`` and ``Gui.choice`` name theirs. Setting
+    ``value`` converts to that kind and clamps to ``[min, max]``, so a Parameter never
+    holds a value its control can't show, whoever set it (the panel, the sketch, or later
+    a preset or an OSC message). numpy numbers and another Parameter are fine values.
 
     A number Parameter reads like the number it holds, so
     ``kiln.circle(x, y, radius)`` works without ``.value``. Arithmetic with
@@ -670,13 +667,7 @@ class GridParameter(_SequenceParameter):
         self._playhead = None if step is None else int(step)
 
     def _row(self, track: "str | int") -> int:
-        if isinstance(track, str):
-            if track not in self._tracks:
-                raise ValueError(f"Parameter {self._name!r}: no track {track!r}")
-            return self._tracks.index(track)
-        if not _integral(track) or not 0 <= track < len(self._tracks):
-            raise ValueError(f"Parameter {self._name!r}: no track {track!r}")
-        return int(track)
+        return self._tracks.index(track) if isinstance(track, str) else int(track)
 
     @property
     def patterns(self) -> "GridPatterns":

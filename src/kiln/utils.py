@@ -284,7 +284,7 @@ class Window:
         window.vsync = bool(sync)
 
     @property
-    def background(self) -> "Color":
+    def background(self) -> Color:
         """The colour of the automatic clear, a ``Color`` (default gray 60).
 
         Setting it erases nothing: the colour applies from the next frame's
@@ -292,12 +292,10 @@ class Window:
         level, ``(gray, alpha)``, ``(r, g, b[, a])``, a ``Color``, or a colour
         string (``"#rrggbb[aa]"`` or a name such as ``"tomato"``), channels 0-255.
         """
-        from kiln.color import Color
-
         return Color(*(c * 255.0 for c in _window().renderer.bg_color))
 
     @background.setter
-    def background(self, color: "ColorLike") -> None:
+    def background(self, color: ColorLike) -> None:
         from kiln.graphics import _rgba
 
         if isinstance(color, str):
