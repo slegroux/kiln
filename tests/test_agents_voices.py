@@ -297,18 +297,24 @@ def test_voices_import_sound_only_when_made():
 CHUNK = 8  # the audio's rule is read back from the kernel every CHUNK samples
 
 
-def fine_run(fps, frames, *, rate=1.0, before=None, after=None):
-    """One breathing agent with a Voices; the kernel's rule is read every CHUNK samples.
+def fine_run(fps, frames, *, rate=1.0, before=None, after=None, salience=None, settle=0.3):
+    """Breathing agents with a one-slot Voices; the kernel's rule is read every CHUNK samples.
 
     ``before(frame, pop, breath)`` runs in App.update before ``voices.update``, and
-    ``after`` after it. Returns the largest drawing-versus-audio error in ms (the phase
-    gap at each drawn heard time over the rate the audio plays there) and the largest
-    jump of the audio's phase between chunks, in cycles.
+    ``after`` after it; ``salience(frame)`` picks who sounds (one agent by default; give
+    ``rate`` one per agent for more). The drawing is the phase of the agent the slot
+    plays at the drawn heard time (a new agent from the horizon of the update that gave
+    it the slot).
+    Returns the largest drawing-versus-audio error in ms (the phase gap at each drawn
+    heard time over the rate the audio plays there) and the largest jump of the audio's
+    phase between chunks, in cycles, but at a frame whose slot changed hands.
     """
-    pop = agents.Population(1, rate=rate, pitch=1000.0)
+    rates = np.atleast_1d(np.asarray(rate, dtype=np.float64))
+    pop = agents.Population(len(rates), rate=rates, pitch=1000.0)
     breath = agents.Rhythm(pop, rate="rate", depth=0.5)
     sr = float(_shared.block[H_SR])
-    heard, drawn = [], []
+    heard, drawn, swaps = [], [], []
+    holders = []  # (heard time from which the slot plays an agent, its id)
     with pinned_clock(fps), offline.rendering():
         voices = agents.Voices(pop, voice=sine, foreground=1)
         voices.bind(amp=breath, pitch="pitch")
@@ -317,11 +323,19 @@ def fine_run(fps, frames, *, rate=1.0, before=None, after=None):
             at(frame)
             if before:
                 before(frame, pop, breath)
-            voices.update()
+            held = int(voices.ids[0])
+            _, horizon = effects._heard_horizon()  # the one voices.update reads
+            voices.update(None if salience is None else salience(frame))
+            if int(voices.ids[0]) != held:
+                swaps.append(len(heard))  # the slot's rule changes hands at the horizon
+                holders.append((horizon, int(voices.ids[0])))
             if after:
                 after(frame, pop, breath)
             _state.run_frame_hooks()
-            drawn.append((breath._now(), float(breath.phase()[0])))
+            now = breath._now()
+            sounding = [i for t, i in holders if t <= now][-1:] or [held]  # heard there
+            row = int(np.searchsorted(pop.id, sounding[0]))
+            drawn.append((now, float(breath.phase()[row])))
             total, done = int(round(sr / fps)), 0
             while done < total:
                 n = min(CHUNK, total - done)
@@ -335,7 +349,7 @@ def fine_run(fps, frames, *, rate=1.0, before=None, after=None):
         synth.note_off()
         offline.render(0.05)
     heard, drawn = np.array(heard), np.array(drawn)
-    settled = slice(int(0.3 * fps), None)  # past the first frames, before the rule is on
+    settled = slice(int(settle * fps), None)  # past the first frames, before the rule is on
     samples = drawn[settled, 0] * sr
     i = np.searchsorted(heard[:, 0], samples).clip(1, len(heard) - 1)
     audio = heard[i, 1] - heard[i, 2] * (heard[i, 0] - samples) / sr  # back to the sample
@@ -343,7 +357,9 @@ def fine_run(fps, frames, *, rate=1.0, before=None, after=None):
     error_ms = 1e3 * (gap / np.maximum(heard[i, 2], 1e-9)).max()
     expected = heard[1:, 2] * np.diff(heard[:, 0]) / sr
     jump = np.abs((np.diff(heard[:, 1]) - expected + 0.5) % 1.0 - 0.5)
-    jump[: int(0.3 * sr / CHUNK)] = 0.0
+    jump[: int(settle * sr / CHUNK)] = 0.0
+    for i in swaps:  # a new agent's rule starts where the old one's left off: not a jump
+        jump[i : i + int(0.05 * sr / CHUNK)] = 0.0
     return error_ms, jump.max()
 
 
@@ -443,4 +459,19 @@ def test_an_unsent_anchor_never_goes_before_the_segment_it_follows(hooks):
             breath.anchor(time=breath._sent + 0.02)  # C, unsent, asked for before A
 
     error_ms, jump = fine_run(60, 140, before=changes)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def test_a_slot_that_changes_hands_plays_nothing_scheduled_for_its_last_agent(hooks):
+    """Review 2's B: agent 0 has an anchor sent 0.4 s ahead when agent 1 takes the slot."""
+
+    def ahead(frame, pop, breath):
+        if frame == 30:
+            pop.rate[0] = 2.0
+            breath.anchor(time=breath._default() + 0.4)
+
+    def salience(frame):
+        return np.array([1.0, 0.0]) if frame < 33 else np.array([0.0, 1.0])
+
+    error_ms, jump = fine_run(60, 120, rate=[1.0, 1.7], before=ahead, salience=salience)
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
