@@ -92,8 +92,8 @@ def render(seconds: float) -> np.ndarray:
     return out
 
 
-def _reset() -> None:
-    """Puts the offline engine back to silence at sample 0, as if just imported.
+def _reset(collect: bool = True) -> None:
+    """Puts the offline engine back to silence at sample 0.
 
     Private: for deterministic offline renders, in the docs and the tests, so that
     a render does not depend on what was played before it. Every voice stops and
@@ -102,6 +102,16 @@ def _reset() -> None:
     effects and their settings stay, so they can play on. Call it before a cell's
     first engine call. A ``Sequencer`` is stopped (its notes released first); one
     started again afterwards runs on the new clock.
+
+    Everything a render hears is as just imported. Not reset: ``H_CALLS``, the stats
+    counters (steals, budget fades, admit waits, underflows), ``H_CTRL_SEQ`` and
+    ``H_CTRL_SEEN``, and the bus rows; so an instrument kept across a reset glides on from
+    its old pan.
+
+    Args:
+        collect: Run ``gc.collect()`` first, which frees the instruments and effects that
+            reference cycles keep alive (costly: it grows with the heap). Pass ``False``
+            when no instrument or effect holds a slot, so a collection could release nothing.
 
     Raises:
         RuntimeError: A device stream is running; the audio thread owns the block.
@@ -112,7 +122,8 @@ def _reset() -> None:
         )
     # Deliberate: collecting first frees the instruments and effects that reference cycles
     # keep alive, so their voices and slots are released before the block is zeroed.
-    gc.collect()
+    if collect:
+        gc.collect()
     _shared.reclaim_effects()
     sequencer = sys.modules.get("kiln.sound.sequencer")
     if sequencer is not None:

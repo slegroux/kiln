@@ -290,7 +290,9 @@ def sound_page(slug: str) -> None:
     same whatever the cells before it played (the sample clock seeds the notes' phases,
     and effect tails and held notes carry over). It runs as an IPython ``pre_run_cell``
     hook, which Quarto's Jupyter kernel fires, and so before a cell's first engine call.
-    Instruments, effects and settings made by earlier cells stay.
+    Instruments, effects and settings made by earlier cells stay. IPython swallows (and
+    prints) an exception raised in ``pre_run_cell``, so a failed reset would not stop the
+    cell; it can only fail while a live stream runs, which never happens in the docs.
     """
     _sound["page"] = slug
     _sound["count"] = 0

@@ -15,7 +15,7 @@ from _render import compact_video, record_visual, show, show_video, sound_page
 
 import kiln
 from kiln import Key
-from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease
+from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease, render_frames
 
 
 def example(filename):
@@ -55,11 +55,21 @@ def remix(name, events=()):
     The video plays the four seconds that end there. ``events`` are timed in frames of
     the 60 fps clock the remixes' scripted input uses.
     """
-    kiln.random_seed(0)
     path = Path("../examples") / f"remix_{name}.py"
-    spec = importlib.util.spec_from_file_location("remix_" + name, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+
+    def load():
+        kiln.random_seed(0)
+        spec = importlib.util.spec_from_file_location("remix_" + name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    # Two throwaway frames of a fresh Remix first: a clip that accumulates on the GPU
+    # (Blue and White) differs by 1 LSB on a few pixels when its first frames are also
+    # the first use of the render pipelines, and x264 amplifies it. Then load it afresh.
+    warm = load()
+    render_frames(warm.Remix(), frames=2, size=(warm.W, warm.H))
+    module = load()
     size = (module.W, module.H)
     # The same moments on the video's 30 fps clock: frame f is frame f // 2.
     events = [(0, MouseMove(-1, -1)), *((f // 2, event) for f, event in events)]  # the real cursor stays out of the picture

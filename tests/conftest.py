@@ -35,7 +35,8 @@ def _sound_starts_from_silence(request):
     puts voices, queues, effect memory, the clock, the counters and the analysis ring back
     to 0, so every run of a test is the same run. A live engine stream owns the block, so
     tests marked ``audio`` (or a stream already running) are left alone. A test that needs
-    a non-zero clock sets it itself.
+    a non-zero clock sets it itself. It collects garbage only when an instrument or effect
+    still holds a slot (a full collection costs ~30 ms and there is then nothing to free).
     """
     shared = sys.modules.get("kiln.sound._shared")  # not loaded: the block starts at 0
     engine = sys.modules.get("kiln.sound._engine")
@@ -47,7 +48,12 @@ def _sound_starts_from_silence(request):
         return
     from kiln.sound.offline import _reset
 
-    _reset()
+    _reset(collect=_slot_in_use(shared))
+
+
+def _slot_in_use(shared) -> bool:
+    """Whether an instrument or effect holds a slot, so a collection could release it."""
+    return len(shared._free_slots) < shared.MAX_INSTR or len(shared._free_effects) < shared.FX_SLOTS
 
 
 @pytest.fixture(autouse=True)

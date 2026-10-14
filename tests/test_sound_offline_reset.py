@@ -187,3 +187,36 @@ def test_reset_keeps_the_function_table_and_settings():
     finally:
         kiln.master.limiter.ceiling, kiln.master.gain = ceiling, gain
         synth.note_off()
+
+
+_ZEROED = [  # the block ranges _reset puts back to silence
+    (_shared.VOICE_OFF, _shared.PARAM_OFF),
+    (_shared.EVENT_OFF, _shared.SCRATCH_OFF),
+    (_shared.FXS_OFF, _shared.CHAIN_OFF),
+    (_shared.FX_MEM_OFF, _shared.BLOCK_LEN),
+    (_shared.LIM_MEM_OFF, _shared.FN_OFF),
+]
+
+
+def test_reset_without_collect_zeroes_the_same_things():
+    """``collect=False`` skips only ``gc.collect()``; the block ends up the same."""
+    kept = synth_with_delay()
+    render(0.2)
+    _reset(collect=True)
+    with_gc = [_shared.block[a:b].copy() for a, b in _ZEROED]
+    kept.note_on(220)
+    render(0.2)
+    _reset(collect=False)
+    for (a, b), expected in zip(_ZEROED, with_gc):
+        assert np.array_equal(_shared.block[a:b], expected), (a, b)
+    assert _shared.block[_shared.H_FRAMES] == _shared.block[_shared.H_NOTES_ON] == 0.0
+    del kept
+
+
+def test_the_fixture_gate_sees_a_live_instrument():
+    from conftest import _slot_in_use
+
+    _reset()
+    synth = kiln.Synth()
+    assert _slot_in_use(_shared)
+    del synth
