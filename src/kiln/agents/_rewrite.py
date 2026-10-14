@@ -217,7 +217,8 @@ class _Rows(ast.NodeTransformer):
                 f"{self.me}, as for other in {self.me}.neighbours:"
             )
         self.neighbours = True
-        self.other = self.them = node.target.id
+        self.other = node.target.id
+        self.them = self.them or self.other  # the first loop's name, for messages
         body = [self.visit(s) for s in node.body]
         self.other = None
         orelse = [self.visit(s) for s in node.orelse]  # runs after the loop, as Python's does

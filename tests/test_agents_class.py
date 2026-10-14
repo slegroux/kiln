@@ -1331,3 +1331,17 @@ def test_a_sensed_pair_beyond_the_population_is_refused():
     pop.senses._j[0] = 4  # what a population changed behind sense's back would give
     with pytest.raises(RuntimeError, match="name agents beyond the population's 4"):
         _compile.neighbour_lists(pop)
+
+
+def test_numbas_reason_names_the_neighbour_as_the_user_does():
+    from kiln.agents import _checks
+
+    step = Loops._step
+    text = (
+        "Cannot unify array(float64, 1d, C) and float64 for '_kiln_old_vel.2', from "
+        "_kiln_col_first, _kiln_dist, _kiln_k and _kiln_nbr"
+    )
+    said = _checks._reason(text, step)
+    assert "_kiln_" not in said
+    assert "other.vel" in said and "self.first" in said and "other.distance" in said
+    assert "the neighbour loop" in said
