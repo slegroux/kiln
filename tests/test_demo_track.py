@@ -161,7 +161,10 @@ def test_the_kick_is_on_the_grid_to_the_sample_at_122_bpm(demo, track, stems, la
     assert len(found) == len(expected)
     error = found - expected
     report("onset error vs the grid (samples): max |e|", int(np.abs(error).max()))
-    assert np.abs(error).max() <= 1
+    # The click's first sample moves with its noise seed (the sample clock the render starts
+    # on): over 300 starts, 1 to 5 of the 110 hits were 1 sample off, 2 starts had one 2 off.
+    # A grid error would move every hit, so most must be exact.
+    assert np.abs(error).max() <= 3 and np.mean(error != 0) <= 0.2
     # The tempo, from the onsets alone: rough period, beat numbers, then a straight fit.
     rough = np.median(np.diff(found))
     beats = np.round((found - found[0]) / rough)
