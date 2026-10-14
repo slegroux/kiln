@@ -731,6 +731,55 @@ def _frame_clock() -> None:
     _shared.publish()
 
 
+# Offline renders in progress (``offline.rendering``): while one is, sound is in use.
+_offline_renders = 0
+# How far past the samples rendered a timed event is still sure to fire on its sample:
+# the audio thread may be mixing the next buffer while Python writes the event.
+HORIZON_BUFFERS = 2
+
+
+def _in_use() -> bool:
+    """Whether sound is in use: the device is running, or an offline render is in progress.
+
+    What a ``kiln.agents.Rhythm`` follows the heard clock by. Neither an engine that is
+    loaded but stopped, nor a sample clock that has moved, counts: a render made once
+    and left idle must not stop the clock that drawings follow.
+    """
+    return _offline_renders > 0 or _live()
+
+
+def _heard_horizon() -> tuple[float, float]:
+    """``(heard, horizon)`` in seconds on ``master.time``'s base, read now, not clamped at 0.
+
+    ``heard`` is ``master.time`` read fresh (not the frame's reading); ``horizon`` is the
+    earliest time a timed event written now still sounds on its sample:
+    ``HORIZON_BUFFERS`` buffers past the samples rendered. A rule of time anchored at the
+    horizon is heard exactly; the visuals, which follow ``heard``, meet the anchor
+    ``horizon - heard`` later (the lag: the device's latency, the limiter's lookahead
+    and the buffers ahead).
+    """
+    from kiln.sound._events import sample_time
+
+    block = _shared.block
+    now = sample_time(block)
+    heard = None
+    if _live():
+        heard = _heard(now)
+        if heard is None:  # a stream being reopened: the frame's last reading
+            heard = _clock["heard"]
+    if heard is None:
+        heard = now - _shared.limiter_latency()
+    sr = float(block[H_SR])
+    ahead = HORIZON_BUFFERS * float(block[_shared.H_BUFFER])
+    latency = master._display_latency
+    return heard / sr + latency, (now + ahead) / sr + latency
+
+
+def _sample_at(seconds: float) -> float:
+    """The sample of the clock (``H_FRAMES``) heard at ``seconds`` of ``master.time``."""
+    return (seconds - master._display_latency) * float(_shared.block[H_SR])
+
+
 def _hook_clock() -> None:
     """Has the frame loop read the heard clock once per frame (``master.time``).
 
