@@ -20,7 +20,9 @@ loudness and its cutoff, and fields for its pitch and its pan::
 A population of thousands is heard as a whole in three tiers, inside the kernel's budget
 of 24 sounding voices: the ``foreground`` agents with full voices; the ``bank``, the
 agents ranked just below them, as one quiet partial each (1/80 of a voice); and the
-``crowd``, everyone else, as one texture made from their statistics.
+``crowd``, everyone else, as one texture made from their statistics. Every live ``Voices``
+and every music note share the 24, so a ``Voices`` that would not fit beside the others is
+refused.
 
 The rhythm is shared, not streamed: the audio thread evaluates the same rule per sample
 (``A_RHYTHM_*`` in ``kiln.sound._shared``), from anchors that ``update`` sends as timed
@@ -51,6 +53,7 @@ _WAVES = tuple(Wave)  # the kernel's numbering of A_RHYTHM_WAVE
 _PARTIAL = 0.0035  # a bank partial's amplitude: about -52 dBFS RMS, 256 of them about -28
 _FAR = 0.5  # a crowd agent is half as loud as a partial: it is farther away
 _DRAIN_S = 0.25  # a bank row whose agent has left is silent by then, and can pass on
+_live: weakref.WeakSet = weakref.WeakSet()  # the Voices alive: they share the 24 voices
 
 
 class Voices:
@@ -117,7 +120,7 @@ class Voices:
             (0: none).
         bank: How many agents sound next, as a partial each, 0 to 1,024 (0: none).
             ``foreground``, the bank and the crowd together must fit the 24 sounding
-            voices.
+            voices, with those of every other live ``Voices``.
         crowd: Whether everyone else sounds together, as one texture (False: silent).
         hold: Seconds an agent keeps a slot it has taken before another can take it, 0
             or more (0: no hold). Its death frees the slot sooner.
@@ -141,9 +144,9 @@ class Voices:
 
     Raises:
         ValueError: If ``foreground``, ``hold`` or ``margin`` is negative or not
-            finite, ``bank`` is not 0 to 1,024, the tiers together cost more than the
-            24 sounding voices, or ``voice`` makes an instrument that can't play a
-            rhythm.
+            finite, ``bank`` is not 0 to 1,024, the tiers together cost more than what
+            the live ``Voices`` leave of the 24 sounding voices, or ``voice`` makes an
+            instrument that can't play a rhythm.
         RuntimeError: Other ``Voices`` hold so much of the bank's 1,024 rows that
             ``bank`` of them are not free in a row.
         ImportError: The "sound" extra is not installed.
@@ -176,12 +179,23 @@ class Voices:
                 f"foreground={foreground}, bank={bank} and the crowd cost {cost:.1f} sounding"
                 f" voices, more than the {SOUNDING_MAX} the kernel plays: give fewer"
             )
+        if cost + sum(v._cost for v in _live) > SOUNDING_MAX:
+            gc.collect()  # a dropped Voices held in a reference cycle, as for the bank's rows
+            left = SOUNDING_MAX - sum(v._cost for v in _live)
+            if cost > left:
+                raise ValueError(
+                    f"foreground={foreground}, bank={bank} and the crowd cost {cost:.1f}"
+                    f" sounding voices, but the other live Voices hold {SOUNDING_MAX - left:.1f}"
+                    f" of the {SOUNDING_MAX} the kernel plays and {left:.1f} are left: give"
+                    " fewer, or drop a Voices"
+                )
         hold, margin = float(hold), float(margin)
         for name, value in (("hold", hold), ("margin", margin)):
             if not (math.isfinite(value) and value >= 0.0):
                 raise ValueError(f"{name} must be a finite number, 0 or more, got {value}")
         self.pop = pop
         self.foreground = foreground
+        self._cost = cost  # of the 24 sounding voices that every live Voices shares
         self.hold = hold
         self.margin = margin
         make = kiln.Synth if voice is None else voice
@@ -238,6 +252,7 @@ class Voices:
         if crowd:
             _fntable.install(_shared.FN_CROWD)
             self._crowd = _Crowd(polyphony=1)
+        _live.add(self)
 
     def __repr__(self) -> str:
         return (

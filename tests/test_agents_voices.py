@@ -1707,3 +1707,20 @@ def test_dropping_a_voices_fades_both_channels_of_its_bank(hooks):
     assert loud.sum() >= 20  # the fade lasts its 50 ms (37 chunks), not one chunk
     ratio = peaks[loud, 1] / peaks[loud, 0]
     assert (ratio > 0.5).all() and (ratio < 2.0).all(), ratio
+
+
+def test_the_24_voices_are_shared_by_every_live_voices(hooks):
+    """Two Voices of 8 slots, a bank of 512 and the crowd cost 14.44 each: the second is
+    refused, saying how much is left (each alone fit, so together they faded each other's
+    slots while ``ids`` said they sounded), and fits once the first is gone."""
+    pop = agents.Population(600, pitch=300.0)
+    first = agents.Voices(pop, voice=sine, foreground=8, bank=512)
+    with pytest.raises(ValueError, match=r"9\.6 are left"):
+        agents.Voices(pop, voice=sine, foreground=8, bank=512)
+    small = agents.Voices(pop, voice=sine, foreground=2, bank=512)  # 8.44: it fits
+    del first
+    gc.collect()
+    again = agents.Voices(pop, voice=sine, foreground=8, bank=256)
+    del small, again
+    gc.collect()
+    offline.render(0.1)
