@@ -865,10 +865,14 @@ def test_the_rest_of_update_never_moves_a_step_change_off_its_steps_time(monkeyp
     assert max(errors) < 1e-9
 
 
-def test_a_step_change_after_a_stop_never_rewrites_what_the_stop_frame_drew(monkeypatch):
-    """Review 4's M-A: ``stop()`` blocks 120 ms in App.update, after the fixed steps, and
-    the next frame's first step changes the rate. That step's time falls before the stop
-    frame's drawn time (the hook's reading, after the block); the change must not land
+@pytest.mark.parametrize("switch, block", [("stop", 0.120), ("start", 0.045)])
+def test_a_step_change_after_a_switch_never_rewrites_what_the_switch_frame_drew(
+    monkeypatch, switch, block
+):
+    """Review 4's M-A: ``stop()`` (120 ms) or ``start()`` (45 ms) blocks App.update, after
+    the fixed steps, and the next frame's first step changes the rate. That step's time
+    falls before the switch frame's drawn time (the hook's reading, after the block), on
+    Kiln's clock after a stop, on the heard clock after a start; the change must not land
     there, or the next frame shows the drawn phase rewritten."""
     from types import SimpleNamespace
 
@@ -876,7 +880,7 @@ def test_a_step_change_after_a_stop_never_rewrites_what_the_stop_frame_drew(monk
     from kiln.agents import rhythm
     from kiln.sound import effects
 
-    state = {"real": 0.0, "live": True}
+    state = {"real": 0.0, "live": switch == "stop"}
     heard = lambda: state["real"] - OFFSET  # noqa: E731
     monkeypatch.setattr(utils, "time", SimpleNamespace(perf_counter=lambda: state["real"]))
     monkeypatch.setattr(_state, "app", object())
@@ -900,13 +904,13 @@ def test_a_step_change_after_a_stop_never_rewrites_what_the_stop_frame_drew(monk
             if frame == stop + 1 and k == 0:
                 pop.s[:] = 2.5
         state["real"] += 0.001  # the rest of App.update
-        if frame == stop:  # the device stops, draining its buffers
-            state["live"] = False
-            state["real"] += 0.120
+        if frame == stop:  # the device stops, draining its buffers, or starts
+            state["live"] = switch == "start"
+            state["real"] += block
         _state.run_frame_hooks()
         if last is not None and last[2] == r._clock:  # what the last frame drew, read again
             rewrites.append(abs(circular(float(r.phase(time=last[0])[0]), last[1])))
         last = (r._now(), float(r.phase()[0]), r._clock)  # App.draw
         state["real"] += 1.0 / fps - 0.001
-    assert r._clock == "kiln" and pop.rhythm_rate[0] == 2.5
+    assert r._clock == ("kiln" if switch == "stop" else "sound") and pop.rhythm_rate[0] == 2.5
     assert max(rewrites) < 1e-9, max(rewrites)

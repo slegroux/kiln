@@ -46,9 +46,9 @@ On the heard clock:
   time a frame takes to be seen.
 - The source changes only at that reading, at a frame, by a pure shift of the time base:
   every phase carries over, with no jump and no frozen frame, also when the device's
-  ``stop()`` blocks ``App.update`` while it drains its buffers (the frame that switches
-  is drawn at the reading, after it, and a change in the next frame's fixed steps, whose
-  times come before that reading, takes effect there).
+  ``stop()`` or ``start()`` blocks ``App.update`` (the frame that switches is drawn at
+  the reading, after it, and a change in the next frame's fixed steps, whose times come
+  before that reading, takes effect there, on either clock).
 - A change takes effect at the render horizon, the heard time the audio can still play
   it at exactly, which the drawing reaches a little later (the lag: the device's
   latency, the limiter's lookahead and a buffer or two, less a display latency; with
@@ -570,12 +570,10 @@ class Rhythm:
         self._seen = now
         _watch(self)
         time = self._default() if time is None else float(time)
-        if (  # the frame after a switch: its first steps come before what that one drew
-            self._clock == "kiln"
-            and _state.app is not None
-            and _latch["switched"] == _state.frame_num - 1
-        ):
-            time = max(time, _latch["switched_at"])
+        if _state.app is not None and _latch["switched"] == _state.frame_num - 1:
+            # the frame after a switch: its first steps come before what that one drew
+            drawn = _latch["switched_at"]
+            time = max(time, drawn if self._clock == "kiln" else self._on_heard(drawn))
         if self._clock == "sound" and self._sent is not None:
             time = max(time, self._sent)  # the audio has played up to there already
         if len(changed):
