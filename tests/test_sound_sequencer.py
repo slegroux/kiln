@@ -16,7 +16,7 @@ import pytest
 
 import kiln
 from kiln import _state
-from kiln.sound import _kernel, _shared, sequencer
+from kiln.sound import _kernel, _shared, effects, sequencer
 from kiln.sound._events import sample_time
 from kiln.sound._shared import H_FRAMES, V_ACTIVE, V_AGE, V_GATE, V_GEN, VOICE_W
 from kiln.sound.offline import render
@@ -788,6 +788,7 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
     render(BUFFER / SR)  # the kernel logs a control entry: _heard has an anchor to read
     assert block[_shared.H_CTRL_LOGN] > 0
     monkeypatch.setattr(sequencer, "_live", lambda: True)
+    monkeypatch.setattr(effects, "_live", lambda: True)
     monkeypatch.setattr(sequencer, "_warned_no_loop", True)
     seq = Sequencer(bpm=120)
     seq.pattern(Recorder(one_shot=True), "x")
@@ -811,8 +812,8 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
     try:
         t = time.perf_counter()
         assert _engine.stream_time(wait=False) is None
-        assert sequencer._heard(sample_time(block)) is None
-        sequencer._tick_all()
+        assert effects._heard(sample_time(block)) is None
+        effects._frame_clock()  # a frame's reading
         assert time.perf_counter() - t < 0.05
         assert sequencer._clock["heard"] == origin + 6000.0
     finally:

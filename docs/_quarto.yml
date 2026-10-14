@@ -601,6 +601,8 @@ quartodoc:
             - Master.level
             - Master.spectrum
             - Master.waveform
+            - Master.time
+            - Master.display_latency
             - mic
     - title: Effects
       desc: Effects for one instrument or the master bus, and the master limiter.

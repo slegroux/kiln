@@ -612,6 +612,8 @@ These have no oF counterpart.
 | none | `kiln.Master` | The class of `kiln.master`. |
 | none | `kiln.mic` | The microphone read back, as `kiln.master` reads the mix: `kiln.mic.level()`, `.spectrum()` and `.waveform()`. |
 | none | `kiln.master.gain` | The mix's gain in dB just before the limiter, -24 to +24 (default 0): push a mix into the limiter. |
+| none | `kiln.master.time` | Seconds of sound heard so far, plus `display_latency`: the clock to draw by so a picture lines up with what is heard. Live, the sound reaching the speaker; offline, the sample clock less the limiter's lookahead. `Sequencer.beat` counts on it. |
+| none | `kiln.master.display_latency` | Seconds added to `master.time` for the delay between drawing a frame and seeing it, -1 to 1 (default 0). |
 | none | `kiln.Limiter` | The always-on lookahead brickwall limiter on the output (`kiln.master.limiter`). |
 | none | `kiln.Sfx` | Retro game sound effects, after DrPetter's sfxr: a one-shot whose controls are sfxr's parameter set, in seconds, Hz and octaves. |
 | none | `kiln.Sfx.play` | `play(preset="random", seed=None)`: rolls a sound from one of sfxr's generators (coin, jump, hit, laser, powerup, blip, explosion, random) and plays it; the same seed is the same sound. |

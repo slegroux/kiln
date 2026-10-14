@@ -758,4 +758,4 @@
 "Drop.files": "Drop.files"
 
 # --- names that are new in 0.2.0 (no old name)
-_new: ["window", "mouse", "keys", "clock", "tint", "style", "Style.tint", "mic"]
+_new: ["window", "mouse", "keys", "clock", "tint", "style", "Style.tint", "mic", "master.time", "master.display_latency"]

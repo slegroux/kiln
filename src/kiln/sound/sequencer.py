@@ -9,21 +9,14 @@ frame (``kiln._state.frame_hooks``); ``offline.render`` calls it before every bu
 
 import math
 import re
-import sys
 import warnings
 from collections import deque
 from typing import TYPE_CHECKING
 
 from kiln import _state
 from kiln.sound import _shared
-from kiln.sound._shared import (
-    CTRL_LOG_LEN,
-    CTRL_LOG_OFF,
-    CTRL_LOG_W,
-    H_BUFFER,
-    H_CTRL_LOGN,
-    H_SR,
-)
+from kiln.sound._shared import H_BUFFER, H_SR
+from kiln.sound.effects import _clock, _hook_clock, _live, master
 
 LOOKAHEAD_S = 0.1  # how far ahead of the sample clock steps are scheduled
 BEATS_PER_BAR = 4  # bars are 4/4: ``bar`` and ``ramp`` count four beats each
@@ -40,8 +33,6 @@ MIN_BPM = 20.0  # a step stays well inside how far ahead an event may be schedul
 if TYPE_CHECKING:  # declared here, as beartype can't resolve the class before it is defined
     _running: "set[Sequencer]"
 _running = set()  # started and not stopped: held, so they play on when dropped
-# live: the sample reaching the speaker, read once per frame
-_clock: dict[str, float | None] = {"heard": None}
 _warned_no_loop = False
 
 
@@ -429,6 +420,7 @@ class Sequencer:
         self._queued.clear()
         self._running = True
         _running.add(self)
+        _hook_clock()  # ``beat`` reads the heard clock once per frame
         if _tick_all not in _state.frame_hooks:
             _state.frame_hooks.append(_tick_all)
         if _stop_all not in _state.reset_hooks:
@@ -465,16 +457,15 @@ class Sequencer:
     def beat(self) -> float:
         """Beats since ``start()``, as heard: 0.0 on the first step, 1.0 a beat later.
 
-        Live, it follows the sound reaching the speaker (the device's output latency and
-        the master limiter's lookahead are taken off), so what you draw on a beat lines
-        up with what you hear; offline, the limiter's lookahead. 0 before
+        It counts on ``kiln.master.time``: live, the sound reaching the speaker (the
+        device's output latency and the master limiter's lookahead are taken off, and
+        ``master.display_latency`` added), so what you draw on a beat lines up with
+        what you hear; offline, the limiter's lookahead is taken off. 0 before
         the first step, and it stays where the music stopped after ``stop()``.
         """
         if not self._map:
             return 0.0
-        heard = _clock["heard"] if _live() else None  # one reading per frame, live
-        if heard is None:
-            heard = self._now() - _shared.limiter_latency()
+        heard = master.time * _shared.block[H_SR]
         if self._stopped_at is not None:
             heard = min(heard, self._stopped_at)
         return max(self._beat_at(heard), 0.0)
@@ -671,57 +662,13 @@ def _load_event_path() -> None:
     sample_time(scratch)
 
 
-def _live() -> bool:
-    engine = sys.modules.get("kiln.sound._engine")
-    return engine is not None and engine.is_running()
-
-
-def _heard(now: float) -> float | None:
-    """The sample reaching the speaker, from the latest DAC time the kernel logged.
-
-    Offline (no stream), the sample clock itself. None while the engine is busy
-    reopening a lost stream: the caller keeps its last reading rather than wait.
-    """
-    engine = sys.modules.get("kiln.sound._engine")
-    latency = _shared.limiter_latency()  # the master limiter's lookahead delays the sound
-    if engine is None or not engine.is_open():
-        return now - latency
-    block = _shared.block
-    logged = int(block[H_CTRL_LOGN])
-    if logged == 0:
-        return now - latency
-    e = CTRL_LOG_OFF + ((logged - 1) % CTRL_LOG_LEN) * CTRL_LOG_W
-    dac, first = block[e + 2], block[e + 3]  # that buffer's first sample reaches the DAC then
-    try:
-        stream_time = engine.stream_time(wait=False)
-    except RuntimeError:  # the stream closed meanwhile
-        return now - latency
-    if stream_time is None:
-        return None
-    heard = first + (stream_time - dac) * block[H_SR]
-    if dac <= 0.0 or not now - block[H_SR] <= heard <= now + block[H_BUFFER]:
-        return now - latency  # no DAC time from this device, or an anchor from another stream
-    return heard - latency
-
-
 def _tick_all() -> None:
-    """Schedules every running sequencer: once per frame live, once per buffer offline.
-
-    Live, it also reads the clock the visuals use (``beat``) once, so every read in a
-    frame agrees.
-    """
+    """Schedules every running sequencer: once per frame live, once per buffer offline."""
     if not _running:
         return
     from kiln.sound._events import sample_time
 
     now = sample_time(_shared.block)
-    live = _live()
-    if not live:
-        _clock["heard"] = None
-    else:
-        heard = _heard(now)
-        if heard is not None:  # else keep the last reading (a stream being reopened)
-            _clock["heard"] = heard
     for sequencer in list(_running):
         try:
             sequencer._tick(now)
@@ -735,5 +682,3 @@ def _tick_all() -> None:
                 sequencer.stop()
             except Exception:  # noqa: S110  (its notes stay; the run end releases them)
                 _running.discard(sequencer)
-    if live:
-        _shared.publish()  # a fresh control-log entry: a fresh DAC time for ``beat``
