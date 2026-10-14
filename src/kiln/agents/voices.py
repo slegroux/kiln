@@ -319,9 +319,11 @@ class Voices:
 
         The segment the agent is in at the horizon goes on the horizon's sample, then
         every segment that starts later, oldest first, the current anchor last, each on
-        its own sample, as three controls (rate, phase, anchor sample). ``ahead`` is what
-        the slot already has queued past the horizon, ``{sample: (time, phase, rate)}``:
-        a segment queued there already, the same, is not sent again.
+        its own sample, as three controls (rate, phase, anchor sample). Two segments on
+        one sample (an anchor and a later one at the same time) send only the later, the
+        one in force. ``ahead`` is what the slot already has queued past the horizon, the
+        last trio on each sample, ``{sample: (time, phase, rate)}``: a sample whose last
+        queued trio is already the one in force is not sent again.
 
         With ``cover`` (the slot changed hands, or the rhythm moved its anchors: a clock
         switch, a slip), every sample in ``ahead`` the rule doesn't send on also gets the
@@ -343,14 +345,16 @@ class Voices:
         for seg in sorted(later, key=lambda seg: seg[0]):  # stable: the newer last on a tie
             if seg != segments[-1]:  # a ring can hold copies of one anchor
                 segments.append(seg)
-        sends = [(max(effects._sample_at(seg[0]), at), seg) for seg in segments]
-        sends = [(when, seg) for when, seg in sends if cover or ahead.get(when) != seg]
+        final = {}  # the trio in force on each sample: the last one sent there
+        for seg in segments:
+            final[max(effects._sample_at(seg[0]), at)] = seg
         if cover:
             sr = float(_shared.block[_shared.H_SR])
             latency = effects.master.display_latency
-            sending = {when for when, _ in sends}
-            for when in sorted(set(ahead) - sending):  # queued from before: covered
-                sends.append((when, rhythm._segment_at(row, when / sr + latency)))
+            for when in sorted(set(ahead) - set(final)):  # queued from before: covered
+                final[when] = rhythm._segment_at(row, when / sr + latency)
+        # a sample whose last queued trio is the one in force already needs nothing more
+        sends = [(when, seg) for when, seg in final.items() if ahead.get(when) != seg]
         queued = dict(ahead)
         for when, seg in sends:
             time, phase, rate = seg

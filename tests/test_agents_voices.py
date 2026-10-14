@@ -563,6 +563,27 @@ def test_a_clock_reset_while_sound_plays_is_no_slip(hooks):
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
 
 
+def test_two_trios_on_one_sample_are_never_resent_out_of_order(hooks):
+    """Review 3's H1: X then A on one sample (A holds); a later change must not send X
+    again after A."""
+    state = {}
+
+    def changes(frame, pop, breath):
+        if frame == 30:
+            state["T"] = breath._sent + 0.3
+            pop.rate[:] = 2.0
+            breath.anchor(time=state["T"])  # X, sent
+        if frame == 32:
+            pop.rate[:] = 0.5
+            breath.anchor(time=state["T"])  # A, on X's sample, sent after it
+        if frame == 34:
+            pop.rate[:] = 1.3
+            breath.anchor(time=state["T"] + 0.2)  # B
+
+    error_ms, jump = fine_run(60, 120, before=changes)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
 def noisy(monkeypatch, error):
     """The heard clock read with ``error(frame)`` seconds less than it is (a jittery DAC
     time, a stale reading, an offline render in two-frame chunks); the horizon as it is."""
