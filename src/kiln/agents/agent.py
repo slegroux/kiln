@@ -16,11 +16,10 @@ from typing import ClassVar
 import numpy as np
 from numpy.typing import ArrayLike
 
-from kiln.agents import _rewrite
+from kiln.agents import _checks, _rewrite
 from kiln.agents.population import Population
 
 _BUILT_IN = ("pos", "vel")  # what population() sets after making the population
-_KNOWN = ("pos", "vel", "kind", "id")  # what every population has
 _RESERVED = ("neighbours", "distance")  # for the neighbours, in a later version
 _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
 
@@ -50,18 +49,6 @@ def _dtype(kind, cls: type, field: str) -> type:
             "dict keyed by the agent's id"
         )
     raise TypeError(f"{where}: field {field} is a float, an int or a bool, got {name}{hint}")
-
-
-def _check_fields(step: _rewrite.Step, cls: type[Agent]) -> None:
-    """Refuses a ``self.<name>`` that is neither one of the class's fields nor built in."""
-    known = {*cls._fields, *_KNOWN}
-    for name, line in step.lines.items():
-        if name not in known:
-            raise TypeError(
-                f"{step.where}, line {line}: {step.me}.{name} isn't a field of "
-                f"{cls.__qualname__}; declare it in the class with a type, such as "
-                f"{name}: float = 0.0"
-            )
 
 
 class Agent:
@@ -99,8 +86,9 @@ class Agent:
     Raises:
         TypeError: When the class is made: if a field's type is not float, int or bool,
             a field is named ``neighbours`` or ``distance``, or ``step`` takes anything
-            but plain positional parameters, returns a value or uses variables of a
-            function around the class.
+            but plain positional parameters, returns a value, uses variables of a
+            function around the class, or uses ``self`` as an object (``print(self)``,
+            ``seen.append(self)``).
     """
 
     _fields: ClassVar[dict[str, tuple[type, object]]] = {}
@@ -161,10 +149,11 @@ class Agent:
 
         Raises:
             TypeError: If the class has no ``step``; the step reads a field the class
-                doesn't declare; ``pop`` is not a population with the class's fields; or
-                ``args`` are not as many as the step's parameters after ``self``.
-            numba.core.errors.TypingError: If the step does what compiled code can't (the
-                class with ``debug=True`` runs it as plain Python, with Python's errors).
+                doesn't declare, calls a function that runs only in plain Python or reads
+                a list, dict or set global; ``pop`` is not a population with the class's
+                fields; ``args`` are not as many as the step's parameters after ``self``;
+                or numba can't compile the step, said on the step's line (the class with
+                ``debug=True`` runs it as plain Python, with Python's errors).
         """
         name = cls.__qualname__
         step = cls._step
@@ -188,11 +177,18 @@ class Agent:
                 f"run got {len(args)} value{'s' if len(args) != 1 else ''} after the population"
             )
         if cls not in step.checked:  # a base's step may use fields its subclasses declare
-            _check_fields(step, cls)
+            _checks.fields(step, cls)
             step.checked.add(cls)
         columns = [getattr(pop, f) for f in step.fields]
         if step.kernel is None:
+            _checks.calls(step)  # the module's globals are all defined by now
             from kiln.agents import _compile  # numba loads here, not when kiln.agents does
 
             step.kernel = _compile.build(step)
-        step.kernel(len(pop), *columns, *args)
+        try:
+            step.kernel(len(pop), *columns, *args)
+        except Exception as error:
+            message = _checks.compile_error(cls, step, error)
+            if message is None:
+                raise
+            raise TypeError(message) from error
