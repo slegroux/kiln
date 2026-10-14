@@ -203,6 +203,7 @@ def test_vbo_matches_mesh():
         "09_gui.py",
         "16_flocking.py",
         "17_predators.py",
+        "21_breathing.py",
         "23_ecosystem.py",
         "24_neuroevolution.py",
         "showcase.py",
@@ -393,6 +394,41 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
     paused = module.Neuroevolution()
     render_frames(paused, frames=12, size=(module.W, module.H), events=[(1, KeyPress(ord(" ")))])
     assert paused.paused and paused.world.time <= 2 / 60
+
+
+def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clock):
+    """Example 21: of 64 embers the 8 nearest the mouse are heard (within the margin),
+    breathing on the heard clock while sound is in use; deaths and births pass voices on."""
+    from kiln.sound import offline
+
+    module = load_example("21_breathing.py")
+    app = module.Breathing()
+    audio, heard, clocks = [], [], []
+
+    def on_frame(_pixels):
+        audio.append(offline.render(1 / 60)[:, 0])
+        heard.append(app.voices.ids)
+        clocks.append(app.breath._clock)
+
+    events = [(2, MouseMove(500, 380))]
+    with offline.rendering():
+        pixels = render_frames(
+            app, frames=300, size=(module.W, module.H), events=events, on_frame=on_frame
+        )
+        for synth in app.voices.instruments:
+            synth.note_off()
+    assert not_blank(pixels)
+    assert clocks[1:] == ["sound"] * 299  # the rule the sound plays is the one drawn
+    ids = np.array(heard)
+    assert ((ids >= 0).sum(axis=1) == module.VOICED).all()  # 8 heard, always
+    assert len(np.unique(ids)) > module.VOICED  # voices passed on, as embers drift and die
+    assert app.pop.id.max() >= module.N  # embers were born
+    assert np.isin(ids[-1], app.pop.id).all()
+    assert app.listener.tolist() == [500, 380]
+    held = np.isin(app.pop.id, ids[-1])  # the heard are the nearest, but for the margin
+    assert app.salience[held].min() >= app.salience[~held].max() - module.MARGIN
+    assert np.sqrt(np.mean(np.concatenate(audio[60:]) ** 2)) > 0.005
+    offline.render(1.5)
 
 
 def test_logo_draws_the_ember():
@@ -685,11 +721,11 @@ def test_showcase_names_every_public_api():
         "follow_path": "paths; the panel has none: the agents reference page",
         # kiln-multimodal-agents: item 9 removes these exemptions by teaching them in the
         # showcase (the agents panel breathes and calls).
-        "Rhythm": "breathing: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
-        "Wave": "breathing: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
+        "Rhythm": "breathing: examples/21_breathing.py; the tutorial is item 9",
+        "Wave": "breathing: examples/21_breathing.py; the tutorial is item 9",
         "Messages": "calls: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
         "Inbox": "calls: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
-        "Voices": "heard: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
+        "Voices": "heard: examples/21_breathing.py; the tutorial is item 9",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
