@@ -252,12 +252,10 @@ class Voices:
         rhythm = self._rhythm()
         resend = np.zeros(0, np.int64)
         ruled = False  # the rhythm is on the heard clock, so the audio can play it
-        moved = False  # the rhythm moved its anchors (a clock switch, a slip)
         if rhythm is not None:
             rhythm._sync()
             if rhythm._clock == "sound":
                 rhythm.anchor(time=horizon)
-                moved = rhythm._resend
                 resend = rhythm._take(horizon)
                 ruled = True
         ids = self.pop.id
@@ -289,8 +287,7 @@ class Voices:
             last = self._last[k]
             ahead = {t: seg for t, seg in self._ahead[k].items() if t > at}
             if ruled and (not self._ruled[k] or row in resend):
-                cover = moved or not self._ruled[k]  # a new agent, or anchors moved
-                ahead = self._send_rule(instrument, rhythm, row, horizon, at, ahead, cover)
+                ahead = self._send_rule(instrument, rhythm, row, horizon, at, ahead)
             self._ahead[k] = ahead
             self._ruled[k] = ruled
             if last is None or last[1] != now[1]:
@@ -313,7 +310,6 @@ class Voices:
         horizon: float,
         at: float,
         ahead: dict[float, tuple],
-        cover: bool,
     ) -> dict[float, tuple]:
         """Sends agent ``row``'s rule from ``horizon`` on; returns what is then queued ahead.
 
@@ -325,12 +321,12 @@ class Voices:
         last trio on each sample, ``{sample: (time, phase, rate)}``: a sample whose last
         queued trio is already the one in force is not sent again.
 
-        With ``cover`` (the slot changed hands, or the rhythm moved its anchors: a clock
-        switch, a slip), every sample in ``ahead`` the rule doesn't send on also gets the
-        segment this agent is in there, after the old one in the queue: events due on one
-        sample apply in queue order, so nothing queued before sounds. Without it the
-        queued samples are right as they are: an anchor the audio has is never changed,
-        and a new one starts no earlier than it.
+        Every sample in ``ahead`` the rule doesn't send on is reconciled too: it gets the
+        segment this agent is in there, after the old trio in the queue (events due on
+        one sample apply in queue order), unless that is the one queued already. So
+        nothing queued before sounds stale: not the last agent's rule, when the slot
+        changed hands, nor anchors the rhythm moved (a clock switch), nor a trio queued
+        for this agent that a later change of its rate came before.
         """
         from kiln.sound import _shared, effects
         from kiln.sound._shared import A_RHYTHM_PHASE, A_RHYTHM_RATE, A_RHYTHM_SAMPLE, P_CTRL
@@ -348,11 +344,10 @@ class Voices:
         final = {}  # the trio in force on each sample: the last one sent there
         for seg in segments:
             final[max(effects._sample_at(seg[0]), at)] = seg
-        if cover:
-            sr = float(_shared.block[_shared.H_SR])
-            latency = effects.master.display_latency
-            for when in sorted(set(ahead) - set(final)):  # queued from before: covered
-                final[when] = rhythm._segment_at(row, when / sr + latency)
+        sr = float(_shared.block[_shared.H_SR])
+        latency = effects.master.display_latency
+        for when in sorted(set(ahead) - set(final)):  # queued from before: reconciled
+            final[when] = rhythm._segment_at(row, when / sr + latency)
         # a sample whose last queued trio is the one in force already needs nothing more
         sends = [(when, seg) for when, seg in final.items() if ahead.get(when) != seg]
         queued = dict(ahead)

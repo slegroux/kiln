@@ -685,3 +685,26 @@ def test_a_change_of_display_latency_moves_the_drawing_by_it_at_once(hooks, late
     step = (np.diff(phases) + 0.5) % 1.0 - 0.5
     assert step[39] == pytest.approx(1 / 60 + latency, abs=1e-9)  # moved by it, at once
     np.testing.assert_allclose(step[40:], 1 / 60, atol=1e-9)  # then on as before
+
+
+@pytest.mark.parametrize("how", ["kill", "hand-over"])
+def test_a_rule_queued_ahead_for_a_new_holder_follows_its_later_changes(hooks, how):
+    """Review 4's M-B: A has an anchor 0.4 s ahead; the slot passes to B (A dies, or B is
+    more salient), whose rule is queued on A's sample to cover it; then B's rate changes,
+    before that sample. What is queued there must follow the change."""
+
+    def changes(frame, pop, breath):
+        if frame == 38:
+            pop.rate[0] = 2.0
+            breath.anchor(time=breath._default() + 0.4)
+        if frame == 42 and how == "kill":
+            pop.kill(pop.id == 0)
+        if frame == 50:
+            pop.rate[:] = pop.rate * 1.3
+
+    def salience(frame):
+        return np.array([1.0, 0.0]) if frame < 42 else np.array([0.0, 1.0])
+
+    rates, chosen = ([1.0, 1.7, 0.6], None) if how == "kill" else ([1.0, 1.7], salience)
+    error_ms, jump = fine_run(60, 140, rate=rates, before=changes, salience=chosen, settle=1.2)
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
