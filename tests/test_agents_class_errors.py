@@ -4,8 +4,9 @@ Every case is a small sketch file, run as a script in a fresh Python, as a newco
 run it: once compiled and once with ``debug=True``. The sketches sit in a folder whose
 name has a space and run from another folder, so numba names them by a relative path.
 A mistake must give Kiln's message naming its line (marked ``# here``); a correct step
-must run both ways, since refusing correct code is as bad as missing a mistake. All the
-sketches run in parallel, once per session, and each test reads its own result.
+must run both ways, since refusing correct code is as bad as missing a mistake. The
+sketches of the tests selected (``-k``) run in parallel, once per session, and each test
+reads its own result: a sketch that times out fails its own test only.
 """
 
 import os
@@ -208,6 +209,37 @@ CORRECT = {
     ),
     "a base step using a subclass's field": dict(text=SUBCLASS),
     "a sketch edited after the class is made": dict(text=EDITED),
+    # The reviewers' idioms, which ran before Kiln's checks and must run after them.
+    "array creation": dict(
+        body="        a = np.zeros(2)\n        b = np.full(2, 2.0)\n        a[:] = b\n"
+        "        c = np.array([1.0, 2.0]) + np.empty(2) * 0.0 + np.arange(2)\n"
+        "        self.energy = a.sum() + c[1]"
+    ),
+    "row methods and vector updates": dict(
+        body="        self.energy = self.pos.sum() + self.vel.mean() + self.pos.max()\n"
+        "        self.pos += self.vel * dt\n        self.vel *= 0.9\n"
+        "        self.vel[0], self.vel[1] = self.vel[1], self.vel[0]"
+    ),
+    "a tuple from an njit helper": dict(
+        imports="\n\n@numba.njit\ndef pair(x):\n    return x, 2.0 * x\n",
+        body="        a, b = pair(self.energy)\n        self.energy = a + b",
+    ),
+    "enumerate and zip": dict(
+        body="        s = 0.0\n        for k, v in enumerate(range(3)):\n            s += k * v\n"
+        "        for a, b in zip(range(3), range(3)):\n            s += a * b\n"
+        "        self.energy = s"
+    ),
+    "np.where, np.cross and a vectorized ufunc": dict(
+        imports="\n\n@numba.vectorize\ndef twice(x):\n    return 2.0 * x\n",
+        body="        c = np.cross(np.ones(3), np.ones(3))\n"
+        "        self.energy = np.where(self.energy > 0.5, 1.0, 0.0) + twice(c[0])",
+    ),
+    "an enum, None and a numpy scalar from globals": dict(
+        imports="import enum\n\n\nclass Mood(enum.IntEnum):\n    CALM = 1\n\n\n"
+        "NOTHING = None\nSCALE = np.float32(0.5)\n",
+        body="        if NOTHING is None and self.kind != Mood.CALM:\n"
+        "            self.energy = SCALE\n        status = agents.Status.SUCCESS",
+    ),
 }
 
 # The reviewers' mistakes, beyond the eight. Left out because numba compiles them, so
@@ -305,10 +337,63 @@ REFUSED = {
     ),
     "kiln.noise": dict(
         body="        self.energy = kiln.noise(self.pos[0], self.pos[1])  # here",
-        says="Call kiln.noise before run\\(\\)",
+        says="Compute it into a field before run\\(\\), since kiln.noise takes arrays.*read self.n",
     ),
     "kiln.random": dict(
-        body="        self.energy += kiln.random() * dt  # here", says="Call kiln.random before run"
+        body="        self.energy += kiln.random() * dt  # here",
+        says="Use random.random\\(\\) here, or random.uniform",
+    ),
+    "kiln.mouse.x": dict(
+        body="        self.energy = kiln.mouse.x  # here",
+        says="kiln.mouse, which changes as the sketch runs.*Pass the value to run\\(\\), e.g. "
+        "Grazer.run\\(pop, dt, kiln.mouse.x, kiln.mouse.y\\)",
+    ),
+    "kiln.clock.time": dict(
+        body="        self.energy = kiln.clock.time  # here",
+        says="kiln.clock, which changes as the sketch runs.*kiln.clock.time\\)",
+    ),
+    "an object global": dict(
+        imports="\n\nclass Cfg:\n    rate = 0.5\n\n\nCFG = Cfg()\n",
+        body="        self.energy = CFG.rate  # here",
+        says="step reads CFG.rate through CFG, a Cfg object.*module constant, or pass it to run",
+    ),
+    "a deque global": dict(
+        imports="import collections\nDQ = collections.deque([1.0])",
+        body="        self.energy = DQ[0]  # here",
+        says="step reads DQ, a deque object",
+    ),
+    "a class used as a namespace": dict(
+        fields="    RATE = 0.5\n",
+        body="        self.energy = Grazer.RATE  # here",
+        says="step reads Grazer.RATE through Grazer, a class",
+    ),
+    "a misspelt global": dict(
+        body="        self.energy -= RAT * dt  # here",
+        says="RAT isn't defined; did you mean RATE\\?",
+    ),
+    "a missing import": dict(
+        body="        self.energy = maths.sin(dt)  # here",
+        says="maths isn't defined; did you mean math\\?",
+    ),
+    "a module attribute that isn't there": dict(
+        body="        self.energy = kiln.widht  # here", says="kiln has no widht"
+    ),
+    "a list inside a tuple global": dict(
+        imports="\nPAIRS = ([1.0], [2.0])",
+        body="        self.energy = PAIRS[0][0]  # here",
+        says="step reads PAIRS, a tuple holding a list",
+    ),
+    "np.linalg.norm": dict(
+        body="        self.energy = np.linalg.norm(self.vel)  # here",
+        says="step calls np.linalg.norm; numba compiles it only with scipy.*math.hypot",
+    ),
+    "np.dot": dict(
+        body="        self.energy = np.dot(self.vel, self.vel)  # here",
+        says="step calls np.dot; numba compiles it only with scipy",
+    ),
+    "@ on arrays": dict(
+        body="        self.energy = self.vel @ self.vel  # here",
+        says="step multiplies with @; numba compiles it only with scipy",
     ),
     "a list global": dict(
         imports="\nTABLE = [0.0, 0.25, 0.5]",
@@ -393,6 +478,13 @@ class Grazer(Animal):
         says="an array holds numbers, and this puts text in one",
         debug_python="ValueError: could not convert string to float",
     ),
+    # numba's own limit, on its line: Kiln's name checks see e as the step's own.
+    "an exception's name": dict(
+        body="        try:\n            self.energy -= dt\n        except Exception as e:  # here\n"
+        "            raise e",
+        says="Exception object cannot be stored into variable \\(e\\)",
+        debug_runs=True,
+    ),
     "with": dict(
         body="        with open('x') as f:\n            self.energy -= dt",
         says="numba can't compile step: The 'with",
@@ -420,12 +512,19 @@ def sketch(case: dict, debug: bool) -> tuple[str, int]:
     return text, line
 
 
-def runs():
-    """Every (group, case, debug) to run."""
-    for group, cases in (("mistake", MISTAKES), ("correct", CORRECT), ("refused", REFUSED)):
-        for name in cases:
-            for debug in (False, True):
-                yield group, name, debug
+GROUPS = {
+    "test_mistake_gets_kilns_message_on_its_line": "mistake",
+    "test_correct_step_runs": "correct",
+    "test_other_mistakes_are_refused_on_their_line": "refused",
+}
+
+
+def runs(items):
+    """Every (group, case, debug) the selected tests read."""
+    for item in items:
+        group = GROUPS.get(getattr(item, "originalname", ""))
+        if group is not None and item.module.__name__ == __name__:
+            yield group, item.callspec.params["name"], item.callspec.params["debug"]
 
 
 def file_name(group: str, name: str, debug: bool) -> str:
@@ -434,8 +533,8 @@ def file_name(group: str, name: str, debug: bool) -> str:
 
 
 @pytest.fixture(scope="module")
-def results(tmp_path_factory):
-    """Runs every sketch in a fresh Python, in parallel: each one's exit code and stderr."""
+def results(request, tmp_path_factory):
+    """Runs each selected sketch in a fresh Python, in parallel: its exit code and stderr."""
     work = tmp_path_factory.mktemp("agent errors")
     folder = work / "my sketch"  # a space in the path
     folder.mkdir()
@@ -452,17 +551,20 @@ def results(tmp_path_factory):
         text, line = sketch(groups[group][name], debug)
         path = folder / file_name(*key)
         path.write_text(text)
-        done = subprocess.run(
-            [sys.executable, str(path)],
-            env=env,
-            cwd=elsewhere,
-            capture_output=True,
-            text=True,
-            timeout=120,
-        )
+        try:
+            done = subprocess.run(
+                [sys.executable, str(path)],
+                env=env,
+                cwd=elsewhere,
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+        except subprocess.TimeoutExpired:
+            return key, (-9, "", f"{path.name} timed out after 120 s", path.name, line)
         return key, (done.returncode, done.stdout, done.stderr, path.name, line)
 
-    keys = list(runs())
+    keys = list(dict.fromkeys(runs(request.session.items)))
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
         return dict(pool.map(run, keys))
 

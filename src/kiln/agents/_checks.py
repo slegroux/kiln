@@ -22,7 +22,9 @@ exists and numba is loaded anyway.
 from __future__ import annotations
 
 import ast
+import builtins
 import difflib
+import enum
 import inspect
 import linecache
 import os
@@ -30,6 +32,8 @@ import re
 import traceback
 import types
 from typing import TYPE_CHECKING
+
+import numpy as np
 
 if TYPE_CHECKING:  # _rewrite imports this module; only the annotations need it back
     import kiln.agents._rewrite
@@ -193,10 +197,14 @@ def _locals(fn: ast.FunctionDef) -> set[str]:
             names.add(node.name)
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             names |= {(a.asname or a.name).split(".")[0] for a in node.names}
+        elif isinstance(node, ast.ExceptHandler) and node.name:
+            names.add(node.name)
+        elif isinstance(node, (ast.MatchAs, ast.MatchStar)) and node.name:
+            names.add(node.name)
     return names
 
 
-def _call_hint(call: str, module: str) -> str:
+def _call_hint(call: str, module: str, name: str) -> str:
     if module.startswith("kiln.agents"):
         return (
             f"{call} works on the whole population at once: call it before or after run(), "
@@ -204,60 +212,204 @@ def _call_hint(call: str, module: str) -> str:
         )
     if module.startswith("kiln.graphics"):
         return "Draw in draw(), from the population's arrays, such as kiln.circles(pop.pos, ...)"
+    if module.split(".")[0] == "kiln" and name == "random":
+        return "Use random.random() here, or random.uniform(a, b): a new number for each agent"
+    if module.split(".")[0] == "kiln" and name == "noise":
+        return (
+            f"Compute it into a field before run(), since {call} takes arrays: with "
+            f"n: float = 0.0 in the class, pop.n[:] = {call}(pop.pos[:, 0], pop.pos[:, 1]), "
+            "then read self.n"
+        )
     if module.split(".")[0] == "kiln":
         return f"Call {call} before run() and pass the result in, or use math or numpy here"
     return f"Mark {call} @numba.njit if it only does arithmetic"
 
 
+# numba compiles these only with scipy, for BLAS and LAPACK; Kiln doesn't depend on it.
+_LINEAR = ("dot", "vdot", "matmul")
+_NO_SCIPY = (
+    "numba compiles it only with scipy, which Kiln doesn't use. For 2D vectors use "
+    "math.hypot(x, y) for a length, or write the sum, a[0] * b[0] + a[1] * b[1]"
+)
+
+
+def _needs_scipy(target: object) -> bool:
+    """Whether numba needs scipy for ``target``: ``np.linalg.*``, ``np.dot``, ``np.matmul``."""
+    if _module_of(target).startswith("numpy.linalg"):
+        return True
+    return any(target is getattr(np, name) for name in _LINEAR)
+
+
+# Kiln's objects that change as the sketch runs, and what to pass to run() instead.
+_LIVE = {
+    "Mouse": "{0}.x, {0}.y",
+    "Clock": "{0}.time",
+    "Window": "{0}.width, {0}.height",
+    "Keys": "kiln.Key.LEFT in {0}",
+}
+_MISSING = object()
+
+
+def _namespace(value: object) -> bool:
+    """Whether a compiled step can read attributes of ``value``: a module, an enum, an array."""
+    if isinstance(value, (types.ModuleType, np.ndarray, np.generic, bool, int, float, complex)):
+        return True
+    return isinstance(value, type) and issubclass(value, enum.Enum)
+
+
+def _code(value: object) -> bool:
+    """Whether ``value`` is code numba can call: a function, a builtin, a ufunc, a class."""
+    code = (types.FunctionType, types.BuiltinFunctionType, types.MethodType, np.ufunc, type)
+    if isinstance(value, code):
+        return True
+    return callable(value) and type(value).__module__.split(".")[0] == "numba"  # @njit, ...
+
+
+def _bad_value(value: object) -> object:
+    """What a compiled step can't read in ``value``, or None: a list, an object."""
+    if isinstance(value, tuple):
+        return next((bad for v in value if (bad := _bad_value(v)) is not None), None)
+    plain = (str, bytes, bool, int, float, complex, np.ndarray, np.generic, np.dtype)
+    if value is None or isinstance(value, (*plain, types.ModuleType, enum.Enum)) or _code(value):
+        return None
+    return value
+
+
+def _read(step: kiln.agents._rewrite.Step, node: ast.expr, glob: dict, called: bool) -> None:
+    """Refuses a global the step reads, ``a.b.c``, that a compiled step can't."""
+    where = f"{step.where}, line {node.lineno}"
+    root = _root(node)
+    if not isinstance(root, ast.Name):  # the caller checked
+        return
+    name = root.id
+    if name not in glob:
+        if hasattr(builtins, name):
+            return
+        close = difflib.get_close_matches(name, [*glob, *vars(builtins)], n=1)
+        hint = f"; did you mean {close[0]}?" if close else "; import it or define it first"
+        raise TypeError(f"{where}: {name} isn't defined{hint}")
+    chain = []
+    part = node
+    while isinstance(part, ast.Attribute):
+        chain.append(part.attr)
+        part = part.value
+    value, path, full = glob[name], name, ast.unparse(node)
+    for attribute in reversed(chain):
+        if isinstance(value, (list, dict, set)):
+            raise TypeError(_container(where, path, value, value))
+        if not _namespace(value):
+            raise TypeError(f"{where}: step reads {full} through {_through(step, path, value)}")
+        try:
+            inner = getattr(value, attribute, _MISSING)
+        except Exception:  # a module's __getattr__ that fails: numba will say
+            return
+        if inner is _MISSING:
+            if not isinstance(value, types.ModuleType):
+                return  # numba names the attribute that isn't there
+            close = difflib.get_close_matches(attribute, dir(value), n=1)
+            hint = f"; did you mean {path}.{close[0]}?" if close else ""
+            raise TypeError(f"{where}: {path} has no {attribute}{hint}")
+        value, path = inner, f"{path}.{attribute}"
+    if called:
+        return  # judged as a call
+    bad = _bad_value(value)
+    if bad is None:
+        return
+    if isinstance(bad, (list, dict, set)):
+        raise TypeError(_container(where, full, value, bad))
+    raise TypeError(f"{where}: step reads {_through(step, full, value)}")
+
+
+def _container(where: str, path: str, value: object, bad: object) -> str:
+    held = "" if bad is value else f" holding a {type(bad).__name__}"
+    return (
+        f"{where}: step reads {path}, a {type(value).__name__}{held}; a compiled step reads "
+        "numbers, tuples and numpy arrays from globals, and can't change them. Make it a "
+        "tuple or a numpy array, or collect what you need after run(), from the "
+        "population's arrays"
+    )
+
+
+def _through(step: kiln.agents._rewrite.Step, path: str, value: object) -> str:
+    """What is wrong with reading ``value`` (named ``path``) in a compiled step, and what to do."""
+    kind = type(value).__name__
+    if isinstance(value, type):
+        return (
+            f"{path}, a class; a compiled step reads numbers, tuples and numpy arrays from the "
+            "module, not a class's attributes. Make each value a module constant, or pass it "
+            "to run()"
+        )
+    if kind in _LIVE or type(value).__module__.split(".")[0] == "kiln":
+        example = _LIVE.get(kind, "{0}").format(path)
+        return (
+            f"{path}, which changes as the sketch runs, and a compiled step fixes what it "
+            f"reads from the module when the class first runs. Pass the value to run(), "
+            f"e.g. {step.owner}.run(pop, dt, {example})"
+        )
+    return (
+        f"{path}, a {kind} object; a compiled step reads numbers, strings, tuples and numpy "
+        f"arrays from the module, fixed when the class first runs. Make what it needs a "
+        "module constant, or pass it to run()"
+    )
+
+
+def _place(node: ast.AST) -> tuple[int, int]:
+    return getattr(node, "lineno", 0), getattr(node, "col_offset", 0)
+
+
 def calls(step: kiln.agents._rewrite.Step) -> None:
     """Refuses what a compiled step can't do with a global, before numba tries.
 
-    A call is judged by what it resolves to in the step's module: a plain Python function
-    is refused unless it is one numba compiles in its place (math, cmath, numpy, numba,
-    random); builtins, methods, ufuncs and ``@numba.njit`` functions pass, and numba
-    judges them. A list, a dict or a set read from a global is refused too: a compiled
-    step reads numbers, tuples and numpy arrays from globals, and can't change them.
+    Every global the step reads must be defined, and be something compiled code can
+    read: a number, a string, a tuple, a numpy array or scalar, a module, an enum, or code
+    to call. A list, a dict, a set, an object (``kiln.mouse``) or a class used for its
+    attributes is refused, as is a name that isn't defined, which numba would otherwise
+    report without a line (the step is inlined into the loop). A call is judged by what
+    it resolves to: a plain Python function is refused unless it is one numba compiles in
+    its place (math, cmath, numpy, numba, random), and so are ``np.linalg``, ``np.dot``,
+    ``np.matmul`` and ``@``, which numba compiles only with scipy. Builtins, methods,
+    ufuncs and ``@numba.njit`` functions pass, and numba judges them.
 
     Args:
         step: The rewritten step.
 
     Raises:
-        TypeError: On the first line that calls a plain Python function or reads a list,
-            dict or set global.
+        TypeError: On the first line that reads or calls what a compiled step can't.
     """
     glob = step.one.__globals__
     fn = _source(step)
     mine = _locals(fn)
-    for node in ast.walk(fn):
+    parents = {child: node for node in ast.walk(fn) for child in ast.iter_child_nodes(node)}
+    for node in sorted(ast.walk(fn), key=_place):
+        if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, ast.MatMult):
+            raise TypeError(
+                f"{step.where}, line {node.lineno}: step multiplies with @; {_NO_SCIPY}"
+            )
         if isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Load):
+            parent = parents.get(node)
             root = _root(node)
-            if not isinstance(root, ast.Name) or root.id in mine:
-                continue  # self.<field>, a parameter, or a local named like a global
-            value = resolve(node, glob)
-            if isinstance(value, (list, dict, set)):
-                name = ast.unparse(node)
-                raise TypeError(
-                    f"{step.where}, line {node.lineno}: step reads {name}, a "
-                    f"{type(value).__name__}; a compiled step reads numbers, tuples and numpy "
-                    "arrays from globals, and can't change them. Make it a tuple or a numpy "
-                    "array, or collect what you need after run(), from the population's arrays"
-                )
+            longer = isinstance(parent, ast.Attribute) and parent.value is node
+            if longer or not isinstance(root, ast.Name) or root.id in mine:
+                continue  # part of a longer a.b.c, self.<field>, a parameter or a local
+            _read(step, node, glob, isinstance(parent, ast.Call) and parent.func is node)
         if not isinstance(node, ast.Call):
             continue
         root = _root(node.func)
         if isinstance(root, ast.Name) and root.id in mine:
             continue
         target = resolve(node.func, glob)
+        call = ast.unparse(node.func)
+        if _needs_scipy(target):
+            raise TypeError(f"{step.where}, line {node.lineno}: step calls {call}; {_NO_SCIPY}")
         if not isinstance(target, types.FunctionType):
             continue  # a builtin, a method, a ufunc, an @njit helper: numba decides
         module = _module_of(target)
         if module.split(".")[0] in _ALLOWED:
             continue
-        call = ast.unparse(node.func)
         raise TypeError(
             f"{step.where}, line {node.lineno}: step calls {call}, which runs only in plain "
             "Python; a compiled step can call math, numpy, random and @numba.njit functions. "
-            f"{_call_hint(call, module)}"
+            f"{_call_hint(call, module, target.__name__)}"
         )
 
 
