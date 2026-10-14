@@ -264,6 +264,10 @@ def show_video(
 # picture. MP3 plays in every browser and keeps the repository small; where libsndfile
 # cannot write MP3, the sound is saved as FLAC instead. Sketches run on the pinned clock,
 # as ``show_video`` does. soundfile (the docs group) loads on the first recording.
+#
+# Every page that renders sound must call ``sound_page()``: besides naming the files it
+# installs the hook that resets the engine before each cell. Without it a cell's sound
+# depends on the cells that ran before it.
 
 # Instruments made on a docs page never open the audio device.
 os.environ.setdefault("KILN_AUDIO", "offline")

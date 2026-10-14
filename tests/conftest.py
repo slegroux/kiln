@@ -25,7 +25,7 @@ os.environ.setdefault("KILN_AUDIO", "offline")
 
 
 @pytest.fixture(autouse=True)
-def _sound_clock_starts_level(request):
+def _sound_starts_from_silence(request):
     """Each test that can render offline sound starts from the engine as just imported.
 
     The kernel seeds per-note randomness (start phases, noise) from the sample clock
@@ -51,7 +51,7 @@ def _sound_clock_starts_level(request):
 
 
 @pytest.fixture(autouse=True)
-def _sound_falls_silent(_sound_clock_starts_level):  # set up after it, torn down before
+def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn down before
     """Each test starts from silence, whatever the one before it left playing.
 
     A dropped instrument's notes fade out over their release instead of stopping, and an

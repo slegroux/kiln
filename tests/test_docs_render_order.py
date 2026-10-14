@@ -92,3 +92,57 @@ def test_cells_render_the_same_in_either_order(tmp_path):
     assert forward["video"] == backward["video"]
     assert {".mp3", ".png"} <= set(forward["audio"])
     assert {".mp4", ".jpg"} <= set(forward["video"])
+
+
+# --- the hook is wired --------------------------------------------------------------
+
+
+@pytest.fixture
+def shell():
+    """A fresh IPython shell, with the docs reset hook and the engine cleaned up after."""
+    from IPython.core.interactiveshell import InteractiveShell
+
+    sys.path.insert(0, str(DOCS))
+    InteractiveShell.clear_instance()
+    shell = InteractiveShell.instance()
+    yield shell
+    import _render
+
+    shell.events.callbacks["pre_run_cell"].clear()
+    InteractiveShell.clear_instance()
+    sys.path.remove(str(DOCS))
+    _render.reset_sound()
+
+
+def test_sound_page_installs_the_reset_hook_once(shell):
+    import _render
+
+    _render.sound_page("a")
+    _render.sound_page("b")
+    assert shell.events.callbacks["pre_run_cell"].count(_render.reset_sound) == 1
+
+
+def test_the_hook_zeroes_the_clock_before_each_cell(shell):
+    import _render
+
+    from kiln.sound import _shared
+
+    _render.sound_page("clock")
+    shell.run_cell("from kiln.sound import _shared; _shared.block[_shared.H_FRAMES] = 48000.0")
+    assert _shared.block[_shared.H_FRAMES] == 48000.0  # the first cell moved the clock
+    shell.run_cell("seen = float(_shared.block[_shared.H_FRAMES])")
+    assert shell.user_ns["seen"] == 0.0
+
+
+def test_sound_page_without_ipython_does_not_raise(monkeypatch):
+    import IPython
+
+    sys.path.insert(0, str(DOCS))
+    try:
+        import _render
+
+        monkeypatch.setattr(IPython, "get_ipython", lambda: None)
+        _render.sound_page("plain")
+        assert _render._sound["page"] == "plain"
+    finally:
+        sys.path.remove(str(DOCS))
