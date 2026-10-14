@@ -112,10 +112,10 @@ class Chorus(kiln.App):
         pop.step(dt, 2 * DRIFT)
 
     def update(self):
+        pop = self.pop
+        pop.pan[:] = np.clip(2 * pop.pos[:, 0] / W - 1, -1, 1) * 0.8  # a call is heard where it is
         for dt in kiln.clock.fixed_steps(60):
             self.step(dt)
-        pop = self.pop
-        pop.pan[:] = np.clip(2 * pop.pos[:, 0] / W - 1, -1, 1) * 0.8  # heard where it is
         self.voices.update()  # plays the calls of this frame's steps, at the render horizon
         when = self.voices.call_time  # when this frame's calls are heard
         for who in pop.index_of(self.voices.call_ids):
