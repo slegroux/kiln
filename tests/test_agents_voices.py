@@ -502,3 +502,21 @@ def test_two_unsent_anchors_before_the_horizon_continue_from_what_was_sent(hooks
 
     error_ms, jump = fine_run(60, 80, before=two)
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+def test_a_resend_after_a_slip_covers_the_anchors_queued_before_it(hooks):
+    """Review 2's LOW-2: the resend path (a clock switch, a slip) may move a sent future
+    anchor; whatever was queued for it is covered by the rule sent again."""
+
+    def ahead(frame, pop, breath):
+        if frame == 30:
+            pop.rate[:] = 2.0
+            breath.anchor(time=breath._sent + 0.5)
+
+    def slip(frame, pop, breath):
+        if frame == 40:
+            breath._slip(-0.006)  # what a 6 ms step back of the heard clock does
+
+    # measured from frame 45 on: the slip itself moves the drawing on purpose
+    error_ms, _ = fine_run(60, 90, before=ahead, after=slip, settle=0.75)
+    assert error_ms <= 2.0, error_ms
