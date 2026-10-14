@@ -1929,7 +1929,7 @@ def notes_of(voices):
 
         def note_on(at, freq, velocity, c=c, play=caller._note_on_at):
             notes.append((c, at, freq))
-            play(at, freq, velocity)
+            return play(at, freq, velocity)
 
         caller._note_on_at = note_on
     return notes
@@ -2044,9 +2044,9 @@ def test_calls_past_the_polyphony_are_dropped_and_the_oldest_note_is_stolen_call
         offs = []
         for c, caller in enumerate(voices._callers):
 
-            def note_off(at, freq, velocity=0.0, c=c, off=caller._note_off_at):
+            def note_off(at, freq, velocity=0.0, note=0.0, c=c, off=caller._note_off_at):
                 offs.append((c, at, freq))
-                off(at, freq, velocity)
+                off(at, freq, velocity, note)
 
             caller._note_off_at = note_off
 
@@ -2132,6 +2132,46 @@ def test_the_budget_is_never_exceeded_with_calls_on_top_of_every_tier_calls(hook
         offline.render(0.8)
     print(f"\nworst cost with calls {worst:.2f} voices")
     assert worst < _shared.SOUNDING_MAX + 1.0
+    del voices
+    gc.collect()
+
+
+@pytest.mark.parametrize(
+    "polyphony, calls",
+    [
+        (1, [(0, 440.0), (6, 440.0)]),  # the same pitch again on the one instrument
+        (2, [(0, 440.0), (1, 660.0), (3, 440.0)]),  # A's instrument taken back at A's pitch
+    ],
+)
+def test_a_call_stealing_a_note_at_its_own_pitch_lasts_its_duration_calls(hooks, polyphony, calls):
+    """A call that steals an instrument whose release is still queued at the new note's
+    pitch is not cut short by that release: the last call sounds its whole ``duration``,
+    and then ends."""
+    sr = float(_shared.block[H_SR])
+    lookahead = _shared.limiter_latency()
+    pop = agents.Population(len(calls))
+    msgs = agents.Messages(pop, topics=("call",), payload={"pitch": float})
+    out = []
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
+        voices.play_calls(msgs, "call", instrument=sine, polyphony=polyphony, duration=0.2)
+        notes = notes_of(voices)
+        start = float(_shared.block[H_FRAMES])
+        for frame in range(30):
+            at(frame)
+            for sender, (k, pitch) in enumerate(calls):
+                if k == frame:
+                    msgs.send(np.array([sender]), "call", radius=1.0, pitch=pitch)
+            voices.update()
+            _state.run_frame_hooks()
+            out.append(offline.render(1 / 60).astype(np.float64)[:, 0])
+    assert len(notes) == len(calls) and voices.calls_dropped == 0
+    audio = np.concatenate(out)
+    end = int(notes[-1][1] - start + lookahead + 0.2 * sr)  # the last note's release
+    others = int(max(s for _, s, _ in notes[:-1]) - start + lookahead + 0.2 * sr)
+    held = np.abs(audio[others + int(0.015 * sr) : end - int(0.003 * sr)])  # only the last
+    assert held.max() > 0.05, "the last call was cut short"
+    assert np.abs(audio[end + int(0.03 * sr) :]).max() < 1e-3  # and it does end
     del voices
     gc.collect()
 

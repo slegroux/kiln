@@ -359,6 +359,7 @@ from kiln.sound._shared import (
     V_GEN,
     V_INSTR,
     V_KIND,
+    V_NOTE,
     V_STATE,
     V_VELOCITY,
     VOICE_MEM_LEN,
@@ -416,7 +417,7 @@ S_END = 94
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
-assert V_STATE + S_END <= VOICE_W, (V_STATE, S_END, VOICE_W)
+assert V_STATE + S_END <= V_NOTE, (V_STATE, S_END, V_NOTE)
 # The glided controls, in slot order from S_SMOOTH (S_SMOOTH + 3 is the volume).
 SMOOTHED = (
     A_CUTOFF,
@@ -464,8 +465,8 @@ ADMIT_SLACK = 8
 # quarter of an exponential release is inaudible, but would still cost a voice.
 SILENT = 10.0 ** (-90.0 / 20.0)
 CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
-assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
-assert V_STATE + sfxr.SLOTS <= VOICE_W, (V_STATE, sfxr.SLOTS, VOICE_W)
+assert V_STATE + drums.SLOTS <= V_NOTE, (V_STATE, drums.SLOTS, V_NOTE)
+assert V_STATE + sfxr.SLOTS <= V_NOTE, (V_STATE, sfxr.SLOTS, V_NOTE)
 assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 # The rhythm's saw and square cross their edges over a raised cosine this long either side.
@@ -1181,8 +1182,10 @@ def _choke(block, slot, p, gen, poly):
 
 
 @njit(**_JIT)
-def _note_on(block, slot, p, freq, velocity, started):
+def _note_on(block, slot, p, freq, velocity, started, note):
     """Plays a note on instrument ``slot``. Returns False to wait for the next buffer.
+
+    ``note`` names the note (its event's queue index plus 1), for a release of it alone.
 
     Polyphony ``n`` holds at most ``n`` notes: a note beyond that releases the
     instrument's oldest held note (voice stealing). Polyphony 1 is mono legato: a
@@ -1233,6 +1236,7 @@ def _note_on(block, slot, p, freq, velocity, started):
                 return False
             block[newest + V_FREQ] = freq
             block[newest + V_AGE] = age
+            block[newest + V_NOTE] = note
             block[H_NOTES_ON] += 1.0
             return True
         keep = poly - 1  # held notes that may stay beside this one
@@ -1270,13 +1274,17 @@ def _note_on(block, slot, p, freq, velocity, started):
     block[v + V_GATE] = 0.0 if drum else 1.0  # a one-shot: nothing to release
     block[v + V_AGE] = age
     _start(block, v, p)
+    block[v + V_NOTE] = note
     block[H_NOTES_ON] += 1.0
     return True
 
 
 @njit(**_JIT)
-def _note_off(block, slot, gen, freq):
+def _note_off(block, slot, gen, freq, note):
     """Releases instrument ``slot``'s held notes at ``freq``, within a quarter semitone (all if 0).
+
+    A ``note`` other than 0 releases that note only (``V_NOTE``): a later note at the
+    same pitch, which took over the instrument, keeps playing.
 
     Returns False, releasing nothing, while one of them has not sounded yet.
     """
@@ -1289,6 +1297,7 @@ def _note_off(block, slot, gen, freq):
                 and int(block[v + V_INSTR]) == slot
                 and block[v + V_GEN] == gen
                 and (freq == 0.0 or abs(block[v + V_FREQ] - freq) <= NOTE_MATCH * freq)
+                and (note == 0.0 or block[v + V_NOTE] == note)
             ):
                 if not apply and _fresh(block, v):
                     return False
@@ -1298,8 +1307,9 @@ def _note_off(block, slot, gen, freq):
 
 
 @njit(**_JIT)
-def _apply(block, e, started):
-    """Applies the event record at offset ``e``: 0 means wait, 1 applied, 2 a note started.
+def _apply(block, e, started, seq):
+    """Applies the event record at offset ``e``, index ``seq`` in the queue: 0 means wait,
+    1 applied, 2 a note started.
 
     The events of a dropped instrument (its slot's generation moved on, or it is
     inactive) are applied as nothing. A queue row already seen has its type negated.
@@ -1312,9 +1322,10 @@ def _apply(block, e, started):
     if block[p + P_GEN] != gen or block[p + P_ACTIVE] == 0.0:
         return 1
     if kind == EV_NOTE_ON:
-        return 2 if _note_on(block, slot, p, block[e + 2], block[e + 3], started) else 0
+        note = seq + 1.0
+        return 2 if _note_on(block, slot, p, block[e + 2], block[e + 3], started, note) else 0
     if kind == EV_NOTE_OFF:
-        return 1 if _note_off(block, slot, gen, block[e + 2]) else 0
+        return 1 if _note_off(block, slot, gen, block[e + 2], block[e + 3]) else 0
     if kind == EV_CONTROL:
         index = int(block[e + 2])
         # The named controls: volume, pan, and the kind's own; never the gen or active words.
@@ -1433,7 +1444,7 @@ def _drain_events(block, clock, waiting, scan, budget, sched_budget):
             result = 0
             if budget > 0:
                 budget -= 1
-                result = _apply(block, q, started)
+                result = _apply(block, q, started, i)
             if result == 0:
                 waiting |= 1 << slot
                 if best >= 0 and int(block[best] % MAX_INSTR) == slot:
@@ -1447,7 +1458,7 @@ def _drain_events(block, clock, waiting, scan, budget, sched_budget):
             result = 0
             if sched_budget > 0:
                 sched_budget -= 1
-                result = _apply(block, best, started)
+                result = _apply(block, best, started, block[best + 5])
             if result == 0:
                 waiting |= 1 << slot
             else:

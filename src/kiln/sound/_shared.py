@@ -44,7 +44,7 @@ buses and the master limiter: ``dsp.fx``, ``effects`` and the bus section of
 
 Voice records (``VOICE_W`` = 128 slots):
 
-    [kind active instrument freq velocity gate age gen | 120 state slots, per kind]
+    [kind active instrument freq velocity gate age gen | 119 state slots, per kind | note]
 
 - ``kind``: one of the ``KIND_*`` values below; it selects the DSP in ``_kernel``.
 - ``active``: 1 while the voice sounds. The kernel clears it when the release
@@ -57,6 +57,9 @@ Voice records (``VOICE_W`` = 128 slots):
 - ``gen``: the generation of the instrument that started it (``P_GEN``). A voice
   whose instrument slot has been reused by another instrument stops at once.
 - State slots belong to the kind; each kind's ``_kernel`` docstring lists them.
+- ``note``: the note the voice plays: its ``note_on``'s queue index plus 1, set when
+  it starts and when a legato note retunes it. A release naming a note
+  (``EV_NOTE_OFF``'s ``b``) releases that note only, never a later one at its pitch.
 
 Param records (``PARAM_W`` = 64 slots), the targets Python writes:
 
@@ -81,8 +84,9 @@ Event records (``EVENT_W`` = 5 slots), a single-producer, single-consumer ring:
 
 - ``instrument``: ``slot + MAX_INSTR * gen``, so a stale event is recognised.
 - ``type``: ``EV_NOTE_ON`` (``a`` = freq, ``b`` = velocity) or ``EV_NOTE_OFF``
-  (``a`` = freq, 0 for every held note), ``EV_CONTROL`` (``a`` = the control's
-  index in the param record, ``b`` = its new value; voices then glide to it), or
+  (``a`` = freq, 0 for every held note; ``b`` = the note it releases, 0 for any),
+  ``EV_CONTROL`` (``a`` = the control's index in the param record, ``b`` = its new
+  value; voices then glide to it), or
   ``EV_RULE`` (``a`` = the rhythm's rate, ``b`` = its phase at sample 0: one event,
   so a rule's two numbers always apply together).
 - ``at``: the sample (on the ``H_FRAMES`` clock) the event fires on. 0, or a
@@ -285,6 +289,7 @@ V_GATE = 5
 V_AGE = 6
 V_GEN = 7
 V_STATE = 8
+V_NOTE = VOICE_W - 1  # the note the voice plays: its note_on's queue index + 1
 
 # Param block.
 MAX_INSTR = 64

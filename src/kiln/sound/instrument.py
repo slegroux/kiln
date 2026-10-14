@@ -313,8 +313,11 @@ class Instrument(Bindable):
         """
         self._note_on_at(0.0, freq, velocity)
 
-    def _note_on_at(self, at: float, freq: float, velocity: float) -> None:
-        """``note_on`` on sample ``at`` of the stream clock (``_events.sample_time``); 0 is now."""
+    def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
+        """``note_on`` on sample ``at`` of the stream clock (``_events.sample_time``); 0 is now.
+
+        Returns the note, for ``_note_off_at`` to release it alone.
+        """
         freq = float(freq)
         if not (math.isfinite(freq) and freq > 0.0):
             raise ValueError(f"freq must be a positive number of Hz, got {freq}")
@@ -323,6 +326,7 @@ class Instrument(Bindable):
             raise ValueError(f"velocity must be a finite number, 0 to 1, got {velocity}")
         freq = min(freq, 0.5 * _shared.block[_shared.H_SR])  # above Nyquist: Nyquist
         self._push(EV_NOTE_ON, freq, min(max(velocity, 0.0), 1.0), float(at))
+        return float(_shared.block[_shared.H_EV_WRITE])  # its queue index + 1 (one producer)
 
     def note_off(self, freq: float | None = None, velocity: float = 0.0) -> None:
         """Releases held notes.
@@ -337,8 +341,14 @@ class Instrument(Bindable):
         """
         self._note_off_at(0.0, freq, velocity)
 
-    def _note_off_at(self, at: float, freq: float | None, velocity: float = 0.0) -> None:
-        """``note_off`` on sample ``at`` of the stream clock; 0 is now."""
+    def _note_off_at(
+        self, at: float, freq: float | None, velocity: float = 0.0, note: float = 0.0
+    ) -> None:
+        """``note_off`` on sample ``at`` of the stream clock; 0 is now.
+
+        A ``note`` from ``_note_on_at`` releases that note only, not a later one at
+        ``freq`` that took over the instrument; 0 releases any.
+        """
         if freq is None:
             freq = 0.0  # the queue's "every held note"
         else:
@@ -346,7 +356,7 @@ class Instrument(Bindable):
             if not (math.isfinite(freq) and freq > 0.0):
                 return
             freq = min(freq, 0.5 * _shared.block[_shared.H_SR])  # as note_on stored it
-        self._push(EV_NOTE_OFF, freq, float(velocity), float(at))
+        self._push(EV_NOTE_OFF, freq, float(note), float(at))
 
     def _push(self, kind: int, a: float, b: float, at: float) -> None:
         """Queues an event for the audio thread, waiting while the queue is full.
@@ -656,10 +666,10 @@ class Pluck(Instrument):
             for index, number in control.writes(control.default):
                 block[_shared.param(self._slot, index)] = number
 
-    def _note_on_at(self, at: float, freq: float, velocity: float) -> None:
+    def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
         if self.polyphony == 1:
             self._note_off_at(at, None)  # pluck again: the held note damps, none glides
-        super()._note_on_at(at, freq, velocity)
+        return super()._note_on_at(at, freq, velocity)
 
 
 class _Queued(_Control):

@@ -263,7 +263,7 @@ class Voices:
         self._calls: tuple | None = None  # (msgs, topic) that play_calls plays
         self._callers: tuple = ()  # the calls' instruments, one voice each
         self._duration = 0.0
-        self._caller_start = self._caller_end = self._caller_pitch = np.zeros(0)
+        self._caller_start = self._caller_end = np.zeros(0)
         self._sent: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []  # calls not played yet
         self._call_ids = np.empty(0, np.int64)
         self._call_time: float | None = None
@@ -391,7 +391,6 @@ class Voices:
         self._duration = duration
         self._caller_start = np.full(polyphony, -np.inf)  # the sample each note started on
         self._caller_end = np.full(polyphony, -np.inf)  # ... and is released on
-        self._caller_pitch = np.zeros(polyphony)
 
     def _stop_calls(self) -> None:
         """Stops playing the calls of ``play_calls``; their instruments are kept."""
@@ -424,7 +423,6 @@ class Voices:
         """Plays the calls sent since the last update on sample ``at``, heard ``delay``
         seconds after the frame's ``frame_time`` on Kiln's clock."""
         from kiln.sound import _shared, effects
-        from kiln.sound._kernel import NOTE_MATCH
         from kiln.sound._shared import H_SR, P_PAN
 
         sent, self._sent = self._sent, []
@@ -443,24 +441,16 @@ class Voices:
         free = np.ones(k, bool)
         for freq, side in zip(pitch[:k], pan[:k], strict=False):
             order = [int(c) for c in np.argsort(self._caller_start, kind="stable") if free[c]]
-            # one whose note is over, else the oldest note whose release, still queued,
-            # can't match the new pitch and cut it short
-            c = next(
-                (c for c in order if self._caller_end[c] <= at),
-                next(
-                    (c for c in order if abs(self._caller_pitch[c] - freq) > NOTE_MATCH * freq),
-                    order[0],
-                ),
-            )
+            c = next((c for c in order if self._caller_end[c] <= at), order[0])  # or the oldest
             free[c] = False
             caller = self._callers[c]
             if self._caller_end[c] > at:
                 caller._note_off_at(at, None)  # stolen: its note ends here
             _control(caller, P_PAN, float(side), at)
-            caller._note_on_at(at, float(freq), 1.0)
-            caller._note_off_at(end, float(freq))
+            note = caller._note_on_at(at, float(freq), 1.0)
+            # its own release: a stolen note's, still queued at this pitch, misses it
+            caller._note_off_at(end, float(freq), note=note)
             self._caller_start[c], self._caller_end[c] = at, end
-            self._caller_pitch[c] = freq
 
     def bind(
         self,
