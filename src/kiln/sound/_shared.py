@@ -819,23 +819,26 @@ def _free_effect(slot: int, offset: int, memory: int) -> None:
 # and the runs of rows no Voices holds: (first row, rows), sorted and merged.
 bank_rows = np.zeros((BANK_MAX, BANK_W))
 _free_bank = [(0, BANK_MAX)]
-_dropped_bank: list = []  # runs given back, not yet merged (free_bank only appends)
+# Runs given back, not yet merged: (first row, rows, the sample clock then). free_bank only
+# appends; a run stays out of _free_bank (held, so still published) while it fades out.
+_dropped_bank: list = []
 
 
 def alloc_bank(rows: int) -> int:
     """Takes a run of ``rows`` free rows of the bank table (first fit); returns its first row.
 
     Raises:
-        RuntimeError: No free run is that long.
+        RuntimeError: No free run is that long, even with the runs still fading out.
     """
-    _merge_bank()
-    for i, (first, length) in enumerate(_free_bank):
-        if length >= rows:
-            if length == rows:
-                del _free_bank[i]
-            else:
-                _free_bank[i] = (first + rows, length - rows)
-            return first
+    for fading in (False, True):  # a run still fading, only when nothing else fits
+        _merge_bank(fading)
+        for i, (first, length) in enumerate(_free_bank):
+            if length >= rows:
+                if length == rows:
+                    del _free_bank[i]
+                else:
+                    _free_bank[i] = (first + rows, length - rows)
+                return first
     free = sum(length for _, length in _free_bank)
     raise RuntimeError(
         f"the bank has {free} free rows of {BANK_MAX}, none {rows} in a row: drop a Voices"
@@ -849,15 +852,25 @@ def free_bank(first: int, rows: int) -> None:
     It only zeroes the rows' levels and appends to a list: the garbage collector may call
     it in the middle of an allocation. The rows keep their pitch, pan and rule, so a bank
     still fading out when another ``Voices`` publishes fades at its own pitch (a new owner's
-    rows start silent, at their own). The rows are merged back at the next ``alloc_bank``.
+    rows start silent, at their own). The rows stay published until the bank voice's fade
+    (``AG_FADE_S``) is over on the sample clock, then are merged back at the next
+    ``alloc_bank`` or ``publish_bank``.
     """
     bank_rows[first : first + rows, BK_LEVEL] = 0.0
-    _dropped_bank.append((first, rows))
+    _dropped_bank.append((first, rows, block[H_FRAMES]))
 
 
-def _merge_bank() -> None:
-    while _dropped_bank:
-        _free_bank.append(_dropped_bank.pop())
+def _merge_bank(fading: bool = False) -> None:
+    """Merges the dropped runs whose fade is over (all of them, if ``fading``) into
+    ``_free_bank``. A run waits ``AG_FADE_S`` and ``RECLAIM_BUFFERS`` buffers (the audio
+    thread may start the fade a buffer late) of the sample clock after it was dropped."""
+    wait = AG_FADE_S * block[H_SR] + RECLAIM_BUFFERS * block[H_BUFFER]
+    for _ in range(len(_dropped_bank)):  # appends during the loop wait for the next call
+        first, rows, dropped = _dropped_bank.pop(0)
+        if fading or not 0.0 <= block[H_FRAMES] - dropped < wait:
+            _free_bank.append((first, rows))
+        else:
+            _dropped_bank.append((first, rows, dropped))
     _free_bank.sort()
     merged = []
     for first, length in _free_bank:
@@ -871,7 +884,8 @@ def _merge_bank() -> None:
 def publish_bank() -> None:
     """Publishes ``bank_rows`` through the seqlock: the free half, then the version.
 
-    Only the rows up to the last one a Voices holds are copied. Main thread only.
+    Only the rows up to the last one a Voices holds (or a dropped one still fading out)
+    are copied. Main thread only.
     """
     from kiln.sound._atomics import publish
 

@@ -1806,6 +1806,42 @@ def test_a_dropped_bank_fades_out_at_its_pitch_while_another_publishes(hooks):
     offline.render(0.1)
 
 
+def test_a_dropped_bank_at_the_table_s_end_fades_out_while_another_publishes(hooks):
+    """A dropped Voices' rows still count as held until its fade is over: another Voices
+    publishing meanwhile copies them, so the bank fades out on both channels over its
+    50 ms (the table was copied only up to the last row held, so it stopped at once)."""
+    kept_pop = agents.Population(8, pitch=500.0)
+    kept = agents.Voices(kept_pop, voice=sine, foreground=0, bank=8, crowd=False)
+    pop = agents.Population(64, pitch=np.linspace(200.0, 900.0, 64))
+    gone = agents.Voices(pop, voice=sine, foreground=0, bank=64, crowd=False)
+    assert gone._first > kept._first  # its rows are the table's last
+    kept.bind(pitch="pitch")
+    gone.bind(pitch="pitch")
+    for frame in range(70):
+        if frame == 40:  # the kept bank falls silent, and keeps publishing
+            kept_pop.kill(np.ones(len(kept_pop), bool))
+        kept.update()
+        gone.update()
+        _state.run_frame_hooks()
+        offline.render(1 / 60)
+    del gone
+    gc.collect()
+    sr = float(_shared.block[H_SR])
+    latency = _shared.limiter_latency()
+    out = []
+    for _ in range(61 + latency // 64):
+        kept_pop.pitch[:] = kept_pop.pitch + 1.0  # a change: it publishes every chunk
+        kept.update()
+        _state.run_frame_hooks()
+        out.append(offline.render(64 / sr))
+    peaks = np.abs(np.concatenate(out)[latency:][: 60 * 64]).reshape(60, 64, 2).max(axis=1)
+    print(f"\npeaks |L|, |R| per 64 samples after the drop: {peaks[:8].round(4).tolist()}")
+    assert ((peaks > 1e-4).sum(axis=0) >= 20).all()  # 50 ms is 37 chunks, not 0
+    del kept
+    gc.collect()
+    offline.render(0.1)
+
+
 def test_a_bank_pitch_below_20_hz_sounds_at_20_never_as_dc(hooks):
     """A pitch of 0 or below plays at 20 Hz, as the crowd's does: the partials put out no
     offset (at 0 Hz they were a constant, moved only by the breath)."""
