@@ -205,6 +205,8 @@ def test_vbo_matches_mesh():
         "17_predators.py",
         "23_ecosystem.py",
         "24_neuroevolution.py",
+        "27_paths.py",
+        "28_flow_field.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -678,11 +680,11 @@ def test_showcase_names_every_public_api():
         "rays": neuroevolution,
         "ray_directions": neuroevolution,
         "flee": "the panel's prey evade, flee's predictive form: examples/16, 17 and 23",
-        "contain": "walls; the panel's world wraps: examples/23_ecosystem.py",
-        "avoid": "obstacles; the panel has none: the agents reference page",
-        "follow": "flow fields; the panel has none: the agents reference page",
-        "FlowField": "flow fields; the panel has none: the fields reference page",
-        "follow_path": "paths; the panel has none: the agents reference page",
+        "contain": "walls; the panel's world wraps: examples/23_ecosystem.py and 27_paths.py",
+        "avoid": "obstacles; the panel has none: examples/27_paths.py",
+        "follow": "flow fields; the panel has none: examples/28_flow_field.py",
+        "FlowField": "flow fields; the panel has none: examples/28_flow_field.py",
+        "follow_path": "paths; the panel has none: examples/27_paths.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []

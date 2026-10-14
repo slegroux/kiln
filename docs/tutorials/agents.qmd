@@ -496,6 +496,65 @@ show_video(shoal.Predators(), frames=96, size=(1280, 800), fps=24, events=click,
 Run it with `uv run python examples/17_predators.py`. Press `t` to hide the tree, space to
 pause, and click to call the embers.
 
+## Paths and obstacles
+
+Three more forces steer around the world rather than the neighbours. `follow_path(pop, path,
+radius, max_speed, closed=...)` keeps agents within `radius` of a line of points and sends
+them along it, in the order of the points; `closed=True` makes the path a loop. `avoid(pop,
+centers, radii)` swerves each agent round the round obstacles ahead of it. `contain(pop,
+bounds, margin, max_speed)` turns agents back before they reach the walls of a box.
+
+`avoid` should win while an obstacle is ahead, so pick it over the others with `np.where`
+instead of adding it to them, or the others pull agents into the rock. Give the radii the
+agent's own size too, as the agents may cut a hair inside the edge. Here 260 agents follow a
+loop with three rocks on it, each in one of five lanes across the track; the rings are the
+radii that `avoid` gets.
+
+```python
+dodge = agents.avoid(pop, rocks[:, :2], rocks[:, 2] + SIZE + 4, look_ahead=0.8)
+along = agents.follow_path(pop, lane_path, 5.0, SPEED, closed=True, look_ahead=0.5)
+walls = agents.contain(pop, ((0, 0), (W, H)), 60, SPEED)  # lowest and highest corner
+pop.vel += np.where(dodge.any(axis=1, keepdims=True), 4 * dodge, along + walls) * dt
+```
+
+`contain`'s bounds are the box's two corners, and its margin (60 here) is how close to a
+wall agents start to turn. `follow_path`'s `look_ahead` is how many seconds of its
+velocity an agent looks ahead to find its nearest point on the path, so a bigger value
+makes it cut corners earlier. The 4 makes `avoid` beat the other forces while a rock is
+ahead. The example gives each lane its own path, the track pushed sideways, and calls
+`follow_path` once per lane.
+
+```{python}
+paths = example("27_paths.py")
+show_video(paths.Paths(), frames=90, start=210, size=(paths.W, paths.H), fps=30, width=640, crf=28, poster="last")
+```
+
+The whole sketch is `examples/27_paths.py`: run it with `uv run python examples/27_paths.py`.
+
+## Flow fields
+
+A `FlowField` is a grid of directions over the world, and `follow(pop, flow, max_speed)`
+steers each agent along the direction where it is. `flow.fill_noise(scale, t)` fills it with
+noise that turns smoothly across the window; moving `t` a little each step makes the currents
+drift. A flow of length 1 or more asks for `max_speed`, and a weaker one for that fraction of
+it. Here 1500 agents ride the currents and leave trails. The window is never cleared: each
+frame draws a nearly transparent rectangle over the last, so the trails fade. Agents that have
+ridden for a few seconds start again somewhere new, or the currents would gather everyone into
+a few rivers.
+
+```python
+flow = agents.FlowField((50, 32), (W, H))  # 50 cells across and 32 down, over a W by H world
+flow.fill_noise(0.004, t * 0.04)           # noise scale, then time: the currents drift
+pop.vel += 3.0 * agents.follow(pop, flow, SPEED) * dt  # steer along the flow, weight 3
+```
+
+```{python}
+flow = example("28_flow_field.py")
+show_video(flow.FlowFieldExample(), frames=60, start=240, size=(flow.W, flow.H), fps=30, width=560, crf=34, poster="last")
+```
+
+The whole sketch is `examples/28_flow_field.py`: run it with `uv run python examples/28_flow_field.py`.
+
 ## Try this
 
 Every name on this page is in the [reference](../reference/index.qmd), under Agents and Behaviour trees.

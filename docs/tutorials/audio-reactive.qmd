@@ -6,7 +6,7 @@ title: "Audio-reactive visuals"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import record_visual, save_frame, sound_page
+from _render import record_visual, sound_page
 from kiln.testing import MouseMove
 sound_page("audio-reactive")
 ```
@@ -166,16 +166,11 @@ kiln.lines(points[:-1], points[1:])     # the waveform, one segment per sample
 #| echo: false
 # The mouse is scripted: halfway across (no transposing) and a fifth of the way down (a bright filter).
 mouse = [(0, MouseMove(512, 150))]
-save_frame(example.AudioReactiveExample(), "audio-reactive-live", frames=250, events=mouse)
-```
-
-That is the sketch running, 4 seconds in: bars below, the waveform across the middle, and the
-rings swelling with the loudness. Here is the animation, with its sound:
-
-```{python}
-#| echo: false
 record_visual(example.AudioReactiveExample(), frames=360, events=mouse)
 ```
+
+That is the sketch running, with its sound: bars below, the waveform across the middle, and the
+rings swelling with the loudness.
 
 Run it yourself:
 

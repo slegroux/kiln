@@ -22,6 +22,7 @@ Sound pages record instead (see "Sound" below): ``record``, ``wait``,
 import base64
 import io
 import os
+import re
 import subprocess
 import tempfile
 from contextlib import contextmanager
@@ -418,6 +419,41 @@ def _spectrogram(x: np.ndarray, rate: int, height: int = 300, top_hz: float = 80
     return image.resize((1200, height), PILImage.Resampling.BILINEAR)
 
 
+def measure_loudness(wav: Path) -> tuple[float, float]:
+    """The integrated loudness (LUFS) and true peak (dBFS) of a sound file, by ffmpeg's ebur128."""
+    out = subprocess.run(
+        [
+            imageio_ffmpeg.get_ffmpeg_exe(),
+            "-nostats",
+            "-i",
+            str(wav),
+            "-af",
+            "ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stderr
+    summary = out[out.rindex("Summary:") :]
+    loud = float(re.search(r"\bI:\s+(-?[\d.]+) LUFS", summary).group(1))
+    peak = float(re.search(r"Peak:\s+(-?[\d.]+) dBFS", summary).group(1))
+    return loud, peak
+
+
+def _loudness_gain(audio: np.ndarray, rate: int, target: float, ceiling: float = -1.0) -> float:
+    """One linear gain to ``target`` LUFS, held under a ``ceiling`` dBFS true peak."""
+    import soundfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        wav = Path(folder) / "measure.wav"
+        soundfile.write(wav, np.clip(audio, -1, 1), rate, subtype="FLOAT")
+        loud, peak = measure_loudness(wav)
+    return 10 ** (min(target - loud, ceiling - peak) / 20)
+
+
 def record_visual(
     app,
     frames: int = 240,
@@ -425,6 +461,11 @@ def record_visual(
     fps: int = 60,
     video_fps: int = 30,
     events=(),
+    width: int | None = None,
+    crf: int = 25,
+    with_gui: bool = False,
+    loudness: float | None = None,
+    fade_in: float = 0.0,
 ):
     """Runs an App offscreen and shows one video: its animation with the sound it made.
 
@@ -432,7 +473,12 @@ def record_visual(
     video keeps every ``fps // video_fps``-th frame and the sound as an AAC track, and is
     written with ``show_video``'s encoder to ``media/<page>-<n>.mp4``, with a poster
     (``media/<page>-<n>.jpg``, the middle frame). It plays with controls, not by itself,
-    because it has sound.
+    because it has sound. ``width`` scales the video down to that many pixels across,
+    ``crf`` is the H.264 quality (higher is smaller and softer), and ``with_gui=True``
+    includes the ``kiln.Gui`` panels, as in ``show``. ``loudness`` (LUFS, e.g. -18) applies
+    one fixed gain that brings the sound to that integrated loudness, never above a -1 dBFS
+    true peak; ``None`` (the default) keeps the engine's level. ``fade_in`` (seconds) ramps
+    the sound up from silence, to hide a click at the start.
     """
     import soundfile
 
@@ -447,24 +493,37 @@ def record_visual(
     _sound["clip"] = []
     try:
         with pinned_clock(fps):
-            render_frames(app, frames=frames, size=size, events=events, on_frame=on_frame)
+            render_frames(
+                app, frames=frames, size=size, events=events, on_frame=on_frame, with_gui=with_gui
+            )
     finally:
         clip, _sound["clip"] = _sound["clip"], None
     _sound["count"] += 1
     name = f"{_sound['page']}-{_sound['count']}"
     _SOUND_MEDIA.mkdir(exist_ok=True)
     rate = int(_shared.block[_shared.H_SR])
-    audio = np.clip(np.concatenate(clip)[:, 0], -1, 1)
+    audio = np.concatenate(clip)[:, 0]
+    if fade_in > 0:
+        ramp = min(len(audio), round(fade_in * rate))
+        audio = audio.copy()
+        audio[:ramp] *= np.linspace(0.0, 1.0, ramp, dtype=audio.dtype)
+    if loudness is not None:
+        audio = audio * _loudness_gain(audio, rate, loudness)
+    audio = np.clip(audio, -1, 1)
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels[:: fps // video_fps]]
+    if width is not None and width < images[0].width:
+        height = round(images[0].height * width / images[0].width)
+        images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
     poster = images[len(images) // 2]
     poster.save(_SOUND_MEDIA / f"{name}.jpg", format="JPEG", quality=80, optimize=True)
     with tempfile.TemporaryDirectory() as folder:
         wav = Path(folder) / "sound.wav"
         soundfile.write(wav, audio, rate, subtype="PCM_16")
-        _encode_mp4(images, video_fps, _SOUND_MEDIA / f"{name}.mp4", audio=wav)
+        _encode_mp4(images, video_fps, _SOUND_MEDIA / f"{name}.mp4", audio=wav, crf=crf)
+    shown, high = images[0].size
     display(
         HTML(
-            f'<video controls loop preload="metadata" width="{size[0]}" height="{size[1]}" '
+            f'<video controls loop preload="metadata" width="{shown}" height="{high}" '
             f'poster="media/{name}.jpg" style="max-width: 100%; height: auto">'
             f'<source src="media/{name}.mp4" type="video/mp4"></video>'
         )

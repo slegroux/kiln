@@ -11,7 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, "..")
 sys.path.insert(0, "../examples")
-from _render import compact_video, show, show_video
+from _render import compact_video, record_visual, show, show_video, sound_page
 
 import kiln
 from kiln import Key
@@ -30,6 +30,7 @@ def example(filename):
 
 SIZE = (1024, 768)
 compact_video("gallery", fps=30)  # videos as light files next to the page
+sound_page("gallery-sound")  # the sound examples' videos (with sound): gallery-sound-1.mp4, ...
 ```
 
 Kiln's examples live in `examples/`: a showcase of the whole API, six original scenes,
@@ -285,6 +286,46 @@ all batched over the population.
 Run it with `uv run python examples/24_neuroevolution.py`. Source:
 [`examples/24_neuroevolution.py`](https://github.com/slegroux/kiln/blob/main/examples/24_neuroevolution.py).
 
+### Down the track
+
+A flock of 260 follows a looping track and splits round three rocks that sit on it, then
+meets again behind them. Three steering forces and a little separation make all of it:
+`follow_path` keeps the agents on the track and sends them round it, `avoid` swerves them round the rocks (the rings are the
+radii it is given), and `contain` turns them back from the window's edge. It is an original
+piece, after Craig Reynolds' path following and obstacle avoidance (1999).
+
+```{python}
+#| echo: false
+show_video(example("27_paths.py").Paths(), frames=120, start=181, size=(1000, 640), fps=30, width=640, crf=28, poster="last")
+```
+
+The techniques: [`follow_path`, `avoid` and `contain`](tutorials/agents.qmd#paths-and-obstacles),
+with `avoid` taking priority over the other forces while a rock is ahead.
+
+Run it with `uv run python examples/27_paths.py`. Source:
+[`examples/27_paths.py`](https://github.com/slegroux/kiln/blob/main/examples/27_paths.py).
+
+### Ink in the draught
+
+1500 agents ride the currents of a noise `FlowField` and leave trails of light, which the
+window never clears but fades a little each frame. Where the currents meet, the agents gather
+into bright ribbons; an agent that has ridden for a few seconds starts again somewhere new, so
+the picture keeps filling in. It is an original piece, after Craig Reynolds' flow field
+following (1999).
+
+```{python}
+#| echo: false
+show_video(example("28_flow_field.py").FlowFieldExample(), frames=90, start=211, size=(1000, 640), fps=30, width=560, crf=34, poster="last")
+```
+
+The techniques: a [`FlowField`](tutorials/agents.qmd#flow-fields) filled with `fill_noise`,
+`follow` to steer along it, and a faded `Fbo` for the trails.
+
+**Controls.** `space` pauses, `esc` quits.
+
+Run it with `uv run python examples/28_flow_field.py`. Source:
+[`examples/28_flow_field.py`](https://github.com/slegroux/kiln/blob/main/examples/28_flow_field.py).
+
 ### Stress
 
 Another example, [`examples/stress.py`](https://github.com/slegroux/kiln/blob/main/examples/stress.py),
@@ -312,7 +353,7 @@ toggle thick lines. Source: [`examples/01_graphics.py`](https://github.com/slegr
 
 ```{python}
 #| echo: false
-show(example("01_graphics.py").GraphicsExample(), frames=30, size=SIZE)
+show_video(example("01_graphics.py").GraphicsExample(), frames=60, size=SIZE, fps=30, width=640, poster="last")
 ```
 
 ### Polygons
@@ -377,7 +418,7 @@ loupe (`draw(source=)`), press `c` to colour the halftone. Source: [`examples/05
 ```{python}
 #| echo: false
 events = [(0, MouseMove(190, 330)), (1, KeyPress(ord("c")))]
-show(example("05_image_loader.py").ImageLoaderExample(), frames=40, size=SIZE, events=events)
+show_video(example("05_image_loader.py").ImageLoaderExample(), frames=90, size=SIZE, fps=30, events=events, width=640, poster="last")
 ```
 
 ### Fbo trails
@@ -454,12 +495,93 @@ show(example("09_gui.py").GuiExample(), frames=40, size=SIZE, events=events, wit
 ## Sound
 
 These examples need the sound extra (`pip install "kiln-gl[sound]"`) and play through your
-speakers, so the page cannot show them running. Each has a tutorial with the sound on it.
+speakers. Each card is a video of the example running, with its sound rendered offline
+(press play: the videos start silent and paused). Each has a tutorial with the sound on it.
 
-- [`10_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/10_synth.py): a mouse synth, pitch across and filter cutoff up. See the [Sound tutorial](tutorials/sound.qmd).
-- [`11_audio_reactive.py`](https://github.com/slegroux/kiln/blob/main/examples/11_audio_reactive.py): a spectrum, waveform and level drawn live from a synth. See [Audio-reactive visuals](tutorials/audio-reactive.qmd).
-- [`13_sfx.py`](https://github.com/slegroux/kiln/blob/main/examples/13_sfx.py): bouncing balls pluck a melody and everything they touch goes bling. See [Plucks and sound effects](tutorials/sfx.qmd).
-- [`14_drums.py`](https://github.com/slegroux/kiln/blob/main/examples/14_drums.py): a 16-step drum machine at 122 BPM that lights the picture. See [Drums](tutorials/drums.qmd).
-- [`18_sequencer.py`](https://github.com/slegroux/kiln/blob/main/examples/18_sequencer.py): a step sequencer whose picture pulses exactly with the beat. See [Sequencer](tutorials/sequencer.qmd).
-- [`19_melodic_techno.py`](https://github.com/slegroux/kiln/blob/main/examples/19_melodic_techno.py): a one-minute melodic techno track with visuals on its beat. See [Making a track](tutorials/melodic-techno.qmd).
-- [`20_gui_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/20_gui_synth.py): a synth you play and shape from a panel, with the sound drawn live. See the [Sound tutorial](tutorials/sound.qmd).
+### Mouse synth
+
+```{python}
+#| echo: false
+# The mouse holds a note, slides it across the pitch grid, then down to close the filter.
+events = [(5, MousePress(x=200, y=200))]
+events += [(i, MouseMove(200 + 600 * (i - 30) / 200, 200)) for i in range(30, 230)]
+events += [(i, MouseMove(800, 200 + 400 * (i - 230) / 150)) for i in range(230, 380)]
+events += [(400, MouseRelease())]
+record_visual(example("10_synth.py").SynthExample(), frames=420, size=(1024, 768), width=640, crf=28, events=events, loudness=-18)
+```
+
+[`10_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/10_synth.py): a mouse synth, pitch across and filter cutoff up. The picture is deliberately plain: a dot that follows the held note over a pitch grid, with the readout above; in the video the mouse holds a note, slides it up, then closes the filter. See the [Sound tutorial](tutorials/sound.qmd).
+
+
+### Audio-reactive
+
+```{python}
+#| echo: false
+events = [(0, MouseMove(512, 150))] + [(i, MouseMove(512 + 200 * math.sin(i / 60), 150 + 120 * (1 + math.sin(i / 90)))) for i in range(120, 420)]
+record_visual(example("11_audio_reactive.py").AudioReactiveExample(), frames=420, size=(1024, 768), width=640, crf=30, events=events, loudness=-18)
+```
+
+[`11_audio_reactive.py`](https://github.com/slegroux/kiln/blob/main/examples/11_audio_reactive.py): a spectrum, waveform and level drawn live from a synth. See [Audio-reactive visuals](tutorials/audio-reactive.qmd).
+
+
+### Plucks and sound effects
+
+```{python}
+#| echo: false
+record_visual(example("13_sfx.py").SfxExample(), frames=420, size=(1024, 768), width=640, crf=30, events=[(10, MouseMove(760, 230)), (300, KeyPress(ord(" ")))], loudness=-18)
+```
+
+[`13_sfx.py`](https://github.com/slegroux/kiln/blob/main/examples/13_sfx.py): bouncing balls pluck a melody and everything they touch goes bling. See [Plucks and sound effects](tutorials/sfx.qmd).
+
+
+### Drums
+
+```{python}
+#| echo: false
+record_visual(example("14_drums.py").DrumsExample(), frames=420, size=(1024, 768), width=640, crf=30, loudness=-18)
+```
+
+[`14_drums.py`](https://github.com/slegroux/kiln/blob/main/examples/14_drums.py): a 16-step drum machine at 122 BPM that lights the picture. See [Drums](tutorials/drums.qmd).
+
+
+### Sequencer
+
+```{python}
+#| echo: false
+record_visual(example("18_sequencer.py").SequencerExample(), frames=420, size=(1024, 768), width=640, crf=30, events=[(0, MouseMove(500, 300))], loudness=-18)
+```
+
+[`18_sequencer.py`](https://github.com/slegroux/kiln/blob/main/examples/18_sequencer.py): a step sequencer whose picture pulses exactly with the beat. See [Sequencer](tutorials/sequencer.qmd).
+
+
+### Melodic techno
+
+```{python}
+#| echo: false
+from kiln.sound.offline import render
+
+
+class Drop(example("19_melodic_techno.py").MelodicTechno):
+    """Starts the picture just before the drop, at 29.5 s: the music is rendered ahead, unrecorded."""
+
+    def setup(self):
+        super().setup()
+        render(29.5)
+
+
+drop = Drop()
+record_visual(drop, frames=480, size=(1280, 800), width=640, crf=30, loudness=-18)
+drop.track.close()
+```
+
+[`19_melodic_techno.py`](https://github.com/slegroux/kiln/blob/main/examples/19_melodic_techno.py): a one-minute melodic techno track with visuals on its beat. See [Making a track](tutorials/melodic-techno.qmd).
+
+
+### GUI synth
+
+```{python}
+#| echo: false
+record_visual(example("20_gui_synth.py").GuiSynthExample(demo=True), frames=420, size=(640, 500), crf=28, with_gui=True, loudness=-18, fade_in=0.05)
+```
+
+[`20_gui_synth.py`](https://github.com/slegroux/kiln/blob/main/examples/20_gui_synth.py): a synth you play and shape from a panel, with the sound drawn live. See the [Sound tutorial](tutorials/sound.qmd).

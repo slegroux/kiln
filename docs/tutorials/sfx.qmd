@@ -6,7 +6,7 @@ title: "Plucks and sound effects"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import record, save_frame, sound_page, wait
+from _render import record, record_visual, sound_page, wait
 sound_page("sfx")
 ```
 
@@ -198,12 +198,14 @@ spec = importlib.util.spec_from_file_location("ex13", examples / "13_sfx.py")
 ex13 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ex13)
 from kiln.testing import KeyPress, MouseMove
-save_frame(
+record_visual(
     ex13.SfxExample(),
-    "sfx-example",
-    frames=40,
+    frames=420,
     size=(1024, 768),
-    events=[(10, MouseMove(760, 230)), (37, KeyPress(ord(" ")))],
+    width=640,
+    crf=30,
+    loudness=-18,
+    events=[(10, MouseMove(760, 230)), (300, KeyPress(ord(" ")))],
 )
 ```
 

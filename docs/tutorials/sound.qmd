@@ -6,7 +6,7 @@ title: "Sound"
 #| echo: false
 import sys
 sys.path.insert(0, "..")
-from _render import record, record_app, sound_page, wait
+from _render import record, record_visual, sound_page, wait
 sound_page("sound")
 ```
 
@@ -397,7 +397,7 @@ _render._sound.update(page=_before_shaping["page"], count=_before_shaping["count
 
 A sketch that plays itself: every few frames it picks a note from a pentatonic scale
 (any two of these notes sound good together), and noise slowly moves the filter. The
-sound below is this sketch's first four seconds. Change the scale, the rhythm or the
+video below is this sketch's first four seconds, with its sound: the circle swells as the filter opens. Change the scale, the rhythm or the
 noise speed, and listen.
 
 ```{python}
@@ -425,7 +425,7 @@ class Wander(kiln.App):
         kiln.circle(200, 150, self.synth.cutoff / 40)
 
 
-record_app(Wander(), frames=240)
+record_visual(Wander(), frames=240, size=(400, 300), crf=28, loudness=-18)
 ```
 
 ## Chords
