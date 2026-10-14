@@ -36,8 +36,7 @@ def render(seconds: float) -> np.ndarray:
             Or the compiled kernel is stale: it was built for other sources.
     """
     _shared.require_sound_extra()
-    engine = sys.modules.get("kiln.sound._engine")
-    if engine is not None and engine.is_running():
+    if _shared.engine_running():
         raise RuntimeError(
             "the audio device is running; close it (SoundStream.close) before rendering offline"
         )
