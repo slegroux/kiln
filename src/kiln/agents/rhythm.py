@@ -131,16 +131,18 @@ def _sound_effects():
     return None
 
 
-def _latch_clocks() -> None:
+def _latch_clocks(*, frame: bool = False) -> None:
     """Reads the clocks once, as a pair, and moves every rhythm whose source changed.
 
-    The frame hook calls it, so a source changes only at a frame, at the frame's own
-    time, never in the middle of a step.
+    The frame hook calls it (``frame``), so a source changes only at a frame, at the
+    frame's own time, never in the middle of a step; ``anchor()`` outside any frame does
+    too. Only the frame hook measures the frame's length: two readings a few
+    microseconds apart, in a loop of the caller's own, would shrink it to nothing.
     """
     kiln_time = _frame_time()
     effects = _sound_effects()
     last = _latch["kiln"]
-    if last is not None and kiln_time > last:
+    if frame and last is not None and kiln_time > last:
         _latch["frame_dt"] = kiln_time - last
     _latch["kiln"] = kiln_time
     _latch["sound"] = effects is not None
@@ -167,7 +169,7 @@ def _anchor_steps() -> None:
 
 def _anchor_frame() -> None:
     """Frame hook: reads the clocks, then anchors every rhythm at the frame's time."""
-    _latch_clocks()
+    _latch_clocks(frame=True)
     _anchor_steps()
 
 

@@ -728,3 +728,20 @@ def test_in_a_running_sketch_recorded_as_the_docs_record_the_sound_breathes_in_p
     crossings, frames = AV.phase_error_ms(audio, start, sr, compensation, np.array(app.drawn))
     assert crossings <= AV.PHASE_GATE_MS and frames <= AV.PHASE_GATE_MS, (crossings, frames)
     del app
+
+
+def test_only_the_frame_hook_measures_the_frames_length(heard):
+    """Two anchorings a few microseconds apart, in a loop of one's own, keep the ring's
+    read-back margin (review of item 4: the frame's length came from any reading)."""
+    from kiln.agents import rhythm
+
+    pop = agents.Population(1, s=1.0)
+    r = agents.Rhythm(pop, rate="s")
+    with pinned_clock(60):
+        for frame in range(3):
+            at(frame)
+            _state.run_frame_hooks()
+    assert rhythm._latch["frame_dt"] == pytest.approx(1 / 60)
+    r.anchor()  # on the real clock now, microseconds apart
+    r.anchor()
+    assert rhythm._latch["frame_dt"] == pytest.approx(1 / 60)
