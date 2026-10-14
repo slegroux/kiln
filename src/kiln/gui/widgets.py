@@ -871,9 +871,7 @@ class ColorPicker(Widget):
         self.part: str | None = None  # "square", "hue" or "alpha" while one is dragged
         self.h = self.s = self.v = 0.0
         self.a = 1.0
-        self._seen: Color | None = (
-            None  # the colour this picker last read from or wrote to the Parameter
-        )
+        self._seen: Color | None = None  # what it last read from or wrote to the Parameter
         self._mesh = Mesh()
         self._mesh_key = None
         self._hex = ""
@@ -965,7 +963,7 @@ class ColorPicker(Widget):
         self._sync()
         if self._name_width is None:
             self._name_width = fonts.label.text_width(self.param.name)
-        r, g, b, _ = self.param.value
+        r, g, b, a = self.param.value
         text = f"#{round(r):02X}{round(g):02X}{round(b):02X}"
         if text != self._hex:
             self._hex = text
@@ -976,7 +974,6 @@ class ColorPicker(Widget):
             x, y, w, theme.ROW, theme.ROW_RADIUS, (255, 255, 255, lerp(theme.ROW_ALPHA, self.hover))
         )
         sx, sy = x + w - 28, y + (theme.ROW - 14) / 2
-        r, g, b, a = self.param.value
         rounded(sx, sy, 20, 14, 4, (r, g, b, a))
         outline(sx, sy, 20, 14, 4, (255, 255, 255, 60), 1)
         if self.open:
@@ -1047,7 +1044,7 @@ class ColorPicker(Widget):
         circle(kx, ky, 6.5)
         fill(255, 255, 255, 250)
         stroke(None)
-        for (_, by, _, _), (bx0, _, bw, _), t in ((hue, hue, self.h), (alpha, alpha, self.a)):
+        for (bx0, by, bw, _), t in ((hue, self.h), (alpha, self.a)):
             bx = bx0 + t * bw
             rounded(bx - 3.5, by - 3.5, 7, self.BAR + 7, 3, (0, 0, 0, 90))
             rounded(bx - 2.5, by - 2.5, 5, self.BAR + 5, 2.5, (255, 255, 255, 250))
