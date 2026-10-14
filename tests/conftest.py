@@ -25,7 +25,39 @@ os.environ.setdefault("KILN_AUDIO", "offline")
 
 
 @pytest.fixture(autouse=True)
-def _sound_falls_silent():
+def _sound_clock_starts_level(request):
+    """Each test that can render offline sound starts the sample clock at 0.
+
+    The kernel seeds per-note randomness (start phases, noise) from the sample clock
+    (``H_FRAMES``) and the note counter (``H_NOTES_ON``), which earlier tests leave at
+    arbitrary values. A test that measures a seeded quantity then passes or fails with
+    the order it runs in. Starting both at 0 makes every run of a test the same run; the
+    ring counter (``H_RING_POS``) goes back to 0 with the clock so the two stay level.
+    The values from before are put back afterwards. A live engine stream owns the block,
+    so tests marked ``audio`` (or a stream already running) are left alone. A test that
+    needs a non-zero clock sets it itself.
+    """
+    shared = sys.modules.get("kiln.sound._shared")  # not loaded: the block starts at 0
+    engine = sys.modules.get("kiln.sound._engine")
+    if (
+        shared is None
+        or request.node.get_closest_marker("audio")
+        or (engine is not None and engine.is_running())
+    ):
+        yield
+        return
+    slots = (shared.H_FRAMES, shared.H_NOTES_ON, shared.H_RING_POS)
+    saved = [shared.block[i] for i in slots]
+    shared.block[shared.H_FRAMES] = shared.block[shared.H_RING_POS] = 0.0
+    shared.block[shared.H_NOTES_ON] = 0.0
+    yield
+    if engine is None or not engine.is_running():
+        for i, value in zip(slots, saved, strict=True):
+            shared.block[i] = value
+
+
+@pytest.fixture(autouse=True)
+def _sound_falls_silent(_sound_clock_starts_level):  # set up after it, torn down before
     """Each test starts from silence, whatever the one before it left playing.
 
     A dropped instrument's notes fade out over their release instead of stopping, and an
