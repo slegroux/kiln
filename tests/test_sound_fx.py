@@ -770,9 +770,13 @@ def test_the_limiter_keeps_8_stacked_chords_under_the_ceiling(master):
         synths.append(synth)
     out = []
     reduction = 0.0
-    for _ in range(20):
-        out.append(render(0.05))
-        reduction = min(reduction, master.limiter.reduction)
+    try:
+        for _ in range(20):
+            out.append(render(0.05))
+            reduction = min(reduction, master.limiter.reduction)
+    finally:
+        for synth in synths:
+            synth.note_off()
     out = np.concatenate(out)
     peak = float(np.abs(out).max())
     over = int(np.count_nonzero(np.abs(out) > CEILING))
@@ -780,10 +784,10 @@ def test_the_limiter_keeps_8_stacked_chords_under_the_ceiling(master):
         f"\n8 stacked default-Synth chords at volume 1: peak {20 * np.log10(peak):.3f} dBFS, "
         f"{over} samples over the -1 dBFS ceiling, gain reduction down to {reduction:.1f} dB"
     )
-    assert reduction < -3.0  # the chords really are over the ceiling: the limiter works
+    # The chords really are over the ceiling: the limiter works. How far depends on the
+    # voices' random start phases (-2.7 to -7.8 dB over 60 prior states of the engine).
+    assert reduction < -2.0
     assert over == 0 and peak <= CEILING
-    for synth in synths:
-        synth.note_off()
 
 
 def test_the_limiter_is_transparent_below_its_ceiling():
