@@ -267,6 +267,8 @@ def test_a_ramp_without_a_bar_still_starts_on_the_next_bar_line():
         seq.ramp(synth, "cutoff", float("nan"), 1.0, bars=1)
     with pytest.raises(ValueError, match="at_bar"):
         seq.ramp(synth, "cutoff", 0.0, 1.0, bars=1, at_bar=-1)
+    with pytest.raises(ValueError, match="Synth has no control 'wobble'; it has .*cutoff"):
+        seq.ramp(synth, "wobble", 0.0, 1.0, bars=1)
     render(0.1)
 
 
