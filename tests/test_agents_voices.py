@@ -156,7 +156,7 @@ def test_the_edge_window_meets_the_wave_on_both_sides(wave):
 
 def test_a_slot_goes_to_the_most_salient_agent_and_keeps_it_on_a_tie(hooks):
     pop = agents.Population(5)
-    voices = agents.Voices(pop, voice=sine, foreground=1)
+    voices = agents.Voices(pop, voice=sine, foreground=1, hold=0.0)  # swaps at once
     assert len(voices.instruments) == 1 and voices.instruments[0].polyphony == 1
     voices.update(salience=np.array([0.1, 0.9, 0.3, 0.2, 0.0]))
     assert voices.ids.tolist() == [1]
@@ -320,6 +320,7 @@ def fine_run(
     settle=0.3,
     stats=None,
     foreground=1,
+    hold=0.25,
     margin=0.0,
 ):
     """Breathing agents with a Voices; each slot's rule is read from the kernel every CHUNK
@@ -349,7 +350,7 @@ def fine_run(
     swaps = [[] for _ in range(foreground)]
     holders = [[] for _ in range(foreground)]  # (heard time it plays an agent from, its id)
     with pinned_clock(fps), offline.rendering():
-        voices = agents.Voices(pop, voice=sine, foreground=foreground, margin=margin)
+        voices = agents.Voices(pop, voice=sine, foreground=foreground, hold=hold, margin=margin)
         voices.bind(amp=breath, pitch="pitch")
         synths = voices.instruments
         for frame in range(frames):
@@ -784,31 +785,35 @@ def held_notes(voices):
 
 
 def test_foreground_never_sounds_more_than_its_slots(hooks):
-    """64 agents, 8 slots, salience churning, births and deaths: 8 at most, all alive,
-    each in one slot, and the kernel never holds more notes than that."""
+    """64 agents, 8 slots, salience churning, births and deaths, the population falling
+    to 3 and growing back: the slots play living agents, each in one slot, a free slot is
+    always taken, and the kernel holds exactly one note per slot that plays an agent (a
+    freed slot releases its note; a note is never doubled)."""
     rng = np.random.default_rng(5)
     pop = agents.Population(64, rate=rng.uniform(0.2, 0.6, 64), pitch=220.0)
     breath = agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
-    most = 0
+    sizes = []
     with pinned_clock(60), offline.rendering():
-        voices = agents.Voices(pop, voice=sine, foreground=8, margin=0.05)
+        voices = agents.Voices(pop, voice=sine, foreground=8)
         voices.bind(amp=breath, pitch="pitch")
-        for frame in range(240):
+        for frame in range(300):
             at(frame)
-            if frame % 7 == 3:
-                pop.kill(rng.choice(len(pop), size=rng.integers(0, 4), replace=False))
-            if frame % 5 == 1:
-                pop.spawn(int(rng.integers(0, 4)), rate=rng.uniform(0.2, 0.6), pitch=220.0)
+            if frame < 120 and len(pop) > 3:  # down to 3, a few at a time
+                pop.kill(rng.choice(len(pop), size=min(len(pop) - 3, 2), replace=False))
+            elif frame >= 160 and frame % 3 == 0:  # and back up, with deaths along the way
+                pop.spawn(2, rate=rng.uniform(0.2, 0.6), pitch=220.0)
+                pop.kill(rng.choice(len(pop), size=int(rng.integers(0, 2)), replace=False))
             voices.update(rng.uniform(0.0, 1.0, len(pop)))
             ids = voices.ids
             sounding = ids[ids >= 0]
-            assert len(sounding) <= 8 and len(set(sounding)) == len(sounding)
+            assert len(set(sounding)) == len(sounding)
             assert np.isin(sounding, pop.id).all()
             assert len(sounding) == min(8, len(pop))  # a free slot is always taken
             _state.run_frame_hooks()
-            offline.render(1 / 60)
-            most = max(most, held_notes(voices))
-        assert most <= 8
+            offline.render(1 / 60)  # past the horizon: the frame's notes have started
+            assert held_notes(voices) == len(sounding), frame
+            sizes.append(len(pop))
+        assert min(sizes) == 3 and max(sizes[200:]) > 8
         for synth in voices.instruments:
             synth.note_off()
         offline.render(0.3)
@@ -816,50 +821,106 @@ def test_foreground_never_sounds_more_than_its_slots(hooks):
     gc.collect()
 
 
-def slots_over(steps, salience, *, margin, n=64, foreground=8, kill=None, spawn=None):
-    """The slots' ids after each of ``steps`` updates, salience from ``salience(step, pop)``."""
+def slots_over(steps, salience, *, fps=60, n=64, foreground=8, kill=None, **options):
+    """The slots' ids after each of ``steps`` frames at ``fps`` on a pinned clock, the
+    salience from ``salience(time, pop)``; ``options`` go to ``Voices``."""
     pop = agents.Population(n)
-    voices = agents.Voices(pop, voice=sine, foreground=foreground, margin=margin)
     seen = []
-    for step in range(steps):
-        if kill is not None:
-            kill(step, pop)
-        if spawn is not None:
-            spawn(step, pop)
-        voices.update(salience(step, pop))
-        seen.append(voices.ids)
-        offline.render(1 / 60)  # the notes played, as a frame's worth of sound
+    with pinned_clock(fps):
+        voices = agents.Voices(pop, voice=sine, foreground=foreground, **options)
+        for step in range(steps):
+            at(step)
+            if kill is not None:
+                kill(step / fps, pop, voices)
+            voices.update(salience(step / fps, pop))
+            seen.append(voices.ids)
+            offline.render(1 / fps)  # the notes played, as a frame's worth of sound
     offline.render(0.05)
     del voices
     gc.collect()
     return np.array(seen)
 
 
+def swaps_per_slot_second(seen, fps):
+    return (np.diff(seen, axis=0) != 0).sum() / seen.shape[1] / (len(seen) / fps)
+
+
 def test_foreground_never_flaps_at_equal_salience(hooks):
     """600 steps, every agent equally salient: the first eight by id keep the slots."""
-    seen = slots_over(600, lambda step, pop: np.full(len(pop), 0.5), margin=0.0)
+    seen = slots_over(600, lambda t, pop: np.full(len(pop), 0.5))
     assert (seen == seen[0]).all()
     assert sorted(seen[0].tolist()) == list(range(8))
 
 
-def test_foreground_never_flaps_at_noisy_near_equal_salience(hooks):
-    """600 steps of 64 agents within 1e-3 of each other, fresh noise each step: with a
-    margin above the noise, the slots never change hands (without it they would every
-    step)."""
-    rng = np.random.default_rng(600)
+def noise(seed):
+    rng = np.random.default_rng(seed)
+    return lambda t, pop: 1.0 + rng.uniform(-0.5e-3, 0.5e-3, len(pop))
 
-    def noisy(step, pop):
-        return 1.0 + rng.uniform(-0.5e-3, 0.5e-3, len(pop))
 
-    seen = slots_over(600, noisy, margin=1e-3)
-    assert (seen == seen[0]).all()
-    flapping = slots_over(600, noisy, margin=0.0)
-    assert (np.diff(np.sort(flapping, axis=1), axis=0) != 0).any(axis=1).mean() > 0.9
+def test_foreground_noisy_near_equal_salience_swaps_at_most_once_per_hold(hooks):
+    """600 frames (10 s) of 64 agents within 1e-3 of each other, fresh noise each frame.
+    By default (``hold`` 0.25 s, no margin) a slot changes hands at most once per
+    ``hold``; with no hold it changes on nearly every frame; with a margin above the
+    noise's peak-to-peak it never does."""
+    for hold in (0.1, 0.25, 0.5):
+        seen = slots_over(600, noise(int(100 * hold)), hold=hold)
+        rate = swaps_per_slot_second(seen, 60)
+        assert 0.5 / hold < rate <= 1.0 / hold, (hold, rate)  # bounded, and the hold works
+    assert swaps_per_slot_second(slots_over(600, noise(0), hold=0.0), 60) > 40
+    still = slots_over(600, noise(1), margin=1e-3)
+    assert (still == still[0]).all()
+
+
+def test_foreground_a_holder_younger_than_its_hold_is_never_displaced(hooks):
+    """Fresh random salience every frame: each slot keeps every agent it takes for the
+    hold at least (at 60 fps, 0.25 s is 15 frames), unless the agent dies."""
+    rng = np.random.default_rng(25)
+    seen = slots_over(600, lambda t, pop: rng.uniform(0.0, 1.0, len(pop)))
+    for k in range(seen.shape[1]):
+        changes = np.flatnonzero(np.diff(seen[:, k])) + 1
+        assert len(changes) > 20  # it churns, as fast as the hold lets it
+        assert np.diff(changes).min() >= 15, k
+
+
+def test_foreground_a_death_inside_the_hold_frees_the_slot_at_once(hooks):
+    """An agent that dies a frame after taking its slot gives it up on that frame."""
+
+    def kill(t, pop, voices):
+        if round(t * 60) == 31:  # agent 9 took slot 0 from agent 0 a frame ago
+            pop.kill(pop.id == 9)
+
+    def salience(t, pop):
+        s = np.where(pop.id < 8, 1.0, 0.0)
+        if t >= 29.5 / 60:
+            s = np.where(pop.id == 9, 2.0, np.where(pop.id == 0, -1.0, s))
+        return s
+
+    seen = slots_over(40, salience, n=16, kill=kill)
+    assert seen[29, 0] == 0 and seen[30, 0] == 9
+    assert seen[31, 0] != 9 and seen[31, 0] >= 0  # freed at once, and taken by another
+    assert 9 not in seen[31:]
+
+
+def test_foreground_swaps_do_not_depend_on_the_frame_rate(hooks):
+    """The same salience over time at 30, 60 and 144 fps gives the same swaps, at the
+    same times to within a frame: B overtakes A at 1 s; C overtakes B 0.1 s later but
+    waits out B's hold (0.25 s, on Kiln's clock, not in frames); A is back on top at 2 s.
+    """
+
+    def salience(t, pop):
+        a, b, c = 1.0 if t < 2.0 else 4.0, 2.0 if t >= 1.0 else 0.0, 3.0 if t >= 1.1 else 0.0
+        return np.array([a, b, c])
+
+    for fps in (30, 60, 144):
+        seen = slots_over(round(3 * fps), salience, fps=fps, n=3, foreground=1)[:, 0]
+        change = np.flatnonzero(np.diff(seen)) + 1
+        assert seen[np.r_[0, change]].tolist() == [0, 1, 2, 0], fps
+        np.testing.assert_allclose(change / fps, [1.0, 1.25, 2.0], atol=1 / fps + 1e-9)
 
 
 def test_foreground_ties_go_to_the_holder_then_to_the_lower_id(hooks):
     pop = agents.Population(4)
-    voices = agents.Voices(pop, voice=sine, foreground=1)
+    voices = agents.Voices(pop, voice=sine, foreground=1, hold=0.0)
     pop.kill(np.array([0]))  # ids 1, 2, 3
     voices.update(np.array([0.5, 0.5, 0.5]))
     assert voices.ids.tolist() == [1]
@@ -867,8 +928,10 @@ def test_foreground_ties_go_to_the_holder_then_to_the_lower_id(hooks):
     assert voices.ids.tolist() == [2]
     voices.update(np.array([0.4, 0.5, 0.5]))  # and 2, holding it, keeps it on the tie
     assert voices.ids.tolist() == [2]
-    with pytest.raises(ValueError, match="margin"):
-        agents.Voices(pop, voice=sine, foreground=1, margin=-1.0)
+    for option in ("margin", "hold"):
+        for bad in (-1.0, math.inf):
+            with pytest.raises(ValueError, match=option):
+                agents.Voices(pop, voice=sine, foreground=1, **{option: bad})
     offline.render(0.05)
     del voices
     gc.collect()
@@ -877,9 +940,9 @@ def test_foreground_ties_go_to_the_holder_then_to_the_lower_id(hooks):
 @pytest.mark.parametrize("margin", [0.0, 0.1, 25.0])
 def test_foreground_hysteresis_holds_below_the_margin_and_yields_above_it(hooks, margin):
     """A challenger takes a slot only by beating its holder by more than the margin; the
-    old holder then needs as much again to take it back."""
+    old holder then needs as much again to take it back. (No hold here.)"""
     pop = agents.Population(3)
-    voices = agents.Voices(pop, voice=sine, foreground=1, margin=margin)
+    voices = agents.Voices(pop, voice=sine, foreground=1, hold=0.0, margin=margin)
     voices.update(np.array([10.0, 0.0, 0.0]))
     assert voices.ids.tolist() == [0]
     for lead in (0.0, 0.5 * margin, margin):  # up to the margin: the holder keeps it
@@ -891,7 +954,7 @@ def test_foreground_hysteresis_holds_below_the_margin_and_yields_above_it(hooks,
     assert voices.ids.tolist() == [1]
     voices.update(np.array([10.0 + margin + 1e-6, 10.0, 0.0]))
     assert voices.ids.tolist() == [0]
-    voices.update(np.array([np.nan, 10.0, 0.0]))  # NaN is not salient at all
+    voices.update(np.array([np.nan, 10.0, 0.0]))  # NaN ranks last
     assert voices.ids.tolist() == [1]
     offline.render(0.05)
     del voices
@@ -900,7 +963,7 @@ def test_foreground_hysteresis_holds_below_the_margin_and_yields_above_it(hooks,
 
 def test_foreground_deaths_free_their_slots_and_births_take_them(hooks):
     pop = agents.Population(4)
-    voices = agents.Voices(pop, voice=sine, foreground=3, margin=1.0)
+    voices = agents.Voices(pop, voice=sine, foreground=3, hold=0.0, margin=1.0)
     voices.update(np.array([4.0, 3.0, 2.0, 1.0]))
     assert voices.ids.tolist() == [0, 1, 2]
     pop.kill(np.array([1]))  # a holder dies: its slot goes to the best without one
