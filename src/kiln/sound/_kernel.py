@@ -467,6 +467,8 @@ SILENT = 10.0 ** (-90.0 / 20.0)
 CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
 assert V_STATE + drums.SLOTS <= V_NOTE, (V_STATE, drums.SLOTS, V_NOTE)
 assert V_STATE + sfxr.SLOTS <= V_NOTE, (V_STATE, sfxr.SLOTS, V_NOTE)
+# The bank and crowd voices clear AG_PRIV + 16 slots from V_STATE (_start_agents).
+assert V_STATE + AG_PRIV + 16 <= V_NOTE, (V_STATE, AG_PRIV, V_NOTE)
 assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 # The rhythm's saw and square cross their edges over a raised cosine this long either side.
