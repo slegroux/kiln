@@ -3,6 +3,7 @@
 import subprocess
 import sys
 import threading
+import warnings
 
 import numpy as np
 import pytest
@@ -11,6 +12,8 @@ import kiln
 from kiln import _state, agents
 from kiln.agents import senses
 from kiln.testing import pinned_clock, render_frames
+
+pytestmark = pytest.mark.filterwarnings("ignore:a message radius")  # the World sends past it
 
 TOPICS = ("call", "alarm")
 SENSED = 25.0
@@ -55,7 +58,7 @@ class World:
             for k, i in enumerate(who):
                 self.sent.append(
                     (topic, int(pop.id[i]), radius, None if to is None else int(to[k]))
-                    + (float(pitch[k]), words[k])
+                    + (float(pitch[k]), words[k], pop.pos[i].copy())
                 )
 
     def advance(self):
@@ -74,16 +77,15 @@ class World:
         pop = self.pop
         where = {int(i): pop.pos[k] for k, i in enumerate(pop.id)}
         rows = {t: [] for t in TOPICS}
-        for topic, sender, radius, to, pitch, word in self.sent:
-            if sender not in where:
-                continue
+        for topic, sender, radius, to, pitch, word, stood in self.sent:
+            origin = where.get(sender, stood)  # a dead sender is measured from where it stood
             if radius is not None:
                 for rid, at in where.items():
-                    d = float(np.linalg.norm(where[sender] - at))
+                    d = float(np.linalg.norm(origin - at))
                     if rid != sender and d < radius:
                         rows[topic].append((rid, sender, d, pitch, word))
             elif to in where:
-                d = float(np.linalg.norm(where[sender] - where[to]))
+                d = float(np.linalg.norm(origin - where[to]))
                 rows[topic].append((to, sender, d, pitch, word))
         return {t: sorted(r, key=lambda row: row[:2]) for t, r in rows.items()}
 
@@ -175,16 +177,34 @@ def test_ids_stay_right_when_agents_die_between_send_and_read():
     assert msgs.count("alarm").tolist() == [1, 1, 0, 1]  # agents 2, 3, 4 (the sender) and 5
 
 
-def test_a_sender_that_dies_before_deliver_is_not_heard_and_a_newborn_hears_nothing():
+def test_a_sender_that_dies_before_deliver_still_delivers_and_a_newborn_hears_nothing():
     pop, msgs = make()
     msgs.send([2], "alarm", radius=50.0)
     msgs.send([3], "call", to=1)
-    pop.kill([2])
+    pop.kill([2, 3])  # killed in the same step
     msgs.deliver()
-    assert msgs.count("alarm").sum() == 0
-    assert msgs.count("call").tolist() == [0, 1, 0, 0, 0]
+    box = msgs.inbox("alarm")  # the death cry reaches the four who are left
+    assert box.recipient.tolist() == [0, 1, 2, 3] and box.sender_id.tolist() == [2] * 4
+    assert pop.id[box.recipient].tolist() == [0, 1, 4, 5]
+    assert msgs.count("call").tolist() == [0, 1, 0, 0]
     pop.spawn(2)
-    assert msgs.count("call").tolist() == [0, 1, 0, 0, 0, 0, 0]  # sized to the population now
+    assert msgs.count("call").tolist() == [0, 1, 0, 0, 0, 0]  # sized to the population now
+
+
+def test_a_killed_sender_is_heard_at_the_distance_it_stood_at_send():
+    pop = agents.Population(3, pos=np.array([[0.0, 0], [5, 0], [100, 0]]))
+    msgs = agents.Messages(pop, topics=("call",), payload={"pitch": float})
+    pop.sense(10.0)
+    msgs.send([0], "call", radius=10.0, pitch=440.0)
+    msgs.send([2], "call", to=1, pitch=1.0)
+    pop.pos[0] = (500.0, 0.0)  # moves, then is eaten in the same step
+    pop.kill([0, 2])
+    pop.sense(10.0)
+    msgs.deliver()
+    box = msgs.inbox("call")
+    assert box.recipient.tolist() == [0, 0] and box.sender_id.tolist() == [0, 2]
+    np.testing.assert_allclose(box.distance, [5.0, 95.0])
+    assert box.pitch.tolist() == [440.0, 1.0]
 
 
 def test_the_inbox_is_ordered_by_recipient_then_sender():
@@ -251,6 +271,49 @@ def test_a_message_with_no_payload_has_just_the_three_columns():
     assert box.columns == () and len(box) == 2 and "Inbox of 2" in repr(box)
 
 
+def test_only_a_list_or_a_1d_array_of_length_k_is_per_sender():
+    pop, msgs = make(payload={"where": object, "pitch": float})
+    point = (3.0, 4.0)
+    msgs.send([0, 1], "call", to=5, where=point, pitch=1.0)  # a tuple: one value for both
+    msgs.send([2, 3, 4], "alarm", to=5, where=point, pitch=[1.0, 2.0, 3.0])  # also for k = 3
+    msgs.send([0, 1], "alarm", to=4, where=[point, "b"], pitch=np.array([4.0, 5.0]))
+    msgs.send([2, 3], "alarm", to=4, where=np.array(["x", "y"], object), pitch=0.0)
+    msgs.send([0, 1], "alarm", to=3, where=[1, 2, 3], pitch=0.0)  # a list of another length
+    msgs.deliver()
+    assert msgs.inbox("call").where.tolist() == [point, point]
+    box = msgs.inbox("alarm")
+    got = {
+        (int(sender), int(r)): w
+        for sender, r, w in zip(box.sender_id, box.recipient, box.where, strict=True)
+    }
+    assert got[(0, 3)] == [1, 2, 3] and got[(1, 3)] == [1, 2, 3]
+    assert got[(2, 5)] == point and got[(3, 5)] == point and got[(4, 5)] == point
+    assert got[(0, 4)] == point and got[(1, 4)] == "b"
+    assert got[(2, 4)] == "x" and got[(3, 4)] == "y"
+    with pytest.raises(ValueError, match="tuple"):
+        msgs.send([0, 1], "call", to=5, where="a", pitch=(1.0, 2.0))
+
+
+def test_a_message_radius_past_the_sensed_one_warns_once_per_instance():
+    pop, msgs = make()
+    other = agents.Messages(pop, topics=TOPICS)
+    pop.sense(5.0)
+    msgs.send([0], "call", radius=5.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        msgs.deliver()  # within the sensed radius: quiet
+    msgs.send([0], "call", radius=9.0)
+    with pytest.warns(UserWarning, match="sense at the largest message radius"):
+        msgs.deliver()
+    msgs.send([0], "call", radius=9.0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        msgs.deliver()  # once per instance
+    other.send([0], "call", radius=9.0)
+    with pytest.warns(UserWarning, match="sense at the largest message radius"):
+        other.deliver()  # another instance warns on its own
+
+
 # --- errors
 
 
@@ -303,22 +366,30 @@ def test_bad_messages_name_the_problem():
         agents.Messages(pop, topics=("a",), payload={"x": "not-a-dtype"})
 
 
-def test_send_runs_on_the_main_thread_only():
+def test_send_deliver_count_and_inbox_run_on_the_main_thread_only():
     pop, msgs = make()
     errors = []
+    calls = {
+        "send": lambda: msgs.send([0], "call", radius=5.0),
+        "deliver": msgs.deliver,
+        "count": lambda: msgs.count("call"),
+        "inbox": lambda: msgs.inbox("call"),
+    }
 
-    def other():
+    def other(name):
         try:
-            msgs.send([0], "call", radius=5.0)
+            calls[name]()
         except RuntimeError as error:
             errors.append(str(error))
 
-    thread = threading.Thread(target=other)
-    thread.start()
-    thread.join()
-    assert len(errors) == 1 and "call_soon" in errors[0]
+    for name in calls:
+        thread = threading.Thread(target=other, args=(name,))
+        thread.start()
+        thread.join()
+    assert len(errors) == 4 and all("call_soon" in e for e in errors)
+    assert [e.split()[0] for e in errors] == list(calls)
     msgs.deliver()
-    assert msgs.count("call").sum() == 0
+    assert msgs.count("call").sum() == 0  # the send queued nothing
 
 
 def test_an_empty_send_and_an_empty_population_are_fine():

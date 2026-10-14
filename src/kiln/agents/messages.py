@@ -19,13 +19,14 @@ Sending only queues the message. ``deliver`` runs once per simulation step and t
 queued sends into inboxes, replacing the last step's: a message sent in step k is in the
 inbox during step k + 1, whatever the frame rate. The distance of a radius send is the
 one between the agents at ``deliver``, found from ``pop.senses`` when it covers the
-radius and by a search of its own when it does not.
+radius and by a search of its own when it does not: sense at the largest message radius.
 """
 
 from __future__ import annotations
 
 import math
 import threading
+import warnings
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -48,8 +49,9 @@ class Inbox:
         recipient: (m,) int64 index of the agent that received each message, in the
             population as it is now.
         sender_id: (m,) int64 stable id of the agent that sent it.
-        distance: (m,) float64 distance between the two agents at ``deliver``; for a
-            send to ids, the distance between sender and recipient.
+        distance: (m,) float64 distance between the two agents at ``deliver`` (a sender
+            that has died is measured from where it stood at ``send``); for a send to
+            ids, the distance between sender and recipient.
     """
 
     def __init__(
@@ -78,6 +80,23 @@ class Inbox:
         return f"<Inbox of {len(self)} messages, columns {list(self._columns)}>"
 
 
+def _around(
+    pos: np.ndarray, origins: np.ndarray, radius: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The agents closer than ``radius`` to each point: ``(point, agent, distance)``.
+
+    For the few senders that died after ``send``; in chunks, so the work is bounded.
+    """
+    found: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    step = max(1, 1_000_000 // max(len(pos), 1))
+    for start in range(0, len(origins), step):
+        gap = origins[start : start + step, None, :] - pos[None, :, :]
+        d = np.sqrt((gap * gap).sum(axis=2))
+        r, a = np.nonzero(d < radius)
+        found.append((r + start, a, d[r, a]))
+    return tuple(np.concatenate(part) for part in zip(*found, strict=True))  # type: ignore[return-value]
+
+
 def _dtype_of(spec: Any) -> np.dtype:
     """The dtype of a payload column: ``float``, ``int``, ``bool``, ``object`` or numpy's."""
     if spec is str:
@@ -89,12 +108,18 @@ class Messages:
     """Messages between the agents of a population, in topics, with payload columns.
 
     Each message has a topic, a sender and a recipient, and carries one value per payload
-    column. ``send`` queues messages (on the main thread: from another thread, call it
-    through ``kiln.call_soon``), ``deliver`` turns the queued sends into inboxes once per
-    simulation step, and ``count`` and ``inbox`` read them. An agent that has died by
-    ``deliver`` neither sends nor receives, and one that dies after it is dropped from
-    what ``count`` and ``inbox`` return; a sender is always named by its id, which is
-    never given to another agent.
+    column. ``send``, ``deliver``, ``count`` and ``inbox`` run on the main thread (from
+    another thread, go through ``kiln.call_soon``). ``send`` queues messages, ``deliver``
+    turns the queued sends into inboxes once per simulation step, and ``count`` and
+    ``inbox`` read them. An agent that has died by ``deliver`` does not receive, but what
+    it sent still arrives (a death cry): measured from where it stood at ``send``. One
+    that dies after ``deliver`` is dropped from what ``count`` and ``inbox`` return. A
+    sender is always named by its id, which is never given to another agent.
+
+    A radius beyond the sensed one makes ``deliver`` search for neighbours itself, at
+    every call (2,000 agents at radius 100: 16 ms against 0.3 ms from the senses), so
+    sense at the largest message radius. The first such ``deliver`` warns, once per
+    ``Messages``.
 
     Args:
         pop: The population whose agents send and receive.
@@ -139,6 +164,7 @@ class Messages:
         self._boxes = {t: self._empty_box() for t in topics}
         self._delivered = 0  # bumped by deliver: the readings below are cached against it
         self._cache: dict[tuple, Any] = {}
+        self._warned = False
 
     def __repr__(self) -> str:
         return (
@@ -165,6 +191,11 @@ class Messages:
         box.update({name: np.empty(0, dtype) for name, dtype in self._columns.items()})
         return box
 
+    @staticmethod
+    def _main_thread(what: str) -> None:
+        if threading.current_thread() is not threading.main_thread():
+            raise RuntimeError(f"{what} runs on the main thread; call it through kiln.call_soon")
+
     def _topic(self, topic: str) -> str:
         if topic not in self._boxes:
             raise ValueError(f"{topic!r} is not a topic of these messages: {list(self._topics)}")
@@ -189,15 +220,26 @@ class Messages:
         return mask.astype(np.int64)
 
     def _column(self, name: str, value: Any, k: int) -> np.ndarray:
-        """``value`` as a payload column of ``k`` rows: one value for all, or one per sender."""
+        """``value`` as a payload column of ``k`` rows: one value for all, or one per sender.
+
+        A list, or a 1-D array, of length ``k`` is one value per sender. Anything else is
+        one value for all: a scalar, text, a dict, a tuple (a point, say) or a list of
+        another length.
+        """
         dtype = self._columns[name]
-        if dtype.kind == "O":  # text, dicts, anything: a list or array per sender, or one for all
+        per_sender = (
+            isinstance(value, list) or (isinstance(value, np.ndarray) and value.ndim == 1)
+        ) and len(value) == k
+        if dtype.kind == "O":  # text, dicts, anything
             out = np.empty(k, object)
-            if isinstance(value, np.ndarray | list | tuple) and len(value) == k:
-                out[:] = list(value)
-            else:
-                out[:] = [value] * k
+            for row in range(k):
+                out[row] = value[row] if per_sender else value
             return out
+        if isinstance(value, tuple):
+            raise ValueError(
+                f"payload {name!r} got a tuple, which is one value: use a list or an array "
+                f"for one per sender"
+            )
         array = np.asarray(value)
         fits = np.can_cast(array.dtype, dtype, "same_kind") or (
             array.dtype.kind in "iu" and dtype.kind in "iu"
@@ -225,8 +267,9 @@ class Messages:
 
         Give exactly one of ``radius`` and ``to``. With ``radius``, each sender's message
         goes to every other agent closer than that when ``deliver`` runs. With ``to``,
-        it goes to the agent with that id, whatever the distance. A sender or recipient
-        that has died by ``deliver`` drops its messages. Call it on the main thread; from
+        it goes to the agent with that id, whatever the distance. A recipient that has
+        died by ``deliver`` does not get it; a sender that has died still delivers it
+        (a death cry), from where it stood at ``send``. Call it on the main thread; from
         another thread, use ``kiln.call_soon``.
 
         Args:
@@ -234,8 +277,11 @@ class Messages:
             topic: One of the topics.
             radius: How far the message carries, in world units, above 0.
             to: The recipients' ids: one id for every sender, or one per sender.
-            **payload: A value for every payload column, each one value for all the
-                senders or one per sender.
+            **payload: A value for every payload column. A list, or a 1-D array, of
+                one value per sender gives each sender its own; anything else (a scalar,
+                text, a dict, a tuple) is one value for all the senders, so a tuple
+                such as a point is never spread across them. A list of another length
+                is one value for all too.
 
         Raises:
             RuntimeError: If called off the main thread.
@@ -244,8 +290,7 @@ class Messages:
                 the payload columns are not the messages' own or hold the wrong values.
             IndexError: If a sender index is out of range.
         """
-        if threading.current_thread() is not threading.main_thread():
-            raise RuntimeError("send runs on the main thread; call it through kiln.call_soon")
+        self._main_thread("send")
         self._topic(topic)
         if (radius is None) == (to is None):
             raise ValueError("send needs exactly one of radius and to")
@@ -275,6 +320,7 @@ class Messages:
                 {
                     "topic": topic,
                     "sender_id": self.pop.id[senders].copy(),
+                    "sender_pos": self.pop.pos[senders].copy(),  # for a sender that dies
                     "radius": None if radius is None else float(radius),
                     "to": targets,
                     "columns": columns,
@@ -286,8 +332,14 @@ class Messages:
 
         Call it once per simulation step, after ``pop.sense`` and before the agents
         read their inboxes. A radius send reuses the pairs of ``pop.senses`` when its
-        radius is within the sensed one, so the neighbour search does not run again.
+        radius is within the sensed one, so the neighbour search does not run again;
+        past it, the first call warns and every call searches. A sender that has died
+        since ``send`` still delivers, measured from where it stood at ``send``.
+
+        Raises:
+            RuntimeError: If called off the main thread.
         """
+        self._main_thread("deliver")
         pop = self.pop
         parts: dict[str, list[dict[str, np.ndarray]]] = {t: [] for t in self._topics}
         pairs: dict[float, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
@@ -296,6 +348,14 @@ class Messages:
             alive = sender >= 0
             if send["radius"] is not None:
                 radius = send["radius"]
+                if not self._warned and pop.senses is not None and radius > pop.senses.radius:
+                    self._warned = True
+                    warnings.warn(
+                        f"a message radius of {radius} is past the sensed radius "
+                        f"{pop.senses.radius}, so deliver searches for neighbours on every call: "
+                        f"sense at the largest message radius",
+                        stacklevel=2,
+                    )
                 if radius not in pairs:
                     i, j, d = neighbour_pairs(pop, radius)
                     pairs[radius] = (np.concatenate([i, j]), np.concatenate([j, i]), np.tile(d, 2))
@@ -305,11 +365,20 @@ class Messages:
                 rows = row_of[src]
                 hit = np.flatnonzero(rows >= 0)
                 rows, recipient, distance = rows[hit], dst[hit], dist[hit]
+                if not alive.all():  # the dead still send, from where they stood
+                    gone = np.flatnonzero(~alive)
+                    r, recipient_of, d = _around(pop.pos, send["sender_pos"][gone], radius)
+                    rows = np.concatenate([rows, gone[r]])
+                    recipient = np.concatenate([recipient, recipient_of])
+                    distance = np.concatenate([distance, d])
             else:
                 target = pop.index_of(send["to"])
-                rows = np.flatnonzero(alive & (target >= 0))
+                rows = np.flatnonzero(target >= 0)
                 recipient = target[rows]
-                gap = pop.pos[sender[rows]] - pop.pos[recipient]
+                origin = send["sender_pos"][rows].copy()
+                here = alive[rows]
+                origin[here] = pop.pos[sender[rows][here]]
+                gap = origin - pop.pos[recipient]
                 distance = np.sqrt((gap * gap).sum(axis=1))
             part = {
                 "recipient_id": pop.id[recipient],
@@ -351,8 +420,10 @@ class Messages:
             An ``(n,)`` int64 array, one per agent as the population is now.
 
         Raises:
+            RuntimeError: If called off the main thread.
             ValueError: If the topic is unknown.
         """
+        self._main_thread("count")
         _, index = self._alive(topic)
         return np.bincount(index, minlength=len(self.pop)).astype(np.int64)
 
@@ -366,8 +437,10 @@ class Messages:
             An ``Inbox`` with a row per message, ordered by recipient and then sender.
 
         Raises:
+            RuntimeError: If called off the main thread.
             ValueError: If the topic is unknown.
         """
+        self._main_thread("inbox")
         box, index = self._alive(topic)
         payload = {name: box[name] for name in self._columns}
         return Inbox(index, box["sender_id"], box["distance"], **payload)
