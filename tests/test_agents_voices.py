@@ -1402,11 +1402,13 @@ def test_an_agent_moving_between_the_bank_and_the_foreground_keeps_its_phase(hoo
 
 def test_bank_rows_change_agents_without_a_click(hooks):
     """Click-free, for a partial: its amplitude never steps (it glides in and out over
-    about 20 ms, so a swap's second difference stays 40 dB under the partial's own
-    level, on both channels), and a row passes to another agent only once its last one
-    has faded out, so the new partial starts at its own pitch instead of sliding there.
-    Six agents, two rows, no foreground: the two most salient trade places every 12
-    frames, and every 24 frames one of them dies and a newborn takes its row."""
+    about 20 ms, so a swap's second difference stays 80 dB under the partial's own
+    level, on both channels, even rendered in 8-sample chunks, as timed events split
+    them), and a row passes to another agent only once its last one has faded out, so the
+    new partial starts at its own pitch instead of sliding there. Six agents, two rows,
+    no foreground: the two most salient trade places every 12 frames, and every 24 frames
+    one of them dies and a newborn takes its row. (A partial with no glide, ramped only
+    across each chunk, reads -62 dB here.)"""
     from kiln.agents.voices import _DRAIN_S, _PARTIAL
 
     rng = np.random.default_rng(13)
@@ -1441,7 +1443,7 @@ def test_bank_rows_change_agents_without_a_click(hooks):
                 if after[r] >= 0 and after[r] != before[r]:
                     assert now - left.get(r, -np.inf) >= _DRAIN_S * sr  # faded out first
             _state.run_frame_hooks()
-            out.append(offline.render(1 / 60).astype(np.float64))
+            out += [offline.render(CHUNK / sr).astype(np.float64) for _ in range(100)]
             for r in np.flatnonzero((after >= 0) & (after != before)):  # a new partial
                 row = int(np.searchsorted(pop.id, after[r]))
                 assert bank_amplitude(voices, 3)[r] == pop.pitch[row]  # at its own pitch
@@ -1450,7 +1452,7 @@ def test_bank_rows_change_agents_without_a_click(hooks):
     audio = np.concatenate(out)
     for channel in (audio[:, 0], audio[:, 1]):
         step, normal = second_difference_excess(channel, swaps, sr)
-        assert step - 20 * np.log10(_PARTIAL) < -40.0, (step, normal)
+        assert step - 20 * np.log10(_PARTIAL) < -80.0, (step, normal)
     del voices
     gc.collect()
 
