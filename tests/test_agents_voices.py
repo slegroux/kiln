@@ -2220,6 +2220,29 @@ def test_a_call_is_heard_at_the_horizon_of_the_frame_it_was_sent_calls(hooks):
         gc.collect()
 
 
+def test_calls_sent_before_play_calls_changes_are_never_played_calls(hooks):
+    """``play_calls(None)``, or a new ``play_calls``, drops the calls sent before it:
+    the next ``update`` plays none of them, on the old instruments or the new."""
+    pop = agents.Population(3, pitch=300.0)
+    msgs = agents.Messages(pop, topics=("call",))
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=0, bank=0, crowd=False)
+        for replace in (False, True):
+            voices.play_calls(msgs, "call", instrument=sine)
+            msgs.send(np.array([1]), "call", radius=1.0)
+            if replace:
+                voices.play_calls(msgs, "call", instrument=sine, polyphony=2)
+            else:
+                voices.play_calls(None)
+            notes = notes_of(voices)
+            at(int(replace))
+            voices.update()
+            assert notes == [] and voices.call_ids.tolist() == [], replace
+            offline.render(1 / 60)
+    del voices
+    gc.collect()
+
+
 @pytest.mark.parametrize("where", ["payload", "pitch", "pan"])
 @pytest.mark.parametrize("bad", [np.nan, np.inf])
 def test_a_non_finite_call_raises_and_sends_nothing_calls(hooks, where, bad):
