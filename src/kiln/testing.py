@@ -225,15 +225,15 @@ def pinned_clock(fps: float) -> Iterator[None]:
         _state.last_frame_time = 0.0
 
     def restart_frame_clock():
-        _state.frame_start = _state.frame_num / fps
+        _state.frame_start = _state.frame_num / rate
 
     def finish_frame():
         _state.frame_num += 1
-        _state.frame_start = _state.frame_num / fps
-        _state.last_frame_time = 1.0 / fps
+        _state.frame_start = _state.frame_num / rate
+        _state.last_frame_time = 1.0 / rate
         _state.frame_rate = rate
 
-    clock = SimpleNamespace(perf_counter=lambda: _state.frame_num / fps)
+    clock = SimpleNamespace(perf_counter=lambda: _state.frame_num / rate)
     patches = [
         (_state, "start_run", start_run),
         (_state, "restart_frame_clock", restart_frame_clock),

@@ -285,8 +285,7 @@ def test_several_window_size_events_in_one_frame_resize_once(monkeypatch):
         for w, h in [(110, 90), (130, 100), (150, 120), (140, 110)]:
             glfw.set_window_size(window._handle, w, h)
             glfw.poll_events()
-            window._on_window_size(window._handle, w, h)  # in case GLFW defers the event
-            window._on_resize(window._handle, w, h)
+            window._on_resize(window._handle, w, h)  # in case GLFW defers the event
         assert resizes == [] and sizes == []  # the callbacks only note the change
         window.loop(Watch(), frames=1)
         assert len(resizes) == 1
