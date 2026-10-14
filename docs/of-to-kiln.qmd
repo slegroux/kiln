@@ -576,6 +576,7 @@ These have no oF counterpart.
 | none | `kiln.typing.BufferUsageValue` | Type alias: `BufferUsage`'s values. |
 | none | `kiln.Synth` | A virtual-analog subtractive synth: two drifting oscillators, sub and noise, a resonant ladder or SVF filter with drive, amp and filter envelopes, an LFO and glide. |
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
+| none | `kiln.sound.offline.rendering` | `with kiln.sound.offline.rendering():` marks an offline render in progress for the block, so sound counts as in use there as it does while the device plays: a `Rhythm` follows `kiln.master.time`. Wrap a frame loop that renders its sound frame by frame. |
 | none | `kiln.master.level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
 | none | `kiln.master.waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
 | none | `kiln.Kick` | A synthesised bass drum (TR-808/909): `hit(velocity)`; tune, decay, drop, drop_time, click, tone, drive. |
@@ -738,15 +739,22 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Tree.nodes` | The nodes in pre-order as `(depth, name)` pairs. |
 | none | `kiln.agents.Tree.counts` | `(len(nodes), 3)` how many agents each node returned FAILURE, SUCCESS and RUNNING for at the last tick. |
 | none | `kiln.agents.Tree.draw` | `tree.draw(x, y)` draws the tree on screen with its live counts: a panel in the look of `Gui`. |
-| none | `kiln.agents.Rhythm` | A periodic quantity per agent (breathing, a wingbeat, a pulse) as a rule of time: a phase advancing at each agent's own rate, read through a `Wave`. `Rhythm(pop, rate, depth=1.0, wave=Wave.SINE, *, name="rhythm", rng=None)`; `rate` and `depth` are a number or the name of a field of `pop`. Runs on Kiln's clock: the frame's start in a running sketch, the step's time in a fixed step, `kiln.clock.time` elsewhere. |
+| none | `kiln.agents.Rhythm` | A periodic quantity per agent (breathing, a wingbeat, a pulse) as a rule of time: a phase advancing at each agent's own rate, read through a `Wave`. `Rhythm(pop, rate, depth=1.0, wave=Wave.SINE, *, name="rhythm", rng=None)`; `rate` and `depth` are a number or the name of a field of `pop`. Runs on Kiln's clock (the frame's start in a running sketch, the step's time in a fixed step, `kiln.clock.time` elsewhere), and on the heard clock, `kiln.master.time`, while sound is in use (the device plays, or `kiln.sound.offline.rendering`): there a change takes effect at the render horizon, so an `agents.Voices` plays the same rule in phase. |
 | none | `kiln.agents.Rhythm.pop` | The population whose agents carry the rhythm. |
 | none | `kiln.agents.Rhythm.rate` | Cycles per second, as given: a number or a field name. |
 | none | `kiln.agents.Rhythm.depth` | The wave's amplitude, as given: a number or a field name. |
 | none | `kiln.agents.Rhythm.wave` | The shape of the cycle, a `Wave`. |
-| none | `kiln.agents.Rhythm.name` | The prefix of the rhythm's population fields: `<name>_time`, `_phase` and `_rate` (each agent's anchor), `_rate_before` (the rate before it) and `_anchored`. |
+| none | `kiln.agents.Rhythm.name` | The prefix of the rhythm's population fields: `<name>_time`, `_phase` and `_rate` (each agent's anchor), `_ring` (the agent's past segments, newest first, `(time, phase, rate)` rows) and `_anchored`. |
 | none | `kiln.agents.Rhythm.phase` | `rhythm.phase(time=None)` is every agent's phase in cycles, from 0 to below 1. In a running sketch it first anchors a change still waiting, at the frame's time; elsewhere it raises if a rate changed since the last `anchor`. |
-| none | `kiln.agents.Rhythm.anchor` | `rhythm.anchor(time=None)` starts a segment at `time` for every agent whose rate changed or that was just born, from the phase reached, so the phase never jumps; returns their indices. Kiln calls it after every fixed step, at the step's time, and once per frame, before `draw`; call it yourself to place a change exactly, or where no sketch runs. |
+| none | `kiln.agents.Rhythm.anchor` | `rhythm.anchor(time=None)` starts a segment at `time` for every agent whose rate changed or that was just born, from the phase reached, so the phase never jumps; returns their indices. Kiln calls it after every fixed step, at the step's time, and once per frame, before `draw`; call it yourself to place a change exactly, or where no sketch runs. On the heard clock the default is the render horizon, and a time before the last one sent to the audio is moved up to it. |
 | none | `kiln.agents.Rhythm.value` | `rhythm.value(time=None)` is `depth * wave(phase)` for every agent, from `-depth` to `depth`: draw by it. |
+| none | `kiln.agents.Voices` | The most salient agents heard: `Voices(pop, voice=None, *, foreground=8)` gives `foreground` agents a single-voice instrument each (`voice()`, a `kiln.Synth` by default, or a `kiln.Pluck`) that plays their body's rules, the same rule the drawing reads, evaluated per sample on the audio thread: breathing seen is breathing heard, in phase. |
+| none | `kiln.agents.Voices.pop` | The population whose agents get the voices. |
+| none | `kiln.agents.Voices.foreground` | How many agents sound at once (0: none). |
+| none | `kiln.agents.Voices.instruments` | The slots' instruments, a tuple, one voice each. |
+| none | `kiln.agents.Voices.ids` | `(foreground,)` ids of the agents the slots play, -1 for a free slot. |
+| none | `kiln.agents.Voices.bind` | `voices.bind(*, amp=None, cutoff=None, pitch=220.0, pan=0.0)`: `amp=rhythm` makes the gain `1 + rhythm.value()`; `cutoff=(rhythm, low, high)` sweeps the cutoff from `low` to `high` Hz in octaves with the rhythm's wave; `pitch` (Hz) and `pan` (-1 to 1) are numbers or field names. One rhythm per voice. |
+| none | `kiln.agents.Voices.update` | `voices.update(salience=None)`, once per frame after the steps: the slots go to the agents of highest salience (a holder wins ties), and the rhythm's anchors are sent as timed controls at the render horizon, so what is heard follows what is drawn to the sample. |
 | none | `kiln.agents.Wave` | The shape of a rhythm's cycle. |
 | none | `kiln.agents.Wave.SINE` | A sine. |
 | none | `kiln.agents.Wave.TRIANGLE` | A triangle, rising and falling at the same speed. |

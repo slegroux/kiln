@@ -1,0 +1,291 @@
+"""``agents.Voices`` and the analog voice's rhythm: the agents heard, playing their rules."""
+
+import gc
+import math
+
+import numpy as np
+import pytest
+
+import kiln
+from kiln import _state, agents
+from kiln.sound import _shared, effects, offline
+from kiln.sound._shared import (
+    A_CUTOFF,
+    A_RHYTHM_DEPTH_AMP,
+    A_RHYTHM_DEPTH_CUTOFF,
+    A_RHYTHM_PHASE,
+    A_RHYTHM_RATE,
+    A_RHYTHM_SAMPLE,
+    A_RHYTHM_WAVE,
+    EV_CONTROL,
+    H_FRAMES,
+    H_SR,
+    P_CTRL,
+    P_PAN,
+)
+from kiln.testing import pinned_clock
+
+
+@pytest.fixture
+def hooks(monkeypatch):
+    """A frame loop of the test's own, with Kiln's clocks read afresh."""
+    from kiln.agents import rhythm
+
+    monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(_state, "step_hooks", [])
+    monkeypatch.setattr(_state, "fixed_clocks", {})
+    monkeypatch.setattr(rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None))
+
+
+def at(frame):
+    _state.start_time = 0.0
+    _state.frame_num = frame
+
+
+def sine():
+    """A plain sine voice: the envelope of its note is its gain."""
+    synth = kiln.Synth()
+    synth.osc1_wave, synth.osc2_level, synth.drift, synth.drive = "sine", 0.0, 0.0, 0.0
+    synth.filter_type, synth.cutoff, synth.attack, synth.release = "lp", 20000.0, 0.0, 0.01
+    return synth
+
+
+def control(instrument, index, value, at=0.0):
+    instrument._push(EV_CONTROL, float(index), float(value), float(at))
+
+
+def param(instrument, index):
+    return float(_shared.block[_shared.param(instrument._slot, index)])
+
+
+def average(x, freq=1000.0):
+    """``x`` averaged over one period of ``freq`` twice, centred: no delay.
+
+    Each average has its zeros on the carrier's harmonics; two in a row also keep out
+    the sidebands a moving gain puts beside them.
+    """
+    period = np.ones(int(round(float(_shared.block[H_SR]) / freq)))
+    twice = np.convolve(period, period)
+    return np.convolve(x, twice / twice.sum(), "same")
+
+
+def envelope(audio, freq=1000.0):
+    """The gain of a steady ``freq`` sine, demodulated (as ``average`` smooths it)."""
+    t = np.arange(len(audio)) / float(_shared.block[H_SR])
+    i = average(audio * np.cos(2 * np.pi * freq * t), freq)
+    q = average(audio * np.sin(2 * np.pi * freq * t), freq)
+    return 2.0 * np.hypot(i, q)
+
+
+# --- the kernel: the rule, per sample
+
+
+@pytest.mark.parametrize("wave", [0, 1])
+def test_the_analog_voice_plays_the_rule_on_every_sample_from_its_anchor(wave):
+    """Two anchors in the middle of buffers: the gain follows the rule to the sample."""
+    synth = sine()
+    sr = float(_shared.block[H_SR])
+    start = float(_shared.block[H_FRAMES])
+    a = start + 300.0  # inside a buffer (256 frames each)
+    b = a + 4800.0 + 77.0
+    p2 = (3.0 * (b - a) / sr) % 1.0  # continuous at b
+    control(synth, P_CTRL + A_RHYTHM_DEPTH_AMP, 0.5)
+    control(synth, P_CTRL + A_RHYTHM_WAVE, wave)
+    for when, rate, phase in ((a, 3.0, 0.0), (b, 7.0, p2)):
+        control(synth, P_CTRL + A_RHYTHM_RATE, rate, when)
+        control(synth, P_CTRL + A_RHYTHM_PHASE, phase, when)
+        control(synth, P_CTRL + A_RHYTHM_SAMPLE, when, when)
+    synth.note_on(1000.0)
+    out = offline.render(0.6)[:, 0].astype(np.float64)
+    synth.note_off()
+    made = start + np.arange(len(out)) - _shared.limiter_latency()  # the sample each was made
+    phase = np.where(made < b, 3.0 * (made - a) / sr, p2 + 7.0 * (made - b) / sr) % 1.0
+    w = np.sin(2 * np.pi * phase) if wave == 0 else 4 * np.abs((phase - 0.25) % 1 - 0.5) - 1
+    gain = np.where(made < a, 1.0, 1.0 + 0.5 * w)
+    ratio = envelope(out) / average(gain)  # the gain, smoothed as the demodulation smooths
+    steady = slice(2400, len(out) - 2400)
+    level = np.median(ratio[steady])
+    assert np.abs(ratio[steady] / level - 1.0).max() < 1e-3
+    del synth
+
+
+def test_with_both_depths_at_zero_a_synth_sounds_as_before():
+    """A new Synth has no rhythm: the controls start at 0 and cost nothing."""
+    synth = sine()
+    assert param(synth, P_CTRL + A_RHYTHM_DEPTH_AMP) == 0.0
+    assert param(synth, P_CTRL + A_RHYTHM_DEPTH_CUTOFF) == 0.0
+    synth.note_on(1000.0)
+    out = offline.render(0.3)[:, 0].astype(np.float64)
+    synth.note_off()
+    level = envelope(out)[2400:-2400]
+    assert level.std() / level.mean() < 1e-4
+
+
+def test_saw_and_square_cross_their_edges_without_a_step():
+    """The rhythm's saw and square jump twice a cycle; the gain crosses over 2 ms instead."""
+    for wave in (2, 3):
+        synth = sine()
+        start = float(_shared.block[H_FRAMES])
+        control(synth, P_CTRL + A_RHYTHM_DEPTH_AMP, 0.5)
+        control(synth, P_CTRL + A_RHYTHM_WAVE, wave)
+        control(synth, P_CTRL + A_RHYTHM_RATE, 2.0, start)
+        control(synth, P_CTRL + A_RHYTHM_SAMPLE, start, start)
+        synth.note_on(1000.0)
+        level = envelope(offline.render(1.0)[:, 0].astype(np.float64))[2400:-2400]
+        synth.note_off()
+        # an edge from 0.5 to 1.5 over 2 ms moves the gain by at most 1/96 a sample
+        assert np.abs(np.diff(level)).max() < level.max() / 96 * 1.5, wave
+        del synth
+
+
+# --- Voices: the slots
+
+
+def test_a_slot_goes_to_the_most_salient_agent_and_keeps_it_on_a_tie(hooks):
+    pop = agents.Population(5)
+    voices = agents.Voices(pop, voice=sine, foreground=1)
+    assert len(voices.instruments) == 1 and voices.instruments[0].polyphony == 1
+    voices.update(salience=np.array([0.1, 0.9, 0.3, 0.2, 0.0]))
+    assert voices.ids.tolist() == [1]
+    voices.update(salience=np.array([0.1, 0.5, 0.5, 0.2, 0.0]))  # a tie: the holder keeps it
+    assert voices.ids.tolist() == [1]
+    voices.update(salience=np.array([0.1, 0.5, 0.6, 0.2, 0.0]))
+    assert voices.ids.tolist() == [2]
+    pop.kill(np.array([2]))  # the agent sounding dies: its slot goes to the next one
+    voices.update(salience=np.array([0.1, 0.5, 0.2, 0.0]))
+    assert voices.ids.tolist() == [1]
+    offline.render(0.05)
+    del voices
+    gc.collect()
+
+
+def test_more_slots_than_agents_leave_the_rest_free_and_zero_slots_make_no_instrument(hooks):
+    pop = agents.Population(2)
+    voices = agents.Voices(pop, voice=sine, foreground=3)
+    voices.update()
+    assert sorted(voices.ids.tolist()) == [-1, 0, 1]
+    assert agents.Voices(pop, foreground=0).instruments == ()
+    with pytest.raises(ValueError, match="foreground"):
+        agents.Voices(pop, foreground=-1)
+    offline.render(0.05)
+    del voices
+    gc.collect()
+
+
+def test_a_voice_must_be_an_instrument_that_plays_a_rhythm():
+    pop = agents.Population(2)
+    with pytest.raises(ValueError, match="Synth or a kiln.Pluck"):
+        agents.Voices(pop, voice=kiln.Kick, foreground=1)
+    gc.collect()
+
+
+def test_bind_refuses_what_a_voice_cannot_play():
+    pop = agents.Population(2, pitch=220.0)
+    other = agents.Population(2)
+    a = agents.Rhythm(pop, rate=1.0, name="a")
+    b = agents.Rhythm(pop, rate=2.0, name="b")
+    voices = agents.Voices(pop, voice=sine, foreground=1)
+    with pytest.raises(ValueError, match="same Rhythm"):
+        voices.bind(amp=a, cutoff=(b, 400.0, 2400.0))
+    with pytest.raises(ValueError, match="another population"):
+        voices.bind(amp=agents.Rhythm(other, rate=1.0))
+    with pytest.raises(ValueError, match="20 <= low <= high"):
+        voices.bind(cutoff=(a, 2400.0, 400.0))
+    with pytest.raises(ValueError, match="not a field"):
+        voices.bind(amp=a, pitch="nope")
+    voices.bind(amp=a, cutoff=(a, 400.0, 1600.0), pitch="pitch")
+    assert voices in a._voices
+    voices.bind(amp=b)
+    assert voices not in a._voices and voices in b._voices
+    del voices
+    gc.collect()
+
+
+# --- Voices: what the audio is given
+
+
+def test_the_audio_gets_the_slot_agents_rule_at_the_render_horizon(hooks):
+    pop = agents.Population(3, rate=np.array([0.5, 1.5, 0.25]), pitch=np.array([200.0, 300.0, 400]))
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3, wave=agents.Wave.TRIANGLE)
+    sr = float(_shared.block[H_SR])
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=1)
+        voices.bind(amp=breath, cutoff=(breath, 400.0, 1600.0), pitch="pitch", pan=-0.5)
+        salience = np.array([0.0, 1.0, 0.0])
+        for frame in range(30):
+            at(frame)
+            if frame == 20:
+                pop.rate[1] = 3.0  # a change: anchored at this frame's horizon
+                _, horizon = effects._heard_horizon()
+            voices.update(salience)
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+        synth = voices.instruments[0]
+        assert breath._clock == "sound" and voices.ids.tolist() == [pop.id[1]]
+        assert pop.rhythm_time[1] == pytest.approx(horizon, abs=1e-12)
+        assert param(synth, P_CTRL + A_RHYTHM_RATE) == 3.0
+        assert param(synth, P_CTRL + A_RHYTHM_PHASE) == pytest.approx(pop.rhythm_phase[1])
+        assert param(synth, P_CTRL + A_RHYTHM_SAMPLE) == pytest.approx(horizon * sr)
+        assert param(synth, P_CTRL + A_RHYTHM_DEPTH_AMP) == pytest.approx(0.3)
+        assert param(synth, P_CTRL + A_RHYTHM_DEPTH_CUTOFF) == pytest.approx(1.0)  # 2 octaves
+        assert param(synth, P_CTRL + A_CUTOFF) == pytest.approx(800.0)  # their middle
+        assert param(synth, P_CTRL + A_RHYTHM_WAVE) == 1.0  # Wave.TRIANGLE
+        assert param(synth, P_PAN) == -0.5
+        voices.instruments[0].note_off()
+    del voices
+    gc.collect()
+
+
+def test_without_sound_in_use_the_voices_play_with_the_rhythm_off(hooks):
+    pop = agents.Population(1, rate=1.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3)
+    voices = agents.Voices(pop, voice=sine, foreground=1)
+    voices.bind(amp=breath)
+    with pinned_clock(60):
+        for frame in range(5):
+            at(frame)
+            voices.update()
+            _state.run_frame_hooks()
+            offline.render(1 / 60)  # rendered, but no recording in progress: Kiln's clock
+    assert breath._clock == "kiln"
+    assert param(voices.instruments[0], P_CTRL + A_RHYTHM_DEPTH_AMP) == 0.0
+    voices.instruments[0].note_off()
+    offline.render(0.05)
+    del voices
+    gc.collect()
+
+
+def test_a_change_written_after_the_voices_update_is_heard_at_the_next_horizon(hooks):
+    """The M-c case: a rate written after ``voices.update`` never rewinds what was sent."""
+    pop = agents.Population(1, rate=1.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3)
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=1)
+        voices.bind(amp=breath)
+        for frame in range(40):
+            at(frame)
+            voices.update()
+            if frame == 30:
+                sent = breath._sent
+                pop.rate[:] = 2.0  # after the update, in the same App.update
+                breath.anchor(time=sent - 0.05)  # even asked for earlier, it is not rewound
+                assert pop.rhythm_time[0] == sent
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+        assert param(voices.instruments[0], P_CTRL + A_RHYTHM_RATE) == 2.0
+        assert param(voices.instruments[0], P_CTRL + A_RHYTHM_SAMPLE) >= sent * 48000 - 1e-6
+        voices.instruments[0].note_off()
+    del voices
+    gc.collect()
+
+
+def test_voices_import_sound_only_when_made():
+    import subprocess
+    import sys
+
+    code = (
+        "import kiln, sys; from kiln import agents; agents.Voices;"
+        "assert 'numba' not in sys.modules and 'kiln.sound.instrument' not in sys.modules"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+    assert math.isfinite(1.0)

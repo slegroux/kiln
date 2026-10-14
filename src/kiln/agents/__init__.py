@@ -19,7 +19,9 @@ gives the rays' directions), ``drive`` turns its outputs into velocities, and
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
 composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. A ``Rhythm``
 gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
-through a ``Wave`` and drawn by ``rhythm.value()``. ``Messages`` carries discrete events
+through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most salient
+agents a voice each that plays the same rule, so what is seen breathing is heard
+breathing, in phase. ``Messages`` carries discrete events
 between agents, in topics with payload columns: ``send`` queues them, ``deliver`` turns a
 step's sends into inboxes for the next, and ``count`` and ``inbox`` read them.
 """
@@ -50,6 +52,7 @@ from kiln.agents.steer import (
     wander,
 )
 from kiln.agents.tree import Selector, Sequence, Status, Tree, condition, is_kind, leaf
+from kiln.agents.voices import Voices
 
 __all__ = [
     "Activation",
@@ -69,6 +72,7 @@ __all__ = [
     "Sequence",
     "Status",
     "Tree",
+    "Voices",
     "Wave",
     "align",
     "arrive",

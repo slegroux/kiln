@@ -33,10 +33,18 @@ tree tick (0.60 ms when the machine is quiet), measured before every part: timin
 above LOAD_QUIET, and ``--wait-load S`` waits up to S seconds for the 1-minute load to drop
 below it before starting.
 
---check is a stub for the plan's acceptance: it runs the loop for ``--seconds`` (60) and
+--check is the plan's acceptance, so far: it runs the loop for ``--seconds`` (60) and
 exits 1 unless the frame work's p95 is at most FRAME_GATE_MS with 0 lost buffers (2 when
-the machine is too loaded to tell). The sound it plays is 8 slot voices only; the bank and
-the crowd arrive with plan item 6, and the phase error with item 4, which extend this gate.
+the machine is too loaded to tell), and unless the phase error between a breathing
+agent's drawing and its sound is at most PHASE_GATE_MS. The phase is measured offline
+(``part_phase``, ``tests/test_agents_rhythm.py`` runs the same cases): one agent, its
+``Rhythm`` bound to a plain sine ``Synth`` by ``agents.Voices``, rendered frame by frame
+as the docs record a sketch, with rate changes at chosen frames, on consecutive frames
+and inside fixed steps, at 30, 60 and 144 fps. The envelope (the analytic signal's
+magnitude, smoothed without delay) is set against the drawn value two ways: the times
+both cross their middle, and frame by frame, the least phase error the gap between the
+two values implies. The limiter's lookahead is taken off the sound's times. The sound
+the loop plays is 8 slot voices only; the bank and the crowd arrive with plan item 6.
 
 The loop part plays on the audio device (silently: master gain 0) and opens a window, so it
 is a bench, not a test: nothing in the test suite or CI runs it.
@@ -503,6 +511,162 @@ def part_loop(seconds: float) -> dict:
     }
 
 
+# --- 4. seen and heard: the phase error -------------------------------------------------
+
+PHASE_GATE_MS = 2.0
+# Each case: fps, seconds, the rate changes (frame -> rate, or fixed step -> rate), keywords.
+PHASE_CASES = {
+    "60 fps, 30 s, 3 rate changes": (60, 30.0, {433: 2.0, 905: 0.7, 1344: 1.6}, {}),
+    "60 fps, 30 s, changes on consecutive frames": (
+        60,
+        30.0,
+        {600: 2.2, 601: 0.6, 602: 1.4, 1200: 0.9, 1201: 2.5},
+        {},
+    ),
+    "144 fps, 15 s, changes on 6 consecutive frames": (
+        144,
+        15.0,
+        {1440 + i: rate for i, rate in enumerate([2.2, 0.4, 1.9, 0.6, 2.5, 1.2])},
+        {},
+    ),
+    "60 fps, 12 s, lookahead 5 ms, display latency 30 ms": (
+        60,
+        12.0,
+        {300: 2.0, 301: 0.8},
+        {"lookahead": 0.005, "latency": 0.03},
+    ),
+    "30 fps, 10 s, changes in fixed steps": (
+        30,
+        10.0,
+        {300: 2.0, 301: 0.8, 450: 1.5},
+        {"steps": True},
+    ),
+    "144 fps, 10 s, changes in fixed steps": (
+        144,
+        10.0,
+        {300: 2.0, 301: 0.8, 450: 1.5},
+        {"steps": True},
+    ),
+}
+
+
+def plain_sine():
+    """A Synth reduced to one sine: the envelope of its note is its gain, the rule."""
+    import kiln
+
+    synth = kiln.Synth()
+    synth.osc1_wave, synth.osc2_level, synth.drift, synth.drive = "sine", 0.0, 0.0, 0.0
+    synth.filter_type, synth.cutoff, synth.attack, synth.release = "lp", 20000.0, 0.0, 0.01
+    return synth
+
+
+def breathing_run(fps, seconds, changes, *, steps=False, lookahead=None, latency=0.0):
+    """One breathing agent, drawn and heard offline, frame by frame as record_visual does.
+
+    A frame loop of its own: ``App.update`` changes the rates (at the frames in
+    ``changes``, or with ``steps`` inside the fixed steps of those numbers) and calls
+    ``voices.update``; the frame hooks run; ``App.draw`` reads ``breath.value()``; then
+    1/fps of sound is rendered, inside ``offline.rendering``. Needs ``KILN_AUDIO=offline``.
+
+    Returns the audio (mono), the sample clock at its first sample, the sample rate, the
+    limiter's latency in samples, and the drawing: ``(heard time, value)`` per frame.
+    """
+    import kiln
+    from kiln import _state, agents
+    from kiln.sound import _shared, offline
+    from kiln.testing import pinned_clock
+
+    pop = agents.Population(1, rate=1.0, pitch=1000.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.5)
+
+    audio, drawn = [], []
+    if lookahead is not None:
+        kiln.master.limiter.lookahead = lookahead
+    kiln.master.display_latency = latency
+    try:
+        with pinned_clock(fps), offline.rendering():
+            voices = agents.Voices(pop, voice=plain_sine, foreground=1)
+            voices.bind(amp=breath, pitch="pitch")
+            start = float(_shared.block[_shared.H_FRAMES])
+            for frame in range(int(seconds * fps)):
+                _state.start_time, _state.frame_num = 0.0, frame  # the pinned clock's frame
+                if steps:  # App.update: the rates change inside fixed steps
+                    for _ in kiln.clock.fixed_steps(60):
+                        k = round(kiln.clock.step_time * 60)
+                        if k in changes:
+                            pop.rate[:] = changes[k]
+                elif frame in changes:
+                    pop.rate[:] = changes[frame]
+                voices.update()
+                _state.run_frame_hooks()
+                drawn.append((breath._now(), float(breath.value()[0])))  # App.draw
+                audio.append(offline.render(1 / fps)[:, 0])
+            voices.instruments[0].note_off()
+        compensation = _shared.limiter_latency()
+    finally:
+        kiln.master.limiter.lookahead = 0.002
+        kiln.master.display_latency = 0.0
+    sr = float(_shared.block[_shared.H_SR])
+    return np.concatenate(audio).astype(np.float64), start, sr, compensation, np.array(drawn)
+
+
+def zero_crossings(t, y):
+    """The times ``y`` crosses 0 (linearly between samples) and which way: 1 up, -1 down."""
+    up = y >= 0.0
+    i = np.flatnonzero(up[:-1] != up[1:])
+    return t[i] + (y[i] / (y[i] - y[i + 1])) * (t[i + 1] - t[i]), np.where(up[i + 1], 1, -1)
+
+
+def phase_error_ms(audio, start, sr, compensation, drawn, latency=0.0, skip=1.0, top_rate=2.5):
+    """The phase error between the drawing and the sound, in ms, measured two ways.
+
+    Returns the largest time between the drawing's and the sound's crossings of their
+    middle, and the least phase error the frames' values imply between the crossings.
+    """
+    depth = 0.5
+    n = len(audio)
+    spectrum = np.fft.fft(audio)  # the envelope: the analytic signal's magnitude
+    analytic = np.zeros(n)
+    analytic[0] = 1.0
+    analytic[1 : (n + 1) // 2] = 2.0
+    if n % 2 == 0:
+        analytic[n // 2] = 1.0
+    envelope = np.abs(np.fft.ifft(spectrum * analytic))
+    smooth = np.fft.rfft(envelope)
+    smooth[np.fft.rfftfreq(n, 1 / sr) > 40.0] = 0.0  # zero-phase: no delay added
+    envelope = np.fft.irfft(smooth, n)
+    # output sample i left the limiter `compensation` samples after it was made, and was
+    # made at the heard time master.time gives it
+    heard = (start + np.arange(n) - compensation) / sr + latency
+    lo, hi = heard[0] + skip, heard[-1] - 0.5
+    keep = (heard > lo) & (heard < hi)
+    middle = 0.5 * (envelope[keep].max() + envelope[keep].min())
+    ta, sa = zero_crossings(heard[keep], envelope[keep] - middle)
+    tv, sv = zero_crossings(drawn[:, 0], drawn[:, 1])
+    inside = (tv > lo + 0.1) & (tv < hi - 0.1)
+    tv, sv = tv[inside], sv[inside]
+    heard_inside = np.count_nonzero((ta > lo + 0.1) & (ta < hi - 0.1))
+    assert len(tv) > 10 and abs(len(tv) - heard_inside) <= 1  # one crossing heard for each seen
+    errors = [np.abs(ta[sa == sign] - t).min() for t, sign in zip(tv, sv, strict=True)]
+    # Between the crossings, frame by frame: the sound's swing, (envelope / middle - 1),
+    # against the drawn value. A phase error of e seconds moves the value by at most
+    # 2 pi rate depth e, so the gap over that bound is the least phase error it implies.
+    frames = (drawn[:, 0] > lo) & (drawn[:, 0] < hi)
+    swing = np.interp(drawn[frames, 0], heard[keep], envelope[keep]) / middle - 1.0
+    gap = np.abs(swing - drawn[frames, 1]) / (2.0 * np.pi * top_rate * depth)
+    return 1e3 * max(errors), 1e3 * gap.max()
+
+
+def part_phase() -> dict:
+    """Every phase case, offline: the error by crossings and by frames, in ms."""
+    out = {}
+    for name, (fps, seconds, changes, options) in PHASE_CASES.items():
+        run = breathing_run(fps, seconds, changes, **options)
+        crossings, frames = phase_error_ms(*run, latency=options.get("latency", 0.0))
+        out[name] = {"crossings_ms": crossings, "frames_ms": frames}
+    return out
+
+
 # --- the report ----------------------------------------------------------------------------
 
 
@@ -677,7 +841,18 @@ def check(args) -> int:
         f"max {r['work_ms']['max']:.2f})"
     )
     print(f"{'PASS' if lost_ok else 'FAIL'}  0 lost buffers (lost {r['lost_buffers']:.0f})")
-    print("deferred: the phase error (item 4); the bank and the crowd in the loop (item 6)")
+    phase = run_part("phase")  # offline, so the load does not move it
+    worst = max(max(case.values()) for case in phase.values())
+    phase_ok = worst <= PHASE_GATE_MS
+    print(f"{'PASS' if phase_ok else 'FAIL'}  phase error {worst:.3f} ms <= {PHASE_GATE_MS} ms")
+    for name, case in phase.items():
+        print(
+            f"      {name}: {case['crossings_ms']:.3f} ms by crossings, "
+            f"{case['frames_ms']:.3f} ms by frames"
+        )
+    print("deferred: the bank and the crowd in the loop (item 6)")
+    if not phase_ok:
+        return 1
     if frame_ok and lost_ok:
         return 0
     return 2 if load > LOAD_INCONCLUSIVE else 1
@@ -688,7 +863,7 @@ def main():
     parser.add_argument(
         "--probe", action="store_true", help="measure the three costs, write a report"
     )
-    parser.add_argument("--check", action="store_true", help="exit 1 if a gate fails (a stub)")
+    parser.add_argument("--check", action="store_true", help="exit 1 if a gate fails")
     parser.add_argument("--seconds", type=float, help="length of the loop run (probe 30, check 60)")
     parser.add_argument(
         "--wait-load",
@@ -707,6 +882,9 @@ def main():
             out = part_bank()
         elif name == "slots":
             out = part_slots(rest[0])
+        elif name == "phase":
+            os.environ["KILN_AUDIO"] = "offline"  # before kiln is imported: no device
+            out = part_phase()
         else:
             out = part_loop(args.seconds)
         print(json.dumps(out))

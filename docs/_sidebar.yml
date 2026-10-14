@@ -28,6 +28,8 @@ website:
       text: Behaviour trees
     - href: reference/rhythm.qmd
       text: Rhythm
+    - href: reference/voices.qmd
+      text: Voices
     - href: reference/messages.qmd
       text: Messages
     - href: reference/testing.qmd

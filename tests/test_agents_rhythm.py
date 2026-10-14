@@ -1,8 +1,10 @@
 """``agents.Rhythm`` and ``agents.Wave``: a periodic quantity per agent, as a rule of time."""
 
+import importlib.util
 import math
 import subprocess
 import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -651,3 +653,78 @@ def test_outside_a_sketch_a_reading_after_the_clock_went_back_says_to_anchor(hoo
             r.phase()
         assert r.anchor().tolist() == [0]
         r.phase()
+
+
+# --- seen and heard: the offline phase error (measured by bench/agents_av.py's phase part)
+
+
+def _bench():
+    path = Path(__file__).resolve().parent.parent / "bench" / "agents_av.py"
+    spec = importlib.util.spec_from_file_location("agents_av", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+AV = _bench()
+
+
+@pytest.mark.parametrize("case", list(AV.PHASE_CASES))
+def test_the_sound_breathes_in_phase_with_the_drawing(case):
+    """Offline, the envelope's phase is the drawing's within 2 ms (measured: 0.3 to 0.9).
+
+    Rate changes at chosen frames, on consecutive frames (at 144 fps, several anchors are
+    in flight within the lag) and inside fixed steps at 30 and 144 fps; one case with a
+    5 ms limiter lookahead and a display latency, both compensated.
+    """
+    fps, seconds, changes, options = AV.PHASE_CASES[case]
+    run = AV.breathing_run(fps, seconds, changes, **options)
+    crossings, frames = AV.phase_error_ms(*run, latency=options.get("latency", 0.0))
+    assert crossings <= AV.PHASE_GATE_MS and frames <= AV.PHASE_GATE_MS, (crossings, frames)
+
+
+class Breathing(kiln.App):
+    """One agent breathing on screen and in the speakers, with rates changing in its steps."""
+
+    def setup(self):
+        self.pop = agents.Population(1, rate=1.0, pitch=1000.0)
+        self.breath = agents.Rhythm(self.pop, rate="rate", depth=0.5)
+        self.voices = agents.Voices(self.pop, voice=AV.plain_sine, foreground=1)
+        self.voices.bind(amp=self.breath, pitch="pitch")
+        self.drawn = []
+        self.changes = {120: 2.0, 121: 0.7, 240: 1.6}  # fixed steps of 60 Hz
+
+    def update(self):
+        for _ in kiln.clock.fixed_steps(60):
+            k = round(kiln.clock.step_time * 60)
+            if k in self.changes:
+                self.pop.rate[:] = self.changes[k]
+        self.voices.update()
+
+    def draw(self):
+        kiln.background(0)
+        self.drawn.append((self.breath._now(), float(self.breath.value()[0])))
+        kiln.circle(16, 16, 8 * (1 + self.breath.value()[0]))
+
+
+@pytest.mark.gpu
+def test_in_a_running_sketch_recorded_as_the_docs_record_the_sound_breathes_in_phase():
+    from kiln.sound import _shared, offline
+
+    app = Breathing()
+    clip = []
+    start = float(_shared.block[_shared.H_FRAMES])
+    with pinned_clock(60), offline.rendering():  # what docs/_render.py's record_visual does
+        render_frames(
+            app,
+            frames=600,
+            size=(32, 32),
+            on_frame=lambda _: clip.append(offline.render(1 / 60)[:, 0]),
+        )
+    app.voices.instruments[0].note_off()
+    audio = np.concatenate(clip).astype(np.float64)
+    sr, compensation = float(_shared.block[_shared.H_SR]), _shared.limiter_latency()
+    # setup made the voice before the first frame's sound: the clip starts at `start`
+    crossings, frames = AV.phase_error_ms(audio, start, sr, compensation, np.array(app.drawn))
+    assert crossings <= AV.PHASE_GATE_MS and frames <= AV.PHASE_GATE_MS, (crossings, frames)
+    del app

@@ -43,6 +43,7 @@ AGENT_ATTRIBUTES = {
     "Brains": ("layers", "activation", "output"),
     "Tree": ("pop", "root"),
     "Rhythm": ("pop", "rate", "depth", "wave", "name"),
+    "Voices": ("pop", "foreground", "instruments"),
     "Messages": ("pop",),
     "Inbox": ("recipient", "sender_id", "distance"),
 }

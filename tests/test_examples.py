@@ -689,6 +689,7 @@ def test_showcase_names_every_public_api():
         "Wave": "breathing: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
         "Messages": "calls: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
         "Inbox": "calls: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
+        "Voices": "heard: the multimodal agents tutorial (item 9 of kiln-multimodal-agents)",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
