@@ -38,6 +38,8 @@ never collide:
     | sfx        | 3     | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
     | drums      | 4..11 | kick, snare, clap, hihat, tom, rimshot, cowbell,     |
     |            |       | cymbal: one-shots from ``dsp.drums``, below          |
+    | bank       | 12    | reserved: the agents' bank of partials (``FN_BANK``) |
+    | crowd      | 13    | reserved: the agents' crowd (``FN_CROWD``)           |
     | user       | 16+   | ``@kiln.voice`` kinds (reserved)                     |
 
 Implementing a kind means a ``_start_<kind>`` (initial state when a voice
@@ -92,6 +94,15 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   glides there in octaves with time constant ``max(glide, GLIDE_S)``.
 - Continuous controls glide per voice over ``GLIDE_S``; waveforms, the filter
   type and the envelope and LFO settings apply at the next buffer.
+- The rhythm (``A_RHYTHM_*``, which ``kiln.agents.Voices`` writes; rule in ``_shared``)
+  is evaluated per sample at its sample of the clock (``H_FRAMES`` + j): its wave
+  multiplies the voice's output by ``max(1 + depth_amp * w, 0)``, after every filter, so
+  the loudness follows the rule with no delay, and adds ``depth_cutoff * w`` octaves to
+  the cutoff. The two depths glide like the other controls; the phase is exact at the
+  start of each chunk and steps by ``rate / sr`` per sample within it. Saw and square
+  jump twice a cycle: there the wave crosses linearly over ``RHYTHM_EDGE_S`` either side
+  of the edge (symmetric, so the rule keeps its timing), so the loudness never clicks.
+  With both depths 0 (a new instrument) the rule costs nothing.
 
 The drum kinds
 --------------
@@ -128,9 +139,10 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     19 filter_attack, 20 filter_decay, 21 filter_sustain, 22 filter_release,
     23 filter_env_amount,
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
-    28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide
+    28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide, then Pluck's own 31 and 32, and the
+    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase, 37 anchor sample, 38 wave
 
-State slots, from ``V_STATE`` (87 of the 120):
+State slots, from ``V_STATE`` (89 of the 120):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -161,6 +173,7 @@ State slots, from ``V_STATE`` (87 of the 120):
     | 84     | the ``H_CALLS`` they were computed in                             |
     | 85     | 0, or 1 + samples into the voice budget's fade-out                |
     | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
+    | 87, 88 | the rhythm's glided depths: loudness, cutoff (octaves)            |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended.
@@ -202,6 +215,12 @@ from kiln.sound._shared import (
     A_PULSE_WIDTH,
     A_RELEASE,
     A_RESONANCE,
+    A_RHYTHM_DEPTH_AMP,
+    A_RHYTHM_DEPTH_CUTOFF,
+    A_RHYTHM_PHASE,
+    A_RHYTHM_RATE,
+    A_RHYTHM_SAMPLE,
+    A_RHYTHM_WAVE,
     A_SUB_LEVEL,
     A_SUSTAIN,
     AGE_STEP,
@@ -351,7 +370,8 @@ S_COEF = 74  # coefficients computed once per buffer (10 slots)
 S_COEF_CALL = 84  # the H_CALLS they were computed in
 S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
 S_FADE_N = 86  # that fade's length, samples
-S_END = 87
+S_RHYTHM = 87  # the rhythm's glided depths (2 slots): loudness, cutoff
+S_END = 89
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -407,6 +427,8 @@ assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
 assert V_STATE + sfxr.SLOTS <= VOICE_W, (V_STATE, sfxr.SLOTS, VOICE_W)
 assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
+# The rhythm's saw and square cross their edges linearly over this long either side.
+RHYTHM_EDGE_S = 0.001
 
 
 @njit(**_JIT)
@@ -448,10 +470,39 @@ def _start_analog(block, v, p):
     block[s + S_LFO + 1] = osc.white(block, s + S_RNG)
     for i in range(len(SMOOTHED)):
         block[s + S_SMOOTH + i] = _target(block, p, SMOOTHED[i])
+    block[s + S_RHYTHM] = block[p + P_CTRL + A_RHYTHM_DEPTH_AMP]
+    block[s + S_RHYTHM + 1] = block[p + P_CTRL + A_RHYTHM_DEPTH_CUTOFF]
 
 
 @njit(**_JIT)
-def _render_analog(block, v, n, sr, k_glide):
+def _rhythm_wave(wave, phase, edge):
+    """The rhythm's wave at ``phase`` (cycles, in [0, 1)), -1 to 1, as ``agents.Wave`` has it.
+
+    ``edge`` (cycles) is the half-width of the linear crossing at the saw's and the
+    square's jumps; 0 keeps them sharp.
+    """
+    if wave == 0:
+        return math.sin(2.0 * math.pi * phase)
+    if wave == 1:
+        x = phase - 0.25
+        x -= math.floor(x)
+        return 4.0 * abs(x - 0.5) - 1.0
+    d = phase - 0.5
+    if wave == 2:
+        if abs(d) < edge:
+            return -d / edge
+        x = phase + 0.5
+        return 2.0 * (x - math.floor(x)) - 1.0
+    if abs(d) < edge:
+        return -d / edge
+    d = phase if phase < 0.5 else phase - 1.0
+    if abs(d) < edge:
+        return d / edge
+    return 1.0 if phase < 0.5 else -1.0
+
+
+@njit(**_JIT)
+def _render_analog(block, v, n, sr, k_glide, t0):
     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
     c = p + P_CTRL
     s = v + V_STATE
@@ -504,6 +555,18 @@ def _render_analog(block, v, n, sr, k_glide):
     cut_max = math.log2(0.45 * sr2)
     drive_in = math.log(10.0) * DRIVE_DB / 20.0
     s_frq = s + S_FREQ
+    # The rhythm: the phase at this chunk's first sample, t0, exact; then a step a sample.
+    t_rda = block[c + A_RHYTHM_DEPTH_AMP]
+    t_rdc = block[c + A_RHYTHM_DEPTH_CUTOFF]
+    rda = block[s + S_RHYTHM]
+    rdc = block[s + S_RHYTHM + 1]
+    rhythm = t_rda != 0.0 or t_rdc != 0.0 or rda != 0.0 or rdc != 0.0
+    r_rate = max(block[c + A_RHYTHM_RATE], 0.0)
+    r_wave = int(block[c + A_RHYTHM_WAVE])
+    r_inc = r_rate / sr
+    r_edge = min(r_rate * RHYTHM_EDGE_S, 0.25)
+    r_ph = block[c + A_RHYTHM_PHASE] + r_rate * (t0 - block[c + A_RHYTHM_SAMPLE]) / sr
+    r_ph -= math.floor(r_ph)
 
     logf = math.log2(max(block[s_frq], 1e-3))
     prev_gate = block[s + S_GATE]
@@ -580,6 +643,17 @@ def _render_analog(block, v, n, sr, k_glide):
         kt += k * (t_kt - kt)
         vel += k * (t_vel - vel)
         logf += k_port * (t_logf - logf)
+        r_gain = 1.0
+        r_cut = 0.0
+        if rhythm:
+            rda += k * (t_rda - rda)
+            rdc += k * (t_rdc - rdc)
+            w = _rhythm_wave(r_wave, r_ph, r_edge)
+            r_gain = max(1.0 + rda * w, 0.0)
+            r_cut = rdc * w
+            r_ph += r_inc
+            if r_ph >= 1.0:
+                r_ph -= 1.0
 
         amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c)
         if amp * vel * vol * VOICE_GAIN < SILENT and (
@@ -608,7 +682,7 @@ def _render_analog(block, v, n, sr, k_glide):
         dts = 0.5 * dt1
         width = min(max(pw + lw * mod, 0.02), 0.98)
         step = (width - width0) / OVERSAMPLE  # ramp the width across the sub-samples
-        fc = cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
+        fc = cut + r_cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
         g = flt.prewarp(2.0 ** min(max(fc, 3.3), cut_max), sr4)
         gain_in = DRIVE_BASE * math.exp(drive_in * drive)
         gain_out = VOICE_GAIN / (DRIVE_BASE * math.exp(0.5 * drive_in * drive))
@@ -665,7 +739,7 @@ def _render_analog(block, v, n, sr, k_glide):
         width0 = width
         y = flt.halfband_down(block, s + S_DEC, y0, y2, flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
         y = flt.dc_block(block, s + S_DC, y, dc_pole)
-        block[SCRATCH_OFF + j] += y * vel * vol * fade_gain
+        block[SCRATCH_OFF + j] += y * vel * vol * fade_gain * r_gain
 
     block[s_frq] = 2.0**logf
     block[s + S_FADE] = fade
@@ -673,6 +747,8 @@ def _render_analog(block, v, n, sr, k_glide):
     block[s + S_PH2] = ph2
     block[s + S_PHSUB] = phs
     block[s + S_VEL] = _settle(vel, t_vel)
+    block[s + S_RHYTHM] = _settle(rda, t_rda)
+    block[s + S_RHYTHM + 1] = _settle(rdc, t_rdc)
     block[s + S_WIDTH] = width0
     block[sm] = cut
     block[sm + 1] = res
@@ -1524,7 +1600,7 @@ def mix(block, out, inp, frames, now, dac):
                 _voice_begin(block, n)
                 kind = int(block[v + V_KIND])
                 if kind == KIND_ANALOG:
-                    _render_analog(block, v, n, sr, k_glide)
+                    _render_analog(block, v, n, sr, k_glide, clock + done)
                 elif _is_drum(kind):
                     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
                     level = drums.render(

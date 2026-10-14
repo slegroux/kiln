@@ -179,6 +179,8 @@ int64 left, int64 right, int64 n, double sample_rate)``:
   0 in the table falls back to a hard clip at the ceiling.
 - ``FX_*`` (1 to 7): each effect (``fxc.<name>``), ``(block, ., param record, state record,
   bus L, R, ...)``, installed when the first effect of its type is created.
+- ``FN_BANK`` (8), ``FN_CROWD`` (9): reserved for the agents' bank of partials and their
+  crowd (``KIND_BANK``, ``KIND_CROWD``; plan kiln-multimodal-agents, item 6). 10 to 15 are free.
 - ``FN_USER`` + j (16 to 31): reserved for ``@kiln.voice`` kinds
   (``KIND_USER + j``), so a new voice is compiled on its own and swapped in by writing
   its address, with no recompile of ``mix``. Its arguments are for the user voices to define
@@ -382,6 +384,8 @@ LIMITER_LOOKAHEAD_S = 0.002
 FN_SLOTS = 32
 FN_LIMITER = 0  # the master limiter
 # 1 .. 7: the effects, at their FX_* type
+FN_BANK = 8  # reserved: the agents' bank of partials (KIND_BANK)
+FN_CROWD = 9  # reserved: the agents' crowd (KIND_CROWD)
 FN_USER = 16  # 16 .. 31: reserved for user voices (KIND_USER + j at FN_USER + j)
 
 VOICE_OFF = HEADER_LEN
@@ -422,6 +426,8 @@ KIND_TOM = 8
 KIND_RIMSHOT = 9
 KIND_COWBELL = 10
 KIND_CYMBAL = 11
+KIND_BANK = 12  # reserved: the agents' bank of partials (kiln.agents.Voices, bank=)
+KIND_CROWD = 13  # reserved: the agents' crowd (kiln.agents.Voices, crowd=)
 KIND_USER = 16
 
 # The analog kind's controls (Synth), at P_CTRL + A_*; the table is in _kernel.
@@ -473,6 +479,25 @@ D_CHOKE = 8  # choke group: a hit fades the other instruments' hits in its group
 # (it writes the analog controls they stand for; ``Pluck`` documents the mapping).
 A_PLUCK_DECAY = 31
 A_PLUCK_BRIGHTNESS = 32
+
+# The analog kind's rhythm (kiln.agents.Voices binds an agents.Rhythm to it): one rule of
+# time, evaluated per sample on the sample clock, that moves the voice's loudness and its
+# cutoff. Not Synth attributes: Voices writes them through timed EV_CONTROL events, and a
+# new Synth starts with them at 0 (no rhythm). The rule at sample s is the phase
+#   phase(s) = A_RHYTHM_PHASE + A_RHYTHM_RATE * (s - A_RHYTHM_SAMPLE) / sample rate
+# (cycles), through the wave A_RHYTHM_WAVE (agents.Wave's order: sine, triangle, saw,
+# square) as w in [-1, 1]; the voice's gain is max(1 + depth_amp * w, 0) and its cutoff
+# moves by depth_cutoff * w octaves. A re-anchor is three events on one sample (rate,
+# phase, anchor sample): the kernel applies every event due on a sample before it renders
+# that sample, so the three never tear (no seqlock is needed: each event is published
+# whole, after a fence).
+A_RHYTHM_RATE = 33  # cycles per second, 0 or more
+A_RHYTHM_DEPTH_AMP = 34  # how far the wave moves the gain (gliding over GLIDE_S); 0: none
+A_RHYTHM_DEPTH_CUTOFF = 35  # how far it moves the cutoff, octaves (gliding); 0: none
+A_RHYTHM_PHASE = 36  # the phase at the anchor sample, cycles
+A_RHYTHM_SAMPLE = 37  # the anchor's sample, on the H_FRAMES clock (fractional)
+A_RHYTHM_WAVE = 38  # 0 sine, 1 triangle, 2 saw, 3 square
+assert A_RHYTHM_WAVE < MAX_CONTROLS  # 39 of the 48 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.
