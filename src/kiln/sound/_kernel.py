@@ -103,7 +103,10 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   jump twice a cycle: there the wave crosses over a raised cosine, ``RHYTHM_EDGE_S``
   either side of the edge (symmetric, so the rule keeps its timing), as the kernel's
   fades do, so the loudness never clicks.
-  With both depths 0 (a new instrument) the rule costs nothing.
+  With both depths 0 (a new instrument) the rule costs nothing. A held voice plays its
+  instrument's rule; a released one keeps the rule it last played (state slots 89..94).
+  So when a ``Voices`` slot passes to another agent, whose rule comes with its note, the
+  old note's release tail plays on as it was instead of jumping to the new rule.
 
 The drum kinds
 --------------
@@ -143,7 +146,7 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide, then Pluck's own 31 and 32, and the
     rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase, 37 anchor sample, 38 wave
 
-State slots, from ``V_STATE`` (89 of the 120):
+State slots, from ``V_STATE`` (95 of the 120):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -175,6 +178,7 @@ State slots, from ``V_STATE`` (89 of the 120):
     | 85     | 0, or 1 + samples into the voice budget's fade-out                |
     | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
     | 87, 88 | the rhythm's glided depths: loudness, cutoff (octaves)            |
+    | 89..94 | the rhythm's controls the voice plays (rate to wave)              |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended.
@@ -372,7 +376,8 @@ S_COEF_CALL = 84  # the H_CALLS they were computed in
 S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
 S_FADE_N = 86  # that fade's length, samples
 S_RHYTHM = 87  # the rhythm's glided depths (2 slots): loudness, cutoff
-S_END = 89
+S_RULE = 89  # the rhythm's controls the voice plays (6 slots, from A_RHYTHM_RATE on)
+S_END = 95
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
@@ -557,16 +562,22 @@ def _render_analog(block, v, n, sr, k_glide, t0):
     drive_in = math.log(10.0) * DRIVE_DB / 20.0
     s_frq = s + S_FREQ
     # The rhythm: the phase at this chunk's first sample, t0, exact; then a step a sample.
-    t_rda = block[c + A_RHYTHM_DEPTH_AMP]
-    t_rdc = block[c + A_RHYTHM_DEPTH_CUTOFF]
+    # A held voice plays its instrument's rule; a released one keeps the rule it last
+    # played, so the tail of a slot's old note never takes on the next note's rule.
+    r = s + S_RULE - A_RHYTHM_RATE  # r + A_RHYTHM_* is the voice's copy of the control
+    if gate > 0.0:
+        for i in range(A_RHYTHM_RATE, A_RHYTHM_WAVE + 1):
+            block[r + i] = block[c + i]
+    t_rda = block[r + A_RHYTHM_DEPTH_AMP]
+    t_rdc = block[r + A_RHYTHM_DEPTH_CUTOFF]
     rda = block[s + S_RHYTHM]
     rdc = block[s + S_RHYTHM + 1]
     rhythm = t_rda != 0.0 or t_rdc != 0.0 or rda != 0.0 or rdc != 0.0
-    r_rate = max(block[c + A_RHYTHM_RATE], 0.0)
-    r_wave = int(block[c + A_RHYTHM_WAVE])
+    r_rate = max(block[r + A_RHYTHM_RATE], 0.0)
+    r_wave = int(block[r + A_RHYTHM_WAVE])
     r_inc = r_rate / sr
     r_edge = min(r_rate * RHYTHM_EDGE_S, 0.25)
-    r_ph = block[c + A_RHYTHM_PHASE] + r_rate * (t0 - block[c + A_RHYTHM_SAMPLE]) / sr
+    r_ph = block[r + A_RHYTHM_PHASE] + r_rate * (t0 - block[r + A_RHYTHM_SAMPLE]) / sr
     r_ph -= math.floor(r_ph)
 
     logf = math.log2(max(block[s_frq], 1e-3))

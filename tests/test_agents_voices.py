@@ -736,3 +736,63 @@ def test_a_rule_queued_ahead_for_a_new_holder_follows_its_later_changes(hooks, h
     rates, chosen = ([1.0, 1.7, 0.6], None) if how == "kill" else ([1.0, 1.7], salience)
     error_ms, jump = fine_run(60, 140, rate=rates, before=changes, salience=chosen, settle=1.2)
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
+
+
+# --- the foreground: click-free swaps (item 5)
+
+
+def second_difference_excess(audio, swaps, sr):
+    """The swap step: the largest second difference within 60 ms after a swap, less the
+    largest one away from them (the signal's own, normal steps), in dBFS."""
+    d2 = np.abs(np.diff(audio, 2))
+    t = (np.arange(len(d2)) + 1.0) / sr
+    near = np.zeros(len(d2), bool)
+    for when in swaps:
+        near |= (t > when - 0.002) & (t < when + 0.06)
+    normal = d2[~near & (t > 0.25)].max()
+    excess = max(d2[(t > when) & (t < when + 0.06)].max() for when in swaps) - normal
+    return 20 * np.log10(max(excess, 1e-12)), 20 * np.log10(normal)
+
+
+def test_foreground_swaps_are_click_free(hooks):
+    """Two breathing agents trade one slot every 12 frames, by salience or by a death and
+    a birth, at every phase of their rules: the step a swap makes is below -60 dBFS.
+
+    Without each released note keeping its own rule, the old note's tail jumped to the new
+    agent's gain on the swap's sample: -29 dBFS here."""
+
+    def voice():
+        synth = sine()
+        synth.attack, synth.release = 0.005, 0.15  # Synth's defaults
+        return synth
+
+    rng = np.random.default_rng(12)
+    pop = agents.Population(2, rate=np.array([0.9, 1.3]), pitch=np.array([220.0, 330.0]))
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
+    sr = float(_shared.block[H_SR])
+    lookahead = _shared.limiter_latency() / sr
+    out, swaps = [], []
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=voice, foreground=1)
+        voices.bind(amp=breath, pitch="pitch")
+        start = float(_shared.block[H_FRAMES]) / sr
+        for frame in range(420):
+            at(frame)
+            if frame % 24 == 12:  # the one sounding dies, and one is born
+                pop.kill(pop.id == voices.ids[0])
+                pop.spawn(1, rate=rng.uniform(0.5, 1.5), pitch=rng.choice([220.0, 330.0]))
+            salience = (pop.id == pop.id[(frame // 12) % len(pop)]).astype(float)
+            held = voices.ids[0]
+            _, horizon = effects._heard_horizon()
+            voices.update(salience)
+            if frame and voices.ids[0] != held:
+                swaps.append(horizon - start + lookahead)  # where it is in the output
+            _state.run_frame_hooks()
+            out.append(offline.render(1 / 60)[:, 0].astype(np.float64))
+        voices.instruments[0].note_off()
+        offline.render(0.3)
+    assert len(swaps) >= 30
+    step, normal = second_difference_excess(np.concatenate(out), swaps, sr)
+    assert step < -60.0, (step, normal)
+    del voices
+    gc.collect()
