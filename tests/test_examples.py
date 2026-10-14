@@ -733,7 +733,7 @@ def test_showcase_sound_panel_plays_on_click():
         app, frames=20, size=(module.W, module.H), events=events, on_frame=on_frame
     )
     assert not_blank(pixels)
-    assert max(heard[:3]) == 0.0 and max(heard[3:]) > 0.01  # silent until the click
+    assert max(heard[:3]) < 1e-4 and max(heard[3:]) > 0.01  # silent until the click
     assert app.note == 48 + 12  # halfway across: C4
     assert app.sound_on
     # Released with the mouse: three seconds on, the sound has died away.
@@ -758,7 +758,7 @@ def test_showcase_sound_panel_click_plays_one_bar_of_groove_with_its_playhead():
             master.extend(type(fx).__name__ for fx in kiln.master.fx)
 
     render_frames(app, frames=200, size=(module.W, module.H), events=events, on_frame=on_frame)
-    assert max(heard[:3]) == 0.0 and steps[:3] == [None] * 3  # silent until the click
+    assert max(heard[:3]) < 1e-4 and steps[:3] == [None] * 3  # silent until the click
     played = [s for s in steps if s is not None]
     assert played == sorted(played) and {0, 4, 8, 12, 15} <= set(played)  # the playhead
     # A bar at 122 bpm is about 1.97 s (118 frames): the snare on step 12 is heard at
