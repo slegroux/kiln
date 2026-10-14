@@ -11,7 +11,7 @@ loudness and its cutoff, and fields for its pitch and its pan::
         return synth
 
     breath = agents.Rhythm(pop, rate="breath_rate", depth=0.3, rng=rng)
-    voices = agents.Voices(pop, voice=voice, foreground=1)
+    voices = agents.Voices(pop, voice=voice, foreground=8, margin=20.0)
     voices.bind(amp=breath, cutoff=(breath, 400.0, 2400.0), pitch="pitch", pan="pan")
     ...
     voices.update(salience=-np.linalg.norm(pop.pos - listener, axis=1))  # once per frame
@@ -48,9 +48,19 @@ class Voices:
     Each of the ``foreground`` slots is an instrument of its own, made by ``voice()``
     and set to one voice (``polyphony=1``), so every sounding agent has its own
     controls and its own pan. ``update(salience=...)``, once per frame, gives the slots
-    to the agents of highest salience (an agent keeps its slot while it stays among
-    them); a slot that changes hands releases its note and starts the new agent's. An
-    agent that dies leaves its slot.
+    to the agents of highest salience, with hysteresis: an agent keeps its slot until
+    another one is more salient than it by more than ``margin``. So two agents of
+    equal or nearly equal salience never trade a slot back and forth: after a swap, the
+    old holder must gain more than ``2 * margin`` on the new one to take it back. Ties go to
+    the agent holding a slot, then to the lower id. An agent that dies frees its slot,
+    and a free slot goes to the most salient agent without one, a newborn too.
+
+    A slot that changes hands releases its note and starts the new agent's on the same
+    sample, so the swap is as smooth as the voice's envelope: the old note's release
+    tail plays on with the rule it had (its own copy, in the kernel) while the new note
+    attacks. With an attack of 5 ms (``kiln.Synth``'s default) or more a swap is free
+    of clicks; a shorter attack clicks at any note's start. The release tails sound
+    beside the held notes, within the kernel's budget of 24 sounding voices.
 
     What the voices play comes from ``bind``: a ``Rhythm`` that moves the loudness
     (``amp``) and the cutoff (``cutoff``), on the audio thread, per sample, in phase with
@@ -67,17 +77,22 @@ class Voices:
             or a function returning a ``kiln.Synth`` or a ``kiln.Pluck`` (the voices that
             play a rhythm). None makes a default ``kiln.Synth``.
         foreground: How many agents sound at once, 0 or more (0: none).
+        margin: How much more salient than an agent holding a slot another agent must be
+            to take it, in the units of ``salience``, 0 or more. Set it above the jitter
+            of your salience (a few pixels, for a distance). 0, the default, keeps the
+            holder only on a tie.
 
     Attributes:
         pop: The population.
         foreground: How many slots there are.
+        margin: The hysteresis margin.
         instruments: The slots' instruments, a tuple.
         ids: The ``(foreground,)`` int64 ids of the agents the slots play, -1 for a
             free slot (read-only; a copy).
 
     Raises:
-        ValueError: If ``foreground`` is negative, or ``voice`` makes an instrument that
-            can't play a rhythm.
+        ValueError: If ``foreground`` or ``margin`` is negative, ``margin`` is not
+            finite, or ``voice`` makes an instrument that can't play a rhythm.
         ImportError: The "sound" extra is not installed.
     """
 
@@ -87,6 +102,7 @@ class Voices:
         voice: Callable[[], Any] | None = None,
         *,
         foreground: int = 8,
+        margin: float = 0.0,
     ):
         import kiln
         from kiln.sound._shared import KIND_ANALOG
@@ -94,8 +110,12 @@ class Voices:
         foreground = int(foreground)
         if foreground < 0:
             raise ValueError(f"foreground must be 0 or more, got {foreground}")
+        margin = float(margin)
+        if not (math.isfinite(margin) and margin >= 0.0):
+            raise ValueError(f"margin must be a finite number, 0 or more, got {margin}")
         self.pop = pop
         self.foreground = foreground
+        self.margin = margin
         make = kiln.Synth if voice is None else voice
         instruments = []
         for _ in range(foreground):
@@ -203,18 +223,23 @@ class Voices:
         return np.full(n, value)
 
     def _chosen(self, salience: ArrayLike | None) -> np.ndarray:
-        """The ids of the ``foreground`` most salient agents (an agent in a slot wins ties)."""
-        n = len(self.pop)
+        """The ids of the agents to sound, most salient first, with the margin to holders.
+
+        An agent holding a slot counts ``margin`` more salient than it is, so another one
+        takes its slot only by beating it by more than that; ties go to holders, then to
+        the lower id (stable through births and deaths, unlike an index).
+        """
+        ids = self.pop.id
         if salience is None:
-            score = np.zeros(n)
+            score = np.zeros(len(ids))
         else:
             score = np.asarray(salience, dtype=np.float64)
-            if score.shape != (n,):
-                raise ValueError(f"salience needs shape ({n},), got {score.shape}")
+            if score.shape != ids.shape:
+                raise ValueError(f"salience needs shape ({len(ids)},), got {score.shape}")
             score = np.where(np.isnan(score), -np.inf, score)
-        held = np.isin(self.pop.id, self._ids)
-        order = np.lexsort((~held, -score))  # by salience, then holders first, then index
-        return self.pop.id[order[: self.foreground]]
+        held = np.isin(ids, self._ids)
+        order = np.lexsort((ids, ~held, -(score + self.margin * held)))
+        return ids[order[: self.foreground]]
 
     def update(self, salience: ArrayLike | None = None) -> None:
         """Gives the slots to the most salient agents and sends what they play. Once a frame.
@@ -231,9 +256,11 @@ class Voices:
         can play it exactly.
 
         Args:
-            salience: One number per agent: the agents of highest salience sound (ties
-                go to an agent already sounding, then to the lower index). None ranks
-                every agent the same, so the slots keep their agents and fill in order.
+            salience: One number per agent, larger for more salient (NaN: not at all):
+                the agents of highest salience sound, an agent holding a slot keeping it
+                until another beats it by more than ``margin`` (ties go to an agent
+                already sounding, then to the lower id). None ranks every agent the
+                same, so the slots keep their agents and fill by id.
 
         Raises:
             ValueError: If ``salience`` has not one value per agent, or the bound

@@ -310,79 +310,109 @@ CHUNK = 8  # the audio's rule is read back from the kernel every CHUNK samples
 
 
 def fine_run(
-    fps, frames, *, rate=1.0, before=None, after=None, salience=None, settle=0.3, stats=None
+    fps,
+    frames,
+    *,
+    rate=1.0,
+    before=None,
+    after=None,
+    salience=None,
+    settle=0.3,
+    stats=None,
+    foreground=1,
+    margin=0.0,
 ):
-    """Breathing agents with a one-slot Voices; the kernel's rule is read every CHUNK samples.
+    """Breathing agents with a Voices; each slot's rule is read from the kernel every CHUNK
+    samples.
 
     ``before(frame, pop, breath)`` runs in App.update before ``voices.update``, and
-    ``after`` after it; ``salience(frame)`` picks who sounds (one agent by default; give
-    ``rate`` one per agent for more). The drawing is the phase of the agent the slot
-    plays at the drawn heard time (a new agent from the horizon of the update that gave
-    it the slot).
-    Returns the largest drawing-versus-audio error in ms (the phase gap at each drawn
-    heard time over the rate the audio plays there) and the largest jump of the audio's
-    phase between chunks, in cycles, but at a frame whose slot changed hands. A ``stats``
-    dict gets the drawing, ``(heard time, phase)`` per frame, and the most events ever
-    waiting in the queue and rows in use in the schedule.
+    ``after`` after it; ``salience(frame)`` (or ``salience(frame, pop)``, when it takes
+    two) picks who sounds (one agent by default; give ``rate`` one per agent for more).
+    The drawing is, per slot, the phase of the agent the slot plays at the drawn heard
+    time (a new agent from the horizon of the update that gave it the slot), while it
+    lives.
+    Returns the largest drawing-versus-audio error in ms over the slots (the phase gap at
+    each drawn heard time over the rate the audio plays there) and the largest jump of
+    the audio's phase between chunks, in cycles, but at a frame whose slot changed
+    hands. A ``stats`` dict gets slot 0's drawing, ``(heard time, phase)`` per frame, the
+    most events ever waiting in the queue and rows in use in the schedule, and the swaps.
     """
+    import inspect
+
     rates = np.atleast_1d(np.asarray(rate, dtype=np.float64))
     pop = agents.Population(len(rates), rate=rates, pitch=1000.0)
     breath = agents.Rhythm(pop, rate="rate", depth=0.5)
     sr = float(_shared.block[H_SR])
-    heard, drawn, swaps = [], [], []
-    holders = []  # (heard time from which the slot plays an agent, its id)
+    two = salience is not None and len(inspect.signature(salience).parameters) == 2
+    heard = [[] for _ in range(foreground)]
+    drawn = [[] for _ in range(foreground)]
+    swaps = [[] for _ in range(foreground)]
+    holders = [[] for _ in range(foreground)]  # (heard time it plays an agent from, its id)
     with pinned_clock(fps), offline.rendering():
-        voices = agents.Voices(pop, voice=sine, foreground=1)
+        voices = agents.Voices(pop, voice=sine, foreground=foreground, margin=margin)
         voices.bind(amp=breath, pitch="pitch")
-        synth = voices.instruments[0]
+        synths = voices.instruments
         for frame in range(frames):
             at(frame)
             if before:
                 before(frame, pop, breath)
-            held = int(voices.ids[0])
+            held = voices.ids
             _, horizon = effects._heard_horizon()  # the one voices.update reads
-            voices.update(None if salience is None else salience(frame))
-            if int(voices.ids[0]) != held:
-                swaps.append(len(heard))  # the slot's rule changes hands at the horizon
-                holders.append((horizon, int(voices.ids[0])))
+            chosen = None if salience is None else salience(frame, pop) if two else salience(frame)
+            voices.update(chosen)
+            for k, new in enumerate(voices.ids):
+                if new != held[k]:
+                    swaps[k].append(len(heard[k]))  # the slot's rule changes hands there
+                    holders[k].append((horizon, int(new)))
             if after:
                 after(frame, pop, breath)
             _state.run_frame_hooks()
             now = breath._now()
-            sounding = [i for t, i in holders if t <= now][-1:] or [held]  # heard there
-            row = int(np.searchsorted(pop.id, sounding[0]))
-            drawn.append((now, float(breath.phase()[row])))
+            phase = breath.phase()
+            for k in range(foreground):
+                sounding = [i for t, i in holders[k] if t <= now][-1:] or [int(held[k])]
+                row = int(np.searchsorted(pop.id, sounding[0]))
+                alive = sounding[0] >= 0 and row < len(pop) and pop.id[row] == sounding[0]
+                drawn[k].append((now, float(phase[row]) if alive else np.nan))
             total, done = int(round(sr / fps)), 0
             while done < total:
                 n = min(CHUNK, total - done)
                 offline.render(n / sr)
                 done += n
                 s = float(_shared.block[H_FRAMES]) - 1.0  # the last sample made
-                r = param(synth, P_CTRL + A_RHYTHM_RATE)
-                p = param(synth, P_CTRL + A_RHYTHM_PHASE)
-                p += r * (s - param(synth, P_CTRL + A_RHYTHM_SAMPLE)) / sr
-                heard.append((s, p % 1.0, r))
+                for k, synth in enumerate(synths):
+                    r = param(synth, P_CTRL + A_RHYTHM_RATE)
+                    p = param(synth, P_CTRL + A_RHYTHM_PHASE)
+                    p += r * (s - param(synth, P_CTRL + A_RHYTHM_SAMPLE)) / sr
+                    heard[k].append((s, p % 1.0, r))
             if stats is not None:
                 waiting = _shared.block[_shared.H_EV_WRITE] - _shared.block[_shared.H_EV_READ]
                 stats["queue"] = max(stats.get("queue", 0), int(waiting))
                 stats["schedule"] = max(stats.get("schedule", 0), int(_shared.block[H_SCHED]))
-        synth.note_off()
+        for synth in synths:
+            synth.note_off()
         offline.render(0.05)
-    heard, drawn = np.array(heard), np.array(drawn)
     if stats is not None:
-        stats["drawn"] = drawn
+        stats["drawn"] = np.array(drawn[0])
+        stats["swaps"] = sum(len(k) for k in swaps)
     settled = slice(int(settle * fps), None)  # past the first frames, before the rule is on
-    samples = drawn[settled, 0] * sr
-    i = np.searchsorted(heard[:, 0], samples).clip(1, len(heard) - 1)
-    audio = heard[i, 1] - heard[i, 2] * (heard[i, 0] - samples) / sr  # back to the sample
-    gap = np.abs((audio - drawn[settled, 1] + 0.5) % 1.0 - 0.5)
-    error_ms = 1e3 * (gap / np.maximum(heard[i, 2], 1e-9)).max()
-    expected = heard[1:, 2] * np.diff(heard[:, 0]) / sr
-    jump = np.abs((np.diff(heard[:, 1]) - expected + 0.5) % 1.0 - 0.5)
-    jump[: int(settle * sr / CHUNK)] = 0.0
-    for i in swaps:  # a new agent's rule starts where the old one's left off: not a jump
-        jump[i : i + int(0.05 * sr / CHUNK)] = 0.0
-    return error_ms, jump.max()
+    error_ms, jump = 0.0, 0.0
+    for k in range(foreground):
+        slot, seen = np.array(heard[k]), np.array(drawn[k])[settled]
+        seen = seen[np.isfinite(seen[:, 1])]  # while the slot plays a living agent
+        samples = seen[:, 0] * sr
+        i = np.searchsorted(slot[:, 0], samples).clip(1, len(slot) - 1)
+        audio = slot[i, 1] - slot[i, 2] * (slot[i, 0] - samples) / sr  # back to the sample
+        gap = np.abs((audio - seen[:, 1] + 0.5) % 1.0 - 0.5)
+        if len(gap):
+            error_ms = max(error_ms, 1e3 * (gap / np.maximum(slot[i, 2], 1e-9)).max())
+        expected = slot[1:, 2] * np.diff(slot[:, 0]) / sr
+        steps = np.abs((np.diff(slot[:, 1]) - expected + 0.5) % 1.0 - 0.5)
+        steps[: int(settle * sr / CHUNK)] = 0.0
+        for i in swaps[k]:  # a new agent's rule starts where the old one's left off: not a jump
+            steps[i : i + int(0.05 * sr / CHUNK)] = 0.0
+        jump = max(jump, steps.max())
+    return error_ms, jump
 
 
 def test_a_change_before_the_update_is_heard_where_it_is_drawn(hooks):
@@ -738,7 +768,158 @@ def test_a_rule_queued_ahead_for_a_new_holder_follows_its_later_changes(hooks, h
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
 
 
-# --- the foreground: click-free swaps (item 5)
+# --- the foreground: hysteresis, births and deaths, click-free swaps (item 5)
+
+
+def held_notes(voices):
+    """How many notes the kernel holds on the voices' instruments (release tails not)."""
+    slots = {instrument._slot for instrument in voices.instruments}
+    count = 0
+    for k in range(_shared.MAX_VOICES):
+        v = _shared.VOICE_OFF + k * _shared.VOICE_W
+        row = _shared.block[v : v + _shared.V_STATE]
+        if row[_shared.V_ACTIVE] and row[_shared.V_GATE] > 0 and int(row[_shared.V_INSTR]) in slots:
+            count += 1
+    return count
+
+
+def test_foreground_never_sounds_more_than_its_slots(hooks):
+    """64 agents, 8 slots, salience churning, births and deaths: 8 at most, all alive,
+    each in one slot, and the kernel never holds more notes than that."""
+    rng = np.random.default_rng(5)
+    pop = agents.Population(64, rate=rng.uniform(0.2, 0.6, 64), pitch=220.0)
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3, rng=rng)
+    most = 0
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=8, margin=0.05)
+        voices.bind(amp=breath, pitch="pitch")
+        for frame in range(240):
+            at(frame)
+            if frame % 7 == 3:
+                pop.kill(rng.choice(len(pop), size=rng.integers(0, 4), replace=False))
+            if frame % 5 == 1:
+                pop.spawn(int(rng.integers(0, 4)), rate=rng.uniform(0.2, 0.6), pitch=220.0)
+            voices.update(rng.uniform(0.0, 1.0, len(pop)))
+            ids = voices.ids
+            sounding = ids[ids >= 0]
+            assert len(sounding) <= 8 and len(set(sounding)) == len(sounding)
+            assert np.isin(sounding, pop.id).all()
+            assert len(sounding) == min(8, len(pop))  # a free slot is always taken
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+            most = max(most, held_notes(voices))
+        assert most <= 8
+        for synth in voices.instruments:
+            synth.note_off()
+        offline.render(0.3)
+    del voices
+    gc.collect()
+
+
+def slots_over(steps, salience, *, margin, n=64, foreground=8, kill=None, spawn=None):
+    """The slots' ids after each of ``steps`` updates, salience from ``salience(step, pop)``."""
+    pop = agents.Population(n)
+    voices = agents.Voices(pop, voice=sine, foreground=foreground, margin=margin)
+    seen = []
+    for step in range(steps):
+        if kill is not None:
+            kill(step, pop)
+        if spawn is not None:
+            spawn(step, pop)
+        voices.update(salience(step, pop))
+        seen.append(voices.ids)
+        offline.render(1 / 60)  # the notes played, as a frame's worth of sound
+    offline.render(0.05)
+    del voices
+    gc.collect()
+    return np.array(seen)
+
+
+def test_foreground_never_flaps_at_equal_salience(hooks):
+    """600 steps, every agent equally salient: the first eight by id keep the slots."""
+    seen = slots_over(600, lambda step, pop: np.full(len(pop), 0.5), margin=0.0)
+    assert (seen == seen[0]).all()
+    assert sorted(seen[0].tolist()) == list(range(8))
+
+
+def test_foreground_never_flaps_at_noisy_near_equal_salience(hooks):
+    """600 steps of 64 agents within 1e-3 of each other, fresh noise each step: with a
+    margin above the noise, the slots never change hands (without it they would every
+    step)."""
+    rng = np.random.default_rng(600)
+
+    def noisy(step, pop):
+        return 1.0 + rng.uniform(-0.5e-3, 0.5e-3, len(pop))
+
+    seen = slots_over(600, noisy, margin=1e-3)
+    assert (seen == seen[0]).all()
+    flapping = slots_over(600, noisy, margin=0.0)
+    assert (np.diff(np.sort(flapping, axis=1), axis=0) != 0).any(axis=1).mean() > 0.9
+
+
+def test_foreground_ties_go_to_the_holder_then_to_the_lower_id(hooks):
+    pop = agents.Population(4)
+    voices = agents.Voices(pop, voice=sine, foreground=1)
+    pop.kill(np.array([0]))  # ids 1, 2, 3
+    voices.update(np.array([0.5, 0.5, 0.5]))
+    assert voices.ids.tolist() == [1]
+    voices.update(np.array([0.4, 0.5, 0.5]))  # 2 and 3 tie above it: the lower id
+    assert voices.ids.tolist() == [2]
+    voices.update(np.array([0.4, 0.5, 0.5]))  # and 2, holding it, keeps it on the tie
+    assert voices.ids.tolist() == [2]
+    with pytest.raises(ValueError, match="margin"):
+        agents.Voices(pop, voice=sine, foreground=1, margin=-1.0)
+    offline.render(0.05)
+    del voices
+    gc.collect()
+
+
+@pytest.mark.parametrize("margin", [0.0, 0.1, 25.0])
+def test_foreground_hysteresis_holds_below_the_margin_and_yields_above_it(hooks, margin):
+    """A challenger takes a slot only by beating its holder by more than the margin; the
+    old holder then needs as much again to take it back."""
+    pop = agents.Population(3)
+    voices = agents.Voices(pop, voice=sine, foreground=1, margin=margin)
+    voices.update(np.array([10.0, 0.0, 0.0]))
+    assert voices.ids.tolist() == [0]
+    for lead in (0.0, 0.5 * margin, margin):  # up to the margin: the holder keeps it
+        voices.update(np.array([10.0, 10.0 + lead, 0.0]))
+        assert voices.ids.tolist() == [0], lead
+    voices.update(np.array([10.0, 10.0 + margin + 1e-6, 0.0]))  # beyond it: it yields
+    assert voices.ids.tolist() == [1]
+    voices.update(np.array([10.0 + margin, 10.0, 0.0]))  # back up to the margin: no swap back
+    assert voices.ids.tolist() == [1]
+    voices.update(np.array([10.0 + margin + 1e-6, 10.0, 0.0]))
+    assert voices.ids.tolist() == [0]
+    voices.update(np.array([np.nan, 10.0, 0.0]))  # NaN is not salient at all
+    assert voices.ids.tolist() == [1]
+    offline.render(0.05)
+    del voices
+    gc.collect()
+
+
+def test_foreground_deaths_free_their_slots_and_births_take_them(hooks):
+    pop = agents.Population(4)
+    voices = agents.Voices(pop, voice=sine, foreground=3, margin=1.0)
+    voices.update(np.array([4.0, 3.0, 2.0, 1.0]))
+    assert voices.ids.tolist() == [0, 1, 2]
+    pop.kill(np.array([1]))  # a holder dies: its slot goes to the best without one
+    voices.update(np.array([4.0, 2.0, 1.0]))
+    assert voices.ids.tolist() == [0, 3, 2]
+    pop.kill(np.array([1, 2]))  # two die, none waits: a slot is left free
+    voices.update(np.array([4.0]))
+    assert voices.ids.tolist() == [0, -1, -1]
+    pop.spawn(2)  # newborns take the free slots, the more salient first
+    voices.update(np.array([4.0, 1.0, 2.0]))
+    assert voices.ids.tolist() == [0, 5, 4]
+    pop.spawn(1)  # a newborn takes a held slot only by beating its holder by the margin
+    voices.update(np.array([4.0, 1.0, 2.0, 1.9]))
+    assert voices.ids.tolist() == [0, 5, 4]
+    voices.update(np.array([4.0, 1.0, 2.0, 2.1]))
+    assert voices.ids.tolist() == [0, 5, 6]
+    offline.render(0.05)
+    del voices
+    gc.collect()
 
 
 def second_difference_excess(audio, swaps, sr):
@@ -796,3 +977,28 @@ def test_foreground_swaps_are_click_free(hooks):
     assert step < -60.0, (step, normal)
     del voices
     gc.collect()
+
+
+def test_foreground_drawing_and_audio_stay_in_phase_through_swaps(hooks):
+    """64 agents, 8 slots, the salience moving and agents dying and being born: every
+    slot's audio plays its agent's rule where it is drawn (the 2 ms gate), through every
+    swap."""
+    rng = np.random.default_rng(64)
+    rates = rng.uniform(0.3, 1.5, 64)
+
+    def churn(frame, pop, breath):
+        if frame % 9 == 4:
+            pop.kill(rng.choice(len(pop), size=2, replace=False))
+            pop.spawn(2, rate=rng.uniform(0.3, 1.5, 2), pitch=1000.0)
+        if frame % 30 == 15:
+            pop.rate[:] = pop.rate * rng.uniform(0.8, 1.25, len(pop))
+
+    def salience(frame, pop):  # a listener sweeping along the agents' ids
+        return -np.abs((pop.id % 64) - (frame * 0.4) % 64)
+
+    stats = {}
+    error_ms, jump = fine_run(
+        60, 240, rate=rates, before=churn, salience=salience, foreground=8, margin=0.5, stats=stats
+    )
+    assert stats["swaps"] >= 40, stats["swaps"]
+    assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
