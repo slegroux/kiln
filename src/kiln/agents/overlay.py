@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from kiln.graphics import Blend, blend, fill, lines, rect, stroke, style, text, transform, translate
 from kiln.gui import theme
+from kiln.gui.widgets import shadow
 
 # Sizes in points.
 PAD = 12  # panel edge to content
@@ -92,9 +93,7 @@ def draw(tree, x: float, y: float) -> None:
         blend(Blend.ALPHA)
 
         # Pass 1: every shape (one segment).
-        for grow, drop, alpha in theme.SHADOW:
-            fill(0, 0, 0, alpha)
-            rect(-grow, -grow + drop, width + 2 * grow, height + 2 * grow, radius=10 + grow)
+        shadow(0, 0, width, height, 10, theme.SHADOW)
         fill(theme.PANEL_FILL)
         rect(0, 0, width, height, radius=10)
         fill(None)

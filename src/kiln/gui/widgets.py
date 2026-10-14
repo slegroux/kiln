@@ -52,6 +52,30 @@ def rounded(x: float, y: float, w: float, h: float, r: float, rgba) -> None:
         rect(x, y, w, h, radius=r)
 
 
+def shadow(x: float, y: float, w: float, h: float, r: float, layers) -> None:
+    """A drop shadow under a rounded rectangle: one black layer per (grow, drop, alpha)."""
+    for grow, drop, alpha in layers:
+        rounded(x - grow, y - grow + drop, w + 2 * grow, h + 2 * grow, r + grow, (0, 0, 0, alpha))
+
+
+def _rounded_cells(cx, cy, half: float, radius: float, rgba) -> None:
+    """Filled rounded squares as one block of renderer records, colours ``rgba`` in 0..1.
+
+    One square per centre (``cx[i]``, ``cy[i]``), ``half`` its half side. The step grid
+    and the pads draw every cell this way rather than one ``rect`` each.
+    """
+    block = np.zeros((len(cx), FLOATS_PER_INSTANCE), dtype=np.float32)
+    block[:, 0:6] = _state.renderer.matrix
+    block[:, 6] = cx
+    block[:, 7] = cy
+    block[:, 8:10] = half
+    block[:, 10:14] = radius
+    block[:, 14:18] = rgba
+    block[:, 18] = KIND_RECT_ROUNDED
+    block[:, 19] = STROKE_FILL
+    _state.renderer.append_records(block)
+
+
 def outline(x: float, y: float, w: float, h: float, r: float, rgba, width: float) -> None:
     """A rounded rectangle's outline in ``rgba``, ``width`` points wide; the style is kept."""
     with style(fill=None, stroke=rgba, stroke_width=width):
@@ -1681,15 +1705,7 @@ class OptionList(Popup):
         widget = self.widget
         lx, ly, lw, lh = self.rect()
         r = theme.LIST_RADIUS
-        for grow, drop, alpha in theme.LIST_SHADOW:
-            rounded(
-                lx - grow,
-                ly - grow + drop,
-                lw + 2 * grow,
-                lh + 2 * grow,
-                r + grow,
-                (0, 0, 0, alpha),
-            )
+        shadow(lx, ly, lw, lh, r, theme.LIST_SHADOW)
         rounded(lx, ly, lw, lh, r, theme.LIST_FILL)
         hovered, chosen = self._hovered(), widget.options.index(widget.param.value)
         pad, item = theme.LIST_PAD, theme.LIST_ITEM
@@ -1937,18 +1953,14 @@ class StepGrid(Widget):
             ],
             dtype=np.float32,
         )
-        n = rows * steps
-        block = np.zeros((n, FLOATS_PER_INSTANCE), dtype=np.float32)
-        block[:, 0:6] = _state.renderer.matrix
-        r, c = np.divmod(np.arange(n), steps)
-        block[:, 6] = left + (c + 0.5) * pitch
-        block[:, 7] = top + (r + 0.5) * theme.STEPS_PITCH
-        block[:, 8:10] = side / 2
-        block[:, 10:14] = theme.STEPS_CELL_RADIUS
-        block[:, 14:18] = palette[grid] / 255
-        block[:, 18] = KIND_RECT_ROUNDED
-        block[:, 19] = STROKE_FILL
-        _state.renderer.append_records(block)
+        r, c = np.divmod(np.arange(rows * steps), steps)
+        _rounded_cells(
+            left + (c + 0.5) * pitch,
+            top + (r + 0.5) * theme.STEPS_PITCH,
+            side / 2,
+            theme.STEPS_CELL_RADIUS,
+            palette[grid] / 255,
+        )
         if p.playhead is not None and 0 <= p.playhead < steps:
             fill(255, 255, 255, theme.STEPS_PLAYHEAD)
             rect(
@@ -2232,13 +2244,10 @@ class Pads(_Notes):
             [(255, 255, 255, theme.PAD_FILL), (*accent, theme.PAD_LIT)], dtype=np.float32
         )
         lit = (np.arange(n) == self.held).astype(np.intp)
-        block = np.zeros((n, FLOATS_PER_INSTANCE), dtype=np.float32)
-        block[:, 0:6] = _state.renderer.matrix
-        block[:, 6] = x + c * (cell + gap) + cell / 2
-        block[:, 7] = y + r * (cell + gap) + cell / 2
-        block[:, 8:10] = cell / 2
-        block[:, 10:14] = theme.PAD_RADIUS
-        block[:, 14:18] = palette[lit] / 255
-        block[:, 18] = KIND_RECT_ROUNDED
-        block[:, 19] = STROKE_FILL
-        _state.renderer.append_records(block)
+        _rounded_cells(
+            x + c * (cell + gap) + cell / 2,
+            y + r * (cell + gap) + cell / 2,
+            cell / 2,
+            theme.PAD_RADIUS,
+            palette[lit] / 255,
+        )

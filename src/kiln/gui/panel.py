@@ -43,6 +43,7 @@ from kiln.gui.widgets import (
     note_number,
     outline,
     rounded,
+    shadow,
 )
 
 
@@ -1076,15 +1077,7 @@ class Gui:
         # Pass 1: every shape (one SDF segment).
         x, y, w, h = self.x, self.y, self.width, self.height
         radius = theme.PANEL_RADIUS
-        for grow, drop, alpha in theme.SHADOW:
-            rounded(
-                x - grow,
-                y - grow + drop,
-                w + 2 * grow,
-                h + 2 * grow,
-                radius + grow,
-                (0, 0, 0, alpha),
-            )
+        shadow(x, y, w, h, radius, theme.SHADOW)
         rounded(x, y, w, h, radius, theme.PANEL_FILL)
         outline(x + 0.5, y + 0.5, w - 1, h - 1, radius - 0.5, theme.HAIRLINE, 1)
         fill(theme.GRIP)
