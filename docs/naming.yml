@@ -758,4 +758,4 @@
 "Drop.files": "Drop.files"
 
 # --- names that are new in 0.2.0 (no old name)
-_new: ["window", "mouse", "keys", "clock", "tint", "style", "Style.tint", "mic", "master.time", "master.display_latency", "Rhythm", "Rhythm.value", "Rhythm.phase", "Wave", "Messages", "Messages.send", "Messages.deliver", "Messages.count", "Messages.inbox", "Inbox"]
+_new: ["window", "mouse", "keys", "clock", "tint", "style", "Style.tint", "mic", "master.time", "master.display_latency", "Rhythm", "Rhythm.pop", "Rhythm.rate", "Rhythm.depth", "Rhythm.wave", "Rhythm.name", "Rhythm.update", "Rhythm.phase", "Rhythm.value", "Wave", "Wave.SINE", "Wave.TRIANGLE", "Wave.SAW", "Wave.SQUARE", "Messages", "Messages.pop", "Messages.topics", "Messages.payload", "Messages.send", "Messages.deliver", "Messages.count", "Messages.inbox", "Inbox", "Inbox.recipient", "Inbox.sender_id", "Inbox.distance", "Inbox.columns"]
