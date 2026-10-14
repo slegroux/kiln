@@ -26,6 +26,7 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import ArrayLike
 
+from kiln.agents._vec import _per_agent
 from kiln.agents.fields import Field
 from kiln.agents.genome import Crossover, check_mutation, cross, mutate
 from kiln.agents.population import Population
@@ -57,16 +58,6 @@ def _indices(pop: Population, mask: ArrayLike) -> np.ndarray:
     if mask.min() < 0 or mask.max() >= len(pop):
         raise IndexError(f"agent indices must be 0 to {len(pop) - 1}")
     return np.unique(mask)
-
-
-def _per_agent(name: str, value: ArrayLike, n: int) -> np.ndarray:
-    """``value`` as floats, one number or one per agent, each finite and 0 or more."""
-    value = np.asarray(value, np.float64)
-    if value.ndim and value.shape != (n,):
-        raise ValueError(f"{name} must be one number or one per agent ({n},), got {value.shape}")
-    if not (np.isfinite(value).all() and (value >= 0).all()):  # NaN fails both
-        raise ValueError(f"{name} must be finite and 0 or more, got {value!r}")
-    return value
 
 
 def metabolize(pop: Population, dt: float, cost: ArrayLike) -> None:

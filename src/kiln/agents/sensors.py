@@ -24,8 +24,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln.agents import grid
+from kiln.agents._vec import _per_agent
 from kiln.agents.fields import Field, FlowField
-from kiln.agents.life import _per_agent
 from kiln.agents.population import Population
 
 

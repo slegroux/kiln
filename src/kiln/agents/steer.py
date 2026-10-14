@@ -37,7 +37,7 @@ from kiln.agents.population import Population
 from kiln.agents.senses import current, neighbour_pairs, neighbours
 
 
-def _per_agent(value: ArrayLike) -> np.ndarray:
+def _column(value: ArrayLike) -> np.ndarray:
     """A scalar, or an (n,) array as an (n, 1) column, ready to scale (n, dim) rows."""
     value = np.asarray(value, np.float64)
     return value[:, None] if value.ndim == 1 else value
@@ -61,7 +61,7 @@ def _positive(value: ArrayLike, what: str) -> np.ndarray:
 def _towards(offset: np.ndarray, speed: ArrayLike) -> np.ndarray:
     """Velocities of length ``speed`` along each row of ``offset``; zero where it is."""
     length = _norms(offset)[:, None]
-    return offset * (_per_agent(speed) / np.where(length > 0, length, np.inf))
+    return offset * (_column(speed) / np.where(length > 0, length, np.inf))
 
 
 def seek(pop: Population, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray:
@@ -290,7 +290,7 @@ def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray
     Raises:
         ValueError: If a ``max_speed`` is negative or the population is not 2D.
     """
-    speed = _per_agent(_speed(max_speed))
+    speed = _column(_speed(max_speed))
     along = flow.sample(pop.pos)
     length = _norms(along)[:, None]
     return along * (speed / np.maximum(length, 1.0)) - pop.vel
@@ -450,7 +450,7 @@ def follow_path(
     tangent = _towards(seg[best], 1.0)
     straying = d2[rows, best] >= radius**2
 
-    desired = tangent * _per_agent(speed)
+    desired = tangent * _column(speed)
     if straying.any():
         aim = nearest + tangent * radius - pop.pos
         desired[straying] = _towards(aim, speed)[straying]
@@ -500,7 +500,7 @@ def contain(pop: Population, bounds: ArrayLike, margin: float, max_speed: ArrayL
             f"margin must be 0 or more and at most half the box, {(hi - lo).min() / 2:g}, "
             f"got {margin!r}"
         )
-    speed = _per_agent(_speed(max_speed))
+    speed = _column(_speed(max_speed))
     vel = pop.vel
     if margin > 0:
         push_lo = np.clip(1 - (pop.pos - lo) / margin, 0.0, 1.0)

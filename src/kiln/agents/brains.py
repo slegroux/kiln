@@ -26,7 +26,7 @@ import numpy as np
 from numpy.typing import ArrayLike, DTypeLike
 
 from kiln._modes import Mode
-from kiln.agents.life import _per_agent
+from kiln.agents._vec import _per_agent
 from kiln.agents.population import Population
 
 

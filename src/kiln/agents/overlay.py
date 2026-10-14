@@ -32,18 +32,19 @@ COLUMNS = (1, 2, 0)  # the Status each column counts
 
 
 class _Type(Fonts):
-    """The panel's fonts plus the column heads' smaller one, made once for every tree.
+    """The panel's fonts but its title one, plus the column heads' smaller one, made once.
 
     The title is in the caption font, a composite's name in the label font, and a
-    leaf's name and the counts in the value font.
+    leaf's name and the counts in the value font. Nothing is in the panel's title font,
+    so it is not made: ``Fonts.__init__`` is not called.
     """
 
     def __init__(self) -> None:
-        from kiln.graphics.truetype import Font
-
-        super().__init__()
-        self.head = Font("Inter SemiBold", 9)
-        self.half_cap[self.head] = -self.head.text_bounds("H", 0, 0).y / 2
+        self.half_cap = {}
+        self.label = self._add(*theme.LABEL_FONT)
+        self.value = self._add(*theme.VALUE_FONT)
+        self.caption = self._add(*theme.CAPTION_FONT)
+        self.head = self._add("Inter SemiBold", 9)
 
 
 _type: _Type | None = None
@@ -78,7 +79,7 @@ def draw(tree, x: float, y: float) -> None:
     cx = [PAD + INDENT * depth + (1 if depth else 0) for depth, _ in nodes]
     names = [type_.value if leaf[i] else type_.label for i in range(len(nodes))]
     shown = [_fit(names[i], name, NAME_MAX - cx[i]) for i, (_, name) in enumerate(nodes)]
-    longest = max(cx[i] + names[i].text_width(text) for i, text in enumerate(shown))
+    longest = max(cx[i] + names[i].text_width(label) for i, label in enumerate(shown))
     bar_x = longest + GAP
     first = bar_x + BAR[0] + BAR_GAP  # left edge of the first count column
     width = first + COLUMN * 3 + PAD - 8

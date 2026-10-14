@@ -835,14 +835,14 @@ class Gui:
         self._add(Pads(name, rows, cols, first, on_note, on_release, width, tip))
 
     @staticmethod
-    def _check_span(kind: str, name: str, param: Parameter, low, high) -> None:
+    def _check_span(kind: str, name: str, param: Parameter, low: float, high: float) -> None:
         """Raises unless the Parameter's min is less than its max (``Parameter`` allows equal)."""
         lo, hi = _bounds(param)
         if not lo < hi:
             raise ValueError(f"{kind} {name!r}: min {low} must be less than max {high}")
 
     @staticmethod
-    def _check_format(kind: str, name: str, format, samples: tuple) -> None:
+    def _check_format(kind: str, name: str, format: object, samples: tuple) -> None:
         """Raises unless ``format`` is None or a ``str.format`` pattern for each sample."""
         if format is None:
             return

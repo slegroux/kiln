@@ -13,6 +13,7 @@ import colorsys
 import math
 import numbers
 from collections import deque
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, cast
 
 import numpy as np
@@ -52,13 +53,17 @@ def rounded(x: float, y: float, w: float, h: float, r: float, rgba) -> None:
         rect(x, y, w, h, radius=r)
 
 
-def shadow(x: float, y: float, w: float, h: float, r: float, layers) -> None:
+def shadow(
+    x: float, y: float, w: float, h: float, r: float, layers: Iterable[tuple[float, float, float]]
+) -> None:
     """A drop shadow under a rounded rectangle: one black layer per (grow, drop, alpha)."""
     for grow, drop, alpha in layers:
         rounded(x - grow, y - grow + drop, w + 2 * grow, h + 2 * grow, r + grow, (0, 0, 0, alpha))
 
 
-def _rounded_cells(cx, cy, half: float, radius: float, rgba) -> None:
+def _rounded_cells(
+    cx: np.ndarray, cy: np.ndarray, half: float, radius: float, rgba: np.ndarray
+) -> None:
     """Filled rounded squares as one block of renderer records, colours ``rgba`` in 0..1.
 
     One square per centre (``cx[i]``, ``cy[i]``), ``half`` its half side. The step grid
@@ -102,17 +107,20 @@ class Fonts:
     """The panel's four fonts, made once and shared by every panel, with their cap heights."""
 
     def __init__(self) -> None:
+        self.half_cap = {}
+        self.title = self._add(*theme.TITLE_FONT)
+        self.label = self._add(*theme.LABEL_FONT)
+        self.value = self._add(*theme.VALUE_FONT)
+        self.caption = self._add(*theme.CAPTION_FONT)
+
+    def _add(self, face: str, size: float):
+        """A new font, with its half cap height kept for ``draw``."""
         from kiln.graphics.truetype import Font
 
-        self.title = Font(*theme.TITLE_FONT)
-        self.label = Font(*theme.LABEL_FONT)
-        self.value = Font(*theme.VALUE_FONT)
-        self.caption = Font(*theme.CAPTION_FONT)
+        font = Font(face, size)
         # Half the cap height: a baseline at row centre + this centres capitals in the row.
-        self.half_cap = {
-            font: -font.text_bounds("H", 0, 0).y / 2
-            for font in (self.title, self.label, self.value, self.caption)
-        }
+        self.half_cap[font] = -font.text_bounds("H", 0, 0).y / 2
+        return font
 
     def draw(self, font, s: str, x: float, cy: float, rgba) -> None:
         """Draws ``s`` from ``x``, centred on ``cy``, snapped to whole points."""
