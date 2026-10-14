@@ -732,9 +732,13 @@ def _frame_clock() -> None:
 
 
 def _hook_clock() -> None:
-    """Has the frame loop read the heard clock once per frame (``master.time``)."""
+    """Has the frame loop read the heard clock once per frame (``master.time``).
+
+    The end of the run takes the hook out again (``_clear_master``).
+    """
     if _frame_clock not in _state.frame_hooks:
         _state.frame_hooks.append(_frame_clock)
+    _register_clear_master()
 
 
 class Mic(_Listened):
@@ -831,8 +835,10 @@ class Master(_Listened):
         rendered, less the device's output latency (when the device reports it) and the
         master limiter's lookahead. Offline, it is the sample clock less the limiter's
         lookahead, over the sample rate. The frame loop reads it once per frame, so every
-        read in a frame agrees. Draw by it what must line up with a sound
-        (``Sequencer.beat`` counts on it); it runs on the audio clock, not
+        read in a frame agrees. Offline it is monotonic; live it may step back by
+        sub-millisecond jitter (the device's clock against the samples rendered), so
+        take a difference of two readings as approximate. Draw by it what must line up
+        with a sound (``Sequencer.beat`` counts on it); it runs on the audio clock, not
         ``kiln.clock.time``, and starts at 0 with the first buffer, not with the sketch.
         """
         from kiln.sound._events import sample_time
@@ -908,6 +914,9 @@ def _clear_master() -> None:
     import sys
     import time
 
+    if _frame_clock in _state.frame_hooks:  # a run that read master.time hooked the frame loop
+        _state.frame_hooks.remove(_frame_clock)
+    _clock["heard"] = None
     block = _shared.block
     changed = False
     for index, default in _MASTER_DEFAULTS:

@@ -86,3 +86,19 @@ def test_reading_it_has_the_frame_loop_read_the_heard_clock_once_a_frame(monkeyp
     assert effects._frame_clock in _state.frame_hooks
     _ = kiln.master.time
     assert _state.frame_hooks.count(effects._frame_clock) == 1
+
+
+def test_a_run_that_never_reads_the_time_hooks_nothing_and_the_next_run_starts_fresh(monkeypatch):
+    monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(effects, "_live", lambda: True)
+    monkeypatch.setitem(effects._clock, "heard", None)
+    _state.reset()  # a run that never reads master.time
+    assert effects._frame_clock not in _state.frame_hooks
+    _ = kiln.master.time  # the next run reads it
+    effects._clock["heard"] = 12345.0  # and the frame hook has read the heard clock
+    assert effects._frame_clock in _state.frame_hooks
+    _state.reset()
+    assert effects._frame_clock not in _state.frame_hooks
+    assert effects._clock["heard"] is None
+    _state.reset()  # and a reset with nothing hooked is fine
+    assert _state.frame_hooks == []
