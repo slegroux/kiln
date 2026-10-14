@@ -488,9 +488,13 @@ A_PLUCK_BRIGHTNESS = 32
 # (cycles), through the wave A_RHYTHM_WAVE (agents.Wave's order: sine, triangle, saw,
 # square) as w in [-1, 1]; the voice's gain is max(1 + depth_amp * w, 0) and its cutoff
 # moves by depth_cutoff * w octaves. A re-anchor is three events on one sample (rate,
-# phase, anchor sample): the kernel applies every event due on a sample before it renders
-# that sample, so the three never tear (no seqlock is needed: each event is published
-# whole, after a fence).
+# phase, anchor sample): the kernel applies the events due on a sample before it renders
+# that sample, and each event is published whole, after a fence. They can still tear in
+# one case: the schedule applies at most SCHED_BUDGET (_kernel) events per buffer, so a
+# trio that straddles the budget's end applies in part, and for one buffer the rule pairs
+# a new rate with an old anchor sample. The foreground sends far fewer events than that;
+# a single-event anchor (rate and the phase at sample 0) is planned with the bank (plan
+# kiln-multimodal-agents, item 6), which adds event traffic.
 A_RHYTHM_RATE = 33  # cycles per second, 0 or more
 A_RHYTHM_DEPTH_AMP = 34  # how far the wave moves the gain (gliding over GLIDE_S); 0: none
 A_RHYTHM_DEPTH_CUTOFF = 35  # how far it moves the cutoff, octaves (gliding); 0: none

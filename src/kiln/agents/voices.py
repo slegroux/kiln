@@ -215,7 +215,10 @@ class Voices:
         changes of this frame take effect where the audio can play them exactly, and
         sends each sounding agent's anchors that the audio has not had yet as timed
         controls on their samples. A slot that changes hands gets its note, pitch, pan and
-        rhythm on the same sample.
+        rhythm on the same sample. With a Voices playing a rhythm, a rate written in a
+        fixed step (or anywhere in a frame) takes effect at the next update's horizon,
+        within a frame of when it was written, the earliest the audio can play it
+        exactly.
 
         Args:
             salience: One number per agent: the agents of highest salience sound (ties
