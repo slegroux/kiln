@@ -186,8 +186,12 @@ def test_waveform_starts_at_a_rising_zero_crossing():
     wave = kiln.master.waveform(256)
     assert wave.shape == (256,)
     # The trigger is the rising crossing of the window's own mean (a partial cycle leaves
-    # a small offset), so the line starts near zero and on the way up.
-    assert abs(wave[0]) < 0.05 and wave[1] > wave[0]
+    # an offset of up to ~0.03 here, set by the start phase), so the line starts at the
+    # first sample at or above that mean, less than one sample step (2 pi f A / sr) above
+    # it, and on the way up.
+    mean = x[-512:].mean()
+    step = 2 * math.pi * 440.0 * 0.5 / SR
+    assert 0.0 <= wave[0] - mean < step and wave[1] > wave[0]
     # It is the ring's own samples, in order: a stretch of the sine just played.
     assert np.isin(np.round(wave, 9), np.round(x[-512:], 9)).all()
 
