@@ -2,11 +2,11 @@
 
 import numpy as np
 import pytest
+from _sketch import render_app as render
 from PIL import Image as PILImage
 
 import kiln
 from kiln import _state
-from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu
 
@@ -21,25 +21,6 @@ QUADRANTS[:2, :2], QUADRANTS[:2, 2:] = RED, GREEN
 QUADRANTS[2:, :2], QUADRANTS[2:, 2:] = BLUE, WHITE
 
 UNIT_QUAD = [(0, 0), (1, 0), (1, 1), (0, 1)]
-
-
-class Sketch(kiln.App):
-    def __init__(self, fn, setup=None):
-        self.fn = fn
-        self._setup = setup
-
-    def setup(self):
-        if self._setup:
-            self._setup(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), frames=1, **kwargs):
-    app = Sketch(fn, setup)
-    return render_frames(app, frames=frames, size=size, **kwargs), app
 
 
 def quad_mesh(x0, y0, x1, y1, uv=UNIT_QUAD):

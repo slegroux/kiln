@@ -7,6 +7,7 @@ import warnings
 
 import numpy as np
 import pytest
+from _sketch import render_app as render
 from conftest import TYPECHECKED, raises_bad_type
 from PIL import Image as PILImage
 
@@ -23,30 +24,6 @@ vec4 shade(Material m) {
     return vec4(1.0 - m.uv.x, 1.0, m.uv.x, m.color.a);
 }
 """
-
-
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw on a black background and keeps the renderer."""
-
-    def __init__(self, fn, setup=None):
-        self.fn = fn
-        self._setup = setup
-        self.renderer = None
-
-    def setup(self):
-        if self._setup:
-            self._setup(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.renderer = _state.renderer
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), frames=1, **kwargs):
-    app = Sketch(fn, setup)
-    pixels = render_frames(app, frames=frames, size=size, **kwargs)
-    return pixels, app
 
 
 # A material compiles into these at load; the Vbo variant waits for its first Vbo draw.

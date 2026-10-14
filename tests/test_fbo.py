@@ -6,6 +6,7 @@ import warnings
 
 import numpy as np
 import pytest
+from _sketch import render_app as render
 
 import kiln
 from kiln import _state
@@ -16,33 +17,6 @@ pytestmark = pytest.mark.gpu
 RED = (255, 0, 0, 255)
 GREEN = (0, 255, 0, 255)
 BLUE = (0, 0, 255, 255)
-
-
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw on a black background; ``setup_fn`` in setup."""
-
-    def __init__(self, fn, setup_fn=None, update_fn=None):
-        self.fn = fn
-        self.setup_fn = setup_fn
-        self.update_fn = update_fn
-
-    def setup(self):
-        if self.setup_fn:
-            self.setup_fn(self)
-
-    def update(self):
-        if self.update_fn:
-            self.update_fn(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), frames=1, update=None, **kwargs):
-    app = Sketch(fn, setup, update)
-    pixels = render_frames(app, frames=frames, size=size, **kwargs)
-    return pixels, app
 
 
 def quadrants(app):

@@ -5,10 +5,9 @@ import warnings
 
 import numpy as np
 import pytest
+from _sketch import render_app as render
 
 import kiln
-from kiln import _state
-from kiln.testing import render_frames
 
 gpu = pytest.mark.gpu
 
@@ -33,26 +32,6 @@ void main() {
     c = vec4(vec3(d), 1.0);
 }
 """
-
-
-class Sketch(kiln.App):
-    def __init__(self, fn, setup=None):
-        self.fn = fn
-        self._setup = setup
-
-    def setup(self):
-        if self._setup:
-            self._setup(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.renderer = _state.renderer
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), frames=1):
-    app = Sketch(fn, setup)
-    return render_frames(app, frames=frames, size=size), app
 
 
 def heightfield(cells=8, size=64):

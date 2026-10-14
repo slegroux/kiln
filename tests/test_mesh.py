@@ -5,34 +5,16 @@ import time
 
 import numpy as np
 import pytest
+from _sketch import render
 from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
 from kiln.graphics.renderer import SDF, TMESH
-from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu
 
 QUAD = [(10, 10), (50, 10), (50, 40), (10, 40)]
-
-
-class Sketch(kiln.App):
-    def __init__(self, fn, setup=None):
-        self.fn = fn
-        self._setup = setup
-
-    def setup(self):
-        if self._setup:
-            self._setup(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), frames=1, **kwargs):
-    return render_frames(Sketch(fn, setup), frames=frames, size=size, **kwargs)
 
 
 # --- Builders (no GL) ----------------------------------------------------------------
