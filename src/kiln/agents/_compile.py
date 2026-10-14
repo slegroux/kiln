@@ -215,6 +215,37 @@ def build(step: Step, cores: bool = False) -> Callable:
     return numba.njit(cache=step.cached, parallel=cores)(loop)
 
 
+def _writes_flag(step: Step) -> str | None:
+    """The file that says the one-core kernel was compiled for writable arguments, if any.
+
+    It sits next to numba's index for the kernel, so a warm start loads the right kernel
+    at once, rather than first compiling one that would be refused. The kernel's name
+    holds everything it depends on, so the file can't outlive the step it was made for.
+    """
+    index = getattr(getattr(getattr(step.kernel, "_cache", None), "_cache_file", None),
+                    "_index_path", None)  # fmt: skip
+    if not step.cached or not isinstance(index, str):
+        return None
+    return index.removesuffix(".nbi") + ".kiln-writes"
+
+
+def recorded_writes(step: Step) -> bool:
+    """Whether an earlier process found that the step writes into an array passed to run()."""
+    path = _writes_flag(step)
+    return path is not None and os.path.exists(path)
+
+
+def record_writes(step: Step) -> None:
+    """Keeps, next to the cached kernel, that the step writes into an array passed to run()."""
+    path = _writes_flag(step)
+    if path is not None:
+        try:
+            with open(path, "w"):
+                pass
+        except OSError:  # a cache directory that can't be written: found again next time
+            pass
+
+
 def neighbour_lists(pop) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Every agent's sensed neighbours, as ``(start, neighbour, distance)``.
 

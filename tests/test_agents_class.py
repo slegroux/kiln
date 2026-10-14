@@ -430,12 +430,12 @@ def pos_vel_difference(a, b):
 
 @pytest.fixture
 def one_core(monkeypatch):
-    monkeypatch.setattr(agent_module, "CORES_FROM", 10**12)
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 10**12)
 
 
 @pytest.fixture
 def all_cores(monkeypatch):
-    monkeypatch.setattr(agent_module, "CORES_FROM", 1)
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
 
 
 def test_flock_one_step_matches_separate_align_cohere(one_core):
@@ -456,9 +456,9 @@ def test_flock_on_all_cores_is_the_flock_on_one(monkeypatch):
     one = Boid.population(len(pos), pos=pos, vel=vel)
     every = Boid.population(len(pos), pos=pos, vel=vel)
     for _ in range(3):
-        monkeypatch.setattr(agent_module, "CORES_FROM", 10**12)
+        monkeypatch.setattr(agent_module, "_CORES_FROM", 10**12)
         class_flock(Boid, one, w, h)
-        monkeypatch.setattr(agent_module, "CORES_FROM", 1)
+        monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
         class_flock(Boid, every, w, h)
     step = Boid._step
     assert step.kernel is not step.kernel_cores
@@ -517,21 +517,115 @@ class WritesInATuple(agents.Agent):
 
 
 @pytest.mark.parametrize(
-    "kind",
+    "kind, want",
     [
-        WritesDirectly,
-        WritesThroughAHelper,
-        WritesInANestedDef,
-        WritesWithOut,
-        WritesASlice,
-        WritesInATuple,
+        (WritesDirectly, [8.0, 0.0, 0.0, 0.0]),
+        (WritesThroughAHelper, [8.0, 0.0, 0.0, 0.0]),
+        (WritesInANestedDef, [8.0, 0.0, 0.0, 0.0]),
+        (WritesWithOut, [8.0, 8.0, 8.0, 8.0]),
+        (WritesASlice, [1.0, 1.0, 1.0, 1.0]),
+        (WritesInATuple, [1.0, 0.0, 0.0, 0.0]),
     ],
 )
-def test_a_shared_write_on_all_cores_is_refused(all_cores, kind):
+def test_a_step_writing_into_an_array_passed_to_run_runs_on_one_core(all_cores, kind, want):
     grid = np.zeros(4)
-    with pytest.raises(TypeError, match=r"line \d+: on all cores an agent writes only its own"):
-        kind.run(kind.population(8), grid)
-    assert grid.tolist() == [0.0] * 4
+    kind.run(kind.population(8), grid)
+    assert grid.tolist() == want
+    kind.run(kind.population(8), np.zeros(4))  # and stays there, with no second compile
+    step = kind._step
+    assert step.writes and step.kernel_cores is None and len(step.kernel.signatures) == 1
+
+
+class Ant(agents.Agent):
+    """Lays scent where it stands; what it lays depends on what the ants before it left."""
+
+    def step(self, grid):
+        c = int(self.pos[0]) % len(grid)
+        grid[c] = grid[c] * 0.5 + self.id
+        self.vel[0] = grid[c]
+
+
+def plain_ants(pos, ids, cells):
+    """The ants one after another, in plain Python: the order a deposit must follow."""
+    grid, vel = np.zeros(cells), np.zeros(len(pos))
+    for k in range(len(pos)):
+        c = int(pos[k, 0]) % cells
+        grid[c] = grid[c] * 0.5 + ids[k]
+        vel[k] = grid[c]
+    return grid, vel
+
+
+@pytest.mark.parametrize("n", [agent_module._CORES_FROM - 1, agent_module._CORES_FROM + 1])
+def test_a_deposit_goes_in_agent_order_on_either_side_of_all_cores(n):
+    rng = np.random.default_rng(5)
+    pos = rng.uniform(0, 40, (n, 2))
+    pop = Ant.population(n, pos=pos)
+    grid = np.zeros(37)
+    Ant.run(pop, grid)
+    want_grid, want_vel = plain_ants(pos, pop.id, 37)
+    assert np.array_equal(grid, want_grid) and np.array_equal(pop.vel[:, 0], want_vel)
+    assert Ant._step.kernel_cores is None
+
+
+class ReadsAGrid(agents.Agent):
+    x: float = 0.0
+
+    def step(self, grid):
+        self.x = grid[1]
+
+
+def test_a_step_that_writes_no_shared_array_still_uses_all_cores():
+    grid = np.arange(4.0)
+    pop = ReadsAGrid.population(agent_module._CORES_FROM)
+    ReadsAGrid.run(pop, grid)
+    step = ReadsAGrid._step
+    assert step.kernel_cores is not None and not step.writes
+    assert pop.x.tolist() == [1.0] * len(pop) and grid.flags.writeable
+
+
+GRID = np.zeros(4)
+
+
+class WritesTheModule(agents.Agent):
+    def step(self):
+        for other in self.neighbours:
+            GRID[0] += other.pos[0]
+
+
+class PutsAnArrayInAField(agents.Agent):
+    x: float = 0.0
+
+    def step(self):
+        for other in self.neighbours:
+            self.x = other.vel
+
+
+class TextInAField(agents.Agent):
+    x: float = 0.0
+
+    def step(self, readonly):
+        self.x = readonly
+
+
+@pytest.mark.parametrize(
+    "kind, args, match",
+    [
+        (WritesTheModule, (), r"line \d+: a compiled step can't change GRID, a module array"),
+        (PutsAnArrayInAField, (), r"line \d+: .*a field holds one number per agent, and this "
+         r"puts an array in one"),
+        (TextInAField, ("a",), r"line \d+: .*a field holds numbers, and this puts text in one"),
+    ],
+)  # fmt: skip
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_read_only_array_is_named_only_for_a_write_into_it(monkeypatch, kind, args, match,
+                                                              cores):  # fmt: skip
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pos, radius = line()
+    pop = kind.population(len(pos), pos=pos)
+    pop.sense(radius)
+    with pytest.raises(TypeError, match=match):
+        kind.run(pop, *args)
+    assert not GRID.any()
 
 
 class Scratch(agents.Agent):
@@ -1009,7 +1103,7 @@ CORES = """
 from kiln import agents
 from kiln.agents import agent
 
-agent.CORES_FROM = 4
+agent._CORES_FROM = 4
 
 
 class Grower(agents.Agent):
@@ -1036,3 +1130,34 @@ def test_cache_keeps_one_core_and_all_cores_apart(tmp_path):
     write(tmp_path / "cores.py", CORES)
     runs = [child(tmp_path / "cores.py", tmp_path / "cache", tmp_path) for _ in range(2)]
     assert runs == [["0", "0", "True", "6.0"], ["1", "1", "True", "6.0"]]
+
+
+WRITER = """
+import time
+
+import numpy as np
+
+from kiln import agents
+
+
+class Ant(agents.Agent):
+    def step(self, grid):
+        grid[0] += 1.0
+
+
+pop, grid = Ant.population(10), np.zeros(2)
+t = time.perf_counter()
+Ant.run(pop, grid)
+seconds = time.perf_counter() - t
+kernel = Ant._step.kernel
+hits, misses = kernel.stats.cache_hits.values(), kernel.stats.cache_misses.values()
+print(sum(hits), sum(misses), float(grid[0]), seconds)
+"""
+
+
+def test_a_step_writing_into_an_array_starts_warm_from_the_cache(tmp_path):
+    write(tmp_path / "ants.py", WRITER)
+    cold, warm = (child(tmp_path / "ants.py", tmp_path / "cache", tmp_path) for _ in range(2))
+    assert cold[:3] == ["0", "2", "10.0"]  # read-only arguments refused, then writable
+    assert warm[:3] == ["1", "0", "10.0"]  # straight to the writable kernel on disk
+    assert float(warm[3]) < GATE_S

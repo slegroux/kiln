@@ -37,7 +37,7 @@ FORWARD32_GATE_MS.
 coheres, in a world that grows with the agents so each has about 10 neighbours; its rows
 time the whole step, sensing included. The forager seeks the food when hungry and wanders
 when fed (``seek``, ``wander`` and ``np.where`` as arrays). The class runs where ``run``
-puts it (all cores from ``CORES_FROM`` agents); at 10,000 the flock is also timed forced
+puts it (all cores from about 5,000 agents); at 10,000 the flock is also timed forced
 onto one core and onto all of them. --check exits 1 if the class's median is above the
 arrays' at any size.
 """
@@ -322,12 +322,12 @@ class Forager(agents.Agent):
 
 @contextlib.contextmanager
 def cores_from(n):
-    """Runs the class on all cores from ``n`` agents, instead of from CORES_FROM."""
-    was, agent_module.CORES_FROM = agent_module.CORES_FROM, n
+    """Runs the class on all cores from ``n`` agents, instead of from about 5,000."""
+    was, agent_module._CORES_FROM = agent_module._CORES_FROM, n
     try:
         yield
     finally:
-        agent_module.CORES_FROM = was
+        agent_module._CORES_FROM = was
 
 
 def median_ms(step, steps):
@@ -459,7 +459,7 @@ def main():
     )
     timings = bench_class(args.ticks)
     class_ok = True
-    print(f"class against arrays (all cores from {agent_module.CORES_FROM} agents):")
+    print(f"class against arrays (all cores from {agent_module._CORES_FROM} agents):")
     for model, n, version in timings:
         median, fastest = timings[model, n, version]
         line = f"  {model}, {n} agents, {version}: median {median:.3f} ms, fastest {fastest:.3f} ms"

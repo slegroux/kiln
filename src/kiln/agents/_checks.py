@@ -478,45 +478,74 @@ def _reason(text: str, step: kiln.agents._rewrite.Step) -> str:
 _LONGEST = 200  # characters of numba's reason a message keeps
 
 
-def _shared_write(step: kiln.agents._rewrite.Step, text: str, cores: bool) -> str | None:
+# numba's refusal of a write into a read-only array, from its signature line: the array
+# written is read-only (a[i] = v, a[:] = v, a.fill(v)), or is a ufunc's out argument. A
+# read-only array elsewhere in a signature (self.x = other.vel) is some other mistake.
+_WRITE = re.compile(
+    r">>> (?:setitem|arr_fill)\(readonly array"
+    r"|>>> (?!setitem|getitem)\w+\(.*, readonly array\([^()]*\)\)\s*$",
+    re.M,
+)
+
+
+def writes_shared(error: Exception) -> bool:
+    """Whether numba refused the step for writing into a read-only array."""
+    from numba.core.errors import NumbaError  # loaded already
+
+    return isinstance(error, NumbaError) and _WRITE.search(str(error)) is not None
+
+
+def _shared_write(step: kiln.agents._rewrite.Step, text: str, code: str) -> str | None:
     """What to say when numba refuses a write into a read-only array; None if it isn't one.
 
-    On all cores every array the agents share is read-only: those passed to ``run``,
-    those read from the module, and the neighbours' copies, so numba refuses a write into
-    one however the step spells it. On one core only the neighbours' copies and the
-    module's arrays are.
+    By the time this is said, the arrays passed to ``run`` were writable, so the array is
+    a neighbour's copy or one of the module's, which compiled code reads as fixed values.
+    The user's line, ``code``, says which: what it assigns to first, then all of it.
     """
-    if "readonly" not in text.lower():
+    if not _WRITE.search(text):
         return None
-    me = step.me
-    if cores:
+    target = code.split("=")[0] if re.search(r"[^=!<>]=[^=]", code) else code
+    names = sorted(set(re.findall(r"[A-Za-z_]\w*", target)))
+    glob = step.one.__globals__
+    module = [n for n in names if isinstance(glob.get(n), np.ndarray) and n not in step.params]
+    neighbour = (
+        "an agent changes only itself; a neighbour's fields "
+        f"({step.other or 'other'}.<field>) are a copy taken when run() began, and can be "
+        "read, not written"
+    )
+    if module:
         return (
-            f"on all cores an agent writes only its own fields ({me}.<field>); an array "
-            "passed to run() is shared, and writing into it would lose writes when two "
-            "agents reach it at once. Write to shared arrays before or after run(), or keep "
-            f"the value in a field of {me}"
+            f"a compiled step can't change {module[0]}, a module array: compiled code reads "
+            f"the module's values as fixed. Pass {module[0]} to run() and write into it "
+            "there; a step that writes into an array passed to run() runs on one core, "
+            "agent by agent"
+        )
+    if step.other is not None and f"{step.other}." in target:
+        return neighbour
+    passed = [n for n in names if n in step.params]
+    if passed:
+        return (
+            f"the array passed to run() as {passed[0]} is read-only (its flags.writeable is "
+            "False); pass one that can be written"
         )
     if step.olds:
-        return (
-            f"an agent changes only itself; a neighbour's fields ({step.other}.<field>) are a "
-            "copy taken when run() began, and can be read, not written"
-        )
-    return None
+        return neighbour
+    return (
+        "a step can read, not write, a neighbour's fields and the module's arrays; pass an "
+        "array to run() to write into it"
+    )
 
 
-def compile_error(
-    cls: type, step: kiln.agents._rewrite.Step, error: Exception, cores: bool = False
-) -> str | None:
+def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) -> str | None:
     """numba's error from the kernel, said in a line on the user's line; None if not numba's.
 
     ``run`` raises the message as a ``TypeError``, from numba's error. A write into a
-    read-only array, which the agents share, has its own wording, and goes first.
+    read-only array, a neighbour's or the module's, has its own wording, and goes first.
 
     Args:
         cls: The class being run.
         step: Its rewritten step.
         error: What the kernel raised.
-        cores: Whether it ran on all cores.
 
     Returns:
         The message, or None for an error that isn't numba's (a debug step's Python
@@ -534,22 +563,28 @@ def compile_error(
     one_line = step.tree is not None and step.tree.body[0].lineno == step.first
     if not one_line:  # the def line is the generated loop's, unless the step is all on it
         named = [n for n in named if n != step.first]
-    shared = _shared_write(step, text, cores)
+    line = named[0] if named else 0  # numba names the innermost place first
+    last = step.first + len(step.source) - 1
+    inside = (step.first < line or one_line) and line <= last
+    code = step.source[line - step.first].strip() if inside else linecache.getline(path, line)
+    shared = _shared_write(step, text, code)
     if shared is not None:
-        return f"{step.where}{f', line {named[0]}' if named else ''}: {shared}"
+        return f"{step.where}{f', line {line}' if line else ''}: {shared}"
     hint = "" if step.debug else ". Run the class with debug=True to try the step as plain Python"
     reason = _reason(text, step)
     if not named:
         return f"{step.where}: numba can't compile step: {reason}{hint}"
-    line = named[0]  # numba names the innermost place first
-    last = step.first + len(step.source) - 1
-    if (step.first < line or one_line) and line <= last:
-        code = step.source[line - step.first].strip()
+    if inside:
         if "setitem" in reason and "unicode" in text:
             what = "a field" if f"{step.me}." in code.split("=")[0] else "an array"
             reason = f"{what} holds numbers, and this puts text in one"
+        if re.search(r"setitem\(array\(\w+, 1d, C\), int64, (readonly )?array", text):
+            reason = (
+                "a field holds one number per agent, and this puts an array in one; index the "
+                f"array for one value, as in {step.me}.vel[0]"
+            )
         return f"{step.where}, line {line}: numba can't compile `{code}`: {reason}{hint}"
-    code = linecache.getline(path, line).strip()
+    code = code.strip()
     return (  # in a function the step calls, in the same file: debug mode can't help there
         f"{step.where} calls a function numba can't compile, {path}, line {line}: "
         f"`{code}`: {reason}"

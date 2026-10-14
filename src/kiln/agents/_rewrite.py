@@ -76,6 +76,8 @@ class Step:
         tree: The step as the user wrote it, with the file's line numbers, for the checks
             at the first build: the file may have changed since the class was made.
         source: Its lines as the user wrote them, for messages.
+        writes: True once the step is known to write into an array passed to ``run``,
+            which keeps it on one core.
     """
 
     one: Callable
@@ -100,6 +102,7 @@ class Step:
     old_lines: dict[str, int] = field(default_factory=dict)
     tree: ast.FunctionDef | None = None
     source: list[str] = field(default_factory=list)
+    writes: bool | None = None
 
 
 class _Rows(ast.NodeTransformer):

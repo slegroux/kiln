@@ -234,6 +234,11 @@ CORRECT = {
         body="        c = np.cross(np.ones(3), np.ones(3))\n"
         "        self.energy = np.where(self.energy > 0.5, 1.0, 0.0) + twice(c[0])",
     ),
+    "a deposit into an array passed to run()": dict(
+        params=", grid",
+        args=", np.zeros(4)",
+        body="        grid[0] += self.energy\n        self.energy = grid[0]",
+    ),
     "an enum, None and a numpy scalar from globals": dict(
         imports="import enum\n\n\nclass Mood(enum.IntEnum):\n    CALM = 1\n\n\n"
         "NOTHING = None\nSCALE = np.float32(0.5)\n",
@@ -483,6 +488,12 @@ class Grazer(Animal):
         body="        try:\n            self.energy -= dt\n        except Exception as e:  # here\n"
         "            raise e",
         says="Exception object cannot be stored into variable \\(e\\)",
+        debug_runs=True,
+    ),
+    # Compiled code reads the module's arrays as fixed values; plain Python changes them.
+    "a write into a module array": dict(
+        body="        GRID[0] = self.energy  # here",
+        says="a compiled step can't change GRID, a module array.*Pass GRID to run\\(\\)",
         debug_runs=True,
     ),
     "with": dict(
