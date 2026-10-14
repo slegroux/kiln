@@ -8,7 +8,6 @@ Cursor tests replace GLFW's cursor calls with a recorder: a real cursor can't be
 import re
 from types import SimpleNamespace
 
-import glfw
 import numpy as np
 import pytest
 
@@ -410,17 +409,6 @@ def test_removing_or_hiding_a_panel_clears_its_capture(how):
 
 
 # --- cursors ---------------------------------------------------------------------------------
-
-
-@pytest.fixture
-def cursor_calls(monkeypatch):
-    """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
-    calls = []
-    kinds = {glfw.HAND_CURSOR: "hand", glfw.HRESIZE_CURSOR: "resize"}
-    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
-    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
-    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
-    return calls
 
 
 def test_the_cursor_follows_the_control_under_the_pointer(cursor_calls):

@@ -106,14 +106,19 @@ def raises_bad_type(error, match=None, param=None):
         info.match(match)
 
 
+def load_module(name: str, path: Path):
+    """Imports the file at ``path`` as module ``name`` without registering it in ``sys.modules``."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def load_example(filename: str):
     """Imports an example file without running it; its helpers (``_common``) sit next to it."""
     if str(EXAMPLES) not in sys.path:
         sys.path.insert(0, str(EXAMPLES))
-    spec = importlib.util.spec_from_file_location("example_" + filename[:2], EXAMPLES / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_module("example_" + filename[:2], EXAMPLES / filename)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -143,3 +148,21 @@ def pinned_clock():
 
     with pin(PINNED_FPS):
         yield PINNED_FPS
+
+
+@pytest.fixture
+def cursor_calls(monkeypatch):
+    """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
+    import glfw
+
+    calls = []
+    kinds = {
+        glfw.HAND_CURSOR: "hand",
+        glfw.HRESIZE_CURSOR: "resize",
+        glfw.IBEAM_CURSOR: "ibeam",
+        glfw.CROSSHAIR_CURSOR: "crosshair",
+    }
+    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
+    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
+    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
+    return calls

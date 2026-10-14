@@ -201,17 +201,6 @@ def test_a_key_held_before_the_click_is_released_to_the_app():
 # --- look and feel --------------------------------------------------------------------------
 
 
-@pytest.fixture
-def cursor_calls(monkeypatch):
-    """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
-    calls = []
-    kinds = {glfw.HAND_CURSOR: "hand", glfw.HRESIZE_CURSOR: "resize", glfw.IBEAM_CURSOR: "ibeam"}
-    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
-    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
-    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
-    return calls
-
-
 def test_an_ibeam_shows_over_the_field(cursor_calls):
     run(Text(), [(0, AWAY), (1, MouseMove(200, CAPTION_Y)), (2, MouseMove(200, AMOUNT_Y))])
     assert cursor_calls == ["ibeam", "resize"]
