@@ -315,8 +315,8 @@ class Parameter:
     ``bool`` (a toggle's), ``str`` (a label's or text field's) and ``color`` (a
     ``Color``); ``Gui.xy``, ``Gui.range`` and ``Gui.choice`` name theirs. Setting
     ``value`` converts to that kind and clamps to ``[min, max]``, so a Parameter never
-    holds a value its control can't show, whoever set it (the panel, the sketch, or later
-    a preset or an OSC message). numpy numbers and another Parameter are fine values.
+    holds a value its control can't show, whoever set it (the panel, the sketch or a preset
+    ``Gui.load`` reads). numpy numbers and another Parameter are fine values.
 
     A number Parameter reads like the number it holds, so
     ``kiln.circle(x, y, radius)`` works without ``.value``. Arithmetic with
@@ -667,6 +667,7 @@ class GridParameter(_SequenceParameter):
         self._playhead = None if step is None else int(step)
 
     def _row(self, track: "str | int") -> int:
+        """The row of ``track``, which ``GridPatterns._check`` has already validated."""
         return self._tracks.index(track) if isinstance(track, str) else int(track)
 
     @property

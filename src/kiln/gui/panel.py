@@ -64,7 +64,7 @@ class Gui:
     style, which are put back afterwards. The panels are drawn on a copy of the
     frame, never into the sketch's canvas, so a sketch that keeps its frames
     (``window.auto_clear = False``, trails) keeps its art under them. A sketch
-    with no Gui renders exactly as before.
+    with no Gui is unaffected.
 
     The panels are a tool, not part of the art: ``save_screen``,
     ``Image.grab_screen`` and ``kiln.testing.render_frames`` return the sketch

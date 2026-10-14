@@ -51,7 +51,7 @@ website:
     - href: reference/drums.qmd
       text: Drums
     - href: reference/plucked-and-sfx.qmd
-      text: Plucked strings and sound effects
+      text: Plucks and sound effects
     - href: reference/analysis.qmd
       text: Analysis
     - href: reference/effects.qmd

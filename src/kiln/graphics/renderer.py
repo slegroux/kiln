@@ -2150,8 +2150,7 @@ class Renderer2D:
         self.bound_texture = None
         self._discard_batches()
         if self.background_auto:
-            # The frame's colour is fixed now; a later
-            # window.background applies from the next frame.
+            # The frame's colour is fixed now: a later window.background applies next frame.
             self._clear_color = self.bg_color
             self._clear_pending = True
 

@@ -198,7 +198,8 @@ def mutate(
 
     A gene pushed past 0 or 1 is reflected back in, as often as a long step takes, so
     the genes don't pile up at the ends of the range. Genes that don't change keep their
-    value exactly. ``genes`` is changed in place and returned.
+    value exactly. ``genes`` is changed in place and returned. Callers validate
+    ``mutation`` and ``sigma`` with ``check_mutation`` first.
     """
     if mutation and sigma and genes.size:
         hit = rng.random(genes.shape) < mutation

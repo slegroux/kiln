@@ -578,13 +578,13 @@ quartodoc:
             - Rimshot
             - Cowbell
             - Cymbal
-    - title: Plucked strings and sound effects
+    - title: Plucks and sound effects
       desc: A synth pluck and retro game sound effects (sfxr).
       contents:
         - kind: page
           path: plucked-and-sfx
           summary:
-            name: Plucked strings and sound effects
+            name: Plucks and sound effects
             desc: A synth pluck and retro game sound effects (sfxr).
           contents:
             - Pluck
