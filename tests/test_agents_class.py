@@ -1533,14 +1533,15 @@ def test_dividing_by_zero_gives_numpys_values_on_either_side_of_all_cores(n):
 
 
 def test_a_large_first_run_pins_the_globals_once(monkeypatch):
+    # pin, not fingerprint: with the cache off (KILN_AGENTS_CACHE=0) pin fingerprints nothing
     calls = []
-    pin = _compile.fingerprint
+    pin = _compile.pin
 
     def counted(step):
         calls.append(step)
         return pin(step)
 
-    monkeypatch.setattr(_compile, "fingerprint", counted)
+    monkeypatch.setattr(_compile, "pin", counted)
     kind = divider()  # fresh: its first run builds the one-core kernel, then all cores
     kind.run(kind.population(agent_module._CORES_FROM), 7)
     assert kind._step.kernel is not None and kind._step.kernel_cores is not None
