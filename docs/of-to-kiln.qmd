@@ -629,7 +629,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 
 | oF | Kiln | Notes |
 |---|---|---|
-| none | `kiln.agents.Agent` | The base of an agent class: fields declared with types (float, int or bool) and a `step(self, ...)` written for one agent, which Kiln runs for every agent, compiled. `class Grazer(agents.Agent, debug=False)`; `debug=True` runs the step as plain Python. |
+| none | `kiln.agents.Agent` | The base of an agent class: fields declared with types (float, int or bool) and a `step(self, ...)`, or a `tree` of leaves, written for one agent, which Kiln runs for every agent, compiled. `class Grazer(agents.Agent, debug=False)`; `debug=True` runs the step or the tree as plain Python. |
 | none | `kiln.agents.Agent.population` | `Grazer.population(n, **values)` makes an `agents.Population` with a column for every field, each at its default unless given. |
 | none | `kiln.agents.Agent.run` | `Grazer.run(pop, *args, rng=rng)` runs every agent's `step`, or ticks every agent's `tree` and returns each one's status, passing `args` after `self`; the first run compiles it, or loads it from the cache on disk. A step that draws random numbers takes them from `rng`. |
 | none | `kiln.agents.Agent.random` | Inside `step`, `self.random()` is this agent's next random number in [0, 1), drawn from the `rng` passed to `run`: the same seed gives the same run on one core or all cores. |

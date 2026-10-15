@@ -85,7 +85,8 @@ def _indices(n: int) -> np.ndarray:
 class Status(enum.IntEnum):
     """The result of ticking a node for one agent.
 
-    Status arrays compare with the members directly: ``tree.tick() == Status.RUNNING``.
+    Status arrays compare with the members directly: ``tree.tick() == agents.RUNNING``.
+    ``agents.SUCCESS``, ``agents.FAILURE`` and ``agents.RUNNING`` are its members.
     """
 
     FAILURE = 0
@@ -220,7 +221,7 @@ def leaf(
         def fly_home(pop, idx):
             pop.target[idx] = pop.home[idx]
             arrived = np.linalg.norm(pop.pos[idx] - pop.home[idx], axis=1) < 1
-            return np.where(arrived, agents.Status.SUCCESS, agents.Status.RUNNING)
+            return np.where(arrived, agents.SUCCESS, agents.RUNNING)
 
     Use it bare, or with a ``halt`` hook. The hook is called as ``halt(pop, idx)`` with
     the agents that were RUNNING this leaf when a higher-priority branch took them away,
@@ -233,7 +234,7 @@ def leaf(
         def charge(pop, idx):
             pop.charging[idx] = True
             pop.battery[idx] += 0.01
-            return np.where(pop.battery[idx] >= 1, agents.Status.SUCCESS, agents.Status.RUNNING)
+            return np.where(pop.battery[idx] >= 1, agents.SUCCESS, agents.RUNNING)
 
     The hook runs after the branch that took over has ticked those agents, so it should
     reset the leaf's own bookkeeping (``pop.charging`` above), never fields that other
@@ -262,9 +263,11 @@ def leaf(
     same order, each as many of the first ones as it needs.
 
     Args:
-        fn: The leaf function. It must return Status values (ints 0 to 2); a test that
-            returns booleans is a ``condition``.
-        halt: Optional function called with the agents whose run of this leaf was cut off.
+        fn: The leaf function. ``fn(pop, idx)`` returns Status values, or ints 0 to 2;
+            a class's leaf returns ``agents.SUCCESS``, ``agents.FAILURE`` or
+            ``agents.RUNNING``. A test that returns booleans is a ``condition``.
+        halt: Optional function called with the agents whose run of this leaf was cut off;
+            in a class, a method of the class called for the one agent.
         name: The name the overlay and ``Tree.nodes`` show, instead of the function's
             name: ``@agents.leaf(name="go home")``. Set it here: changing ``.name`` after
             the leaf is in a ``Tree`` has no effect.
