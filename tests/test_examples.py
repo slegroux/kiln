@@ -3,6 +3,8 @@
 import re
 import subprocess
 import sys
+import time
+from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
@@ -225,6 +227,89 @@ def test_example_runs_120_frames_and_exits(filename):
         timeout=120,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.slow
+def test_protagonist_runs_120_frames_without_a_mind():
+    """``--no-mind``: no model, no network (the row-3 gate's live run asks the model)."""
+    result = subprocess.run(
+        [sys.executable, str(EXAMPLES / "22_protagonist.py"), "--frames", "120", "--no-mind"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "[22] no mind" in result.stdout
+
+
+class FakeClaude:
+    """The Agent SDK's client, answering every call at once with the same structured answer."""
+
+    def __init__(self, options):
+        self.options = options
+
+    async def connect(self):
+        pass
+
+    async def query(self, prompt, session_id="default"):
+        pass
+
+    async def receive_response(self):
+        yield SimpleNamespace(
+            is_error=False, structured_output={"goal": [900.0, 200.0], "say": "follow me"}
+        )
+
+    async def disconnect(self):
+        pass
+
+
+def test_protagonist_follows_its_minds_goal_and_says_its_line(monkeypatch, capsys):
+    from kiln.agents import _claude
+
+    monkeypatch.setattr(_claude, "sdk", lambda: FakeClaude)
+    module = load_example("22_protagonist.py")
+    app = module.Protagonist()
+    distance = []  # the ray's distance to the mind's goal, frame by frame
+
+    def watch(pixels):
+        if len(distance) < 3:
+            time.sleep(0.2)  # the fake answers on the calls' thread, in no time
+        ray = app.pop.index_of(app.ray)
+        distance.append(float(np.linalg.norm(app.pop.pos[ray] - (900.0, 200.0))))
+
+    render_frames(app, frames=120, size=(module.W, module.H), on_frame=watch)
+    ray = app.pop.index_of(app.ray)
+    assert app.pop.goal[ray].tolist() == [900.0, 200.0]
+    assert app.speech[0] == "follow me"
+    out = capsys.readouterr().out
+    assert "[22] goal applied: [900.0, 200.0]" in out and "[22] voiced say" in out
+    assert distance[-1] < distance[10] - 100  # it swims there
+
+
+class LoggedOut(FakeClaude):
+    """The Agent SDK's client without a Claude login: every call is an error."""
+
+    async def receive_response(self):
+        yield SimpleNamespace(
+            is_error=True, api_error_status=401, subtype="success", structured_output=None
+        )
+
+
+def test_protagonist_without_a_login_swims_on_without_a_mind(monkeypatch, capsys):
+    from kiln.agents import _claude
+
+    monkeypatch.setattr(_claude, "sdk", lambda: LoggedOut)
+    module = load_example("22_protagonist.py")
+    app = module.Protagonist()
+
+    def wait(pixels):
+        time.sleep(0.05)  # the calls' thread answers between frames
+
+    with pytest.warns(RuntimeWarning, match="not logged in"):
+        render_frames(app, frames=20, size=(module.W, module.H), on_frame=wait)
+    assert app.minds is None
+    out = capsys.readouterr().out
+    assert out.count("[22] the ray has no mind: its calls fail") == 1
 
 
 def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
