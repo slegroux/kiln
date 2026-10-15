@@ -21,6 +21,7 @@ import ast
 import hashlib
 import inspect
 import os
+import random
 import types
 from collections.abc import Callable
 
@@ -222,14 +223,23 @@ def freeze(step: Step) -> None:
     step.one = types.FunctionType(one.__code__, dict(one.__globals__), one.__name__)
 
 
-def replay(step: Step, n: int, arrays: list, args: tuple) -> Exception | None:
+def _copy(value):
+    if isinstance(value, tuple):
+        return tuple(_copy(v) for v in value)
+    return value.copy() if isinstance(value, np.ndarray) else value
+
+
+def replay(step: Step, rows, arrays: list, args: tuple) -> Exception | None:
     """The step as plain Python, agent by agent, on copies: what the first failing one raised.
 
-    The compiled step names no line when it fails while it runs; this finds it.
+    The compiled step names no line when it fails while it runs; this finds it. Nothing
+    the user holds changes: the arrays are copied, inside tuples too, and Python's and
+    numpy's random generators are put back as they were.
 
     Args:
         step: The rewritten step.
-        n: The number of agents.
+        rows: The agents to run again: their number, or their rows (on all cores, those
+            left undone, so the ones already stepped aren't stepped twice).
         arrays: The columns, the neighbours' copies and the neighbour lists, as passed.
         args: The step's own parameters, as passed.
 
@@ -237,13 +247,18 @@ def replay(step: Step, n: int, arrays: list, args: tuple) -> Exception | None:
         The error, with its traceback, or None if every agent's step runs.
     """
     arrays = [a.copy() for a in arrays]
-    args = tuple(a.copy() if isinstance(a, np.ndarray) else a for a in args)
-    for row in range(n):
-        try:
-            step.one(row, *arrays, *args)
-        except Exception as error:
-            return error
-    return None
+    args = _copy(args)
+    states = random.getstate(), np.random.get_state()
+    try:
+        for row in range(rows) if isinstance(rows, int) else rows:
+            try:
+                step.one(int(row), *arrays, *args)
+            except Exception as error:
+                return error
+        return None
+    finally:
+        random.setstate(states[0])
+        np.random.set_state(states[1])
 
 
 def build(step: Step, cores: bool = False) -> Callable:
@@ -287,17 +302,18 @@ def build(step: Step, cores: bool = False) -> Callable:
     # another agent's row. Division follows numpy's rule (x / 0 is inf or nan), on one
     # core as on all: numba's parallel loop can't raise ZeroDivisionError, so Python's
     # rule on one core would make a sketch fail at 4,999 agents and run at 5,001.
-    options = dict(boundscheck=True, error_model="numpy")
-    inner = one if step.debug else numba.njit(one, inline="always", **options)
-    namespace = {"__name__": one.__module__, ONE: inner, PRANGE: numba.prange}
+    if not step.debug:
+        one = numba.njit(one, inline="always", boundscheck=True, error_model="numpy")
+    namespace = {"__name__": step.one.__module__, ONE: one, PRANGE: numba.prange}
     exec(compile(tree, step.path, "exec"), namespace)
     loop = namespace[name]
     if step.debug:
         return loop
     # A module loaded from its path without being registered in sys.modules can't be
     # imported again, so numba could save its kernel but never load it.
-    step.cached = CACHE and pinned is not None and inspect.getmodule(one) is not None
-    return numba.njit(cache=step.cached, parallel=cores, **options)(loop)
+    step.cached = CACHE and pinned is not None and inspect.getmodule(step.one) is not None
+    kernel = numba.njit(cache=step.cached, parallel=cores, boundscheck=True, error_model="numpy")
+    return kernel(loop)
 
 
 def _writes_flag(step: Step) -> str | None:

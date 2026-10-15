@@ -279,8 +279,7 @@ class Agent:
             with threads:
                 kernel(n, *(() if done is None else (done,)), *arrays, *shared)
         except Exception as error:
-            passed = any(isinstance(a, np.ndarray) for a in args)
-            if shared is args or not passed or not _checks.writes_shared(error):
+            if shared is args or not _has_array(args) or not _checks.writes_shared(error):
                 _raise(cls, step, error, n, arrays, args)
             # numba refused a write into an array the agents share. If it is one passed
             # to run(), the step runs on one core from now on, agent by agent, with the
@@ -296,22 +295,23 @@ class Agent:
             _compile.record_writes(step)
             return
         if done is not None and not done.all():  # an agent's error, dropped by numba
-            _raise(cls, step, None, n, arrays, args)
+            _raise(cls, step, None, np.flatnonzero(~done), arrays, args)
 
 
 def _raise(
-    cls: type, step: _rewrite.Step, error: Exception | None, n: int, arrays: list, args: tuple
+    cls: type, step: _rewrite.Step, error: Exception | None, rows, arrays: list, args: tuple
 ) -> NoReturn:
     """Raises what the kernel raised, as Kiln's message on the user's line where it can.
 
     numba's error is said in a line. An index out of range, or an agent's step that
-    stopped on all cores (``error`` None), is found again by running the step as plain
-    Python on copies of the arrays, which names the line.
+    stopped on all cores (``error`` None, ``rows`` the agents left undone), is found
+    again by running the step as plain Python on copies of the arrays, which names the
+    line. ``rows`` is the number of agents otherwise.
     """
     if error is None or isinstance(error, IndexError):
         from kiln.agents import _compile
 
-        found = error if step.debug else _compile.replay(step, n, arrays, args)
+        found = error if step.debug else _compile.replay(step, rows, arrays, args)
         message = _checks.stopped(step, found, error)
         kind = type(found) if found is not None else type(error or RuntimeError())
         try:
@@ -325,8 +325,17 @@ def _raise(
     raise TypeError(message) from error
 
 
+def _has_array(value) -> bool:
+    """Whether ``value`` is an array, or a tuple holding one, however deep."""
+    if isinstance(value, tuple):
+        return any(_has_array(v) for v in value)
+    return isinstance(value, np.ndarray)
+
+
 def _read_only(value):
-    """``value`` as a read-only view if it is an array, else as it is."""
+    """``value`` as a read-only view if it is an array, inside tuples too, else as it is."""
+    if isinstance(value, tuple):
+        return tuple(_read_only(v) for v in value)
     if isinstance(value, np.ndarray):
         value = value.view()
         value.flags.writeable = False

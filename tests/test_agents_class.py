@@ -9,6 +9,7 @@ checked in fresh processes, each with numba's cache in a directory of its own.
 import hashlib
 import math
 import os
+import random
 import subprocess
 import sys
 
@@ -528,7 +529,10 @@ class WritesInATuple(agents.Agent):
         (WritesInATuple, [1.0, 0.0, 0.0, 0.0]),
     ],
 )
-def test_a_step_writing_into_an_array_passed_to_run_runs_on_one_core(all_cores, kind, want):
+def test_a_step_writing_into_an_array_passed_to_run_runs_on_one_core(
+    monkeypatch, all_cores, kind, want
+):
+    monkeypatch.setattr(_compile, "CACHE", False)  # found by compiling, not from a flag
     grid = np.zeros(4)
     kind.run(kind.population(8), grid)
     assert grid.tolist() == want
@@ -537,13 +541,19 @@ def test_a_step_writing_into_an_array_passed_to_run_runs_on_one_core(all_cores, 
     assert step.writes and step.kernel_cores is None and len(step.kernel.signatures) == 1
 
 
-class Ant(agents.Agent):
-    """Lays scent where it stands; what it lays depends on what the ants before it left."""
+def ant_class():
+    """A fresh class each time, so each test's first run is the class's first run."""
 
-    def step(self, grid):
-        c = int(self.pos[0]) % len(grid)
-        grid[c] = grid[c] * 0.5 + self.id
-        self.vel[0] = grid[c]
+    class Ant(agents.Agent):
+        """Lays scent where it stands; what it lays depends on what the ants before it left."""
+
+        def step(self, grids):
+            grid = grids[0]  # a tuple of arrays, as run() may be passed them
+            c = int(self.pos[0]) % len(grid)
+            grid[c] = grid[c] * 0.5 + self.id
+            self.vel[0] = grid[c]
+
+    return Ant
 
 
 def plain_ants(pos, ids, cells):
@@ -556,16 +566,37 @@ def plain_ants(pos, ids, cells):
     return grid, vel
 
 
-@pytest.mark.parametrize("n", [agent_module._CORES_FROM - 1, agent_module._CORES_FROM + 1])
-def test_a_deposit_goes_in_agent_order_on_either_side_of_all_cores(n):
+@pytest.mark.parametrize("n", [agent_module._CORES_FROM - 1, agent_module._CORES_FROM + 1, 50_000])
+def test_a_deposit_goes_in_agent_order_on_either_side_of_all_cores(monkeypatch, n):
+    monkeypatch.setattr(_compile, "CACHE", False)  # found by compiling, not from a flag
+    ant = ant_class()  # from 5,001 its first run tries all cores, then goes to one
     rng = np.random.default_rng(5)
     pos = rng.uniform(0, 40, (n, 2))
-    pop = Ant.population(n, pos=pos)
+    pop = ant.population(n, pos=pos)
     grid = np.zeros(37)
-    Ant.run(pop, grid)
+    ant.run(pop, (grid, np.zeros(1)))
     want_grid, want_vel = plain_ants(pos, pop.id, 37)
     assert np.array_equal(grid, want_grid) and np.array_equal(pop.vel[:, 0], want_vel)
-    assert Ant._step.kernel_cores is None
+    assert ant._step.writes and ant._step.kernel_cores is None
+
+
+class DepositsThenOverreaches(agents.Agent):
+    def step(self, grids):
+        grids[0][0] += 1.0
+        x = random.random()
+        self.pos[2] = x
+
+
+def test_finding_the_line_of_an_error_changes_nothing_the_user_holds():
+    pop = DepositsThenOverreaches.population(10)
+    grid = np.zeros(2)
+    random.seed(3)
+    want = random.random()
+    random.seed(3)
+    with pytest.raises(IndexError, match=r"line \d+: `self.pos\[2\] = x`"):
+        DepositsThenOverreaches.run(pop, (grid,))
+    assert grid.tolist() == [1.0, 0.0]  # the kernel's first agent, not the replay's too
+    assert random.random() == want  # Python's generator, as it was
 
 
 class ReadsAGrid(agents.Agent):
