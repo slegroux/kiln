@@ -782,6 +782,27 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Inbox.sender_id` | `(m,)` stable id of each message's sender. |
 | none | `kiln.agents.Inbox.distance` | `(m,)` distance between sender and recipient at `deliver`. |
 | none | `kiln.agents.Inbox.columns` | The names of the payload columns. |
+| none | `kiln.agents.Minds` | A model that possesses a few agents of a population, off the frame loop: `Minds(pop, *, describe, budget=4, persona="", every=5.0, on=(), say=None, min_interval=1.0, per_minute=60, think=None, timeout=60.0, model="haiku")`. A mind is given a snapshot of what its agent is, sees and heard, and answers with new values of the intent fields `describe` names, written through `pop.write`, and a line to `say`. Anything else in an answer is dropped with a warning. A possessed agent stays a row of the population: it keeps flocking, breathing and sounding with the rest. The model is Claude, through the Claude Agent SDK (`pip install "kiln-gl[minds]"`), on the Claude Code login or `ANTHROPIC_API_KEY`, which Kiln never reads; its answer is held to a JSON schema built from `describe` and the fields' dtypes. Make the `Minds` in `setup`: it imports the SDK then (some 0.4 s). `think=` swaps the model for a scripted fake, in tests. |
+| none | `kiln.agents.Minds.pop` | The population whose agents the minds possess. |
+| none | `kiln.agents.Minds.describe` | The intent fields the minds set and what each means, `{field: text}`: the only fields an answer can write. |
+| none | `kiln.agents.Minds.persona` | Who the minds are, given in every snapshot. |
+| none | `kiln.agents.Minds.budget` | How many agents can be possessed at once, and so how many calls can be in flight. Kiln's backend runs a Claude Code CLI process per call in flight and keeps a spare one per slot used, each some 270 MB of memory: up to about 2 GB at the default 4. |
+| none | `kiln.agents.Minds.every` | Seconds between two calls of one mind, on Kiln's clock, from the end of the last one. None: a mind thinks when possessed, then only on the events of `on`. |
+| none | `kiln.agents.Minds.on` | The events that make a mind due sooner: `"message"` (its agent received a message on `say`'s messages) and events the sketch raises with `wake`. |
+| none | `kiln.agents.Minds.min_interval` | The fewest seconds between two calls of one mind, whatever the events and `every`. |
+| none | `kiln.agents.Minds.per_minute` | The most calls that start in any 60 seconds of wall-clock time, across all the minds and across runs: the cost cap. |
+| none | `kiln.agents.Minds.timeout` | Seconds of wall-clock time after which a call still out is abandoned, warned about and counted in `calls_failed`; its late answer is dropped and a new thread replaces its hung one. None: never. |
+| none | `kiln.agents.Minds.model` | The model Kiln's backend asks, as the Claude Code CLI names it: `"haiku"` (the default: fast and cheap), `"sonnet"` or a full model name. |
+| none | `kiln.agents.Minds.calls_failed` | How many calls raised or were abandoned past `timeout`: a running total, never reset. |
+| none | `kiln.agents.Minds.ids` | The ids of the possessed agents, in the order they were possessed. |
+| none | `kiln.agents.Minds.thinking` | The ids of the possessed agents whose call is in flight: draw them as thinking. |
+| none | `kiln.agents.Minds.answer_age` | `minds.answer_age` is the `(n,)` seconds since each agent's mind last answered, on Kiln's clock; `inf` for an agent without a mind or not answered yet. |
+| none | `kiln.agents.Minds.possess` | `minds.possess(ids)` gives agents a mind each, by stable id, at most `budget` at once (past it, a `ValueError` and nobody is possessed). |
+| none | `kiln.agents.Minds.release` | `minds.release(ids)` takes minds back; an answer still to come for them is dropped. An agent that dies is released by itself. |
+| none | `kiln.agents.Minds.wake` | `minds.wake(ids, event)` makes minds due for an event of `on` the sketch saw (a goal reached or failed), within `min_interval` and `per_minute`. |
+| none | `kiln.agents.Minds.update` | `minds.update()`, once per frame in `App.update`, never blocks: it applies the answers that came back (fields land at the next frame's start through `pop.write`; a `say` is sent now) and hands the due minds' snapshots to worker threads. |
+| none | `kiln.agents.Minds.snapshot` | `minds.snapshot(id, why="every")` is what a mind is given: plain values (the agent's position, intent fields and their ages, other small fields; its 8 nearest neighbours from `pop.senses`; its last 5 messages, their text quoted as JSON, to be read as data), plus `persona` and `describe`. |
+| none | `kiln.agents.MindError` | What a call of Kiln's model backend raises when it fails, a `RuntimeError`; its text says how in plain words (not logged in to Claude, rate limited, the CLI failed), never what the Claude Code CLI printed. `Minds` warns it once as "a mind's call failed: ...". A call past `timeout` raises the builtin `TimeoutError` instead. |
 
 ## Behaviour differences
 

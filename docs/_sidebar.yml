@@ -32,6 +32,8 @@ website:
       text: Voices
     - href: reference/messages.qmd
       text: Messages
+    - href: reference/minds.qmd
+      text: Minds
     - href: reference/testing.qmd
       text: Testing
     - href: reference/color.qmd

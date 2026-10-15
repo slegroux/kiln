@@ -82,6 +82,8 @@ website:
             href: tutorials/ecosystems.qmd
           - text: "Multimodal agents: one body, seen and heard"
             href: tutorials/multimodal-agents.qmd
+          - text: "Agent minds: a model that sets goals"
+            href: tutorials/agent-minds.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
@@ -425,6 +427,19 @@ quartodoc:
             - name: agents.Messages
               package: kiln
             - name: agents.Inbox
+              package: kiln
+    - title: Minds
+      desc: A model that possesses a few agents, setting their goals and speaking for them, off the frame loop.
+      contents:
+        - kind: page
+          path: minds
+          summary:
+            name: Minds
+            desc: A model that possesses a few agents, setting their goals and speaking for them, off the frame loop.
+          contents:
+            - name: agents.Minds
+              package: kiln
+            - name: agents.MindError
               package: kiln
     - title: Testing
       desc: Rendering frames and feeding events to a sketch in tests.

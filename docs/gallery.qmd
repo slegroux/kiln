@@ -376,6 +376,53 @@ Run it with `uv run python examples/26_chorus.py`. Source:
 [`examples/26_chorus.py`](https://github.com/slegroux/kiln/blob/main/examples/26_chorus.py).
 :::
 
+::: {.gallery-card}
+### Protagonist
+
+Forty-seven small fish flock and breathe in a dark sea, and an old ray swims with them,
+possessed by a mind of its own: every few seconds a model reads what the ray sees and heard
+and answers with a place to go, a mood and a line to say. It swims to a drifting light,
+calls the shoal after it, and when a hunter's shadow sweeps near, flees to the rock, afraid.
+A ring pulses around the ray while its mind thinks; the frame never waits for it. It is an
+original piece, and it needs the minds and sound extras and a Claude login. The video uses
+a scripted mind in place of the model, so it renders the same every time.
+
+```{python}
+#| echo: false
+import contextlib
+import io
+import time
+
+protagonist = example("22_protagonist.py")
+
+
+def pell(snapshot):
+    """The ray's mind for this video: a script that reads its snapshot as the model does."""
+    give_up = time.monotonic() + 20.0
+    while kiln.clock.time < snapshot["time"] + 1.2 and time.monotonic() < give_up:
+        time.sleep(0.002)  # a call takes time: 1.2 s on the video's clock
+    fields = snapshot["self"]["fields"]
+    if (fields["danger"] or 0.0) > 0.2:
+        return {"goal": fields["rock"], "mood": "afraid", "say": "The shadow! To the rock, quick!"}
+    light = protagonist.LIGHT_AT if snapshot["why"] == "possessed" else fields["light"]
+    return {"goal": list(light), "mood": "curious", "say": "Follow me to the light!"}
+
+
+with contextlib.redirect_stdout(io.StringIO()):  # the example's log lines
+    record_visual(protagonist.Protagonist(think=pell), frames=1020, size=(1280, 800), width=640, crf=30, loudness=-18)
+```
+
+The techniques: `agents.Minds` possesses one agent of the `Population` and writes only its
+intent fields, `goal` and `mood`, which the steering follows while they are fresh
+(`intent_age`); its lines are `agents.Messages`, voiced by `agents.Voices.play_calls`
+([agent minds](tutorials/agent-minds.qmd#example-22-a-protagonist)).
+
+**Controls.** `h` hides the caption, `esc` quits. `--no-mind` runs it without a mind.
+
+Run it with `uv run python examples/22_protagonist.py`. Source:
+[`examples/22_protagonist.py`](https://github.com/slegroux/kiln/blob/main/examples/22_protagonist.py).
+:::
+
 ## Sound
 
 These examples need the sound extra (`pip install "kiln-gl[sound]"`) and play through your
