@@ -740,3 +740,30 @@ def test_steer_avoid_checks_its_radii_as_the_array_function_does(monkeypatch, ra
     theirs.pos[:], theirs.vel[:] = pos, vel
     with pytest.raises(ValueError):
         agents.avoid(theirs, CENTERS, radii)
+
+
+KERNELS = [
+    name
+    for name, value in vars(_one).items()
+    if callable(value)
+    and getattr(value, "__module__", "") == _one.__name__
+    and name not in ("_kernel", "_refuse", "_each", "_count", "_limit", "_mask", "_masked")
+    and not name.endswith("_compiled")  # the overloads' typers
+]
+
+
+@pytest.mark.parametrize("name", KERNELS)
+def test_steer_functions_are_inlined_into_the_step(name):
+    # Inlined, three steering calls cost about what the same lines written out do; a call
+    # each (as when register_jitable's decorator was reused) made the flock 2x slower.
+    context = numba.core.registry.cpu_target.typing_context
+    context.refresh()
+    templates = context.resolve_value_type(getattr(_one, name)).templates
+    assert [t._inline.value for t in templates] == ["always"]
+
+
+def test_steer_refuses_through_a_call_numba_does_not_inline():
+    # A raise inlined into the agents' loop would keep it off all cores.
+    context = numba.core.registry.cpu_target.typing_context
+    context.refresh()
+    assert context.resolve_value_type(_one._refuse).templates[0]._inline.value == "never"

@@ -31,11 +31,17 @@ from numba.extending import overload, register_jitable
 
 _NO_MASK = np.zeros(0, np.bool_)
 
-# Each function here as it is, and compiled as itself where compiled code calls it,
-# inlined: it then compiles as the step does (an index out of range raises, x / 0 is inf).
-# numba doesn't prune an inlined ``if x is None:``, so what may be None goes through an
-# overload that picks by type (``_limit``, ``_masked``).
-_kernel = register_jitable(inline="always")
+
+def _kernel(function):
+    """``function`` as it is, and compiled as itself where compiled code calls it, inlined.
+
+    Inlined, it compiles as the step does: an index out of range raises, x / 0 is inf.
+    numba doesn't prune an inlined ``if x is None:``, so what may be None goes through an
+    overload that picks by type (``_limit``, ``_mask``). One ``register_jitable`` per
+    function: it takes ``inline`` out of its options when it is used, so a second use of
+    the same one would compile its function as a call.
+    """
+    return register_jitable(inline="always")(function)
 
 
 @register_jitable  # called, not inlined: a raise in the agents' loop keeps it off all cores
@@ -80,16 +86,28 @@ def _limit_compiled(value):
     return lambda value: value
 
 
+def _mask(mask):
+    """The mask, or an empty one for None: no mask."""
+    return _NO_MASK if mask is None else mask
+
+
+@overload(_mask, inline="always")
+def _mask_compiled(mask):
+    if isinstance(mask, numba.types.NoneType):
+        return lambda mask: _NO_MASK
+    return lambda mask: mask
+
+
 def _masked(mask):
-    """A mask and whether there is one: None is no mask."""
-    return (_NO_MASK, False) if mask is None else (mask, True)
+    """Whether there is a mask: None is none."""
+    return mask is not None
 
 
 @overload(_masked, inline="always")
 def _masked_compiled(mask):
     if isinstance(mask, numba.types.NoneType):
-        return lambda mask: (_NO_MASK, False)
-    return lambda mask: (mask, True)
+        return lambda mask: False
+    return lambda mask: True
 
 
 @_kernel
@@ -207,8 +225,9 @@ def separate(i, pos, old_pos, start, nbr, dist, reach, radius):
 
 @_kernel
 def separate_masked(i, pos, old_pos, start, nbr, dist, reach, radius, mask):
-    mask, masked = _masked(mask)  # None, as the array function takes it: no mask
-    return _separate(i, pos, old_pos, start, nbr, dist, reach, radius, mask, masked)
+    # None, as the array function takes it, is no mask. Two calls, not one giving a
+    # tuple: inlined into the all-cores loop, numba unpacked that tuple wrongly.
+    return _separate(i, pos, old_pos, start, nbr, dist, reach, radius, _mask(mask), _masked(mask))
 
 
 @_kernel
