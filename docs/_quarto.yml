@@ -613,6 +613,7 @@ quartodoc:
           contents:
             - Instrument
             - Synth
+            - Sample
             - SoundStream
             - Sequencer
             - note_to_freq

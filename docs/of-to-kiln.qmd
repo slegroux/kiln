@@ -484,6 +484,16 @@ behaviour differences below.
 | `ofSoundGetVolume` | `kiln.master.volume` | |
 | `ofSoundGetSpectrum` | `kiln.master.spectrum` | `kiln.master.spectrum(bands=128)` (`kiln.mic.spectrum` for the microphone): log-spaced pitch bands from 40 Hz to 16 kHz, each 0 to 1 (-80 dB to 0 dB), smoothed. `ofSoundGetSpectrum` returns raw linear FFT bins; Kiln returns these ready-to-draw bands. |
 | `ofBaseApp::audioOut` | `kiln.Instrument` | No Python audio callback: instruments run compiled on the audio thread. |
+| `ofSoundPlayer` | `kiln.Sample` | A sound file in memory, played on the audio thread with the instruments. Plays always overlap (see Behaviour differences). |
+| `ofSoundPlayer::load` | `kiln.Sample.load` | `Sample.load(path, loop=False)` returns the Sample: WAV or FLAC (any format the `soundfile` package reads), loaded whole and resampled to the stream's rate. No streaming from disk. |
+| `ofSoundPlayer::play` | `kiln.Sample.play` | Starts a new play from the beginning, over any still sounding. |
+| `ofSoundPlayer::stop` | `kiln.Sample.stop` | Stops every play of it, with a 5 ms fade. |
+| `ofSoundPlayer::setLoop` | `kiln.Sample.loop` | An attribute (`sample.loop = True`), also `load(path, loop=True)`. |
+| `ofSoundPlayer::setVolume` | `kiln.Sample.volume` | 0 to 1 (default 1), glided. |
+| `ofSoundPlayer::setSpeed` | `kiln.Sample.speed` | 1/16 to 16, glided; changes pitch with speed. |
+| `ofSoundPlayer::setPan` | `kiln.Sample.pan` | -1 to 1, equal power, glided. |
+| `ofSoundPlayer::isPlaying` | `kiln.Sample.playing` | A property. |
+| none | `kiln.Sample.duration` | The file's length in seconds. |
 | STK `Instrmnt` | `kiln.Instrument` | The base class of every instrument. |
 | STK `Instrmnt::noteOn` | `kiln.Instrument.note_on` | `note_on(freq, velocity=1.0)`. |
 | STK `Instrmnt::noteOff` | `kiln.Instrument.note_off` | `note_off(freq=None, velocity=0.0)`. |
@@ -1214,6 +1224,11 @@ Kiln takes inspiration from oF's `ofShader` and changes it where a simpler API e
   `kiln.Sequencer` schedules about 0.1 s ahead from the main thread, and every note
   starts on its exact sample. Steps missed by a main thread stalled for longer are
   skipped rather than played late in a burst.
+- **Sample plays always overlap.** Each `Sample.play()` starts a new play (up to 16 of one
+  sample at once) and `stop()` ends them all, so there is no `setMultiPlay`. Volume, speed
+  and pan are attributes that glide and move every play sounding; they are not per play.
+  A file is loaded whole into a 32 MB pool shared by every Sample, set aside on the first
+  load; there is no streaming from disk.
 - **Sfx controls are queued with the notes.** An `Sfx`'s controls travel in order
   with its hits, so `sfx.tune = 440; sfx.hit(); sfx.tune = 880; sfx.hit()` in one
   frame plays both pitches; other instruments' controls apply to every note at the

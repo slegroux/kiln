@@ -69,7 +69,7 @@ class SoundStream:
     switched off), Kiln reopens the stream on its own within about a second, on
     the default device if the one chosen is gone.
 
-    There is no ``audioOut`` callback: sound comes from instruments, which run in
+    There is no Python audio callback: sound comes from instruments, which run in
     compiled code on the audio thread, so a busy ``draw()`` never interrupts it.
 
     Under ``KILN_AUDIO=offline`` nothing opens the device: ``open`` only
