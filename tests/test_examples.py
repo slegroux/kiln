@@ -727,13 +727,13 @@ def test_showcase_names_every_public_api():
         "follow": "flow fields; the panel has none: the agents reference page",
         "FlowField": "flow fields; the panel has none: the fields reference page",
         "follow_path": "paths; the panel has none: the agents reference page",
-        # kiln-multimodal-agents: item 9 removes these exemptions by teaching them in the
-        # showcase (the agents panel breathes and calls).
-        "Rhythm": "breathing: examples/21_breathing.py; the tutorial is item 9",
-        "Wave": "breathing: examples/21_breathing.py; the tutorial is item 9",
-        "Messages": "calls: examples/26_chorus.py; the tutorial is item 9",
-        "Inbox": "calls: examples/26_chorus.py; the tutorial is item 9",
-        "Voices": "heard: examples/21_breathing.py; the tutorial is item 9",
+        # The panel is silent; these sound, so the multimodal-agents tutorial and two
+        # examples show them (docs/tutorials/multimodal-agents.qmd).
+        "Rhythm": "breathing: the multimodal-agents tutorial and examples/21_breathing.py",
+        "Wave": "breathing: the multimodal-agents tutorial and examples/21_breathing.py",
+        "Voices": "heard: the multimodal-agents tutorial, examples/21_breathing.py and 26",
+        "Messages": "calls: the multimodal-agents tutorial and examples/26_chorus.py",
+        "Inbox": "calls: the multimodal-agents tutorial and examples/26_chorus.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
