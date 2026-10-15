@@ -284,7 +284,8 @@ def test_each_call_has_a_client_of_its_own_closed_after_and_a_spare_ready_for_th
         assert claude(SNAPSHOT) == {"mood": "calm"}
         assert claude(SNAPSHOT) == {"mood": "calm"}
         used = [c for c in fake.clients if c.prompts]
-        assert len(used) == 2 and all(len(c.prompts) == 1 for c in fake.clients)
+        # the two used clients took one prompt each; the spare may already be up, with none
+        assert len(used) == 2 and all(len(c.prompts) <= 1 for c in fake.clients)
         assert used[0].prompts[0] == _claude.render(SNAPSHOT)
         assert wait_until(lambda: all(c.disconnects == 1 for c in used))  # off the slot
         # the next call's client connects now, so it answers without the CLI's start-up
