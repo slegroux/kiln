@@ -532,8 +532,9 @@ def _own(body: list[ast.stmt]):
 
 
 NO_SOURCE = (
-    "{where}: Kiln compiles a step from its source, and a class typed at `python -c` or read "
-    "from stdin has none that Kiln can use; put the class in a .py file or a notebook cell"
+    "{where}: Kiln compiles a step from its source, and this class has no source file Kiln "
+    "can read (typed at `python -c`, read from stdin or the REPL, or built with exec); put "
+    "the class in a .py file or a notebook cell"
 )
 
 
@@ -562,7 +563,7 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool, role: str = "step
     """
     path = inspect.getsourcefile(step) or "<step>"
     where = f"{step.__qualname__} ({path})"
-    if path in ("<step>", "<string>"):  # python -c, or a script read from stdin
+    if path.startswith(("<step>", "<string>", "<stdin>", "<python-input")):  # no file
         raise TypeError(NO_SOURCE.format(where=step.__qualname__))
     if "__class__" in step.__code__.co_freevars:
         raise TypeError(

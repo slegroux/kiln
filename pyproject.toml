@@ -110,7 +110,7 @@ testpaths = ["tests"]
 timeout = 300
 timeout_method = "thread"
 markers = [
-    "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\"",
+    "slow: long churn, leak and randomized tests; deselect while iterating with -m \"not slow\". CI skips them, except the agent-class ones (ci-agents-slow.yml)",
     "perf: timing-sensitive regression guards; run by default, deselect with -m 'not perf'",
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
     "sim: long seeded simulation runs (10k-20k steps); skipped unless asked for: uv run pytest -m sim",

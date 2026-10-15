@@ -165,7 +165,9 @@ def check_random_trees_in_debug_mode(tmp_path, trees):
         halts = sum(e[2] == "halt" for e in log)
         halted += halts
         preempting += halts > 0
-    # preemption is common, not occasional
+    # Preemption is common, not occasional. The seeds are fixed, so these counts are
+    # deterministic: they pass for the first 20 and for all 500, and a different seed set
+    # may need new floors.
     assert preempting > trees / 5 and halted > trees * 2
 
 
@@ -192,11 +194,13 @@ def compiled_seeds():
     return seeds
 
 
-# Each compiles twice (one core, all cores): slow. The fast tier runs the same trees in debug
-# mode, and the Drone tree compiled on one core, all cores and in debug.
+# Each compiles twice (one core, all cores). The first three are in the fast tier, the rest slow.
 @pytest.mark.parametrize(
     "seed",
-    [pytest.param(s, marks=pytest.mark.slow) for s in compiled_seeds()],
+    [
+        pytest.param(s, marks=[] if i < 3 else pytest.mark.slow)
+        for i, s in enumerate(compiled_seeds())
+    ],
 )
 def test_random_trees_match_py_trees_compiled(tmp_path, monkeypatch, seed):
     n = 12
@@ -710,7 +714,6 @@ if __name__ == "__main__":
 """
 
 
-@pytest.mark.slow  # four fresh Pythons: cold, warm, a new structure, a changed global
 def test_the_cache_holds_a_tree_and_its_structure_is_in_the_key(tmp_path):
     def child(**values):
         path = tmp_path / "grower.py"

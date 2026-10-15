@@ -1137,7 +1137,9 @@ def check_the_cache_through(tmp_path, edits):
 
 
 def test_cache_cold_misses_warm_hits_and_an_edit_gives_the_new_result(tmp_path):
-    check_the_cache_through(tmp_path, EDITS[:3])  # first run, nothing changed, the environment
+    # First run, nothing changed, the environment, another module's constant, a helper in
+    # another file, a numpy float32 constant: one of each route to a stale kernel.
+    check_the_cache_through(tmp_path, [EDITS[i] for i in (0, 1, 2, 3, 4, 7)])
 
 
 @pytest.mark.slow  # twelve fresh Pythons: every kind of global a step can read
@@ -1342,7 +1344,6 @@ def test_a_step_calling_a_parallel_function_stays_on_one_core(tmp_path):
     ]  # fmt: skip
 
 
-@pytest.mark.slow  # a fresh Python; the nested-parallel test is its fast sibling
 def test_two_threads_running_all_cores_take_turns(tmp_path):
     write(tmp_path / "threads.py", THREADS)
     assert child(tmp_path / "threads.py", tmp_path / "cache", tmp_path) == [
@@ -1517,7 +1518,6 @@ PASSED = (
 PASSED = PASSED.replace("print(step.parallel, ", "print(")
 
 
-@pytest.mark.slow  # a fresh Python
 def test_a_parallel_function_passed_to_run_stays_on_one_core(tmp_path):
     write(tmp_path / "passed.py", PASSED)
     assert child(tmp_path / "passed.py", tmp_path / "cache", tmp_path) == ["True", "10000.0"]
@@ -1627,7 +1627,7 @@ Sleeper.run(pop, 0.1)
 def test_a_class_defined_in_a_notebook_cell_compiles_and_runs(cell):
     from IPython.core.interactiveshell import InteractiveShell
 
-    shell = InteractiveShell.instance()
+    shell = InteractiveShell()  # its own namespace, not the process-wide one
     result = shell.run_cell(cell)
     assert result.success, result.error_in_exec or result.error_before_exec
     assert np.allclose(shell.user_ns["pop"].energy, 0.9)
@@ -1640,25 +1640,35 @@ class Tired(agents.Agent):
     energy: float = 1.0
 {body}
 """
+# No blank line inside a class: the REPL ends it there.
 SOURCELESS_BODIES = {
     "step": "    def step(self, dt):\n        self.energy -= dt\n",
     "tree": (
         "    @agents.leaf\n    def tire(self, dt):\n        self.energy -= dt\n"
-        "        return agents.SUCCESS\n\n    tree = agents.Sequence(tire)\n"
+        "        return agents.SUCCESS\n    tree = agents.Sequence(tire)\n"
     ),
 }
 
 
-@pytest.mark.parametrize("how", ["-c", "stdin"])
+@pytest.mark.parametrize("how", ["-c", "stdin", "repl"])
 @pytest.mark.parametrize("body", list(SOURCELESS_BODIES))
-def test_a_class_typed_at_python_c_or_stdin_is_refused_in_kilns_words(how, body):
+def test_a_class_without_a_source_file_is_refused_in_kilns_words(how, body):
     code = SOURCELESS.format(body=SOURCELESS_BODIES[body])
-    command = [sys.executable, "-c", code] if how == "-c" else [sys.executable, "-"]
+    command = {
+        "-c": [sys.executable, "-c", code],
+        "stdin": [sys.executable, "-"],
+        "repl": [sys.executable, "-i"],  # piped: the REPL names its lines <stdin>-N
+    }[how]
     done = subprocess.run(
-        command, input=code if how == "stdin" else None, capture_output=True, text=True, timeout=120
+        command,
+        input=None if how == "-c" else code + "\n\n",
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
-    assert done.returncode != 0
-    last = done.stderr.strip().splitlines()[-1]
+    assert done.returncode != 0 or how == "repl"  # the REPL goes on after an error
+    # the last line of the error, which the REPL's prompts follow
+    last = next((s for s in done.stderr.splitlines() if s.startswith("TypeError: ")), "")
     assert last.startswith("TypeError: Tired."), done.stderr[-3000:]
     assert "put the class in a .py file or a notebook cell" in last
     assert "could not get source code" not in done.stderr
