@@ -572,5 +572,7 @@ pad.stop()                        # every play of it fades out within 5 ms
 
 `pad.playing` says whether a play of it is sounding, and `pad.duration` is the file's
 length in seconds. At volume 1, speed 1 and the centre, what you hear is the file,
-sample for sample. Every file you load shares 32 MB of memory, about a minute and a
-half of stereo, which Kiln sets aside on the first load.
+sample for sample (for a file at the stream's sample rate, below the limiter's
+ceiling). Every file you load shares 32 MB of memory, about a minute and a half of
+stereo, which Kiln sets aside on the first load. Samples and instruments share 64
+slots, and a stereo Sample takes two, so a soundboard of stereo files tops out at 32.

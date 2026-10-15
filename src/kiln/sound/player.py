@@ -11,6 +11,7 @@ from kiln.sound._shared import (
     H_EV_READ,
     H_SR,
     KIND_SAMPLE,
+    MAX_INSTR,
     MAX_VOICES,
     P_CTRL,
     PARAM_OFF,
@@ -72,21 +73,32 @@ class Sample:
 
     Volume, speed and pan glide over about 5 ms, so changing them every frame never
     clicks, and they apply to the plays already sounding. At volume 1, speed 1 and the
-    centre, a play is the file sample for sample. A sample plays for as long as the
-    object exists: when the last reference goes, its sound stops.
+    centre, a play is the file sample for sample (for a file at the stream's sample rate,
+    below the limiter's ceiling). A sample plays for as long as the object exists: when
+    the last reference goes, its sound stops.
 
     Loading converts the file to 32-bit floats at the stream's sample rate, so playing
     it costs a few operations per sample. The pool holds 32 MB (about 87 seconds of
     stereo at 48 kHz) for every Sample together; it is set aside by the first load.
     Up to 16 plays of one Sample sound at once: one more fades the oldest out.
 
+    Samples and instruments share Kiln's 64 instrument slots: a mono Sample takes one and
+    a stereo Sample takes two (one per channel), so 10 synths leave room for 27 stereo
+    Samples. Drop the Samples you no longer need to make room.
+
+    A file at another sample rate than the stream's is resampled once at load. Load a
+    looping file with ``loop=True``: the resampler then reads across the loop's seam, so
+    there is no tick at it. (A file loaded with ``loop=False`` and looped afterwards may
+    have a tiny seam when its rate is not the stream's.)
+
     Attributes:
         volume: Output level, 0 to 1 (default 1: as recorded).
         speed: Playback speed, 1/16 to 16 (default 1). 2 plays an octave up in half
             the time, 0.5 an octave down in twice the time.
         pan: Stereo position, -1 (left) to 1 (right), default 0 (centre). A stereo
-            file keeps its own stereo image at the centre; pan turns one channel down
-            as it moves the other way (equal power).
+            file keeps its own stereo image at the centre. Equal power, unity at the centre:
+            moving away from the centre turns the far channel down and the near one up,
+            so a hard pan plays that channel 3 dB (a factor of sqrt 2) louder.
         loop: Whether a play starts over at the end of the file instead of stopping
             (default False). Changing it applies to the plays already sounding.
     """
@@ -111,7 +123,12 @@ class Sample:
         Raises:
             FileNotFoundError: There is no file at ``path``.
             ValueError: The file has more than two channels or no frames, or it does
-                not fit in the free part of the sample pool (the message gives the sizes).
+                not fit in the free part of the sample pool (the message gives the sizes;
+                this is checked before the file is read).
+            RuntimeError: No instrument slot is free (Samples and instruments share 64,
+                and a stereo Sample takes 2).
+            soundfile.LibsndfileError: The file is corrupt or not a format ``soundfile``
+                reads.
             ImportError: The "sound" extra is not installed.
         """
         sample = cls.__new__(cls)
@@ -127,24 +144,32 @@ class Sample:
             raise ImportError(_shared.EXTRA_MESSAGE) from error
         if not path.is_file():
             raise FileNotFoundError(f"no sound file at {path}")
-        audio, file_rate = soundfile.read(str(path), dtype="float32", always_2d=True)
-        frames, channels = audio.shape
+        info = soundfile.info(str(path))
+        frames, channels, file_rate = info.frames, info.channels, info.samplerate
         if channels > 2 or frames == 0:
             raise ValueError(
                 f"{path.name} has {channels} channels and {frames} frames: Kiln plays"
                 " mono and stereo files with at least one frame"
             )
         self._duration = frames / file_rate
-        self._voices = _Voices(polyphony=SOUNDING_PER_INSTRUMENT)  # opens the stream
+        self._right = None
+        self._voices = self._new_voices(SOUNDING_PER_INSTRUMENT)  # opens the stream
         rate = float(_shared.block[H_SR])
-        audio = _resample(audio, float(file_rate), rate)
-        frames = len(audio)
-        length = frames * channels
+        # Reserve the pool before reading: a file too big for it is refused unread.
+        length = _resampled_frames(frames, float(file_rate), rate) * channels
         offset = _shared.alloc_sample(length, path.name)
+        self._run = (offset, length)
+        audio, file_rate = soundfile.read(str(path), dtype="float32", always_2d=True)
+        audio = _resample(audio, float(file_rate), rate, loop)
+        if audio.size != length:  # the header's frame count was not the file's
+            _shared.release_sample(offset, length)
+            self._run = None
+            length = audio.size
+            offset = _shared.alloc_sample(length, path.name)
+            self._run = (offset, length)
+        frames = len(audio)
         assert _shared.pool is not None  # alloc_sample made it
         _shared.pool[offset : offset + length] = audio.reshape(-1)
-        self._run = (offset, length)
-        self._right = None
         voices = self._voices
         slot = voices._slot
         block = _shared.block
@@ -156,7 +181,7 @@ class Sample:
         ):
             block[_shared.param(slot, P_CTRL + index)] = value
         if channels == 2:
-            self._right = _Voices(polyphony=1)  # takes the right channel; never plays
+            self._right = self._new_voices(1)  # takes the right channel; never plays
             voices.pan, self._right.pan = -1.0, 1.0
             block[_shared.param(slot, P_CTRL + SM_PAIR)] = self._right._slot
             block[_shared.param(slot, P_CTRL + SM_PAIR_GEN)] = self._right._gen
@@ -165,6 +190,17 @@ class Sample:
         self._pan = 0.0
         self._last_play = 0.0  # event ids (queue index + 1) of the latest play and stop
         self._last_stop = 0.0
+
+    @staticmethod
+    def _new_voices(polyphony: int) -> "_Voices":
+        try:
+            return _Voices(polyphony=polyphony)
+        except RuntimeError as error:
+            raise RuntimeError(
+                f"no free instrument slot for a Sample: Samples and instruments share"
+                f" {MAX_INSTR} slots, and a stereo Sample takes 2 (a mono one takes 1)"
+                " - drop some Samples or instruments"
+            ) from error
 
     def play(self) -> None:
         """Plays the file from its start, over any plays still sounding."""
@@ -245,17 +281,25 @@ class Sample:
             _shared.release_sample(*run)
 
 
-def _resample(audio: np.ndarray, source: float, target: float) -> np.ndarray:
+def _resampled_frames(frames: int, source: float, target: float) -> int:
+    """The frames ``_resample`` makes of ``frames`` at ``source`` Hz: at least 1."""
+    if source == target:
+        return frames
+    return max(1, int(round(frames * target / source)))
+
+
+def _resample(audio: np.ndarray, source: float, target: float, loop: bool = False) -> np.ndarray:
     """``audio`` (frames, channels) from ``source`` Hz to ``target`` Hz, as float32.
 
     A Kaiser-windowed sinc at the lower of the two rates' bands (so a rate going down
     filters out what the new rate cannot hold), done once at load. The length becomes
-    ``round(frames * target / source)``.
+    ``round(frames * target / source)``. Past either end the file is silence, or, with
+    ``loop``, the other end (the taps wrap around), so a looped file has no seam.
     """
     if source == target:
         return audio
     frames, channels = audio.shape
-    out_frames = max(1, int(round(frames * target / source)))
+    out_frames = _resampled_frames(frames, source, target)
     step = source / target  # input frames per output frame
     band = min(1.0, target / source)  # the passband, as a fraction of the input's Nyquist
     half = int(math.ceil(_TAPS / band))
@@ -268,7 +312,10 @@ def _resample(audio: np.ndarray, source: float, target: float) -> np.ndarray:
         distance = t[:, None] - index
         edge = np.clip(1.0 - (distance / half) ** 2, 0.0, 1.0)
         weight = band * np.sinc(band * distance) * np.i0(_KAISER_BETA * np.sqrt(edge)) / norm
-        weight[(index < 0) | (index >= frames)] = 0.0
-        frames_read = audio[np.clip(index, 0, frames - 1)]  # (chunk, taps, channels)
+        if loop:
+            frames_read = audio[index % frames]  # (chunk, taps, channels)
+        else:
+            weight[(index < 0) | (index >= frames)] = 0.0
+            frames_read = audio[np.clip(index, 0, frames - 1)]
         out[start : start + len(t)] = np.einsum("ij,ijc->ic", weight, frames_read)
     return out

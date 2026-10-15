@@ -665,7 +665,7 @@ SV_OFFSET = 5  # the run it plays, copied at its start: first sample, frames, ch
 SV_FRAMES = 6
 SV_CHANNELS = 7
 SV_RATE = 8
-SV_END = 9
+SV_LEN = 9  # the state's length (a sample voice's row uses SV_LEN slots from V_STATE)
 
 # Control glide time constant, seconds.
 GLIDE_S = 0.005

@@ -77,15 +77,16 @@ def test_speed_2_plays_every_other_frame_in_half_the_length(tmp_path):
 
 def test_speed_between_frames_interpolates_smoothly(tmp_path):
     t = np.arange(9600) / SR
-    x = (0.3 * np.sin(2 * np.pi * 300.0 * t)).astype(np.float32)[:, None]
+    x = (0.3 * np.sin(2 * np.pi * 3000.0 * t)).astype(np.float32)[:, None]
     sample = kiln.Sample.load(write(tmp_path / "sine.wav", x))
     sample.speed = 1.5
     sample.play()
     out = heard(0.25)[:, 0]
     assert out[6399] != 0.0 and not out[6400:].any()  # 9600 frames at 1.5 a sample
-    expected = 0.3 * np.sin(2 * np.pi * 450.0 * np.arange(6400) / SR)
-    # Cubic, on a slow sine (the last frames read past the end of the file, as silence).
-    assert np.abs(out[:6390] - expected[:6390]).max() < 1e-4
+    expected = 0.3 * np.sin(2 * np.pi * 4500.0 * np.arange(6400) / SR)
+    # Cubic, on a high sine (the last frames read past the end of the file, as silence):
+    # the error is 1.7e-4 where linear interpolation, halfway between frames, is off by 5.8e-3.
+    assert np.abs(out[:6390] - expected[:6390]).max() < 1e-3
 
 
 def test_eight_overlapping_plays_sum(tmp_path):
@@ -143,6 +144,18 @@ def test_loop_wraps_at_the_end_of_the_file(tmp_path):
     sample.stop()
     render(0.02)
     assert sample_voices() == 0
+
+
+def test_loop_at_a_fractional_speed_reads_across_the_seam(tmp_path):
+    t = np.arange(1000) / SR  # 10 periods of 480 Hz: the loop is seamless
+    x = (0.3 * np.sin(2 * np.pi * 480.0 * t)).astype(np.float32)[:, None]
+    sample = kiln.Sample.load(write(tmp_path / "loop.wav", x), loop=True)
+    sample.speed = 0.73
+    sample.play()
+    out = heard(3000 / SR)[:, 0]
+    expected = 0.3 * np.sin(2 * np.pi * 480.0 * 0.73 * np.arange(3000) / SR)
+    # 3000 frames at 0.73 cross the seam twice; the cubic taps wrap around the file.
+    assert np.abs(out - expected).max() < 1e-5
 
 
 def test_turning_loop_off_lets_a_play_end(tmp_path):
@@ -203,6 +216,20 @@ def test_a_44100_hz_file_is_resampled_once_to_the_stream_rate(tmp_path):
     expected = 0.3 * np.sin(2 * np.pi * 1000.0 * np.arange(48000) / SR)
     # The same tone at the new rate, apart from the filter's settling at either end.
     assert np.abs(out[200:47800] - expected[200:47800]).max() < 1e-3
+
+
+def test_a_looped_44100_hz_file_has_no_seam_after_resampling(tmp_path):
+    t = np.arange(44100) / 44100  # 1000 periods: the file loops seamlessly
+    x = (0.5 * np.sin(2 * np.pi * 1000.0 * t)).astype(np.float32)[:, None]
+    path = write(tmp_path / "loop.wav", x, rate=44100)
+    sample = kiln.Sample.load(path, loop=True)
+    sample.play()
+    out = heard(1.0)[:48000, 0]
+    expected = 0.5 * np.sin(2 * np.pi * 1000.0 * np.arange(48000) / SR)
+    # Taps past either end read the other end, so the seam is as clean as the middle.
+    assert np.abs(out - expected).max() < 1e-3
+    assert np.abs(out[:100] - expected[:100]).max() < 1e-3
+    assert np.abs(out[-100:] - expected[-100:]).max() < 1e-3
 
 
 def test_volume_and_pan_on_a_mono_file(tmp_path):
@@ -278,6 +305,80 @@ def test_a_run_a_voice_still_reads_is_not_reused(tmp_path):
     _shared.reclaim_samples()
     start, length = run
     assert any(s <= start and start + length <= s + n for s, n in _shared._free_pool)
+
+
+def test_running_out_of_slots_says_samples_and_instruments_share_them(tmp_path, monkeypatch):
+    stereo = write(tmp_path / "s.wav", noise(100, channels=2))
+    mono = write(tmp_path / "m.wav", noise(100))
+    monkeypatch.setattr(_shared, "_free_slots", list(_shared._free_slots[:1]))  # one left
+    with pytest.raises(RuntimeError, match=r"share 64 slots.*stereo.*2"):
+        kiln.Sample.load(stereo)  # needs two
+    kept = kiln.Sample.load(mono)  # the failed load gave its slot back: this takes it
+    with pytest.raises(RuntimeError, match="share 64 slots"):
+        kiln.Sample.load(mono)
+    del kept
+
+
+def test_the_size_is_checked_before_the_file_is_read(tmp_path, monkeypatch):
+    path = write(tmp_path / "big.wav", noise(48000))
+    monkeypatch.setattr(_shared, "_free_pool", [(0, 1000)])
+    monkeypatch.setattr(_shared, "_pending_samples", [])
+
+    def read(*args, **kwargs):
+        raise AssertionError("the whole file was read before its size was checked")
+
+    monkeypatch.setattr(soundfile, "read", read)
+    with pytest.raises(ValueError, match=r"big\.wav needs 0\.2 MB"):
+        kiln.Sample.load(path)
+
+
+def test_a_corrupt_file_raises_soundfiles_error(tmp_path):
+    path = tmp_path / "bad.wav"
+    path.write_bytes(b"not a sound file at all")
+    with pytest.raises(soundfile.LibsndfileError):
+        kiln.Sample.load(path)
+
+
+def sample_voice(sample):
+    """The state index and voice offset of ``sample``'s only sounding voice."""
+    k = int(np.flatnonzero((voices[:, V_ACTIVE] != 0) & (voices[:, V_KIND] == KIND_SAMPLE))[0])
+    return _shared.VOICE_OFF + k * VOICE_W
+
+
+@pytest.mark.parametrize(
+    "what, value",
+    [
+        ("SV_FRAMES", 2.0**62),  # frames * channels wraps negative in int64
+        ("SV_FRAMES", 2.0**63),
+        ("SV_POS", math.nan),
+        ("SV_POS", math.inf),
+        ("SV_POS", -1e30),
+    ],
+)
+def test_a_corrupt_voice_is_stopped_and_releases_its_run(tmp_path, what, value):
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", noise(48000, channels=2)))
+    sample.play()
+    render(0.005)
+    v = sample_voice(sample)
+    block[v + _shared.V_STATE + getattr(_shared, what)] = value
+    render(0.01)
+    assert block[v + V_ACTIVE] == 0.0
+    del sample
+    _shared.reclaim_samples()  # nothing holds the run any more
+    assert not _shared._pending_samples
+
+
+def test_reset_gives_dropped_samples_their_runs_back(tmp_path):
+    from kiln.sound.offline import _reset
+
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", noise(4800)))
+    sample.play()
+    render(0.05)
+    run = sample._run
+    del sample
+    _reset()
+    assert not _shared._pending_samples
+    assert any(s <= run[0] and run[0] + run[1] <= s + n for s, n in _shared._free_pool)
 
 
 def test_no_pool_before_the_first_load(tmp_path):

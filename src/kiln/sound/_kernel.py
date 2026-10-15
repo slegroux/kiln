@@ -383,9 +383,9 @@ from kiln.sound._shared import (
     SOUNDING_MAX,
     SOUNDING_PER_INSTRUMENT,
     SV_CHANNELS,
-    SV_END,
     SV_FRAMES,
     SV_GAIN,
+    SV_LEN,
     SV_OFFSET,
     SV_PAN,
     SV_POS,
@@ -513,7 +513,7 @@ assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 # The rhythm's saw and square cross their edges over a raised cosine this long either side.
 RHYTHM_EDGE_S = 0.001
-assert V_STATE + SV_END <= V_NOTE, (V_STATE, SV_END, V_NOTE)
+assert V_STATE + SV_LEN <= V_NOTE, (V_STATE, SV_LEN, V_NOTE)
 # A sample voice's cost against the budget, in analog voices, measured offline (2026-10-15,
 # M3 Pro, 16 looping stereo plays): 5.3 us a 256-frame buffer at speed 1, 8.4 us at 1.3
 # (interpolating), against 83 us for an analog voice. Rounded up.
@@ -1000,11 +1000,13 @@ def _render_sample(block, v, n, sr):
     rate = block[s + SV_RATE]
     if (
         address == 0
+        or size < 1
         or frames < 1
         or channels < 1
         or channels > 2
         or offset < 0
-        or offset + frames * channels > size
+        or offset > size
+        or frames > (size - offset) // channels  # no sum that could overflow
         or not rate > 0.0
     ):
         block[v + V_ACTIVE] = 0.0
@@ -1033,6 +1035,9 @@ def _render_sample(block, v, n, sr):
     release_n = max(SAMPLE_RELEASE_S * sr, 1.0)
     scale = rate / sr
     pos = block[s + SV_POS]
+    if not (0.0 <= pos < 9e15):  # NaN, infinite or negative: corrupt, and it would never end
+        block[v + V_ACTIVE] = 0.0
+        return
     for j in range(n):
         if pos >= frames:
             if not loop:
