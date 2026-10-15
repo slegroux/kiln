@@ -151,6 +151,42 @@ def test_mono_legato_retunes_the_held_note():
     assert held(synth) == [220.0] and sounding(synth) == 2
 
 
+def test_a_release_by_id_keeps_the_other_note_at_the_same_pitch():
+    synth = kiln.Synth(polyphony=2)
+    start = sample_time(block)
+    first = synth._note_on_at(start + 10, 440.0, 1.0)
+    synth._note_on_at(start + 100, 440.0, 1.0)
+    synth._note_off_at(start + 300, 440.0, note=first)
+    render(2 * BUFFER / SR)
+    assert held(synth) == [440.0]
+
+
+def test_mono_legato_release_by_id_follows_the_retuned_note():
+    synth = kiln.Synth(polyphony=1)
+    start = sample_time(block)
+    a = synth._note_on_at(start + 10, 440.0, 1.0)
+    b = synth._note_on_at(start + 300, 660.0, 1.0)  # retunes the voice A sounds on
+    synth._note_off_at(start + 400, 660.0, note=a)  # A's id at B's pitch: no longer the voice's
+    render(2 * BUFFER / SR)
+    assert held(synth) == [660.0]
+    synth._note_off_at(sample_time(block) + 10, 660.0, note=b)
+    one_buffer()
+    assert held(synth) == []
+
+
+def test_an_old_id_releases_nothing_after_the_note_restarted():
+    synth = kiln.Synth(polyphony=1)
+    old = synth._note_on_at(0.0, 440.0, 1.0)
+    one_buffer()
+    synth.note_off()
+    render(0.5)
+    synth._note_on_at(0.0, 440.0, 1.0)
+    one_buffer()
+    synth._note_off_at(0.0, 440.0, note=old)
+    one_buffer()
+    assert held(synth) == [440.0]
+
+
 def test_polyphony_is_validated_and_settable():
     synth = kiln.Synth(polyphony=4)
     assert synth.polyphony == 4

@@ -47,6 +47,8 @@ from kiln.sound._shared import (
     EV_NOTE_OFF,
     EV_NOTE_ON,
     KIND_ANALOG,
+    KIND_BANK,
+    KIND_CROWD,
     KIND_SFX,
     MAX_INSTR,
     P_ACTIVE,
@@ -310,8 +312,11 @@ class Instrument(Bindable):
         """
         self._note_on_at(0.0, freq, velocity)
 
-    def _note_on_at(self, at: float, freq: float, velocity: float) -> None:
-        """``note_on`` on sample ``at`` of the stream clock (``_events.sample_time``); 0 is now."""
+    def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
+        """``note_on`` on sample ``at`` of the stream clock (``_events.sample_time``); 0 is now.
+
+        Returns the note, for ``_note_off_at`` to release it alone.
+        """
         freq = float(freq)
         if not (math.isfinite(freq) and freq > 0.0):
             raise ValueError(f"freq must be a positive number of Hz, got {freq}")
@@ -319,7 +324,7 @@ class Instrument(Bindable):
         if not math.isfinite(velocity):
             raise ValueError(f"velocity must be a finite number, 0 to 1, got {velocity}")
         freq = min(freq, 0.5 * _shared.block[_shared.H_SR])  # above Nyquist: Nyquist
-        self._push(EV_NOTE_ON, freq, min(max(velocity, 0.0), 1.0), float(at))
+        return self._push(EV_NOTE_ON, freq, min(max(velocity, 0.0), 1.0), float(at))
 
     def note_off(self, freq: float | None = None, velocity: float = 0.0) -> None:
         """Releases held notes.
@@ -332,10 +337,14 @@ class Instrument(Bindable):
                 so releasing it is silence even if an earlier key is still down.
             velocity: Release velocity, accepted for MIDI compatibility; the voices ignore it.
         """
-        self._note_off_at(0.0, freq, velocity)
+        self._note_off_at(0.0, freq)
 
-    def _note_off_at(self, at: float, freq: float | None, velocity: float = 0.0) -> None:
-        """``note_off`` on sample ``at`` of the stream clock; 0 is now."""
+    def _note_off_at(self, at: float, freq: float | None, note: float = 0.0) -> None:
+        """``note_off`` on sample ``at`` of the stream clock; 0 is now.
+
+        A ``note`` from ``_note_on_at`` releases that note only, not a later one at
+        ``freq`` that took over the instrument; 0 releases any.
+        """
         if freq is None:
             freq = 0.0  # the queue's "every held note"
         else:
@@ -343,13 +352,14 @@ class Instrument(Bindable):
             if not (math.isfinite(freq) and freq > 0.0):
                 return
             freq = min(freq, 0.5 * _shared.block[_shared.H_SR])  # as note_on stored it
-        self._push(EV_NOTE_OFF, freq, float(velocity), float(at))
+        self._push(EV_NOTE_OFF, freq, float(note), float(at))
 
-    def _push(self, kind: int, a: float, b: float, at: float) -> None:
+    def _push(self, kind: int, a: float, b: float, at: float) -> float:
         """Queues an event for the audio thread, waiting while the queue is full.
 
         ``at`` is a sample of the stream clock (``_events.sample_time``), 0 for "now", at
         most ``MAX_AHEAD_S`` ahead: the schedule holds ``SCHED_CAP`` future events.
+        Returns the event's id (its queue index + 1).
         """
         block = _shared.block
         if not math.isfinite(at):
@@ -358,7 +368,7 @@ class Instrument(Bindable):
             raise ValueError(f"at is more than {MAX_AHEAD_S:g} s ahead of the stream clock")
         instrument = float(self._slot + MAX_INSTR * self._gen)
         deadline = None
-        while not self._push_event(block, instrument, float(kind), a, b, at):
+        while not (event_id := self._push_event(block, instrument, float(kind), a, b, at)):
             if not _shared.engine_running():
                 raise RuntimeError(
                     f"{_shared.EVENT_CAP} notes are waiting and no audio stream is playing"
@@ -370,6 +380,7 @@ class Instrument(Bindable):
                 raise RuntimeError("the audio thread stopped draining the note queue")
             time.sleep(0.001)
         _shared.publish()
+        return event_id
 
     def control_change(self, name: str, value: float | str) -> None:
         """Sets a named control; the sound glides to it over about 5 ms.
@@ -652,10 +663,10 @@ class Pluck(Instrument):
             for index, number in control.writes(control.default):
                 block[_shared.param(self._slot, index)] = number
 
-    def _note_on_at(self, at: float, freq: float, velocity: float) -> None:
+    def _note_on_at(self, at: float, freq: float, velocity: float) -> float:
         if self.polyphony == 1:
             self._note_off_at(at, None)  # pluck again: the held note damps, none glides
-        super()._note_on_at(at, freq, velocity)
+        return super()._note_on_at(at, freq, velocity)
 
 
 class _Queued(_Control):
@@ -826,6 +837,27 @@ class Sfx(Instrument):
             if control.number(value) != self._values[control.index]:
                 self.control_change(name, value)
         self.hit()
+
+
+class _Bank(Instrument):
+    """The agents' bank of partials: one voice plays a run of the bank table's rows.
+
+    ``kiln.agents.Voices`` makes two, a pair panned hard left and right, and holds one note
+    on the first; its controls (``_shared``, ``BANK_*``) say which rows it plays and which
+    instrument takes the right channel. Not public.
+    """
+
+    _KIND = KIND_BANK
+
+
+class _Crowd(Instrument):
+    """The agents' crowd: one voice sounds the statistics in its controls (``CROWD_*``).
+
+    ``kiln.agents.Voices`` makes it, holds one note on it and writes the statistics each
+    frame. Not public.
+    """
+
+    _KIND = KIND_CROWD
 
 
 def _check_polyphony(value) -> int:

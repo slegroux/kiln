@@ -17,7 +17,7 @@ from conftest import EXAMPLES, load_example
 
 import kiln
 from kiln import _state
-from kiln.sound import _kernel, _shared, sequencer
+from kiln.sound import _kernel, _shared, effects, sequencer
 from kiln.sound._events import sample_time
 from kiln.sound._shared import H_FRAMES, V_ACTIVE, V_AGE, V_GATE, V_GEN, VOICE_W
 from kiln.sound.offline import render
@@ -62,7 +62,7 @@ class Recorder:
     def _note_on_at(self, at, freq, velocity):
         self.events.append(("on", at, round(freq, 3), velocity))
 
-    def _note_off_at(self, at, freq, velocity=0.0):
+    def _note_off_at(self, at, freq, note=0.0):
         self.events.append(("off", at, round(freq, 3)))
 
     def _controls(self):
@@ -775,6 +775,7 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
     render(BUFFER / SR)  # the kernel logs a control entry: _heard has an anchor to read
     assert block[_shared.H_CTRL_LOGN] > 0
     monkeypatch.setattr(sequencer, "_live", lambda: True)
+    monkeypatch.setattr(effects, "_live", lambda: True)
     monkeypatch.setattr(sequencer, "_warned_no_loop", True)
     seq = Sequencer(bpm=120)
     seq.pattern(Recorder(one_shot=True), "x")
@@ -782,7 +783,8 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
     origin = seq._grid
     seq._tick(origin - 4000)  # the first frame: step 0 scheduled
     monkeypatch.setitem(sequencer._clock, "heard", origin + 6000.0)  # the frame's reading
-    assert seq.beat == 0.25 and seq.phase == 0.25 and seq.bar == 0
+    assert seq.beat == pytest.approx(0.25, abs=1e-9) and seq.phase == pytest.approx(0.25, abs=1e-9)
+    assert seq.bar == 0  # (the float rounding depends on where the sample clock stands)
     # A reopen holds the engine lock: the read neither waits nor drops the last reading.
     monkeypatch.setattr(_engine, "is_open", lambda: True)
     held, release = threading.Event(), threading.Event()
@@ -798,8 +800,8 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
     try:
         t = time.perf_counter()
         assert _engine.stream_time(wait=False) is None
-        assert sequencer._heard(sample_time(block)) is None
-        sequencer._tick_all()
+        assert effects._heard(sample_time(block)) is None
+        effects._frame_clock()  # a frame's reading
         assert time.perf_counter() - t < 0.05
         assert sequencer._clock["heard"] == origin + 6000.0
     finally:

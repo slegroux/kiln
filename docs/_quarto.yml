@@ -80,6 +80,8 @@ website:
             href: tutorials/agents.qmd
           - text: "Ecosystems: fields, life and evolved brains"
             href: tutorials/ecosystems.qmd
+          - text: "Multimodal agents: one body, seen and heard"
+            href: tutorials/multimodal-agents.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
@@ -387,6 +389,43 @@ quartodoc:
               package: kiln
             - name: agents.Status
               package: kiln
+    - title: Rhythm
+      desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+      contents:
+        - kind: page
+          path: rhythm
+          summary:
+            name: Rhythm
+            desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+          contents:
+            - name: agents.Rhythm
+              package: kiln
+            - name: agents.Wave
+              package: kiln
+    - title: Voices
+      desc: The most salient agents heard, each a voice that plays its body's rhythm in phase with the drawing.
+      contents:
+        - kind: page
+          path: voices
+          summary:
+            name: Voices
+            desc: The most salient agents heard, each a voice that plays its body's rhythm in phase with the drawing.
+          contents:
+            - name: agents.Voices
+              package: kiln
+    - title: Messages
+      desc: Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+      contents:
+        - kind: page
+          path: messages
+          summary:
+            name: Messages
+            desc: Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+          contents:
+            - name: agents.Messages
+              package: kiln
+            - name: agents.Inbox
+              package: kiln
     - title: Testing
       desc: Rendering frames and feeding events to a sketch in tests.
       contents:
@@ -602,6 +641,8 @@ quartodoc:
             - Master.level
             - Master.spectrum
             - Master.waveform
+            - Master.time
+            - Master.display_latency
             - mic
     - title: Effects
       desc: Effects for one instrument or the master bus, and the master limiter.

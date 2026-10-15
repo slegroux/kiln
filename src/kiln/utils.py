@@ -58,7 +58,12 @@ def call_soon(fn: Callable[..., object], *args: object) -> None:
 class FixedSteps:
     """The fixed steps due in one frame, from ``kiln.clock.fixed_steps``.
 
-    Iterating gives ``dt`` once per step due, and it can be iterated again.
+    Iterating gives ``dt`` once per step due, and it can be iterated again. While a
+    step's body runs, ``kiln.clock.step_time`` is that step's time; after the body,
+    and also when a loop leaves it early (``break``), Kiln's step hooks run (a
+    ``Rhythm`` starts the segments the step's rate changes call for there). Another
+    pass over the same frame's steps gives the same steps and step times but runs no
+    step's hooks twice.
 
     Attributes:
         rate: Steps per second.
@@ -68,14 +73,36 @@ class FixedSteps:
             were skipped.
     """
 
-    def __init__(self, rate: float, count: int, dropped: int) -> None:
+    def __init__(
+        self, rate: float, count: int, dropped: int, *, _start: float = 0.0, _taken: int = 0
+    ) -> None:
         self.rate = rate
         self.dt = 1.0 / rate
         self.count = count
         self.dropped = dropped
+        self._start = _start  # the accumulator's start, and the steps it had before these
+        self._taken = _taken
+        self._hooked = 0  # the steps whose hooks have run, so a second pass runs none again
 
     def __iter__(self) -> Iterator[float]:
-        return iter([self.dt] * self.count)
+        outer = _state.step_time  # a step of another rate, if this loop runs inside one
+        i = -1
+        try:
+            for i in range(self.count):
+                _state.step_time = self._start + (self._taken + i) * self.dt
+                yield self.dt
+                if i >= self._hooked:
+                    self._hooked = i + 1
+                    if _state.step_hooks:
+                        _state.run_step_hooks()
+        except GeneratorExit:  # the loop left early, after this step's body
+            if i >= self._hooked:
+                self._hooked = i + 1
+                if _state.step_hooks:
+                    _state.run_step_hooks()
+            raise
+        finally:
+            _state.step_time = outer
 
     def __len__(self) -> int:
         return self.count
@@ -145,6 +172,17 @@ class Clock:
         _state.target_fps = max(fps, 0.0)
         _state.next_deadline = 0.0
 
+    @property
+    def step_time(self) -> float | None:
+        """The time of the fixed step running now, in seconds on ``time``'s clock.
+
+        Inside ``for dt in kiln.clock.fixed_steps(rate):`` it is the step's start,
+        ``first call + steps taken * dt``, the same at any frame rate; outside a step it
+        is None. A ``Rhythm`` reads it, so a rate written in a step takes effect at that
+        step's time.
+        """
+        return _state.step_time
+
     def reset(self) -> None:
         """Restarts ``time`` at zero."""
         _state.start_time = time.perf_counter()
@@ -180,6 +218,12 @@ class Clock:
         frames. The number dropped is ``dropped`` on the result, for an overlay or a
         warning.
 
+        While a step's body runs, ``kiln.clock.step_time`` is that step's time: the
+        first call's time plus ``dt`` for every step taken before it, so step k has
+        the same time at any frame rate. Outside a step it is None. After each step's
+        body (or a ``break`` out of it), Kiln's step hooks run, once per step: a
+        second pass over the same frame's steps runs none of them again.
+
         Args:
             rate: Steps per second, above 0.
             max_steps: Most steps to give in one frame, at least 1.
@@ -206,9 +250,9 @@ class Clock:
         # The epsilon keeps a step that falls exactly on a frame from being lost to rounding.
         due = max(math.floor((now - clock.start) * rate + 1e-9) - clock.taken, 0)
         count = min(due, max_steps)
+        clock.result = FixedSteps(rate, count, due - count, _start=clock.start, _taken=clock.taken)
         clock.taken += due
         clock.frame = _state.frame_num
-        clock.result = FixedSteps(rate, count, due - count)
         return clock.result
 
     def __repr__(self) -> str:

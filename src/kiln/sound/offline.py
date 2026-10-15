@@ -2,10 +2,12 @@
 
 import gc
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import numpy as np
 
-from kiln.sound import _shared
+from kiln.sound import _shared, effects
 from kiln.sound._shared import (
     BLOCK_LEN,
     CHAIN_OFF,
@@ -90,6 +92,28 @@ def render(seconds: float) -> np.ndarray:
         if not mix(block, flat[start * channels : (start + n) * channels], silence, n, now, now):
             raise RuntimeError(_shared.STALE_MESSAGE)
     return out
+
+
+@contextmanager
+def rendering() -> Iterator[None]:
+    """Marks an offline render in progress for the length of a ``with`` block.
+
+    Inside it, sound counts as in use, as it does while the audio device plays: a
+    ``kiln.agents.Rhythm`` follows the heard clock (``kiln.master.time``), so a drawing
+    and its sound read one rule at one time. Wrap a frame loop that renders its sound
+    with ``render`` frame by frame (the docs' recordings do)::
+
+        with kiln.testing.pinned_clock(60), kiln.sound.offline.rendering():
+            render_frames(app, frames=240, on_frame=lambda _: clip.append(render(1 / 60)))
+
+    Outside one, rendering does not change the clock rhythms follow: a render made once
+    and then left idle must not stop them. Blocks nest.
+    """
+    effects._offline_renders += 1
+    try:
+        yield
+    finally:
+        effects._offline_renders -= 1
 
 
 def _reset(collect: bool = True) -> None:

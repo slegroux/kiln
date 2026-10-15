@@ -12,7 +12,8 @@ Per buffer it:
 2. stops the voices of dropped instruments (``_reap``);
 3. in chunks that end on the sample of the next scheduled event: applies the
    events due, allocating and stealing voices (``_drain_events``, protocol in
-   ``_shared``), keeps the sounding voices within budget (``_budget`` and
+   ``_shared``), copies the agents' bank table if Python published a new one
+   (``_bank``), keeps the sounding voices within budget (``_budget`` and
    ``_note_on``: ``SOUNDING_PER_INSTRUMENT`` each, ``SOUNDING_MAX`` analog voices'
    worth in all; the quietest released voice, else the oldest held one, fades out, and new
    voices past ``SOUNDING_MAX + ADMIT_SLACK`` wait a buffer), then runs every
@@ -38,6 +39,8 @@ never collide:
     | sfx        | 3     | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
     | drums      | 4..11 | kick, snare, clap, hihat, tom, rimshot, cowbell,     |
     |            |       | cymbal: one-shots from ``dsp.drums``, below          |
+    | bank       | 12    | the agents' bank of partials: ``fxc.bank``, below    |
+    | crowd      | 13    | the agents' crowd: ``fxc.crowd``, below              |
     | user       | 16+   | ``@kiln.voice`` kinds (reserved)                     |
 
 Implementing a kind means a ``_start_<kind>`` (initial state when a voice
@@ -92,6 +95,34 @@ A virtual-analog subtractive voice, built from ``kiln.sound.dsp``::
   glides there in octaves with time constant ``max(glide, GLIDE_S)``.
 - Continuous controls glide per voice over ``GLIDE_S``; waveforms, the filter
   type and the envelope and LFO settings apply at the next buffer.
+- The rhythm (``A_RHYTHM_*``, which ``kiln.agents.Voices`` writes; rule in ``_shared``)
+  is evaluated per sample at its sample of the clock (``H_FRAMES`` + j): its wave
+  multiplies the voice's output by ``max(1 + depth_amp * w, 0)``, after every filter, so
+  the loudness follows the rule with no delay, and adds ``depth_cutoff * w`` octaves to
+  the cutoff. The two depths glide like the other controls; the phase is exact at the
+  start of each chunk and steps by ``rate / sr`` per sample within it. Saw and square
+  jump twice a cycle: there the wave crosses over a raised cosine, ``RHYTHM_EDGE_S``
+  either side of the edge (symmetric, so the rule keeps its timing), as the kernel's
+  fades do, so the loudness never clicks.
+  With both depths 0 (a new instrument) the rule costs nothing. A held voice plays its
+  instrument's rule; a released one keeps the rule it last played (state slots 89..93).
+  So when a ``Voices`` slot passes to another agent, whose rule comes with its note, the
+  old note's release tail plays on as it was instead of jumping to the new rule.
+
+The bank and crowd kinds
+------------------------
+
+``kiln.agents.Voices`` plays them (protocol and layout in ``_shared``). Each is called
+through the function table (``FN_BANK``, ``FN_CROWD``), so it compiles in its own module
+(``fxc.bank``, ``fxc.crowd``), and its voice is one note held for as long as the
+``Voices`` lives. At every chunk ``_bank`` copies the bank table whole when Python has
+published a new one (the read side of its seqlock), and a bank voice renders its rows from
+that copy into scratch and the right scratch, which ``_render_agents`` adds to the pair
+instrument's bus. The budget counts a bank voice at ``BANK_ROW_COST`` per row that sounded
+in its last chunk (before its first, per row its instrument holds) and a crowd at
+``CROWD_COST``. Both are its victims of last resort: it
+fades them only when nothing else is left to fade, so a bank a Voices sized within the
+budget never goes out for a music note.
 
 The drum kinds
 --------------
@@ -128,9 +159,10 @@ Controls, at ``P_CTRL + A_*`` (``_shared``; ``Synth`` documents units and ranges
     19 filter_attack, 20 filter_decay, 21 filter_sustain, 22 filter_release,
     23 filter_env_amount,
     24 pitch_env_amount, 25 lfo_rate, 26 lfo_shape, 27 lfo_to_pitch,
-    28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide
+    28 lfo_to_cutoff, 29 lfo_to_pwm, 30 glide, then Pluck's own 31 and 32, and the
+    rhythm: 33 rate, 34 depth_amp, 35 depth_cutoff, 36 phase at sample 0, 37 wave
 
-State slots, from ``V_STATE`` (87 of the 120):
+State slots, from ``V_STATE`` (94 of the 120):
 
     | Slots  | Holds                                                             |
     |--------|-------------------------------------------------------------------|
@@ -161,6 +193,8 @@ State slots, from ``V_STATE`` (87 of the 120):
     | 84     | the ``H_CALLS`` they were computed in                             |
     | 85     | 0, or 1 + samples into the voice budget's fade-out                |
     | 86     | that fade's length, samples (``FADE_S`` or ``FADE_RELEASED_S``)   |
+    | 87, 88 | the rhythm's glided depths: loudness, cutoff (octaves)            |
+    | 89..93 | the rhythm's controls the voice plays (rate to wave)              |
 
 The voice stops (``V_ACTIVE`` 0) when its release is below ``SILENT`` (-90 dBFS at
 full scale), or when the budget's fade has ended.
@@ -202,12 +236,31 @@ from kiln.sound._shared import (
     A_PULSE_WIDTH,
     A_RELEASE,
     A_RESONANCE,
+    A_RHYTHM_DEPTH_AMP,
+    A_RHYTHM_DEPTH_CUTOFF,
+    A_RHYTHM_PHASE,
+    A_RHYTHM_RATE,
+    A_RHYTHM_WAVE,
     A_SUB_LEVEL,
     A_SUSTAIN,
+    AG_FADING,
+    AG_PRIV,
+    AG_ROWS,
     AGE_STEP,
     B_GEN,
     B_PAN,
     B_USED,
+    BANK_COPY_OFF,
+    BANK_HALF,
+    BANK_MAX,
+    BANK_OFF,
+    BANK_PAIR,
+    BANK_PAIR_GEN,
+    BANK_RETRIES,
+    BANK_ROW_COST,
+    BANK_ROWS,
+    BANK_STATE,
+    BANK_W,
     BUS_OFF,
     BUS_W,
     BUSES_OFF,
@@ -216,6 +269,7 @@ from kiln.sound._shared import (
     CHAIN_RETRIES,
     CHAIN_SLOTS,
     CHAIN_W,
+    CROWD_COST,
     CTRL_LOG_LEN,
     CTRL_LOG_OFF,
     CTRL_LOG_W,
@@ -230,9 +284,11 @@ from kiln.sound._shared import (
     EV_CONTROL,
     EV_NOTE_OFF,
     EV_NOTE_ON,
+    EV_RULE,
     EVENT_CAP,
     EVENT_OFF,
     EVENT_W,
+    FN_BANK,
     FN_LIMITER,
     FN_OFF,
     FN_USER,
@@ -264,6 +320,8 @@ from kiln.sound._shared import (
     H_T0,
     H_TLAST,
     KIND_ANALOG,
+    KIND_BANK,
+    KIND_CROWD,
     KIND_CYMBAL,
     KIND_KICK,
     KIND_SFX,
@@ -291,6 +349,7 @@ from kiln.sound._shared import (
     SCHED_OFF,
     SCHED_W,
     SCRATCH_OFF,
+    SCRATCH_R_OFF,
     SOUNDING_MAX,
     SOUNDING_PER_INSTRUMENT,
     V_ACTIVE,
@@ -300,6 +359,7 @@ from kiln.sound._shared import (
     V_GEN,
     V_INSTR,
     V_KIND,
+    V_NOTE,
     V_STATE,
     V_VELOCITY,
     VOICE_MEM_LEN,
@@ -351,11 +411,13 @@ S_COEF = 74  # coefficients computed once per buffer (10 slots)
 S_COEF_CALL = 84  # the H_CALLS they were computed in
 S_FADE = 85  # 0, or 1 + samples into the voice budget's fade
 S_FADE_N = 86  # that fade's length, samples
-S_END = 87
+S_RHYTHM = 87  # the rhythm's glided depths (2 slots): loudness, cutoff
+S_RULE = 89  # the rhythm's controls the voice plays (5 slots, from A_RHYTHM_RATE on)
+S_END = 94
 FILTER_SLOTS = 6
 # Every analog state slot fits in the voice record: a larger S_END would overwrite the
 # next voice (Numba has no bounds checks).
-assert V_STATE + S_END <= VOICE_W, (V_STATE, S_END, VOICE_W)
+assert V_STATE + S_END <= V_NOTE, (V_STATE, S_END, V_NOTE)
 # The glided controls, in slot order from S_SMOOTH (S_SMOOTH + 3 is the volume).
 SMOOTHED = (
     A_CUTOFF,
@@ -403,10 +465,14 @@ ADMIT_SLACK = 8
 # quarter of an exponential release is inaudible, but would still cost a voice.
 SILENT = 10.0 ** (-90.0 / 20.0)
 CHOKE_S = 0.003  # a choked drum hit fades out over this (raised cosine)
-assert V_STATE + drums.SLOTS <= VOICE_W, (V_STATE, drums.SLOTS, VOICE_W)
-assert V_STATE + sfxr.SLOTS <= VOICE_W, (V_STATE, sfxr.SLOTS, VOICE_W)
+assert V_STATE + drums.SLOTS <= V_NOTE, (V_STATE, drums.SLOTS, V_NOTE)
+assert V_STATE + sfxr.SLOTS <= V_NOTE, (V_STATE, sfxr.SLOTS, V_NOTE)
+# The bank and crowd voices clear AG_PRIV + 16 slots from V_STATE (_start_agents).
+assert V_STATE + AG_PRIV + 16 <= V_NOTE, (V_STATE, AG_PRIV, V_NOTE)
 assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
+# The rhythm's saw and square cross their edges over a raised cosine this long either side.
+RHYTHM_EDGE_S = 0.001
 
 
 @njit(**_JIT)
@@ -448,10 +514,39 @@ def _start_analog(block, v, p):
     block[s + S_LFO + 1] = osc.white(block, s + S_RNG)
     for i in range(len(SMOOTHED)):
         block[s + S_SMOOTH + i] = _target(block, p, SMOOTHED[i])
+    block[s + S_RHYTHM] = block[p + P_CTRL + A_RHYTHM_DEPTH_AMP]
+    block[s + S_RHYTHM + 1] = block[p + P_CTRL + A_RHYTHM_DEPTH_CUTOFF]
 
 
 @njit(**_JIT)
-def _render_analog(block, v, n, sr, k_glide):
+def _rhythm_wave(wave, phase, edge):
+    """The rhythm's wave at ``phase`` (cycles, in [0, 1)), -1 to 1, as ``agents.Wave`` has it.
+
+    ``edge`` (cycles) is the half-width of the raised-cosine crossing at the saw's and the
+    square's jumps; 0 keeps them sharp.
+    """
+    if wave == 0:
+        return math.sin(2.0 * math.pi * phase)
+    if wave == 1:
+        x = phase - 0.25
+        x -= math.floor(x)
+        return 4.0 * abs(x - 0.5) - 1.0
+    d = phase - 0.5
+    if wave == 2:
+        if abs(d) < edge:  # down over a raised cosine, from the ramp's value at each end
+            return (1.0 - 2.0 * edge) * math.cos(0.5 * math.pi * (d / edge + 1.0))
+        x = phase + 0.5
+        return 2.0 * (x - math.floor(x)) - 1.0
+    if abs(d) < edge:
+        return math.cos(0.5 * math.pi * (d / edge + 1.0))
+    d = phase if phase < 0.5 else phase - 1.0
+    if abs(d) < edge:  # up, -1 to 1
+        return -math.cos(0.5 * math.pi * (d / edge + 1.0))
+    return 1.0 if phase < 0.5 else -1.0
+
+
+@njit(**_JIT)
+def _render_analog(block, v, n, sr, k_glide, t0):
     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
     c = p + P_CTRL
     s = v + V_STATE
@@ -504,6 +599,24 @@ def _render_analog(block, v, n, sr, k_glide):
     cut_max = math.log2(0.45 * sr2)
     drive_in = math.log(10.0) * DRIVE_DB / 20.0
     s_frq = s + S_FREQ
+    # The rhythm: the phase at this chunk's first sample, t0, exact; then a step a sample.
+    # A held voice plays its instrument's rule; a released one keeps the rule it last
+    # played, so the tail of a slot's old note never takes on the next note's rule.
+    rule = s + S_RULE - A_RHYTHM_RATE  # rule + A_RHYTHM_* is the voice's copy of the control
+    if gate > 0.0:
+        for i in range(A_RHYTHM_RATE, A_RHYTHM_WAVE + 1):
+            block[rule + i] = block[c + i]
+    t_rda = block[rule + A_RHYTHM_DEPTH_AMP]
+    t_rdc = block[rule + A_RHYTHM_DEPTH_CUTOFF]
+    rda = block[s + S_RHYTHM]
+    rdc = block[s + S_RHYTHM + 1]
+    rhythm = t_rda != 0.0 or t_rdc != 0.0 or rda != 0.0 or rdc != 0.0
+    r_rate = max(block[rule + A_RHYTHM_RATE], 0.0)
+    r_wave = int(block[rule + A_RHYTHM_WAVE])
+    r_inc = r_rate / sr
+    r_edge = min(r_rate * RHYTHM_EDGE_S, 0.25)
+    r_ph = block[rule + A_RHYTHM_PHASE] + r_rate * t0 / sr
+    r_ph -= math.floor(r_ph)
 
     logf = math.log2(max(block[s_frq], 1e-3))
     prev_gate = block[s + S_GATE]
@@ -580,6 +693,17 @@ def _render_analog(block, v, n, sr, k_glide):
         kt += k * (t_kt - kt)
         vel += k * (t_vel - vel)
         logf += k_port * (t_logf - logf)
+        r_gain = 1.0
+        r_cut = 0.0
+        if rhythm:
+            rda += k * (t_rda - rda)
+            rdc += k * (t_rdc - rdc)
+            w = _rhythm_wave(r_wave, r_ph, r_edge)
+            r_gain = max(1.0 + rda * w, 0.0)
+            r_cut = rdc * w
+            r_ph += r_inc
+            if r_ph >= 1.0:
+                r_ph -= 1.0
 
         amp = env.adsr(block, s + S_AMP, a_c, d_c, sus, r_c)
         if amp * vel * vol * VOICE_GAIN < SILENT and (
@@ -608,7 +732,7 @@ def _render_analog(block, v, n, sr, k_glide):
         dts = 0.5 * dt1
         width = min(max(pw + lw * mod, 0.02), 0.98)
         step = (width - width0) / OVERSAMPLE  # ramp the width across the sub-samples
-        fc = cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
+        fc = cut + r_cut + fea * fenv + lc * mod + kt * (pitch - LOG2_C4)
         g = flt.prewarp(2.0 ** min(max(fc, 3.3), cut_max), sr4)
         gain_in = DRIVE_BASE * math.exp(drive_in * drive)
         gain_out = VOICE_GAIN / (DRIVE_BASE * math.exp(0.5 * drive_in * drive))
@@ -665,7 +789,7 @@ def _render_analog(block, v, n, sr, k_glide):
         width0 = width
         y = flt.halfband_down(block, s + S_DEC, y0, y2, flt.HALFBAND_EVEN, flt.HALFBAND_ODD)
         y = flt.dc_block(block, s + S_DC, y, dc_pole)
-        block[SCRATCH_OFF + j] += y * vel * vol * fade_gain
+        block[SCRATCH_OFF + j] += y * vel * vol * fade_gain * r_gain
 
     block[s_frq] = 2.0**logf
     block[s + S_FADE] = fade
@@ -673,6 +797,8 @@ def _render_analog(block, v, n, sr, k_glide):
     block[s + S_PH2] = ph2
     block[s + S_PHSUB] = phs
     block[s + S_VEL] = _settle(vel, t_vel)
+    block[s + S_RHYTHM] = _settle(rda, t_rda)
+    block[s + S_RHYTHM + 1] = _settle(rdc, t_rdc)
     block[s + S_WIDTH] = width0
     block[sm] = cut
     block[sm + 1] = res
@@ -753,6 +879,22 @@ def _start_drum(block, v, p):
 
 
 @njit(**_JIT)
+def _start_agents(block, v):
+    """A bank or crowd voice from silence: its state at 0, a bank's rows at spread phases."""
+    s = v + V_STATE
+    for i in range(AG_PRIV + 16):
+        block[s + i] = 0.0
+    if int(block[v + V_KIND]) == KIND_CROWD:
+        osc.seed(block, s + AG_PRIV, block[H_FRAMES] * 977.0 + v)
+    else:
+        m = _memory(v)
+        for r in range(BANK_MAX):  # phase, amplitudes, pitch: no row starts in phase
+            block[m + r * BANK_STATE] = (r * 0.6180339887498949) % 1.0
+            for i in range(1, BANK_STATE):
+                block[m + r * BANK_STATE + i] = 0.0
+
+
+@njit(**_JIT)
 def _start(block, v, p):
     """Initialises voice ``v``'s state for its kind (a voice starting from silence)."""
     kind = int(block[v + V_KIND])
@@ -760,6 +902,8 @@ def _start(block, v, p):
         _start_analog(block, v, p)
     elif _is_drum(kind):
         _start_drum(block, v, p)
+    elif kind == KIND_BANK or kind == KIND_CROWD:
+        _start_agents(block, v)
     elif kind == KIND_SFX:
         sfxr.start(
             block,
@@ -787,6 +931,8 @@ def _fade(block, v):
             block[v + V_STATE + S_FADE_N] = samples
     elif _has_header(kind):
         drums.fade(block, v + V_STATE, samples)
+    elif kind == KIND_BANK or kind == KIND_CROWD:
+        block[v + V_STATE + AG_FADING] = 1.0  # released: it fades out over AG_FADE_S
     else:
         block[v + V_ACTIVE] = 0.0  # a kind without a fade stops
     block[H_BUDGET_FADES] += 1.0
@@ -797,17 +943,43 @@ def _fading(block, v):
     kind = int(block[v + V_KIND])
     if kind == KIND_ANALOG:
         return block[v + V_STATE + S_FADE] != 0.0
+    if kind == KIND_BANK or kind == KIND_CROWD:
+        return block[v + V_STATE + AG_FADING] != 0.0
     return _has_header(kind) and drums.fading(block, v + V_STATE)
 
 
 @njit(**_JIT)
-def _cost(kind):
-    """What a voice of ``kind`` costs against the budget, in analog voices."""
+def _kind_cost(kind):
+    """What a new voice of ``kind`` costs against the budget, in analog voices.
+
+    A bank is admitted at 0, so it never waits for music notes (it goes last); from then
+    on it costs what ``_cost`` says.
+    """
     if _is_drum(kind):
         return drums.COST[kind - KIND_KICK]
     if kind == KIND_SFX:
         return sfxr.COST
+    if kind == KIND_BANK:
+        return 0.0
+    if kind == KIND_CROWD:
+        return CROWD_COST
     return 1.0
+
+
+@njit(**_JIT)
+def _cost(block, v):
+    """What voice ``v`` costs against the budget now, in analog voices.
+
+    A bank costs the rows that sounded in its last chunk; before its first, every row its
+    instrument holds, so the notes admitted beside a starting bank count it.
+    """
+    kind = int(block[v + V_KIND])
+    if kind == KIND_BANK:
+        if _fresh(block, v):
+            p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W + P_CTRL
+            return min(max(block[p + BANK_ROWS], 0.0), BANK_MAX) * BANK_ROW_COST
+        return block[v + V_STATE + AG_ROWS] * BANK_ROW_COST
+    return _kind_cost(kind)
 
 
 @njit(**_JIT)
@@ -825,7 +997,8 @@ def _loudness(block, v):
 @njit(**_JIT)
 def _victim(block, slot, need):
     """The voice to fade: of instrument ``slot`` (all when -1), a released one, else the
-    oldest held one; -1 when there is none (fresh and fading voices are never taken).
+    oldest held one, else a bank or a crowd; -1 when there is none (fresh and fading voices
+    are never taken).
 
     Among released voices, one whose cost frees at least ``need`` (in analog voices)
     comes first, so a cheap drum tail is not cut to make room for a synth voice; then
@@ -840,8 +1013,12 @@ def _victim(block, slot, need):
             continue
         if slot >= 0 and int(block[v + V_INSTR]) != slot:
             continue
-        if block[v + V_GATE] == 0.0:
-            rank = 2 if _cost(int(block[v + V_KIND])) >= need else 1
+        kind = int(block[v + V_KIND])
+        if kind == KIND_BANK or kind == KIND_CROWD:
+            rank = -1  # the last resort: a Voices sized them within the budget
+            key = -block[v + V_AGE]
+        elif block[v + V_GATE] == 0.0:
+            rank = 2 if _cost(block, v) >= need else 1
             key = _loudness(block, v)
         else:
             rank = 0
@@ -860,7 +1037,7 @@ def _sounding_cost(block):
     for k in range(MAX_VOICES):
         v = VOICE_OFF + k * VOICE_W
         if block[v + V_ACTIVE] != 0.0 and not _fading(block, v):
-            total += _cost(int(block[v + V_KIND]))
+            total += _cost(block, v)
     return total
 
 
@@ -878,7 +1055,7 @@ def _budget(block):
         v = _victim(block, -1, total - SOUNDING_MAX - 1.0)
         if v < 0:
             break  # only fresh voices are over: they become victims next buffer
-        total -= _cost(int(block[v + V_KIND]))
+        total -= _cost(block, v)
         _fade(block, v)
 
 
@@ -1007,8 +1184,10 @@ def _choke(block, slot, p, gen, poly):
 
 
 @njit(**_JIT)
-def _note_on(block, slot, p, freq, velocity, started):
+def _note_on(block, slot, p, freq, velocity, started, note):
     """Plays a note on instrument ``slot``. Returns False to wait for the next buffer.
+
+    ``note`` names the note (its event's queue index plus 1), for a release of it alone.
 
     Polyphony ``n`` holds at most ``n`` notes: a note beyond that releases the
     instrument's oldest held note (voice stealing). Polyphony 1 is mono legato: a
@@ -1038,7 +1217,7 @@ def _note_on(block, slot, p, freq, velocity, started):
         v = VOICE_OFF + k * VOICE_W
         if block[v + V_ACTIVE] == 0.0 or _fading(block, v):
             continue
-        total += _cost(int(block[v + V_KIND]))
+        total += _cost(block, v)
         if int(block[v + V_INSTR]) != slot:
             continue
         own += 1
@@ -1059,6 +1238,7 @@ def _note_on(block, slot, p, freq, velocity, started):
                 return False
             block[newest + V_FREQ] = freq
             block[newest + V_AGE] = age
+            block[newest + V_NOTE] = note
             block[H_NOTES_ON] += 1.0
             return True
         keep = poly - 1  # held notes that may stay beside this one
@@ -1068,8 +1248,8 @@ def _note_on(block, slot, p, freq, velocity, started):
         make_room = own >= SOUNDING_PER_INSTRUMENT
         if make_room and own_ready == 0:
             return False  # all of its voices are fresh
-        freed = _cost(kind) if make_room else 0.0
-        if total - freed + _cost(kind) > SOUNDING_MAX + ADMIT_SLACK:
+        freed = _kind_cost(kind) if make_room else 0.0
+        if total - freed + _kind_cost(kind) > SOUNDING_MAX + ADMIT_SLACK:
             block[H_ADMIT_WAITS] += 1.0
             return False
     v = _free_voice(block)
@@ -1096,13 +1276,17 @@ def _note_on(block, slot, p, freq, velocity, started):
     block[v + V_GATE] = 0.0 if drum else 1.0  # a one-shot: nothing to release
     block[v + V_AGE] = age
     _start(block, v, p)
+    block[v + V_NOTE] = note
     block[H_NOTES_ON] += 1.0
     return True
 
 
 @njit(**_JIT)
-def _note_off(block, slot, gen, freq):
+def _note_off(block, slot, gen, freq, note):
     """Releases instrument ``slot``'s held notes at ``freq``, within a quarter semitone (all if 0).
+
+    A ``note`` other than 0 releases that note only (``V_NOTE``): a later note at the
+    same pitch, which took over the instrument, keeps playing.
 
     Returns False, releasing nothing, while one of them has not sounded yet.
     """
@@ -1115,6 +1299,7 @@ def _note_off(block, slot, gen, freq):
                 and int(block[v + V_INSTR]) == slot
                 and block[v + V_GEN] == gen
                 and (freq == 0.0 or abs(block[v + V_FREQ] - freq) <= NOTE_MATCH * freq)
+                and (note == 0.0 or block[v + V_NOTE] == note)
             ):
                 if not apply and _fresh(block, v):
                     return False
@@ -1124,8 +1309,9 @@ def _note_off(block, slot, gen, freq):
 
 
 @njit(**_JIT)
-def _apply(block, e, started):
-    """Applies the event record at offset ``e``: 0 means wait, 1 applied, 2 a note started.
+def _apply(block, e, started, seq):
+    """Applies the event record at offset ``e``, index ``seq`` in the queue: 0 means wait,
+    1 applied, 2 a note started.
 
     The events of a dropped instrument (its slot's generation moved on, or it is
     inactive) are applied as nothing. A queue row already seen has its type negated.
@@ -1138,14 +1324,19 @@ def _apply(block, e, started):
     if block[p + P_GEN] != gen or block[p + P_ACTIVE] == 0.0:
         return 1
     if kind == EV_NOTE_ON:
-        return 2 if _note_on(block, slot, p, block[e + 2], block[e + 3], started) else 0
+        note = seq + 1.0
+        return 2 if _note_on(block, slot, p, block[e + 2], block[e + 3], started, note) else 0
     if kind == EV_NOTE_OFF:
-        return 1 if _note_off(block, slot, gen, block[e + 2]) else 0
+        return 1 if _note_off(block, slot, gen, block[e + 2], block[e + 3]) else 0
     if kind == EV_CONTROL:
         index = int(block[e + 2])
         # The named controls: volume, pan, and the kind's own; never the gen or active words.
         if index == P_VOLUME or index == P_PAN or P_CTRL <= index < PARAM_W:
             block[p + index] = block[e + 3]
+        return 1
+    if kind == EV_RULE:  # both numbers of the rule, together: it never tears
+        block[p + P_CTRL + A_RHYTHM_RATE] = block[e + 2]
+        block[p + P_CTRL + A_RHYTHM_PHASE] = block[e + 3]
         return 1
     return 1
 
@@ -1255,7 +1446,7 @@ def _drain_events(block, clock, waiting, scan, budget, sched_budget):
             result = 0
             if budget > 0:
                 budget -= 1
-                result = _apply(block, q, started)
+                result = _apply(block, q, started, i)
             if result == 0:
                 waiting |= 1 << slot
                 if best >= 0 and int(block[best] % MAX_INSTR) == slot:
@@ -1269,7 +1460,7 @@ def _drain_events(block, clock, waiting, scan, budget, sched_budget):
             result = 0
             if sched_budget > 0:
                 sched_budget -= 1
-                result = _apply(block, best, started)
+                result = _apply(block, best, started, block[best + 5])
             if result == 0:
                 waiting |= 1 << slot
             else:
@@ -1307,18 +1498,78 @@ def _voice_begin(block, n):
 @njit(**_JIT)
 def _voice_end(block, v, n):
     """Adds the voice in scratch to its instrument's mono bus (NaN and infinity become 0)."""
-    slot = int(block[v + V_INSTR])
+    _bus_add(block, int(block[v + V_INSTR]), SCRATCH_OFF, n)
+
+
+@njit(**_JIT)
+def _bus_add(block, slot, source, n):
+    """Adds ``n`` samples at ``source`` to instrument ``slot``'s mono bus (NaN, inf to 0)."""
     used = BUS_OFF + slot * BUS_W + B_USED
     bus = BUSES_OFF + slot * MAX_FRAMES
     if block[used] == 0.0:
         block[used] = 1.0
         for j in range(n):
-            y = block[SCRATCH_OFF + j]
+            y = block[source + j]
             block[bus + j] = y if y - y == 0.0 else 0.0
     else:
         for j in range(n):
-            y = block[SCRATCH_OFF + j]
+            y = block[source + j]
             block[bus + j] += y if y - y == 0.0 else 0.0
+
+
+@njit(**_JIT)
+def _bank(block):
+    """Copies the bank table whole, when Python has published a new one.
+
+    The read side of its seqlock (protocol in ``_shared``): the version, a fence, the
+    published half into the copy not in use, a fence, the same version again, and only
+    then is that copy the one in use. A different version means Python wrote meanwhile:
+    it copies again, at most ``BANK_RETRIES`` times, and otherwise the voices play on from
+    the copy they have, until the next chunk.
+    """
+    c = BANK_COPY_OFF
+    if block[BANK_OFF] == block[c]:
+        return
+    for _ in range(BANK_RETRIES):
+        version = block[BANK_OFF]
+        fence()  # the half was written before the version that publishes it
+        half = BANK_OFF + 1 + (int(version) & 1) * BANK_HALF
+        spare = 1 - int(block[c + 1])
+        copy = c + 2 + spare * BANK_HALF
+        count = min(max(int(block[half]), 0), BANK_MAX)
+        block[copy] = count
+        for i in range(count * BANK_W):
+            block[copy + 1 + i] = block[half + 1 + i]
+        fence()  # the copy is done before the version is checked again
+        if block[BANK_OFF] == version:
+            block[c + 1] = spare
+            block[c] = version
+            return
+
+
+@njit(**_JIT)
+def _render_agents(block, v, n, sr, t0):
+    """Renders a bank or crowd voice through the function table; a bank's right channel
+    goes to its pair instrument's bus.
+
+    The pair is fed while its slot is still the pair's (its generation), dropped or not:
+    a dropped Voices' bank fades out on both channels, and a new owner of the slot gets
+    none of it.
+    """
+    kind = int(block[v + V_KIND])
+    address = int(block[FN_OFF + FN_BANK + kind - KIND_BANK])
+    if address == 0:
+        block[v + V_ACTIVE] = 0.0  # never installed: nothing can render it
+        return
+    for j in range(n):
+        block[SCRATCH_R_OFF + j] = 0.0
+    call(address, block, v, int(t0), SCRATCH_OFF, SCRATCH_R_OFF, n, sr)
+    if kind == KIND_BANK:
+        p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W + P_CTRL
+        pair = int(block[p + BANK_PAIR])
+        q = PARAM_OFF + pair * PARAM_W
+        if 0 <= pair < MAX_INSTR and block[q + P_GEN] == block[p + BANK_PAIR_GEN]:
+            _bus_add(block, pair, SCRATCH_R_OFF, n)
 
 
 @njit(**_JIT)
@@ -1517,6 +1768,7 @@ def mix(block, out, inp, frames, now, dac):
         )
         if next_at < clock + done + n:
             n = max(1, int(math.ceil(next_at - clock - done)))
+        _bank(block)
         _budget(block)
         for k in range(MAX_VOICES):
             v = VOICE_OFF + k * VOICE_W
@@ -1524,7 +1776,7 @@ def mix(block, out, inp, frames, now, dac):
                 _voice_begin(block, n)
                 kind = int(block[v + V_KIND])
                 if kind == KIND_ANALOG:
-                    _render_analog(block, v, n, sr, k_glide)
+                    _render_analog(block, v, n, sr, k_glide, clock + done)
                 elif _is_drum(kind):
                     p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
                     level = drums.render(
@@ -1546,6 +1798,8 @@ def mix(block, out, inp, frames, now, dac):
                     )
                     if level < SILENT:
                         block[v + V_ACTIVE] = 0.0
+                elif kind == KIND_BANK or kind == KIND_CROWD:
+                    _render_agents(block, v, n, sr, clock + done)
                 else:  # no renderer for this kind: stop the voice rather than leak it
                     # (KIND_USER 16..31 included: a new kind needs its branch before this else)
                     block[v + V_ACTIVE] = 0.0

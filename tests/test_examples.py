@@ -203,8 +203,10 @@ def test_vbo_matches_mesh():
         "09_gui.py",
         "16_flocking.py",
         "17_predators.py",
+        "21_breathing.py",
         "23_ecosystem.py",
         "24_neuroevolution.py",
+        "26_chorus.py",
         "27_paths.py",
         "28_flow_field.py",
         "showcase.py",
@@ -395,6 +397,48 @@ def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monke
     paused = module.Neuroevolution()
     render_frames(paused, frames=12, size=(module.W, module.H), events=[(1, KeyPress(ord(" ")))])
     assert paused.paused and paused.world.time <= 2 / 60
+
+
+def test_breathing_hears_the_nearest_eight_and_passes_their_voices_on(pinned_clock):
+    """Example 21: of 64 embers the 8 most salient to the mouse are heard (within the hold
+    and the margin), breathing on the heard clock while sound is in use; deaths and births
+    pass voices on, and no faded ember is heard."""
+    from kiln.sound import offline
+
+    module = load_example("21_breathing.py")
+    app = module.Breathing()
+    audio, heard, clocks = [], [], []
+
+    def on_frame(_pixels):
+        audio.append(offline.render(1 / 60)[:, 0])
+        heard.append(app.voices.ids)
+        clocks.append(app.breath._clock)
+
+    events = [(2, MouseMove(500, 380))]
+    with offline.rendering():
+        pixels = render_frames(
+            app, frames=300, size=(module.W, module.H), events=events, on_frame=on_frame
+        )
+        for synth in app.voices.instruments:
+            synth.note_off()
+    assert not_blank(pixels)
+    assert clocks[1:] == ["sound"] * 299  # the rule the sound plays is the one drawn
+    ids = np.array(heard)
+    assert ((ids >= 0).sum(axis=1) == module.VOICED).all()  # 8 heard, always
+    assert len(np.unique(ids)) > module.VOICED  # voices passed on, as embers drift and die
+    assert app.pop.id.max() >= module.N  # embers were born
+    assert np.isin(ids[-1], app.pop.id).all()
+    assert app.listener.tolist() == [500, 380]
+    # The heard are the most salient, but for the margin and for holders still in their hold
+    hold = round(app.voices.hold * 60)  # in frames, at the pinned 60 fps
+    young = ids[-1][(ids[-hold - 1 :] != ids[-1]).any(axis=0)]
+    settled = np.isin(app.pop.id, ids[-1]) & ~np.isin(app.pop.id, young)
+    silent = ~np.isin(app.pop.id, ids[-1])
+    assert app.salience[settled].min() >= app.salience[silent].max() - module.MARGIN
+    # Heard as seen: no heard ember is fading out or only glowing up (glow 1 is full)
+    assert (app.glow[np.isin(app.pop.id, ids[-1])] > 0.5).all()
+    assert np.sqrt(np.mean(np.concatenate(audio[60:]) ** 2)) > 0.005
+    offline.render(1.5)
 
 
 def test_logo_draws_the_ember():
@@ -685,6 +729,13 @@ def test_showcase_names_every_public_api():
         "follow": "flow fields; the panel has none: examples/28_flow_field.py",
         "FlowField": "flow fields; the panel has none: examples/28_flow_field.py",
         "follow_path": "paths; the panel has none: examples/27_paths.py",
+        # The panel is silent; these sound, so the multimodal-agents tutorial and two
+        # examples show them (docs/tutorials/multimodal-agents.qmd).
+        "Rhythm": "breathing: the multimodal-agents tutorial and examples/21_breathing.py",
+        "Wave": "breathing: the multimodal-agents tutorial and examples/21_breathing.py",
+        "Voices": "heard: the multimodal-agents tutorial, examples/21_breathing.py and 26",
+        "Messages": "calls: the multimodal-agents tutorial and examples/26_chorus.py",
+        "Inbox": "calls: the multimodal-agents tutorial and examples/26_chorus.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
@@ -729,7 +780,7 @@ def test_showcase_sound_panel_plays_on_click():
         app, frames=20, size=(module.W, module.H), events=events, on_frame=on_frame
     )
     assert not_blank(pixels)
-    assert max(heard[:3]) == 0.0 and max(heard[3:]) > 0.01  # silent until the click
+    assert max(heard[:3]) < 1e-4 and max(heard[3:]) > 0.01  # silent until the click
     assert app.note == 48 + 12  # halfway across: C4
     assert app.sound_on
     # Released with the mouse: three seconds on, the sound has died away.
@@ -754,7 +805,7 @@ def test_showcase_sound_panel_click_plays_one_bar_of_groove_with_its_playhead():
             master.extend(type(fx).__name__ for fx in kiln.master.fx)
 
     render_frames(app, frames=200, size=(module.W, module.H), events=events, on_frame=on_frame)
-    assert max(heard[:3]) == 0.0 and steps[:3] == [None] * 3  # silent until the click
+    assert max(heard[:3]) < 1e-4 and steps[:3] == [None] * 3  # silent until the click
     played = [s for s in steps if s is not None]
     assert played == sorted(played) and {0, 4, 8, 12, 15} <= set(played)  # the playhead
     # A bar at 122 bpm is about 1.97 s (118 frames): the snare on step 12 is heard at

@@ -17,7 +17,13 @@ gives the rays' directions), ``drive`` turns its outputs into velocities, and
 ``next_generation`` breeds a scored population's genes into the next one's
 (``Selection``). A ``Tree`` ticks every
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
-composites and leaves made with ``@agents.leaf`` and ``@agents.condition``.
+composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. A ``Rhythm``
+gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
+through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most salient
+agents a voice each that plays the same rule, so what is seen breathing is heard
+breathing, in phase. ``Messages`` carries discrete events
+between agents, in topics with payload columns: ``send`` queues them, ``deliver`` turns a
+step's sends into inboxes for the next, and ``count`` and ``inbox`` read them.
 """
 
 from kiln.agents.brains import Activation, Brains, drive
@@ -25,7 +31,9 @@ from kiln.agents.evolve import Selection, next_generation
 from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
+from kiln.agents.messages import Inbox, Messages
 from kiln.agents.population import Population
+from kiln.agents.rhythm import Rhythm, Wave
 from kiln.agents.senses import Senses
 from kiln.agents.sensors import ray_directions, rays
 from kiln.agents.steer import (
@@ -44,6 +52,7 @@ from kiln.agents.steer import (
     wander,
 )
 from kiln.agents.tree import Selector, Sequence, Status, Tree, condition, is_kind, leaf
+from kiln.agents.voices import Voices
 
 __all__ = [
     "Activation",
@@ -53,13 +62,18 @@ __all__ = [
     "FieldEdge",
     "FlowField",
     "Genome",
+    "Inbox",
+    "Messages",
     "Population",
+    "Rhythm",
     "Selection",
     "Selector",
     "Senses",
     "Sequence",
     "Status",
     "Tree",
+    "Voices",
+    "Wave",
     "align",
     "arrive",
     "avoid",

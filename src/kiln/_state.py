@@ -5,6 +5,8 @@ friends find the current renderer here instead of taking it as an argument.
 The window sets these attributes when it opens and resets them when it closes.
 """
 
+import os
+import sys
 import time
 import warnings
 from collections import deque
@@ -66,6 +68,13 @@ escape_quits = True
 # warned about once and removed from this list, so it cannot fail every frame; the
 # frame loop carries on (KeyboardInterrupt and SystemExit still propagate).
 frame_hooks: list = []
+# Called with no arguments after the body of every fixed step (``kiln.clock.fixed_steps``),
+# while ``step_time`` still reads that step's time, and never outside a step: a rhythm
+# starts the segments that step's rate changes call for there. A hook that raises is
+# warned about once and removed, as a frame hook is.
+step_hooks: list = []
+# The time of the fixed step whose body is running, on Kiln's clock; None outside a step.
+step_time: float | None = None
 # Called with no arguments when a run ends (``reset``, as the window closes): the sound
 # Sequencer stops there, so nothing a sketch started outlives it. A hook that raises is
 # warned about and the rest still run, so one failure never leaves the next run stale.
@@ -80,7 +89,13 @@ def _hook_name(hook) -> str:
 
 
 def run_frame_hooks() -> None:
-    """Runs ``frame_hooks``; one that raises is warned about once and dropped."""
+    """Runs ``frame_hooks``; one that raises is warned about once and dropped.
+
+    It first clears ``step_time``, which a step loop left unfinished (an iterator held
+    part way) would otherwise leave set past ``App.update``.
+    """
+    global step_time
+    step_time = None
     for hook in tuple(frame_hooks):
         try:
             hook()
@@ -91,6 +106,30 @@ def run_frame_hooks() -> None:
                 f"frame hook {_hook_name(hook)} raised {error!r} and was removed",
                 RuntimeWarning,
                 stacklevel=2,
+            )
+
+
+# Kiln's own modules and beartype's call wrappers, which a warning should point past
+_INSIDE = (os.path.dirname(__file__) + os.sep, "<@beartype")
+
+
+def run_step_hooks() -> None:
+    """Runs ``step_hooks``; one that raises is warned about once and dropped."""
+    for hook in tuple(step_hooks):
+        try:
+            hook()
+        except Exception as error:
+            if hook in step_hooks:
+                step_hooks.remove(hook)
+            # Point at the sketch's step loop: the first frame outside Kiln, counted, as
+            # type checking wraps every call into Kiln in a frame of its own.
+            level, frame = 2, sys._getframe(1)
+            while frame is not None and frame.f_code.co_filename.startswith(_INSIDE):
+                level, frame = level + 1, frame.f_back
+            warnings.warn(
+                f"step hook {_hook_name(hook)} raised {error!r} and was removed",
+                RuntimeWarning,
+                stacklevel=level,
             )
 
 

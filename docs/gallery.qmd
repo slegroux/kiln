@@ -324,6 +324,58 @@ Run it with `uv run python examples/28_flow_field.py`. Source:
 [`examples/28_flow_field.py`](https://github.com/slegroux/kiln/blob/main/examples/28_flow_field.py).
 :::
 
+::: {.gallery-card}
+### Breathing
+
+Sixty-four embers drift in the dark, each breathing at its own slow pace, and the eight
+nearest the listener are heard: a breath swells an ember on screen and, by the same rule,
+the loudness and brightness of its voice, so an ember is heard to breathe in when it is seen
+to. The next 24 hum as quiet partials and the rest breathe together as one soft murmur. In
+the video the mouse sweeps across the room and the voices pass from ember to ember as it
+goes. It is an original piece, and it needs the sound extra.
+
+```{python}
+#| echo: false
+# The mouse sweeps left to right across the room (60 fps frames).
+events = [(i, MouseMove(160 + 960 * (i - 30) / 360, 420 + 120 * math.sin(i / 40))) for i in range(30, 390)]
+record_visual(example("21_breathing.py").Breathing(), frames=420, size=(1280, 800), width=640, crf=30, events=events, loudness=-18)
+```
+
+The techniques: an `agents.Rhythm` on a `breath_rate` field, read by the drawing and by
+`agents.Voices`, which gives the most salient embers a voice each, a bank of partials and a
+crowd ([multimodal agents](tutorials/multimodal-agents.qmd#thousands-voices-partials-and-a-crowd)).
+
+**Controls.** Move the mouse among the embers to listen to them. `h` hides the caption,
+`esc` quits.
+
+Run it with `uv run python examples/21_breathing.py`. Source:
+[`examples/21_breathing.py`](https://github.com/slegroux/kiln/blob/main/examples/21_breathing.py).
+:::
+
+::: {.gallery-card}
+### Chorus
+
+Forty-eight singers drift in the dark, each with a note of its own. Now and then one calls;
+the call carries to every singer within reach, and one that hears it answers a moment later,
+a step up the scale, so a call ripples out through the flock, climbing, and dies away where
+the singers are sparse. Each call is drawn as a ring spreading from its caller, starting
+when its note is heard. It is an original piece, and it needs the sound extra.
+
+```{python}
+#| echo: false
+record_visual(example("26_chorus.py").Chorus(), frames=420, size=(1280, 800), width=640, crf=30, loudness=-18)
+```
+
+The techniques: `agents.Messages` to carry a call to the singers in reach, and
+`agents.Voices` to play each call as one note from where its caller is
+([multimodal agents](tutorials/multimodal-agents.qmd#calls-that-are-heard)).
+
+**Controls.** Click near a singer to make it call. `h` hides the caption, `esc` quits.
+
+Run it with `uv run python examples/26_chorus.py`. Source:
+[`examples/26_chorus.py`](https://github.com/slegroux/kiln/blob/main/examples/26_chorus.py).
+:::
+
 ## Sound
 
 These examples need the sound extra (`pip install "kiln-gl[sound]"`) and play through your

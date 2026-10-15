@@ -334,8 +334,14 @@ def record(view: str = "waveform", stereo: bool = False):
 
 
 def record_app(app, frames: int = 240, fps: int = 60, events=(), view: str = "waveform"):
-    """Runs an App offscreen for ``frames`` frames and shows the sound it made."""
-    with record(view), pinned_clock(fps):
+    """Runs an App offscreen for ``frames`` frames and shows the sound it made.
+
+    The run is an offline render in progress (``offline.rendering``), so a ``Rhythm``
+    follows the heard clock, as it would with the device playing.
+    """
+    from kiln.sound import offline
+
+    with record(view), pinned_clock(fps), offline.rendering():
         render_frames(app, frames=frames, events=events, on_frame=lambda _: wait(1 / fps))
 
 
@@ -507,11 +513,13 @@ def record_visual(
     ``crf`` is the H.264 quality (higher is smaller and softer), and ``with_gui=True``
     includes the ``kiln.Gui`` panels, as in ``show``. ``loudness`` (LUFS, e.g. -18) applies
     one fixed gain that brings the sound to that integrated loudness, never above a -1 dBFS
-    true peak; ``None`` (the default) keeps the engine's level.
+    true peak; ``None`` (the default) keeps the engine's level. The run is an offline render
+    in progress (``offline.rendering``), so a ``Rhythm`` follows the heard clock and its
+    ``Voices`` breathe in phase on screen.
     """
     import soundfile
 
-    from kiln.sound import _shared
+    from kiln.sound import _shared, offline
 
     pixels: list[np.ndarray] = []
 
@@ -521,7 +529,7 @@ def record_visual(
 
     _sound["clip"] = []
     try:
-        with pinned_clock(fps):
+        with pinned_clock(fps), offline.rendering():  # sound in use: rhythms follow it
             render_frames(
                 app, frames=frames, size=size, events=events, on_frame=on_frame, with_gui=with_gui
             )

@@ -14,6 +14,7 @@ the effects' slot numbers into a chain the audio thread swaps in whole.
 
 import itertools
 import math
+import sys
 from typing import Any, Final
 
 from numpy.typing import NDArray  # at run time: beartype resolves the return types
@@ -29,6 +30,9 @@ from kiln.sound._shared import (
     CH_MIX,
     CH_RATE,
     CHAIN_SLOTS,
+    CTRL_LOG_LEN,
+    CTRL_LOG_OFF,
+    CTRL_LOG_W,
     DL_FEEDBACK,
     DL_MIX,
     DL_PING_PONG,
@@ -58,6 +62,9 @@ from kiln.sound._shared import (
     FXP_PRESENCE,
     FXP_TYPE,
     FXP_W,
+    H_BUFFER,
+    H_CTRL_LOGN,
+    H_SR,
     LIM_CEILING,
     LIM_LOOKAHEAD,
     LIM_MAX_S,
@@ -697,6 +704,124 @@ class _Listened:
         return analysis._waveform(n, self._source)
 
 
+# live: the sample reaching the speaker, read once per frame (``_frame_clock``)
+_clock: dict[str, float | None] = {"heard": None}
+
+
+_live = _shared.engine_running  # a module name, so tests can pin it
+
+
+def _heard(now: float) -> float | None:
+    """The sample reaching the speaker, from the latest DAC time the kernel logged.
+
+    Offline (no stream), the sample clock itself less the limiter's lookahead. None
+    while the engine is busy reopening a lost stream: the caller keeps its last reading
+    rather than wait.
+    """
+    engine = sys.modules.get("kiln.sound._engine")
+    latency = _shared.limiter_latency()  # the master limiter's lookahead delays the sound
+    if engine is None or not engine.is_open():
+        return now - latency
+    block = _shared.block
+    logged = int(block[H_CTRL_LOGN])
+    if logged == 0:
+        return now - latency
+    e = CTRL_LOG_OFF + ((logged - 1) % CTRL_LOG_LEN) * CTRL_LOG_W
+    dac, first = block[e + 2], block[e + 3]  # that buffer's first sample reaches the DAC then
+    try:
+        stream_time = engine.stream_time(wait=False)
+    except RuntimeError:  # the stream closed meanwhile
+        return now - latency
+    if stream_time is None:
+        return None
+    heard = first + (stream_time - dac) * block[H_SR]
+    if dac <= 0.0 or not now - block[H_SR] <= heard <= now + block[H_BUFFER]:
+        return now - latency  # no DAC time from this device, or an anchor from another stream
+    return heard - latency
+
+
+def _frame_clock() -> None:
+    """Frame hook: reads the heard clock once, so every read in a frame agrees.
+
+    Live, it also publishes a control entry, so the next frame has a fresh DAC time.
+    """
+    from kiln.sound._events import sample_time
+
+    if not _live():
+        _clock["heard"] = None
+        return
+    heard = _heard(sample_time(_shared.block))
+    if heard is not None:  # else keep the last reading (a stream being reopened)
+        _clock["heard"] = heard
+    _shared.publish()
+
+
+# Offline renders in progress (``offline.rendering``): while one is, sound is in use.
+_offline_renders = 0
+# How far past the samples rendered a timed event is still sure to fire on its sample:
+# the audio thread may be mixing the next buffer while Python writes the event.
+HORIZON_BUFFERS = 2
+
+
+def _in_use() -> bool:
+    """Whether sound is in use: the device is running, or an offline render is in progress.
+
+    What a ``kiln.agents.Rhythm`` follows the heard clock by. Neither an engine that is
+    loaded but stopped, nor a sample clock that has moved, counts: a render made once
+    and left idle must not stop the clock that drawings follow.
+    """
+    return _offline_renders > 0 or _live()
+
+
+def _heard_horizon() -> tuple[float, float]:
+    """``(heard, horizon)`` in seconds, read now, not clamped at 0.
+
+    ``heard`` is ``master.time`` read fresh (not the frame's reading), ``display_latency``
+    included: the time to draw by. ``horizon`` is the earliest time a timed event written
+    now still sounds on its sample, ``HORIZON_BUFFERS`` buffers past the samples rendered,
+    on the sample clock's own base (``_sample_at``), which the latency does not move. A
+    rule of time anchored at the horizon is heard exactly; the visuals, which follow
+    ``heard``, meet the anchor ``horizon - heard`` later (the lag: the device's latency,
+    the limiter's lookahead and the buffers ahead, less ``display_latency``; below 0 when
+    the latency is larger, as the drawing is ahead of the sound by it).
+    """
+    from kiln.sound._events import sample_time
+
+    block = _shared.block
+    now = sample_time(block)
+    heard = None
+    if _live():
+        heard = _heard(now)
+        if heard is None:  # a stream being reopened: the frame's last reading
+            heard = _clock["heard"]
+    if heard is None:
+        heard = now - _shared.limiter_latency()
+    sr = float(block[H_SR])
+    ahead = HORIZON_BUFFERS * float(block[_shared.H_BUFFER])
+    return heard / sr + master._display_latency, (now + ahead) / sr
+
+
+def _sample_at(seconds: float) -> float:
+    """The sample of the clock (``H_FRAMES``) that plays a rule's time ``seconds``.
+
+    The audio plays a rule of the heard clock on the sample clock as it is, so
+    ``display_latency`` moves only the drawing, never the sound: the sample is heard when
+    ``master.time`` reads ``seconds`` plus the latency, which is when a frame drawn at
+    ``seconds`` is seen.
+    """
+    return seconds * float(_shared.block[H_SR])
+
+
+def _hook_clock() -> None:
+    """Has the frame loop read the heard clock once per frame (``master.time``).
+
+    The end of the run takes the hook out again (``_clear_master``).
+    """
+    if _frame_clock not in _state.frame_hooks:
+        _state.frame_hooks.append(_frame_clock)
+    _register_clear_master()
+
+
 class Mic(_Listened):
     """The microphone, read back: ``kiln.mic.level()``, ``.spectrum()``, ``.waveform()``.
 
@@ -736,9 +861,17 @@ class Master(_Listened):
         volume: The level sent to the speakers, 0 (mute) to 1 (full, the default),
             after the limiter. The analysis is taken before it, so muting does not
             blank ``level()``, ``spectrum()`` or ``waveform()``.
+        time: Seconds of sound heard so far, the clock to draw by (read-only); see
+            ``display_latency``.
+        display_latency: Seconds added to ``time`` for the delay between drawing a
+            frame and seeing it, -1 to 1 (default 0).
 
-    When a sketch's window closes, ``fx``, ``gain``, ``volume`` and the limiter's
-    settings go back to their defaults, so every run starts from the same sound. Set
+    ``time`` is the clock a drawing should follow to line up with what is heard::
+
+        kiln.circle(x, y, 50 + 10 * math.sin(kiln.master.time * 2 * math.pi))
+
+    When a sketch's window closes, ``fx``, ``gain``, ``volume``, ``display_latency`` and
+    the limiter's settings go back to their defaults, so every run starts from the same sound. Set
     them in ``setup`` (or before ``kiln.run``, for the first run).
     """
 
@@ -747,6 +880,7 @@ class Master(_Listened):
 
     def __init__(self) -> None:
         self._fx: list = []
+        self._display_latency = 0.0
         self.limiter = Limiter()
 
     @property
@@ -770,6 +904,53 @@ class Master(_Listened):
         from kiln.sound._atomics import publish
 
         publish(_shared.block, _shared.H_OUT_GAIN, volume)
+        _register_clear_master()
+
+    @property
+    def time(self) -> float:
+        """Seconds of sound heard so far, plus ``display_latency``; never below 0.
+
+        Live, it follows the sound reaching the speaker: the clock of the samples
+        rendered, less the device's output latency (when the device reports it) and the
+        master limiter's lookahead. Offline, it is the sample clock less the limiter's
+        lookahead, over the sample rate. The frame loop reads it once per frame, so every
+        read in a frame agrees. Offline it is monotonic; live it may step back by
+        sub-millisecond jitter (the device's clock against the samples rendered), so
+        take a difference of two readings as approximate. Draw by it what must line up
+        with a sound (``Sequencer.beat`` counts on it); it runs on the audio clock, not
+        ``kiln.clock.time``, and starts at 0 with the first buffer, not with the sketch.
+        """
+        from kiln.sound._events import sample_time
+
+        block = _shared.block
+        now = sample_time(block)
+        heard = None
+        if _live():
+            _hook_clock()
+            heard = _clock["heard"]
+            if heard is None:
+                heard = _heard(now)
+        if heard is None:
+            heard = now - _shared.limiter_latency()
+        return max(heard / float(block[H_SR]) + self._display_latency, 0.0)
+
+    @property
+    def display_latency(self) -> float:
+        """Seconds a frame takes from being drawn to being seen, added to ``time``.
+
+        The sound's own delay is taken off already; what a display adds is not known to
+        the audio device. Set it so a drawing lines up with the sound: positive when the
+        picture is late (a slow display), negative when the sound is (wireless speakers).
+        -1 to 1 (clamped), 0 by default.
+        """
+        return self._display_latency
+
+    @display_latency.setter
+    def display_latency(self, seconds: float) -> None:
+        seconds = float(seconds)
+        if math.isnan(seconds):
+            raise ValueError("display_latency cannot be NaN")
+        self._display_latency = min(max(seconds, -1.0), 1.0)
         _register_clear_master()
 
     @property
@@ -811,6 +992,9 @@ def _clear_master() -> None:
     """
     import time
 
+    if _frame_clock in _state.frame_hooks:  # a run that read master.time hooked the frame loop
+        _state.frame_hooks.remove(_frame_clock)
+    _clock["heard"] = None
     block = _shared.block
     changed = False
     for index, default in _MASTER_DEFAULTS:
@@ -823,6 +1007,7 @@ def _clear_master() -> None:
         from kiln.sound._atomics import publish
 
         publish(block, _shared.H_OUT_GAIN, 1.0)
+    master._display_latency = 0.0
     if master._fx:
         master.fx = []
     if MASTER not in _rows:
