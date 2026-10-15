@@ -137,16 +137,6 @@ class Step:
     reach: bool = False
 
 
-# The arguments that may be None (no limit, no mask), and where one is positional: the
-# second after self of separate(self, radius, mask).
-_MAY_BE_NONE = ("max_lead", "mask")
-_NONE_LAST = {("separate", 2)}
-
-
-def _none(node: ast.expr) -> bool:
-    return isinstance(node, ast.Constant) and node.value is None
-
-
 class _Rows(ast.NodeTransformer):
     """Rewrites one agent's step so that ``self.<field>`` reads that agent's row.
 
@@ -299,11 +289,6 @@ class _Rows(ast.NodeTransformer):
                 reads.append(self._row(what, node))
         args = [self.visit(a) for a in node.args[1:]]
         keywords = [ast.keyword(k.arg, self.visit(k.value)) for k in node.keywords]
-        # The versions for one agent take no None: a None written out is left out (no
-        # max_lead, no mask), and separate with a mask is separate_masked.
-        keywords = [k for k in keywords if not (k.arg in _MAY_BE_NONE and _none(k.value))]
-        if args and _none(args[-1]) and (name, len(args)) in _NONE_LAST:
-            args.pop()
         if name == "separate" and (len(args) > 1 or any(k.arg == "mask" for k in keywords)):
             name = "separate_masked"
         self.steers.add(name)

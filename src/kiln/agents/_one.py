@@ -7,11 +7,11 @@ function in ``kiln.agents.steer`` for that one row, in the same order, and gives
 as a tuple ``(fx, fy)``: a tuple costs nothing to make, where an array per call would be
 allocated and freed for every agent, three times slower in a flock.
 
-Each is a plain Python function, which a step with ``debug=True`` calls as it is, and an
-``overload`` of itself, which numba types where a compiled step calls it and then
-inlines: a step that calls several costs what the same lines written out would, and a
-wrong argument is said on the step's line. They write nothing but their own locals, so
-they run on all cores.
+Each is a plain Python function, which a step with ``debug=True`` calls as it is, and
+compiled as itself where a compiled step calls it (``register_jitable``): numba types it
+at the call and then inlines it, so a step that calls several costs what the same lines
+written out would, and a wrong argument is said on the step's line. They write nothing but
+their own locals, so they run on all cores.
 
 ``separate``, ``align`` and ``cohere`` read the agent's neighbour lists: ``start``,
 ``nbr`` and ``dist`` as ``_compile.neighbour_lists`` makes them, the neighbours' fields as
@@ -23,41 +23,25 @@ This module imports numba, so only the compile path imports it.
 
 from __future__ import annotations
 
-import functools
 import math
-from typing import Literal
 
 import numba
 import numpy as np
-from numba.extending import overload
+from numba.extending import overload, register_jitable
 
 _NO_MASK = np.zeros(0, np.bool_)
 
-
-def _kernel(function, inline: Literal["always", "never"] = "always"):
-    """``function`` as it is, and compiled as itself where compiled code calls it, inlined.
-
-    numba types an inlined overload without pruning an ``if x is None:`` branch, so these
-    functions take no None: ``max_lead`` without a limit is inf, and ``separate`` with a
-    mask is ``separate_masked`` (the rewrite picks it).
-    """
-
-    @functools.wraps(function)  # numba reads the signature through __wrapped__
-    def compiled(*args, **kwargs):
-        return function
-
-    # Inlined, it compiles as the step does: an index out of range raises, x / 0 is inf.
-    overload(function, inline=inline)(compiled)
-    return function
+# Each function here as it is, and compiled as itself where compiled code calls it,
+# inlined: it then compiles as the step does (an index out of range raises, x / 0 is inf).
+# numba doesn't prune an inlined ``if x is None:``, so what may be None goes through an
+# overload that picks by type (``_limit``, ``_masked``).
+_kernel = register_jitable(inline="always")
 
 
+@register_jitable  # called, not inlined: a raise in the agents' loop keeps it off all cores
 def _refuse(message):
     """Raises ``ValueError(message)``: an argument out of its range."""
     raise ValueError(message)
-
-
-# Called, not inlined: a raise inlined into the agents' loop would keep it off all cores.
-_kernel(_refuse, inline="never")
 
 
 def _each(value, k):
@@ -70,6 +54,42 @@ def _each_compiled(value, k):
     if isinstance(value, numba.types.Array):
         return lambda value, k: value[k]
     return lambda value, k: value
+
+
+def _count(value):
+    """How many values an array holds; -1 for one number."""
+    return -1 if np.ndim(value) == 0 else len(value)
+
+
+@overload(_count, inline="always")
+def _count_compiled(value):
+    if isinstance(value, numba.types.Array):
+        return lambda value: len(value)
+    return lambda value: -1
+
+
+def _limit(value):
+    """A limit, inf for None: no limit."""
+    return math.inf if value is None else value
+
+
+@overload(_limit, inline="always")
+def _limit_compiled(value):
+    if isinstance(value, numba.types.NoneType):
+        return lambda value: math.inf
+    return lambda value: value
+
+
+def _masked(mask):
+    """A mask and whether there is one: None is no mask."""
+    return (_NO_MASK, False) if mask is None else (mask, True)
+
+
+@overload(_masked, inline="always")
+def _masked_compiled(mask):
+    if isinstance(mask, numba.types.NoneType):
+        return lambda mask: (_NO_MASK, False)
+    return lambda mask: (mask, True)
 
 
 @_kernel
@@ -85,7 +105,8 @@ def _point(p):
     """A point's two numbers, from a tuple or an array of 2."""
     if len(p) != 2:
         _refuse("a point inside a step is two numbers, (x, y)")
-    return p[0], p[1]
+    # float64, as the array functions read it (numba's float() keeps a float32 a float32)
+    return np.float64(p[0]), np.float64(p[1])
 
 
 @_kernel
@@ -98,10 +119,11 @@ def _speed(max_speed):
 @_kernel
 def _lead(ox, oy, speed, max_lead):
     """How long the agent takes to cover ``(ox, oy)`` at ``speed``, at most ``max_lead``."""
-    if not max_lead >= 0:
+    limit = _limit(max_lead)
+    if not limit >= 0:
         _refuse("max_lead must be 0 or more, or None")
     lead = math.sqrt(ox * ox + oy * oy) / (speed if speed > 0 else math.inf)
-    return np.minimum(lead, max_lead)  # inf, for None, changes nothing
+    return np.minimum(lead, limit)  # inf, for None, changes nothing
 
 
 @_kernel
@@ -185,7 +207,8 @@ def separate(i, pos, old_pos, start, nbr, dist, reach, radius):
 
 @_kernel
 def separate_masked(i, pos, old_pos, start, nbr, dist, reach, radius, mask):
-    return _separate(i, pos, old_pos, start, nbr, dist, reach, radius, mask, True)
+    mask, masked = _masked(mask)  # None, as the array function takes it: no mask
+    return _separate(i, pos, old_pos, start, nbr, dist, reach, radius, mask, masked)
 
 
 @_kernel
@@ -270,6 +293,12 @@ def follow(i, pos, vel, flow, max_speed):
 
 
 @_kernel
+def _vertex(path, k):
+    """A path's point ``k`` as float64, as the array function reads the path."""
+    return np.float64(path[k, 0]), np.float64(path[k, 1])
+
+
+@_kernel
 def follow_path(i, pos, vel, path, radius, max_speed, closed=False, look_ahead=0.25):
     m = path.shape[0]
     if path.ndim != 2 or m < 2 or path.shape[1] != 2:
@@ -280,18 +309,20 @@ def follow_path(i, pos, vel, path, radius, max_speed, closed=False, look_ahead=0
     fx, fy = pos[i, 0] + vel[i, 0] * look_ahead, pos[i, 1] + vel[i, 1] * look_ahead
     best, best_d2, best_t = -1, math.inf, 0.0
     for s in range(m if closed else m - 1):
-        e = (s + 1) % m
-        gx, gy = path[e, 0] - path[s, 0], path[e, 1] - path[s, 1]
+        sx, sy = _vertex(path, s)
+        ex, ey = _vertex(path, (s + 1) % m)
+        gx, gy = ex - sx, ey - sy
         length2 = gx * gx + gy * gy
-        rx, ry = fx - path[s, 0], fy - path[s, 1]
+        rx, ry = fx - sx, fy - sy
         along = rx * gx + ry * gy
         t = np.minimum(np.maximum(along / (length2 if length2 > 0 else math.inf), 0.0), 1.0)
         d2 = (rx - t * gx) ** 2 + (ry - t * gy) ** 2
         if best < 0 or d2 < best_d2:  # the first of the nearest, as argmin
             best, best_d2, best_t = s, d2, t
-    e = (best + 1) % m
-    gx, gy = path[e, 0] - path[best, 0], path[e, 1] - path[best, 1]
-    nearest_x, nearest_y = path[best, 0] + best_t * gx, path[best, 1] + best_t * gy
+    bx, by = _vertex(path, best)
+    ex, ey = _vertex(path, (best + 1) % m)
+    gx, gy = ex - bx, ey - by
+    nearest_x, nearest_y = bx + best_t * gx, by + best_t * gy
     hx, hy = _towards(gx, gy, 1.0)
     dx, dy = hx * speed, hy * speed
     if best_d2 >= radius * radius:  # straying: back toward the path, a radius further on
@@ -335,16 +366,19 @@ def contain(i, pos, vel, bounds, margin, max_speed):
 def avoid(i, pos, vel, centers, radii, look_ahead=1.0):
     if centers.ndim != 2 or centers.shape[1] != 2:
         _refuse("centers must be a (k, 2) array")
+    count = _count(radii)
+    if count >= 0 and count != centers.shape[0]:
+        _refuse("radii must be one number, or one per obstacle")
     px, py, vx, vy = pos[i, 0], pos[i, 1], vel[i, 0], vel[i, 1]
     speed = math.sqrt(vx * vx + vy * vy)
     hx, hy = vx / (speed if speed > 0 else math.inf), vy / (speed if speed > 0 else math.inf)
     reach = speed * look_ahead
     which, first_of = -1, math.inf
     for k in range(centers.shape[0]):
-        r = _each(radii, k)
+        r = np.float64(_each(radii, k))  # float64, as the array function reads them
         if r < 0:
             _refuse("radii must be 0 or more")
-        rx, ry = centers[k, 0] - px, centers[k, 1] - py
+        rx, ry = np.float64(centers[k, 0]) - px, np.float64(centers[k, 1]) - py
         along = rx * hx + ry * hy
         d2 = rx**2 + ry**2
         r2 = r**2
@@ -358,8 +392,8 @@ def avoid(i, pos, vel, centers, radii, look_ahead=1.0):
                 which, first_of = k, first
     if which < 0:
         return 0.0, 0.0
-    r = _each(radii, which)
-    tx, ty = centers[which, 0] - px, centers[which, 1] - py
+    r = np.float64(_each(radii, which))
+    tx, ty = np.float64(centers[which, 0]) - px, np.float64(centers[which, 1]) - py
     d = math.sqrt(tx * tx + ty * ty)
     if d > 0:
         ux, uy = tx / d, ty / d

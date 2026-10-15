@@ -74,7 +74,8 @@ _KINDS = {
     "bounds": "two corners, ((x0, y0), (x1, y1))",
     "centers": "a (k, 2) numpy array",
     "radii": "one number, or a numpy array of one per obstacle",
-    "mask": "a bool array of one per agent, passed to run()",
+    "mask": "a bool array of one per agent, passed to run(), or None",
+    "max_lead": "a number, or None for no limit",
     "closed": "True or False",
 }
 

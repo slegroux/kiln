@@ -167,6 +167,7 @@ def flow(edge):
 
 
 WRAP, CLOSED = flow("wrap"), flow("closed")
+PATH32 = np.random.default_rng(0).uniform(0, SIZE, (6, 2)).astype(np.float32)
 
 # (id, class, run's arguments, the array function on the same agents, how to sense)
 CASES = [
@@ -258,6 +259,48 @@ CASES = [
         (CENTERS, 20),
         lambda p: agents.avoid(p, CENTERS, 20, look_ahead=1.5),
         None,
+    ),
+    # float32 inputs are read as float64, as the array functions read them: at a path's
+    # vertex two segments tie to the last bit, so float32 maths would pick the other one.
+    (
+        "follow_path, a float32 path",
+        FollowsAPath,
+        (PATH32, 15.0, 80.0, True, 0.25),
+        lambda p: agents.follow_path(p, PATH32, 15.0, 80.0, closed=True),
+        None,
+    ),
+    (
+        "avoid, float32 obstacles",
+        Avoids,
+        (CENTERS.astype(np.float32), RADII.astype(np.float32)),
+        lambda p: agents.avoid(
+            p, CENTERS.astype(np.float32), RADII.astype(np.float32), look_ahead=1.5
+        ),
+        None,
+    ),
+    (
+        "pursue, float32 targets",
+        Pursues,
+        (TARGET.astype(np.float32), TARGET_VEL.astype(np.float32), 80.0, 1.0),
+        lambda p: agents.pursue(
+            p, TARGET.astype(np.float32), TARGET_VEL.astype(np.float32), 80.0, max_lead=1.0
+        ),
+        None,
+    ),
+    # None passed to run, as the array functions take it: no limit, no mask.
+    (
+        "pursue, max_lead None passed to run",
+        Pursues,
+        (TARGET, TARGET_VEL, 80.0, None),
+        lambda p: agents.pursue(p, TARGET, TARGET_VEL, 80.0),
+        None,
+    ),
+    (
+        "separate, mask None passed to run",
+        SeparatesInAMask,
+        (12.0, None),
+        lambda p: agents.separate(p, 12.0),
+        R,
     ),
 ]
 
@@ -620,3 +663,29 @@ def test_steer_compiling_again_for_new_types_prints_no_numba_warning(monkeypatch
         Box.run(pop, 10.0)  # then a float: compiled again
     assert len(Box._step.kernel.signatures) == 2
     assert not [w for w in caught if "NumbaIRAssumptionWarning" in type(w.message).__name__]
+
+
+class AvoidsSome(Forces):
+    def step(self, centers, radii):
+        self.fx, self.fy = agents.avoid(self, centers, radii)
+
+
+@pytest.mark.parametrize(
+    ("radii", "says"),
+    [
+        (RADII[:3], "radii must be one number, or one per obstacle"),
+        (np.append(RADII, -1.0), "radii must be one number, or one per obstacle"),
+        (np.array([5.0, -1.0, 5.0, 5.0]), "radii must be 0 or more"),
+    ],
+    ids=["fewer", "more", "negative"],
+)
+def test_steer_avoid_checks_its_radii_as_the_array_function_does(monkeypatch, radii, says):
+    kind = in_mode(AvoidsSome, "one core", monkeypatch)
+    pos, vel = world()
+    at = line_of(AvoidsSome, "agents.avoid")
+    with pytest.raises(ValueError, match=rf"line {at}: `.*`: {says}"):
+        kind.run(kind.population(N, pos=pos, vel=vel), CENTERS, radii)
+    theirs = agents.Population(N)
+    theirs.pos[:], theirs.vel[:] = pos, vel
+    with pytest.raises(ValueError):
+        agents.avoid(theirs, CENTERS, radii)
