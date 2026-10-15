@@ -390,8 +390,7 @@ def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
 def test_flocking_steps_at_a_fixed_rate_and_space_pauses(pinned_clock):
     module = load_example("16_flocking.py")
     app = module.Flocking()
-    hide_tree = [(0, KeyPress(ord("t")))]  # the overlay's slate and green are not on the ramp
-    pixels = render_frames(app, frames=31, size=(module.W, module.H), events=hide_tree)
+    pixels = render_frames(app, frames=31, size=(module.W, module.H))
     assert not_blank(pixels)
     assert app.steps == 30  # one 60 Hz step per pinned 60 fps frame, after the first
     assert app.pop.senses.count.mean() > 1  # the sparks see their neighbours
@@ -413,9 +412,10 @@ def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
     assert (app.pop.mode[near] == module.FLEE).mean() > 0.9
     far = np.linalg.norm(app.pop.pos - centre, axis=1) > module.FEAR * 1.5
     assert (app.pop.mode[far] == module.FLOCK).all()
-    # The tree's counts are what the overlay shows: every spark took one of the two branches.
-    counts = dict(zip((name for _, name in app.tree.nodes), app.tree.counts, strict=False))
-    assert counts["flee_mouse"][2] + counts["flock"][2] == module.N
+    # Every spark took one of the two branches and flew on: its tree is running.
+    app.pop.sense(module.SIGHT)
+    status = module.Spark.run(app.pop, 1 / 60, *app.mouse, rng=app.rng)
+    assert len(status) == module.N and (status == kiln.agents.RUNNING).all()
     # Without a mouse in the window nobody flees.
     quiet = module.Flocking()
     render_frames(quiet, frames=10, size=(module.W, module.H))
@@ -425,10 +425,6 @@ def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
     events = [(5, MouseMove(module.W / 2, module.H / 2)), (30, MouseExit())]
     render_frames(left, frames=40, size=(module.W, module.H), events=events)
     assert (left.pop.mode == module.FLOCK).all()
-    # T hides the tree overlay.
-    hidden = module.Flocking()
-    render_frames(hidden, frames=3, size=(module.W, module.H), events=[(1, KeyPress(ord("t")))])
-    assert not hidden.show_tree
 
 
 def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_clock):
