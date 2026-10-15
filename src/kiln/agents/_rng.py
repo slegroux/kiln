@@ -20,7 +20,8 @@ and ``agents.wander(self, ...)`` both.
 ``units`` is written twice: with Python's integers, for a step with ``debug=True``, and
 with numba's 64-bit unsigned ones, for a compiled step, where a plain integer constant
 would turn the arithmetic signed. The two give the same bits; the rest is written once
-and is the same code in both, so a debug step draws exactly what the compiled one draws.
+and is the same code in both, so a debug step draws exactly what the compiled one draws on
+one machine: both call its libm for ``log`` and ``cos``.
 
 This module imports numba, so only the compile path imports it.
 """

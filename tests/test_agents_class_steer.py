@@ -408,7 +408,15 @@ def test_steer_wander_on_all_cores_pushes_sideways(monkeypatch):
 
 
 class Twice(Forces):
-    def step(self, speed):  # one function called twice: two inlined copies on all cores
+    """One function called twice: two inlined copies, on all cores.
+
+    This guards the rewrite's ``_kiln_i + 0`` (``_rewrite._passed_row``): with the row
+    passed as the loop's index itself, numba refuses the step on all cores ("Overwrite of
+    parallel loop index"). If a numba version folds ``+ 0`` back into the index, this
+    test fails on all cores.
+    """
+
+    def step(self, speed):
         ax, ay = agents.seek(self, (100.0, 100.0), speed)
         bx, by = agents.seek(self, (200.0, 50.0), speed)
         sx, sy = agents.separate(self, 10.0)

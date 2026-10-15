@@ -140,7 +140,8 @@ class Agent:
 
     A draw depends only on the seed, the run, the agent's id and how many draws its step
     has made, so the same seed gives the same agents, on one core or all of them, and
-    each run draws afresh. An agent keeps its numbers when others are spawned or killed.
+    each run draws afresh; with ``debug=True`` the step draws the same numbers, bit for
+    bit, on one machine. An agent keeps its numbers when others are spawned or killed.
     ``random.random()`` and ``np.random`` still work in a step, but their draws on all
     cores depend on how the agents fall to the threads: ``self.random()`` is the way to
     random numbers that come out the same.

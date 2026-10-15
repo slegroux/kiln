@@ -165,8 +165,8 @@ def wander(pop: Population, strength: float, rng: np.random.Generator) -> np.nda
     forces.
 
     Inside an ``Agent``'s ``step``, ``agents.wander(self, strength)`` gives this agent's
-    force, as a tuple ``(fx, fy)``, drawn from the step's own random numbers: it takes no
-    ``rng`` there.
+    force, as a tuple ``(fx, fy)``, drawn from the agent's own random numbers, from the
+    ``rng`` passed to ``run`` (``Moth.run(pop, ..., rng=rng)``): it takes no ``rng`` itself.
 
     Args:
         pop: The population.
