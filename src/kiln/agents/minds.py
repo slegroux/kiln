@@ -128,7 +128,9 @@ class Minds:
     due ``every`` seconds after its last call finished, and sooner, though never within
     ``min_interval`` of it, on an event of ``on``: ``"message"`` when its agent received a
     message, or an event the sketch names with ``wake``. No more than ``per_minute`` calls
-    start in any 60 seconds of Kiln's clock, across all the minds.
+    start in any 60 seconds of wall-clock time (``time.monotonic``), across all the minds
+    and across runs: rate limits and cost are counted in real time, even when Kiln's
+    clock runs faster (an offline render) or starts again.
 
     An answer sets only the intent fields ``describe`` names, through ``pop.write``, so
     they land at the start of the next frame and reset ``pop.intent_age``; with ``say``,
@@ -171,7 +173,8 @@ class Minds:
             ``pitch``, for ``Voices.play_calls``). None: the minds neither speak nor hear.
         min_interval: The fewest seconds between two calls of one mind, whatever the
             events, 0 or more.
-        per_minute: The most calls that start in any 60 seconds, 1 or more.
+        per_minute: The most calls that start in any 60 seconds of wall-clock time, 1 or
+            more.
         think: The model, ``think(snapshot) -> answer``. None uses Kiln's model backend.
         timeout: Seconds of wall-clock time after which a call still out is abandoned
             and counted as failed, above 0; None: never.
@@ -268,7 +271,7 @@ class Minds:
         self._out: set[int] = set()  # those handed out, not answered, not abandoned
         self._failed = 0
         self._finalizer: weakref.finalize | None = None
-        self._started: deque[float] = deque()  # when the calls of the last minute started
+        self._started: deque[float] = deque()  # when the last minute's calls started (wall)
         self._delivered = -1  # the messages' deliver count last read
         self._warned: set[str] = set()
         self._threads: list[threading.Thread] = []
@@ -515,12 +518,14 @@ class Minds:
 
     def _hear(self) -> None:
         """Keeps the possessed agents' new messages, and wakes their minds on them."""
-        if self._say is None or not self._minds:
+        if self._say is None:
             return
         msgs = self._say[0]
         if msgs._delivered == self._delivered:
             return
-        self._delivered = msgs._delivered
+        self._delivered = msgs._delivered  # read even with nobody possessed: never heard
+        if not self._minds:
+            return
         pop, now = self.pop, utils.clock.time
         possessed = self.ids
         for topic in msgs.topics:
@@ -544,16 +549,16 @@ class Minds:
 
     def _ask(self) -> None:
         """Hands the due minds' snapshots to the workers, within the per-minute cap."""
-        now = utils.clock.time
+        now, wall = utils.clock.time, time.monotonic()
         started = self._started
-        while started and (now - started[0] >= 60.0 or started[0] > now):
+        while started and wall - started[0] >= 60.0:
             started.popleft()
         due = []
         for agent, mind in self._minds.items():
             if mind.serial is not None:
                 continue
             rest = now - mind.done
-            if rest >= self.every:
+            if rest >= max(self.every, self.min_interval):
                 first = mind.done == -math.inf
                 due.append((mind.done, agent, mind.woken or ("possessed" if first else "every")))
             elif mind.woken is not None and rest >= self.min_interval:
@@ -575,7 +580,7 @@ class Minds:
             mind.serial, mind.woken, mind.started = serial, None, time.monotonic()
             self._live.add(serial)
             self._out.add(serial)
-            started.append(now)
+            started.append(wall)
             self._jobs.put((agent, serial, snapshot))
 
     def _start(self) -> None:
@@ -611,9 +616,9 @@ class Minds:
         self._live.clear()
         self._out.clear()
         self._jobs, self._results = queue.SimpleQueue(), queue.SimpleQueue()
-        self._started.clear()
-        for mind in self._minds.values():
+        for mind in self._minds.values():  # the per-minute cap holds across runs
             mind.serial, mind.woken = None, None
+            mind.heard.clear()
             mind.done = mind.answered = -math.inf  # Kiln's clock starts again with a run
 
     def _warn(self, key: str, message: str) -> None:
