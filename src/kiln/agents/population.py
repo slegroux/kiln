@@ -254,7 +254,7 @@ class Population:
         return len(self._id)
 
     def __repr__(self) -> str:
-        fields = [name for name in self._shapes if name not in _BUILT_IN]
+        fields = [name for name in self._shapes if name not in _BUILT_IN and name[0] != "_"]
         return (
             f"<Population of {len(self)} in {self.dim}D, kinds {list(self.kinds)}, "
             f"fields {fields}, intent {list(self.intent)}>"

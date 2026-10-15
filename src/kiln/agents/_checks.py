@@ -32,7 +32,7 @@ import re
 import textwrap
 import traceback
 import types
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 
@@ -43,8 +43,10 @@ if TYPE_CHECKING:  # _rewrite imports this module; only the annotations need it 
 
 KNOWN = ("pos", "vel", "kind", "id")  # what every population has
 DRAWS = ("random", "normal")  # self.random(), self.normal(mu, sigma): the agent's draws
-# self.neighbours, other.distance and the draws: not field names
-RESERVED = ("neighbours", "distance", *DRAWS)
+AGE = "intent_age"  # self.intent_age("goal"): seconds since a mind last wrote goal
+METHODS = (*DRAWS, AGE)  # what self.<name>(...) means inside a step: no class may define them
+# self.neighbours, other.distance, the draws and the age: not field names
+RESERVED = ("neighbours", "distance", *METHODS)
 # Plain Python functions that numba compiles in their place (np.ones, math.hypot, ...).
 _ALLOWED = ("math", "cmath", "numpy", "numba", "random")
 _KEEP_ID = "keep its id in an int field (target: int = -1, then {me}.target = other.id)"
@@ -172,6 +174,69 @@ def draw_call(where: str, me: str, name: str, node: ast.Call) -> list[ast.expr]:
         raise TypeError(f"{at}: {ast.unparse(node)}: {error}; it takes {takes}") from None
     bound.apply_defaults()
     return [v if isinstance(v, ast.expr) else ast.Constant(v) for v in bound.arguments.values()]
+
+
+def age_call(where: str, me: str, node: ast.Call) -> str:
+    """The intent field ``self.intent_age("goal")`` names.
+
+    Raises:
+        TypeError: If it isn't called with one field's name, written out.
+    """
+    if (
+        len(node.args) != 1
+        or node.keywords
+        or not isinstance(node.args[0], ast.Constant)
+        or not isinstance(node.args[0].value, str)
+        or not node.args[0].value.isidentifier()
+    ):
+        raise TypeError(
+            f"{where}, line {node.lineno}: {ast.unparse(node)}: {me}.intent_age takes one "
+            f'intent field\'s name, written out, as {me}.intent_age("goal")'
+        )
+    return node.args[0].value
+
+
+def _status_named(value: ast.expr, glob: dict) -> bool:
+    """Whether ``value`` names one of ``agents.Status``'s members: ``agents.RUNNING``."""
+    from kiln.agents.tree import Status
+
+    return isinstance(value, (ast.Name, ast.Attribute)) and isinstance(resolve(value, glob), Status)
+
+
+def returned(where: str, me: str, role: str, node: ast.Return, glob: dict) -> None:
+    """Refuses what a leaf or a condition plainly can't return, when the class is made.
+
+    A leaf returns its status, ``agents.SUCCESS``, ``agents.FAILURE`` or ``agents.RUNNING``,
+    and a condition True or False; what the code doesn't show is checked as it returns.
+
+    Raises:
+        TypeError: On a ``return`` with no value, a leaf returning a test, or a condition
+            returning a status.
+    """
+    at = f"{where}, line {node.lineno}"
+    value = node.value
+    if role == "leaf":
+        if value is None:
+            raise TypeError(f"{at}: {LEAF_RETURNS}")
+        test = (ast.Compare, ast.BoolOp)
+        if (
+            isinstance(value, test)
+            or (isinstance(value, ast.UnaryOp) and isinstance(value.op, ast.Not))
+            or (isinstance(value, ast.Constant) and isinstance(value.value, bool))
+        ):
+            raise TypeError(f"{at}: `{ast.unparse(node)}`: {LEAF_RETURNS}; {A_TEST}")
+        return
+    if value is None:
+        raise TypeError(f"{at}: {CONDITION_RETURNS.format(me=me)}")
+    if _status_named(value, glob):
+        raise TypeError(f"{at}: `{ast.unparse(node)}`: {CONDITION_RETURNS.format(me=me)}; {A_LEAF}")
+
+
+MARK = "kiln tree: "  # starts what a compiled leaf's wrong return says (_compile, _tree)
+LEAF_RETURNS = "a leaf returns its status: agents.SUCCESS, agents.FAILURE or agents.RUNNING"
+CONDITION_RETURNS = "a condition returns True or False, such as return {me}.battery < 0.2"
+A_TEST = "a test that returns True or False is an @agents.condition"
+A_LEAF = "a condition is never RUNNING: one that returns a status is an @agents.leaf"
 
 
 def steering_kinds(name: str) -> str:
@@ -360,6 +425,11 @@ def fields(step: kiln.agents._rewrite.Step, cls: type) -> None:
                 f"{at}: a field's name can't start with _; name it {field.lstrip('_') or 'x'}"
             )
         value = inspect.getattr_static(cls, field, None)
+        if type(value).__module__ == "kiln.agents.tree":  # a leaf or a composite of the tree
+            raise TypeError(
+                f"{at} is a node of the tree, which a leaf can't call; put what two leaves "
+                "share in an @numba.njit function and call it from both"
+            )
         if isinstance(value, staticmethod) and hasattr(value.__func__, "py_func"):
             raise TypeError(
                 f"{at} is an @numba.njit function kept in the class, which a compiled step "
@@ -505,17 +575,43 @@ def _scipy_in(target: object, depth: int = 0) -> tuple[str, int] | None:
 
 def no_scipy(step: kiln.agents._rewrite.Step) -> str:
     """numba's ImportError for scipy, from a helper the step calls, on the step's line."""
-    glob = step.one.__globals__
-    for node in sorted(ast.walk(_source(step)), key=_place):
-        if isinstance(node, ast.Call):
-            found = _scipy_in(resolve(node.func, glob))
-            if found is not None:
-                return (
-                    f"{step.where}, line {node.lineno}: step calls {ast.unparse(node.func)}, "
-                    f"which uses np.linalg, np.dot or @ ({found[0]}, line {found[1]}); "
-                    f"{_NO_SCIPY}"
-                )
+    for part in step.parts or (step,):  # a tree: the first of its leaves that calls one
+        glob = part.one.__globals__
+        for node in sorted(ast.walk(_source(part)), key=_place):
+            if isinstance(node, ast.Call):
+                found = _scipy_in(resolve(node.func, glob))
+                if found is not None:
+                    return (
+                        f"{part.where}, line {node.lineno}: {_what(part)} calls "
+                        f"{ast.unparse(node.func)}, which uses np.linalg, np.dot or @ "
+                        f"({found[0]}, line {found[1]}); {_NO_SCIPY}"
+                    )
     return f"{step.where}: a function the step calls uses np.linalg, np.dot or @; {_NO_SCIPY}"
+
+
+def _what(step: kiln.agents._rewrite.Step) -> str:
+    """What a message calls the function: step, or a tree's leaf by its name."""
+    return "step" if step.role in ("step", "tree") else step.where.split(" (")[0].rsplit(".")[-1]
+
+
+def holder(
+    step: kiln.agents._rewrite.Step, path: str, line: int
+) -> kiln.agents._rewrite.Step | None:
+    """The step, or the tree's leaf, written at ``path``, ``line``; None if none is."""
+    for part in step.parts or (step,):
+        if path == part.path and part.first <= line < part.first + len(part.source):
+            return part
+    return None
+
+
+def unfit(step: kiln.agents._rewrite.Step, error: BaseException) -> str:
+    """What a leaf or a condition returned that it can't, on its line (plain Python)."""
+    for frame in reversed(traceback.extract_tb(error.__traceback__)):
+        part = holder(step, frame.filename, frame.lineno or 0)
+        if part is not None and frame.lineno:
+            code = part.source[frame.lineno - part.first].strip()
+            return f"{part.where}, line {frame.lineno}: `{code}`: {error}"
+    return f"{step.where}: {error}"
 
 
 def _needs_scipy(target: object) -> bool:
@@ -722,8 +818,14 @@ def stopped(
         else:
             what = str(error) if error is not None else "an agent's step stopped"
         return f"{step.where}: {what}; run the class with debug=True to see the line"
-    frames = [f for f in traceback.extract_tb(found.__traceback__) if f.filename == step.path]
+    frames = traceback.extract_tb(found.__traceback__)
     what = f"an index is out of range: {found}" if isinstance(found, IndexError) else str(found)
+    if step.parts:  # a tree: the innermost of its leaves the error passed through
+        inner = next((f for f in reversed(frames) if holder(step, f.filename, f.lineno or 0)), None)
+        if inner is None or not inner.lineno:
+            return f"{step.where}: {what}"
+        step = cast("kiln.agents._rewrite.Step", holder(step, inner.filename, inner.lineno))
+    frames = [f for f in frames if f.filename == step.path]
     if not frames or frames[-1].lineno is None:
         return f"{step.where}: {what}"
     line = frames[-1].lineno
@@ -890,6 +992,13 @@ def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) 
     if not isinstance(error, (NumbaError, UnsupportedBytecodeError)):
         return None
     text = str(error)
+    if step.parts:  # a tree: said for the leaf numba stopped in, innermost first
+        for path in dict.fromkeys(p.path for p in step.parts):
+            for line in _lines(text, path):
+                part = holder(step, path, line)
+                if part is not None and line != part.first:
+                    return compile_error(cls, part, error)
+        return f"{step.where}: numba can't compile the tree: {_reason(text, step)}"
     path = step.path
     # numba names the user's lines in its message; failing that, a debug step's frames do
     frames = [f.lineno for f in traceback.extract_tb(error.__traceback__) if f.filename == path]
@@ -901,6 +1010,10 @@ def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) 
     last = step.first + len(step.source) - 1
     inside = (step.first < line or one_line) and line <= last
     code = step.source[line - step.first].strip() if inside else linecache.getline(path, line)
+    if MARK in text and inside:  # a leaf's or a condition's return: _tree.status or test
+        return (
+            f"{step.where}, line {line}: `{code.strip()}`: {text.split(MARK, 1)[1].splitlines()[0]}"
+        )
     shared = _shared_write(step, text, code)
     if shared is not None:
         return f"{step.where}{f', line {line}' if line else ''}: {shared}"

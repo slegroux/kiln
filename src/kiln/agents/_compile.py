@@ -30,10 +30,11 @@ from collections.abc import Callable
 
 import numba
 import numpy as np
-from numba.core.errors import NumbaIRAssumptionWarning
+from numba.core.errors import NumbaIRAssumptionWarning, TypingError
 from numba.core.registry import CPUDispatcher
+from numba.extending import overload
 
-from kiln.agents import _one, _rng
+from kiln.agents import _checks, _one, _rng, _tree
 from kiln.agents._rewrite import (
     COUNT,
     DRAW,
@@ -42,7 +43,10 @@ from kiln.agents._rewrite import (
     ONE,
     REACH,
     ROW,
+    STATUS,
+    TEST,
     Step,
+    age,
     cell,
     column,
     draw_cell,
@@ -56,7 +60,7 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "6"
+VERSION = "7"
 
 # The steering functions and the random draws for one agent are inlined into the steps that
 # call them, and numba doesn't see them change: their source is part of those steps'
@@ -74,6 +78,35 @@ def {name}({header}):
     for {row} in {loop}({count}):
         {one}({call}){done}
 """
+
+
+def _kind(ty) -> str:
+    """What a value of numba type ``ty`` is, in a message's words (``_tree.kind_of``)."""
+    if isinstance(ty, numba.types.Boolean):
+        return "True or False"
+    if isinstance(ty, numba.types.IntEnumMember) and ty.instance_class is _tree.Status:
+        return "a status"
+    if isinstance(ty, numba.types.Number):
+        return "a number"
+    if isinstance(ty, (numba.types.NoneType, numba.types.Optional, numba.types.Omitted)):
+        return "None"
+    return f"a {ty}"
+
+
+@overload(_tree.status, inline="always")
+def _status(value):
+    """A leaf's return, compiled: only a member of ``agents.Status`` is a status."""
+    if isinstance(value, numba.types.IntEnumMember) and value.instance_class is _tree.Status:
+        return lambda value: np.int64(value)
+    raise TypingError(_checks.MARK + _tree.leaf_says(_kind(value)))
+
+
+@overload(_tree.test, inline="always")
+def _test(value):
+    """A condition's return, compiled: a bool, as 1 or 0."""
+    if isinstance(value, numba.types.Boolean):
+        return lambda value: np.int64(1) if value else np.int64(0)
+    raise TypingError(_checks.MARK + _tree.condition_says(_kind(value)))
 
 
 def _names(code: types.CodeType) -> set[str]:
@@ -172,7 +205,14 @@ def fingerprint(step: Step) -> str | None:
         the draws if it calls them; None if a value is anything but a plain value, a
         tuple, an array, a numpy scalar, code or a module.
     """
-    text = _scope(step.one.__globals__, _names(step.one.__code__), set())
+    if step.parts:  # a tree: what each of its leaves reads
+        texts = [_scope(p.one.__globals__, _names(p.one.__code__), set()) for p in step.parts]
+        named = zip(step.parts, texts, strict=True)
+        text = (
+            None if None in texts else "\n".join(f"[{p.one.__qualname__}]\n{t}" for p, t in named)
+        )
+    else:
+        text = _scope(step.one.__globals__, _names(step.one.__code__), set())
     if text is None or not (step.steers or step.draws):
         return text
     return f"{text}\n_one={_ONE}\n_rng={_RNG}"
@@ -214,6 +254,8 @@ def calls_parallel(step: Step) -> bool:
     numba's threads on macOS (the workqueue layer) abort the process when a parallel
     kernel starts another, or when two Python threads run parallel kernels at once.
     """
+    if step.parts:
+        return any(calls_parallel(part) for part in step.parts)
     return _parallel(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
 
 
@@ -224,9 +266,11 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
     passed = [
         *(column(f) for f in step.fields),
         *(old(f) for f in step.olds),
+        *(age(f) for f in step.ages),
         *(LISTS if step.neighbours else ()),
         *((REACH,) if step.reach else ()),
         *((KEY, DRAW) if step.drawn is not None else ()),
+        *step.extras,
         *(f"_kiln_arg_{k}" for k in range(len(step.params))),
     ]
     return _LOOP.format(
@@ -247,8 +291,14 @@ def freeze(step: Step) -> None:
     numba reads a global's value when it compiles, and the one-core and all-cores kernels
     compile when each is first needed: with the module's live globals, a constant changed
     in between would give the two kernels different values. A module's attributes
-    (``cfg.K``) and a helper's own globals are still read at each compile.
+    (``cfg.K``) and a helper's own globals are still read at each compile. A tree's
+    leaves each get their copy, and the tick is given them.
     """
+    if step.parts:
+        for part in step.parts:
+            freeze(part)
+        _tree.link(step)
+        return
     one = step.one
     step.one = types.FunctionType(
         one.__code__, dict(one.__globals__), one.__name__, None, one.__closure__
@@ -259,13 +309,20 @@ def arm(step: Step) -> None:
     """Fills the step's closure with the steering functions and draws it calls, for one agent.
 
     Compiled, numba inlines them into the step; with ``debug=True`` the step calls them as
-    plain Python.
+    plain Python. A tree's leaves are filled each, and their returns' checks too.
     """
+    if step.parts:
+        for part in step.parts:
+            arm(part)
+        return
     cells = dict(zip(step.one.__code__.co_freevars, step.one.__closure__ or (), strict=True))
     for name in step.steers:
         cells[cell(name)].cell_contents = getattr(_one, name)
     for name in step.draws:
         cells[draw_cell(name)].cell_contents = getattr(_rng, name)
+    for name, check in ((STATUS, _tree.status), (TEST, _tree.test)):
+        if name in cells:
+            cells[name].cell_contents = check
 
 
 def quiet(step: Step, kernel: Callable) -> contextlib.AbstractContextManager:
@@ -388,7 +445,9 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
     # core as on all: numba's parallel loop can't raise ZeroDivisionError, so Python's
     # rule on one core would make a sketch fail at 4,999 agents and run at 5,001.
     if not step.debug:
-        one = numba.njit(one, inline="always", boundscheck=True, error_model="numpy")
+        if step.parts:  # the tick, calling its leaves compiled, all inlined into it
+            one = _tree.link(step, _inlined)
+        one = _inlined(one)
     namespace = {"__name__": step.one.__module__, ONE: one, PRANGE: numba.prange}
     exec(compile(tree, step.path, "exec"), namespace)
     loop = namespace[name]
@@ -399,6 +458,16 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
     step.cached = CACHE and pinned is not None and inspect.getmodule(step.one) is not None
     kernel = numba.njit(cache=step.cached, parallel=cores, boundscheck=True, error_model="numpy")
     return kernel(loop)
+
+
+def _called(function: Callable) -> Callable:
+    """``function`` compiled on its own, called where it is called."""
+    return numba.njit(function, boundscheck=True, error_model="numpy")
+
+
+def _inlined(function: Callable) -> Callable:
+    """``function`` compiled to be inlined where it is called, as the loop compiles."""
+    return numba.njit(function, inline="always", boundscheck=True, error_model="numpy")
 
 
 def _writes_flag(step: Step) -> str | None:

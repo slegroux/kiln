@@ -45,6 +45,11 @@ LISTS = (START, NEIGHBOUR, DISTANCE)
 REACH = "_kiln_reach"  # the radius of the last pop.sense, for separate, align and cohere
 KEY = "_kiln_key"  # the run's key for the agents' random draws, taken from run's rng
 DRAW = "_kiln_draws"  # (n,): how many draws each agent's step has made so far
+# The closure variables a tree's leaf returns through: its status, or a condition's bool,
+# checked (_tree.status, _tree.test) and turned into 0, 1 or 2.
+STATUS = "_kiln_status_of"
+TEST = "_kiln_test_of"
+ROLES = ("step", "leaf", "condition", "halt")
 
 # What each steering function reads before the user's arguments: a field's column, a
 # neighbour's copy (~), or the neighbour lists and the sensed radius.
@@ -84,6 +89,11 @@ def _passed_row() -> ast.expr:
     value, which compiles to nothing.
     """
     return ast.BinOp(ast.Name(ROW, ast.Load()), ast.Add(), ast.Constant(0))
+
+
+def age(name: str) -> str:
+    """The parameter that holds intent field ``name``'s age, for ``self.intent_age(name)``."""
+    return f"_kiln_age_{name}"
 
 
 def draw_cell(name: str) -> str:
@@ -133,6 +143,18 @@ class Step:
         drawn: The line of its first random draw (``self.random()``, ``self.normal()``,
             ``agents.wander(self, ...)``), which makes it take the run's key; None if none.
         drawn_call: That draw's call as written, for messages.
+        role: What the function is: a ``step``, or a tree's ``leaf``, ``condition`` or
+            ``halt`` hook.
+        ages: The intent fields whose age it reads, ``self.intent_age("goal")``.
+        age_lines: Each one's first line, for messages.
+        parts: For a class's tree, the rewritten leaves, conditions and halt hooks it calls,
+            in that order; ``one`` is then the tree's tick for one agent (``_tree``).
+        extras: For a tree, the parameters after the draws: the root's status per agent,
+            then the index of each kind ``is_kind`` names.
+        state: For a tree, the population field that holds each composite's running child
+            per agent; None if it has no composite.
+        width: That field's number of columns, one per composite.
+        kinds: The kinds the tree's ``is_kind`` nodes name, in the order of ``extras``.
     """
 
     one: Callable
@@ -164,6 +186,14 @@ class Step:
     draws: tuple[str, ...] = ()
     drawn: int | None = None
     drawn_call: str = ""
+    role: str = "step"
+    ages: list[str] = field(default_factory=list)
+    age_lines: dict[str, int] = field(default_factory=dict)
+    parts: tuple[Step, ...] = ()
+    extras: tuple[str, ...] = ()
+    state: str | None = None
+    width: int = 0
+    kinds: tuple[str, ...] = ()
 
 
 class _Rows(ast.NodeTransformer):
@@ -173,8 +203,10 @@ class _Rows(ast.NodeTransformer):
     the field's read-only copy, and ``other.distance`` the sensed distance.
     """
 
-    def __init__(self, me: str, where: str, top: ast.FunctionDef, glob: dict):
-        self.me, self.where, self.top, self.glob = me, where, top, glob
+    def __init__(self, me: str, where: str, top: ast.FunctionDef, glob: dict, role: str = "step"):
+        self.me, self.where, self.top, self.glob, self.role = me, where, top, glob, role
+        self.ages: list[str] = []
+        self.age_lines: dict[str, int] = {}
         self.fields: list[str] = []
         self.olds: list[str] = []
         self.lines: dict[str, int] = {}
@@ -204,6 +236,11 @@ class _Rows(ast.NodeTransformer):
         return self._named(node, self.me)
 
     def _row(self, name: str, node: ast.expr) -> ast.Name:
+        if name == _checks.AGE:
+            raise TypeError(
+                f"{self.where}, line {node.lineno}: {self.me}.{name} is called with an intent "
+                f"field's name, as {self.me}.{name}(\"goal\"); it can't be used on its own"
+            )
         if name in _checks.DRAWS:
             raise TypeError(
                 f"{self.where}, line {node.lineno}: {self.me}.{name} draws a random number "
@@ -225,7 +262,7 @@ class _Rows(ast.NodeTransformer):
                 f"{self.where}, line {node.lineno}: an agent changes only itself; "
                 f"{self.other}.{name} can be read, not written"
             )
-        if name in _checks.DRAWS:
+        if name in _checks.METHODS:
             raise TypeError(
                 f"{self.where}, line {node.lineno}: an agent draws only its own random "
                 f"numbers, {self.me}.{name}(...), not {self.other}'s"
@@ -359,10 +396,21 @@ class _Rows(ast.NodeTransformer):
         call = ast.Call(ast.Name(cell(name), ast.Load()), [_passed_row(), *reads, *args], keywords)
         return ast.fix_missing_locations(ast.copy_location(call, node))
 
+    def _age(self, node: ast.Call) -> ast.Subscript:
+        """``self.intent_age("goal")`` as this agent's row of the field's age, which run passes."""
+        name = _checks.age_call(self.where, self.me, node)
+        self.age_lines.setdefault(name, node.lineno)
+        if name not in self.ages:
+            self.ages.append(name)
+        new = ast.Subscript(ast.Name(age(name), ast.Load()), ast.Name(ROW, ast.Load()), ast.Load())
+        return ast.fix_missing_locations(ast.copy_location(new, node))
+
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
         draw = self._field(node.func)
         if draw in _checks.DRAWS:  # self.random(), self.normal(mu, sigma)
             return self._draw(draw, node)
+        if draw == _checks.AGE:  # self.intent_age("goal")
+            return self._age(node)
         passed = [*node.args, *(k.value for k in node.keywords)]
         if any(isinstance(a, ast.Name) and a.id == self.me for a in passed):
             name = _checks.steering(node.func, self.glob)
@@ -386,9 +434,18 @@ class _Rows(ast.NodeTransformer):
         return node
 
     def visit_Return(self, node):
+        if self.role in ("leaf", "condition"):  # its status, checked as it is returned
+            _checks.returned(self.where, self.me, self.role, node, self.glob)
+            value = self.visit(cast(ast.expr, node.value))  # returned() refused None
+            through = STATUS if self.role == "leaf" else TEST
+            node.value = ast.copy_location(
+                ast.Call(ast.Name(through, ast.Load()), [value], []), value
+            )
+            return ast.fix_missing_locations(node)
         if node.value is not None:
+            what = "step returns nothing" if self.role == "step" else "a halt hook returns nothing"
             raise TypeError(
-                f"{self.where}, line {node.lineno}: step returns nothing; "
+                f"{self.where}, line {node.lineno}: {what}; "
                 f"write the result to a field instead, such as {self.me}.result = ..."
             )
         return node
@@ -419,32 +476,80 @@ class _Rows(ast.NodeTransformer):
         return self.generic_visit(node)
 
 
-def _plain_parameters(fn: ast.FunctionDef, where: str) -> list[str]:
+def _plain_parameters(fn: ast.FunctionDef, where: str, role: str = "step") -> list[str]:
     a = fn.args
     if a.posonlyargs or a.kwonlyargs or a.vararg or a.kwarg or a.defaults or fn.decorator_list:
+        name = fn.name if role == "step" else "a leaf" if role != "halt" else "a halt hook"
         raise TypeError(
-            f"{where}: step takes plain parameters, such as step(self, dt, fx, fy), "
+            f"{where}: {name} takes plain parameters, such as {fn.name}(self, dt, fx, fy), "
             "with no defaults, *args, keyword-only parameters or decorators"
         )
+    if not a.args:
+        raise TypeError(f"{where}: {fn.name} takes the agent first, as {fn.name}(self, ...)")
     return [p.arg for p in a.args]
 
 
-def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
+def _ends(body: list[ast.stmt]) -> bool:
+    """Whether running ``body`` always ends in a ``return`` or a ``raise``, on every path."""
+    if not body:
+        return False
+    last = body[-1]
+    if isinstance(last, (ast.Return, ast.Raise)):
+        return True
+    if isinstance(last, ast.If):
+        return _ends(last.body) and _ends(last.orelse)
+    if isinstance(last, ast.While):  # while True: with no break of its own never falls out
+        forever = isinstance(last.test, ast.Constant) and bool(last.test.value)
+        return forever and not any(isinstance(n, ast.Break) for n in _own(last.body))
+    if isinstance(last, ast.With):
+        return _ends(last.body)
+    if isinstance(last, ast.Try):
+        if last.finalbody and _ends(last.finalbody):
+            return True
+        ok = _ends(last.orelse) if last.orelse else _ends(last.body)
+        return ok and all(_ends(h.body) for h in last.handlers)
+    if isinstance(last, ast.Match):
+        last_case = last.cases[-1].pattern if last.cases else None  # case _: catches all
+        whole = isinstance(last_case, ast.MatchAs) and last_case.pattern is None
+        return whole and all(_ends(c.body) for c in last.cases)
+    return False
+
+
+def _own(body: list[ast.stmt]):
+    """The statements of ``body`` and those nested in it, not inside a loop or a function."""
+    for node in body:
+        yield node
+        if isinstance(node, (ast.For, ast.While, ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        for value in ast.iter_child_nodes(node):
+            if isinstance(value, ast.stmt):
+                yield from _own([value])
+            elif isinstance(value, (ast.ExceptHandler, ast.match_case)):
+                yield from _own(value.body)
+
+
+def rewrite(step: types.FunctionType, owner: str, debug: bool, role: str = "step") -> Step:
     """The step rewritten as one agent's function; compiling waits for the first run.
 
+    A tree's leaves, conditions and halt hooks are rewritten the same way. A leaf's or a
+    condition's ``return value`` gives its status through a check (``STATUS``, ``TEST``);
+    their draws count on from the tick's, which sets each agent's count to 0 as it starts.
+
     Args:
-        step: The class's ``step`` function.
+        step: The class's ``step`` function, or one of its tree's leaves.
         owner: The class's name.
         debug: Whether the step will run as plain Python.
+        role: ``step``, or ``leaf``, ``condition`` or ``halt`` for a tree.
 
     Returns:
         The rewritten step and what it reads.
 
     Raises:
         TypeError: If the step uses variables of a function around the class or
-            ``super()``, takes anything but plain positional parameters, returns a value,
-            or uses ``self`` as an object: on its own, passed to a call, or inside a
-            function in the step.
+            ``super()``, takes anything but plain positional parameters, returns a value
+            (a leaf or condition: returns nothing, or can end without returning), or uses
+            ``self`` as an object: on its own, passed to a call, or inside a function in
+            the step.
     """
     path = inspect.getsourcefile(step) or "<step>"
     where = f"{step.__qualname__} ({path})"
@@ -465,15 +570,26 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
     ast.increment_lineno(tree, first - 1)
     fn = tree.body[0]
     if not isinstance(fn, ast.FunctionDef):
-        raise TypeError(f"{where}: write step as a def, such as def step(self, dt):")
-    me, *extra = _plain_parameters(fn, where)
+        raise TypeError(f"{where}: write {step.__name__} as a def, such as def step(self, dt):")
+    returns = role in ("leaf", "condition")
+    if returns:  # @agents.leaf made it a node; the function itself is what runs
+        fn.decorator_list = []
+    me, *extra = _plain_parameters(fn, where, role)
+    if returns and not _ends(fn.body):
+        what = "its status" if role == "leaf" else "True or False"
+        raise TypeError(
+            f"{where}, line {fn.end_lineno}: {fn.name} can reach its end without returning "
+            f"{what}; end every path with a return, such as "
+            + ("return agents.RUNNING" if role == "leaf" else f"return {me}.energy < 0.2")
+        )
     written = copy.deepcopy(fn)  # before the rewrite changes it
     _checks.forces(fn, where, me, step.__globals__)
-    rows = _Rows(me, where, fn, step.__globals__)
+    rows = _Rows(me, where, fn, step.__globals__, role)
     rows.visit(fn)
     passed = [
         *(column(f) for f in rows.fields),
         *(old(f) for f in rows.olds),
+        *(age(f) for f in rows.ages),
         *(LISTS if rows.neighbours else ()),
         *((REACH,) if rows.reach else ()),
         *((KEY, DRAW) if rows.drawn is not None else ()),
@@ -489,12 +605,14 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         defaults=[],
     )
     fn.name, fn.returns = ONE, None  # a return annotation would be evaluated here
-    if rows.drawn is not None:  # each agent's step counts its draws from 0
+    if rows.drawn is not None and role == "step":  # each agent's step counts its draws from 0
         mine = ast.Subscript(ast.Name(DRAW, ast.Load()), ast.Name(ROW, ast.Load()), ast.Store())
         start = ast.Assign([mine], ast.Constant(0))
         fn.body.insert(0, ast.fix_missing_locations(ast.copy_location(start, fn)))
     steers, draws = tuple(sorted(rows.steers)), tuple(sorted(rows.draws))
     cells = [*map(cell, steers), *map(draw_cell, draws)]
+    if returns:
+        cells.append(STATUS if role == "leaf" else TEST)
     top: ast.stmt = fn
     if cells:  # the steering functions and draws reach the step through its closure
         source = f"def {OUTER}():\n    {' = '.join(cells)} = None"
@@ -537,4 +655,7 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         draws=draws,
         drawn=rows.drawn,
         drawn_call=rows.drawn_call,
+        role=role,
+        ages=rows.ages,
+        age_lines=rows.age_lines,
     )

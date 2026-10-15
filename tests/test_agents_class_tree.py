@@ -1,0 +1,1125 @@
+"""An agent class's behaviour tree: leaves written for one agent, ticked compiled.
+
+The reference is py_trees 2.x, as for the array ``Tree``, on the same random trees
+(``test_agents_tree.random_spec``): every agent's root status, and every leaf call and
+halt in order, tick for tick. Each random tree is written out as a class in a module of
+its own, whose leaves replay a script and fold what happens to the agent into a field
+(``trace``), so compiled code reports it as plain Python does. The 500 trees run in debug
+mode, which runs the same rewritten leaves and tick as plain Python; a sample of them is
+compiled, on one core and on all cores.
+"""
+
+import importlib.util
+import math
+import os
+import re
+import subprocess
+import sys
+import textwrap
+
+import numpy as np
+import pytest
+from conftest import raises_bad_type
+from test_agents_tree import TICKS, Agents, kiln_tree, random_scripts, random_spec, reference
+
+from kiln import agents
+from kiln.agents import agent as agent_module
+from kiln.testing import drain_calls
+
+M, P = 1_000_003, 2_147_483_647  # a trace folds codes as trace * M + code, mod P
+F, S, R = agents.FAILURE, agents.SUCCESS, agents.RUNNING
+COMPILED = 20  # random trees compiled, of the 500 run in debug mode
+LEAVES = 8  # the most leaves a compiled random tree has
+
+
+def code(event, no):
+    """A leaf's call or halt as a number: 2 * leaf + 1 for a call, + 2 for a halt."""
+    return 2 * no + (1 if event == "call" else 2)
+
+
+def fold(events):
+    trace = 0
+    for event, no in events:
+        trace = (trace * M + code(event, no)) % P
+    return trace
+
+
+def spec_source(spec):
+    """The tree of ``spec`` as a class attribute's expression, and its leaves (no, condition)."""
+    leaves = {}
+
+    def walk(node):
+        if node[0] == "leaf":
+            leaves[node[1]] = node[2]
+            return f"leaf_{node[1]}"
+        kids = "".join(f"{walk(child)}, " for child in node[2])
+        composite = "agents.Sequence" if node[0] == "seq" else "agents.Selector"
+        return f"{composite}({kids}memory={node[1]})"
+
+    return walk(spec), leaves
+
+
+def class_source(spec, debug, name="Scripted"):
+    """A module with ``spec`` as an agent class whose leaves replay ``script[leaf, t, uid]``."""
+    tree, leaves = spec_source(spec)
+    lines = [
+        "from kiln import agents",
+        f"M, P = {M}, {P}",
+        f"class {name}(agents.Agent, debug={debug}):",
+        "    uid: int = 0",
+        "    trace: int = 0",
+    ]
+    for no, condition in sorted(leaves.items()):
+        call = f"        self.trace = (self.trace * M + {code('call', no)}) % P"
+        if condition:
+            lines += [
+                "    @agents.condition",
+                f"    def leaf_{no}(self, t, script):",
+                call,
+                f"        return script[{no}, t, self.uid] == 1",
+            ]
+            continue
+        lines += [
+            f"    def halt_{no}(self, t, script):",
+            f"        self.trace = (self.trace * M + {code('halt', no)}) % P",
+            f"    @agents.leaf(halt=halt_{no})",
+            f"    def leaf_{no}(self, t, script):",
+            call,
+            f"        s = script[{no}, t, self.uid]",
+            "        if s == 1:",
+            "            return agents.SUCCESS",
+            "        if s == 2:",
+            "            return agents.RUNNING",
+            "        return agents.FAILURE",
+        ]
+    lines.append(f"    tree = {tree}")
+    return "\n".join(lines) + "\n"
+
+
+def load(path, text, name="Scripted"):
+    """The class in a module written to ``path``, loaded by path (so its kernel isn't cached)."""
+    path.write_text(text)
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return getattr(module, name)
+
+
+def scripted(tmp_path, spec, debug, tag="tree"):
+    return load(
+        tmp_path / f"{tag}_{'debug' if debug else 'compiled'}.py", class_source(spec, debug)
+    )
+
+
+def tick(kind, pop, t, script):
+    """One tick: the root statuses and each agent's folded trace."""
+    pop.trace[:] = 0
+    out = kind.run(pop, t, script)
+    return out.copy(), pop.trace.copy()
+
+
+def expected_traces(log, uids, ticks):
+    """The traces py_trees' log gives, (ticks, agents), as ``tick`` folds them."""
+    events = {}
+    for t, a, event, no in log:
+        events.setdefault((t, a), []).append((event, no))
+    return np.array([[fold(events.get((t, int(a)), [])) for a in uids] for t in ticks])
+
+
+def run_ticks(kind, pop, script, ticks):
+    statuses, traces = [], []
+    for t in ticks:
+        out, trace = tick(kind, pop, t, script)
+        statuses.append(out)
+        traces.append(trace)
+    return np.array(statuses), np.array(traces)
+
+
+def random_case(seed, n=12):
+    rng = np.random.default_rng(seed)
+    conditions = []
+    spec = random_spec(rng, conditions)
+    return spec, random_scripts(rng, conditions, n)
+
+
+@pytest.fixture
+def one_core(monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 10**12)
+
+
+# --- py_trees on 500 random trees ---------------------------------------------------------
+
+
+def test_random_trees_match_py_trees_in_debug_mode(tmp_path, one_core):
+    n = 12
+    halted = preempting = 0
+    for seed in range(500):
+        spec, script = random_case(seed, n)
+        kind = scripted(tmp_path, spec, debug=True, tag=f"seed{seed}")
+        pop = kind.population(n, uid=np.arange(n))
+        statuses, traces = run_ticks(kind, pop, script, range(TICKS))
+        expected, log = reference(spec, script, range(n))
+        np.testing.assert_array_equal(statuses, expected, err_msg=f"seed {seed}: {spec}")
+        want = expected_traces(log, range(n), range(TICKS))
+        np.testing.assert_array_equal(traces, want, err_msg=f"seed {seed}: {spec}")
+        halts = sum(e[2] == "halt" for e in log)
+        halted += halts
+        preempting += halts > 0
+    assert preempting > 100 and halted > 1000  # preemption is common, not occasional
+
+
+def compiled_seeds():
+    """The random trees compiled: the first COMPILED with a halt in py_trees and at most
+    LEAVES leaves (a tree of 20 leaves and their halt hooks compiles in seconds)."""
+    seeds = []
+    for seed in range(500):
+        spec, script = random_case(seed)
+        _, log = reference(spec, script, range(12))
+        if any(e[2] == "halt" for e in log) and spec_source(spec)[0].count("leaf_") <= LEAVES:
+            seeds.append(seed)
+        if len(seeds) == COMPILED:
+            return seeds
+    return seeds
+
+
+@pytest.mark.parametrize("seed", compiled_seeds())
+def test_random_trees_match_py_trees_compiled(tmp_path, monkeypatch, seed):
+    n = 12
+    spec, script = random_case(seed, n)
+    kind = scripted(tmp_path, spec, debug=False)
+    expected, log = reference(spec, script, range(n))
+    want = expected_traces(log, range(n), range(TICKS))
+    for cores in (False, True):  # one core, then all cores: the same kernel's two loops
+        monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+        pop = kind.population(n, uid=np.arange(n))
+        statuses, traces = run_ticks(kind, pop, script, range(TICKS))
+        np.testing.assert_array_equal(statuses, expected, err_msg=f"cores {cores}: {spec}")
+        np.testing.assert_array_equal(traces, want, err_msg=f"cores {cores}: {spec}")
+    assert kind._step.kernel is not None and kind._step.kernel_cores is not None
+
+
+@pytest.mark.parametrize("seed", range(0, 500, 25))
+def test_random_trees_match_the_array_tree(tmp_path, one_core, seed):
+    n = 12
+    spec, script = random_case(seed, n)
+    kind = scripted(tmp_path, spec, debug=True)
+    pop = kind.population(n, uid=np.arange(n))
+    statuses, traces = run_ticks(kind, pop, script, range(TICKS))
+    theirs = Agents(script, np.arange(n))
+    tree = agents.Tree(theirs, kiln_tree(spec))
+    arrays = []
+    for t in range(TICKS):
+        theirs.t = t
+        arrays.append(tree.tick())
+    np.testing.assert_array_equal(statuses, np.array(arrays))
+    log = [(t, a, event, no) for t, a, event, no in theirs.log]
+    np.testing.assert_array_equal(traces, expected_traces(log, range(n), range(TICKS)))
+
+
+# --- spawn and kill between ticks ---------------------------------------------------------
+
+
+# Ten trees in debug mode, three compiled: debug runs the same rewritten code.
+CHURN = [(seed, True) for seed in range(10)] + [(seed, False) for seed in range(3)]
+
+
+@pytest.mark.parametrize(("seed", "debug"), CHURN)
+def test_killing_half_matches_a_population_of_the_survivors(tmp_path, one_core, seed, debug):
+    rng = np.random.default_rng(1000 + seed)
+    n, kill_at = 40, 9
+    conditions = []
+    spec = random_spec(rng, conditions)
+    script = random_scripts(rng, conditions, n)
+    keep = rng.random(n) < 0.5
+    kind = scripted(tmp_path, spec, debug)
+    pop = kind.population(n, uid=np.arange(n))
+    before = run_ticks(kind, pop, script, range(kill_at))
+    pop.kill(~keep)
+    after = run_ticks(kind, pop, script, range(kill_at, TICKS))
+    survivors = kind.population(int(keep.sum()), uid=np.flatnonzero(keep))
+    expected = run_ticks(kind, survivors, script, range(TICKS))
+    for got, want in zip(before, expected, strict=True):  # statuses, then traces
+        np.testing.assert_array_equal(got[:, keep], want[:kill_at])
+    for got, want in zip(after, expected, strict=True):
+        np.testing.assert_array_equal(got, want[kill_at:])
+
+
+@pytest.mark.parametrize(("seed", "debug"), CHURN)
+def test_spawned_agents_start_fresh(tmp_path, one_core, seed, debug):
+    rng = np.random.default_rng(2000 + seed)
+    n, k, grow_at = 20, 15, 7
+    conditions = []
+    spec = random_spec(rng, conditions)
+    script = random_scripts(rng, conditions, n + k)
+    kind = scripted(tmp_path, spec, debug)
+    pop = kind.population(n, uid=np.arange(n))
+    before = run_ticks(kind, pop, script, range(grow_at))
+    pop.spawn(k, uid=np.arange(n, n + k))
+    after = run_ticks(kind, pop, script, range(grow_at, TICKS))
+    old = kind.population(n, uid=np.arange(n))
+    expected_old = run_ticks(kind, old, script, range(TICKS))
+    new = kind.population(k, uid=np.arange(n, n + k))
+    expected_new = run_ticks(kind, new, script, range(grow_at, TICKS))
+    for b, a, o, w in zip(before, after, expected_old, expected_new, strict=True):
+        np.testing.assert_array_equal(b, o[:grow_at])
+        np.testing.assert_array_equal(a[:, :n], o[grow_at:])
+        np.testing.assert_array_equal(a[:, n:], w)
+
+
+def test_a_kill_and_a_spawn_in_one_step_keep_every_agent_its_own_state(tmp_path, one_core):
+    # The same count before and after: the state rides with the rows, not with len(pop).
+    running = 0
+    for seed in range(20):
+        rng = np.random.default_rng(3000 + seed)
+        n, at = 12, 9
+        conditions = []
+        spec = random_spec(rng, conditions)
+        script = random_scripts(rng, conditions, n + 1)
+        kind = scripted(tmp_path, spec, debug=True, tag=f"seed{seed}")
+        pop = kind.population(n, uid=np.arange(n))
+        before = run_ticks(kind, pop, script, range(at))
+        alive = np.flatnonzero(before[0][-1] == R)
+        running += len(alive)
+        victim = int(alive[0]) if alive.size else 0
+        pop.kill([victim])
+        pop.spawn(1, uid=n)
+        after = run_ticks(kind, pop, script, range(at, TICKS))
+        old = kind.population(n, uid=np.arange(n))
+        expected_old = run_ticks(kind, old, script, range(TICKS))
+        new = kind.population(1, uid=[n])
+        expected_new = run_ticks(kind, new, script, range(at, TICKS))
+        rest = np.delete(np.arange(n), victim)
+        for a, o, w in zip(after, expected_old, expected_new, strict=True):
+            np.testing.assert_array_equal(a[:, : n - 1], o[at:, rest])
+            np.testing.assert_array_equal(a[:, n - 1], w[:, 0])
+    assert running > 20  # the victims were often mid-run
+
+
+# --- memory and halt, by hand -------------------------------------------------------------
+
+
+def hand(tmp_path, spec, script, debug):
+    """Runs ``spec`` on one agent with ``script[leaf][t]``; root statuses and events per tick."""
+    leaves = 1 + max(int(no) for no in _numbers(spec))
+    ticks = len(script[0])
+    table = np.zeros((leaves, ticks, 1), np.int8)
+    for no, row in script.items():
+        table[no, :, 0] = [int(s) for s in row]
+    kind = load(tmp_path / f"hand_{debug}.py", class_source(spec, debug))
+    pop = kind.population(1)
+    return run_ticks(kind, pop, table, range(ticks))
+
+
+def _numbers(spec):
+    if spec[0] == "leaf":
+        return [spec[1]]
+    return [no for child in spec[2] for no in _numbers(child)]
+
+
+def leaf(no, condition=False):
+    return ("leaf", no, condition)
+
+
+def seq(*kids, memory=False):
+    return ("seq", memory, list(kids))
+
+
+def sel(*kids, memory=False):
+    return ("sel", memory, list(kids))
+
+
+def call(no):
+    return ("call", no)
+
+
+def halt(no):
+    return ("halt", no)
+
+
+HAND = {
+    "a sequence stops at the first child that doesn't succeed": (
+        seq(leaf(0), leaf(1), leaf(2)),
+        {0: [S], 1: [F], 2: [S]},
+        [F],
+        [[call(0), call(1)]],
+    ),
+    "a selector stops at the first child that doesn't fail": (
+        sel(leaf(0), leaf(1), leaf(2)),
+        {0: [F], 1: [R], 2: [S]},
+        [R],
+        [[call(0), call(1)]],
+    ),
+    "a sequence without memory starts again at its first child": (
+        seq(leaf(0), leaf(1)),
+        {0: [S, S, S], 1: [R, R, S]},
+        [R, R, S],
+        [[call(0), call(1)]] * 3,
+    ),
+    "a sequence with memory resumes at its running child": (
+        seq(leaf(0), leaf(1), leaf(2), memory=True),
+        {0: [S] * 4, 1: [R, R, S, S], 2: [S] * 4},
+        [R, R, S, S],
+        [[call(0), call(1)], [call(1)], [call(1), call(2)], [call(0), call(1), call(2)]],
+    ),
+    "a selector with memory lets its running child finish": (
+        sel(leaf(0), leaf(1), memory=True),
+        {0: [F, S, S, S], 1: [R, R, S, S]},
+        [R, R, S, S],
+        [[call(0), call(1)], [call(1)], [call(1)], [call(0)]],
+    ),
+    "a selector without memory preempts and halts the running child": (
+        sel(leaf(0), leaf(1)),
+        {0: [F, S], 1: [R, R]},
+        [R, S],
+        [[call(0), call(1)], [call(0), halt(1)]],
+    ),
+    "a running higher priority preempts too": (
+        sel(leaf(0), leaf(1)),
+        {0: [F, R, R], 1: [R, R, R]},
+        [R, R, R],
+        [[call(0), call(1)], [call(0), halt(1)], [call(0)]],
+    ),
+    "a failing guard halts the running step": (
+        seq(leaf(0), leaf(1)),
+        {0: [S, F], 1: [R, R]},
+        [R, F],
+        [[call(0), call(1)], [call(0), halt(1)]],
+    ),
+    "a halt resets the memory of the preempted branch": (
+        sel(leaf(0), seq(leaf(1), leaf(2), leaf(3), memory=True)),
+        {0: [F, S, F], 1: [S, S, S], 2: [R, R, R], 3: [S, S, S]},
+        [R, S, R],
+        [
+            [call(0), call(1), call(2)],
+            [call(0), halt(2)],
+            [call(0), call(1), call(2)],  # the chain starts over at 1
+        ],
+    ),
+    "a halt reaches only the running leaf through nested composites": (
+        sel(leaf(0), seq(leaf(1), seq(leaf(2), sel(leaf(3), leaf(4)), memory=True))),
+        {0: [F, S], 1: [S, S], 2: [S, S], 3: [F, F], 4: [R, R]},
+        [R, S],
+        [[call(0), call(1), call(2), call(3), call(4)], [call(0), halt(4)]],
+    ),
+    "a condition is never running and gets no halt": (
+        sel(leaf(0, True), leaf(1)),
+        {0: [F, S, F], 1: [R, R, R]},
+        [R, S, R],
+        [[call(0), call(1)], [call(0), halt(1)], [call(0), call(1)]],
+    ),
+    "a node twice keeps a state at each place": (
+        seq(seq(leaf(0), leaf(1), memory=True), seq(leaf(0), leaf(1), memory=True)),
+        {0: [S, S, S], 1: [R, S, R]},
+        [R, S, R],
+        [
+            [call(0), call(1)],
+            [call(1), call(0), call(1)],  # the first resumes at 1; the second starts at 0
+            [call(0), call(1)],
+        ],
+    ),
+    "empty composites succeed and fail as py_trees' do": (
+        seq(sel(), leaf(0)),
+        {0: [S]},
+        [F],
+        [[]],
+    ),
+}
+
+
+@pytest.mark.parametrize("debug", [True, False], ids=["debug", "compiled"])
+@pytest.mark.parametrize("case", list(HAND))
+def test_memory_and_halt_by_hand(tmp_path, one_core, case, debug):
+    spec, script, statuses, events = HAND[case]
+    got, traces = hand(tmp_path, spec, script, debug)
+    assert got[:, 0].tolist() == [int(s) for s in statuses]
+    assert traces[:, 0].tolist() == [fold(e) for e in events]
+    expected, log = reference(spec, _table(spec, script), [0], ticks=len(statuses))
+    assert got[:, 0].tolist() == expected[:, 0].tolist()  # and py_trees agrees
+
+
+def _table(spec, script):
+    leaves = 1 + max(int(no) for no in _numbers(spec))
+    table = np.zeros((leaves, len(script[0]), 1), np.int8)
+    for no, row in script.items():
+        table[no, :, 0] = [int(s) for s in row]
+    return table
+
+
+# --- a tree that steers, draws and senses: one core, all cores and debug ------------------
+
+
+class Drone(agents.Agent):
+    battery: float = 1.0
+    charging: bool = False
+    stops: int = 0
+    kinds = ("drone", "hawk")
+
+    @agents.condition
+    def low(self, dt):
+        return self.battery < 0.2
+
+    def stop_charging(self, dt):
+        self.charging = False
+        self.stops += 1
+
+    @agents.leaf(halt=stop_charging)
+    def charge(self, dt):
+        self.charging = True
+        self.vel[0] *= 0.5
+        self.vel[1] *= 0.5
+        self.battery += 0.4 * dt
+        return agents.SUCCESS if self.battery >= 1.0 else agents.RUNNING
+
+    @agents.condition
+    def crowded(self, dt):
+        count = 0
+        for other in self.neighbours:
+            if other.distance < 6.0:
+                count += 1
+        return count >= 2
+
+    @agents.leaf
+    def scatter(self, dt):
+        fx, fy = agents.separate(self, 8.0)
+        self.vel[0] += fx * dt
+        self.vel[1] += fy * dt
+        return agents.RUNNING
+
+    @agents.leaf
+    def patrol(self, dt):
+        wx, wy = agents.wander(self, 20.0)
+        self.vel[0] += wx * dt + self.normal(0.0, 1.0) * dt
+        self.vel[1] += wy * dt
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
+        self.battery -= (0.2 + 0.1 * self.random()) * dt
+        return agents.RUNNING
+
+    @agents.leaf
+    def hunt(self, dt):
+        self.pos[0] += 2.0 * self.vel[0] * dt
+        return agents.RUNNING
+
+    tree = agents.Selector(
+        agents.Sequence(agents.is_kind("hawk"), hunt),
+        agents.Sequence(crowded, scatter),  # cuts a charging drone off: its halt hook runs
+        agents.Sequence(low, charge, memory=True),
+        patrol,
+    )
+
+
+class DebugDrone(Drone, debug=True):
+    pass
+
+
+def drones(kind, n, seed=4):
+    rng = np.random.default_rng(seed)
+    pop = kind.population(
+        n,
+        pos=rng.uniform(0, 300, (n, 2)),
+        vel=rng.normal(0, 5, (n, 2)),
+        battery=rng.uniform(0, 1, n),
+        kind=np.where(rng.random(n) < 0.1, "hawk", "drone"),
+    )
+    return pop
+
+
+def fly(kind, pop, ticks, seed=9):
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(ticks):
+        pop.sense(10.0)
+        out.append(kind.run(pop, 0.1, rng=rng))
+    return np.array(out)
+
+
+FIELDS = ("pos", "vel", "battery", "charging", "stops")
+
+
+def test_one_core_all_cores_and_debug_agree(monkeypatch):
+    n, ticks = 600, 40
+    runs = {}
+    for name, kind, at in (
+        ("one core", Drone, 10**12),
+        ("all cores", Drone, 1),
+        ("debug", DebugDrone, 10**12),
+    ):
+        monkeypatch.setattr(agent_module, "_CORES_FROM", at)
+        pop = drones(kind, n)
+        runs[name] = (fly(kind, pop, ticks), {f: getattr(pop, f).copy() for f in FIELDS})
+    statuses, fields = runs["one core"]
+    assert (statuses == R).any() and (statuses == S).any()
+    assert fields["stops"].sum() > 0 and fields["charging"].any()  # halts and charges happen
+    for name in ("all cores", "debug"):
+        other_statuses, other = runs[name]
+        np.testing.assert_array_equal(other_statuses, statuses, err_msg=name)
+        for f in FIELDS:
+            limit = 0.0 if name == "all cores" else 1e-12  # debug: Python's float maths
+            assert np.abs(other[f].astype(float) - fields[f].astype(float)).max() <= limit, (
+                name,
+                f,
+            )
+    assert Drone._step.kernel_cores is not None
+
+
+def test_run_returns_the_roots_status_and_keeps_the_tree_in_a_field(one_core):
+    pop = drones(Drone, 50)
+    out = fly(Drone, pop, 3)
+    assert out.dtype == np.int8 and out.shape == (3, 50)
+    assert pop.has_field("_kiln_tree_Drone")
+    assert pop._kiln_tree_Drone.shape == (50, 4)  # four composites
+    assert "_kiln_tree" not in repr(pop)
+    empty = Drone.population(0)
+    empty.sense(10.0)
+    assert Drone.run(empty, 0.1, rng=np.random.default_rng(0)).shape == (0,)
+
+
+def test_a_population_made_without_the_class_gets_the_trees_state(one_core):
+    pop = agents.Population(
+        8,
+        kinds=("drone", "hawk"),
+        battery=np.full(8, 0.1),
+        charging=np.zeros(8, bool),
+        stops=np.zeros(8, np.int64),
+    )
+    pop.pos[:, 0] = np.arange(8) * 20.0  # apart: none is crowded
+    pop.sense(10.0)
+    out = Drone.run(pop, 0.1, rng=np.random.default_rng(0))
+    assert out.tolist() == [R] * 8 and pop.charging.all()
+
+
+class Ants(agents.Agent):
+    laid: int = 0
+
+    @agents.leaf
+    def lay(self, grid):
+        cell = int(self.pos[0]) % len(grid)
+        grid[cell] = grid[cell] * 0.5 + self.id  # depends on the order the agents take turns
+        self.laid += 1
+        return agents.SUCCESS
+
+    @agents.leaf
+    def rest(self, grid):
+        return agents.RUNNING
+
+    tree = agents.Sequence(lay, rest)
+
+
+def test_a_leaf_that_writes_into_an_array_passed_to_run_runs_on_one_core(monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1)  # all cores, unless it writes
+    n = 5_001
+    pop = Ants.population(n, pos=np.stack([np.arange(n) % 97, np.zeros(n)], 1))
+    grid = np.zeros(97)
+    out = Ants.run(pop, grid)
+    want = np.zeros(97)
+    for i in range(n):  # in agent order, as on one core
+        cell = int(pop.pos[i, 0]) % 97
+        want[cell] = want[cell] * 0.5 + pop.id[i]
+    np.testing.assert_array_equal(grid, want)
+    assert Ants._step.writes and Ants._step.kernel_cores is None
+    assert out.tolist() == [R] * n and pop.laid.tolist() == [1] * n
+
+
+class Reacher(agents.Agent):
+    reach: int = 0
+
+    @agents.condition
+    def far(self):
+        return self.id == 7_000
+
+    @agents.leaf
+    def go(self):
+        self.pos[self.reach + 2] = 1.0  # out of a 2D row
+        return agents.SUCCESS
+
+    tree = agents.Sequence(far, go)
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+def test_an_index_out_of_range_in_a_leaf_is_said_on_its_line(monkeypatch, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = Reacher.population(10_000)
+    with pytest.raises(IndexError, match=r"Reacher.go .*line \d+: `self.pos\[self.reach \+ 2\]"):
+        Reacher.run(pop)
+
+
+class Halver(agents.Agent):
+    @agents.leaf
+    def halve(self):
+        self.pos[1] = 1.0 / self.pos[0]
+        return agents.SUCCESS
+
+    tree = agents.Sequence(halve)
+
+
+def test_a_leaf_divides_by_zero_as_numpy_does(one_core):
+    pop = Halver.population(10)
+    Halver.run(pop)
+    assert np.isinf(pop.pos[:, 1]).all()  # 1 / 0 is inf, never ZeroDivisionError
+
+
+TREE_SKETCH = """
+import sys
+
+from kiln import agents
+
+BONUS = {bonus}
+
+
+class Grower(agents.Agent):
+    size: float = 0.0
+
+    @agents.condition
+    def small(self, dt):
+        return self.size < 10.0
+
+    @agents.leaf
+    def grow(self, dt):
+        self.size += dt + BONUS
+        return agents.SUCCESS
+
+    tree = agents.Sequence(small, grow, memory={memory})
+
+
+if __name__ == "__main__":
+    assert "numba" not in sys.modules, "defining a class with a tree imported numba"
+    pop = Grower.population(2)
+    out = Grower.run(pop, 1.0)
+    assert "numba" in sys.modules
+    print(pop.size[0], out[0], sum(Grower._step.kernel.stats.cache_hits.values()))
+"""
+
+
+def test_the_cache_holds_a_tree_and_its_structure_is_in_the_key(tmp_path):
+    def child(**values):
+        path = tmp_path / "grower.py"
+        text = TREE_SKETCH.format(**{"bonus": 0.0, "memory": False, **values})
+        if not path.exists() or path.read_text() != text:
+            path.write_text(text)
+        inherited = {k: v for k, v in os.environ.items() if k != "KILN_AGENTS_CACHE"}
+        env = dict(inherited, NUMBA_CACHE_DIR=str(tmp_path / "cache"), PYTHONDONTWRITEBYTECODE="1")
+        done = subprocess.run(
+            [sys.executable, str(path)], capture_output=True, text=True, env=env, timeout=120
+        )
+        assert done.returncode == 0, done.stderr[-3000:]
+        return done.stdout.split()
+
+    assert child() == ["1.0", "1", "0"]  # cold
+    assert child() == ["1.0", "1", "1"]  # warm: loaded from the cache
+    assert child(memory=True) == ["1.0", "1", "0"]  # a new structure: a new kernel
+    assert child(bonus=2.0, memory=True) == ["3.0", "1", "0"]  # a leaf's global changed
+
+
+# --- what a newcomer gets wrong -----------------------------------------------------------
+
+
+def sketch(tmp_path, body, prelude="", run="Bad.run(Bad.population(4))"):
+    """A sketch with one class ``Bad``, run compiled and in debug mode, each in a fresh
+    Python at once: each one's last line of stderr, and the sketch's lines."""
+    env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path / "cache"), PYTHONDONTWRITEBYTECODE="1")
+    runs = []
+    for debug in (False, True):
+        text = (
+            f"import numpy as np\nfrom kiln import agents\n{prelude}\n\n"
+            f"class Bad(agents.Agent, debug={debug}):\n"
+            + textwrap.indent(textwrap.dedent(body), "    ")
+            + f"\n\n{run}\n"
+        )
+        path = tmp_path / f"sketch_{debug}.py"
+        path.write_text(text)
+        process = subprocess.Popen(
+            [sys.executable, str(path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        runs.append((process, text))
+    out = []
+    for process, text in runs:
+        stdout, stderr = process.communicate(timeout=120)
+        assert process.returncode != 0, stdout
+        lines = [line for line in stderr.splitlines() if line.strip()]
+        out.append((lines[-1], text.splitlines()))
+    return out
+
+
+def line_of(lines, marker="# here"):
+    return next(i + 1 for i, line in enumerate(lines) if marker in line)
+
+
+ERRORS = {
+    "a leaf that returns a number": (
+        """
+        energy: float = 1.0
+
+        @agents.leaf
+        def go(self):
+            return self.energy  # here
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: .*Bad.go .*line {line}: `return self.energy  # here`: a leaf returns its "
+        "status: agents.SUCCESS, agents.FAILURE or agents.RUNNING, and this returns a number",
+    ),
+    "a leaf that returns a test": (
+        """
+        energy: float = 1.0
+
+        @agents.leaf
+        def go(self):
+            return self.energy > 0.5  # here
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: .*Bad.go .*line {line}: .*a test that returns True or False is an "
+        "@agents.condition",
+    ),
+    "a leaf that returns a test through a name": (
+        """
+        energy: float = 1.0
+
+        @agents.leaf
+        def go(self):
+            full = self.energy > 0.5
+            return full  # here
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: .*Bad.go .*line {line}: `return full  # here`: .*this returns True or "
+        "False; a test that returns True or False is an @agents.condition",
+    ),
+    "a leaf that returns nothing": (
+        """
+        @agents.leaf
+        def go(self):
+            return  # here
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: .*Bad.go .*line {line}: a leaf returns its status",
+    ),
+    "a leaf that can end without a status": (
+        """
+        energy: float = 1.0
+
+        @agents.leaf
+        def go(self):
+            if self.energy > 0.5:
+                return agents.RUNNING
+            self.energy += 1.0  # here
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: .*Bad.go .*line {line}: go can reach its end without returning its status",
+    ),
+    "a condition that returns a number": (
+        """
+        energy: float = 1.0
+
+        @agents.condition
+        def full(self):
+            return self.energy  # here
+
+        tree = agents.Sequence(full)
+        """,
+        "TypeError: .*Bad.full .*line {line}: `return self.energy  # here`: a condition "
+        "returns True or False, .* and this returns a number",
+    ),
+    "a condition that returns a status": (
+        """
+        @agents.condition
+        def full(self):
+            return agents.RUNNING  # here
+
+        tree = agents.Sequence(full)
+        """,
+        "TypeError: .*Bad.full .*line {line}: .*a condition is never RUNNING",
+    ),
+    "a condition that returns a status through a name": (
+        """
+        energy: float = 1.0
+
+        @agents.condition
+        def full(self):
+            s = agents.SUCCESS if self.energy > 0 else agents.FAILURE
+            return s  # here
+
+        tree = agents.Sequence(full)
+        """,
+        "TypeError: .*Bad.full .*line {line}: `return s  # here`: .*this returns a status; a "
+        "condition is never RUNNING",
+    ),
+    "a misspelt field in a leaf": (
+        """
+        energy: float = 1.0
+
+        @agents.leaf
+        def go(self):
+            self.enrgy += 1.0  # here
+            return agents.SUCCESS
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: .*Bad.go .*line {line}: self.enrgy isn't a field of Bad; did you mean "
+        "self.energy",
+    ),
+    "a drawing call in a condition": (
+        """
+        @agents.condition
+        def seen(self):
+            kiln.circles(self.pos, 3)  # here
+            return True
+
+        tree = agents.Sequence(seen)
+        """,
+        "TypeError: .*Bad.seen .*line {line}: step calls kiln.circles, which runs only in plain "
+        "Python",
+    ),
+    "an index out of range in a leaf": (
+        """
+        @agents.leaf
+        def go(self):
+            self.pos[2] = 1.0  # here
+            return agents.SUCCESS
+
+        tree = agents.Sequence(go)
+        """,
+        "IndexError: .*Bad.go .*line {line}: `self.pos\\[2\\] = 1.0  # here`: an index is out of "
+        "range",
+    ),
+    "a leaf that draws, run without an rng": (
+        """
+        @agents.leaf
+        def go(self):
+            self.pos[0] += self.random()  # here
+            return agents.SUCCESS
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: .*Bad.go .*line {line}: `self.random\\(\\)` draws random numbers, so run "
+        "needs a generator",
+    ),
+    "leaves that take different arguments": (
+        """
+        @agents.leaf
+        def go(self, dt):
+            return agents.SUCCESS
+
+        @agents.leaf
+        def turn(self, angle):  # here
+            return agents.SUCCESS
+
+        tree = agents.Sequence(go, turn)
+        """,
+        "TypeError: .*Bad.turn .*: turn\\(self, angle\\) and go\\(self, dt\\) take different "
+        "arguments; .* such as turn\\(self, dt\\)",
+    ),
+    "a leaf written outside the class": (
+        """
+        tree = agents.Sequence(outside)
+        """,
+        "TypeError: Bad.tree: outside isn't one of Bad's leaves; .*@agents.leaf def "
+        "outside\\(self, ...\\)",
+    ),
+    "a step and a tree": (
+        """
+        @agents.leaf
+        def go(self):
+            return agents.SUCCESS
+
+        def step(self):
+            pass
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: Bad has a step and a tree; .*write what the step does in a leaf",
+    ),
+    "an is_kind the class has no kind for": (
+        """
+        kinds = ("prey",)
+
+        tree = agents.Sequence(agents.is_kind("predator"))
+        """,
+        "ValueError: Bad.tree .*: is_kind\\('predator'\\) names a kind Bad doesn't have; its "
+        "kinds are \\['prey'\\]",
+    ),
+    "the wrong number of arguments": (
+        """
+        @agents.leaf
+        def go(self, dt):
+            return agents.SUCCESS
+
+        tree = agents.Sequence(go)
+        """,
+        "TypeError: Bad.tree .*: the tree's leaves take dt after self; run got 0 values after "
+        "the population",
+    ),
+}
+
+
+PRELUDES = {
+    "a leaf written outside the class": "\n\n@agents.leaf\ndef outside(pop, idx):\n    return 1\n",
+    "a drawing call in a condition": "import kiln\n",
+}
+
+
+@pytest.mark.parametrize("case", list(ERRORS))
+def test_a_newcomers_mistakes_are_said_on_their_line(tmp_path, case):
+    body, pattern = ERRORS[case]
+    for last, lines in sketch(tmp_path, body, PRELUDES.get(case, "")):
+        line = line_of(lines) if "{line}" in pattern else 0
+        assert re.search(pattern.format(line=line), last), (last, lines)
+
+
+def test_a_leaf_outside_the_class_is_refused():
+    @agents.leaf
+    def outside(pop, idx):
+        return agents.SUCCESS
+
+    with pytest.raises(TypeError, match="outside isn't one of .*Free's leaves"):
+
+        class Free(agents.Agent):
+            tree = agents.Sequence(outside)
+
+
+def test_a_halt_hook_outside_the_class_is_refused():
+    def hook(self):
+        pass
+
+    with pytest.raises(TypeError, match="halt hook hook isn't a method of .*Free;"):
+
+        class Free(agents.Agent):
+            @agents.leaf(halt=hook)
+            def go(self):
+                return agents.SUCCESS
+
+            tree = agents.Sequence(go)
+
+
+def test_kinds_and_intent_are_checked_when_the_class_is_made():
+    with pytest.raises(TypeError, match="kinds names the kinds of agent"):
+
+        class NoKinds(agents.Agent):
+            kinds = "prey"
+
+    with pytest.raises(TypeError, match="intent names goal, which isn't a field of .*Mindless;"):
+
+        class Mindless(agents.Agent):
+            intent = ("goal",)
+
+
+def test_an_is_kind_the_population_lacks_is_refused_at_run(one_core):
+    pop = agents.Population(
+        4, battery=np.ones(4), charging=np.zeros(4, bool), stops=np.zeros(4, int)
+    )
+    pop.sense(10.0)
+    with pytest.raises(ValueError, match="is_kind\\('hawk'\\) names a kind the population"):
+        Drone.run(pop, 0.1, rng=np.random.default_rng(0))
+
+
+def test_a_class_with_neither_step_nor_tree_says_so():
+    class Idle(agents.Agent):
+        energy: float = 0.0
+
+    with pytest.raises(TypeError, match="Idle has no step: write def step.*or give it a tree"):
+        Idle.run(Idle.population(2))
+
+
+def test_run_still_checks_its_population(one_core):
+    with raises_bad_type(TypeError, match="Drone.run takes the agents", param="pop"):
+        Drone.run(np.zeros(3), 0.1)
+
+
+class Lone(agents.Agent):
+    count: int = 0
+
+    @agents.leaf
+    def only(self):
+        self.count += 1
+        return agents.RUNNING if self.count < 2 else agents.SUCCESS
+
+    tree = only
+
+
+class Kinds(agents.Agent):
+    kinds = ("prey", "predator")
+    tree = agents.Selector(agents.is_kind("predator"))
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_a_tree_of_one_leaf_and_a_tree_of_no_leaves(one_core, debug):
+    lone = type("DebugLone", (Lone,), {}, debug=True) if debug else Lone
+    pop = lone.population(3)
+    assert lone.run(pop).tolist() == [R] * 3
+    assert lone.run(pop).tolist() == [S] * 3
+    assert not any(name.startswith("_kiln_tree") for name in pop._shapes)  # no composite
+    kinds = type("DebugKinds", (Kinds,), {}, debug=True) if debug else Kinds
+    pop = kinds.population(4, kind=["prey", "predator", "predator", "prey"])
+    assert kinds.run(pop).tolist() == [F, S, S, F]
+
+
+def test_a_leaf_of_a_class_is_refused_by_the_array_tree_and_by_another_leaf():
+    with pytest.raises(TypeError, match="only is a leaf of Lone, written for one agent"):
+        agents.Tree(Lone.population(2), Lone.tree)
+
+    class Caller(agents.Agent):
+        @agents.leaf
+        def first(self):
+            return agents.SUCCESS
+
+        @agents.leaf
+        def second(self):
+            self.first()
+            return agents.SUCCESS
+
+        tree = agents.Sequence(first, second)
+
+    with pytest.raises(
+        TypeError, match="self.first is a node of the tree, which a leaf can't call"
+    ):
+        Caller.run(Caller.population(1))
+
+
+# --- minds: intent fields and their age ---------------------------------------------------
+
+
+class Fish(agents.Agent):
+    goal_x: float = math.nan
+    goal_y: float = math.nan
+    fresh: bool = False
+    intent = ("goal_x", "goal_y")
+
+    @agents.condition
+    def has_goal(self, dt):
+        return self.intent_age("goal_x") < 2.0
+
+    @agents.leaf
+    def swim(self, dt):
+        self.fresh = True
+        self.pos[0] += (self.goal_x - self.pos[0]) * dt
+        return agents.RUNNING
+
+    @agents.leaf
+    def drift(self, dt):
+        self.fresh = False
+        return agents.RUNNING
+
+    tree = agents.Selector(agents.Sequence(has_goal, swim), drift)
+
+
+class DebugFish(Fish, debug=True):
+    pass
+
+
+@pytest.mark.parametrize("kind", [Fish, DebugFish])
+def test_a_mind_writes_intent_and_a_leaf_reads_its_age(one_core, kind):
+    pop = kind.population(3)
+    assert pop.intent == ("goal_x", "goal_y")
+    kind.run(pop, 0.1)
+    assert not pop.fresh.any()  # never written: the age is inf
+    pop.write([1], goal_x=50.0, goal_y=0.0)
+    drain_calls()  # the write lands, as at the start of the next frame
+    kind.run(pop, 0.1)
+    assert pop.fresh.tolist() == [False, True, False]
+    assert pop.pos[1, 0] == pytest.approx(5.0)

@@ -18,9 +18,10 @@ from typing import ClassVar, NoReturn
 import numpy as np
 from numpy.typing import ArrayLike
 
-from kiln.agents import _checks, _rewrite
+from kiln.agents import _checks, _rewrite, _tree
 from kiln.agents.fields import FieldEdge, FlowField
 from kiln.agents.population import Population
+from kiln.agents.tree import _Node
 
 _BUILT_IN = ("pos", "vel")  # what population() sets after making the population
 _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
@@ -188,54 +189,85 @@ class Agent:
 
     _fields: ClassVar[dict[str, tuple[type, object]]] = {}
     _step: ClassVar[_rewrite.Step | None] = None
+    kinds: ClassVar[tuple[str, ...]] = ("agent",)
+    intent: ClassVar[tuple[str, ...]] = ()
 
     def __init_subclass__(cls, *, debug: bool = False, **kwargs) -> None:
         super().__init_subclass__(**kwargs)
+        name = cls.__qualname__
         fields = {}
         for base in reversed(cls.__mro__):
             if base in (object, Agent):
                 continue
-            for name in _checks.DRAWS:
-                if name in vars(base):
-                    raise TypeError(
-                        f"{cls.__qualname__}: {name} is taken: {name}() in a step draws "
-                        "the agent's random numbers; use another name"
+            for taken in _checks.METHODS:
+                if taken in vars(base):
+                    does = (
+                        "reads how old a mind's last write of an intent field is"
+                        if taken == _checks.AGE
+                        else "draws the agent's random numbers"
                     )
-            for name, kind in inspect.get_annotations(base).items():
-                if name in _checks.RESERVED:
-                    raise TypeError(f"{cls.__qualname__}: {name} is taken; use another name")
-                if not name.startswith("_"):
-                    fields[name] = (_dtype(kind, cls, name), getattr(cls, name, 0))
+                    raise TypeError(
+                        f"{name}: {taken} is taken: {taken}() in a step {does}; use another name"
+                    )
+            for field, kind in inspect.get_annotations(base).items():
+                if field in _checks.RESERVED:
+                    raise TypeError(f"{name}: {field} is taken; use another name")
+                if not field.startswith("_"):
+                    fields[field] = (_dtype(kind, cls, field), getattr(cls, field, 0))
         cls._fields = fields
-        step = getattr(cls, "step", None)
+        _check_kinds(cls)
+        step, tree = getattr(cls, "step", None), getattr(cls, "tree", None)
+        if isinstance(tree, _Node):
+            if step is not None:
+                raise TypeError(
+                    f"{name} has a step and a tree; a class with a tree runs its leaves for "
+                    "every agent, so write what the step does in a leaf (or move the agents "
+                    "after run, with pop.step(dt, max_speed))"
+                )
+            # A subclass without a tree of its own shares its base's, unless it asks for debug.
+            if "tree" in vars(cls) or debug:
+                cls._step = _tree.make(cls, tree, debug)
         # A subclass without a step of its own shares its base's, unless it asks for debug.
-        if step is not None and ("step" in vars(cls) or debug):
+        elif step is not None and ("step" in vars(cls) or debug):
             cls._step = _rewrite.rewrite(step, cls.__name__, debug)
 
     @classmethod
     def population(cls, n: int, **values: ArrayLike) -> Population:
         """A population of ``n`` agents of this class, every field at its default unless given.
 
+        The population has the class's ``kinds`` and ``intent`` fields, and the per-agent
+        state its tree keeps, if it has one.
+
         Args:
             n: The number of agents.
-            **values: Starting values: ``pos`` and ``vel``, (n, 2), and the class's
-                fields, one value for all agents or one per agent.
+            **values: Starting values: ``pos`` and ``vel``, (n, 2), ``kind`` (a kind's
+                name, or one per agent), and the class's fields, one value for all agents
+                or one per agent.
 
         Returns:
             An ``agents.Population`` with a column for every field.
 
         Raises:
-            ValueError: If a value is not a field of the class, or has the wrong shape.
+            ValueError: If a value is not a field of the class, or has the wrong shape,
+                or a kind isn't one of the class's.
         """
         built_in = {k: values.pop(k) for k in _BUILT_IN if k in values}
         given = {name: values.pop(name) for name in cls._fields if name in values}
+        kind = values.pop("kind", 0)
         if values:
             raise ValueError(f"{cls.__qualname__} has no fields {sorted(values)}")
-        pop = Population(n)
-        for name, (dtype, default) in cls._fields.items():
-            pop.add_field(name, np.array(given.get(name, default), dtype))  # a copy
+        columns = {
+            name: np.array(given.get(name, default), dtype)  # a copy
+            for name, (dtype, default) in cls._fields.items()
+        }
+        intent = {name: columns.pop(name) for name in cls.intent}  # declared when it is made
+        pop = Population(n, 2, cls.kinds, cls.intent, kind=kind, **intent)
+        for name, value in columns.items():
+            pop.add_field(name, value)
         for name, value in built_in.items():
             getattr(pop, name)[:] = value
+        if cls._step is not None:
+            _keep_state(pop, cls._step)
         return pop
 
     def random(self) -> float:
@@ -263,9 +295,25 @@ class Agent:
         """
         raise TypeError(_outside("normal(mu, sigma)"))
 
+    def intent_age(self, field: str) -> float:
+        """Inside ``step`` or a leaf: seconds since a mind last wrote this agent's ``field``.
+
+        ``field`` is one of the class's ``intent`` fields, its name written out, as
+        ``self.intent_age("goal_x")``: inf if it was never written (``pop.write``).
+
+        Raises:
+            TypeError: Outside a step, where there is no agent to read it for.
+        """
+        raise TypeError(
+            f"self.intent_age({field!r}) reads an agent's own intent inside its step or a "
+            "leaf; outside them, read pop.intent_age(field)"
+        )
+
     @classmethod
-    def run(cls, pop: Population, *args, rng: np.random.Generator | None = None) -> None:
-        """Runs every agent's ``step``, passing ``args`` after ``self``.
+    def run(
+        cls, pop: Population, *args, rng: np.random.Generator | None = None
+    ) -> np.ndarray | None:
+        """Runs every agent's ``step``, or ticks its tree, passing ``args`` after ``self``.
 
         The first run compiles the step, or loads it from numba's cache on disk; from
         about 5,000 agents it runs on all cores, compiled again the first time, unless the
@@ -279,8 +327,12 @@ class Agent:
                 ``self.normal()``, ``agents.wander(self, ...)``) needs it. ``run`` takes
                 one number from it, the run's key, from which every agent draws.
 
+        Returns:
+            For a class with a tree, the root's status for each agent, an (n,) int8 array
+            of ``Status`` values (``status == agents.RUNNING``); None for a step.
+
         Raises:
-            TypeError: If the class has no ``step``; the step reads a field the class
+            TypeError: If the class has no ``step`` or tree; the step reads a field the class
                 doesn't declare, calls a function that runs only in plain Python or reads
                 a list, dict or set global; ``pop`` is not a population with the class's
                 fields; ``args`` are not as many as the step's parameters after ``self``,
@@ -294,7 +346,8 @@ class Agent:
             IndexError: If the step indexes an array out of its range, said on its line.
             ValueError: If a steering function's argument is out of its range, such as a
                 negative ``max_speed`` or a radius beyond the last ``pop.sense``'s, or a
-                ``sigma`` is below 0, said on its line.
+                ``sigma`` is below 0, said on its line; or the tree's ``is_kind`` names a
+                kind the population doesn't have.
             RuntimeError: If the step loops over ``self.neighbours`` and ``pop.senses``
                 is None: before the first ``pop.sense(radius)``, or after agents were
                 spawned or killed.
@@ -302,7 +355,8 @@ class Agent:
         name = cls.__qualname__
         step = cls._step
         if step is None:
-            raise TypeError(f"{name} has no step: write def step(self, ...)")
+            raise TypeError(f"{name} has no step: write def step(self, ...), or give it a tree")
+        parts = step.parts if step.role == "tree" else (step,)  # a tree's leaves, or the step
         if not isinstance(pop, Population):
             raise TypeError(
                 f"{name}.run takes the agents, made by {name}.population(n); "
@@ -318,8 +372,9 @@ class Agent:
         if len(args) != len(step.params):
             takes = ", ".join(step.params) if step.params else "nothing"
             generator = any(isinstance(a, np.random.Generator) for a in args)
+            who = "the tree's leaves take" if step.role == "tree" else "step takes"
             raise TypeError(
-                f"{step.where}: step takes {takes} after {step.me}; "
+                f"{step.where}: {who} {takes} after {step.me}; "
                 f"run got {len(args)} value{'s' if len(args) != 1 else ''} after the population"
                 + (by_name if generator else "")
             )
@@ -335,14 +390,24 @@ class Agent:
                 f"got {type(rng).__name__}"
             )
         if step.drawn is not None and rng is None:
+            drawer = next(p for p in parts if p.drawn is not None)
             raise TypeError(
-                f"{step.where}, line {step.drawn}: `{step.drawn_call}` draws random numbers, "
-                f"so run needs a generator: {name}.run(pop, ..., rng=rng), with "
+                f"{drawer.where}, line {drawer.drawn}: `{drawer.drawn_call}` draws random "
+                f"numbers, so run needs a generator: {name}.run(pop, ..., rng=rng), with "
                 "rng = np.random.default_rng(seed) made once"
             )
         if cls not in step.checked:  # a base's step may use fields its subclasses declare
-            _checks.fields(step, cls)
+            for part in parts:
+                _checks.fields(part, cls)
             step.checked.add(cls)
+        for part in parts:
+            for field, line in part.age_lines.items():
+                if field not in pop.intent:
+                    raise TypeError(
+                        f"{part.where}, line {line}: {part.me}.intent_age({field!r}): {field} "
+                        f"isn't an intent field of the population; name it in the class, as "
+                        f"intent = ({field!r},)"
+                    )
         if step.steers and pop.pos.shape[1] != 2:
             raise TypeError(
                 f"{step.where}: steering inside a step works in 2D, and this population "
@@ -354,9 +419,13 @@ class Agent:
                 f"{step.where}: {step.me}.neighbours are the agents pop.sense(radius) finds; "
                 f"call it before {name}.run, and again after agents are spawned or killed"
             )
+        kinds = [_kind_index(step, pop, kind) for kind in step.kinds]
+        if step.state is not None:
+            _keep_state(pop, step)
         first = step.kernel is None and step.kernel_cores is None
         if first:
-            _checks.calls(step)  # the module's globals are all defined by now
+            for part in parts:
+                _checks.calls(part)  # the module's globals are all defined by now
         from kiln.agents import _compile  # numba loads here, not when kiln.agents does
 
         if first:  # a parallel helper inside a parallel loop would abort the process
@@ -378,6 +447,7 @@ class Agent:
         threads = _ALL_CORES if cores or parallel else contextlib.nullcontext()
         columns = [getattr(pop, f) for f in step.fields]
         olds = [_read_only(getattr(pop, f).copy()) for f in step.olds]
+        olds += [pop.intent_age(f) for f in step.ages]
         lists = _compile.neighbour_lists(pop) if step.neighbours else ()
         if step.reach and pop.senses is not None:  # no neighbour beyond the sensed radius
             lists = (*lists, pop.senses.radius)
@@ -391,7 +461,9 @@ class Agent:
                 step.kernel_cores = kernel
             else:
                 step.kernel = kernel
-        n, arrays = len(pop), [*columns, *olds, *lists]
+        out = np.zeros(len(pop), np.int8) if step.role == "tree" else None  # the root's status
+        extras = [] if out is None else [out, *kinds]
+        n, arrays = len(pop), [*columns, *olds, *lists, *extras]
         done = np.zeros(n, np.bool_) if cores else None
         try:
             with threads, _compile.quiet(step, kernel):
@@ -412,9 +484,69 @@ class Agent:
                 _raise(cls, step, again, n, arrays, args)
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
-            return
+            return out
         if done is not None and not done.all():  # an agent's error, dropped by numba
             _raise(cls, step, None, np.flatnonzero(~done), arrays, args)
+        return out
+
+
+def _check_kinds(cls: type) -> None:
+    """Refuses ``kinds`` and ``intent`` class attributes that a population can't take."""
+    name = cls.__qualname__
+    kinds = getattr(cls, "kinds", None)
+    if (
+        not isinstance(kinds, tuple)
+        or not kinds
+        or not all(isinstance(k, str) for k in kinds)
+        or len(set(kinds)) != len(kinds)
+    ):
+        raise TypeError(
+            f"{name}: kinds names the kinds of agent, a tuple of distinct strings, such as "
+            f'kinds = ("prey", "predator"); got {kinds!r}'
+        )
+    intent = getattr(cls, "intent", None)
+    if not isinstance(intent, tuple) or not all(isinstance(f, str) for f in intent):
+        raise TypeError(
+            f"{name}: intent names the fields a mind may write, a tuple, such as "
+            f'intent = ("goal_x",); got {intent!r}'
+        )
+    for field in intent:
+        if field not in cls._fields:
+            raise TypeError(
+                f"{name}: intent names {field}, which isn't a field of {name}; declare it with "
+                f"a type, such as {field}: float = math.nan"
+            )
+
+
+def _keep_state(pop: Population, tree: _rewrite.Step) -> None:
+    """Gives ``pop`` the field that holds the tree's running children, if it has none yet.
+
+    A newcomer's row starts at 0, at the top of the tree; ``kill`` keeps the survivors'.
+    The name starts with ``_``, which the sketch's own fields can't.
+    """
+    name, shape = tree.state, (tree.width,)
+    if name is None:
+        return
+    if pop.has_field(name):
+        if pop._shapes[name] != shape or pop._dtypes[name] != np.int8:
+            raise TypeError(
+                f"{tree.where}: the population's {name} belongs to another tree; give each "
+                "class with a tree a population of its own"
+            )
+        return
+    value = np.zeros((len(pop), *shape), np.int8)
+    pop._shapes[name] = shape
+    pop._dtypes[name] = value.dtype
+    object.__setattr__(pop, name, value)
+
+
+def _kind_index(tree: _rewrite.Step, pop: Population, kind: str) -> int:
+    if kind not in pop.kinds:
+        raise ValueError(
+            f"{tree.where}: is_kind({kind!r}) names a kind the population doesn't have; its "
+            f"kinds are {list(pop.kinds)}"
+        )
+    return pop.kinds.index(kind)
 
 
 def _outside(call: str) -> str:
@@ -467,6 +599,8 @@ def _raise(
         raise new from found or error
     if isinstance(error, ImportError) and "scipy" in str(error):  # np.linalg in a helper
         raise TypeError(_checks.no_scipy(step)) from error
+    if isinstance(error, _tree.ReturnError):  # a leaf's return, as plain Python
+        raise TypeError(_checks.unfit(step, error)) from None
     message = _checks.compile_error(cls, step, error)
     if message is None:
         raise error

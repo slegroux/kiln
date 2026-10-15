@@ -88,6 +88,10 @@ class Status(enum.IntEnum):
     RUNNING = 2
 
 
+# What a leaf of an agent class returns: return agents.SUCCESS.
+FAILURE, SUCCESS, RUNNING = Status.FAILURE, Status.SUCCESS, Status.RUNNING
+
+
 class _Node:
     """A node of a tree. Nodes describe behaviour only; ``Tree`` holds all the state."""
 
@@ -111,6 +115,7 @@ class _Leaf(_Node):
         self.halt = halt
         self.is_condition = is_condition
         self.kind = kind  # the kind an is_kind condition tests, checked by Tree
+        self.owner: str | None = None  # the agent class whose tree it is in, if any
         self.name = _node_name(name, getattr(fn, "__name__", "leaf"))
 
     def __repr__(self) -> str:
@@ -370,6 +375,11 @@ class Tree:
         k = len(self._kind)
         self._layout.append((depth, node.name))
         if isinstance(node, _Leaf):
+            if node.owner is not None:
+                raise TypeError(
+                    f"{node.name} is a leaf of {node.owner}, written for one agent: "
+                    f"{node.owner}.run ticks its tree; a Tree takes leaves written as fn(pop, idx)"
+                )
             self._kind.append(_LEAF)
             self._memory.append(False)
             self._children.append(())
