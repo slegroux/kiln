@@ -21,7 +21,9 @@ composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. An
 ``Agent`` class declares its fields with types and a ``step`` written for one agent;
 ``Agent.run`` runs that step for every agent of its population, compiled. Inside a step,
 the steering functions take the agent first and give its force: ``fx, fy =
-agents.seek(self, target, max_speed)``.
+agents.seek(self, target, max_speed)``; ``self.random()`` and ``self.normal(mu, sigma)``
+draw the agent's own random numbers from the ``rng`` passed to ``run``, so the same seed
+gives the same run on one core or all cores.
 """
 
 from kiln.agents.agent import Agent

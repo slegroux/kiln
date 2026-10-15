@@ -9,8 +9,8 @@ next run of the sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
 
 numba's cache knows only the file a function is in, so the loop's name carries what else
 the kernel depends on: the rewritten step, the values of the globals it reads, and the
-source of the steering functions it calls (``_one``). A global that can't be pinned down
-that way turns the cache off for that class.
+source of the steering functions and random draws it calls (``_one``, ``_rng``). A global
+that can't be pinned down that way turns the cache off for that class.
 
 This is the only part of ``kiln.agents`` that imports numba, and it is imported at the
 first run.
@@ -33,8 +33,21 @@ import numpy as np
 from numba.core.errors import NumbaIRAssumptionWarning
 from numba.core.registry import CPUDispatcher
 
-from kiln.agents import _one
-from kiln.agents._rewrite import COUNT, LISTS, ONE, REACH, ROW, Step, cell, column, old
+from kiln.agents import _one, _rng
+from kiln.agents._rewrite import (
+    COUNT,
+    DRAW,
+    KEY,
+    LISTS,
+    ONE,
+    REACH,
+    ROW,
+    Step,
+    cell,
+    column,
+    draw_cell,
+    old,
+)
 
 # Whether compiled agent steps are kept on disk: on unless KILN_AGENTS_CACHE is 0, false,
 # no or off.
@@ -43,11 +56,13 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "5"
+VERSION = "6"
 
-# The steering functions for one agent are inlined into the steps that call them, and numba
-# doesn't see them change: their source is part of those steps' fingerprints.
+# The steering functions and the random draws for one agent are inlined into the steps that
+# call them, and numba doesn't see them change: their source is part of those steps'
+# fingerprints.
 _ONE = hashlib.sha1(inspect.getsource(_one).encode()).hexdigest()
+_RNG = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
 
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
@@ -153,14 +168,14 @@ def fingerprint(step: Step) -> str | None:
         step: The rewritten step.
 
     Returns:
-        Every value the step reads, as text, and the steering functions' source if it
-        calls them; None if a value is anything but a plain value, a tuple, an array, a
-        numpy scalar, code or a module.
+        Every value the step reads, as text, and the source of the steering functions and
+        the draws if it calls them; None if a value is anything but a plain value, a
+        tuple, an array, a numpy scalar, code or a module.
     """
     text = _scope(step.one.__globals__, _names(step.one.__code__), set())
-    if text is None or not step.steers:
+    if text is None or not (step.steers or step.draws):
         return text
-    return f"{text}\n_one={_ONE}"
+    return f"{text}\n_one={_ONE}\n_rng={_RNG}"
 
 
 def _parallel(space: dict, names: frozenset, seen: set) -> bool:
@@ -211,6 +226,7 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         *(old(f) for f in step.olds),
         *(LISTS if step.neighbours else ()),
         *((REACH,) if step.reach else ()),
+        *((KEY, DRAW) if step.drawn is not None else ()),
         *(f"_kiln_arg_{k}" for k in range(len(step.params))),
     ]
     return _LOOP.format(
@@ -240,7 +256,7 @@ def freeze(step: Step) -> None:
 
 
 def arm(step: Step) -> None:
-    """Fills the step's closure with the steering functions it calls, for one agent.
+    """Fills the step's closure with the steering functions and draws it calls, for one agent.
 
     Compiled, numba inlines them into the step; with ``debug=True`` the step calls them as
     plain Python.
@@ -248,6 +264,8 @@ def arm(step: Step) -> None:
     cells = dict(zip(step.one.__code__.co_freevars, step.one.__closure__ or (), strict=True))
     for name in step.steers:
         cells[cell(name)].cell_contents = getattr(_one, name)
+    for name in step.draws:
+        cells[draw_cell(name)].cell_contents = getattr(_rng, name)
 
 
 def quiet(step: Step, kernel: Callable) -> contextlib.AbstractContextManager:
@@ -338,8 +356,8 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
         pinned: ``pin(step)``, taken already in this run; by default it is taken here.
 
     Returns:
-        The kernel, called as ``kernel(n, *columns, *olds, *lists, *reach, *args)``, and
-        on all cores ``kernel(n, done, ...)``, with ``done`` an (n,) bool array it sets.
+        The kernel, called as ``kernel(n, *columns, *olds, *lists, *reach, *draws, *args)``,
+        and on all cores ``kernel(n, done, ...)``, with ``done`` an (n,) bool array it sets.
     """
     one = step.one
     if step.debug:

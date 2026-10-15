@@ -2,11 +2,10 @@
 
 Each of the 13 steering functions, called with ``self`` first, must give the row the array
 function gives for the same agents: one step, to 1e-12, on one core, on all cores and with
-``debug=True``. ``wander`` draws its own random numbers, so it is compared seeded alike:
-numba's generator (compiled) and numpy's (debug) give numpy's legacy normal draws, to the
-last bit or so, and a ``Generator`` that replays those draws hands the array function the
-same ones. On all cores, where the draws fall to the threads, it is checked by what it
-must do: push sideways to the velocity, as hard as ``strength`` on average.
+``debug=True``. ``wander`` draws the agent's own random numbers (``_rng``), so a
+``Generator`` that replays those draws hands the array function the same ones; it is
+also checked by what it must do: push sideways to the velocity, as hard as ``strength``
+on average.
 """
 
 import hashlib
@@ -23,7 +22,7 @@ import numpy as np
 import pytest
 
 from kiln import agents
-from kiln.agents import _compile, _one
+from kiln.agents import _compile, _one, _rng
 from kiln.agents import agent as agent_module
 
 N = 600
@@ -367,11 +366,6 @@ def test_steer_sees_every_case_it_should():
     assert (agents.contain(pop, BOUNDS, 30.0, 80.0) != 0).any(axis=1).sum() > 30
 
 
-@numba.njit
-def seed_numba(value):  # numba's generator is seeded from compiled code; numpy's seed is its own
-    np.random.seed(value)
-
-
 class Replay(np.random.Generator):
     """A generator that hands out the draws it is given, for the array function."""
 
@@ -383,19 +377,16 @@ class Replay(np.random.Generator):
         return self.draws.reshape(size).copy()
 
 
-@pytest.mark.parametrize("mode", ["one core", "debug"])
-def test_steer_wander_draws_as_numpy_does_seeded_alike(monkeypatch, mode):
+@pytest.mark.parametrize("mode", MODES)
+def test_steer_wander_draws_the_agents_own_normal_numbers(monkeypatch, mode):
     kind = in_mode(Wanders, mode, monkeypatch)
     pos, vel = world()
     ours = kind.population(N, pos=pos, vel=vel)
-    if mode == "debug":
-        np.random.seed(11)  # plain Python draws from numpy's legacy generator
-    else:
-        seed_numba(11)  # compiled, from numba's, which draws the same numbers
-    kind.run(ours, 30.0)
+    kind.run(ours, 30.0, rng=np.random.default_rng(11))
     theirs = agents.Population(N)
     theirs.pos[:], theirs.vel[:] = pos, vel
-    draws = np.random.RandomState(11).standard_normal((N, 2))
+    key = np.random.default_rng(11).integers(2**64, dtype=np.uint64)  # what run takes
+    draws = np.array([_rng.gauss(key, ident, 0) for ident in ours.id])  # its first draw
     expected = agents.wander(theirs, 30.0, Replay(draws))
     assert np.abs(force(ours) - expected).max() <= 1e-12
 
@@ -406,13 +397,13 @@ def test_steer_wander_on_all_cores_pushes_sideways(monkeypatch):
     rng = np.random.default_rng(4)
     vel = rng.normal(0, 40, (n, 2))
     pop = kind.population(n, pos=rng.uniform(0, SIZE, (n, 2)), vel=vel)
-    kind.run(pop, 30.0)
+    kind.run(pop, 30.0, rng=rng)
     f = force(pop)
     assert np.abs(np.einsum("ij,ij->i", f, vel)).max() <= 1e-9 * np.abs(f).max() * 160
     # Sideways, the push is one normal draw: |f| is 30 |N(0, 1)|, 30 sqrt(2 / pi) on average.
     assert np.hypot(*f.T).mean() == pytest.approx(30 * math.sqrt(2 / math.pi), rel=0.03)
     assert kind._step.kernel_cores is not None
-    kind.run(pop, 0.0)
+    kind.run(pop, 0.0, rng=rng)
     assert not force(pop).any()
 
 
@@ -584,7 +575,7 @@ def test_steer_cache_key_holds_the_one_agent_functions_source(monkeypatch):
     pop = Seeks.population(4)
     Seeks.run(pop, 1.0, 2.0, 3.0)
     step = Seeks._step
-    assert _compile.fingerprint(step).endswith(f"_one={digest}")
+    assert f"\n_one={digest}\n_rng=" in _compile.fingerprint(step)
     assert "_one=" not in (_compile.fingerprint(agents_without_steering()) or "")
     monkeypatch.setattr(_compile, "CACHE", True)  # the key holds the fingerprint only then
     name = _compile.build(step).py_func.__name__

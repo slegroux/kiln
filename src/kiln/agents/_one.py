@@ -13,6 +13,9 @@ at the call and then inlines it, so a step that calls several costs what the sam
 written out would, and a wrong argument is said on the step's line. They write nothing but
 their own locals, so they run on all cores.
 
+``wander`` takes the agent's next random draw (``_rng``): the run's key, its id and its
+count of draws, and pushes with both of the draw's normal numbers.
+
 ``separate``, ``align`` and ``cohere`` read the agent's neighbour lists: ``start``,
 ``nbr`` and ``dist`` as ``_compile.neighbour_lists`` makes them, the neighbours' fields as
 they were when ``run`` began (``old_pos``, ``old_vel``), and ``reach``, the radius of the
@@ -28,6 +31,8 @@ import math
 import numba
 import numpy as np
 from numba.extending import overload, register_jitable
+
+from kiln.agents._rng import gauss, take
 
 _NO_MASK = np.zeros(0, np.bool_)
 
@@ -209,8 +214,8 @@ def evade(i, pos, vel, threat, threat_vel, max_speed, radius=math.inf, max_lead=
 
 
 @_kernel
-def wander(i, vel, strength):
-    px, py = np.random.standard_normal(), np.random.standard_normal()
+def wander(i, vel, key, ident, draws, row, strength):
+    px, py = gauss(key, ident, take(draws, row))  # the agent's draw, as self.normal() takes it
     vx, vy = vel[i, 0], vel[i, 1]
     speed = math.sqrt(vx * vx + vy * vy)
     hx, hy = vx / (speed if speed > 0 else math.inf), vy / (speed if speed > 0 else math.inf)

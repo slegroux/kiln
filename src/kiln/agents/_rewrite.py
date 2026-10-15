@@ -6,8 +6,10 @@ neighbour's row: ``other.vel`` reads a read-only copy of ``vel`` taken when the 
 so every agent sees the others as they were, and ``other.distance`` how far away it was
 sensed. ``agents.seek(self, target, max_speed)`` and the other steering functions called
 with ``self`` first become calls of their versions for one agent (``_one``), given the
-agent's row and the columns they read; the step reaches them through its closure, filled
-at the first run. The rewritten step takes the row and the columns it reads as
+agent's row and the columns they read; ``self.random()`` and ``self.normal(mu, sigma)``
+become draws (``_rng``) given the run's key, the agent's id and its row of a counter of
+draws, which the step sets to 0 as it starts. The step reaches them through its
+closure, filled at the first run. The rewritten step takes the row and the columns it reads as
 parameters, so ``return`` ends that one agent's step wherever it is, and a loop
 (``_compile``) calls it for every agent. Every name the rewrite adds starts with
 ``_kiln_``, so it can't clash with the user's names. The step keeps the source's file and
@@ -41,6 +43,8 @@ NEIGHBOUR = "_kiln_nbr"
 DISTANCE = "_kiln_dist"
 LISTS = (START, NEIGHBOUR, DISTANCE)
 REACH = "_kiln_reach"  # the radius of the last pop.sense, for separate, align and cohere
+KEY = "_kiln_key"  # the run's key for the agents' random draws, taken from run's rng
+DRAW = "_kiln_draws"  # (n,): how many draws each agent's step has made so far
 
 # What each steering function reads before the user's arguments: a field's column, a
 # neighbour's copy (~), or the neighbour lists and the sensed radius.
@@ -48,7 +52,7 @@ _MOVES = ("pos", "vel")
 _READS = {
     **dict.fromkeys(("seek", "arrive", "flee", "pursue", "evade"), _MOVES),
     **dict.fromkeys(("follow", "follow_path", "contain", "avoid"), _MOVES),
-    "wander": ("vel",),
+    "wander": ("vel", "draw"),
     "separate": ("pos", "~pos", "lists"),
     "align": ("vel", "~vel", "lists"),
     "cohere": ("pos", "~pos", "lists"),
@@ -71,7 +75,7 @@ def cell(name: str) -> str:
 
 
 def _passed_row() -> ast.expr:
-    """The agent's row as a steering function takes it: ``_kiln_i + 0``.
+    """The agent's row as a steering function or a draw takes it: ``_kiln_i + 0``.
 
     On all cores numba takes a name given the loop's index as another name for it, and
     then refuses ("Overwrite of parallel loop index") a function inlined twice whose
@@ -80,6 +84,11 @@ def _passed_row() -> ast.expr:
     value, which compiles to nothing.
     """
     return ast.BinOp(ast.Name(ROW, ast.Load()), ast.Add(), ast.Constant(0))
+
+
+def draw_cell(name: str) -> str:
+    """The closure variable that holds ``self.<name>()``'s draw, ``random`` or ``normal``."""
+    return f"_kiln_rng_{name}"
 
 
 @dataclass
@@ -119,6 +128,10 @@ class Step:
             one agent fill its closure at the first run.
         reach: Whether it takes the radius of the last ``pop.sense`` (``separate``,
             ``align`` and ``cohere`` do).
+        draws: The draws it makes, ``random`` and ``normal``, whose functions fill its
+            closure at the first run.
+        drawn: The line of its first random draw (``self.random()``, ``self.normal()``,
+            ``agents.wander(self, ...)``), which makes it take the run's key; None if none.
     """
 
     one: Callable
@@ -147,6 +160,8 @@ class Step:
     parallel: bool = False
     steers: tuple[str, ...] = ()
     reach: bool = False
+    draws: tuple[str, ...] = ()
+    drawn: int | None = None
 
 
 class _Rows(ast.NodeTransformer):
@@ -165,6 +180,8 @@ class _Rows(ast.NodeTransformer):
         self.neighbours = False
         self.reach = False
         self.steers: set[str] = set()
+        self.draws: set[str] = set()
+        self.drawn: int | None = None
         self.other: str | None = None  # the neighbour's name, inside its loop
         self.them: str | None = None  # and after it, for messages
 
@@ -184,6 +201,11 @@ class _Rows(ast.NodeTransformer):
         return self._named(node, self.me)
 
     def _row(self, name: str, node: ast.expr) -> ast.Name:
+        if name in _checks.DRAWS:
+            raise TypeError(
+                f"{self.where}, line {node.lineno}: {self.me}.{name} draws a random number "
+                f"when it is called, as {self.me}.{name}(...); it can't be used on its own"
+            )
         if name == "neighbours":
             raise TypeError(
                 f"{self.where}, line {node.lineno}: {self.me}.neighbours can only be looped "
@@ -199,6 +221,11 @@ class _Rows(ast.NodeTransformer):
             raise TypeError(
                 f"{self.where}, line {node.lineno}: an agent changes only itself; "
                 f"{self.other}.{name} can be read, not written"
+            )
+        if name in _checks.DRAWS:
+            raise TypeError(
+                f"{self.where}, line {node.lineno}: an agent draws only its own random "
+                f"numbers, {self.me}.{name}(...), not {self.other}'s"
             )
         if name == "neighbours":
             raise TypeError(
@@ -285,6 +312,25 @@ class _Rows(ast.NodeTransformer):
         new = ast.For(ast.Name(SLOT, ast.Store()), span, [which, *body], orelse)
         return ast.fix_missing_locations(ast.copy_location(new, node))
 
+    def _draw_reads(self, node: ast.Call) -> list[ast.expr]:
+        """What a draw reads: the run's key, the agent's id, and its count of draws.
+
+        A draw takes the agent's count as its number and counts on, in the order Python
+        evaluates the calls, compiled or not. The count is a row of an array, not a local:
+        numba can't type a local given a value inside an expression (``:=``).
+        """
+        if self.drawn is None:
+            self.drawn = node.lineno
+        ident = ast.Subscript(self._row("id", node), ast.Name(ROW, ast.Load()), ast.Load())
+        return [ast.Name(KEY, ast.Load()), ident, ast.Name(DRAW, ast.Load()), _passed_row()]
+
+    def _draw(self, name: str, node: ast.Call) -> ast.Call:
+        """``self.random()`` or ``self.normal(mu, sigma)`` as this agent's next draw (``_rng``)."""
+        args = [self.visit(a) for a in _checks.draw_call(self.where, self.me, name, node)]
+        self.draws.add(name)
+        call = ast.Call(ast.Name(draw_cell(name), ast.Load()), [*self._draw_reads(node), *args], [])
+        return ast.fix_missing_locations(ast.copy_location(call, node))
+
     def _steer(self, name: str, node: ast.Call) -> ast.Call:
         """``agents.seek(self, ...)`` as ``seek``'s version for this agent's row (``_one``)."""
         _checks.steering_call(self.where, self.me, name, node)
@@ -293,6 +339,8 @@ class _Rows(ast.NodeTransformer):
             if what == "lists":  # the neighbour lists, as for other in self.neighbours
                 self.neighbours = self.reach = True
                 reads += [ast.Name(n, ast.Load()) for n in (*LISTS, REACH)]
+            elif what == "draw":  # the agent's next random draw
+                reads += self._draw_reads(node)
             elif what.startswith("~"):  # the neighbours' copy, as other.<field> reads it
                 if what[1:] not in self.olds:
                     self.olds.append(what[1:])
@@ -308,6 +356,9 @@ class _Rows(ast.NodeTransformer):
         return ast.fix_missing_locations(ast.copy_location(call, node))
 
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
+        draw = self._field(node.func)
+        if draw in _checks.DRAWS:  # self.random(), self.normal(mu, sigma)
+            return self._draw(draw, node)
         passed = [*node.args, *(k.value for k in node.keywords)]
         if any(isinstance(a, ast.Name) and a.id == self.me for a in passed):
             name = _checks.steering(node.func, self.glob)
@@ -411,6 +462,7 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         *(old(f) for f in rows.olds),
         *(LISTS if rows.neighbours else ()),
         *((REACH,) if rows.reach else ()),
+        *((KEY, DRAW) if rows.drawn is not None else ()),
         *extra,
     ]
     fn.args = ast.arguments(
@@ -423,10 +475,15 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         defaults=[],
     )
     fn.name, fn.returns = ONE, None  # a return annotation would be evaluated here
-    steers = tuple(sorted(rows.steers))
+    if rows.drawn is not None:  # each agent's step counts its draws from 0
+        mine = ast.Subscript(ast.Name(DRAW, ast.Load()), ast.Name(ROW, ast.Load()), ast.Store())
+        start = ast.Assign([mine], ast.Constant(0))
+        fn.body.insert(0, ast.fix_missing_locations(ast.copy_location(start, fn)))
+    steers, draws = tuple(sorted(rows.steers)), tuple(sorted(rows.draws))
+    cells = [*map(cell, steers), *map(draw_cell, draws)]
     top: ast.stmt = fn
-    if steers:  # the steering functions reach the step through its closure, filled later
-        source = f"def {OUTER}():\n    {' = '.join(map(cell, steers))} = None"
+    if cells:  # the steering functions and draws reach the step through its closure
+        source = f"def {OUTER}():\n    {' = '.join(cells)} = None"
         outer = cast(ast.FunctionDef, ast.parse(source).body[0])
         for node in ast.walk(outer):  # at the step's def, like the loop (_compile)
             if isinstance(node, (ast.stmt, ast.expr)):
@@ -436,7 +493,7 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
     module = ast.fix_missing_locations(ast.Module([top], []))
     scratch: dict = {}
     exec(compile(module, path, "exec"), scratch)
-    made = scratch[OUTER]() if steers else scratch[ONE]
+    made = scratch[OUTER]() if cells else scratch[ONE]
     # The live module globals, not a copy: a constant set or a helper defined after the
     # class is seen, as a plain function would see it.
     one = types.FunctionType(
@@ -463,4 +520,6 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         source=lines,
         steers=steers,
         reach=rows.reach,
+        draws=draws,
+        drawn=rows.drawn,
     )

@@ -4,7 +4,8 @@ A forager is a class: its field, ``energy``, is declared with a type, and ``step
 what one forager does, with a plain ``if`` and ``else``. A hungry one flies straight for
 the coal (``agents.seek(self, ...)``, this forager's force) and fills up when it reaches
 it; a fed one wanders (``agents.wander(self, ...)``), pushed a little sideways each
-step, and burns its energy as it flies, until it is hungry again. Kiln keeps the
+step by random numbers of its own, drawn from the generator passed to ``Forager.run``,
+and burns its energy as it flies, until it is hungry again. Kiln keeps the
 foragers as arrays (``Forager.population`` makes an ``agents.Population``) and runs every
 forager's step compiled (``Forager.run``), so the class costs no more than array code.
 The first run compiles the step in a few tenths of a second; the next run of the sketch
@@ -65,7 +66,7 @@ class Foragers(kiln.App):
         kiln.window.title = "Foragers"
         kiln.clock.target_fps = 60
         kiln.window.background = CLAY
-        rng = np.random.default_rng(25)
+        rng = self.rng = np.random.default_rng(25)  # the same seed, the same moths
         heading = rng.uniform(0, 2 * np.pi, N)
         self.pop = Forager.population(
             N,
@@ -87,7 +88,7 @@ class Foragers(kiln.App):
             t = self.time * 0.15
             drift = (W / 2 + W / 3 * math.sin(t * 1.3), H / 2 + H / 3 * math.sin(t * 2.1))
             self.coal = self.mouse or drift
-            Forager.run(self.pop, dt, *self.coal)
+            Forager.run(self.pop, dt, *self.coal, rng=self.rng)
 
     def draw(self):
         pop = self.pop

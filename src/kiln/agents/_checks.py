@@ -42,7 +42,9 @@ if TYPE_CHECKING:  # _rewrite imports this module; only the annotations need it 
     import kiln.agents._rewrite
 
 KNOWN = ("pos", "vel", "kind", "id")  # what every population has
-RESERVED = ("neighbours", "distance")  # self.neighbours, other.distance: not field names
+DRAWS = ("random", "normal")  # self.random(), self.normal(mu, sigma): the agent's draws
+# self.neighbours, other.distance and the draws: not field names
+RESERVED = ("neighbours", "distance", *DRAWS)
 # Plain Python functions that numba compiles in their place (np.ones, math.hypot, ...).
 _ALLOWED = ("math", "cmath", "numpy", "numba", "random")
 _KEEP_ID = "keep its id in an int field (target: int = -1, then {me}.target = other.id)"
@@ -131,12 +133,45 @@ def steering_call(where: str, me: str, name: str, node: ast.Call) -> None:
     if name == "wander" and (len(node.args) > 2 or any(k.arg == "rng" for k in node.keywords)):
         raise TypeError(
             f"{at}: inside a step, {call}({me}, strength) draws the agent's own random numbers, "
-            f"so it takes no rng; write {call}({me}, strength)"
+            f"from the rng passed to run(), so it takes none; write {call}({me}, strength)"
         )
     try:
         _signature(name).bind(*node.args[1:], **{k.arg: k.value for k in node.keywords if k.arg})
     except TypeError as error:
         raise TypeError(f"{at}: {ast.unparse(node)}: {error}; it takes {takes}") from None
+
+
+_DRAW_SIGNATURES = {
+    "random": inspect.Signature([]),
+    "normal": inspect.Signature(
+        [
+            inspect.Parameter("mu", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=0.0),
+            inspect.Parameter("sigma", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=1.0),
+        ]
+    ),
+}
+
+
+def draw_call(where: str, me: str, name: str, node: ast.Call) -> list[ast.expr]:
+    """The arguments of ``self.random()`` or ``self.normal(mu, sigma)``, defaults filled in.
+
+    Raises:
+        TypeError: If an argument is starred or the arguments don't fit.
+    """
+    takes = f"{me}.{name}({str(_DRAW_SIGNATURES[name])[1:-1]})"
+    at = f"{where}, line {node.lineno}"
+    if any(isinstance(a, ast.Starred) for a in node.args) or any(
+        k.arg is None for k in node.keywords
+    ):
+        raise TypeError(f"{at}: write out {me}.{name}'s arguments, as {takes}, without * or **")
+    try:
+        bound = _DRAW_SIGNATURES[name].bind(
+            *node.args, **{k.arg: k.value for k in node.keywords if k.arg}
+        )
+    except TypeError as error:
+        raise TypeError(f"{at}: {ast.unparse(node)}: {error}; it takes {takes}") from None
+    bound.apply_defaults()
+    return [v if isinstance(v, ast.expr) else ast.Constant(v) for v in bound.arguments.values()]
 
 
 def steering_kinds(name: str) -> str:

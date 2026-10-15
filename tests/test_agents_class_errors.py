@@ -257,7 +257,13 @@ CORRECT = {
         "        self.energy += fx * dt",
     ),
     "agents.wander(self, ...)": dict(
-        body="        wx, wy = agents.wander(self, 2.0)\n        self.energy += wx * dt"
+        body="        wx, wy = agents.wander(self, 2.0)\n        self.energy += wx * dt",
+        args=", rng=np.random.default_rng(0)",
+    ),
+    "self.random() and self.normal(...)": dict(
+        body="        if self.random() < 0.5:\n"
+        "            self.energy += self.normal(sigma=0.1) + self.normal(1.0, dt)",
+        args=", rng=np.random.default_rng(0)",
     ),
     "an enum, None and a numpy scalar from globals": dict(
         imports="import enum\n\n\nclass Mood(enum.IntEnum):\n    CALM = 1\n\n\n"
@@ -357,8 +363,8 @@ REFUSED = {
     "wander with an rng": dict(
         imports="RNG = np.random.default_rng(0)",
         body="        wx, wy = agents.wander(self, 2.0, RNG)  # here",
-        says="draws the agent's own random numbers, so it takes no rng; write "
-        "agents.wander\\(self, strength\\)",
+        says="draws the agent's own random numbers, from the rng passed to run\\(\\), so it "
+        "takes none; write agents.wander\\(self, strength\\)",
     ),
     "a force scaled as a whole": dict(
         body="        f = agents.seek(self, (0.0, 0.0), 90.0)\n"

@@ -1,0 +1,488 @@
+"""Random numbers inside an agent class's step: ``self.random()`` and ``self.normal()``.
+
+A draw is a function of the run's key (taken from the ``rng`` passed to ``run``), the
+agent's id and how many draws its step has made: nothing shared. So the same seed must
+give the same agents on one core and on all of them, with any number of threads, compiled
+or with ``debug=True``, and whether other agents were spawned or killed; each run must
+draw afresh. The generator is Philox-4x32-10, checked against Random123's known answers,
+and its draws against what uniform and normal numbers must look like.
+"""
+
+import hashlib
+import inspect
+import math
+import os
+import subprocess
+import sys
+import textwrap
+import types
+
+import numba
+import numpy as np
+import pytest
+
+from kiln import agents
+from kiln.agents import _compile, _rng
+from kiln.agents import agent as agent_module
+
+
+class Draws(agents.Agent):
+    u: float = 0.0
+    z: float = 0.0
+    v: float = 0.0  # a draw taken only by some agents, so the agents draw unlike counts
+    wx: float = 0.0
+
+    def step(self, mu, sigma):
+        self.u = self.random()
+        self.z = self.normal(mu, sigma)
+        if self.u < 0.5:
+            self.v = self.random() + self.normal()
+        self.wx, wy = agents.wander(self, 2.0)
+        self.vel[1] += wy
+
+
+def debug_of(kind):
+    return types.new_class(kind.__name__ + "Debug", (kind,), {"debug": True})
+
+
+DEBUG = {}
+
+
+def in_mode(kind, mode, monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if mode == "all cores" else 10**12)
+    if mode != "debug":
+        return kind
+    return DEBUG.setdefault(kind, debug_of(kind))
+
+
+def drawn(kind, n=3_000, seed=5, runs=3, mu=1.0, sigma=2.0):
+    pop = kind.population(n, vel=np.ones((n, 2)))
+    rng = np.random.default_rng(seed)
+    for _ in range(runs):
+        kind.run(pop, mu, sigma, rng=rng)
+    return np.column_stack([pop.u, pop.z, pop.v, pop.wx, pop.vel[:, 1]])
+
+
+MODES = ["one core", "all cores", "debug"]
+
+
+# -- the generator ------------------------------------------------------------------------
+
+# Random123's known answers for philox4x32-10 (kat_vectors): counter, key, result
+KNOWN = [
+    ((0, 0, 0, 0), (0, 0), (0x6627E8D5, 0xE169C58D, 0xBC57AC4C, 0x9B00DBD8)),
+    ((0xFFFFFFFF,) * 4, (0xFFFFFFFF,) * 2, (0x408F276D, 0x41C83B0E, 0xA20BC7C6, 0x6D5451FD)),
+    (
+        (0x243F6A88, 0x85A308D3, 0x13198A2E, 0x03707344),
+        (0xA4093822, 0x299F31D0),
+        (0xD16CFE09, 0x94FDCCEB, 0x5001E420, 0x24126EA1),
+    ),
+]
+
+
+@pytest.mark.parametrize(("counter", "key", "want"), KNOWN)
+def test_random_philox_gives_random123s_known_answers(counter, key, want):
+    assert _rng.philox(*counter, *key) == want
+
+
+@numba.njit
+def compiled_draws(key, ids, draws):
+    out = np.empty((len(ids), 6))
+    for j in range(len(ids)):
+        out[j, 0], out[j, 1] = _rng.units(key, ids[j], draws[j])
+        out[j, 2], out[j, 3] = _rng.gauss(key, ids[j], draws[j])
+        count = np.full(1, draws[j])
+        out[j, 4] = _rng.random(key, ids[j], count, 0)
+        count[0] = draws[j]
+        out[j, 5] = _rng.normal(key, ids[j], count, 0, -3.0, 0.5)
+    return out
+
+
+def python_draws(key, ids, draws):
+    rows = []
+    for ident, d in zip(ids, draws, strict=True):
+        rows.append(
+            [
+                *_rng.units(key, ident, d),
+                *_rng.gauss(key, ident, d),
+                _rng.random(key, ident, np.array([d]), 0),
+                _rng.normal(key, ident, np.array([d]), 0, -3.0, 0.5),
+            ]
+        )
+    return np.array(rows)
+
+
+def test_random_compiled_and_plain_python_draw_the_same_bits():
+    rng = np.random.default_rng(3)
+    ids = rng.integers(0, 2**62, 20_000)
+    draws = rng.integers(0, 2**31, 20_000)
+    edges = [0, 1, 2**32 - 1, 2**32, 2**32 + 1, 2**62]
+    ids[: len(edges)], draws[: len(edges)] = edges, [0, 1, 2**31 - 1, 0, 7, 3]
+    for key in (np.uint64(0), np.uint64(2**64 - 1), rng.integers(2**64, dtype=np.uint64)):
+        assert np.array_equal(compiled_draws(key, ids, draws), python_draws(key, ids, draws))
+
+
+def test_random_units_are_53_bit_numbers_in_zero_to_one():
+    u = np.array([_rng.units(9, ident, 0) for ident in range(5_000)]).ravel()
+    assert 0.0 <= u.min() and u.max() < 1.0
+    assert np.array_equal(u * 2.0**53, np.floor(u * 2.0**53))  # multiples of 2**-53
+    assert (u * 2.0**53 % 2 == 1).any()  # and the lowest bit is used
+
+
+# -- the same draws, however the agents run -----------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["all cores", "debug"])
+def test_random_one_core_all_cores_and_debug_draw_the_same(monkeypatch, mode):
+    one = drawn(in_mode(Draws, "one core", monkeypatch))
+    other = drawn(in_mode(Draws, mode, monkeypatch))
+    if mode == "all cores":
+        assert Draws._step.kernel_cores is not None
+    assert np.array_equal(one, other)  # bit for bit
+
+
+def test_random_a_draw_is_the_key_the_id_and_the_draws_number(one_core):
+    pop = Draws.population(50, vel=np.ones((50, 2)))
+    Draws.run(pop, 0.0, 1.0, rng=np.random.default_rng(8))
+    key = np.random.default_rng(8).integers(2**64, dtype=np.uint64)
+    for i, ident in enumerate(pop.id):
+        assert pop.u[i] == _rng.units(key, ident, 0)[0]  # the first draw of every step: 0
+        assert pop.z[i] == _rng.gauss(key, ident, 1)[0]
+        if pop.u[i] < 0.5:
+            v = _rng.units(key, ident, 2)[0] + _rng.gauss(key, ident, 3)[0]
+            assert pop.v[i] == v
+            assert pop.wx[i] != 0.0  # wander, the fifth draw
+
+
+def test_random_two_runs_draw_afresh_and_the_same_seed_again_draws_the_same(one_core):
+    pop = Draws.population(1_000, vel=np.ones((1_000, 2)))
+    rng = np.random.default_rng(1)
+    Draws.run(pop, 0.0, 1.0, rng=rng)
+    first = pop.u.copy()
+    Draws.run(pop, 0.0, 1.0, rng=rng)
+    assert not np.isin(pop.u, first).any()
+    again = Draws.population(1_000, vel=np.ones((1_000, 2)))
+    Draws.run(again, 0.0, 1.0, rng=np.random.default_rng(1))
+    assert np.array_equal(again.u, first)
+
+
+def test_random_a_different_seed_draws_differently(one_core):
+    assert not np.isin(drawn(Draws, seed=1)[:, 0], drawn(Draws, seed=2)[:, 0]).any()
+
+
+@pytest.fixture
+def one_core(monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 10**12)
+
+
+def test_random_spawning_and_killing_leave_the_others_draws_alone(one_core):
+    n = 2_000
+    alone = Draws.population(n, vel=np.ones((n, 2)))
+    crowd = Draws.population(n, vel=np.ones((n, 2)))
+    crowd.kill(np.arange(n) % 3 == 0)
+    crowd.spawn(500, vel=np.ones((500, 2)))  # new ids: new draws
+    a, b = np.random.default_rng(4), np.random.default_rng(4)
+    for _ in range(2):
+        Draws.run(alone, 0.0, 1.0, rng=a)
+        Draws.run(crowd, 0.0, 1.0, rng=b)
+    survivors = crowd.id < n
+    at = alone.index_of(crowd.id[survivors])
+    for field in ("u", "z", "v", "wx"):
+        assert np.array_equal(getattr(crowd, field)[survivors], getattr(alone, field)[at])
+    assert not np.isin(crowd.u[~survivors], alone.u).any()
+
+
+THREADS = """
+import hashlib, sys
+import numba, numpy as np
+from kiln import agents
+
+class Draws(agents.Agent):
+    u: float = 0.0
+    z: float = 0.0
+
+    def step(self, sigma):
+        self.u = self.random()
+        if self.u < 0.3:
+            self.z += self.normal(0.0, sigma)
+        wx, wy = agents.wander(self, 2.0)
+        self.vel[0] += wx
+
+n = 30_000  # above the all-cores threshold
+pop = Draws.population(n, vel=np.ones((n, 2)))
+rng = np.random.default_rng(12)
+for _ in range(4):
+    Draws.run(pop, 1.5, rng=rng)
+assert Draws._step.kernel_cores is not None
+digest = hashlib.sha1(b"".join(a.tobytes() for a in (pop.u, pop.z, pop.vel))).hexdigest()
+print(numba.get_num_threads(), digest)
+"""
+
+
+def test_random_draws_the_same_on_1_3_and_12_threads(tmp_path):
+    script = tmp_path / "threads.py"
+    script.write_text(THREADS)
+    env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path / "cache"), PYTHONDONTWRITEBYTECODE="1")
+    out = {}
+    for threads in (1, 3, min(12, os.cpu_count() or 1)):
+        done = subprocess.run(
+            [sys.executable, str(script)],
+            env=dict(env, NUMBA_NUM_THREADS=str(threads)),
+            capture_output=True,
+            text=True,
+            timeout=240,
+        )
+        assert done.returncode == 0, done.stderr[-3000:]
+        got, digest = done.stdout.split()
+        assert int(got) == threads
+        out[threads] = digest
+    assert len(set(out.values())) == 1, out
+
+
+# -- what the draws look like ---------------------------------------------------------------
+
+
+class Samples(agents.Agent):
+    a: float = 0.0
+    b: float = 0.0
+    z0: float = 0.0
+    z1: float = 0.0
+
+    def step(self, mu, sigma):
+        self.a = self.random()
+        self.b = self.random()
+        self.z0 = self.normal(mu, sigma)
+        self.z1 = self.normal(mu, sigma)
+
+
+def lag_one(x):
+    return float(np.corrcoef(x[:-1], x[1:])[0, 1])
+
+
+# 99 degrees of freedom, p = 0.001 (Wilson and Hilferty's approximation gives 148.3)
+CHI2_99 = 148.2
+
+
+def chi2(u, bins=100):
+    counts = np.bincount(np.minimum((u * bins).astype(int), bins - 1), minlength=bins)
+    expected = len(u) / bins
+    return float(((counts - expected) ** 2 / expected).sum())
+
+
+@pytest.fixture(scope="module")
+def samples():
+    """Two runs of 500,000 agents, four draws each: 1M uniform and 1M normal numbers a run."""
+    n = 500_000
+    pop = Samples.population(n)
+    rng = np.random.default_rng(2026)
+    runs = []
+    for _ in range(2):
+        Samples.run(pop, 0.0, 1.0, rng=rng)
+        runs.append({f: getattr(pop, f).copy() for f in ("a", "b", "z0", "z1")})
+    return runs
+
+
+def test_random_uniform_draws_have_the_mean_spread_and_bins_they_should(samples):
+    u = np.concatenate([samples[0]["a"], samples[0]["b"]])
+    assert len(u) == 1_000_000
+    assert u.mean() == pytest.approx(0.5, rel=0.01)
+    assert u.std() == pytest.approx(math.sqrt(1 / 12), rel=0.01)
+    assert chi2(u) < CHI2_99
+
+
+def test_random_normal_draws_have_the_mean_spread_and_bins_they_should(samples):
+    z = np.concatenate([samples[0]["z0"], samples[0]["z1"]])
+    assert abs(z.mean()) < 0.01 and z.std() == pytest.approx(1.0, rel=0.01)
+    assert abs(float(((z - z.mean()) ** 3).mean())) < 0.01  # skew
+    cdf = 0.5 * (1.0 + np.vectorize(math.erf)(z / math.sqrt(2.0)))  # uniform if z is normal
+    assert chi2(cdf) < CHI2_99
+
+
+def test_random_draws_of_neighbouring_ids_draws_and_runs_are_uncorrelated(samples):
+    first, second = samples
+    for field in ("a", "z0"):
+        assert abs(lag_one(first[field])) < 0.01  # agent i against agent i + 1
+    assert abs(float(np.corrcoef(first["a"], first["b"])[0, 1])) < 0.01  # draw 0 against 1
+    assert abs(float(np.corrcoef(first["z0"], first["z1"])[0, 1])) < 0.01
+    for field in ("a", "z0"):  # run t against run t + 1, agent by agent
+        assert abs(float(np.corrcoef(first[field], second[field])[0, 1])) < 0.01
+
+
+def test_random_normal_scales_by_mu_and_sigma(one_core):
+    pop = Samples.population(200_000)
+    Samples.run(pop, 3.0, 0.5, rng=np.random.default_rng(6))
+    assert pop.z0.mean() == pytest.approx(3.0, abs=0.01 * 0.5)
+    assert pop.z0.std() == pytest.approx(0.5, rel=0.01)
+    Samples.run(pop, 3.0, 0.0, rng=np.random.default_rng(6))
+    assert (pop.z0 == 3.0).all()
+
+
+# -- the cache, and numba's import ------------------------------------------------------------
+
+
+def test_random_the_seed_and_the_run_are_arguments_not_compiled_in(one_core):
+    pop = Draws.population(10, vel=np.ones((10, 2)))
+    Draws.run(pop, 0.0, 1.0, rng=np.random.default_rng(1))
+    kernel = Draws._step.kernel
+    signatures = len(kernel.signatures)
+    for seed in (2, 3):
+        Draws.run(pop, 0.0, 1.0, rng=np.random.default_rng(seed))
+    assert Draws._step.kernel is kernel and len(kernel.signatures) == signatures
+
+
+def test_random_cache_key_holds_the_generators_source(monkeypatch):
+    digest = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
+    Draws.run(Draws.population(4), 0.0, 1.0, rng=np.random.default_rng(0))
+    step = Draws._step
+    assert _compile.fingerprint(step).endswith(f"_rng={digest}")
+    monkeypatch.setattr(_compile, "CACHE", True)  # the key holds the fingerprint only then
+    name = _compile.build(step).py_func.__name__
+    monkeypatch.setattr(_compile, "_RNG", "edited")
+    assert _compile.build(step).py_func.__name__ != name  # an edited _rng.py misses
+
+
+def test_random_a_class_that_draws_imports_no_numba_until_it_runs(tmp_path):
+    code = textwrap.dedent(
+        """
+        import sys
+        import numpy as np
+        from kiln import agents
+
+        class Moth(agents.Agent):
+            u: float = 0.0
+
+            def step(self):
+                self.u = self.random() + self.normal(0.0, 1.0)
+
+        assert "numba" not in sys.modules
+        Moth.run(Moth.population(3), rng=np.random.default_rng(0))
+        assert "numba" in sys.modules
+        """
+    )
+    script = tmp_path / "moth.py"  # a file: numba caches nothing for python -c
+    script.write_text(code)
+    env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path / "cache"))
+    done = subprocess.run([sys.executable, str(script)], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr[-3000:]
+
+
+# -- mistakes ---------------------------------------------------------------------------------
+
+
+def line_of(kind, text):
+    lines, first = inspect.getsourcelines(kind.step)
+    return first + next(i for i, s in enumerate(lines) if text in s)
+
+
+class NoRng(agents.Agent):
+    u: float = 0.0
+
+    def step(self):
+        self.u = 1.0
+        self.u += self.random()
+
+
+def test_random_a_step_that_draws_needs_the_rng():
+    at = line_of(NoRng, "self.random()")
+    with pytest.raises(
+        TypeError,
+        match=rf"line {at}: `self.u \+= self.random\(\)` draws random numbers, from the "
+        r"generator passed to run: NoRng.run\(pop, \.\.\., rng=rng\)",
+    ):
+        NoRng.run(NoRng.population(2))
+
+
+def test_random_the_rng_passed_as_a_step_parameter_is_told_to_go_by_name():
+    with pytest.raises(
+        TypeError, match=r"run got 1 value .*; pass the generator by name, as rng=rng"
+    ):
+        NoRng.run(NoRng.population(2), np.random.default_rng(0))
+
+
+def test_random_a_step_that_doesnt_draw_runs_without_an_rng_and_takes_none():
+    class Plain(agents.Agent):
+        u: float = 0.0
+
+        def step(self):
+            self.u += 1.0
+
+    rng = np.random.default_rng(0)
+    state = rng.bit_generator.state
+    Plain.run(Plain.population(2))
+    Plain.run(Plain.population(2), rng=rng)
+    assert rng.bit_generator.state == state
+
+
+@pytest.mark.parametrize("name", ["random", "normal"])
+def test_random_random_and_normal_are_taken(name):
+    with pytest.raises(TypeError, match=rf"{name} is taken"):
+        types.new_class("Field", (agents.Agent,), {}, lambda ns: ns.update(
+            __annotations__={name: float}))  # fmt: skip
+    with pytest.raises(TypeError, match=rf"{name} is taken: {name}\(\) in a step draws"):
+        types.new_class("Method", (agents.Agent,), {}, lambda ns: ns.update(
+            {name: lambda self: 0.0}))  # fmt: skip
+
+
+BODIES = {
+    "random with an argument": (
+        "self.u = self.random(1.0)",
+        r"self.random\(1.0\): too many positional arguments; it takes self.random\(\)",
+    ),
+    "normal with three": (
+        "self.u = self.normal(0.0, 1.0, 2.0)",
+        r"too many positional arguments; it takes self.normal\(mu=0.0, sigma=1.0\)",
+    ),
+    "normal with a keyword it doesn't take": (
+        "self.u = self.normal(scale=1.0)",
+        r"unexpected keyword argument 'scale'",
+    ),
+    "normal starred": ("self.u = self.normal(*(0.0, 1.0))", r"write out self.normal's arguments"),
+    "random on its own": (
+        "f = self.random",
+        r"self.random draws a random number when it is called, as self.random\(...\)",
+    ),
+    "a neighbour's random": (
+        "for other in self.neighbours:\n            self.u = other.random()",
+        r"an agent draws only its own random numbers, self.random\(...\), not other's",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(BODIES))
+def test_random_a_draw_written_wrong_is_refused_on_its_line(tmp_path, name):
+    body, says = BODIES[name]
+    source = (
+        "from kiln import agents\n\n\nclass Bad(agents.Agent):\n    u: float = 0.0\n\n"
+        f"    def step(self):\n        {body}\n"
+    )
+    path = tmp_path / "bad_step.py"
+    path.write_text(source)
+    code = compile(source, str(path), "exec")
+    with pytest.raises(TypeError, match=says) as error:
+        exec(code, {"__name__": "bad_step"})
+    assert f"line {body.count(chr(10)) + 8}" in str(error.value)
+
+
+class Spread(agents.Agent):
+    z: float = 0.0
+
+    def step(self, sigma):
+        self.z = self.normal(0.0, sigma)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_random_a_negative_sigma_is_a_value_error_on_its_line(monkeypatch, mode):
+    kind = in_mode(Spread, mode, monkeypatch)
+    at = line_of(Spread, "self.normal")
+    match = (
+        "sigma must be 0 or more" if mode == "debug" else rf"line {at}: .*sigma must be 0 or more"
+    )
+    with pytest.raises(ValueError, match=match):
+        kind.run(kind.population(20), -1.0, rng=np.random.default_rng(0))
+
+
+def test_random_outside_a_step_is_refused():
+    with pytest.raises(TypeError, match=r"self.random\(\) draws an agent's random number inside"):
+        Draws().random()
+    with pytest.raises(TypeError, match=r"self.normal\(mu, sigma\) draws"):
+        Draws().normal(0.0, 1.0)

@@ -123,8 +123,27 @@ class Agent:
     before the step moves the agent. ``separate``, ``align`` and ``cohere`` take a radius
     up to the last ``pop.sense``'s. Points are tuples or arrays of two numbers, so
     a neighbour is pursued with ``agents.pursue(self, other.pos, other.vel, speed)``, and a
-    ``FlowField`` for ``follow`` is passed to ``run``. ``wander`` draws the step's own
-    random numbers and takes no ``rng``. Steering inside a step works in 2D.
+    ``FlowField`` for ``follow`` is passed to ``run``. ``wander`` draws the agent's own
+    random numbers, as ``self.normal`` does, and takes no ``rng``. Steering inside a step
+    works in 2D.
+
+    ``self.random()`` draws a number in [0, 1) and ``self.normal(mu, sigma)`` one from a
+    normal distribution, the agent's own, from the generator passed to ``run``::
+
+        class Moth(agents.Agent):
+            def step(self, dt):
+                if self.random() < 0.1:  # one moth in ten turns, at random
+                    self.vel[0] += self.normal(0.0, 20.0) * dt
+
+        rng = np.random.default_rng(7)  # once, in setup
+        Moth.run(pop, dt, rng=rng)  # every frame
+
+    A draw depends only on the seed, the run, the agent's id and how many draws its step
+    has made, so the same seed gives the same agents, on one core or all of them, and
+    each run draws afresh. An agent keeps its numbers when others are spawned or killed.
+    ``random.random()`` and ``np.random`` still work in a step, but their draws on all
+    cores depend on how the agents fall to the threads: ``self.random()`` is the way to
+    random numbers that come out the same.
 
     From about 5,000 agents, ``run`` spreads the agents over all cores, and each agent
     writes only its own fields; an array passed to ``run`` is read-only to them. A step
@@ -137,8 +156,7 @@ class Agent:
     in order, each one seeing what the ones before it wrote, the same from run to run.
     Kiln finds out when the step first compiles. The module's arrays can be read, not
     written: compiled code reads them as fixed values, so pass an array to ``run`` to
-    write into it. Random draws on all cores depend on how the agents fall to the
-    threads, so they aren't the same from run to run.
+    write into it.
 
     ``step`` takes plain parameters after ``self``, which ``run`` passes to every agent,
     and reads numbers, tuples, numpy arrays and ``@numba.njit`` functions from the
@@ -160,7 +178,8 @@ class Agent:
 
     Raises:
         TypeError: When the class is made: if a field's type is not float, int or bool,
-            a field is named ``neighbours`` or ``distance``, or ``step`` takes anything
+            a field is named ``neighbours``, ``distance``, ``random`` or ``normal``, the
+            class defines ``random`` or ``normal`` itself, or ``step`` takes anything
             but plain positional parameters, returns a value, uses variables of a
             function around the class, or uses ``self`` as an object (``print(self)``,
             ``seen.append(self)``).
@@ -175,6 +194,12 @@ class Agent:
         for base in reversed(cls.__mro__):
             if base in (object, Agent):
                 continue
+            for name in _checks.DRAWS:
+                if name in vars(base):
+                    raise TypeError(
+                        f"{cls.__qualname__}: {name} is taken: {name}() in a step draws "
+                        "the agent's random numbers; use another name"
+                    )
             for name, kind in inspect.get_annotations(base).items():
                 if name in _checks.RESERVED:
                     raise TypeError(f"{cls.__qualname__}: {name} is taken; use another name")
@@ -212,8 +237,33 @@ class Agent:
             getattr(pop, name)[:] = value
         return pop
 
+    def random(self) -> float:
+        """Inside ``step``: this agent's next random number, in [0, 1), uniformly.
+
+        Drawn from the generator passed to ``run``, the same on one core and all cores.
+
+        Raises:
+            TypeError: Outside a step, where there is no agent to draw for.
+        """
+        raise TypeError(_outside("random()"))
+
+    def normal(self, mu: float = 0.0, sigma: float = 1.0) -> float:
+        """Inside ``step``: this agent's next random number, normal around ``mu`` by ``sigma``.
+
+        Drawn from the generator passed to ``run``, the same on one core and all cores.
+
+        Args:
+            mu: The mean.
+            sigma: The standard deviation, 0 or more.
+
+        Raises:
+            TypeError: Outside a step, where there is no agent to draw for.
+            ValueError: If ``sigma`` is below 0, said on its line.
+        """
+        raise TypeError(_outside("normal(mu, sigma)"))
+
     @classmethod
-    def run(cls, pop: Population, *args) -> None:
+    def run(cls, pop: Population, *args, rng: np.random.Generator | None = None) -> None:
         """Runs every agent's ``step``, passing ``args`` after ``self``.
 
         The first run compiles the step, or loads it from numba's cache on disk; from
@@ -223,12 +273,17 @@ class Agent:
         Args:
             pop: The agents, a population with the class's fields (``population``).
             *args: The step's parameters after ``self``.
+            rng: The sketch's random generator, such as ``np.random.default_rng(seed)``,
+                made once and passed at every run: a step that draws (``self.random()``,
+                ``self.normal()``, ``agents.wander(self, ...)``) needs it. ``run`` takes
+                one number from it, the run's key, from which every agent draws.
 
         Raises:
             TypeError: If the class has no ``step``; the step reads a field the class
                 doesn't declare, calls a function that runs only in plain Python or reads
                 a list, dict or set global; ``pop`` is not a population with the class's
                 fields; ``args`` are not as many as the step's parameters after ``self``;
+                the step draws random numbers and ``rng`` is None;
                 the step writes into an array it can only read (a neighbour's field, or one
                 of the module's arrays); a steering function's arguments don't fit it, or
                 the population isn't 2D; or numba can't compile the step,
@@ -236,8 +291,8 @@ class Agent:
                 Python, with Python's errors).
             IndexError: If the step indexes an array out of its range, said on its line.
             ValueError: If a steering function's argument is out of its range, such as a
-                negative ``max_speed`` or a radius beyond the last ``pop.sense``'s, said
-                on its line.
+                negative ``max_speed`` or a radius beyond the last ``pop.sense``'s, or a
+                ``sigma`` is below 0, said on its line.
             RuntimeError: If the step loops over ``self.neighbours`` and ``pop.senses``
                 is None: before the first ``pop.sense(radius)``, or after agents were
                 spawned or killed.
@@ -259,9 +314,18 @@ class Agent:
             )
         if len(args) != len(step.params):
             takes = ", ".join(step.params) if step.params else "nothing"
+            generator = any(isinstance(a, np.random.Generator) for a in args)
             raise TypeError(
                 f"{step.where}: step takes {takes} after {step.me}; "
                 f"run got {len(args)} value{'s' if len(args) != 1 else ''} after the population"
+                + ("; pass the generator by name, as rng=rng" if generator else "")
+            )
+        if step.drawn is not None and rng is None:
+            line = step.source[step.drawn - step.first].strip()
+            raise TypeError(
+                f"{step.where}, line {step.drawn}: `{line}` draws random numbers, from the "
+                f"generator passed to run: {name}.run(pop, ..., rng=rng), with "
+                "rng = np.random.default_rng(seed) made once"
             )
         if cls not in step.checked:  # a base's step may use fields its subclasses declare
             _checks.fields(step, cls)
@@ -304,6 +368,8 @@ class Agent:
         lists = _compile.neighbour_lists(pop) if step.neighbours else ()
         if step.reach and pop.senses is not None:  # no neighbour beyond the sensed radius
             lists = (*lists, pop.senses.radius)
+        if step.drawn is not None and rng is not None:  # the run's key: each run draws afresh
+            lists = (*lists, rng.integers(2**64, dtype=np.uint64), np.zeros(len(pop), np.int64))
         shared = args if step.writes or step.debug else tuple(_read_only(a) for a in args)
         kernel = step.kernel_cores if cores else step.kernel
         if kernel is None:
@@ -336,6 +402,14 @@ class Agent:
             return
         if done is not None and not done.all():  # an agent's error, dropped by numba
             _raise(cls, step, None, np.flatnonzero(~done), arrays, args)
+
+
+def _outside(call: str) -> str:
+    return (
+        f"self.{call} draws an agent's random number inside its step, where Kiln runs it "
+        "for every agent; outside a step, draw from a generator, such as "
+        "np.random.default_rng(seed)"
+    )
 
 
 def _raise(
