@@ -274,7 +274,7 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("031308595611", "4")
+    assert (digest, _compile.VERSION) == ("031308595611", "5")
 
 
 class RangeParameter(agents.Agent):

@@ -36,6 +36,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from kiln.agents import steer
+
 if TYPE_CHECKING:  # _rewrite imports this module; only the annotations need it back
     import kiln.agents._rewrite
 
@@ -44,6 +46,147 @@ RESERVED = ("neighbours", "distance")  # self.neighbours, other.distance: not fi
 # Plain Python functions that numba compiles in their place (np.ones, math.hypot, ...).
 _ALLOWED = ("math", "cmath", "numpy", "numba", "random")
 _KEEP_ID = "keep its id in an int field (target: int = -1, then {me}.target = other.id)"
+
+# The steering functions a step calls with self first, for that agent's force (_one.py).
+STEERING = (
+    "seek",
+    "arrive",
+    "flee",
+    "pursue",
+    "evade",
+    "wander",
+    "separate",
+    "align",
+    "cohere",
+    "follow",
+    "follow_path",
+    "contain",
+    "avoid",
+)
+# What each argument of a steering function is, inside a step.
+_KINDS = {
+    "target": "a point, (x, y) or an array of 2 numbers",
+    "threat": "a point, (x, y) or an array of 2 numbers",
+    "target_vel": "a velocity, (vx, vy) or an array of 2 numbers",
+    "threat_vel": "a velocity, (vx, vy) or an array of 2 numbers",
+    "flow": "a FlowField passed to run()",
+    "path": "an (m, 2) numpy array of points",
+    "bounds": "two corners, ((x0, y0), (x1, y1))",
+    "centers": "a (k, 2) numpy array",
+    "radii": "one number, or a numpy array of one per obstacle",
+    "mask": "a bool array of one per agent, passed to run()",
+    "closed": "True or False",
+}
+
+
+def _signature(name: str) -> inspect.Signature:
+    """A steering function's signature for one agent: the array function's, after ``pop``.
+
+    ``wander`` takes no ``rng`` inside a step: it draws from the step's own generator.
+    """
+    params = list(inspect.signature(getattr(steer, name)).parameters.values())[1:]
+    return inspect.Signature([p.replace(annotation=p.empty) for p in params if p.name != "rng"])
+
+
+def steering_signature(name: str) -> str:
+    """``agents.seek(self, target, max_speed)``'s arguments after ``self``, as text."""
+    return str(_signature(name))[1:-1]
+
+
+def steering(func: ast.expr, glob: dict) -> str | None:
+    """The steering function's name if ``func`` resolves to one of ``kiln.agents.steer``'s."""
+    target = resolve(func, glob)
+    return next((name for name in STEERING if target is getattr(steer, name)), None)
+
+
+def _self_first(node: ast.Call, me: str) -> bool:
+    return bool(node.args) and isinstance(node.args[0], ast.Name) and node.args[0].id == me
+
+
+def _whole(call: str, me: str, name: str) -> str:
+    """What to say of a steering function called on something other than the agent."""
+    return (
+        f"{call} works on the whole population at once; inside a step it takes the agent "
+        f"first and gives its force, as {call}({me}, {steering_signature(name)})"
+    )
+
+
+def steering_call(where: str, me: str, name: str, node: ast.Call) -> None:
+    """Refuses a call of a steering function inside a step that doesn't fit one agent.
+
+    Raises:
+        TypeError: If ``self`` doesn't come first, an argument is starred, ``wander`` is
+            passed an ``rng``, or the arguments don't fit the function's.
+    """
+    call = ast.unparse(node.func)
+    at = f"{where}, line {node.lineno}"
+    takes = f"{call}({me}, {steering_signature(name)})"
+    if not _self_first(node, me):
+        raise TypeError(f"{at}: {ast.unparse(node)}: {_whole(call, me, name)}")
+    if any(isinstance(a, ast.Starred) for a in node.args) or any(
+        k.arg is None for k in node.keywords
+    ):
+        raise TypeError(f"{at}: write out {call}'s arguments, as {takes}, without * or **")
+    if name == "wander" and (len(node.args) > 2 or any(k.arg == "rng" for k in node.keywords)):
+        raise TypeError(
+            f"{at}: inside a step, {call}({me}, strength) draws the agent's own random numbers, "
+            f"so it takes no rng; write {call}({me}, strength)"
+        )
+    try:
+        _signature(name).bind(*node.args[1:], **{k.arg: k.value for k in node.keywords if k.arg})
+    except TypeError as error:
+        raise TypeError(f"{at}: {ast.unparse(node)}: {error}; it takes {takes}") from None
+
+
+def steering_kinds(name: str) -> str:
+    """What a steering function's arguments are, for a message."""
+    kinds = [f"{p}: {_KINDS.get(p, 'a number')}" for p in _signature(name).parameters]
+    return "; ".join(kinds)
+
+
+def forces(fn: ast.FunctionDef, where: str, me: str, glob: dict) -> None:
+    """Refuses arithmetic on a force: a steering function gives it as a tuple, ``(fx, fy)``.
+
+    A tuple can't be added to or scaled as a whole (in Python, ``+`` would join two of
+    them), so a force is taken apart first: ``fx, fy = agents.seek(self, ...)``.
+
+    Raises:
+        TypeError: On the first line that adds, subtracts, scales or negates a force, a
+            steering call's result or a name given one.
+    """
+    made = {
+        id(n): name
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call) and _self_first(n, me) and (name := steering(n.func, glob))
+    }
+    named: dict[str, str] = {}
+    for n in ast.walk(fn):
+        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and id(n.value) in made:
+            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
+            named.update({t.id: made[id(n.value)] for t in targets if isinstance(t, ast.Name)})
+
+    def force(e: ast.expr) -> str | None:
+        if isinstance(e, ast.Call):
+            return made.get(id(e))
+        return named.get(e.id) if isinstance(e, ast.Name) else None
+
+    for n in sorted(ast.walk(fn), key=_place):
+        if isinstance(n, ast.BinOp):
+            parts = [n.left, n.right]
+        elif isinstance(n, ast.AugAssign):
+            parts = [n.target, n.value]
+        elif isinstance(n, ast.UnaryOp) and isinstance(n.op, (ast.USub, ast.UAdd)):
+            parts = [n.operand]
+        else:
+            continue
+        name = next((f for f in map(force, parts) if f), None)
+        if name is not None:
+            raise TypeError(
+                f"{where}, line {n.lineno}: `{ast.unparse(n)}`: {name} gives this agent's "
+                "force as a tuple, (fx, fy), which can't be added to or scaled as a whole; "
+                f"take it apart first, as fx, fy = agents.{name}({me}, ...), and work with "
+                "fx and fy"
+            )
 
 
 # -- when the class is made: self ---------------------------------------------------------
@@ -65,7 +208,7 @@ def passes_self(where: str, me: str, node: ast.Call, glob: dict) -> str:
     if _module_of(resolve(func, glob)).startswith("kiln.agents"):
         hint = (
             f"{call} works on the whole population at once: call it before or after run(), "
-            "or write the force for one agent here"
+            "or write what it does for one agent here"
         )
     elif call.endswith((".append", ".add", ".insert", ".extend")):
         hint = f"to remember another agent, {_KEEP_ID.format(me=me)}"
@@ -206,10 +349,12 @@ def _locals(fn: ast.FunctionDef) -> set[str]:
 
 
 def _call_hint(call: str, module: str, name: str) -> str:
+    if module.startswith("kiln.agents") and name in STEERING:
+        return _whole(call, "self", name)
     if module.startswith("kiln.agents"):
         return (
             f"{call} works on the whole population at once: call it before or after run(), "
-            "or write the force for one agent here"
+            "or write what it does for one agent here"
         )
     if module.startswith("kiln.graphics"):
         return "Draw in draw(), from the population's arrays, such as kiln.circles(pop.pos, ...)"
@@ -437,6 +582,8 @@ def calls(step: kiln.agents._rewrite.Step) -> None:
         root = _root(node.func)
         if isinstance(root, ast.Name) and root.id in mine:
             continue
+        if _self_first(node, step.me) and steering(node.func, glob):
+            continue  # this agent's force, from _one.py: checked when the class was made
         target = resolve(node.func, glob)
         call = ast.unparse(node.func)
         if _needs_scipy(target):
@@ -606,6 +753,20 @@ def _shared_write(step: kiln.agents._rewrite.Step, text: str, code: str) -> str 
     )
 
 
+_ONE = re.compile(r"agents[/\\]_one\.py")  # numba's message names a steering function's line
+
+
+def _steering_on(step: kiln.agents._rewrite.Step, line: int) -> tuple[str, str] | None:
+    """The steering function called with ``self`` on ``line``, and the call as written."""
+    glob = step.one.__globals__
+    for node in sorted(ast.walk(_source(step)), key=_place):
+        if isinstance(node, ast.Call) and node.lineno <= line <= (node.end_lineno or line):
+            name = steering(node.func, glob)
+            if name is not None and _self_first(node, step.me):
+                return name, ast.unparse(node.func)
+    return None
+
+
 def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) -> str | None:
     """numba's error from the kernel, said in a line on the user's line; None if not numba's.
 
@@ -642,6 +803,14 @@ def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) 
         return f"{step.where}{f', line {line}' if line else ''}: {shared}"
     hint = "" if step.debug else ". Run the class with debug=True to try the step as plain Python"
     reason = _reason(text, step)
+    steered = _steering_on(step, line) if inside and _ONE.search(text) else None
+    if steered is not None:  # numba stopped inside a steering function: an argument's type
+        name, call = steered
+        return (
+            f"{step.where}, line {line}: `{code}`: {call}({step.me}, "
+            f"{steering_signature(name)}) takes {steering_kinds(name)}; numba can't compile "
+            f"the call: {reason}"
+        )
     if not named:
         return f"{step.where}: numba can't compile step: {reason}{hint}"
     if inside:

@@ -8,8 +8,9 @@ second, so numba keeps the result on disk, next to the sketch (``__pycache__``),
 next run of the sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
 
 numba's cache knows only the file a function is in, so the loop's name carries what else
-the kernel depends on: the rewritten step and the values of the globals it reads. A
-global that can't be pinned down that way turns the cache off for that class.
+the kernel depends on: the rewritten step, the values of the globals it reads, and the
+source of the steering functions it calls (``_one``). A global that can't be pinned down
+that way turns the cache off for that class.
 
 This is the only part of ``kiln.agents`` that imports numba, and it is imported at the
 first run.
@@ -18,18 +19,22 @@ first run.
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import inspect
 import os
 import random
 import types
+import warnings
 from collections.abc import Callable
 
 import numba
 import numpy as np
+from numba.core.errors import NumbaIRAssumptionWarning
 from numba.core.registry import CPUDispatcher
 
-from kiln.agents._rewrite import COUNT, LISTS, ONE, ROW, Step, column, old
+from kiln.agents import _one
+from kiln.agents._rewrite import COUNT, LISTS, ONE, REACH, ROW, Step, cell, column, old
 
 # Whether compiled agent steps are kept on disk: on unless KILN_AGENTS_CACHE is 0, false,
 # no or off.
@@ -38,7 +43,11 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "4"
+VERSION = "5"
+
+# The steering functions for one agent are inlined into the steps that call them, and numba
+# doesn't see them change: their source is part of those steps' fingerprints.
+_ONE = hashlib.sha1(inspect.getsource(_one).encode()).hexdigest()
 
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
@@ -144,10 +153,14 @@ def fingerprint(step: Step) -> str | None:
         step: The rewritten step.
 
     Returns:
-        Every value the step reads, as text; None if one of them is anything but a
-        plain value, a tuple, an array, a numpy scalar, code or a module.
+        Every value the step reads, as text, and the steering functions' source if it
+        calls them; None if a value is anything but a plain value, a tuple, an array, a
+        numpy scalar, code or a module.
     """
-    return _scope(step.one.__globals__, _names(step.one.__code__), set())
+    text = _scope(step.one.__globals__, _names(step.one.__code__), set())
+    if text is None or not step.steers:
+        return text
+    return f"{text}\n_one={_ONE}"
 
 
 def _parallel(space: dict, names: frozenset, seen: set) -> bool:
@@ -197,6 +210,7 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         *(column(f) for f in step.fields),
         *(old(f) for f in step.olds),
         *(LISTS if step.neighbours else ()),
+        *((REACH,) if step.reach else ()),
         *(f"_kiln_arg_{k}" for k in range(len(step.params))),
     ]
     return _LOOP.format(
@@ -220,7 +234,41 @@ def freeze(step: Step) -> None:
     (``cfg.K``) and a helper's own globals are still read at each compile.
     """
     one = step.one
-    step.one = types.FunctionType(one.__code__, dict(one.__globals__), one.__name__)
+    step.one = types.FunctionType(
+        one.__code__, dict(one.__globals__), one.__name__, None, one.__closure__
+    )
+
+
+def arm(step: Step) -> None:
+    """Fills the step's closure with the steering functions it calls, for one agent.
+
+    Compiled, numba inlines them into the step; with ``debug=True`` the step calls them as
+    plain Python.
+    """
+    cells = dict(zip(step.one.__code__.co_freevars, step.one.__closure__ or (), strict=True))
+    for name in step.steers:
+        cells[cell(name)].cell_contents = getattr(_one, name)
+
+
+def quiet(step: Step, kernel: Callable) -> contextlib.AbstractContextManager:
+    """Silences numba's own check while a step that steers compiles for the first time.
+
+    Inlining a steering function's branches more than once into a step leaves numba's
+    scope without some of the variables it made, and its SSA pass then warns, asking for
+    a bug report (``NumbaIRAssumptionWarning``), about code it compiles correctly; that
+    says nothing the sketch's author can act on. Other warnings, and later runs, are left
+    alone.
+    """
+    if not step.steers or step.debug or getattr(kernel, "overloads", None):
+        return contextlib.nullcontext()
+    return _silenced()
+
+
+@contextlib.contextmanager
+def _silenced():
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", NumbaIRAssumptionWarning)
+        yield
 
 
 def _copy(value):
@@ -240,13 +288,14 @@ def replay(step: Step, rows, arrays: list, args: tuple) -> Exception | None:
         step: The rewritten step.
         rows: The agents to run again: their number, or their rows (on all cores, those
             left undone, so the ones already stepped aren't stepped twice).
-        arrays: The columns, the neighbours' copies and the neighbour lists, as passed.
+        arrays: The columns, the neighbours' copies, the neighbour lists and the sensed
+            radius, as passed.
         args: The step's own parameters, as passed.
 
     Returns:
         The error, with its traceback, or None if every agent's step runs.
     """
-    arrays = [a.copy() for a in arrays]
+    arrays = [_copy(a) for a in arrays]
     args = _copy(args)
     states = random.getstate(), np.random.get_state()
     try:
@@ -281,8 +330,8 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
         pinned: ``pin(step)``, taken already in this run; by default it is taken here.
 
     Returns:
-        The kernel, called as ``kernel(n, *columns, *olds, *lists, *args)``, and on all
-        cores ``kernel(n, done, ...)``, with ``done`` an (n,) bool array it sets.
+        The kernel, called as ``kernel(n, *columns, *olds, *lists, *reach, *args)``, and
+        on all cores ``kernel(n, done, ...)``, with ``done`` an (n,) bool array it sets.
     """
     one = step.one
     if step.debug:

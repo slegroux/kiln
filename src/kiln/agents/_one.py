@@ -1,0 +1,379 @@
+"""The steering functions for one agent, compiled: what ``agents.seek(self, ...)`` runs in a step.
+
+Inside an ``Agent``'s ``step``, a call such as ``agents.seek(self, target, max_speed)`` is
+rewritten into a call of the function of the same name here, with the agent's row and the
+arrays it reads in front of the user's arguments. Each one does the maths of the array
+function in ``kiln.agents.steer`` for that one row, in the same order, and gives the force
+as a tuple ``(fx, fy)``: a tuple costs nothing to make, where an array per call would be
+allocated and freed for every agent, three times slower in a flock.
+
+Each is a plain Python function, which a step with ``debug=True`` calls as it is, and an
+``overload`` of itself, which numba types where a compiled step calls it and then
+inlines: a step that calls several costs what the same lines written out would, and a
+wrong argument is said on the step's line. They write nothing but their own locals, so
+they run on all cores.
+
+``separate``, ``align`` and ``cohere`` read the agent's neighbour lists: ``start``,
+``nbr`` and ``dist`` as ``_compile.neighbour_lists`` makes them, the neighbours' fields as
+they were when ``run`` began (``old_pos``, ``old_vel``), and ``reach``, the radius of the
+last ``pop.sense``, beyond which the lists know no neighbours.
+
+This module imports numba, so only the compile path imports it.
+"""
+
+from __future__ import annotations
+
+import functools
+import math
+from typing import Literal
+
+import numba
+import numpy as np
+from numba.extending import overload
+
+_NO_MASK = np.zeros(0, np.bool_)
+
+
+def _kernel(function, inline: Literal["always", "never"] = "always"):
+    """``function`` as it is, and compiled as itself where compiled code calls it, inlined.
+
+    numba types an inlined overload without pruning an ``if x is None:`` branch, so these
+    functions take no None: ``max_lead`` without a limit is inf, and ``separate`` with a
+    mask is ``separate_masked`` (the rewrite picks it).
+    """
+
+    @functools.wraps(function)  # numba reads the signature through __wrapped__
+    def compiled(*args, **kwargs):
+        return function
+
+    # Inlined, it compiles as the step does: an index out of range raises, x / 0 is inf.
+    overload(function, inline=inline)(compiled)
+    return function
+
+
+def _refuse(message):
+    """Raises ``ValueError(message)``: an argument out of its range."""
+    raise ValueError(message)
+
+
+# Called, not inlined: a raise inlined into the agents' loop would keep it off all cores.
+_kernel(_refuse, inline="never")
+
+
+def _each(value, k):
+    """``value[k]`` for an array, ``value`` itself for one number: one radius, or one each."""
+    return value if np.ndim(value) == 0 else value[k]
+
+
+@overload(_each, inline="always")
+def _each_compiled(value, k):
+    if isinstance(value, numba.types.Array):
+        return lambda value, k: value[k]
+    return lambda value, k: value
+
+
+@_kernel
+def _towards(ox, oy, speed):
+    """The velocity of length ``speed`` along ``(ox, oy)``; zero if it is zero."""
+    length = math.sqrt(ox * ox + oy * oy)
+    k = speed / (length if length > 0 else math.inf)
+    return ox * k, oy * k
+
+
+@_kernel
+def _point(p):
+    """A point's two numbers, from a tuple or an array of 2."""
+    if len(p) != 2:
+        _refuse("a point inside a step is two numbers, (x, y)")
+    return p[0], p[1]
+
+
+@_kernel
+def _speed(max_speed):
+    if max_speed < 0:
+        _refuse("max_speed must be 0 or more")
+    return max_speed
+
+
+@_kernel
+def _lead(ox, oy, speed, max_lead):
+    """How long the agent takes to cover ``(ox, oy)`` at ``speed``, at most ``max_lead``."""
+    if not max_lead >= 0:
+        _refuse("max_lead must be 0 or more, or None")
+    lead = math.sqrt(ox * ox + oy * oy) / (speed if speed > 0 else math.inf)
+    return np.minimum(lead, max_lead)  # inf, for None, changes nothing
+
+
+@_kernel
+def _radius(radius, reach):
+    """A neighbour radius, checked against the last ``pop.sense``'s."""
+    if not radius > 0:
+        _refuse("the radius must be above 0")
+    if radius > reach:
+        _refuse("the radius reaches beyond the last pop.sense(radius); sense at least that far")
+    return radius
+
+
+@_kernel
+def seek(i, pos, vel, target, max_speed):
+    tx, ty = _point(target)
+    dx, dy = _towards(tx - pos[i, 0], ty - pos[i, 1], _speed(max_speed))
+    return dx - vel[i, 0], dy - vel[i, 1]
+
+
+@_kernel
+def arrive(i, pos, vel, target, max_speed, slow_radius):
+    if not slow_radius > 0:
+        _refuse("slow_radius must be above 0")
+    tx, ty = _point(target)
+    ox, oy = tx - pos[i, 0], ty - pos[i, 1]
+    share = math.sqrt(ox * ox + oy * oy) / slow_radius
+    speed = _speed(max_speed) * np.minimum(share, 1.0)
+    dx, dy = _towards(ox, oy, speed)
+    return dx - vel[i, 0], dy - vel[i, 1]
+
+
+@_kernel
+def flee(i, pos, vel, threat, max_speed, radius=math.inf):
+    tx, ty = _point(threat)
+    ox, oy = pos[i, 0] - tx, pos[i, 1] - ty
+    dx, dy = _towards(ox, oy, _speed(max_speed))
+    if ox * ox + oy * oy >= radius * radius:
+        return 0.0, 0.0
+    return dx - vel[i, 0], dy - vel[i, 1]
+
+
+@_kernel
+def pursue(i, pos, vel, target, target_vel, max_speed, max_lead=math.inf):
+    speed = _speed(max_speed)
+    tx, ty = _point(target)
+    tvx, tvy = _point(target_vel)
+    t = _lead(tx - pos[i, 0], ty - pos[i, 1], speed, max_lead)
+    px, py = tx + tvx * t, ty + tvy * t
+    dx, dy = _towards(px - pos[i, 0], py - pos[i, 1], speed)
+    return dx - vel[i, 0], dy - vel[i, 1]
+
+
+@_kernel
+def evade(i, pos, vel, threat, threat_vel, max_speed, radius=math.inf, max_lead=math.inf):
+    speed = _speed(max_speed)
+    tx, ty = _point(threat)
+    tvx, tvy = _point(threat_vel)
+    ox, oy = tx - pos[i, 0], ty - pos[i, 1]
+    t = _lead(ox, oy, speed, max_lead)
+    px, py = tx + tvx * t, ty + tvy * t
+    dx, dy = _towards(pos[i, 0] - px, pos[i, 1] - py, speed)
+    if ox * ox + oy * oy >= radius * radius:
+        return 0.0, 0.0
+    return dx - vel[i, 0], dy - vel[i, 1]
+
+
+@_kernel
+def wander(i, vel, strength):
+    px, py = np.random.standard_normal(), np.random.standard_normal()
+    vx, vy = vel[i, 0], vel[i, 1]
+    speed = math.sqrt(vx * vx + vy * vy)
+    hx, hy = vx / (speed if speed > 0 else math.inf), vy / (speed if speed > 0 else math.inf)
+    along = px * hx + py * hy
+    return (px - along * hx) * strength, (py - along * hy) * strength
+
+
+@_kernel
+def separate(i, pos, old_pos, start, nbr, dist, reach, radius):
+    return _separate(i, pos, old_pos, start, nbr, dist, reach, radius, _NO_MASK, False)
+
+
+@_kernel
+def separate_masked(i, pos, old_pos, start, nbr, dist, reach, radius, mask):
+    return _separate(i, pos, old_pos, start, nbr, dist, reach, radius, mask, True)
+
+
+@_kernel
+def _separate(i, pos, old_pos, start, nbr, dist, reach, radius, mask, masked):
+    radius = _radius(radius, reach)
+    sx = sy = 0.0
+    if masked:
+        if len(mask) != len(pos):
+            _refuse("mask must be a boolean array with one value per agent")
+        if not mask[i]:
+            return sx, sy
+    for k in range(start[i], start[i + 1]):
+        d = dist[k]
+        if d >= radius:
+            continue
+        j = nbr[k]
+        if masked and not mask[j]:  # a pair pushes only when both are in the mask
+            continue
+        scale = (radius - d) / (d if d > 0 else math.inf)
+        sx += (pos[i, 0] - old_pos[j, 0]) * scale
+        sy += (pos[i, 1] - old_pos[j, 1]) * scale
+    return sx, sy
+
+
+@_kernel
+def _mean(i, own, old, start, nbr, dist, reach, radius):
+    """The mean of ``old`` over the neighbours closer than ``radius``, less ``own``."""
+    radius = _radius(radius, reach)
+    sx = sy = 0.0
+    count = 0
+    for k in range(start[i], start[i + 1]):
+        if dist[k] < radius:
+            j = nbr[k]
+            sx += old[j, 0]
+            sy += old[j, 1]
+            count += 1
+    if count == 0:
+        return 0.0, 0.0
+    return sx / count - own[i, 0], sy / count - own[i, 1]
+
+
+@_kernel
+def align(i, vel, old_vel, start, nbr, dist, reach, radius):
+    return _mean(i, vel, old_vel, start, nbr, dist, reach, radius)
+
+
+@_kernel
+def cohere(i, pos, old_pos, start, nbr, dist, reach, radius):
+    return _mean(i, pos, old_pos, start, nbr, dist, reach, radius)
+
+
+@_kernel
+def follow(i, pos, vel, flow, max_speed):
+    vectors, cw, ch, wrap = flow  # a FlowField, as run() passes it
+    speed = _speed(max_speed)
+    x, y = pos[i, 0], pos[i, 1]
+    if not (math.isfinite(x) and math.isfinite(y)):
+        _refuse("positions must be finite to find their cells")
+    nx, ny = vectors.shape[0], vectors.shape[1]
+    u, v = x / cw - 0.5, y / ch - 0.5
+    if wrap:
+        fu, fv = math.floor(u), math.floor(v)
+        fx, fy = u - fu, v - fv
+        i0, j0 = int(fu) % nx, int(fv) % ny
+        i1, j1 = (i0 + 1) % nx, (j0 + 1) % ny
+    else:
+        u = np.minimum(np.maximum(u, 0.0), nx - 1.0)
+        v = np.minimum(np.maximum(v, 0.0), ny - 1.0)
+        fu = np.minimum(np.maximum(math.floor(u), 0.0), max(nx - 2, 0) * 1.0)
+        fv = np.minimum(np.maximum(math.floor(v), 0.0), max(ny - 2, 0) * 1.0)
+        fx, fy = u - fu, v - fv
+        i0, j0 = int(fu), int(fv)
+        i1, j1 = min(i0 + 1, nx - 1), min(j0 + 1, ny - 1)
+    w00, w10 = (1 - fx) * (1 - fy), fx * (1 - fy)
+    w01, w11 = (1 - fx) * fy, fx * fy
+    ax = vectors[i0, j0, 0] * w00 + vectors[i1, j0, 0] * w10
+    ax = ax + vectors[i0, j1, 0] * w01 + vectors[i1, j1, 0] * w11
+    ay = vectors[i0, j0, 1] * w00 + vectors[i1, j0, 1] * w10
+    ay = ay + vectors[i0, j1, 1] * w01 + vectors[i1, j1, 1] * w11
+    k = speed / np.maximum(math.sqrt(ax * ax + ay * ay), 1.0)
+    return ax * k - vel[i, 0], ay * k - vel[i, 1]
+
+
+@_kernel
+def follow_path(i, pos, vel, path, radius, max_speed, closed=False, look_ahead=0.25):
+    m = path.shape[0]
+    if path.ndim != 2 or m < 2 or path.shape[1] != 2:
+        _refuse("path must be an (m, 2) array with m >= 2")
+    if not radius > 0:
+        _refuse("radius must be above 0")
+    speed = _speed(max_speed)
+    fx, fy = pos[i, 0] + vel[i, 0] * look_ahead, pos[i, 1] + vel[i, 1] * look_ahead
+    best, best_d2, best_t = -1, math.inf, 0.0
+    for s in range(m if closed else m - 1):
+        e = (s + 1) % m
+        gx, gy = path[e, 0] - path[s, 0], path[e, 1] - path[s, 1]
+        length2 = gx * gx + gy * gy
+        rx, ry = fx - path[s, 0], fy - path[s, 1]
+        along = rx * gx + ry * gy
+        t = np.minimum(np.maximum(along / (length2 if length2 > 0 else math.inf), 0.0), 1.0)
+        d2 = (rx - t * gx) ** 2 + (ry - t * gy) ** 2
+        if best < 0 or d2 < best_d2:  # the first of the nearest, as argmin
+            best, best_d2, best_t = s, d2, t
+    e = (best + 1) % m
+    gx, gy = path[e, 0] - path[best, 0], path[e, 1] - path[best, 1]
+    nearest_x, nearest_y = path[best, 0] + best_t * gx, path[best, 1] + best_t * gy
+    hx, hy = _towards(gx, gy, 1.0)
+    dx, dy = hx * speed, hy * speed
+    if best_d2 >= radius * radius:  # straying: back toward the path, a radius further on
+        aim_x = nearest_x + hx * radius - pos[i, 0]
+        aim_y = nearest_y + hy * radius - pos[i, 1]
+        dx, dy = _towards(aim_x, aim_y, speed)
+    return dx - vel[i, 0], dy - vel[i, 1]
+
+
+@_kernel
+def _wall(p, v, lo, hi, margin, speed):
+    """``contain`` along one axis: the velocity change away from a near wall."""
+    if margin > 0:
+        push_lo = np.minimum(np.maximum(1 - (p - lo) / margin, 0.0), 1.0)
+        push_hi = np.minimum(np.maximum(1 - (hi - p) / margin, 0.0), 1.0)
+    else:
+        push_lo = 1.0 if p < lo else 0.0
+        push_hi = 1.0 if p > hi else 0.0
+    desired = np.maximum(v, speed * push_lo) if push_lo > 0 else v
+    desired = np.minimum(desired, -speed * push_hi) if push_hi > 0 else desired
+    return desired - v
+
+
+@_kernel
+def contain(i, pos, vel, bounds, margin, max_speed):
+    low, high = bounds
+    x0, y0 = _point(low)
+    x1, y1 = _point(high)
+    finite = math.isfinite(x0) and math.isfinite(y0) and math.isfinite(x1) and math.isfinite(y1)
+    if not (finite and x0 < x1 and y0 < y1):
+        _refuse("bounds must be finite, the lowest corner below the highest")
+    if not 0 <= margin <= min(x1 - x0, y1 - y0) / 2:
+        _refuse("margin must be 0 or more and at most half the box")
+    speed = _speed(max_speed)
+    fx = _wall(pos[i, 0], vel[i, 0], x0, x1, margin, speed)
+    fy = _wall(pos[i, 1], vel[i, 1], y0, y1, margin, speed)
+    return fx, fy
+
+
+@_kernel
+def avoid(i, pos, vel, centers, radii, look_ahead=1.0):
+    if centers.ndim != 2 or centers.shape[1] != 2:
+        _refuse("centers must be a (k, 2) array")
+    px, py, vx, vy = pos[i, 0], pos[i, 1], vel[i, 0], vel[i, 1]
+    speed = math.sqrt(vx * vx + vy * vy)
+    hx, hy = vx / (speed if speed > 0 else math.inf), vy / (speed if speed > 0 else math.inf)
+    reach = speed * look_ahead
+    which, first_of = -1, math.inf
+    for k in range(centers.shape[0]):
+        r = _each(radii, k)
+        if r < 0:
+            _refuse("radii must be 0 or more")
+        rx, ry = centers[k, 0] - px, centers[k, 1] - py
+        along = rx * hx + ry * hy
+        d2 = rx**2 + ry**2
+        r2 = r**2
+        side2 = d2 - along**2
+        entry = along - math.sqrt(np.maximum(r2 - side2, 0))
+        inside = d2 < r2
+        ahead = side2 < r2 and along > 0 and entry < reach
+        if (ahead or inside) and speed > 0:
+            first = math.sqrt(d2) - r if inside else entry
+            if which < 0 or first < first_of:  # the first of the nearest, as argmin
+                which, first_of = k, first
+    if which < 0:
+        return 0.0, 0.0
+    r = _each(radii, which)
+    tx, ty = centers[which, 0] - px, centers[which, 1] - py
+    d = math.sqrt(tx * tx + ty * ty)
+    if d > 0:
+        ux, uy = tx / d, ty / d
+    else:  # at an obstacle's very centre, out is the way the agent is heading
+        ux, uy = -hx, -hy
+    along = hx * ux + hy * uy
+    sx, sy = hx - along * ux, hy - along * uy
+    if sx * sx + sy * sy < 1e-18:  # head on: any direction square to the obstacle's
+        ax, ay = (1.0, 0.0) if abs(ux) <= abs(uy) else (0.0, 1.0)
+        along = ax * ux + ay * uy
+        sx, sy = ax - along * ux, ay - along * uy
+    sx, sy = _towards(sx, sy, 1.0)
+    if d <= r:  # inside: straight out
+        return -ux * speed - vx, -uy * speed - vy
+    angle = math.asin(np.minimum(r / d, 1.0))
+    c, s = math.cos(angle), math.sin(angle)
+    return (c * ux + s * sx) * speed - vx, (c * uy + s * sy) * speed - vy

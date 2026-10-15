@@ -4,9 +4,12 @@
 and ``self.pos[0]`` reads ``pos[i, 0]``. In ``for other in self.neighbours:``, ``other`` is a
 neighbour's row: ``other.vel`` reads a read-only copy of ``vel`` taken when the run began,
 so every agent sees the others as they were, and ``other.distance`` how far away it was
-sensed. The rewritten step takes the row and the columns it reads as parameters, so
-``return`` ends that one agent's step wherever it is, and a loop (``_compile``) calls it
-for every agent. Every name the rewrite adds starts with
+sensed. ``agents.seek(self, target, max_speed)`` and the other steering functions called
+with ``self`` first become calls of their versions for one agent (``_one``), given the
+agent's row and the columns they read; the step reaches them through its closure, filled
+at the first run. The rewritten step takes the row and the columns it reads as
+parameters, so ``return`` ends that one agent's step wherever it is, and a loop
+(``_compile``) calls it for every agent. Every name the rewrite adds starts with
 ``_kiln_``, so it can't clash with the user's names. The step keeps the source's file and
 line numbers, so errors point at the line the user wrote, and it reads the module's
 globals as they are when it runs, not as they were when the class was made.
@@ -24,17 +27,32 @@ import textwrap
 import types
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import cast
 
 from kiln.agents import _checks
 
 ROW = "_kiln_i"  # the agent's row
 COUNT = "_kiln_n"  # the number of agents, in the loop
 ONE = "_kiln_one"  # the rewritten step, in the loop
+OUTER = "_kiln_steering"  # the function around a step that steers, which holds its closure
 SLOT = "_kiln_k"  # the place in the agent's neighbour list
 START = "_kiln_start"  # agent i's neighbours are NEIGHBOUR[START[i]:START[i + 1]]
 NEIGHBOUR = "_kiln_nbr"
 DISTANCE = "_kiln_dist"
 LISTS = (START, NEIGHBOUR, DISTANCE)
+REACH = "_kiln_reach"  # the radius of the last pop.sense, for separate, align and cohere
+
+# What each steering function reads before the user's arguments: a field's column, a
+# neighbour's copy (~), or the neighbour lists and the sensed radius.
+_MOVES = ("pos", "vel")
+_READS = {
+    **dict.fromkeys(("seek", "arrive", "flee", "pursue", "evade"), _MOVES),
+    **dict.fromkeys(("follow", "follow_path", "contain", "avoid"), _MOVES),
+    "wander": ("vel",),
+    "separate": ("pos", "~pos", "lists"),
+    "align": ("vel", "~vel", "lists"),
+    "cohere": ("pos", "~pos", "lists"),
+}
 
 
 def column(name: str) -> str:
@@ -45,6 +63,11 @@ def column(name: str) -> str:
 def old(name: str) -> str:
     """The parameter that holds the read-only copy of field ``name``, for ``other.<name>``."""
     return f"_kiln_old_{name}"
+
+
+def cell(name: str) -> str:
+    """The closure variable that holds steering function ``name``'s version for one agent."""
+    return f"_kiln_steer_{name}"
 
 
 @dataclass
@@ -80,6 +103,10 @@ class Step:
             which keeps it on one core.
         parallel: Whether it calls an ``@numba.njit(parallel=True)`` function, which
             keeps it on one core too.
+        steers: The steering functions it calls with ``self`` first, whose versions for
+            one agent fill its closure at the first run.
+        reach: Whether it takes the radius of the last ``pop.sense`` (``separate``,
+            ``align`` and ``cohere`` do).
     """
 
     one: Callable
@@ -106,6 +133,18 @@ class Step:
     source: list[str] = field(default_factory=list)
     writes: bool | None = None
     parallel: bool = False
+    steers: tuple[str, ...] = ()
+    reach: bool = False
+
+
+# The arguments that may be None (no limit, no mask), and where one is positional: the
+# second after self of separate(self, radius, mask).
+_MAY_BE_NONE = ("max_lead", "mask")
+_NONE_LAST = {("separate", 2)}
+
+
+def _none(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
 
 
 class _Rows(ast.NodeTransformer):
@@ -122,6 +161,8 @@ class _Rows(ast.NodeTransformer):
         self.lines: dict[str, int] = {}
         self.old_lines: dict[str, int] = {}
         self.neighbours = False
+        self.reach = False
+        self.steers: set[str] = set()
         self.other: str | None = None  # the neighbour's name, inside its loop
         self.them: str | None = None  # and after it, for messages
 
@@ -242,9 +283,40 @@ class _Rows(ast.NodeTransformer):
         new = ast.For(ast.Name(SLOT, ast.Store()), span, [which, *body], orelse)
         return ast.fix_missing_locations(ast.copy_location(new, node))
 
+    def _steer(self, name: str, node: ast.Call) -> ast.Call:
+        """``agents.seek(self, ...)`` as ``seek``'s version for this agent's row (``_one``)."""
+        _checks.steering_call(self.where, self.me, name, node)
+        reads = []
+        for what in _READS[name]:
+            if what == "lists":  # the neighbour lists, as for other in self.neighbours
+                self.neighbours = self.reach = True
+                reads += [ast.Name(n, ast.Load()) for n in (*LISTS, REACH)]
+            elif what.startswith("~"):  # the neighbours' copy, as other.<field> reads it
+                if what[1:] not in self.olds:
+                    self.olds.append(what[1:])
+                reads.append(ast.Name(old(what[1:]), ast.Load()))
+            else:
+                reads.append(self._row(what, node))
+        args = [self.visit(a) for a in node.args[1:]]
+        keywords = [ast.keyword(k.arg, self.visit(k.value)) for k in node.keywords]
+        # The versions for one agent take no None: a None written out is left out (no
+        # max_lead, no mask), and separate with a mask is separate_masked.
+        keywords = [k for k in keywords if not (k.arg in _MAY_BE_NONE and _none(k.value))]
+        if args and _none(args[-1]) and (name, len(args)) in _NONE_LAST:
+            args.pop()
+        if name == "separate" and (len(args) > 1 or any(k.arg == "mask" for k in keywords)):
+            name = "separate_masked"
+        self.steers.add(name)
+        row = ast.Name(ROW, ast.Load())
+        call = ast.Call(ast.Name(cell(name), ast.Load()), [row, *reads, *args], keywords)
+        return ast.copy_location(call, node)
+
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
         passed = [*node.args, *(k.value for k in node.keywords)]
         if any(isinstance(a, ast.Name) and a.id == self.me for a in passed):
+            name = _checks.steering(node.func, self.glob)
+            if name is not None:  # agents.seek(self, ...): this agent's force
+                return self._steer(name, node)
             raise TypeError(_checks.passes_self(self.where, self.me, node, self.glob))
         return self.generic_visit(node)
 
@@ -335,12 +407,14 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         raise TypeError(f"{where}: write step as a def, such as def step(self, dt):")
     me, *extra = _plain_parameters(fn, where)
     written = copy.deepcopy(fn)  # before the rewrite changes it
+    _checks.forces(fn, where, me, step.__globals__)
     rows = _Rows(me, where, fn, step.__globals__)
     rows.visit(fn)
     passed = [
         *(column(f) for f in rows.fields),
         *(old(f) for f in rows.olds),
         *(LISTS if rows.neighbours else ()),
+        *((REACH,) if rows.reach else ()),
         *extra,
     ]
     fn.args = ast.arguments(
@@ -353,12 +427,25 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         defaults=[],
     )
     fn.name, fn.returns = ONE, None  # a return annotation would be evaluated here
-    module = ast.fix_missing_locations(ast.Module([fn], []))
+    steers = tuple(sorted(rows.steers))
+    top: ast.stmt = fn
+    if steers:  # the steering functions reach the step through its closure, filled later
+        source = f"def {OUTER}():\n    {' = '.join(map(cell, steers))} = None"
+        outer = cast(ast.FunctionDef, ast.parse(source).body[0])
+        for node in ast.walk(outer):  # at the step's def, like the loop (_compile)
+            if isinstance(node, (ast.stmt, ast.expr)):
+                node.lineno = node.end_lineno = fn.lineno
+        outer.body += [fn, ast.Return(ast.Name(ONE, ast.Load()))]
+        top = outer
+    module = ast.fix_missing_locations(ast.Module([top], []))
     scratch: dict = {}
     exec(compile(module, path, "exec"), scratch)
+    made = scratch[OUTER]() if steers else scratch[ONE]
     # The live module globals, not a copy: a constant set or a helper defined after the
     # class is seen, as a plain function would see it.
-    one = types.FunctionType(scratch[ONE].__code__, step.__globals__, step.__qualname__)
+    one = types.FunctionType(
+        made.__code__, step.__globals__, step.__qualname__, None, made.__closure__
+    )
     return Step(
         one=one,
         rewritten=ast.unparse(fn),
@@ -378,4 +465,6 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         old_lines=rows.old_lines,
         tree=written,
         source=lines,
+        steers=steers,
+        reach=rows.reach,
     )

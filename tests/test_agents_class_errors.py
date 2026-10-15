@@ -146,9 +146,11 @@ MISTAKES = {
         says="a field holds numbers, and this puts text in one. Run the class with debug=True",
         debug_python="ValueError: could not convert string to float",
     ),
-    "calling agents.seek": dict(
-        body="        force = agents.seek(self, (0.0, 0.0), 90.0)  # here",
-        says="agents.seek works on the whole population at once: call it before or after run",
+    # agents.seek(self, ...) gives this agent's force (tests/test_agents_class_steer.py);
+    # the life cycle and the other functions of the population can't take the agent.
+    "calling agents.metabolize": dict(
+        body="        agents.metabolize(self, dt, 0.1)  # here",
+        says="agents.metabolize works on the whole population at once: call it before or after",
     ),
     "a field without an annotation": dict(
         fields="    hunger = 0.5\n",
@@ -239,6 +241,24 @@ CORRECT = {
         args=", np.zeros(4)",
         body="        grid[0] += self.energy\n        self.energy = grid[0]",
     ),
+    "agents.seek(self, ...)": dict(
+        body="        fx, fy = agents.seek(self, (0.0, 0.0), 90.0)\n        self.energy += fx * dt"
+    ),
+    "kiln.agents.seek(self, ...)": dict(
+        body="        f = kiln.agents.seek(self, (0.0, 0), 90.0)\n        self.energy += f[0] * dt"
+    ),
+    "seek(self) imported by name": dict(
+        imports="from kiln.agents import seek",
+        body="        fx, fy = seek(self, (0.0, 0.0), 90.0)\n        self.energy += fx * dt",
+    ),
+    "seek(self) through an alias": dict(
+        imports="from kiln import agents as ka",
+        body="        fx, fy = ka.seek(self, (0.0, 0.0), max_speed=90.0)\n"
+        "        self.energy += fx * dt",
+    ),
+    "agents.wander(self, ...)": dict(
+        body="        wx, wy = agents.wander(self, 2.0)\n        self.energy += wx * dt"
+    ),
     "an enum, None and a numpy scalar from globals": dict(
         imports="import enum\n\n\nclass Mood(enum.IntEnum):\n    CALM = 1\n\n\n"
         "NOTHING = None\nSCALE = np.float32(0.5)\n",
@@ -319,12 +339,40 @@ REFUSED = {
     ),
     "kiln.agents.seek on a field": dict(
         body="        f = kiln.agents.seek(self.pos, (0.0, 0.0), 90.0)  # here",
-        says="kiln.agents.seek works on the whole population at once",
+        says="kiln.agents.seek works on the whole population at once; inside a step it takes "
+        "the agent first.*kiln.agents.seek\\(self, target, max_speed\\)",
     ),
-    "seek(self) imported by name": dict(
-        imports="from kiln.agents import seek",
-        body="        f = seek(self, (0.0, 0.0), 90.0)  # here",
-        says="seek works on the whole population at once",
+    "seek with self second": dict(
+        body="        f = agents.seek((0.0, 0.0), self, 90.0)  # here",
+        says="takes the agent first and gives its force, as agents.seek\\(self, target",
+    ),
+    "seek without its speed": dict(
+        body="        fx, fy = agents.seek(self, (0.0, 0.0))  # here",
+        says="missing a required argument: 'max_speed'; it takes agents.seek\\(self, target",
+    ),
+    "seek with a keyword it doesn't take": dict(
+        body="        fx, fy = agents.seek(self, (0.0, 0.0), 90.0, speed=1.0)  # here",
+        says="unexpected keyword argument 'speed'",
+    ),
+    "wander with an rng": dict(
+        imports="RNG = np.random.default_rng(0)",
+        body="        wx, wy = agents.wander(self, 2.0, RNG)  # here",
+        says="draws the agent's own random numbers, so it takes no rng; write "
+        "agents.wander\\(self, strength\\)",
+    ),
+    "a force scaled as a whole": dict(
+        body="        f = agents.seek(self, (0.0, 0.0), 90.0)\n"
+        "        self.energy += (f * 2.0)[0]  # here",
+        says="seek gives this agent's force as a tuple, \\(fx, fy\\).*fx, fy = agents.seek",
+    ),
+    "a force added to a velocity": dict(
+        body="        self.vel += agents.separate(self, 2.0)  # here",
+        says="separate gives this agent's force as a tuple",
+    ),
+    "a target that isn't a point": dict(
+        body="        fx, fy = agents.seek(self, 5.0, 90.0)  # here",
+        says="agents.seek\\(self, target, max_speed\\) takes target: a point, \\(x, y\\)",
+        debug_python="TypeError: object of type 'float' has no len()",  # plain Python's
     ),
     "seek on a field, imported by name": dict(
         imports="from kiln.agents import seek",

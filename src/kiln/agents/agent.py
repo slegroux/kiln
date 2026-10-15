@@ -19,6 +19,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from kiln.agents import _checks, _rewrite
+from kiln.agents.fields import FieldEdge, FlowField
 from kiln.agents.population import Population
 
 _BUILT_IN = ("pos", "vel")  # what population() sets after making the population
@@ -106,6 +107,22 @@ class Agent:
 
     ``self.neighbours`` are the agents found by the last ``pop.sense``: an agent that has
     moved since sees the neighbours sensed then, so sense once a frame, before ``run``.
+
+    The steering functions called with ``self`` first give this agent's force, compiled
+    with the step, as a tuple ``(fx, fy)``: take it apart to add forces up::
+
+        class Moth(agents.Agent):
+            def step(self, dt, fx, fy):
+                ax, ay = agents.seek(self, (fx, fy), 90.0)
+                sx, sy = agents.separate(self, 12.0)  # over the sensed neighbours
+                self.vel[0] += (ax + 1.5 * sx) * dt
+                self.vel[1] += (ay + 1.5 * sy) * dt
+
+    Each gives this agent's row of the array function's forces: ``agents.separate(self,
+    r)`` is ``agents.separate(pop, r)[i]``. Points are tuples or arrays of two numbers, so
+    a neighbour is pursued with ``agents.pursue(self, other.pos, other.vel, speed)``, and a
+    ``FlowField`` for ``follow`` is passed to ``run``. ``wander`` draws the step's own
+    random numbers and takes no ``rng``. Steering inside a step works in 2D.
 
     From about 5,000 agents, ``run`` spreads the agents over all cores, and each agent
     writes only its own fields; an array passed to ``run`` is read-only to them. A step
@@ -211,10 +228,14 @@ class Agent:
                 a list, dict or set global; ``pop`` is not a population with the class's
                 fields; ``args`` are not as many as the step's parameters after ``self``;
                 the step writes into an array it can only read (a neighbour's field, or one
-                of the module's arrays); or numba can't compile the step,
+                of the module's arrays); a steering function's arguments don't fit it, or
+                the population isn't 2D; or numba can't compile the step,
                 said on the step's line (the class with ``debug=True`` runs it as plain
                 Python, with Python's errors).
             IndexError: If the step indexes an array out of its range, said on its line.
+            ValueError: If a steering function's argument is out of its range, such as a
+                negative ``max_speed`` or a radius beyond the last ``pop.sense``'s, said
+                on its line.
             RuntimeError: If the step loops over ``self.neighbours`` and ``pop.senses``
                 is None: before the first ``pop.sense(radius)``, or after agents were
                 spawned or killed.
@@ -243,6 +264,12 @@ class Agent:
         if cls not in step.checked:  # a base's step may use fields its subclasses declare
             _checks.fields(step, cls)
             step.checked.add(cls)
+        if step.steers and pop.pos.shape[1] != 2:
+            raise TypeError(
+                f"{step.where}: steering inside a step works in 2D, and this population "
+                f"is {pop.pos.shape[1]}D; call the steering functions on the population "
+                "before or after run() instead"
+            )
         if step.neighbours and pop.senses is None:
             raise RuntimeError(
                 f"{step.where}: {step.me}.neighbours are the agents pop.sense(radius) finds; "
@@ -254,6 +281,7 @@ class Agent:
         from kiln.agents import _compile  # numba loads here, not when kiln.agents does
 
         if first:  # a parallel helper inside a parallel loop would abort the process
+            _compile.arm(step)
             step.parallel = _compile.calls_parallel(step)
             if not step.debug:  # both kernels see the globals as they are now
                 _compile.freeze(step)
@@ -263,6 +291,8 @@ class Agent:
         if step.writes is None and step.kernel is None and not step.debug:
             step.kernel = _compile.build(step, pinned=pinned)  # compiles nothing yet
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
+        if "follow" in step.steers:  # a FlowField reaches compiled code as its arrays
+            args = tuple(_flow(a) for a in args)
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
         nested = any(_holds_tuple(a) for a in args)  # numba's prange can't take one
         cores = len(pop) >= _CORES_FROM and not (step.writes or parallel or step.debug or nested)
@@ -270,6 +300,8 @@ class Agent:
         columns = [getattr(pop, f) for f in step.fields]
         olds = [_read_only(getattr(pop, f).copy()) for f in step.olds]
         lists = _compile.neighbour_lists(pop) if step.neighbours else ()
+        if step.reach and pop.senses is not None:  # no neighbour beyond the sensed radius
+            lists = (*lists, pop.senses.radius)
         shared = args if step.writes or step.debug else tuple(_read_only(a) for a in args)
         kernel = step.kernel_cores if cores else step.kernel
         if kernel is None:
@@ -281,7 +313,7 @@ class Agent:
         n, arrays = len(pop), [*columns, *olds, *lists]
         done = np.zeros(n, np.bool_) if cores else None
         try:
-            with threads:
+            with threads, _compile.quiet(step, kernel):
                 kernel(n, *(() if done is None else (done,)), *arrays, *shared)
         except Exception as error:
             if shared is args or not _has_array(args) or not _checks.writes_shared(error):
@@ -293,7 +325,8 @@ class Agent:
                 step.kernel = _compile.build(step, pinned=pinned)
             try:
                 with _ALL_CORES if parallel else contextlib.nullcontext():
-                    step.kernel(n, *arrays, *args)
+                    with _compile.quiet(step, step.kernel):
+                        step.kernel(n, *arrays, *args)
             except Exception as again:
                 _raise(cls, step, again, n, arrays, args)
             step.writes, step.kernel_cores = True, None  # all cores never runs it
@@ -308,12 +341,16 @@ def _raise(
 ) -> NoReturn:
     """Raises what the kernel raised, as Kiln's message on the user's line where it can.
 
-    numba's error is said in a line. An index out of range, or an agent's step that
-    stopped on all cores (``error`` None, ``rows`` the agents left undone), is found
-    again by running the step as plain Python on copies of the arrays, which names the
-    line. ``rows`` is the number of agents otherwise.
+    numba's error is said in a line. An index out of range, a compiled ``ValueError``
+    (a steering function's argument out of its range), or an agent's step that stopped on
+    all cores (``error`` None, ``rows`` the agents left undone), is found again by running
+    the step as plain Python on copies of the arrays, which names the line. ``rows`` is
+    the number of agents otherwise.
     """
-    if error is None or isinstance(error, IndexError):
+    from numba.core.errors import NumbaError  # loaded with the kernel
+
+    out_of_range = isinstance(error, ValueError) and not isinstance(error, NumbaError)
+    if error is None or isinstance(error, IndexError) or (out_of_range and not step.debug):
         from kiln.agents import _compile
 
         found = error if step.debug else _compile.replay(step, rows, arrays, args)
@@ -330,6 +367,14 @@ def _raise(
     if message is None:
         raise error
     raise TypeError(message) from error
+
+
+def _flow(value):
+    """A ``FlowField`` as compiled code reads it: its vectors, cell size and edge."""
+    if not isinstance(value, FlowField):
+        return value
+    width, height = value.cell
+    return value.vectors, width, height, value.edge is FieldEdge.WRAP
 
 
 def _holds_tuple(value) -> bool:
