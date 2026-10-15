@@ -441,7 +441,8 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
         if frame == 2:  # the shoal's gone: nothing in sight, so a goal is all there is
             pop.kill(pop.kind == module.PREY)
         embers = pop.kind == module.PREDATOR
-        pop_after[frame] = (np.bincount(pop.mode[embers], minlength=5), pop.goal[embers].copy())
+        goal = np.column_stack([pop.goal_x[embers], pop.goal_y[embers]])
+        pop_after[frame] = (np.bincount(pop.mode[embers], minlength=5), goal)
 
     seconds = module.GOAL_TTL
     stale = 10 + int(60 * seconds) + 30
@@ -455,15 +456,16 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
     assert (pop_after[stale][1] == (300, 200)).all()
     assert pop_after[stale][0][module.PROWL] == module.N_PREDATORS
 
-    # With a shoal: the embers eat, the shoal breeds, and the tree follows the ids.
+    # With a shoal: the embers eat, the shoal breeds, and newborns join the tree.
     app = module.Predators()
     render_frames(app, frames=600, size=(module.W, module.H))
     pop = app.pop
     assert app.eaten > 0
     assert pop.id.max() >= module.N_PREY + module.N_PREDATORS  # newborns, with fresh ids
     assert (pop.kind == module.PREDATOR).sum() == module.N_PREDATORS
-    app.tree.tick()  # the last step may have killed or spawned: tick once more, then count
-    assert app.tree.counts[0].sum() == len(pop)
+    pop.sense(module.SIGHT)  # the last step may have killed or spawned: tick once more
+    status = module.Creature.run(pop, 1 / 60, rng=app.rng)
+    assert len(status) == len(pop) and (status == kiln.agents.RUNNING).all()
     assert np.isin(pop.mode[pop.kind == module.PREDATOR], (module.HUNT, module.PROWL)).all()
     assert np.isin(pop.mode[pop.kind == module.PREY], (module.SCHOOL, module.FLEE)).all()
 

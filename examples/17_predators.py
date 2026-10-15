@@ -1,31 +1,36 @@
 """Shoal: a school of minnows, and the embers that hunt it.
 
-Prey and predators are one ``agents.Population`` with two kinds, ``("prey", "predator")``,
-and one behaviour tree whose top-level Selector branches on ``agents.is_kind``. Each
-simulation step senses the neighbours once (``pop.sense``): the prey read the nearest
-predator from it (``senses.nearest_of("predator")``) and flee, and the predators read the
-nearest prey and chase it. The tree gives every agent a mode, and the modes turn into
-forces: ``flee``, ``seek``, ``arrive``, and ``separate``, ``align`` and ``cohere`` for the
-school. Every agent has its own ``max_speed``: minnows dart faster when they flee, and an
-ember is quick only when it hunts.
+Prey and predators are one class, ``Creature``, with two kinds,
+``kinds = ("prey", "predator")``, and one behaviour tree whose leaves are written for one
+agent. Each simulation step senses the neighbours once (``pop.sense``), and
+``Creature.run`` ticks every agent's tree, compiled. First each agent looks over its
+neighbours for the nearest one of the other kind: a minnow sees the nearest ember, and an
+ember the nearest minnow. Then a Selector branches on ``agents.is_kind``: a minnow that
+sees an ember close flees it, and the others school; an ember chases the minnow it sees,
+or answers a call, or prowls. Last, ``swim`` turns the agent's mode into forces:
+``agents.flee(self, ...)``, ``seek``, ``arrive``, and ``separate``, ``align`` and
+``cohere`` for the school. Every agent has its own ``max_speed``: minnows dart faster
+when they flee, and an ember is quick only when it hunts.
 
 A predator that reaches a minnow eats it (``pop.kill``) and is full for a few seconds. The
 shoal breeds (``pop.spawn``) in proportion to its size and to the room left, so the
-hunters thin it and it grows back. The tree follows each agent through the kills and the
-births by its stable id.
+hunters thin it and it grows back.
 
-``goal`` is an intent field: the outside world's say in what the hunters do. A click
-writes it (``pop.write``), and a predator with no prey in sight goes to it. The tree never
-writes ``goal``; it reads how old it is (``pop.intent_age``), and a goal that is no longer
-fresh is dropped for prowling. (The age runs on Kiln's clock, so a goal keeps ageing while
-the sketch is paused.) The steps run at a fixed 60 a second through
-``kiln.clock.fixed_steps``, so the chase is the same at any frame rate.
+``goal_x`` and ``goal_y`` are intent fields (``intent = ("goal_x", "goal_y")``): the
+outside world's say in what the hunters do. A click writes them (``pop.write``), and a
+predator with no prey in sight goes there. The tree never writes the goal; it reads how
+old it is (``self.intent_age("goal_x")``), and a goal that is no longer fresh is dropped
+for prowling. (The age runs on Kiln's clock, so a goal keeps ageing while the sketch is
+paused.) The steps run at a fixed 60 a second through ``kiln.clock.fixed_steps``, so the
+chase is the same at any frame rate.
 
 Mouse   click to call the embers there (they still chase what they see)
-Keys    space pause   t the tree   h caption   esc quit
+Keys    space pause   h caption   esc quit
 
 Run: uv run python examples/17_predators.py [--frames N]
 """
+
+import math
 
 import numpy as np
 from _common import run_example
@@ -47,7 +52,7 @@ SPACE = 14.0  # the personal space of a minnow
 # How hard each rule steers: keep apart, swim together, stay together, meander.
 SEPARATE, ALIGN, COHERE, WANDER = 3.0, 1.4, 0.3, 90.0
 PANIC, CHASE = 3.0, 3.5  # how hard a bolting minnow runs, and a hunting ember chases
-SPEEDS = {SCHOOL: 105.0, FLEE: 185.0, HUNT: 220.0, GO: 140.0, PROWL: 90.0}  # per mode
+SPEEDS = (105.0, 185.0, 220.0, 140.0, 90.0)  # the top speed in each mode, in that order
 CATCH = 7.0  # an ember this close to a minnow eats it
 FULL = 2.5  # seconds an ember is too full to hunt
 GOAL_TTL = 6.0  # seconds a clicked goal stays fresh
@@ -58,87 +63,156 @@ BIRTH = 0.02  # the shoal's growth rate, per second, with room to spare
 FADE = 34  # how much of the trails fades each frame, 0-255
 
 
-@agents.condition
-def is_hungry(pop, idx):
-    return pop.full[idx] <= 0
+class Creature(agents.Agent):
+    kinds = ("prey", "predator")
+    intent = ("goal_x", "goal_y")
+    mode: int = SCHOOL
+    max_speed: float = SPEEDS[SCHOOL]
+    near: float = math.inf  # how far the nearest agent of the other kind is, inf if unseen
+    target_x: float = 0.0  # where the agent is heading: that agent, or the goal
+    target_y: float = 0.0
+    goal_x: float = math.nan  # set from outside, by a click
+    goal_y: float = math.nan
+    full: float = 0.0  # seconds left of being too full to hunt
+    age: float = 9.0  # seconds since birth, for the newborn glimmer
+    # How the agent is drawn: a minnow's place on the glaze, from pale to deep, and an
+    # ember's heat.
+    shine: float = 0.0
 
+    @agents.leaf
+    def look(self):
+        """Finds the nearest neighbour of the other kind: a minnow's threat, an ember's prey."""
+        self.near = math.inf
+        for other in self.neighbours:
+            if other.kind != self.kind and other.distance < self.near:
+                self.near = other.distance
+                self.target_x, self.target_y = other.pos[0], other.pos[1]
+        return agents.SUCCESS
 
-@agents.condition
-def prey_in_sight(pop, idx):
-    return np.isfinite(pop.senses.nearest_of("prey")[1][idx])
+    @agents.condition
+    def is_hungry(self):
+        return self.full <= 0
 
+    @agents.condition
+    def prey_in_sight(self):
+        return math.isfinite(self.near)
 
-@agents.condition
-def goal_is_fresh(pop, idx):
-    return pop.intent_age("goal")[idx] < GOAL_TTL
+    @agents.condition
+    def goal_is_fresh(self):
+        return self.intent_age("goal_x") < GOAL_TTL
 
+    @agents.condition
+    def predator_near(self):
+        return self.near < FEAR
 
-@agents.condition
-def predator_near(pop, idx):
-    return pop.senses.nearest_of("predator")[1][idx] < FEAR
+    @agents.leaf
+    def hunt(self):
+        self.mode = HUNT
+        return agents.SUCCESS
 
+    @agents.leaf
+    def go_to_goal(self):
+        self.mode = GO
+        self.target_x, self.target_y = self.goal_x, self.goal_y
+        return agents.SUCCESS
 
-def go(pop, idx, mode, target=None):
-    """Sets the mode, the speed limit that goes with it, and where the agents are heading."""
-    pop.mode[idx] = mode
-    pop.max_speed[idx] = SPEEDS[mode]
-    if target is not None:
-        pop.target[idx] = target
+    @agents.leaf
+    def prowl(self):
+        self.mode = PROWL
+        return agents.SUCCESS
 
+    @agents.leaf
+    def flee(self):
+        self.mode = FLEE
+        return agents.SUCCESS
 
-@agents.leaf
-def hunt(pop, idx):
-    go(pop, idx, HUNT, pop.pos[pop.senses.nearest_of("prey")[0][idx]])
-    return agents.Status.RUNNING
+    @agents.leaf
+    def school(self):
+        self.mode = SCHOOL
+        return agents.SUCCESS
 
+    @agents.leaf
+    def swim(self, dt):
+        """Steers as the mode asks, at the mode's top speed, and ages the agent."""
+        top = SPEEDS[self.mode]
+        self.max_speed = top
+        sx, sy = agents.separate(self, SPACE)  # everyone keeps clear
+        fx, fy = SEPARATE * sx, SEPARATE * sy
+        target = (self.target_x, self.target_y)
+        if self.mode == SCHOOL:
+            ax, ay = agents.align(self, SEE)
+            cx, cy = agents.cohere(self, SEE)
+            wx, wy = agents.wander(self, WANDER)
+            fx += ALIGN * ax + COHERE * cx + wx
+            fy += ALIGN * ay + COHERE * cy + wy
+        elif self.mode == FLEE:
+            ax, ay = agents.flee(self, target, top, 2 * FEAR)
+            lx, ly = agents.align(self, SEE)
+            fx += PANIC * ax + 0.5 * lx
+            fy += PANIC * ay + 0.5 * ly
+        elif self.mode == HUNT:
+            ax, ay = agents.seek(self, target, top)
+            fx += CHASE * ax
+            fy += CHASE * ay
+        elif self.mode == GO:
+            ax, ay = agents.arrive(self, target, top, 140.0)
+            fx += ax
+            fy += ay
+        else:  # prowling
+            wx, wy = agents.wander(self, WANDER)
+            ax, ay = agents.seek(self, (W / 2, H / 2), top)
+            fx += 0.5 * wx + 0.3 * ax
+            fy += 0.5 * wy + 0.3 * ay
+        if self.mode == SCHOOL or self.mode == PROWL:
+            # An agent that is only cruising eases toward its speed along its own heading.
+            ease = top / max(math.hypot(self.vel[0], self.vel[1]), 1e-9) - 1.0
+            fx += self.vel[0] * ease * 0.8
+            fy += self.vel[1] * ease * 0.8
+        # An oval arena: an agent near its rim steers back toward the middle, harder the
+        # further out, so the shoal sweeps round in an arc instead of pressing on a wall.
+        out = math.hypot(self.pos[0] / (W / 2) - 1.0, self.pos[1] / (H / 2) - 1.0)
+        turn = min(max((out - ARENA) / (1 - ARENA), 0.0), 1.0) ** 2 * HOME
+        hx, hy = agents.seek(self, (W / 2, H / 2), SPEEDS[SCHOOL])
+        self.vel[0] += (fx + turn * hx) * dt
+        self.vel[1] += (fy + turn * hy) * dt
+        self.age += dt
+        self.full = max(self.full - dt, 0.0)
+        # Each minnow has its own shade of the glaze, palest while it bolts and while newborn;
+        # a full ember burns lower.
+        if self.kind == PREY:
+            shade = 0.0 if self.mode == FLEE else 0.3 + 0.5 * (self.id * 0.618034 % 1.0)
+            self.shine = shade * min(self.age / 1.5, 1.0)
+        else:
+            self.shine = 0.3 if self.full > 0 else 0.9
+        return agents.RUNNING
 
-@agents.leaf
-def go_to_goal(pop, idx):
-    go(pop, idx, GO, pop.goal[idx])
-    arrived = np.linalg.norm(pop.pos[idx] - pop.goal[idx], axis=1) < 24
-    return np.where(arrived, agents.Status.SUCCESS, agents.Status.RUNNING)
-
-
-@agents.leaf
-def prowl(pop, idx):
-    go(pop, idx, PROWL)
-    return agents.Status.RUNNING
-
-
-@agents.leaf
-def flee(pop, idx):
-    go(pop, idx, FLEE, pop.pos[pop.senses.nearest_of("predator")[0][idx]])
-    return agents.Status.RUNNING
-
-
-@agents.leaf
-def school(pop, idx):
-    go(pop, idx, SCHOOL)
-    return agents.Status.RUNNING
-
-
-# One tree for both kinds. Each kind's branch starts with is_kind, so the Selector hands
-# every agent to the branch that is its own.
-BRAIN = agents.Selector(
-    agents.Sequence(
-        agents.is_kind("predator", name="is ember"),
+    # Every agent looks, then picks its mode by its kind, then swims. Each kind's branch
+    # starts with is_kind, so the Selector hands every agent to the branch that is its own.
+    tree = agents.Sequence(
+        look,
         agents.Selector(
-            agents.Sequence(is_hungry, prey_in_sight, hunt, name="chase"),  # a seen minnow first
-            agents.Sequence(goal_is_fresh, go_to_goal, name="answer the call"),  # then the outside
-            prowl,  # else stalk around
-            name="hunt or prowl",
+            agents.Sequence(
+                agents.is_kind("predator", name="is ember"),
+                agents.Selector(  # a seen minnow first, then the outside, else stalk around
+                    agents.Sequence(is_hungry, prey_in_sight, hunt, name="chase"),
+                    agents.Sequence(goal_is_fresh, go_to_goal, name="answer the call"),
+                    prowl,
+                    name="hunt or prowl",
+                ),
+                name="embers",
+            ),
+            agents.Sequence(
+                agents.is_kind("prey", name="is minnow"),
+                agents.Selector(
+                    agents.Sequence(predator_near, flee, name="bolt"), school, name="bolt or school"
+                ),
+                name="minnows",
+            ),
+            name="by kind",
         ),
-        name="embers",
-    ),
-    agents.Sequence(
-        agents.is_kind("prey", name="is minnow"),
-        agents.Selector(
-            agents.Sequence(predator_near, flee, name="bolt"), school, name="bolt or school"
-        ),
-        name="minnows",
-    ),
-    name="by kind",
-)
+        swim,
+        name="creature",
+    )
 
 
 class Predators(kiln.App):
@@ -150,22 +224,13 @@ class Predators(kiln.App):
         self.trails.clear()
         self.rng = np.random.default_rng(2026)
         n = N_PREY + N_PREDATORS
-        kind = np.where(np.arange(n) < N_PREY, PREY, PREDATOR)
         heading = self.rng.uniform(0, 2 * np.pi, n)
         centre = np.array([W, H]) / 2
-        self.pop = agents.Population(
+        self.pop = Creature.population(
             n,
-            kinds=("prey", "predator"),
-            intent=("goal",),
-            kind=kind,
+            kind=np.repeat(Creature.kinds, (N_PREY, N_PREDATORS)),
             pos=centre + self.rng.normal(0, 1, (n, 2)) * (W * 0.16, H * 0.16),
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * SPEEDS[SCHOOL],
-            goal=np.full((n, 2), np.nan),  # set from outside, by a click
-            mode=np.full(n, SCHOOL, np.int8),
-            target=np.zeros((n, 2)),
-            max_speed=np.full(n, SPEEDS[SCHOOL]),
-            full=np.zeros(n),  # seconds left of being too full to hunt
-            age=np.full(n, 9.0),  # seconds since birth, for the newborn glimmer
         )
         # The embers start in a ring round the shoal.
         ring = np.linspace(0, 2 * np.pi, N_PREDATORS, endpoint=False)
@@ -173,51 +238,18 @@ class Predators(kiln.App):
             W * 0.32,
             H * 0.3,
         )
-        self.tree = agents.Tree(self.pop, BRAIN)
         self.bursts = []  # (x, y, time) where a minnow was eaten
         self.paused = False
         self.caption = True
-        self.show_tree = True
         self.steps = 0
         self.time = 0.0
         self.eaten = 0
 
-    def forces(self):
-        """The force on every agent: what its mode asks, plus the arena's turn back."""
-        pop = self.pop
-        mode = pop.mode[:, None]
-        top = pop.max_speed
-        middle = np.array([W, H]) / 2
-        wander = agents.wander(pop, WANDER, self.rng)
-        asks = {
-            SCHOOL: ALIGN * agents.align(pop, SEE) + COHERE * agents.cohere(pop, SEE) + wander,
-            FLEE: PANIC * agents.flee(pop, pop.target, top, 2 * FEAR)
-            + 0.5 * agents.align(pop, SEE),
-            HUNT: CHASE * agents.seek(pop, pop.target, top),
-            GO: agents.arrive(pop, pop.target, top, 140.0),
-            PROWL: 0.5 * wander + 0.3 * agents.seek(pop, middle, top),
-        }
-        force = SEPARATE * agents.separate(pop, SPACE)  # everyone keeps clear
-        for m, ask in asks.items():
-            force += np.where(mode == m, ask, 0.0)
-        # Agents that are only cruising ease toward their speed along their own heading.
-        cruising = (mode == SCHOOL) | (mode == PROWL)
-        speed = np.linalg.norm(pop.vel, axis=1, keepdims=True)
-        force += (pop.vel * (top[:, None] / np.maximum(speed, 1e-9)) - pop.vel) * 0.8 * cruising
-        # An oval arena: agents near its rim steer back toward the middle, harder the
-        # further out, so the shoal sweeps round in an arc instead of pressing on a wall.
-        out = np.linalg.norm((pop.pos - middle) / middle, axis=1)
-        turn = np.clip((out - ARENA) / (1 - ARENA), 0, 1) ** 2 * HOME
-        return force + turn[:, None] * agents.seek(pop, middle, SPEEDS[SCHOOL])
-
     def step(self, dt):
         pop = self.pop
         pop.sense(SIGHT)
-        self.tree.tick()  # every agent picks its mode, by its kind
-        pop.vel += self.forces() * dt
+        Creature.run(pop, dt, rng=self.rng)  # every agent looks, picks its mode and swims
         pop.step(dt, pop.max_speed)
-        pop.age += dt
-        pop.full[:] = np.maximum(pop.full - dt, 0.0)
         self.time += dt
         self.steps += 1
         self.eat()
@@ -234,7 +266,7 @@ class Predators(kiln.App):
             pop.full[ember] = FULL
             self.bursts += [(*pop.pos[i], self.time) for i in eaten]
             self.eaten += eaten.size
-            pop.kill(eaten)  # the tree follows the survivors by their ids
+            pop.kill(eaten)
 
     def breed(self, dt):
         """The shoal grows in proportion to its size and to the room left."""
@@ -261,12 +293,8 @@ class Predators(kiln.App):
         pop = self.pop
         prey = pop.kind == PREY
         ember = ~prey
-        mode = pop.mode
-        # The minnows' colour: a glaze from pale to deep by agent, palest when they bolt.
-        shade = (pop.id * 0.618034) % 1.0
-        t = np.where(mode == FLEE, 0.0, 0.3 + 0.5 * shade) * np.clip(pop.age / 1.5, 0.0, 1.0)
-        fish = glaze("turquoise", t)
-        glow = np.where(ember & (pop.full > 0), 0.3, 0.9)  # a full ember burns lower
+        fish = glaze("turquoise", pop.shine)
+        glow = pop.shine
         with self.trails:
             kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, FADE)
@@ -288,10 +316,11 @@ class Predators(kiln.App):
             kiln.tint(255)
             self.trails.draw(0, 0, W, H)
             # A line from each hunting ember to the minnow it is after.
-            hunting = np.flatnonzero(mode == HUNT)
-            if hunting.size:
+            hunting = pop.mode == HUNT
+            if hunting.any():
+                target = np.column_stack([pop.target_x, pop.target_y])
                 kiln.stroke(width=1)
-                kiln.lines(pop.pos[hunting], pop.target[hunting], with_alpha(heat(0.45), 60))
+                kiln.lines(pop.pos[hunting], target[hunting], with_alpha(heat(0.45), 60))
             # Minnows: a faint halo, then the glint, bigger while newborn.
             newborn = np.exp(-pop.age[prey] * 2.5)
             kiln.circles(pop.pos[prey], 4.5, with_alpha(fish[prey], 9))
@@ -305,8 +334,6 @@ class Predators(kiln.App):
             kiln.circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
             self.draw_bursts()
             self.draw_goal()
-        if self.show_tree:
-            self.tree.draw(24, 24)
         if self.caption:
             caption(
                 "Shoal",
@@ -329,7 +356,7 @@ class Predators(kiln.App):
     def draw_goal(self):
         """A ring where the hunters were called, closing in and fading as the goal goes stale."""
         pop = self.pop
-        age = pop.intent_age("goal")
+        age = pop.intent_age("goal_x")
         fresh = np.flatnonzero((pop.kind == PREDATOR) & (age < GOAL_TTL))
         if not fresh.size:
             return
@@ -339,21 +366,19 @@ class Predators(kiln.App):
         kiln.fill(None)
         kiln.stroke(width=1.5)
         kiln.stroke(*ASH, 150 * life)
-        kiln.circle(*pop.goal[i], 10 + 26 * life)
+        kiln.circle(pop.goal_x[i], pop.goal_y[i], 10 + 26 * life)
         kiln.stroke(*EMBER, 255 * life)
-        kiln.circle(*pop.goal[i], 3)
+        kiln.circle(pop.goal_x[i], pop.goal_y[i], 3)
         kiln.stroke(None)
 
     def mouse_pressed(self, x, y, button):
         """A click is the outside world's intent: call every ember to this spot."""
         embers = self.pop.id[self.pop.kind == PREDATOR]
-        self.pop.write(embers, goal=(x, y))
+        self.pop.write(embers, goal_x=x, goal_y=y)
 
     def key_pressed(self, key):
         if key == ord(" "):
             self.paused = not self.paused
-        elif key == ord("t"):
-            self.show_tree = not self.show_tree
         elif key == ord("h"):
             self.caption = not self.caption
 
