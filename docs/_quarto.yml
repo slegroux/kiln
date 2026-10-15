@@ -82,6 +82,8 @@ website:
             href: tutorials/ecosystems.qmd
           - text: "Multimodal agents: one body, seen and heard"
             href: tutorials/multimodal-agents.qmd
+          - text: "Agent minds: a model that sets goals"
+            href: tutorials/agent-minds.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"

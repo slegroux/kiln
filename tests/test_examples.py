@@ -878,6 +878,9 @@ def test_showcase_names_every_public_api():
         "Voices": "heard: the multimodal-agents tutorial, examples/21_breathing.py and 26",
         "Messages": "calls: the multimodal-agents tutorial and examples/26_chorus.py",
         "Inbox": "calls: the multimodal-agents tutorial and examples/26_chorus.py",
+        # A mind calls a model: the agent-minds tutorial and example 22 show it.
+        "Minds": "minds: the agent-minds tutorial and examples/22_protagonist.py",
+        "MindError": "minds: the agent-minds tutorial and examples/22_protagonist.py",
     }
     missing = [name for name in names if name != "run" and name not in used | sound | {*elsewhere}]
     assert missing == []
