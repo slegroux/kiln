@@ -38,9 +38,11 @@ coheres, in a world that grows with the agents so each has about 10 neighbours; 
 time the whole step, sensing included. The forager seeks the food when hungry and wanders
 when fed (``seek``, ``wander`` and ``np.where`` as arrays). The class runs where ``run``
 puts it (all cores from about 5,000 agents); at 10,000 the flock is also timed forced
-onto one core and onto all of them. The arrays and the class take turns, one step each,
-so a burst of load from elsewhere lands on both; --check exits 1 if the median of the
-per-step ratios, arrays over class, is below 1 at any size.
+onto one core and onto all of them. The flock is timed a third way, as a class whose step
+calls ``agents.separate(self, ...)``, ``align`` and ``cohere`` for its forces; its row
+says how it compares with the hand-written step too. The arrays and each class take
+turns, one step each, so a burst of load from elsewhere lands on both; --check exits 1 if
+the median of the per-step ratios, arrays over class, is below 1 for any class row.
 """
 
 import argparse
@@ -293,6 +295,22 @@ class Boid(agents.Agent):
         self.pos[1] = (self.pos[1] + self.vel[1] * dt) % h
 
 
+class SteerBoid(agents.Agent):
+    # The same flock with the steering functions (tests/test_agents_class.py has it too).
+    def step(self, dt, w, h):
+        sx, sy = agents.separate(self, R_SEP)
+        ax, ay = agents.align(self, R)
+        cx, cy = agents.cohere(self, R)
+        self.vel[0] += (sx + ax + cx) * dt
+        self.vel[1] += (sy + ay + cy) * dt
+        s = math.hypot(self.vel[0], self.vel[1])
+        if s > MAX_SPEED:
+            self.vel[0] *= MAX_SPEED / s
+            self.vel[1] *= MAX_SPEED / s
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % w
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % h
+
+
 class Forager(agents.Agent):
     energy: float = 1.5
 
@@ -366,7 +384,7 @@ def bench_class(steps):
     """Median and fastest ms per step, by (model, agents, version), and the paired ratios.
 
     Returns:
-        The timings, and arrays / class per step (median) by (model, agents).
+        The timings, and arrays / class per step (median) by (model, agents, version).
     """
     dt = 1 / 60
     result, ratios = {}, {}
@@ -389,13 +407,24 @@ def bench_class(steps):
             pop.step(dt, MAX_SPEED)
             pop.pos %= extent
 
-        def class_flock(pop, w=w, h=h):
+        def class_flock(pop, kind=Boid, w=w, h=h):
             pop.sense(R)
-            Boid.run(pop, dt, w, h)
+            kind.run(pop, dt, w, h)
 
         ours = Boid.population(n, pos=pos, vel=vel)
         timed = paired(arrays_flock, lambda pop=ours: class_flock(pop), steps)
-        result["flock", n, "arrays"], result["flock", n, "class"], ratios["flock", n] = timed
+        result["flock", n, "arrays"], result["flock", n, "class"] = timed[:2]
+        ratios["flock", n, "class"] = timed[2]
+        fresh = agents.Population(n)  # the same start as the class's, not a flock by now
+        fresh.pos[:], fresh.vel[:] = pos, vel
+        steering = SteerBoid.population(n, pos=pos, vel=vel)
+        timed = paired(
+            lambda pop=fresh: arrays_flock(pop),
+            lambda pop=steering: class_flock(pop, SteerBoid),
+            steps,
+        )
+        result["flock", n, "class, steering"] = timed[1]
+        ratios["flock", n, "class, steering"] = timed[2]
         if n >= 10_000:
             for name, at in (("class, one core", n + 1), ("class, all cores", 1)):
                 ours = Boid.population(n, pos=pos, vel=vel)
@@ -419,7 +448,7 @@ def bench_class(steps):
         mine = Forager.population(n, pos=pos, vel=vel, energy=energy)
         timed = paired(arrays_forage, lambda pop=mine: Forager.run(pop, dt, *FOOD, 30.0), steps)
         result["forager", n, "arrays"], result["forager", n, "class"] = timed[:2]
-        ratios["forager", n] = timed[2]
+        ratios["forager", n, "class"] = timed[2]
     return result, ratios
 
 
@@ -488,11 +517,15 @@ def main():
     for model, n, version in timings:
         median, fastest = timings[model, n, version]
         line = f"  {model}, {n} agents, {version}: median {median:.3f} ms, fastest {fastest:.3f} ms"
-        if version == "class":
-            ratio = ratios[model, n]
+        if (model, n, version) in ratios:
+            ratio = ratios[model, n, version]
             fast_enough = ratio >= 1.0
             class_ok &= fast_enough
-            line += f" ({ratio:.2f}x the arrays, per step: {'pass' if fast_enough else 'FAIL'})"
+            line += f" ({ratio:.2f}x the arrays, per step: {'pass' if fast_enough else 'FAIL'}"
+            if version == "class, steering":
+                hand = timings[model, n, "class"][0] / median
+                line += f"; {hand:.2f}x the hand-written step"
+            line += ")"
         print(line)
     gates = (ok, boids_ok, eco_ok, churn_ok, forward_ok, view_ok, single_ok, class_ok)
     if args.check and not all(gates):
