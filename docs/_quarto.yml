@@ -79,6 +79,8 @@ website:
             href: tutorials/agents.qmd
           - text: "Ecosystems: fields, life and evolved brains"
             href: tutorials/ecosystems.qmd
+          - text: "Multimodal agents: one body, seen and heard"
+            href: tutorials/multimodal-agents.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
