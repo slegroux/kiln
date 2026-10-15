@@ -240,6 +240,141 @@ def test_random_draws_the_same_on_1_3_and_12_threads(tmp_path):
     assert len(set(out.values())) == 1, out
 
 
+class Branchy(agents.Agent):
+    a: float = 0.0
+    b: float = 0.0
+    c: float = 0.0
+    k: int = 0
+
+    def step(self, p):
+        if self.id % 3 == 0:
+            return  # before drawing
+        if self.random() < p:  # a draw in a condition
+            self.a = self.normal(1.0, 2.0)
+        else:
+            self.a = -self.random()
+        s = 0.0
+        for _ in range(self.id % 5):  # unlike counts of draws
+            s += self.random()
+        self.b = s
+        while self.random() < 0.5:  # a count that depends on the draws
+            self.k += 1
+        x = [self.random() for _ in range(2)]
+        self.c = x[0] - x[1] + self.random() * self.normal(sigma=0.5)
+
+
+class InNeighbours(agents.Agent):
+    s: float = 0.0
+    t: float = 0.0
+
+    def step(self, dt):
+        for other in self.neighbours:
+            if self.random() < 0.5:  # draws in a neighbour loop
+                self.s += other.distance * self.normal()
+            fx, fy = agents.seek(self, other.pos, 10.0)  # steering twice, in the loop
+            gx, gy = agents.seek(self, other.pos, 20.0)
+            px, py = agents.pursue(self, other.pos, other.vel, 5.0)
+            self.t += fx + gx + px
+            if self.t > 1e9:
+                break
+        wx, wy = agents.wander(self, 1.0)
+        ux, uy = agents.wander(self, 2.0)
+        self.vel[0] += (wx + ux) * dt
+        self.vel[1] += (wy + uy) * dt
+
+
+EDGES = {Branchy: (("a", "b", "c", "k"), (0.4,)), InNeighbours: (("s", "t", "vel"), (0.1,))}
+
+
+def edge_run(kind, mode, n, big, monkeypatch):
+    fields, args = EDGES[kind]
+    run = in_mode(kind, mode, monkeypatch)
+    pop = kind.population(n, vel=np.ones((n, 2)))
+    if big:  # ids near 2**62: both halves of the counter's id
+        pop.kill(np.ones(n, bool))
+        pop._next_id = 2**62 - 3
+        pop.spawn(n, vel=np.ones((n, 2)))
+    pop.pos[:] = np.random.default_rng(0).uniform(0, 100, (n, 2))
+    rng = np.random.default_rng(42)
+    for _ in range(3):
+        pop.sense(25.0)
+        run.run(pop, *args, rng=rng)
+    if n == 0:
+        return np.zeros((0, 1))
+    return np.column_stack([getattr(pop, f).astype(np.float64).reshape(n, -1) for f in fields])
+
+
+@pytest.mark.parametrize("kind", [Branchy, InNeighbours])
+@pytest.mark.parametrize(("n", "big"), [(0, False), (1, False), (1, True), (7, False), (7, True)])
+def test_random_edge_cases_draw_the_same_in_every_mode(monkeypatch, kind, n, big):
+    one = edge_run(kind, "one core", n, big, monkeypatch)
+    for mode in ("all cores", "debug"):
+        assert np.array_equal(one, edge_run(kind, mode, n, big, monkeypatch), equal_nan=True)
+
+
+@pytest.mark.parametrize("big", [False, True])
+@pytest.mark.parametrize("kind", [Branchy, InNeighbours])
+def test_random_edge_cases_on_all_cores_at_6000(monkeypatch, kind, big):
+    one = edge_run(kind, "one core", 6_000, big, monkeypatch)
+    assert np.array_equal(one, edge_run(kind, "all cores", 6_000, big, monkeypatch))
+    assert kind._step.kernel_cores is not None
+
+
+def test_random_draws_come_in_the_order_python_evaluates_them(one_core):
+    pop = Branchy.population(40)
+    Branchy.run(pop, 0.4, rng=np.random.default_rng(9))
+    key = np.random.default_rng(9).integers(2**64, dtype=np.uint64)
+
+    def reference(ident):
+        d = -1
+
+        def r():
+            nonlocal d
+            d += 1
+            return _rng.units(key, ident, d)[0]
+
+        def g(mu=0.0, sigma=1.0):
+            nonlocal d
+            d += 1
+            return mu + sigma * _rng.gauss(key, ident, d)[0]
+
+        if ident % 3 == 0:
+            return 0.0, 0.0, 0.0, 0
+        a = g(1.0, 2.0) if r() < 0.4 else -r()
+        b = 0.0
+        for _ in range(ident % 5):
+            b += r()
+        k = 0
+        while r() < 0.5:
+            k += 1
+        x = [r() for _ in range(2)]
+        return a, b, x[0] - x[1] + r() * g(0.0, 0.5), k
+
+    for j, ident in enumerate(pop.id):
+        assert reference(int(ident)) == (pop.a[j], pop.b[j], pop.c[j], pop.k[j])
+
+
+class Rare(agents.Agent):
+    u: float = 0.0
+
+    def step(self, arr):
+        self.u = self.random()
+        if self.u > 0.9999:  # only the few agents whose draw is above it index out of range
+            self.u += arr[100]
+
+
+def test_random_an_error_after_a_draw_is_found_again_on_all_cores(monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
+    rng = np.random.default_rng(5)
+    at = line_of(Rare, "arr[100]")
+    with pytest.raises(IndexError, match=rf"line {at}: `self.u \+= arr\[100\]`"):
+        Rare.run(Rare.population(20_000), np.zeros(3), rng=rng)
+    assert Rare._step.kernel_cores is not None
+    again = np.random.default_rng(5)
+    again.integers(2**64, dtype=np.uint64)
+    assert rng.bit_generator.state == again.bit_generator.state  # one key: the replay took none
+
+
 # -- what the draws look like ---------------------------------------------------------------
 
 
