@@ -197,7 +197,8 @@ def separate(pop: Population, radius: float, mask: ArrayLike | None = None) -> n
     pushes from neighbours outside the mask; for an agent outside it is zero.
 
     Inside an ``Agent``'s ``step``, ``agents.separate(self, radius)`` gives this agent's
-    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``.
+    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``, at a
+    radius up to that sense's.
 
     Args:
         pop: The population.
@@ -263,7 +264,8 @@ def align(pop: Population, radius: float) -> np.ndarray:
     The force is ``mean_vel - vel`` over the neighbours closer than ``radius``.
 
     Inside an ``Agent``'s ``step``, ``agents.align(self, radius)`` gives this agent's
-    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``.
+    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``, at a
+    radius up to that sense's.
 
     Args:
         pop: The population.
@@ -283,7 +285,8 @@ def cohere(pop: Population, radius: float) -> np.ndarray:
     one per second squared.
 
     Inside an ``Agent``'s ``step``, ``agents.cohere(self, radius)`` gives this agent's
-    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``.
+    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``, at a
+    radius up to that sense's.
 
     Args:
         pop: The population.

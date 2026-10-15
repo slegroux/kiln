@@ -118,8 +118,10 @@ class Agent:
                 self.vel[0] += (ax + 1.5 * sx) * dt
                 self.vel[1] += (ay + 1.5 * sy) * dt
 
-    Each gives this agent's row of the array function's forces: ``agents.separate(self,
-    r)`` is ``agents.separate(pop, r)[i]``. Points are tuples or arrays of two numbers, so
+    Each gives this agent's row of the array function's forces, ``agents.separate(self,
+    r)`` is ``agents.separate(pop, r)[i]``, for the agent as the step finds it: call them
+    before the step moves the agent. ``separate``, ``align`` and ``cohere`` take a radius
+    up to the last ``pop.sense``'s. Points are tuples or arrays of two numbers, so
     a neighbour is pursued with ``agents.pursue(self, other.pos, other.vel, speed)``, and a
     ``FlowField`` for ``follow`` is passed to ``run``. ``wander`` draws the step's own
     random numbers and takes no ``rng``. Steering inside a step works in 2D.
