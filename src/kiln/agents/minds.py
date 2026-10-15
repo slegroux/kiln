@@ -28,6 +28,7 @@ import json
 import math
 import queue
 import threading
+import time
 import warnings
 import weakref
 from collections import deque
@@ -86,22 +87,34 @@ class _Mind:
     answered: float = -math.inf  # when its last answer was applied
     woken: str | None = None  # an event waiting for the minimum interval to pass
     serial: int | None = None  # the call in flight, if any
+    started: float = 0.0  # when it was handed out, on time.monotonic()
     heard: deque = field(default_factory=lambda: deque(maxlen=_HEARD))
 
 
-def _work(jobs: queue.SimpleQueue, results: queue.SimpleQueue, think: Callable) -> None:
-    """A worker thread: answers snapshots until it is handed None."""
+def _work(
+    jobs: queue.SimpleQueue, results: queue.SimpleQueue, think: Callable, live: set[int]
+) -> None:
+    """A worker thread: answers snapshots until it is handed None.
+
+    A job whose serial is no longer in ``live`` (its mind was released, died or timed
+    out, or the run ended) is skipped, never thought about. Whatever ``think`` raises,
+    a BaseException too (an async backend's CancelledError), is posted as the error,
+    and the worker goes on.
+    """
     while (job := jobs.get()) is not None:
         agent, serial, snapshot = job
+        if serial not in live:
+            results.put((agent, serial, None, None))
+            continue
         try:
             results.put((agent, serial, think(snapshot), None))
-        except Exception as error:
+        except BaseException as error:
             results.put((agent, serial, None, error))
 
 
-def _hand_none(jobs: queue.SimpleQueue, k: int) -> None:
-    """Stops ``k`` workers that read ``jobs``."""
-    for _ in range(k):
+def _hand_none(jobs: queue.SimpleQueue, threads: list) -> None:
+    """Stops the workers ``threads`` that read ``jobs``."""
+    for _ in threads:
         jobs.put(None)
 
 
@@ -127,8 +140,15 @@ class Minds:
     dtype's range; a text field (dtype object) takes text, cut at 280 characters.
     An answer for an agent that died or was released while its mind thought is dropped.
     A ``think`` that raises is warned about; the agent keeps its mind and asks again
-    ``every`` seconds later. When the run ends the workers stop, and the calls still in
-    flight are forgotten, without waiting for them.
+    ``every`` seconds later. So is a call still out ``timeout`` seconds after it was
+    handed out: it is abandoned, and its answer, if it ever comes, dropped. Its thread
+    cannot be stopped, so a new one takes its place, up to ``budget`` more in a run.
+    No more than ``budget`` calls are out at once, and a job whose mind was released
+    or died before a worker took it is skipped: it costs no call. When the run ends the
+    workers stop, and the calls still in flight are forgotten, without waiting for them.
+    Minds dropped without a run's end stop their workers when they are collected,
+    which a ``think`` that holds the ``Minds`` (a bound method of an object that holds
+    it) prevents; their threads are daemon threads, and end with the process.
 
     ``think(snapshot)`` gets a dict of plain values (see ``snapshot``) and returns a
     mapping of field names to values, plus ``"say"``, or None for no change. It runs on
@@ -153,6 +173,8 @@ class Minds:
             events, 0 or more.
         per_minute: The most calls that start in any 60 seconds, 1 or more.
         think: The model, ``think(snapshot) -> answer``. None uses Kiln's model backend.
+        timeout: Seconds of wall-clock time after which a call still out is abandoned
+            and counted as failed, above 0; None: never.
 
     Attributes:
         pop: The population.
@@ -163,6 +185,8 @@ class Minds:
         on: The events that make a mind due sooner, a tuple.
         min_interval: The fewest seconds between two calls of one mind.
         per_minute: The most calls that start in any 60 seconds.
+        timeout: Seconds after which a call still out is abandoned, or None.
+        calls_failed: How many calls raised or were abandoned past ``timeout``.
 
     Raises:
         ValueError: If a key of ``describe`` is not an intent field of ``pop``, there is
@@ -185,6 +209,7 @@ class Minds:
         min_interval: float = 1.0,
         per_minute: int = 60,
         think: Callable[[dict], Mapping[str, Any] | None] | None = None,
+        timeout: float | None = 60.0,
     ):
         describe = {str(k): str(v) for k, v in describe.items()}
         unknown = [name for name in describe if name not in pop.intent]
@@ -208,6 +233,8 @@ class Minds:
             raise ValueError(f"every must be above 0 seconds, got {every}")
         if not (math.isfinite(min_interval) and min_interval >= 0):
             raise ValueError(f"min_interval must be 0 seconds or more, got {min_interval}")
+        if timeout is not None and not (math.isfinite(timeout) and timeout > 0):
+            raise ValueError(f"timeout must be above 0 seconds, or None, got {timeout}")
         if say is not None:
             msgs, topic, radius = say
             if msgs.pop is not pop:
@@ -232,10 +259,15 @@ class Minds:
         self.on = on
         self.min_interval = float(min_interval)
         self.per_minute = int(per_minute)
+        self.timeout = None if timeout is None else float(timeout)
         self._say = say
         self._think = think
         self._minds: dict[int, _Mind] = {}
         self._serial = 0
+        self._live: set[int] = set()  # the serials whose answers are still wanted
+        self._out: set[int] = set()  # those handed out, not answered, not abandoned
+        self._failed = 0
+        self._finalizer: weakref.finalize | None = None
         self._started: deque[float] = deque()  # when the calls of the last minute started
         self._delivered = -1  # the messages' deliver count last read
         self._warned: set[str] = set()
@@ -261,6 +293,12 @@ class Minds:
     def thinking(self) -> np.ndarray:
         """The ids of the possessed agents whose mind is thinking: a call is in flight."""
         return np.array([a for a, m in self._minds.items() if m.serial is not None], np.int64)
+
+    @property
+    def calls_failed(self) -> int:
+        """How many calls raised or were abandoned past ``timeout``: a running total since
+        the ``Minds`` was made, never reset (compare two frames' for one frame's)."""
+        return self._failed
 
     def answer_age(self) -> np.ndarray:
         """Seconds since each agent's mind last answered, on Kiln's clock.
@@ -319,7 +357,12 @@ class Minds:
             ids: The agents' stable ids, one or an array. Ids not possessed are ignored.
         """
         for agent in self._ids(ids):
-            self._minds.pop(agent, None)
+            self._let_go(agent)
+
+    def _let_go(self, agent: int) -> None:
+        mind = self._minds.pop(agent, None)
+        if mind is not None and mind.serial is not None:
+            self._live.discard(mind.serial)  # a worker that has not begun it skips it
 
     def wake(self, ids: int | ArrayLike, event: str) -> None:
         """Makes agents' minds due, for an event the sketch saw (a goal reached or failed).
@@ -354,8 +397,9 @@ class Minds:
         pop = self.pop
         alive = pop.index_of(self.ids) >= 0
         for agent in self.ids[~alive].tolist():
-            del self._minds[agent]
+            self._let_go(agent)
         self._apply_answers()
+        self._expire()
         self._hear()
         self._ask()
 
@@ -365,15 +409,18 @@ class Minds:
                 agent, serial, answer, error = self._results.get_nowait()
             except queue.Empty:
                 return
+            self._out.discard(serial)
             mind = self._minds.get(agent)
             if mind is None or mind.serial != serial:
-                continue  # released, dead, or the run ended since
+                continue  # released, dead, abandoned, or the run ended since
+            self._live.discard(serial)
             mind.serial = None
             mind.done = utils.clock.time
             if error is not None:
+                self._failed += 1
                 self._warn(
                     "think",
-                    f"a mind's think raised {error!r}; the agent keeps its mind and asks "
+                    f"a mind's think raised {_short(error)}; the agent keeps its mind and asks "
                     f"again in {self.every:g} s",
                 )
                 continue
@@ -445,6 +492,27 @@ class Minds:
             raise ValueError(f"{name} holds {dtype} values, {info.min} to {info.max}")
         return cast
 
+    def _expire(self) -> None:
+        """Abandons the calls out past ``timeout``, replacing their threads."""
+        if self.timeout is None:
+            return
+        now = time.monotonic()
+        for mind in self._minds.values():
+            if mind.serial is None or now - mind.started <= self.timeout:
+                continue
+            self._live.discard(mind.serial)
+            self._out.discard(mind.serial)
+            mind.serial = None
+            mind.done = utils.clock.time
+            self._failed += 1
+            self._warn(
+                "timeout",
+                f"a mind's think took over {self.timeout:g} s and was abandoned; the agent "
+                f"keeps its mind and asks again in {self.every:g} s",
+            )
+            if len(self._threads) < 2 * self.budget:  # the hung thread cannot be stopped
+                self._spawn()
+
     def _hear(self) -> None:
         """Keeps the possessed agents' new messages, and wakes their minds on them."""
         if self._say is None or not self._minds:
@@ -491,7 +559,7 @@ class Minds:
             elif mind.woken is not None and rest >= self.min_interval:
                 due.append((mind.done, agent, mind.woken))
         for _, agent, why in sorted(due):
-            if len(started) >= self.per_minute:
+            if len(started) >= self.per_minute or len(self._out) >= self.budget:
                 return
             if self._think is None:
                 raise NotImplementedError(
@@ -500,24 +568,32 @@ class Minds:
                 )
             if not self._threads:
                 self._start()
+            snapshot = self.snapshot(agent, why)  # first: if it raises, nothing is out
             mind = self._minds[agent]
             self._serial += 1
-            mind.serial, mind.woken = self._serial, None
+            serial = self._serial
+            mind.serial, mind.woken, mind.started = serial, None, time.monotonic()
+            self._live.add(serial)
+            self._out.add(serial)
             started.append(now)
-            self._jobs.put((agent, self._serial, self.snapshot(agent, why)))
+            self._jobs.put((agent, serial, snapshot))
 
     def _start(self) -> None:
-        for k in range(self.budget):
-            thread = threading.Thread(
-                target=_work,
-                args=(self._jobs, self._results, self._think),
-                name=f"kiln-mind-{k}",
-                daemon=True,  # a call that hangs never holds the process open
-            )
-            thread.start()
-            self._threads.append(thread)
-        # Minds dropped without a run's end (a headless simulation) stop their workers too.
-        weakref.finalize(self, _hand_none, self._jobs, self.budget)
+        for _ in range(self.budget):
+            self._spawn()
+        # Minds dropped without a run's end (a headless simulation) stop their workers
+        # too: one finalizer per run, detached when the run ends.
+        self._finalizer = weakref.finalize(self, _hand_none, self._jobs, self._threads)
+
+    def _spawn(self) -> None:
+        thread = threading.Thread(
+            target=_work,
+            args=(self._jobs, self._results, self._think, self._live),
+            name=f"kiln-mind-{len(self._threads)}",
+            daemon=True,  # a call that hangs never holds the process open
+        )
+        thread.start()
+        self._threads.append(thread)
 
     def _stop(self) -> None:
         """Stops the workers, without waiting, and forgets the calls in flight."""
@@ -527,8 +603,13 @@ class Minds:
                 jobs.get_nowait()
             except queue.Empty:
                 break
-        _hand_none(jobs, len(self._threads))
+        _hand_none(jobs, self._threads)
+        if self._finalizer is not None:
+            self._finalizer.detach()
+            self._finalizer = None
         self._threads = []
+        self._live.clear()
+        self._out.clear()
         self._jobs, self._results = queue.SimpleQueue(), queue.SimpleQueue()
         self._started.clear()
         for mind in self._minds.values():

@@ -782,7 +782,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Inbox.sender_id` | `(m,)` stable id of each message's sender. |
 | none | `kiln.agents.Inbox.distance` | `(m,)` distance between sender and recipient at `deliver`. |
 | none | `kiln.agents.Inbox.columns` | The names of the payload columns. |
-| none | `kiln.agents.Minds` | A model that possesses a few agents of a population, off the frame loop: `Minds(pop, *, describe, budget=4, persona="", every=5.0, on=(), say=None, min_interval=1.0, per_minute=60, think=None)`. A mind is given a snapshot of what its agent is, sees and heard, and answers with new values of the intent fields `describe` names, written through `pop.write`, and a line to `say`. Anything else in an answer is dropped with a warning. A possessed agent stays a row of the population: it keeps flocking, breathing and sounding with the rest. |
+| none | `kiln.agents.Minds` | A model that possesses a few agents of a population, off the frame loop: `Minds(pop, *, describe, budget=4, persona="", every=5.0, on=(), say=None, min_interval=1.0, per_minute=60, think=None, timeout=60.0)`. A mind is given a snapshot of what its agent is, sees and heard, and answers with new values of the intent fields `describe` names, written through `pop.write`, and a line to `say`. Anything else in an answer is dropped with a warning. A possessed agent stays a row of the population: it keeps flocking, breathing and sounding with the rest. |
 | none | `kiln.agents.Minds.pop` | The population whose agents the minds possess. |
 | none | `kiln.agents.Minds.describe` | The intent fields the minds set and what each means, `{field: text}`: the only fields an answer can write. |
 | none | `kiln.agents.Minds.persona` | Who the minds are, given in every snapshot. |
@@ -791,6 +791,8 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Minds.on` | The events that make a mind due sooner: `"message"` (its agent received a message on `say`'s messages) and events the sketch raises with `wake`. |
 | none | `kiln.agents.Minds.min_interval` | The fewest seconds between two calls of one mind, whatever the events. |
 | none | `kiln.agents.Minds.per_minute` | The most calls that start in any 60 seconds, across all the minds: the cost cap. |
+| none | `kiln.agents.Minds.timeout` | Seconds of wall-clock time after which a call still out is abandoned, warned about and counted in `calls_failed`; its late answer is dropped and a new thread replaces its hung one. None: never. |
+| none | `kiln.agents.Minds.calls_failed` | How many calls raised or were abandoned past `timeout`: a running total, never reset. |
 | none | `kiln.agents.Minds.ids` | The ids of the possessed agents, in the order they were possessed. |
 | none | `kiln.agents.Minds.thinking` | The ids of the possessed agents whose call is in flight: draw them as thinking. |
 | none | `kiln.agents.Minds.answer_age` | `minds.answer_age()` is the `(n,)` seconds since each agent's mind last answered, on Kiln's clock; `inf` for an agent without a mind or not answered yet. |

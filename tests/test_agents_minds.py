@@ -1,11 +1,14 @@
 """``agents.Minds`` with scripted fake thinks: never blocking, bounded writes, ids followed."""
 
+import asyncio
 import json
+import queue
 import subprocess
 import sys
 import threading
 import time
 import warnings
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -81,6 +84,16 @@ def settle(minds, timeout=3.0):
         minds.update()
     assert not len(minds.thinking), "a fake think never answered"
     drain_calls()
+
+
+@pytest.fixture
+def wall(monkeypatch):
+    """The wall clock the minds read (``time.monotonic``), set by hand: ``wall[0]``."""
+    from kiln.agents import minds
+
+    now = [1000.0]
+    monkeypatch.setattr(minds, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    return now
 
 
 def mind_threads():
@@ -446,6 +459,118 @@ def test_a_think_that_raises_is_warned_about_and_retried(clock):
     assert minds.answer_age()[1] == 1.0 and np.isinf(np.delete(minds.answer_age(), 1)).all()
 
 
+def test_a_think_that_raises_a_base_exception_keeps_its_worker_and_is_retried(clock):
+    pop = make()
+
+    def cancelled(snapshot):
+        raise asyncio.CancelledError  # how an async backend's timeouts come up
+
+    think = Scripted(cancelled, {"mood": 2})
+    minds = agents.Minds(pop, describe=DESCRIBE, think=think, budget=1, every=5.0)
+    minds.possess(1)
+    with pytest.warns(RuntimeWarning, match="CancelledError"):
+        settle(minds)
+    assert minds.calls_failed == 1 and len(mind_threads()) == 1
+    clock[0] = 5.0
+    settle(minds)
+    assert think.calls == 2 and pop.mood[1] == 2 and minds.calls_failed == 1
+
+
+def test_a_worker_skips_the_job_of_a_mind_that_is_gone():
+    from kiln.agents.minds import _work
+
+    jobs, results = queue.SimpleQueue(), queue.SimpleQueue()
+    for job in ((3, 7, {"id": 3}), (4, 8, {"id": 4}), None):
+        jobs.put(job)
+    think = Scripted({"mood": 1})
+    _work(jobs, results, think, {8})  # serial 7's mind was released
+    assert results.get_nowait() == (3, 7, None, None)
+    assert results.get_nowait() == (4, 8, {"mood": 1}, None)
+    assert [s["id"] for s in think.snapshots] == [4]
+
+
+def test_released_minds_cost_no_call_and_the_queue_stays_within_the_budget(clock):
+    pop = make(8)
+    gate = threading.Event()
+
+    def answer(snapshot):
+        gate.wait(5.0)
+        return {"mood": 1}
+
+    think = Scripted(answer)
+    minds = agents.Minds(pop, describe=DESCRIBE, think=think, budget=4, every=1.0)
+    for k in range(5):  # possess, ask, release, while every worker is busy
+        ids = [0, 1, 2, 3] if k % 2 == 0 else [4, 5, 6, 7]
+        minds.possess(ids)
+        minds.update()
+        end = time.perf_counter() + 2.0
+        while think.calls < 4 and time.perf_counter() < end:
+            time.sleep(0.002)
+        assert minds._jobs.qsize() <= 4
+        minds.release(ids)
+    assert think.calls == 4  # the first round's, before their release
+    gate.set()
+    end = time.perf_counter() + 2.0
+    while minds._out and time.perf_counter() < end:  # their answers come back, dropped
+        time.sleep(0.002)
+        minds.update()
+    minds.possess(5)
+    settle(minds)
+    assert think.calls == 5 and pop.mood.tolist() == [0] * 5 + [1] + [0] * 2
+
+
+def test_a_call_past_its_timeout_is_abandoned_and_its_thread_replaced(clock, wall):
+    pop = make()
+    gate = threading.Event()
+
+    def hang(snapshot):
+        gate.wait(5.0)
+        return {"mood": 2}
+
+    think = Scripted(hang, {"mood": 1})
+    minds = agents.Minds(pop, describe=DESCRIBE, think=think, budget=1, every=5.0, timeout=10.0)
+    minds.possess(0)
+    minds.update()
+    end = time.perf_counter() + 2.0
+    while not think.calls and time.perf_counter() < end:  # a worker took it: it hangs
+        time.sleep(0.002)
+    wall[0] += 9.0
+    minds.update()
+    assert minds.thinking.tolist() == [0]
+    wall[0] += 2.0
+    with pytest.warns(RuntimeWarning, match="10 s"):
+        minds.update()
+    assert not len(minds.thinking) and minds.calls_failed == 1
+    assert len(mind_threads()) == 2  # the hung one, and its replacement
+    clock[0] = 5.0  # due again, every seconds later
+    settle(minds)
+    assert pop.mood[0] == 1 and think.calls == 2
+    gate.set()  # the abandoned call's late answer is dropped
+    time.sleep(0.05)
+    settle(minds)
+    assert pop.mood[0] == 1
+    with pytest.raises(ValueError, match="timeout"):
+        agents.Minds(pop, describe=DESCRIBE, timeout=0.0)
+    agents.Minds(pop, describe=DESCRIBE, timeout=None)  # off
+
+
+def test_a_snapshot_that_raises_leaves_its_mind_not_thinking(clock, monkeypatch):
+    pop = make()
+    minds = agents.Minds(pop, describe=DESCRIBE, think=Scripted({"mood": 1}))
+    minds.possess(0)
+
+    def broken(agent, why="every"):
+        raise RuntimeError("snapshot")
+
+    monkeypatch.setattr(minds, "snapshot", broken)
+    with pytest.raises(RuntimeError):
+        minds.update()
+    assert not len(minds.thinking)
+    monkeypatch.undo()
+    settle(minds)
+    assert pop.mood[0] == 1
+
+
 def test_without_think_the_first_due_mind_says_the_backend_is_missing():
     pop = make()
     minds = agents.Minds(pop, describe=DESCRIBE)
@@ -494,7 +619,13 @@ def test_minds_dropped_without_a_run_end_stop_their_workers(clock):
     pop = make()
     minds = agents.Minds(pop, describe=DESCRIBE, think=Scripted({"mood": 1}))
     minds.possess(0)
+    for _ in range(3):  # three runs: one finalizer, not one per run
+        settle(minds)
+        _state.run_reset_hooks()
     settle(minds)
+    mine = [f for f in weakref.finalize._registry if (f.peek() or (None,))[0] is minds]
+    assert len(mine) == 1
+    del mine
     assert len(mind_threads()) == 4
     del minds
     gc.collect()
