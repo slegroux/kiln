@@ -261,7 +261,15 @@ def replay(step: Step, rows, arrays: list, args: tuple) -> Exception | None:
         np.random.set_state(states[1])
 
 
-def build(step: Step, cores: bool = False) -> Callable:
+FRESH = object()  # build's ``pinned`` when it should pin the step's globals itself
+
+
+def pin(step: Step) -> str | None:
+    """What the step reads, for the cache key: None if it can't be pinned or the cache is off."""
+    return fingerprint(step) if CACHE else None
+
+
+def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
     """The loop over the agents, compiled, and cached on disk when what it reads is pinned.
 
     In debug mode the loop and the step stay plain Python, on one core. The step's
@@ -270,6 +278,7 @@ def build(step: Step, cores: bool = False) -> Callable:
     Args:
         step: The rewritten step.
         cores: Whether the loop runs on all cores.
+        pinned: ``pin(step)``, taken already in this run; by default it is taken here.
 
     Returns:
         The kernel, called as ``kernel(n, *columns, *olds, *lists, *args)``, and on all
@@ -279,7 +288,8 @@ def build(step: Step, cores: bool = False) -> Callable:
     if step.debug:
         name, pinned = "_kiln_rows", ""
     else:
-        pinned = fingerprint(step) if CACHE else None
+        if pinned is FRESH:
+            pinned = pin(step)
         # The name is the cache key numba can't see: the version, the loop, the rewritten
         # step, what the step reads from outside, and the module's name. numba rebuilds a
         # cached kernel by importing the module it was saved from, so a file run as a

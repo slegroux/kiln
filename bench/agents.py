@@ -337,15 +337,17 @@ def paired(a, b, steps):
     """Median and fastest ms of ``a`` and of ``b``, run in turns, and the median of a / b."""
     ta, tb, ratio = [], [], []
     for i in range(steps + WARMUP):
+        first, second = (a, b) if i % 2 == 0 else (b, a)  # neither always goes first
         t0 = time.perf_counter()
-        a()
+        first()
         t1 = time.perf_counter()
-        b()
+        second()
         t2 = time.perf_counter()
+        a_ms, b_ms = ((t1 - t0), (t2 - t1)) if i % 2 == 0 else ((t2 - t1), (t1 - t0))
         if i >= WARMUP:
-            ta.append((t1 - t0) * 1000.0)
-            tb.append((t2 - t1) * 1000.0)
-            ratio.append((t1 - t0) / (t2 - t1))
+            ta.append(a_ms * 1000.0)
+            tb.append(b_ms * 1000.0)
+            ratio.append(a_ms / b_ms)
     a_ms = (statistics.median(ta), min(ta))
     return a_ms, (statistics.median(tb), min(tb)), statistics.median(ratio)
 

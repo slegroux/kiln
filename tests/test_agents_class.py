@@ -632,6 +632,16 @@ class PutsAnArrayInAField(agents.Agent):
             self.x = other.vel
 
 
+SCRATCH = np.zeros(2)  # a module array named like the step's local below
+
+
+class ShadowsAModuleArray(agents.Agent):
+    def step(self):
+        for other in self.neighbours:
+            SCRATCH = other.vel  # noqa: N806
+            SCRATCH[0] = 1.0
+
+
 class TextInAField(agents.Agent):
     x: float = 0.0
 
@@ -646,6 +656,7 @@ class TextInAField(agents.Agent):
         (PutsAnArrayInAField, (), r"line \d+: .*a field holds one number per agent, and this "
          r"puts an array in one"),
         (TextInAField, ("a",), r"line \d+: .*a field holds numbers, and this puts text in one"),
+        (ShadowsAModuleArray, (), r"line \d+: an agent changes only itself; a neighbour's"),
     ],
 )  # fmt: skip
 @pytest.mark.parametrize("cores", [False, True])
@@ -1470,3 +1481,18 @@ def test_dividing_by_zero_gives_numpys_values_on_either_side_of_all_cores(n):
     got = [getattr(pop, f)[7].item() for f in "abcmq"]
     assert got[0] == math.inf and math.isnan(got[1]) and got[2:] == [math.inf, 0, 0]
     assert [getattr(pop, f)[8].item() for f in "abcmq"] == [0.5, 0.0, 3.0, 2, 1]
+
+
+def test_a_large_first_run_pins_the_globals_once(monkeypatch):
+    calls = []
+    pin = _compile.fingerprint
+
+    def counted(step):
+        calls.append(step)
+        return pin(step)
+
+    monkeypatch.setattr(_compile, "fingerprint", counted)
+    kind = divider()  # fresh: its first run builds the one-core kernel, then all cores
+    kind.run(kind.population(agent_module._CORES_FROM), 7)
+    assert kind._step.kernel is not None and kind._step.kernel_cores is not None
+    assert len(calls) == 1

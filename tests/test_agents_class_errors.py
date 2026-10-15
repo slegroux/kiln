@@ -396,6 +396,12 @@ REFUSED = {
         body="        self.energy = np.dot(self.vel, self.vel)  # here",
         says="step calls np.dot; numba compiles it only with scipy",
     ),
+    "np.linalg.norm in an njit helper": dict(
+        imports="\n\n@numba.njit\ndef length(v):\n    return np.linalg.norm(v)\n",
+        body="        self.energy = length(self.vel)  # here",
+        says="step calls length, which uses np.linalg, np.dot or @ .*, line \\d+\\); numba "
+        "compiles it only with scipy",
+    ),
     "@ on arrays": dict(
         body="        self.energy = self.vel @ self.vel  # here",
         says="step multiplies with @; numba compiles it only with scipy",

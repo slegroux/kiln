@@ -29,6 +29,7 @@ import inspect
 import linecache
 import os
 import re
+import textwrap
 import traceback
 import types
 from typing import TYPE_CHECKING
@@ -231,6 +232,45 @@ _NO_SCIPY = (
     "numba compiles it only with scipy, which Kiln doesn't use. For 2D vectors use "
     "math.hypot(x, y) for a length, or write the sum, a[0] * b[0] + a[1] * b[1]"
 )
+
+
+def _scipy_in(target: object, depth: int = 0) -> tuple[str, int] | None:
+    """Where an ``@numba.njit`` function calls what needs scipy, however deep: (file, line)."""
+    function = getattr(target, "py_func", None)
+    if not isinstance(function, types.FunctionType) or depth > 8:
+        return None
+    try:
+        lines, first = inspect.getsourcelines(function)
+        tree = ast.parse(textwrap.dedent("".join(lines)))
+        path = inspect.getsourcefile(function) or "<helper>"
+    except (OSError, TypeError, SyntaxError):
+        return None
+    for node in sorted(ast.walk(tree), key=_place):
+        if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, ast.MatMult):
+            return path, first + node.lineno - 1
+        if isinstance(node, ast.Call):
+            called = resolve(node.func, function.__globals__)
+            if _needs_scipy(called):
+                return path, first + node.lineno - 1
+            deeper = _scipy_in(called, depth + 1)
+            if deeper is not None:
+                return deeper
+    return None
+
+
+def no_scipy(step: kiln.agents._rewrite.Step) -> str:
+    """numba's ImportError for scipy, from a helper the step calls, on the step's line."""
+    glob = step.one.__globals__
+    for node in sorted(ast.walk(_source(step)), key=_place):
+        if isinstance(node, ast.Call):
+            found = _scipy_in(resolve(node.func, glob))
+            if found is not None:
+                return (
+                    f"{step.where}, line {node.lineno}: step calls {ast.unparse(node.func)}, "
+                    f"which uses np.linalg, np.dot or @ ({found[0]}, line {found[1]}); "
+                    f"{_NO_SCIPY}"
+                )
+    return f"{step.where}: a function the step calls uses np.linalg, np.dot or @; {_NO_SCIPY}"
 
 
 def _needs_scipy(target: object) -> bool:
@@ -536,7 +576,8 @@ def _shared_write(step: kiln.agents._rewrite.Step, text: str, code: str) -> str 
     target = code.split("=")[0] if re.search(r"[^=!<>]=[^=]", code) else code
     names = sorted(set(re.findall(r"[A-Za-z_]\w*", target)))
     glob = step.one.__globals__
-    module = [n for n in names if isinstance(glob.get(n), np.ndarray) and n not in step.params]
+    mine = {*step.params, *(_locals(step.tree) if step.tree is not None else ())}
+    module = [n for n in names if isinstance(glob.get(n), np.ndarray) and n not in mine]
     neighbour = (
         "an agent changes only itself; a neighbour's fields "
         f"({step.other or 'other'}.<field>) are a copy taken when run() began, and can be "

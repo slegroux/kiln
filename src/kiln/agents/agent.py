@@ -256,8 +256,11 @@ class Agent:
             step.parallel = _compile.calls_parallel(step)
             if not step.debug:  # both kernels see the globals as they are now
                 _compile.freeze(step)
+        # What the step reads, pinned once for the builds of this run (a fingerprint
+        # hashes every global array); a build in a later run pins it again.
+        pinned = _compile.pin(step) if first and not step.debug else _compile.FRESH
         if step.writes is None and step.kernel is None and not step.debug:
-            step.kernel = _compile.build(step)  # compiles nothing until it is called
+            step.kernel = _compile.build(step, pinned=pinned)  # compiles nothing yet
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
         cores = len(pop) >= _CORES_FROM and not (step.writes or parallel or step.debug)
@@ -268,7 +271,7 @@ class Agent:
         shared = args if step.writes or step.debug else tuple(_read_only(a) for a in args)
         kernel = step.kernel_cores if cores else step.kernel
         if kernel is None:
-            kernel = _compile.build(step, cores)
+            kernel = _compile.build(step, cores, pinned)
             if cores:
                 step.kernel_cores = kernel
             else:
@@ -285,7 +288,7 @@ class Agent:
             # to run(), the step runs on one core from now on, agent by agent, with the
             # arrays writable; if not, the same refusal comes back and is said.
             if step.kernel is None:
-                step.kernel = _compile.build(step)
+                step.kernel = _compile.build(step, pinned=pinned)
             try:
                 with _ALL_CORES if parallel else contextlib.nullcontext():
                     step.kernel(n, *arrays, *args)
@@ -319,6 +322,8 @@ def _raise(
         except Exception:  # an error that takes other arguments
             new = RuntimeError(message)
         raise new from found or error
+    if isinstance(error, ImportError) and "scipy" in str(error):  # np.linalg in a helper
+        raise TypeError(_checks.no_scipy(step)) from error
     message = _checks.compile_error(cls, step, error)
     if message is None:
         raise error
