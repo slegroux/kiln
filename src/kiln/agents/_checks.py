@@ -295,8 +295,30 @@ def passes_self(where: str, me: str, node: ast.Call, glob: dict) -> str:
     )
 
 
+def draws_in(node: ast.AST, me: str) -> tuple[int, str] | None:
+    """The line and name of the first ``self.random()`` or ``self.normal()`` in ``node``."""
+    for inner in ast.walk(node):
+        if not isinstance(inner, ast.Call):
+            continue
+        func = inner.func
+        if (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Name)
+            and func.value.id == me
+            and func.attr in DRAWS
+        ):
+            return inner.lineno, func.attr
+    return None
+
+
 def self_in_function(where: str, node: ast.AST, me: str) -> str | None:
     """A function or lambda inside step that uses ``self``, which it can't; None if not."""
+    draw = draws_in(node, me)
+    if draw is not None:
+        return (
+            f"{where}, line {draw[0]}: a function inside step can't draw {me}.{draw[1]}(); "
+            f"draw in step and pass the number, as x = {me}.random(), then f(x)"
+        )
     for inner in ast.walk(node):
         if isinstance(inner, ast.Name) and inner.id == me:
             return (
@@ -423,7 +445,7 @@ def _locals(fn: ast.FunctionDef) -> set[str]:
     return names
 
 
-def _call_hint(call: str, module: str, name: str) -> str:
+def _call_hint(call: str, module: str, name: str, owner: str) -> str:
     if module.startswith("kiln.agents") and name in STEERING:
         return _whole(call, "self", name)
     if module.startswith("kiln.agents"):
@@ -433,8 +455,11 @@ def _call_hint(call: str, module: str, name: str) -> str:
         )
     if module.startswith("kiln.graphics"):
         return "Draw in draw(), from the population's arrays, such as kiln.circles(pop.pos, ...)"
-    if module.split(".")[0] == "kiln" and name == "random":
-        return "Use random.random() here, or random.uniform(a, b): a new number for each agent"
+    if module.split(".")[0] == "kiln" and name in ("random", "random_gaussian"):
+        return (
+            "Use self.random() here, or self.normal(mu, sigma): the agent's own numbers, "
+            f"from the rng passed to run ({owner}.run(pop, ..., rng=rng))"
+        )
     if module.split(".")[0] == "kiln" and name == "noise":
         return (
             f"Compute it into a field before run(), since {call} takes arrays: with "
@@ -671,7 +696,7 @@ def calls(step: kiln.agents._rewrite.Step) -> None:
         raise TypeError(
             f"{step.where}, line {node.lineno}: step calls {call}, which runs only in plain "
             "Python; a compiled step can call math, numpy, random and @numba.njit functions. "
-            f"{_call_hint(call, module, target.__name__)}"
+            f"{_call_hint(call, module, target.__name__, step.owner)}"
         )
 
 

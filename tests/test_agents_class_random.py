@@ -20,6 +20,7 @@ import types
 import numba
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 from kiln import agents
 from kiln.agents import _compile, _rng
@@ -386,10 +387,57 @@ def test_random_a_step_that_draws_needs_the_rng():
     at = line_of(NoRng, "self.random()")
     with pytest.raises(
         TypeError,
-        match=rf"line {at}: `self.u \+= self.random\(\)` draws random numbers, from the "
-        r"generator passed to run: NoRng.run\(pop, \.\.\., rng=rng\)",
+        match=rf"line {at}: `self.random\(\)` draws random numbers, so run needs a "
+        r"generator: NoRng.run\(pop, \.\.\., rng=rng\)",
     ):
         NoRng.run(NoRng.population(2))
+
+
+class LongDraw(agents.Agent):
+    u: float = 0.0
+
+    def step(self):
+        self.u = 1.0 + self.normal(
+            0.0,
+            2.0,
+        )
+
+
+def test_random_the_missing_rng_message_quotes_the_whole_draw():
+    at = line_of(LongDraw, "self.normal(")
+    with pytest.raises(TypeError, match=rf"line {at}: `self.normal\(0.0, 2.0\)` draws"):
+        LongDraw.run(LongDraw.population(2))
+
+
+class Plain(agents.Agent):
+    u: float = 0.0
+
+    def step(self, dt):
+        self.u += dt
+
+
+@pytest.mark.parametrize("kind", [NoRng, Plain])
+@pytest.mark.parametrize(
+    "rng",
+    [7, np.random.RandomState(1), np.random.default_rng],
+    ids=["int", "RandomState", "uncalled"],
+)
+def test_random_an_rng_that_isnt_a_generator_is_refused_drawing_or_not(kind, rng):
+    args = () if kind is NoRng else (0.1,)
+    with raises_bad_type(  # beartype's violation under KILN_TYPECHECK=1, Kiln's otherwise
+        TypeError,
+        match=rf"{kind.__name__}.run: rng is a generator, made once with "
+        rf"np.random.default_rng\(seed\); got {type(rng).__name__}",
+        param="rng",
+    ):
+        kind.run(kind.population(2), *args, rng=rng)
+
+
+def test_random_a_generator_given_for_a_step_parameter_is_told_to_go_by_name():
+    with pytest.raises(
+        TypeError, match=r"run got a generator for dt, .*; pass the generator by name, as rng=rng"
+    ):
+        Plain.run(Plain.population(2), np.random.default_rng(0))
 
 
 def test_random_the_rng_passed_as_a_step_parameter_is_told_to_go_by_name():
@@ -461,6 +509,53 @@ def test_random_a_draw_written_wrong_is_refused_on_its_line(tmp_path, name):
     with pytest.raises(TypeError, match=says) as error:
         exec(code, {"__name__": "bad_step"})
     assert f"line {body.count(chr(10)) + 8}" in str(error.value)
+
+
+NESTED = {
+    "a def": (
+        "def f():\n            return self.random()\n        self.u = f()",
+        r"line 9: a function inside step can't draw self.random\(\); draw in step and pass "
+        r"the number, as x = self.random\(\), then f\(x\)",
+    ),
+    "a lambda": (
+        "f = lambda: self.normal(0.0, 1.0)\n        self.u = f()",
+        r"line 8: a function inside step can't draw self.normal\(\)",
+    ),
+    "a generator expression": (
+        "self.u = sum(self.random() for _ in range(3))",
+        r"line 8: a compiled step can't draw self.random\(\) in a generator expression; make "
+        r"it a list, as sum\(\[self.random\(\) for _ in range\(3\)\]\)",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", list(NESTED))
+def test_random_a_draw_in_a_nested_function_or_generator_says_what_to_do(tmp_path, name):
+    body, says = NESTED[name]
+    source = (
+        "from kiln import agents\n\n\nclass Bad(agents.Agent):\n    u: float = 0.0\n\n"
+        f"    def step(self):\n        {body}\n"
+    )
+    path = tmp_path / "nested_step.py"
+    path.write_text(source)
+    with pytest.raises(TypeError, match=says):
+        exec(compile(source, str(path), "exec"), {"__name__": "nested_step"})
+
+
+class ListDraws(agents.Agent):
+    u: float = 0.0
+
+    def step(self):
+        self.u = sum([self.random() for _ in range(3)])
+
+
+def test_random_draws_in_a_list_comprehension_run(one_core):
+    pop = ListDraws.population(5)
+    ListDraws.run(pop, rng=np.random.default_rng(1))
+    key = np.random.default_rng(1).integers(2**64, dtype=np.uint64)
+    units = [[_rng.units(key, i, d)[0] for d in range(3)] for i in pop.id]
+    want = [0 + a + b + c for a, b, c in units]  # in order: Python's sum() compensates
+    assert pop.u.tolist() == want
 
 
 class Spread(agents.Agent):

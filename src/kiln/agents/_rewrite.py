@@ -132,6 +132,7 @@ class Step:
             closure at the first run.
         drawn: The line of its first random draw (``self.random()``, ``self.normal()``,
             ``agents.wander(self, ...)``), which makes it take the run's key; None if none.
+        drawn_call: That draw's call as written, for messages.
     """
 
     one: Callable
@@ -162,6 +163,7 @@ class Step:
     reach: bool = False
     draws: tuple[str, ...] = ()
     drawn: int | None = None
+    drawn_call: str = ""
 
 
 class _Rows(ast.NodeTransformer):
@@ -182,6 +184,7 @@ class _Rows(ast.NodeTransformer):
         self.steers: set[str] = set()
         self.draws: set[str] = set()
         self.drawn: int | None = None
+        self.drawn_call = ""
         self.other: str | None = None  # the neighbour's name, inside its loop
         self.them: str | None = None  # and after it, for messages
 
@@ -320,15 +323,16 @@ class _Rows(ast.NodeTransformer):
         numba can't type a local given a value inside an expression (``:=``).
         """
         if self.drawn is None:
-            self.drawn = node.lineno
+            self.drawn, self.drawn_call = node.lineno, ast.unparse(node)
         ident = ast.Subscript(self._row("id", node), ast.Name(ROW, ast.Load()), ast.Load())
         return [ast.Name(KEY, ast.Load()), ident, ast.Name(DRAW, ast.Load()), _passed_row()]
 
     def _draw(self, name: str, node: ast.Call) -> ast.Call:
         """``self.random()`` or ``self.normal(mu, sigma)`` as this agent's next draw (``_rng``)."""
+        reads = self._draw_reads(node)  # before the arguments are rewritten: it quotes them
         args = [self.visit(a) for a in _checks.draw_call(self.where, self.me, name, node)]
         self.draws.add(name)
-        call = ast.Call(ast.Name(draw_cell(name), ast.Load()), [*self._draw_reads(node), *args], [])
+        call = ast.Call(ast.Name(draw_cell(name), ast.Load()), [*reads, *args], [])
         return ast.fix_missing_locations(ast.copy_location(call, node))
 
     def _steer(self, name: str, node: ast.Call) -> ast.Call:
@@ -403,6 +407,16 @@ class _Rows(ast.NodeTransformer):
 
     def visit_Lambda(self, node):
         return self._inner(node)
+
+    def visit_GeneratorExp(self, node):  # numba compiles a generator only as a closure
+        draw = _checks.draws_in(node, self.me)
+        if draw is not None:
+            raise TypeError(
+                f"{self.where}, line {draw[0]}: a compiled step can't draw {self.me}."
+                f"{draw[1]}() in a generator expression; make it a list, as "
+                f"sum([{self.me}.random() for _ in range(3)])"
+            )
+        return self.generic_visit(node)
 
 
 def _plain_parameters(fn: ast.FunctionDef, where: str) -> list[str]:
@@ -522,4 +536,5 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool) -> Step:
         reach=rows.reach,
         draws=draws,
         drawn=rows.drawn,
+        drawn_call=rows.drawn_call,
     )

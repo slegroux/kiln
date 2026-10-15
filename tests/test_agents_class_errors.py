@@ -400,7 +400,12 @@ REFUSED = {
     ),
     "kiln.random": dict(
         body="        self.energy += kiln.random() * dt  # here",
-        says="Use random.random\\(\\) here, or random.uniform",
+        says="Use self.random\\(\\) here, or self.normal\\(mu, sigma\\): the agent's own numbers, "
+        "from the rng passed to run \\(Grazer.run\\(pop, \\.\\.\\., rng=rng\\)\\)",
+    ),
+    "kiln.random_gaussian": dict(
+        body="        self.energy += kiln.random_gaussian(0.0, 1.0) * dt  # here",
+        says="Use self.random\\(\\) here, or self.normal\\(mu, sigma\\)",
     ),
     "kiln.mouse.x": dict(
         body="        self.energy = kiln.mouse.x  # here",

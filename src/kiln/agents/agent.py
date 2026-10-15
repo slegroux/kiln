@@ -282,8 +282,9 @@ class Agent:
             TypeError: If the class has no ``step``; the step reads a field the class
                 doesn't declare, calls a function that runs only in plain Python or reads
                 a list, dict or set global; ``pop`` is not a population with the class's
-                fields; ``args`` are not as many as the step's parameters after ``self``;
-                the step draws random numbers and ``rng`` is None;
+                fields; ``args`` are not as many as the step's parameters after ``self``,
+                or one of them is a generator; ``rng`` is neither None nor a numpy
+                ``Generator``; the step draws random numbers and ``rng`` is None;
                 the step writes into an array it can only read (a neighbour's field, or one
                 of the module's arrays); a steering function's arguments don't fit it, or
                 the population isn't 2D; or numba can't compile the step,
@@ -312,19 +313,30 @@ class Agent:
                 f"{name}.run: the population has no field {', '.join(missing)}; "
                 f"make it with {name}.population(n)"
             )
+        by_name = "; pass the generator by name, as rng=rng"
         if len(args) != len(step.params):
             takes = ", ".join(step.params) if step.params else "nothing"
             generator = any(isinstance(a, np.random.Generator) for a in args)
             raise TypeError(
                 f"{step.where}: step takes {takes} after {step.me}; "
                 f"run got {len(args)} value{'s' if len(args) != 1 else ''} after the population"
-                + ("; pass the generator by name, as rng=rng" if generator else "")
+                + (by_name if generator else "")
+            )
+        for param, arg in zip(step.params, args, strict=True):  # a step draws with self
+            if isinstance(arg, np.random.Generator):
+                raise TypeError(
+                    f"{step.where}: run got a generator for {param}, the step's own "
+                    f"parameter{by_name}; inside the step, {step.me}.random() draws from it"
+                )
+        if rng is not None and not isinstance(rng, np.random.Generator):
+            raise TypeError(
+                f"{name}.run: rng is a generator, made once with np.random.default_rng(seed); "
+                f"got {type(rng).__name__}"
             )
         if step.drawn is not None and rng is None:
-            line = step.source[step.drawn - step.first].strip()
             raise TypeError(
-                f"{step.where}, line {step.drawn}: `{line}` draws random numbers, from the "
-                f"generator passed to run: {name}.run(pop, ..., rng=rng), with "
+                f"{step.where}, line {step.drawn}: `{step.drawn_call}` draws random numbers, "
+                f"so run needs a generator: {name}.run(pop, ..., rng=rng), with "
                 "rng = np.random.default_rng(seed) made once"
             )
         if cls not in step.checked:  # a base's step may use fields its subclasses declare
