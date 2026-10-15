@@ -2,8 +2,9 @@
 
 A forager is a class: its field, ``energy``, is declared with a type, and ``step`` says
 what one forager does, with a plain ``if`` and ``else``. A hungry one flies straight for
-the coal and fills up when it reaches it; a fed one wanders, pushed a little sideways
-each step, and burns its energy as it flies, until it is hungry again. Kiln keeps the
+the coal (``agents.seek(self, ...)``, this forager's force) and fills up when it reaches
+it; a fed one wanders (``agents.wander(self, ...)``), pushed a little sideways each
+step, and burns its energy as it flies, until it is hungry again. Kiln keeps the
 foragers as arrays (``Forager.population`` makes an ``agents.Population``) and runs every
 forager's step compiled (``Forager.run``), so the class costs no more than array code.
 The first run compiles the step in a few tenths of a second; the next run of the sketch
@@ -43,22 +44,11 @@ class Forager(agents.Agent):
 
     def step(self, dt, fx, fy):
         if self.energy < 1.0:  # hungry: fly straight for the coal at full speed
-            dx, dy = fx - self.pos[0], fy - self.pos[1]
-            d = math.hypot(dx, dy)
-            if d < EAT:
+            if math.hypot(fx - self.pos[0], fy - self.pos[1]) < EAT:
                 self.energy = FULL
-            k = SPEED / d if d > 0 else 0.0
-            ax = dx * k - self.vel[0]
-            ay = dy * k - self.vel[1]
+            ax, ay = agents.seek(self, (fx, fy), SPEED)
         else:  # fed: a random push, sideways to the way it flies
-            ax, ay = np.random.normal(0.0, 1.0), np.random.normal(0.0, 1.0)
-            s = math.hypot(self.vel[0], self.vel[1])
-            if s > 0:
-                along = (ax * self.vel[0] + ay * self.vel[1]) / (s * s)
-                ax -= along * self.vel[0]
-                ay -= along * self.vel[1]
-            ax *= WANDER
-            ay *= WANDER
+            ax, ay = agents.wander(self, WANDER)
         self.vel[0] += ax * dt
         self.vel[1] += ay * dt
         s = math.hypot(self.vel[0], self.vel[1])

@@ -401,6 +401,27 @@ class DebugBoid(Boid, debug=True):
     pass
 
 
+class SteerBoid(agents.Agent):
+    # The same flock with the steering functions, each this boid's force (bench/agents.py
+    # times a copy of it too).
+    def step(self, dt, w, h):
+        sx, sy = agents.separate(self, R_SEP)
+        ax, ay = agents.align(self, R)
+        cx, cy = agents.cohere(self, R)
+        self.vel[0] += (sx + ax + cx) * dt
+        self.vel[1] += (sy + ay + cy) * dt
+        s = math.hypot(self.vel[0], self.vel[1])
+        if s > MAX_SPEED:
+            self.vel[0] *= MAX_SPEED / s
+            self.vel[1] *= MAX_SPEED / s
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % w
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % h
+
+
+class DebugSteerBoid(SteerBoid, debug=True):
+    pass
+
+
 def flock(n, seed=1):
     """A 16:9 world in which ``n`` boids have about 10 neighbours each; 1 in 20 too fast."""
     w = math.sqrt(n * math.pi * R * R / 10 * 16 / 9)
@@ -476,6 +497,34 @@ def test_flock_compiled_matches_debug(one_core):
         class_flock(Boid, fast, w, h)
         class_flock(DebugBoid, slow, w, h)
     assert pos_vel_difference(fast, slow) <= 1e-12
+
+
+@pytest.mark.parametrize("kind", [SteerBoid, DebugSteerBoid])
+def test_steering_flock_matches_separate_align_cohere(one_core, kind):
+    w, h, pos, vel = flock(3_000)
+    theirs = agents.Population(len(pos))
+    theirs.pos[:], theirs.vel[:] = pos, vel
+    ours = kind.population(len(pos), pos=pos, vel=vel)
+    for _ in range(3):
+        arrays_flock(theirs, w, h)
+        class_flock(kind, ours, w, h)
+    assert pos_vel_difference(ours, theirs) <= 1e-12
+
+
+def test_steering_flock_on_all_cores_is_the_flock_on_one(monkeypatch):
+    w, h, pos, vel = flock(3_000)
+    one = SteerBoid.population(len(pos), pos=pos, vel=vel)
+    every = SteerBoid.population(len(pos), pos=pos, vel=vel)
+    hand = Boid.population(len(pos), pos=pos, vel=vel)
+    for _ in range(3):
+        monkeypatch.setattr(agent_module, "_CORES_FROM", 10**12)
+        class_flock(SteerBoid, one, w, h)
+        class_flock(Boid, hand, w, h)
+        monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
+        class_flock(SteerBoid, every, w, h)
+    assert SteerBoid._step.kernel_cores is not None
+    assert pos_vel_difference(one, every) == 0.0
+    assert pos_vel_difference(one, hand) <= 1e-12  # the hand-written flock, too
 
 
 @numba.njit
