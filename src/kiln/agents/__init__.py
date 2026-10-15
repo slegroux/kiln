@@ -19,7 +19,9 @@ gives the rays' directions), ``drive`` turns its outputs into velocities, and
 agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
 composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. An
 ``Agent`` class declares its fields with types and a ``step`` written for one agent;
-``Agent.run`` runs that step for every agent of its population, compiled.
+``Agent.run`` runs that step for every agent of its population, compiled. Inside a step,
+the steering functions take the agent first and give its force: ``fx, fy =
+agents.seek(self, target, max_speed)``.
 """
 
 from kiln.agents.agent import Agent

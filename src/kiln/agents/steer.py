@@ -22,6 +22,10 @@ search at the current positions. Sensed pairs are measured again where the agent
 now if they moved since ``sense``: a pair that drifted out of the radius gives no force.
 Senses with a field of view (``pop.sense(radius, fov=...)``) keep only the neighbours
 each agent sees. An agent without neighbours gets no force from them.
+
+Inside an ``Agent``'s ``step``, the same functions called with ``self`` first give that one
+agent's force, compiled, as a tuple ``(fx, fy)``: ``fx, fy = agents.seek(self, target,
+max_speed)``.
 """
 
 from __future__ import annotations
@@ -70,6 +74,9 @@ def seek(pop: Population, target: ArrayLike, max_speed: ArrayLike) -> np.ndarray
     The force is ``desired - vel``, where the desired velocity points at the target with
     length ``max_speed``. Agents overshoot and turn back; ``arrive`` slows down instead.
 
+    Inside an ``Agent``'s ``step``, ``agents.seek(self, target, max_speed)`` gives this
+    agent's force, as a tuple ``(fx, fy)``.
+
     Args:
         pop: The population.
         target: One point for all agents, shape (dim,), or one per agent, (n, dim).
@@ -91,6 +98,9 @@ def arrive(
 
     Like ``seek``, but within ``slow_radius`` of the target the desired speed falls in
     proportion to the distance, reaching zero at the target.
+
+    Inside an ``Agent``'s ``step``, ``agents.arrive(self, target, max_speed,
+    slow_radius)`` gives this agent's force, as a tuple ``(fx, fy)``.
 
     Args:
         pop: The population.
@@ -125,6 +135,9 @@ def flee(
 
     The opposite of ``seek``. Agents at ``radius`` or further get no force.
 
+    Inside an ``Agent``'s ``step``, ``agents.flee(self, threat, max_speed)`` gives this
+    agent's force, as a tuple ``(fx, fy)``.
+
     Args:
         pop: The population.
         threat: One point for all agents, shape (dim,), or one per agent, (n, dim).
@@ -150,6 +163,10 @@ def wander(pop: Population, strength: float, rng: np.random.Generator) -> np.nda
     by a random amount drawn afresh from ``rng`` at every call, so headings drift in a
     random walk while speeds stay as they are. The same ``rng`` state gives the same
     forces.
+
+    Inside an ``Agent``'s ``step``, ``agents.wander(self, strength)`` gives this agent's
+    force, as a tuple ``(fx, fy)``, drawn from the step's own random numbers: it takes no
+    ``rng`` there.
 
     Args:
         pop: The population.
@@ -178,6 +195,9 @@ def separate(pop: Population, radius: float, mask: ArrayLike | None = None) -> n
     none. The result is the force the masked agents would get if they were a population
     of their own. For an agent in the mask it equals the full ``separate`` minus the
     pushes from neighbours outside the mask; for an agent outside it is zero.
+
+    Inside an ``Agent``'s ``step``, ``agents.separate(self, radius)`` gives this agent's
+    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``.
 
     Args:
         pop: The population.
@@ -242,6 +262,9 @@ def align(pop: Population, radius: float) -> np.ndarray:
 
     The force is ``mean_vel - vel`` over the neighbours closer than ``radius``.
 
+    Inside an ``Agent``'s ``step``, ``agents.align(self, radius)`` gives this agent's
+    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``.
+
     Args:
         pop: The population.
         radius: How far an agent sees its neighbours, world units.
@@ -258,6 +281,9 @@ def cohere(pop: Population, radius: float) -> np.ndarray:
 
     The force is ``centre - pos`` over the neighbours closer than ``radius``: a spring of
     one per second squared.
+
+    Inside an ``Agent``'s ``step``, ``agents.cohere(self, radius)`` gives this agent's
+    force, as a tuple ``(fx, fy)``, from the neighbours of the last ``pop.sense``.
 
     Args:
         pop: The population.
@@ -278,6 +304,9 @@ def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray
     ``max_speed``, and a weaker one for that fraction of it: where the flow is 0.5 long,
     agents go at half speed, and where it is zero, they slow down to a stop. After
     Reynolds, Steering Behaviors For Autonomous Characters (1999), flow field following.
+
+    Inside an ``Agent``'s ``step``, ``agents.follow(self, flow, max_speed)`` gives this
+    agent's force, as a tuple ``(fx, fy)``, with the ``FlowField`` passed to ``run``.
 
     Args:
         pop: The population, in 2D.
@@ -327,6 +356,10 @@ def pursue(
     doesn't aim at a point the target won't reach for ages. After Reynolds, Steering
     Behaviors For Autonomous Characters (1999).
 
+    Inside an ``Agent``'s ``step``, ``agents.pursue(self, target, target_vel,
+    max_speed)`` gives this agent's force, as a tuple ``(fx, fy)``: a neighbour is
+    pursued as ``agents.pursue(self, other.pos, other.vel, max_speed)``.
+
     Args:
         pop: The population.
         target: Where the target is: one point for all agents, (dim,), or one per
@@ -365,6 +398,10 @@ def evade(
     distance at ``max_speed``, at most ``max_lead``. Agents at ``radius`` or further from
     the threat (where it is now) get no force. After Reynolds, Steering Behaviors For
     Autonomous Characters (1999).
+
+    Inside an ``Agent``'s ``step``, ``agents.evade(self, threat, threat_vel,
+    max_speed)`` gives this agent's force, as a tuple ``(fx, fy)``: a neighbour is
+    evaded as ``agents.evade(self, other.pos, other.vel, max_speed)``.
 
     Args:
         pop: The population.
@@ -412,6 +449,9 @@ def follow_path(
     Reynolds, Steering Behaviors For Autonomous Characters (1999), path following.
 
     It costs one distance per agent and segment, so keep paths to tens of points.
+
+    Inside an ``Agent``'s ``step``, ``agents.follow_path(self, path, radius,
+    max_speed)`` gives this agent's force, as a tuple ``(fx, fy)``.
 
     Args:
         pop: The population.
@@ -473,6 +513,9 @@ def contain(pop: Population, bounds: ArrayLike, margin: float, max_speed: ArrayL
     ``max_speed / weight`` world units, and just short of the wall in one of half that.
     After Reynolds, Steering Behaviors For Autonomous Characters (1999), containment.
 
+    Inside an ``Agent``'s ``step``, ``agents.contain(self, bounds, margin, max_speed)``
+    gives this agent's force, as a tuple ``(fx, fy)``.
+
     Args:
         pop: The population.
         bounds: The box, as its lowest and highest corners: ``((0, 0), (width,
@@ -532,6 +575,9 @@ def avoid(
     them up, or the others pull agents into the obstacles.
 
     It costs one test per agent and obstacle.
+
+    Inside an ``Agent``'s ``step``, ``agents.avoid(self, centers, radii)`` gives this
+    agent's force, as a tuple ``(fx, fy)``.
 
     Args:
         pop: The population, in 2 or more dimensions.
