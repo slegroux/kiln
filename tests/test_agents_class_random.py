@@ -113,6 +113,7 @@ def python_draws(key, ids, draws):
     return np.array(rows)
 
 
+@pytest.mark.slow  # compiles the generator
 def test_random_compiled_and_plain_python_draw_the_same_bits():
     rng = np.random.default_rng(3)
     ids = rng.integers(0, 2**62, 20_000)
@@ -220,12 +221,12 @@ print(numba.get_num_threads(), digest)
 """
 
 
-def test_random_draws_the_same_on_1_3_and_12_threads(tmp_path):
+def draws_the_same_on(tmp_path, counts):
     script = tmp_path / "threads.py"
     script.write_text(THREADS)
     env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path / "cache"), PYTHONDONTWRITEBYTECODE="1")
     out = {}
-    for threads in (1, 3, min(12, os.cpu_count() or 1)):
+    for threads in counts:
         done = subprocess.run(
             [sys.executable, str(script)],
             env=dict(env, NUMBA_NUM_THREADS=str(threads)),
@@ -238,6 +239,15 @@ def test_random_draws_the_same_on_1_3_and_12_threads(tmp_path):
         assert int(got) == threads
         out[threads] = digest
     assert len(set(out.values())) == 1, out
+
+
+def test_random_draws_run_on_3_threads(tmp_path):
+    draws_the_same_on(tmp_path, (3,))
+
+
+@pytest.mark.slow  # a third fresh Python, on up to 12 threads
+def test_random_draws_the_same_on_1_3_and_12_threads(tmp_path):
+    draws_the_same_on(tmp_path, (1, 3, min(12, os.cpu_count() or 1)))
 
 
 class Branchy(agents.Agent):
@@ -312,8 +322,15 @@ def test_random_edge_cases_draw_the_same_in_every_mode(monkeypatch, kind, n, big
         assert np.array_equal(one, edge_run(kind, mode, n, big, monkeypatch), equal_nan=True)
 
 
-@pytest.mark.parametrize("big", [False, True])
-@pytest.mark.parametrize("kind", [Branchy, InNeighbours])
+@pytest.mark.parametrize(
+    ("kind", "big"),
+    [
+        (Branchy, False),
+        pytest.param(Branchy, True, marks=pytest.mark.slow),
+        pytest.param(InNeighbours, False, marks=pytest.mark.slow),
+        pytest.param(InNeighbours, True, marks=pytest.mark.slow),
+    ],
+)
 def test_random_edge_cases_on_all_cores_at_6000(monkeypatch, kind, big):
     one = edge_run(kind, "one core", 6_000, big, monkeypatch)
     assert np.array_equal(one, edge_run(kind, "all cores", 6_000, big, monkeypatch))
@@ -477,6 +494,7 @@ def test_random_cache_key_holds_the_generators_source(monkeypatch):
     assert _compile.build(step).py_func.__name__ != name  # an edited _rng.py misses
 
 
+@pytest.mark.slow  # a fresh Python; the fast tier's import test is in test_agents_class.py
 def test_random_a_class_that_draws_imports_no_numba_until_it_runs(tmp_path):
     code = textwrap.dedent(
         """

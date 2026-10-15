@@ -531,6 +531,12 @@ def _own(body: list[ast.stmt]):
                 yield from _own(value.body)
 
 
+NO_SOURCE = (
+    "{where}: Kiln compiles a step from its source, and a class typed at `python -c` or read "
+    "from stdin has none that Kiln can use; put the class in a .py file or a notebook cell"
+)
+
+
 def rewrite(step: types.FunctionType, owner: str, debug: bool, role: str = "step") -> Step:
     """The step rewritten as one agent's function; compiling waits for the first run.
 
@@ -556,6 +562,8 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool, role: str = "step
     """
     path = inspect.getsourcefile(step) or "<step>"
     where = f"{step.__qualname__} ({path})"
+    if path in ("<step>", "<string>"):  # python -c, or a script read from stdin
+        raise TypeError(NO_SOURCE.format(where=step.__qualname__))
     if "__class__" in step.__code__.co_freevars:
         raise TypeError(
             f"{where}: step calls super(), which a compiled step can't; a subclass without "
@@ -568,7 +576,10 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool, role: str = "step
             f"{where}: step uses {', '.join(step.__code__.co_freevars)} from the function "
             "around the class; make them module globals or pass them to run()"
         )
-    lines, first = inspect.getsourcelines(step)
+    try:
+        lines, first = inspect.getsourcelines(step)
+    except OSError:
+        raise TypeError(NO_SOURCE.format(where=step.__qualname__)) from None
     tree = ast.parse(textwrap.dedent("".join(lines)))
     ast.increment_lineno(tree, first - 1)
     fn = tree.body[0]

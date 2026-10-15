@@ -617,6 +617,7 @@ assert "numba" in sys.modules and pop.fx.tolist() == [3.0, 3.0], pop.fx
 """
 
 
+@pytest.mark.slow  # a fresh Python; the fast tier's import test is in test_agents_class.py
 def test_steer_in_a_class_imports_numba_only_at_the_first_run(tmp_path):
     (tmp_path / "steers.py").write_text(IMPORTS)
     done = subprocess.run(
@@ -674,6 +675,7 @@ def test_a_value_error_found_nowhere_is_said_as_numba_said_it(monkeypatch):
     assert "index" not in str(e.value)
 
 
+@pytest.mark.slow  # compiles a class again for each new type
 def test_steer_compiling_again_for_new_types_prints_no_numba_warning(monkeypatch):
     monkeypatch.setattr(_compile, "CACHE", False)  # compiled here, not loaded
 

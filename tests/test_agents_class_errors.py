@@ -675,14 +675,19 @@ def check_refused(result, case: dict, debug: bool) -> None:
 MODES = [pytest.param(False, id="compiled"), pytest.param(True, id="debug")]
 
 
+def tiered(cases):
+    """The first case is in the fast tier; the rest, each a fresh Python, are slow."""
+    return [pytest.param(c, marks=[] if i == 0 else pytest.mark.slow) for i, c in enumerate(cases)]
+
+
 @pytest.mark.parametrize("debug", MODES)
-@pytest.mark.parametrize("name", list(MISTAKES))
+@pytest.mark.parametrize("name", tiered(MISTAKES))
 def test_mistake_gets_kilns_message_on_its_line(results, name, debug):
     check_refused(results["mistake", name, debug], MISTAKES[name], debug)
 
 
 @pytest.mark.parametrize("debug", MODES)
-@pytest.mark.parametrize("name", list(CORRECT))
+@pytest.mark.parametrize("name", tiered(CORRECT))
 def test_correct_step_runs(results, name, debug):
     rc, stdout, stderr, _, _ = results["correct", name, debug]
     assert rc == 0, stderr[-3000:]
@@ -690,6 +695,6 @@ def test_correct_step_runs(results, name, debug):
 
 
 @pytest.mark.parametrize("debug", MODES)
-@pytest.mark.parametrize("name", list(REFUSED))
+@pytest.mark.parametrize("name", tiered(REFUSED))
 def test_other_mistakes_are_refused_on_their_line(results, name, debug):
     check_refused(results["refused", name, debug], REFUSED[name], debug)

@@ -150,10 +150,10 @@ def one_core(monkeypatch):
 # --- py_trees on 500 random trees ---------------------------------------------------------
 
 
-def test_random_trees_match_py_trees_in_debug_mode(tmp_path, one_core):
+def check_random_trees_in_debug_mode(tmp_path, trees):
     n = 12
     halted = preempting = 0
-    for seed in range(500):
+    for seed in range(trees):
         spec, script = random_case(seed, n)
         kind = scripted(tmp_path, spec, debug=True, tag=f"seed{seed}")
         pop = kind.population(n, uid=np.arange(n))
@@ -165,7 +165,17 @@ def test_random_trees_match_py_trees_in_debug_mode(tmp_path, one_core):
         halts = sum(e[2] == "halt" for e in log)
         halted += halts
         preempting += halts > 0
-    assert preempting > 100 and halted > 1000  # preemption is common, not occasional
+    # preemption is common, not occasional
+    assert preempting > trees / 5 and halted > trees * 2
+
+
+def test_random_trees_match_py_trees_in_debug_mode(tmp_path, one_core):
+    check_random_trees_in_debug_mode(tmp_path, 20)
+
+
+@pytest.mark.slow  # 500 classes compiled in debug mode
+def test_500_random_trees_match_py_trees_in_debug_mode(tmp_path, one_core):
+    check_random_trees_in_debug_mode(tmp_path, 500)
 
 
 def compiled_seeds():
@@ -182,7 +192,12 @@ def compiled_seeds():
     return seeds
 
 
-@pytest.mark.parametrize("seed", compiled_seeds())
+# Each compiles twice (one core, all cores): slow. The fast tier runs the same trees in debug
+# mode, and the Drone tree compiled on one core, all cores and in debug.
+@pytest.mark.parametrize(
+    "seed",
+    [pytest.param(s, marks=pytest.mark.slow) for s in compiled_seeds()],
+)
 def test_random_trees_match_py_trees_compiled(tmp_path, monkeypatch, seed):
     n = 12
     spec, script = random_case(seed, n)
@@ -220,7 +235,10 @@ def test_random_trees_match_the_array_tree(tmp_path, one_core, seed):
 
 
 # Ten trees in debug mode, three compiled: debug runs the same rewritten code.
-CHURN = [(seed, True) for seed in range(10)] + [(seed, False) for seed in range(3)]
+CHURN = [(seed, True) for seed in range(10)] + [
+    pytest.param(seed, False, marks=pytest.mark.slow)
+    for seed in range(3)  # each compiles
+]
 
 
 @pytest.mark.parametrize(("seed", "debug"), CHURN)
@@ -426,7 +444,9 @@ HAND = {
 }
 
 
-@pytest.mark.parametrize("debug", [True, False], ids=["debug", "compiled"])
+@pytest.mark.parametrize(
+    "debug", [True, pytest.param(False, marks=pytest.mark.slow)], ids=["debug", "compiled"]
+)
 @pytest.mark.parametrize("case", list(HAND))
 def test_memory_and_halt_by_hand(tmp_path, one_core, case, debug):
     spec, script, statuses, events = HAND[case]
@@ -690,6 +710,7 @@ if __name__ == "__main__":
 """
 
 
+@pytest.mark.slow  # four fresh Pythons: cold, warm, a new structure, a changed global
 def test_the_cache_holds_a_tree_and_its_structure_is_in_the_key(tmp_path):
     def child(**values):
         path = tmp_path / "grower.py"
@@ -964,7 +985,10 @@ PRELUDES = {
 }
 
 
-@pytest.mark.parametrize("case", list(ERRORS))
+@pytest.mark.parametrize(
+    "case",
+    [pytest.param(c, marks=[] if i == 0 else pytest.mark.slow) for i, c in enumerate(ERRORS)],
+)
 def test_a_newcomers_mistakes_are_said_on_their_line(tmp_path, case):
     body, pattern = ERRORS[case]
     for last, lines in sketch(tmp_path, body, PRELUDES.get(case, "")):

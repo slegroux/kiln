@@ -1120,10 +1120,10 @@ def test_import_and_class_load_no_numba_until_the_first_run(tmp_path):
     child(tmp_path / "imports.py", tmp_path / "cache", tmp_path)
 
 
-def test_cache_cold_misses_warm_hits_and_edits_give_the_new_result(tmp_path):
+def check_the_cache_through(tmp_path, edits):
     cache = tmp_path / "cache"
     seen = []
-    for what, v in EDITS:
+    for what, v in edits:
         env = sketch(tmp_path, v)
         result, hits, seconds = child(tmp_path / "run_sketch.py", cache, tmp_path, **env)
         seen.append((what, float(result), expected(v), int(hits), float(seconds)))
@@ -1136,6 +1136,16 @@ def test_cache_cold_misses_warm_hits_and_edits_give_the_new_result(tmp_path):
             assert hits == 0, f"{what}: loaded a kernel from before the change, {seen}"
 
 
+def test_cache_cold_misses_warm_hits_and_an_edit_gives_the_new_result(tmp_path):
+    check_the_cache_through(tmp_path, EDITS[:3])  # first run, nothing changed, the environment
+
+
+@pytest.mark.slow  # twelve fresh Pythons: every kind of global a step can read
+def test_cache_cold_misses_warm_hits_and_every_edit_gives_the_new_result(tmp_path):
+    check_the_cache_through(tmp_path, EDITS)
+
+
+@pytest.mark.slow  # two fresh Pythons with the cache off; the fast tier checks the cache on
 def test_cache_off_nothing_hits(tmp_path):
     env = sketch(tmp_path, START)
     for _ in range(2):
@@ -1163,6 +1173,7 @@ if __name__ == "__main__":
 """
 
 
+@pytest.mark.slow  # two fresh Pythons; the fast cache test runs a sketch cold, then warm
 def test_cache_holds_a_sketch_run_as_main(tmp_path):
     write(tmp_path / "main.py", MAIN)
     runs = [child(tmp_path / "main.py", tmp_path / "cache", tmp_path) for _ in range(2)]
@@ -1218,6 +1229,7 @@ print(
 """
 
 
+@pytest.mark.slow  # two fresh Pythons, one warm
 def test_cache_keeps_one_core_and_all_cores_apart(tmp_path):
     write(tmp_path / "cores.py", CORES)
     runs = [child(tmp_path / "cores.py", tmp_path / "cache", tmp_path) for _ in range(2)]
@@ -1247,6 +1259,7 @@ print(sum(hits), sum(misses), float(grid[0]), seconds)
 """
 
 
+@pytest.mark.slow  # two fresh Pythons, one warm
 def test_a_step_writing_into_an_array_starts_warm_from_the_cache(tmp_path):
     write(tmp_path / "ants.py", WRITER)
     cold, warm = (child(tmp_path / "ants.py", tmp_path / "cache", tmp_path) for _ in range(2))
@@ -1329,6 +1342,7 @@ def test_a_step_calling_a_parallel_function_stays_on_one_core(tmp_path):
     ]  # fmt: skip
 
 
+@pytest.mark.slow  # a fresh Python; the nested-parallel test is its fast sibling
 def test_two_threads_running_all_cores_take_turns(tmp_path):
     write(tmp_path / "threads.py", THREADS)
     assert child(tmp_path / "threads.py", tmp_path / "cache", tmp_path) == [
@@ -1476,14 +1490,23 @@ print(_compile.calls_parallel(Summer._step))
 """
 
 
-def test_a_parallel_function_is_found_whatever_order_the_walk_takes(tmp_path):
+def parallel_found_under(tmp_path, seeds):
     write(tmp_path / "cfg_par.py", CFG_PAR)
     write(tmp_path / "sketch_par.py", SKETCH_PAR)
     found = [
         child(tmp_path / "sketch_par.py", tmp_path / "cache", tmp_path, PYTHONHASHSEED=str(seed))
-        for seed in range(10)
+        for seed in seeds
     ]
-    assert found == [["True"]] * 10
+    assert found == [["True"]] * len(seeds)
+
+
+def test_a_parallel_function_is_found_whatever_order_the_walk_takes(tmp_path):
+    parallel_found_under(tmp_path, range(1))
+
+
+@pytest.mark.slow  # ten fresh Pythons, one hash seed each
+def test_a_parallel_function_is_found_under_ten_hash_seeds(tmp_path):
+    parallel_found_under(tmp_path, range(10))
 
 
 PASSED = (
@@ -1494,6 +1517,7 @@ PASSED = (
 PASSED = PASSED.replace("print(step.parallel, ", "print(")
 
 
+@pytest.mark.slow  # a fresh Python
 def test_a_parallel_function_passed_to_run_stays_on_one_core(tmp_path):
     write(tmp_path / "passed.py", PASSED)
     assert child(tmp_path / "passed.py", tmp_path / "cache", tmp_path) == ["True", "10000.0"]
@@ -1563,3 +1587,78 @@ def test_a_tuple_of_tuples_passed_to_run_keeps_the_step_on_one_core(all_cores, c
     pop = ReadsCorners.population(10)
     ReadsCorners.run(pop, corners)
     assert pop.x.tolist() == [5.0] * 10 and ReadsCorners._step.kernel_cores is None
+
+
+# --- a notebook cell, python -c and stdin ------------------------------------------------------
+
+CELL_STEP = """
+import numpy as np
+from kiln import agents
+
+class Tired(agents.Agent):
+    energy: float = 1.0
+
+    def step(self, dt):
+        self.energy -= dt
+
+pop = Tired.population(4)
+Tired.run(pop, 0.1)
+"""
+
+CELL_TREE = """
+from kiln import agents
+
+class Sleeper(agents.Agent):
+    energy: float = 1.0
+
+    @agents.leaf
+    def tire(self, dt):
+        self.energy -= dt
+        return agents.SUCCESS
+
+    tree = agents.Sequence(tire)
+
+pop = Sleeper.population(4)
+Sleeper.run(pop, 0.1)
+"""
+
+
+@pytest.mark.parametrize("cell", [CELL_STEP, CELL_TREE], ids=["step", "tree"])
+def test_a_class_defined_in_a_notebook_cell_compiles_and_runs(cell):
+    from IPython.core.interactiveshell import InteractiveShell
+
+    shell = InteractiveShell.instance()
+    result = shell.run_cell(cell)
+    assert result.success, result.error_in_exec or result.error_before_exec
+    assert np.allclose(shell.user_ns["pop"].energy, 0.9)
+
+
+SOURCELESS = """
+from kiln import agents
+
+class Tired(agents.Agent):
+    energy: float = 1.0
+{body}
+"""
+SOURCELESS_BODIES = {
+    "step": "    def step(self, dt):\n        self.energy -= dt\n",
+    "tree": (
+        "    @agents.leaf\n    def tire(self, dt):\n        self.energy -= dt\n"
+        "        return agents.SUCCESS\n\n    tree = agents.Sequence(tire)\n"
+    ),
+}
+
+
+@pytest.mark.parametrize("how", ["-c", "stdin"])
+@pytest.mark.parametrize("body", list(SOURCELESS_BODIES))
+def test_a_class_typed_at_python_c_or_stdin_is_refused_in_kilns_words(how, body):
+    code = SOURCELESS.format(body=SOURCELESS_BODIES[body])
+    command = [sys.executable, "-c", code] if how == "-c" else [sys.executable, "-"]
+    done = subprocess.run(
+        command, input=code if how == "stdin" else None, capture_output=True, text=True, timeout=120
+    )
+    assert done.returncode != 0
+    last = done.stderr.strip().splitlines()[-1]
+    assert last.startswith("TypeError: Tired."), done.stderr[-3000:]
+    assert "put the class in a .py file or a notebook cell" in last
+    assert "could not get source code" not in done.stderr
