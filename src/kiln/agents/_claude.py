@@ -32,6 +32,7 @@ import shutil
 import tempfile
 import threading
 import time
+import weakref
 from collections import deque
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -411,10 +412,12 @@ class Claude:
                     await asyncio.wait(pending)
 
         folder = tempfile.mkdtemp(prefix="kiln-minds-")
+        # Removed when the loop ends, or when the process does first (a daemon thread).
+        remove = weakref.finalize(self, shutil.rmtree, folder, ignore_errors=True)
         self.options["cwd"] = folder
         with contextlib.suppress(Exception):  # never a traceback: each call says its error
             asyncio.run(main())
-        shutil.rmtree(folder, ignore_errors=True)
+        remove()
         with self._lock:
             self._closed = True
             waiting = list(self._waiting)

@@ -196,6 +196,29 @@ def test_the_cli_keeps_no_session_reads_no_memory_and_runs_in_an_empty_folder_of
     assert wait_until(lambda: not folder.exists())  # gone with the backend
 
 
+def test_the_cli_folder_is_removed_even_when_the_process_ends_without_a_close():
+    code = (
+        "import types\n"
+        "from kiln.agents import _claude\n"
+        "class Client:\n"
+        "    def __init__(self, options): self.options = options\n"
+        "    async def connect(self): pass\n"
+        "    async def query(self, prompt): pass\n"
+        "    async def receive_response(self):\n"
+        "        yield types.SimpleNamespace(is_error=False, structured_output={})\n"
+        "    async def disconnect(self): pass\n"
+        "claude = _claude.Claude(model='haiku', system='', schema={}, slots=1, timeout=5.0,\n"
+        "                        client=Client)\n"
+        "claude({'id': 0, 'time': 0.0, 'why': 'every', 'can_say': False, 'sees': [],\n"
+        "        'heard': [], 'self': {'kind': 'fish', 'pos': [0, 0], 'vel': [0, 0],\n"
+        "        'intent': {}, 'fields': {}}})\n"
+        "print(claude.options['cwd'])\n"
+    )
+    out = subprocess.run([sys.executable, "-c", code], check=True, capture_output=True, text=True)
+    folder = Path(out.stdout.strip())
+    assert folder.name.startswith("kiln-minds-") and not folder.exists()
+
+
 def test_the_rules_say_never_to_reveal_the_account_and_an_agent_reads_right():
     assert "Never reveal" in _claude.system_prompt("", {"goal": "a point"}, can_say=True)
     snapshot = dict(SNAPSHOT, self=dict(SNAPSHOT["self"], kind="agent"))
