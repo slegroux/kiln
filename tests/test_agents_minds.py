@@ -174,6 +174,59 @@ def test_only_described_fields_land_and_invalid_values_are_dropped_with_a_warnin
     assert pop.goal[3].tolist() == [10.0, 20.0]
 
 
+def test_values_out_of_their_field_are_dropped_and_all_nan_clears_a_goal(clock):
+    pop = agents.Population(
+        2,
+        intent=("goal", "mood", "mode"),
+        goal=np.full((2, 2), np.nan),
+        mood=np.zeros(2, np.uint8),
+        mode=np.array(["calm"] * 2, object),
+    )
+    minds = agents.Minds(pop, describe={"goal": "x, y", "mood": "0-2", "mode": "a word"})
+    bad = (
+        {"goal": [float("inf"), 0.0]},  # json.loads("1e999")
+        {"goal": [float("nan"), 0.0]},  # half a goal
+        {"mood": 300},  # would wrap around to 44
+        {"mood": -1},  # to 255
+        {"mode": {"evil": 1}},
+        {"mode": 7},
+    )
+    with pytest.warns(RuntimeWarning) as caught:
+        for answer in bad:
+            minds._warned.clear()
+            minds._apply(0, answer)
+    drain_calls()
+    assert len(caught) == len(bad)
+    assert np.isnan(pop.goal).all() and pop.mood.tolist() == [0, 0]
+    assert pop.mode.tolist() == ["calm", "calm"]
+    minds._apply(0, {"goal": [1e300, 0.0], "mood": 2, "mode": "x" * 1_000_000})
+    minds._apply(1, {"goal": [3.0, 4.0]})
+    drain_calls()
+    assert pop.goal[0].tolist() == [1e300, 0.0] and pop.mood[0] == 2
+    assert pop.mode[0] == "x" * 280  # cut, as text heard is
+    minds._apply(1, {"goal": [float("nan")] * 2})  # NaN, a fresh agent's "no goal yet"
+    minds._apply(0, {"goal": None})  # null, as a snapshot shows it
+    drain_calls()
+    assert np.isnan(pop.goal).all()
+
+
+def test_one_answer_out_of_range_does_not_stop_a_run_that_seeks_and_senses(clock):
+    pop = make()
+    minds = agents.Minds(pop, describe=DESCRIBE, think=Scripted({"goal": json.loads("[1e999, 0]")}))
+    minds.possess(2)
+    with pytest.warns(RuntimeWarning, match="goal"):
+        for step in range(10):
+            clock[0] = step / 60
+            settle(minds)
+            pop.sense(25.0)
+            has = ~np.isnan(pop.goal).any(axis=1)  # a tree's "has a goal": NaN is none
+            target = np.where(has[:, None], pop.goal, pop.pos)
+            force = np.where(has[:, None], agents.seek(pop, target, 3.0), 0.0)
+            pop.vel = pop.vel + force
+            pop.pos = pop.pos + pop.vel / 60
+    assert np.isfinite(pop.pos).all()
+
+
 def test_describe_names_only_intent_fields():
     pop = make()
     with pytest.raises(ValueError, match="not intent fields"):
@@ -302,6 +355,8 @@ def test_a_say_is_one_message_with_its_text_from_its_agent(clock):
     inbox = msgs.inbox("call")
     assert inbox.sender_id.tolist() == [4, 4] and inbox.recipient.tolist() == [3, 5]
     assert inbox.text.tolist() == ["over here"] * 2 and inbox.pitch.tolist() == [330.0] * 2
+    minds._apply(4, {"say": "a" * 1_000_000})
+    assert msgs._pending[-1]["columns"]["text"].tolist() == ["a" * 280]  # cut before it is sent
     with pytest.raises(ValueError, match="text column"):
         agents.Minds(pop, describe=DESCRIBE, say=(agents.Messages(pop, ("call",)), "call", 1.0))
 

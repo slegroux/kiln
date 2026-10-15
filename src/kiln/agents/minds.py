@@ -57,6 +57,12 @@ def _end_of_run() -> None:
         minds._stop()
 
 
+def _short(value: Any) -> str:
+    """``repr(value)``, cut to 200 characters for a warning."""
+    text = repr(value)
+    return text if len(text) <= 200 else text[:199] + "…"
+
+
 def _plain(value: Any) -> Any:
     """``value`` as plain JSON-able Python: lists, ints, floats, text; NaN and inf as None."""
     value = np.asarray(value)
@@ -113,8 +119,12 @@ class Minds:
 
     An answer sets only the intent fields ``describe`` names, through ``pop.write``, so
     they land at the start of the next frame and reset ``pop.intent_age``; with ``say``,
-    its line becomes one message from the agent. Anything else in an answer, and any
-    value of the wrong type or shape, is dropped with a warning (once for each name).
+    its line (cut at 280 characters; an empty one is not sent) becomes one message from
+    the agent. Anything else in an answer, and any value of the wrong type or shape, or
+    that its field cannot hold, is dropped with a warning (once for each name): a float
+    must be finite, or NaN (or None) throughout for "no intent", the population's fill
+    for a fresh agent, which the tree reads as no goal; an integer must be in its
+    dtype's range; a text field (dtype object) takes text, cut at 280 characters.
     An answer for an agent that died or was released while its mind thought is dropped.
     A ``think`` that raises is warned about; the agent keeps its mind and asks again
     ``every`` seconds later. When the run ends the workers stop, and the calls still in
@@ -382,7 +392,7 @@ class Minds:
         for name, value in answer.items():
             if name == "say" and self._say is not None:
                 if isinstance(value, str):
-                    text = value
+                    text = value[:_TEXT_MAX]
                 else:
                     self._warn("say", f"a mind's say is text, not {type(value).__name__}")
                 continue
@@ -394,13 +404,9 @@ class Minds:
                 )
                 continue
             try:
-                cast = pop._cast(name, value)
-                if cast.shape != pop._shapes[name]:
-                    raise ValueError(f"one agent's {name} has shape {pop._shapes[name]}")
+                fields[name] = self._value(name, value)
             except (ValueError, TypeError) as error:
-                self._warn(f"value {name}", f"a mind's {name} {value!r} was dropped: {error}")
-                continue
-            fields[name] = cast
+                self._warn(f"value {name}", f"a mind's {name} {_short(value)} was dropped: {error}")
         if fields:
             pop.write([agent], **fields)
         if text:
@@ -413,6 +419,31 @@ class Minds:
                 msgs.send(np.array([at]), topic, radius=radius, text=text, **payload)
             except ValueError as error:
                 self._warn("send", f"a mind's say could not be sent: {error}")
+
+    def _value(self, name: str, value: Any) -> np.ndarray:
+        """One agent's ``value`` for the intent field ``name``, or ValueError/TypeError.
+
+        Numbers must fit the field: floats finite, or all NaN (or None) for "no intent",
+        the population's fill for a fresh agent; integers within their dtype's range,
+        never wrapped around. A text field takes ``str`` only, cut at 280 characters.
+        """
+        pop = self.pop
+        dtype, shape = pop._dtypes[name], pop._shapes[name]
+        if dtype.kind == "O":
+            if not isinstance(value, str):
+                raise TypeError(f"{name} holds text, not {type(value).__name__}")
+            value = value[:_TEXT_MAX]
+        elif dtype.kind == "f" and value is None:
+            value = np.full(shape, np.nan)  # null, as a snapshot shows NaN
+        cast = pop._cast(name, value)
+        if cast.shape != shape:
+            raise ValueError(f"one agent's {name} has shape {shape}")
+        if dtype.kind in "fc" and not (np.isfinite(cast).all() or np.isnan(cast).all()):
+            raise ValueError(f"{name} takes finite numbers, or NaN for none")
+        if dtype.kind in "iu" and not np.array_equal(cast, np.asarray(value)):
+            info = np.iinfo(dtype)
+            raise ValueError(f"{name} holds {dtype} values, {info.min} to {info.max}")
+        return cast
 
     def _hear(self) -> None:
         """Keeps the possessed agents' new messages, and wakes their minds on them."""
