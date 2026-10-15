@@ -70,6 +70,18 @@ def cell(name: str) -> str:
     return f"_kiln_steer_{name}"
 
 
+def _passed_row() -> ast.expr:
+    """The agent's row as a steering function takes it: ``_kiln_i + 0``.
+
+    On all cores numba takes a name given the loop's index as another name for it, and
+    then refuses ("Overwrite of parallel loop index") a function inlined twice whose
+    parameter is given it, once that function holds a loop or a branch: the second
+    copy's parameter looks like the first one written over. ``+ 0`` makes the row a new
+    value, which compiles to nothing.
+    """
+    return ast.BinOp(ast.Name(ROW, ast.Load()), ast.Add(), ast.Constant(0))
+
+
 @dataclass
 class Step:
     """A rewritten step, what it reads, and its compiled loop once the first run builds it.
@@ -292,9 +304,8 @@ class _Rows(ast.NodeTransformer):
         if name == "separate" and (len(args) > 1 or any(k.arg == "mask" for k in keywords)):
             name = "separate_masked"
         self.steers.add(name)
-        row = ast.Name(ROW, ast.Load())
-        call = ast.Call(ast.Name(cell(name), ast.Load()), [row, *reads, *args], keywords)
-        return ast.copy_location(call, node)
+        call = ast.Call(ast.Name(cell(name), ast.Load()), [_passed_row(), *reads, *args], keywords)
+        return ast.fix_missing_locations(ast.copy_location(call, node))
 
     def visit_Call(self, node):  # f(self): name the call, which is where the mistake is
         passed = [*node.args, *(k.value for k in node.keywords)]

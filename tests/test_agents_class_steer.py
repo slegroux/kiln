@@ -416,6 +416,32 @@ def test_steer_wander_on_all_cores_pushes_sideways(monkeypatch):
     assert not force(pop).any()
 
 
+class Twice(Forces):
+    def step(self, speed):  # one function called twice: two inlined copies on all cores
+        ax, ay = agents.seek(self, (100.0, 100.0), speed)
+        bx, by = agents.seek(self, (200.0, 50.0), speed)
+        sx, sy = agents.separate(self, 10.0)
+        tx, ty = agents.separate(self, 20.0)
+        self.fx, self.fy = ax + bx + sx + tx, ay + by + sy + ty
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_steer_one_function_called_twice_in_a_step_runs_on_all_cores(monkeypatch, mode):
+    kind = in_mode(Twice, mode, monkeypatch)
+    pos, vel = world()
+    theirs = agents.Population(N)
+    theirs.pos[:], theirs.vel[:] = pos, vel
+    theirs.sense(R)
+    ours = kind.population(N, pos=pos, vel=vel)
+    ours.sense(R)
+    kind.run(ours, 50.0)
+    expected = agents.seek(theirs, (100.0, 100.0), 50.0) + agents.seek(theirs, (200.0, 50.0), 50.0)
+    expected += agents.separate(theirs, 10.0) + agents.separate(theirs, 20.0)
+    assert np.abs(force(ours) - expected).max() <= 1e-12
+    if mode == "all cores":
+        assert kind._step.kernel_cores is not None
+
+
 class Chases(Forces):
     def step(self, speed):  # the nearest neighbour, named by where it is and how it moves
         best = math.inf
