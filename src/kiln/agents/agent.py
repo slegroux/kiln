@@ -128,7 +128,11 @@ class Agent:
     The first ``run`` compiles the step, which takes a few tenths of a second; the
     compiled step is kept on disk, so the next run of the sketch starts at once.
     An index out of range, such as ``self.pos[2]`` in a 2D world, raises ``IndexError``
-    on its line, compiled or not, rather than reaching another agent's row.
+    on its line, compiled or not, rather than reaching another agent's row. Dividing by
+    zero gives what numpy's arrays give, at any number of agents: ``x / 0`` is inf, or
+    nan for ``0 / 0``, and ``n // 0`` and ``n % 0`` on whole numbers are 0; there is no
+    ``ZeroDivisionError``. With ``debug=True`` the step is plain Python, which raises
+    ``ZeroDivisionError`` where a compiled step gives inf.
 
     ``class Grazer(agents.Agent, debug=True)`` runs the same step as plain Python,
     slowly, with Python's own tracebacks, on one core, with the arrays passed to ``run``

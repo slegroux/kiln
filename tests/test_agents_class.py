@@ -273,7 +273,7 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("031308595611", "3")
+    assert (digest, _compile.VERSION) == ("031308595611", "4")
 
 
 class RangeParameter(agents.Agent):
@@ -1406,3 +1406,36 @@ PASSED = PASSED.replace("print(step.parallel, ", "print(")
 def test_a_parallel_function_passed_to_run_stays_on_one_core(tmp_path):
     write(tmp_path / "passed.py", PASSED)
     assert child(tmp_path / "passed.py", tmp_path / "cache", tmp_path) == ["True", "10000.0"]
+
+
+def divider():
+    """A fresh class each time, so each population size compiles it on its first run."""
+
+    class Divides(agents.Agent):
+        a: float = 0.0
+        b: float = 0.0
+        c: float = 0.0
+        m: int = 0
+        q: int = 0
+
+        def step(self, last):
+            d = 0.0 if self.id == last else 2.0
+            k = 0 if self.id == last else 3
+            self.a = 1.0 / d
+            self.b = 0.0 / d
+            self.c = 7.0 // d
+            self.m = 7 // k
+            self.q = 7 % k
+
+    return Divides
+
+
+@pytest.mark.parametrize("n", [agent_module._CORES_FROM - 1, agent_module._CORES_FROM + 1])
+def test_dividing_by_zero_gives_numpys_values_on_either_side_of_all_cores(n):
+    kind = divider()
+    pop = kind.population(n)
+    kind.run(pop, 7)  # no ZeroDivisionError
+    assert (kind._step.kernel_cores is not None) == (n >= agent_module._CORES_FROM)
+    got = [getattr(pop, f)[7].item() for f in "abcmq"]
+    assert got[0] == math.inf and math.isnan(got[1]) and got[2:] == [math.inf, 0, 0]
+    assert [getattr(pop, f)[8].item() for f in "abcmq"] == [0.5, 0.0, 3.0, 2, 1]

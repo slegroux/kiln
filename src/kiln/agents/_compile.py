@@ -37,7 +37,7 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "3"
+VERSION = "4"
 
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
@@ -284,8 +284,11 @@ def build(step: Step, cores: bool = False) -> Callable:
     # closure's contents, which for a compiled function differ in every process. It is
     # inlined, so it needs no cache of its own.
     # An index out of range raises IndexError, as in Python, rather than writing into
-    # another agent's row.
-    inner = one if step.debug else numba.njit(one, inline="always", boundscheck=True)
+    # another agent's row. Division follows numpy's rule (x / 0 is inf or nan), on one
+    # core as on all: numba's parallel loop can't raise ZeroDivisionError, so Python's
+    # rule on one core would make a sketch fail at 4,999 agents and run at 5,001.
+    options = dict(boundscheck=True, error_model="numpy")
+    inner = one if step.debug else numba.njit(one, inline="always", **options)
     namespace = {"__name__": one.__module__, ONE: inner, PRANGE: numba.prange}
     exec(compile(tree, step.path, "exec"), namespace)
     loop = namespace[name]
@@ -294,7 +297,7 @@ def build(step: Step, cores: bool = False) -> Callable:
     # A module loaded from its path without being registered in sys.modules can't be
     # imported again, so numba could save its kernel but never load it.
     step.cached = CACHE and pinned is not None and inspect.getmodule(one) is not None
-    return numba.njit(cache=step.cached, parallel=cores, boundscheck=True)(loop)
+    return numba.njit(cache=step.cached, parallel=cores, **options)(loop)
 
 
 def _writes_flag(step: Step) -> str | None:
