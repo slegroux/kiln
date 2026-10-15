@@ -272,6 +272,7 @@ old offsets. ``offline.render`` and opening the stream raise instead, and
 ``_cache`` deletes the package's Numba cache whenever the stamp changes.
 """
 
+import ctypes
 import hashlib
 import math
 import sys
@@ -936,6 +937,10 @@ def _make_pool() -> None:
     pool = np.empty(SAMPLE_POOL_LEN, dtype=np.float32)
     pool.fill(0.0)  # every page now, so the audio thread never takes a page fault on it
     block[H_POOL_LEN] = SAMPLE_POOL_LEN
+    # One reference no module owns, never dropped: a stream given up in its stop (#46) may
+    # call back while the interpreter clears the modules, and ``block`` is held by the engine
+    # as well as here, but the pool only by this module.
+    ctypes.pythonapi.Py_IncRef(ctypes.py_object(pool))
     publish(block, H_POOL, float(pool.ctypes.data))  # 48-bit addresses: exact in float64
 
 

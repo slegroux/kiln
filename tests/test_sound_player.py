@@ -4,6 +4,8 @@ import math
 import os
 import subprocess
 import sys
+import time
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -398,3 +400,200 @@ assert _shared.block[_shared.H_POOL] == _shared.pool.ctypes.data
     subprocess.run(
         [sys.executable, "-c", code], check=True, env={**os.environ, "KILN_AUDIO": "offline"}
     )
+
+
+# --- on the device, under a draw load --------------------------------------------------
+
+LIVE_FRAMES = 360  # 6 s at 60 fps
+LIVE_MASTER = 0.05  # they play on real speakers: quiet
+
+
+def tone(frames: int, channels: int, rate: int, hz: float, level: float = 0.3) -> np.ndarray:
+    t = np.arange(frames) / rate
+    x = level * np.sin(2 * np.pi * hz * t)
+    return np.stack([x, x * 0.7][:channels], axis=1).astype(np.float32)
+
+
+def lost_buffers() -> tuple[float, float]:
+    """(buffers lost, span in seconds) since the stream opened, against the stream clock."""
+    from kiln.sound._shared import H_CALLS, H_SR, H_T0, H_TLAST
+
+    time.sleep(0.05)
+    span = block[H_TLAST] - block[H_T0]
+    return span * block[H_SR] / block[_shared.H_BUFFER] + 1 - block[H_CALLS], span
+
+
+def draw_with_10k_circles(frames: int, each_frame=None) -> None:
+    """A real window (never taking focus) drawing 10k circles for ``frames`` frames."""
+    pts = np.random.default_rng(0).uniform(0, 640, (10_000, 2)).tolist()
+
+    class Load(kiln.App):
+        def draw(self):
+            if each_frame is not None:
+                each_frame(kiln.clock.frame)
+            kiln.fill(255, 160, 60)
+            kiln.stroke(None)
+            for x, y in pts:
+                kiln.circle(x, y, 2.0)
+
+    kiln.run(Load(), 640, 480, frames=frames)
+
+
+def live_scenario(directory) -> tuple[float, float]:
+    """Plays 8 Samples under the draw load, loading a resampled file at frame 90.
+
+    Returns (lost buffers, span). The stream runs before the first load, so in a fresh
+    process the pool's allocation happens live.
+    """
+    kiln.master.volume = LIVE_MASTER
+    kiln.SoundStream().open(sample_rate=48000, buffer_size=256)
+    specs = [  # (channels, file rate, Hz, loop, speed, pan)
+        (1, 48000, 220.0, True, 1.0, -0.8),
+        (2, 48000, 330.0, True, 0.5, 0.0),
+        (1, 44100, 440.0, True, 1.5, 0.6),
+        (2, 22050, 262.0, True, 1.0, 0.3),
+        (1, 48000, 523.0, False, 2.0, -0.2),
+        (2, 44100, 392.0, False, 0.73, 0.9),
+        (1, 48000, 294.0, True, 1.25, 0.0),
+        (2, 48000, 349.0, False, 1.0, -0.5),
+    ]
+    samples = []
+    for i, (channels, rate, hz, loop, speed, pan) in enumerate(specs):
+        path = write(directory / f"s{i}.wav", tone(rate, channels, rate, hz), rate)
+        sample = kiln.Sample.load(path, loop=loop)
+        sample.volume, sample.speed, sample.pan = 0.15, speed, pan
+        samples.append(sample)
+    long_path = write(directory / "long.wav", tone(3 * 44100, 2, 44100, 180.0), 44100)
+    loaded = []
+
+    def each_frame(frame):
+        if frame == 1:
+            for sample in samples:
+                sample.play()
+        elif frame == 90:
+            loaded.append(kiln.Sample.load(long_path))  # resamples 3 s, stereo, while playing
+            loaded[0].volume = 0.15
+            loaded[0].play()
+        elif frame % 40 == 0:  # the non-looping ones are hit again
+            for sample in samples:
+                if not sample.loop:
+                    sample.play()
+
+    draw_with_10k_circles(LIVE_FRAMES, each_frame)
+    lost, span = lost_buffers()
+    assert loaded and loaded[0].playing is not None
+    for sample in samples + loaded:
+        sample.stop()
+    time.sleep(0.05)
+    return lost, span
+
+
+@pytest.fixture
+def live(monkeypatch):
+    """The device (conftest keeps it closed); a quiet master."""
+    monkeypatch.delenv("KILN_AUDIO", raising=False)
+    yield
+    kiln.SoundStream().close()
+    kiln.master.volume = 1.0
+
+
+@pytest.mark.audio
+@pytest.mark.gpu
+@pytest.mark.slow
+def test_8_samples_and_a_load_during_play_lose_no_buffers_under_the_10k_circle_load(live, tmp_path):
+    lost, span = live_scenario(tmp_path)
+    print(f"\n8 Samples + a load while playing, 10k circles: span {span:.2f} s, lost {lost:.1f}")
+    assert span > 4.0 and abs(lost) < 1.0
+
+
+@pytest.mark.audio
+@pytest.mark.gpu
+@pytest.mark.slow
+def test_the_very_first_load_of_a_process_while_a_stream_runs_loses_no_buffers(tmp_path):
+    """A fresh interpreter: the pool is allocated (32 MB, every page touched) on the live stream."""
+    here = Path(__file__).parent
+    code = f"""
+import sys
+sys.path.insert(0, {str(here)!r})
+from pathlib import Path
+import test_sound_player as t
+from kiln.sound import _shared
+assert _shared.pool is None
+lost, span = t.live_scenario(Path({str(tmp_path)!r}))
+print("RESULT", lost, span)
+"""
+    env = {k: v for k, v in os.environ.items() if k != "KILN_AUDIO"}
+    done = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120, env=env
+    )
+    assert done.returncode == 0, done.stderr
+    lost, span = map(float, done.stdout.split("RESULT")[1].split())
+    print(f"\nfirst load of the process, live: span {span:.2f} s, lost {lost:.1f}")
+    assert span > 4.0 and abs(lost) < 1.0
+
+
+@pytest.mark.audio
+def test_dropped_samples_memory_comes_back_only_after_the_stream_passed_the_release(live, tmp_path):
+    from kiln.sound._shared import H_FRAMES
+
+    kiln.master.volume = LIVE_MASTER
+    kiln.SoundStream().open(sample_rate=48000, buffer_size=256)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", tone(48000, 2, 48000, 300.0)), loop=True)
+    sample.volume = 0.1
+    sample.play()
+    time.sleep(0.1)
+    offset, length = sample._run
+    del sample  # dropped while playing
+    ((_, _, dropped),) = _shared._pending_samples
+    wait = _shared.SAMPLE_RELEASE_S * SR + _shared.RECLAIM_BUFFERS * BUFFER
+
+    def free() -> bool:
+        return any(s <= offset and offset + length <= s + n for s, n in _shared._free_pool)
+
+    _shared.reclaim_samples()
+    advanced = block[H_FRAMES] - dropped  # read after: the call saw no more than this
+    if advanced < wait:  # the usual case: the release has not passed yet
+        assert _shared._pending_samples and not free()
+    deadline = time.perf_counter() + 2.0
+    while block[H_FRAMES] - dropped < wait + 4 * BUFFER:
+        assert time.perf_counter() < deadline, "the stream stopped rendering"
+        time.sleep(0.002)
+    _shared.reclaim_samples()
+    assert not _shared._pending_samples and free()
+
+
+def test_a_dropped_samples_memory_is_kept_while_the_engine_is_busy(tmp_path, monkeypatch):
+    """A given-up stream may still call back (#46): the engine is busy, and the clock does not
+    say the release passed, so nothing is freed until it is not busy."""
+    from kiln.sound import _engine
+
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", tone(4800, 1, 48000, 300.0)))
+    sample.play()
+    render(0.05)
+    offset, length = sample._run
+    monkeypatch.setattr(_engine, "_busy", lambda: True)
+    assert _shared.engine_running()
+    del sample
+    _shared.reclaim_samples()
+    assert len(_shared._pending_samples) == 1
+    assert not any(s <= offset and offset + length <= s + n for s, n in _shared._free_pool)
+    monkeypatch.undo()
+    render(0.02)  # the dropped Sample's voices stop
+    _shared.reclaim_samples()
+    assert not _shared._pending_samples
+
+
+def test_the_pool_outlives_module_teardown_at_exit():
+    """A given-up stream may call back while the interpreter clears the modules, after the
+    block's other holders may be gone: the pool is pinned by a reference no module owns."""
+    import gc
+    import weakref
+
+    _shared._make_pool()
+    alive = weakref.ref(_shared.pool)
+    _shared.pool = None  # the module's reference goes, as at exit
+    gc.collect()
+    kept = alive()
+    _shared.pool = kept  # put it back for the other tests, however this ends
+    del kept
+    assert alive() is not None
