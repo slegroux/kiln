@@ -1496,3 +1496,20 @@ def test_a_large_first_run_pins_the_globals_once(monkeypatch):
     kind.run(kind.population(agent_module._CORES_FROM), 7)
     assert kind._step.kernel is not None and kind._step.kernel_cores is not None
     assert len(calls) == 1
+
+
+class ReadsCorners(agents.Agent):
+    x: float = 0.0
+
+    def step(self, corners):
+        low, high = corners
+        self.x = low[0] + high[1]
+
+
+@pytest.mark.parametrize("corners", [((1, 2), (3.0, 4.0)), ((1.0, 2.0), (3.0, 4.0))])
+def test_a_tuple_of_tuples_passed_to_run_keeps_the_step_on_one_core(all_cores, corners):
+    # numba's all-cores loop can't take one ("scalar type UniTuple ... given for non scalar
+    # argument"), so the step runs on one core, where it can
+    pop = ReadsCorners.population(10)
+    ReadsCorners.run(pop, corners)
+    assert pop.x.tolist() == [5.0] * 10 and ReadsCorners._step.kernel_cores is None
