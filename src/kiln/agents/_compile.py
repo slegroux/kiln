@@ -152,18 +152,31 @@ def fingerprint(step: Step) -> str | None:
 def _parallel(space: dict, names: frozenset, seen: set) -> bool:
     for name in names:
         value = space.get(name)
-        if id(value) in seen:
+        module = isinstance(value, types.ModuleType)
+        # A module is walked once per set of names, as _pin does: the step may read cfg.K
+        # while a helper reads cfg.par, and the order the walk meets them in is a hash's.
+        key = (id(value), names) if module else id(value)
+        if key in seen:
             continue
-        seen.add(id(value))
+        seen.add(key)
         if isinstance(value, CPUDispatcher):
-            if value.targetoptions.get("parallel"):
+            if _parallel_helper(value, seen):
                 return True
-            inner = value.py_func
-            if _parallel(inner.__globals__, frozenset(_names(inner.__code__)), seen):
-                return True
-        elif isinstance(value, types.ModuleType) and _parallel(vars(value), names, seen):
+        elif module and _parallel(vars(value), names, seen):
             return True
     return False
+
+
+def _parallel_helper(helper: CPUDispatcher, seen: set) -> bool:
+    if helper.targetoptions.get("parallel"):
+        return True
+    inner = helper.py_func
+    return _parallel(inner.__globals__, frozenset(_names(inner.__code__)), seen)
+
+
+def passes_parallel(args: tuple) -> bool:
+    """Whether ``args`` hold an ``@numba.njit`` function that is, or reaches, a parallel one."""
+    return any(isinstance(a, CPUDispatcher) and _parallel_helper(a, set()) for a in args)
 
 
 def calls_parallel(step: Step) -> bool:

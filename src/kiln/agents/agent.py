@@ -109,8 +109,9 @@ class Agent:
 
     From about 5,000 agents, ``run`` spreads the agents over all cores, and each agent
     writes only its own fields; an array passed to ``run`` is read-only to them. A step
-    that calls an ``@numba.njit(parallel=True)`` function stays on one core, since that
-    function already uses them, and Kiln runs one all-cores step at a time. A step
+    that calls an ``@numba.njit(parallel=True)`` function, or is passed one, stays on one
+    core, since that function already uses them, and Kiln runs one all-cores step at a
+    time. A step
     that writes into an array passed to ``run``, such as ants laying scent in a grid,
     always runs on one core instead, at any number of agents: the agents take their turns
     in order, each one seeing what the ones before it wrote, the same from run to run.
@@ -254,8 +255,9 @@ class Agent:
         if step.writes is None and step.kernel is None and not step.debug:
             step.kernel = _compile.build(step)  # compiles nothing until it is called
             step.writes = _compile.recorded_writes(step) or None  # a warm start knows
-        cores = len(pop) >= _CORES_FROM and not (step.writes or step.parallel or step.debug)
-        threads = _ALL_CORES if cores or step.parallel else contextlib.nullcontext()
+        parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
+        cores = len(pop) >= _CORES_FROM and not (step.writes or parallel or step.debug)
+        threads = _ALL_CORES if cores or parallel else contextlib.nullcontext()
         columns = [getattr(pop, f) for f in step.fields]
         olds = [_read_only(getattr(pop, f).copy()) for f in step.olds]
         lists = _compile.neighbour_lists(pop) if step.neighbours else ()
@@ -282,7 +284,7 @@ class Agent:
             if step.kernel is None:
                 step.kernel = _compile.build(step)
             try:
-                with _ALL_CORES if step.parallel else contextlib.nullcontext():
+                with _ALL_CORES if parallel else contextlib.nullcontext():
                     step.kernel(n, *arrays, *args)
             except Exception as again:
                 _raise(cls, step, again, n, arrays, args)

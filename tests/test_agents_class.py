@@ -1345,3 +1345,64 @@ def test_numbas_reason_names_the_neighbour_as_the_user_does():
     assert "_kiln_" not in said
     assert "other.vel" in said and "self.first" in said and "other.distance" in said
     assert "the neighbour loop" in said
+
+
+CFG_PAR = """
+import numba
+
+K = 1.0
+
+
+@numba.njit(parallel=True)
+def par(w):
+    s = 0.0
+    for i in numba.prange(len(w)):
+        s += w[i]
+    return s
+"""
+
+SKETCH_PAR = """
+import numba
+
+import cfg_par as cfg
+from kiln import agents
+from kiln.agents import _compile
+
+
+@numba.njit
+def helper(w):
+    return cfg.par(w)
+
+
+class Summer(agents.Agent):
+    x: float = 0.0
+
+    def step(self, w):
+        self.x = cfg.K + helper(w)  # cfg reached from the step, and again from helper
+
+
+print(_compile.calls_parallel(Summer._step))
+"""
+
+
+def test_a_parallel_function_is_found_whatever_order_the_walk_takes(tmp_path):
+    write(tmp_path / "cfg_par.py", CFG_PAR)
+    write(tmp_path / "sketch_par.py", SKETCH_PAR)
+    found = [
+        child(tmp_path / "sketch_par.py", tmp_path / "cache", tmp_path, PYTHONHASHSEED=str(seed))
+        for seed in range(10)
+    ]
+    assert found == [["True"]] * 10
+
+
+PASSED = (
+    NESTED.replace("self.x = total(w)", "self.x = f(w)")
+    .replace("def step(self, w):", "def step(self, f, w):")
+    .replace("Summer.run(pop, np.ones(10_000))", "Summer.run(pop, total, np.ones(10_000))")
+)
+PASSED = PASSED.replace("print(step.parallel, ", "print(")
+
+
+def test_a_parallel_function_passed_to_run_stays_on_one_core(tmp_path):
+    write(tmp_path / "passed.py", PASSED)
+    assert child(tmp_path / "passed.py", tmp_path / "cache", tmp_path) == ["True", "10000.0"]
