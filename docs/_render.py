@@ -180,11 +180,11 @@ def show_video(
     time: the clock still runs at ``fps``, so a ``kiln.clock.fixed_steps`` simulation keeps its
     pace. ``events`` count every rendered frame, from 0, the skipped ones included.
 
-    Known exception: a silent clip that accumulates on the GPU (gallery's Blue and White)
-    can come out different depending on the cards rendered before it on the page, by up to
-    70 levels in most frames, so the sound reset does not make it repeat. Graphics state
-    carried between cards is the suspect, not sound; until that is fixed, re-render the
-    clip if it changes and keep the version that matches a render on its own.
+    Known exception: gallery's Blue and White pre-paints about 670k translucent lines in one
+    draw, and on this GPU a draw that large changes 1 to 2 levels on about a dozen pixels from
+    run to run, with identical inputs (no Kiln state carries over). x264 turns that into
+    different mp4 bytes. Keep the committed mp4 when the decoded frames are within 2 levels
+    on at most 0.01% of the pixels.
 
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame, the
     shown one before it plays: ``poster="middle"`` (the default) or ``"last"`` (the moment
