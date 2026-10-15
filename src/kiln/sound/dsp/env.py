@@ -1,4 +1,4 @@
-"""Envelopes: an ADSR with exponential RC segments, and a one-pole glide.
+"""Envelopes: an ADSR with exponential RC segments, and a one-pole glide coefficient.
 
 An analog envelope generator charges and discharges a capacitor, so every
 segment is an exponential approaching a target voltage, and a comparator ends
@@ -41,8 +41,6 @@ RELEASE = 4
 ATTACK_RATIO = 0.3
 DECAY_RATIO = 1e-4
 RELEASE_RATIO = 1e-4
-
-ADSR_SLOTS = 3
 
 
 @njit(**_JIT)
@@ -120,9 +118,3 @@ def glide_coef(seconds, sr):
     if seconds <= 0.0:
         return 1.0
     return 1.0 - math.exp(-1.0 / (seconds * sr))
-
-
-@njit(**_JIT)
-def glide(y, target, k):
-    """One sample of a one-pole glide toward ``target``: an RC smoother, as on a control voltage."""
-    return y + k * (target - y)

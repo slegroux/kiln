@@ -8,6 +8,7 @@ the audio thread runs.
 import ctypes
 import ctypes.util
 import importlib.util
+import inspect
 import math
 import sys
 
@@ -258,3 +259,11 @@ def test_importing_atomics_clears_a_stale_cache_once_before_anything_compiles():
         [sys.executable, "-c", CLEAR_FIRST], capture_output=True, text=True, timeout=300
     )
     assert done.returncode == 0 and done.stdout.strip() == "ok", done.stderr
+
+
+def test_sound_stream_open_defaults_are_the_shared_defaults():
+    # Written out in the signature so the reference page shows numbers, not names.
+    defaults = inspect.signature(kiln.SoundStream.open).parameters
+    assert defaults["sample_rate"].default == _shared.DEFAULT_SAMPLE_RATE
+    assert defaults["buffer_size"].default == _shared.DEFAULT_BUFFER_SIZE
+    assert defaults["output_channels"].default == _shared.DEFAULT_OUTPUT_CHANNELS

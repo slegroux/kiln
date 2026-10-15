@@ -1,17 +1,15 @@
 """The oF name table and the quartodoc sections cover the whole public API."""
 
-import importlib.util
 import re
 from pathlib import Path
+
+from conftest import load_module
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "check_api_map.py"
 
 
 def _load():
-    spec = importlib.util.spec_from_file_location("check_api_map", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_module("check_api_map", SCRIPT)
 
 
 def test_api_map_and_reference_are_complete(capsys):

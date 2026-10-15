@@ -8,6 +8,7 @@ project:
     - tutorials/media/*.mp4
     - media/*.jpg
     - tutorials/media/*.jpg
+    - assets/gallery.js
   output-dir: _site
 
 metadata-files:
@@ -103,9 +104,7 @@ website:
             href: tutorials/performance.qmd
           # END tutorials menu
       - text: Gallery
-        menu:
-          - { text: Showcase and examples, href: gallery.qmd }
-          - { text: Remixes, href: remixes.qmd }
+        href: gallery.qmd
       - text: Coming from
         menu:
           - { text: openFrameworks, href: of-to-kiln.qmd }
@@ -124,12 +123,14 @@ website:
 format:
   html:
     theme:
-      light: [flatly, brand-light.scss]
-      dark: [darkly, brand-dark.scss]
+      light: [flatly, brand-light.scss, gallery.scss]
+      dark: [darkly, brand-dark.scss, gallery.scss]
     code-copy: true
     code-overflow: wrap
     toc: true
     include-after-body: assets/lazy-video.html
+    filters:
+      - _gallery.lua  # the gallery's tiles; a no-op on every other page
 
 execute:
   freeze: auto
@@ -617,14 +618,14 @@ quartodoc:
             - Rimshot
             - Cowbell
             - Cymbal
-    - title: Plucked strings and sound effects
-      desc: A plucked string (STK's Plucked) and retro game sound effects (sfxr).
+    - title: Plucks and sound effects
+      desc: A synth pluck and retro game sound effects (sfxr).
       contents:
         - kind: page
           path: plucked-and-sfx
           summary:
-            name: Plucked strings and sound effects
-            desc: A plucked string (STK's Plucked) and retro game sound effects (sfxr).
+            name: Plucks and sound effects
+            desc: A synth pluck and retro game sound effects (sfxr).
           contents:
             - Pluck
             - Sfx

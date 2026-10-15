@@ -1,30 +1,20 @@
 """Stroke semantics: the fill sentinel, zero width, thin-ring coverage, scale invariance."""
 
+from functools import partial
+
 import numpy as np
 import pytest
+from _sketch import DrawSketch, render
 
 import kiln
 from kiln import _state
-from kiln.testing import render_frames
 
 pytestmark = pytest.mark.gpu
 
 RED = (255, 0, 0)
 
 
-class Sketch(kiln.App):
-    """Runs ``fn`` inside draw on a black background."""
-
-    def __init__(self, fn):
-        self.fn = fn
-
-    def draw(self):
-        kiln.background(0)
-        self.fn()
-
-
-def render(fn, size=(128, 128)):
-    return render_frames(Sketch(fn), frames=1, size=size)
+render = partial(render, sketch=DrawSketch, size=(128, 128))
 
 
 @pytest.mark.parametrize("width", [0, -2])

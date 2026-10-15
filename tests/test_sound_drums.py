@@ -284,19 +284,13 @@ def test_100_hits_vary_but_stay_within_1_db(make):
     the spread was -1.74 to +1.78 dB). It is held to +-2 dB.
 
     The phases, like every other per-hit random draw, follow from the stream clock and
-    the note counter at the hit. The test starts both from fixed values, so the 100 hits
-    are the same 100 hits on every run, wherever the tests before it left the clock: a
-    spread that passes passes always, and one that fails is a change in the sound.
+    the note counter at the hit. The conftest starts both at 0 for every test, so the 100
+    hits are the same 100 hits on every run, wherever the tests before it left the clock:
+    a spread that passes passes always, and one that fails is a change in the sound.
     """
-    block = _shared.block
-    saved = block[_shared.H_FRAMES], block[_shared.H_NOTES_ON]
-    block[_shared.H_FRAMES], block[_shared.H_NOTES_ON] = 0.0, 0.0
-    try:
-        drum = make()
-        closed = isinstance(drum, kiln.HiHat) and not drum.open
-        hits = [hit(drum, 0.25 if isinstance(drum, kiln.HiHat) else 0.6) for _ in range(100)]
-    finally:
-        block[_shared.H_FRAMES], block[_shared.H_NOTES_ON] = saved
+    drum = make()
+    closed = isinstance(drum, kiln.HiHat) and not drum.open
+    hits = [hit(drum, 0.25 if isinstance(drum, kiln.HiHat) else 0.6) for _ in range(100)]
     levels = np.array([rms_db(x) for x in hits])
     spread = levels - np.median(levels)
     identical = sum(np.array_equal(hits[0], x) for x in hits[1:])

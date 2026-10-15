@@ -6,35 +6,17 @@ import time
 
 import numpy as np
 import pytest
+from _sketch import render
 from conftest import raises_bad_type
 
 import kiln
 from kiln import _state
-from kiln.testing import render_frames
 
 gpu = pytest.mark.gpu
 
 TRI = [(8, 8), (40, 8), (8, 40)]
 TRI2 = [(24, 24), (56, 24), (24, 56)]
 SIX = TRI + TRI2
-
-
-class Sketch(kiln.App):
-    def __init__(self, fn, setup=None):
-        self.fn = fn
-        self._setup = setup
-
-    def setup(self):
-        if self._setup:
-            self._setup(self)
-
-    def draw(self):
-        kiln.background(0)
-        self.fn(self)
-
-
-def render(fn, setup=None, size=(64, 64), frames=1, **kwargs):
-    return render_frames(Sketch(fn, setup), frames=frames, size=size, **kwargs)
 
 
 def checker():

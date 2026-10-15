@@ -5,7 +5,6 @@ widget (dropdown, text field, knobs, xy pad) uses it. A widget joins a panel wit
 ``gui._add(widget)``, exactly as the built-in controls do.
 """
 
-import glfw
 import pytest
 
 import kiln
@@ -145,17 +144,6 @@ def click(frame, y, x=100):
 
 def key(frame, code):
     return [(frame, KeyPress(code)), (frame + 1, KeyRelease(code))]
-
-
-@pytest.fixture
-def cursor_calls(monkeypatch):
-    """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
-    calls = []
-    kinds = {glfw.HAND_CURSOR: "hand", glfw.HRESIZE_CURSOR: "resize"}
-    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
-    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
-    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
-    return calls
 
 
 # --- cursor_at -------------------------------------------------------------------------------

@@ -2,9 +2,11 @@
 
 import gc
 import math
+from functools import partial
 
 import numpy as np
 import pytest
+from _sketch import render_app
 from PIL import ImageFont
 
 import kiln
@@ -19,22 +21,7 @@ pytestmark = pytest.mark.gpu
 TEXTS = ["Hello, Kiln!", "AVATAR To Wy", "gjpqy |{[()]}", "0.0035 12,000 °×…−•"]
 
 
-class Sketch(kiln.App):
-    """Runs ``fn(app)`` inside draw on a background and keeps the renderer."""
-
-    def __init__(self, fn, bg=0):
-        self.fn = fn
-        self.bg = bg
-
-    def draw(self):
-        kiln.background(self.bg)
-        self.renderer = _state.renderer
-        self.fn(self)
-
-
-def render(fn, size=(256, 96), bg=0, **kwargs):
-    app = Sketch(fn, bg)
-    return render_frames(app, size=size, **kwargs), app
+render = partial(render_app, size=(256, 96))
 
 
 def ink_box(pixels, ratio, threshold=0):

@@ -117,6 +117,12 @@ def test_brightness_0_and_1_differ_in_centroid_by_2x():
 
 
 def test_pluck_pitch_is_within_1_percent_from_82_hz_to_2_khz():
+    """Each note's start phase is seeded from the sample clock and the note counter, and the
+    measured pitch of a short note moves with it by a fraction of a percent. The conftest
+    starts both at 0 for every test, so the ten notes are the same ten on every run,
+    wherever the tests before this one left the clock: a pass passes always, and a failure
+    is a change in the sound.
+    """
     lead = kiln.Pluck()
     lead.decay = 2.0
     errors = {}
@@ -246,6 +252,17 @@ def test_sfx_controls_are_dsp_sfxrs_parameters():
         if name != "wave":
             assert (control.default, control.low, control.high) == (default, low, high)
     assert kiln.Sfx.wave.choices == sfxr.WAVES
+
+
+def test_sfx_wave_reads_back_the_queued_name_at_once():
+    from kiln.sound.instrument import _Queued
+
+    assert isinstance(kiln.Sfx.wave, _Queued)  # the class gets the control itself
+    sfx = kiln.Sfx()
+    assert sfx.wave == "square"
+    for name in sfxr.WAVES:
+        sfx.wave = name
+        assert sfx.wave == name  # from the queued value, before the audio thread runs
 
 
 def test_sfx_play_coin_seed_1_renders_bit_identical_twice():

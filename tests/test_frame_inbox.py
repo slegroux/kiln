@@ -463,3 +463,24 @@ def test_a_step_hook_that_raises_is_warned_about_and_removed(stepping):
             pass
     assert boom not in _state.step_hooks
     assert caught[0].filename == __file__  # the warning points at the step loop
+
+
+@pytest.mark.gpu
+def test_fixed_steps_in_the_setup_of_the_next_run_starts_fresh():
+    # A one-frame run ends with its frame-0 result still stored. The next run's frame 0 is
+    # also frame 0, so setup must not be handed that result back.
+    seen = []
+
+    class Update(kiln.App):
+        def update(self):
+            seen.append(kiln.clock.fixed_steps(60))
+
+    class Setup(kiln.App):
+        def setup(self):
+            seen.append(kiln.clock.fixed_steps(60))
+
+    render_frames(Update(), frames=1)
+    render_frames(Setup(), frames=1)
+    left_over, fresh = seen
+    assert fresh is not left_over
+    assert (fresh.rate, fresh.count) == (60, 0)

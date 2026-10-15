@@ -22,6 +22,7 @@ Sound pages record instead (see "Sound" below): ``record``, ``wait``,
 import base64
 import io
 import os
+import re
 import subprocess
 import tempfile
 from contextlib import contextmanager
@@ -179,6 +180,12 @@ def show_video(
     time: the clock still runs at ``fps``, so a ``kiln.clock.fixed_steps`` simulation keeps its
     pace. ``events`` count every rendered frame, from 0, the skipped ones included.
 
+    Known exception: a silent clip that accumulates on the GPU (gallery's Blue and White)
+    can come out different depending on the cards rendered before it on the page, by up to
+    70 levels in most frames, so the sound reset does not make it repeat. Graphics state
+    carried between cards is the suspect, not sound; until that is fixed, re-render the
+    clip if it changes and keep the version that matches a render on its own.
+
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame, the
     shown one before it plays: ``poster="middle"`` (the default) or ``"last"`` (the moment
     the clip ends on, for a gallery piece whose clip ends at its picture). It is written
@@ -263,6 +270,10 @@ def show_video(
 # picture. MP3 plays in every browser and keeps the repository small; where libsndfile
 # cannot write MP3, the sound is saved as FLAC instead. Sketches run on the pinned clock,
 # as ``show_video`` does. soundfile (the docs group) loads on the first recording.
+#
+# Every page that renders sound must call ``sound_page()``: besides naming the files it
+# installs the hook that resets the engine before each cell. Without it a cell's sound
+# depends on the cells that ran before it.
 
 # Instruments made on a docs page never open the audio device.
 os.environ.setdefault("KILN_AUDIO", "offline")
@@ -271,10 +282,31 @@ _SOUND_MEDIA = Path("media")  # relative to the page: Quarto runs cells in its f
 _sound = {"page": "sound", "count": 0, "clip": None}
 
 
+def reset_sound(*_) -> None:
+    """Puts the offline engine back to silence at sample 0 (``kiln.sound.offline._reset``)."""
+    from kiln.sound.offline import _reset
+
+    _reset()
+
+
 def sound_page(slug: str) -> None:
-    """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1."""
+    """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1.
+
+    Also resets the offline engine before every later code cell, so a cell renders the
+    same whatever the cells before it played (the sample clock seeds the notes' phases,
+    and effect tails and held notes carry over). It runs as an IPython ``pre_run_cell``
+    hook, which Quarto's Jupyter kernel fires, and so before a cell's first engine call.
+    Instruments, effects and settings made by earlier cells stay. IPython swallows (and
+    prints) an exception raised in ``pre_run_cell``, so a failed reset would not stop the
+    cell; it can only fail while a live stream runs, which never happens in the docs.
+    """
     _sound["page"] = slug
     _sound["count"] = 0
+    from IPython import get_ipython
+
+    shell = get_ipython()
+    if shell is not None and reset_sound not in shell.events.callbacks["pre_run_cell"]:
+        shell.events.register("pre_run_cell", reset_sound)
 
 
 def wait(seconds: float) -> None:
@@ -424,6 +456,41 @@ def _spectrogram(x: np.ndarray, rate: int, height: int = 300, top_hz: float = 80
     return image.resize((1200, height), PILImage.Resampling.BILINEAR)
 
 
+def measure_loudness(wav: Path) -> tuple[float, float]:
+    """The integrated loudness (LUFS) and true peak (dBFS) of a sound file, by ffmpeg's ebur128."""
+    out = subprocess.run(
+        [
+            imageio_ffmpeg.get_ffmpeg_exe(),
+            "-nostats",
+            "-i",
+            str(wav),
+            "-af",
+            "ebur128=peak=true",
+            "-f",
+            "null",
+            "-",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stderr
+    summary = out[out.rindex("Summary:") :]
+    loud = float(re.search(r"\bI:\s+(-?[\d.]+) LUFS", summary).group(1))
+    peak = float(re.search(r"Peak:\s+(-?[\d.]+) dBFS", summary).group(1))
+    return loud, peak
+
+
+def _loudness_gain(audio: np.ndarray, rate: int, target: float, ceiling: float = -1.0) -> float:
+    """One linear gain to ``target`` LUFS, held under a ``ceiling`` dBFS true peak."""
+    import soundfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        wav = Path(folder) / "measure.wav"
+        soundfile.write(wav, np.clip(audio, -1, 1), rate, subtype="FLOAT")
+        loud, peak = measure_loudness(wav)
+    return 10 ** (min(target - loud, ceiling - peak) / 20)
+
+
 def record_visual(
     app,
     frames: int = 240,
@@ -431,6 +498,10 @@ def record_visual(
     fps: int = 60,
     video_fps: int = 30,
     events=(),
+    width: int | None = None,
+    crf: int = 25,
+    with_gui: bool = False,
+    loudness: float | None = None,
 ):
     """Runs an App offscreen and shows one video: its animation with the sound it made.
 
@@ -438,8 +509,13 @@ def record_visual(
     video keeps every ``fps // video_fps``-th frame and the sound as an AAC track, and is
     written with ``show_video``'s encoder to ``media/<page>-<n>.mp4``, with a poster
     (``media/<page>-<n>.jpg``, the middle frame). It plays with controls, not by itself,
-    because it has sound. The run is an offline render in progress (``offline.rendering``),
-    so a ``Rhythm`` follows the heard clock and its ``Voices`` breathe in phase on screen.
+    because it has sound. ``width`` scales the video down to that many pixels across,
+    ``crf`` is the H.264 quality (higher is smaller and softer), and ``with_gui=True``
+    includes the ``kiln.Gui`` panels, as in ``show``. ``loudness`` (LUFS, e.g. -18) applies
+    one fixed gain that brings the sound to that integrated loudness, never above a -1 dBFS
+    true peak; ``None`` (the default) keeps the engine's level. The run is an offline render
+    in progress (``offline.rendering``), so a ``Rhythm`` follows the heard clock and its
+    ``Voices`` breathe in phase on screen.
     """
     import soundfile
 
@@ -454,24 +530,33 @@ def record_visual(
     _sound["clip"] = []
     try:
         with pinned_clock(fps), offline.rendering():  # sound in use: rhythms follow it
-            render_frames(app, frames=frames, size=size, events=events, on_frame=on_frame)
+            render_frames(
+                app, frames=frames, size=size, events=events, on_frame=on_frame, with_gui=with_gui
+            )
     finally:
         clip, _sound["clip"] = _sound["clip"], None
     _sound["count"] += 1
     name = f"{_sound['page']}-{_sound['count']}"
     _SOUND_MEDIA.mkdir(exist_ok=True)
     rate = int(_shared.block[_shared.H_SR])
-    audio = np.clip(np.concatenate(clip)[:, 0], -1, 1)
+    audio = np.concatenate(clip)[:, 0]
+    if loudness is not None:
+        audio = audio * _loudness_gain(audio, rate, loudness)
+    audio = np.clip(audio, -1, 1)
     images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels[:: fps // video_fps]]
+    if width is not None and width < images[0].width:
+        height = round(images[0].height * width / images[0].width)
+        images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
     poster = images[len(images) // 2]
     poster.save(_SOUND_MEDIA / f"{name}.jpg", format="JPEG", quality=80, optimize=True)
     with tempfile.TemporaryDirectory() as folder:
         wav = Path(folder) / "sound.wav"
         soundfile.write(wav, audio, rate, subtype="PCM_16")
-        _encode_mp4(images, video_fps, _SOUND_MEDIA / f"{name}.mp4", audio=wav)
+        _encode_mp4(images, video_fps, _SOUND_MEDIA / f"{name}.mp4", audio=wav, crf=crf)
+    shown, high = images[0].size
     display(
         HTML(
-            f'<video controls loop preload="metadata" width="{size[0]}" height="{size[1]}" '
+            f'<video controls loop preload="metadata" width="{shown}" height="{high}" '
             f'poster="media/{name}.jpg" style="max-width: 100%; height: auto">'
             f'<source src="media/{name}.mp4" type="video/mp4"></video>'
         )

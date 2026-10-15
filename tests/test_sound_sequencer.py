@@ -13,6 +13,7 @@ import warnings
 
 import numpy as np
 import pytest
+from conftest import EXAMPLES, load_example
 
 import kiln
 from kiln import _state
@@ -267,6 +268,8 @@ def test_a_ramp_without_a_bar_still_starts_on_the_next_bar_line():
         seq.ramp(synth, "cutoff", float("nan"), 1.0, bars=1)
     with pytest.raises(ValueError, match="at_bar"):
         seq.ramp(synth, "cutoff", 0.0, 1.0, bars=1, at_bar=-1)
+    with pytest.raises(ValueError, match="Synth has no control 'wobble'; it has .*cutoff"):
+        seq.ramp(synth, "wobble", 0.0, 1.0, bars=1)
     render(0.1)
 
 
@@ -596,28 +599,12 @@ def test_256_hats_on_the_device_under_a_busy_draw_loop_jitter_at_most_one_sample
     assert seq._skipped <= gaps, (seq._skipped, gaps)
 
 
-def load_example():
-    import importlib.util
-    import sys
-    from pathlib import Path
-
-    examples = Path(__file__).resolve().parent.parent / "examples"
-    sys.path.insert(0, str(examples))
-    try:
-        spec = importlib.util.spec_from_file_location("ex18", examples / "18_sequencer.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(examples))
-    return module, examples / "18_sequencer.py"
-
-
 @pytest.mark.gpu
 @pytest.mark.slow
 def test_the_sequencer_example_pulses_with_its_beat():
     from kiln.testing import render_frames
 
-    module, _ = load_example()
+    module = load_example("18_sequencer.py")
     app = module.SequencerExample()
     audio, beats = [], []
 
@@ -649,7 +636,7 @@ def test_the_sequencer_example_runs_120_frames_and_exits():
     import subprocess
     import sys
 
-    _, path = load_example()
+    path = EXAMPLES / "18_sequencer.py"
     done = subprocess.run(
         [sys.executable, str(path), "--frames", "120"], capture_output=True, text=True, timeout=300
     )

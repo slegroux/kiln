@@ -3,6 +3,7 @@
 No GPU needed (not marked ``gpu``), so CI checks it on every push.
 """
 
+import re
 import subprocess
 from collections import defaultdict
 from pathlib import Path
@@ -10,9 +11,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 # Raised from 6 for the sound pages (user, 2026-10-10).
 # Raised from 10 for the gallery and remix videos (plan kiln-docs-gallery-videos, 2026-10-12).
-MEDIA_MB = 15  # the videos, posters, images and sounds under docs/**/media
-TOTAL_MB = 25  # those plus the executed pages' output in docs/_freeze
+# Raised from 15 for videos with sound in the gallery and sound tutorials (user, 2026-10-14).
+# Total raised from 25 to 30, and the gallery's page limit from 4 to 7 (user decision 2026-10-14).
+# The gallery's limit raised from 7 to 9 for the remixes merged into it (user, 2026-10-14).
+MEDIA_MB = 20  # the videos, posters, images and sounds under docs/**/media
+TOTAL_MB = 30  # those plus the executed pages' output in docs/_freeze
 PAGE_MB = 4  # one page's media and freeze output
+PAGE_MB_OVERRIDES = {"gallery": 9}  # pages with a bigger limit
 
 
 _UNTRACKED = {"_site", ".quarto", "reference"}  # docs/ build output, git-ignored
@@ -51,6 +56,21 @@ def _page(path: Path) -> str:
     return "/".join((*where, path.name.rsplit("-", 1)[0]))
 
 
+def _owners() -> dict[Path, str]:
+    """The page that references each media file, read from the frozen pages' output.
+
+    A page can name its files after a sub-slug (``gallery-sound-1.mp4``,
+    ``melodic-techno-live-1.mp4``); the freeze output says which page they are shown on.
+    """
+    owners: dict[Path, str] = {}
+    for frozen in (ROOT / "docs" / "_freeze").glob("**/execute-results/html.json"):
+        page = frozen.parent.parent.relative_to(ROOT / "docs" / "_freeze").as_posix()
+        folder = Path("docs", *page.split("/")[:-1], "media")
+        for name in set(re.findall(r"media/([\w.-]+\.\w+)", frozen.read_text())):
+            owners.setdefault(folder / name, page)
+    return owners
+
+
 def _mb(n: int) -> float:
     return n / (1 << 20)
 
@@ -65,11 +85,18 @@ def test_committed_docs_media_and_freeze_output_stay_within_budget():
     assert _mb(sum(sizes.values())) < TOTAL_MB, (
         f"docs media and freeze: {_mb(sum(sizes.values())):.1f} MB"
     )
+    owners = _owners()
     pages = defaultdict(int)
     for path, n in sizes.items():
-        pages[_page(path)] += n
-    heavy = {page: f"{_mb(n):.1f} MB" for page, n in pages.items() if _mb(n) >= PAGE_MB}
-    assert not heavy, f"pages over {PAGE_MB} MB of media and freeze output: {heavy}"
+        pages[owners.get(path) or _page(path)] += n
+    heavy = {
+        page: f"{_mb(n):.1f} MB"
+        for page, n in pages.items()
+        if _mb(n) >= PAGE_MB_OVERRIDES.get(page, PAGE_MB)
+    }
+    assert not heavy, (
+        f"pages over their limit ({PAGE_MB} MB unless listed) of media and freeze output: {heavy}"
+    )
 
 
 def test_pages_are_named_from_their_media_and_freeze_paths():

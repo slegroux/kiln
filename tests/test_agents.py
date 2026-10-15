@@ -29,26 +29,6 @@ def clock(monkeypatch):
     return now
 
 
-def pin_clock(monkeypatch, fps):
-    """Runs Kiln's clock off the frame number: frame n starts at ``n / fps`` seconds."""
-
-    def start_run():
-        _state.start_time = _state.frame_start = 0.0
-        _state.frame_num = 0
-        _state.frame_rate = fps
-        _state.last_frame_time = 0.0
-
-    def finish_frame():
-        _state.frame_num += 1
-
-    for name in ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time"):
-        monkeypatch.setattr(_state, name, getattr(_state, name))  # restored afterwards
-    monkeypatch.setattr(_state, "start_run", start_run)
-    monkeypatch.setattr(_state, "restart_frame_clock", lambda: None)
-    monkeypatch.setattr(_state, "finish_frame", finish_frame)
-    monkeypatch.setattr(utils, "time", SimpleNamespace(perf_counter=lambda: _state.frame_num / fps))
-
-
 # The population.
 
 
@@ -857,12 +837,12 @@ class Flock(kiln.App):
 
 
 @pytest.mark.gpu
-def test_determinism_same_seed_same_positions_at_30_and_144_fps(monkeypatch):
+def test_determinism_same_seed_same_positions_at_30_and_144_fps():
     runs = {}
     for fps in (30, 144):
-        pin_clock(monkeypatch, fps)
         app = Flock()
-        render_frames(app, frames=STEPS * fps // 60 + 1, size=(32, 32))
+        with kiln.testing.pinned_clock(fps):
+            render_frames(app, frames=STEPS * fps // 60 + 1, size=(32, 32))
         assert app.yields == app.steps == STEPS
         runs[fps] = app.pop
     pop, rng = make_flock()

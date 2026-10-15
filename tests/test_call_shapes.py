@@ -7,10 +7,12 @@ draw. Each scene here is the same scene in the new calls, with the sizes halved 
 the codemod halves them.
 """
 
+from functools import partial
 from pathlib import Path
 
 import numpy as np
 import pytest
+from _sketch import Sketch, render
 from conftest import raises_bad_type
 
 import kiln
@@ -19,21 +21,7 @@ from kiln.testing import render_frames
 BASELINE = Path(__file__).parent / "data" / "call_shapes_baseline.npz"
 
 
-class Sketch(kiln.App):
-    def __init__(self, fn, setup=None):
-        self.fn, self._setup = fn, setup
-
-    def setup(self):
-        if self._setup:
-            self._setup(self)
-
-    def draw(self):
-        kiln.background(20)
-        self.fn(self)
-
-
-def render(fn, setup=None):
-    return render_frames(Sketch(fn, setup), size=(192, 192))
+render = partial(render, size=(192, 192), bg=20)
 
 
 def ellipses_new(app):
@@ -129,7 +117,7 @@ def test_rect_radius_rejects_other_than_one_or_four_radii():
             kiln.rect(0, 0, 10, 10, radius=(1, 2))
         app.ok = True
 
-    app = Sketch(draw)
+    app = Sketch(draw, bg=20)
     render_frames(app, size=(16, 16))
     assert app.ok
 
@@ -142,7 +130,7 @@ def test_rect_radius_rejects_corners_that_are_not_numbers():
         kiln.rect(0, 0, 10, 10, radius=(np.float32(1), 2, np.int64(3), 4))  # numpy is fine
         app.ok = True
 
-    app = Sketch(draw)
+    app = Sketch(draw, bg=20)
     render_frames(app, size=(16, 16))
     assert app.ok
 
@@ -185,8 +173,8 @@ def test_mesh_edits_in_place_are_drawn_at_the_next_draw():
         app.mesh.draw()
         app.frame += 1
 
-    first = render_frames(Sketch(draw, setup), size=(192, 192), frames=1)
-    second = render_frames(Sketch(draw, setup), size=(192, 192), frames=2)
+    first = render_frames(Sketch(draw, setup, bg=20), size=(192, 192), frames=1)
+    second = render_frames(Sketch(draw, setup, bg=20), size=(192, 192), frames=2)
     assert np.array_equal(first[20, 20, :3], [255, 0, 0])
     assert np.array_equal(second[20, 20, :3], [20, 20, 20])  # the background
     assert np.array_equal(second[20, 120, :3], [0, 0, 255])
@@ -207,7 +195,7 @@ def test_texture_filter_and_wrap_name_the_property_for_a_bad_sequence():
                 t.wrap = bad
         app.ok = True
 
-    app = Sketch(lambda app: None, setup)
+    app = Sketch(lambda app: None, setup, bg=20)
     render_frames(app, size=(8, 8))
     assert app.ok
 
@@ -234,7 +222,7 @@ def test_texture_settings_are_read_write_properties():
         with pytest.raises(ValueError, match="NEAREST or LINEAR"):
             t.filter = ("linear", "linear_mipmap_linear")
 
-    render_frames(Sketch(lambda app: None, setup), size=(8, 8))
+    render_frames(Sketch(lambda app: None, setup, bg=20), size=(8, 8))
     f, w = kiln.TextureFilter, kiln.TextureWrap
     assert seen == {
         "one": (f.NEAREST, f.NEAREST),

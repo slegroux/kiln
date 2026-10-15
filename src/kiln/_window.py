@@ -3,6 +3,8 @@
 import atexit
 import ctypes
 import ctypes.util
+import functools
+import operator
 import os
 import sys
 from typing import Any
@@ -12,6 +14,7 @@ import zengl
 
 from kiln import _state
 from kiln.events import (
+    _GLFW_MODS,
     MODIFIER_KEYS,
     DropInfo,
     Key,
@@ -124,14 +127,6 @@ _GLFW_BUTTONS: dict[int, MouseButton] = {
 
 _GLFW_BUTTON_OF: dict[int, int] = {of: glfw_button for glfw_button, of in _GLFW_BUTTONS.items()}
 
-# The GLFW modifier bit behind each generic modifier code (Key.SHIFT...).
-_OF_TO_GLFW_MODS = (
-    (Key.SHIFT, glfw.MOD_SHIFT),
-    (Key.CONTROL, glfw.MOD_CONTROL),
-    (Key.ALT, glfw.MOD_ALT),
-    (Key.SUPER, glfw.MOD_SUPER),
-)
-
 
 class GlfwWindow:
     """An OpenGL 4.1 core window driving an App.
@@ -161,7 +156,6 @@ class GlfwWindow:
             unavailable.
 
     Attributes:
-        escape_quits: When True, ESC closes the window.
         renderer: The window's Renderer2D.
         ctx: The window's zengl context.
         gui_layer: The window's kiln.Gui panels (``kiln.gui.layer.GuiLayer``). It
@@ -227,7 +221,6 @@ class GlfwWindow:
             # Context, if any, is marked lost.
             zengl.init()
             self.ctx = zengl.context()
-            self.escape_quits = _state.escape_quits
             self._pixel_ratio = pixel_ratio
             # Set by the size callbacks; the loop applies the latest size once,
             # at the start of the next frame, however many events came in.
@@ -258,7 +251,7 @@ class GlfwWindow:
         # glfw's stub types the callback as (window, int, str); pyGLFW calls it with
         # (window, paths), the list of dropped paths.
         glfw.set_drop_callback(self._handle, self._on_drop)  # pyright: ignore[reportArgumentType]
-        glfw.set_window_size_callback(self._handle, self._on_window_size)
+        glfw.set_window_size_callback(self._handle, self._on_resize)
         glfw.set_framebuffer_size_callback(self._handle, self._on_resize)
         _state.window = self
         _state.renderer = self.renderer
@@ -310,7 +303,7 @@ class GlfwWindow:
         generic code. Real and simulated keys both come here. In order:
         the held keys update; the Gui layer sees the key (Tab alone shows or
         hides the panels), and a key it consumes stops there; Esc closes the
-        window when ``escape_quits``; then the App gets the key.
+        window when ``kiln.window.exit_on_escape``; then the App gets the key.
         """
         keys = self.keys_down
         generic = MODIFIER_KEYS.get(code)
@@ -327,7 +320,7 @@ class GlfwWindow:
         self.modifiers = event.modifiers
         if self.gui_layer.key(event, pressed):
             return
-        if pressed and code == Key.ESCAPE and self.escape_quits:
+        if pressed and code == Key.ESCAPE and _state.escape_quits:
             glfw.set_window_should_close(self._handle, True)
         if self.app is not None:
             if pressed:
@@ -396,9 +389,6 @@ class GlfwWindow:
         if self.app is not None:
             self.app.files_dropped(DropInfo(list(paths), (self.mouse_x, self.mouse_y)))
 
-    def _on_window_size(self, handle, width: int, height: int) -> None:
-        self._resized = True
-
     def _on_resize(self, handle, width: int, height: int) -> None:
         self._resized = True
 
@@ -411,8 +401,8 @@ class GlfwWindow:
     def _held_glfw_mods(self) -> int:
         # The GLFW bits of the modifiers held, from the simulated key state.
         held = 0
-        for of_bit, glfw_bit in _OF_TO_GLFW_MODS:
-            if of_bit in self.keys_down:
+        for glfw_bit, kiln_bit in _GLFW_MODS:
+            if kiln_bit in self.keys_down:
                 held |= glfw_bit
         return held
 
@@ -439,10 +429,7 @@ class GlfwWindow:
         held = {MODIFIER_KEYS[k] for k in self.keys_down if k in MODIFIER_KEYS and k != key}
         if pressed and key in MODIFIER_KEYS:
             held.add(MODIFIER_KEYS[key])
-        modifiers = 0
-        for bit in held:
-            modifiers |= bit
-        return KeyEvent(key, modifiers=modifiers)
+        return KeyEvent(key, modifiers=functools.reduce(operator.or_, held, 0))
 
     def simulate_key_press(self, key: int) -> None:
         key = int(key)

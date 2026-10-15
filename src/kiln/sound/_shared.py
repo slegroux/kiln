@@ -63,13 +63,14 @@ Voice records (``VOICE_W`` = 128 slots):
 
 Param records (``PARAM_W`` = 64 slots), the targets Python writes:
 
-    [active kind volume pan | 4..8 unused | 12 polyphony, 13 gen | controls from P_CTRL]
+    [active kind volume pan | 4..11 unused | 12 polyphony, 13 gen | 14..15 unused |
+     controls from P_CTRL]
 
 - ``active``: 1 while the ``Instrument`` object exists; 0 releases its voices.
 - ``kind``: the kind its notes start with.
 - ``volume``, ``pan``: glided like every control (``pan`` is reserved).
-- ``freq`` .. ``note_seen``: the old monophonic note slots, now unused: notes
-  travel through the event queue. Kept so the offsets of later slots hold.
+- Slots 4..11 and 14..15 are unused (notes travel through the event queue); they stay
+  reserved so the later slots keep their offsets.
 - ``polyphony``: how many notes the instrument holds at once (1 is mono legato).
 - ``gen``: a number Python never reuses, written when an instrument takes the
   slot. Events and voices carry it, so nothing of a dropped instrument reaches
@@ -249,6 +250,8 @@ old offsets. ``offline.render`` and opening the stream raise instead, and
 """
 
 import hashlib
+import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -298,15 +301,9 @@ P_ACTIVE = 0
 P_KIND = 1
 P_VOLUME = 2
 P_PAN = 3
-P_FREQ = 4
-P_VELOCITY = 5
-P_GATE = 6
-P_NOTE_SEQ = 7
-P_NOTE_SEEN = 8
 P_POLYPHONY = 12
 P_GEN = 13
 P_CTRL = 16
-MAX_CONTROLS = PARAM_W - P_CTRL
 
 # Event queue: (instrument, type, a, b) records.
 EVENT_CAP = 4096
@@ -507,11 +504,10 @@ FX_MEM_OFF = BANK_COPY_OFF + BANK_COPY_LEN
 VOICE_MEM_OFF = FX_MEM_OFF + FX_MEM_LEN  # voice k's line is row k (VOICE_MEM_LEN slots)
 BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
 
-# Voice kinds, pre-assigned so parallel slices never collide (table in _kernel).
-# 0 was the first prototype's saw kind, since removed; no voice has it, and the kernel
-# deactivates any kind it has no branch for.
+# Voice kinds, pre-assigned so kinds added independently never collide (table in _kernel).
+# 0: free. No voice has it, and the kernel deactivates any kind it has no branch for.
 KIND_ANALOG = 1
-# 2 was Pluck's own kind, since removed: Pluck is an analog patch.
+# 2: free.
 KIND_SFX = 3
 KIND_KICK = 4  # the drums, KIND_KICK to KIND_CYMBAL; dsp.drums renders them
 KIND_SNARE = 5
@@ -593,7 +589,7 @@ A_RHYTHM_DEPTH_AMP = 34  # how far the wave moves the gain (gliding over GLIDE_S
 A_RHYTHM_DEPTH_CUTOFF = 35  # how far it moves the cutoff, octaves (gliding); 0: none
 A_RHYTHM_PHASE = 36  # the phase the rule has at sample 0 of the H_FRAMES clock, cycles
 A_RHYTHM_WAVE = 37  # 0 sine, 1 triangle, 2 saw, 3 square
-assert A_RHYTHM_WAVE < MAX_CONTROLS  # 38 of the 48 control slots
+assert A_RHYTHM_WAVE < PARAM_W - P_CTRL  # 38 of the 48 control slots
 
 # The sfx kind's controls (kiln.Sfx), at P_CTRL + SFX_*: sfxr's parameter set, in seconds,
 # Hz and octaves (dsp.sfxr documents each one). The kernel reads them all at each hit.
@@ -620,7 +616,6 @@ SFX_CUTOFF_SWEEP = 19
 SFX_RESONANCE = 20
 SFX_HP_CUTOFF = 21
 SFX_HP_SWEEP = 22
-SFX_CONTROLS = 23
 
 # Control glide time constant, seconds.
 GLIDE_S = 0.005
@@ -695,6 +690,30 @@ def require_sound_extra() -> None:
         raise ImportError(EXTRA_MESSAGE) from error
 
 
+def apply_settings(
+    sample_rate: int, buffer_size: int, output_channels: int, input_channels: int
+) -> None:
+    """Writes a stream's settings into the block header, for the kernel and the Sequencer."""
+    block[H_SR] = sample_rate
+    block[H_BUFFER] = buffer_size
+    block[H_OUT_CH] = output_channels
+    block[H_IN_CH] = input_channels
+
+
+def engine_running() -> bool:
+    """Whether a device stream is running; False when none was ever opened (nothing loaded)."""
+    engine = sys.modules.get("kiln.sound._engine")
+    return engine is not None and engine.is_running()
+
+
+def clamped(value, low: float, high: float, name: str) -> float:
+    """``value`` as a float clamped to ``[low, high]``; a ValueError naming ``name`` for NaN."""
+    value = float(value)
+    if math.isnan(value):
+        raise ValueError(f"{name} cannot be NaN")
+    return min(max(value, low), high)
+
+
 def check_settings(
     sample_rate: int, buffer_size: int, output_channels: int, input_channels: int
 ) -> None:
@@ -712,14 +731,12 @@ def param(slot: int, index: int) -> int:
     return PARAM_OFF + slot * PARAM_W + index
 
 
-def publish() -> float:
-    """Bumps the control sequence counter and returns its new value.
+def publish() -> None:
+    """Bumps the control sequence counter.
 
     Called after every control or note write; the kernel logs when it first sees each value.
     """
-    seq = block[H_CTRL_SEQ] + 1.0
-    block[H_CTRL_SEQ] = seq
-    return seq
+    block[H_CTRL_SEQ] += 1.0
 
 
 def alloc_slot() -> int:
@@ -790,10 +807,7 @@ def release_effect(slot: int, offset: int, memory: int) -> None:
 
 def reclaim_effects() -> None:
     """Frees the dropped effects the audio thread is done with (all, when no stream runs)."""
-    import sys
-
-    engine = sys.modules.get("kiln.sound._engine")
-    running = engine is not None and engine.is_running()
+    running = engine_running()
     wait = RECLAIM_BUFFERS * block[H_BUFFER]
     for _ in range(len(_pending_effects)):  # appends during the loop wait for the next call
         slot, offset, memory, dropped = _pending_effects[0]

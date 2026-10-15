@@ -25,7 +25,39 @@ os.environ.setdefault("KILN_AUDIO", "offline")
 
 
 @pytest.fixture(autouse=True)
-def _sound_falls_silent():
+def _sound_starts_from_silence(request):
+    """Each test that can render offline sound starts from the engine as just imported.
+
+    The kernel seeds per-note randomness (start phases, noise) from the sample clock
+    (``H_FRAMES``) and the note counter (``H_NOTES_ON``), which earlier tests leave at
+    arbitrary values; effect tails and held voices carry over too. A test that measures a
+    seeded quantity then passes or fails with the order it runs in. ``offline._reset()``
+    puts voices, queues, effect memory, the clock, the counters and the analysis ring back
+    to 0, so every run of a test is the same run. A live engine stream owns the block, so
+    tests marked ``audio`` (or a stream already running) are left alone. A test that needs
+    a non-zero clock sets it itself. It collects garbage only when an instrument or effect
+    still holds a slot (a full collection costs ~30 ms and there is then nothing to free).
+    """
+    shared = sys.modules.get("kiln.sound._shared")  # not loaded: the block starts at 0
+    engine = sys.modules.get("kiln.sound._engine")
+    if (
+        shared is None
+        or request.node.get_closest_marker("audio")
+        or (engine is not None and engine.is_running())
+    ):
+        return
+    from kiln.sound.offline import _reset
+
+    _reset(collect=_slot_in_use(shared))
+
+
+def _slot_in_use(shared) -> bool:
+    """Whether an instrument or effect holds a slot, so a collection could release it."""
+    return len(shared._free_slots) < shared.MAX_INSTR or len(shared._free_effects) < shared.FX_SLOTS
+
+
+@pytest.fixture(autouse=True)
+def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn down before
     """Each test starts from silence, whatever the one before it left playing.
 
     A dropped instrument's notes fade out over their release instead of stopping, and an
@@ -106,14 +138,19 @@ def raises_bad_type(error, match=None, param=None):
         info.match(match)
 
 
+def load_module(name: str, path: Path):
+    """Imports the file at ``path`` as module ``name`` without registering it in ``sys.modules``."""
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def load_example(filename: str):
     """Imports an example file without running it; its helpers (``_common``) sit next to it."""
     if str(EXAMPLES) not in sys.path:
         sys.path.insert(0, str(EXAMPLES))
-    spec = importlib.util.spec_from_file_location("example_" + filename[:2], EXAMPLES / filename)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_module("example_" + filename[:2], EXAMPLES / filename)
 
 
 def pytest_collection_modifyitems(config, items):
@@ -143,3 +180,21 @@ def pinned_clock():
 
     with pin(PINNED_FPS):
         yield PINNED_FPS
+
+
+@pytest.fixture
+def cursor_calls(monkeypatch):
+    """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
+    import glfw
+
+    calls = []
+    kinds = {
+        glfw.HAND_CURSOR: "hand",
+        glfw.HRESIZE_CURSOR: "resize",
+        glfw.IBEAM_CURSOR: "ibeam",
+        glfw.CROSSHAIR_CURSOR: "crosshair",
+    }
+    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
+    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
+    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
+    return calls
