@@ -149,11 +149,12 @@ def forces(fn: ast.FunctionDef, where: str, me: str, glob: dict) -> None:
     """Refuses arithmetic on a force: a steering function gives it as a tuple, ``(fx, fy)``.
 
     A tuple can't be added to or scaled as a whole (in Python, ``+`` would join two of
-    them), so a force is taken apart first: ``fx, fy = agents.seek(self, ...)``.
+    them), so a force is taken apart first: ``fx, fy = agents.seek(self, ...)``. The step
+    is read in order, so a name holds a force from where it is given one (a steering call,
+    another force's name, ``a if c else b`` of forces) until it is given something else.
 
     Raises:
-        TypeError: On the first line that adds, subtracts, scales or negates a force, a
-            steering call's result or a name given one.
+        TypeError: On the first line that adds, subtracts, scales or negates a force.
     """
     made = {
         id(n): name
@@ -161,17 +162,55 @@ def forces(fn: ast.FunctionDef, where: str, me: str, glob: dict) -> None:
         if isinstance(n, ast.Call) and _self_first(n, me) and (name := steering(n.func, glob))
     }
     named: dict[str, str] = {}
-    for n in ast.walk(fn):
-        if isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and id(n.value) in made:
-            targets = n.targets if isinstance(n, ast.Assign) else [n.target]
-            named.update({t.id: made[id(n.value)] for t in targets if isinstance(t, ast.Name)})
 
-    def force(e: ast.expr) -> str | None:
+    def force(e: ast.expr | None) -> str | None:
         if isinstance(e, ast.Call):
             return made.get(id(e))
-        return named.get(e.id) if isinstance(e, ast.Name) else None
+        if isinstance(e, ast.Name):
+            return named.get(e.id)
+        if isinstance(e, ast.IfExp):
+            return force(e.body) or force(e.orelse)
+        if isinstance(e, ast.NamedExpr):
+            return force(e.value)
+        return None
 
-    for n in sorted(ast.walk(fn), key=_place):
+    def bind(target: ast.expr, value: ast.expr | None) -> None:
+        if isinstance(target, ast.Name):
+            name = force(value)
+            if name:
+                named[target.id] = name
+            else:
+                named.pop(target.id, None)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            values = value.elts if isinstance(value, (ast.Tuple, ast.List)) else []
+            if len(values) != len(target.elts):  # fx, fy = agents.seek(...): numbers
+                values = [None] * len(target.elts)
+            for part, each in zip(target.elts, values, strict=True):
+                bind(part, each)
+        elif isinstance(target, ast.Starred):
+            bind(target.value, None)
+
+    # What happens in the step, in order: a check where an operator is, a name given a value
+    # after the value it is given.
+    events: list[tuple[tuple[int, int, int], ast.stmt | ast.expr]] = []
+    for n in ast.walk(fn):
+        if isinstance(n, (ast.BinOp, ast.AugAssign, ast.UnaryOp)):
+            events.append(((n.lineno, n.col_offset, 0), n))
+        elif isinstance(n, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and n.value is not None:
+            events.append(((n.value.end_lineno or 0, n.value.end_col_offset or 0, 1), n))
+        elif isinstance(n, (ast.For, ast.AsyncFor)):
+            events.append(((n.lineno, n.col_offset, 1), n))
+    for _, n in sorted(events, key=lambda e: e[0]):
+        if isinstance(n, ast.Assign):
+            for target in n.targets:
+                bind(target, n.value)
+            continue
+        if isinstance(n, (ast.AnnAssign, ast.NamedExpr)):
+            bind(n.target, n.value)
+            continue
+        if isinstance(n, (ast.For, ast.AsyncFor)):
+            bind(n.target, None)
+            continue
         if isinstance(n, ast.BinOp):
             parts = [n.left, n.right]
         elif isinstance(n, ast.AugAssign):

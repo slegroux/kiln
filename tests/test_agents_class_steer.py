@@ -665,6 +665,57 @@ def test_steer_compiling_again_for_new_types_prints_no_numba_warning(monkeypatch
     assert not [w for w in caught if "NumbaIRAssumptionWarning" in type(w.message).__name__]
 
 
+JOINS = """from kiln import agents
+
+
+class Joins(agents.Agent):
+    fx: float = 0.0
+
+    def step(self):
+{body}
+"""
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["a = agents.seek(self, (1.0, 1.0), 2.0)", "b = a", "s = b + b"],
+        [
+            "f = agents.seek(self, (1.0, 1.0), 2.0) if self.fx >= 0 else agents.flee("
+            "self, (1.0, 1.0), 2.0)",
+            "s = f + f",
+        ],
+        [
+            "a, b = agents.seek(self, (1.0, 1.0), 2.0), agents.flee(self, (1.0, 1.0), 2.0)",
+            "s = a + b",
+        ],
+    ],
+    ids=["an alias", "a conditional", "two forces"],
+)
+def test_steer_force_arithmetic_is_refused_through_aliases(tmp_path, lines):
+    # A tuple's + would join two forces into four numbers: said on the line instead
+    path = tmp_path / "joins.py"
+    text = JOINS.format(body="\n".join("        " + line for line in lines))
+    path.write_text(text)  # the rewrite reads the step's source from the file
+    at = 8 + len(lines) - 1
+    with pytest.raises(TypeError, match=rf"line {at}: `\w \+ \w`: seek gives this agent's force"):
+        exec(compile(text, str(path), "exec"), {"__name__": "joins"})
+
+
+class Reuses(Forces):
+    def step(self):
+        f = agents.seek(self, (3.0, 4.0), 5.0)
+        self.fx, self.fy = f
+        f = 2.0  # a number now
+        self.fx = self.fx * f
+
+
+def test_steer_a_name_given_a_number_after_a_force_is_a_number():
+    pop = Reuses.population(2)
+    Reuses.run(pop)
+    assert pop.fx.tolist() == [6.0, 6.0] and pop.fy.tolist() == [4.0, 4.0]
+
+
 class AvoidsSome(Forces):
     def step(self, centers, radii):
         self.fx, self.fy = agents.avoid(self, centers, radii)
