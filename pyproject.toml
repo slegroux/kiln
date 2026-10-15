@@ -40,6 +40,7 @@ Changelog = "https://github.com/slegroux/kiln/blob/main/CHANGELOG.md"
 sound = [
     "numba>=0.68,<1",
     "sounddevice>=0.5,<1",
+    "soundfile>=0.13,<1",
 ]
 minds = [
     "claude-agent-sdk>=0.2.167",

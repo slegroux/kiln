@@ -171,7 +171,7 @@ def test_a_nan_voice_turns_into_silence():
     assert np.all(np.isfinite(ring))
 
 
-@pytest.mark.parametrize("kind", [0, 2, 14, 15, 99])  # 12, 13: the bank, the crowd
+@pytest.mark.parametrize("kind", [0, 14, 15, 99])  # 2: the sample; 12, 13: bank, crowd
 def test_a_voice_of_an_unknown_kind_is_deactivated_instead_of_leaking(kind):
     synth = kiln.Synth()
     synth.note_on(220)

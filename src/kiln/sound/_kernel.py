@@ -35,7 +35,7 @@ never collide:
     |------------|-------|------------------------------------------------------|
     | (free)     | 0     | was a prototype's saw kind; no voice has it          |
     | analog     | 1     | the classic analog voice (``Synth``), below          |
-    | (free)     | 2     | was ``Pluck``'s kind; ``Pluck`` is now an analog patch |
+    | sample     | 2     | a sound file (``Sample``), from the sample pool, below |
     | sfx        | 3     | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
     | drums      | 4..11 | kick, snare, clap, hihat, tom, rimshot, cowbell,     |
     |            |       | cymbal: one-shots from ``dsp.drums``, below          |
@@ -124,6 +124,25 @@ in its last chunk (before its first, per row its instrument holds) and a crowd a
 fades them only when nothing else is left to fade, so a bank a Voices sized within the
 budget never goes out for a music note.
 
+The sample kind
+---------------
+
+A ``Sample``'s voice plays its file from the sample pool (layout and protocol in
+``_shared``), which it reads through a float32 view of the pool's address
+(``_fntable.float32_at``); a voice whose run is not inside the pool, or with no pool yet,
+stops. Each output sample reads the four frames around its position and interpolates
+(cubic Hermite, exact on a frame), so speed 1 plays the file sample for sample. The
+position steps by ``speed * rate / sr``: the file's rate is the stream's at load, so the
+pitch stays right if the stream reopens at another rate. Volume, speed and a stereo file's
+balance glide over ``GLIDE_S`` from where the voice starts; at the end of the file the
+voice stops, or wraps when its Sample loops (reading across the seam). A release (``stop``,
+a steal, the budget or a dropped Sample) fades it out over ``SAMPLE_RELEASE_S``, a raised
+cosine. A mono file goes to its instrument's bus, panned there as any instrument; a stereo
+one writes its left channel there and its right to the pair instrument's
+(``SM_PAIR``), the two panned hard left and right, each scaled by the balance's
+equal-power gain over ``sqrt(2)`` (which the hard pan gives back), so at the centre
+each channel plays as recorded. It costs ``SAMPLE_COST`` of an analog voice.
+
 The drum kinds
 --------------
 
@@ -203,9 +222,10 @@ full scale), or when the budget's fade has ended.
 import math
 
 from numba import njit
+from numba.np.numpy_support import carray
 
 from kiln.sound._atomics import fence  # first: importing it clears a stale Numba cache
-from kiln.sound._fntable import call
+from kiln.sound._fntable import call, float32_at
 from kiln.sound._shared import (
     A_ATTACK,
     A_CUTOFF,
@@ -313,6 +333,8 @@ from kiln.sound._shared import (
     H_NOTES_ON,
     H_OUT_CH,
     H_OUT_GAIN,
+    H_POOL,
+    H_POOL_LEN,
     H_RING_POS,
     H_SCHED_N,
     H_SR,
@@ -324,6 +346,7 @@ from kiln.sound._shared import (
     KIND_CROWD,
     KIND_CYMBAL,
     KIND_KICK,
+    KIND_SAMPLE,
     KIND_SFX,
     LAYOUT_ID,
     LIM_MEM_OFF,
@@ -345,13 +368,30 @@ from kiln.sound._shared import (
     PARAM_W,
     RING_LEN,
     RING_OFF,
+    SAMPLE_RELEASE_S,
     SCHED_CAP,
     SCHED_OFF,
     SCHED_W,
     SCRATCH_OFF,
     SCRATCH_R_OFF,
+    SM_LOOP,
+    SM_OFFSET,
+    SM_PAIR,
+    SM_PAIR_GEN,
+    SM_PAN,
+    SM_SPEED,
     SOUNDING_MAX,
     SOUNDING_PER_INSTRUMENT,
+    SV_CHANNELS,
+    SV_END,
+    SV_FRAMES,
+    SV_GAIN,
+    SV_OFFSET,
+    SV_PAN,
+    SV_POS,
+    SV_RATE,
+    SV_RELEASE,
+    SV_SPEED,
     V_ACTIVE,
     V_AGE,
     V_FREQ,
@@ -473,6 +513,14 @@ assert sfxr.PHASER_LEN + 1 <= VOICE_MEM_LEN
 LADDER_OUT = 2.0  # the ladder sees its input at half level, so its in-loop tanh stays gentle
 # The rhythm's saw and square cross their edges over a raised cosine this long either side.
 RHYTHM_EDGE_S = 0.001
+assert V_STATE + SV_END <= V_NOTE, (V_STATE, SV_END, V_NOTE)
+# A sample voice's cost against the budget, in analog voices, measured offline (2026-10-15,
+# M3 Pro, 16 looping stereo plays): 5.3 us a 256-frame buffer at speed 1, 8.4 us at 1.3
+# (interpolating), against 83 us for an analog voice. Rounded up.
+SAMPLE_COST = 0.1
+SAMPLE_SPEED_MIN = 1.0 / 16.0  # four octaves down,
+SAMPLE_SPEED_MAX = 16.0  # and four up
+HALF_POWER = 1.0 / math.sqrt(2.0)  # a stereo file's channel before its hard-panned bus
 
 
 @njit(**_JIT)
@@ -895,6 +943,134 @@ def _start_agents(block, v):
 
 
 @njit(**_JIT)
+def _start_sample(block, v, p):
+    """A sample voice at the start of its file, at its Sample's settings (no glide in)."""
+    s = v + V_STATE
+    c = p + P_CTRL
+    block[s + SV_POS] = 0.0
+    block[s + SV_GAIN] = min(max(block[p + P_VOLUME], 0.0), 1.0)
+    block[s + SV_PAN] = min(max(block[c + SM_PAN], -1.0), 1.0)
+    block[s + SV_SPEED] = min(max(block[c + SM_SPEED], SAMPLE_SPEED_MIN), SAMPLE_SPEED_MAX)
+    block[s + SV_RELEASE] = 0.0
+    for i in range(4):  # offset, frames, channels, rate: SM_OFFSET.. to SV_OFFSET..
+        block[s + SV_OFFSET + i] = block[c + SM_OFFSET + i]
+
+
+@njit(**_JIT)
+def _sample_tap(pool, offset, frames, channels, channel, i, loop):
+    """Frame ``i``'s sample on ``channel``: wrapped when looping, else 0 outside the file."""
+    if loop:
+        i %= frames
+    elif i < 0 or i >= frames:
+        return 0.0
+    return pool[offset + i * channels + channel]
+
+
+@njit(**_JIT)
+def _sample_at(pool, offset, frames, channels, channel, i, f, loop):
+    """The file at frame ``i + f`` on ``channel``: cubic Hermite through frames ``i - 1`` to
+    ``i + 2``, and frame ``i`` itself when ``f`` is 0."""
+    y1 = _sample_tap(pool, offset, frames, channels, channel, i, loop)
+    if f == 0.0:
+        return y1
+    y0 = _sample_tap(pool, offset, frames, channels, channel, i - 1, loop)
+    y2 = _sample_tap(pool, offset, frames, channels, channel, i + 1, loop)
+    y3 = _sample_tap(pool, offset, frames, channels, channel, i + 2, loop)
+    c1 = 0.5 * (y2 - y0)
+    c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3
+    c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2)
+    return ((c3 * f + c2) * f + c1) * f + y1
+
+
+@njit(**_JIT)
+def _render_sample(block, v, n, sr):
+    """Adds ``n`` samples of a sample voice to scratch (and its right channel to its pair's bus).
+
+    Stops the voice at the end of its file (unless looping), at the end of its release,
+    or at once when its run is not inside the pool: it never reads outside the pool.
+    """
+    s = v + V_STATE
+    p = PARAM_OFF + int(block[v + V_INSTR]) * PARAM_W
+    c = p + P_CTRL
+    address = int(block[H_POOL])
+    size = int(block[H_POOL_LEN])
+    offset = int(block[s + SV_OFFSET])
+    frames = int(block[s + SV_FRAMES])
+    channels = int(block[s + SV_CHANNELS])
+    rate = block[s + SV_RATE]
+    if (
+        address == 0
+        or frames < 1
+        or channels < 1
+        or channels > 2
+        or offset < 0
+        or offset + frames * channels > size
+        or not rate > 0.0
+    ):
+        block[v + V_ACTIVE] = 0.0
+        return
+    pool = carray(float32_at(address), (size,))
+    k = math.exp(-n / (GLIDE_S * sr))
+    target = min(max(block[p + P_VOLUME], 0.0), 1.0)
+    gain0 = block[s + SV_GAIN]
+    gain1 = _settle(target + (gain0 - target) * k, target)
+    target = min(max(block[c + SM_SPEED], SAMPLE_SPEED_MIN), SAMPLE_SPEED_MAX)
+    speed0 = block[s + SV_SPEED]
+    speed1 = _settle(target + (speed0 - target) * k, target)
+    target = min(max(block[c + SM_PAN], -1.0), 1.0)
+    pan0 = block[s + SV_PAN]
+    pan1 = _settle(target + (pan0 - target) * k, target)
+    l0, r0 = _pan(pan0)
+    l1, r1 = _pan(pan1)
+    loop = block[c + SM_LOOP] != 0.0
+    stereo = channels == 2
+    if stereo:
+        for j in range(n):
+            block[SCRATCH_R_OFF + j] = 0.0
+    release = block[s + SV_RELEASE]
+    if release == 0.0 and block[v + V_GATE] == 0.0:
+        release = 1.0
+    release_n = max(SAMPLE_RELEASE_S * sr, 1.0)
+    scale = rate / sr
+    pos = block[s + SV_POS]
+    for j in range(n):
+        if pos >= frames:
+            if not loop:
+                block[v + V_ACTIVE] = 0.0
+                break
+            pos %= frames
+        if release > release_n:
+            block[v + V_ACTIVE] = 0.0
+            break
+        t = (j + 1.0) / n
+        gain = gain0 + (gain1 - gain0) * t
+        if release > 0.0:
+            gain *= 0.5 + 0.5 * math.cos(math.pi * (release - 1.0) / release_n)
+            release += 1.0
+        i = int(pos)
+        f = pos - i
+        left = _sample_at(pool, offset, frames, channels, 0, i, f, loop)
+        if stereo:
+            right = _sample_at(pool, offset, frames, channels, 1, i, f, loop)
+            g = gain * HALF_POWER
+            block[SCRATCH_OFF + j] += left * g * (l0 + (l1 - l0) * t)
+            block[SCRATCH_R_OFF + j] += right * g * (r0 + (r1 - r0) * t)
+        else:
+            block[SCRATCH_OFF + j] += left * gain
+        pos += (speed0 + (speed1 - speed0) * t) * scale
+    block[s + SV_POS] = pos
+    block[s + SV_GAIN] = gain1
+    block[s + SV_SPEED] = speed1
+    block[s + SV_PAN] = pan1
+    block[s + SV_RELEASE] = release
+    if stereo:
+        pair = int(block[c + SM_PAIR])
+        q = PARAM_OFF + pair * PARAM_W
+        if 0 <= pair < MAX_INSTR and block[q + P_GEN] == block[c + SM_PAIR_GEN]:
+            _bus_add(block, pair, SCRATCH_R_OFF, n)
+
+
+@njit(**_JIT)
 def _start(block, v, p):
     """Initialises voice ``v``'s state for its kind (a voice starting from silence)."""
     kind = int(block[v + V_KIND])
@@ -904,6 +1080,8 @@ def _start(block, v, p):
         _start_drum(block, v, p)
     elif kind == KIND_BANK or kind == KIND_CROWD:
         _start_agents(block, v)
+    elif kind == KIND_SAMPLE:
+        _start_sample(block, v, p)
     elif kind == KIND_SFX:
         sfxr.start(
             block,
@@ -933,6 +1111,8 @@ def _fade(block, v):
         drums.fade(block, v + V_STATE, samples)
     elif kind == KIND_BANK or kind == KIND_CROWD:
         block[v + V_STATE + AG_FADING] = 1.0  # released: it fades out over AG_FADE_S
+    elif kind == KIND_SAMPLE:
+        pass  # released: it fades out over SAMPLE_RELEASE_S
     else:
         block[v + V_ACTIVE] = 0.0  # a kind without a fade stops
     block[H_BUDGET_FADES] += 1.0
@@ -945,6 +1125,8 @@ def _fading(block, v):
         return block[v + V_STATE + S_FADE] != 0.0
     if kind == KIND_BANK or kind == KIND_CROWD:
         return block[v + V_STATE + AG_FADING] != 0.0
+    if kind == KIND_SAMPLE:
+        return block[v + V_GATE] == 0.0  # released: gone within SAMPLE_RELEASE_S
     return _has_header(kind) and drums.fading(block, v + V_STATE)
 
 
@@ -963,6 +1145,8 @@ def _kind_cost(kind):
         return 0.0
     if kind == KIND_CROWD:
         return CROWD_COST
+    if kind == KIND_SAMPLE:
+        return SAMPLE_COST
     return 1.0
 
 
@@ -1800,6 +1984,8 @@ def mix(block, out, inp, frames, now, dac):
                         block[v + V_ACTIVE] = 0.0
                 elif kind == KIND_BANK or kind == KIND_CROWD:
                     _render_agents(block, v, n, sr, clock + done)
+                elif kind == KIND_SAMPLE:
+                    _render_sample(block, v, n, sr)
                 else:  # no renderer for this kind: stop the voice rather than leak it
                     # (KIND_USER 16..31 included: a new kind needs its branch before this else)
                     block[v + V_ACTIVE] = 0.0

@@ -1,0 +1,299 @@
+"""kiln.Sample, the sample player: files rendered offline, compared sample for sample."""
+
+import math
+import os
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+import soundfile
+
+import kiln
+from kiln.sound import _shared
+from kiln.sound._shared import KIND_SAMPLE, V_ACTIVE, V_KIND, VOICE_W
+from kiln.sound.offline import render
+
+SR = 48000
+BUFFER = 256  # offline renders run in buffers of this many frames; a play starts on one
+block = _shared.block
+voices = block[_shared.VOICE_OFF : _shared.PARAM_OFF].reshape(-1, VOICE_W)
+
+
+def noise(frames: int, channels: int = 1, level: float = 0.1, seed: int = 1) -> np.ndarray:
+    """Quiet noise (far below the limiter's ceiling) with no exact zeros, as float32."""
+    rng = np.random.default_rng(seed)
+    x = rng.uniform(0.2, 1.0, (frames, channels)) * rng.choice((-level, level), (frames, 1))
+    return x.astype(np.float32)
+
+
+def write(path, audio: np.ndarray, rate: int = SR, subtype: str = "FLOAT"):
+    soundfile.write(path, audio, rate, subtype=subtype)
+    return path
+
+
+def heard(seconds: float) -> np.ndarray:
+    """``seconds`` of output from now, with the limiter's lookahead taken off, as float64."""
+    latency = _shared.limiter_latency()
+    return render(seconds + latency / SR)[latency:].astype(np.float64)
+
+
+def sample_voices() -> int:
+    return int(((voices[:, V_ACTIVE] != 0.0) & (voices[:, V_KIND] == KIND_SAMPLE)).sum())
+
+
+def test_a_mono_wav_plays_sample_for_sample_at_volume_1_speed_1_centre(tmp_path):
+    x = noise(4800)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x))
+    assert sample.duration == pytest.approx(0.1)
+    sample.play()
+    out = heard(0.15)
+    # Identical: a mono bus at the centre has unity gain, so every sample is the file's.
+    assert np.array_equal(out[:4800, 0], x[:, 0]) and np.array_equal(out[:4800, 1], x[:, 0])
+    assert not out[4800:].any()  # and it stops at the end of the file
+    assert sample_voices() == 0 and not sample.playing
+
+
+def test_a_stereo_wav_keeps_its_channels_at_the_centre(tmp_path):
+    x = noise(4800, channels=2)
+    sample = kiln.Sample.load(write(tmp_path / "stereo.wav", x))
+    sample.play()
+    out = heard(0.15)
+    # Each channel is scaled by 1/sqrt(2) in the voice and sqrt(2) by its hard-panned
+    # bus: equal to the file within float32 rounding (a last-bit difference at most).
+    np.testing.assert_allclose(out[:4800], x, rtol=0, atol=1e-7)
+    assert not out[4800:].any()
+
+
+def test_speed_2_plays_every_other_frame_in_half_the_length(tmp_path):
+    x = noise(4801)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x))
+    sample.speed = 2.0
+    sample.play()
+    out = heard(0.15)[:, 0]
+    assert np.count_nonzero(out) == 2401  # ceil(4801 / 2)
+    assert np.array_equal(out[:2401], x[::2, 0])
+
+
+def test_speed_between_frames_interpolates_smoothly(tmp_path):
+    t = np.arange(9600) / SR
+    x = (0.3 * np.sin(2 * np.pi * 300.0 * t)).astype(np.float32)[:, None]
+    sample = kiln.Sample.load(write(tmp_path / "sine.wav", x))
+    sample.speed = 1.5
+    sample.play()
+    out = heard(0.25)[:, 0]
+    assert out[6399] != 0.0 and not out[6400:].any()  # 9600 frames at 1.5 a sample
+    expected = 0.3 * np.sin(2 * np.pi * 450.0 * np.arange(6400) / SR)
+    # Cubic, on a slow sine (the last frames read past the end of the file, as silence).
+    assert np.abs(out[:6390] - expected[:6390]).max() < 1e-4
+
+
+def test_eight_overlapping_plays_sum(tmp_path):
+    x = noise(4800, level=0.05)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x))
+    latency = _shared.limiter_latency()
+    out = []
+    for _ in range(8):  # one play at the start of each buffer
+        sample.play()
+        out.append(render(BUFFER / SR))
+    out.append(render(0.15))
+    out = np.concatenate(out)[latency:, 0].astype(np.float64)
+    expected = np.zeros(8 * BUFFER + 4800)
+    for k in range(8):
+        expected[k * BUFFER : k * BUFFER + 4800] += x[:, 0]
+    np.testing.assert_allclose(out[: len(expected)], expected, rtol=0, atol=1e-6)
+    assert np.abs(out).max() > 0.2  # the plays overlap: louder than any one
+
+
+def test_eight_plays_in_one_frame_start_together(tmp_path):
+    x = noise(2400, level=0.05)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x))
+    for _ in range(8):
+        sample.play()
+    out = heard(0.1)[:, 0]
+    np.testing.assert_allclose(out[:2400], 8.0 * x[:, 0], rtol=0, atol=1e-6)
+
+
+def test_a_file_larger_than_the_free_pool_raises_with_the_sizes(tmp_path, monkeypatch):
+    path = write(tmp_path / "big.wav", noise(48000))
+    monkeypatch.setattr(_shared, "_free_pool", [(0, 1000)])  # 4 kB free
+    monkeypatch.setattr(_shared, "_pending_samples", [])  # the real ones stay for later
+    with pytest.raises(ValueError, match=r"big\.wav needs 0\.2 MB of the sample pool"):
+        kiln.Sample.load(path)
+    with pytest.raises(ValueError, match=r"has 0\.0 MB of 32 MB free"):
+        kiln.Sample.load(path)
+
+
+def test_free_space_in_pieces_is_named(monkeypatch, tmp_path):
+    path = write(tmp_path / "a.wav", noise(1000))
+    monkeypatch.setattr(_shared, "_free_pool", [(0, 600), (2000, 600)])
+    monkeypatch.setattr(_shared, "_pending_samples", [])
+    with pytest.raises(ValueError, match="not in one piece"):
+        kiln.Sample.load(path)
+
+
+def test_loop_wraps_at_the_end_of_the_file(tmp_path):
+    x = noise(1000)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x), loop=True)
+    assert sample.loop
+    sample.play()
+    out = heard(2500 / SR)[:, 0]
+    assert np.array_equal(out[:2500], np.tile(x[:, 0], 3)[:2500])
+    assert sample.playing
+    sample.stop()
+    render(0.02)
+    assert sample_voices() == 0
+
+
+def test_turning_loop_off_lets_a_play_end(tmp_path):
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", noise(1000)), loop=True)
+    sample.play()
+    render(0.05)
+    sample.loop = False
+    render(0.05)
+    assert sample_voices() == 0 and not sample.playing
+
+
+def test_stop_ends_every_play_with_a_short_fade(tmp_path):
+    x = noise(48000, level=0.05)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x))
+    for _ in range(3):
+        sample.play()
+        render(BUFFER / SR)
+    assert sample_voices() == 3 and sample.playing
+    sample.stop()
+    assert not sample.playing  # at once, though the voices fade out over 5 ms
+    out = heard(0.05)[:, 0]
+    fade = round(_shared.SAMPLE_RELEASE_S * SR)
+    assert np.abs(out[:fade]).max() > 0.0
+    assert not out[fade + 1 :].any()
+    assert sample_voices() == 0
+
+
+def test_a_play_and_a_stop_in_the_same_frame_sound_one_buffer(tmp_path):
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", noise(4800)))
+    sample.play()
+    sample.stop()
+    out = heard(0.05)[:, 0]
+    assert np.count_nonzero(out) > 0
+    assert sample_voices() == 0
+
+
+def test_a_flac_loads(tmp_path):
+    x = noise(4800, channels=2)
+    path = write(tmp_path / "a.flac", x, subtype="PCM_16")
+    stored, rate = soundfile.read(path, dtype="float32")  # 16-bit, as the file holds it
+    sample = kiln.Sample.load(path)
+    sample.play()
+    out = heard(0.15)
+    np.testing.assert_allclose(out[:4800], stored, rtol=0, atol=1e-7)
+
+
+def test_a_44100_hz_file_is_resampled_once_to_the_stream_rate(tmp_path):
+    frames = 44100
+    t = np.arange(frames) / 44100
+    x = (0.3 * np.sin(2 * np.pi * 1000.0 * t)).astype(np.float32)[:, None]
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x, rate=44100))
+    assert sample.duration == pytest.approx(1.0)
+    frames = block[_shared.param(sample._voices._slot, _shared.P_CTRL + _shared.SM_FRAMES)]
+    assert frames == 48000  # round(44100 * 48000 / 44100)
+    sample.play()
+    out = heard(1.1)[:, 0]
+    assert np.count_nonzero(out) == 48000
+    expected = 0.3 * np.sin(2 * np.pi * 1000.0 * np.arange(48000) / SR)
+    # The same tone at the new rate, apart from the filter's settling at either end.
+    assert np.abs(out[200:47800] - expected[200:47800]).max() < 1e-3
+
+
+def test_volume_and_pan_on_a_mono_file(tmp_path):
+    x = noise(2400)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x))
+    sample.volume = 0.5
+    sample.pan = -1.0
+    assert sample.volume == 0.5 and sample.pan == -1.0
+    sample.play()
+    out = heard(0.1)
+    # Equal power, unity at the centre: hard left is sqrt(2) on the left, nothing right.
+    np.testing.assert_allclose(out[:2400, 0], 0.5 * math.sqrt(2.0) * x[:, 0], atol=1e-6)
+    assert np.abs(out[:, 1]).max() < 1e-9
+
+
+def test_pan_on_a_stereo_file_turns_the_other_channel_down(tmp_path):
+    x = noise(2400, channels=2)
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", x))
+    sample.pan = 1.0
+    sample.play()
+    out = heard(0.1)
+    assert np.abs(out[:, 0]).max() < 1e-7
+    np.testing.assert_allclose(out[:2400, 1], math.sqrt(2.0) * x[:, 1], atol=1e-6)
+
+
+def test_settings_are_clamped_and_nan_is_refused(tmp_path):
+    sample = kiln.Sample.load(write(tmp_path / "a.wav", noise(100)))
+    sample.speed = 100.0
+    sample.volume = 3.0
+    sample.pan = -5.0
+    assert (sample.speed, sample.volume, sample.pan) == (16.0, 1.0, -1.0)
+    for name in ("speed", "volume", "pan"):
+        with pytest.raises(ValueError, match="NaN"):
+            setattr(sample, name, math.nan)
+
+
+def test_load_errors_are_clear(tmp_path):
+    with pytest.raises(FileNotFoundError):
+        kiln.Sample.load(tmp_path / "missing.wav")
+    with pytest.raises(ValueError, match="3 channels"):
+        kiln.Sample.load(write(tmp_path / "three.wav", noise(100, channels=3)))
+    with pytest.raises(TypeError, match="Sample.load"):
+        kiln.Sample()
+
+
+def test_a_dropped_samples_pool_run_is_reused(tmp_path):
+    path = write(tmp_path / "a.wav", noise(48000, channels=2))
+    _shared.reclaim_samples()
+    free = list(_shared._free_pool)
+    sample = kiln.Sample.load(path)
+    first = sample._run
+    sample.play()
+    render(0.05)
+    del sample  # its play fades out; then its run of the pool is free again
+    render(0.05)
+    again = kiln.Sample.load(path)
+    assert again._run == first
+    del again
+    _shared.reclaim_samples()
+    assert _shared._free_pool == free
+
+
+def test_a_run_a_voice_still_reads_is_not_reused(tmp_path):
+    path = write(tmp_path / "a.wav", noise(48000))
+    sample = kiln.Sample.load(path)
+    run = sample._run
+    sample.play()
+    render(0.01)
+    del sample  # the kernel has not rendered its fade yet: the voice still reads the run
+    other = kiln.Sample.load(path)
+    assert other._run != run
+    render(0.05)
+    _shared.reclaim_samples()
+    start, length = run
+    assert any(s <= start and start + length <= s + n for s, n in _shared._free_pool)
+
+
+def test_no_pool_before_the_first_load(tmp_path):
+    path = write(tmp_path / "a.wav", noise(100))
+    code = f"""
+import kiln
+from kiln.sound import _shared
+from kiln.sound.offline import render
+synth = kiln.Synth()
+synth.note_on(220)
+render(0.05)
+assert _shared.pool is None and _shared.block[_shared.H_POOL] == 0.0
+sample = kiln.Sample.load({str(path)!r})
+assert _shared.pool is not None and _shared.pool.nbytes == 32 * 2**20
+assert _shared.block[_shared.H_POOL] == _shared.pool.ctypes.data
+"""
+    subprocess.run(
+        [sys.executable, "-c", code], check=True, env={**os.environ, "KILN_AUDIO": "offline"}
+    )
