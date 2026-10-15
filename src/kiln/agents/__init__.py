@@ -23,7 +23,9 @@ through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most sa
 agents a voice each that plays the same rule, so what is seen breathing is heard
 breathing, in phase. ``Messages`` carries discrete events
 between agents, in topics with payload columns: ``send`` queues them, ``deliver`` turns a
-step's sends into inboxes for the next, and ``count`` and ``inbox`` read them.
+step's sends into inboxes for the next, and ``count`` and ``inbox`` read them. ``Minds``
+lets a model possess a few agents: off the frame loop, it sets their intent fields from a
+snapshot of what they sense and hear, and speaks for them through ``Messages``.
 """
 
 from kiln.agents.brains import Activation, Brains, drive
@@ -32,6 +34,7 @@ from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
 from kiln.agents.messages import Inbox, Messages
+from kiln.agents.minds import Minds
 from kiln.agents.population import Population
 from kiln.agents.rhythm import Rhythm, Wave
 from kiln.agents.senses import Senses
@@ -64,6 +67,7 @@ __all__ = [
     "Genome",
     "Inbox",
     "Messages",
+    "Minds",
     "Population",
     "Rhythm",
     "Selection",

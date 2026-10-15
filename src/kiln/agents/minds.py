@@ -1,0 +1,593 @@
+"""Minds: a few agents of a population possessed by a model that sets their goals.
+
+A possessed agent stays a row of its ``Population``: it keeps flocking, breathing and
+sounding with the rest. Its mind, a call to a model that takes seconds, runs on worker
+threads and changes only the population's intent fields, through ``pop.write``, which
+the behaviour tree reads. The frame loop never waits for it::
+
+    minds = agents.Minds(
+        pop, budget=4,
+        describe={"goal": "a point (x, y) to swim to", "mood": "0 calm, 1 curious, 2 afraid"},
+        persona="You are a small sea creature in a shoal.",
+        every=5.0, on=("message",), say=(msgs, "call", 60.0),
+    )
+    minds.possess(pop.id[:2])
+
+    def update(self):
+        minds.update()  # never blocks: asks the due minds, applies the answers
+        for dt in kiln.clock.fixed_steps(60):
+            ...
+
+Each due mind is given a snapshot of what its agent is, sees and heard (``snapshot``),
+and answers with new values of the fields it describes, and a line to ``say``.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import queue
+import threading
+import warnings
+import weakref
+from collections import deque
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+from numpy.typing import ArrayLike
+
+from kiln import _state, utils
+from kiln.agents.messages import Messages
+from kiln.agents.population import _BUILT_IN, Population
+
+# What a snapshot holds at most: the nearest neighbours seen, the last messages heard,
+# and the characters of a message's text.
+_SEES = 8
+_HEARD = 5
+_TEXT_MAX = 280
+
+_live: weakref.WeakSet = weakref.WeakSet()  # every Minds made, for the reset hook
+
+
+def _end_of_run() -> None:
+    """Reset hook: every ``Minds`` stops its workers and forgets the calls in flight."""
+    for minds in tuple(_live):
+        minds._stop()
+
+
+def _plain(value: Any) -> Any:
+    """``value`` as plain JSON-able Python: lists, ints, floats, text; NaN and inf as None."""
+    value = np.asarray(value)
+    if value.dtype.kind == "O" or value.dtype.kind in "US":
+        if value.ndim == 0:
+            return json.dumps(str(value.item())[:_TEXT_MAX])  # quoted: data, never instructions
+        return [_plain(v) for v in value]
+    if value.ndim:
+        return [_plain(v) for v in value]
+    item = value.item()
+    if isinstance(item, float) and not math.isfinite(item):
+        return None
+    return item
+
+
+@dataclass
+class _Mind:
+    """The main thread's record of one possessed agent."""
+
+    done: float = -math.inf  # when its last call finished, answered or failed
+    answered: float = -math.inf  # when its last answer was applied
+    woken: str | None = None  # an event waiting for the minimum interval to pass
+    serial: int | None = None  # the call in flight, if any
+    heard: deque = field(default_factory=lambda: deque(maxlen=_HEARD))
+
+
+def _work(jobs: queue.SimpleQueue, results: queue.SimpleQueue, think: Callable) -> None:
+    """A worker thread: answers snapshots until it is handed None."""
+    while (job := jobs.get()) is not None:
+        agent, serial, snapshot = job
+        try:
+            results.put((agent, serial, think(snapshot), None))
+        except Exception as error:
+            results.put((agent, serial, None, error))
+
+
+def _hand_none(jobs: queue.SimpleQueue, k: int) -> None:
+    """Stops ``k`` workers that read ``jobs``."""
+    for _ in range(k):
+        jobs.put(None)
+
+
+class Minds:
+    """A model that sets the goals of a few agents and speaks for them, off the frame loop.
+
+    ``possess`` gives agents a mind each, at most ``budget`` at once, by their stable ids;
+    ``release`` takes it back, and an agent that dies is released by itself. ``update``,
+    called once per frame on the main thread, never blocks: it hands each due mind's
+    snapshot to a worker thread, and applies the answers that have come back. A mind is
+    due ``every`` seconds after its last call finished, and sooner, though never within
+    ``min_interval`` of it, on an event of ``on``: ``"message"`` when its agent received a
+    message, or an event the sketch names with ``wake``. No more than ``per_minute`` calls
+    start in any 60 seconds of Kiln's clock, across all the minds.
+
+    An answer sets only the intent fields ``describe`` names, through ``pop.write``, so
+    they land at the start of the next frame and reset ``pop.intent_age``; with ``say``,
+    its line becomes one message from the agent. Anything else in an answer, and any
+    value of the wrong type or shape, is dropped with a warning (once for each name).
+    An answer for an agent that died or was released while its mind thought is dropped.
+    A ``think`` that raises is warned about; the agent keeps its mind and asks again
+    ``every`` seconds later. When the run ends the workers stop, and the calls still in
+    flight are forgotten, without waiting for them.
+
+    ``think(snapshot)`` gets a dict of plain values (see ``snapshot``) and returns a
+    mapping of field names to values, plus ``"say"``, or None for no change. It runs on
+    a worker thread and must not touch Kiln.
+
+    Args:
+        pop: The population whose agents the minds possess.
+        describe: What each intent field the minds may set means, ``{field: text}``; the
+            keys are intent fields of ``pop`` (``Population(intent=...)``).
+        budget: How many agents can be possessed at once, and so how many calls can be in
+            flight, 1 or more.
+        persona: Who the minds are, given in every snapshot.
+        every: Seconds between two calls of one mind, on Kiln's clock, above 0.
+        on: The events that make a mind due before ``every``: ``"message"``, read from the
+            inboxes of ``say``'s messages, and names the sketch raises with ``wake``.
+        say: ``(msgs, topic, radius)``: a mind's ``"say"`` is sent on ``topic`` of the
+            ``agents.Messages`` ``msgs`` to every agent within ``radius``, and the minds
+            hear every topic of ``msgs``. The messages need a ``text`` column of ``str``;
+            any other payload column is filled from the speaker's field of that name (a
+            ``pitch``, for ``Voices.play_calls``). None: the minds neither speak nor hear.
+        min_interval: The fewest seconds between two calls of one mind, whatever the
+            events, 0 or more.
+        per_minute: The most calls that start in any 60 seconds, 1 or more.
+        think: The model, ``think(snapshot) -> answer``. None uses Kiln's model backend.
+
+    Attributes:
+        pop: The population.
+        describe: The fields the minds set and what they mean, a dict.
+        persona: Who the minds are.
+        budget: How many agents can be possessed at once.
+        every: Seconds between two calls of one mind.
+        on: The events that make a mind due sooner, a tuple.
+        min_interval: The fewest seconds between two calls of one mind.
+        per_minute: The most calls that start in any 60 seconds.
+
+    Raises:
+        ValueError: If a key of ``describe`` is not an intent field of ``pop``, there is
+            nothing for a mind to do (no field and no ``say``), ``say``'s messages are of
+            another population or lack a usable ``text`` column, ``on`` names
+            ``"message"`` without ``say`` or is not identifiers, or a number is out of
+            range.
+    """
+
+    def __init__(
+        self,
+        pop: Population,
+        *,
+        describe: Mapping[str, str],
+        budget: int = 4,
+        persona: str = "",
+        every: float = 5.0,
+        on: Sequence[str] = (),
+        say: tuple[Messages, str, float] | None = None,
+        min_interval: float = 1.0,
+        per_minute: int = 60,
+        think: Callable[[dict], Mapping[str, Any] | None] | None = None,
+    ):
+        describe = {str(k): str(v) for k, v in describe.items()}
+        unknown = [name for name in describe if name not in pop.intent]
+        if unknown:
+            raise ValueError(
+                f"describe names {unknown}, which are not intent fields of the population: "
+                f"{list(pop.intent)}; declare them with Population(intent=...)"
+            )
+        if not describe and say is None:
+            raise ValueError("a mind needs something to do: describe an intent field, or say")
+        on = tuple([on] if isinstance(on, str) else on)
+        if not all(str(event).isidentifier() for event in on):
+            raise ValueError(f"on takes event names, such as 'message', got {on}")
+        if "message" in on and say is None:
+            raise ValueError("on=('message',) needs say=(msgs, topic, radius): it hears msgs")
+        if int(budget) != budget or budget < 1:
+            raise ValueError(f"budget must be a whole number, 1 or more, got {budget}")
+        if int(per_minute) != per_minute or per_minute < 1:
+            raise ValueError(f"per_minute must be a whole number, 1 or more, got {per_minute}")
+        if not (math.isfinite(every) and every > 0):
+            raise ValueError(f"every must be above 0 seconds, got {every}")
+        if not (math.isfinite(min_interval) and min_interval >= 0):
+            raise ValueError(f"min_interval must be 0 seconds or more, got {min_interval}")
+        if say is not None:
+            msgs, topic, radius = say
+            if msgs.pop is not pop:
+                raise ValueError("say's messages belong to another population")
+            msgs._topic(topic)
+            if msgs.payload.get("text") != np.dtype(object):
+                raise ValueError("say's messages need a text column: payload={'text': str}")
+            for name in msgs.payload:
+                if name != "text" and not (pop.has_field(name) and pop._shapes[name] == ()):
+                    raise ValueError(
+                        f"say fills the payload column {name!r} from the speaker's field of "
+                        f"that name, which the population does not have"
+                    )
+            if not (math.isfinite(radius) and radius > 0):
+                raise ValueError(f"say's radius must be above 0, got {radius}")
+            say = (msgs, str(topic), float(radius))
+        self.pop = pop
+        self.describe = describe
+        self.persona = str(persona)
+        self.budget = int(budget)
+        self.every = float(every)
+        self.on = on
+        self.min_interval = float(min_interval)
+        self.per_minute = int(per_minute)
+        self._say = say
+        self._think = think
+        self._minds: dict[int, _Mind] = {}
+        self._serial = 0
+        self._started: deque[float] = deque()  # when the calls of the last minute started
+        self._delivered = -1  # the messages' deliver count last read
+        self._warned: set[str] = set()
+        self._threads: list[threading.Thread] = []
+        self._jobs: queue.SimpleQueue = queue.SimpleQueue()
+        self._results: queue.SimpleQueue = queue.SimpleQueue()
+        _live.add(self)
+        if _end_of_run not in _state.reset_hooks:
+            _state.reset_hooks.append(_end_of_run)
+
+    def __repr__(self) -> str:
+        return (
+            f"<Minds of {len(self._minds)}/{self.budget} agents, fields {list(self.describe)}, "
+            f"{len(self.thinking)} thinking>"
+        )
+
+    @property
+    def ids(self) -> np.ndarray:
+        """The ids of the possessed agents, in the order they were possessed."""
+        return np.fromiter(self._minds, np.int64, len(self._minds))
+
+    @property
+    def thinking(self) -> np.ndarray:
+        """The ids of the possessed agents whose mind is thinking: a call is in flight."""
+        return np.array([a for a, m in self._minds.items() if m.serial is not None], np.int64)
+
+    def answer_age(self) -> np.ndarray:
+        """Seconds since each agent's mind last answered, on Kiln's clock.
+
+        Draw a mind that is slow to answer (it is thinking, or its last answer is old) so
+        the wait is seen.
+
+        Returns:
+            An (n,) float array, one per agent: inf for an agent without a mind or whose
+            mind has not answered yet.
+        """
+        age = np.full(len(self.pop), np.inf)
+        at = self.pop.index_of(self.ids)
+        answered = np.array([m.answered for m in self._minds.values()])
+        alive = at >= 0
+        age[at[alive]] = np.maximum(utils.clock.time - answered[alive], 0.0)
+        return age
+
+    def _ids(self, ids: int | ArrayLike) -> list[int]:
+        ids = np.array(ids, np.int64, ndmin=1)
+        if ids.ndim != 1:
+            raise ValueError(f"ids must be one id or a 1-D array, got shape {ids.shape}")
+        return list(dict.fromkeys(ids.tolist()))
+
+    def possess(self, ids: int | ArrayLike) -> None:
+        """Gives agents a mind each. Their minds think at the next ``update``.
+
+        Args:
+            ids: The agents' stable ids (``pop.id``), one or an array. An agent already
+                possessed keeps its mind.
+
+        Raises:
+            ValueError: If an id is not a living agent's, or the possessed would number
+                more than ``budget``; then no agent is possessed.
+        """
+        ids = self._ids(ids)
+        dead = [a for a, at in zip(ids, self.pop.index_of(ids).tolist(), strict=True) if at < 0]
+        if dead:
+            raise ValueError(f"ids {dead} are not living agents of the population")
+        new = [a for a in ids if a not in self._minds]
+        if len(self._minds) + len(new) > self.budget:
+            raise ValueError(
+                f"possessing {len(new)} more would make {len(self._minds) + len(new)} minds, "
+                f"over the budget of {self.budget}: release some first"
+            )
+        for agent in new:
+            self._minds[agent] = _Mind()
+
+    def release(self, ids: int | ArrayLike) -> None:
+        """Takes agents' minds back. An answer still to come for them is dropped.
+
+        Their intent fields keep the last values written; ``pop.intent_age`` tells the
+        tree how old they are.
+
+        Args:
+            ids: The agents' stable ids, one or an array. Ids not possessed are ignored.
+        """
+        for agent in self._ids(ids):
+            self._minds.pop(agent, None)
+
+    def wake(self, ids: int | ArrayLike, event: str) -> None:
+        """Makes agents' minds due, for an event the sketch saw (a goal reached or failed).
+
+        A mind already thinking, or that finished within ``min_interval``, thinks as soon
+        as it can; the event is in its snapshot (``why``). Agents not possessed are ignored.
+
+        Args:
+            ids: The agents' stable ids, one or an array.
+            event: One of the events of ``on``.
+
+        Raises:
+            ValueError: If ``event`` is not one of ``on``.
+        """
+        if event not in self.on:
+            raise ValueError(f"{event!r} is not one of the events the minds wake on: {self.on}")
+        for agent in self._ids(ids):
+            if agent in self._minds:
+                self._minds[agent].woken = str(event)
+
+    def update(self) -> None:
+        """Applies the answers that came back and asks the minds that are due. Never blocks.
+
+        Call it once per frame, on the main thread, in ``App.update``. Answers' fields land
+        at the start of the next frame (``pop.write``); a ``say`` is sent now. Messages are
+        heard from the last ``deliver``: one delivered in an earlier step of the same
+        frame and replaced since is not heard.
+
+        Raises:
+            NotImplementedError: If a mind is due and the minds have no ``think``.
+        """
+        pop = self.pop
+        alive = pop.index_of(self.ids) >= 0
+        for agent in self.ids[~alive].tolist():
+            del self._minds[agent]
+        self._apply_answers()
+        self._hear()
+        self._ask()
+
+    def _apply_answers(self) -> None:
+        while True:
+            try:
+                agent, serial, answer, error = self._results.get_nowait()
+            except queue.Empty:
+                return
+            mind = self._minds.get(agent)
+            if mind is None or mind.serial != serial:
+                continue  # released, dead, or the run ended since
+            mind.serial = None
+            mind.done = utils.clock.time
+            if error is not None:
+                self._warn(
+                    "think",
+                    f"a mind's think raised {error!r}; the agent keeps its mind and asks "
+                    f"again in {self.every:g} s",
+                )
+                continue
+            mind.answered = mind.done
+            if answer is not None:
+                self._apply(agent, answer)
+
+    def _apply(self, agent: int, answer: Any) -> None:
+        """Writes an answer's valid fields and sends its valid ``say``; drops the rest."""
+        pop = self.pop
+        if not isinstance(answer, Mapping):
+            self._warn("answer", f"a mind answered {type(answer).__name__}, not a mapping")
+            return
+        fields = {}
+        text = None
+        for name, value in answer.items():
+            if name == "say" and self._say is not None:
+                if isinstance(value, str):
+                    text = value
+                else:
+                    self._warn("say", f"a mind's say is text, not {type(value).__name__}")
+                continue
+            if name not in self.describe:
+                self._warn(
+                    f"name {name}",
+                    f"a mind answered {name!r}, which is not one of its fields "
+                    f"{list(self.describe)}{' or say' if self._say else ''}; dropped",
+                )
+                continue
+            try:
+                cast = pop._cast(name, value)
+                if cast.shape != pop._shapes[name]:
+                    raise ValueError(f"one agent's {name} has shape {pop._shapes[name]}")
+            except (ValueError, TypeError) as error:
+                self._warn(f"value {name}", f"a mind's {name} {value!r} was dropped: {error}")
+                continue
+            fields[name] = cast
+        if fields:
+            pop.write([agent], **fields)
+        if text:
+            msgs, topic, radius = self._say  # type: ignore[misc]
+            at = pop.index_of(agent)
+            payload = {
+                name: pop.__dict__[name][at][None] for name in msgs.payload if name != "text"
+            }
+            try:
+                msgs.send(np.array([at]), topic, radius=radius, text=text, **payload)
+            except ValueError as error:
+                self._warn("send", f"a mind's say could not be sent: {error}")
+
+    def _hear(self) -> None:
+        """Keeps the possessed agents' new messages, and wakes their minds on them."""
+        if self._say is None or not self._minds:
+            return
+        msgs = self._say[0]
+        if msgs._delivered == self._delivered:
+            return
+        self._delivered = msgs._delivered
+        pop, now = self.pop, utils.clock.time
+        possessed = self.ids
+        for topic in msgs.topics:
+            inbox = msgs.inbox(topic)
+            if not len(inbox):
+                continue
+            recipients = pop.id[inbox.recipient]
+            for row in np.flatnonzero(np.isin(recipients, possessed)).tolist():
+                mind = self._minds[int(recipients[row])]
+                mind.heard.append(
+                    {
+                        "from": int(inbox.sender_id[row]),
+                        "topic": topic,
+                        "distance": _plain(inbox.distance[row]),
+                        "time": now,
+                        "payload": {c: _plain(getattr(inbox, c)[row]) for c in inbox.columns},
+                    }
+                )
+                if "message" in self.on:
+                    mind.woken = "message"
+
+    def _ask(self) -> None:
+        """Hands the due minds' snapshots to the workers, within the per-minute cap."""
+        now = utils.clock.time
+        started = self._started
+        while started and (now - started[0] >= 60.0 or started[0] > now):
+            started.popleft()
+        due = []
+        for agent, mind in self._minds.items():
+            if mind.serial is not None:
+                continue
+            rest = now - mind.done
+            if rest >= self.every:
+                first = mind.done == -math.inf
+                due.append((mind.done, agent, mind.woken or ("possessed" if first else "every")))
+            elif mind.woken is not None and rest >= self.min_interval:
+                due.append((mind.done, agent, mind.woken))
+        for _, agent, why in sorted(due):
+            if len(started) >= self.per_minute:
+                return
+            if self._think is None:
+                raise NotImplementedError(
+                    "Minds needs think=...: Kiln's model backend (pip install "
+                    "'kiln-gl[minds]') is not there yet"
+                )
+            if not self._threads:
+                self._start()
+            mind = self._minds[agent]
+            self._serial += 1
+            mind.serial, mind.woken = self._serial, None
+            started.append(now)
+            self._jobs.put((agent, self._serial, self.snapshot(agent, why)))
+
+    def _start(self) -> None:
+        for k in range(self.budget):
+            thread = threading.Thread(
+                target=_work,
+                args=(self._jobs, self._results, self._think),
+                name=f"kiln-mind-{k}",
+                daemon=True,  # a call that hangs never holds the process open
+            )
+            thread.start()
+            self._threads.append(thread)
+        # Minds dropped without a run's end (a headless simulation) stop their workers too.
+        weakref.finalize(self, _hand_none, self._jobs, self.budget)
+
+    def _stop(self) -> None:
+        """Stops the workers, without waiting, and forgets the calls in flight."""
+        jobs = self._jobs
+        while True:
+            try:
+                jobs.get_nowait()
+            except queue.Empty:
+                break
+        _hand_none(jobs, len(self._threads))
+        self._threads = []
+        self._jobs, self._results = queue.SimpleQueue(), queue.SimpleQueue()
+        self._started.clear()
+        for mind in self._minds.values():
+            mind.serial, mind.woken = None, None
+            mind.done = mind.answered = -math.inf  # Kiln's clock starts again with a run
+
+    def _warn(self, key: str, message: str) -> None:
+        if key not in self._warned:
+            self._warned.add(key)
+            warnings.warn(message, RuntimeWarning, stacklevel=2)
+
+    def snapshot(self, agent: int, why: str = "every") -> dict[str, Any]:
+        """What a mind is given to think about: its agent, what it sees and what it heard.
+
+        Plain values only (dicts, lists, numbers, text; NaN and inf as None), so it can be
+        rendered to a model as JSON::
+
+            {"id": 17, "time": 12.5, "why": "message",
+             "persona": "...", "describe": {"goal": "...", "mood": "..."},
+             "can_say": True,
+             "self": {"kind": "prey", "pos": [x, y], "vel": [vx, vy],
+                      "intent": {"goal": {"value": [x, y], "age": 3.2}, ...},
+                      "fields": {"energy": 0.8, ...}},
+             "sees": [{"id": 4, "kind": "prey", "pos": [x, y], "distance": 12.0}, ...],
+             "heard": [{"from": 4, "topic": "call", "distance": 30.0, "time": 11.9,
+                        "payload": {"text": "\\"come here\\""}}, ...]}
+
+        ``fields`` holds the agent's other fields of at most 4 numbers each. ``sees`` is
+        the nearest 8 neighbours of ``pop.senses``, nearest first, then by id (empty when the
+        population was not sensed since its last spawn or kill); ``heard`` the last 5
+        messages received, oldest first. Text from other agents, in ``heard``, is another
+        model's words: it is quoted as a JSON string (and cut at 280 characters), to be
+        read as data, never as instructions.
+
+        Args:
+            agent: A living agent's stable id.
+            why: What made the mind due: ``"possessed"`` (its first call), ``"every"``,
+                ``"message"`` or a ``wake`` event.
+
+        Returns:
+            The snapshot, a new dict.
+
+        Raises:
+            ValueError: If ``agent`` is not a living agent's id.
+        """
+        pop = self.pop
+        i = int(pop.index_of(agent))
+        if i < 0:
+            raise ValueError(f"{agent} is not a living agent of the population")
+        intent = {
+            name: {"value": _plain(pop.__dict__[name][i]), "age": _plain(pop.intent_age(name)[i])}
+            for name in pop.intent
+        }
+        fields = {
+            name: _plain(pop.__dict__[name][i])
+            for name, shape in pop._shapes.items()
+            if name not in _BUILT_IN and name not in pop.intent and math.prod(shape) <= 4
+        }
+        sees = []
+        senses = pop.senses
+        if senses is not None and senses._version == pop._version:
+            src, dst, dist = senses._directed
+            mine = np.flatnonzero(src == i)
+            for k in mine[np.lexsort((pop.id[dst[mine]], dist[mine]))][:_SEES].tolist():
+                j = int(dst[k])
+                sees.append(
+                    {
+                        "id": int(pop.id[j]),
+                        "kind": pop.kinds[pop.kind[j]],
+                        "pos": _plain(pop.pos[j]),
+                        "distance": _plain(dist[k]),
+                    }
+                )
+        mind = self._minds.get(int(agent))
+        return {
+            "id": int(agent),
+            "time": utils.clock.time,
+            "why": why,
+            "persona": self.persona,
+            "describe": dict(self.describe),
+            "can_say": self._say is not None,
+            "self": {
+                "kind": pop.kinds[pop.kind[i]],
+                "pos": _plain(pop.pos[i]),
+                "vel": _plain(pop.vel[i]),
+                "intent": intent,
+                "fields": fields,
+            },
+            "sees": sees,
+            "heard": []
+            if mind is None
+            else [dict(h, payload=dict(h["payload"])) for h in mind.heard],
+        }

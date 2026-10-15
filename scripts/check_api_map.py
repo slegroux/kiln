@@ -46,6 +46,7 @@ AGENT_ATTRIBUTES = {
     "Voices": ("pop", "foreground", "bank", "crowd", "hold", "margin", "instruments"),
     "Messages": ("pop",),
     "Inbox": ("recipient", "sender_id", "distance"),
+    "Minds": ("pop", "describe", "persona", "budget", "every", "on", "min_interval", "per_minute"),
 }
 
 
