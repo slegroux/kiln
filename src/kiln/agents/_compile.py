@@ -109,6 +109,13 @@ def _test(value):
     raise TypingError(_checks.MARK + _tree.condition_says(_kind(value)))
 
 
+# The checks of a leaf's and a condition's return are inlined into a tree's leaves, and
+# numba doesn't see them change either: their source is part of a tree's fingerprint.
+_RETURNS = hashlib.sha1(
+    (inspect.getsource(_status) + inspect.getsource(_test) + inspect.getsource(_kind)).encode()
+).hexdigest()
+
+
 def _names(code: types.CodeType) -> set[str]:
     """Every name a code object and the functions nested in it look up."""
     names = set(code.co_names)
@@ -213,6 +220,8 @@ def fingerprint(step: Step) -> str | None:
         )
     else:
         text = _scope(step.one.__globals__, _names(step.one.__code__), set())
+    if text is not None and step.role == "tree":  # how a compiled leaf's return is checked
+        text = f"{text}\n_returns={_RETURNS}"
     if text is None or not (step.steers or step.draws):
         return text
     return f"{text}\n_one={_ONE}\n_rng={_RNG}"
@@ -458,11 +467,6 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
     step.cached = CACHE and pinned is not None and inspect.getmodule(step.one) is not None
     kernel = numba.njit(cache=step.cached, parallel=cores, boundscheck=True, error_model="numpy")
     return kernel(loop)
-
-
-def _called(function: Callable) -> Callable:
-    """``function`` compiled on its own, called where it is called."""
-    return numba.njit(function, boundscheck=True, error_model="numpy")
 
 
 def _inlined(function: Callable) -> Callable:

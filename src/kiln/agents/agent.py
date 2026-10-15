@@ -14,7 +14,7 @@ import contextlib
 import inspect
 import textwrap
 import threading
-from typing import ClassVar, NoReturn
+from typing import ClassVar, NoReturn, cast
 
 import numpy as np
 from numpy.typing import ArrayLike
@@ -268,13 +268,24 @@ class Agent:
         cls._fields = fields
         _check_kinds(cls)
         step, tree = getattr(cls, "step", None), getattr(cls, "tree", None)
+        if "tree" in vars(cls) and "tree" not in fields and not isinstance(tree, _Node):
+            raise TypeError(
+                f"{name}: tree is a Sequence or a Selector of the class's leaves (or one leaf), "
+                f"such as tree = agents.Selector(...); got a {type(tree).__name__}"
+            )
         if isinstance(tree, _Node):
             if step is not None:
+                both = f"{name} has a step and a tree"
+                if "step" not in vars(cls) or "tree" not in vars(cls):
+                    mine, theirs = ("tree", "step") if "tree" in vars(cls) else ("step", "tree")
+                    both = f"{name} has a {mine} and inherits {_definer(cls, theirs)}'s {theirs}"
                 raise TypeError(
-                    f"{name} has a step and a tree; a class with a tree runs its leaves for "
-                    "every agent, so write what the step does in a leaf (or move the agents "
-                    "after run, with pop.step(dt, max_speed))"
+                    f"{both}; a class with a tree runs its leaves for every agent, so write "
+                    "what the step does in a leaf (or move the agents after run, with "
+                    "pop.step(dt, max_speed))"
                 )
+            if "tree" not in vars(cls):
+                _refuse_overrides(cls, tree)
             # A subclass without a tree of its own shares its base's, unless it asks for debug.
             if "tree" in vars(cls) or debug:
                 cls._step = _tree.make(cls, tree, debug)
@@ -516,6 +527,9 @@ class Agent:
         extras = [] if out is None else [out, *kinds]
         n, arrays = len(pop), [*columns, *olds, *lists, *extras]
         done = np.zeros(n, np.bool_) if cores else None
+        # The tree's state as the run found it: an agent that fails on all cores is found
+        # again from where it started, not from a composite it finished on the way.
+        kept = getattr(pop, step.state).copy() if cores and step.state is not None else None
         try:
             with threads, _compile.quiet(step, kernel):
                 kernel(n, *(() if done is None else (done,)), *arrays, *shared)
@@ -537,6 +551,9 @@ class Agent:
             _compile.record_writes(step)
             return out
         if done is not None and not done.all():  # an agent's error, dropped by numba
+            if kept is not None:
+                state = getattr(pop, cast(str, step.state))
+                state[~done] = kept[~done]
             _raise(cls, step, None, np.flatnonzero(~done), arrays, args)
         return out
 
@@ -569,22 +586,47 @@ def _check_kinds(cls: type) -> None:
             )
 
 
+def _definer(cls: type, attribute: str) -> str:
+    """The name of the first class in ``cls``'s MRO that sets ``attribute`` itself."""
+    return next(b.__qualname__ for b in cls.__mro__ if attribute in vars(b))
+
+
+def _refuse_overrides(cls: type, tree: _Node) -> None:
+    """Refuses a subclass that redefines a leaf or a halt hook of the tree it inherits.
+
+    The inherited tree holds its own class's leaves, so a new method of the same name would
+    never run.
+    """
+    held = _tree.members(tree)
+    for attribute, value in vars(cls).items():
+        inherited = next(
+            (vars(b)[attribute] for b in cls.__mro__[1:] if attribute in vars(b)), None
+        )
+        if inherited is not None and inherited is not value and id(inherited) in held:
+            what = "a halt hook" if held[id(inherited)] == "halt" else "a leaf"
+            base = _definer(cls, "tree")
+            raise TypeError(
+                f"{cls.__qualname__} overrides {attribute}, {what} of {base}'s tree, which "
+                f"holds {base}'s {attribute}; write tree = ... in {cls.__qualname__}, of its "
+                "own leaves"
+            )
+
+
 def _keep_state(pop: Population, tree: _rewrite.Step) -> None:
     """Gives ``pop`` the field that holds the tree's running children, if it has none yet.
 
     A newcomer's row starts at 0, at the top of the tree; ``kill`` keeps the survivors'.
-    The name starts with ``_``, which the sketch's own fields can't.
+    The name starts with ``_``, which the sketch's own fields can't. The tick's digest is
+    kept beside it: a field left by another tree of the same name (a class defined again,
+    in a notebook say) starts every agent at the top again.
     """
     name, shape = tree.state, (tree.width,)
     if name is None:
         return
-    if pop.has_field(name):
-        if pop._shapes[name] != shape or pop._dtypes[name] != np.int8:
-            raise TypeError(
-                f"{tree.where}: the population's {name} belongs to another tree; give each "
-                "class with a tree a population of its own"
-            )
+    digests = pop.__dict__.setdefault("_kiln_trees", {})
+    if pop.has_field(name) and digests.get(name) == tree.digest:
         return
+    digests[name] = tree.digest
     value = np.zeros((len(pop), *shape), np.int8)
     pop._shapes[name] = shape
     pop._dtypes[name] = value.dtype

@@ -1164,3 +1164,197 @@ def test_intent_age_names_an_intent_field_written_out(one_core):
 
     with pytest.raises(TypeError, match="goal isn't an intent field of the population"):
         Unwritten.run(Unwritten.population(2), 0.1)
+
+
+# --- review fixes (review-item7-2026-10-15.md) --------------------------------------------
+
+
+class Base(agents.Agent):
+    which: int = 0
+
+    def undo(self):
+        self.which = -1
+
+    @agents.leaf(halt=undo)
+    def act(self):
+        self.which = 1
+        return agents.SUCCESS
+
+    tree = agents.Sequence(act)
+
+
+@pytest.mark.parametrize("debug", [False, True])
+@pytest.mark.parametrize("name", ["act", "undo"])
+def test_a_subclass_that_overrides_a_leaf_of_an_inherited_tree_is_refused(debug, name):
+    what = "a leaf" if name == "act" else "a halt hook"
+
+    def again(self):
+        return agents.SUCCESS
+
+    body = {name: agents.leaf(again) if name == "act" else again}
+    with pytest.raises(
+        TypeError,
+        match=rf"Child overrides {name}, {what} of Base's tree.*write "
+        r"tree = \.\.\. in Child",
+    ):
+        type("Child", (Base,), body, debug=debug)
+
+
+def test_a_subclass_may_add_fields_and_build_a_tree_of_its_own_from_the_bases_leaves(one_core):
+    class Extra(Base):
+        more: int = 0
+
+    pop = Extra.population(2)
+    Extra.run(pop)
+    assert pop.which.tolist() == [1, 1]
+
+    class Own(Base):
+        @agents.leaf
+        def act(self):  # its own tree, so its own act
+            self.which = 2
+            return agents.SUCCESS
+
+        tree = agents.Sequence(act)
+
+    pop = Own.population(2)
+    Own.run(pop)
+    assert pop.which.tolist() == [2, 2]
+
+
+GRID = np.zeros(3)
+
+
+class Once(agents.Agent):
+    t: int = 0
+    once: bool = False
+    j: int = 0
+
+    @agents.leaf
+    def first(self):
+        if self.once:
+            return agents.FAILURE  # one-shot: it fails when ticked again
+        self.once = True
+        return agents.SUCCESS
+
+    @agents.leaf
+    def second(self):
+        return agents.RUNNING if self.t == 0 else agents.SUCCESS
+
+    @agents.leaf
+    def bad(self):
+        self.j = int(GRID[self.t + 5])  # out of range on the second tick
+        return agents.SUCCESS
+
+    tree = agents.Sequence(agents.Sequence(first, second, memory=True), bad)
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+def test_an_error_after_a_composite_finished_keeps_its_line_on_all_cores(monkeypatch, cores):
+    # The memory sequence finishes (its state goes to 0) before bad fails: the replay must
+    # start the agent from the state the run began with, or first fails and bad never runs.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = Once.population(4)
+    Once.run(pop)
+    pop.t[:] = 1
+    with pytest.raises(IndexError, match=r"Once.bad .*line \d+: `self.j = int\(GRID"):
+        Once.run(pop)
+
+
+DRONE = """
+from kiln import agents
+
+
+class Drone(agents.Agent):
+    log: int = 0
+
+    @agents.leaf
+    def a(self):
+        self.log = self.log * 10 + {code}
+        return agents.RUNNING
+
+    @agents.leaf
+    def b(self):
+        self.log = self.log * 10 + 2
+        return agents.RUNNING
+
+    tree = agents.Sequence(agents.Selector(b, a, memory=True), memory=True)
+"""
+
+
+def test_another_tree_of_the_same_name_starts_the_agents_at_the_top(tmp_path, one_core):
+    # Two classes called Drone, as a notebook cell run again with an edited leaf makes.
+    first = load(tmp_path / "first.py", DRONE.format(code=1), name="Drone")
+    second = load(tmp_path / "second.py", DRONE.format(code=3), name="Drone")
+    pop = first.population(1)
+    first.run(pop)
+    assert pop.log.tolist() == [2] and pop._kiln_tree_Drone.tolist() == [[1, 1]]  # running b
+    pop._kiln_tree_Drone[:] = [[1, 2]]  # running a: the selector has memory, so it resumes there
+    first.run(pop)
+    assert pop.log.tolist() == [21]  # first's own state is read
+    pop._kiln_tree_Drone[:] = [[1, 2]]
+    second.run(pop)  # another tree's state is never read as its own: it starts again, at b
+    assert pop.log.tolist() == [212] and pop._kiln_tree_Drone.tolist() == [[1, 1]]
+
+
+def test_a_leafless_tree_in_a_module_loaded_by_path(tmp_path, one_core):
+    text = (
+        "from kiln import agents\n\n"
+        "class Bare(agents.Agent):\n"
+        '    kinds = ("prey", "predator")\n'
+        '    tree = agents.Sequence(agents.is_kind("predator"))\n'
+    )
+    kind = load(tmp_path / "bare.py", text, name="Bare")
+    pop = kind.population(2, kind=["prey", "predator"])
+    assert kind.run(pop).tolist() == [F, S]
+
+
+def test_a_tree_that_isnt_a_node_says_what_a_tree_is():
+    with pytest.raises(TypeError, match="tree is a Sequence or a Selector .* got a list"):
+
+        class Listed(agents.Agent):
+            @agents.leaf
+            def go(self):
+                return agents.SUCCESS
+
+            tree = [go]
+
+    class Forest(agents.Agent):  # a field named tree is a field
+        tree: int = 3
+
+    assert Forest.population(2).tree.tolist() == [3, 3]
+
+
+def test_an_inherited_step_or_tree_is_named_where_it_comes_from():
+    class Stepper(agents.Agent):
+        def step(self):
+            pass
+
+    with pytest.raises(TypeError, match="Ticker has a tree and inherits .*Stepper's step"):
+
+        class Ticker(Stepper):
+            @agents.leaf
+            def go(self):
+                return agents.SUCCESS
+
+            tree = agents.Sequence(go)
+
+    with pytest.raises(TypeError, match="Walker has a step and inherits Base's tree"):
+
+        class Walker(Base):
+            def step(self):
+                pass
+
+
+def test_spawns_unknown_field_message_lists_only_the_sketchs_fields(one_core):
+    pop = Base.population(2)
+    with pytest.raises(
+        ValueError, match=r"not fields of this population: \['pos', 'vel', 'which'\]"
+    ):
+        pop.spawn(1, nope=1)
+
+
+def test_a_trees_cache_key_holds_how_a_leafs_return_is_checked():
+    from kiln.agents import _compile
+
+    assert f"_returns={_compile._RETURNS}" in _compile.fingerprint(Drone._step)
+    assert "_returns=" not in (_compile.fingerprint(Swimmer._step) or "")

@@ -313,7 +313,7 @@ class Population:
         if unknown:
             raise ValueError(
                 f"spawn got {unknown}, which are not fields of this population: "
-                f"{[name for name in self._shapes if name != 'kind']}"
+                f"{[name for name in self._shapes if name != 'kind' and name[0] != '_']}"
             )
         old = len(self)
         new = {"kind": self._kinds_of(self.kinds[0] if kind is None else kind, k)}

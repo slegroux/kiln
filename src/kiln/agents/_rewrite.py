@@ -155,6 +155,8 @@ class Step:
             per agent; None if it has no composite.
         width: That field's number of columns, one per composite.
         kinds: The kinds the tree's ``is_kind`` nodes name, in the order of ``extras``.
+        digest: For a tree, a digest of its tick, kept beside ``state`` in the population,
+            so another tree's state of the same name is never read as this one's.
     """
 
     one: Callable
@@ -194,6 +196,7 @@ class Step:
     state: str | None = None
     width: int = 0
     kinds: tuple[str, ...] = ()
+    digest: str = ""
 
 
 class _Rows(ast.NodeTransformer):

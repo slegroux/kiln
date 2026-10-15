@@ -25,6 +25,7 @@ Nothing here imports numba.
 from __future__ import annotations
 
 import ast
+import hashlib
 import inspect
 import textwrap
 import types
@@ -90,6 +91,24 @@ def test(value) -> int:
     if isinstance(value, (bool, np.bool_)):
         return 1 if value else 0
     raise ReturnError(condition_says(kind_of(value)))
+
+
+def members(root: _Node) -> dict[int, str]:
+    """The leaves and halt hooks a tree holds, by id: ``"leaf"`` or ``"halt"``."""
+    found: dict[int, str] = {}
+
+    def walk(node: _Node) -> None:
+        if isinstance(node, _Leaf):
+            if node.kind is None:
+                found[id(node)] = "leaf"
+                if node.halt is not None:
+                    found[id(node.halt)] = "halt"
+            return
+        for child in cast(_Composite, node).children:
+            walk(child)
+
+    walk(root)
+    return found
 
 
 class _Walk:
@@ -229,8 +248,8 @@ def _place(cls: type, parts: list[Step]) -> tuple[str, int]:
                 return path, first + stmt.lineno - 1
         return path, first
     except (OSError, TypeError, SyntaxError, IndexError):
-        if not parts:
-            raise TypeError(f"{cls.__qualname__}: the tree's source can't be read") from None
+        if not parts:  # no leaf to place it by, in a module that isn't registered, say
+            return "<tree>", getattr(owner, "__firstlineno__", 1)
         return parts[0].path, parts[0].first
 
 
@@ -340,6 +359,7 @@ def make(cls: type, root: _Node, debug: bool) -> Step:
             f"    {OUT}[{ROW}] = _kiln_s0",
         ]
     )
+    rewritten = "\n".join([text, *(p.rewritten for p in parts)])  # the tick and its leaves
     tree = ast.parse(text)
     for node in ast.walk(tree):  # at the line that sets tree, like the loop (_compile)
         if isinstance(node, (ast.stmt, ast.expr, ast.arg)):
@@ -348,7 +368,7 @@ def make(cls: type, root: _Node, debug: bool) -> Step:
     exec(compile(tree, path, "exec"), space)
     tick = Step(
         one=space[TICK],
-        rewritten="\n".join([text, *(p.rewritten for p in parts)]),
+        rewritten=rewritten,
         fields=fields,
         olds=olds,
         neighbours=neighbours,
@@ -373,6 +393,7 @@ def make(cls: type, root: _Node, debug: bool) -> Step:
         state=state,
         width=walk.width,
         kinds=tuple(walk.kinds),
+        digest=hashlib.sha1(rewritten.encode()).hexdigest()[:12],
     )
     link(tick)
     return tick
