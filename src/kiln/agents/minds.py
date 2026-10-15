@@ -24,6 +24,7 @@ and answers with new values of the fields it describes, and a line to ``say``.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import queue
@@ -114,10 +115,12 @@ def _work(
             results.put((agent, serial, None, error))
 
 
-def _hand_none(jobs: queue.SimpleQueue, threads: list) -> None:
-    """Stops the workers ``threads`` that read ``jobs``."""
+def _hand_none(jobs: queue.SimpleQueue, threads: list, backend: Any = None) -> None:
+    """Stops the workers ``threads`` that read ``jobs``, and closes Kiln's backend."""
     for _ in threads:
         jobs.put(None)
+    if backend is not None:
+        backend.close()  # never waits: its calls are cancelled, its clients close
 
 
 class Minds:
@@ -180,9 +183,15 @@ class Minds:
             events and ``every``, 0 or more.
         per_minute: The most calls that start in any 60 seconds of wall-clock time, 1 or
             more.
-        think: The model, ``think(snapshot) -> answer``. None uses Kiln's model backend.
+        think: The model, ``think(snapshot) -> answer``, for a scripted fake in a test.
+            None: Kiln's backend, Claude through the Claude Agent SDK (the "minds"
+            extra), on the Claude Code login or ``ANTHROPIC_API_KEY``. Its answer's JSON
+            schema is built from ``describe`` and the fields' dtypes and shapes. Making
+            the ``Minds`` imports the SDK, some 0.4 s: make it in ``setup``.
         timeout: Seconds of wall-clock time after which a call still out is abandoned
             and counted as failed, above 0; None: never.
+        model: The model Kiln's backend asks, as the Claude Code CLI names it:
+            ``"haiku"`` (fast and cheap), ``"sonnet"`` or a full model name.
 
     Attributes:
         pop: The population.
@@ -194,6 +203,7 @@ class Minds:
         min_interval: The fewest seconds between two calls of one mind.
         per_minute: The most calls that start in any 60 seconds.
         timeout: Seconds after which a call still out is abandoned, or None.
+        model: The model Kiln's backend asks.
         calls_failed: How many calls raised or were abandoned past ``timeout``.
 
     Raises:
@@ -218,6 +228,7 @@ class Minds:
         per_minute: int = 60,
         think: Callable[[dict], Mapping[str, Any] | None] | None = None,
         timeout: float | None = 60.0,
+        model: str = "haiku",
     ):
         describe = {str(k): str(v) for k, v in describe.items()}
         unknown = [name for name in describe if name not in pop.intent]
@@ -275,8 +286,10 @@ class Minds:
         self.min_interval = float(min_interval)
         self.per_minute = int(per_minute)
         self.timeout = None if timeout is None else float(timeout)
+        self.model = str(model)
         self._say = say
         self._think = think
+        self._backend: Any = None  # Kiln's backend, made now or at the first call of a run
         self._minds: dict[int, _Mind] = {}
         self._serial = 0
         self._live: set[int] = set()  # the serials whose answers are still wanted
@@ -289,6 +302,11 @@ class Minds:
         self._threads: list[threading.Thread] = []
         self._jobs: queue.SimpleQueue = queue.SimpleQueue()
         self._results: queue.SimpleQueue = queue.SimpleQueue()
+        if think is None:
+            # Kiln's backend imports its SDK, some 0.4 s: here, in setup, and not on a
+            # thread while frames are drawn, which slows them for as long.
+            with contextlib.suppress(ImportError):  # without the extra: said at the first call
+                self._backend = self._claude()
         _live.add(self)
         if _end_of_run not in _state.reset_hooks:
             _state.reset_hooks.append(_end_of_run)
@@ -357,6 +375,8 @@ class Minds:
             )
         for agent in new:
             self._minds[agent] = _Mind()
+        if new and self._backend is not None:
+            self._backend.warm()  # its client connects now: the first answer comes sooner
 
     def release(self, ids: int | ArrayLike) -> None:
         """Takes agents' minds back. An answer still to come for them is dropped.
@@ -403,7 +423,8 @@ class Minds:
         frame and replaced since is not heard.
 
         Raises:
-            NotImplementedError: If a mind is due and the minds have no ``think``.
+            ImportError: If a mind is due, ``think`` is None and the "minds" extra is
+                not installed (``pip install "kiln-gl[minds]"``).
         """
         pop = self.pop
         alive = pop.index_of(self.ids) >= 0
@@ -576,11 +597,8 @@ class Minds:
         for _, agent, why in sorted(due):
             if len(started) >= self.per_minute or len(self._out) >= self.budget:
                 return
-            if self._think is None:
-                raise NotImplementedError(
-                    "Minds needs think=...: Kiln's model backend (pip install "
-                    "'kiln-gl[minds]') is not there yet"
-                )
+            if self._think is None and self._backend is None:
+                self._backend = self._claude()
             if not self._threads:
                 self._start()
             snapshot = self.snapshot(agent, why)  # first: if it raises, nothing is out
@@ -598,12 +616,14 @@ class Minds:
             self._spawn()
         # Minds dropped without a run's end (a headless simulation) stop their workers
         # too: one finalizer per run, detached when the run ends.
-        self._finalizer = weakref.finalize(self, _hand_none, self._jobs, self._threads)
+        self._finalizer = weakref.finalize(
+            self, _hand_none, self._jobs, self._threads, self._backend
+        )
 
     def _spawn(self) -> None:
         thread = threading.Thread(
             target=_work,
-            args=(self._jobs, self._results, self._think, self._live),
+            args=(self._jobs, self._results, self._think or self._backend, self._live),
             name=f"kiln-mind-{len(self._threads)}",
             daemon=True,  # a call that hangs never holds the process open
         )
@@ -618,7 +638,8 @@ class Minds:
                 jobs.get_nowait()
             except queue.Empty:
                 break
-        _hand_none(jobs, self._threads)
+        _hand_none(jobs, self._threads, self._backend)
+        self._backend = None
         if self._finalizer is not None:
             self._finalizer.detach()
             self._finalizer = None
@@ -630,6 +651,24 @@ class Minds:
             mind.serial, mind.woken = None, None
             mind.heard.clear()
             mind.done = mind.answered = -math.inf  # Kiln's clock starts again with a run
+
+    def _claude(self) -> Any:
+        """Kiln's backend for these minds; ImportError without the "minds" extra."""
+        from kiln.agents import _claude  # the optional extra: imported at the first call
+
+        pop, can_say = self.pop, self._say is not None
+        return _claude.Claude(
+            model=self.model,
+            system=_claude.system_prompt(self.persona, self.describe, can_say),
+            schema=_claude.schema(
+                self.describe,
+                {name: pop._dtypes[name] for name in self.describe},
+                {name: pop._shapes[name] for name in self.describe},
+                can_say,
+            ),
+            slots=self.budget,
+            timeout=self.timeout,
+        )
 
     def _again(self) -> str:
         return "at its next event" if self.every is None else f"in {self.every:g} s"

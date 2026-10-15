@@ -56,6 +56,7 @@ AGENT_ATTRIBUTES = {
         "min_interval",
         "per_minute",
         "timeout",
+        "model",
     ),
 }
 

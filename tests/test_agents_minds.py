@@ -3,8 +3,6 @@
 import asyncio
 import json
 import queue
-import subprocess
-import sys
 import threading
 import time
 import warnings
@@ -17,6 +15,7 @@ from conftest import raises_bad_type
 
 import kiln
 from kiln import _state, agents, utils
+from kiln.agents import _claude
 from kiln.testing import drain_calls, render_frames
 
 
@@ -26,6 +25,16 @@ def empty_inbox():
     _state.inbox.clear()
     yield
     _state.inbox.clear()
+
+
+@pytest.fixture(autouse=True)
+def no_model(monkeypatch):
+    """No test here reaches a real model: a Minds without think fails at its first call."""
+
+    def sdk():
+        raise ImportError("no model in the tests")  # as without the extra
+
+    monkeypatch.setattr(_claude, "sdk", sdk)
 
 
 @pytest.fixture
@@ -683,25 +692,6 @@ def test_a_snapshot_that_raises_leaves_its_mind_not_thinking(clock, monkeypatch)
     monkeypatch.undo()
     settle(minds)
     assert pop.mood[0] == 1
-
-
-def test_without_think_the_first_due_mind_says_the_backend_is_missing():
-    pop = make()
-    minds = agents.Minds(pop, describe=DESCRIBE)
-    minds.update()  # nobody possessed: nothing to think
-    minds.possess(0)
-    with pytest.raises(NotImplementedError, match="minds"):
-        minds.update()
-
-
-def test_importing_agents_does_not_need_anthropic():
-    code = (
-        "import sys; sys.modules['anthropic'] = None\n"  # importing it raises ImportError
-        "from kiln import agents\n"
-        "pop = agents.Population(2, intent=('goal',))\n"
-        "agents.Minds(pop, describe={'goal': 'x'}).possess(0)\n"
-    )
-    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 # --- the end of a run

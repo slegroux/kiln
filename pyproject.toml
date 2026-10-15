@@ -41,6 +41,9 @@ sound = [
     "numba>=0.68,<1",
     "sounddevice>=0.5,<1",
 ]
+minds = [
+    "claude-agent-sdk>=0.2.167",
+]
 
 [dependency-groups]
 dev = [
@@ -112,6 +115,7 @@ markers = [
     "gpu: needs an OpenGL context (a display and GPU); CI deselects with -m 'not gpu'",
     "sim: long seeded simulation runs (10k-20k steps); skipped unless asked for: uv run pytest -m sim",
     "audio: needs an audio output device; CI deselects with -m 'not audio'",
+    "network: calls a real model (the minds extra and a Claude login); skipped unless asked for: uv run pytest -m network",
 ]
 
 [tool.pyright]

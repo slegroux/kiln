@@ -154,17 +154,19 @@ def load_example(filename: str):
 
 
 def pytest_collection_modifyitems(config, items):
-    """Leaves out the ``sim`` tests unless the ``-m`` expression names them (``-m sim``).
+    """Leaves out the ``sim`` and ``network`` tests unless the ``-m`` expression names them
+    (``-m sim``, ``-m network``).
 
     A hook rather than ``-m "not sim"`` in addopts, because a ``-m`` on the command line
     (CI's ``-m "not gpu"``) replaces the one in addopts instead of adding to it.
     """
-    if "sim" in config.getoption("markexpr", ""):
-        return
-    sims = [item for item in items if item.get_closest_marker("sim")]
-    if sims:
-        config.hook.pytest_deselected(items=sims)
-        items[:] = [item for item in items if not item.get_closest_marker("sim")]
+    for marker in ("sim", "network"):
+        if marker in config.getoption("markexpr", ""):
+            continue
+        left_out = [item for item in items if item.get_closest_marker(marker)]
+        if left_out:
+            config.hook.pytest_deselected(items=left_out)
+            items[:] = [item for item in items if not item.get_closest_marker(marker)]
 
 
 @pytest.fixture
