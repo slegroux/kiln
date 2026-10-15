@@ -261,7 +261,7 @@ class Messages:
         topic: str,
         *,
         radius: float | None = None,
-        to: ArrayLike | None = None,
+        to: int | ArrayLike | None = None,
         **payload: Any,
     ) -> None:
         """Queues a message from each of some agents, for ``deliver`` to deliver.

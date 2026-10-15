@@ -7,6 +7,7 @@ import warnings
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state, agents
@@ -335,7 +336,7 @@ def test_bad_sends_name_the_problem():
         msgs.send([0], "call", radius=1.0, pitch="loud")
     with pytest.raises(ValueError, match="one per sender"):
         msgs.send([0, 1], "call", radius=1.0, pitch=[1.0, 2.0, 3.0])
-    with pytest.raises(ValueError, match="to takes agent ids"):
+    with raises_bad_type(ValueError, match="to takes agent ids", param="to"):
         msgs.send([0], "call", to=1.5, pitch=1.0)
     with pytest.raises(ValueError, match="one id or one per sender"):
         msgs.send([0, 1], "call", to=[1, 2, 3], pitch=1.0)
