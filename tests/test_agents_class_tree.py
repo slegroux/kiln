@@ -1123,3 +1123,44 @@ def test_a_mind_writes_intent_and_a_leaf_reads_its_age(one_core, kind):
     kind.run(pop, 0.1)
     assert pop.fresh.tolist() == [False, True, False]
     assert pop.pos[1, 0] == pytest.approx(5.0)
+
+
+class Swimmer(agents.Agent):
+    goal_x: float = math.nan
+    age: float = 0.0
+    intent = ("goal_x",)
+
+    def step(self, dt):
+        self.age = self.intent_age("goal_x")
+
+
+@pytest.mark.parametrize("debug", [False, True])
+def test_a_step_reads_an_intent_fields_age_too(one_core, debug):
+    kind = type("DebugSwimmer", (Swimmer,), {}, debug=True) if debug else Swimmer
+    pop = kind.population(2)
+    kind.run(pop, 0.1)
+    assert np.isinf(pop.age).all()
+    pop.write([0], goal_x=1.0)
+    drain_calls()
+    kind.run(pop, 0.1)
+    assert pop.age[0] == pytest.approx(0.0, abs=1.0) and np.isinf(pop.age[1])
+
+
+def test_intent_age_names_an_intent_field_written_out(one_core):
+    with pytest.raises(TypeError, match=r"takes one intent field\'s name, written out"):
+
+        class Loose(agents.Agent):
+            goal: float = 0.0
+
+            def step(self, dt):
+                name = "goal"
+                self.goal = self.intent_age(name)
+
+    class Unwritten(agents.Agent):
+        goal: float = 0.0
+
+        def step(self, dt):
+            self.goal = self.intent_age("goal")
+
+    with pytest.raises(TypeError, match="goal isn't an intent field of the population"):
+        Unwritten.run(Unwritten.population(2), 0.1)
