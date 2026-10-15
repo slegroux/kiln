@@ -876,6 +876,10 @@ def test_showcase_names_every_public_api():
     neuroevolution = "evolution and brains: examples/24_neuroevolution.py"
     elsewhere = {
         "Agent": "agents written as a class: examples/30_foragers.py",
+        # A class's leaves return these; the panel can't use a class (it would load numba).
+        "SUCCESS": "a class's tree: the agents.Agent reference",
+        "FAILURE": "a class's tree: the agents.Agent reference",
+        "RUNNING": "a class's tree: the agents.Agent reference",
         "Genome": "genes and traits: examples/23_ecosystem.py and 24_neuroevolution.py",
         "Crossover": neuroevolution,
         "Selection": neuroevolution,

@@ -393,6 +393,12 @@ quartodoc:
               package: kiln
             - name: agents.Status
               package: kiln
+            - name: agents.SUCCESS
+              package: kiln
+            - name: agents.FAILURE
+              package: kiln
+            - name: agents.RUNNING
+              package: kiln
     - title: Rhythm
       desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
       contents:

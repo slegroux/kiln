@@ -23,7 +23,9 @@ composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. An
 the steering functions take the agent first and give its force: ``fx, fy =
 agents.seek(self, target, max_speed)``; ``self.random()`` and ``self.normal(mu, sigma)``
 draw the agent's own random numbers from the ``rng`` passed to ``run``, so the same seed
-gives the same run on one core or all cores. A ``Rhythm``
+gives the same run on one core or all cores. A class may decide with a ``tree`` instead of
+a step, built of the same nodes with its own methods as leaves, written for one agent and
+returning ``SUCCESS``, ``FAILURE`` or ``RUNNING``; ``run`` ticks it compiled. A ``Rhythm``
 gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
 through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most salient
 agents a voice each that plays the same rule, so what is seen breathing is heard

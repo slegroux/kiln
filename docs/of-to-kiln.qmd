@@ -631,9 +631,12 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 |---|---|---|
 | none | `kiln.agents.Agent` | The base of an agent class: fields declared with types (float, int or bool) and a `step(self, ...)` written for one agent, which Kiln runs for every agent, compiled. `class Grazer(agents.Agent, debug=False)`; `debug=True` runs the step as plain Python. |
 | none | `kiln.agents.Agent.population` | `Grazer.population(n, **values)` makes an `agents.Population` with a column for every field, each at its default unless given. |
-| none | `kiln.agents.Agent.run` | `Grazer.run(pop, *args, rng=rng)` runs every agent's `step`, passing `args` after `self`; the first run compiles it, or loads it from the cache on disk. A step that draws random numbers takes them from `rng`. |
+| none | `kiln.agents.Agent.run` | `Grazer.run(pop, *args, rng=rng)` runs every agent's `step`, or ticks every agent's `tree` and returns each one's status, passing `args` after `self`; the first run compiles it, or loads it from the cache on disk. A step that draws random numbers takes them from `rng`. |
 | none | `kiln.agents.Agent.random` | Inside `step`, `self.random()` is this agent's next random number in [0, 1), drawn from the `rng` passed to `run`: the same seed gives the same run on one core or all cores. |
 | none | `kiln.agents.Agent.normal` | Inside `step`, `self.normal(mu, sigma)` is this agent's next normally distributed random number, drawn as `self.random()` is. |
+| none | `kiln.agents.Agent.intent_age` | Inside `step` or a leaf, `self.intent_age("goal_x")` is how many seconds ago a mind last wrote this agent's intent field `goal_x` (`pop.write`), inf if never. |
+| none | `kiln.agents.Agent.kinds` | `kinds = ("prey", "predator")` in the class names its kinds: `population` gives them to the population, and `is_kind` in its tree tests them. |
+| none | `kiln.agents.Agent.intent` | `intent = ("goal_x", "goal_y")` in the class names the fields a mind may write (`agents.Minds`, `pop.write`): the population declares them as intent fields. |
 | none | `kiln.agents.Population` | Agents kept as numpy arrays, one row per agent: `pos`, `vel`, a stable `id`, a `kind` and your own fields. `Population(n, dim=2, kinds=("agent",), intent=(), **fields)`. |
 | none | `kiln.agents.Population.pos` | `(n, dim)` positions. |
 | none | `kiln.agents.Population.vel` | `(n, dim)` velocities, in world units per second. |
@@ -732,10 +735,13 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Selection.TOURNAMENT` | The fittest of `tournament_size` agents drawn at random. The default. |
 | none | `kiln.agents.Selection.ROULETTE` | An agent drawn with odds in proportion to its fitness above the lowest. |
 | none | `kiln.agents.Status` | `FAILURE`, `SUCCESS` and `RUNNING`: what a tree node returns for an agent. |
+| none | `kiln.agents.SUCCESS` | What a leaf of an agent class returns when it is done: `return agents.SUCCESS` (`Status.SUCCESS`). |
+| none | `kiln.agents.FAILURE` | What a leaf of an agent class returns when it failed (`Status.FAILURE`). |
+| none | `kiln.agents.RUNNING` | What a leaf of an agent class returns while it is still at work (`Status.RUNNING`). |
 | none | `kiln.agents.Sequence` | A tree node that runs its children in order while they succeed. `memory=True` resumes at the running child. |
 | none | `kiln.agents.Selector` | A tree node that tries its children in priority order until one succeeds or runs. |
-| none | `kiln.agents.leaf` | Decorator: makes a tree leaf from `fn(pop, idx)`, which acts on the agents `idx` and returns a `Status` per agent. `halt=` runs when a higher branch cuts the leaf off. |
-| none | `kiln.agents.condition` | Decorator: makes a tree leaf from a test `fn(pop, idx)` that returns booleans: SUCCESS or FAILURE. |
+| none | `kiln.agents.leaf` | Decorator: makes a tree leaf from `fn(pop, idx)`, which acts on the agents `idx` and returns a `Status` per agent. `halt=` runs when a higher branch cuts the leaf off. In an `Agent` class, a method `def go(self, dt)` written for one agent, returning `agents.SUCCESS`, `FAILURE` or `RUNNING`. |
+| none | `kiln.agents.condition` | Decorator: makes a tree leaf from a test `fn(pop, idx)` that returns booleans: SUCCESS or FAILURE. In an `Agent` class, a method written for one agent that returns True or False. |
 | none | `kiln.agents.is_kind` | A condition that succeeds for the agents of one kind: branches a tree by species. |
 | none | `kiln.agents.Tree` | A behaviour tree that every agent of a population runs, ticked all at once; follows the population's ids through kill and spawn. |
 | none | `kiln.agents.Tree.pop` | The population the tree ticks. |

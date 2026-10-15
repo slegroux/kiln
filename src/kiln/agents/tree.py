@@ -42,6 +42,11 @@ Where Kiln deliberately differs from py_trees:
 A tree follows its population's stable ids (``pop.id``): at each tick it compares them
 with the ids it saw last, keeps the survivors' state in their new places and starts
 newcomers from scratch, so ``kill`` and ``spawn`` need no call into the tree.
+
+The same nodes build the tree of an ``agents.Agent`` class, whose leaves are its methods
+written for one agent (``def fly_home(self, dt)``), compiled: ``Agent.run`` ticks it for
+every agent with the semantics above, and the class's population keeps each agent's
+running children (see ``Agent``).
 """
 
 from __future__ import annotations
@@ -88,8 +93,12 @@ class Status(enum.IntEnum):
     RUNNING = 2
 
 
-# What a leaf of an agent class returns: return agents.SUCCESS.
-FAILURE, SUCCESS, RUNNING = Status.FAILURE, Status.SUCCESS, Status.RUNNING
+FAILURE = Status.FAILURE
+"""What a leaf of an agent class returns when it failed: ``return agents.FAILURE``."""
+SUCCESS = Status.SUCCESS
+"""What a leaf of an agent class returns when it is done: ``return agents.SUCCESS``."""
+RUNNING = Status.RUNNING
+"""What a leaf of an agent class returns while it is still at work: ``return agents.RUNNING``."""
 
 
 class _Node:
@@ -149,6 +158,9 @@ class Sequence(_Composite):
     that status; it returns SUCCESS when every child succeeds (an empty ``Sequence``
     succeeds). Guards go first: ``Sequence(battery_low, fly_home)``.
 
+    In an ``agents.Agent`` class it is written the same way, as the class's ``tree`` or a
+    part of it, its children the class's leaves: ``tree = agents.Sequence(low, fly_home)``.
+
     Args:
         *children: The child nodes, in order.
         memory: When True, an agent the sequence was RUNNING for resumes at its running
@@ -171,7 +183,8 @@ class Selector(_Composite):
 
     For each agent it stops at the first child that returns SUCCESS or RUNNING and takes
     that status; it returns FAILURE when every child fails (an empty ``Selector`` fails).
-    The first child is the highest priority.
+    The first child is the highest priority. In an ``agents.Agent`` class it is written the
+    same way, its children the class's leaves and composites.
 
     Args:
         *children: The child nodes, highest priority first.
@@ -228,6 +241,26 @@ def leaf(
     A leaf placed at two positions in a tree can be called for an agent at one position
     and halted for the same agent at the other within one tick.
 
+    In an ``agents.Agent`` class, a leaf is a method written for one agent, as a ``step``
+    is, compiled; it returns ``agents.SUCCESS``, ``agents.FAILURE`` or ``agents.RUNNING``
+    on every path, and its halt hook is a method of the class written above it::
+
+        class Drone(agents.Agent):
+            battery: float = 1.0
+            charging: bool = False
+
+            def stop_charging(self, dt):
+                self.charging = False
+
+            @agents.leaf(halt=stop_charging)
+            def charge(self, dt):
+                self.charging = True
+                self.battery += 0.1 * dt
+                return agents.SUCCESS if self.battery >= 1.0 else agents.RUNNING
+
+    A leaf, a condition and a halt hook take ``self`` and then ``run``'s arguments, in the
+    same order, each as many of the first ones as it needs.
+
     Args:
         fn: The leaf function. It must return Status values (ints 0 to 2); a test that
             returns booleans is a ``condition``.
@@ -263,6 +296,13 @@ def condition(
 
     Use it bare, or with a ``name`` for the overlay: ``@agents.condition(name="low?")``.
 
+    In an ``agents.Agent`` class, a condition is a method written for one agent that
+    returns True or False::
+
+        @agents.condition
+        def low(self):
+            return self.battery < 0.2
+
     Args:
         fn: The test function.
         name: The name the overlay and ``Tree.nodes`` show, instead of the function's
@@ -291,6 +331,9 @@ def is_kind(kind: str, *, name: str | None = None) -> _Leaf:
             agents.Sequence(agents.is_kind("predator"), hunt),
             graze,
         )
+
+    It works the same in an ``agents.Agent`` class's tree, against ``self.kind``; the
+    class names its kinds with ``kinds = ("prey", "predator")``.
 
     Args:
         kind: One of the population's kinds. ``Tree`` checks it against ``pop.kinds``

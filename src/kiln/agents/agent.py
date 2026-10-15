@@ -1,9 +1,10 @@
 """Agents written as a class: fields with types, and a ``step`` for one agent.
 
 A subclass of ``Agent`` declares its fields with annotations and writes ``step`` for one
-agent, in plain Python with ``if`` and ``else``. Kiln keeps the agents as a ``Population``
-of arrays and runs every agent's step compiled, so a class costs no more than the array
-code it replaces.
+agent, in plain Python with ``if`` and ``else``, or a behaviour ``tree`` whose leaves are
+written for one agent. Kiln keeps the agents as a ``Population`` of arrays and runs every
+agent's step, or ticks every agent's tree, compiled, so a class costs no more than the
+array code it replaces.
 """
 
 from __future__ import annotations
@@ -178,13 +179,63 @@ class Agent:
     slowly, with Python's own tracebacks, on one core, with the arrays passed to ``run``
     writable.
 
+    Instead of a ``step``, a class can decide with a behaviour tree: its ``tree`` is made
+    of ``agents.Sequence`` and ``agents.Selector`` and of the class's own leaves, methods
+    written for one agent as a step is and marked ``@agents.leaf`` or
+    ``@agents.condition``. ``run`` ticks the tree for every agent, compiled like a step,
+    and returns each agent's status::
+
+        class Drone(agents.Agent):
+            battery: float = 1.0
+
+            @agents.condition
+            def low(self):
+                return self.battery < 0.2
+
+            @agents.leaf
+            def fly_home(self, dt):
+                self.pos[0] -= self.pos[0] * dt
+                return agents.SUCCESS if abs(self.pos[0]) < 1.0 else agents.RUNNING
+
+            @agents.leaf
+            def patrol(self, dt):
+                self.battery -= 0.1 * dt
+                return agents.RUNNING
+
+            tree = agents.Selector(agents.Sequence(low, fly_home), patrol)
+
+        status = Drone.run(pop, dt)  # (n,) int8: status == agents.RUNNING ...
+
+    A leaf returns ``agents.SUCCESS``, ``agents.FAILURE`` or ``agents.RUNNING`` on every
+    path, and a condition True or False. Leaves, conditions and halt hooks take ``self``
+    and then ``run``'s arguments, in the same order, each as many of the first ones as it
+    needs: ``low(self)`` and ``fly_home(self, dt)`` above. Inside them, everything a step
+    can do works: fields, neighbours, steering and ``self.random()``. The tree ticks as
+    ``agents.Tree`` does (memory, halts, py_trees' order); each agent's running children
+    are kept in the population, so ``spawn`` starts a newcomer at the top of the tree and
+    ``kill`` keeps the survivors where they were. A class has a step or a tree, not both:
+    move the agents in a leaf, or after ``run`` with ``pop.step(dt, max_speed)``.
+
+    ``kinds = ("prey", "predator")`` in the class names its kinds, which ``population``
+    gives the population (``kind=`` sets each agent's) and ``agents.is_kind`` tests in a
+    tree. ``intent = ("goal_x", "goal_y")`` names fields the class declares as intent
+    fields, which ``agents.Minds`` writes through ``pop.write``; inside a step or a leaf,
+    ``self.intent_age("goal_x")`` is how many seconds ago this agent's was last written
+    (inf if never), so a tree can fall back to its own behaviour on a stale goal.
+
     Raises:
         TypeError: When the class is made: if a field's type is not float, int or bool,
-            a field is named ``neighbours``, ``distance``, ``random`` or ``normal``, the
-            class defines ``random`` or ``normal`` itself, or ``step`` takes anything
+            a field is named ``neighbours``, ``distance``, ``random``, ``normal`` or
+            ``intent_age``, the class defines one of the last three itself, or ``step``
+            (or a leaf) takes anything
             but plain positional parameters, returns a value, uses variables of a
             function around the class, or uses ``self`` as an object (``print(self)``,
-            ``seen.append(self)``).
+            ``seen.append(self)``); its tree holds a leaf or a halt hook not written in
+            the class, a leaf that can end without returning its status, or leaves that
+            take different arguments; it has both a step and a tree; or its ``kinds`` or
+            ``intent`` aren't tuples of names (``intent`` of its fields).
+        ValueError: When the class is made, if an ``is_kind`` in its tree names a kind
+            that isn't in its ``kinds``.
     """
 
     _fields: ClassVar[dict[str, tuple[type, object]]] = {}
