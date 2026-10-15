@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from conftest import raises_bad_type
 
 import kiln
 from kiln import _state, agents, utils
@@ -250,6 +251,18 @@ def test_describe_names_only_intent_fields():
         agents.Minds(pop, describe=DESCRIBE, on=("message",))
     with pytest.raises(ValueError, match="budget"):
         agents.Minds(pop, describe=DESCRIBE, budget=0)
+    msgs = agents.Messages(pop, topics=("call",), payload={"text": str})
+    with raises_bad_type(ValueError, match=r"say=\(msgs, topic, radius\)", param="say"):
+        agents.Minds(pop, describe=DESCRIBE, say=(msgs, "call"))
+    with pytest.raises(ValueError, match="every"):
+        agents.Minds(pop, describe=DESCRIBE, every=0.0)
+    talker = agents.Population(2, intent=("goal", "say"))
+    with pytest.raises(ValueError, match="'say'"):
+        agents.Minds(
+            talker,
+            describe={"say": "a field named like the line a mind says"},
+            say=(agents.Messages(talker, topics=("call",), payload={"text": str}), "call", 9.0),
+        )
 
 
 # --- possession, by id
@@ -352,6 +365,21 @@ def test_the_calls_per_minute_cap_holds_across_minds(clock, wall):
         assert ((window >= t) & (window < t + 60.0)).sum() <= 5
 
 
+def test_minds_with_every_none_think_when_possessed_then_only_on_events(clock):
+    pop = make()
+    think = Scripted({"mood": 1})
+    minds = agents.Minds(pop, describe=DESCRIBE, think=think, every=None, on=("goal_failed",))
+    minds.possess(0)
+    settle(minds)
+    assert think.calls == 1
+    clock[0] = 1000.0
+    settle(minds)
+    assert think.calls == 1
+    minds.wake(0, "goal_failed")
+    settle(minds)
+    assert think.calls == 2 and think.snapshots[1]["why"] == "goal_failed"
+
+
 def test_the_calls_per_minute_cap_counts_wall_clock_time_across_runs(clock, wall):
     pop = make()
     think = Scripted({"mood": 2})
@@ -431,6 +459,18 @@ def test_a_say_is_one_message_with_its_text_from_its_agent(clock):
     assert msgs._pending[-1]["columns"]["text"].tolist() == ["a" * 280]  # cut before it is sent
     with pytest.raises(ValueError, match="text column"):
         agents.Minds(pop, describe=DESCRIBE, say=(agents.Messages(pop, ("call",)), "call", 1.0))
+
+
+def test_warnings_point_at_the_sketch_and_stay_few_and_short(clock):
+    pop = make()
+    many = {f"field_{k}" * 50: 1 for k in range(100)}  # 100 names a model made up
+    minds = agents.Minds(pop, describe=DESCRIBE, think=Scripted(many))
+    minds.possess(0)
+    with pytest.warns(RuntimeWarning) as caught:
+        settle(minds)
+    assert {w.filename for w in caught} == {__file__}  # settle's minds.update()
+    assert len(caught) <= 40 and len(minds._warned) <= 40
+    assert max(len(str(w.message)) for w in caught) < 500
 
 
 def test_a_say_without_say_is_dropped_and_a_non_text_say_too(clock):
@@ -524,12 +564,13 @@ def test_a_think_that_raises_is_warned_about_and_retried(clock):
     minds.possess(1)
     with pytest.warns(RuntimeWarning, match="model unreachable"):
         settle(minds)
-    assert minds.ids.tolist() == [1] and np.isinf(minds.answer_age()).all()
+    assert minds.ids.tolist() == [1] and np.isinf(minds.answer_age).all()
     clock[0] = 5.0
     settle(minds)
     assert think.calls == 2 and pop.mood[1] == 2
     clock[0] = 6.0
-    assert minds.answer_age()[1] == 1.0 and np.isinf(np.delete(minds.answer_age(), 1)).all()
+    assert minds.answer_age[1] == 1.0 and np.isinf(np.delete(minds.answer_age, 1)).all()
+    assert minds.calls_failed == 1
 
 
 def test_a_think_that_raises_a_base_exception_keeps_its_worker_and_is_retried(clock):

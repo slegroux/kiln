@@ -787,15 +787,15 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Minds.describe` | The intent fields the minds set and what each means, `{field: text}`: the only fields an answer can write. |
 | none | `kiln.agents.Minds.persona` | Who the minds are, given in every snapshot. |
 | none | `kiln.agents.Minds.budget` | How many agents can be possessed at once, and so how many calls can be in flight. |
-| none | `kiln.agents.Minds.every` | Seconds between two calls of one mind, on Kiln's clock, from the end of the last one. |
+| none | `kiln.agents.Minds.every` | Seconds between two calls of one mind, on Kiln's clock, from the end of the last one. None: a mind thinks when possessed, then only on the events of `on`. |
 | none | `kiln.agents.Minds.on` | The events that make a mind due sooner: `"message"` (its agent received a message on `say`'s messages) and events the sketch raises with `wake`. |
-| none | `kiln.agents.Minds.min_interval` | The fewest seconds between two calls of one mind, whatever the events. |
+| none | `kiln.agents.Minds.min_interval` | The fewest seconds between two calls of one mind, whatever the events and `every`. |
 | none | `kiln.agents.Minds.per_minute` | The most calls that start in any 60 seconds of wall-clock time, across all the minds and across runs: the cost cap. |
 | none | `kiln.agents.Minds.timeout` | Seconds of wall-clock time after which a call still out is abandoned, warned about and counted in `calls_failed`; its late answer is dropped and a new thread replaces its hung one. None: never. |
 | none | `kiln.agents.Minds.calls_failed` | How many calls raised or were abandoned past `timeout`: a running total, never reset. |
 | none | `kiln.agents.Minds.ids` | The ids of the possessed agents, in the order they were possessed. |
 | none | `kiln.agents.Minds.thinking` | The ids of the possessed agents whose call is in flight: draw them as thinking. |
-| none | `kiln.agents.Minds.answer_age` | `minds.answer_age()` is the `(n,)` seconds since each agent's mind last answered, on Kiln's clock; `inf` for an agent without a mind or not answered yet. |
+| none | `kiln.agents.Minds.answer_age` | `minds.answer_age` is the `(n,)` seconds since each agent's mind last answered, on Kiln's clock; `inf` for an agent without a mind or not answered yet. |
 | none | `kiln.agents.Minds.possess` | `minds.possess(ids)` gives agents a mind each, by stable id, at most `budget` at once (past it, a `ValueError` and nobody is possessed). |
 | none | `kiln.agents.Minds.release` | `minds.release(ids)` takes minds back; an answer still to come for them is dropped. An agent that dies is released by itself. |
 | none | `kiln.agents.Minds.wake` | `minds.wake(ids, event)` makes minds due for an event of `on` the sketch saw (a goal reached or failed), within `min_interval` and `per_minute`. |

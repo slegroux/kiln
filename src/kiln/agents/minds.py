@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import math
 import queue
+import sys
 import threading
 import time
 import warnings
@@ -48,6 +49,7 @@ from kiln.agents.population import _BUILT_IN, Population
 _SEES = 8
 _HEARD = 5
 _TEXT_MAX = 280
+_NAMES_WARNED = 32  # unknown answer names warned about one by one; past it, once more
 
 _live: weakref.WeakSet = weakref.WeakSet()  # every Minds made, for the reset hook
 
@@ -125,12 +127,13 @@ class Minds:
     ``release`` takes it back, and an agent that dies is released by itself. ``update``,
     called once per frame on the main thread, never blocks: it hands each due mind's
     snapshot to a worker thread, and applies the answers that have come back. A mind is
-    due ``every`` seconds after its last call finished, and sooner, though never within
-    ``min_interval`` of it, on an event of ``on``: ``"message"`` when its agent received a
-    message, or an event the sketch names with ``wake``. No more than ``per_minute`` calls
-    start in any 60 seconds of wall-clock time (``time.monotonic``), across all the minds
-    and across runs: rate limits and cost are counted in real time, even when Kiln's
-    clock runs faster (an offline render) or starts again.
+    due ``every`` seconds after its last call finished (with ``every=None``, only when
+    possessed), and sooner, though never within ``min_interval`` of it, on an event of
+    ``on``: ``"message"`` when its agent received a message, or an event the sketch
+    names with ``wake``. No more than ``per_minute`` calls start in any 60 seconds of
+    wall-clock time (``time.monotonic``), across all the minds and across runs: rate
+    limits and cost are counted in real time, even when Kiln's clock runs faster (an
+    offline render) or starts again.
 
     An answer sets only the intent fields ``describe`` names, through ``pop.write``, so
     they land at the start of the next frame and reset ``pop.intent_age``; with ``say``,
@@ -141,9 +144,10 @@ class Minds:
     for a fresh agent, which the tree reads as no goal; an integer must be in its
     dtype's range; a text field (dtype object) takes text, cut at 280 characters.
     An answer for an agent that died or was released while its mind thought is dropped.
-    A ``think`` that raises is warned about; the agent keeps its mind and asks again
-    ``every`` seconds later. So is a call still out ``timeout`` seconds after it was
-    handed out: it is abandoned, and its answer, if it ever comes, dropped. Its thread
+    A ``think`` that raises is warned about and counted (``calls_failed``); the agent
+    keeps its mind and asks again ``every`` seconds later (or at its next event). So is
+    a call still out ``timeout`` seconds after it was handed out: it is abandoned, and
+    its answer, if it ever comes, dropped. Its thread
     cannot be stopped, so a new one takes its place, up to ``budget`` more in a run.
     No more than ``budget`` calls are out at once, and a job whose mind was released
     or died before a worker took it is skipped: it costs no call. When the run ends the
@@ -163,7 +167,8 @@ class Minds:
         budget: How many agents can be possessed at once, and so how many calls can be in
             flight, 1 or more.
         persona: Who the minds are, given in every snapshot.
-        every: Seconds between two calls of one mind, on Kiln's clock, above 0.
+        every: Seconds between two calls of one mind, on Kiln's clock, above 0. None:
+            a mind thinks when possessed, then only on the events of ``on``.
         on: The events that make a mind due before ``every``: ``"message"``, read from the
             inboxes of ``say``'s messages, and names the sketch raises with ``wake``.
         say: ``(msgs, topic, radius)``: a mind's ``"say"`` is sent on ``topic`` of the
@@ -172,7 +177,7 @@ class Minds:
             any other payload column is filled from the speaker's field of that name (a
             ``pitch``, for ``Voices.play_calls``). None: the minds neither speak nor hear.
         min_interval: The fewest seconds between two calls of one mind, whatever the
-            events, 0 or more.
+            events and ``every``, 0 or more.
         per_minute: The most calls that start in any 60 seconds of wall-clock time, 1 or
             more.
         think: The model, ``think(snapshot) -> answer``. None uses Kiln's model backend.
@@ -184,7 +189,7 @@ class Minds:
         describe: The fields the minds set and what they mean, a dict.
         persona: Who the minds are.
         budget: How many agents can be possessed at once.
-        every: Seconds between two calls of one mind.
+        every: Seconds between two calls of one mind, or None for events only.
         on: The events that make a mind due sooner, a tuple.
         min_interval: The fewest seconds between two calls of one mind.
         per_minute: The most calls that start in any 60 seconds.
@@ -206,7 +211,7 @@ class Minds:
         describe: Mapping[str, str],
         budget: int = 4,
         persona: str = "",
-        every: float = 5.0,
+        every: float | None = 5.0,
         on: Sequence[str] = (),
         say: tuple[Messages, str, float] | None = None,
         min_interval: float = 1.0,
@@ -232,13 +237,20 @@ class Minds:
             raise ValueError(f"budget must be a whole number, 1 or more, got {budget}")
         if int(per_minute) != per_minute or per_minute < 1:
             raise ValueError(f"per_minute must be a whole number, 1 or more, got {per_minute}")
-        if not (math.isfinite(every) and every > 0):
-            raise ValueError(f"every must be above 0 seconds, got {every}")
+        if every is not None and not (math.isfinite(every) and every > 0):
+            raise ValueError(f"every must be above 0 seconds, or None, got {every}")
         if not (math.isfinite(min_interval) and min_interval >= 0):
             raise ValueError(f"min_interval must be 0 seconds or more, got {min_interval}")
         if timeout is not None and not (math.isfinite(timeout) and timeout > 0):
             raise ValueError(f"timeout must be above 0 seconds, or None, got {timeout}")
         if say is not None:
+            if not (isinstance(say, tuple | list) and len(say) == 3):
+                raise ValueError(f"say takes say=(msgs, topic, radius), got {_short(say)}")
+            if "say" in describe:
+                raise ValueError(
+                    "describe names 'say', which is the line a mind says when say is set: "
+                    "rename the intent field"
+                )
             msgs, topic, radius = say
             if msgs.pop is not pop:
                 raise ValueError("say's messages belong to another population")
@@ -258,7 +270,7 @@ class Minds:
         self.describe = describe
         self.persona = str(persona)
         self.budget = int(budget)
-        self.every = float(every)
+        self.every = None if every is None else float(every)
         self.on = on
         self.min_interval = float(min_interval)
         self.per_minute = int(per_minute)
@@ -298,20 +310,10 @@ class Minds:
         return np.array([a for a, m in self._minds.items() if m.serial is not None], np.int64)
 
     @property
-    def calls_failed(self) -> int:
-        """How many calls raised or were abandoned past ``timeout``: a running total since
-        the ``Minds`` was made, never reset (compare two frames' for one frame's)."""
-        return self._failed
-
     def answer_age(self) -> np.ndarray:
-        """Seconds since each agent's mind last answered, on Kiln's clock.
-
-        Draw a mind that is slow to answer (it is thinking, or its last answer is old) so
-        the wait is seen.
-
-        Returns:
-            An (n,) float array, one per agent: inf for an agent without a mind or whose
-            mind has not answered yet.
+        """Seconds since each agent's mind last answered, on Kiln's clock: an (n,) float
+        array, inf for an agent without a mind or whose mind has not answered yet. Draw a
+        mind that is slow to answer (thinking, or its last answer old) so the wait is seen.
         """
         age = np.full(len(self.pop), np.inf)
         at = self.pop.index_of(self.ids)
@@ -319,6 +321,12 @@ class Minds:
         alive = at >= 0
         age[at[alive]] = np.maximum(utils.clock.time - answered[alive], 0.0)
         return age
+
+    @property
+    def calls_failed(self) -> int:
+        """How many calls raised or were abandoned past ``timeout``: a running total since
+        the ``Minds`` was made, never reset (compare two frames' for one frame's)."""
+        return self._failed
 
     def _ids(self, ids: int | ArrayLike) -> list[int]:
         ids = np.array(ids, np.int64, ndmin=1)
@@ -424,7 +432,7 @@ class Minds:
                 self._warn(
                     "think",
                     f"a mind's think raised {_short(error)}; the agent keeps its mind and asks "
-                    f"again in {self.every:g} s",
+                    f"again {self._again()}",
                 )
                 continue
             mind.answered = mind.done
@@ -447,9 +455,10 @@ class Minds:
                     self._warn("say", f"a mind's say is text, not {type(value).__name__}")
                 continue
             if name not in self.describe:
+                names = sum(key.startswith("name ") for key in self._warned)
                 self._warn(
-                    f"name {name}",
-                    f"a mind answered {name!r}, which is not one of its fields "
+                    f"name {name}" if names < _NAMES_WARNED else "names",
+                    f"a mind answered {_short(name)}, which is not one of its fields "
                     f"{list(self.describe)}{' or say' if self._say else ''}; dropped",
                 )
                 continue
@@ -511,7 +520,7 @@ class Minds:
             self._warn(
                 "timeout",
                 f"a mind's think took over {self.timeout:g} s and was abandoned; the agent "
-                f"keeps its mind and asks again in {self.every:g} s",
+                f"keeps its mind and asks again {self._again()}",
             )
             if len(self._threads) < 2 * self.budget:  # the hung thread cannot be stopped
                 self._spawn()
@@ -550,6 +559,7 @@ class Minds:
     def _ask(self) -> None:
         """Hands the due minds' snapshots to the workers, within the per-minute cap."""
         now, wall = utils.clock.time, time.monotonic()
+        every = math.inf if self.every is None else self.every  # None: on events only
         started = self._started
         while started and wall - started[0] >= 60.0:
             started.popleft()
@@ -558,7 +568,7 @@ class Minds:
             if mind.serial is not None:
                 continue
             rest = now - mind.done
-            if rest >= max(self.every, self.min_interval):
+            if rest >= max(every, self.min_interval):
                 first = mind.done == -math.inf
                 due.append((mind.done, agent, mind.woken or ("possessed" if first else "every")))
             elif mind.woken is not None and rest >= self.min_interval:
@@ -621,10 +631,18 @@ class Minds:
             mind.heard.clear()
             mind.done = mind.answered = -math.inf  # Kiln's clock starts again with a run
 
+    def _again(self) -> str:
+        return "at its next event" if self.every is None else f"in {self.every:g} s"
+
     def _warn(self, key: str, message: str) -> None:
-        if key not in self._warned:
-            self._warned.add(key)
-            warnings.warn(message, RuntimeWarning, stacklevel=2)
+        """Warns once per ``key``, pointing at the sketch's line, the first outside Kiln."""
+        if key in self._warned:
+            return
+        self._warned.add(key)
+        level, frame = 2, sys._getframe(1)
+        while frame is not None and frame.f_code.co_filename.startswith(_state._INSIDE):
+            level, frame = level + 1, frame.f_back
+        warnings.warn(message, RuntimeWarning, stacklevel=level)
 
     def snapshot(self, agent: int, why: str = "every") -> dict[str, Any]:
         """What a mind is given to think about: its agent, what it sees and what it heard.
