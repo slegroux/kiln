@@ -16,6 +16,7 @@ import os
 import subprocess
 import sys
 import types
+import warnings
 
 import numba
 import numpy as np
@@ -558,3 +559,64 @@ def test_steer_in_a_class_imports_numba_only_at_the_first_run(tmp_path):
         timeout=120,
     )
     assert done.returncode == 0, done.stderr[-3000:]
+
+
+class RootsThenSeeks(Forces):
+    v: float = 0.0
+    speed: float = 1.0
+    r: float = 0.0
+
+    def step(self):
+        self.r = math.sqrt(self.v)  # compiled, nan for v < 0; as Python, a ValueError
+        self.fx, self.fy = agents.seek(self, (1.0, 1.0), self.speed)
+
+
+def test_steer_error_is_found_again_as_compiled_code_raised_it(monkeypatch):
+    # Finding the line runs the step as Python, which stops at math.sqrt(-1) where the
+    # compiled step gave nan: only the compiled step's own error counts.
+    in_mode(RootsThenSeeks, "one core", monkeypatch)
+    pop = RootsThenSeeks.population(20)
+    pop.v[0], pop.speed[10] = -1.0, -2.0
+    at = line_of(RootsThenSeeks, "agents.seek")
+    with pytest.raises(ValueError, match=rf"line {at}: `.*`: max_speed must be 0 or more"):
+        RootsThenSeeks.run(pop)
+    assert math.isnan(pop.r[0])
+
+
+class TakesAnything(Forces):
+    def step(self, things):
+        self.fx = 1.0
+
+
+class MakesAnArray(Forces):
+    def step(self, k):
+        a = np.empty(k)
+        self.fx = len(a)
+
+
+def test_a_value_error_found_nowhere_is_said_as_numba_said_it(monkeypatch):
+    in_mode(TakesAnything, "one core", monkeypatch)
+    # numba couldn't type the argument: its own error, not run again as Python
+    with pytest.raises(ValueError, match="^cannot compute fingerprint of empty list$"):
+        TakesAnything.run(TakesAnything.population(4), [])
+    # Python says it in other words ("negative dimensions are not allowed"): no line, and
+    # not taken for an index out of range
+    with pytest.raises(ValueError, match=r"step \(.*\): negative dimensions not allowed; run") as e:
+        MakesAnArray.run(MakesAnArray.population(3), -1)
+    assert "index" not in str(e.value)
+
+
+def test_steer_compiling_again_for_new_types_prints_no_numba_warning(monkeypatch):
+    monkeypatch.setattr(_compile, "CACHE", False)  # compiled here, not loaded
+
+    class Box(Forces):
+        def step(self, margin):
+            self.fx, self.fy = agents.contain(self, ((0.0, 0.0), (100.0, 100.0)), margin, 50.0)
+
+    pop = Box.population(10, pos=np.random.default_rng(0).uniform(0, 100, (10, 2)))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        Box.run(pop, 10)  # an int
+        Box.run(pop, 10.0)  # then a float: compiled again
+    assert len(Box._step.kernel.signatures) == 2
+    assert not [w for w in caught if "NumbaIRAssumptionWarning" in type(w.message).__name__]

@@ -347,13 +347,28 @@ def _raise(
     the step as plain Python on copies of the arrays, which names the line. ``rows`` is
     the number of agents otherwise.
     """
-    from numba.core.errors import NumbaError  # loaded with the kernel
+    import numba  # loaded with the kernel
+    from numba.core.errors import NumbaError
 
-    out_of_range = isinstance(error, ValueError) and not isinstance(error, NumbaError)
+    def typed(value) -> bool:  # numba can type it: the error is the compiled step's
+        try:
+            numba.typeof(value)
+        except (ValueError, TypeError):
+            return False
+        return True
+
+    # A ValueError from the compiled step, not one numba raised typing the arguments
+    # (an empty list passed to run).
+    out_of_range = (
+        isinstance(error, ValueError)
+        and not isinstance(error, NumbaError)
+        and all(typed(a) for a in args)
+    )
     if error is None or isinstance(error, IndexError) or (out_of_range and not step.debug):
         from kiln.agents import _compile
 
-        found = error if step.debug else _compile.replay(step, rows, arrays, args)
+        want = error if out_of_range else None  # only the error compiled code raised
+        found = error if step.debug else _compile.replay(step, rows, arrays, args, want)
         message = _checks.stopped(step, found, error)
         kind = type(found) if found is not None else type(error or RuntimeError())
         try:

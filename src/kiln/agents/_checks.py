@@ -616,8 +616,11 @@ def stopped(
     Returns:
         The message.
     """
-    if found is None:
-        what = f"an index is out of range ({error})" if error else "an agent's step stopped"
+    if found is None:  # the replay didn't meet it: say the compiled error, without a line
+        if isinstance(error, IndexError):
+            what = f"an index is out of range ({error})"
+        else:
+            what = str(error) if error is not None else "an agent's step stopped"
         return f"{step.where}: {what}; run the class with debug=True to see the line"
     frames = [f for f in traceback.extract_tb(found.__traceback__) if f.filename == step.path]
     what = f"an index is out of range: {found}" if isinstance(found, IndexError) else str(found)

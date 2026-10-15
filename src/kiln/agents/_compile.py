@@ -251,15 +251,17 @@ def arm(step: Step) -> None:
 
 
 def quiet(step: Step, kernel: Callable) -> contextlib.AbstractContextManager:
-    """Silences numba's own check while a step that steers compiles for the first time.
+    """Silences numba's own check while a step that steers compiles.
 
     Inlining a steering function's branches more than once into a step leaves numba's
     scope without some of the variables it made, and its SSA pass then warns, asking for
     a bug report (``NumbaIRAssumptionWarning``), about code it compiles correctly; that
     says nothing the sketch's author can act on. Other warnings, and later runs, are left
-    alone.
+    alone. Any run may compile, for arguments of new types (an int, then a float), and a
+    run that doesn't costs about a microsecond more. ``catch_warnings`` is process-wide, so
+    a thread compiling another step at the same time could lose this one warning too.
     """
-    if not step.steers or step.debug or getattr(kernel, "overloads", None):
+    if not step.steers or step.debug:
         return contextlib.nullcontext()
     return _silenced()
 
@@ -277,12 +279,16 @@ def _copy(value):
     return value.copy() if isinstance(value, np.ndarray) else value
 
 
-def replay(step: Step, rows, arrays: list, args: tuple) -> Exception | None:
+def replay(
+    step: Step, rows, arrays: list, args: tuple, want: Exception | None = None
+) -> Exception | None:
     """The step as plain Python, agent by agent, on copies: what the first failing one raised.
 
     The compiled step names no line when it fails while it runs; this finds it. Nothing
     the user holds changes: the arrays are copied, inside tuples too, and Python's and
-    numpy's random generators are put back as they were.
+    numpy's random generators are put back as they were. Given ``want``, the error the
+    compiled step raised, only that error counts: Python stops where compiled code doesn't
+    (``math.sqrt(-1)``, ``1 / 0``), and such an agent's step is cut short and passed over.
 
     Args:
         step: The rewritten step.
@@ -291,9 +297,10 @@ def replay(step: Step, rows, arrays: list, args: tuple) -> Exception | None:
         arrays: The columns, the neighbours' copies, the neighbour lists and the sensed
             radius, as passed.
         args: The step's own parameters, as passed.
+        want: The compiled error to find, by type and message; None takes the first.
 
     Returns:
-        The error, with its traceback, or None if every agent's step runs.
+        The error, with its traceback, or None if no agent's step raises it.
     """
     arrays = [_copy(a) for a in arrays]
     args = _copy(args)
@@ -303,7 +310,8 @@ def replay(step: Step, rows, arrays: list, args: tuple) -> Exception | None:
             try:
                 step.one(int(row), *arrays, *args)
             except Exception as error:
-                return error
+                if want is None or (type(error) is type(want) and str(error) == str(want)):
+                    return error
         return None
     finally:
         random.setstate(states[0])
