@@ -96,9 +96,11 @@ def chirp():
 
 
 class Protagonist(kiln.App):
-    def __init__(self, mind=True):
+    def __init__(self, mind=True, think=None):
+        """``think``: a scripted mind in place of the model, as the docs' video uses."""
         super().__init__()
         self.mind = mind
+        self.think = think
 
     def setup(self):
         kiln.window.title = "Protagonist"
@@ -140,6 +142,7 @@ class Protagonist(kiln.App):
                 on=("arrived", "shadow"),
                 say=(self.msgs, "call", HEARD),
                 timeout=30.0,
+                think=self.think,
             )
             self.minds.possess(self.ray)
         else:
