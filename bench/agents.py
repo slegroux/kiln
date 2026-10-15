@@ -16,6 +16,11 @@ median and the fastest tick. --check exits 1 if the median is above TREE_GATE_MS
 header prints the load average: above LOAD_WARN, timings run high and the gate is not
 trustworthy.
 
+"tree tick, class" ticks the same tree written as an ``agents.Agent`` class (``Flyer``),
+leaf for leaf, from the same start, in turns with the array tree, one tick each; it checks
+that both give every agent the same status, and --check exits 1 if the median of the
+per-tick ratios, array tree over class, is below 1. The class is also timed on one core.
+
 "ecosystem step" runs one step of 5,000 grazers on one 256 x 256 food Field over a
 1024 x 1024 world: sense at 12 units, steer up the food's gradient, move, eat with
 ``Field.take``, metabolize, die (bodies feed the field), reproduce (while there are fewer
@@ -190,6 +195,62 @@ def bench_tree(ticks):
     return statistics.median(times), min(times), branches
 
 
+def bench_class_tree(steps):
+    """The bench tree as arrays and as a class (``Flyer``), ticked in turns from one start.
+
+    Returns:
+        The array tree's and the class's (median, fastest) ms, the median per-tick ratio,
+        arrays over class, the class forced onto one core, and how many agents reach each
+        branch, both ways.
+    """
+    rng = np.random.default_rng(0)
+    swarm = Swarm(TREE_AGENTS, rng)
+    start = (swarm.pos.copy(), swarm.home.copy(), swarm.battery.copy(), swarm.airborne.copy())
+
+    def flyers():
+        pos, home, battery, airborne = start
+        return Flyer.population(
+            TREE_AGENTS,
+            pos=pos,
+            home_x=home[:, 0],
+            home_y=home[:, 1],
+            battery=battery,
+            airborne=airborne,
+        )
+
+    root = agents.Selector(
+        agents.Sequence(battery_low, fly_home, charge, memory=True),
+        agents.Sequence(threat_near, flee),
+        agents.Sequence(is_grounded, take_off, memory=True),
+        perform,
+    )
+    tree = agents.Tree(swarm, root)
+    pop = flyers()
+    clock = [0, 0]  # each side's tick, for its threat
+
+    def threat(side):
+        i = clock[side]
+        clock[side] += 1
+        return np.cos(i * 0.05) * 60.0, np.sin(i * 0.05) * 60.0
+
+    def arrays():
+        swarm.threat = np.array(threat(0))
+        tree.tick()
+
+    def ours():
+        Flyer.run(pop, *threat(1))
+
+    arrays_ms, class_ms, ratio = paired(arrays, ours, steps)
+    statuses = Flyer.run(pop, *threat(1))
+    swarm.threat = np.array(threat(0))
+    same = np.array_equal(statuses, tree.tick())
+    lone = flyers()
+    clock[1] = 0
+    with cores_from(TREE_AGENTS + 1):
+        one_core = median_ms(lambda: Flyer.run(lone, *threat(1)), steps)
+    return arrays_ms, class_ms, ratio, one_core, same
+
+
 def bench_ecosystem(steps):
     rng = np.random.default_rng(0)
     n = ECO_AGENTS
@@ -341,6 +402,70 @@ class Forager(agents.Agent):
         self.energy -= 0.05 * dt
 
 
+class Flyer(agents.Agent):
+    # The bench tree's twelve nodes written as a class, leaf for leaf (bench_tree's).
+    home_x: float = 0.0
+    home_y: float = 0.0
+    battery: float = 1.0
+    airborne: bool = False
+
+    @agents.condition
+    def battery_low(self):
+        return self.battery < 0.2
+
+    @agents.leaf
+    def fly_home(self):
+        ox, oy = self.home_x - self.pos[0], self.home_y - self.pos[1]
+        dist = math.hypot(ox, oy)
+        k = 4.0 / max(dist, 1e-9)
+        self.vel[0], self.vel[1] = ox * k, oy * k
+        self.pos[0] += self.vel[0]
+        self.pos[1] += self.vel[1]
+        return agents.SUCCESS if dist < 4.0 else agents.RUNNING
+
+    @agents.leaf
+    def charge(self):
+        self.airborne = False
+        self.vel[0] = self.vel[1] = 0.0
+        self.battery = min(self.battery + 0.05, 1.0)
+        return agents.SUCCESS if self.battery >= 1.0 else agents.RUNNING
+
+    @agents.condition
+    def threat_near(self, tx, ty):
+        return math.hypot(self.pos[0] - tx, self.pos[1] - ty) < 20.0
+
+    @agents.leaf
+    def flee(self, tx, ty):
+        ax, ay = self.pos[0] - tx, self.pos[1] - ty
+        k = 2.0 / max(math.hypot(ax, ay), 1e-9)
+        self.pos[0] += ax * k
+        self.pos[1] += ay * k
+        return agents.RUNNING
+
+    @agents.condition
+    def is_grounded(self):
+        return not self.airborne
+
+    @agents.leaf
+    def take_off(self):
+        self.airborne = True
+        return agents.SUCCESS
+
+    @agents.leaf
+    def perform(self):
+        self.battery -= 0.01
+        self.pos[0] += self.vel[0] * 0.1
+        self.pos[1] += self.vel[1] * 0.1
+        return agents.RUNNING
+
+    tree = agents.Selector(
+        agents.Sequence(battery_low, fly_home, charge, memory=True),
+        agents.Sequence(threat_near, flee),
+        agents.Sequence(is_grounded, take_off, memory=True),
+        perform,
+    )
+
+
 @contextlib.contextmanager
 def cores_from(n):
     """Runs the class on all cores from ``n`` agents, instead of from about 5,000."""
@@ -478,6 +603,15 @@ def main():
         f"fastest {fastest:.3f} ms (gate {TREE_GATE_MS} ms: {'pass' if ok else 'FAIL'})"
     )
     print(f"  agents reaching recharge, flee, take off, perform on the last tick: {branches}")
+    arrays_ms, class_ms, ratio, one_core, same = bench_class_tree(args.ticks)
+    tree_class_ok = ratio >= 1.0 and same
+    print(
+        f"tree tick, class ({Flyer.__name__}), {TREE_AGENTS} agents x 12 nodes, in turns with the "
+        f"array tree: median {class_ms[0]:.3f} ms, fastest {class_ms[1]:.3f} ms; array tree "
+        f"{arrays_ms[0]:.3f} ms ({ratio:.2f}x the array tree, per tick: "
+        f"{'pass' if tree_class_ok else 'FAIL'}{'' if same else ', statuses differ'})"
+    )
+    print(f"  the class on one core: median {one_core[0]:.3f} ms, fastest {one_core[1]:.3f} ms")
 
     median, fastest, (low, high), (born, died), churn = bench_ecosystem(args.ticks)
     eco_ok = median <= ECOSYSTEM_GATE_MS
@@ -527,7 +661,17 @@ def main():
                 line += f"; {hand:.2f}x the hand-written step"
             line += ")"
         print(line)
-    gates = (ok, boids_ok, eco_ok, churn_ok, forward_ok, view_ok, single_ok, class_ok)
+    gates = (
+        ok,
+        tree_class_ok,
+        boids_ok,
+        eco_ok,
+        churn_ok,
+        forward_ok,
+        view_ok,
+        single_ok,
+        class_ok,
+    )
     if args.check and not all(gates):
         sys.exit(1)
 
