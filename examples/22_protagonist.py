@@ -11,9 +11,12 @@ a stale one, it flocks with the others. A line it says is a call: one message on
 ``"call"`` to the fish near it, voiced by ``voices.play_calls`` and written beside it.
 While its mind thinks, a ring pulses around it. The frame loop never waits for the model.
 
-Without the extra (``pip install "kiln-gl[minds]"``) or a Claude login (run ``claude``
-once and ``/login``, or set ``ANTHROPIC_API_KEY``), the shoal swims all the same: the ray
-just has no mind, and one note says why. ``--no-mind`` runs it so on purpose.
+The mind's goal is only a wish: the sketch holds it to the room before the ray swims
+for it. Without the extra (``pip install "kiln-gl[minds]"``), or if its first calls all
+fail (no Claude login? run ``claude`` once and ``/login``, or set ``ANTHROPIC_API_KEY``),
+the shoal swims all the same: the ray just has no mind, and one note points at the
+warning that says why. A call that fails later is asked again. ``--no-mind`` runs it
+without a mind on purpose.
 
 Keys    h caption   esc quit
 
@@ -40,6 +43,9 @@ RAY_SIZE = 13.0
 DEPTH = 0.3  # how far a breath swells a fish
 BREATH = (0.15, 0.45)  # breaths a second
 GOAL_FRESH = 25.0  # seconds a goal is followed after the mind set it
+EVERY = 6.0  # seconds between two thoughts of the ray
+GIVE_UP = 3  # failed calls, before any answer, after which the ray goes without a mind
+MARGIN = 40.0  # the room a goal is held to, inside the window's edges
 ARRIVED = 30.0  # how near the goal counts as there, points
 HEARD = 420.0  # how far the ray's words carry, points
 SPEECH = 6.0  # seconds a line stays written
@@ -51,8 +57,8 @@ PERSONA = (
     "something short to them (under 60 characters)."
 )
 DESCRIBE = {
-    "goal": f"the point (x, y) to swim to, inside 40..{W - 40} by 40..{H - 40}; null to "
-    "rejoin the shoal",
+    "goal": f"the point (x, y) to swim to, inside {MARGIN:g}..{W - MARGIN:g} by "
+    f"{MARGIN:g}..{H - MARGIN:g}; null to rejoin the shoal",
     "mood": "calm, curious or afraid",
 }
 
@@ -105,7 +111,7 @@ class Protagonist(kiln.App):
                 budget=1,
                 describe=DESCRIBE,
                 persona=PERSONA,
-                every=6.0,
+                every=EVERY,
                 on=("arrived",),
                 say=(self.msgs, "call", HEARD),
                 timeout=30.0,
@@ -124,6 +130,10 @@ class Protagonist(kiln.App):
         self.minds.release(self.ray)
         self.minds = None
 
+    def goal(self, ray):
+        """The mind's goal held to the room: what it answers is only ever a wish."""
+        return np.clip(self.pop.goal[ray], MARGIN, (W - MARGIN, H - MARGIN))
+
     def step(self, dt):
         pop = self.pop
         pop.sense(HEARD)  # as far as the ray's words carry: the rules look nearer
@@ -139,7 +149,7 @@ class Protagonist(kiln.App):
         force += (pop.vel * (CRUISE / np.maximum(speed, 1e-9)) - pop.vel) * 0.5
         force += 2.0 * agents.contain(pop, ((0, 0), (W, H)), 80.0, CRUISE)
         ray = int(pop.index_of(self.ray))
-        goal = pop.goal[ray]
+        goal = self.goal(ray)
         fresh = pop.intent_age("goal")[ray] < GOAL_FRESH and np.isfinite(goal).all()
         if fresh:  # the mind's goal leads; the rules of the shoal wait
             fast = 1.6 if pop.mood[ray] == "afraid" else 1.2
@@ -160,10 +170,10 @@ class Protagonist(kiln.App):
                 self.mind_failed(str(error))
         if (
             self.minds is not None
-            and self.minds.calls_failed
+            and self.minds.calls_failed >= GIVE_UP  # one failure may pass: it asks again
             and np.isinf(self.minds.answer_age[pop.index_of(self.ray)])
         ):
-            self.mind_failed("its calls fail (no Claude login? run `claude` and /login)")
+            self.mind_failed("its first calls failed: see the warning above")
         ray = int(pop.index_of(self.ray))
         ages = (pop.intent_age("goal")[ray], pop.intent_age("mood")[ray])
         if ages[0] < self.ages[0]:
@@ -196,7 +206,7 @@ class Protagonist(kiln.App):
             kiln.circle(*pop.pos[ray], radius[ray])
         with kiln.style():
             kiln.fill(None)
-            goal = pop.goal[ray]
+            goal = self.goal(ray)
             if np.isfinite(goal).all() and pop.intent_age("goal")[ray] < GOAL_FRESH:
                 kiln.stroke(*colour, 120)
                 kiln.circle(*goal, 6)

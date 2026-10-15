@@ -300,16 +300,73 @@ def test_protagonist_without_a_login_swims_on_without_a_mind(monkeypatch, capsys
 
     monkeypatch.setattr(_claude, "sdk", lambda: LoggedOut)
     module = load_example("22_protagonist.py")
+    module.EVERY = 0.1  # its calls come as often as min_interval lets them
     app = module.Protagonist()
 
     def wait(pixels):
-        time.sleep(0.05)  # the calls' thread answers between frames
+        time.sleep(0.02)  # the calls' thread answers between frames
 
     with pytest.warns(RuntimeWarning, match="not logged in"):
-        render_frames(app, frames=20, size=(module.W, module.H), on_frame=wait)
+        render_frames(app, frames=200, size=(module.W, module.H), on_frame=wait)
     assert app.minds is None
     out = capsys.readouterr().out
-    assert out.count("[22] the ray has no mind: its calls fail") == 1
+    assert out.count("[22] the ray has no mind: its first calls failed: see the warning") == 1
+
+
+class Flaky(FakeClaude):
+    """The Agent SDK's client failing its first call only (a dropped connection, say)."""
+
+    calls = 0
+
+    async def receive_response(self):
+        Flaky.calls += 1
+        if Flaky.calls == 1:
+            raise ConnectionError("dropped")
+        async for message in super().receive_response():
+            yield message
+
+
+def test_protagonist_keeps_its_mind_through_a_failed_call(monkeypatch, capsys):
+    from kiln.agents import _claude
+
+    monkeypatch.setattr(_claude, "sdk", lambda: Flaky)
+    module = load_example("22_protagonist.py")
+    module.EVERY = 0.1
+    app = module.Protagonist()
+
+    def wait(pixels):
+        time.sleep(0.02)
+
+    with pytest.warns(RuntimeWarning, match="call failed"):
+        render_frames(app, frames=120, size=(module.W, module.H), on_frame=wait)
+    assert app.minds is not None and "[22] goal applied" in capsys.readouterr().out
+
+
+class Far(FakeClaude):
+    """The Agent SDK's client answering with a goal far outside the room."""
+
+    async def receive_response(self):
+        yield SimpleNamespace(is_error=False, structured_output={"goal": [1e6, 1e6]})
+
+
+def test_protagonist_keeps_its_ray_in_the_room_whatever_goal_its_mind_sets(monkeypatch):
+    from kiln.agents import _claude
+
+    monkeypatch.setattr(_claude, "sdk", lambda: Far)
+    module = load_example("22_protagonist.py")
+    app = module.Protagonist()
+    frames = []
+
+    def wait(pixels):
+        if len(frames) < 3:
+            time.sleep(0.2)  # the fake answers on the calls' thread, in no time
+        frames.append(1)
+
+    render_frames(app, frames=600, size=(module.W, module.H), on_frame=wait)
+    ray = app.pop.index_of(app.ray)
+    assert app.pop.goal[ray].tolist() == [1e6, 1e6]  # what the mind said, kept as data
+    corner = (module.W - 40, module.H - 40)  # where the ray goes instead: the room's
+    assert np.linalg.norm(app.pop.pos[ray] - corner) < 60
 
 
 def test_gui_slider_sets_the_radius_and_clicks_outside_move_the_circle():
