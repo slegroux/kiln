@@ -5,6 +5,7 @@ asked for (``uv run pytest -m network``).
 """
 
 import asyncio
+import gc
 import json
 import subprocess
 import sys
@@ -313,6 +314,17 @@ def test_possessing_warms_kiln_backend(monkeypatch):
     assert wait_until(lambda: fake.clients and fake.clients[0].connects == 1)
     assert fake.prompts == []  # connected, never asked
     _state.run_reset_hooks()
+    assert wait_until(lambda: fake.clients[0].disconnects == 1)
+
+
+def test_a_warmed_minds_dropped_without_a_run_end_closes_its_backend(monkeypatch):
+    fake = Fake(lambda prompt: result({}))
+    monkeypatch.setattr(_claude, "sdk", lambda: fake)
+    minds = agents.Minds(make(), describe={"goal": "a point"})
+    minds.possess(0)
+    assert wait_until(lambda: fake.clients and fake.clients[0].connects == 1)
+    del minds
+    gc.collect()
     assert wait_until(lambda: fake.clients[0].disconnects == 1)
 
 

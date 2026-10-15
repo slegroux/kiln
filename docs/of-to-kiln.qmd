@@ -786,7 +786,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Minds.pop` | The population whose agents the minds possess. |
 | none | `kiln.agents.Minds.describe` | The intent fields the minds set and what each means, `{field: text}`: the only fields an answer can write. |
 | none | `kiln.agents.Minds.persona` | Who the minds are, given in every snapshot. |
-| none | `kiln.agents.Minds.budget` | How many agents can be possessed at once, and so how many calls can be in flight. |
+| none | `kiln.agents.Minds.budget` | How many agents can be possessed at once, and so how many calls can be in flight. Kiln's backend runs a Claude Code CLI process per call in flight and keeps a spare one per slot used, each some 270 MB of memory: up to about 2 GB at the default 4. |
 | none | `kiln.agents.Minds.every` | Seconds between two calls of one mind, on Kiln's clock, from the end of the last one. None: a mind thinks when possessed, then only on the events of `on`. |
 | none | `kiln.agents.Minds.on` | The events that make a mind due sooner: `"message"` (its agent received a message on `say`'s messages) and events the sketch raises with `wake`. |
 | none | `kiln.agents.Minds.min_interval` | The fewest seconds between two calls of one mind, whatever the events and `every`. |

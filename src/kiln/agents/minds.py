@@ -171,12 +171,19 @@ class Minds:
     mapping of field names to values, plus ``"say"``, or None for no change. It runs on
     a worker thread and must not touch Kiln.
 
+    Kiln's backend reads ``persona``, ``describe``, ``model``, ``timeout`` and ``budget``
+    when it is made, with the ``Minds`` and again at a run's first call after a run
+    ended: set them in the constructor. A change mid-run reaches the model from the next
+    run.
+
     Args:
         pop: The population whose agents the minds possess.
         describe: What each intent field the minds may set means, ``{field: text}``; the
             keys are intent fields of ``pop`` (``Population(intent=...)``).
         budget: How many agents can be possessed at once, and so how many calls can be in
-            flight, 1 or more.
+            flight, 1 or more. Kiln's backend runs a Claude Code CLI process per call in
+            flight, and keeps a spare one per slot used, each some 270 MB of memory: up
+            to about 2 GB at the default 4.
         persona: Who the minds are, given in every snapshot.
         every: Seconds between two calls of one mind, on Kiln's clock, above 0. None:
             a mind thinks when possessed, then only on the events of ``on``.
@@ -212,6 +219,7 @@ class Minds:
         per_minute: The most calls that start in any 60 seconds.
         timeout: Seconds after which a call still out is abandoned, or None.
         model: The model Kiln's backend asks.
+
         calls_failed: How many calls raised or were abandoned past ``timeout``.
 
     Raises:
@@ -385,6 +393,7 @@ class Minds:
             self._minds[agent] = _Mind()
         if new and self._backend is not None:
             self._backend.warm()  # its client connects now: the first answer comes sooner
+            self._finalize()  # dropped before it asks, it still closes its client
 
     def release(self, ids: int | ArrayLike) -> None:
         """Takes agents' minds back. An answer still to come for them is dropped.
@@ -626,11 +635,15 @@ class Minds:
     def _start(self) -> None:
         for _ in range(self.budget):
             self._spawn()
-        # Minds dropped without a run's end (a headless simulation) stop their workers
-        # too: one finalizer per run, detached when the run ends.
-        self._finalizer = weakref.finalize(
-            self, _hand_none, self._jobs, self._threads, self._backend
-        )
+        self._finalize()
+
+    def _finalize(self) -> None:
+        """Minds dropped without a run's end (a headless simulation) stop their workers
+        and close Kiln's backend too: one finalizer per run, detached when the run ends."""
+        if self._finalizer is None:
+            self._finalizer = weakref.finalize(
+                self, _hand_none, self._jobs, self._threads, self._backend
+            )
 
     def _spawn(self) -> None:
         thread = threading.Thread(
