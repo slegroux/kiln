@@ -802,6 +802,7 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Minds.wake` | `minds.wake(ids, event)` makes minds due for an event of `on` the sketch saw (a goal reached or failed), within `min_interval` and `per_minute`. |
 | none | `kiln.agents.Minds.update` | `minds.update()`, once per frame in `App.update`, never blocks: it applies the answers that came back (fields land at the next frame's start through `pop.write`; a `say` is sent now) and hands the due minds' snapshots to worker threads. |
 | none | `kiln.agents.Minds.snapshot` | `minds.snapshot(id, why="every")` is what a mind is given: plain values (the agent's position, intent fields and their ages, other small fields; its 8 nearest neighbours from `pop.senses`; its last 5 messages, their text quoted as JSON, to be read as data), plus `persona` and `describe`. |
+| none | `kiln.agents.MindError` | What a call of Kiln's model backend raises when it fails, a `RuntimeError`; its text says how in plain words (not logged in to Claude, rate limited, the CLI failed), never what the Claude Code CLI printed. `Minds` warns it once as "a mind's call failed: ...". A call past `timeout` raises the builtin `TimeoutError` instead. |
 
 ## Behaviour differences
 

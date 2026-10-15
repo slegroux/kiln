@@ -437,6 +437,8 @@ quartodoc:
           contents:
             - name: agents.Minds
               package: kiln
+            - name: agents.MindError
+              package: kiln
     - title: Testing
       desc: Rendering frames and feeding events to a sketch in tests.
       contents:

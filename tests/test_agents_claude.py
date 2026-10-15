@@ -47,9 +47,10 @@ class Fake:
     ``reply`` returns a result, raises, or is a coroutine function (to sleep).
     """
 
-    def __init__(self, reply, connect=0.0):
+    def __init__(self, reply, connect=0.0, disconnect=0.0):
         self.reply = reply
         self.connect = connect  # seconds a client takes to connect
+        self.disconnect = disconnect  # seconds a client takes to close
         self.clients = []
         self.lock = threading.Lock()
 
@@ -87,11 +88,12 @@ class FakeClient:
         yield out
 
     async def disconnect(self):
+        await asyncio.sleep(self.fake.disconnect)
         self.disconnects += 1
 
 
-def backend(reply, *, timeout=5.0, slots=1, connect=0.0, **kwargs):
-    fake = Fake(reply, connect)
+def backend(reply, *, timeout=5.0, slots=1, connect=0.0, disconnect=0.0, **kwargs):
+    fake = Fake(reply, connect, disconnect)
     claude = _claude.Claude(
         model="haiku",
         system="sys",
@@ -222,20 +224,27 @@ def test_minds_give_their_backend_the_schema_prompt_and_model(monkeypatch):
 # --- calls
 
 
-def test_a_call_answers_on_one_kept_client_with_a_new_session_each_time():
+def wait_until(condition, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    return condition()
+
+
+def test_each_call_has_a_client_of_its_own_closed_after_and_a_spare_ready_for_the_next():
     claude, fake = backend(lambda prompt: result({"mood": "calm"}))
     try:
         assert claude(SNAPSHOT) == {"mood": "calm"}
         assert claude(SNAPSHOT) == {"mood": "calm"}
+        used = [c for c in fake.clients if c.prompts]
+        assert len(used) == 2 and all(len(c.prompts) == 1 for c in fake.clients)
+        assert used[0].prompts[0] == _claude.render(SNAPSHOT)
+        assert wait_until(lambda: all(c.disconnects == 1 for c in used))  # off the slot
+        # the next call's client connects now, so it answers without the CLI's start-up
+        assert wait_until(lambda: len(fake.clients) == 3 and fake.clients[2].connects == 1)
     finally:
         claude.close()
-    (client,) = fake.clients
-    assert client.connects == 1 and len(set(client.sessions)) == 2
-    assert client.prompts[0] == _claude.render(SNAPSHOT)
-    deadline = time.monotonic() + 2
-    while client.disconnects == 0 and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert client.disconnects == 1  # closed at the end, off the caller's thread
+    assert wait_until(lambda: fake.clients[2].disconnects == 1)  # the spare, at the end
 
 
 def test_calls_in_parallel_use_one_client_each():
@@ -253,14 +262,7 @@ def test_calls_in_parallel_use_one_client_each():
         t.join(5)
     claude.close()
     assert len(answers) == 3 and time.perf_counter() - start < 0.5
-    assert len(fake.clients) == 3
-
-
-def wait_until(condition, timeout=2.0):
-    deadline = time.monotonic() + timeout
-    while not condition() and time.monotonic() < deadline:
-        time.sleep(0.01)
-    return condition()
+    assert sum(bool(c.prompts) for c in fake.clients) == 3
 
 
 def test_warm_connects_one_client_that_the_first_call_then_uses():
@@ -276,7 +278,8 @@ def test_warm_connects_one_client_that_the_first_call_then_uses():
         assert claude(SNAPSHOT) == {"mood": "calm"}
     finally:
         claude.close()
-    assert len(fake.clients) == 1 and len(fake.prompts) == 2
+    assert len(fake.prompts) == 2 and all(len(c.prompts) <= 1 for c in fake.clients)
+    assert fake.clients[0].prompts  # the warmed client took the first call
 
 
 def test_possessing_warms_kiln_backend(monkeypatch):
@@ -314,7 +317,7 @@ def test_sdk_errors_say_what_failed_never_what_the_cli_printed(error, says):
 
     claude, fake = backend(reply)
     try:
-        with pytest.raises(RuntimeError) as caught:
+        with pytest.raises(agents.MindError) as caught:
             claude(SNAPSHOT)
     finally:
         claude.close()
@@ -336,7 +339,7 @@ def test_sdk_errors_say_what_failed_never_what_the_cli_printed(error, says):
 def test_error_results_say_what_failed_never_their_text(message, says):
     claude, _ = backend(lambda prompt: message)
     try:
-        with pytest.raises(RuntimeError) as caught:
+        with pytest.raises(agents.MindError) as caught:
             claude(SNAPSHOT)
     finally:
         claude.close()
@@ -359,7 +362,8 @@ def test_a_failed_call_closes_its_client_and_the_next_call_opens_another():
         assert claude(SNAPSHOT) == {"mood": "calm"}
     finally:
         claude.close()
-    assert len(fake.clients) == 2 and fake.clients[0].disconnects == 1
+    assert fake.clients[0].prompts and fake.clients[1].prompts
+    assert wait_until(lambda: fake.clients[0].disconnects == 1)
 
 
 def test_a_call_past_the_timeout_is_cancelled_and_its_client_closed():
@@ -375,12 +379,81 @@ def test_a_call_past_the_timeout_is_cancelled_and_its_client_closed():
     claude, fake = backend(hang, timeout=0.2)
     start = time.perf_counter()
     try:
-        with pytest.raises(TimeoutError, match="cancelled"):
+        with pytest.raises(TimeoutError, match="cancelled") as caught:
             claude(SNAPSHOT)
     finally:
         claude.close()
+    assert type(caught.value) is TimeoutError  # the builtin: no class of Kiln's to catch
     assert time.perf_counter() - start < 2.0
-    assert cancelled.is_set() and fake.clients[0].disconnects == 1
+    assert wait_until(lambda: cancelled.is_set() and fake.clients[0].disconnects == 1)
+
+
+def test_a_cancelled_client_closes_off_the_slot_so_the_next_call_is_not_held_up():
+    replies = iter([30.0, 0.0])  # the first call hangs, the next answers at once
+
+    async def reply(prompt):
+        await asyncio.sleep(next(replies))
+        return result({"mood": "calm"})
+
+    claude, fake = backend(reply, timeout=0.3, disconnect=2.0)  # a slow CLI to close
+    try:
+        with pytest.raises(TimeoutError):
+            claude(SNAPSHOT)
+        start = time.perf_counter()
+        assert claude(SNAPSHOT) == {"mood": "calm"}
+        assert time.perf_counter() - start < 0.3
+    finally:
+        claude.close()
+
+
+def test_a_call_waiting_for_a_slot_counts_its_timeout_from_when_it_was_asked():
+    async def reply(prompt):
+        await asyncio.sleep(0.25)
+        return result({"mood": "calm"})
+
+    claude, fake = backend(reply, timeout=0.4)
+    errors = []
+
+    def call():
+        try:
+            claude(SNAPSHOT)
+        except TimeoutError as error:
+            errors.append(error)
+
+    threads = [threading.Thread(target=call) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(3)
+    claude.close()
+    assert len(errors) == 1  # the second waited 0.25 s for the slot: 0.15 s were left
+
+
+def test_a_client_that_cannot_be_made_fails_each_call_at_once_and_quietly(capfd):
+    def broken(options):
+        raise TypeError(f"unexpected keyword 'tools' {SECRET}")  # a future SDK, say
+
+    claude = _claude.Claude(
+        model="haiku", system="sys", schema={}, slots=1, timeout=0.2, client=broken
+    )
+    try:
+        for _ in range(2):
+            start = time.perf_counter()
+            with pytest.raises(agents.MindError, match=r"failed \(TypeError\)") as caught:
+                claude(SNAPSHOT)
+            assert time.perf_counter() - start < 1.0 and SECRET not in repr(caught.value)
+    finally:
+        claude.close()
+    assert capfd.readouterr().err == ""  # no traceback from the calls' thread
+
+
+def test_when_the_calls_loop_ends_its_backlog_fails_and_later_calls_raise():
+    claude, fake = backend(lambda prompt: result({}))
+    claude._serve = None  # the loop's main task then fails at once: the loop ends
+    with pytest.raises(agents.MindError, match="stopped"):
+        claude(SNAPSHOT)
+    with pytest.raises(agents.MindError, match="stopped"):
+        claude(SNAPSHOT)
 
 
 def test_close_cancels_the_calls_in_flight_without_waiting():
@@ -405,7 +478,7 @@ def test_close_cancels_the_calls_in_flight_without_waiting():
     assert time.perf_counter() - start < 0.05
     thread.join(2)
     assert not thread.is_alive() and "stopped" in str(errors[0])
-    with pytest.raises(RuntimeError, match="stopped"):
+    with pytest.raises(agents.MindError, match="stopped"):
         claude(SNAPSHOT)
 
 
@@ -438,6 +511,22 @@ def test_minds_apply_a_backend_answer_and_close_it_at_the_run_end(monkeypatch):
     assert minds._backend is None
     with pytest.raises(RuntimeError, match="stopped"):
         backend(SNAPSHOT)
+
+
+def test_minds_warn_a_failed_call_in_plain_words(monkeypatch):
+    fake = Fake(lambda prompt: result(is_error=True, status=401))
+    monkeypatch.setattr(_claude, "sdk", lambda: fake)
+    minds = agents.Minds(make(), describe={"goal": "a point"}, budget=1)
+    minds.possess(0)
+    with pytest.warns(RuntimeWarning) as caught:
+        minds.update()
+        assert wait_until(lambda: (minds.update(), minds.calls_failed)[1] == 1)
+    _state.run_reset_hooks()
+    (warning,) = [w for w in caught if "call failed" in str(w.message)]
+    assert str(warning.message).startswith(
+        "a mind's call failed: not logged in to Claude: run `claude` and /login"
+    )
+    assert "MindError(" not in str(warning.message)
 
 
 def test_without_the_extra_the_first_due_mind_names_the_install_line(monkeypatch):

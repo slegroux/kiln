@@ -34,7 +34,7 @@ from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
 from kiln.agents.messages import Inbox, Messages
-from kiln.agents.minds import Minds
+from kiln.agents.minds import MindError, Minds
 from kiln.agents.population import Population
 from kiln.agents.rhythm import Rhythm, Wave
 from kiln.agents.senses import Senses
@@ -67,6 +67,7 @@ __all__ = [
     "Genome",
     "Inbox",
     "Messages",
+    "MindError",
     "Minds",
     "Population",
     "Rhythm",

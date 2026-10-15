@@ -82,6 +82,14 @@ def _plain(value: Any) -> Any:
     return item
 
 
+class MindError(RuntimeError):
+    """A call of Kiln's model backend that failed. Its text says how, in plain words
+    (not logged in, rate limited, the CLI failed), never what the Claude Code CLI printed.
+
+    A call that takes over ``Minds.timeout`` raises the builtin ``TimeoutError`` instead.
+    """
+
+
 @dataclass
 class _Mind:
     """The main thread's record of one possessed agent."""
@@ -450,10 +458,14 @@ class Minds:
             mind.done = utils.clock.time
             if error is not None:
                 self._failed += 1
+                said = (
+                    f"call failed: {error}"
+                    if isinstance(error, MindError)
+                    else f"think raised {_short(error)}"
+                )
                 self._warn(
                     "think",
-                    f"a mind's think raised {_short(error)}; the agent keeps its mind and asks "
-                    f"again {self._again()}",
+                    f"a mind's {said}; the agent keeps its mind and asks again {self._again()}",
                 )
                 continue
             mind.answered = mind.done
