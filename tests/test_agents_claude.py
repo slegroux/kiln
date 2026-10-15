@@ -5,6 +5,7 @@ asked for (``uv run pytest -m network``).
 """
 
 import asyncio
+import concurrent.futures
 import gc
 import json
 import subprocess
@@ -537,6 +538,81 @@ def test_close_cancels_the_calls_in_flight_without_waiting():
     assert not thread.is_alive() and "stopped" in str(errors[0])
     with pytest.raises(agents.MindError, match="stopped"):
         claude(SNAPSHOT)
+
+
+@pytest.mark.parametrize("timeout", [None, 0.5])
+def test_a_call_cancelled_before_its_first_step_leaves_no_client_open(timeout):
+    async def hang(prompt):
+        await asyncio.sleep(30)
+
+    claude, fake = backend(hang, timeout=timeout)
+    claude.warm()
+    assert wait_until(lambda: fake.clients and fake.clients[0].connects == 1)
+    done = threading.Event()
+
+    def race():
+        deadline = None if timeout is None else time.monotonic() + timeout
+        claude._dispatch("x", concurrent.futures.Future(), deadline)
+        claude.close()  # closed and shut down in the same callback
+        claude._shutdown()
+        done.set()
+
+    claude._loop.call_soon_threadsafe(race)
+    assert done.wait(2)
+    assert wait_until(lambda: all(c.connects == c.disconnects for c in fake.clients))
+    assert all(c.connects == c.disconnects for c in fake.clients)
+
+
+@pytest.mark.timeout(10)
+def test_a_loop_that_cannot_start_fails_the_call_instead_of_hanging(monkeypatch):
+    def broken(**kwargs):
+        raise OSError("no space left")
+
+    monkeypatch.setattr(_claude.tempfile, "mkdtemp", broken)
+    claude, fake = backend(lambda prompt: result({}))
+    with pytest.raises(agents.MindError, match="stopped"):
+        claude(SNAPSHOT)
+
+
+def test_a_spare_that_died_idle_is_replaced_once_before_the_call_fails():
+    class Dead(FakeClient):
+        async def query(self, prompt, session_id="default"):
+            if self.fake.clients[0] is self:
+                raise secret_error("CLIConnectionError")
+            await super().query(prompt, session_id)
+
+    fake = Fake(lambda prompt: result({"mood": "calm"}))
+    fake.__class__ = type("F", (Fake,), {})
+
+    def make(options):
+        client = Dead(fake, options)
+        fake.clients.append(client)
+        return client
+
+    claude = _claude.Claude(model="haiku", system="s", schema={}, slots=1, timeout=3.0, client=make)
+    try:
+        assert claude(SNAPSHOT) == {"mood": "calm"}
+    finally:
+        claude.close()
+    assert wait_until(lambda: fake.clients[0].disconnects == 1)
+    assert any(c.prompts for c in fake.clients[1:])
+
+
+def test_a_slot_whose_bookkeeping_breaks_stops_the_minds_cleanly(monkeypatch):
+    claude, fake = backend(lambda prompt: result({"mood": "calm"}))
+
+    def broken(slot):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(claude, "_next", broken)
+    try:
+        assert claude(SNAPSHOT) == {"mood": "calm"}
+        assert wait_until(lambda: claude._closed)
+        with pytest.raises(agents.MindError, match="stopped"):
+            claude(SNAPSHOT)
+    finally:
+        claude.close()
+    assert wait_until(lambda: all(c.connects == c.disconnects for c in fake.clients))
 
 
 # --- with Minds

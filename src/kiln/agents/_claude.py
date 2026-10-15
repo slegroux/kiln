@@ -322,7 +322,7 @@ class Claude:
         }
         self.slots = int(slots)
         self.timeout = timeout
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()  # re-entered by a finalizer that runs ``close``
         self._loop: asyncio.AbstractEventLoop | None = None
         self._closed = False
         self._warm = False
@@ -411,17 +411,19 @@ class Claude:
                 while pending := [task for task in self._tasks if not task.done()]:
                     await asyncio.wait(pending)
 
-        folder = tempfile.mkdtemp(prefix="kiln-minds-")
-        # Removed when the loop ends, or when the process does first (a daemon thread).
-        remove = weakref.finalize(self, shutil.rmtree, folder, ignore_errors=True)
-        self.options["cwd"] = folder
+        remove = None
         with contextlib.suppress(Exception):  # never a traceback: each call says its error
+            folder = tempfile.mkdtemp(prefix="kiln-minds-")
+            # Removed when the loop ends, or when the process does first (a daemon thread).
+            remove = weakref.finalize(self, shutil.rmtree, folder, ignore_errors=True)
+            self.options["cwd"] = folder
             asyncio.run(main())
-        remove()
+        if remove is not None:
+            remove()
+        self._closed = True
+        ready.set()  # before the lock: ``_running`` holds it while it waits for this
         with self._lock:
-            self._closed = True
             waiting = list(self._waiting)
-        ready.set()
         for answer in waiting:
             _settle(answer, error=MindError("the minds stopped"))
 
@@ -480,6 +482,9 @@ class Claude:
                     slot.spare = self._start(self._fresh())
                 if slot.inbox.empty():
                     self._next(slot)
+        except Exception:  # the slot's own bookkeeping broke: stop the minds, cleanly
+            self._closed = True
+            self._shutdown()
         finally:
             while not slot.inbox.empty():  # calls queued behind a warm-up
                 item = slot.inbox.get_nowait()
@@ -499,9 +504,11 @@ class Claude:
             return
         spare, slot.spare = slot.spare, None  # one client, one call: none is reused
         assert spare is not None
-        call = slot.call = self._start(self._ask(spare, text))
         if self._closed:
-            call.cancel()
+            self._drop(spare)
+            raise MindError("the minds stopped")
+        begun = asyncio.Event()
+        call = slot.call = self._start(self._ask(spare, text, begun))
         done, _ = await asyncio.wait({call}, timeout=left)
         slot.call = None
         if not done:
@@ -514,6 +521,8 @@ class Claude:
         else:
             _settle(answer, result=call.result())
             return
+        if not begun.is_set():  # cancelled before its first step: ``_ask`` never closes
+            self._drop(spare)
         _settle(answer, error=error)
 
     def _next(self, slot: _Slot) -> None:
@@ -548,17 +557,28 @@ class Claude:
         else:
             spare.cancel()  # ``_fresh`` closes its client
 
-    async def _ask(self, spare: asyncio.Task, text: str) -> dict[str, Any]:
+    async def _ask(self, spare: asyncio.Task, text: str, begun: asyncio.Event) -> dict[str, Any]:
+        """Asks ``text`` on the spare's client. A spare that died idle is replaced once."""
+        begun.set()
         client = await spare
         try:
-            await client.query(text)
+            try:
+                await client.query(text)
+            except Exception as error:
+                if "CLIConnectionError" not in {c.__name__ for c in type(error).__mro__}:
+                    raise
+                self._start(_close(client))  # dead while idle: the CLI went away
+                client = None
+                client = await self._fresh()
+                await client.query(text)
             result = None
             async for message in client.receive_response():
                 if hasattr(message, "is_error") and hasattr(message, "structured_output"):
                     result = message
             return _answer(result)
         finally:  # answered, failed or cancelled: the client closes, off the slot
-            self._start(_close(client))
+            if client is not None:
+                self._start(_close(client))
 
 
 def _failed(task: asyncio.Task) -> bool:
