@@ -26,6 +26,14 @@ website:
       text: Brains and generations
     - href: reference/behaviour-trees.qmd
       text: Behaviour trees
+    - href: reference/rhythm.qmd
+      text: Rhythm
+    - href: reference/voices.qmd
+      text: Voices
+    - href: reference/messages.qmd
+      text: Messages
+    - href: reference/minds.qmd
+      text: Minds
     - href: reference/testing.qmd
       text: Testing
     - href: reference/color.qmd

@@ -8,6 +8,7 @@ project:
     - tutorials/media/*.mp4
     - media/*.jpg
     - tutorials/media/*.jpg
+    - assets/gallery.js
   output-dir: _site
 
 metadata-files:
@@ -79,6 +80,10 @@ website:
             href: tutorials/agents.qmd
           - text: "Ecosystems: fields, life and evolved brains"
             href: tutorials/ecosystems.qmd
+          - text: "Multimodal agents: one body, seen and heard"
+            href: tutorials/multimodal-agents.qmd
+          - text: "Agent minds: a model that sets goals"
+            href: tutorials/agent-minds.qmd
           - text: "---"
           - text: "Sound"
           - text: "Sound"
@@ -101,9 +106,7 @@ website:
             href: tutorials/performance.qmd
           # END tutorials menu
       - text: Gallery
-        menu:
-          - { text: Showcase and examples, href: gallery.qmd }
-          - { text: Remixes, href: remixes.qmd }
+        href: gallery.qmd
       - text: Coming from
         menu:
           - { text: openFrameworks, href: of-to-kiln.qmd }
@@ -122,12 +125,14 @@ website:
 format:
   html:
     theme:
-      light: [flatly, brand-light.scss]
-      dark: [darkly, brand-dark.scss]
+      light: [flatly, brand-light.scss, gallery.scss]
+      dark: [darkly, brand-dark.scss, gallery.scss]
     code-copy: true
     code-overflow: wrap
     toc: true
     include-after-body: assets/lazy-video.html
+    filters:
+      - _gallery.lua  # the gallery's tiles; a no-op on every other page
 
 execute:
   freeze: auto
@@ -388,6 +393,56 @@ quartodoc:
               package: kiln
             - name: agents.Status
               package: kiln
+    - title: Rhythm
+      desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+      contents:
+        - kind: page
+          path: rhythm
+          summary:
+            name: Rhythm
+            desc: A periodic quantity per agent, breathing or a wingbeat, as a rule of time that a drawing reads.
+          contents:
+            - name: agents.Rhythm
+              package: kiln
+            - name: agents.Wave
+              package: kiln
+    - title: Voices
+      desc: The most salient agents heard, each a voice that plays its body's rhythm in phase with the drawing.
+      contents:
+        - kind: page
+          path: voices
+          summary:
+            name: Voices
+            desc: The most salient agents heard, each a voice that plays its body's rhythm in phase with the drawing.
+          contents:
+            - name: agents.Voices
+              package: kiln
+    - title: Messages
+      desc: Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+      contents:
+        - kind: page
+          path: messages
+          summary:
+            name: Messages
+            desc: Discrete events between agents, in topics with payload columns, delivered a step after they are sent.
+          contents:
+            - name: agents.Messages
+              package: kiln
+            - name: agents.Inbox
+              package: kiln
+    - title: Minds
+      desc: A model that possesses a few agents, setting their goals and speaking for them, off the frame loop.
+      contents:
+        - kind: page
+          path: minds
+          summary:
+            name: Minds
+            desc: A model that possesses a few agents, setting their goals and speaking for them, off the frame loop.
+          contents:
+            - name: agents.Minds
+              package: kiln
+            - name: agents.MindError
+              package: kiln
     - title: Testing
       desc: Rendering frames and feeding events to a sketch in tests.
       contents:
@@ -603,6 +658,8 @@ quartodoc:
             - Master.level
             - Master.spectrum
             - Master.waveform
+            - Master.time
+            - Master.display_latency
             - mic
     - title: Effects
       desc: Effects for one instrument or the master bus, and the master limiter.

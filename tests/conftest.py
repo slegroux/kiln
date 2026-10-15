@@ -25,17 +25,18 @@ os.environ.setdefault("KILN_AUDIO", "offline")
 
 
 @pytest.fixture(autouse=True)
-def _sound_clock_starts_level(request):
-    """Each test that can render offline sound starts the sample clock at 0.
+def _sound_starts_from_silence(request):
+    """Each test that can render offline sound starts from the engine as just imported.
 
     The kernel seeds per-note randomness (start phases, noise) from the sample clock
     (``H_FRAMES``) and the note counter (``H_NOTES_ON``), which earlier tests leave at
-    arbitrary values. A test that measures a seeded quantity then passes or fails with
-    the order it runs in. Starting both at 0 makes every run of a test the same run; the
-    ring counter (``H_RING_POS``) goes back to 0 with the clock so the two stay level.
-    The values from before are put back afterwards. A live engine stream owns the block,
-    so tests marked ``audio`` (or a stream already running) are left alone. A test that
-    needs a non-zero clock sets it itself.
+    arbitrary values; effect tails and held voices carry over too. A test that measures a
+    seeded quantity then passes or fails with the order it runs in. ``offline._reset()``
+    puts voices, queues, effect memory, the clock, the counters and the analysis ring back
+    to 0, so every run of a test is the same run. A live engine stream owns the block, so
+    tests marked ``audio`` (or a stream already running) are left alone. A test that needs
+    a non-zero clock sets it itself. It collects garbage only when an instrument or effect
+    still holds a slot (a full collection costs ~30 ms and there is then nothing to free).
     """
     shared = sys.modules.get("kiln.sound._shared")  # not loaded: the block starts at 0
     engine = sys.modules.get("kiln.sound._engine")
@@ -44,20 +45,19 @@ def _sound_clock_starts_level(request):
         or request.node.get_closest_marker("audio")
         or (engine is not None and engine.is_running())
     ):
-        yield
         return
-    slots = (shared.H_FRAMES, shared.H_NOTES_ON, shared.H_RING_POS)
-    saved = [shared.block[i] for i in slots]
-    shared.block[shared.H_FRAMES] = shared.block[shared.H_RING_POS] = 0.0
-    shared.block[shared.H_NOTES_ON] = 0.0
-    yield
-    if engine is None or not engine.is_running():
-        for i, value in zip(slots, saved, strict=True):
-            shared.block[i] = value
+    from kiln.sound.offline import _reset
+
+    _reset(collect=_slot_in_use(shared))
+
+
+def _slot_in_use(shared) -> bool:
+    """Whether an instrument or effect holds a slot, so a collection could release it."""
+    return len(shared._free_slots) < shared.MAX_INSTR or len(shared._free_effects) < shared.FX_SLOTS
 
 
 @pytest.fixture(autouse=True)
-def _sound_falls_silent(_sound_clock_starts_level):  # set up after it, torn down before
+def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn down before
     """Each test starts from silence, whatever the one before it left playing.
 
     A dropped instrument's notes fade out over their release instead of stopping, and an
@@ -154,17 +154,19 @@ def load_example(filename: str):
 
 
 def pytest_collection_modifyitems(config, items):
-    """Leaves out the ``sim`` tests unless the ``-m`` expression names them (``-m sim``).
+    """Leaves out the ``sim`` and ``network`` tests unless the ``-m`` expression names them
+    (``-m sim``, ``-m network``).
 
     A hook rather than ``-m "not sim"`` in addopts, because a ``-m`` on the command line
     (CI's ``-m "not gpu"``) replaces the one in addopts instead of adding to it.
     """
-    if "sim" in config.getoption("markexpr", ""):
-        return
-    sims = [item for item in items if item.get_closest_marker("sim")]
-    if sims:
-        config.hook.pytest_deselected(items=sims)
-        items[:] = [item for item in items if not item.get_closest_marker("sim")]
+    for marker in ("sim", "network"):
+        if marker in config.getoption("markexpr", ""):
+            continue
+        left_out = [item for item in items if item.get_closest_marker(marker)]
+        if left_out:
+            config.hook.pytest_deselected(items=left_out)
+            items[:] = [item for item in items if not item.get_closest_marker(marker)]
 
 
 @pytest.fixture

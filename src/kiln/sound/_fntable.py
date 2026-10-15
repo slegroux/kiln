@@ -36,6 +36,8 @@ MODULES = {
     _shared.FX_PHASER: "phaser",
     _shared.FX_DRIVE: "drive",
     _shared.FX_BITCRUSH: "bitcrush",
+    _shared.FN_BANK: "bank",
+    _shared.FN_CROWD: "crowd",
 }
 
 
@@ -85,8 +87,9 @@ def function(entry: int):
 def install(entry: int) -> None:
     """Writes table ``entry``'s function address into the shared block.
 
-    An effect's entry is installed when the first effect of its type is created, so
-    the kernel only calls functions that exist; the limiter's when this module loads.
+    An effect's entry is installed when the first effect of its type is created, and the
+    bank's and the crowd's when the first ``kiln.agents.Voices`` with one is made, so the
+    kernel only calls functions that exist; the limiter's when this module loads.
     """
     _shared.block[_shared.FN_OFF + entry] = float(function(entry).address)
 

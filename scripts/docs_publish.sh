@@ -15,7 +15,7 @@
 # in _site, or when it has no HTML yet. quartodoc rewrites every reference page on
 # each build, so files it rewrites unchanged get their old timestamps back and only
 # reference pages whose content changed are re-rendered. Site-wide inputs
-# (_quarto.yml, _sidebar.yml, the brand .scss, assets/) touch every page's chrome,
+# (_quarto.yml, _sidebar.yml, the theme .scss, the Lua filters, assets/) touch every page's chrome,
 # so a change to one of them, or no rendered site yet, falls back to a full render.
 # Pages with code cells are frozen: a page's code runs again only when its .qmd changed
 # (its frozen hash no longer matches); otherwise the frozen output is reused.
@@ -223,7 +223,7 @@ full_render_reason() {
     return
   fi
   local f
-  for f in "$docs/_quarto.yml" "$docs/_sidebar.yml" "$docs"/*.scss(N.) "$docs"/assets/**/*(N.); do
+  for f in "$docs/_quarto.yml" "$docs/_sidebar.yml" "$docs"/*.scss(N.) "$docs"/*.lua(N.) "$docs"/assets/**/*(N.); do
     if [[ $f -nt $stamp ]]; then
       print "${f#$docs/} changed"
       return

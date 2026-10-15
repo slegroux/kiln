@@ -194,6 +194,7 @@ from pathlib import Path
 
 examples = Path("../../examples").resolve()
 sys.path.insert(0, str(examples))
+kiln.random_seed(0)  # the example draws kiln.random: seeded, the render repeats
 spec = importlib.util.spec_from_file_location("ex13", examples / "13_sfx.py")
 ex13 = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ex13)

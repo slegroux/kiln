@@ -594,7 +594,9 @@ def check_synth_finite_and_bounded_at_maximum_resonance_and_drive(synth, seconds
             assert np.all(np.isfinite(audio)), filter_type
             # The master maps NaN to 0, so check the voices' own state too.
             assert np.all(np.isfinite(_shared.block[_shared.VOICE_OFF : _shared.PARAM_OFF]))
-            assert 0.01 < peak < 0.99, (filter_type, cutoff, peak)  # under the master clip
+            # Sounding (a dead filter gives ~0; the 100 Hz ladder's noise peak is 0.008 to
+            # 0.019 by the seed) and under the master clip.
+            assert 0.002 < peak < 0.99, (filter_type, cutoff, peak)
         report(
             f"{filter_type} at max resonance and drive: peak over {seconds:.2f} s of noise", peak
         )

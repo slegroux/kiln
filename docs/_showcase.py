@@ -102,6 +102,8 @@ PANELS = {
         [
             ("Agents: a flock that decides", "agents"),
             ("Ecosystems: fields, life and evolved brains", "ecosystems"),
+            ("Multimodal agents: one body, seen and heard", "multimodal-agents"),
+            ("Agent minds: a model that sets goals", "agent-minds"),
         ],
     ),
     "p_sound": Panel(

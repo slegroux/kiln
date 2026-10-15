@@ -133,6 +133,16 @@ THEMES = {
             "Ecosystems: fields, life and evolved brains",
             "Food `Field`s that agents eat and that grow back; genes, `metabolize`, `reproduce` and `die`, so traits evolve under selection; `rays`, batched `Brains` and `next_generation`, so foragers' brains evolve to find food.",
         ),
+        Tutorial(
+            "multimodal-agents",
+            "Multimodal agents: one body, seen and heard",
+            "An agent that breathes on screen and in the speakers by one `Rhythm`; `Voices` for the most salient, then thousands heard as voices, partials and a crowd; `Messages` and calls that are heard where they are made.",
+        ),
+        Tutorial(
+            "agent-minds",
+            "Agent minds: a model that sets goals",
+            "`Minds`: a few agents possessed by Claude, off the frame loop; intent fields and `intent_age`, a scripted mind first, then the real model's cost and latency; minds that speak, hear and wake on events; caps, bounded authority and what reaches the model.",
+        ),
     ],
     "Sound": [
         Tutorial(

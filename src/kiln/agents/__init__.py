@@ -23,7 +23,15 @@ composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. An
 the steering functions take the agent first and give its force: ``fx, fy =
 agents.seek(self, target, max_speed)``; ``self.random()`` and ``self.normal(mu, sigma)``
 draw the agent's own random numbers from the ``rng`` passed to ``run``, so the same seed
-gives the same run on one core or all cores.
+gives the same run on one core or all cores. A ``Rhythm``
+gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
+through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most salient
+agents a voice each that plays the same rule, so what is seen breathing is heard
+breathing, in phase. ``Messages`` carries discrete events
+between agents, in topics with payload columns: ``send`` queues them, ``deliver`` turns a
+step's sends into inboxes for the next, and ``count`` and ``inbox`` read them. ``Minds``
+lets a model possess a few agents: off the frame loop, it sets their intent fields from a
+snapshot of what they sense and hear, and speaks for them through ``Messages``.
 """
 
 from kiln.agents.agent import Agent
@@ -32,7 +40,10 @@ from kiln.agents.evolve import Selection, next_generation
 from kiln.agents.fields import Field, FieldEdge, FlowField
 from kiln.agents.genome import Crossover, Genome
 from kiln.agents.life import die, metabolize, reproduce
+from kiln.agents.messages import Inbox, Messages
+from kiln.agents.minds import MindError, Minds
 from kiln.agents.population import Population
+from kiln.agents.rhythm import Rhythm, Wave
 from kiln.agents.senses import Senses
 from kiln.agents.sensors import ray_directions, rays
 from kiln.agents.steer import (
@@ -51,6 +62,7 @@ from kiln.agents.steer import (
     wander,
 )
 from kiln.agents.tree import Selector, Sequence, Status, Tree, condition, is_kind, leaf
+from kiln.agents.voices import Voices
 
 __all__ = [
     "Activation",
@@ -61,13 +73,20 @@ __all__ = [
     "FieldEdge",
     "FlowField",
     "Genome",
+    "Inbox",
+    "Messages",
+    "MindError",
+    "Minds",
     "Population",
+    "Rhythm",
     "Selection",
     "Selector",
     "Senses",
     "Sequence",
     "Status",
     "Tree",
+    "Voices",
+    "Wave",
     "align",
     "arrive",
     "avoid",

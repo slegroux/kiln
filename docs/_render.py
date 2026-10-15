@@ -180,6 +180,12 @@ def show_video(
     time: the clock still runs at ``fps``, so a ``kiln.clock.fixed_steps`` simulation keeps its
     pace. ``events`` count every rendered frame, from 0, the skipped ones included.
 
+    Known exception: gallery's Blue and White pre-paints about 670k translucent lines in one
+    draw, and on this GPU a draw that large changes 1 to 2 levels on about a dozen pixels from
+    run to run, with identical inputs (no Kiln state carries over). x264 turns that into
+    different mp4 bytes. Keep the committed mp4 when the decoded frames are within 2 levels
+    on at most 0.01% of the pixels.
+
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame, the
     shown one before it plays: ``poster="middle"`` (the default) or ``"last"`` (the moment
     the clip ends on, for a gallery piece whose clip ends at its picture). It is written
@@ -264,6 +270,10 @@ def show_video(
 # picture. MP3 plays in every browser and keeps the repository small; where libsndfile
 # cannot write MP3, the sound is saved as FLAC instead. Sketches run on the pinned clock,
 # as ``show_video`` does. soundfile (the docs group) loads on the first recording.
+#
+# Every page that renders sound must call ``sound_page()``: besides naming the files it
+# installs the hook that resets the engine before each cell. Without it a cell's sound
+# depends on the cells that ran before it.
 
 # Instruments made on a docs page never open the audio device.
 os.environ.setdefault("KILN_AUDIO", "offline")
@@ -272,10 +282,31 @@ _SOUND_MEDIA = Path("media")  # relative to the page: Quarto runs cells in its f
 _sound = {"page": "sound", "count": 0, "clip": None}
 
 
+def reset_sound(*_) -> None:
+    """Puts the offline engine back to silence at sample 0 (``kiln.sound.offline._reset``)."""
+    from kiln.sound.offline import _reset
+
+    _reset()
+
+
 def sound_page(slug: str) -> None:
-    """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1."""
+    """Names this page's sound files ``media/<slug>-<n>.mp3``, counting from 1.
+
+    Also resets the offline engine before every later code cell, so a cell renders the
+    same whatever the cells before it played (the sample clock seeds the notes' phases,
+    and effect tails and held notes carry over). It runs as an IPython ``pre_run_cell``
+    hook, which Quarto's Jupyter kernel fires, and so before a cell's first engine call.
+    Instruments, effects and settings made by earlier cells stay. IPython swallows (and
+    prints) an exception raised in ``pre_run_cell``, so a failed reset would not stop the
+    cell; it can only fail while a live stream runs, which never happens in the docs.
+    """
     _sound["page"] = slug
     _sound["count"] = 0
+    from IPython import get_ipython
+
+    shell = get_ipython()
+    if shell is not None and reset_sound not in shell.events.callbacks["pre_run_cell"]:
+        shell.events.register("pre_run_cell", reset_sound)
 
 
 def wait(seconds: float) -> None:
@@ -303,8 +334,14 @@ def record(view: str = "waveform", stereo: bool = False):
 
 
 def record_app(app, frames: int = 240, fps: int = 60, events=(), view: str = "waveform"):
-    """Runs an App offscreen for ``frames`` frames and shows the sound it made."""
-    with record(view), pinned_clock(fps):
+    """Runs an App offscreen for ``frames`` frames and shows the sound it made.
+
+    The run is an offline render in progress (``offline.rendering``), so a ``Rhythm``
+    follows the heard clock, as it would with the device playing.
+    """
+    from kiln.sound import offline
+
+    with record(view), pinned_clock(fps), offline.rendering():
         render_frames(app, frames=frames, events=events, on_frame=lambda _: wait(1 / fps))
 
 
@@ -465,7 +502,6 @@ def record_visual(
     crf: int = 25,
     with_gui: bool = False,
     loudness: float | None = None,
-    fade_in: float = 0.0,
 ):
     """Runs an App offscreen and shows one video: its animation with the sound it made.
 
@@ -477,12 +513,13 @@ def record_visual(
     ``crf`` is the H.264 quality (higher is smaller and softer), and ``with_gui=True``
     includes the ``kiln.Gui`` panels, as in ``show``. ``loudness`` (LUFS, e.g. -18) applies
     one fixed gain that brings the sound to that integrated loudness, never above a -1 dBFS
-    true peak; ``None`` (the default) keeps the engine's level. ``fade_in`` (seconds) ramps
-    the sound up from silence, to hide a click at the start.
+    true peak; ``None`` (the default) keeps the engine's level. The run is an offline render
+    in progress (``offline.rendering``), so a ``Rhythm`` follows the heard clock and its
+    ``Voices`` breathe in phase on screen.
     """
     import soundfile
 
-    from kiln.sound import _shared
+    from kiln.sound import _shared, offline
 
     pixels: list[np.ndarray] = []
 
@@ -492,7 +529,7 @@ def record_visual(
 
     _sound["clip"] = []
     try:
-        with pinned_clock(fps):
+        with pinned_clock(fps), offline.rendering():  # sound in use: rhythms follow it
             render_frames(
                 app, frames=frames, size=size, events=events, on_frame=on_frame, with_gui=with_gui
             )
@@ -503,10 +540,6 @@ def record_visual(
     _SOUND_MEDIA.mkdir(exist_ok=True)
     rate = int(_shared.block[_shared.H_SR])
     audio = np.concatenate(clip)[:, 0]
-    if fade_in > 0:
-        ramp = min(len(audio), round(fade_in * rate))
-        audio = audio.copy()
-        audio[:ramp] *= np.linspace(0.0, 1.0, ramp, dtype=audio.dtype)
     if loudness is not None:
         audio = audio * _loudness_gain(audio, rate, loudness)
     audio = np.clip(audio, -1, 1)

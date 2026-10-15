@@ -551,6 +551,7 @@ These have no oF counterpart.
 | none | `kiln.random_gaussian` | A normally distributed random number. |
 | none | `kiln.call_soon` | Queues a call to run on the main thread at the start of the next frame, before `update`. Safe from any thread: how a worker, a listener or a model reaches the sketch. |
 | none | `kiln.clock.fixed_steps` | `for dt in kiln.clock.fixed_steps(rate=60):` gives each fixed simulation step due this frame, so behaviour does not depend on the frame rate. At most `max_steps` a frame; `.dropped` counts the excess. |
+| none | `kiln.clock.step_time` | The time of the fixed step whose body is running, in seconds on Kiln's clock (the same for step k at any frame rate); `None` outside a step. A `Rhythm` reads it, so a rate written in a step takes effect at that step's time. |
 | none | `kiln.run(frames=)` | Stop after a given number of frames, for scripts and smoke tests. |
 | none | `kiln.testing.render_frames` | Runs an `App` in a hidden window and returns the pixels. Used by the docs and the tests. `with_gui=True` keeps the `Gui` panels in the frames. |
 | none | `kiln.testing.drain_calls` | Runs the queued `kiln.call_soon` calls now, on the calling thread: how a simulation stepped without a window lets `Population.write` land. |
@@ -575,6 +576,7 @@ These have no oF counterpart.
 | none | `kiln.typing.BufferUsageValue` | Type alias: `BufferUsage`'s values. |
 | none | `kiln.Synth` | A virtual-analog subtractive synth: two drifting oscillators, sub and noise, a resonant ladder or SVF filter with drive, amp and filter envelopes, an LFO and glide. |
 | none | `kiln.sound.offline.render` | Renders the next seconds of sound into an array, with no device. Used by the docs and the tests. |
+| none | `kiln.sound.offline.rendering` | `with kiln.sound.offline.rendering():` marks an offline render in progress for the block, so sound counts as in use there as it does while the device plays: a `Rhythm` follows `kiln.master.time`. Wrap a frame loop that renders its sound frame by frame. |
 | none | `kiln.master.level` | The loudness of the sound, 0 to 1 (RMS over about 21 ms, smoothed). |
 | none | `kiln.master.waveform` | The newest samples of the sound, from a rising zero crossing, for an oscilloscope line. |
 | none | `kiln.Kick` | A synthesised bass drum (TR-808/909): `hit(velocity)`; tune, decay, drop, drop_time, click, tone, drive. |
@@ -612,6 +614,8 @@ These have no oF counterpart.
 | none | `kiln.Master` | The class of `kiln.master`. |
 | none | `kiln.mic` | The microphone read back, as `kiln.master` reads the mix: `kiln.mic.level()`, `.spectrum()` and `.waveform()`. |
 | none | `kiln.master.gain` | The mix's gain in dB just before the limiter, -24 to +24 (default 0): push a mix into the limiter. |
+| none | `kiln.master.time` | Seconds of sound heard so far, plus `display_latency`: the clock to draw by so a picture lines up with what is heard. Live, the sound reaching the speaker; offline, the sample clock less the limiter's lookahead. `Sequencer.beat` counts on it. |
+| none | `kiln.master.display_latency` | Seconds added to `master.time` for the delay between drawing a frame and seeing it, -1 to 1 (default 0). |
 | none | `kiln.Limiter` | The always-on lookahead brickwall limiter on the output (`kiln.master.limiter`). |
 | none | `kiln.Sfx` | Retro game sound effects, after DrPetter's sfxr: a one-shot whose controls are sfxr's parameter set, in seconds, Hz and octaves. |
 | none | `kiln.Sfx.play` | `play(preset="random", seed=None)`: rolls a sound from one of sfxr's generators (coin, jump, hit, laser, powerup, blip, explosion, random) and plays it; the same seed is the same sound. |
@@ -740,6 +744,70 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Tree.nodes` | The nodes in pre-order as `(depth, name)` pairs. |
 | none | `kiln.agents.Tree.counts` | `(len(nodes), 3)` how many agents each node returned FAILURE, SUCCESS and RUNNING for at the last tick. |
 | none | `kiln.agents.Tree.draw` | `tree.draw(x, y)` draws the tree on screen with its live counts: a panel in the look of `Gui`. |
+| none | `kiln.agents.Rhythm` | A periodic quantity per agent (breathing, a wingbeat, a pulse) as a rule of time: a phase advancing at each agent's own rate, read through a `Wave`. `Rhythm(pop, rate, depth=1.0, wave=Wave.SINE, *, name="rhythm", rng=None)`; `rate` and `depth` are a number or the name of a field of `pop`. Runs on Kiln's clock (the frame's start in a running sketch, the step's time in a fixed step, `kiln.clock.time` elsewhere), and on the heard clock, `kiln.master.time`, while sound is in use (the device plays, or `kiln.sound.offline.rendering`): there a change takes effect at the render horizon, so an `agents.Voices` plays the same rule in phase. |
+| none | `kiln.agents.Rhythm.pop` | The population whose agents carry the rhythm. |
+| none | `kiln.agents.Rhythm.rate` | Cycles per second, as given: a number or a field name. |
+| none | `kiln.agents.Rhythm.depth` | The wave's amplitude, as given: a number or a field name. |
+| none | `kiln.agents.Rhythm.wave` | The shape of the cycle, a `Wave`. |
+| none | `kiln.agents.Rhythm.name` | The prefix of the rhythm's population fields: `<name>_time`, `_phase` and `_rate` (each agent's anchor), `_ring` (the agent's past segments, newest first, `(time, phase, rate)` rows) and `_anchored`. |
+| none | `kiln.agents.Rhythm.phase` | `rhythm.phase(time=None)` is every agent's phase in cycles, from 0 to below 1. In a running sketch it first anchors a change still waiting, at the frame's time; elsewhere it raises if a rate changed since the last `anchor`. |
+| none | `kiln.agents.Rhythm.anchor` | `rhythm.anchor(time=None)` starts a segment at `time` for every agent whose rate changed or that was just born, from the phase reached, so the phase never jumps; returns their indices. Kiln calls it after every fixed step, at the step's time, and once per frame, before `draw`; call it yourself to place a change exactly, or where no sketch runs. On the heard clock the default is the render horizon, and a time before the last one sent to the audio is moved up to it. |
+| none | `kiln.agents.Rhythm.value` | `rhythm.value(time=None)` is `depth * wave(phase)` for every agent, from `-depth` to `depth`: draw by it. |
+| none | `kiln.agents.Voices` | The agents heard, a population of thousands as a whole within the 24 sounding voices: `Voices(pop, voice=None, *, foreground=8, bank=256, crowd=True, hold=0.25, margin=0.0)` gives `foreground` agents a single-voice instrument each (`voice()`, a `kiln.Synth` by default, or a `kiln.Pluck`) that plays their body's rules, the same rule the drawing reads, evaluated per sample on the audio thread: breathing seen is breathing heard, in phase. A slot that changes hands releases the old note, whose tail keeps its rule, and starts the new one on the same sample, so swaps don't click. The next `bank` agents sound as a quiet partial each, breathing by the same rule, and everyone else as one `crowd` texture made from their statistics. |
+| none | `kiln.agents.Voices.pop` | The population whose agents get the voices. |
+| none | `kiln.agents.Voices.foreground` | How many agents sound at once (0: none). |
+| none | `kiln.agents.Voices.bank` | How many agents sound next, as one wavetable partial each (0: none; up to 1,024, 1/80 of a voice each): the most salient after the foreground, by the same `hold` and `margin`, each partial's loudness and brightness following its agent's rhythm in phase with the drawing, and an agent keeping its phase as it moves between the bank and the foreground. A partial fades in and out over about 20 ms, and its row passes to another agent only once silent, so the bank never clicks. |
+| none | `kiln.agents.Voices.crowd` | Whether everyone else (neither in the foreground nor the bank) sounds together, as two bands of noise (at their mean pitch and an octave above) made from their statistics: how many they are, their mean pitch and its spread, their mean pan and the rhythm's mean loudness over them. |
+| none | `kiln.agents.Voices.hold` | Seconds an agent keeps a slot it has taken before another can take it (0: no hold; a death frees it at once), on Kiln's clock, so a slot changes hands at most about once per `hold` however the salience jitters, the same at any frame rate. |
+| none | `kiln.agents.Voices.margin` | After the hold, an agent keeps its slot until another is more salient than it by more than `margin` (in salience's units; 0 keeps it only on a tie). Set above the salience's peak-to-peak jitter, nearly equal agents never trade a slot. |
+| none | `kiln.agents.Voices.instruments` | The slots' instruments, a tuple, one voice each. |
+| none | `kiln.agents.Voices.ids` | `(foreground,)` ids of the agents the slots play, -1 for a free slot. |
+| none | `kiln.agents.Voices.bank_ids` | `(bank,)` ids of the agents the bank's rows play, -1 for a row that is free or fading out. |
+| none | `kiln.agents.Voices.bind` | `voices.bind(*, amp=None, cutoff=None, pitch=220.0, pan=0.0)`: `amp=rhythm` makes the gain `1 + rhythm.value()`; `cutoff=(rhythm, low, high)` sweeps the cutoff from `low` to `high` Hz in octaves with the rhythm's wave; `pitch` (Hz) and `pan` (-1 to 1) are numbers or field names. One rhythm per voice. |
+| none | `kiln.agents.Voices.update` | `voices.update(salience=None)`, once per frame after the steps: the slots go to the agents of highest salience, with `hold` and `margin`'s hysteresis (ties go to a holder, then to the lower id); a dying agent frees its slot and a newborn can take one; the rhythm's anchors are sent as timed events at the render horizon, so what is heard follows what is drawn to the sample; the bank's rows go to the next most salient agents and its table is published whole; and the crowd's statistics are worked out over everyone else. |
+| none | `kiln.agents.Voices.play_calls` | `voices.play_calls(msgs, topic, *, instrument=None, polyphony=4, duration=0.2)`, once: from then on every message sent on `topic` of an `agents.Messages` is also one note from its sender, at the messages' `pitch` payload (or the bound pitch) and the sender's bound pan, both read at `send`, so a sender that dies before it is heard is still heard. The calls wait for `update`, which plays the calls sent since the last one on the render horizon's sample, where the rhythms' anchors go, so a call drawn this frame is heard with it. The calls play on `polyphony` single-voice instruments made by `instrument()` (a `kiln.Synth` by default), which count against the 24 sounding voices; a new call steals the note that started first, and a frame's calls past `polyphony` are dropped and counted. `play_calls(None)` stops it. |
+| none | `kiln.agents.Voices.call_ids` | The ids of the agents whose calls the last `update` played, in send order. |
+| none | `kiln.agents.Voices.call_time` | When the last `update`'s calls are heard, on `kiln.clock.time`: draw a call as starting then, and it is seen with its sound. None after an `update` that played no call. |
+| none | `kiln.agents.Voices.calls_dropped` | How many calls were not played because a frame had more than `play_calls`' `polyphony`: a running total, never reset, so a frame's own count is the difference from the last frame's. |
+| none | `kiln.agents.Wave` | The shape of a rhythm's cycle. |
+| none | `kiln.agents.Wave.SINE` | A sine. |
+| none | `kiln.agents.Wave.TRIANGLE` | A triangle, rising and falling at the same speed. |
+| none | `kiln.agents.Wave.SAW` | A sawtooth, rising from -1 to 1 and then jumping back. |
+| none | `kiln.agents.Wave.SQUARE` | 1 for the first half of the cycle and -1 for the second: unlike the other waves, it starts high, not at 0. |
+| none | `kiln.agents.Messages` | Discrete events between the agents of a population, in topics, with payload columns (text allowed): where a `Field` holds what is there all the time, a message happens once, with a sender. `Messages(pop, topics, payload=None)`, `payload={"pitch": float}`. |
+| none | `kiln.agents.Messages.pop` | The population whose agents send and receive. |
+| none | `kiln.agents.Messages.topics` | The topics, a tuple. |
+| none | `kiln.agents.Messages.payload` | The payload columns and their dtypes, `{name: dtype}`. |
+| none | `kiln.agents.Messages.send` | `msgs.send(mask, topic, *, radius=None, to=None, **payload)` queues a message from each sender, to every agent within `radius` or to the agents with the ids `to`. A sender's position is taken at `send`, so a sender that dies before `deliver` still delivers. A payload given as a list or 1-D array of length k is one value per sender; a tuple, text or any other value is one value for all. Main thread only; from another thread, go through `kiln.call_soon`. |
+| none | `kiln.agents.Messages.deliver` | `msgs.deliver()` turns the sends queued since the last call into inboxes, once per simulation step, after `pop.sense`; a message sent in step k is read in step k + 1. A radius within the sensed one reuses `pop.senses`' pairs; a radius past it searches on every call and warns once, so sense at the largest message radius. `deliver`, `count` and `inbox` are main-thread only too. |
+| none | `kiln.agents.Messages.count` | `msgs.count(topic)` is the `(n,)` number of messages each agent received at the last `deliver`. |
+| none | `kiln.agents.Messages.inbox` | `msgs.inbox(topic)` is an `Inbox` of the messages received at the last `deliver`, ordered by recipient and then sender. |
+| none | `kiln.agents.Inbox` | The messages of one topic received at the last `deliver`: one row per message, with the payload columns as attributes. |
+| none | `kiln.agents.Inbox.recipient` | `(m,)` index of each message's recipient in the population as it is now. |
+| none | `kiln.agents.Inbox.sender_id` | `(m,)` stable id of each message's sender. |
+| none | `kiln.agents.Inbox.distance` | `(m,)` distance between sender and recipient at `deliver`. |
+| none | `kiln.agents.Inbox.columns` | The names of the payload columns. |
+| none | `kiln.agents.Minds` | A model that possesses a few agents of a population, off the frame loop: `Minds(pop, *, describe, budget=4, persona="", every=5.0, on=(), say=None, min_interval=1.0, per_minute=60, think=None, timeout=60.0, model="haiku")`. A mind is given a snapshot of what its agent is, sees and heard, and answers with new values of the intent fields `describe` names, written through `pop.write`, and a line to `say`. Anything else in an answer is dropped with a warning. A possessed agent stays a row of the population: it keeps flocking, breathing and sounding with the rest. The model is Claude, through the Claude Agent SDK (`pip install "kiln-gl[minds]"`), on the Claude Code login or `ANTHROPIC_API_KEY`, which Kiln never reads; its answer is held to a JSON schema built from `describe` and the fields' dtypes. Make the `Minds` in `setup`: it imports the SDK then (some 0.4 s). `think=` swaps the model for a scripted fake, in tests. |
+| none | `kiln.agents.Minds.pop` | The population whose agents the minds possess. |
+| none | `kiln.agents.Minds.describe` | The intent fields the minds set and what each means, `{field: text}`: the only fields an answer can write. |
+| none | `kiln.agents.Minds.persona` | Who the minds are, given in every snapshot. |
+| none | `kiln.agents.Minds.budget` | How many agents can be possessed at once, and so how many calls can be in flight. Kiln's backend runs a Claude Code CLI process per call in flight and keeps a spare one per slot used, each some 270 MB of memory: up to about 2 GB at the default 4. |
+| none | `kiln.agents.Minds.every` | Seconds between two calls of one mind, on Kiln's clock, from the end of the last one. None: a mind thinks when possessed, then only on the events of `on`. |
+| none | `kiln.agents.Minds.on` | The events that make a mind due sooner: `"message"` (its agent received a message on `say`'s messages) and events the sketch raises with `wake`. |
+| none | `kiln.agents.Minds.min_interval` | The fewest seconds between two calls of one mind, whatever the events and `every`. |
+| none | `kiln.agents.Minds.per_minute` | The most calls that start in any 60 seconds of wall-clock time, across all the minds and across runs: the cost cap. |
+| none | `kiln.agents.Minds.timeout` | Seconds of wall-clock time after which a call still out is abandoned, warned about and counted in `calls_failed`; its late answer is dropped and a new thread replaces its hung one. None: never. |
+| none | `kiln.agents.Minds.model` | The model Kiln's backend asks, as the Claude Code CLI names it: `"haiku"` (the default: fast and cheap), `"sonnet"` or a full model name. |
+| none | `kiln.agents.Minds.calls_failed` | How many calls raised or were abandoned past `timeout`: a running total, never reset. |
+| none | `kiln.agents.Minds.ids` | The ids of the possessed agents, in the order they were possessed. |
+| none | `kiln.agents.Minds.thinking` | The ids of the possessed agents whose call is in flight: draw them as thinking. |
+| none | `kiln.agents.Minds.answer_age` | `minds.answer_age` is the `(n,)` seconds since each agent's mind last answered, on Kiln's clock; `inf` for an agent without a mind or not answered yet. |
+| none | `kiln.agents.Minds.possess` | `minds.possess(ids)` gives agents a mind each, by stable id, at most `budget` at once (past it, a `ValueError` and nobody is possessed). |
+| none | `kiln.agents.Minds.release` | `minds.release(ids)` takes minds back; an answer still to come for them is dropped. An agent that dies is released by itself. |
+| none | `kiln.agents.Minds.wake` | `minds.wake(ids, event)` makes minds due for an event of `on` the sketch saw (a goal reached or failed), within `min_interval` and `per_minute`. |
+| none | `kiln.agents.Minds.update` | `minds.update()`, once per frame in `App.update`, never blocks: it applies the answers that came back (fields land at the next frame's start through `pop.write`; a `say` is sent now) and hands the due minds' snapshots to worker threads. |
+| none | `kiln.agents.Minds.snapshot` | `minds.snapshot(id, why="every")` is what a mind is given: plain values (the agent's position, intent fields and their ages, other small fields; its 8 nearest neighbours from `pop.senses`; its last 5 messages, their text quoted as JSON, to be read as data), plus `persona` and `describe`. |
+| none | `kiln.agents.MindError` | What a call of Kiln's model backend raises when it fails, a `RuntimeError`; its text says how in plain words (not logged in to Claude, rate limited, the CLI failed), never what the Claude Code CLI printed. `Minds` warns it once as "a mind's call failed: ...". A call past `timeout` raises the builtin `TimeoutError` instead. |
 
 ## Behaviour differences
 

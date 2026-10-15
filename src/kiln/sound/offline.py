@@ -1,11 +1,43 @@
 """Offline rendering: the real-time kernel, run from Python with no audio device."""
 
+import gc
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 import numpy as np
 
-from kiln.sound import _shared
-from kiln.sound._shared import H_BUFFER, H_FRAMES, H_IN_CH, H_OUT_CH, H_SR
+from kiln.sound import _shared, effects
+from kiln.sound._shared import (
+    BLOCK_LEN,
+    CHAIN_OFF,
+    EVENT_OFF,
+    FN_OFF,
+    FX_MEM_OFF,
+    FXS_OFF,
+    H_BUFFER,
+    H_CTRL_LOGN,
+    H_EV_READ,
+    H_EV_WRITE,
+    H_FRAMES,
+    H_IN_CH,
+    H_NOTES_ON,
+    H_OUT_CH,
+    H_RING_POS,
+    H_SCHED_N,
+    H_SR,
+    LIM_C,
+    LIM_MEM_OFF,
+    LIM_OFF,
+    LIM_REDUCTION,
+    LIM_W,
+    PARAM_OFF,
+    RING_OFF,
+    SCHED_OFF,
+    SCRATCH_OFF,
+    VOICE_MEM_OFF,
+    VOICE_OFF,
+)
 
 
 def render(seconds: float) -> np.ndarray:
@@ -60,3 +92,81 @@ def render(seconds: float) -> np.ndarray:
         if not mix(block, flat[start * channels : (start + n) * channels], silence, n, now, now):
             raise RuntimeError(_shared.STALE_MESSAGE)
     return out
+
+
+@contextmanager
+def rendering() -> Iterator[None]:
+    """Marks an offline render in progress for the length of a ``with`` block.
+
+    Inside it, sound counts as in use, as it does while the audio device plays: a
+    ``kiln.agents.Rhythm`` follows the heard clock (``kiln.master.time``), so a drawing
+    and its sound read one rule at one time. Wrap a frame loop that renders its sound
+    with ``render`` frame by frame (the docs' recordings do)::
+
+        with kiln.testing.pinned_clock(60), kiln.sound.offline.rendering():
+            render_frames(app, frames=240, on_frame=lambda _: clip.append(render(1 / 60)))
+
+    Outside one, rendering does not change the clock rhythms follow: a render made once
+    and then left idle must not stop them. Blocks nest.
+    """
+    effects._offline_renders += 1
+    try:
+        yield
+    finally:
+        effects._offline_renders -= 1
+
+
+def _reset(collect: bool = True) -> None:
+    """Puts the offline engine back to silence at sample 0.
+
+    Private: for deterministic offline renders, in the docs and the tests, so that
+    a render does not depend on what was played before it. Every voice stops and
+    every pending note is dropped; effects and the limiter forget their tails; the
+    sample clock, the note counter and the analysis ring restart at 0. Instruments,
+    effects and their settings stay, so they can play on. Call it before a cell's
+    first engine call. A ``Sequencer`` is stopped (its notes released first); one
+    started again afterwards runs on the new clock.
+
+    Everything a render hears is as just imported. Not reset: ``H_CALLS``, the stats
+    counters (steals, budget fades, admit waits, underflows), ``H_CTRL_SEQ`` and
+    ``H_CTRL_SEEN``, and the bus rows; so an instrument kept across a reset glides on from
+    its old pan.
+
+    Args:
+        collect: Run ``gc.collect()`` first, which frees the instruments and effects that
+            reference cycles keep alive (costly: it grows with the heap). Pass ``False``
+            when no instrument or effect holds a slot, so a collection could release nothing.
+
+    Raises:
+        RuntimeError: A device stream is running; the audio thread owns the block.
+    """
+    if _shared.engine_running():
+        raise RuntimeError(
+            "the audio device is running; close it (SoundStream.close) before resetting"
+        )
+    # Deliberate: collecting first frees the instruments and effects that reference cycles
+    # keep alive, so their voices and slots are released before the block is zeroed.
+    if collect:
+        gc.collect()
+    _shared.reclaim_effects()
+    sequencer = sys.modules.get("kiln.sound.sequencer")
+    if sequencer is not None:
+        sequencer._stop_all()  # before the queue is dropped: it releases its notes
+    block = _shared.block
+    block[VOICE_OFF:PARAM_OFF] = 0.0
+    block[VOICE_MEM_OFF:BLOCK_LEN] = 0.0
+    block[H_EV_READ] = block[H_EV_WRITE]
+    block[H_SCHED_N] = 0.0
+    block[EVENT_OFF:RING_OFF] = 0.0
+    block[SCHED_OFF:SCRATCH_OFF] = 0.0
+    block[FXS_OFF:CHAIN_OFF] = 0.0  # each effect starts again from its targets
+    block[FX_MEM_OFF:VOICE_MEM_OFF] = 0.0
+    block[LIM_OFF + LIM_C : LIM_OFF + LIM_W] = 0.0  # its settings, before LIM_C, are kept
+    block[LIM_OFF + LIM_REDUCTION] = 1.0
+    block[LIM_MEM_OFF:FN_OFF] = 0.0
+    block[H_FRAMES] = block[H_NOTES_ON] = block[H_RING_POS] = 0.0
+    block[RING_OFF:SCHED_OFF] = 0.0  # the analysis ring, then the control log
+    block[H_CTRL_LOGN] = 0.0  # no stream runs, so nothing reads or writes the log
+    analysis = sys.modules.get("kiln.sound.analysis")
+    if analysis is not None:
+        analysis._state.clear()
