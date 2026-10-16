@@ -472,9 +472,9 @@ first. What to know about calls:
 A multimodal agent, then, is rows in a `Population` that every layer reads and writes:
 
 1. in each fixed step: `pop.sense(radius)`, `msgs.deliver()`, read the inboxes and
-   `msgs.send(...)` over the arrays; then the agents' class runs (`Ember.run(pop, dt,
-   rng=rng)`), whose step, or tree and step, decides, writes rates and steers and moves each
-   agent;
+   `msgs.send(...)` over the arrays; then the agents' class runs (`Agent.run(pop, dt,
+   rng=rng)`, for your class), whose step, or tree and step, decides, writes rates and
+   steers and moves each agent;
 2. once a frame, after the steps: `voices.update(salience=...)`, which anchors the
    rhythms, gives out the slots and rows, and plays the calls, all at the render horizon;
 3. in `draw()`: shapes from `rhythm.value()`, the tiers from `voices.ids` and

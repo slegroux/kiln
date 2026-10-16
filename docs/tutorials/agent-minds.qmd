@@ -127,6 +127,7 @@ W, H = 480, 270
 N = 16
 CRUISE = 40.0  # the shoal's speed, points per second
 FRESH = 5.0  # seconds a goal is followed after the mind set it
+TOGETHER = 1e-3  # seconds: goal_x and goal_y this close in age came in one answer
 BOUNDS = ((0, 0), (W, H))  # the sea, for contain
 MOODS = ((150, 150, 160), (240, 190, 90))  # calm, curious
 
@@ -156,8 +157,8 @@ ANSWERS = [
     {"goal_x": 390.0, "goal_y": 70.0, "mood": 1},
 ]
 DESCRIBE = {
-    "goal_x": "the x of a point to swim to, or null",
-    "goal_y": "the y of that point, or null",
+    "goal_x": "the x of a point to swim to, or null; always give goal_x and goal_y together",
+    "goal_y": "the y of that point, or null; always given with goal_x",
     "mood": "0 calm, 1 curious",
 }
 
@@ -185,7 +186,9 @@ class Swimmer(Fish):
         ax = 2.0 * sx + lx + 0.3 * cx + wx + kx
         ay = 2.0 * sy + ly + 0.3 * cy + wy + ky
         has_goal = not math.isnan(self.goal_x) and not math.isnan(self.goal_y)
-        if has_goal and self.intent_age("goal_x") < FRESH:  # the mind's goal leads
+        age_x, age_y = self.intent_age("goal_x"), self.intent_age("goal_y")
+        one_answer = abs(age_x - age_y) < TOGETHER  # never a new x with an old y
+        if has_goal and one_answer and max(age_x, age_y) < FRESH:  # the mind's goal leads
             gx, gy = agents.arrive(self, (self.goal_x, self.goal_y), 1.5 * CRUISE, 60.0)
             ax, ay = 3.0 * gx, 3.0 * gy
         self.vel[0] += ax * dt
@@ -243,7 +246,9 @@ class Possessed(kiln.App):
         kiln.circle(*pop.pos[hero], 2 * radius[hero])
         kiln.fill(None)
         goal = (pop.goal_x[hero], pop.goal_y[hero])
-        if pop.intent_age("goal_x")[hero] < FRESH and np.isfinite(goal).all():
+        ages = (pop.intent_age("goal_x")[hero], pop.intent_age("goal_y")[hero])
+        one_answer = abs(ages[0] - ages[1]) < TOGETHER
+        if one_answer and max(ages) < FRESH and np.isfinite(goal).all():
             kiln.stroke(*colour, 120, width=1)
             kiln.line(*pop.pos[hero], *goal)
             kiln.circle(*goal, 5)
@@ -268,7 +273,8 @@ What happens, and what to take from it:
   older than `FRESH` seconds, or null, the fish is a fish of the shoal again.
 - **null clears.** The third answer is `{"goal_x": None, "goal_y": None}`: a float field
   takes `None` (or NaN) as "no intent", the same as a fresh agent's. Leaving a field out of
-  an answer keeps its value, so a point is followed only while both of its fields are set.
+  an answer keeps its value, so the step follows a point only when one answer gave both of
+  its fields: their ages agree (`TOGETHER`), and a new x never pairs with an old y.
 - **A goal is only a wish.** The mind can name any point; the sketch decides what to do
   with it. Clamp it to the room, ignore it when the fish is in danger, cap its speed: the
   step has the last word.
@@ -410,7 +416,8 @@ class Talker(Fish):
         ax = 2.0 * sx + lx + 0.3 * cx + wx + kx
         ay = 2.0 * sy + ly + 0.3 * cy + wy + ky
         self.arrived = False
-        if not math.isnan(self.goal_x) and not math.isnan(self.goal_y):  # a mind's goal
+        has_goal = not math.isnan(self.goal_x) and not math.isnan(self.goal_y)
+        if has_goal and abs(self.intent_age("goal_x") - self.intent_age("goal_y")) < TOGETHER:
             gx, gy = agents.arrive(self, (self.goal_x, self.goal_y), 1.5 * CRUISE, 50.0)
             ax, ay = 3.0 * gx, 3.0 * gy
             away = math.hypot(self.pos[0] - self.goal_x, self.pos[1] - self.goal_y)

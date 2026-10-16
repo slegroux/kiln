@@ -18,12 +18,13 @@ the fish near it, voiced by ``voices.play_calls`` and written beside it; some of
 fish that hear it follow the ray for a while (they glow gold). While its mind thinks, a
 ring pulses around it. The frame loop never waits for the model.
 
-The mind's goal is only a wish: the sketch holds it to the room before the ray swims
-for it. Without the extra (``pip install "kiln-gl[minds]"``), or if its first calls all
-fail (no Claude login? run ``claude`` once and ``/login``, or set ``ANTHROPIC_API_KEY``),
-the shoal swims all the same: the ray just has no mind, and one note points at the
-warning that says why. A call that fails later is asked again. ``--no-mind`` runs it
-without a mind on purpose.
+The mind's goal and mood are only wishes: the goal is held to the room before the ray
+swims for it, a goal is a point only when one answer gives both ``goal_x`` and ``goal_y``,
+and a mood that isn't one of the three is read as calm. Without the extra
+(``pip install "kiln-gl[minds]"``), or if its first calls all fail (no Claude login? run
+``claude`` once and ``/login``, or set ``ANTHROPIC_API_KEY``), the shoal swims all the
+same: the ray just has no mind, and one note points at the warning that says why. A call
+that fails later is asked again. ``--no-mind`` runs it without a mind on purpose.
 
 Keys    h caption   esc quit
 
@@ -34,6 +35,7 @@ import math
 import sys
 import textwrap
 
+import numba
 import numpy as np
 from _common import run_example
 from _kiln_touch import ASH, CLAY, EMBER, caption, glaze, with_alpha
@@ -55,6 +57,9 @@ EVERY = 6.0  # seconds between two thoughts of the ray
 GIVE_UP = 3  # failed calls, before any answer, after which the ray goes without a mind
 MARGIN = 40.0  # the room a goal is held to, inside the window's edges
 ARRIVED = 30.0  # how near the goal counts as there, points
+# How close in age goal_x and goal_y must be to count as one answer's point, seconds: one
+# answer lands both at once, and two answers land frames apart.
+TOGETHER = 1e-3
 HEARD = 420.0  # how far the ray's words carry, points
 SPEECH = 6.0  # seconds a line stays written
 LIGHT_AT = (0.5 * W, 0.5 * H)  # the light drifts round here, on a slow loop
@@ -77,6 +82,8 @@ PERSONA = (
     "point of a drifting light, food for you and the shoal, always moving; rock_x and rock_y "
     "are your shelter; shadow_x and shadow_y are a hunter's shadow sweeping across the sea, "
     "null when it is away; danger is 0 when no shadow is near and up to 1 when it is on you. "
+    "arrived is true when you have reached your goal; follow_until is a time for the fish "
+    "that heard you, which you can leave alone. "
     "Swim to the light when it is far from you, to the rock when danger is above 0.2, and to "
     "somewhere new in the dark when you have just arrived. Be afraid when danger is above "
     "0.2, curious when you go to the light or somewhere new, calm only when resting. Almost "
@@ -85,11 +92,27 @@ PERSONA = (
 )
 DESCRIBE = {
     "goal_x": f"the x of the point to swim to, {MARGIN:g}..{W - MARGIN:g}: the light's, the "
-    "rock's or somewhere new; null only to rest with the shoal, which you do rarely",
-    "goal_y": f"the y of the point to swim to, {MARGIN:g}..{H - MARGIN:g}",
-    "mood": "2 afraid when the shadow is near, 1 curious on your way to the light or "
-    "somewhere new, 0 calm only at rest",
+    "rock's or somewhere new; null only to rest with the shoal, which you do rarely. Always "
+    "give goal_x and goal_y together: one alone is not a goal",
+    "goal_y": f"the y of the point to swim to, {MARGIN:g}..{H - MARGIN:g}; always given with "
+    "goal_x",
+    "mood": "one of 0, 1 or 2: 2 afraid when the shadow is near, 1 curious on your way to the "
+    "light or somewhere new, 0 calm only at rest",
 }
+
+
+# What a mind answers is only a wish. These two are read by the step and by the sketch
+# alike, so they are compiled (a step calls only @numba.njit functions of its own).
+@numba.njit
+def held(x, y):
+    """A goal held to the room, MARGIN inside the window's edges."""
+    return min(max(x, MARGIN), W - MARGIN), min(max(y, MARGIN), H - MARGIN)
+
+
+@numba.njit
+def mood_of(mood):
+    """The mind's mood if it is one of the three, else calm."""
+    return mood if CALM <= mood <= AFRAID else CALM
 
 
 def chirp():
@@ -127,7 +150,9 @@ class Fish(agents.Agent):
         """Flocks, meanders, keeps to the sea, flees the shadow and follows the ray's call.
 
         The ray, ``ray`` by its id at (``rx``, ``ry``), swims for its mind's goal instead
-        while the goal is set and fresh, held to the room: the goal is only a wish.
+        while the goal is set and fresh, held to the room: the goal is only a wish. Both its
+        fields must come from one answer (the same age), so an answer with only one of them
+        never pairs a new x with an old y.
         """
         sx, sy = agents.separate(self, SPACE)
         lx, ly = agents.align(self, SIGHT)
@@ -154,11 +179,12 @@ class Fish(agents.Agent):
             self.danger = min(max(near, 0.0), 1.0)
         self.arrived = False
         has_goal = not math.isnan(self.goal_x) and not math.isnan(self.goal_y)
-        if self.id == ray and has_goal and self.intent_age("goal_x") < GOAL_FRESH:
+        age_x, age_y = self.intent_age("goal_x"), self.intent_age("goal_y")
+        fresh = abs(age_x - age_y) < TOGETHER and max(age_x, age_y) < GOAL_FRESH  # one answer
+        if self.id == ray and has_goal and fresh:
             # The mind's goal leads, held to the room; the rules of the shoal wait.
-            gx = min(max(self.goal_x, MARGIN), W - MARGIN)
-            gy = min(max(self.goal_y, MARGIN), H - MARGIN)
-            fast = 1.6 if self.mood == AFRAID else 1.2
+            gx, gy = held(self.goal_x, self.goal_y)
+            fast = 1.6 if mood_of(self.mood) == AFRAID else 1.2
             fx, fy = agents.arrive(self, (gx, gy), fast * CRUISE, 120.0)
             ax, ay = 4.0 * fx, 4.0 * fy
             dx, dy = self.pos[0] - gx, self.pos[1] - gy
@@ -230,9 +256,15 @@ class Protagonist(kiln.App):
         self.minds = None
 
     def goal(self, ray):
-        """The mind's goal held to the room, as the step holds it: only ever a wish."""
-        goal = (self.pop.goal_x[ray], self.pop.goal_y[ray])
-        return np.clip(goal, MARGIN, (W - MARGIN, H - MARGIN))
+        """The goal the step follows, held to the room, or None: as the step reads it."""
+        pop = self.pop
+        x, y = pop.goal_x[ray], pop.goal_y[ray]
+        age_x, age_y = pop.intent_age("goal_x")[ray], pop.intent_age("goal_y")[ray]
+        if np.isnan(x) or np.isnan(y) or abs(age_x - age_y) >= TOGETHER:
+            return None
+        if max(age_x, age_y) >= GOAL_FRESH:
+            return None
+        return held(x, y)
 
     def scene(self, t):
         """Where the light and the shadow are at time ``t``; the shadow is None while away.
@@ -270,7 +302,7 @@ class Protagonist(kiln.App):
         if alarmed and not self.alarmed and self.minds is not None:
             self.minds.wake(self.ray, "shadow")
         self.alarmed = alarmed
-        goal = self.goal(ray).tolist()
+        goal = self.goal(ray)
         if pop.arrived[ray] and self.minds is not None and self.reached != goal:
             self.reached = goal
             self.minds.wake(self.ray, "arrived")
@@ -290,11 +322,11 @@ class Protagonist(kiln.App):
             self.mind_failed("its first calls failed: see the warning above")
         ray = int(pop.index_of(self.ray))
         ages = (pop.intent_age("goal_x")[ray], pop.intent_age("mood")[ray])
-        if ages[0] < self.ages[0]:
+        if ages[0] < self.ages[0] and self.goal(ray) is not None:  # a whole new goal
             goal = np.round((pop.goal_x[ray], pop.goal_y[ray]), 1).tolist()
             print(f"[22] goal applied: {goal}", flush=True)
         if ages[1] < self.ages[1]:
-            print(f"[22] mood applied: {MOOD_NAMES[pop.mood[ray]]}", flush=True)
+            print(f"[22] mood applied: {MOOD_NAMES[mood_of(pop.mood[ray])]}", flush=True)
         self.ages = ages
         pop.pan[:] = np.clip(2 * pop.pos[:, 0] / W - 1, -1, 1) * 0.8
         for dt in kiln.clock.fixed_steps(60):
@@ -309,7 +341,7 @@ class Protagonist(kiln.App):
         swell = self.breath.value() / DEPTH  # -1 breathed out, 1 breathed in
         radius = pop.size * (1 + DEPTH * swell)
         ray = int(pop.index_of(self.ray))
-        colour = MOODS[pop.mood[ray]] if 0 <= pop.mood[ray] < len(MOODS) else ASH
+        colour = MOODS[mood_of(pop.mood[ray])]
         light, shadow = self.scene(now)
         with kiln.style():
             kiln.blend(Blend.ADD)
@@ -344,7 +376,7 @@ class Protagonist(kiln.App):
         with kiln.style():
             kiln.fill(None)
             goal = self.goal(ray)
-            if np.isfinite(goal).all() and pop.intent_age("goal_x")[ray] < GOAL_FRESH:
+            if goal is not None:
                 kiln.stroke(*colour, 120)
                 kiln.circle(*goal, 6)
                 kiln.line(*pop.pos[ray], *goal)
