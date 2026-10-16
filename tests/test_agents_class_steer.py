@@ -551,6 +551,49 @@ def test_steer_with_a_tuple_of_tuples_passed_to_run_stays_on_one_core(monkeypatc
     assert kind._step.kernel_cores is None
 
 
+class StaysInIntCorners(Forces):  # run only below, at 6,000 agents
+    def step(self, margin, speed):
+        self.fx, self.fy = agents.contain(self, ((20, 20), (280, 280)), margin, speed)
+
+
+class StaysInFloatCorners(Forces):
+    def step(self, margin, speed):
+        self.fx, self.fy = agents.contain(self, ((20.0, 20.0), (280.0, 280.0)), margin, speed)
+
+
+class LeafStaysInCorners(Forces):
+    @agents.leaf
+    def keep_in(self, margin, speed):
+        self.fx, self.fy = agents.contain(self, ((20, 20), (280.0, 280.0)), margin, speed)
+        return agents.RUNNING
+
+    tree = agents.Selector(keep_in)
+
+
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("kind", [StaysInIntCorners, StaysInFloatCorners, LeafStaysInCorners])
+def test_steer_with_a_tuple_of_tuples_written_in_the_step_stays_on_one_core(
+    monkeypatch, mode, kind
+):
+    # numba's all-cores loop can't build ((x, y), (x, y)) in its body: such a class runs on
+    # one core from any number of agents, and gives what the array function gives.
+    kind = in_mode(kind, mode, monkeypatch)
+    n = 6_000
+    rng = np.random.default_rng(5)
+    pos, vel = rng.uniform(0, SIZE, (n, 2)), rng.normal(0, 40, (n, 2))
+    ours = kind.population(n, pos=pos, vel=vel)
+    kind.run(ours, 30.0, 80.0)
+    theirs = agents.Population(n)
+    theirs.pos[:], theirs.vel[:] = pos, vel
+    assert np.abs(force(ours) - agents.contain(theirs, BOUNDS, 30.0, 80.0)).max() <= 1e-12
+    assert kind._step.nests and kind._step.kernel_cores is None
+
+
+def test_steer_only_a_tuple_holding_a_tuple_keeps_a_step_on_one_core():
+    assert not Seeks._step.nests  # (tx, ty): flat
+    assert not StaysIn._step.nests  # a tuple passed to run is checked at run instead
+
+
 def test_steer_in_a_step_needs_a_2d_population():
     pop = agents.Population(4, dim=3)
     pop.add_field("fx", np.zeros(4))

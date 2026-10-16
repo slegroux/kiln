@@ -153,7 +153,8 @@ class Agent:
     that calls an ``@numba.njit(parallel=True)`` function, or is passed one, stays on one
     core, since that function already uses them, and Kiln runs one all-cores step at a
     time; so does one passed a tuple of tuples, such as the corners ``((0, 0), (w, h))``,
-    which numba's all-cores loop can't take (a numpy array or a module constant can be).
+    or that writes one, which numba's all-cores loop can't take (a numpy array or a
+    module constant can be).
     A step that writes into an array passed to ``run``, such as ants laying scent in a grid,
     always runs on one core instead, at any number of agents: the agents take their turns
     in order, each one seeing what the ones before it wrote, the same from run to run.
@@ -552,7 +553,7 @@ class Agent:
         if "follow" in step.steers:  # a FlowField reaches compiled code as its arrays
             args = tuple(_flow(a) for a in args)
         parallel = step.parallel or _compile.passes_parallel(args)  # a helper passed in
-        nested = any(_holds_tuple(a) for a in args)  # numba's prange can't take one
+        nested = step.nests or any(_holds_tuple(a) for a in args)  # numba's prange can't
         cores = len(pop) >= _CORES_FROM and not (step.writes or parallel or step.debug or nested)
         threads = _ALL_CORES if cores or parallel else contextlib.nullcontext()
         columns = [getattr(pop, f) for f in step.fields]

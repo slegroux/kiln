@@ -444,6 +444,7 @@ def make(cls: type, root: _Node, debug: bool, step: types.FunctionType | None = 
         drawn_call="" if drawer is None else drawer.drawn_call,
         role="tree",
         ages=ages,
+        nests=any(p.nests for p in parts),
         parts=tuple(parts),
         extras=extras,
         state=state,

@@ -158,6 +158,8 @@ class Step:
             which keeps it on one core.
         parallel: Whether it calls an ``@numba.njit(parallel=True)`` function, which
             keeps it on one core too.
+        nests: Whether it writes a tuple of tuples, such as ``((0, 0), (w, h))``, which
+            numba's all-cores loop can't build, so it keeps the step on one core too.
         steers: The steering functions it calls with ``self`` first, whose versions for
             one agent fill its closure at the first run.
         reach: Whether it takes the radius of the last ``pop.sense`` (``separate``,
@@ -213,6 +215,7 @@ class Step:
     source: list[str] = field(default_factory=list)
     writes: bool | None = None
     parallel: bool = False
+    nests: bool = False
     steers: tuple[str, ...] = ()
     reach: bool = False
     draws: tuple[str, ...] = ()
@@ -564,6 +567,21 @@ def _own(body: list[ast.stmt]):
                 yield from _own(value.body)
 
 
+def _nests(fn: ast.FunctionDef) -> bool:
+    """Whether ``fn`` writes a tuple holding a tuple, such as ``((0, 0), (w, h))``.
+
+    numba's all-cores loop takes the tuples built in its body for array shapes, and fails
+    on one that holds tuples ("tuple index out of range", "Dimension mismatch"); a module
+    constant or a numpy array holding the same numbers is fine.
+    """
+    return any(
+        isinstance(node, ast.Tuple)
+        and isinstance(node.ctx, ast.Load)
+        and any(isinstance(v, ast.Tuple) for v in node.elts)
+        for node in ast.walk(fn)
+    )
+
+
 NO_SOURCE = (
     "{where}: Kiln compiles a step from its source, and this class has no source file Kiln "
     "can read (typed at `python -c`, read from stdin or the REPL, or built with exec); put "
@@ -711,4 +729,5 @@ def rewrite(
         role=role,
         ages=rows.ages,
         age_lines=rows.age_lines,
+        nests=_nests(written),
     )
