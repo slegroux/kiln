@@ -14,7 +14,11 @@ order, memory and halts, and Kiln's differences. What the array tree keeps per a
 each composite's running child, is a population field here, ``_kiln_tree_<Class>``: an
 (n, composites) int8 array holding the running child plus one, 0 for none. Fields
 starting with ``_`` are Kiln's, so it can't clash with the sketch's; ``spawn`` starts a
-newcomer's at 0, at the top of the tree, and ``kill`` keeps the survivors'.
+newcomer's at 0, at the top of the tree, and ``kill`` keeps the survivors'. What each node
+returned for the agent at its last tick, which the array tree counts for its overlay, is
+another field, ``_kiln_nodes_<Class>``: two bits a node, the status plus one (0 for a
+node the tick didn't reach), 31 nodes to an int64 word. Each agent writes only its own
+row, on all cores too, and ``Agent.tree_view`` counts the rows when it is read.
 
 A leaf's ``return`` goes through ``status``, and a condition's through ``test``, which
 check what is returned, compiled (``_compile`` types them) or not, and give 0, 1 or 2.
@@ -43,11 +47,44 @@ PART = "_kiln_part_{}"  # a rewritten leaf, condition or halt hook, in the tick
 ARG = "_kiln_arg_{}"  # run's arguments after the population, in the tick
 KIND = "_kiln_kind_{}"  # the index of the m-th kind is_kind names, in pop.kinds
 TICK = "_kiln_one"
+# A node's status per agent takes two bits of an int64 word of the record, as the status
+# plus one (0: the tick didn't reach the node): 31 to a word, below the sign bit.
+PER_WORD = 31
 
 
 def state_field(owner: str) -> str:
     """The population field that holds class ``owner``'s tree's running children."""
     return f"_kiln_tree_{owner}"
+
+
+def record_field(owner: str) -> str:
+    """The population field that holds what class ``owner``'s tree's nodes last returned."""
+    return f"_kiln_nodes_{owner}"
+
+
+def words_for(nodes: int) -> int:
+    """The int64 words of the record a tree of ``nodes`` nodes keeps per agent."""
+    return -(-nodes // PER_WORD)
+
+
+def counts(record: np.ndarray, nodes: int) -> np.ndarray:
+    """How many agents each node returned FAILURE, SUCCESS and RUNNING for, from the record.
+
+    Args:
+        record: The (n, words) int64 record of the agents, two bits per node.
+        nodes: The tree's number of nodes.
+
+    Returns:
+        An int64 array of shape ``(nodes, 3)``, its columns indexed by ``Status``.
+    """
+    out = np.zeros((nodes, 3), np.int64)
+    for word in range(words_for(nodes)):
+        first = word * PER_WORD
+        m = min(PER_WORD, nodes - first)
+        two = (record[:, word, None] >> (2 * np.arange(m))) & 3  # (n, m): status + 1, or 0
+        seen = np.bincount((two + 4 * np.arange(m)).ravel(), minlength=4 * m)
+        out[first : first + m] = seen.reshape(m, 4)[:, 1:]
+    return out
 
 
 class ReturnError(TypeError):
@@ -118,6 +155,7 @@ class _Walk:
         self.cls, self.where = cls, where
         self.mine = {id(v) for base in cls.__mro__ for v in vars(base).values()}
         self.nodes: list[tuple] = []
+        self.layout: list[tuple[int, str, bool]] = []  # (depth, name, is a leaf), for the overlay
         self.functions: list[tuple[types.FunctionType, str]] = []  # (function, role)
         self.numbers: dict[tuple[int, str], int] = {}
         self.kinds: list[str] = []
@@ -130,9 +168,10 @@ class _Walk:
             self.functions.append((cast(types.FunctionType, fn), role))
         return self.numbers[key]
 
-    def node(self, node: _Node) -> int:
+    def node(self, node: _Node, depth: int = 0) -> int:
         k = len(self.nodes)
         self.nodes.append(())
+        self.layout.append((depth, node.name, isinstance(node, _Leaf)))
         if isinstance(node, _Leaf):
             if node.kind is not None:  # agents.is_kind(...)
                 if node.kind not in self.kinds:
@@ -162,7 +201,7 @@ class _Walk:
         composite = cast(_Composite, node)
         column = self.width
         self.width += 1
-        kids = tuple(self.node(child) for child in composite.children)
+        kids = tuple(self.node(child, depth + 1) for child in composite.children)
         kind = "seq" if composite._kind == _SEQUENCE else "sel"
         self.nodes[k] = (kind, composite.memory, kids, column)
         return k
@@ -175,16 +214,23 @@ class _Source:
         self.walk, self.calls, self.state = walk, calls, state
         self.lines: list[str] = []
 
+    def note(self, k: int, pad: str) -> None:
+        """Puts node k's status, plus one, in its two bits of the agent's record."""
+        word, at = divmod(k, PER_WORD)
+        self.lines.append(f"{pad}_kiln_w{word} |= (_kiln_s{k} + 1) << {2 * at}")
+
     def emit(self, k: int, pad: str) -> None:
         """Lines that set ``_kiln_s<k>``, node k's status for the agent."""
         node, out = self.walk.nodes[k], self.lines
         if node[0] in ("leaf", "condition"):
             out.append(f"{pad}_kiln_s{k} = {self.calls[node[1]]}")
+            self.note(k, pad)
             return
         if node[0] == "kind":
             out.append(
                 f"{pad}_kiln_s{k} = 1 if {column('kind')}[{ROW}] == {KIND.format(node[1])} else 0"
             )
+            self.note(k, pad)
             return
         kind, memory, kids, at = node
         go = 1 if kind == "seq" else 0  # a Sequence goes on while its children succeed
@@ -214,6 +260,7 @@ class _Source:
                     out.append(f"{pad}    {'elif' if n else 'if'} _kiln_r{k} == {q}:")
                     out += lines
         out.append(f"{pad}{cell} = _kiln_d{k} + 1 if _kiln_s{k} == 2 else 0")
+        self.note(k, pad)
 
     def halts(self, k: int, pad: str) -> list[str]:
         """Lines that halt node k for the agent: its running path forgets, its leaf's hook runs."""
@@ -332,6 +379,8 @@ def make(cls: type, root: _Node, debug: bool) -> Step:
     state = state_field(owner) if walk.width else None
     if state is not None:
         fields.append(state)
+    record = record_field(owner)
+    fields.append(record)
     olds, ages = union(p.olds for p in parts), union(p.ages for p in parts)
     neighbours = any(p.neighbours for p in parts)
     reach = any(p.reach for p in parts)
@@ -351,11 +400,17 @@ def make(cls: type, root: _Node, debug: bool) -> Step:
     source = _Source(walk, calls, column(state) if state else None)
     source.emit(0, "    ")
     start = [f"    {DRAW}[{ROW}] = 0"] if drawer is not None else []  # the leaves count on
+    # What every node returned for the agent, for the overlay: each status a node returns
+    # goes into the agent's words as it is known, and the words into its row at the end.
+    words = range(words_for(len(walk.nodes)))
+    start += [f"    _kiln_w{j} = 0" for j in words]
+    seen = [f"    {column(record)}[{ROW}, {j}] = _kiln_w{j}" for j in words]
     text = "\n".join(
         [
             f"def {TICK}({', '.join([ROW, *passed])}):",
             *start,
             *source.lines,
+            *seen,
             f"    {OUT}[{ROW}] = _kiln_s0",
         ]
     )
@@ -392,6 +447,8 @@ def make(cls: type, root: _Node, debug: bool) -> Step:
         extras=extras,
         state=state,
         width=walk.width,
+        record=record,
+        layout=tuple(walk.layout),
         kinds=tuple(walk.kinds),
         digest=hashlib.sha1(rewritten.encode()).hexdigest()[:12],
     )

@@ -216,6 +216,13 @@ class Agent:
     ``kill`` keeps the survivors where they were. A class has a step or a tree, not both:
     move the agents in a leaf, or after ``run`` with ``pop.step(dt, max_speed)``.
 
+    ``Drone.tree_view(pop)`` shows the tree at work: its ``nodes``, how many agents each
+    node returned SUCCESS, RUNNING and FAILURE for at their last run (``counts``), and
+    ``draw(x, y)``, which puts both on screen in a panel::
+
+        self.tree = Drone.tree_view(self.pop)  # in setup
+        self.tree.draw(24, 24)  # in draw
+
     ``kinds = ("prey", "predator")`` in the class names its kinds, which ``population``
     gives the population (``kind=`` sets each agent's) and ``agents.is_kind`` tests in a
     tree. ``intent = ("goal_x", "goal_y")`` names fields the class declares as intent
@@ -372,6 +379,45 @@ class Agent:
         )
 
     @classmethod
+    def tree_view(cls, pop: Population) -> TreeView:
+        """The class's tree as it runs on ``pop``: its nodes, their counts, and the overlay.
+
+        Made once, in ``setup``, and read at any time: ``counts`` is always the last run's::
+
+            self.tree = Drone.tree_view(self.pop)  # in setup
+            Drone.run(self.pop, dt)  # in update
+            self.tree.draw(24, 24)  # in draw: the panel of the nodes and their counts
+
+        Every run keeps what each node returned for each agent, in the population, so
+        the view costs nothing until it is read; an agent spawned since the last run is
+        in no node, and a killed one is in none either.
+
+        Args:
+            pop: The agents the class's tree runs on.
+
+        Returns:
+            A ``TreeView``: ``nodes``, the nodes in pre-order as ``(depth, name)`` pairs;
+            ``counts``, an int64 array of ``(len(nodes), 3)``, how many agents each node
+            returned FAILURE, SUCCESS and RUNNING for (its columns indexed by ``Status``);
+            and ``draw(x, y)``, the panel, in the look of ``kiln.Gui``.
+
+        Raises:
+            TypeError: If the class has no tree, or ``pop`` is not a population.
+        """
+        step = cls._step
+        if step is None or step.role != "tree":
+            raise TypeError(
+                f"{cls.__qualname__} has no tree to view; give it one, such as "
+                "tree = agents.Selector(...) of its leaves"
+            )
+        if not isinstance(pop, Population):
+            raise TypeError(
+                f"{cls.__qualname__}.tree_view takes the agents, made by "
+                f"{cls.__qualname__}.population(n); got {type(pop).__name__}"
+            )
+        return TreeView(step, pop)
+
+    @classmethod
     def run(
         cls, pop: Population, *args, rng: np.random.Generator | None = None
     ) -> np.ndarray | None:
@@ -482,8 +528,7 @@ class Agent:
                 f"call it before {name}.run, and again after agents are spawned or killed"
             )
         kinds = [_kind_index(step, pop, kind) for kind in step.kinds]
-        if step.state is not None:
-            _keep_state(pop, step)
+        _keep_state(pop, step)
         first = step.kernel is None and step.kernel_cores is None
         if first:
             for part in parts:
@@ -558,6 +603,66 @@ class Agent:
         return out
 
 
+class TreeView:
+    """An agent class's tree as it runs on a population, made by ``Agent.tree_view(pop)``.
+
+    It reads what each agent's tree returned at its last ``run``, which every run keeps
+    per agent in the population, so it is never out of date.
+
+    Attributes:
+        pop: The population.
+    """
+
+    def __init__(self, tree: _rewrite.Step, pop: Population):
+        self._tree = tree
+        self.pop = pop
+
+    @property
+    def nodes(self) -> tuple[tuple[int, str], ...]:
+        """The nodes in pre-order (root first) as ``(depth, name)`` pairs; the root is depth 0."""
+        return tuple((depth, name) for depth, name, _ in self._tree.layout)
+
+    @property
+    def counts(self) -> np.ndarray:
+        """How many agents each node returned FAILURE, SUCCESS and RUNNING for at their last run.
+
+        An array of shape ``(len(nodes), 3)``, one row per node in the order of ``nodes``,
+        its columns indexed by ``Status``: ``counts[0, agents.RUNNING]`` is how many agents
+        the root is running for. A node no agent reached has zeros, and so has every node
+        before the first run.
+        """
+        tree, pop = self._tree, self.pop
+        name = cast(str, tree.record)  # a tree always keeps its record
+        kept = pop.__dict__.get("_kiln_trees", {}).get(name) == tree.digest
+        if kept and pop.has_field(name):
+            out = _tree.counts(getattr(pop, name), len(tree.layout))
+        else:  # not run yet, or the record is another tree's of the same name
+            out = np.zeros((len(tree.layout), 3), np.int64)
+        out.flags.writeable = False
+        return out
+
+    def draw(self, x: float, y: float) -> None:
+        """Draws the tree on screen: each node with how many agents it returned what for.
+
+        A panel in the look of ``kiln.Gui``, with its top left corner at ``(x, y)``. It has
+        one row per node, indented by depth, with the node's name, a bar and the counts of
+        the agents it returned SUCCESS, RUNNING and FAILURE for at their last run (a dot
+        for none). Call it from ``draw``, after the scene. It leaves the colour, blend
+        mode, line width and transform as they were.
+
+        Args:
+            x: Left edge of the panel, in the current coordinates.
+            y: Top edge of the panel.
+
+        Raises:
+            RuntimeError: If no App is running.
+        """
+        from kiln.agents import overlay
+
+        leaves = [leaf for _, _, leaf in self._tree.layout]
+        overlay.draw(self.nodes, leaves, self.counts, x, y)
+
+
 def _check_kinds(cls: type) -> None:
     """Refuses ``kinds`` and ``intent`` class attributes that a population can't take."""
     name = cls.__qualname__
@@ -613,24 +718,26 @@ def _refuse_overrides(cls: type, tree: _Node) -> None:
 
 
 def _keep_state(pop: Population, tree: _rewrite.Step) -> None:
-    """Gives ``pop`` the field that holds the tree's running children, if it has none yet.
+    """Gives ``pop`` the fields a tree keeps per agent, if it has none yet.
 
-    A newcomer's row starts at 0, at the top of the tree; ``kill`` keeps the survivors'.
-    The name starts with ``_``, which the sketch's own fields can't. The tick's digest is
-    kept beside it: a field left by another tree of the same name (a class defined again,
-    in a notebook say) starts every agent at the top again.
+    They are the running children and what each node last returned (the overlay's). A
+    newcomer's rows start at 0: at the top of the tree, in no node; ``kill`` keeps the
+    survivors'. The names start with ``_``, which the sketch's own fields can't. The
+    tick's digest is kept beside them: fields left by another tree of the same name (a
+    class defined again, in a notebook say) start every agent at the top again.
     """
-    name, shape = tree.state, (tree.width,)
-    if name is None:
+    if tree.role != "tree":
         return
     digests = pop.__dict__.setdefault("_kiln_trees", {})
-    if pop.has_field(name) and digests.get(name) == tree.digest:
-        return
-    digests[name] = tree.digest
-    value = np.zeros((len(pop), *shape), np.int8)
-    pop._shapes[name] = shape
-    pop._dtypes[name] = value.dtype
-    object.__setattr__(pop, name, value)
+    words = _tree.words_for(len(tree.layout))
+    for name, width, dtype in ((tree.state, tree.width, np.int8), (tree.record, words, np.int64)):
+        if name is None or (pop.has_field(name) and digests.get(name) == tree.digest):
+            continue
+        digests[name] = tree.digest
+        value = np.zeros((len(pop), width), dtype)
+        pop._shapes[name] = (width,)
+        pop._dtypes[name] = value.dtype
+        object.__setattr__(pop, name, value)
 
 
 def _kind_index(tree: _rewrite.Step, pop: Population, kind: str) -> int:

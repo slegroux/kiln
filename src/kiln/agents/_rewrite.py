@@ -178,6 +178,10 @@ class Step:
         state: For a tree, the population field that holds each composite's running child
             per agent; None if it has no composite.
         width: That field's number of columns, one per composite.
+        record: For a tree, the population field that holds what each node returned per
+            agent at its last tick, the ``Status`` plus one (0: not reached), for the
+            overlay; one column per node.
+        layout: For a tree, its nodes in pre-order as ``(depth, name, is a leaf)``.
         kinds: The kinds the tree's ``is_kind`` nodes name, in the order of ``extras``.
         digest: For a tree, a digest of its tick, kept beside ``state`` in the population,
             so another tree's state of the same name is never read as this one's.
@@ -219,6 +223,8 @@ class Step:
     extras: tuple[str, ...] = ()
     state: str | None = None
     width: int = 0
+    record: str | None = None
+    layout: tuple[tuple[int, str, bool], ...] = ()
     kinds: tuple[str, ...] = ()
     digest: str = ""
 

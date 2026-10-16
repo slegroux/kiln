@@ -478,7 +478,7 @@ class Tree:
         """
         from kiln.agents import overlay
 
-        overlay.draw(self, x, y)
+        overlay.draw(self.nodes, [kind == _LEAF for kind in self._kind], self.counts, x, y)
 
     def tick(self) -> np.ndarray:
         """Ticks the tree once for every agent.

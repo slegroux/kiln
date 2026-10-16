@@ -1968,7 +1968,7 @@ def test_a_call_numba_can_not_inline_is_said_on_the_class_line(monkeypatch, tmp_
 @pytest.mark.parametrize(
     "refused, what",
     [
-        ("loop", r"the tree its 36"),  # the loop's call of the tick
+        ("loop", r"the tree its 37"),  # the loop's call of the tick, the record included
         ("tick", r"WideTree\.look its 34"),  # the tick's call of its widest leaf
     ],
 )
