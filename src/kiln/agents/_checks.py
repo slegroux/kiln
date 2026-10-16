@@ -926,6 +926,21 @@ def writes_shared(error: Exception) -> bool:
     return isinstance(error, NumbaError) and _WRITE.search(text_of(error)) is not None
 
 
+def dropped(error: Exception) -> bool:
+    """Whether an agent's error on all cores came back as Python's ``SystemError``.
+
+    Under numba's ``omp`` (and ``tbb``) threading layer, the calling thread runs agents
+    too; an error raised there is still set when the kernel returns, so Python raises
+    ``SystemError: ... returned a result with an exception set`` from it. Raised on another
+    thread, it is dropped instead. Either way the agents' done marks are right.
+    """
+    return (
+        isinstance(error, SystemError)
+        and error.__cause__ is not None
+        and "returned a result with an exception set" in str(error)
+    )
+
+
 def _shared_write(step: kiln.agents._rewrite.Step, text: str, code: str) -> str | None:
     """What to say when numba refuses a write into a read-only array; None if it isn't one.
 

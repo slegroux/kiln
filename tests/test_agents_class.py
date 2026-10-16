@@ -1388,6 +1388,77 @@ def test_one_agent_out_of_range_on_all_cores_is_not_lost(monkeypatch):
         OverreachesSometimes.run(pop, 5)
 
 
+ON_A_LAYER = """
+import sys
+
+try:
+    from numba.np.ufunc import {pool}  # numba's own test for the layer
+except ImportError:
+    sys.exit(99)
+import numba
+
+from kiln import agents
+from kiln.agents import agent
+
+
+class Overreaches(agents.Agent):
+    def step(self, last):
+        k = 2 if self.id == last else 0
+        self.pos[k] = 1.0
+
+
+agent._CORES_FROM = 1
+n, threads = 10_000, numba.get_num_threads()
+# The calling thread's first agent and the last of its rows (numba splits the rows into
+# ceil(n / threads), the row before n // threads too), then another thread's last.
+for last in sorted({{0, n // threads - 1, -(-n // threads) - 1, n - 1}}):
+    try:
+        Overreaches.run(Overreaches.population(n), last)
+        print(f"agent {{last}}: no error")
+    except IndexError as error:
+        print(error)
+print(numba.threading_layer())
+"""
+
+
+@pytest.mark.parametrize("layer, pool", [("omp", "omppool"), ("tbb", "tbbpool")])
+def test_an_error_on_all_cores_is_said_on_its_line_on_every_threading_layer(tmp_path, layer, pool):
+    # Under omp and tbb the calling thread runs agents too: an error raised there comes
+    # back as Python's SystemError, where workqueue drops it. numba picks the layer once
+    # per process, so the sketch runs in a process of its own.
+    sketch = tmp_path / "sketch.py"
+    sketch.write_text(ON_A_LAYER.format(pool=pool))
+    done = subprocess.run(
+        [sys.executable, str(sketch)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, "NUMBA_THREADING_LAYER": layer},
+    )
+    if done.returncode == 99:
+        pytest.skip(f"numba's {layer} threading layer isn't available here")
+    assert done.returncode == 0, done.stderr[-3000:]
+    *errors, used = done.stdout.splitlines()
+    assert used == layer
+    at = ON_A_LAYER.splitlines().index("        self.pos[k] = 1.0") + 1
+    assert len(errors) >= 2, done.stdout  # fewer rows to try on fewer threads
+    for error in errors:
+        assert f"line {at}: `self.pos[k] = 1.0`: an index is out of range" in error, error
+
+
+def test_only_an_agents_error_handed_back_by_numba_is_taken_for_one():
+    from kiln.agents import _checks
+
+    handed = SystemError("CPUDispatcher(<f>) returned a result with an exception set")
+    handed.__cause__ = IndexError("index is out of bounds")
+    assert _checks.dropped(handed)
+    assert not _checks.dropped(SystemError(str(handed)))  # nothing chained: not an agent's
+    other = SystemError("error return without exception set")
+    other.__cause__ = IndexError("index is out of bounds")
+    assert not _checks.dropped(other)
+    assert not _checks.dropped(IndexError("index is out of bounds"))
+
+
 K = 1.0
 
 

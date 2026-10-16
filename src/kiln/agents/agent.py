@@ -591,7 +591,11 @@ class Agent:
         kept = getattr(pop, step.state).copy() if cores and step.state is not None else None
         try:
             with threads, _compile.quiet(step, kernel):
-                kernel(n, *(() if done is None else (done,)), *arrays, *shared)
+                try:
+                    kernel(n, *(() if done is None else (done,)), *arrays, *shared)
+                except SystemError as error:  # omp, tbb: the agent's error, found below
+                    if done is None or done.all() or not _checks.dropped(error):
+                        raise
         except Exception as error:
             if shared is args or not _has_array(args) or not _checks.writes_shared(error):
                 _raise(cls, step, error, n, arrays, args)
