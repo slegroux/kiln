@@ -10,21 +10,13 @@ start scattered and begin to flock during the warm-up, so their neighbour count
 median is above BOIDS_GATE_MS.
 
 "tree tick" ticks a 12-node tree (four branches: recharge with memory, flee, take off
-with memory, perform) for 5,000 agents whose leaves move them, drain and charge their
-batteries, so agents spread over every branch and preempt each other. It reports the
-median and the fastest tick. --check exits 1 if the median is above TREE_GATE_MS. The
-header prints the load average: above LOAD_WARN, timings run high and the gate is not
-trustworthy.
-
-"tree tick, class" ticks the same tree written as an ``agents.Agent`` class (``Flyer``),
-leaf for leaf, from the same start, in turns with the array tree, one tick each; it checks
-that both give every agent the same status, and --check exits 1 if the median of the
-per-tick ratios, array tree over class, is below 1. Both keep what each node returned, for
-the overlay: the array tree counts it at every tick (``Tree.counts``), and the class keeps
-each agent's in the population, counted only when its ``tree_view`` is read. So the class
-is timed a second way, against the array tree without the counts (``Uncounted``), the least
-the array tree does: 4 to 7 times faster at load 3 to 7, where the counts make it 5 to 7.
-The class is also timed on one core.
+with memory, perform), written as an ``agents.Agent`` class (``Flyer``), for 5,000 agents
+whose leaves move them, drain and charge their batteries, so agents spread over every
+branch and preempt each other. It ticks where ``run`` puts it (all cores at 5,000 agents),
+then again forced onto one core, and reports the median and the fastest tick of each;
+--check exits 1 if either median is above TREE_GATE_MS. Each tick keeps what every node
+returned for the tree view, which counts it only when it is read. The header prints the
+load average: above LOAD_WARN, timings run high and the gates are not trustworthy.
 
 "ecosystem step" runs one step of 5,000 grazers on one 256 x 256 food Field over a
 1024 x 1024 world: sense at 12 units, steer up the food's gradient, move, eat with
@@ -66,14 +58,12 @@ import time
 import numpy as np
 
 from kiln import agents
-from kiln.agents import Status
 from kiln.agents import agent as agent_module
-from kiln.agents.tree import _LEAF
 
 BOIDS_GATE_MS = 5.0
 BOIDS = 10_000
 WORLD = np.array([1920.0, 1080.0])
-TREE_GATE_MS = 2.0
+TREE_GATE_MS = 0.5  # the class tree ticks in 0.04 (one core) to 0.16 ms (all cores, load 4)
 TREE_AGENTS = 5_000
 WARMUP = 30
 ECOSYSTEM_GATE_MS = 4.0
@@ -87,73 +77,6 @@ LOAD_WARN = 2.0
 CLASS_SIZES = (1_000, 10_000)
 R, R_SEP, MAX_SPEED = 25.0, 12.0, 90.0  # the flock's radii and speed cap
 FOOD = (500.0, 500.0)
-
-
-class Swarm:
-    """A stand-in population: the arrays the bench tree's leaves read and write."""
-
-    def __init__(self, n, rng):
-        self.pos = rng.uniform(-100, 100, (n, 2))
-        self.vel = np.zeros((n, 2))
-        self.home = rng.uniform(-100, 100, (n, 2))
-        self.threat = np.array([0.0, 0.0])
-        self.battery = rng.uniform(0, 1, n)
-        self.airborne = rng.random(n) < 0.5
-
-    def __len__(self):
-        return len(self.pos)
-
-
-@agents.condition
-def battery_low(pop, idx):
-    return pop.battery[idx] < 0.2
-
-
-@agents.leaf
-def fly_home(pop, idx):
-    offset = pop.home[idx] - pop.pos[idx]
-    dist = np.linalg.norm(offset, axis=1)
-    pop.vel[idx] = offset / np.maximum(dist, 1e-9)[:, None] * 4.0
-    pop.pos[idx] += pop.vel[idx]
-    return np.where(dist < 4.0, Status.SUCCESS, Status.RUNNING)
-
-
-@agents.leaf
-def charge(pop, idx):
-    pop.airborne[idx] = False
-    pop.vel[idx] = 0.0
-    pop.battery[idx] = np.minimum(pop.battery[idx] + 0.05, 1.0)
-    return np.where(pop.battery[idx] >= 1.0, Status.SUCCESS, Status.RUNNING)
-
-
-@agents.condition
-def threat_near(pop, idx):
-    return np.linalg.norm(pop.pos[idx] - pop.threat, axis=1) < 20.0
-
-
-@agents.leaf
-def flee(pop, idx):
-    away = pop.pos[idx] - pop.threat
-    pop.pos[idx] += away / np.maximum(np.linalg.norm(away, axis=1), 1e-9)[:, None] * 2.0
-    return Status.RUNNING
-
-
-@agents.condition
-def is_grounded(pop, idx):
-    return ~pop.airborne[idx]
-
-
-@agents.leaf
-def take_off(pop, idx):
-    pop.airborne[idx] = True
-    return Status.SUCCESS
-
-
-@agents.leaf
-def perform(pop, idx):
-    pop.battery[idx] -= 0.01
-    pop.pos[idx] += pop.vel[idx] * 0.1
-    return Status.RUNNING
 
 
 def bench_boids(steps):
@@ -179,97 +102,45 @@ def bench_boids(steps):
     return statistics.median(times), min(times), float(pop.senses.count.mean())
 
 
-def bench_tree(ticks):
+def flyers(n):
+    """``Flyer``s scattered over 200 x 200 with their homes, half of them airborne."""
     rng = np.random.default_rng(0)
-    pop = Swarm(TREE_AGENTS, rng)
-    root = agents.Selector(
-        agents.Sequence(battery_low, fly_home, charge, memory=True),
-        agents.Sequence(threat_near, flee),
-        agents.Sequence(is_grounded, take_off, memory=True),
-        perform,
+    pos = rng.uniform(-100, 100, (n, 2))
+    home = rng.uniform(-100, 100, (n, 2))
+    return Flyer.population(
+        n,
+        pos=pos,
+        home_x=home[:, 0],
+        home_y=home[:, 1],
+        battery=rng.uniform(0, 1, n),
+        airborne=rng.random(n) < 0.5,
     )
-    tree = agents.Tree(pop, root)
-    assert len(tree.nodes) == 12
-    times = []
-    for i in range(ticks + WARMUP):
-        pop.threat = np.array([np.cos(i * 0.05), np.sin(i * 0.05)]) * 60.0
-        t0 = time.perf_counter()
-        tree.tick()
-        if i >= WARMUP:
-            times.append((time.perf_counter() - t0) * 1000.0)
-    branches = (tree.counts[[1, 5, 8, 11]].sum(axis=1)).tolist()
-    return statistics.median(times), min(times), branches
 
 
-class Uncounted(agents.Tree):
-    """The array tree without the counts its overlay reads (``Tree.counts``, ``Tree.draw``):
-    the least work it does for a tick."""
-
-    def _tick(self, k, idx):
-        if self._kind[k] == _LEAF:
-            return self._call(self._leaf[k], idx)
-        return self._tick_composite(k, idx)
-
-
-def bench_class_tree(steps, kind=agents.Tree):
-    """The bench tree as arrays and as a class (``Flyer``), ticked in turns from one start.
+def bench_tree(ticks, one_core=False):
+    """The bench tree's tick (``Flyer``): (median, fastest) ms, and the agents per branch.
 
     Args:
-        steps: How many ticks to time.
-        kind: The array tree: ``agents.Tree``, or ``Uncounted`` for the same work as the
-            class's.
+        ticks: How many ticks to time, after WARMUP (the first compiles, or loads the cache).
+        one_core: Whether to tick on one core, instead of where ``run`` puts 5,000 agents.
 
     Returns:
-        The array tree's and the class's (median, fastest) ms, the median per-tick ratio,
-        arrays over class, the class forced onto one core, and whether both gave every
-        agent the same status at the end.
+        The median and the fastest ms, and how many agents reached recharge, flee, take off
+        and perform on the last tick.
     """
-    rng = np.random.default_rng(0)
-    swarm = Swarm(TREE_AGENTS, rng)
-    start = (swarm.pos.copy(), swarm.home.copy(), swarm.battery.copy(), swarm.airborne.copy())
-
-    def flyers():
-        pos, home, battery, airborne = start
-        return Flyer.population(
-            TREE_AGENTS,
-            pos=pos,
-            home_x=home[:, 0],
-            home_y=home[:, 1],
-            battery=battery,
-            airborne=airborne,
-        )
-
-    root = agents.Selector(
-        agents.Sequence(battery_low, fly_home, charge, memory=True),
-        agents.Sequence(threat_near, flee),
-        agents.Sequence(is_grounded, take_off, memory=True),
-        perform,
-    )
-    tree = kind(swarm, root)
-    pop = flyers()
-    clock = [0, 0]  # each side's tick, for its threat
-
-    def threat(side):
-        i = clock[side]
-        clock[side] += 1
-        return np.cos(i * 0.05) * 60.0, np.sin(i * 0.05) * 60.0
-
-    def arrays():
-        swarm.threat = np.array(threat(0))
-        tree.tick()
-
-    def ours():
-        Flyer.run(pop, *threat(1))
-
-    arrays_ms, class_ms, ratio = paired(arrays, ours, steps)
-    statuses = Flyer.run(pop, *threat(1))
-    swarm.threat = np.array(threat(0))
-    same = np.array_equal(statuses, tree.tick())
-    lone = flyers()
-    clock[1] = 0
-    with cores_from(TREE_AGENTS + 1):
-        one_core = median_ms(lambda: Flyer.run(lone, *threat(1)), steps)
-    return arrays_ms, class_ms, ratio, one_core, same
+    pop = flyers(TREE_AGENTS)
+    view = Flyer.tree_view(pop)
+    assert len(view.nodes) == 12
+    times = []
+    with cores_from(TREE_AGENTS + 1) if one_core else contextlib.nullcontext():
+        for i in range(ticks + WARMUP):
+            threat = np.cos(i * 0.05) * 60.0, np.sin(i * 0.05) * 60.0
+            t0 = time.perf_counter()
+            Flyer.run(pop, *threat)
+            if i >= WARMUP:
+                times.append((time.perf_counter() - t0) * 1000.0)
+    branches = view.counts[[1, 5, 8, 11]].sum(axis=1).tolist()
+    return statistics.median(times), min(times), branches
 
 
 def bench_ecosystem(steps):
@@ -424,7 +295,7 @@ class Forager(agents.Agent):
 
 
 class Flyer(agents.Agent):
-    # The bench tree's twelve nodes written as a class, leaf for leaf (bench_tree's).
+    # The bench tree: twelve nodes, four branches.
     home_x: float = 0.0
     home_y: float = 0.0
     battery: float = 1.0
@@ -617,28 +488,17 @@ def main():
     )
     print(f"  neighbours per boid within 20 units on the last step: {neighbours:.1f}")
 
-    median, fastest, branches = bench_tree(args.ticks)
-    ok = median <= TREE_GATE_MS
-    print(
-        f"tree tick, {TREE_AGENTS} agents x 12 nodes: median {median:.3f} ms, "
-        f"fastest {fastest:.3f} ms (gate {TREE_GATE_MS} ms: {'pass' if ok else 'FAIL'})"
-    )
-    print(f"  agents reaching recharge, flee, take off, perform on the last tick: {branches}")
-    tree_class_ok = True
-    for kind, what in (
-        (agents.Tree, "the array tree"),
-        (Uncounted, "the array tree without its counts"),
-    ):
-        arrays_ms, class_ms, ratio, one_core, same = bench_class_tree(args.ticks, kind)
-        ok_here = ratio >= 1.0 and same
-        tree_class_ok &= ok_here
+    tree_ok = True
+    for one_core, where in ((False, "where run puts it"), (True, "on one core")):
+        median, fastest, branches = bench_tree(args.ticks, one_core)
+        ok = median <= TREE_GATE_MS
+        tree_ok &= ok
         print(
-            f"tree tick, class ({Flyer.__name__}), {TREE_AGENTS} agents x 12 nodes, in turns with "
-            f"{what}: median {class_ms[0]:.3f} ms, fastest {class_ms[1]:.3f} ms; {what} "
-            f"{arrays_ms[0]:.3f} ms ({ratio:.2f}x, per tick: "
-            f"{'pass' if ok_here else 'FAIL'}{'' if same else ', statuses differ'})"
+            f"tree tick, class ({Flyer.__name__}), {TREE_AGENTS} agents x 12 nodes, {where}: "
+            f"median {median:.3f} ms, fastest {fastest:.3f} ms "
+            f"(gate {TREE_GATE_MS} ms: {'pass' if ok else 'FAIL'})"
         )
-    print(f"  the class on one core: median {one_core[0]:.3f} ms, fastest {one_core[1]:.3f} ms")
+    print(f"  agents reaching recharge, flee, take off, perform on the last tick: {branches}")
 
     median, fastest, (low, high), (born, died), churn = bench_ecosystem(args.ticks)
     eco_ok = median <= ECOSYSTEM_GATE_MS
@@ -689,8 +549,7 @@ def main():
             line += ")"
         print(line)
     gates = (
-        ok,
-        tree_class_ok,
+        tree_ok,
         boids_ok,
         eco_ok,
         churn_ok,
