@@ -1388,6 +1388,138 @@ def test_one_agent_out_of_range_on_all_cores_is_not_lost(monkeypatch):
         OverreachesSometimes.run(pop, 5)
 
 
+TABLE = np.arange(10.0)  # a module's array
+MANY = agent_module._CORES_FROM + 1_000  # all cores, at the threshold run() uses
+
+
+def guarded(read: str, debug: bool = False) -> type:
+    """A fresh class whose step reads past the end of an array only where an if says not to."""
+
+    class Argument(agents.Agent, debug=debug):
+        x: float = 0.0
+
+        def step(self, arr, k):
+            self.x += 1.0
+            if len(arr) > 20:  # arr has 10 items: never read
+                self.x += arr[20]
+            self.x += 0.25
+
+    class Field(agents.Agent, debug=debug):
+        x: float = 0.0
+
+        def step(self, arr, k):
+            self.x += 1.0
+            if self.id < 0:  # the agent's own field: no agent's id is
+                self.x += arr[k]
+
+    class Module(agents.Agent, debug=debug):
+        x: float = 0.0
+
+        def step(self, arr, k):
+            self.x += 1.0
+            if k < len(TABLE):
+                self.x += TABLE[k]
+
+    class Leaf(agents.Agent, debug=debug):
+        x: float = 0.0
+
+        @agents.leaf
+        def look(self, arr, k):
+            self.x += 1.0
+            if len(arr) > k:
+                self.x += arr[k]
+            return agents.SUCCESS
+
+        tree = agents.Sequence(look)
+
+    class Writes(agents.Agent, debug=debug):  # into an array passed to run: one core
+        x: float = 0.0
+
+        def step(self, arr, k):
+            arr[0] += 1.0
+            self.x += 1.0
+            if len(arr) > 20:
+                self.x += arr[20]
+
+    return {"argument": Argument, "field": Field, "module": Module, "leaf": Leaf,
+            "writes": Writes}[read]  # fmt: skip
+
+
+@pytest.mark.parametrize("read", ["argument", "field", "module", "leaf", "writes"])
+def test_a_guarded_read_numba_hoisted_runs_the_same_on_one_core_all_cores_and_debug(
+    monkeypatch, read
+):
+    # On all cores numba reads arr[20] (or arr[k], k a parameter) once, before any agent and
+    # outside the if that guards it; out of range, it stopped every agent, and the replay,
+    # which keeps to the if, found no error. The run is then the one-core run's.
+    got = {}
+    for mode in ("one core", "all cores", "debug"):
+        monkeypatch.setattr(agent_module, "_CORES_FROM", 10**12 if mode == "one core" else MANY)
+        kind = guarded(read, debug=mode == "debug")
+        pop, arr = kind.population(MANY), np.arange(10.0)
+        for _ in range(2):  # the second run finds both kernels built
+            kind.run(pop, arr, 20)
+        got[mode] = pop.x, arr
+        step = kind._step
+        if mode == "all cores" and read == "writes":
+            assert step.writes and step.kernel_cores is None
+        elif mode == "all cores":
+            assert step.kernel_cores is not None and step.kernel_cores.signatures
+            if read != "module":  # numba lifts no read of a module's array
+                assert step.kernel.signatures  # run() ran it on one core
+    want = 2.5 if read == "argument" else 2.0
+    for x, arr in got.values():
+        assert x.tolist() == [want] * MANY
+        assert arr.tolist() == [*([2.0 * MANY] if read == "writes" else [0.0]), *range(1, 10)]
+
+
+class HoistedAndOverreaches(agents.Agent):
+    x: float = 0.0
+
+    def step(self, arr, bad, zero):
+        d = 0.0 if self.id == zero else 2.0
+        self.x = 1.0 / d  # inf for one agent: numpy's rule, no error
+        if len(arr) > 20:  # never read, but numba reads it before the agents on all cores
+            self.x += arr[20]
+        if self.id == bad:
+            self.x += arr[self.id]
+
+
+class ReadsPastTheEnd(agents.Agent):
+    x: float = 0.0
+
+    def step(self, arr):
+        self.x += arr[20]
+
+
+@pytest.mark.parametrize("cores", [False, True])
+@pytest.mark.parametrize("bad, zero", [(-1, 10), (5_990, 10), (10, 5_990)])
+def test_an_agents_error_beside_a_hoisted_read_is_named_on_its_line(monkeypatch, cores, bad,
+                                                                     zero):  # fmt: skip
+    # The one-core run after all cores raises the agent's error, which is said as on one
+    # core; dividing by zero in an agent the replay passes first is not the error.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = HoistedAndOverreaches.population(6_000)
+    if bad < 0:
+        HoistedAndOverreaches.run(pop, np.arange(10.0), bad, zero)
+        assert pop.x[zero] == math.inf and pop.x[zero + 1] == 0.5
+        return
+    at = HoistedAndOverreaches.step.__code__.co_firstlineno + 6
+    with pytest.raises(IndexError, match=rf"line {at}: `self.x \+= arr\[self.id\]`: an index is "
+                       rf"out of range: index {bad} is out of bounds"):  # fmt: skip
+        HoistedAndOverreaches.run(pop, np.arange(10.0), bad, zero)
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_hoisted_read_out_of_range_for_every_agent_is_named_on_its_line(monkeypatch, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = ReadsPastTheEnd.population(6_000)
+    at = ReadsPastTheEnd.step.__code__.co_firstlineno + 1
+    with pytest.raises(IndexError, match=rf"line {at}: `self.x \+= arr\[20\]`: an index is out"):
+        ReadsPastTheEnd.run(pop, np.arange(10.0))
+    assert not pop.x.any()
+
+
 K = 1.0
 
 

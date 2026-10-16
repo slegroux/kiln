@@ -73,13 +73,18 @@ _RNG = hashlib.sha1(inspect.getsource(_rng).encode()).hexdigest()
 
 PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
-# that thread's agents are skipped, silently. So each agent marks itself done.
+# that thread's agents are skipped, silently. So each agent marks itself: STARTED as its
+# step begins, FINISHED once it ends. numba also hoists a read it sees as the same for every
+# agent, such as arr[20] of an array passed to run, out of the loop and out of the ``if``
+# that guards it, so that it runs before any agent: where it is out of range, no agent
+# starts at all, though the step is correct (``Agent.run`` then runs it on one core).
 DONE = "_kiln_done"
+STARTED, FINISHED = 1, 2
 
 _LOOP = """
 def {name}({header}):
     for {row} in {loop}({count}):
-{body}{done}
+{start}{body}{done}
 """
 
 
@@ -278,7 +283,8 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
     It calls the step for each agent; compiled, a tree's loop runs the tick's lines itself,
     which numba would otherwise copy into the loop whole, a copy that grows as the tree's
     size times its number of variables. On all cores the loop is numba's ``prange``, takes
-    ``done`` after the count, and marks each agent done.
+    ``done`` after the count, and marks each agent started, then done (``STARTED``,
+    ``FINISHED``).
     """
     # The loop names the step's parameters its own way, so a parameter named like a name
     # the loop uses (range, or one of Kiln's) can't hide it.
@@ -302,8 +308,9 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         row=ROW,
         loop=PRANGE if cores else "range",
         count=COUNT,
+        start=f"        {DONE}[{ROW}] = {STARTED}\n" if cores else "",
         body=body,
-        done=f"\n        {DONE}[{ROW}] = True" if cores else "",
+        done=f"\n        {DONE}[{ROW}] = {FINISHED}" if cores else "",
     )
 
 
@@ -384,9 +391,10 @@ def replay(
 
     The compiled step names no line when it fails while it runs; this finds it. Nothing
     the user holds changes: the arrays are copied, inside tuples too, and Python's and
-    numpy's random generators are put back as they were. Given ``want``, the error the
-    compiled step raised, only that error counts: Python stops where compiled code doesn't
-    (``math.sqrt(-1)``, ``1 / 0``), and such an agent's step is cut short and passed over.
+    numpy's random generators are put back as they were. Python stops where compiled code,
+    under numpy's rule, doesn't (``1 / 0``, ``math.exp(1000)``, ``math.sqrt(-1)``): such an
+    agent's step is cut short and passed over. Given ``want``, the error the compiled step
+    raised, only that error counts.
 
     Args:
         step: The rewritten step.
@@ -408,12 +416,21 @@ def replay(
             try:
                 step.one(int(row), *arrays, *args)
             except Exception as error:
-                if want is None or (type(error) is type(want) and str(error) == str(want)):
+                if want is not None:
+                    if type(error) is type(want) and str(error) == str(want):
+                        return error
+                elif not _python_only(error):
                     return error
         return None
     finally:
         random.setstate(states[0])
         np.random.set_state(states[1])
+
+
+def _python_only(error: Exception) -> bool:
+    """Whether only Python raises ``error``: compiled, numpy's rule gives inf, nan or 0."""
+    domain = isinstance(error, ValueError) and str(error) == "math domain error"
+    return isinstance(error, ArithmeticError) or domain
 
 
 FRESH = object()  # build's ``pinned`` when it should pin the step's globals itself
@@ -439,7 +456,8 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
 
     Returns:
         The kernel, called as ``kernel(n, *columns, *olds, *lists, *reach, *draws, *args)``,
-        and on all cores ``kernel(n, done, ...)``, with ``done`` an (n,) bool array it sets.
+        and on all cores ``kernel(n, done, ...)``, with ``done`` an (n,) int8 array of zeros
+        in which it marks each agent ``STARTED``, then ``FINISHED``.
     """
     one = step.one
     if step.debug:

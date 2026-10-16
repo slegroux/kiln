@@ -154,7 +154,10 @@ class Agent:
     core, since that function already uses them, and Kiln runs one all-cores step at a
     time; so does one passed a tuple of tuples, such as the corners ``((0, 0), (w, h))``,
     or that writes one, which numba's all-cores loop can't take (a numpy array or a
-    module constant can be).
+    module constant can be). On all cores numba reads what is the same for every agent,
+    such as ``arr[20]`` of an array passed to ``run``, once before the agents, even inside
+    an ``if`` that guards it; a run in which that read is out of range runs on one core,
+    with the same result.
     A step that writes into an array passed to ``run``, such as ants laying scent in a grid,
     always runs on one core instead, at any number of agents: the agents take their turns
     in order, each one seeing what the ones before it wrote, the same from run to run.
@@ -585,7 +588,7 @@ class Agent:
         out = np.zeros(len(pop), np.int8) if step.role == "tree" else None  # the root's status
         extras = [] if out is None else [out, *kinds]
         n, arrays = len(pop), [*columns, *olds, *lists, *extras]
-        done = np.zeros(n, np.bool_) if cores else None
+        done = np.zeros(n, np.int8) if cores else None  # each agent's marks (_compile.DONE)
         # The tree's state as the run found it: an agent that fails on all cores is found
         # again from where it started, not from a composite it finished on the way.
         kept = getattr(pop, step.state).copy() if cores and step.state is not None else None
@@ -609,11 +612,24 @@ class Agent:
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
             return out
-        if done is not None and not done.all():  # an agent's error, dropped by numba
+        if done is not None and n and not done.any():
+            # No agent started: what numba hoisted out of the loop failed, such as a read
+            # guarded by an if that is out of range. Every agent is as the run found it, so
+            # the run is the one-core run's, error or not.
+            if step.kernel is None:
+                step.kernel = _compile.build(step, pinned=pinned)
+            try:
+                with _compile.quiet(step, step.kernel):
+                    step.kernel(n, *arrays, *shared)
+            except Exception as error:
+                _raise(cls, step, error, n, arrays, args)
+            return out
+        if done is not None and not (finished := done == _compile.FINISHED).all():
+            # an agent's error, dropped by numba
             if kept is not None:
                 state = getattr(pop, cast(str, step.state))
-                state[~done] = kept[~done]
-            _raise(cls, step, None, np.flatnonzero(~done), arrays, args)
+                state[~finished] = kept[~finished]
+            _raise(cls, step, None, np.flatnonzero(~finished), arrays, args)
         return out
 
 
