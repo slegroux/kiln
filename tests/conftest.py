@@ -141,12 +141,10 @@ def raises_bad_type(error, match=None, param=None):
         info.match(match)
 
 
-def load_module(name: str, path: Path, *, register: bool = False):
-    """Imports the file at ``path`` as module ``name``; ``register`` adds it to ``sys.modules``."""
+def load_module(name: str, path: Path):
+    """Imports the file at ``path`` as module ``name``, without registering it in sys.modules."""
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    if register:
-        sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 

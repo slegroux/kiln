@@ -156,7 +156,8 @@ class Voices:
         ids: The ids of the agents the slots play (read-only).
         bank_ids: The ids of the agents the bank's rows play (read-only).
         call_ids: The ids of the agents whose calls the last ``update`` played.
-        call_time: When those calls are heard; None before any call.
+        call_time: When those calls are heard, on ``kiln.clock.time``; None after an update
+            that played none.
         calls_dropped: How many calls were not played, past ``polyphony``.
 
     Raises:
