@@ -226,3 +226,28 @@ def test_master_and_mic_have_a_repr():
 def test_nan_is_refused_by_the_master_volume():
     with pytest.raises(ValueError, match="NaN"):
         kiln.master.volume = float("nan")
+
+
+def test_the_remembered_windowed_rect_is_forgotten_when_a_run_ends(monkeypatch):
+    import glfw
+
+    from kiln import _state, utils
+
+    calls = []
+    monkeypatch.setattr(glfw, "get_window_monitor", lambda handle: None)
+    monkeypatch.setattr(glfw, "get_window_pos", lambda handle: (5, 6))
+    monkeypatch.setattr(glfw, "get_window_size", lambda handle: (700, 500))
+    monkeypatch.setattr(glfw, "get_primary_monitor", lambda: "monitor")
+    monkeypatch.setattr(
+        glfw,
+        "get_video_mode",
+        lambda monitor: type("M", (), {"size": (1920, 1080), "refresh_rate": 60})(),
+    )
+    monkeypatch.setattr(glfw, "set_window_monitor", lambda *args: calls.append(args))
+    monkeypatch.setattr(utils, "_window", lambda what="": type("W", (), {"_handle": "h"})())
+    monkeypatch.setattr(utils, "_windowed_rect", None)
+
+    kiln.window.fullscreen = True  # a first run leaves fullscreen remembered
+    assert utils._windowed_rect == (5, 6, 700, 500)
+    _state.reset()  # the run ended
+    assert utils._windowed_rect is None

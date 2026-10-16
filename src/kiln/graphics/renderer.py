@@ -1114,6 +1114,7 @@ class Renderer2D:
         self.style = Style()
         self.matrix = IDENTITY
         self._warned_unended_fbo = False
+        self._warned_unended_shader = False
         # True while flush() renders mid-frame (end_frame then keeps the target stack).
         self._flushing = False
         self.instances = array("f")
@@ -2135,10 +2136,12 @@ class Renderer2D:
         self.vbos.drain()
         self.pipelines.drain()
         if self.current_shader is not None:
-            self._warn_at_draw(
-                "A frame ended inside a `with shader:` scope (kept open across methods "
-                "through contextlib.ExitStack?); the shader was ended for you."
-            )
+            if not self._warned_unended_shader:
+                self._warned_unended_shader = True
+                self._warn_at_draw(
+                    "A frame ended inside a `with shader:` scope (kept open across methods "
+                    "through contextlib.ExitStack?); the shader was ended for you."
+                )
             self.current_shader = None
         self._shrink_if_oversized()
         self.draw_calls = 0

@@ -405,7 +405,7 @@ class Vbo:
         self._formats[key] = layout
         try:
             self._fill({key: array})
-        except RuntimeError:
+        except BaseException:
             self._formats = formats
             raise
 
