@@ -25,13 +25,6 @@ from kiln.testing import drain_calls
 SECRET = "sk-ant-api03-NOT-A-REAL-KEY"
 
 
-@pytest.fixture(autouse=True)
-def empty_inbox():
-    _state.inbox.clear()
-    yield
-    _state.inbox.clear()
-
-
 def result(answer=None, *, is_error=False, status=None, errors=None, text=None):
     """A ``ResultMessage`` as the SDK gives it, for the fields the backend reads."""
     return SimpleNamespace(

@@ -5,6 +5,7 @@ import math
 
 import numpy as np
 import pytest
+from conftest import at
 
 import kiln
 from kiln import _state, agents
@@ -25,22 +26,6 @@ from kiln.sound._shared import (
 )
 from kiln.sound._shared import H_SCHED_N as H_SCHED
 from kiln.testing import pinned_clock
-
-
-@pytest.fixture
-def hooks(monkeypatch):
-    """A frame loop of the test's own, with Kiln's clocks read afresh."""
-    from kiln.agents import rhythm
-
-    monkeypatch.setattr(_state, "frame_hooks", [])
-    monkeypatch.setattr(_state, "step_hooks", [])
-    monkeypatch.setattr(_state, "fixed_clocks", {})
-    monkeypatch.setattr(rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None))
-
-
-def at(frame):
-    _state.start_time = 0.0
-    _state.frame_num = frame
 
 
 def sine():

@@ -20,14 +20,6 @@ from kiln.testing import drain_calls, render_frames
 
 
 @pytest.fixture(autouse=True)
-def empty_inbox():
-    """Writes that a test leaves queued must not land in a later test's first frame."""
-    _state.inbox.clear()
-    yield
-    _state.inbox.clear()
-
-
-@pytest.fixture(autouse=True)
 def no_model(monkeypatch):
     """No test here reaches a real model: a Minds without think fails at its first call."""
 

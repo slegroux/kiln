@@ -8,18 +8,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import at
 
 import kiln
 from kiln import _state, agents
 from kiln.testing import pinned_clock, render_frames
-
-
-@pytest.fixture
-def hooks(monkeypatch):
-    """A frame loop of the test's own: no frame or step hooks but the ones the test adds."""
-    monkeypatch.setattr(_state, "frame_hooks", [])
-    monkeypatch.setattr(_state, "step_hooks", [])
-    monkeypatch.setattr(_state, "fixed_clocks", {})
 
 
 def make(n=50, **kwargs):
@@ -31,12 +24,6 @@ def make(n=50, **kwargs):
 def circular(a, b):
     """The shortest signed distance from ``b`` to ``a`` on the circle of phases."""
     return (a - b + 0.5) % 1.0 - 0.5
-
-
-def at(frame):
-    """Moves a pinned clock to ``frame`` (with the clock started at 0, as a run starts it)."""
-    _state.start_time = 0.0
-    _state.frame_num = frame
 
 
 # --- the waves

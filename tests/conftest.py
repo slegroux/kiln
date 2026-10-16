@@ -195,6 +195,39 @@ def pinned_clock():
         yield PINNED_FPS
 
 
+@pytest.fixture(autouse=True)
+def empty_inbox():
+    """Writes that a test leaves queued must not land in a later test's first frame."""
+    from kiln import _state
+
+    _state.inbox.clear()
+    yield
+    _state.inbox.clear()
+
+
+@pytest.fixture
+def hooks(monkeypatch):
+    """A frame loop of the test's own: no frame or step hooks but the ones the test adds.
+
+    The rhythm's frame-loop latch is reset too, so each test installs it afresh.
+    """
+    from kiln import _state
+    from kiln.agents import rhythm
+
+    monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(_state, "step_hooks", [])
+    monkeypatch.setattr(_state, "fixed_clocks", {})
+    monkeypatch.setattr(rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None))
+
+
+def at(frame):
+    """Moves a pinned clock to ``frame`` (with the clock started at 0, as a run starts it)."""
+    from kiln import _state
+
+    _state.start_time = 0.0
+    _state.frame_num = frame
+
+
 @pytest.fixture
 def cursor_calls(monkeypatch):
     """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
