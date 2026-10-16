@@ -286,18 +286,19 @@ Run it with `uv run python examples/24_neuroevolution.py`. Source:
 ### Down the track
 
 A flock of 260 follows a looping track and splits round three rocks that sit on it, then
-meets again behind them. Three steering forces and a little separation make all of it:
-`follow_path` keeps the agents on the track and sends them round it, `avoid` swerves them round the rocks (the rings are the
-radii it is given), and `contain` turns them back from the window's edge. It is an original
-piece, after Craig Reynolds' path following and obstacle avoidance (1999).
+meets again behind them. A runner is one `Runner` class, and three steering forces and a
+little separation in its step make all of it: `follow_path` keeps each runner in its lane
+of the track and sends it round, `avoid` swerves it round the rocks (the rings are the radii
+it is given), and `contain` turns it back from the window's edge. It is an original piece,
+after Craig Reynolds' path following and obstacle avoidance (1999).
 
 ```{python}
 #| echo: false
 show_video(example("27_paths.py").Paths(), frames=120, start=181, size=(1000, 640), fps=30, width=640, crf=28, poster="last")
 ```
 
-The techniques: [`follow_path`, `avoid` and `contain`](tutorials/agents.qmd#paths-and-obstacles),
-with `avoid` taking priority over the other forces while a rock is ahead.
+The techniques: [`follow_path`, `avoid` and `contain`](tutorials/agents.qmd#paths-and-obstacles)
+for one runner, with `avoid` picked over the other forces by an `if` while a rock is ahead.
 
 Run it with `uv run python examples/27_paths.py`. Source:
 [`examples/27_paths.py`](https://github.com/slegroux/kiln/blob/main/examples/27_paths.py).
@@ -306,11 +307,11 @@ Run it with `uv run python examples/27_paths.py`. Source:
 ::: {.gallery-card}
 ### Ink in the draught
 
-1500 agents ride the currents of a noise `FlowField` and leave trails of light, which the
-window never clears but fades a little each frame. Where the currents meet, the agents gather
-into bright ribbons; an agent that has ridden for a few seconds starts again somewhere new, so
-the picture keeps filling in. It is an original piece, after Craig Reynolds' flow field
-following (1999).
+1500 riders, one `Rider` class, ride the currents of a noise `FlowField` and leave trails
+of light, which the window never clears but fades a little each frame. Where the currents
+meet, the riders gather into bright ribbons; a rider that has ridden for a few seconds
+starts again somewhere new, so the picture keeps filling in. It is an original piece, after
+Craig Reynolds' flow field following (1999).
 
 ```{python}
 #| echo: false
@@ -318,7 +319,8 @@ show_video(example("28_flow_field.py").FlowFieldExample(), frames=90, start=211,
 ```
 
 The techniques: a [`FlowField`](tutorials/agents.qmd#flow-fields) filled with `fill_noise`,
-`follow` to steer along it, and a faded `Fbo` for the trails.
+`follow` to steer one rider along it, the field passed to `Rider.run`, and a faded `Fbo`
+for the trails.
 
 **Controls.** `space` pauses, `esc` quits.
 
