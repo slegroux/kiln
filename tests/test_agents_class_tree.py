@@ -1487,6 +1487,44 @@ def test_overlay_of_a_tree_of_more_than_31_nodes(tmp_path, monkeypatch, mode):
     assert view.counts[31:].sum() > 0  # the second word holds counts too
 
 
+@pytest.mark.parametrize("nodes", [31, 32])
+def test_overlay_keeps_31_nodes_to_a_word_in_debug_mode(tmp_path, nodes):
+    """A word holds 31 nodes, so debug mode's Python ints stay within an int64.
+
+    The last node returns RUNNING, the top bits of its word: at 32 nodes to a word, the 32nd
+    node's RUNNING would be 3 << 62, past an int64, and debug mode's store would overflow.
+    """
+    ok = "ok, " * (nodes - 2)
+    kind = load(
+        tmp_path / f"wide_{nodes}.py",
+        textwrap.dedent(
+            f"""
+            from kiln import agents
+
+            class Scripted(agents.Agent, debug=True):
+                @agents.leaf
+                def ok(self):
+                    return agents.SUCCESS
+
+                @agents.leaf
+                def last(self):
+                    return agents.RUNNING
+
+                tree = agents.Sequence({ok}last)
+            """
+        ),
+    )
+    n = 7
+    pop = kind.population(n)
+    view = kind.tree_view(pop)
+    kind.run(pop)
+    assert len(view.nodes) == nodes
+    record = pop._kiln_nodes_Scripted
+    assert record.dtype == np.int64 and record.shape == (n, -(-nodes // 31))
+    assert (view.counts.sum(axis=1) == n).all()  # every agent reached every node
+    assert view.counts[-1, agents.RUNNING] == n and view.counts[0, agents.RUNNING] == n
+
+
 @pytest.mark.parametrize("debug", [True, pytest.param(False, marks=pytest.mark.slow)])
 def test_overlay_counts_follow_kill_and_spawn(tmp_path, one_core, debug):
     n, k = 40, 6

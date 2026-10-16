@@ -382,7 +382,8 @@ class Agent:
     def tree_view(cls, pop: Population) -> TreeView:
         """The class's tree as it runs on ``pop``: its nodes, their counts, and the overlay.
 
-        Made once, in ``setup``, and read at any time: ``counts`` is always the last run's::
+        Made once, in ``setup``, and read at any time: ``counts`` is what each current
+        agent's tree returned at its last run::
 
             self.tree = Drone.tree_view(self.pop)  # in setup
             Drone.run(self.pop, dt)  # in update
@@ -606,8 +607,8 @@ class Agent:
 class TreeView:
     """An agent class's tree as it runs on a population, made by ``Agent.tree_view(pop)``.
 
-    It reads what each agent's tree returned at its last ``run``, which every run keeps
-    per agent in the population, so it is never out of date.
+    It reads what each current agent's tree returned at its last ``run``, which every run
+    keeps per agent in the population.
 
     Attributes:
         pop: The population.
