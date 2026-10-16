@@ -24,9 +24,6 @@ def _forget_windowed_rect() -> None:
     _windowed_rect = None
 
 
-_state.reset_hooks.append(_forget_windowed_rect)
-
-
 def _window(what: str = "kiln.window"):
     if _state.window is None:
         raise RuntimeError(
@@ -316,6 +313,8 @@ class Window:
         is_fullscreen = bool(glfw.get_window_monitor(handle))
         if fullscreen and not is_fullscreen:
             _windowed_rect = (*glfw.get_window_pos(handle), *glfw.get_window_size(handle))
+            if _forget_windowed_rect not in _state.reset_hooks:
+                _state.reset_hooks.append(_forget_windowed_rect)
             monitor = glfw.get_primary_monitor()
             mode = glfw.get_video_mode(monitor)
             glfw.set_window_monitor(handle, monitor, 0, 0, *mode.size, mode.refresh_rate)

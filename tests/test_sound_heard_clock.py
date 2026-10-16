@@ -112,9 +112,11 @@ def test_stopping_the_last_sequencer_mid_frame_leaves_the_frames_reading(monkeyp
     seq = Sequencer(bpm=120)
     seq.pattern(kiln.HiHat(), "x")
     seq.start()
-    effects._clock["heard"] = 3000.0  # the frame hook's reading for this frame
-    first = kiln.master.time
-    assert first == pytest.approx(3000.0 / SR, abs=1e-12)
-    seq.stop()
-    assert kiln.master.time == first  # the frame's later reads agree
-    _state.reset()
+    try:
+        effects._clock["heard"] = 3000.0  # the frame hook's reading for this frame
+        first = kiln.master.time
+        assert first == pytest.approx(3000.0 / SR, abs=1e-12)
+        seq.stop()
+        assert kiln.master.time == first  # the frame's later reads agree
+    finally:
+        _state.reset()
