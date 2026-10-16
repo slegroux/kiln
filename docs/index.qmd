@@ -95,9 +95,10 @@ produces arrays, from PyTorch or MLX to a data frame, can feed a sketch from the
 
 ### Sketch agents
 
-`kiln.agents` puts agents inside the sketch: a `Population` kept as arrays, senses,
-steering forces and a behaviour tree that decides for every agent at once, so a thousand
-of them can perceive, decide and act sixty times a second. The
+`kiln.agents` puts agents inside the sketch. You write one agent as a class, its fields
+and a `step` in plain Python, and Kiln runs every agent's step compiled, over arrays, with
+senses, steering forces and a behaviour tree whose leaves are written for one agent too, so
+a thousand of them can perceive, decide and act sixty times a second. The
 [agents tutorial](tutorials/agents.qmd) builds a flock that runs from the mouse, and the
 [ecosystems tutorial](tutorials/ecosystems.qmd) lets agents eat, breed and evolve small brains.
 
