@@ -25,7 +25,7 @@ paused.) The steps run at a fixed 60 a second through ``kiln.clock.fixed_steps``
 chase is the same at any frame rate.
 
 Mouse   click to call the embers there (they still chase what they see)
-Keys    space pause   h caption   esc quit
+Keys    space pause   t the tree   h caption   esc quit
 
 Run: uv run python examples/17_predators.py [--frames N]
 """
@@ -75,9 +75,8 @@ class Creature(agents.Agent):
     goal_y: float = math.nan
     full: float = 0.0  # seconds left of being too full to hunt
     age: float = 9.0  # seconds since birth, for the newborn glimmer
-    # How the agent is drawn: a minnow's place on the glaze, from pale to deep, and an
-    # ember's heat.
-    shine: float = 0.0
+    tone: float = 0.0  # a minnow's place on the glaze, from pale to deep
+    glow: float = 0.0  # an ember's heat: a full ember burns lower
 
     @agents.leaf
     def look(self):
@@ -179,11 +178,9 @@ class Creature(agents.Agent):
         self.full = max(self.full - dt, 0.0)
         # Each minnow has its own shade of the glaze, palest while it bolts and while newborn;
         # a full ember burns lower.
-        if self.kind == PREY:
-            shade = 0.0 if self.mode == FLEE else 0.3 + 0.5 * (self.id * 0.618034 % 1.0)
-            self.shine = shade * min(self.age / 1.5, 1.0)
-        else:
-            self.shine = 0.3 if self.full > 0 else 0.9
+        shade = 0.0 if self.mode == FLEE else 0.3 + 0.5 * (self.id * 0.618034 % 1.0)
+        self.tone = shade * min(self.age / 1.5, 1.0)
+        self.glow = 0.3 if self.full > 0 else 0.9
         return agents.RUNNING
 
     # Every agent looks, then picks its mode by its kind, then swims. Each kind's branch
@@ -238,9 +235,11 @@ class Predators(kiln.App):
             W * 0.32,
             H * 0.3,
         )
+        self.tree = Creature.tree_view(self.pop)  # the tree's nodes and counts, for the overlay
         self.bursts = []  # (x, y, time) where a minnow was eaten
         self.paused = False
         self.caption = True
+        self.show_tree = True
         self.steps = 0
         self.time = 0.0
         self.eaten = 0
@@ -293,8 +292,8 @@ class Predators(kiln.App):
         pop = self.pop
         prey = pop.kind == PREY
         ember = ~prey
-        fish = glaze("turquoise", pop.shine)
-        glow = pop.shine
+        fish = glaze("turquoise", pop.tone)
+        glow = pop.glow
         with self.trails:
             kiln.blend(Blend.ALPHA)
             kiln.fill(0, 0, 0, FADE)
@@ -334,6 +333,8 @@ class Predators(kiln.App):
             kiln.circles(pop.pos[ember], 3.4, with_alpha(heat(0.55 + 0.45 * glow[ember]), 255))
             self.draw_bursts()
             self.draw_goal()
+        if self.show_tree:
+            self.tree.draw(24, 24)
         if self.caption:
             caption(
                 "Shoal",
@@ -379,6 +380,8 @@ class Predators(kiln.App):
     def key_pressed(self, key):
         if key == ord(" "):
             self.paused = not self.paused
+        elif key == ord("t"):
+            self.show_tree = not self.show_tree
         elif key == ord("h"):
             self.caption = not self.caption
 

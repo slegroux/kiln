@@ -19,7 +19,7 @@ spark before the run. The steps run at a fixed 60 a second through
 hotter the more neighbours crowd it, from dull red at the edge of a flock to yellow heat
 in its heart, and white-hot while it flees. It leaves a short fading trail.
 
-Keys    space pause   h caption   esc quit
+Keys    space pause   t the tree   h caption   esc quit
 Mouse   move it near the sparks
 
 Run: uv run python examples/16_flocking.py [--frames N]
@@ -139,8 +139,10 @@ class Flocking(kiln.App):
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * CRUISE,
         )
         self.mouse = (math.nan, math.nan)  # where the mouse is, once it has entered the window
+        self.tree = Spark.tree_view(self.pop)  # the tree's nodes and counts, for the overlay
         self.paused = False
         self.caption = True
+        self.show_tree = True
         self.steps = 0
 
     def step(self, dt):
@@ -184,6 +186,8 @@ class Flocking(kiln.App):
                 kiln.stroke(width=1)
                 kiln.stroke(*ASH, 40)
                 kiln.circle(*self.mouse, FEAR)
+        if self.show_tree:
+            self.tree.draw(24, 24)
         if self.caption:
             caption(
                 "Embers in a draught",
@@ -200,6 +204,8 @@ class Flocking(kiln.App):
     def key_pressed(self, key):
         if key == ord(" "):
             self.paused = not self.paused
+        elif key == ord("t"):
+            self.show_tree = not self.show_tree
         elif key == ord("h"):
             self.caption = not self.caption
 
