@@ -831,7 +831,21 @@ def _raise(
         from kiln.agents import _compile
 
         want = error if out_of_range else None  # only the error compiled code raised
-        found = error if step.debug else _compile.replay(step, rows, arrays, args, want)
+        # The step's own raise or assert that may have raised it. The replay runs the agents
+        # again from where the compiled step left them, so it may meet another such line
+        # first: one line is said without it, and of several none is guessed.
+        sites = [] if step.debug or error is None else _checks.own_sites(step, error)
+        if error is not None and len(sites) == 1 and sites[0][2]:
+            part, node, _ = sites[0]
+            raise type(error)(_checks.at_site(part, node, error)) from error
+        if step.debug:
+            found = error
+        elif len(sites) > 1:
+            found = None
+        else:
+            found = _compile.replay(step, rows, arrays, args, want)
+            if error is None and found is not None and len(_checks.own_sites(step, found)) > 1:
+                error, found = found, None  # on all cores: say what it was, without a line
         message = _checks.stopped(step, found, error)
         hint = found is not None and _checks.python_only(found)  # only a line: not the error
         kind = type(found) if found is not None and not hint else type(error or RuntimeError())

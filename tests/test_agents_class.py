@@ -468,7 +468,11 @@ def test_a_local_an_if_may_leave_unset_is_refused_on_its_line(kind, debug):
         kind.run(kind.population(10), 0.5)
 
 
-DEBUG = True  # a module constant an if tests
+DEBUG = True  # module constants an if tests: numba fixes them, so one branch always runs
+WIND = 0.5
+MODE = "fast"
+FLAG = np.True_
+CONFIG = None
 
 
 # Correct steps the refusal must not touch: a local set on every path, or read only where it
@@ -593,7 +597,42 @@ class ReadsBehindAnAnd(agents.Agent):
         self.x += 1.0 if near and k > 0 else 0.0
 
 
+class SetsWhereTheModuleSays(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if WIND > 0:
+            push = WIND * dt
+        if MODE == "fast" and not CONFIG:
+            speed = 2.0
+        if FLAG:
+            k = 1.0
+        if CONFIG is None:
+            j = 1.0
+        self.x += push * speed + k + j
+
+
+class SetsWhereRunsArgumentSays(agents.Agent):  # dt is the same for every agent of a run
+    x: float = 0.0
+
+    def step(self, dt):
+        if dt > 0:
+            k = dt
+        self.x += k
+
+
+class SetsInItsTest(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if (k := self.id * 1.0) > 5.0:
+            pass
+        self.x += k
+
+
 SET = [
+    SetsWhereTheModuleSays,
+    SetsWhereRunsArgumentSays,
     SetsOnEveryPath,
     SetsInALoopThatRuns,
     SetsBeforeABreak,
@@ -3116,3 +3155,58 @@ def test_a_steps_own_raise_or_assert_is_said_on_its_line(monkeypatch, kind, erro
     line = marked(kind._step)
     with pytest.raises(error, match=rf"{kind.__name__}.step .*line {line}: `[^`]+`: {says}$"):
         kind.run(kind.population(6_000), 0.5)
+
+
+@numba.njit
+def bump(a):
+    a += 1.0  # an @njit helper's own line: not the step's
+    return a[0]
+
+
+class AddsThroughAHelper(agents.Agent):
+    x: float = 0.0
+
+    def step(self, arr):
+        self.x += bump(arr)
+
+
+def test_an_array_changed_in_place_in_a_helper_is_not_said_on_the_steps_line(one_core):
+    # numba's own error, rather than one naming self.x += bump(arr) as the change
+    with pytest.raises(AttributeError):
+        AddsThroughAHelper.run(AddsThroughAHelper.population(10), np.zeros(3))
+
+
+class TwoAsserts(agents.Agent):  # the compiled step stops at agent 7's second assert
+    x: float = 3.5
+
+    def step(self, dt):
+        self.x += 1.0
+        assert self.x < 5.0
+        assert self.id != 7
+
+
+class TwoRaises(agents.Agent):
+    x: float = 3.5
+
+    def step(self, dt):
+        self.x += 1.0
+        if self.x >= 5.0:
+            raise ValueError("bad")
+        if self.id == 7:
+            raise ValueError("bad")
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+@pytest.mark.parametrize(
+    ("kind", "error", "says"),
+    [(TwoAsserts, AssertionError, "the assert failed"), (TwoRaises, ValueError, "bad")],
+    ids=["two asserts", "two raises"],
+)
+def test_two_lines_that_raise_the_same_error_name_none(monkeypatch, kind, error, says, cores):
+    # Run again from where the compiled step left the agents, the first assert would fail
+    # for agent 0: of two lines that may have raised it, none is guessed.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = type(kind.__name__, (kind,), {})
+    n = 6_000 if cores else 64
+    with pytest.raises(error, match=rf"{kind.__name__}.step \([^)]*\): {says}; run the class"):
+        kind.run(kind.population(n), 0.5)

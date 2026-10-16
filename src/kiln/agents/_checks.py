@@ -844,6 +844,43 @@ def raised(step: kiln.agents._rewrite.Step) -> tuple:
     return tuple(kinds)
 
 
+def own_sites(step: kiln.agents._rewrite.Step, error: BaseException) -> list:
+    """The step's own ``raise`` and ``assert`` lines that may have raised ``error``.
+
+    One that raises the error's very type and, if its message is written out, the same
+    message: ``(part, node, written)`` triples, a tree's leaves' included, ``written``
+    False for a message worked out as the step runs, which may be any. ``replay`` runs the
+    agents again from where the compiled step left them, so where two lines may have
+    raised it, the one it meets first may not be the one that did.
+    """
+    sites = []
+    for part in step.parts or (step,):
+        names = {**vars(builtins), **part.one.__globals__}
+        for node in ast.walk(part.tree) if part.tree is not None else ():
+            if isinstance(node, ast.Assert):
+                kind, said = AssertionError, node.msg
+            elif isinstance(node, ast.Raise) and node.exc is not None:
+                call = node.exc if isinstance(node.exc, ast.Call) else None
+                kind = resolve(call.func if call else node.exc, names)
+                said = (call.args[0] if call.args else None) if call else None
+            else:
+                continue
+            if type(error) is not kind:
+                continue
+            written = said is None or isinstance(said, ast.Constant)
+            message = "" if said is None else getattr(said, "value", None)
+            if not written or str(message) == str(error):
+                sites.append((part, node, written))
+    return sites
+
+
+def at_site(part: kiln.agents._rewrite.Step, node: ast.stmt, error: BaseException) -> str:
+    """The step's own ``raise`` or ``assert`` that raised ``error``, on its line."""
+    code = part.source[node.lineno - part.first].strip()
+    what = str(error) or ("the assert failed" if isinstance(error, AssertionError) else "")
+    return f"{part.where}, line {node.lineno}: `{code}`: {what or type(error).__name__}"
+
+
 def python_only(error: BaseException) -> bool:
     """Whether only Python raises ``error``: compiled, numpy's rule gives inf, nan or 0.
 
@@ -876,8 +913,12 @@ def stopped(
     """
     if isinstance(error, IndexError):
         compiled = f"an index is out of range ({text_of(error)})"
-    else:
-        compiled = text_of(error) if error is not None else "an agent's step stopped"
+    elif error is None:
+        compiled = "an agent's step stopped"
+    else:  # an assert without a message says nothing itself
+        compiled = text_of(error) or (
+            "the assert failed" if isinstance(error, AssertionError) else type(error).__name__
+        )
     if found is None:  # the replay didn't meet it: say the compiled error, without a line
         return f"{step.where}: {compiled}; run the class with debug=True to see the line"
     if python_only(found):
@@ -1092,37 +1133,55 @@ def in_place(step: kiln.agents._rewrite.Step, error: BaseException) -> str | Non
         f.f_code.co_filename.endswith(typing) for f in frames
     ):
         return None
-    for frame in reversed(frames):  # the innermost of numba's constraints that has a place
-        loc = getattr(frame.f_locals.get("self"), "loc", None)
-        part = holder(step, getattr(loc, "filename", ""), getattr(loc, "line", 0) or 0)
-        if part is None or part.tree is None:
-            continue
-        line = cast(int, getattr(loc, "line", 0))
-        node = next(
-            (
-                n
-                for n in ast.walk(part.tree)
-                if isinstance(n, ast.AugAssign) and n.lineno <= line <= (n.end_lineno or line)
-            ),
-            None,
-        )
-        if node is None or type(node.op) not in _OPERATORS:
-            return None
-        target, op, value = ast.unparse(node.target), _OPERATORS[type(node.op)], node.value
-        name = ast.unparse(_base(node.target))
-        named = isinstance(node.target, ast.Name)  # arr, or a slice of it: arr[:]
-        whole, what = (f"{target}[:]", f"all of {target}") if named else (target, target)
-        simple = (ast.Name, ast.Constant, ast.Attribute, ast.Subscript, ast.Call)
-        said = ast.unparse(value) if isinstance(value, simple) else f"({ast.unparse(value)})"
-        code = part.source[line - part.first].strip()
-        return (
-            f"{part.where}, line {line}: `{code}` changes {what} in place, which a "
-            "compiled step can't do to an array passed to run(), or to a part of one; write "
-            f"{whole} = {target} {op} {said} to change all of it, or {name}[i] {op}= {said} for "
-            "one element. A step that writes into an array passed to run() runs on one core, "
-            "agent by agent"
-        )
-    return None
+    # The innermost of numba's constraints that has a place: the op itself. In a helper the
+    # step calls, that is the helper's line, which isn't the step's: numba's own error then.
+    loc = next(
+        (
+            loc
+            for f in reversed(frames)
+            if getattr(loc := getattr(f.f_locals.get("self"), "loc", None), "line", None)
+        ),
+        None,
+    )
+    line = cast(int, getattr(loc, "line", 0))
+    part = holder(step, getattr(loc, "filename", ""), line)
+    if part is None or part.tree is None:
+        return None
+    mine = _locals(part.tree) - {part.me, part.other}  # run's arguments and the step's locals
+    nodes = [
+        n
+        for n in ast.walk(part.tree)
+        if isinstance(n, ast.AugAssign)
+        and n.lineno <= line <= (n.end_lineno or line)
+        and type(n.op) in _OPERATORS
+        and isinstance(base := _base(n.target), ast.Name)
+        and base.id in mine
+    ]
+    if len(nodes) != 1:  # none, or two on one line (a += 1.0; b += 1.0): numba's own error
+        return None
+    node = nodes[0]
+    target, op, value = ast.unparse(node.target), _OPERATORS[type(node.op)], node.value
+    simple = (ast.Name, ast.Constant, ast.Attribute, ast.Subscript, ast.Call)
+    said = ast.unparse(value) if isinstance(value, simple) else f"({ast.unparse(value)})"
+    if isinstance(node.target, ast.Name):  # arr, which may be 2D: one element is arr[i, j]
+        whole, what = f"{target}[:]", f"all of {target}"
+        one = f"{target}[i] {op}= {said} for one element ({target}[i, j] in a 2D array)"
+    elif isinstance(node.target, ast.Subscript) and isinstance(node.target.slice, ast.Slice):
+        name = ast.unparse(node.target.value)  # arr[:], arr[1:3]
+        whole, what, one = target, target, f"{name}[i] {op}= {said} for one element"
+    else:  # grid[0], a row: one element is grid[0, j]
+        row = cast(ast.Subscript, node.target)
+        index = ast.unparse(row.slice)
+        whole, what = target, target
+        one = f"{ast.unparse(row.value)}[{index}, j] {op}= {said} for one element"
+    statements = [n for n in ast.walk(part.tree) if isinstance(n, ast.stmt) and n.lineno == line]
+    code = part.source[line - part.first].strip() if len(statements) == 1 else ast.unparse(node)
+    return (
+        f"{part.where}, line {line}: `{code}` changes {what} in place, which a compiled step "
+        f"can't do to an array passed to run(), or to a part of one; write {whole} = {target} "
+        f"{op} {said} to change all of it, or {one}. A step that writes into an array passed to "
+        "run() runs on one core, agent by agent"
+    )
 
 
 def _base(node: ast.expr) -> ast.expr:

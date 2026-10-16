@@ -25,6 +25,7 @@ import contextlib
 import copy
 import hashlib
 import inspect
+import operator
 import os
 import random
 import types
@@ -539,27 +540,153 @@ def _unset_read(node: ast.AST, unset: dict, depth: int, inner: frozenset = froze
             _unset_read(child, unset, depth, inner)
 
 
+_UNKNOWN = object()  # what _fold gives for what it can't work out
+# What _fold works out: numbers' arithmetic (no ** or <<, which can take forever), comparisons.
+_ARITHMETIC = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod: operator.mod,
+}
+_COMPARE = {
+    ast.Eq: operator.eq,
+    ast.NotEq: operator.ne,
+    ast.Lt: operator.lt,
+    ast.LtE: operator.le,
+    ast.Gt: operator.gt,
+    ast.GtE: operator.ge,
+    ast.Is: operator.is_,
+    ast.IsNot: operator.is_not,
+    ast.In: lambda a, b: a in b,
+    ast.NotIn: lambda a, b: a not in b,
+}
+_SCALARS = (bool, int, float, complex, str, type(None), np.generic)
+
+
+def _scalar(value) -> bool:
+    if isinstance(value, tuple):
+        return all(map(_scalar, value))
+    return isinstance(value, _SCALARS)
+
+
+def _fold(node: ast.expr, glob: dict, local: frozenset):
+    """The value of an expression of constants and the module's plain values; else _UNKNOWN.
+
+    numba reads a module's values once and fixes them, so ``if WIND > 0:`` takes one branch
+    for every agent. Only constants, the module's numbers, strings, None, numpy scalars and
+    tuples of them (through modules too: ``cfg.MODE``), arithmetic on numbers, comparisons,
+    ``not``, ``and``, ``or`` and ``a if c else b`` are worked out: nothing is called.
+    """
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        value = _module_value(node, glob, local)
+        return value if value is not _UNKNOWN and _scalar(value) else _UNKNOWN
+    if isinstance(node, ast.Tuple):
+        parts = [_fold(e, glob, local) for e in node.elts]
+        return _UNKNOWN if _UNKNOWN in parts else tuple(parts)
+    if isinstance(node, ast.UnaryOp):
+        value = _fold(node.operand, glob, local)
+        if value is _UNKNOWN:
+            return _UNKNOWN
+        if isinstance(node.op, ast.Not):
+            return not value
+        if isinstance(value, (int, float, np.number)) and isinstance(node.op, ast.USub):
+            return -value
+        return value if isinstance(node.op, ast.UAdd) else _UNKNOWN
+    if isinstance(node, ast.BinOp) and type(node.op) in _ARITHMETIC:
+        left, right = _fold(node.left, glob, local), _fold(node.right, glob, local)
+        numbers = (int, float, np.number)
+        if isinstance(left, numbers) and isinstance(right, numbers):
+            return _ARITHMETIC[type(node.op)](left, right)
+        return _UNKNOWN
+    if isinstance(node, ast.BoolOp):  # as Python does it: the first false (and) or true (or)
+        for part in node.values:
+            value = _fold(part, glob, local)
+            if value is _UNKNOWN or bool(value) != isinstance(node.op, ast.And):
+                return value
+        return value
+    if isinstance(node, ast.Compare):
+        left = _fold(node.left, glob, local)
+        for op, right_node in zip(node.ops, node.comparators, strict=True):
+            right = _fold(right_node, glob, local)
+            if left is _UNKNOWN or right is _UNKNOWN or type(op) not in _COMPARE:
+                return _UNKNOWN
+            if not _COMPARE[type(op)](left, right):
+                return False
+            left = right
+        return True
+    if isinstance(node, ast.IfExp):
+        test = _fold(node.test, glob, local)
+        if test is _UNKNOWN:
+            return _UNKNOWN
+        return _fold(node.body if test else node.orelse, glob, local)
+    return _UNKNOWN
+
+
+def _module_value(node: ast.expr, glob: dict, local: frozenset):
+    """What a module global, or a module's attribute (``cfg.world.SIZE``), holds; or _UNKNOWN."""
+    if isinstance(node, ast.Name):
+        return glob[node.id] if node.id not in local and node.id in glob else _UNKNOWN
+    if isinstance(node, ast.Attribute):
+        module = _module_value(node.value, glob, local)
+        if isinstance(module, types.ModuleType):
+            return getattr(module, node.attr, _UNKNOWN)
+    return _UNKNOWN
+
+
 def _constant(test: ast.expr, glob: dict, local: frozenset) -> bool | None:
-    """Whether a test is always true or always false (``True``, a module's ``DEBUG``), or None."""
-    if isinstance(test, ast.UnaryOp) and isinstance(test.op, ast.Not):
-        value = _constant(test.operand, glob, local)
-        return None if value is None else not value
-    if isinstance(test, ast.Constant):
-        return bool(test.value)
-    if isinstance(test, ast.Name) and test.id not in local and test.id in glob:
-        value = glob[test.id]
-        if value is None or isinstance(value, (bool, int, float, str)):
-            return bool(value)
-    return None
+    """Whether a test is always true or always false (``WIND > 0``, ``not DEBUG``), or None."""
+    try:
+        value = _fold(test, glob, local)
+        return None if value is _UNKNOWN else bool(value)
+    except Exception:  # 1 / 0, a numpy comparison that has no truth value: not worked out
+        return None
 
 
-def _merge(before: dict, branches: list, depth: int, line: int) -> dict | None:
+def _varying(fn: ast.FunctionDef, me: str) -> set:
+    """The names whose value may differ from one agent to the next: the agent, and what is
+    worked out from it (``d = self.pos[0] - 5``, ``for other in self.neighbours``).
+
+    What the module and run's arguments hold is the same for every agent of a run.
+    """
+    names = {me}
+    grown = True
+    while grown:
+        grown = False
+        for node in ast.walk(fn):
+            if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.NamedExpr)):
+                source = node.value
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            elif isinstance(node, (ast.For, ast.comprehension)):
+                source, targets = node.iter, [node.target]
+            else:
+                continue
+            read = {n.id for n in ast.walk(source) if isinstance(n, ast.Name)} if source else set()
+            if not read & names:
+                continue
+            for target in targets:  # a[i] = self.x changes what a holds, for the next agent
+                while isinstance(target, (ast.Subscript, ast.Attribute)):
+                    target = target.value
+                new = _stored(target) - names
+                if new:
+                    names |= new
+                    grown = True
+    return names
+
+
+def _merge(
+    before: dict, branches: list, depth: int, line: int, decides: bool = True
+) -> dict | None:
     """What is unset after an ``if`` at ``depth``, ``line``, from what its branches left.
 
     A local becomes one this if may leave unset only where its own test alone decides: one
     branch sets it, the other leaves it as no path before had it. Where another test is on
     the way (an ``elif``, an earlier ``if``, a branch that returns), the tests may be tied,
-    as in ``if d < r: ... elif d >= r: ...``, and it is ``_TIED``.
+    as in ``if d < r: ... elif d >= r: ...``, and it is ``_TIED``; so is it where the test
+    is the same for every agent (``decides`` False), and may always take the branch.
     """
     live = [b for b in branches if b is not None]
     if not live:
@@ -573,7 +700,7 @@ def _merge(before: dict, branches: list, depth: int, line: int) -> dict | None:
             continue  # set on every path
         if not ended and all(s == old for s in states):
             after[name] = old  # no branch sets it
-        elif not ended and old == _NEVER and all(s in (None, _NEVER) for s in states):
+        elif decides and not ended and old == _NEVER and all(s in (None, _NEVER) for s in states):
             after[name] = (depth, line)  # set on some of this if's paths only
         else:
             after[name] = _TIED
@@ -581,7 +708,7 @@ def _merge(before: dict, branches: list, depth: int, line: int) -> dict | None:
 
 
 def _unset_after(
-    body: list, unset: dict | None, depth: int, glob: dict, local: frozenset
+    body: list, unset: dict | None, depth: int, glob: dict, local: frozenset, varying: set
 ) -> dict | None:
     """What is unset after ``body``, at ``depth`` ``if``s deep; None if no path runs past it.
 
@@ -601,15 +728,17 @@ def _unset_after(
             unset = {k: v for k, v in unset.items() if k not in _binds(node)}
         elif isinstance(node, ast.If):
             _unset_read(node.test, unset, depth)
+            unset = {k: v for k, v in unset.items() if k not in _binds(node.test)}  # (k := ...)
             constant = _constant(node.test, glob, local)
             if constant is not None:  # only one branch runs, as if the if weren't there
                 unset = _unset_after(
-                    node.body if constant else node.orelse, unset, depth, glob, local
+                    node.body if constant else node.orelse, unset, depth, glob, local, varying
                 )
             else:
-                branches = [_unset_after(b, dict(unset), depth + 1, glob, local)
+                branches = [_unset_after(b, dict(unset), depth + 1, glob, local, varying)
                             for b in (node.body, node.orelse)]  # fmt: skip
-                unset = _merge(unset, branches, depth, node.lineno)
+                read = {n.id for n in ast.walk(node.test) if isinstance(n, ast.Name)}
+                unset = _merge(unset, branches, depth, node.lineno, bool(read & varying))
         elif isinstance(node, (ast.Return, ast.Raise)):
             for part in ast.iter_child_nodes(node):
                 _unset_read(part, unset, depth)
@@ -641,9 +770,11 @@ def maybe_unset(step: Step) -> tuple[str, int, int] | None:
     can show counts: a local that one branch of an ``if`` sets and the other doesn't, set on
     no path before it, read after it on every path, with no other ``if``, loop or condition
     in between that may be tied to the first (``if near: ...``, ``elif d >= r:``, an early
-    ``return``). A loop may run any number of times, so what it sets counts as set after
-    it; a test that is a constant takes only its branch. So no step the walk of
-    ``spliceable`` accepts is refused here.
+    ``return``), and the if's test must read the agent (``self``, or what is worked out
+    from it): a test of the module's values and run's arguments is the same for every
+    agent, worked out where it can be (``WIND > 0`` takes its branch), and otherwise may
+    always take its branch. A loop may run any number of times, so what it sets counts as
+    set after it. So no step the walk of ``spliceable`` accepts is refused here.
 
     Returns:
         The local's name, the line that reads it and the line of the ``if``; None if none.
@@ -663,8 +794,10 @@ def maybe_unset(step: Step) -> tuple[str, int, int] | None:
     ]
     names = set().union(*map(_binds, fn.body)) - set(params) - set().union(*declared)
     glob = step.one.__globals__
+    varying = _varying(fn, params[0]) if params else set()
     try:
-        _unset_after(list(fn.body), dict.fromkeys(names, _NEVER), 0, glob, local | names)
+        unset = dict.fromkeys(names, _NEVER)
+        _unset_after(list(fn.body), unset, 0, glob, local | names, varying)
     except _UnsetError as found:
         return cast(tuple[str, int, int], found.args)
     return None
