@@ -51,6 +51,7 @@ the median of the per-step ratios, arrays over class, is below 1 for any class r
 it, for 1,000 agents on one core, in turns with the same lines written as a loop by hand
 and compiled with numba as Kiln compiles a class (bounds checked, numpy's division); --check
 exits 1 if the median of the per-step ratios, class over hand-written, is above WIDE_GATE.
+The class's side includes what ``run`` does in Python, so the ratio errs high.
 """
 
 import argparse
@@ -491,12 +492,13 @@ def bench_wide(steps):
     )
     source = f"from kiln import agents\n\n\nclass Wide(agents.Agent):\n{fields}\n\n"
     source += f"    def step(self, dt, w):\n{lines}\n"
-    path = os.path.join(tempfile.mkdtemp(prefix="kiln-bench-"), "wide_class.py")
-    with open(path, "w") as file:  # a class is compiled from its file
-        file.write(source)
-    spec = importlib.util.spec_from_file_location("wide_class", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    with tempfile.TemporaryDirectory(prefix="kiln-bench-") as folder:
+        path = os.path.join(folder, "wide_class.py")
+        with open(path, "w") as file:  # a class is rewritten from its file, when it is made
+            file.write(source)
+        spec = importlib.util.spec_from_file_location("wide_class", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
     names = ", ".join(f"f{j}" for j in range(k))
     body = "\n".join(f"        f{j}[i] += dt * w[{j}] + 0.01 * f{(j - 1) % k}[i]" for j in range(k))
     space = {}

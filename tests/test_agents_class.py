@@ -6,6 +6,7 @@ the same step run as plain Python (``debug=True``), and all cores against one. T
 checked in fresh processes, each with numba's cache in a directory of its own.
 """
 
+import ast
 import hashlib
 import importlib.util
 import math
@@ -277,6 +278,10 @@ def test_cache_version_is_pinned_to_the_rewrite():
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
     assert (digest, _compile.VERSION) == ("031308595611", "10")
+    # Forager's lines run in the loop itself (_compile.spliced), on one core and on all
+    spliced = [ast.unparse(_compile.spliced(Forager._step, "loop", c)) for c in (False, True)]
+    digests = [hashlib.sha1(loop.encode()).hexdigest()[:12] for loop in spliced]
+    assert digests == ["672ff58f0f14", "1d2c2fc54cb4"]
 
 
 class RangeParameter(agents.Agent):

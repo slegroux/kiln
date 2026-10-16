@@ -5,9 +5,9 @@ lines, where they mean the same there (``spliceable``), or else calls the step, 
 inlines into it; a tree's loop runs the tick's lines itself, with the leaves inlined into
 it. The loop runs on one core, or on all of them (numba's ``prange``) for a large
 population; each is compiled the first time it is needed, and cached under a key of its
-own. Compiling takes a second or two, so numba
-keeps the result on disk, next to the sketch (``__pycache__``), and the next run of the
-sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
+own. Compiling takes a second or two, so numba keeps the result on disk, next to the
+sketch (``__pycache__``), and the next run of the sketch loads it. ``KILN_AGENTS_CACHE=0``
+turns that off.
 
 numba's cache knows only the file a function is in, so the loop's name carries what else
 the kernel depends on: the rewritten step, the values of the globals it reads, and the
@@ -30,6 +30,7 @@ import random
 import types
 import warnings
 from collections.abc import Callable
+from typing import cast
 
 import numba
 import numpy as np
@@ -371,6 +372,16 @@ def _stored(target: ast.expr) -> set:
     return set()  # a[i], a.b: reads, which _read follows
 
 
+def _locals_of(body) -> set:
+    """Every name the step's lines store, comprehensions' variables included."""
+    return {
+        n.id
+        for s in body
+        for n in ast.walk(s)
+        if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+    }
+
+
 def _read(node: ast.AST, assigned: frozenset, local: frozenset, inner: frozenset = frozenset()):
     """Raises ``_UnsetError`` if ``node`` reads a local not in ``assigned``.
 
@@ -465,13 +476,9 @@ def spliceable(step: Step) -> bool:
     names = {n.id if isinstance(n, ast.Name) else n.arg for n in written}
     if any(n.startswith("_kiln_") for n in names):
         return False
-    rows = ast.Module(list(step.body), [])
-    if any(isinstance(n, _UNSPLICED) for n in ast.walk(rows)):
+    if any(isinstance(n, _UNSPLICED) for s in step.body for n in ast.walk(s)):
         return False
-    stored = {
-        n.id for n in ast.walk(rows) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
-    }
-    local = frozenset(stored | set(step.passed))
+    local = frozenset(_locals_of(step.body) | set(step.passed))
     if "range" in local or step.one.__globals__.get("range", range) is not range:
         return False
     try:
@@ -491,8 +498,7 @@ def spliced(step: Step, name: str, cores: bool = False) -> ast.Module:
     can't remove once the bounds checks split it: a step of 60 fields ran 2.5 times slower
     than the same lines in a loop. Only for a step that is ``spliceable``.
     """
-    stored = {n.id for s in step.body for n in ast.walk(s)
-              if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}  # fmt: skip
+    stored = _locals_of(step.body)
     bind = [f"{p} = _kiln_arg_{k}" for k, p in enumerate(step.params)]
     before = "".join(
         f"    {b}\n" for b, p in zip(bind, step.params, strict=True) if p not in stored
@@ -661,6 +667,7 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
     """
     one = step.one
     inside = spliceable(step)  # the step's lines in the loop, rather than a call
+    tree = spliced(step, "", cores) if inside else None  # named once the key is known
     if step.debug:
         name, pinned = "_kiln_rows", ""
     else:
@@ -670,12 +677,12 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
         # step, what the step reads from outside, and the module's name. numba rebuilds a
         # cached kernel by importing the module it was saved from, so a file run as a
         # script (__main__) and imported (by its name) each keep their own.
-        loop = ast.unparse(spliced(step, "", cores)) if inside else loop_source(step, "", cores)
+        loop = ast.unparse(tree) if tree is not None else loop_source(step, "", cores)
         key = [VERSION, loop, step.rewritten, pinned or "", one.__module__]
         digest = hashlib.sha1("\n".join(key).encode()).hexdigest()[:12]
         name = f"_kiln_rows_{step.owner}_{'cores_' if cores else ''}{digest}"
-    if inside:
-        tree = spliced(step, name, cores)
+    if tree is not None:
+        cast(ast.FunctionDef, tree.body[0]).name = name
     else:
         source = loop_source(step, name, cores and not step.debug)
         # numba's cache ties a function to a source file and line, and reads the code
