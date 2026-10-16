@@ -66,8 +66,8 @@ class FixedSteps:
 
     Iterating gives ``dt`` once per step due, and it can be iterated again. While a
     step's body runs, ``kiln.clock.step_time`` is that step's time; after the body,
-    and also when a loop leaves it early (``break``), Kiln's step hooks run (a
-    ``Rhythm`` starts the segments the step's rate changes call for there). Another
+    and also when a loop leaves it early (``break``), Kiln's step hooks run (code that
+    must act at a step's time registers one). Another
     pass over the same frame's steps gives the same steps and step times but runs no
     step's hooks twice.
 
@@ -97,18 +97,19 @@ class FixedSteps:
             for i in range(self.count):
                 _state.step_time = self._start + (self._taken + i) * self.dt
                 yield self.dt
-                if i >= self._hooked:
-                    self._hooked = i + 1
-                    if _state.step_hooks:
-                        _state.run_step_hooks()
+                self._run_hooks(i)
         except GeneratorExit:  # the loop left early, after this step's body
-            if i >= self._hooked:
-                self._hooked = i + 1
-                if _state.step_hooks:
-                    _state.run_step_hooks()
+            self._run_hooks(i)
             raise
         finally:
             _state.step_time = outer
+
+    def _run_hooks(self, i: int) -> None:
+        """Runs the step hooks after step ``i``'s body, unless an earlier pass already did."""
+        if i >= self._hooked:
+            self._hooked = i + 1
+            if _state.step_hooks:
+                _state.run_step_hooks()
 
     def __len__(self) -> int:
         return self.count
@@ -184,8 +185,7 @@ class Clock:
 
         Inside ``for dt in kiln.clock.fixed_steps(rate):`` it is the step's start,
         ``first call + steps taken * dt``, the same at any frame rate; outside a step it
-        is None. A ``Rhythm`` reads it, so a rate written in a step takes effect at that
-        step's time.
+        is None. Code that must act at the step's time, not the frame's, reads it.
         """
         return _state.step_time
 

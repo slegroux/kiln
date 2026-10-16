@@ -48,7 +48,7 @@ MELT_SECONDS = 3.5  # ...and the next firing melts them back
 HOT_SECONDS = 1.3  # how long a new disc glows
 PREWARM = 9.0  # seconds of growth run before the first frame
 CAPTION_BOX = (0, H - 96, 560, H)  # crystals keep clear of the caption
-MOUSE_IN_STILL = False
+MOUSE_IN_STILL = False  # the stills' scripted mouse path would plant seeds
 CRYSTAL_GLAZES = ["celadon", "turquoise", "cobalt"]
 # Each crystal glaze as a lookup table from deep (0) to pale (1); cobalt is kept to its
 # pale end, ice blue.
