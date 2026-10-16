@@ -46,14 +46,21 @@ calls ``agents.separate(self, ...)``, ``align`` and ``cohere`` for its forces; i
 says how it compares with the hand-written step too. The arrays and each class take
 turns, one step each, so a burst of load from elsewhere lands on both; --check exits 1 if
 the median of the per-step ratios, arrays over class, is below 1 for any class row.
+
+"wide class" runs a class of 60 fields, each moved by a run argument and the field before
+it, for 1,000 agents on one core, in turns with the same lines written as a loop by hand
+and compiled with numba as Kiln compiles a class (bounds checked, numpy's division); --check
+exits 1 if the median of the per-step ratios, class over hand-written, is above WIDE_GATE.
 """
 
 import argparse
 import contextlib
+import importlib.util
 import math
 import os
 import statistics
 import sys
+import tempfile
 import time
 
 import numpy as np
@@ -79,6 +86,8 @@ LOAD_WARN = 2.0
 CLASS_SIZES = (1_000, 10_000)
 R, R_SEP, MAX_SPEED = 25.0, 12.0, 90.0  # the flock's radii and speed cap
 FOOD = (500.0, 500.0)
+WIDE_FIELDS, WIDE_AGENTS = 60, 1_000
+WIDE_GATE = 1.2  # the wide class's step over the hand-written loop's: 2.5 before item 2
 
 
 def bench_boids(steps):
@@ -471,6 +480,39 @@ def bench_class(steps):
     return result, ratios
 
 
+def bench_wide(steps):
+    """Median and fastest ms of the wide class and the hand-written loop, and class / hand."""
+    import numba
+
+    k = WIDE_FIELDS
+    fields = "\n".join(f"    f{j}: float = 0.0" for j in range(k))
+    lines = "\n".join(
+        f"        self.f{j} += dt * w[{j}] + 0.01 * self.f{(j - 1) % k}" for j in range(k)
+    )
+    source = f"from kiln import agents\n\n\nclass Wide(agents.Agent):\n{fields}\n\n"
+    source += f"    def step(self, dt, w):\n{lines}\n"
+    path = os.path.join(tempfile.mkdtemp(prefix="kiln-bench-"), "wide_class.py")
+    with open(path, "w") as file:  # a class is compiled from its file
+        file.write(source)
+    spec = importlib.util.spec_from_file_location("wide_class", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    names = ", ".join(f"f{j}" for j in range(k))
+    body = "\n".join(f"        f{j}[i] += dt * w[{j}] + 0.01 * f{(j - 1) % k}[i]" for j in range(k))
+    space = {}
+    exec(f"def hand(n, {names}, dt, w):\n    for i in range(n):\n{body}\n", space)
+    hand = numba.njit(space["hand"], boundscheck=True, error_model="numpy")
+    w = np.linspace(0.5, 1.5, k)
+    w.flags.writeable = False  # as run passes it
+    pop = module.Wide.population(WIDE_AGENTS)
+    columns = [np.zeros(WIDE_AGENTS) for _ in range(k)]
+    dt = 1 / 60
+    with cores_from(WIDE_AGENTS + 1):
+        return paired(
+            lambda: module.Wide.run(pop, dt, w), lambda: hand(WIDE_AGENTS, *columns, dt, w), steps
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ticks", type=int, default=300)
@@ -551,6 +593,14 @@ def main():
                 line += f"; {hand:.2f}x the hand-written step"
             line += ")"
         print(line)
+    wide, hand, ratio = bench_wide(args.ticks)
+    wide_ok = ratio <= WIDE_GATE
+    print(
+        f"wide class, {WIDE_FIELDS} fields, {WIDE_AGENTS} agents, one core: median {wide[0]:.3f} "
+        f"ms, fastest {wide[1]:.3f} ms; hand-written loop: median {hand[0]:.3f} ms "
+        f"({ratio:.2f}x the hand-written loop, per step; gate {WIDE_GATE}x: "
+        f"{'pass' if wide_ok else 'FAIL'})"
+    )
     gates = (
         tree_ok,
         boids_ok,
@@ -560,6 +610,7 @@ def main():
         view_ok,
         single_ok,
         class_ok,
+        wide_ok,
     )
     if args.check and not all(gates):
         sys.exit(1)

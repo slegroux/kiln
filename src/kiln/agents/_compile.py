@@ -1,10 +1,11 @@
 """Compiles an agent class's rewritten step: the loop over the agents, and numba's cache.
 
-The first run of a class builds a loop that calls the rewritten step for every agent, and
-numba compiles both, the step inlined into the loop; a tree's loop runs the tick's lines
-itself, with the leaves inlined into it. The loop runs on one core, or on all of them
-(numba's ``prange``) for a large population; each is compiled the first time it is
-needed, and cached under a key of its own. Compiling takes a second or two, so numba
+The first run of a class builds a loop over the agents that runs the rewritten step's own
+lines, where they mean the same there (``spliceable``), or else calls the step, which numba
+inlines into it; a tree's loop runs the tick's lines itself, with the leaves inlined into
+it. The loop runs on one core, or on all of them (numba's ``prange``) for a large
+population; each is compiled the first time it is needed, and cached under a key of its
+own. Compiling takes a second or two, so numba
 keeps the result on disk, next to the sketch (``__pycache__``), and the next run of the
 sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import copy
 import hashlib
 import inspect
 import os
@@ -277,18 +279,13 @@ def calls_parallel(step: Step) -> bool:
     return _parallel(step.one.__globals__, frozenset(_names(step.one.__code__)), set())
 
 
-def loop_source(step: Step, name: str, cores: bool = False) -> str:
-    """The source of the loop that runs the step for every agent, as function ``name``.
+def _passed(step: Step) -> list:
+    """The loop's parameters after the count: what the step reads, then run's arguments.
 
-    It calls the step for each agent; compiled, a tree's loop runs the tick's lines itself,
-    which numba would otherwise copy into the loop whole, a copy that grows as the tree's
-    size times its number of variables. On all cores the loop is numba's ``prange``, takes
-    ``done`` after the count, and marks each agent started, then done (``STARTED``,
-    ``FINISHED``).
+    The loop names the step's own parameters its own way, so a parameter named like a name
+    the loop uses (range, or one of Kiln's) can't hide it.
     """
-    # The loop names the step's parameters its own way, so a parameter named like a name
-    # the loop uses (range, or one of Kiln's) can't hide it.
-    passed = [
+    return [
         *(column(f) for f in step.fields),
         *(old(f) for f in step.olds),
         *(age(f) for f in step.ages),
@@ -298,6 +295,19 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         *step.extras,
         *(f"_kiln_arg_{k}" for k in range(len(step.params))),
     ]
+
+
+def loop_source(step: Step, name: str, cores: bool = False) -> str:
+    """The source of the loop that runs the step for every agent, as function ``name``.
+
+    It calls the step for each agent; compiled, a tree's loop runs the tick's lines itself,
+    which numba would otherwise copy into the loop whole, a copy that grows as the tree's
+    size times its number of variables. On all cores the loop is numba's ``prange``, takes
+    ``done`` after the count, and marks each agent started, then done (``STARTED``,
+    ``FINISHED``). A step whose lines keep their meaning in the loop runs them there
+    instead (``spliced``).
+    """
+    passed = _passed(step)
     if step.parts and not step.debug:
         body = "\n".join(f"    {line}" for line in step.tick)
     else:  # the step's own last parameter's name, for a call of more than 30 arguments
@@ -312,6 +322,201 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         body=body,
         done=f"\n        {DONE}[{ROW}] = {FINISHED}" if cores else "",
     )
+
+
+# A statement or expression whose meaning a step's lines would lose in the loop: a return
+# would end every agent's step, the others bind names in ways the check below doesn't
+# follow, or run code it doesn't look into.
+_UNSPLICED = (
+    ast.Return,
+    ast.Delete,
+    ast.Global,
+    ast.Nonlocal,
+    ast.Import,
+    ast.ImportFrom,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.Lambda,
+    ast.Try,
+    ast.With,
+    ast.AsyncWith,
+    ast.AsyncFor,
+    ast.Match,
+    ast.NamedExpr,
+    ast.Yield,
+    ast.YieldFrom,
+    ast.Await,
+    *((ast.TryStar,) if hasattr(ast, "TryStar") else ()),
+)
+
+
+class _UnsetError(Exception):
+    """A local the step may read before it is assigned."""
+
+
+# The functions below take plain ``list``s and ``set``s: beartype (KILN_TYPECHECK=1) checks
+# one item of a ``list[str]`` picked with Python's ``random``, which ``run`` must leave as
+# the sketch set it (``_rewrite.call``).
+
+
+def _stored(target: ast.expr) -> set:
+    """The names an assignment's target binds: ``x``, ``x, y``, ``[x, *rest]``."""
+    if isinstance(target, ast.Name):
+        return {target.id}
+    if isinstance(target, (ast.Tuple, ast.List)):
+        return set().union(*map(_stored, target.elts))
+    if isinstance(target, ast.Starred):
+        return _stored(target.value)
+    return set()  # a[i], a.b: reads, which _read follows
+
+
+def _read(node: ast.AST, assigned: frozenset, local: frozenset, inner: frozenset = frozenset()):
+    """Raises ``_UnsetError`` if ``node`` reads a local not in ``assigned``.
+
+    A comprehension's own variables (``inner``) are its own, as in Python.
+    """
+    if isinstance(node, ast.Name):
+        unset = node.id in local and node.id not in assigned and node.id not in inner
+        if isinstance(node.ctx, ast.Load) and unset:
+            raise _UnsetError(node.id)
+        return
+    if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
+        bound = set(inner)
+        for loop in node.generators:
+            _read(loop.iter, assigned, local, frozenset(bound))
+            bound |= _stored(loop.target)
+            for test in loop.ifs:
+                _read(test, assigned, local, frozenset(bound))
+        parts = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+        for part in parts:
+            _read(part, assigned, local, frozenset(bound))
+        return
+    for child in ast.iter_child_nodes(node):
+        _read(child, assigned, local, inner)
+
+
+def _after(body: list, assigned: frozenset | None, local: frozenset) -> frozenset | None:
+    """The locals assigned on every path through ``body``; None if no path runs past it.
+
+    Raises:
+        _UnsetError: If a line may read a local before it is assigned, or is one the loop can't
+            keep (``_UNSPLICED``).
+    """
+    for node in body:
+        if assigned is None:  # after a break, a continue or a raise: never reached
+            return None
+        if isinstance(node, ast.Assign):
+            _read(node.value, assigned, local)
+            for target in node.targets:
+                _read(target, assigned, local)
+            assigned |= set().union(*map(_stored, node.targets))
+        elif isinstance(node, ast.AugAssign):  # x += 1 reads x first
+            _read(node.value, assigned, local)
+            target = node.target
+            _read(ast.Name(target.id, ast.Load()) if isinstance(target, ast.Name) else target,
+                  assigned, local)  # fmt: skip
+            assigned |= _stored(target)
+        elif isinstance(node, ast.AnnAssign):
+            if node.value is not None:
+                _read(node.value, assigned, local)
+                assigned |= _stored(node.target)
+            _read(node.target, assigned, local)
+        elif isinstance(node, (ast.Expr, ast.Assert)):
+            _read(node, assigned, local)
+        elif isinstance(node, ast.Raise):
+            _read(node, assigned, local)
+            return None
+        elif isinstance(node, (ast.Break, ast.Continue)):
+            return None
+        elif isinstance(node, ast.If):
+            _read(node.test, assigned, local)
+            one, other = _after(node.body, assigned, local), _after(node.orelse, assigned, local)
+            assigned = other if one is None else one if other is None else one & other
+        elif isinstance(node, (ast.For, ast.While)):
+            # The body may run no time at all, and runs first with only what was assigned
+            # before it; past the loop, only that is sure.
+            if isinstance(node, ast.For):
+                _read(node.iter, assigned, local)
+                _read(node.target, assigned, local)  # for a[i] in ...: reads a and i
+                _after(node.body, assigned | _stored(node.target), local)
+            else:
+                _read(node.test, assigned, local)
+                _after(node.body, assigned, local)
+            _after(node.orelse, assigned, local)
+        elif not isinstance(node, ast.Pass):
+            raise _UnsetError(type(node).__name__)
+    return assigned
+
+
+def spliceable(step: Step) -> bool:
+    """Whether the step's lines mean the same written into the loop as called from it.
+
+    Called, the step's locals are new for each agent; written into the loop, they are the
+    loop's, and an agent would read one the last agent left. So its lines go into the loop
+    only if every local is assigned before it is read on every path, which on all cores
+    also keeps numba from taking one for a sum over the agents (a reduction); if it has
+    no ``return``, which would end the loop; and if no name it uses is one of Kiln's
+    (``_kiln_*``) or ``range``, which the loop uses.
+    """
+    if step.debug or step.parts or step.role != "step" or not step.body or step.tree is None:
+        return False
+    written = [n for n in ast.walk(step.tree) if isinstance(n, (ast.Name, ast.arg))]
+    names = {n.id if isinstance(n, ast.Name) else n.arg for n in written}
+    if any(n.startswith("_kiln_") for n in names):
+        return False
+    rows = ast.Module(list(step.body), [])
+    if any(isinstance(n, _UNSPLICED) for n in ast.walk(rows)):
+        return False
+    stored = {
+        n.id for n in ast.walk(rows) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
+    }
+    local = frozenset(stored | set(step.passed))
+    if "range" in local or step.one.__globals__.get("range", range) is not range:
+        return False
+    try:
+        _after(list(step.body), frozenset([ROW, *step.passed]), local)
+    except _UnsetError:
+        return False
+    return True
+
+
+def spliced(step: Step, name: str, cores: bool = False) -> ast.Module:
+    """The loop that runs the step's own lines for every agent, as function ``name``.
+
+    The lines keep the file's line numbers, so numba names the user's line as it does for
+    the step called; what Kiln adds is on the ``def``'s line. Run's arguments are bound to
+    the step's names before the loop, or for each agent where the step assigns one. Called,
+    the step took each column as a new reference for every agent, a reference count numba
+    can't remove once the bounds checks split it: a step of 60 fields ran 2.5 times slower
+    than the same lines in a loop. Only for a step that is ``spliceable``.
+    """
+    stored = {n.id for s in step.body for n in ast.walk(s)
+              if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}  # fmt: skip
+    bind = [f"{p} = _kiln_arg_{k}" for k, p in enumerate(step.params)]
+    before = "".join(
+        f"    {b}\n" for b, p in zip(bind, step.params, strict=True) if p not in stored
+    )
+    each = "".join(f"        {b}\n" for b, p in zip(bind, step.params, strict=True) if p in stored)
+    source = (
+        f"def _kiln_rows({', '.join([COUNT, *([DONE] if cores else []), *_passed(step)])}):\n"
+        f"{before}"
+        f"    for {ROW} in {PRANGE if cores else 'range'}({COUNT}):\n"
+        + (f"        {DONE}[{ROW}] = {STARTED}\n" if cores else "")
+        + f"{each}        pass\n"
+        + (f"        {DONE}[{ROW}] = {FINISHED}\n" if cores else "")
+    )
+    tree = ast.parse(source)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.stmt, ast.expr, ast.arg)):
+            node.lineno = node.end_lineno = step.first
+    function = tree.body[0]
+    assert isinstance(function, ast.FunctionDef)
+    function.name = name
+    loop = next(n for n in function.body if isinstance(n, ast.For))
+    at = next(k for k, n in enumerate(loop.body) if isinstance(n, ast.Pass))
+    loop.body[at : at + 1] = copy.deepcopy(list(step.body))
+    return tree
 
 
 def freeze(step: Step) -> None:
@@ -455,6 +660,7 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
         in which it marks each agent ``STARTED``, then ``FINISHED``.
     """
     one = step.one
+    inside = spliceable(step)  # the step's lines in the loop, rather than a call
     if step.debug:
         name, pinned = "_kiln_rows", ""
     else:
@@ -464,17 +670,21 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
         # step, what the step reads from outside, and the module's name. numba rebuilds a
         # cached kernel by importing the module it was saved from, so a file run as a
         # script (__main__) and imported (by its name) each keep their own.
-        loop = loop_source(step, "", cores)
+        loop = ast.unparse(spliced(step, "", cores)) if inside else loop_source(step, "", cores)
         key = [VERSION, loop, step.rewritten, pinned or "", one.__module__]
         digest = hashlib.sha1("\n".join(key).encode()).hexdigest()[:12]
         name = f"_kiln_rows_{step.owner}_{'cores_' if cores else ''}{digest}"
-    source = loop_source(step, name, cores and not step.debug)
-    # numba's cache ties a function to a source file and line, and reads the code there
-    # when it saves: give the loop the user's file, every line at the step's ``def``.
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.stmt, ast.expr, ast.arg)):
-            node.lineno = node.end_lineno = step.first
+    if inside:
+        tree = spliced(step, name, cores)
+    else:
+        source = loop_source(step, name, cores and not step.debug)
+        # numba's cache ties a function to a source file and line, and reads the code
+        # there when it saves: give the loop the user's file, every line at the step's
+        # ``def``.
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.stmt, ast.expr, ast.arg)):
+                node.lineno = node.end_lineno = step.first
     # The step and the leaves reach the loop as globals, not a closure: numba's cache key
     # hashes a closure's contents, which for a compiled function differ in every process.
     # They are inlined, so they need no cache of their own.
@@ -485,6 +695,10 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool =
     namespace = {"__name__": step.one.__module__, PRANGE: numba.prange}
     if step.debug:
         namespace[ONE] = one
+    elif inside:  # the step's lines read its globals, and its closure's twins as globals
+        namespace = {**one.__globals__, PRANGE: numba.prange}
+        cells = zip(one.__code__.co_freevars, one.__closure__ or (), strict=True)
+        namespace.update((n, _one.compiled(c.cell_contents, typed)) for n, c in cells)
     elif step.parts:  # the loop runs the tick's lines, which call the leaves
         for j, part in enumerate(step.parts):
             namespace[_tree.PART.format(j)] = _inlined(_twinned(part.one, typed))

@@ -295,6 +295,133 @@ def test_step_parameters_may_be_named_like_the_loops_own_names(kind):
     pop = kind.population(3)
     kind.run(pop, 0.5, 4.0, 1.0)
     assert pop.seen.tolist() == [3.0] * 3
+    assert not _compile.spliceable(kind._step)  # the loop calls it: it names range
+
+
+def test_a_step_whose_lines_keep_their_meaning_runs_them_in_the_loop():
+    pop = Forager.population(4)
+    Forager.run(pop, DT, *FOOD, 30.0)
+    step = Forager._step
+    assert _compile.spliceable(step) and _rewrite.ONE not in step.kernel.py_func.__code__.co_names
+    called = _compile.loop_source(step, "loop")
+    assert _rewrite.ONE in called  # what a step that isn't spliceable runs
+
+
+# Each fails one condition of _compile.spliceable, so the loop calls it: its lines, written
+# into the loop, would mean something else there.
+class ReturnsEarly(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 3 == 0:
+            return  # in the loop, this would end every later agent's step
+        self.x += dt
+
+
+class SetsOnOnePath(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 2 == 0:
+            k = 2.0  # not set for odd ids, which don't read it
+        if self.id % 2 == 0:
+            self.x += k * dt
+
+
+class SetsInALoop(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        for j in range(1 + int(self.id) % 3):
+            last = j  # a loop may run no time at all
+        self.x += last * dt
+
+
+class NamesLikeKiln(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        _kiln_x = dt * 2  # a name like the loop's own
+        self.x += _kiln_x
+
+
+class NestsAFunction(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        def half(v):
+            return v / 2
+
+        self.x += half(dt)
+
+
+class NamesARange(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        range = 3.0  # the one-core loop's range
+        self.x += range * dt
+
+
+class ReadsBeforeItSets(agents.Agent):  # on all cores, numba would take total for a sum
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id > 0:
+            self.x = total  # here  # noqa: F821
+        total = dt  # noqa: F841
+
+
+FALLBACKS = [ReturnsEarly, SetsOnOnePath, SetsInALoop, NamesLikeKiln, NestsAFunction, NamesARange]
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+@pytest.mark.parametrize("kind", FALLBACKS, ids=lambda k: k.__name__)
+def test_a_step_whose_lines_would_change_meaning_in_the_loop_is_called(monkeypatch, kind, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    compiled = type(kind.__name__, (kind,), {})
+    debug = type(kind.__name__, (kind,), {}, debug=True)
+    pops = [compiled.population(6_000), debug.population(6_000)]
+    for _ in range(2):
+        compiled.run(pops[0], 0.5)
+        debug.run(pops[1], 0.5)
+    assert np.array_equal(pops[0].x, pops[1].x) and pops[0].x.any()
+    step = compiled._step
+    assert not _compile.spliceable(step)
+    kernel = step.kernel_cores if cores else step.kernel
+    assert _rewrite.ONE in kernel.py_func.__code__.co_names
+    assert (step.kernel_cores is not None) == cores
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+def test_a_local_read_before_it_is_set_is_said_on_its_line_as_before(monkeypatch, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = type("ReadsBeforeItSets", (ReadsBeforeItSets,), {})
+    line = kind._step.first + next(
+        k for k, text in enumerate(kind._step.source) if "# here" in text
+    )
+    with pytest.raises(TypeError, match=rf"line {line}: numba can't compile `self.x = total"):
+        kind.run(kind.population(6_000), 0.5)
+    assert not _compile.spliceable(kind._step)
+
+
+class Halves(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt, scale):
+        dt = dt * scale  # run's argument, set again: each agent starts from run's
+        scale = 0.5
+        self.x += dt * scale
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+def test_a_spliced_step_may_set_its_parameters_again(monkeypatch, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = type("Halves", (Halves,), {})
+    pop = kind.population(6_000)
+    kind.run(pop, 0.5, 4.0)
+    assert _compile.spliceable(kind._step)
+    assert np.array_equal(pop.x, np.full(6_000, 1.0))
 
 
 class Slices(agents.Agent):
@@ -2288,8 +2415,10 @@ def test_many_fields_index_out_of_range_is_said_on_its_line(monkeypatch, many, c
 
 def test_a_call_numba_can_not_inline_is_said_on_the_class_line(monkeypatch, tmp_path):
     # The plain call, which CPython makes f(*args): what every class of more than 29 arrays
-    # met before, and what numba would meet if it refused the call again.
+    # met before, and what numba would meet if it refused the call again. Only a step whose
+    # lines the loop can't run itself is called (_compile.spliceable).
     monkeypatch.setattr(_compile, "call", lambda f, args, last: f"{f}({', '.join(args)})")
+    monkeypatch.setattr(_compile, "spliceable", lambda step: False)
     module = load_many(tmp_path / "many_refused.py")
     pop = many_start(module.Wide)
     pop.sense(4.0)
@@ -2302,6 +2431,42 @@ def test_a_call_numba_can_not_inline_is_said_on_the_class_line(monkeypatch, tmp_
     )
     with pytest.raises(TypeError, match=match):
         module.Wide.run(pop, 0.1, np.ones(WIDE))
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_spliced_steps_loop_makes_no_call_numba_must_inline(monkeypatch, tmp_path, cores):
+    # The loop runs the step's lines itself, so a plain call of 30 arguments or more
+    # (f(*args)) would meet no limit there.
+    monkeypatch.setattr(_compile, "call", lambda f, args, last: f"{f}({', '.join(args)})")
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    module = load_many(tmp_path / f"many_plain_{cores}.py")
+    pop = many_start(module.Wide)
+    pop.sense(4.0)
+    module.Wide.run(pop, 0.1, np.ones(WIDE))
+    step = module.Wide._step
+    assert len(step.passed) > 30 and _compile.spliceable(step)
+    assert (step.kernel_cores is not None) == cores
+
+
+@pytest.mark.slow  # steering, draws, neighbours and 60 fields, compiled twice per case
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+def test_a_spliced_step_gives_the_called_steps_numbers_bit_for_bit(monkeypatch, tmp_path, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    spliced, called = (load_many(tmp_path / f"many_{name}.py") for name in ("spliced", "called"))
+    pops = []
+    for module in (spliced, called):
+        if module is called:  # the loop calls the step, as before it could run its lines
+            monkeypatch.setattr(_compile, "spliceable", lambda step: False)
+        pop = many_start(module.Many, n=6_000)
+        for k in range(3):
+            pop.sense(4.0)
+            module.Many.run(pop, *many_args("Many"), rng=np.random.default_rng(k))
+        pops.append(pop)
+        assert (module.Many._step.kernel_cores is not None) == cores
+    assert _rewrite.ONE not in spliced.Many._step.kernel.py_func.__code__.co_names
+    assert _rewrite.ONE in called.Many._step.kernel.py_func.__code__.co_names
+    for field in ("pos", "vel", *many_fields(spliced.Many)):
+        assert np.array_equal(getattr(pops[0], field), getattr(pops[1], field)), field
 
 
 @pytest.mark.parametrize("cores", [False, True])

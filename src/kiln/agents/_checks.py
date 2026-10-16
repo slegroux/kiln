@@ -908,6 +908,10 @@ def _reason(text: str, step: kiln.agents._rewrite.Step) -> str:
     reason = re.sub(r"'?_kiln_dist(\.\d+)?'?", f"{other}.distance", reason)
     reason = re.sub(r"'?_kiln_(k|nbr|start)(\.\d+)?'?(?=\W|$)", "the neighbour loop", reason)
     reason = re.sub(r"'_kiln_one_v\d+_(\w+?)(\.\d+)?'", r"\1", reason)  # a local of the step
+    if step.tree is not None:  # and one of a step whose lines the loop runs (_compile.spliced)
+        mine = "|".join(sorted(map(re.escape, _locals(step.tree)), key=len, reverse=True))
+        if mine:
+            reason = re.sub(rf"'({mine})\.\d+'", r"\1", reason)
     reason = re.sub(r"'?_kiln_\w+(\.\d+)?'?", "the step", reason)
     reason = re.sub(
         r"Function\(<(?:built-in )?(?:function|class) '?([\w.]+?)'?(?: at[^>]*)?>\)", r"\1", reason
