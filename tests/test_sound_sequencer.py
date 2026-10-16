@@ -646,7 +646,7 @@ def test_the_sequencer_example_runs_120_frames_and_exits():
 def test_a_dropped_sequencer_plays_on_until_stopped_and_releases_its_notes():
     pad = Recorder()
 
-    def setup():  # a sketch that keeps no reference to its sequencer (M1)
+    def setup():  # a sketch that keeps no reference to its sequencer
         seq = Sequencer(bpm=120)
         seq.notes(pad, ["A1", "-", "-", "-"])  # one note tied over 4 steps
         seq.start()

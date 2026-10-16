@@ -150,33 +150,29 @@ def test_every_card_is_a_tile_with_lazy_media_and_its_poster(tiles):
         (media,) = _media(card) or [None]
         assert media is not None, f"{name}: no .gallery-media cell"
         videos = media.find_all("video")
-        if videos:
-            (video,) = videos
-            assert video.attrs.get("preload") == "none", (
-                f"{name}: the video loads before it is on screen"
-            )
-            # The page as rendered is also the no-JavaScript fallback: the card's video keeps
-            # its controls, and a video with sound is not muted. gallery.js makes the tile.
-            for attr in ("loop", "playsinline", "controls"):
-                assert attr in video.attrs, f"{name}: the video has no {attr}"
-            assert "autoplay" not in video.attrs, name
-            assert ("muted" in video.attrs) != ("data-sound" in video.attrs), (
-                f"{name}: a video with sound is muted, or a silent one is not"
-            )
-            assert "gallery-video" in video.classes, name
-            poster = video.attrs.get("poster", "")
-            assert poster and (SITE / poster).is_file(), f"{name}: no poster file {poster!r}"
-            (source,) = video.find_all("source")
-            assert (SITE / source.attrs["src"]).is_file(), f"{name}: no video file"
-        else:
-            # A still figure: its picture is the tile (none today; test_every_tile_is_a_video).
-            (img,) = media.find_all("img")
-            assert (SITE / img.attrs["src"]).is_file(), f"{name}: no picture {img.attrs['src']!r}"
+        assert videos, f"{name}: no video in the tile"
+        (video,) = videos
+        assert video.attrs.get("preload") == "none", (
+            f"{name}: the video loads before it is on screen"
+        )
+        # The page as rendered is also the no-JavaScript fallback: the card's video keeps
+        # its controls, and a video with sound is not muted. gallery.js makes the tile.
+        for attr in ("loop", "playsinline", "controls"):
+            assert attr in video.attrs, f"{name}: the video has no {attr}"
+        assert "autoplay" not in video.attrs, name
+        assert ("muted" in video.attrs) != ("data-sound" in video.attrs), (
+            f"{name}: a video with sound is muted, or a silent one is not"
+        )
+        assert "gallery-video" in video.classes, name
+        poster = video.attrs.get("poster", "")
+        assert poster and (SITE / poster).is_file(), f"{name}: no poster file {poster!r}"
+        (source,) = video.find_all("source")
+        assert (SITE / source.attrs["src"]).is_file(), f"{name}: no video file"
 
 
 def test_every_tile_is_a_video(tiles):
     """Everything on the gallery moves, so every tile is a video (no still is allowed)."""
-    stills = [_title(c) for c in tiles if not _media(c)[0].find_all("video")]
+    stills = [_title(c) for c in tiles if not any(m.find_all("video") for m in _media(c))]
     assert not stills, f"stills among the tiles: {stills}"
 
 
@@ -203,7 +199,7 @@ def test_remix_tiles_have_a_remix_badge_and_a_credit(tiles):
         assert ("remixes" in card.attrs["data-tags"].split()) == is_remix, name
         if is_remix:
             (credit,) = card.find_all("div", "remix-credit")
-            # Three credits name a source with no link to give (item 1 of the one-gallery plan).
+            # Three credits name a source with no link to give.
             assert credit.text().strip().startswith("Remix of "), name
 
 

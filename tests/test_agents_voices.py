@@ -134,9 +134,9 @@ def test_the_edge_window_meets_the_wave_on_both_sides(wave):
     from kiln.sound._kernel import _rhythm_wave
 
     edge, tiny = 0.0025, 1e-9
-    for at in (0.5 - edge, 0.5 + edge) + ((edge, 1.0 - edge) if wave == 3 else ()):
-        before, after = _rhythm_wave(wave, at - tiny, edge), _rhythm_wave(wave, at + tiny, edge)
-        assert abs(before - after) < 1e-6, (wave, at, before, after)
+    for t in (0.5 - edge, 0.5 + edge) + ((edge, 1.0 - edge) if wave == 3 else ()):
+        before, after = _rhythm_wave(wave, t - tiny, edge), _rhythm_wave(wave, t + tiny, edge)
+        assert abs(before - after) < 1e-6, (wave, t, before, after)
 
 
 # --- Voices: the slots
