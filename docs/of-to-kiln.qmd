@@ -629,9 +629,9 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 
 | oF | Kiln | Notes |
 |---|---|---|
-| none | `kiln.agents.Agent` | The base of an agent class: fields declared with types (float, int or bool) and a `step(self, ...)`, or a `tree` of leaves, written for one agent, which Kiln runs for every agent, compiled. `class Grazer(agents.Agent, debug=False)`; `debug=True` runs the step or the tree as plain Python. |
+| none | `kiln.agents.Agent` | The base of an agent class: fields declared with types (float, int or bool) and a `step(self, ...)`, a `tree` of leaves, or both (the tree decides, then the step moves), written for one agent, which Kiln runs for every agent, compiled. `class Grazer(agents.Agent, debug=False)`; `debug=True` runs the step or the tree as plain Python. |
 | none | `kiln.agents.Agent.population` | `Grazer.population(n, **values)` makes an `agents.Population` with a column for every field, each at its default unless given. |
-| none | `kiln.agents.Agent.run` | `Grazer.run(pop, *args, rng=rng)` runs every agent's `step`, or ticks every agent's `tree` and returns each one's status, passing `args` after `self`; the first run compiles it, or loads it from the cache on disk. A step that draws random numbers takes them from `rng`. |
+| none | `kiln.agents.Agent.run` | `Grazer.run(pop, *args, rng=rng)` runs every agent's `step`, or ticks every agent's `tree` (then its `step`, if it has both) and returns each one's status, passing `args` after `self`; the first run compiles it, or loads it from the cache on disk. A step that draws random numbers takes them from `rng`. |
 | none | `kiln.agents.Agent.tree_view` | `Drone.tree_view(pop)` shows a class's tree at work on `pop`: `nodes` as `(depth, name)` pairs, `counts`, an array of `(len(nodes), 3)`: how many agents each node returned FAILURE, SUCCESS and RUNNING for at their last run, and `draw(x, y)`, a panel of both in the look of `Gui`. |
 | none | `kiln.agents.Agent.random` | Inside `step`, `self.random()` is this agent's next random number in [0, 1), drawn from the `rng` passed to `run`: the same seed gives the same run on one core or all cores. |
 | none | `kiln.agents.Agent.normal` | Inside `step`, `self.normal(mu, sigma)` is this agent's next normally distributed random number, drawn as `self.random()` is. |

@@ -213,8 +213,9 @@ class Agent:
     can do works: fields, neighbours, steering and ``self.random()``. The tree ticks as
     ``agents.Tree`` does (memory, halts, py_trees' order); each agent's running children
     are kept in the population, so ``spawn`` starts a newcomer at the top of the tree and
-    ``kill`` keeps the survivors where they were. A class has a step or a tree, not both:
-    move the agents in a leaf, or after ``run`` with ``pop.step(dt, max_speed)``.
+    ``kill`` keeps the survivors where they were. A class may have a tree and a step: each
+    run ticks an agent's tree and then runs its step, so the tree decides and the step
+    moves, the step seeing what the leaves wrote and the next tick what the step wrote.
 
     ``Drone.tree_view(pop)`` shows the tree at work: its ``nodes``, how many agents each
     node returned SUCCESS, RUNNING and FAILURE for at their last run (``counts``), and
@@ -239,7 +240,7 @@ class Agent:
             function around the class, or uses ``self`` as an object (``print(self)``,
             ``seen.append(self)``); its tree holds a leaf or a halt hook not written in
             the class, a leaf that can end without returning its status, or leaves that
-            take different arguments; it has both a step and a tree; or its ``kinds`` or
+            take different arguments (its step too); or its ``kinds`` or
             ``intent`` aren't tuples of names (``intent`` of its fields).
         ValueError: When the class is made, if an ``is_kind`` in its tree names a kind
             that isn't in its ``kinds``.
@@ -281,21 +282,12 @@ class Agent:
                 f"such as tree = agents.Selector(...); got a {type(tree).__name__}"
             )
         if isinstance(tree, _Node):
-            if step is not None:
-                both = f"{name} has a step and a tree"
-                if "step" not in vars(cls) or "tree" not in vars(cls):
-                    mine, theirs = ("tree", "step") if "tree" in vars(cls) else ("step", "tree")
-                    both = f"{name} has a {mine} and inherits {_definer(cls, theirs)}'s {theirs}"
-                raise TypeError(
-                    f"{both}; a class with a tree runs its leaves for every agent, so write "
-                    "what the step does in a leaf (or move the agents after run, with "
-                    "pop.step(dt, max_speed))"
-                )
             if "tree" not in vars(cls):
                 _refuse_overrides(cls, tree)
-            # A subclass without a tree of its own shares its base's, unless it asks for debug.
-            if "tree" in vars(cls) or debug:
-                cls._step = _tree.make(cls, tree, debug)
+            # A subclass with neither a tree nor a step of its own shares its base's, unless
+            # it asks for debug. A step runs after the tree, in the same tick.
+            if "tree" in vars(cls) or "step" in vars(cls) or debug:
+                cls._step = _tree.make(cls, tree, debug, step)
         # A subclass without a step of its own shares its base's, unless it asks for debug.
         elif step is not None and ("step" in vars(cls) or debug):
             cls._step = _rewrite.rewrite(step, cls.__name__, debug)
@@ -424,6 +416,8 @@ class Agent:
     ) -> np.ndarray | None:
         """Runs every agent's ``step``, or ticks its tree, passing ``args`` after ``self``.
 
+        A class with both ticks each agent's tree and then runs its step, in the same pass.
+
         The first run compiles the step, or loads it from numba's cache on disk; from
         about 5,000 agents it runs on all cores, compiled again the first time, unless the
         step writes into an array passed to ``run``.
@@ -481,7 +475,10 @@ class Agent:
         if len(args) != len(step.params):
             takes = ", ".join(step.params) if step.params else "nothing"
             generator = any(isinstance(a, np.random.Generator) for a in args)
-            who = "the tree's leaves take" if step.role == "tree" else "step takes"
+            who = "step takes"
+            if step.role == "tree":
+                moves = any(p.role == "step" for p in step.parts)
+                who = "the tree's leaves and step take" if moves else "the tree's leaves take"
             raise TypeError(
                 f"{step.where}: {who} {takes} after {step.me}; "
                 f"run got {len(args)} value{'s' if len(args) != 1 else ''} after the population"

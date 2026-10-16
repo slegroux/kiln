@@ -568,18 +568,23 @@ NO_SOURCE = (
 )
 
 
-def rewrite(step: types.FunctionType, owner: str, debug: bool, role: str = "step") -> Step:
+def rewrite(
+    step: types.FunctionType, owner: str, debug: bool, role: str = "step", *, alone: bool = True
+) -> Step:
     """The step rewritten as one agent's function; compiling waits for the first run.
 
     A tree's leaves, conditions and halt hooks are rewritten the same way. A leaf's or a
     condition's ``return value`` gives its status through a check (``STATUS``, ``TEST``);
-    their draws count on from the tick's, which sets each agent's count to 0 as it starts.
+    their draws count on from the tick's, which sets each agent's count to 0 as it starts,
+    and so do a step's that runs after a tree (``alone`` False).
 
     Args:
         step: The class's ``step`` function, or one of its tree's leaves.
         owner: The class's name.
         debug: Whether the step will run as plain Python.
         role: ``step``, or ``leaf``, ``condition`` or ``halt`` for a tree.
+        alone: For a step: whether it runs on its own, counting its draws from 0, or
+            after its class's tree, counting on from the leaves'.
 
     Returns:
         The rewritten step and what it reads.
@@ -650,7 +655,7 @@ def rewrite(step: types.FunctionType, owner: str, debug: bool, role: str = "step
         defaults=[],
     )
     fn.name, fn.returns = ONE, None  # a return annotation would be evaluated here
-    if rows.drawn is not None and role == "step":  # each agent's step counts its draws from 0
+    if rows.drawn is not None and role == "step" and alone:  # each step's draws count from 0
         mine = ast.Subscript(ast.Name(DRAW, ast.Load()), ast.Name(ROW, ast.Load()), ast.Store())
         start = ast.Assign([mine], ast.Constant(0))
         fn.body.insert(0, ast.fix_missing_locations(ast.copy_location(start, fn)))

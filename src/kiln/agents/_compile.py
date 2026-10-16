@@ -61,7 +61,7 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "8"
+VERSION = "9"
 
 # The steering functions and the random draws for one agent are inlined into the steps that
 # call them, and numba doesn't see them change: their source is part of those steps'

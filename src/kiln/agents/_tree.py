@@ -6,8 +6,10 @@ leaf, condition and halt hook is rewritten as one agent's function, as a ``step`
 (``_rewrite``), and the tree's structure becomes the source of one more function, the
 tick of one agent: the nodes numbered in pre-order, each composite a block of ``if``\\ s
 that ticks its children in order, and the halts of a branch that is cut off written out
-where it can be. ``Agent.run`` runs it for every agent like a step: in the same loop, on
-one core or all of them, compiled with the leaves inlined into it.
+where it can be. A class with a ``step`` too has the step called at the end of the tick,
+after the root, so the step moves each agent as its tree decided. ``Agent.run`` runs the
+tick for every agent like a step: in the same loop, on one core or all of them, compiled
+with the leaves and the step inlined into it.
 
 Ticking follows ``kiln.agents.tree``, the array ``Tree``, to the letter: py_trees 2.x's
 order, memory and halts, and Kiln's differences. What the array tree keeps per agent,
@@ -307,8 +309,8 @@ def _name(part: Step) -> str:
 def _arguments(parts: list[Step], where: str) -> list[str]:
     """``run``'s arguments after the population: the longest of the parts' parameters.
 
-    Every leaf, condition and halt hook takes them in the same order, each as many of the
-    first ones as it needs.
+    Every leaf, condition and halt hook, and the step, takes them in the same order, each as
+    many of the first ones as it needs.
     """
     longest = max(parts, key=lambda p: len(p.params), default=None)
     if longest is None:
@@ -320,8 +322,9 @@ def _arguments(parts: list[Step], where: str) -> list[str]:
             fix = ", ".join([part.me, *longest.params[: len(part.params)]])
             raise TypeError(
                 f"{part.where}: {_name(part)}({mine}) and {_name(longest)}({theirs}) take "
-                "different arguments; the leaves of a tree take run's arguments in the same "
-                f"order, each as many of the first ones as it needs, such as {_name(part)}({fix})"
+                "different arguments; the leaves of a tree (and its class's step) take run's "
+                "arguments in the same order, each as many of the first ones as it needs, such "
+                f"as {_name(part)}({fix})"
             )
     return longest.params
 
@@ -335,17 +338,18 @@ def _call(j: int, part: Step) -> str:
     return _rewrite.call(PART.format(j), [f"{ROW} + 0", *names], (part.passed or [ROW])[-1])
 
 
-def make(cls: type, root: _Node, debug: bool) -> Step:
+def make(cls: type, root: _Node, debug: bool, step: types.FunctionType | None = None) -> Step:
     """The class's tree as a step for one agent: its leaves rewritten, its tick generated.
 
     Args:
         cls: The class whose ``tree`` it is.
         root: The tree's root node.
         debug: Whether it runs as plain Python.
+        step: The class's ``step``, if it has one: the tick calls it after the root.
 
     Returns:
         The tree as a ``Step``, whose ``one`` ticks it for one agent and whose ``parts``
-        are the rewritten leaves, conditions and halt hooks.
+        are the rewritten leaves, conditions and halt hooks, then the step.
 
     Raises:
         TypeError: If a leaf or a halt hook isn't written in the class, the leaves take
@@ -357,6 +361,8 @@ def make(cls: type, root: _Node, debug: bool) -> Step:
     walk.node(root)
     parts = [_rewrite.rewrite(fn, owner, debug, role) for fn, role in walk.functions]
     path, first = _place(cls, parts)
+    if step is not None:  # called after the root: the tree decides, the step moves
+        parts.append(_rewrite.rewrite(step, owner, debug, alone=False))
     where = f"{cls.__qualname__}.tree ({path})"
     declared = next((vars(b)["kinds"] for b in cls.__mro__ if "kinds" in vars(b)), None)
     for kind in walk.kinds:
@@ -399,6 +405,8 @@ def make(cls: type, root: _Node, debug: bool) -> Step:
     calls = [_call(j, part) for j, part in enumerate(parts)]
     source = _Source(walk, calls, column(state) if state else None)
     source.emit(0, "    ")
+    if step is not None:
+        source.lines.append(f"    {calls[-1]}")
     start = [f"    {DRAW}[{ROW}] = 0"] if drawer is not None else []  # the leaves count on
     # What every node returned for the agent, for the overlay: each status a node returns
     # goes into the agent's words as it is known, and the words into its row at the end.

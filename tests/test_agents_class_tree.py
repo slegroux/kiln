@@ -955,18 +955,19 @@ ERRORS = {
         "TypeError: Bad.tree: outside isn't one of Bad's leaves; .*@agents.leaf def "
         "outside\\(self, ...\\)",
     ),
-    "a step and a tree": (
+    "a step that takes other arguments than the leaves": (
         """
         @agents.leaf
-        def go(self):
+        def go(self, dt):
             return agents.SUCCESS
 
-        def step(self):
+        def step(self, angle):  # here
             pass
 
         tree = agents.Sequence(go)
         """,
-        "TypeError: Bad has a step and a tree; .*write what the step does in a leaf",
+        "TypeError: .*Bad.step .*: step\\(self, angle\\) and go\\(self, dt\\) take different "
+        "arguments; .* such as step\\(self, dt\\)",
     ),
     "an is_kind the class has no kind for": (
         """
@@ -1360,25 +1361,92 @@ def test_a_tree_that_isnt_a_node_says_what_a_tree_is():
     assert Forest.population(2).tree.tolist() == [3, 3]
 
 
-def test_an_inherited_step_or_tree_is_named_where_it_comes_from():
+def test_an_inherited_step_or_tree_runs_with_the_other(one_core):
     class Stepper(agents.Agent):
+        which: int = 0
+        moved: int = 0
+
         def step(self):
-            pass
+            self.moved = self.which + 10
 
-    with pytest.raises(TypeError, match="Ticker has a tree and inherits .*Stepper's step"):
+    class Ticker(Stepper):  # its own tree, then the step it inherits
+        @agents.leaf
+        def go(self):
+            self.which = 2
+            return agents.RUNNING
 
-        class Ticker(Stepper):
-            @agents.leaf
-            def go(self):
-                return agents.SUCCESS
+        tree = agents.Sequence(go)
 
-            tree = agents.Sequence(go)
+    class Walker(Base):  # its own step, after the tree it inherits
+        moved: int = 0
 
-    with pytest.raises(TypeError, match="Walker has a step and inherits Base's tree"):
+        def step(self):
+            self.moved = self.which + 10
 
-        class Walker(Base):
-            def step(self):
-                pass
+    for kind, which, status in ((Ticker, 2, agents.RUNNING), (Walker, 1, agents.SUCCESS)):
+        pop = kind.population(3)
+        assert kind.run(pop).tolist() == [status] * 3
+        assert pop.which.tolist() == [which] * 3
+        assert pop.moved.tolist() == [which + 10] * 3  # the step ran after the leaf
+    assert Base._step is not Walker._step and Stepper._step is not Ticker._step
+
+
+class Planner(agents.Agent):
+    """A tree that decides and a step that moves, drawing in both."""
+
+    plan: float = 0.0  # the leaf's write, which the step reads in the same run
+    told: float = 0.0  # what the leaf saw of the step's write in the run before
+    seen: float = 0.0  # what the step saw of the leaf's write
+    moved: float = 0.0
+    u: float = 0.0  # the leaf's draw
+    v: float = 0.0  # the step's draw
+
+    @agents.leaf
+    def decide(self, dt):
+        self.told = self.moved
+        self.plan = self.moved + dt
+        self.u = self.random()
+        return agents.RUNNING if self.id % 2 == 0 else agents.SUCCESS
+
+    def step(self, dt):
+        self.seen = self.plan
+        self.moved = self.plan * 2.0
+        self.v = self.random()
+        self.pos[0] += self.moved
+
+    tree = agents.Sequence(decide)
+
+
+class DebugPlanner(Planner, debug=True):
+    pass
+
+
+@pytest.mark.parametrize("mode", ["one core", "all cores", "debug"])
+def test_a_tree_and_a_step_run_in_order(monkeypatch, mode):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if mode == "all cores" else 10**12)
+    kind = DebugPlanner if mode == "debug" else Planner
+    n = 50
+    pop = kind.population(n, moved=np.arange(n, dtype=float))
+    rng = np.random.default_rng(3)
+    out = kind.run(pop, 1.0, rng=rng)
+    want = np.where(np.arange(n) % 2 == 0, agents.RUNNING, agents.SUCCESS)
+    assert out.tolist() == want.tolist()  # run returns the root's status, as for a tree
+    assert pop.told.tolist() == np.arange(n).tolist()
+    assert pop.seen.tolist() == (np.arange(n) + 1.0).tolist()  # the leaf's write, this run
+    kind.run(pop, 1.0, rng=rng)
+    first = 2.0 * (np.arange(n) + 1.0)
+    assert pop.told.tolist() == first.tolist()  # the step's write, seen by the next tick
+    assert pop.moved.tolist() == (2.0 * (first + 1.0)).tolist()
+    assert pop.pos[:, 0].tolist() == (first + 2.0 * (first + 1.0)).tolist()
+    assert (pop.u != pop.v).all()  # the step's draw counts on from the leaf's
+    if mode == "debug":
+        return
+    # Compiled, one core and all cores draw the same as debug mode, bit for bit.
+    again = DebugPlanner.population(n, moved=np.arange(n, dtype=float))
+    rng = np.random.default_rng(3)
+    for _ in range(2):
+        DebugPlanner.run(again, 1.0, rng=rng)
+    assert pop.u.tolist() == again.u.tolist() and pop.v.tolist() == again.v.tolist()
 
 
 def test_spawns_unknown_field_message_lists_only_the_sketchs_fields(one_core):

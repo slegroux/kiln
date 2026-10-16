@@ -25,7 +25,8 @@ agents.seek(self, target, max_speed)``; ``self.random()`` and ``self.normal(mu, 
 draw the agent's own random numbers from the ``rng`` passed to ``run``, so the same seed
 gives the same run on one core or all cores. A class may decide with a ``tree`` instead of
 a step, built of the same nodes with its own methods as leaves, written for one agent and
-returning ``SUCCESS``, ``FAILURE`` or ``RUNNING``; ``run`` ticks it compiled. A ``Rhythm``
+returning ``SUCCESS``, ``FAILURE`` or ``RUNNING``; ``run`` ticks it compiled, then runs
+the class's step, if it has one too. A ``Rhythm``
 gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
 through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most salient
 agents a voice each that plays the same rule, so what is seen breathing is heard

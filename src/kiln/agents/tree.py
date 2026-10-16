@@ -45,8 +45,8 @@ newcomers from scratch, so ``kill`` and ``spawn`` need no call into the tree.
 
 The same nodes build the tree of an ``agents.Agent`` class, whose leaves are its methods
 written for one agent (``def fly_home(self, dt)``), compiled: ``Agent.run`` ticks it for
-every agent with the semantics above, and the class's population keeps each agent's
-running children (see ``Agent``).
+every agent with the semantics above, then the class's ``step``, if it has one, and the
+class's population keeps each agent's running children (see ``Agent``).
 """
 
 from __future__ import annotations
