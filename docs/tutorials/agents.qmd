@@ -65,7 +65,7 @@ LAYERS = [
     ("Outside world", "other threads, OSC, a model", (150, 158, 176)),
     ("kiln.call_soon", "one inbox, drained on the main thread", (90, 210, 140)),
     ("senses", "pop.sense(): every agent's neighbours, found once", (92, 200, 214)),
-    ("tree", "Spark.run: each agent's tree picks a mode", (255, 122, 69)),
+    ("tree", "Skittish.run: each agent's tree picks a mode", (255, 122, 69)),
     ("steering", "one agent's force: agents.seek(self, ...)", (255, 186, 72)),
     ("step", "each agent's step moves it", (255, 233, 190)),
     ("draw", "circles, lines, the tree's panel", (150, 158, 176)),
@@ -178,8 +178,8 @@ show(draw, size=(400, 300))
 ```
 
 `self` is not an object: the step reads and writes one row of the population's arrays.
-The first `run` compiles the step, which takes a second or so, and the runs after it reuse
-that. Drawing reads the arrays directly:
+The first `run` compiles the step, which takes a second or so. The compiled step is kept
+on disk, so the next launch of the sketch starts at once. Drawing reads the arrays directly:
 `kiln.circles(pop.pos, ...)` draws every dot in one call.
 
 Each agent also has an `id` that never changes and is never reused. An index is not an
@@ -196,7 +196,8 @@ print("rows of ids 0, 3 and 299:", pop.index_of([0, 3, 299]))  # -1 if the agent
 
 `pop.sense(radius)` finds every agent's neighbours within `radius` ([`Senses`](../reference/agents.qmd#kiln.agents.Senses)), using a grid. Ten thousand agents spread over a 1280 by 800 window cost about 7 ms at a
 radius of 40 and about 2 ms at 20, and fewer agents or a smaller radius cost much less.
-The cost grows with how many neighbours each agent has. Call it once at the top of each step.
+The cost grows with how many neighbours each agent has. Call it once per simulation step,
+before `run`.
 Then `for other in self.neighbours` in a step loops over the agent's neighbours:
 `other.pos`, `other.vel` and `other.<field>` are that neighbour's, and `other.distance` is
 how far away it is.
@@ -291,7 +292,7 @@ class Flock(kiln.App):
             self.step(1 / 60)
 
     def act(self, dt):
-        Spark.run(self.pop, dt, rng=self.rng)  # every spark's step
+        self.agent.run(self.pop, dt, rng=self.rng)  # every spark's step
 
     def step(self, dt):
         self.pop.sense(40)  # once per step, before the run
@@ -399,7 +400,7 @@ class Scared(Flock):
         self.mouse = (-1e4, -1e4)  # far away, for now
 
     def act(self, dt):
-        Skittish.run(self.pop, dt, *self.mouse, rng=self.rng)  # each tree decides, each step moves
+        self.agent.run(self.pop, dt, *self.mouse, rng=self.rng)  # each tree decides, each step moves
 
     def mouse_moved(self, x, y):
         self.mouse = (x, y)
@@ -529,8 +530,9 @@ tree = agents.Sequence(
 
 The `name=` keywords are for the overlay and the view's `nodes`: a leaf shows its method's
 name and a composite its type, so name the composites to make the panel read like the tree
-above. `Sequence`, `Selector` and `is_kind` take it, as a keyword. The class takes the
-names when it is made, so assigning `.name` afterwards changes nothing.
+above. `Sequence`, `Selector`, `is_kind`, `leaf` and `condition` all take it, as a
+keyword: `@agents.leaf(name="lie down")`. The class takes the names when it is made, so
+assigning `.name` afterwards changes nothing.
 
 Each agent can have its own speed limit, so predators can be faster than prey: the example
 gives the class a `max_speed` field, its leaves set it with the mode, and the step caps the
@@ -617,13 +619,16 @@ loop with three rocks on it, each in one of five lanes across the track; the rin
 radii that `avoid` gets.
 
 ```python
+BOUNDS = ((0, 0), (W, H))  # contain's box: its lowest and highest corner
+
+
 def step(self, dt):
     dx, dy = agents.avoid(self, CENTERS, RADII, look_ahead=0.8)  # the rocks, plus SIZE + 4
     if dx != 0.0 or dy != 0.0:  # a rock ahead: dodge it, and nothing else
         ax, ay = 4 * dx, 4 * dy
     else:
         px, py = agents.follow_path(self, LANE, 5.0, SPEED, closed=True, look_ahead=0.5)
-        wx, wy = agents.contain(self, ((0, 0), (W, H)), 60, SPEED)  # lowest and highest corner
+        wx, wy = agents.contain(self, BOUNDS, 60, SPEED)
         ax, ay = px + wx, py + wy
     self.vel[0] += ax * dt
     self.vel[1] += ay * dt
@@ -641,9 +646,8 @@ show_video(paths.Paths(), frames=90, start=210, size=(paths.W, paths.H), fps=30,
 ```
 
 The whole sketch is `examples/27_paths.py`: run it with `uv run python examples/27_paths.py`.
-It steers all its agents at once, over the arrays: every steering function also takes the
-whole population, `agents.follow_path(pop, ...)`, and gives every agent's force (see the
-[reference](../reference/agents.qmd)).
+It is still written over the arrays, as Kiln's agents were before they were written as a
+class.
 
 ## Flow fields
 
@@ -676,7 +680,7 @@ show_video(flow.FlowFieldExample(), frames=60, start=240, size=(flow.W, flow.H),
 ```
 
 The whole sketch is `examples/28_flow_field.py`: run it with `uv run python examples/28_flow_field.py`.
-Like the paths example, it steers its agents over the arrays.
+Like the paths example, it is still written over the arrays.
 
 ## Try this
 
