@@ -15,9 +15,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - `agents.Agent`: a subclass declares its fields with types (`energy: float = 1.5`) and a
   `step(self, ...)` for one agent. `Cls.population(n, ...)` makes a `Population` with those
   fields, and `Cls.run(pop, ...)` runs every agent's step, compiled with numba and kept on
-  disk, on all cores from about 5,000 agents. Mistakes are reported on the step's own line;
-  `debug=True` runs the step as plain Python. `for other in self.neighbours` loops over the
-  neighbours `pop.sense` found.
+  disk, on all cores from about 5,000 agents (uncached where numba has nowhere to keep it, as
+  for a marimo cell; a cache set up wrong, such as a bad `NUMBA_CACHE_LOCATOR_CLASSES`, is
+  raised). Mistakes are reported on the step's own line; `debug=True` runs the step as
+  plain Python. `for other in self.neighbours` loops over the neighbours `pop.sense` found.
+  The step, a tree's leaves and their halt hooks are written in the class's body.
 - Steering in a step: the steering functions called with `self`,
   `fx, fy = agents.seek(self, target, max_speed)`, give this agent's force. Called with a
   population, they still give every agent's.
@@ -42,14 +44,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 
 - The array `agents.Tree` and leaves written as `fn(pop, idx)`. Write the leaves as methods
   of an `agents.Agent` class (`@agents.leaf def flee(self): ...`), set `tree = ...` in it,
-  and call `Cls.run(pop, ...)` and `Cls.tree_view(pop)`; `agents.Tree` says so.
-
-### Fixed
-
-- The agents' cache: only numba's "no locator available" (a marimo cell, code run through
-  `exec`) turns it off for a class. Any other refusal, such as a
-  `NUMBA_CACHE_LOCATOR_CLASSES` naming a class numba can't import, is raised instead of
-  running uncached without a word.
+  and call `Cls.run(pop, ...)` and `Cls.tree_view(pop)`; `agents.Tree` says so, and
+  `from kiln.agents import Tree` fails with Python's plain `ImportError`.
 
 ## [0.2.0] - 2026-10-12
 

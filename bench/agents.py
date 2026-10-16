@@ -14,7 +14,8 @@ with memory, perform), written as an ``agents.Agent`` class (``Flyer``), for 5,0
 whose leaves move them, drain and charge their batteries, so agents spread over every
 branch and preempt each other. It ticks where ``run`` puts it (all cores at 5,000 agents),
 then again forced onto one core, and reports the median and the fastest tick of each;
---check exits 1 if either median is above TREE_GATE_MS. Each tick keeps what every node
+--check exits 1 if the first median is above TREE_GATE_MS or the one-core median above
+TREE_ONE_CORE_GATE_MS. Each tick keeps what every node
 returned for the tree view, which counts it only when it is read. The header prints the
 load average: above LOAD_WARN, timings run high and the gates are not trustworthy.
 
@@ -63,7 +64,8 @@ from kiln.agents import agent as agent_module
 BOIDS_GATE_MS = 5.0
 BOIDS = 10_000
 WORLD = np.array([1920.0, 1080.0])
-TREE_GATE_MS = 0.5  # the class tree ticks in 0.04 (one core) to 0.16 ms (all cores, load 4)
+TREE_GATE_MS = 0.5  # all cores: 0.08 ms at load 1.5, up to 0.16 at load 4
+TREE_ONE_CORE_GATE_MS = 0.15  # one core: 0.036 ms, far less load-sensitive
 TREE_AGENTS = 5_000
 WARMUP = 30
 ECOSYSTEM_GATE_MS = 4.0
@@ -491,12 +493,13 @@ def main():
     tree_ok = True
     for one_core, where in ((False, "where run puts it"), (True, "on one core")):
         median, fastest, branches = bench_tree(args.ticks, one_core)
-        ok = median <= TREE_GATE_MS
+        gate = TREE_ONE_CORE_GATE_MS if one_core else TREE_GATE_MS
+        ok = median <= gate
         tree_ok &= ok
         print(
             f"tree tick, class ({Flyer.__name__}), {TREE_AGENTS} agents x 12 nodes, {where}: "
             f"median {median:.3f} ms, fastest {fastest:.3f} ms "
-            f"(gate {TREE_GATE_MS} ms: {'pass' if ok else 'FAIL'})"
+            f"(gate {gate} ms: {'pass' if ok else 'FAIL'})"
         )
     print(f"  agents reaching recharge, flee, take off, perform on the last tick: {branches}")
 
