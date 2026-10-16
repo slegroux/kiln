@@ -154,7 +154,10 @@ class Agent:
     core, since that function already uses them, and Kiln runs one all-cores step at a
     time; so does one passed a tuple of tuples, such as the corners ``((0, 0), (w, h))``,
     or that writes one, which numba's all-cores loop can't take (a numpy array or a
-    module constant can be).
+    module constant can be). On all cores numba reads what is the same for every agent,
+    such as ``arr[20]`` of an array passed to ``run``, once before the agents, even inside
+    an ``if`` that guards it; a run in which that read is out of range runs on one core,
+    with the same result.
     A step that writes into an array passed to ``run``, such as ants laying scent in a grid,
     always runs on one core instead, at any number of agents: the agents take their turns
     in order, each one seeing what the ones before it wrote, the same from run to run.
@@ -458,7 +461,9 @@ class Agent:
                 or one of them is a generator; ``rng`` is neither None nor a numpy
                 ``Generator``; the step draws random numbers and ``rng`` is None;
                 the step writes into an array it can only read (a neighbour's field, or one
-                of the module's arrays); a steering function's arguments don't fit it, or
+                of the module's arrays), or changes all of one passed to run in place
+                (``arr += 1.0``); it reads a local that an ``if`` before it sets on some of
+                its paths only; a steering function's arguments don't fit it, or
                 the population isn't 2D; or numba can't compile the step,
                 said on the step's line (the class with ``debug=True`` runs it as plain
                 Python, with Python's errors).
@@ -547,6 +552,7 @@ class Agent:
         if first:
             for part in parts:
                 _checks.calls(part)  # the module's globals are all defined by now
+                _checks.unset(part)
         from kiln.agents import _compile  # numba loads here, not when kiln.agents does
 
         if first:  # a parallel helper inside a parallel loop would abort the process
@@ -585,7 +591,7 @@ class Agent:
         out = np.zeros(len(pop), np.int8) if step.role == "tree" else None  # the root's status
         extras = [] if out is None else [out, *kinds]
         n, arrays = len(pop), [*columns, *olds, *lists, *extras]
-        done = np.zeros(n, np.bool_) if cores else None
+        done = np.zeros(n, np.int8) if cores else None  # each agent's marks (_compile.DONE)
         # The tree's state as the run found it: an agent that fails on all cores is found
         # again from where it started, not from a composite it finished on the way.
         kept = getattr(pop, step.state).copy() if cores and step.state is not None else None
@@ -594,7 +600,8 @@ class Agent:
                 try:
                     kernel(n, *(() if done is None else (done,)), *arrays, *shared)
                 except SystemError as error:  # omp, tbb: the agent's error, found below
-                    if done is None or done.all() or not _checks.dropped(error):
+                    all_done = done is not None and (done == _compile.FINISHED).all()
+                    if done is None or all_done or not _checks.dropped(error):
                         raise
         except Exception as error:
             if shared is args or not _has_array(args) or not _checks.writes_shared(error):
@@ -613,11 +620,24 @@ class Agent:
             step.writes, step.kernel_cores = True, None  # all cores never runs it
             _compile.record_writes(step)
             return out
-        if done is not None and not done.all():  # an agent's error, dropped by numba
+        if done is not None and n and not done.any():
+            # No agent started: what numba hoisted out of the loop failed, such as a read
+            # guarded by an if that is out of range. Every agent is as the run found it, so
+            # the run is the one-core run's, error or not.
+            if step.kernel is None:
+                step.kernel = _compile.build(step, pinned=pinned)
+            try:
+                with _compile.quiet(step, step.kernel):
+                    step.kernel(n, *arrays, *shared)
+            except Exception as error:
+                _raise(cls, step, error, n, arrays, args)
+            return out
+        if done is not None and not (finished := done == _compile.FINISHED).all():
+            # an agent's error, dropped by numba
             if kept is not None:
                 state = getattr(pop, cast(str, step.state))
-                state[~done] = kept[~done]
-            _raise(cls, step, None, np.flatnonzero(~done), arrays, args)
+                state[~finished] = kept[~finished]
+            _raise(cls, step, None, np.flatnonzero(~finished), arrays, args)
         return out
 
 
@@ -801,9 +821,9 @@ def _raise(
         return True
 
     # A ValueError from the compiled step, not one numba raised typing the arguments
-    # (an empty list passed to run).
+    # (an empty list passed to run); or an error the step's own raise or assert raised.
     out_of_range = (
-        isinstance(error, ValueError)
+        (isinstance(error, ValueError) or type(error) in _checks.raised(step))
         and not isinstance(error, NumbaError)
         and all(typed(a) for a in args)
     )
@@ -811,9 +831,24 @@ def _raise(
         from kiln.agents import _compile
 
         want = error if out_of_range else None  # only the error compiled code raised
-        found = error if step.debug else _compile.replay(step, rows, arrays, args, want)
+        # The step's own raise or assert that may have raised it. The replay runs the agents
+        # again from where the compiled step left them, so it may meet another such line
+        # first: one line is said without it, and of several none is guessed.
+        sites = [] if step.debug or error is None else _checks.own_sites(step, error)
+        if error is not None and len(sites) == 1 and sites[0][2]:
+            part, node, _ = sites[0]
+            raise type(error)(_checks.at_site(part, node, error)) from error
+        if step.debug:
+            found = error
+        elif len(sites) > 1:
+            found = None
+        else:
+            found = _compile.replay(step, rows, arrays, args, want)
+            if error is None and found is not None and len(_checks.own_sites(step, found)) > 1:
+                error, found = found, None  # on all cores: say what it was, without a line
         message = _checks.stopped(step, found, error)
-        kind = type(found) if found is not None else type(error or RuntimeError())
+        hint = found is not None and _checks.python_only(found)  # only a line: not the error
+        kind = type(found) if found is not None and not hint else type(error or RuntimeError())
         try:
             new = kind(message)
         except Exception:  # an error that takes other arguments

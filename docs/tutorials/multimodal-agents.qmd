@@ -215,9 +215,15 @@ A population of thousands is heard in three tiers, by the same salience:
 So the default `Voices` (8 voices, 256 partials, the crowd) costs about 11.2 of the 24
 voices, and the bank's partials breathe in phase with the drawing, per sample, like the
 voices. Here 2,000 agents drift; four near the listener sound with voices, the next 64 hum
-as partials, and the rest are the crowd's murmur:
+as partials, and the rest are the crowd's murmur. A drifter is an agent class (see
+[agents](agents.qmd#an-agent-is-a-class)): its fields are what the rhythm and the voices
+read, and its `step` meanders it by random numbers of its own, in a world that wraps. The
+voices are given out once a frame, after the steps, outside the run: a step moves one
+agent, and `Voices` hears them all.
 
 ```{python}
+import math
+
 import numpy as np
 
 import kiln
@@ -227,17 +233,33 @@ W, H = 480, 270
 N = 2000
 
 
+class Drifter(agents.Agent):
+    breath_rate: float = 0.4  # breaths a second, which the Rhythm reads
+    pitch: float = 220.0  # its note, Hz, which the voices read
+    pan: float = 0.0  # where it is heard, -1 left to 1 right
+
+    def step(self, dt):
+        wx, wy = agents.wander(self, 6.0)  # its own random numbers
+        self.vel[0] += wx * dt
+        self.vel[1] += wy * dt
+        speed = math.hypot(self.vel[0], self.vel[1])
+        if speed > 16.0:
+            self.vel[0] *= 16.0 / speed
+            self.vel[1] *= 16.0 / speed
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % W  # a world that wraps
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % H
+
+
 class Crowd(kiln.App):
     def setup(self):
         self.rng = rng = np.random.default_rng(12)
         heading = rng.uniform(0, 2 * np.pi, N)
-        self.pop = agents.Population(
+        self.pop = Drifter.population(
             N,
             pos=rng.uniform((0, 0), (W, H), (N, 2)),
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * 8.0,
             breath_rate=rng.uniform(0.2, 0.7, N),
             pitch=rng.choice(SCALE, N),
-            pan=np.zeros(N),
         )
         self.breath = agents.Rhythm(self.pop, rate="breath_rate", depth=0.35, rng=rng)
         self.voices = agents.Voices(self.pop, voice, foreground=4, bank=64, margin=12.0)
@@ -247,9 +269,7 @@ class Crowd(kiln.App):
     def update(self):
         pop = self.pop
         for dt in kiln.clock.fixed_steps(60):
-            pop.vel += agents.wander(pop, 6.0, self.rng) * dt
-            pop.step(dt, 16.0)
-            pop.pos %= (W, H)  # a world that wraps
+            Drifter.run(pop, dt, rng=self.rng)  # every drifter's step, compiled
         pop.pan[:] = (pop.pos[:, 0] / W * 2 - 1) * 0.8
         t = kiln.clock.time
         self.listener = np.array([W / 2 + 170 * np.sin(0.5 * t), H / 2 + 70 * np.sin(0.9 * t)])
@@ -451,9 +471,10 @@ first. What to know about calls:
 
 A multimodal agent, then, is rows in a `Population` that every layer reads and writes:
 
-1. in each fixed step: `pop.sense(radius)`, `msgs.deliver()`, read the inboxes, decide
-   (a behaviour tree, or plain numpy), write rates and payloads, `msgs.send(...)`, steer
-   and `pop.step(dt)`;
+1. in each fixed step: `pop.sense(radius)`, `msgs.deliver()`, read the inboxes and
+   `msgs.send(...)` over the arrays; then the agents' class runs (`Agent.run(pop, dt,
+   rng=rng)`, for your class), whose step, or tree and step, decides, writes rates and
+   steers and moves each agent;
 2. once a frame, after the steps: `voices.update(salience=...)`, which anchors the
    rhythms, gives out the slots and rows, and plays the calls, all at the render horizon;
 3. in `draw()`: shapes from `rhythm.value()`, the tiers from `voices.ids` and
@@ -461,9 +482,9 @@ A multimodal agent, then, is rows in a `Population` that every layer reads and w
 
 Two examples put it all together, at full size:
 
-- `uv run python examples/21_breathing.py`: sixty-four embers that live and die, eight
-  heard with a voice each, the next 24 humming, the rest a murmur; move the mouse to
-  listen.
+- `uv run python examples/21_breathing.py`: sixty-four embers of one class, `Ember`,
+  that live and die, eight heard with a voice each, the next 24 humming, the rest a murmur;
+  move the mouse to listen.
 - `uv run python examples/26_chorus.py`: forty-eight singers whose calls ripple through
   the flock, climbing; click near one to make it call.
 

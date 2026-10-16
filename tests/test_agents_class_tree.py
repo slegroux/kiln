@@ -10,16 +10,19 @@ compiled, on one core and on all cores.
 """
 
 import importlib.util
+import inspect
 import math
 import os
 import re
 import subprocess
 import sys
 import textwrap
+import warnings
 
 import numpy as np
 import pytest
 from conftest import raises_bad_type
+from numba.core.errors import NumbaPerformanceWarning
 from test_agents_tree import (
     TICKS,
     node_counts,
@@ -30,8 +33,8 @@ from test_agents_tree import (
 
 import kiln
 from kiln import agents
+from kiln.agents import _compile, overlay
 from kiln.agents import agent as agent_module
-from kiln.agents import overlay
 from kiln.testing import drain_calls, render_frames
 
 M, P = 1_000_003, 2_147_483_647  # a trace folds codes as trace * M + code, mod P
@@ -1945,3 +1948,98 @@ def test_overlay_of_a_class_tree_draws_its_nodes_and_counts(one_core):
     )
     assert (theirs[..., :3] != (30, 30, 30)).any(axis=2).sum() > 1000  # the panel is drawn
     np.testing.assert_array_equal(ours, theirs)
+
+
+# A tree's leaves, conditions and halt hooks are compiled as a step is: a local an if leaves
+# unset on some path is refused on its line there too, and a raise or an assert keeps the
+# loop on all cores.
+class LeafSetsOnSomePaths(agents.Agent):
+    x: float = 0.0
+
+    @agents.leaf
+    def go(self, dt):
+        if self.id % 2 == 0:
+            k = 1.0
+        self.x += k  # here
+        return agents.SUCCESS
+
+    tree = agents.Sequence(go)
+
+
+class HookSetsOnSomePaths(agents.Agent):
+    x: float = 0.0
+
+    def undo(self, dt):
+        if self.id % 2 == 0:
+            k = 1.0
+        self.x -= k  # here
+
+    @agents.leaf(halt=undo)
+    def go(self, dt):
+        return agents.RUNNING
+
+    tree = agents.Sequence(go)
+
+
+def here(kind: type) -> int:
+    """The line of the class's source marked ``# here``."""
+    lines, first = inspect.getsourcelines(kind)
+    return first + next(k for k, text in enumerate(lines) if "# here" in text)
+
+
+@pytest.mark.parametrize("debug", [False, True], ids=["compiled", "debug"])
+@pytest.mark.parametrize(
+    ("kind", "name"), [(LeafSetsOnSomePaths, "go"), (HookSetsOnSomePaths, "undo")],
+    ids=["a leaf", "a halt hook"],
+)  # fmt: skip
+def test_a_leafs_local_an_if_may_leave_unset_is_refused_on_its_line(one_core, kind, name, debug):
+    line = here(kind)
+    again = type(kind.__name__, (kind,), {}, debug=debug)
+    with pytest.raises(TypeError, match=rf"\.{name} .*line {line}: `[^`]+`: k may not be set here"):
+        again.run(again.population(10), 0.5)
+
+
+class LeafAsserts(agents.Agent):
+    x: float = 0.0
+
+    @agents.leaf
+    def go(self, dt):
+        assert self.id != 7_000  # here
+        self.x += dt * self.id
+        return agents.SUCCESS
+
+    tree = agents.Sequence(go)
+
+
+def test_a_leaf_that_asserts_runs_on_all_cores_and_says_its_line(monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
+    monkeypatch.setattr(_compile, "CACHE", False)  # compiled here, where numba would warn
+    debug = type("LeafAsserts", (LeafAsserts,), {}, debug=True)
+    pops = [LeafAsserts.population(6_000), debug.population(6_000)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", NumbaPerformanceWarning)
+        LeafAsserts.run(pops[0], 0.5)
+    debug.run(pops[1], 0.5)
+    assert np.array_equal(pops[0].x, pops[1].x)
+    line = here(LeafAsserts)
+    with pytest.raises(AssertionError, match=rf"LeafAsserts.go .*line {line}: .*the assert failed"):
+        LeafAsserts.run(LeafAsserts.population(8_000), 0.5)
+
+
+class LeafAddsToAnArray(agents.Agent):
+    x: float = 0.0
+
+    @agents.leaf
+    def go(self, grid):
+        grid += 1.0  # here
+        self.x += grid[0]
+        return agents.SUCCESS
+
+    tree = agents.Sequence(go)
+
+
+def test_a_leaf_changing_an_array_passed_to_run_in_place_is_said_on_its_line(one_core):
+    line = here(LeafAddsToAnArray)
+    says = rf"LeafAddsToAnArray.go .*line {line}: `grid \+= 1.0[^`]*` changes all of grid in place"
+    with pytest.raises(TypeError, match=says):
+        LeafAddsToAnArray.run(LeafAddsToAnArray.population(10), np.zeros(3))

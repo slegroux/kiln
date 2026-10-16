@@ -796,7 +796,104 @@ def calls(step: kiln.agents._rewrite.Step) -> None:
         )
 
 
+def unset(step: kiln.agents._rewrite.Step) -> None:
+    """Refuses a local that an ``if`` sets on some of its paths only, read after it.
+
+    Plain Python stops at the read for an agent whose path left it unset, and compiled
+    code reads the value the agent before it left; so it is refused, compiled or not.
+
+    Raises:
+        TypeError: On the first line that reads such a local (``_compile.maybe_unset``).
+    """
+    from kiln.agents import _compile  # loaded already: this runs at the first build
+
+    found = _compile.maybe_unset(step)
+    if found is None:
+        return
+    name, line, at = found
+    code = step.source[line - step.first].strip()
+    raise TypeError(
+        f"{step.where}, line {line}: `{code}`: {name} may not be set here, since the if on "
+        f"line {at} sets it on some paths only. Plain Python would stop with "
+        f"UnboundLocalError, and a compiled step would read the {name} the agent before left; "
+        f"give {name} a value before line {at}, or on every path through the if"
+    )
+
+
 # -- when the kernel raises: numba's error in a line --------------------------------------
+
+
+def raised(step: kiln.agents._rewrite.Step) -> tuple:
+    """The errors the step's own ``raise`` and ``assert`` lines raise, as far as their names show.
+
+    A tree's are its leaves' and its step's. A plain ``tuple``: beartype (KILN_TYPECHECK=1)
+    checks one item of a ``tuple[type, ...]`` picked with Python's ``random``, which ``run``
+    must leave as the sketch set it.
+    """
+    kinds = []
+    for part in step.parts or (step,):
+        names = {**vars(builtins), **part.one.__globals__}
+        for node in ast.walk(part.tree) if part.tree is not None else ():
+            if isinstance(node, ast.Assert):
+                kinds.append(AssertionError)
+            elif isinstance(node, ast.Raise) and node.exc is not None:
+                exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+                kind = resolve(exc, names)
+                if isinstance(kind, type) and issubclass(kind, BaseException):
+                    kinds.append(kind)
+    return tuple(kinds)
+
+
+def own_sites(step: kiln.agents._rewrite.Step, error: BaseException) -> list:
+    """The step's own ``raise`` and ``assert`` lines that may have raised ``error``.
+
+    One that raises the error's very type and, if its message is written out, the same
+    message: ``(part, node, written)`` triples, a tree's leaves' included, ``written``
+    False for a message worked out as the step runs, which may be any. ``replay`` runs the
+    agents again from where the compiled step left them, so where two lines may have
+    raised it, the one it meets first may not be the one that did.
+    """
+    sites = []
+    for part in step.parts or (step,):
+        names = {**vars(builtins), **part.one.__globals__}
+        for node in ast.walk(part.tree) if part.tree is not None else ():
+            if isinstance(node, ast.Assert):
+                kind, said = AssertionError, node.msg
+            elif isinstance(node, ast.Raise) and node.exc is not None:
+                call = node.exc if isinstance(node.exc, ast.Call) else None
+                kind = resolve(call.func if call else node.exc, names)
+                said = (call.args[0] if call.args else None) if call else None
+            else:
+                continue
+            if type(error) is not kind:
+                continue
+            written = said is None or isinstance(said, ast.Constant)
+            message = "" if said is None else getattr(said, "value", None)
+            if not written or str(message) == str(error):
+                sites.append((part, node, written))
+    return sites
+
+
+def at_site(part: kiln.agents._rewrite.Step, node: ast.stmt, error: BaseException) -> str:
+    """The step's own ``raise`` or ``assert`` that raised ``error``, on its line."""
+    code = part.source[node.lineno - part.first].strip()
+    what = str(error) or ("the assert failed" if isinstance(error, AssertionError) else "")
+    return f"{part.where}, line {node.lineno}: `{code}`: {what or type(error).__name__}"
+
+
+def python_only(error: BaseException) -> bool:
+    """Whether only Python raises ``error``: compiled, numpy's rule gives inf, nan or 0.
+
+    ``1 / 0`` and ``math.exp(1000)`` (an ``ArithmeticError``), ``math.sqrt(-1)`` (a math
+    domain error) and ``int(nan)`` raise in Python; compiled code goes on with inf, nan, or
+    an integer of no meaning.
+    """
+    if isinstance(error, ArithmeticError):
+        return True
+    return isinstance(error, ValueError) and str(error) in _PYTHON_ONLY
+
+
+_PYTHON_ONLY = ("math domain error", "cannot convert float NaN to integer")
 
 
 def stopped(
@@ -807,19 +904,33 @@ def stopped(
     Args:
         step: The rewritten step.
         found: What the step raised as plain Python, with its traceback; None if it ran.
+            An error only Python raises (``python_only``) is no more than a hint: the line
+            where the failing agent's Python stopped, which compiled code went past.
         error: What the compiled kernel raised; None if it stopped silently, on all cores.
 
     Returns:
         The message.
     """
+    if isinstance(error, IndexError):
+        compiled = f"an index is out of range ({text_of(error)})"
+    elif error is None:
+        compiled = "an agent's step stopped"
+    else:  # an assert without a message says nothing itself
+        compiled = text_of(error) or (
+            "the assert failed" if isinstance(error, AssertionError) else type(error).__name__
+        )
     if found is None:  # the replay didn't meet it: say the compiled error, without a line
-        if isinstance(error, IndexError):
-            what = f"an index is out of range ({text_of(error)})"
-        else:
-            what = text_of(error) if error is not None else "an agent's step stopped"
-        return f"{step.where}: {what}; run the class with debug=True to see the line"
+        return f"{step.where}: {compiled}; run the class with debug=True to see the line"
+    if python_only(found):
+        what = (
+            f"{type(found).__name__}: {found} as plain Python, where compiled code goes on "
+            f"with inf, nan or 0 (numpy's rule); then {compiled}"
+        )
+    elif isinstance(found, IndexError):
+        what = f"an index is out of range: {found}"
+    else:  # an assert without a message says nothing itself
+        what = str(found) or ("the assert failed" if isinstance(found, AssertionError) else "")
     frames = traceback.extract_tb(found.__traceback__)
-    what = f"an index is out of range: {found}" if isinstance(found, IndexError) else str(found)
     if step.parts:  # a tree: the innermost of its leaves the error passed through
         inner = next((f for f in reversed(frames) if holder(step, f.filename, f.lineno or 0)), None)
         if inner is None or not inner.lineno:
@@ -883,6 +994,12 @@ def _reason(text: str, step: kiln.agents._rewrite.Step) -> str:
     reason = re.sub(r"'?_kiln_dist(\.\d+)?'?", f"{other}.distance", reason)
     reason = re.sub(r"'?_kiln_(k|nbr|start)(\.\d+)?'?(?=\W|$)", "the neighbour loop", reason)
     reason = re.sub(r"'_kiln_one_v\d+_(\w+?)(\.\d+)?'", r"\1", reason)  # a local of the step
+    from kiln.agents import _compile  # loaded already: numba's error is being said
+
+    if step.tree is not None and _compile.spliceable(step):  # its lines are the loop's own
+        mine = "|".join(sorted(map(re.escape, _locals(step.tree)), key=len, reverse=True))
+        if mine:  # a local of the step, as numba names it there: 'x.2'
+            reason = re.sub(rf"'({mine})\.\d+'", r"\1", reason)
     reason = re.sub(r"'?_kiln_\w+(\.\d+)?'?", "the step", reason)
     reason = re.sub(
         r"Function\(<(?:built-in )?(?:function|class) '?([\w.]+?)'?(?: at[^>]*)?>\)", r"\1", reason
@@ -983,6 +1100,97 @@ def _shared_write(step: kiln.agents._rewrite.Step, text: str, code: str) -> str 
     )
 
 
+_OPERATORS = {
+    ast.Add: "+",
+    ast.Sub: "-",
+    ast.Mult: "*",
+    ast.Div: "/",
+    ast.FloorDiv: "//",
+    ast.Mod: "%",
+    ast.Pow: "**",
+    ast.BitAnd: "&",
+    ast.BitOr: "|",
+    ast.BitXor: "^",
+    ast.LShift: "<<",
+    ast.RShift: ">>",
+}
+
+
+def in_place(step: kiln.agents._rewrite.Step, error: BaseException) -> str | None:
+    """``arr += 1.0`` on an array passed to run(), said on its line; None if it isn't that.
+
+    The arrays passed to ``run`` reach a compiled step read-only, and numba, typing an
+    operator that changes a read-only array in place, fails inside itself with an
+    ``AttributeError``. The line is the one numba was typing when it failed.
+    """
+    frames = []
+    tb = error.__traceback__
+    while tb is not None:
+        frames.append(tb.tb_frame)
+        tb = tb.tb_next
+    typing = os.path.join("numba", "core", "typing", "npydecl.py")
+    if not isinstance(error, AttributeError) or not any(
+        f.f_code.co_filename.endswith(typing) for f in frames
+    ):
+        return None
+    # The innermost of numba's constraints that has a place: the op itself. In a helper the
+    # step calls, that is the helper's line, which isn't the step's: numba's own error then.
+    loc = next(
+        (
+            loc
+            for f in reversed(frames)
+            if getattr(loc := getattr(f.f_locals.get("self"), "loc", None), "line", None)
+        ),
+        None,
+    )
+    line = cast(int, getattr(loc, "line", 0))
+    part = holder(step, getattr(loc, "filename", ""), line)
+    if part is None or part.tree is None:
+        return None
+    mine = _locals(part.tree) - {part.me, part.other}  # run's arguments and the step's locals
+    nodes = [
+        n
+        for n in ast.walk(part.tree)
+        if isinstance(n, ast.AugAssign)
+        and n.lineno <= line <= (n.end_lineno or line)
+        and type(n.op) in _OPERATORS
+        and isinstance(base := _base(n.target), ast.Name)
+        and base.id in mine
+    ]
+    if len(nodes) != 1:  # none, or two on one line (a += 1.0; b += 1.0): numba's own error
+        return None
+    node = nodes[0]
+    target, op, value = ast.unparse(node.target), _OPERATORS[type(node.op)], node.value
+    simple = (ast.Name, ast.Constant, ast.Attribute, ast.Subscript, ast.Call)
+    said = ast.unparse(value) if isinstance(value, simple) else f"({ast.unparse(value)})"
+    if isinstance(node.target, ast.Name):  # arr, which may be 2D: one element is arr[i, j]
+        whole, what = f"{target}[:]", f"all of {target}"
+        one = f"{target}[i] {op}= {said} for one element ({target}[i, j] in a 2D array)"
+    elif isinstance(node.target, ast.Subscript) and isinstance(node.target.slice, ast.Slice):
+        name = ast.unparse(node.target.value)  # arr[:], arr[1:3]
+        whole, what, one = target, target, f"{name}[i] {op}= {said} for one element"
+    else:  # grid[0], a row: one element is grid[0, j]
+        row = cast(ast.Subscript, node.target)
+        index = ast.unparse(row.slice)
+        whole, what = target, target
+        one = f"{ast.unparse(row.value)}[{index}, j] {op}= {said} for one element"
+    statements = [n for n in ast.walk(part.tree) if isinstance(n, ast.stmt) and n.lineno == line]
+    code = part.source[line - part.first].strip() if len(statements) == 1 else ast.unparse(node)
+    return (
+        f"{part.where}, line {line}: `{code}` changes {what} in place, which a compiled step "
+        f"can't do to an array passed to run(), or to a part of one; write {whole} = {target} "
+        f"{op} {said} to change all of it, or {one}. A step that writes into an array passed to "
+        "run() runs on one core, agent by agent"
+    )
+
+
+def _base(node: ast.expr) -> ast.expr:
+    """The array an element or a slice is of: ``grid`` for ``grid[0][1:]``."""
+    while isinstance(node, (ast.Subscript, ast.Attribute)):
+        node = node.value
+    return node
+
+
 _ONE = re.compile(r"agents[/\\]_one\.py")  # numba's message names a steering function's line
 # numba's refusals of a call it can't inline: f(*args), or f(*args, **kwargs) it can't unpack
 _STAR_CALL = re.compile(r"Calling a closure with \*args|CALL_FUNCTION_EX")
@@ -1044,7 +1252,8 @@ def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) 
     """numba's error from the kernel, said in a line on the user's line; None if not numba's.
 
     ``run`` raises the message as a ``TypeError``, from numba's error. A write into a
-    read-only array, a neighbour's or the module's, has its own wording, and goes first.
+    read-only array, a neighbour's or the module's, has its own wording, and goes first;
+    so does numba's crash on ``arr += 1.0`` for an array passed to run (``in_place``).
 
     Args:
         cls: The class being run.
@@ -1058,7 +1267,7 @@ def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) 
     from numba.core.errors import NumbaError, UnsupportedBytecodeError  # loaded already
 
     if not isinstance(error, (NumbaError, UnsupportedBytecodeError)):
-        return None
+        return in_place(step, error)  # numba's own crash on arr += 1.0; else not numba's
     text = text_of(error)
     refused = _refused_call(step, text)
     if refused is not None:  # numba refused a call Kiln generated, not one the user wrote

@@ -271,6 +271,24 @@ CORRECT = {
         body="        if NOTHING is None and self.kind != Mood.CALM:\n"
         "            self.energy = SCALE\n        status = agents.Status.SUCCESS",
     ),
+    # What the refusal of an array changed in place says to write instead.
+    "a whole array passed to run(), written out": dict(
+        params=", grid",
+        args=", np.zeros(4)",
+        body="        grid[:] = grid + self.energy\n        self.energy = grid[0]",
+    ),
+    # Locals set wherever they are read, which the refusal of an unset one must let run.
+    "locals set on every path they are read on": dict(
+        body="        if self.energy > 0.5:\n            a = 1.0\n"
+        "        else:\n            a = 2.0\n"
+        "        for j in range(3):\n            b = j * 1.0\n"
+        "        while True:\n            c = 2.0\n            break\n"
+        "        near = self.energy > 0.5\n        if near:\n            d = 1.0\n"
+        "        if near:\n            self.energy += d * dt\n"
+        "        if self.energy > 9.0:\n            e = 1.0\n        elif self.energy > -1.0:\n"
+        "            e = 2.0\n        else:\n            raise ValueError('energy')\n"
+        "        assert e > 0\n        self.energy = a + b + c + e"
+    ),
 }
 
 # The reviewers' mistakes, beyond the eight. Left out because numba compiles them, so
@@ -560,6 +578,21 @@ class Grazer(Animal):
         body="        GRID[0] = self.energy  # here",
         says="a compiled step can't change GRID, a module array.*Pass GRID to run\\(\\)",
         debug_runs=True,
+    ),
+    # numba crashed inside itself on it; plain Python changes the array.
+    "a whole array passed to run() changed in place": dict(
+        params=", grid",
+        args=", np.zeros(4)",
+        body="        grid += self.energy  # here\n        self.energy = grid[0]",
+        says="`grid \\+= self.energy[^`]*` changes all of grid in place.*write grid\\[:\\] = grid "
+        "\\+ self.energy to change all of it",
+        debug_runs=True,
+    ),
+    # Plain Python stops at it where the if left it unset; compiled code read another agent's.
+    "a local an if sets on some paths only": dict(
+        body="        if self.energy > 0.5:\n            k = 2.0\n"
+        "        self.energy -= k * dt  # here",
+        says="k may not be set here, since the if on line \\d+ sets it on some paths only",
     ),
     "with": dict(
         body="        with open('x') as f:\n            self.energy -= dt",

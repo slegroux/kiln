@@ -189,6 +189,8 @@ class Step:
             so another tree's state of the same name is never read as this one's.
         tick: For a tree, the lines of its tick for one agent, which the compiled loop
             runs as its own body (``_compile.loop_source``).
+        body: The rewritten step's lines, with the file's line numbers, which the compiled
+            loop runs as its own body when that keeps their meaning (``_compile.spliced``).
     """
 
     one: Callable
@@ -233,6 +235,7 @@ class Step:
     kinds: tuple[str, ...] = ()
     digest: str = ""
     tick: tuple[str, ...] = ()
+    body: tuple[ast.stmt, ...] = ()
 
 
 class _Rows(ast.NodeTransformer):
@@ -730,4 +733,5 @@ def rewrite(
         ages=rows.ages,
         age_lines=rows.age_lines,
         nests=_nests(written),
+        body=tuple(fn.body),
     )

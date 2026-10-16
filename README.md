@@ -257,7 +257,7 @@ uv run python examples/abyss.py             # Kunstformen der Tiefe: medusae and
 uv run python examples/pilgrim.py           # a traveller, dunes and a scarf, inspired by Journey
 uv run python examples/16_flocking.py       # two thousand sparks flock and run from the mouse: one class, one tree
 uv run python examples/17_predators.py      # a shoal and its hunters: one class of two kinds, one tree
-uv run python examples/23_ecosystem.py      # a meadow: grazers eat, breed and die, and their genes drift
+uv run python examples/23_ecosystem.py      # a meadow of one class: grazers eat, breed and die, and their genes drift
 uv run python examples/24_neuroevolution.py # foragers whose small neural brains evolve to find food
 uv run python examples/stress.py            # five layers that drive Kiln as hard as it goes
 ```
