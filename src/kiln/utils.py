@@ -18,6 +18,15 @@ from kiln.color import Color, ColorLike
 _windowed_rect: tuple[int, int, int, int] | None = None
 
 
+def _forget_windowed_rect() -> None:
+    """Forgets the remembered rect when a run ends, so the next run's own is not the last's."""
+    global _windowed_rect
+    _windowed_rect = None
+
+
+_state.reset_hooks.append(_forget_windowed_rect)
+
+
 def _window(what: str = "kiln.window"):
     if _state.window is None:
         raise RuntimeError(
