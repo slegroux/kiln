@@ -19,11 +19,12 @@ trustworthy.
 "tree tick, class" ticks the same tree written as an ``agents.Agent`` class (``Flyer``),
 leaf for leaf, from the same start, in turns with the array tree, one tick each; it checks
 that both give every agent the same status, and --check exits 1 if the median of the
-per-tick ratios, array tree over class, is below 1. The array tree also counts what each
-node returned, for its overlay (``Tree.counts``), which the class doesn't; so the class is
-timed a second way, against the array tree without the counts (``Uncounted``), which is
-the like-for-like ratio: 4 to 7 times faster at load 3 to 7, where the counts make it 5 to
-7. The class is also timed on one core.
+per-tick ratios, array tree over class, is below 1. Both keep what each node returned, for
+the overlay: the array tree counts it at every tick (``Tree.counts``), and the class keeps
+each agent's in the population, counted only when its ``tree_view`` is read. So the class
+is timed a second way, against the array tree without the counts (``Uncounted``), the least
+the array tree does: 4 to 7 times faster at load 3 to 7, where the counts make it 5 to 7.
+The class is also timed on one core.
 
 "ecosystem step" runs one step of 5,000 grazers on one 256 x 256 food Field over a
 1024 x 1024 world: sense at 12 units, steer up the food's gradient, move, eat with
@@ -201,8 +202,8 @@ def bench_tree(ticks):
 
 
 class Uncounted(agents.Tree):
-    """The array tree without the counts its overlay reads (``Tree.counts``, ``Tree.draw``),
-    which a class's tree doesn't keep: the same work as the class's tick."""
+    """The array tree without the counts its overlay reads (``Tree.counts``, ``Tree.draw``):
+    the least work it does for a tick."""
 
     def _tick(self, k, idx):
         if self._kind[k] == _LEAF:
