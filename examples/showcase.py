@@ -9,8 +9,8 @@ a Shader material, and a Mesh against a Vbo. Then come TrueType text and a
 kiln.Gui of its own, pinned inside its panel; instancing (thousands of arrows in
 one draw); GPGPU particles stepped in float Fbos; and kiln.agents, a flock and
 its predator written as one Agent class whose behaviour tree decides, the flock
-grazing a moss Field, breeding and dying. The wide panel along the bottom is sound: silent until you
-click it (it needs the sound extra, kiln-gl[sound]). The
+grazing a moss Field, breeding and dying. The wide panel along the bottom is
+sound: silent until you click it (it needs the sound extra, kiln-gl[sound]). The
 Rose Gui is pinned: it snaps back if its header is dragged, and Tab never hides it
 (a Tab mid-drag ends the drag). In a window too small for it to fit beside the rose
 it starts folded, and its chevron unfolds it.
@@ -32,7 +32,6 @@ Keys    space pause   t trails   c clear trails   b background colour
 Run: uv run python examples/showcase.py [--frames N]
 """
 
-import importlib.util
 import math
 import tempfile
 from pathlib import Path
@@ -523,8 +522,10 @@ class Showcase(kiln.App):
             ("wash", kiln.Style(fill=(*TEAL, 150), rect_mode=RectMode.CENTER)),
             ("glow", kiln.Style(fill=(*EMBER, 200), blend=Blend.ADD)),
         ]
-        # Sound stays off until the first click: no audio device, and Numba is not even imported.
-        self.sound_missing = importlib.util.find_spec("numba") is None
+        # Sound stays off until the first click: no audio device is opened before it. The
+        # click finds out whether PortAudio (the sound extra) is there; if not, the panel
+        # says how to install it.
+        self.sound_missing = False
         self.sound_on = False
         self.synth = self.pluck = None
         self.groove = None  # the Sequencer, made on the first click

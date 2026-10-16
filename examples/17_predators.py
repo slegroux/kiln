@@ -336,7 +336,7 @@ class Predators(kiln.App):
         if self.caption:
             caption(
                 "Shoal",
-                f"{int(prey.sum()):,} minnows, {N_PREDATORS} embers: one population, one tree",
+                f"{int(prey.sum()):,} minnows, {N_PREDATORS} embers: one class, one tree",
                 f"{self.eaten:,} eaten",
             )
 
