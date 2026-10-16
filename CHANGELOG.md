@@ -31,8 +31,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   `Cls.tree_view(pop)` gives the tree's `nodes`, `counts` and `draw(x, y)` panel.
 - `intent = ("goal_x", ...)` in a class names its intent fields, and
   `self.intent_age("goal_x")` reads an agent's age of the last write.
-- numba is a core dependency, imported at a class's first run: `import kiln` and
-  `from kiln import agents` stay numba-free.
+
+### Changed
+
+- numba is a core dependency, no longer only in the `sound` extra. It is imported at a
+  class's first run: `import kiln` and `from kiln import agents` stay numba-free.
 
 ### Deprecated
 
