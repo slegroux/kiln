@@ -102,3 +102,19 @@ def test_a_run_that_never_reads_the_time_hooks_nothing_and_the_next_run_starts_f
     assert effects._clock["heard"] is None
     _state.reset()  # and a reset with nothing hooked is fine
     assert _state.frame_hooks == []
+
+
+def test_stopping_the_last_sequencer_mid_frame_leaves_the_frames_reading(monkeypatch):
+    monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(effects, "_live", lambda: True)
+    monkeypatch.setitem(effects._clock, "heard", None)
+    render(0.5)
+    seq = Sequencer(bpm=120)
+    seq.pattern(kiln.HiHat(), "x")
+    seq.start()
+    effects._clock["heard"] = 3000.0  # the frame hook's reading for this frame
+    first = kiln.master.time
+    assert first == pytest.approx(3000.0 / SR, abs=1e-12)
+    seq.stop()
+    assert kiln.master.time == first  # the frame's later reads agree
+    _state.reset()

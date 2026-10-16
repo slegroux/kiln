@@ -817,10 +817,8 @@ def test_a_run_ending_stops_every_sequencer_and_releases_its_notes():
     seq.pattern(drum, "x")
     seq.start()
     render(0.3)
-    sequencer._clock["heard"] = 1.0  # a reading left from a live run
     _state.reset()  # what closing a sketch's window does
     assert not seq.playing and not sequencer._running
-    assert sequencer._clock["heard"] is None
     ons = [e for e in pad.events if e[0] == "on"]
     assert len([e for e in pad.events if e[0] == "off"]) == len(ons)  # the tied note let go
     count = len(drum.events)
