@@ -58,9 +58,8 @@ def compiled(function: Callable) -> Callable:
     after typing, through ``register_jitable``, every call was typed on its own and every
     function also compiled on its own: a flock's first run took three times as long.)
     numba doesn't prune a spliced ``if x is None:``, so what may be None goes through an
-    overload that picks by type (``_limit``, ``_mask``). Philox's rounds,
-    ``_rng.units_u64``, are called rather than spliced into every draw: ten rounds of
-    the same names at each draw made numba's SSA pass slow on a tree of many leaves.
+    overload that picks by type (``_limit``, ``_mask``). In the draws' twins, ``units``
+    is Philox's rounds for numba's integers, called (``_rng._units_u64``).
 
     Args:
         function: A steering function or helper of this module, a draw of ``_rng``
@@ -69,16 +68,17 @@ def compiled(function: Callable) -> Callable:
     Returns:
         Its twin; anything else as it is.
     """
-    if not _TWINS:
-        mine, rngs = dict(globals()), dict(vars(_rng))
-        rngs["units"] = numba.njit(_rng.units_u64)
+    if not _TWINS:  # all at once, so a thread that finds any finds them all
+        mine, rngs, made = dict(globals()), dict(vars(_rng)), {}
+        rngs["units"] = numba.njit(_rng._units_u64)
         draws = (_rng.gauss, _rng.take, _rng.random, _rng.normal)
         for plain in (*draws, *_KERNELS):
             space = rngs if plain in draws else mine
             code = types.FunctionType(plain.__code__, space, plain.__name__, plain.__defaults__)
             # the globals are read when numba splices the twin in: the later twins too
-            space[plain.__name__] = _TWINS[plain] = numba.njit(inline="always")(code)
-        mine["gauss"], mine["take"] = _TWINS[_rng.gauss], _TWINS[_rng.take]
+            space[plain.__name__] = made[plain] = numba.njit(inline="always")(code)
+        mine["gauss"], mine["take"] = made[_rng.gauss], made[_rng.take]
+        _TWINS.update(made)
     return _TWINS.get(function, function)
 
 
@@ -93,7 +93,7 @@ def _each(value, k):
     return value if np.ndim(value) == 0 else value[k]
 
 
-@overload(_each)
+@overload(_each, inline="always")
 def _each_compiled(value, k):
     if isinstance(value, numba.types.Array):
         return lambda value, k: value[k]
@@ -105,7 +105,7 @@ def _count(value):
     return -1 if np.ndim(value) == 0 else len(value)
 
 
-@overload(_count)
+@overload(_count, inline="always")
 def _count_compiled(value):
     if isinstance(value, numba.types.Array):
         return lambda value: len(value)
@@ -117,7 +117,7 @@ def _limit(value):
     return math.inf if value is None else value
 
 
-@overload(_limit)
+@overload(_limit, inline="always")
 def _limit_compiled(value):
     if isinstance(value, numba.types.NoneType):
         return lambda value: math.inf
@@ -129,7 +129,7 @@ def _mask(mask):
     return _NO_MASK if mask is None else mask
 
 
-@overload(_mask)
+@overload(_mask, inline="always")
 def _mask_compiled(mask):
     if isinstance(mask, numba.types.NoneType):
         return lambda mask: _NO_MASK
@@ -141,7 +141,7 @@ def _masked(mask):
     return mask is not None
 
 
-@overload(_masked)
+@overload(_masked, inline="always")
 def _masked_compiled(mask):
     if isinstance(mask, numba.types.NoneType):
         return lambda mask: False

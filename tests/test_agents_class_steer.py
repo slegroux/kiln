@@ -791,12 +791,13 @@ def test_steer_functions_are_inlined_into_the_step(name):
     assert twin.py_func.__code__ is plain.__code__
 
 
-def test_draws_are_inlined_and_philox_rounds_are_called():
-    # Ten rounds spliced into every draw made numba's SSA pass slow on a tree of many leaves
+def test_draws_are_inlined_and_philox_rounds_called():
+    # Spliced into every draw before typing, Philox's rounds made numba's SSA pass slow on a
+    # tree of many draws: called, a draw costs a few nanoseconds more
     for draw in (_rng.gauss, _rng.take, _rng.random, _rng.normal):
         assert _one.compiled(draw).targetoptions["inline"] == "always"
     units = _one.compiled(_rng.gauss).py_func.__globals__["units"]
-    assert units.py_func is _rng.units_u64 and units.targetoptions.get("inline") is None
+    assert units.py_func is _rng._units_u64 and units.targetoptions.get("inline") is None
     assert _one.compiled(_one.seek).py_func.__globals__["_point"] is _one.compiled(_one._point)
 
 

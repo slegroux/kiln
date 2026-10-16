@@ -2,10 +2,8 @@
 
 The first run of a class builds a loop that calls the rewritten step for every agent, and
 numba compiles both, the step inlined into the loop; a tree's loop runs the tick's lines
-itself, with the leaves inlined into it. The loop runs on one core, or on all of them for
-a large population: numba's ``prange`` then hands chunks of agents to a loop like the
-one-core one, called once per chunk, so numba's parallel passes see one call rather than
-the whole step, whose size they took seconds over. Each is compiled the first time it is
+itself, with the leaves inlined into it. The loop runs on one core, or on all of them
+(numba's ``prange``) for a large population; each is compiled the first time it is
 needed, and cached under a key of its own. Compiling takes a second or two, so numba
 keeps the result on disk, next to the sketch (``__pycache__``), and the next run of the
 sketch loads it. ``KILN_AGENTS_CACHE=0`` turns that off.
@@ -76,27 +74,11 @@ PRANGE = "_kiln_prange"  # numba's prange, in the loop on all cores
 # On all cores numba drops an error raised in a thread (an index out of range): the rest of
 # that thread's agents are skipped, silently. So each agent marks itself done.
 DONE = "_kiln_done"
-CHUNK = "_kiln_chunk"  # on all cores, the loop over one chunk of the agents
-LOW = "_kiln_lo"  # the chunk's first agent
-# How many chunks the agents are split into on all cores: a few per thread, so the threads
-# share them evenly however many numba runs. Part of the loop's source, so of its key.
-CHUNKS = 4 * numba.core.config.NUMBA_NUM_THREADS  # pyright: ignore[reportAttributeAccessIssue]
 
 _LOOP = """
 def {name}({header}):
-    for {row} in range({count}):
-{body}
-"""
-
-_CORES = """
-def {chunk}({low}, {header}):
-    for {row} in range({low}, {count}):
-{body}
-        {done}[{row}] = True
-
-def {name}({header}):
-    for _kiln_c in {prange}({chunks}):
-        {call}
+    for {row} in {loop}({count}):
+{body}{done}
 """
 
 
@@ -113,7 +95,7 @@ def _kind(ty) -> str:
     return f"a {ty}"
 
 
-@overload(_tree.status)
+@overload(_tree.status, inline="always")
 def _status(value):
     """A leaf's return, compiled: only a member of ``agents.Status`` is a status."""
     if isinstance(value, numba.types.IntEnumMember) and value.instance_class is _tree.Status:
@@ -121,7 +103,7 @@ def _status(value):
     raise TypingError(_checks.MARK + _tree.leaf_says(_kind(value)))
 
 
-@overload(_tree.test)
+@overload(_tree.test, inline="always")
 def _test(value):
     """A condition's return, compiled: a bool, as 1 or 0."""
     if isinstance(value, numba.types.Boolean):
@@ -129,9 +111,9 @@ def _test(value):
     raise TypingError(_checks.MARK + _tree.condition_says(_kind(value)))
 
 
-# The checks of a leaf's and a condition's return are compiled into a tree's leaves, and
+# The checks of a leaf's and a condition's return are inlined into a tree's leaves, and
 # numba doesn't see them change either: their source is part of a tree's fingerprint.
-# Called rather than inlined, they are typed once, not once per return: LLVM inlines them.
+# (Called, they compiled faster, and made example 16's run 5% slower.)
 _RETURNS = hashlib.sha1(
     (inspect.getsource(_status) + inspect.getsource(_test) + inspect.getsource(_kind)).encode()
 ).hexdigest()
@@ -294,8 +276,8 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
 
     It calls the step for each agent; compiled, a tree's loop runs the tick's lines itself,
     which numba would otherwise copy into the loop whole, a copy that grows as the tree's
-    size times its number of variables. On all cores, ``name`` takes ``done`` after the
-    count and calls ``CHUNK`` for each chunk of agents, which marks each agent done.
+    size times its number of variables. On all cores the loop is numba's ``prange``, takes
+    ``done`` after the count, and marks each agent done.
     """
     # The loop names the step's parameters its own way, so a parameter named like a name
     # the loop uses (range, or one of Kiln's) can't hide it.
@@ -313,22 +295,14 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         body = "\n".join(f"    {line}" for line in step.tick)
     else:  # the step's own last parameter's name, for a call of more than 30 arguments
         body = f"        {call(ONE, [ROW, *passed], (step.passed or [ROW])[-1])}"
-    if not cores:
-        header = ", ".join([COUNT, *passed])
-        return _LOOP.format(name=name, header=header, row=ROW, count=COUNT, body=body)
-    share = [f"{COUNT} * _kiln_c // {CHUNKS}", f"{COUNT} * (_kiln_c + 1) // {CHUNKS}"]
-    return _CORES.format(
-        chunk=CHUNK,
-        low=LOW,
-        header=", ".join([COUNT, DONE, *passed]),
+    return _LOOP.format(
+        name=name,
+        header=", ".join([COUNT, *([DONE] if cores else []), *passed]),
         row=ROW,
+        loop=PRANGE if cores else "range",
         count=COUNT,
         body=body,
-        done=DONE,
-        name=name,
-        prange=PRANGE,
-        chunks=CHUNKS,
-        call=call(CHUNK, [*share, DONE, *passed], ([DONE, *passed])[-1]),
+        done=f"\n        {DONE}[{ROW}] = True" if cores else "",
     )
 
 
@@ -504,8 +478,6 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
     loop = namespace[name]
     if step.debug:
         return loop
-    if cores:  # called, not inlined, once per chunk: numba's parallel passes see one call
-        namespace[CHUNK] = numba.njit(namespace[CHUNK], boundscheck=True, error_model="numpy")
     # A module loaded from its path without being registered in sys.modules can't be
     # imported again, so numba could save its kernel but never load it.
     step.cached = CACHE and pinned is not None and inspect.getmodule(step.one) is not None

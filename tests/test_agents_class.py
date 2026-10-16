@@ -1982,8 +1982,8 @@ def test_a_tree_call_numba_can_not_inline_names_that_calls_count(monkeypatch, tm
 
 @pytest.mark.parametrize("cores", [False, True])
 def test_a_trees_loop_makes_no_call_numba_must_inline(monkeypatch, tmp_path, cores):
-    # The loop runs the tick's lines itself, and on all cores calls each chunk of agents
-    # without inlining it: a plain call of 30 arguments or more (f(*args)) compiles there.
+    # The loop runs the tick's lines itself, so it makes no call of its own that numba
+    # inlines: a plain call of 30 arguments or more (f(*args)) would meet no limit there.
     monkeypatch.setattr(_compile, "call", lambda f, args, last: f"{f}({', '.join(args)})")
     monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
     module = load_many(tmp_path / f"tree_plain_{cores}.py")
