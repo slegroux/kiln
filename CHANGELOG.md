@@ -28,7 +28,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   methods marked `@agents.leaf` and `@agents.condition` (`agents.SUCCESS`, `FAILURE`,
   `RUNNING`), with memory, `halt` hooks, `kinds` and `agents.is_kind`. `run` ticks each
   agent's tree, then runs its step: the tree decides, the step moves.
-  `Cls.tree_view(pop)` gives the tree's `nodes`, `counts` and `draw(x, y)` panel.
+  `Cls.tree_view(pop)` gives an `agents.TreeView`: the tree's `nodes`, `counts` and
+  `draw(x, y)` panel.
 - `intent = ("goal_x", ...)` in a class names its intent fields, and
   `self.intent_age("goal_x")` reads an agent's age of the last write.
 
@@ -37,10 +38,18 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - numba is a core dependency, no longer only in the `sound` extra. It is imported at a
   class's first run: `import kiln` and `from kiln import agents` stay numba-free.
 
-### Deprecated
+### Removed
 
-- The array `agents.Tree`, with leaves written as `fn(pop, idx)`, is retiring: a class's
-  tree replaces it, and it will be removed.
+- The array `agents.Tree` and leaves written as `fn(pop, idx)`. Write the leaves as methods
+  of an `agents.Agent` class (`@agents.leaf def flee(self): ...`), set `tree = ...` in it,
+  and call `Cls.run(pop, ...)` and `Cls.tree_view(pop)`; `agents.Tree` says so.
+
+### Fixed
+
+- The agents' cache: only numba's "no locator available" (a marimo cell, code run through
+  `exec`) turns it off for a class. Any other refusal, such as a
+  `NUMBA_CACHE_LOCATOR_CLASSES` naming a class numba can't import, is raised instead of
+  running uncached without a word.
 
 ## [0.2.0] - 2026-10-12
 

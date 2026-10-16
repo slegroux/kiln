@@ -498,10 +498,14 @@ def _locatable(loop: Callable) -> bool:
     It finds one beside a file on disk, in the user's cache directory, or for an IPython
     or Jupyter cell; a source that only linecache holds, such as a marimo cell or code
     run through ``exec``, has none, and numba would refuse to compile it with a cache.
+    Any other refusal, such as a ``NUMBA_CACHE_LOCATOR_CLASSES`` naming a class numba can't
+    import, is raised: the cache is set up wrong, which running uncached would hide.
     """
     try:
         CompileResultCacheImpl(loop)
-    except RuntimeError:  # "no locator available for file ..."
+    except RuntimeError as error:
+        if "no locator available" not in str(error):
+            raise
         return False
     return True
 

@@ -1670,6 +1670,26 @@ def test_a_cell_numba_has_no_place_to_cache_runs_uncached(tmp_path, name, cached
     assert done.stdout.split() == ["[0.9,", "0.9,", "0.9,", "0.9]", str(cached)]
 
 
+def test_a_cache_set_up_wrong_is_said_rather_than_run_uncached(monkeypatch):
+    # Only numba's "no locator available" turns the cache off. Any other refusal, such as
+    # NUMBA_CACHE_LOCATOR_CLASSES naming a class numba can't import, is a mistake in the
+    # setup, and is raised rather than hidden by running uncached.
+    import numba
+
+    from kiln.agents import _compile
+
+    class Rested(agents.Agent):
+        energy: float = 1.0
+
+        def step(self, dt):
+            self.energy += dt
+
+    monkeypatch.setattr(_compile, "CACHE", True)
+    monkeypatch.setattr(numba.core.config, "CACHE_LOCATOR_CLASSES", "no_such_module.Locator")
+    with pytest.raises(RuntimeError, match="Failed to import 'no_such_module.Locator'"):
+        Rested.run(Rested.population(2), 0.1)
+
+
 SOURCELESS = """
 from kiln import agents
 

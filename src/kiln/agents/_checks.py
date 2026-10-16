@@ -899,9 +899,6 @@ def _reason(text: str, step: kiln.agents._rewrite.Step) -> str:
 _LONGEST = 200  # characters of numba's reason a message keeps
 
 
-# numba's refusal of a write into a read-only array, from its signature line: the array
-# written is read-only (a[i] = v, a[:] = v, a.fill(v)), or is a ufunc's out argument. A
-# read-only array elsewhere in a signature (self.x = other.vel) is some other mistake.
 # A terminal control sequence (CSI): numba colours its error text with them when
 # colorama is installed, as it is beside Jupyter.
 _CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -912,6 +909,9 @@ def text_of(error: BaseException | None) -> str:
     return "" if error is None else _CSI.sub("", str(error))
 
 
+# numba's refusal of a write into a read-only array, from its signature line: the array
+# written is read-only (a[i] = v, a[:] = v, a.fill(v)), or is a ufunc's out argument. A
+# read-only array elsewhere in a signature (self.x = other.vel) is some other mistake.
 _WRITE = re.compile(
     r">>> (?:setitem|arr_fill)\(readonly array"
     r"|>>> (?!setitem|getitem)\w+\(.*, readonly array\([^()]*\)\)\s*$",
