@@ -64,6 +64,30 @@ _READS = {
 }
 
 
+# CPython compiles a call of more than 30 arguments (its STACK_USE_GUIDELINE) as f(*args),
+# which numba refuses to inline ("Calling a closure with *args is unsupported"). Given its
+# last argument by keyword, such a call compiles as f(*args, **kwargs), and numba turns that
+# back into a plain call before it inlines it (peep_hole_call_function_ex_to_call_function_kw).
+# So the loop and a tree's tick can pass a step any number of arrays.
+MOST = 30
+
+
+def call(function: str, args: list, last: str) -> str:
+    """The source of ``function(*args)``, inlinable by numba however many ``args`` there are.
+
+    Args:
+        function: The name called.
+        args: The arguments, as source. A plain ``list``: beartype (``KILN_TYPECHECK=1``)
+            checks one item of a ``list[str]`` picked with Python's ``random``, which ``run``
+            must leave as the sketch set it.
+        last: The name of the callee's last parameter, which takes ``args[-1]`` by keyword
+            when there are more than ``MOST``.
+    """
+    if len(args) <= MOST:
+        return f"{function}({', '.join(args)})"
+    return f"{function}({', '.join(args[:-1])}, {last}={args[-1]})"
+
+
 def column(name: str) -> str:
     """The parameter that holds field ``name``'s column."""
     return f"_kiln_col_{name}"

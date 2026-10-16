@@ -7,6 +7,7 @@ checked in fresh processes, each with numba's cache in a directory of its own.
 """
 
 import hashlib
+import importlib.util
 import math
 import os
 import random
@@ -274,7 +275,7 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("031308595611", "7")
+    assert (digest, _compile.VERSION) == ("031308595611", "8")
 
 
 class RangeParameter(agents.Agent):
@@ -1672,3 +1673,257 @@ def test_a_class_without_a_source_file_is_refused_in_kilns_words(how, body):
     assert last.startswith("TypeError: Tired."), done.stderr[-3000:]
     assert "put the class in a .py file or a notebook cell" in last
     assert "could not get source code" not in done.stderr
+
+
+# --- many fields: a step passed more than 30 arrays ---------------------------------------
+# CPython compiles a call of more than 30 arguments as f(*args), which numba can't inline;
+# the loop passes the step every column, the neighbours' copies, the lists, the draws and
+# run's arguments, so a class of more than about 29 arrays once failed to compile.
+
+MANY = 60  # Many and ManyTree: steering, draws, neighbours, intent, kinds, memory
+WIDE = 32  # Wide and WideTree: past the limit too, and a quicker compile
+
+
+def many_source():
+    """A module of classes of many fields: steps, a step writing into run's tuple, trees."""
+
+    def fields(count):
+        return "\n".join(f"    f{j}: float = {j / 10}" for j in range(count))
+
+    def stir(count, pad):  # every field, so every column is passed
+        return "\n".join(
+            f"{pad}self.f{j} += dt * weights[{j}] + 0.01 * self.f{(j - 1) % count}"
+            for j in range(count)
+        )
+
+    def seen(count, pad):  # a neighbour's fields: as many copies passed
+        return "\n".join(f"{pad}self.f{j} += 0.001 * other.f{j} * other.distance"
+                         for j in range(count))  # fmt: skip
+
+    return f"""
+from kiln import agents
+
+
+class Many(agents.Agent):
+{fields(MANY)}
+    intent = ("f1",)
+
+    def step(self, dt, weights, table):
+        sx, sy = agents.separate(self, 2.0)
+        ax, ay = agents.align(self, 4.0)
+        wx, wy = agents.wander(self, 0.5)
+        self.vel[0] += (sx + ax + wx) * dt
+        self.vel[1] += (sy + ay + wy) * dt
+        self.f0 += self.normal(0.0, 0.1)
+{stir(MANY, "        ")}
+        for other in self.neighbours:
+{seen(30, "            ")}
+        if self.intent_age("f1") < 1.0:
+            self.f2 = 0.0
+        grid, scale = table
+        self.f59 += grid[int(self.id) % len(grid)] * scale
+
+
+class DebugMany(Many, debug=True):
+    pass
+
+
+class ManyDeposits(Many):
+    def step(self, dt, weights, grids):
+{stir(MANY, "        ")}
+        grid = grids[0]
+        c = int(self.id) % len(grid)
+        grid[c] = grid[c] * 0.5 + self.f59
+
+
+class DebugManyDeposits(ManyDeposits, debug=True):
+    pass
+
+
+class ManyTree(agents.Agent):
+    kinds = ("a", "b")
+{fields(MANY)}
+
+    @agents.leaf
+    def look(self, dt, weights):
+{stir(MANY, "        ")}
+        for other in self.neighbours:
+{seen(30, "            ")}
+        return agents.SUCCESS
+
+    @agents.condition
+    def hungry(self):
+        return self.f3 < 3.0 + self.random()
+
+    @agents.leaf
+    def eat(self, dt):
+        self.f3 += dt
+        return agents.RUNNING if self.f4 < 4.5 else agents.SUCCESS
+
+    @agents.leaf
+    def roam(self, dt):
+        wx, wy = agents.wander(self, 0.5)
+        self.vel[0] += wx * dt
+        self.vel[1] += wy * dt
+        return agents.RUNNING
+
+    tree = agents.Sequence(
+        look,
+        agents.Selector(agents.Sequence(agents.is_kind("a"), hungry, eat, memory=True), roam),
+    )
+
+
+class DebugManyTree(ManyTree, debug=True):
+    pass
+
+
+class Wide(agents.Agent):
+{fields(WIDE)}
+
+    def step(self, dt, weights):
+{stir(WIDE, "        ")}
+        for other in self.neighbours:
+{seen(5, "            ")}
+
+
+class DebugWide(Wide, debug=True):
+    pass
+
+
+class WideTree(agents.Agent):
+{fields(WIDE)}
+
+    @agents.leaf
+    def look(self, dt, weights):
+{stir(WIDE, "        ")}
+        return agents.SUCCESS
+
+    @agents.leaf
+    def rest(self, dt):
+        self.f0 -= dt
+        return agents.RUNNING if self.f1 < 4.5 else agents.SUCCESS
+
+    tree = agents.Sequence(look, rest, memory=True)
+
+
+class DebugWideTree(WideTree, debug=True):
+    pass
+"""
+
+
+def load_many(path):
+    """The many-fields module, written to ``path`` and loaded by path (its kernels uncached)."""
+    path.write_text(many_source())
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def many(tmp_path_factory):
+    return load_many(tmp_path_factory.mktemp("many fields") / "many_fields.py")
+
+
+def many_start(kind, n=400, seed=7):
+    rng = np.random.default_rng(seed)
+    pos, vel = rng.uniform(0, 40, (n, 2)), rng.normal(0, 3, (n, 2))
+    values = {f: rng.uniform(0, 5, n) for f in many_fields(kind)}
+    pop = kind.population(n, pos=pos, vel=vel, **values)
+    if len(pop.kinds) > 1:
+        pop.kind[:] = rng.integers(0, len(pop.kinds), n)
+    return pop
+
+
+def many_args(kind):
+    weights = np.linspace(0.5, 1.5, MANY)
+    return (0.1, weights, (np.arange(5.0), 0.25)) if kind == "Many" else (0.1, weights)
+
+
+def many_fields(kind):
+    return [f for f in kind._fields if f.startswith("f")]
+
+
+def many_difference(kind, a, b):
+    names = ["pos", "vel", *many_fields(kind)]
+    return max(float(np.abs(getattr(a, f) - getattr(b, f)).max()) for f in names)
+
+
+def ran_in_parallel(kernel):
+    signature = kernel.signatures[0]
+    return kernel.overloads[signature].metadata["parfor_diagnostics"].count_parfors() == 1
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "Wide",
+        "WideTree",
+        pytest.param("Many", marks=pytest.mark.slow),  # steering, draws: 17 s to compile
+        pytest.param("ManyTree", marks=pytest.mark.slow),
+    ],
+)
+def test_many_fields_run_on_one_core_and_all_cores_and_match_debug(monkeypatch, many, kind):
+    compiled, debug = getattr(many, kind), getattr(many, f"Debug{kind}")
+    args = many_args(kind)
+    pops, statuses = {}, {}
+    for mode, cores_from in (("one", 10**12), ("all", 1), ("debug", 10**12)):
+        monkeypatch.setattr(agent_module, "_CORES_FROM", cores_from)
+        which = debug if mode == "debug" else compiled
+        pops[mode], statuses[mode] = many_start(which), []
+        rng = np.random.default_rng(11)
+        for _ in range(3):
+            pops[mode].sense(4.0)
+            statuses[mode].append(which.run(pops[mode], *args, rng=rng))
+    step = compiled._step
+    assert len(step.passed) > {"Wide": 40, "WideTree": 33}.get(kind, 80)  # the limit was 29
+    assert ran_in_parallel(step.kernel_cores) and not step.writes
+    assert many_difference(compiled, pops["one"], pops["all"]) == 0.0
+    assert many_difference(compiled, pops["one"], pops["debug"]) <= 1e-12
+    if step.parts:
+        for one, every, plain in zip(*statuses.values(), strict=True):
+            assert np.array_equal(one, every) and np.array_equal(one, plain)
+        assert set(np.unique(statuses["one"][-1])) == {1, 2}  # some succeed, some run
+        state = getattr(pops["one"], step.state)
+        assert np.array_equal(state, getattr(pops["all"], step.state))
+        assert np.array_equal(state, getattr(pops["debug"], debug._step.state))
+        assert state.any()  # a memory Sequence is running
+    assert args[1].flags.writeable  # read-only to the agents, not to the sketch
+
+
+def test_many_fields_writing_into_runs_tuple_go_to_one_core_in_agent_order(
+    monkeypatch, all_cores, many
+):
+    monkeypatch.setattr(_compile, "CACHE", False)  # found by compiling, not from a flag
+    grids = {}
+    for kind in (many.ManyDeposits, many.DebugManyDeposits):
+        grids[kind] = np.zeros(7)
+        kind.run(many_start(kind), 0.1, np.linspace(0.5, 1.5, MANY), (grids[kind], np.zeros(1)))
+    step = many.ManyDeposits._step
+    assert len(step.passed) > 60 and step.writes and step.kernel_cores is None
+    assert grids[many.ManyDeposits].any()
+    assert np.allclose(grids[many.ManyDeposits], grids[many.DebugManyDeposits], rtol=1e-12)
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_many_fields_index_out_of_range_is_said_on_its_line(monkeypatch, many, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = many_start(many.Wide)
+    pop.sense(4.0)
+    short = np.ones(1)  # the step reads weights[0] to weights[31]
+    match = r"line \d+: `self.f1 \+= dt \* weights\[1\].*out of range"
+    with pytest.raises(IndexError, match=match):
+        many.Wide.run(pop, 0.1, short)
+
+
+def test_a_call_numba_can_not_inline_is_said_on_the_class_line(monkeypatch, tmp_path):
+    # The plain call, which CPython makes f(*args): what every class of more than 29 arrays
+    # met before, and what numba would meet if it refused the call again.
+    monkeypatch.setattr(_compile, "call", lambda f, args, last: f"{f}({', '.join(args)})")
+    module = load_many(tmp_path / "many_refused.py")
+    pop = many_start(module.Wide)
+    pop.sense(4.0)
+    with pytest.raises(TypeError, match=r"Wide\.step \(.*\), line \d+: numba can't compile the "
+                       r"call that passes the step its 42 arrays and values \(.*\*args.*\), a "
+                       r"limit of numba's.*Wide\.run\(pop, \(a, b, c\)\)"):  # fmt: skip
+        module.Wide.run(pop, 0.1, np.ones(WIDE))

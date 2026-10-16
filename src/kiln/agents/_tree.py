@@ -285,7 +285,7 @@ def _call(j: int, part: Step) -> str:
     names = part.passed[: len(part.passed) - own] + [ARG.format(k) for k in range(own)]
     # The row as a new value: numba refuses a function inlined twice into the all-cores
     # loop whose parameter is the loop's own index (_rewrite._passed_row).
-    return f"{PART.format(j)}({', '.join([f'{ROW} + 0', *names])})"
+    return _rewrite.call(PART.format(j), [f"{ROW} + 0", *names], [ROW, *part.passed][-1])
 
 
 def make(cls: type, root: _Node, debug: bool) -> Step:

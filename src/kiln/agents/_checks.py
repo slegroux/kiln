@@ -959,6 +959,8 @@ def _shared_write(step: kiln.agents._rewrite.Step, text: str, code: str) -> str 
 
 
 _ONE = re.compile(r"agents[/\\]_one\.py")  # numba's message names a steering function's line
+# numba's refusals of a call it can't inline: f(*args), or f(*args, **kwargs) it can't unpack
+_STAR_CALL = re.compile(r"Calling a closure with \*args|CALL_FUNCTION_EX")
 
 
 def _steering_on(step: kiln.agents._rewrite.Step, line: int) -> tuple[str, str] | None:
@@ -992,6 +994,14 @@ def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) 
     if not isinstance(error, (NumbaError, UnsupportedBytecodeError)):
         return None
     text = str(error)
+    if _STAR_CALL.search(text):  # numba refused the generated call of the step (_rewrite.call)
+        what = "the tree's leaves" if step.parts else "the step"
+        return (
+            f"{step.where}, line {step.first}: numba can't compile the call that passes {what} "
+            f"its {len(step.passed)} arrays and values ({_reason(text, step)}), a limit of "
+            "numba's rather than a mistake in the class; pass run's arrays as one tuple, as "
+            f"{cls.__qualname__}.run(pop, (a, b, c)), or split the fields between two classes"
+        )
     if step.parts:  # a tree: said for the leaf numba stopped in, innermost first
         for path in dict.fromkeys(p.path for p in step.parts):
             for line in _lines(text, path):

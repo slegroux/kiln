@@ -47,6 +47,7 @@ from kiln.agents._rewrite import (
     TEST,
     Step,
     age,
+    call,
     cell,
     column,
     draw_cell,
@@ -60,7 +61,7 @@ CACHE = os.environ.get("KILN_AGENTS_CACHE", "1").strip().lower() not in ("0", "f
 # Part of every cache key. Bump it when what a cached kernel does changes in a way the
 # rewritten step's text and the loop's source don't show (numba's options, how run passes
 # the columns): tests/test_agents_class.py pins it to the rewrite's and the loop's output.
-VERSION = "7"
+VERSION = "8"
 
 # The steering functions and the random draws for one agent are inlined into the steps that
 # call them, and numba doesn't see them change: their source is part of those steps'
@@ -76,7 +77,7 @@ DONE = "_kiln_done"
 _LOOP = """
 def {name}({header}):
     for {row} in {loop}({count}):
-        {one}({call}){done}
+        {call}{done}
 """
 
 
@@ -288,8 +289,7 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         row=ROW,
         loop=PRANGE if cores else "range",
         count=COUNT,
-        one=ONE,
-        call=", ".join([ROW, *passed]),
+        call=call(ONE, [ROW, *passed], [ROW, *step.passed][-1]),  # the step's own names
         done=f"\n        {DONE}[{ROW}] = True" if cores else "",
     )
 
