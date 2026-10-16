@@ -1,7 +1,7 @@
 """An agent class's behaviour tree: leaves written for one agent, ticked compiled.
 
-The reference is py_trees 2.x, as for the array ``Tree``, on the same random trees
-(``test_agents_tree.random_spec``): every agent's root status, and every leaf call and
+The reference is py_trees 2.x, on random trees (``test_agents_tree.random_spec``):
+every agent's root status, every node's status for the tree view, and every leaf call and
 halt in order, tick for tick. Each random tree is written out as a class in a module of
 its own, whose leaves replay a script and fold what happens to the agent into a field
 (``trace``), so compiled code reports it as plain Python does. The 500 trees run in debug
@@ -22,9 +22,7 @@ import pytest
 from conftest import raises_bad_type
 from test_agents_tree import (
     TICKS,
-    Agents,
-    kiln_tree,
-    population,
+    node_counts,
     random_scripts,
     random_spec,
     reference,
@@ -33,6 +31,7 @@ from test_agents_tree import (
 import kiln
 from kiln import agents
 from kiln.agents import agent as agent_module
+from kiln.agents import overlay
 from kiln.testing import drain_calls, render_frames
 
 M, P = 1_000_003, 2_147_483_647  # a trace folds codes as trace * M + code, mod P
@@ -224,24 +223,6 @@ def test_random_trees_match_py_trees_compiled(tmp_path, monkeypatch, seed):
         np.testing.assert_array_equal(statuses, expected, err_msg=f"cores {cores}: {spec}")
         np.testing.assert_array_equal(traces, want, err_msg=f"cores {cores}: {spec}")
     assert kind._step.kernel is not None and kind._step.kernel_cores is not None
-
-
-@pytest.mark.parametrize("seed", range(0, 500, 25))
-def test_random_trees_match_the_array_tree(tmp_path, one_core, seed):
-    n = 12
-    spec, script = random_case(seed, n)
-    kind = scripted(tmp_path, spec, debug=True)
-    pop = kind.population(n, uid=np.arange(n))
-    statuses, traces = run_ticks(kind, pop, script, range(TICKS))
-    theirs = Agents(script, np.arange(n))
-    tree = agents.Tree(theirs, kiln_tree(spec))
-    arrays = []
-    for t in range(TICKS):
-        theirs.t = t
-        arrays.append(tree.tick())
-    np.testing.assert_array_equal(statuses, np.array(arrays))
-    log = [(t, a, event, no) for t, a, event, no in theirs.log]
-    np.testing.assert_array_equal(traces, expected_traces(log, range(n), range(TICKS)))
 
 
 # --- spawn and kill between ticks ---------------------------------------------------------
@@ -476,6 +457,77 @@ def _table(spec, script):
     for no, row in script.items():
         table[no, :, 0] = [int(s) for s in row]
     return table
+
+
+# Several agents at once: script[leaf][t] is one status per agent.
+CROWD = {
+    "agents take different branches in the same tick": (
+        sel(seq(leaf(0), leaf(1)), leaf(2)),  # hungry, eat; wander
+        {0: [[S, F, S, F]], 1: [[R, R, S, S]], 2: [[S, R, S, F]]},
+        [[R, R, S, F]],
+        [[[call(0), call(1)], [call(0), call(2)], [call(0), call(1)], [call(0), call(2)]]],
+    ),
+    "a preemption halts only the agents preempted": (
+        sel(leaf(0), leaf(1)),
+        {0: [[F, F, F], [S, F, R]], 1: [[R, R, R], [R, R, R]]},
+        [[R, R, R], [S, R, R]],
+        [
+            [[call(0), call(1)]] * 3,
+            [[call(0), halt(1)], [call(0), call(1)], [call(0), halt(1)]],
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "debug", [True, pytest.param(False, marks=pytest.mark.slow)], ids=["debug", "compiled"]
+)
+@pytest.mark.parametrize("case", list(CROWD))
+def test_agents_tick_their_own_branches_by_hand(tmp_path, one_core, case, debug):
+    spec, script, statuses, events = CROWD[case]
+    leaves = 1 + max(int(no) for no in _numbers(spec))
+    ticks, n = len(statuses), len(statuses[0])
+    table = np.zeros((leaves, ticks, n), np.int8)
+    for no, rows in script.items():
+        table[no] = rows
+    kind = load(tmp_path / f"crowd_{debug}.py", class_source(spec, debug))
+    pop = kind.population(n, uid=np.arange(n))
+    got, traces = run_ticks(kind, pop, table, range(ticks))
+    assert got.tolist() == [[int(s) for s in row] for row in statuses]
+    assert traces.tolist() == [[fold(e) for e in row] for row in events]
+    expected, _ = reference(spec, table, range(n), ticks=ticks)
+    assert got.tolist() == expected.tolist()  # and py_trees agrees
+
+
+class Unhooked(agents.Agent):
+    late: int = 0
+
+    @agents.leaf
+    def high(self):
+        return agents.SUCCESS if self.late > 0 else agents.FAILURE
+
+    @agents.leaf
+    def low(self):
+        return agents.RUNNING
+
+    tree = agents.Selector(high, low)
+
+
+class DebugUnhooked(Unhooked, debug=True):
+    pass
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [DebugUnhooked, pytest.param(Unhooked, marks=pytest.mark.slow)],
+    ids=["debug", "compiled"],
+)
+def test_a_leaf_without_a_halt_hook_can_be_preempted(one_core, kind):
+    pop = kind.population(2)
+    assert kind.run(pop).tolist() == [R, R]
+    pop.late[:] = [1, 0]
+    assert kind.run(pop).tolist() == [S, R]
+    assert kind.tree_view(pop).counts.tolist() == [[0, 1, 1], [1, 1, 0], [0, 0, 1]]
 
 
 # --- a tree that steers, draws and senses: one core, all cores and debug ------------------
@@ -993,7 +1045,10 @@ ERRORS = {
 
 
 PRELUDES = {
-    "a leaf written outside the class": "\n\n@agents.leaf\ndef outside(pop, idx):\n    return 1\n",
+    "a leaf written outside the class": (
+        "\n\nclass Other(agents.Agent):\n    @agents.leaf\n    def outside(self):\n"
+        "        return agents.SUCCESS\n\n    tree = outside\n\n\noutside = Other.outside\n"
+    ),
     "a drawing call in a condition": "import kiln\n",
 }
 
@@ -1010,14 +1065,24 @@ def test_a_newcomers_mistakes_are_said_on_their_line(tmp_path, case):
 
 
 def test_a_leaf_outside_the_class_is_refused():
-    @agents.leaf
-    def outside(pop, idx):
-        return agents.SUCCESS
+    class Other(agents.Agent):
+        @agents.leaf
+        def outside(self):
+            return agents.SUCCESS
+
+        tree = outside
 
     with pytest.raises(TypeError, match="outside isn't one of .*Free's leaves"):
 
         class Free(agents.Agent):
-            tree = agents.Sequence(outside)
+            tree = agents.Sequence(Other.outside)
+
+    # A leaf can't be made outside a class at all (test_agents_tree has the messages).
+    with pytest.raises(TypeError, match="outside is written outside a class"):
+
+        @agents.leaf
+        def outside(self):
+            return agents.SUCCESS
 
 
 def test_a_halt_hook_outside_the_class_is_refused():
@@ -1096,10 +1161,7 @@ def test_a_tree_of_one_leaf_and_a_tree_of_no_leaves(one_core, debug):
     assert kinds.run(pop).tolist() == [F, S, S, F]
 
 
-def test_a_leaf_of_a_class_is_refused_by_the_array_tree_and_by_another_leaf():
-    with pytest.raises(TypeError, match="only is a leaf of Lone, written for one agent"):
-        agents.Tree(Lone.population(2), Lone.tree)
-
+def test_a_leaf_that_calls_another_leaf_is_refused():
     class Caller(agents.Agent):
         @agents.leaf
         def first(self):
@@ -1224,17 +1286,23 @@ class Base(agents.Agent):
 @pytest.mark.parametrize("name", ["act", "undo"])
 def test_a_subclass_that_overrides_a_leaf_of_an_inherited_tree_is_refused(debug, name):
     what = "a leaf" if name == "act" else "a halt hook"
-
-    def again(self):
-        return agents.SUCCESS
-
-    body = {name: agents.leaf(again) if name == "act" else again}
     with pytest.raises(
         TypeError,
-        match=rf"Child overrides {name}, {what} of Base's tree.*write "
-        r"tree = \.\.\. in Child",
+        match=rf"<locals>.Child overrides {name}, {what} of Base's tree, which holds Base's "
+        rf"{name}; write tree = \.\.\. in .*Child, of its own leaves",
     ):
-        type("Child", (Base,), body, debug=debug)
+        if name == "act":
+
+            class Child(Base, debug=debug):
+                @agents.leaf
+                def act(self):
+                    return agents.SUCCESS
+
+        else:
+
+            class Child(Base, debug=debug):
+                def undo(self):
+                    pass
 
 
 def test_a_subclass_may_add_fields_and_build_a_tree_of_its_own_from_the_bases_leaves(one_core):
@@ -1507,36 +1575,32 @@ def layout(spec, depth=0):
     return ((depth, name), *(n for child in spec[2] for n in layout(child, depth + 1)))
 
 
-def watched(kind, pop, tree, script, ticks):
-    """Ticks the class and the array tree in turns; asserts their overlays' data agree.
+def watched(kind, pop, script, ticks, expected):
+    """Runs the class tick by tick; asserts its view's counts are ``expected``'s, tick for tick.
 
-    The array tree's leaves are all called ``fn`` (``kiln_tree``); the class's are its methods.
+    ``expected`` is (ticks, nodes, 3): what py_trees' nodes returned, counted (``node_counts``).
     """
     view = kind.tree_view(pop)
-    assert [d for d, _ in view.nodes] == [d for d, _ in tree.nodes]
-    assert [name for _, name in view.nodes if name in ("Sequence", "Selector")] == [
-        name for _, name in tree.nodes if name != "fn"
-    ]
-    for t in ticks:
+    for i, t in enumerate(ticks):
         kind.run(pop, t, script)
-        tree.pop.t = t
-        tree.tick()
-        np.testing.assert_array_equal(view.counts, tree.counts, err_msg=f"tick {t}")
+        np.testing.assert_array_equal(view.counts, expected[i], err_msg=f"tick {t}")
     return view
 
 
+def py_counts(spec, script, uids, t0=0):
+    """py_trees' per-node statuses for agents ``uids`` from tick ``t0``, counted per tick."""
+    return node_counts(reference(spec, script, uids, t0=t0, nodes=True)[2])
+
+
 @pytest.mark.parametrize("seed", range(0, 500, 25))
-def test_overlay_of_random_trees_equals_the_array_trees_in_debug_mode(tmp_path, one_core, seed):
+def test_overlay_of_random_trees_counts_what_py_trees_nodes_return_in_debug_mode(
+    tmp_path, one_core, seed
+):
     n = 12
     spec, script = random_case(seed, n)
     kind = scripted(tmp_path, spec, debug=True)
-    view = watched(
-        kind,
-        kind.population(n, uid=np.arange(n)),
-        agents.Tree(Agents(script, np.arange(n)), kiln_tree(spec)),
-        script,
-        range(TICKS),
-    )
+    pop = kind.population(n, uid=np.arange(n))
+    view = watched(kind, pop, script, range(TICKS), py_counts(spec, script, range(n)))
     assert view.nodes == layout(spec)
     assert view.counts.sum() > 0
 
@@ -1549,14 +1613,16 @@ def test_overlay_of_random_trees_equals_the_array_trees_in_debug_mode(tmp_path, 
         for i, s in enumerate(compiled_seeds()[:3])
     ],
 )
-def test_overlay_of_random_trees_equals_the_array_trees_compiled(tmp_path, monkeypatch, seed):
+def test_overlay_of_random_trees_counts_what_py_trees_nodes_return_compiled(
+    tmp_path, monkeypatch, seed
+):
     n = 12
     spec, script = random_case(seed, n)
     kind = scripted(tmp_path, spec, debug=False)
+    expected = py_counts(spec, script, range(n))
     for cores in (False, True):
         monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
-        tree = agents.Tree(Agents(script, np.arange(n)), kiln_tree(spec))
-        watched(kind, kind.population(n, uid=np.arange(n)), tree, script, range(TICKS))
+        watched(kind, kind.population(n, uid=np.arange(n)), script, range(TICKS), expected)
     assert kind._step.kernel is not None and kind._step.kernel_cores is not None
 
 
@@ -1581,9 +1647,10 @@ def test_overlay_of_a_tree_of_more_than_31_nodes(tmp_path, monkeypatch, mode):
     script = random_scripts(rng, [True, False, True, False], n)
     kind = scripted(tmp_path, spec, debug=mode == "debug")
     monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if mode == "all cores" else 10**12)
-    tree = agents.Tree(Agents(script, np.arange(n)), kiln_tree(spec))
-    assert len(tree.nodes) == 38
-    view = watched(kind, kind.population(n, uid=np.arange(n)), tree, script, range(TICKS))
+    expected = py_counts(spec, script, range(n))
+    pop = kind.population(n, uid=np.arange(n))
+    view = watched(kind, pop, script, range(TICKS), expected)
+    assert len(view.nodes) == 38
     assert view.counts[31:].sum() > 0  # the second word holds counts too
 
 
@@ -1634,17 +1701,18 @@ def test_overlay_counts_follow_kill_and_spawn(tmp_path, one_core, debug):
     script = random_scripts(rng, conditions, n + k)
     kind = scripted(tmp_path, spec, debug)
     pop = kind.population(n, uid=np.arange(n))
-    tree = agents.Tree(population(script, np.arange(n)), kiln_tree(spec))
-    view = watched(kind, pop, tree, script, range(5))
+    # py_trees runs each agent's tree on its own, so the survivors' are the first n's.
+    _, _, first = reference(spec, script, range(n), nodes=True)
+    view = watched(kind, pop, script, range(5), node_counts(first[:5]))
     keep = rng.random(n) < 0.5
     pop.kill(~keep)
-    tree.pop.kill(~keep)
     # Between runs, the counts are the survivors': each agent keeps what its tree returned.
-    assert view.counts[0].sum() == keep.sum()
+    np.testing.assert_array_equal(view.counts, node_counts(first[4][keep]))
     pop.spawn(k, uid=np.arange(n, n + k))
-    tree.pop.spawn(k, uid=np.arange(n, n + k))
-    assert view.counts[0].sum() == keep.sum()  # a newcomer is in no node until it runs
-    watched(kind, pop, tree, script, range(5, TICKS))
+    np.testing.assert_array_equal(view.counts, node_counts(first[4][keep]))  # newcomers: none
+    # Newcomers start their trees at tick 5, beside the survivors' going on.
+    expected = node_counts(first[5:][:, keep]) + py_counts(spec, script, range(n, n + k), t0=5)
+    watched(kind, pop, script, range(5, TICKS), expected)
     assert view.counts[0].sum() == keep.sum() + k
 
 
@@ -1716,16 +1784,16 @@ def test_overlay_of_a_class_without_a_tree_or_of_no_population_is_refused():
 
 
 class OverlayScene(kiln.App):
-    """Draws a tree's panel at (40, 30): the array tree's, or a class's tree_view."""
+    """Draws a panel at (40, 30) with ``panel(x, y)``, after ``before()`` if given."""
 
-    def __init__(self, view, before=None):
-        self.view, self.before = view, before
+    def __init__(self, panel, before=None):
+        self.panel, self.before = panel, before
 
     def draw(self):
         kiln.background(30, 30, 30)
         if self.before is not None:
             self.before()
-        self.view.draw(40, 30)
+        self.panel(40, 30)
 
 
 class Pick(agents.Agent):
@@ -1746,36 +1814,36 @@ class Pick(agents.Agent):
     tree = agents.Selector(agents.Sequence(first, busy, memory=True), busy, rest)
 
 
+# What Pick's tree returns for picks 0, 1, 2, ... (14, 13 and 13 agents of 40), worked out
+# by hand: 0 passes first and fails busy, 1 runs the second busy, 2 fails both and rests.
+PICK_NODES = (
+    (0, "Selector"),
+    (1, "Sequence"),
+    (2, "first"),
+    (2, "busy"),
+    (1, "busy"),
+    (1, "rest"),
+)
+PICK_COUNTS = [[0, 27, 13], [40, 0, 0], [26, 14, 0], [14, 0, 0], [27, 0, 13], [0, 27, 0]]
+
+
 @pytest.mark.gpu
-def test_overlay_of_a_class_tree_draws_as_the_array_trees(one_core):
+def test_overlay_of_a_class_tree_draws_its_nodes_and_counts(one_core):
     n = 40
-    picks = np.arange(n) % 3
-
-    @agents.condition
-    def first(pop, idx):
-        return pop.pick[idx] == 0
-
-    @agents.leaf
-    def busy(pop, idx):
-        return np.where(pop.pick[idx] == 1, agents.RUNNING, agents.FAILURE)
-
-    @agents.leaf
-    def rest(pop, idx):
-        return agents.SUCCESS
-
-    arrays = agents.Population(n, pick=picks)
-    tree = agents.Tree(
-        arrays, agents.Selector(agents.Sequence(first, busy, memory=True), busy, rest)
-    )
-    tree.tick()
-    pop = Pick.population(n, pick=picks)
+    pop = Pick.population(n, pick=np.arange(n) % 3)
     view = Pick.tree_view(pop)
     Pick.run(pop)
-    assert view.nodes == tree.nodes
-    np.testing.assert_array_equal(view.counts, tree.counts)
-    theirs = render_frames(OverlayScene(tree), frames=2, size=(700, 360))
+    assert view.nodes == PICK_NODES
+    assert view.counts.tolist() == PICK_COUNTS
+    leaves = [False, False, True, True, True, True]
+    counts = np.array(PICK_COUNTS)
+    theirs = render_frames(
+        OverlayScene(lambda x, y: overlay.draw(PICK_NODES, leaves, counts, x, y)),
+        frames=2,
+        size=(700, 360),
+    )
     ours = render_frames(
-        OverlayScene(view, before=lambda: Pick.run(pop)), frames=2, size=(700, 360)
+        OverlayScene(view.draw, before=lambda: Pick.run(pop)), frames=2, size=(700, 360)
     )
     assert (theirs[..., :3] != (30, 30, 30)).any(axis=2).sum() > 1000  # the panel is drawn
     np.testing.assert_array_equal(ours, theirs)

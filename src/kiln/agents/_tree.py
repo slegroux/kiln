@@ -11,16 +11,15 @@ after the root, so the step moves each agent as its tree decided. ``Agent.run`` 
 tick for every agent like a step, on one core or all of them; compiled, the loop over the
 agents runs the tick's lines itself, with the leaves and the step inlined into it.
 
-Ticking follows ``kiln.agents.tree``, the array ``Tree``, to the letter: py_trees 2.x's
-order, memory and halts, and Kiln's differences. What the array tree keeps per agent,
-each composite's running child, is a population field here, ``_kiln_tree_<Class>``: an
-(n, composites) int8 array holding the running child plus one, 0 for none. Fields
-starting with ``_`` are Kiln's, so it can't clash with the sketch's; ``spawn`` starts a
-newcomer's at 0, at the top of the tree, and ``kill`` keeps the survivors'. What each node
-returned for the agent at its last tick, which the array tree counts for its overlay, is
-another field, ``_kiln_nodes_<Class>``: two bits a node, the status plus one (0 for a
-node the tick didn't reach), 31 nodes to an int64 word. Each agent writes only its own
-row, on all cores too, and ``Agent.tree_view`` counts the rows when it is read.
+Ticking follows the semantics ``kiln.agents.tree`` sets out: py_trees 2.x's order, memory
+and halts, and Kiln's differences. What each agent keeps, each composite's running child,
+is a population field, ``_kiln_tree_<Class>``: an (n, composites) int8 array holding the
+running child plus one, 0 for none. Fields starting with ``_`` are Kiln's, so it can't
+clash with the sketch's; ``spawn`` starts a newcomer's at 0, at the top of the tree, and
+``kill`` keeps the survivors'. What each node returned for the agent at its last tick, for
+the tree view, is another field, ``_kiln_nodes_<Class>``: two bits a node, the status plus
+one (0 for a node the tick didn't reach), 31 nodes to an int64 word. Each agent writes only
+its own row, on all cores too, and ``Agent.tree_view`` counts the rows when it is read.
 
 A leaf's ``return`` goes through ``status``, and a condition's through ``test``, which
 check what is returned, compiled (``_compile`` types them) or not, and give 0, 1 or 2.
@@ -187,7 +186,6 @@ class _Walk:
                     "is made of leaves written in the class for one agent, as "
                     f"@agents.leaf def {node.name}(self, ...):"
                 )
-            node.owner = node.owner or name  # the array Tree refuses it: it is for one agent
             role = "condition" if node.is_condition else "leaf"
             halt = None
             if node.halt is not None:
@@ -198,7 +196,7 @@ class _Walk:
                         f"write it in the class, above the leaf, as def {hook}(self): ..."
                     )
                 halt = self._number(node.halt, "halt")
-            self.nodes[k] = (role, self._number(node.fn, role), halt)
+            self.nodes[k] = (role, self._number(cast(Callable, node.fn), role), halt)
             return k
         composite = cast(_Composite, node)
         column = self.width

@@ -212,7 +212,7 @@ class Agent:
     ``self`` and then ``run``'s arguments, in the same order, each as many of the first ones
     as it needs: ``low(self)`` and ``fly_home(self, dt)`` above. Inside them, everything a step
     can do works: fields, neighbours, steering and ``self.random()``. The tree ticks as
-    ``agents.Tree`` does (memory, halts, py_trees' order); each agent's running children
+    py_trees 2.x does (its order, memory and halts); each agent's running children
     are kept in the population, so ``spawn`` starts a newcomer at the top of the tree and
     ``kill`` keeps the survivors where they were. A class may have a tree and a step: each
     run ticks an agent's tree and then runs its step, whatever the tree returned, so the
@@ -611,10 +611,14 @@ class TreeView:
     """An agent class's tree as it runs on a population, made by ``Agent.tree_view(pop)``.
 
     It reads what each current agent's tree returned at its last ``run``, which every run
-    keeps per agent in the population.
+    keeps per agent in the population. ``Drone.tree_view(pop)`` makes one; it is not made
+    directly.
 
     Attributes:
         pop: The population.
+        nodes: The nodes in pre-order (root first) as ``(depth, name)`` pairs.
+        counts: ``(len(nodes), 3)``, how many agents each node returned FAILURE, SUCCESS and
+            RUNNING for at their last run, its columns indexed by ``Status``.
     """
 
     def __init__(self, tree: _rewrite.Step, pop: Population):

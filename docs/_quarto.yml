@@ -273,13 +273,13 @@ quartodoc:
             - name: typing.BufferUsageValue
               package: kiln
     - title: Agents
-      desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree, or written as one class (`agents.Agent`). Import with `from kiln import agents`.
+      desc: Many agents kept as arrays, with senses and steering forces, or written as one class (`agents.Agent`) that decides with a step or a behaviour tree. Import with `from kiln import agents`.
       contents:
         - kind: page
           path: agents
           summary:
             name: Agents
-            desc: Many agents kept as arrays, with senses, steering forces and a vectorized behaviour tree, or written as one class (`agents.Agent`). Import with `from kiln import agents`.
+            desc: Many agents kept as arrays, with senses and steering forces, or written as one class (`agents.Agent`) that decides with a step or a behaviour tree. Import with `from kiln import agents`.
           contents:
             - name: agents.Agent
               package: kiln
@@ -371,16 +371,14 @@ quartodoc:
             - name: agents.Selection
               package: kiln
     - title: Behaviour trees
-      desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
+      desc: The nodes of an agent class's behaviour tree (composites over the class's own methods as leaves), what a leaf returns, and the view that draws the tree at work.
       contents:
         - kind: page
           path: behaviour-trees
           summary:
             name: Behaviour trees
-            desc: A behaviour tree that decides for every agent of a population at once, and the nodes to build it from.
+            desc: The nodes of an agent class's behaviour tree (composites over the class's own methods as leaves), what a leaf returns, and the view that draws the tree at work.
           contents:
-            - name: agents.Tree
-              package: kiln
             - name: agents.Sequence
               package: kiln
             - name: agents.Selector
@@ -390,6 +388,8 @@ quartodoc:
             - name: agents.condition
               package: kiln
             - name: agents.is_kind
+              package: kiln
+            - name: agents.TreeView
               package: kiln
             - name: agents.Status
               package: kiln

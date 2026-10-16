@@ -889,8 +889,8 @@ def test_showcase_names_every_public_api():
         "SUCCESS": "a leaf that finishes: examples/17_predators.py (go_to_goal)",
         "FAILURE": "a leaf that fails: the agents.Agent reference",
         "Status": "the type of SUCCESS, FAILURE and RUNNING: the agents.Agent reference",
-        # The array tree, which a class's tree replaced: it is retiring.
-        "Tree": "the array tree, retiring: the behaviour-trees reference",
+        # What tree_view returns: the panel gets one (Creature.tree_view) and draws it.
+        "TreeView": "the type of Creature.tree_view(pop): the behaviour-trees reference",
         "Genome": "genes and traits: examples/23_ecosystem.py and 24_neuroevolution.py",
         "Crossover": neuroevolution,
         "Selection": neuroevolution,

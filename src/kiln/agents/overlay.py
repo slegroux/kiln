@@ -1,10 +1,10 @@
 """An on-screen view of a behaviour tree: its nodes, with how many agents each returned.
 
-An agent class's ``Drone.tree_view(pop).draw(x, y)``, and ``Tree.draw(x, y)``, draw it
-in the look of ``kiln.Gui``: a dark translucent panel, Inter type and the ember accent.
-One row per node, indented by depth and joined by thin elbows. At the right of each row
-sit a bar and three counts of the agents the node returned SUCCESS, RUNNING and FAILURE
-for: at the last tick for a ``Tree``, and at each current agent's last run for a class.
+An agent class's ``Drone.tree_view(pop).draw(x, y)`` draws it in the look of
+``kiln.Gui``: a dark translucent panel, Inter type and the ember accent. One row per node,
+indented by depth and joined by thin elbows. At the right of each row sit a bar and three
+counts of the agents the node returned SUCCESS, RUNNING and FAILURE for at each current
+agent's last run.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def draw(
     x: float,
     y: float,
 ) -> None:
-    """Draws a tree's panel with its top left corner at (x, y). See ``Tree.draw``.
+    """Draws a tree's panel with its top left corner at (x, y). See ``TreeView.draw``.
 
     Args:
         nodes: The nodes in pre-order, as ``(depth, name)`` pairs.

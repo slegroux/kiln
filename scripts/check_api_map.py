@@ -7,7 +7,7 @@ Three checks, run with ``uv run python scripts/check_api_map.py``:
    ``kiln.testing``, every name in ``kiln.typing.__all__`` and every name in
    ``kiln.agents.__all__`` appears in those tables, and so
    does every public method, property and attribute of the ``kiln.agents`` classes
-   (``agents.Population.sense``, ``agents.Tree.draw``, ``agents.Senses.count`` ...).
+   (``agents.Population.sense``, ``agents.TreeView.draw``, ``agents.Senses.count`` ...).
 3. Every one of those names, except the members of the ``kiln.agents`` classes (which
    are documented on their class's page), is listed in a quartodoc section of
    ``docs/_quarto.yml``, so the API reference covers the whole public API.
@@ -41,7 +41,7 @@ AGENT_ATTRIBUTES = {
     "FlowField": ("shape", "extent", "cell", "edge"),
     "Genome": ("pop",),
     "Brains": ("layers", "activation", "output"),
-    "Tree": ("pop", "root"),
+    "TreeView": ("pop",),
     "Rhythm": ("pop", "rate", "depth", "wave", "name"),
     "Voices": ("pop", "foreground", "bank", "crowd", "hold", "margin", "instruments"),
     "Messages": ("pop",),
