@@ -1714,7 +1714,7 @@ def test_a_class_without_a_source_file_is_refused_in_kilns_words(how, body):
     command = {
         "-c": [sys.executable, "-c", code],
         "stdin": [sys.executable, "-"],
-        "repl": [sys.executable, "-i"],  # piped: the REPL names its lines <stdin>-N
+        "repl": [sys.executable, "-i"],  # piped: <stdin>-N, or <stdin-N> on a later 3.13
     }[how]
     done = subprocess.run(
         command,

@@ -619,7 +619,7 @@ def rewrite(
     """
     path = inspect.getsourcefile(step) or "<step>"
     where = f"{step.__qualname__} ({path})"
-    if path.startswith(("<step>", "<string>", "<stdin>", "<python-input")):  # no file
+    if path.startswith(("<step>", "<string>", "<stdin", "<python-input")):  # no file
         raise TypeError(NO_SOURCE.format(where=step.__qualname__))
     if "__class__" in step.__code__.co_freevars:
         raise TypeError(
