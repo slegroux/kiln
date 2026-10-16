@@ -677,9 +677,11 @@ the ones above.
 - **Graceful without a mind.** Without the extra or a login it prints why once and the ray
   swims as a fish; `--no-mind` runs it that way on purpose.
 
-Run with Claude, when its goal was one field holding a point and its mood a word, its mind
-set a real goal in 20 answers out of 20, mostly curious (to the light or somewhere new) and
-afraid when the shadow hit it, fleeing to the rock.
+Run with Claude (Haiku) for three and a half minutes, its mind set a real goal, both
+`goal_x` and `goal_y`, in 34 answers out of 34, and spoke in every one. It was curious in 23
+(to the light or somewhere new) and afraid in 11. Of the 11 times the shadow woke it, it was
+afraid in 5 and fled to the rock in 4 of those; the other times it swam on, twice saying
+where the shadow was.
 
 ## Gotchas
 
