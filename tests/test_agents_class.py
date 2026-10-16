@@ -1635,6 +1635,41 @@ def test_a_class_defined_in_a_notebook_cell_compiles_and_runs(cell):
     assert np.allclose(shell.user_ns["pop"].energy, 0.9)
 
 
+# Runs a cell under a file name, its source held only in linecache, as a notebook does.
+IN_LINECACHE = (
+    "import linecache, sys\n"
+    "name, source = sys.argv[1], sys.argv[2]\n"
+    "linecache.cache[name] = (len(source), None, source.splitlines(True), name)\n"
+    "space = {'__name__': '__main__'}\n"
+    "exec(compile(source, name, 'exec'), space)\n"
+    "print(space['pop'].energy.round(6).tolist(), space['Tired']._step.cached)\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "cached"),
+    [
+        ("/tmp/ipykernel_4242/1234567.py", True),  # Jupyter, Quarto, VS Code: numba caches it
+        ("/tmp/marimo_4242/__marimo__cell_Hbol_.py", False),  # no file on disk
+        ("cell.qmd", False),  # exec'd, as the docs' still-frames check does
+    ],
+)
+def test_a_cell_numba_has_no_place_to_cache_runs_uncached(tmp_path, name, cached):
+    # numba would refuse to compile such a cell with a cache ("no locator available for
+    # file"), so Kiln compiles it without one.
+    env = dict(os.environ, NUMBA_CACHE_DIR=str(tmp_path), IPYTHONDIR=str(tmp_path / "ipython"))
+    env.pop("KILN_AGENTS_CACHE", None)
+    done = subprocess.run(
+        [sys.executable, "-c", IN_LINECACHE, name, CELL_STEP],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-3000:]
+    assert done.stdout.split() == ["[0.9,", "0.9,", "0.9,", "0.9]", str(cached)]
+
+
 SOURCELESS = """
 from kiln import agents
 

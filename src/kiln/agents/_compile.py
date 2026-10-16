@@ -31,6 +31,7 @@ from collections.abc import Callable
 
 import numba
 import numpy as np
+from numba.core.caching import CompileResultCacheImpl
 from numba.core.errors import NumbaIRAssumptionWarning, TypingError
 from numba.core.registry import CPUDispatcher
 from numba.extending import overload
@@ -479,10 +480,30 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
     if step.debug:
         return loop
     # A module loaded from its path without being registered in sys.modules can't be
-    # imported again, so numba could save its kernel but never load it.
-    step.cached = CACHE and pinned is not None and inspect.getmodule(step.one) is not None
+    # imported again, so numba could save its kernel but never load it. A file numba has
+    # no place to cache for (a cell whose source is only in linecache) runs uncached.
+    step.cached = (
+        CACHE
+        and pinned is not None
+        and inspect.getmodule(step.one) is not None
+        and _locatable(loop)
+    )
     kernel = numba.njit(cache=step.cached, parallel=cores, boundscheck=True, error_model="numpy")
     return kernel(loop)
+
+
+def _locatable(loop: Callable) -> bool:
+    """Whether numba finds a place to cache ``loop`` for its source file.
+
+    It finds one beside a file on disk, in the user's cache directory, or for an IPython
+    or Jupyter cell; a source that only linecache holds, such as a marimo cell or code
+    run through ``exec``, has none, and numba would refuse to compile it with a cache.
+    """
+    try:
+        CompileResultCacheImpl(loop)
+    except RuntimeError:  # "no locator available for file ..."
+        return False
+    return True
 
 
 def _inlined(function: Callable) -> Callable:
