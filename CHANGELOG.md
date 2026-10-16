@@ -4,6 +4,41 @@ All notable changes to Kiln are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Kiln uses
 [semantic versioning](https://semver.org/) (before 1.0, a minor version may break the API).
 
+## [Unreleased]
+
+Agents are written as a class: one agent's fields and its `step` in plain Python, which Kiln
+runs for every agent, compiled. It is the way to write agent behaviour in Kiln: the Agents
+tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel use it.
+
+### Added
+
+- `agents.Agent`: a subclass declares its fields with types (`energy: float = 1.5`) and a
+  `step(self, ...)` for one agent. `Cls.population(n, ...)` makes a `Population` with those
+  fields, and `Cls.run(pop, ...)` runs every agent's step, compiled with numba and kept on
+  disk, on all cores from about 5,000 agents. Mistakes are reported on the step's own line;
+  `debug=True` runs the step as plain Python. `for other in self.neighbours` loops over the
+  neighbours `pop.sense` found.
+- Steering in a step: the steering functions called with `self`,
+  `fx, fy = agents.seek(self, target, max_speed)`, give this agent's force. Called with a
+  population, they still give every agent's.
+- Random numbers per agent: `self.random()`, `self.normal(mu, sigma)` and
+  `agents.wander(self, strength)` draw from the generator passed to
+  `run(pop, ..., rng=rng)`, so the same seed gives the same agents on one core or all.
+- Class trees: a class's `tree` of `agents.Sequence` and `agents.Selector` over its own
+  methods marked `@agents.leaf` and `@agents.condition` (`agents.SUCCESS`, `FAILURE`,
+  `RUNNING`), with memory, `halt` hooks, `kinds` and `agents.is_kind`. `run` ticks each
+  agent's tree, then runs its step: the tree decides, the step moves.
+  `Cls.tree_view(pop)` gives the tree's `nodes`, `counts` and `draw(x, y)` panel.
+- `intent = ("goal_x", ...)` in a class names its intent fields, and
+  `self.intent_age("goal_x")` reads an agent's age of the last write.
+- numba is a core dependency, imported at a class's first run: `import kiln` and
+  `from kiln import agents` stay numba-free.
+
+### Deprecated
+
+- The array `agents.Tree`, with leaves written as `fn(pop, idx)`, is retiring: a class's
+  tree replaces it, and it will be removed.
+
 ## [0.2.0] - 2026-10-12
 
 Kiln gets its own vocabulary. The names inherited from openFrameworks (`get_`/`set_` pairs,
