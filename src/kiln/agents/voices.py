@@ -625,6 +625,11 @@ class Voices:
         chosen = self._chosen(score, frame_time)
         heard, horizon = effects._heard_horizon()
         rhythm = self._rhythm()
+        ids = self.pop.id
+        # Read before the rhythm is anchored: a refusal then leaves its changes for the next update.
+        pitch = self._values(self._pitch, "pitch")
+        pan = np.clip(self._values(self._pan, "pan"), -1.0, 1.0)
+        depth = None if rhythm is None else rhythm._read(rhythm.depth, "depth")
         resend = np.zeros(0, np.int64)
         ruled = False  # the rhythm is on the heard clock, so the audio can play it
         if rhythm is not None:
@@ -636,10 +641,6 @@ class Voices:
                 resend = rhythm._take(horizon)
                 ruled = True
         at = effects._sample_at(horizon)
-        ids = self.pop.id
-        pitch = self._values(self._pitch, "pitch")
-        pan = np.clip(self._values(self._pan, "pan"), -1.0, 1.0)
-        depth = None if rhythm is None else rhythm._read(rhythm.depth, "depth")
         wave = 0.0 if rhythm is None else float(_WAVES.index(rhythm.wave))
         octaves = base = 0.0
         if self._cutoff is not None:

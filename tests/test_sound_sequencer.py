@@ -782,7 +782,7 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
     seq.start()
     origin = seq._grid
     seq._tick(origin - 4000)  # the first frame: step 0 scheduled
-    monkeypatch.setitem(sequencer._clock, "heard", origin + 6000.0)  # the frame's reading
+    monkeypatch.setitem(effects._clock, "heard", origin + 6000.0)  # the frame's reading
     assert seq.beat == pytest.approx(0.25, abs=1e-9) and seq.phase == pytest.approx(0.25, abs=1e-9)
     assert seq.bar == 0  # (the float rounding depends on where the sample clock stands)
     # A reopen holds the engine lock: the read neither waits nor drops the last reading.
@@ -803,7 +803,7 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
         assert effects._heard(sample_time(block)) is None
         effects._frame_clock()  # a frame's reading
         assert time.perf_counter() - t < 0.05
-        assert sequencer._clock["heard"] == origin + 6000.0
+        assert effects._clock["heard"] == origin + 6000.0
     finally:
         release.set()
         thread.join()
@@ -817,10 +817,8 @@ def test_a_run_ending_stops_every_sequencer_and_releases_its_notes():
     seq.pattern(drum, "x")
     seq.start()
     render(0.3)
-    sequencer._clock["heard"] = 1.0  # a reading left from a live run
     _state.reset()  # what closing a sketch's window does
     assert not seq.playing and not sequencer._running
-    assert sequencer._clock["heard"] is None
     ons = [e for e in pad.events if e[0] == "on"]
     assert len([e for e in pad.events if e[0] == "off"]) == len(ons)  # the tied note let go
     count = len(drum.events)

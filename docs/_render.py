@@ -515,8 +515,11 @@ def record_visual(
     one fixed gain that brings the sound to that integrated loudness, never above a -1 dBFS
     true peak; ``None`` (the default) keeps the engine's level. The run is an offline render
     in progress (``offline.rendering``), so a ``Rhythm`` follows the heard clock and its
-    ``Voices`` breathe in phase on screen.
+    ``Voices`` breathe in phase on screen. The sound track is mono: it takes channel 0 of
+    the engine's output. ``fps`` must be a positive multiple of ``video_fps``.
     """
+    if fps <= 0 or video_fps <= 0 or fps % video_fps:
+        raise ValueError(f"fps must be a positive multiple of video_fps, got {fps} and {video_fps}")
     import soundfile
 
     from kiln.sound import _shared, offline

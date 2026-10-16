@@ -515,6 +515,16 @@ def test_when_the_calls_loop_ends_its_backlog_fails_and_later_calls_raise():
         claude(SNAPSHOT)
 
 
+def test_a_snapshot_that_cannot_be_rendered_leaves_no_call_waiting():
+    claude, fake = backend(lambda prompt: result({}))
+    try:
+        with pytest.raises(KeyError):
+            claude({})
+        assert not claude._waiting
+    finally:
+        claude.close()
+
+
 def test_close_cancels_the_calls_in_flight_without_waiting():
     async def hang(prompt):
         await asyncio.sleep(30)

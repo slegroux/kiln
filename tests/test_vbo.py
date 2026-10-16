@@ -681,3 +681,24 @@ def test_500_frames_of_vbos_created_and_dropped_build_nothing_new():
         gc.enable()
     first, last = counts.values()
     assert first == last
+
+
+@gpu
+def test_a_failed_upload_attribute_leaves_the_formats_as_they_were(monkeypatch):
+    vbo = kiln.Vbo()
+    seen = {}
+
+    def setup(app):
+        vbo.upload_vertices(TRI)
+        before = dict(vbo._formats)
+
+        def boom(*args, **kwargs):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(vbo, "_fill", boom)
+        with pytest.raises(KeyboardInterrupt):
+            vbo.upload_attribute("weight", [1.0, 2.0, 3.0])
+        seen["same"] = vbo._formats == before
+
+    render(lambda app: None, setup)
+    assert seen["same"]

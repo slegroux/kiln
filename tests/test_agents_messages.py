@@ -360,7 +360,7 @@ def test_bad_messages_name_the_problem():
         agents.Messages(pop, topics=())
     with pytest.raises(ValueError, match="distinct names"):
         agents.Messages(pop, topics=("a", "a"))
-    for name in ("recipient", "sender_id", "distance", "two words", "_x"):
+    for name in ("recipient", "sender_id", "distance", "columns", "two words", "_x"):
         with pytest.raises(ValueError, match="cannot be a payload column"):
             agents.Messages(pop, topics=("a",), payload={name: float})
     with pytest.raises(ValueError, match="no dtype"):
