@@ -40,9 +40,12 @@ kernel:
 
 One region lives outside the block: the sample pool (``kiln.Sample``), below.
 
-Owner: the regions from "effect params" on belong to the effects (the stereo
-buses and the master limiter: ``dsp.fx``, ``effects`` and the bus section of
-``_kernel.mix``). "Written by" says which thread writes each.
+Ownership: the regions from "effect params" through "limiter memory", and "effect
+memory", belong to the effects (the stereo buses and the master limiter: ``dsp.fx``,
+``effects`` and the bus section of ``_kernel.mix``); the function table to the compiled
+entry points (``_fntable``, ``fxc``); the agents' bank is written by Python
+(``kiln.agents.Voices``) and copied by the kernel's ``_bank``; "voice memory" to the voices.
+"Written by" says which thread writes each.
 
 Voice records (``VOICE_W`` = 128 slots):
 
@@ -70,7 +73,8 @@ Param records (``PARAM_W`` = 64 slots), the targets Python writes:
 
 - ``active``: 1 while the ``Instrument`` object exists; 0 releases its voices.
 - ``kind``: the kind its notes start with.
-- ``volume``, ``pan``: glided like every control (``pan`` is reserved).
+- ``volume``, ``pan``: glided like every control (``pan`` is ``P_PAN``: the kernel pans the
+  instrument's bus with it).
 - Slots 4..11 and 14..15 are unused (notes travel through the event queue); they stay
   reserved so the later slots keep their offsets.
 - ``polyphony``: how many notes the instrument holds at once (1 is mono legato).
@@ -190,11 +194,10 @@ int64 left, int64 right, int64 n, double sample_rate)``:
 - ``FN_LIMITER`` (0): ``fxc.limiter`` with ``(block, ., LIM_OFF, LIM_MEM_OFF, master L, R, ...)``;
   0 in the table falls back to a hard clip at the ceiling.
 - ``FX_*`` (1 to 7): each effect (``fxc.<name>``), ``(block, ., param record, state record,
-  bus L, R, ...)``, installed when the first effect of its type is created.
+  bus L, R, ...)``.
 - ``FN_BANK`` (8), ``FN_CROWD`` (9): the agents' bank of partials and their crowd
   (``fxc.bank``, ``fxc.crowd``), ``(block, ., voice record, its chunk's first sample,
-  scratch, right scratch, ...)``, installed when the first ``kiln.agents.Voices`` with a
-  bank or a crowd is made. 10 to 15 are free.
+  scratch, right scratch, ...)``. 10 to 15 are free.
 - ``FN_USER`` + j (16 to 31): reserved for ``@kiln.voice`` kinds
   (``KIND_USER + j``), so a new voice is compiled on its own and swapped in by writing
   its address, with no recompile of ``mix``. Its arguments are for the user voices to define
@@ -219,17 +222,12 @@ its pitch, its level and pan, and its rhythm's rule as two segments, the one in 
 the next with the sample it starts on (the analog rhythm's rule: a rate and the phase at
 sample 0). Each ``Voices`` takes its own run of rows (``alloc_bank``).
 
-A bank voice (``KIND_BANK``) renders its rows, ``[BANK_FIRST, BANK_FIRST + BANK_ROWS)``
-from its instrument's controls, into scratch (left) and right scratch; the kernel adds the
-right one to the bus of the pair instrument (``BANK_PAIR``), so the two buses, panned hard
-left and right, carry each partial at its own pan. Each row keeps ``BANK_STATE`` slots in
-the voice's memory: the oscillator's phase, the left and right amplitudes and the pitch,
-each gliding over ``BANK_GLIDE_S``, so no row ever steps. A crowd voice (``KIND_CROWD``)
-renders two bands of noise from the statistics its instrument's controls hold
-(``CROWD_*``), which Python writes. Both voices keep ``AG_*`` slots of state: their
-note's gain, which fades in from the start and out from the release over ``AG_FADE_S``,
-whether the budget is fading them, and the bank's rows sounding, which is what it costs
-(``BANK_ROW_COST`` a row, ``CROWD_COST`` for the crowd, in analog voices).
+A bank voice (``KIND_BANK``) plays a run of rows (``BANK_FIRST``, ``BANK_ROWS``) and a
+crowd voice (``KIND_CROWD``) the statistics its instrument's controls hold (``CROWD_*``,
+written by Python). Both keep ``AG_*`` slots of state: their note's gain (fading in and
+out over ``AG_FADE_S``), whether the budget is fading them, and the bank's rows sounding.
+The per-row math is in ``fxc.bank`` and ``fxc.crowd``; the kernel side (copy, pair bus,
+budget) in ``_kernel``.
 
 The sample pool
 ---------------
@@ -247,10 +245,9 @@ and, while a stream runs, ``SAMPLE_RELEASE_S`` and ``RECLAIM_BUFFERS`` buffers o
 sample clock have passed (a stream stuck busy never moves its clock, so nothing is freed).
 
 A ``Sample`` is an instrument (``KIND_SAMPLE``) whose controls (``SM_*``) say where its
-frames are and how to play them; a stereo file has a pair instrument that takes its right
-channel, as the bank's does (the two buses panned hard left and right). Each ``play`` is a
-note: a voice that copies the run's place at its start (``SV_*``), reads two frames on
-either side of its position, and stops at the end of the file, or wraps when looping.
+frames are and how to play them, and a stereo file's right channel goes to its pair
+instrument (``SM_PAIR``, see ``_kernel``). Each ``play`` is a note whose voice copies the
+run's place at its start (``SV_*``); the reading and its interpolation are in ``_kernel``.
 
 The analysis ring keeps the output (after the limiter, before the device gain;
 the mid ``(L + R) / 2``) in row 0 and
@@ -845,13 +842,9 @@ def alloc_effect(memory: int) -> tuple[int, int]:
     reclaim_effects()
     if not _free_effects:
         raise RuntimeError(f"too many effects: Kiln runs at most {FX_SLOTS} at once")
-    for i, (offset, length) in enumerate(_free_memory):
-        if length >= memory:
-            if length == memory:
-                del _free_memory[i]
-            else:
-                _free_memory[i] = (offset + memory, length - memory)
-            return _free_effects.pop(0), FX_MEM_OFF + offset
+    offset = _take(_free_memory, memory)
+    if offset is not None:
+        return _free_effects.pop(0), FX_MEM_OFF + offset
     raise RuntimeError("out of effect memory: drop some effects (delays and reverbs take the most)")
 
 
@@ -885,9 +878,23 @@ def _free_effect(slot: int, offset: int, memory: int) -> None:
         _give_back(_free_memory, offset - FX_MEM_OFF, memory)
 
 
-def _give_back(free: list, offset: int, length: int) -> None:
-    """Adds the run ``(offset, length)`` to the free list ``free``, kept sorted and merged."""
-    free.append((offset, length))
+def _take(free: list, size: int) -> int | None:
+    """Takes ``size`` from the first run of the free list ``free`` that is long enough.
+
+    Returns the run's first offset, or ``None`` when no run fits (``free`` is unchanged).
+    """
+    for i, (offset, length) in enumerate(free):
+        if length >= size:
+            if length == size:
+                del free[i]
+            else:
+                free[i] = (offset + size, length - size)
+            return offset
+    return None
+
+
+def _merge_runs(free: list) -> None:
+    """Sorts the free list ``free`` and merges the runs that touch."""
     free.sort()
     merged = [free[0]]
     for start, size in free[1:]:
@@ -897,6 +904,12 @@ def _give_back(free: list, offset: int, length: int) -> None:
         else:
             merged.append((start, size))
     free[:] = merged
+
+
+def _give_back(free: list, offset: int, length: int) -> None:
+    """Adds the run ``(offset, length)`` to the free list ``free``, kept sorted and merged."""
+    free.append((offset, length))
+    _merge_runs(free)
 
 
 def alloc_sample(length: int, name: str = "the file") -> int:
@@ -913,14 +926,10 @@ def alloc_sample(length: int, name: str = "the file") -> int:
         ValueError: The pool has no free run that long; the message gives the sizes.
     """
     reclaim_samples()
-    for i, (offset, size) in enumerate(_free_pool):
-        if size >= length:
-            if size == length:
-                del _free_pool[i]
-            else:
-                _free_pool[i] = (offset + length, size - length)
-            _make_pool()
-            return offset
+    offset = _take(_free_pool, length)
+    if offset is not None:
+        _make_pool()
+        return offset
     free = sum(size for _, size in _free_pool)
     megabytes = 4 / 2**20  # float32 samples to MB
     where = "" if free < length else ", but not in one piece"
@@ -996,13 +1005,9 @@ def alloc_bank(rows: int) -> int:
     """
     for fading in (False, True):  # a run still fading, only when nothing else fits
         _merge_bank(fading)
-        for i, (first, length) in enumerate(_free_bank):
-            if length >= rows:
-                if length == rows:
-                    del _free_bank[i]
-                else:
-                    _free_bank[i] = (first + rows, length - rows)
-                return first
+        first = _take(_free_bank, rows)
+        if first is not None:
+            return first
     free = sum(length for _, length in _free_bank)
     raise RuntimeError(
         f"the bank has {free} free rows of {BANK_MAX}, none {rows} in a row: drop a Voices"
@@ -1035,14 +1040,8 @@ def _merge_bank(fading: bool = False) -> None:
             _free_bank.append((first, rows))
         else:
             _dropped_bank.append((first, rows, dropped))
-    _free_bank.sort()
-    merged = []
-    for first, length in _free_bank:
-        if merged and merged[-1][0] + merged[-1][1] == first:
-            merged[-1] = (merged[-1][0], merged[-1][1] + length)
-        else:
-            merged.append((first, length))
-    _free_bank[:] = merged
+    if _free_bank:
+        _merge_runs(_free_bank)
 
 
 def publish_bank() -> None:

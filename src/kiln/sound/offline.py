@@ -170,4 +170,4 @@ def _reset(collect: bool = True) -> None:
     block[H_CTRL_LOGN] = 0.0  # no stream runs, so nothing reads or writes the log
     analysis = sys.modules.get("kiln.sound.analysis")
     if analysis is not None:
-        analysis._state.clear()
+        analysis._reset()

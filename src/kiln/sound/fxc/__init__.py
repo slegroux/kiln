@@ -1,9 +1,7 @@
 """The compiled entry points of the function table (``_fntable``), one module each.
 
-Each module holds one Numba ``@cfunc`` with the table's C signature (``SIGNATURE``),
-cached on its own. The limiter's compiles with the kernel; an effect's compiles (or
-loads from the cache) only when the first effect of its type is created, so a sketch
-without effects never pays for them.
+One module per table entry (see ``_fntable``): a Numba ``@cfunc`` with the table's C
+signature (``SIGNATURE``), cached on its own.
 """
 
 from numba import types

@@ -1,10 +1,11 @@
 """The kernel's function table: compiled functions ``mix`` calls through a pointer.
 
-Each effect and the limiter is a Numba ``@cfunc`` compiled and cached in its own
-module (``kiln.sound.fxc``). Its address goes into the block's function table
-(``_shared``, ``FN_*``) on the main thread: the limiter's when this module is imported,
-before any buffer is rendered, and an effect's when the first effect of its type is
-created. ``mix`` calls it with ``call``: an ``inttoptr`` and an indirect call.
+Each effect, the limiter and the agents' bank and crowd voices is a Numba ``@cfunc``
+compiled and cached in its own module (``kiln.sound.fxc``). Its address goes into the
+block's function table (``_shared``, ``FN_*``) on the main thread: the limiter's when
+this module is imported, before any buffer is rendered, an effect's when the first effect
+of its type is created, and the bank's and crowd's when the first ``Voices`` that needs
+them is made. ``mix`` calls it with ``call``: an ``inttoptr`` and an indirect call.
 Because the address is read from the block at run time, nothing about it is baked
 into ``mix``, so ``mix`` still caches, and the effects are compiled apart from ``mix``
 (inside it they add ~10 s to its cold compile). Calling a cfunc object, or a ctypes
