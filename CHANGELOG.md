@@ -171,15 +171,16 @@ enums that also take strings, and one name per setting. The rules are on the
 
 ### Migration
 
-`scripts/rename_api.py` rewrites code from the 0.1 names to the 0.2 names. It is an internal
-tool, written to migrate this repo and its sibling `swarm`, and is **best effort** on other
-code: read its "Known limits" in the module docstring first. From a Kiln checkout with the
-dev dependencies (`uv sync`):
+The codemod that rewrites code from the 0.1 names to the 0.2 names lived in the repo up to the
+0.2.0 release and has since been retired. It is an internal tool, written to migrate this repo and
+its sibling `swarm`, and is **best effort** on other code: read its "Known limits" in the module
+docstring first. Fetch it from the `v0.2.0` tag and run it with `libcst` installed:
 
 ```bash
-uv run python scripts/rename_api.py --check path/to/your/code   # list what would change
-uv run python scripts/rename_api.py path/to/your/code           # rewrite in place, then ruff
-uv run python scripts/rename_api.py --check path/to/your/code   # 0 old names left?
+git show v0.2.0:scripts/rename_api.py > rename_api.py
+uv run --with libcst python rename_api.py --check path/to/your/code   # list what would change
+uv run --with libcst python rename_api.py path/to/your/code           # rewrite in place, then ruff
+uv run --with libcst python rename_api.py --check path/to/your/code   # 0 old names left?
 ```
 
 Commit or back up first. Then go through the notes it prints: each is a site it could not

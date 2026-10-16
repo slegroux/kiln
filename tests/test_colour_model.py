@@ -207,7 +207,7 @@ def test_style_takes_the_new_field_names(renderer):
         with pytest.raises(TypeError, match="unknown setting"):
             kiln.style(**{old: 1})
     with pytest.raises(TypeError):
-        kiln.style(fill=False)  # the old bool: None is "no fill" now  # rename_api: keep
+        kiln.style(fill=False)  # the old bool: None is "no fill" now
 
 
 def test_the_style_fast_path_saves_without_a_copy_and_restores(renderer):

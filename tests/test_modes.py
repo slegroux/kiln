@@ -50,9 +50,9 @@ def test_an_unknown_name_raises_listing_the_valid_ones(enum, literal):
 
 def test_ints_are_not_modes_any_more():
     with pytest.raises(ValueError):
-        kiln.Blend(2)  # rename_api: keep
+        kiln.Blend(2)
     with pytest.raises(ValueError):
-        kiln.TextureFilter(0x2600)  # rename_api: keep
+        kiln.TextureFilter(0x2600)
 
 
 def test_the_modes_are_documented_as_kiln_names():
@@ -70,13 +70,13 @@ def test_the_modes_are_documented_as_kiln_names():
 
 def test_the_old_names_are_gone():
     for old in (
-        "BlendMode",  # rename_api: keep
-        "PolyWindingMode",  # rename_api: keep
-        "enable_blend_mode",  # rename_api: keep
-        "disable_blend_mode",  # rename_api: keep
-        "enable_alpha_blending",  # rename_api: keep
-        "disable_alpha_blending",  # rename_api: keep
-        "get_rect_mode",  # rename_api: keep
+        "BlendMode",
+        "PolyWindingMode",
+        "enable_blend_mode",
+        "disable_blend_mode",
+        "enable_alpha_blending",
+        "disable_alpha_blending",
+        "get_rect_mode",
     ):
         assert not hasattr(kiln, old), old
 
@@ -141,7 +141,7 @@ def test_the_setters_take_members_strings_and_none():
             with pytest.raises(ValueError, match="is not a Winding"):
                 kiln.winding("even")
             with raises_bad_type(ValueError, match="is not a RectMode", param="mode"):
-                kiln.rect_mode(1)  # rename_api: keep
+                kiln.rect_mode(1)
             kiln.blend(kiln.Blend.ALPHA)
 
     render_frames(Sketch(), frames=1, size=(8, 8))
