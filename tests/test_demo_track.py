@@ -4,7 +4,6 @@ The track is rendered once for the module, and every part once alone (a stem), s
 part can be checked where it should be heard and where it should not.
 """
 
-import importlib.util
 import os
 import subprocess
 import sys
@@ -13,6 +12,7 @@ from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from conftest import load_example
 
 import kiln
 
@@ -45,14 +45,7 @@ def report(label, value):
 
 @pytest.fixture(scope="module")
 def demo():
-    sys.path.insert(0, str(EXAMPLE.parent))
-    try:
-        spec = importlib.util.spec_from_file_location("demo_track", EXAMPLE)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(EXAMPLE.parent))
-    return module
+    return load_example(EXAMPLE.name)
 
 
 @pytest.fixture(scope="module")

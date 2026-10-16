@@ -6,11 +6,11 @@ import kiln
 
 
 def test_an_app_that_defines_drag_event_is_refused():
-    message = "drag_event was renamed to files_dropped in 0.2.0"  # rename_api: keep
+    message = "drag_event was renamed to files_dropped in 0.2.0"
     with pytest.raises(TypeError, match=message):
 
         class Sketch(kiln.App):
-            def drag_event(self, info):  # rename_api: keep
+            def drag_event(self, info):
                 pass
 
 

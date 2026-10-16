@@ -1,7 +1,10 @@
 """Gui.text: a single-line text field with keyboard focus."""
 
+import functools
+
 import glfw
 import pytest
+from _sketch import run_events
 
 import kiln
 from kiln import _state
@@ -13,6 +16,7 @@ from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelea
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 AWAY = MouseMove(390, 290)
 # The default panel at (16, 16), 260 wide: rows x 26..266, 24 high from y 64, 4 apart.
 CAPTION_Y, AMOUNT_Y = 76, 104
@@ -53,11 +57,6 @@ class Count(Text):
 
     def update(self):
         self.frames += 1
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def click(frame, x=200, y=CAPTION_Y):

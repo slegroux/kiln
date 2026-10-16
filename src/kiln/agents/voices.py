@@ -57,7 +57,7 @@ from numpy.typing import ArrayLike
 
 from kiln.agents.messages import Messages
 from kiln.agents.population import Population
-from kiln.agents.rhythm import Rhythm, Wave, _kiln_frame_time, _wave
+from kiln.agents.rhythm import Rhythm, Wave, _field_values, _kiln_frame_time, _wave
 
 _WAVES = tuple(Wave)  # the kernel's numbering of A_RHYTHM_WAVE
 _PARTIAL = 0.0035  # a bank partial's amplitude: about -52 dBFS RMS, 256 of them about -28
@@ -153,16 +153,12 @@ class Voices:
         hold: The least time an agent keeps a slot, seconds.
         margin: The salience a challenger must beat a holder by.
         instruments: The slots' instruments, a tuple.
-        ids: The ``(foreground,)`` int64 ids of the agents the slots play, -1 for a
-            free slot (read-only; a copy).
-        bank_ids: The ``(bank,)`` int64 ids of the agents the bank's rows play, -1 for a
-            row that is free or fading out (read-only; a copy).
-        call_ids: The int64 ids of the agents whose calls the last ``update`` played, in
-            the order they were sent (read-only; a copy).
-        call_time: When those calls are heard, in seconds on ``kiln.clock.time``: draw a
-            call as starting then and it is seen with its sound. None before any call.
-        calls_dropped: How many calls were not played because more were sent in a frame
-            than ``play_calls``' ``polyphony``.
+        ids: The ids of the agents the slots play (read-only).
+        bank_ids: The ids of the agents the bank's rows play (read-only).
+        call_ids: The ids of the agents whose calls the last ``update`` played.
+        call_time: When those calls are heard, on ``kiln.clock.time``; None after an update
+            that played none.
+        calls_dropped: How many calls were not played, past ``polyphony``.
 
     Raises:
         ValueError: If ``foreground``, ``hold`` or ``margin`` is negative or not
@@ -278,17 +274,18 @@ class Voices:
 
     @property
     def ids(self) -> np.ndarray:
-        """The ids of the agents the slots play, -1 for a free slot."""
+        """The ``(foreground,)`` int64 ids of the agents the slots play, -1 for a free slot."""
         return self._ids.copy()
 
     @property
     def bank_ids(self) -> np.ndarray:
-        """The ids of the agents the bank's rows play, -1 for a free or fading row."""
+        """The ``(bank,)`` int64 ids of the agents the bank's rows play, -1 for a free or
+        fading row."""
         return self._rows.copy()
 
     @property
     def call_ids(self) -> np.ndarray:
-        """The ids of the agents whose calls the last ``update`` played, in send order."""
+        """The int64 ids of the agents whose calls the last ``update`` played, in send order."""
         return self._call_ids.copy()
 
     @property
@@ -412,14 +409,14 @@ class Voices:
         if "pitch" in columns:
             pitch = np.asarray(columns["pitch"], np.float64)
         else:
-            pitch = self._values(self._pitch, "pitch")[senders]
+            pitch = _field_values(self.pop, self._pitch, "pitch", finite=True)[senders]
         bad = ~(np.isfinite(pitch) & (pitch > 0.0))
         if bad.any():
             raise ValueError(
                 f"a call's pitch must be a positive, finite number of Hz, got {pitch[bad][0]}"
                 f" from agent {int(self.pop.id[senders][bad][0])}"
             )
-        pan = np.clip(self._values(self._pan, "pan")[senders], -1.0, 1.0)
+        pan = np.clip(_field_values(self.pop, self._pan, "pan", finite=True)[senders], -1.0, 1.0)
         self._sent.append((self.pop.id[senders].copy(), pitch.copy(), pan))
 
     def _play_calls(self, at: float, frame_time: float, delay: float) -> None:
@@ -503,7 +500,7 @@ class Voices:
                 raise ValueError(f"cutoff needs 20 <= low <= high (Hz), got {low}, {high}")
             cutoff = (rhythm, low, high)
         for name, source in (("pitch", pitch), ("pan", pan)):
-            self._values(source, name)  # fail now
+            _field_values(self.pop, source, name, finite=True)  # fail now
         old = self._rhythm()
         self._amp, self._cutoff = amp, cutoff
         self._pitch, self._pan = pitch, pan
@@ -517,27 +514,6 @@ class Voices:
 
     def _rhythm(self) -> Rhythm | None:
         return self._amp if self._amp is not None else (self._cutoff or (None,))[0]
-
-    def _values(self, source: str | float, what: str) -> np.ndarray:
-        n = len(self.pop)
-        if isinstance(source, str):
-            if not self.pop.has_field(source):
-                raise ValueError(f"{what}={source!r} is not a field of the population")
-            values = getattr(self.pop, source)
-            if values.shape != (n,) or values.dtype.kind not in "fiu":
-                raise ValueError(f"{what} field {source!r} must be a numeric (n,) array")
-            values = values.astype(np.float64, copy=False)
-            bad = ~np.isfinite(values)
-            if bad.any():  # one NaN in the bank would silence every partial
-                raise ValueError(
-                    f"{what} field {source!r} must be finite, got {values[bad][0]} for agent"
-                    f" {int(self.pop.id[bad][0])}"
-                )
-            return values
-        value = float(source)
-        if not math.isfinite(value):
-            raise ValueError(f"{what} must be a finite number, got {source!r}")
-        return np.full(n, value)
 
     def _score(self, salience: ArrayLike | None) -> np.ndarray:
         """``salience`` as an (n,) float64 array, NaN as -inf; None is 0 for every agent."""
@@ -566,11 +542,6 @@ class Voices:
         young = holders[(holders >= 0) & (age >= 0.0) & (age < self.hold - 1e-9)]
         score = np.where(np.isin(ids, young), np.inf, score + self.margin * held)
         return np.lexsort((~held, -score))  # stable: the lower id first on a tie
-
-    def _chosen(self, score: np.ndarray, now: float) -> np.ndarray:
-        """The ids of the agents to sound at Kiln's time ``now``, most salient first."""
-        order = self._ranked(score, self._ids, self._since, now)
-        return self.pop.id[order[: self.foreground]]
 
     def _banked(self, score: np.ndarray, chosen: np.ndarray, now: float) -> np.ndarray:
         """The ids of the agents for the bank, most salient first: the next after ``chosen``."""
@@ -622,14 +593,15 @@ class Voices:
 
         frame_time = _kiln_frame_time()  # the hold's clock: Kiln's, at the frame's start
         score = self._score(salience)
-        chosen = self._chosen(score, frame_time)
+        order = self._ranked(score, self._ids, self._since, frame_time)
+        chosen = self.pop.id[order[: self.foreground]]  # most salient first
         heard, horizon = effects._heard_horizon()
         rhythm = self._rhythm()
         ids = self.pop.id
         # Read before the rhythm is anchored: a refusal then leaves its changes for the next update.
-        pitch = self._values(self._pitch, "pitch")
-        pan = np.clip(self._values(self._pan, "pan"), -1.0, 1.0)
-        depth = None if rhythm is None else rhythm._read(rhythm.depth, "depth")
+        pitch = _field_values(self.pop, self._pitch, "pitch", finite=True)
+        pan = np.clip(_field_values(self.pop, self._pan, "pan", finite=True), -1.0, 1.0)
+        depth = None if rhythm is None else _field_values(self.pop, rhythm.depth, "depth")
         resend = np.zeros(0, np.int64)
         ruled = False  # the rhythm is on the heard clock, so the audio can play it
         if rhythm is not None:
@@ -775,7 +747,7 @@ class Voices:
         loudness = 1.0
         if count and rhythm is not None and self._amp is not None:  # the mass breathes too
             w = _wave(rhythm.wave, rhythm._phases(rest, horizon))
-            depth = rhythm._read(rhythm.depth, "depth")[rest]
+            depth = _field_values(self.pop, rhythm.depth, "depth")[rest]
             loudness = float(np.maximum(1.0 + depth * w, 0.0).mean())
         crowd = self._crowd
         assert crowd is not None  # update calls this only with a crowd

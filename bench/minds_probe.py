@@ -4,7 +4,7 @@
         --transport cli --out ~/.omc/reports/2026-10-10-kiln-agent-minds/probe-raw.json
     uv run --with claude-agent-sdk python bench/minds_probe.py --transport sdk --n 20
 
-Item 1 of the agent-minds plan. Minds run at 0.1 to 1 Hz with a budget of about 1 to 20
+Minds run at 0.1 to 1 Hz with a budget of about 1 to 20
 calls in flight, so what matters is the wall latency of one call and what a few in parallel
 do to it. There is no API key: the calls go through the Claude Code CLI on the user's
 subscription, so ``total_cost_usd`` is notional (the API-equivalent price).

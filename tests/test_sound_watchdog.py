@@ -272,7 +272,7 @@ def test_a_vanished_device_falls_back_to_the_default(fake):
     with pytest.warns(RuntimeWarning, match="stopped"):
         _engine._tick(100.0)
     assert _engine.is_open() and _engine.device_name() == "Speakers"
-    assert "abort" not in fake.calls  # a stream that already stopped is not aborted (L13)
+    assert "abort" not in fake.calls  # a stream that already stopped is not aborted
 
 
 class HangingPortAudio(FakePortAudio):

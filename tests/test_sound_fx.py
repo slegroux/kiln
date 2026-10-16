@@ -1021,9 +1021,9 @@ def kernel_cpu(buffers: int) -> np.ndarray:
 @pytest.mark.slow
 @pytest.mark.perf
 def test_a_demo_load_with_a_master_reverb_and_delay_leaves_half_the_buffer(master):
-    """Item 13's demo load (12 voices sounding) plus a reverb and a delay on the master:
-    the fastest buffer, in CPU time, is at most half a buffer (5.33 ms), measured in
-    rounds on a fast core (``_overload.capacity_gate``)."""
+    """A demo's load of 12 voices (as in test_sound_events' capacity gate) plus a reverb and a
+    delay on the master: the fastest buffer, in CPU time, is at most half a buffer (5.33 ms),
+    measured in rounds on a fast core (``_overload.capacity_gate``)."""
     from _overload import capacity_gate, fastest, load
 
     synths = []

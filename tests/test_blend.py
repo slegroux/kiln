@@ -158,7 +158,7 @@ def test_alpha_blending_functions():
 
 
 def test_thin_outline_still_draws_under_disabled():
-    # L-2: a 0.5 pt (or thinner) outline used to vanish under DISABLED.
+    # A 0.5 pt (or thinner) outline used to vanish under DISABLED.
     def draw():
         kiln.blend(Blend.REPLACE)
         kiln.fill(None)

@@ -60,23 +60,6 @@ def then_rotate(m: Matrix, radians: float) -> Matrix:
     return (m00 * c + m01 * s, -m00 * s + m01 * c, m10 * c + m11 * s, -m10 * s + m11 * c, tx, ty)
 
 
-def invert(m: Matrix) -> Matrix:
-    """Returns the inverse transform.
-
-    Raises:
-        ValueError: The matrix is singular (zero determinant).
-    """
-    m00, m01, m10, m11, tx, ty = m
-    det = m00 * m11 - m01 * m10
-    if det == 0.0:
-        raise ValueError(f"Cannot invert a singular matrix {m}")
-    i00 = m11 / det
-    i01 = -m01 / det
-    i10 = -m10 / det
-    i11 = m00 / det
-    return (i00, i01, i10, i11, -(i00 * tx + i01 * ty), -(i10 * tx + i11 * ty))
-
-
 def apply(m: Matrix, x: float, y: float) -> tuple[float, float]:
     """Returns the point (x, y) transformed by ``m``."""
     return (m[0] * x + m[1] * y + m[4], m[2] * x + m[3] * y + m[5])

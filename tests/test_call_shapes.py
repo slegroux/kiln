@@ -345,22 +345,22 @@ def test_random_takes_no_argument_one_or_two():
 
 
 GONE = [  # (owner, space-separated old names)
-    (kiln, "draw_ellipse draw_ellipses draw_rect_rounded"),  # rename_api: keep
-    (kiln, "draw_rect_rounded_corners"),  # rename_api: keep
-    (kiln.math, "deg_to_rad rad_to_deg random_uniform"),  # rename_api: keep
-    (kiln.Image, "draw_subsection get_pixels set_from_pixels"),  # rename_api: keep
-    (kiln.Image, "set_anchor_percent set_anchor_point reset_anchor"),  # rename_api: keep
-    (kiln.Texture, "set_texture_min_mag_filter set_texture_wrap"),  # rename_api: keep
-    (kiln.Texture, "enable_mipmaps disable_mipmaps draw_subsection"),  # rename_api: keep
-    (kiln.Shader, "set_uniform set_uniform_texture load_material_file"),  # rename_api: keep
-    (kiln.Mesh, "draw_wireframe get_vertices set_vertices get_colors"),  # rename_api: keep
-    (kiln.Mesh, "get_attribute set_attribute has_attribute"),  # rename_api: keep
-    (kiln.Mesh, "get_attribute_names set_colors get_indices set_indices"),  # rename_api: keep
-    (kiln.Mesh, "get_normals set_normals get_tex_coords set_tex_coords"),  # rename_api: keep
-    (kiln, "deg_to_rad rad_to_deg random_uniform"),  # rename_api: keep
-    (kiln.Vbo, "draw_instanced draw_elements_instanced"),  # rename_api: keep
-    (kiln.Vbo, "get_attribute_names has_attribute"),  # rename_api: keep
-    (kiln.gui.parameter.GridParameter, "pattern set_pattern"),  # rename_api: keep
+    (kiln, "draw_ellipse draw_ellipses draw_rect_rounded"),
+    (kiln, "draw_rect_rounded_corners"),
+    (kiln.math, "deg_to_rad rad_to_deg random_uniform"),
+    (kiln.Image, "draw_subsection get_pixels set_from_pixels"),
+    (kiln.Image, "set_anchor_percent set_anchor_point reset_anchor"),
+    (kiln.Texture, "set_texture_min_mag_filter set_texture_wrap"),
+    (kiln.Texture, "enable_mipmaps disable_mipmaps draw_subsection"),
+    (kiln.Shader, "set_uniform set_uniform_texture load_material_file"),
+    (kiln.Mesh, "draw_wireframe get_vertices set_vertices get_colors"),
+    (kiln.Mesh, "get_attribute set_attribute has_attribute"),
+    (kiln.Mesh, "get_attribute_names set_colors get_indices set_indices"),
+    (kiln.Mesh, "get_normals set_normals get_tex_coords set_tex_coords"),
+    (kiln, "deg_to_rad rad_to_deg random_uniform"),
+    (kiln.Vbo, "draw_instanced draw_elements_instanced"),
+    (kiln.Vbo, "get_attribute_names has_attribute"),
+    (kiln.gui.parameter.GridParameter, "pattern set_pattern"),
 ]
 
 

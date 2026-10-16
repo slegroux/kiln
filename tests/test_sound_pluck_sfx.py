@@ -445,19 +445,11 @@ def test_an_sfx_costs_no_more_than_its_budget_weight():
 @pytest.mark.gpu
 @pytest.mark.slow
 def test_the_sfx_example_plucks_its_bouncing_balls_and_plays_its_sounds():
-    import importlib.util
-    from pathlib import Path
+    from conftest import load_example
 
     from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames
 
-    examples = Path(__file__).resolve().parent.parent / "examples"
-    sys.path.insert(0, str(examples))
-    try:
-        spec = importlib.util.spec_from_file_location("ex13", examples / "13_sfx.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(examples))
+    module = load_example("13_sfx.py")
     app = module.SfxExample()
     audio = []
 

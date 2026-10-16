@@ -450,7 +450,7 @@ def _drop_fading() -> None:
     _cut_fading()  # in a function: no reference to the dropped effects survives it
     if _shared.engine_running():
         block = _shared.block
-        wait = (_shared.RECLAIM_BUFFERS + 1) * block[_shared.H_BUFFER] / block[_shared.H_SR]
+        wait = (_shared.RECLAIM_BUFFERS + 1) * block[H_BUFFER] / block[H_SR]
         time.sleep(wait)
     _shared.reclaim_effects()
 
@@ -468,7 +468,7 @@ def _faded(effect) -> bool:
     if effect._fading_since is None:
         return False
     block = _shared.block
-    done = FX_FADE_S * block[_shared.H_SR] + 2 * block[_shared.H_BUFFER]
+    done = FX_FADE_S * block[H_SR] + 2 * block[H_BUFFER]
     return bool(block[_shared.H_FRAMES] - effect._fading_since >= done)
 
 
@@ -797,7 +797,7 @@ def _heard_horizon() -> tuple[float, float]:
     if heard is None:
         heard = now - _shared.limiter_latency()
     sr = float(block[H_SR])
-    ahead = HORIZON_BUFFERS * float(block[_shared.H_BUFFER])
+    ahead = HORIZON_BUFFERS * float(block[H_BUFFER])
     return heard / sr + master._display_latency, (now + ahead) / sr
 
 
@@ -1014,7 +1014,7 @@ def _clear_master() -> None:
         return
     if _shared.engine_running():
         block = _shared.block
-        time.sleep(FX_FADE_S + 2 * block[_shared.H_BUFFER] / block[_shared.H_SR])
+        time.sleep(FX_FADE_S + 2 * block[H_BUFFER] / block[H_SR])
     _clear_chain(MASTER)
 
 

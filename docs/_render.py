@@ -62,6 +62,15 @@ def _png(pixels: np.ndarray) -> bytes:
     return buf.getvalue()
 
 
+def _scaled(frames, width: int | None) -> list:
+    """RGBA ``frames`` as RGB images, scaled down (Lanczos) to ``width`` pixels across if wider."""
+    images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in frames]
+    if width is not None and width < images[0].width:
+        height = round(images[0].height * width / images[0].width)
+        images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
+    return images
+
+
 def show(
     app_or_draw_fn,
     frames: int = 1,
@@ -93,10 +102,7 @@ def show(
     if jpeg_quality is None:
         display(Image(data=_png(pixels), format="png", width=size[0]))
         return
-    image = PILImage.fromarray(pixels, "RGBA").convert("RGB")
-    if width is not None and width < image.width:
-        height = round(image.height * width / image.width)
-        image = image.resize((width, height), PILImage.Resampling.LANCZOS)
+    (image,) = _scaled([pixels], width)
     buf = io.BytesIO()
     image.save(buf, format="JPEG", quality=jpeg_quality, optimize=True)
     display(Image(data=buf.getvalue(), format="jpeg", width=width or size[0]))
@@ -180,12 +186,6 @@ def show_video(
     time: the clock still runs at ``fps``, so a ``kiln.clock.fixed_steps`` simulation keeps its
     pace. ``events`` count every rendered frame, from 0, the skipped ones included.
 
-    Known exception: gallery's Blue and White pre-paints about 670k translucent lines in one
-    draw, and on this GPU a draw that large changes 1 to 2 levels on about a dozen pixels from
-    run to run, with identical inputs (no Kiln state carries over). x264 turns that into
-    different mp4 bytes. Keep the committed mp4 when the decoded frames are within 2 levels
-    on at most 0.01% of the pixels.
-
     The video is a muted, looping, autoplaying ``<video>`` with a poster frame, the
     shown one before it plays: ``poster="middle"`` (the default) or ``"last"`` (the moment
     the clip ends on, for a gallery piece whose clip ends at its picture). It is written
@@ -214,10 +214,7 @@ def show_video(
             events=events,
             with_gui=with_gui,
         )
-    images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels]
-    if width is not None and width < images[0].width:
-        height = round(images[0].height * width / images[0].width)
-        images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
+    images = _scaled(pixels, width)
     still = images[-1] if poster == "last" else images[len(images) // 2]
     poster_jpeg = io.BytesIO()
     still.save(poster_jpeg, format="JPEG", quality=80, optimize=True)
@@ -230,6 +227,11 @@ def show_video(
             # The kernel runs in the page's folder; Quarto says so too.
             folder = Path(os.environ.get("QUARTO_DOCUMENT_PATH", ".")) / "media"
             folder.mkdir(exist_ok=True)
+            # Known exception to byte-identical files: gallery's Blue and White pre-paints about
+            # 670k translucent lines in one draw, and on this GPU a draw that large changes 1 to
+            # 2 levels on about a dozen pixels from run to run, with identical inputs (no Kiln
+            # state carries over). x264 turns that into different mp4 bytes. Keep the committed
+            # mp4 when the decoded frames are within 2 levels on at most 0.01% of the pixels.
             _encode_mp4(images, fps, folder / f"{name}.mp4", crf=crf)
             (folder / f"{name}.jpg").write_bytes(poster_jpeg.getvalue())
         except OSError:
@@ -379,7 +381,7 @@ def _show_sound(audio: np.ndarray, view: str, stereo: bool = False) -> None:
     )
 
 
-AUDIO_KBPS = 64  # docs media budget (user, 2026-10-10): lean clips, mono, 64 kbps
+AUDIO_KBPS = 64  # docs media budget: lean clips, mono, 64 kbps
 # Instruments keep headroom (a default note peaks near -14 dBFS at volume 1, so chords
 # don't clip), which would make clips quiet and waveforms flat. Each clip is raised to
 # peak near LISTEN_PEAK, by at most LISTEN_GAIN_MAX; levels within a clip keep their
@@ -546,10 +548,7 @@ def record_visual(
     if loudness is not None:
         audio = audio * _loudness_gain(audio, rate, loudness)
     audio = np.clip(audio, -1, 1)
-    images = [PILImage.fromarray(f, "RGBA").convert("RGB") for f in pixels[:: fps // video_fps]]
-    if width is not None and width < images[0].width:
-        height = round(images[0].height * width / images[0].width)
-        images = [im.resize((width, height), PILImage.Resampling.LANCZOS) for im in images]
+    images = _scaled(pixels[:: fps // video_fps], width)
     poster = images[len(images) // 2]
     poster.save(_SOUND_MEDIA / f"{name}.jpg", format="JPEG", quality=80, optimize=True)
     with tempfile.TemporaryDirectory() as folder:

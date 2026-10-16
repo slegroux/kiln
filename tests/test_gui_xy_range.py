@@ -5,7 +5,10 @@ y 64. An XY pad is 110 pt tall with its pad on the right (x 100..266); its handl
 from the edges (x 108..258, y 72..166). A range slider is a 24 pt row with its track at x 100..182.
 """
 
+import functools
+
 import pytest
+from _sketch import run_events
 from conftest import raises_bad_type
 
 import kiln
@@ -16,12 +19,12 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    render_frames,
 )
 
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
 AWAY = MouseMove(390, 290)
 PAD = (100, 64, 266, 174)  # left, top, right, bottom of the pad
@@ -54,11 +57,6 @@ class Ranges(kiln.App):
 
     def mouse_pressed(self, x, y, button):
         self.log.append((x, y))
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def drag(frame, start, end, y_start=None, y_end=None, steps=6):

@@ -86,8 +86,6 @@ _MIX2 = np.uint64(0x94D049BB133111EB)
 # restarted device learning its latency), is held at the last one until the clock catches
 # up. A step back larger than this is a new clock: the anchors move with it (went back).
 _HOLD_MAX = 0.25
-# On Kiln's clock any step back is a new clock (a new run, kiln.clock.reset()).
-_KILN_SLACK = 0.0
 _RING_MAX = 64  # past segments kept per agent, at most
 
 
@@ -118,6 +116,44 @@ def _wave(wave: Wave, phase: np.ndarray) -> np.ndarray:
     if wave is Wave.SAW:
         return 2.0 * ((phase + 0.5) % 1.0) - 1.0
     return np.where(phase < 0.5, 1.0, -1.0)
+
+
+def _field_values(
+    pop: Population, source: str | float, what: str, *, finite: bool = False
+) -> np.ndarray:
+    """``source`` as an (n,) float array: a field's values, or one number for all.
+
+    ``finite`` also rejects a field with a NaN or an infinity in it.
+    """
+    n = len(pop)
+    if isinstance(source, str):
+        if not pop.has_field(source):
+            raise ValueError(f"{what}={source!r} is not a field of the population")
+        values = getattr(pop, source)
+        if values.shape != (n,) or values.dtype.kind not in "fiu":
+            raise ValueError(f"{what} field {source!r} must be a numeric (n,) array")
+        values = values.astype(np.float64, copy=False)
+        if finite:
+            bad = ~np.isfinite(values)
+            if bad.any():  # one NaN in the bank would silence every partial
+                raise ValueError(
+                    f"{what} field {source!r} must be finite, got {values[bad][0]} for agent"
+                    f" {int(pop.id[bad][0])}"
+                )
+        return values
+    value = float(source)
+    if not math.isfinite(value):
+        raise ValueError(f"{what} must be a finite number, got {source!r}")
+    return np.full(n, value)
+
+
+def _pending(
+    rate: np.ndarray, anchor_rate: np.ndarray, anchored: np.ndarray
+) -> tuple[np.ndarray, np.ndarray]:
+    """The agents with no anchor yet, and those whose rate changed since theirs."""
+    fresh = np.flatnonzero(~anchored)
+    moved = np.flatnonzero(anchored & (rate != anchor_rate))  # NaN is always "moved"
+    return fresh, moved
 
 
 def _check_rates(rate: np.ndarray) -> None:
@@ -345,9 +381,9 @@ class Rhythm:
         self.depth = depth
         self.wave = Wave(wave)
         self.name = str(name)
-        rates = self._read(rate, "rate")  # fail now, not at the first reading
+        rates = _field_values(self.pop, rate, "rate")  # fail now, not at the first reading
         _check_rates(rates)
-        self._read(depth, "depth")
+        _field_values(self.pop, depth, "depth")
         fields = [self._field(part) for part in _ANCHORS]
         taken = [f for f in fields if pop.has_field(f) or hasattr(pop, f)]
         if taken:
@@ -385,21 +421,6 @@ class Rhythm:
 
     def _anchors(self) -> tuple[np.ndarray, ...]:
         return tuple(getattr(self.pop, self._field(part)) for part in _ANCHORS)
-
-    def _read(self, source: str | float, what: str) -> np.ndarray:
-        """``source`` as an (n,) float array: a field's values, or one number for all."""
-        n = len(self.pop)
-        if isinstance(source, str):
-            if not self.pop.has_field(source):
-                raise ValueError(f"{what}={source!r} is not a field of the population")
-            values = getattr(self.pop, source)
-            if values.shape != (n,) or values.dtype.kind not in "fiu":
-                raise ValueError(f"{what} field {source!r} must be a numeric (n,) array")
-            return values.astype(np.float64, copy=False)
-        value = float(source)
-        if not math.isfinite(value):
-            raise ValueError(f"{what} must be a finite number, got {source!r}")
-        return np.full(n, value)
 
     def _start(self, ids: np.ndarray) -> np.ndarray:
         """The starting phases of the agents with ``ids``: 0, or a hash of id and seed."""
@@ -464,7 +485,8 @@ class Rhythm:
     def _went_back(self) -> bool:
         if self._seen is None:
             return False
-        slack = _HOLD_MAX if self._clock == "sound" else _KILN_SLACK
+        # On Kiln's clock any step back is a new clock (a new run, kiln.clock.reset()).
+        slack = _HOLD_MAX if self._clock == "sound" else 0.0
         return bool(self._frame_now() < self._seen - slack)  # the heard clock is numpy's
 
     def _bound(self) -> bool:
@@ -480,14 +502,6 @@ class Rhythm:
             _latch_clocks()
 
     # --- the segments
-
-    def _pending(
-        self, rate: np.ndarray, anchor_rate: np.ndarray, anchored: np.ndarray
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """The agents with no anchor yet, and those whose rate changed since theirs."""
-        fresh = np.flatnonzero(~anchored)
-        moved = np.flatnonzero(anchored & (rate != anchor_rate))  # NaN is always "moved"
-        return fresh, moved
 
     def _phases(self, rows: np.ndarray, time: float | np.ndarray) -> np.ndarray:
         """The phases of the agents at ``rows`` at ``time``, from the segment it falls in."""
@@ -560,8 +574,8 @@ class Rhythm:
     def _anchor(self, time: float | None, *, moved: bool) -> np.ndarray:
         """``anchor``, with the changed rates left waiting when ``moved`` is False."""
         anchor_time, anchor_phase, anchor_rate, ring, anchored = self._anchors()
-        rate = self._read(self.rate, "rate")
-        fresh, changed = self._pending(rate, anchor_rate, anchored)
+        rate = _field_values(self.pop, self.rate, "rate")
+        fresh, changed = _pending(rate, anchor_rate, anchored)
         if not moved:
             changed = changed[:0]
         _check_rates(rate[np.concatenate([fresh, changed])])
@@ -716,8 +730,8 @@ class Rhythm:
             ValueError: If such a changed rate is negative or not finite.
         """
         _, _, anchor_rate, _, anchored = self._anchors()
-        rate = self._read(self.rate, "rate")
-        fresh, moved = self._pending(rate, anchor_rate, anchored)
+        rate = _field_values(self.pop, self.rate, "rate")
+        fresh, moved = _pending(rate, anchor_rate, anchored)
         went_back = self._went_back()
         if _state.app is not None:
             if self._clock == "kiln" and (len(fresh) or len(moved) or went_back):
@@ -749,19 +763,15 @@ class Rhythm:
         Like ``phase()``, it anchors a change still waiting first in a running sketch.
 
         Args:
-            time: The time to read at, in seconds on the rhythm's clock; None, the
-                default, is now: the frame's time in a running sketch (the step's time
-                inside a fixed step), else ``kiln.clock.time``; on the heard clock, the
-                same times mapped onto it.
+            time: As for ``phase()``.
 
         Returns:
             An ``(n,)`` float64 array.
 
         Raises:
-            RuntimeError: Outside a running sketch, if a rate changed, or agents were
-                spawned, since the rhythm was last anchored, or its clock went back.
-            ValueError: If such a changed rate is negative or not finite, or ``depth``
-                is not.
+            RuntimeError: As for ``phase()``.
+            ValueError: As for ``phase()``, or if ``depth`` is not a finite number or a
+                numeric field.
         """
         phase = self.phase(time)
-        return self._read(self.depth, "depth") * _wave(self.wave, phase)
+        return _field_values(self.pop, self.depth, "depth") * _wave(self.wave, phase)

@@ -64,7 +64,7 @@ def _acquire_glfw(background: bool = False) -> None:
     and ``render_frames``), the process stays a background app on macOS: no
     menu bar, no Dock icon, and it never takes keyboard focus from the
     terminal or editor. A later visible window turns it back into a regular
-    app (see ``_set_foreground_app``).
+    app (see ``_set_activation_policy``).
     """
     global _glfw_ready
     if _glfw_ready:

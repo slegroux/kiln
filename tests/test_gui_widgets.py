@@ -5,11 +5,13 @@ toggle's knob, the pressed fade and the tooltip delay don't depend on the machin
 Cursor tests replace GLFW's cursor calls with a recorder: a real cursor can't be read back.
 """
 
+import functools
 import re
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
+from _sketch import run_events
 
 import kiln
 from kiln import _state
@@ -19,6 +21,7 @@ from kiln.testing import MouseExit, MouseMove, MousePress, MouseRelease, render_
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
 AWAY = MouseMove(390, 290)
 X = 100  # a pointer x inside every row (rows span x 26..266)
@@ -52,11 +55,6 @@ class Widgets(kiln.App):
 
     def mouse_pressed(self, x, y, button):
         self.log.append(("pressed", x, y))
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def click(frame, y, x=X):

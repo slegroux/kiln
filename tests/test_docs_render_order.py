@@ -118,7 +118,13 @@ def _process_restored():
 
 
 @pytest.fixture
-def shell(_process_restored, monkeypatch):
+def docs_on_path(monkeypatch):
+    """``docs/`` on ``sys.path``, so a test can ``import _render``."""
+    monkeypatch.syspath_prepend(DOCS)
+
+
+@pytest.fixture
+def shell(_process_restored, docs_on_path, monkeypatch):
     """A fresh IPython shell, with the docs reset hook and the engine cleaned up after."""
     from IPython.core.interactiveshell import InteractiveShell
 
@@ -126,7 +132,6 @@ def shell(_process_restored, monkeypatch):
     monkeypatch.setitem(sys.modules, "__main__", sys.modules["__main__"])
     if not hasattr(builtins, "display"):
         monkeypatch.setattr(builtins, "display", None, raising=False)
-    sys.path.insert(0, str(DOCS))
     InteractiveShell.clear_instance()
     shell = InteractiveShell.instance()
     yield shell
@@ -134,7 +139,6 @@ def shell(_process_restored, monkeypatch):
 
     shell.events.callbacks["pre_run_cell"].clear()
     InteractiveShell.clear_instance()
-    sys.path.remove(str(DOCS))
     _render.reset_sound()
 
 
@@ -158,15 +162,10 @@ def test_the_hook_zeroes_the_clock_before_each_cell(shell):
     assert shell.user_ns["seen"] == 0.0
 
 
-def test_sound_page_without_ipython_does_not_raise(monkeypatch):
+def test_sound_page_without_ipython_does_not_raise(docs_on_path, monkeypatch):
+    import _render
     import IPython
 
-    sys.path.insert(0, str(DOCS))
-    try:
-        import _render
-
-        monkeypatch.setattr(IPython, "get_ipython", lambda: None)
-        _render.sound_page("plain")
-        assert _render._sound["page"] == "plain"
-    finally:
-        sys.path.remove(str(DOCS))
+    monkeypatch.setattr(IPython, "get_ipython", lambda: None)
+    _render.sound_page("plain")
+    assert _render._sound["page"] == "plain"

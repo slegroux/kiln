@@ -1,19 +1,6 @@
 """show_video's frame selection: which frames a late start and a time-lapse record (no GPU)."""
 
-import importlib.util
-from pathlib import Path
-
 import pytest
-
-DOCS = Path(__file__).resolve().parent.parent / "docs"
-
-
-@pytest.fixture(scope="module")
-def render_module():
-    spec = importlib.util.spec_from_file_location("docs_render", DOCS / "_render.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 def test_every_frame_by_default(render_module):

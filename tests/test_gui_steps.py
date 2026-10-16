@@ -5,8 +5,11 @@ Cells start at x 86, each 11 wide, and the first track's cells at y 68, each tra
 cell (track r, step c) is centred on (86 + 11 (c + 0.5), 68 + 14 (r + 0.5)).
 """
 
+import functools
+
 import numpy as np
 import pytest
+from _sketch import run_events
 from conftest import raises_bad_type
 
 import kiln
@@ -15,12 +18,12 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    render_frames,
 )
 
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
 AWAY = MouseMove(390, 290)
 PATTERN = "x...X..x..x.X..."
@@ -43,11 +46,6 @@ class Machine(kiln.App):
 
     def mouse_pressed(self, x, y, button):
         self.log.append((x, y))
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def click(frame, r, c):

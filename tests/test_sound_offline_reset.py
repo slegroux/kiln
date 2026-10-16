@@ -107,14 +107,13 @@ def test_render_after_reset_is_byte_identical(cell_a, cell_b):
     _reset()
     alone = md5(cell_b())
     _reset()
-    kept = cell_a()  # A's objects stay alive through B, as a notebook's globals do
+    _kept = cell_a()  # A's objects stay alive through B, as a notebook's globals do
     after = md5(cell_b())  # no reset: what A leaves behind is heard
     _reset()
     reset = md5(cell_b())
     print(f"\n{cell_b.__name__}: alone {alone}, after A {after}, after A + reset {reset}")
     assert after != alone, "A left nothing behind: the pair tests nothing"
     assert reset == alone
-    del kept
 
 
 def test_reset_matches_a_fresh_process():
@@ -128,12 +127,11 @@ def test_reset_matches_a_fresh_process():
     fresh = subprocess.run(
         [sys.executable, "-c", code], check=True, capture_output=True, text=True, env=env
     ).stdout.split()[-1]
-    kept = synth_with_delay()
+    _kept = synth_with_delay()
     _reset()
     reset = md5(synth_note())
     print(f"\nsynth_note: fresh process {fresh}, after A + reset {reset}")
     assert reset == fresh
-    del kept
 
 
 def test_reset_refuses_while_the_engine_runs(monkeypatch):
@@ -210,13 +208,11 @@ def test_reset_without_collect_zeroes_the_same_things():
     for (a, b), expected in zip(_ZEROED, with_gc, strict=True):
         assert np.array_equal(_shared.block[a:b], expected), (a, b)
     assert _shared.block[_shared.H_FRAMES] == _shared.block[_shared.H_NOTES_ON] == 0.0
-    del kept
 
 
 def test_the_fixture_gate_sees_a_live_instrument():
     from conftest import _slot_in_use
 
     _reset()
-    synth = kiln.Synth()
+    _synth = kiln.Synth()
     assert _slot_in_use(_shared)
-    del synth

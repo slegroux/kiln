@@ -71,3 +71,9 @@ def render(*args, **kwargs) -> np.ndarray:
 def rgb(pixels, x, y):
     """The (r, g, b) of one pixel, as ints."""
     return tuple(int(c) for c in pixels[y, x, :3])
+
+
+def run_events(app, events, *, size, frames=None, **kwargs):
+    """Renders ``app`` with ``events`` scripted, for ``frames`` (default: two past the last)."""
+    frames = frames or max(f for f, *_ in events) + 2
+    return render_frames(app, frames=frames, size=size, events=events, **kwargs)

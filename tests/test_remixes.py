@@ -2,19 +2,14 @@
 
 import collections
 import functools
-import importlib.util
-import sys
-from pathlib import Path
 
 import numpy as np
 import pytest
+from conftest import DOCS, EXAMPLES, load_example
 
 from kiln import MouseButton
 from kiln.testing import KeyPress, MouseMove, MousePress, MouseRelease, render_frames
 
-ROOT = Path(__file__).resolve().parent.parent
-EXAMPLES = ROOT / "examples"
-DOCS = ROOT / "docs"
 REMIXES = sorted(p.stem for p in EXAMPLES.glob("remix_*.py"))
 FRAMES = 40
 # Mean absolute change, in 0-255 levels, between the last frame and the one LAG frames
@@ -28,19 +23,6 @@ CORNER = (slice(0, 64), slice(-64, None))
 CORNER_LEVELS = 3.0
 
 
-def add_examples_to_path() -> None:
-    if str(EXAMPLES) not in sys.path:
-        sys.path.insert(0, str(EXAMPLES))
-
-
-def load(stem: str):
-    add_examples_to_path()
-    spec = importlib.util.spec_from_file_location(stem, EXAMPLES / f"{stem}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 @functools.cache
 def render(stem: str, hide_caption: bool = False) -> tuple[np.ndarray, np.ndarray]:
     """Runs a remix at its own size with a scripted drag across the middle.
@@ -48,7 +30,7 @@ def render(stem: str, hide_caption: bool = False) -> tuple[np.ndarray, np.ndarra
     Returns:
         The frame LAG frames before the last, and the last, as RGB.
     """
-    module = load(stem)
+    module = load_example(f"{stem}.py")
     w, h = module.W, module.H
     events = [
         (0, MouseMove(-1.0, -1.0)),  # start outside, so the real cursor steers nothing
@@ -64,8 +46,8 @@ def render(stem: str, hide_caption: bool = False) -> tuple[np.ndarray, np.ndarra
     return kept[0][..., :3], kept[-1][..., :3]
 
 
-def test_heat_ramp_runs_cold_to_white():
-    add_examples_to_path()
+def test_heat_ramp_runs_cold_to_white(monkeypatch):
+    monkeypatch.syspath_prepend(EXAMPLES)
     import _kiln_touch as touch
 
     c = touch.heat([0.0, 0.5, 1.0])
