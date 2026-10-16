@@ -461,7 +461,9 @@ class Agent:
                 or one of them is a generator; ``rng`` is neither None nor a numpy
                 ``Generator``; the step draws random numbers and ``rng`` is None;
                 the step writes into an array it can only read (a neighbour's field, or one
-                of the module's arrays); a steering function's arguments don't fit it, or
+                of the module's arrays), or changes all of one passed to run in place
+                (``arr += 1.0``); it reads a local that an ``if`` before it sets on some of
+                its paths only; a steering function's arguments don't fit it, or
                 the population isn't 2D; or numba can't compile the step,
                 said on the step's line (the class with ``debug=True`` runs it as plain
                 Python, with Python's errors).
@@ -550,6 +552,7 @@ class Agent:
         if first:
             for part in parts:
                 _checks.calls(part)  # the module's globals are all defined by now
+                _checks.unset(part)
         from kiln.agents import _compile  # numba loads here, not when kiln.agents does
 
         if first:  # a parallel helper inside a parallel loop would abort the process
@@ -818,9 +821,9 @@ def _raise(
         return True
 
     # A ValueError from the compiled step, not one numba raised typing the arguments
-    # (an empty list passed to run).
+    # (an empty list passed to run); or an error the step's own raise or assert raised.
     out_of_range = (
-        isinstance(error, ValueError)
+        (isinstance(error, ValueError) or type(error) in _checks.raised(step))
         and not isinstance(error, NumbaError)
         and all(typed(a) for a in args)
     )

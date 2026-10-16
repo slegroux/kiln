@@ -18,7 +18,9 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   disk, on all cores from about 5,000 agents (uncached where numba has nowhere to keep it, as
   for a marimo cell; a cache set up wrong, such as a bad `NUMBA_CACHE_LOCATOR_CLASSES`, is
   raised). Mistakes are reported on the step's own line; `debug=True` runs the step as
-  plain Python. `for other in self.neighbours` loops over the neighbours `pop.sense` found.
+  plain Python. A local that an `if` sets on some of its paths only, read after it, is
+  refused on that line, compiled or not, since an agent's step there would read the agent
+  before's value. `for other in self.neighbours` loops over the neighbours `pop.sense` found.
   The step, a tree's leaves and their halt hooks are written in the class's body.
 - Steering in a step: the steering functions called with `self`,
   `fx, fy = agents.seek(self, target, max_speed)`, give this agent's force. Called with a

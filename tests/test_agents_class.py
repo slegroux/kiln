@@ -15,11 +15,13 @@ import random
 import re
 import subprocess
 import sys
+import warnings
 
 import numba
 import numpy as np
 import pytest
 from conftest import TYPECHECKED, raises_bad_type
+from numba.core.errors import NumbaPerformanceWarning
 
 from kiln import agents
 from kiln.agents import _compile, _rewrite
@@ -408,6 +410,217 @@ def test_a_local_read_before_it_is_set_is_said_on_its_line_as_before(monkeypatch
     with pytest.raises(TypeError, match=rf"line {line}: numba can't compile `self.x = total"):
         kind.run(kind.population(6_000), 0.5)
     assert not _compile.spliceable(kind._step)
+
+
+# A local an if sets on some of its paths only, read after it: plain Python stops there for
+# the agents whose path left it unset, and compiled code would read the agent before's. So
+# it is refused, compiled or not, on the line that reads it.
+class SetsOnSomePaths(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 2 == 0:
+            k = 2.0
+        self.x += k * dt  # here
+
+
+class SetsOnSomePathsAmongOthers(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if dt > 0:
+            self.x += dt
+        if self.id % 2 == 0:
+            k = 2.0
+        else:
+            self.x += 1.0
+        if dt > 1:
+            self.x += 1.0
+        self.x += k  # here
+
+
+class SetsInAnInnerIf(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if dt > 0:
+            if self.id % 2 == 0:
+                k = 1.0
+            self.x += k  # here
+
+
+UNSET = [SetsOnSomePaths, SetsOnSomePathsAmongOthers, SetsInAnInnerIf]
+
+
+def marked(step) -> int:
+    """The line of the step marked ``# here``."""
+    return step.first + next(k for k, text in enumerate(step.source) if "# here" in text)
+
+
+@pytest.mark.parametrize("debug", [False, True], ids=["compiled", "debug"])
+@pytest.mark.parametrize("kind", UNSET, ids=lambda k: k.__name__)
+def test_a_local_an_if_may_leave_unset_is_refused_on_its_line(kind, debug):
+    kind = type(kind.__name__, (kind,), {}, debug=debug)
+    line = marked(kind._step)
+    with pytest.raises(
+        TypeError, match=rf"line {line}: `[^`]+`: k may not be set here, since the if"
+    ):
+        kind.run(kind.population(10), 0.5)
+
+
+DEBUG = True  # a module constant an if tests
+
+
+# Correct steps the refusal must not touch: a local set on every path, or read only where it
+# was set, as far as the walk can tell (_compile.maybe_unset).
+class SetsOnEveryPath(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 2 == 0:
+            k = 1.0
+        else:
+            k = 2.0
+        self.x += k * dt
+
+
+class SetsInALoopThatRuns(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        for j in range(3):
+            last = j
+        self.x += last * dt
+
+
+class SetsBeforeABreak(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        while True:
+            k = self.id * 0.5
+            break
+        self.x += k * dt
+
+
+class SetsOrRaises(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 2 == 0:
+            k = 1.0
+        elif self.id % 2 == 1:
+            k = 2.0
+        else:
+            raise ValueError("an id is a whole number")
+        self.x += k
+
+
+class SetsOnTiedPaths(agents.Agent):  # the second test is the first's opposite
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 2 == 0:
+            k = 1.0
+        if self.id % 2 != 0:
+            k = 2.0
+        self.x += k
+
+
+class SetsOnTiedElifs(agents.Agent):  # the elif's test is the if's opposite: no path is left
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 2 == 0:
+            k = 1.0
+        elif self.id % 2 != 0:
+            k = 2.0
+        self.x += k
+
+
+class ReturnsFirstWhereUnset(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 2 != 0:
+            return
+        if self.id % 2 == 0:
+            k = 1.0
+        self.x += k
+
+
+class SetsWhereAFlagSays(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        near = False
+        if self.id % 2 == 0:
+            near = True
+            f = 3.0
+        if near:
+            self.x += f
+
+
+class ReturnsWhereUnset(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id % 2 == 0:
+            k = 1.0
+        if self.id % 2 != 0:
+            return
+        self.x += k
+
+
+class SetsUnderAConstant(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if DEBUG:
+            k = 1.0
+        if True:
+            j = 2.0
+        self.x += k + j
+
+
+class ReadsBehindAnAnd(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        near = self.id % 2 == 0
+        if near:
+            k = 4.0
+        self.x += 1.0 if near and k > 0 else 0.0
+
+
+SET = [
+    SetsOnEveryPath,
+    SetsInALoopThatRuns,
+    SetsBeforeABreak,
+    SetsOrRaises,
+    SetsOnTiedPaths,
+    SetsOnTiedElifs,
+    ReturnsFirstWhereUnset,
+    SetsWhereAFlagSays,
+    ReturnsWhereUnset,
+    SetsUnderAConstant,
+    ReadsBehindAnAnd,
+    SetsOnOnePath,
+    SetsInALoop,
+]
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+@pytest.mark.parametrize("kind", SET, ids=lambda k: k.__name__)
+def test_a_local_set_wherever_it_is_read_is_not_refused(monkeypatch, kind, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    compiled = type(kind.__name__, (kind,), {})
+    debug = type(kind.__name__, (kind,), {}, debug=True)
+    pops = [compiled.population(6_000), debug.population(6_000)]
+    compiled.run(pops[0], 0.5)
+    debug.run(pops[1], 0.5)
+    assert np.array_equal(pops[0].x, pops[1].x) and pops[0].x.any()
+    assert _compile.maybe_unset(compiled._step) is None
 
 
 class Halves(agents.Agent):
@@ -2762,3 +2975,144 @@ def test_run_leaves_pythons_random_alone_under_beartype(monkeypatch, tmp_path, c
             else:
                 kind.run(pop, 0.1, rng=rng)
             assert random.getstate() == before, name
+
+
+# An array passed to run() reaches a compiled step read-only. Changing all of it in place
+# (arr += 1.0) made numba crash inside itself; it is said on the line, with what to write.
+class AddsToARow(agents.Agent):
+    x: float = 0.0
+
+    def step(self, grid):
+        row = grid[0]
+        row += 1.0  # here
+        self.x += row[0]
+
+
+class AddsToOneOfATuple(agents.Agent):
+    x: float = 0.0
+
+    def step(self, grids):
+        a, b = grids
+        a *= 2.0  # here
+        self.x += a[0] + b[0]
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+@pytest.mark.parametrize(
+    ("kind", "arg", "says"),
+    [
+        (AddsToARow, np.zeros((2, 3)), r"`row \+= 1.0[^`]*` changes all of row in place.* write "
+         r"row\[:\] = row \+ 1.0 to change all of it, or row\[i\] \+= 1.0 for one element"),
+        (AddsToOneOfATuple, (np.ones(3), np.ones(3)),
+         r"`a \*= 2.0[^`]*` changes all of a in place.*a\[:\] = a \* 2.0"),
+    ],
+    ids=["a row", "one of a tuple"],
+)  # fmt: skip
+def test_an_array_passed_to_run_changed_in_place_is_said_on_its_line(
+    monkeypatch, kind, arg, says, cores
+):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = type(kind.__name__, (kind,), {})
+    line = marked(kind._step)
+    with pytest.raises(TypeError, match=rf"{kind.__name__}.step .*line {line}: {says}"):
+        kind.run(kind.population(6_000), arg)
+
+
+class WritesAllOfARow(agents.Agent):  # what the message says to write: it runs, on one core
+    x: float = 0.0
+
+    def step(self, grid):
+        row = grid[0]
+        row[:] = row + 1.0
+        self.x += row[0]
+
+
+def test_an_array_passed_to_run_written_whole_runs_on_one_core(monkeypatch):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
+    debug = type("WritesAllOfARow", (WritesAllOfARow,), {}, debug=True)
+    grids = [np.zeros((2, 3)), np.zeros((2, 3))]
+    pops = [WritesAllOfARow.population(6_000), debug.population(6_000)]
+    WritesAllOfARow.run(pops[0], grids[0])
+    debug.run(pops[1], grids[1])
+    assert np.array_equal(pops[0].x, pops[1].x) and np.array_equal(grids[0], grids[1])
+    assert grids[0][0, 0] == 6_000 and WritesAllOfARow._step.writes
+
+
+# numba runs a prange loop on all cores only if it has one way out: a raise or an assert
+# inlined into it is another, so the loop ran on one core, about six times slower. The
+# all-cores loop calls such a step instead.
+class Asserts(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        assert dt > 0
+        self.x += dt * self.id
+
+
+class Raises(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if dt < 0:
+            raise ValueError("dt is below 0")
+        self.x += dt * self.id
+
+
+@pytest.mark.parametrize("kind", [Asserts, Raises], ids=lambda k: k.__name__)
+def test_a_step_that_asserts_or_raises_runs_on_all_cores(monkeypatch, kind):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1)
+    monkeypatch.setattr(_compile, "CACHE", False)  # compiled here, where numba would warn
+    compiled = type(kind.__name__, (kind,), {})
+    debug = type(kind.__name__, (kind,), {}, debug=True)
+    pops = [compiled.population(6_000), debug.population(6_000)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", NumbaPerformanceWarning)
+        compiled.run(pops[0], 0.5)
+    debug.run(pops[1], 0.5)
+    assert np.array_equal(pops[0].x, pops[1].x)
+    kernel = compiled._step.kernel_cores
+    assert kernel is not None and _rewrite.ONE in kernel.py_func.__code__.co_names
+    assert kernel.py_func.__globals__[_rewrite.ONE].targetoptions["inline"] == "never"
+
+
+class FailsAnAssert(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        assert self.id != 7  # here
+        self.x += dt
+
+
+class FailsAnAssertSaying(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        assert self.id != 7, "agent 7 is out"  # here
+        self.x += dt
+
+
+class RaisesItsOwn(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        if self.id == 7:
+            raise RuntimeError("agent 7 is out")  # here
+        self.x += dt
+
+
+@pytest.mark.parametrize("cores", [False, True], ids=["one core", "all cores"])
+@pytest.mark.parametrize(
+    ("kind", "error", "says"),
+    [
+        (FailsAnAssert, AssertionError, "the assert failed"),
+        (FailsAnAssertSaying, AssertionError, "agent 7 is out"),
+        (RaisesItsOwn, RuntimeError, "agent 7 is out"),
+    ],
+    ids=["an assert", "an assert's message", "a raise"],
+)
+def test_a_steps_own_raise_or_assert_is_said_on_its_line(monkeypatch, kind, error, says, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    kind = type(kind.__name__, (kind,), {})
+    line = marked(kind._step)
+    with pytest.raises(error, match=rf"{kind.__name__}.step .*line {line}: `[^`]+`: {says}$"):
+        kind.run(kind.population(6_000), 0.5)
