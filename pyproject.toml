@@ -3,7 +3,7 @@ name = "kiln-gl"
 dynamic = ["version"]
 description = "Shape ideas in code. Fire them into art. A fast creative-coding framework for Python; macOS (Apple Silicon) only for now."
 readme = "README.md"
-license = "Apache-2.0"
+license = "PolyForm-Noncommercial-1.0.0"
 license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 authors = [{ name = "Sisyphe" }]
