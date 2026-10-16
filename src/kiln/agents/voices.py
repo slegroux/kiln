@@ -273,17 +273,18 @@ class Voices:
 
     @property
     def ids(self) -> np.ndarray:
-        """The ids of the agents the slots play, -1 for a free slot."""
+        """The ``(foreground,)`` int64 ids of the agents the slots play, -1 for a free slot."""
         return self._ids.copy()
 
     @property
     def bank_ids(self) -> np.ndarray:
-        """The ids of the agents the bank's rows play, -1 for a free or fading row."""
+        """The ``(bank,)`` int64 ids of the agents the bank's rows play, -1 for a free or
+        fading row."""
         return self._rows.copy()
 
     @property
     def call_ids(self) -> np.ndarray:
-        """The ids of the agents whose calls the last ``update`` played, in send order."""
+        """The int64 ids of the agents whose calls the last ``update`` played, in send order."""
         return self._call_ids.copy()
 
     @property
