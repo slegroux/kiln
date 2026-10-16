@@ -251,6 +251,30 @@ def test_the_audio_gets_the_slot_agents_rule_at_the_render_horizon(hooks):
     gc.collect()
 
 
+def test_an_update_refused_for_a_bad_pitch_leaves_the_rhythm_s_change_for_the_next(hooks):
+    pop = agents.Population(3, rate=np.array([0.5, 1.5, 0.25]), pitch=np.array([200.0, 300.0, 400]))
+    breath = agents.Rhythm(pop, rate="rate", depth=0.3)
+    with pinned_clock(60), offline.rendering():
+        voices = agents.Voices(pop, voice=sine, foreground=1)
+        voices.bind(amp=breath, pitch="pitch")
+        salience = np.array([0.0, 1.0, 0.0])
+        for frame in range(30):
+            at(frame)
+            if frame == 20:
+                pop.rate[1] = 3.0
+                pop.pitch[1] = np.nan
+                with pytest.raises(ValueError, match="pitch field .* finite"):
+                    voices.update(salience)
+                pop.pitch[1] = 300.0
+            voices.update(salience)
+            _state.run_frame_hooks()
+            offline.render(1 / 60)
+        assert param(voices.instruments[0], P_CTRL + A_RHYTHM_RATE) == 3.0
+        voices.instruments[0].note_off()
+    del voices
+    gc.collect()
+
+
 def test_without_sound_in_use_the_voices_play_with_the_rhythm_off(hooks):
     pop = agents.Population(1, rate=1.0)
     breath = agents.Rhythm(pop, rate="rate", depth=0.3)

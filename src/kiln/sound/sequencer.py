@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from kiln import _state
 from kiln.sound import _shared
 from kiln.sound._shared import H_BUFFER, H_SR
-from kiln.sound.effects import _clock, _hook_clock, _live, master
+from kiln.sound.effects import _hook_clock, _live, master
 
 LOOKAHEAD_S = 0.1  # how far ahead of the sample clock steps are scheduled
 BEATS_PER_BAR = 4  # bars are 4/4: ``bar`` and ``ramp`` count four beats each
@@ -434,8 +434,6 @@ class Sequencer:
             return
         self._running = False
         _running.discard(self)
-        if not _running:
-            _clock["heard"] = None
         self._stopped_at = self._grid
         for track in self._tracks.values():
             if track.open is not None:
@@ -639,7 +637,6 @@ def _stop_all() -> None:
     """Stops every sequencer still playing, releasing its notes: a run has ended."""
     for sequencer in list(_running):
         sequencer.stop()
-    _clock["heard"] = None
 
 
 def _load_event_path() -> None:

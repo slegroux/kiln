@@ -8,6 +8,7 @@ Each cell's media files (the player's audio and waveform, the video and its post
 must hash the same in both orders. Cell A also leaves an effect tail and a held note.
 """
 
+import builtins
 import json
 import subprocess
 import sys
@@ -97,11 +98,34 @@ def test_cells_render_the_same_in_either_order(tmp_path):
 # --- the hook is wired --------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _reset_render_settings():
+    """The page settings in ``_render`` are module state: put them back after each test."""
+    yield
+    render = sys.modules.get("_render")
+    if render is not None:
+        render._video.update(frames=60, fps=30, page=None, count=0)
+        render._sound.update(page="sound", count=0, clip=None)
+
+
 @pytest.fixture
-def shell():
+def _process_restored():
+    """Checks, after the shell's teardown and monkeypatch's undo, that the process is as it was."""
+    main, had_display = sys.modules["__main__"], hasattr(builtins, "display")
+    yield
+    assert sys.modules["__main__"] is main
+    assert hasattr(builtins, "display") == had_display
+
+
+@pytest.fixture
+def shell(_process_restored, monkeypatch):
     """A fresh IPython shell, with the docs reset hook and the engine cleaned up after."""
     from IPython.core.interactiveshell import InteractiveShell
 
+    # The shell swaps sys.modules["__main__"] and leaves a builtin ``display``: restore both.
+    monkeypatch.setitem(sys.modules, "__main__", sys.modules["__main__"])
+    if not hasattr(builtins, "display"):
+        monkeypatch.setattr(builtins, "display", None, raising=False)
     sys.path.insert(0, str(DOCS))
     InteractiveShell.clear_instance()
     shell = InteractiveShell.instance()

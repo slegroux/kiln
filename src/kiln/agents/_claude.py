@@ -341,13 +341,14 @@ class Claude:
             MindError: If the call failed, saying how without the CLI's output.
         """
         loop = self._running()
+        text = render(snapshot)  # before the call is registered: a raise leaves nothing waiting
         answer: concurrent.futures.Future = concurrent.futures.Future()
         deadline = None if self.timeout is None else time.monotonic() + self.timeout
         with self._lock:  # the loop's end fails every call it was handed
             if not self._closed:
                 self._waiting.add(answer)
                 with contextlib.suppress(RuntimeError):  # it ended just now: said below
-                    loop.call_soon_threadsafe(self._dispatch, render(snapshot), answer, deadline)
+                    loop.call_soon_threadsafe(self._dispatch, text, answer, deadline)
         if answer not in self._waiting:
             raise MindError("the minds stopped")
         wait = None if self.timeout is None else self.timeout + _GRACE

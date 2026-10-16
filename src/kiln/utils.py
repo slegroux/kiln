@@ -18,6 +18,12 @@ from kiln.color import Color, ColorLike
 _windowed_rect: tuple[int, int, int, int] | None = None
 
 
+def _forget_windowed_rect() -> None:
+    """Forgets the remembered rect when a run ends, so the next run's own is not the last's."""
+    global _windowed_rect
+    _windowed_rect = None
+
+
 def _window(what: str = "kiln.window"):
     if _state.window is None:
         raise RuntimeError(
@@ -307,6 +313,8 @@ class Window:
         is_fullscreen = bool(glfw.get_window_monitor(handle))
         if fullscreen and not is_fullscreen:
             _windowed_rect = (*glfw.get_window_pos(handle), *glfw.get_window_size(handle))
+            if _forget_windowed_rect not in _state.reset_hooks:
+                _state.reset_hooks.append(_forget_windowed_rect)
             monitor = glfw.get_primary_monitor()
             mode = glfw.get_video_mode(monitor)
             glfw.set_window_monitor(handle, monitor, 0, 0, *mode.size, mode.refresh_rate)

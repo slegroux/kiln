@@ -795,14 +795,18 @@ def publish() -> None:
     block[H_CTRL_SEQ] += 1.0
 
 
+class SlotsExhausted(RuntimeError):  # noqa: N818
+    """Every param-block row is in use."""
+
+
 def alloc_slot() -> int:
-    """Takes a free param-block row. Raises RuntimeError when all are in use.
+    """Takes a free param-block row. Raises SlotsExhausted (a RuntimeError) when all are in use.
 
     The longest-free row whose voices have all finished, so a dropped instrument's notes
     fade out undisturbed; if every free row still sounds, the longest-free one.
     """
     if not _free_slots:
-        raise RuntimeError(f"too many instruments: Kiln plays at most {MAX_INSTR} at once")
+        raise SlotsExhausted(f"too many instruments: Kiln plays at most {MAX_INSTR} at once")
     voices = block[VOICE_OFF:PARAM_OFF].reshape(MAX_VOICES, VOICE_W)
     sounding = set(voices[voices[:, V_ACTIVE] != 0.0, V_INSTR].astype(int).tolist())
     for i, slot in enumerate(_free_slots):
