@@ -4,7 +4,12 @@ Copyright 2026 Sisyphe LLC
 This product includes software developed by Sisyphe
 (https://slegroux.github.io/sisyphe/).
 
-Licensed under the Apache License, Version 2.0 (see LICENSE).
+Licensed under the PolyForm Noncommercial License 1.0.0 (see LICENSE): free for
+noncommercial use. Any commercial use needs a commercial licence from Sisyphe
+(https://slegroux.github.io/sisyphe/).
+
+Kiln 0.2.0 and earlier were released under the Apache License, Version 2.0.
+Copies of those versions remain under that licence; later versions do not.
 
 Third-party material distributed with Kiln:
 
@@ -42,9 +47,8 @@ Third-party material distributed with Kiln:
   licensed under the SIL Open Font License 1.1.
 
 Trademarks: "Kiln", the Kiln logo, "Sisyphe" and the Sisyphe logo are
-trademarks of Sisyphe LLC. The Apache License does not grant permission to
-use them (see section 6 of the License), beyond the customary use needed to
-describe the origin of the work.
+trademarks of Sisyphe LLC. The licence grants no permission to use them,
+beyond the customary use needed to describe the origin of the work.
 
 --------------------------------------------------------------------------------
 

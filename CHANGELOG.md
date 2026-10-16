@@ -47,6 +47,13 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   and call `Cls.run(pop, ...)` and `Cls.tree_view(pop)`; `agents.Tree` says so, and
   `from kiln.agents import Tree` fails with Python's plain `ImportError`.
 
+### Licence
+
+- Kiln moves from the Apache License 2.0 to the
+  [PolyForm Noncommercial License 1.0.0](LICENSE): free for noncommercial use, and
+  commercial use needs a commercial licence from [Sisyphe](https://slegroux.github.io/sisyphe/).
+  Kiln 0.2.0 and earlier stay under Apache-2.0.
+
 ## [0.2.0] - 2026-10-12
 
 Kiln gets its own vocabulary. The names inherited from openFrameworks (`get_`/`set_` pairs,
