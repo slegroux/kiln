@@ -1,19 +1,22 @@
 """Protagonist: one creature of a breathing shoal has a mind of its own, and speaks.
 
-Forty-eight small fish flock and breathe (an ``agents.Rhythm`` swells each one). One of
-them, an old ray, is possessed by an ``agents.Minds``: every few seconds a model (Claude
-Haiku, through the "minds" extra) reads what the ray is, sees and heard, and answers
-with a ``goal``, a point to swim to, a ``mood``, and often a line to say. The sea gives it
+Forty-eight small fish flock and breathe (an ``agents.Rhythm`` swells each one). A fish is
+a class, ``Fish``, and its ``step`` says what one fish does: flock, meander by random
+numbers of its own, keep to the sea, flee the shadow, follow the ray when it was called,
+and, for the ray, swim to its mind's goal. One of them, an old ray, is possessed by an
+``agents.Minds``: every few seconds a model (Claude Haiku, through the "minds" extra)
+reads what the ray is, sees and heard, and answers with a goal, a point to swim to
+(``goal_x`` and ``goal_y``), a ``mood``, and often a line to say. The sea gives it
 reasons: a light drifts through it (food), a dark rock is a shelter, and now and then a
-shadow sweeps by that the shoal flees. Their places are fields of the population, so the
-ray's mind reads them with the rest. Goal and mood
-are the population's intent fields, which only the mind writes: while the goal is set
-and fresh (``pop.intent_age``) the ray leaves the shoal for it, coloured by its mood, and
-when it gets there its mind is woken (``minds.wake``) to choose again; with no goal, or
-a stale one, it flocks with the others. A line it says is a call: one message on
-``"call"`` to the fish near it, voiced by ``voices.play_calls`` and written beside it;
-some of the fish that hear it follow the ray for a while (they glow gold).
-While its mind thinks, a ring pulses around it. The frame loop never waits for the model.
+shadow sweeps by that the shoal flees. Their places are fields of the fish, so the ray's
+mind reads them with the rest. Goal and mood are the class's intent fields, which only
+the mind writes, outside the step: while the goal is set and fresh
+(``self.intent_age``) the ray leaves the shoal for it, coloured by its mood, and when it
+gets there its mind is woken (``minds.wake``) to choose again; with no goal, or a stale
+one, it flocks with the others. A line it says is a call: one message on ``"call"`` to
+the fish near it, voiced by ``voices.play_calls`` and written beside it; some of the
+fish that hear it follow the ray for a while (they glow gold). While its mind thinks, a
+ring pulses around it. The frame loop never waits for the model.
 
 The mind's goal is only a wish: the sketch holds it to the room before the ray swims
 for it. Without the extra (``pip install "kiln-gl[minds]"``), or if its first calls all
@@ -27,6 +30,7 @@ Keys    h caption   esc quit
 Run: uv run python examples/22_protagonist.py [--frames N] [--no-mind]
 """
 
+import math
 import sys
 import textwrap
 
@@ -62,25 +66,29 @@ SHADOW_SIZE = 80.0
 SCARE = 260.0  # how near the shadow frightens a fish, points
 FOLLOW = 6.0  # seconds a fish follows the ray after it hears a call
 LISTEN = 0.6  # the share of the fish that hear a call and follow
-MOODS = {"calm": ASH, "curious": glaze("gold", 0.4)[0], "afraid": EMBER}  # the ray, as it feels
+CALM, CURIOUS, AFRAID = 0, 1, 2  # the ray's moods
+MOOD_NAMES = ("calm", "curious", "afraid")
+MOODS = (ASH, glaze("gold", 0.4)[0], EMBER)  # the ray, as it feels: indexed by its mood
+BOUNDS = ((0, 0), (W, H))  # the sea, for contain: its lowest and highest corner
 PERSONA = (
     f"You are Pell, an old ray who swims with a shoal of small fish in a dark sea {W} "
     f"points wide and {H} tall (x grows right, y grows down). You lead the fish, and you "
-    "always have somewhere to go. Your fields tell the sea: light is the point of a drifting "
-    "light, food for you and the shoal, always moving; rock is your shelter; shadow is a "
-    "hunter's shadow sweeping across the sea, null when it is away; danger is 0 when no "
-    "shadow is near and up to 1 when it is on you. Swim to the light when it is far from "
-    "you, to the rock when danger is above 0.2, and to somewhere new in the dark when you "
-    "have just arrived. Be afraid when danger is above 0.2, curious when you go to the "
-    "light or somewhere new, calm only when resting. Almost every time, call to the fish "
-    "(under 60 characters): tell them to follow you, or warn them."
+    "always have somewhere to go. Your fields tell the sea: light_x and light_y are the "
+    "point of a drifting light, food for you and the shoal, always moving; rock_x and rock_y "
+    "are your shelter; shadow_x and shadow_y are a hunter's shadow sweeping across the sea, "
+    "null when it is away; danger is 0 when no shadow is near and up to 1 when it is on you. "
+    "Swim to the light when it is far from you, to the rock when danger is above 0.2, and to "
+    "somewhere new in the dark when you have just arrived. Be afraid when danger is above "
+    "0.2, curious when you go to the light or somewhere new, calm only when resting. Almost "
+    "every time, call to the fish (under 60 characters): tell them to follow you, or warn "
+    "them."
 )
 DESCRIBE = {
-    "goal": f"the point (x, y) to swim to, inside {MARGIN:g}..{W - MARGIN:g} by "
-    f"{MARGIN:g}..{H - MARGIN:g}: the light, the rock or somewhere new; null only to rest "
-    "with the shoal, which you do rarely",
-    "mood": "one word: afraid when the shadow is near, curious on your way to the light or "
-    "somewhere new, calm only at rest",
+    "goal_x": f"the x of the point to swim to, {MARGIN:g}..{W - MARGIN:g}: the light's, the "
+    "rock's or somewhere new; null only to rest with the shoal, which you do rarely",
+    "goal_y": f"the y of the point to swim to, {MARGIN:g}..{H - MARGIN:g}",
+    "mood": "2 afraid when the shadow is near, 1 curious on your way to the light or "
+    "somewhere new, 0 calm only at rest",
 }
 
 
@@ -93,6 +101,76 @@ def chirp():
     synth.release = 0.9
     synth.volume = 0.3
     return synth
+
+
+class Fish(agents.Agent):
+    intent = ("goal_x", "goal_y", "mood")  # what the ray's mind writes, and nothing else does
+    goal_x: float = math.nan  # the point to swim to; NaN: no goal, flock
+    goal_y: float = math.nan
+    mood: int = CALM
+    size: float = 5.0  # its radius, points, before the breath
+    breath_rate: float = 0.3  # breaths a second, which the Rhythm reads
+    pitch: float = 146.8  # D3: the ray's voice
+    pan: float = 0.0
+    # Where the sea's things are, for every fish to read; the shadow is NaN while away.
+    light_x: float = 0.0
+    light_y: float = 0.0
+    rock_x: float = 0.0
+    rock_y: float = 0.0
+    shadow_x: float = math.nan
+    shadow_y: float = math.nan
+    danger: float = 0.0  # 1 with the shadow on a fish, 0 from SCARE away
+    follow_until: float = -math.inf  # when it stops following the ray, on Kiln's clock
+    arrived: bool = False  # the ray is at its goal: the sketch wakes its mind
+
+    def step(self, dt, now, ray, rx, ry):
+        """Flocks, meanders, keeps to the sea, flees the shadow and follows the ray's call.
+
+        The ray, ``ray`` by its id at (``rx``, ``ry``), swims for its mind's goal instead
+        while the goal is set and fresh, held to the room: the goal is only a wish.
+        """
+        sx, sy = agents.separate(self, SPACE)
+        lx, ly = agents.align(self, SIGHT)
+        cx, cy = agents.cohere(self, SIGHT)
+        wx, wy = agents.wander(self, WANDER)
+        kx, ky = agents.contain(self, BOUNDS, 80.0, CRUISE)
+        speed = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        ease = CRUISE / max(speed, 1e-9)  # toward cruising speed, along its heading
+        ax = SEPARATE * sx + (ALIGN * lx + COHERE * cx) + wx
+        ax = ax + (self.vel[0] * ease - self.vel[0]) * 0.5 + 2.0 * kx
+        ay = SEPARATE * sy + (ALIGN * ly + COHERE * cy) + wy
+        ay = ay + (self.vel[1] * ease - self.vel[1]) * 0.5 + 2.0 * ky
+        if self.follow_until > now and self.id != ray:  # it heard the ray's call
+            fx, fy = agents.arrive(self, (rx, ry), CRUISE, 100.0)
+            ax += 1.5 * fx
+            ay += 1.5 * fy
+        self.danger = 0.0
+        if not math.isnan(self.shadow_x):  # flee the shadow, and feel how near it is
+            fx, fy = agents.flee(self, (self.shadow_x, self.shadow_y), 2 * CRUISE, SCARE)
+            ax += 3.0 * fx
+            ay += 3.0 * fy
+            dx, dy = self.pos[0] - self.shadow_x, self.pos[1] - self.shadow_y
+            near = 1.0 - math.sqrt(dx * dx + dy * dy) / SCARE
+            self.danger = min(max(near, 0.0), 1.0)
+        self.arrived = False
+        has_goal = not math.isnan(self.goal_x) and not math.isnan(self.goal_y)
+        if self.id == ray and has_goal and self.intent_age("goal_x") < GOAL_FRESH:
+            # The mind's goal leads, held to the room; the rules of the shoal wait.
+            gx = min(max(self.goal_x, MARGIN), W - MARGIN)
+            gy = min(max(self.goal_y, MARGIN), H - MARGIN)
+            fast = 1.6 if self.mood == AFRAID else 1.2
+            fx, fy = agents.arrive(self, (gx, gy), fast * CRUISE, 120.0)
+            ax, ay = 4.0 * fx, 4.0 * fy
+            dx, dy = self.pos[0] - gx, self.pos[1] - gy
+            self.arrived = math.sqrt(dx * dx + dy * dy) < ARRIVED
+        self.vel[0] += ax * dt
+        self.vel[1] += ay * dt
+        speed = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        if speed > 2 * CRUISE:
+            self.vel[0] *= 2 * CRUISE / speed
+            self.vel[1] *= 2 * CRUISE / speed
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
 
 
 class Protagonist(kiln.App):
@@ -108,21 +186,12 @@ class Protagonist(kiln.App):
         kiln.window.background = CLAY
         self.rng = rng = np.random.default_rng(22)
         heading = rng.uniform(0, 2 * np.pi, N)
-        self.pop = pop = agents.Population(
+        self.pop = pop = Fish.population(
             N,
-            intent=("goal", "mood"),
             pos=rng.uniform((0.25 * W, 0.25 * H), (0.75 * W, 0.75 * H), (N, 2)),
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * CRUISE,
             size=rng.uniform(*SIZE, N),
             breath_rate=rng.uniform(*BREATH, N),
-            pitch=np.full(N, 146.8),  # D3: the ray's voice
-            pan=np.zeros(N),
-            goal=np.full((N, 2), np.nan),  # no goal: flock
-            mood=np.array(["calm"] * N, object),
-            light=np.zeros((N, 2)),  # where the scene's things are, for every fish to read
-            rock=np.zeros((N, 2)),
-            shadow=np.full((N, 2), np.nan),  # NaN while the shadow is away
-            danger=np.zeros(N),  # 1 with the shadow on a fish, 0 from SCARE away
         )
         self.ray = int(pop.id[0])
         pop.size[0] = RAY_SIZE
@@ -147,7 +216,6 @@ class Protagonist(kiln.App):
             self.minds.possess(self.ray)
         else:
             print("[22] no mind: --no-mind; the ray flocks with the shoal")
-        self.follow_until = np.full(N, -np.inf)  # when each fish stops following the ray
         self.lane = 0.5 * H  # the row the shadow sweeps along, which follows the ray's
         self.alarmed = False  # whether the shadow was on the ray last step
         self.reached = None  # the goal the ray last reached, so it wakes its mind once
@@ -162,8 +230,9 @@ class Protagonist(kiln.App):
         self.minds = None
 
     def goal(self, ray):
-        """The mind's goal held to the room: what it answers is only ever a wish."""
-        return np.clip(self.pop.goal[ray], MARGIN, (W - MARGIN, H - MARGIN))
+        """The mind's goal held to the room, as the step holds it: only ever a wish."""
+        goal = (self.pop.goal_x[ray], self.pop.goal_y[ray])
+        return np.clip(goal, MARGIN, (W - MARGIN, H - MARGIN))
 
     def scene(self, t):
         """Where the light and the shadow are at time ``t``; the shadow is None while away.
@@ -182,10 +251,9 @@ class Protagonist(kiln.App):
         now = kiln.clock.time
         self.lane += (pop.pos[pop.index_of(self.ray), 1] - self.lane) * min(1.0, 0.6 * dt)
         light, shadow = self.scene(now)
-        pop.light[:] = light
-        pop.rock[:] = ROCK
-        pop.shadow[:] = np.nan if shadow is None else shadow
-        pop.danger[:] = 0.0
+        pop.light_x[:], pop.light_y[:] = light
+        pop.rock_x[:], pop.rock_y[:] = ROCK
+        pop.shadow_x[:], pop.shadow_y[:] = (np.nan, np.nan) if shadow is None else shadow
         pop.sense(HEARD)  # as far as the ray's words carry: the rules look nearer
         self.msgs.deliver()  # the ray's line reaches the fish near it
         inbox = self.msgs.inbox("call")
@@ -193,35 +261,19 @@ class Protagonist(kiln.App):
         if len(said):
             self.speech = (str(inbox.text[said[0]]), now)
         heard = inbox.recipient[inbox.sender_id == self.ray]
-        self.follow_until[heard[self.rng.random(len(heard)) < LISTEN]] = now + FOLLOW
-        force = SEPARATE * agents.separate(pop, SPACE)
-        force += ALIGN * agents.align(pop, SIGHT) + COHERE * agents.cohere(pop, SIGHT)
-        force += agents.wander(pop, WANDER, self.rng)
-        speed = np.linalg.norm(pop.vel, axis=1, keepdims=True)
-        force += (pop.vel * (CRUISE / np.maximum(speed, 1e-9)) - pop.vel) * 0.5
-        force += 2.0 * agents.contain(pop, ((0, 0), (W, H)), 80.0, CRUISE)
+        pop.follow_until[heard[self.rng.random(len(heard)) < LISTEN]] = now + FOLLOW
         ray = int(pop.index_of(self.ray))
-        follow = self.follow_until > now
-        follow[ray] = False
-        force += 1.5 * follow[:, None] * agents.arrive(pop, pop.pos[ray], CRUISE, 100.0)
-        if shadow is not None:  # the fish flee the shadow, and the ray feels how near it is
-            force += 3.0 * agents.flee(pop, shadow, 2 * CRUISE, SCARE)
-            pop.danger[:] = np.clip(1 - np.linalg.norm(pop.pos - shadow, axis=1) / SCARE, 0, 1)
+        Fish.run(pop, dt, now, self.ray, *pop.pos[ray], rng=self.rng)  # every fish's step
+        # What the step found, the sketch tells the ray's mind: the shadow is on it, or
+        # it got where it was going. Its mind chooses again.
         alarmed = pop.danger[ray] > 0.2
         if alarmed and not self.alarmed and self.minds is not None:
-            self.minds.wake(self.ray, "shadow")  # it is on the ray: its mind chooses again
+            self.minds.wake(self.ray, "shadow")
         self.alarmed = alarmed
-        goal = self.goal(ray)
-        fresh = pop.intent_age("goal")[ray] < GOAL_FRESH and np.isfinite(goal).all()
-        if fresh:  # the mind's goal leads; the rules of the shoal wait
-            fast = 1.6 if pop.mood[ray] == "afraid" else 1.2
-            force[ray] = 4.0 * agents.arrive(pop, goal, fast * CRUISE, 120.0)[ray]
-            there = np.linalg.norm(pop.pos[ray] - goal) < ARRIVED
-            if there and self.minds is not None and self.reached != goal.tolist():
-                self.reached = goal.tolist()
-                self.minds.wake(self.ray, "arrived")
-        pop.vel += force * dt
-        pop.step(dt, 2 * CRUISE)
+        goal = self.goal(ray).tolist()
+        if pop.arrived[ray] and self.minds is not None and self.reached != goal:
+            self.reached = goal
+            self.minds.wake(self.ray, "arrived")
 
     def update(self):
         pop = self.pop
@@ -237,11 +289,12 @@ class Protagonist(kiln.App):
         ):
             self.mind_failed("its first calls failed: see the warning above")
         ray = int(pop.index_of(self.ray))
-        ages = (pop.intent_age("goal")[ray], pop.intent_age("mood")[ray])
+        ages = (pop.intent_age("goal_x")[ray], pop.intent_age("mood")[ray])
         if ages[0] < self.ages[0]:
-            print(f"[22] goal applied: {np.round(pop.goal[ray], 1).tolist()}", flush=True)
+            goal = np.round((pop.goal_x[ray], pop.goal_y[ray]), 1).tolist()
+            print(f"[22] goal applied: {goal}", flush=True)
         if ages[1] < self.ages[1]:
-            print(f"[22] mood applied: {pop.mood[ray]}", flush=True)
+            print(f"[22] mood applied: {MOOD_NAMES[pop.mood[ray]]}", flush=True)
         self.ages = ages
         pop.pan[:] = np.clip(2 * pop.pos[:, 0] / W - 1, -1, 1) * 0.8
         for dt in kiln.clock.fixed_steps(60):
@@ -256,7 +309,7 @@ class Protagonist(kiln.App):
         swell = self.breath.value() / DEPTH  # -1 breathed out, 1 breathed in
         radius = pop.size * (1 + DEPTH * swell)
         ray = int(pop.index_of(self.ray))
-        colour = MOODS.get(str(pop.mood[ray]), ASH)
+        colour = MOODS[pop.mood[ray]] if 0 <= pop.mood[ray] < len(MOODS) else ASH
         light, shadow = self.scene(now)
         with kiln.style():
             kiln.blend(Blend.ADD)
@@ -278,7 +331,7 @@ class Protagonist(kiln.App):
             kiln.circles(
                 pop.pos, radius * 2.6, with_alpha(glaze("turquoise", np.full(len(pop), 0.3)), 18)
             )
-            heard = self.follow_until > now  # the fish that follow the ray glow gold
+            heard = pop.follow_until > now  # the fish that follow the ray glow gold
             kiln.circles(
                 pop.pos[heard],
                 radius[heard] * 2.2,
@@ -291,7 +344,7 @@ class Protagonist(kiln.App):
         with kiln.style():
             kiln.fill(None)
             goal = self.goal(ray)
-            if np.isfinite(goal).all() and pop.intent_age("goal")[ray] < GOAL_FRESH:
+            if np.isfinite(goal).all() and pop.intent_age("goal_x")[ray] < GOAL_FRESH:
                 kiln.stroke(*colour, 120)
                 kiln.circle(*goal, 6)
                 kiln.line(*pop.pos[ray], *goal)

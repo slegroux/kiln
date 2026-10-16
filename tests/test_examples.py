@@ -257,7 +257,8 @@ class FakeClaude:
 
     async def receive_response(self):
         yield SimpleNamespace(
-            is_error=False, structured_output={"goal": [900.0, 200.0], "say": "follow me"}
+            is_error=False,
+            structured_output={"goal_x": 900.0, "goal_y": 200.0, "say": "follow me"},
         )
 
     async def disconnect(self):
@@ -280,7 +281,7 @@ def test_protagonist_follows_its_minds_goal_and_says_its_line(monkeypatch, capsy
 
     render_frames(app, frames=120, size=(module.W, module.H), on_frame=watch)
     ray = app.pop.index_of(app.ray)
-    assert app.pop.goal[ray].tolist() == [900.0, 200.0]
+    assert [app.pop.goal_x[ray], app.pop.goal_y[ray]] == [900.0, 200.0]
     assert app.speech[0] == "follow me"
     out = capsys.readouterr().out
     assert "[22] goal applied: [900.0, 200.0]" in out and "[22] voiced say" in out
@@ -347,7 +348,7 @@ class Far(FakeClaude):
     """The Agent SDK's client answering with a goal far outside the room."""
 
     async def receive_response(self):
-        yield SimpleNamespace(is_error=False, structured_output={"goal": [1e6, 1e6]})
+        yield SimpleNamespace(is_error=False, structured_output={"goal_x": 1e6, "goal_y": 1e6})
 
 
 def test_protagonist_keeps_its_ray_in_the_room_whatever_goal_its_mind_sets(monkeypatch):
@@ -365,7 +366,7 @@ def test_protagonist_keeps_its_ray_in_the_room_whatever_goal_its_mind_sets(monke
 
     render_frames(app, frames=600, size=(module.W, module.H), on_frame=wait)
     ray = app.pop.index_of(app.ray)
-    assert app.pop.goal[ray].tolist() == [1e6, 1e6]  # what the mind said, kept as data
+    assert [app.pop.goal_x[ray], app.pop.goal_y[ray]] == [1e6, 1e6]  # what the mind said
     corner = (module.W - 40, module.H - 40)  # where the ray goes instead: the room's
     assert np.linalg.norm(app.pop.pos[ray] - corner) < 60
 

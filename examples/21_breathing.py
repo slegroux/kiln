@@ -1,10 +1,14 @@
 """Breathing: sixty-four embers drift in the dark, and the eight nearest you are heard.
 
-Every ember breathes at its own slow pace: an ``agents.Rhythm`` on a ``breath_rate`` field,
-whose value swells the ember's size on screen and, through ``agents.Voices``, the
-loudness and the brightness (the filter's cutoff) of its voice. The drawing and the sound
-read the same rule of time, so an ember is heard to breathe in when it is seen to: the
-audio thread plays the rule per sample, and nothing is streamed from the frames.
+An ember is a class, ``Ember``: its fields are its size, its breathing rate, its note, its
+pan and its age, and its ``step`` drifts it at a slow cruising speed, meandering by random
+numbers of its own, and turns it back from the walls. Every ember breathes at its own slow
+pace: an ``agents.Rhythm`` on the ``breath_rate`` field, whose value swells the ember's
+size on screen and, through ``agents.Voices``, the loudness and the brightness (the
+filter's cutoff) of its voice. The drawing and the sound read the same rule of time, so an
+ember is heard to breathe in when it is seen to: the audio thread plays the rule per
+sample, and nothing is streamed from the frames. The voices are given out once a frame,
+after the steps, outside the run.
 
 The eight embers most salient to the listener sound with a voice each (``foreground=8``):
 the closest to the mouse, or to a listener that wanders while the mouse is away. The next
@@ -27,6 +31,8 @@ Keys    h caption   esc quit
 Run: uv run python examples/21_breathing.py [--frames N]
 """
 
+import math
+
 import numpy as np
 from _common import run_example
 from _kiln_touch import ASH, CLAY, EMBER, caption, heat, with_alpha
@@ -45,8 +51,17 @@ BREATH = (0.12, 0.4)  # breaths a second
 LIFE = (25.0, 70.0)  # seconds an ember lives
 BORN, DYING = 2.0, 3.0  # seconds an ember takes to glow up when born, and to fade out
 DRIFT, WANDER = 18.0, 14.0  # cruising speed, points per second, and its meander
+BOUNDS = ((0, 0), (W, H))  # the room, for contain: its lowest and highest corner
 # A minor pentatonic over two octaves from A2: the pitches an ember is born with, in Hz.
 SCALE = 110.0 * 2.0 ** (np.array([0, 3, 5, 7, 10, 12, 15, 17, 19, 22]) / 12)
+# How an ember is drawn by how it is heard: the crowd's, the humming ones' and the heard
+# ones'. Its colour on the heat ramp, how much it brightens as it breathes in, how bright
+# and how far its glow reaches, and how opaque its body is.
+TONE = np.array([0.16, 0.22, 0.5])
+BRIGHTEN = np.array([0.08, 0.08, 0.18])
+HALO = np.array([0.35, 0.35, 1.0])
+REACH = np.array([2.6, 2.6, 4.2])  # a heard ember's glow reaches further
+BODY = np.array([170, 170, 230])
 
 
 def voice():
@@ -61,13 +76,40 @@ def voice():
     return synth
 
 
+class Ember(agents.Agent):
+    size: float = 10.0  # its radius, points, before the breath
+    breath_rate: float = 0.25  # breaths a second, which the Rhythm reads
+    pitch: float = 110.0  # its voice's note, Hz
+    pan: float = 0.0  # where it is heard, -1 left to 1 right
+    age: float = 0.0  # seconds it has lived
+    life: float = 40.0  # seconds it lives
+
+    def step(self, dt):
+        """Drifts the ember at cruising speed, meandering, and turns it back from the walls."""
+        wx, wy = agents.wander(self, WANDER)
+        cx, cy = agents.contain(self, BOUNDS, 90.0, DRIFT)
+        # Ease toward cruising speed, along the ember's heading.
+        speed = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        ease = DRIFT / max(speed, 1e-9)
+        ax = wx + (self.vel[0] * ease - self.vel[0]) * 0.5 + 0.6 * cx
+        ay = wy + (self.vel[1] * ease - self.vel[1]) * 0.5 + 0.6 * cy
+        self.vel[0] += ax * dt
+        self.vel[1] += ay * dt
+        speed = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        if speed > 2 * DRIFT:
+            self.vel[0] *= 2 * DRIFT / speed
+            self.vel[1] *= 2 * DRIFT / speed
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
+
+
 class Breathing(kiln.App):
     def setup(self):
         kiln.window.title = "Breathing"
         kiln.clock.target_fps = 60
         kiln.window.background = CLAY
         self.rng = np.random.default_rng(21)
-        self.pop = agents.Population(N, **self.newborn(N))
+        self.pop = Ember.population(N, **self.newborn(N))
         self.pop.age[:] = self.rng.uniform(0, 1, N) * self.pop.life  # already a while alive
         self.breath = agents.Rhythm(self.pop, rate="breath_rate", depth=DEPTH, rng=self.rng)
         self.voices = agents.Voices(
@@ -103,12 +145,7 @@ class Breathing(kiln.App):
         pop.kill(pop.age > pop.life)  # a sounding ember that dies frees its voice
         if len(pop) < N and self.rng.random() < 0.5 * dt * (N - len(pop)):
             pop.spawn(1, **self.newborn(1))  # the room fills back, one at a time
-        force = agents.wander(pop, WANDER, self.rng)
-        speed = np.linalg.norm(pop.vel, axis=1, keepdims=True)
-        force += (pop.vel * (DRIFT / np.maximum(speed, 1e-9)) - pop.vel) * 0.5
-        force += 0.6 * agents.contain(pop, ((0, 0), (W, H)), 90.0, DRIFT)
-        pop.vel += force * dt
-        pop.step(dt, 2 * DRIFT)
+        Ember.run(pop, dt, rng=self.rng)  # every ember's step, compiled
 
     def update(self):
         for dt in kiln.clock.fixed_steps(60):
@@ -132,20 +169,18 @@ class Breathing(kiln.App):
         glow = self.glow
         heard = np.isin(pop.id, self.voices.ids)
         humming = np.isin(pop.id, self.voices.bank_ids)
+        tier = np.maximum(2 * heard, humming)  # 0 the crowd, 1 humming, 2 heard
         # The far embers smoulder dull red, the humming ones warm a little, the heard ones
         # burn orange, and every one brightens as it breathes in.
-        t = np.where(heard, 0.5, np.where(humming, 0.22, 0.16))
-        t = t + np.where(heard, 0.18, 0.08) * swell
-        halo = np.where(heard, 1.0, 0.35) * glow
-        reach = np.where(heard, 4.2, 2.6)  # a heard ember's glow reaches further
+        t = TONE[tier] + BRIGHTEN[tier] * swell
+        halo = HALO[tier] * glow
+        reach = REACH[tier]
         with kiln.style():
             kiln.blend(Blend.ADD)
             kiln.circles(pop.pos, radius * reach, with_alpha(heat(t), 8 * halo))
             kiln.circles(pop.pos, radius * reach * 0.55, with_alpha(heat(t), 22 * halo))
             kiln.blend(Blend.ALPHA)
-            kiln.circles(
-                pop.pos, radius, with_alpha(heat(t + 0.08), np.where(heard, 230, 170) * glow)
-            )
+            kiln.circles(pop.pos, radius, with_alpha(heat(t + 0.08), BODY[tier] * glow))
             kiln.circles(pop.pos, radius * 0.45, with_alpha(heat(t + 0.3), 255 * glow))
         with kiln.style():
             kiln.fill(None)
@@ -156,7 +191,8 @@ class Breathing(kiln.App):
                     pop.pos[heard],
                     with_alpha(heat(np.full(int(heard.sum()), 0.5)), 30 * glow[heard]),
                 )
-                most = int(np.argmax(np.where(heard, self.salience, -np.inf)))
+                ears = np.flatnonzero(heard)
+                most = int(ears[np.argmax(self.salience[ears])])
                 kiln.stroke(*EMBER, 110)
                 kiln.line(*self.listener, *pop.pos[most])
                 kiln.stroke(width=2)
