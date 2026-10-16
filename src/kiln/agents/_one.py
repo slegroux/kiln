@@ -59,7 +59,9 @@ def compiled(function: Callable) -> Callable:
     function also compiled on its own: a flock's first run took three times as long.)
     numba doesn't prune a spliced ``if x is None:``, so what may be None goes through an
     overload that picks by type (``_limit``, ``_mask``). In the draws' twins, ``units``
-    is Philox's rounds for numba's integers, called (``_rng._units_u64``).
+    is Philox's rounds for numba's integers, called (``_rng._units_u64``). The twins read
+    ``_one``'s and ``_rng``'s globals as they are at the first compile in a process: a
+    module attribute set later reaches debug mode, not a compiled step.
 
     Args:
         function: A steering function or helper of this module, a draw of ``_rng``

@@ -12,6 +12,7 @@ import hashlib
 import inspect
 import math
 import os
+import re
 import subprocess
 import sys
 import types
@@ -789,6 +790,40 @@ def test_steer_functions_are_inlined_into_the_step(name):
     twin = _one.compiled(plain)
     assert twin is not plain and twin.targetoptions["inline"] == "always"
     assert twin.py_func.__code__ is plain.__code__
+
+
+class Inlined(agents.Agent):
+    u: float = 0.0
+    fx: float = 0.0
+    fy: float = 0.0
+
+    def step(self, target):
+        ax, ay = agents.seek(self, target, 80.0)
+        bx, by = agents.separate(self, 12.0)
+        cx, cy = agents.wander(self, 3.0)
+        self.u = self.random() + self.normal(0.0, 1.0)
+        self.fx, self.fy = ax + bx + cx, ay + by + cy
+
+
+INLINED = r"seek|separate|wander|gauss|_radius|_point|_speed|_towards|_mean|take|random|normal"
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_the_compiled_kernel_calls_no_steering_function_or_draw(monkeypatch, cores):
+    # What the twins' settings promise, read from the kernel itself: every steering function
+    # and draw spliced in, and only Philox's rounds left as a call
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    monkeypatch.setattr(_compile, "CACHE", False)  # numba can't show a cached kernel's IR
+    pop = Inlined.population(200, pos=np.random.default_rng(0).uniform(0, 50, (200, 2)))
+    pop.sense(20.0)
+    Inlined.run(pop, np.array([10.0, 10.0]), rng=np.random.default_rng(0))
+    kernel = Inlined._step.kernel_cores if cores else Inlined._step.kernel
+    assert not Inlined._step.cached
+    ir = "\n".join(kernel.inspect_llvm().values())
+    called = set(re.findall(r"call [^@]*@\"?([A-Za-z0-9_.$]+)", ir))
+    called = {c for c in called if not c.startswith(("llvm.", "NRT_", "numba_"))}
+    assert not {c for c in called if re.search(INLINED, c)}
+    assert any("_units_u64" in c for c in called)
 
 
 def test_draws_are_inlined_and_philox_rounds_called():

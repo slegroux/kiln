@@ -23,7 +23,7 @@ import pytest
 from conftest import raises_bad_type
 
 from kiln import agents
-from kiln.agents import _compile, _rng
+from kiln.agents import _compile, _one, _rng
 from kiln.agents import agent as agent_module
 
 
@@ -86,16 +86,34 @@ def test_random_philox_gives_random123s_known_answers(counter, key, want):
     assert _rng.philox(*counter, *key) == want
 
 
-@numba.njit
+# What a compiled step calls: the draws' twins, and Philox's rounds through their globals
+UNITS = _one.compiled(_rng.gauss).py_func.__globals__["units"]
+GAUSS, RANDOM, NORMAL = (_one.compiled(f) for f in (_rng.gauss, _rng.random, _rng.normal))
+
+
+@numba.njit(inline="always")
+def compiled_draw(key, ids, draws, out, j):
+    out[j, 0], out[j, 1] = UNITS(key, ids[j], draws[j])
+    out[j, 2], out[j, 3] = GAUSS(key, ids[j], draws[j])
+    count = np.full(1, draws[j])
+    out[j, 4] = RANDOM(key, ids[j], count, 0)
+    count[0] = draws[j]
+    out[j, 5] = NORMAL(key, ids[j], count, 0, -3.0, 0.5)
+
+
+@numba.njit(boundscheck=True, error_model="numpy")
 def compiled_draws(key, ids, draws):
     out = np.empty((len(ids), 6))
     for j in range(len(ids)):
-        out[j, 0], out[j, 1] = _rng.units(key, ids[j], draws[j])
-        out[j, 2], out[j, 3] = _rng.gauss(key, ids[j], draws[j])
-        count = np.full(1, draws[j])
-        out[j, 4] = _rng.random(key, ids[j], count, 0)
-        count[0] = draws[j]
-        out[j, 5] = _rng.normal(key, ids[j], count, 0, -3.0, 0.5)
+        compiled_draw(key, ids, draws, out, j)
+    return out
+
+
+@numba.njit(parallel=True, boundscheck=True, error_model="numpy")
+def compiled_draws_on_all_cores(key, ids, draws):
+    out = np.empty((len(ids), 6))
+    for j in numba.prange(len(ids)):
+        compiled_draw(key, ids, draws, out, j)
     return out
 
 
@@ -115,13 +133,16 @@ def python_draws(key, ids, draws):
 
 @pytest.mark.slow  # compiles the generator
 def test_random_compiled_and_plain_python_draw_the_same_bits():
+    # through the twins a step calls, on one core and in a prange (no draw shares state)
     rng = np.random.default_rng(3)
     ids = rng.integers(0, 2**62, 20_000)
     draws = rng.integers(0, 2**31, 20_000)
     edges = [0, 1, 2**32 - 1, 2**32, 2**32 + 1, 2**62]
     ids[: len(edges)], draws[: len(edges)] = edges, [0, 1, 2**31 - 1, 0, 7, 3]
     for key in (np.uint64(0), np.uint64(2**64 - 1), rng.integers(2**64, dtype=np.uint64)):
-        assert np.array_equal(compiled_draws(key, ids, draws), python_draws(key, ids, draws))
+        want = python_draws(key, ids, draws)
+        assert np.array_equal(compiled_draws(key, ids, draws), want)
+        assert np.array_equal(compiled_draws_on_all_cores(key, ids, draws), want)
 
 
 def test_random_units_are_53_bit_numbers_in_zero_to_one():
