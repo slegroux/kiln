@@ -626,3 +626,26 @@ def test_the_pool_outlives_module_teardown_at_exit():
     _shared.pool = kept  # put it back for the other tests, however this ends
     del kept
     assert alive() is not None
+
+
+def test_a_voice_failure_that_is_not_slot_exhaustion_reaches_the_caller(tmp_path, monkeypatch):
+    from kiln.sound import player
+
+    def no_device(*args, **kwargs):
+        raise RuntimeError("no default output audio device")
+
+    monkeypatch.setattr(player, "_Voices", no_device)
+    with pytest.raises(RuntimeError, match="no default output audio device"):
+        kiln.Sample.load(write(tmp_path / "m.wav", noise(100)))
+
+
+def test_a_device_error_after_the_last_slot_is_taken_reaches_the_caller(tmp_path, monkeypatch):
+    from kiln.sound import instrument
+
+    def no_device():
+        raise RuntimeError("no default output audio device")
+
+    monkeypatch.setattr(_shared, "_free_slots", list(_shared._free_slots[:1]))  # one left
+    monkeypatch.setattr(instrument, "_ensure_output", no_device)
+    with pytest.raises(RuntimeError, match="no default output audio device"):
+        kiln.Sample.load(write(tmp_path / "m.wav", noise(100)))

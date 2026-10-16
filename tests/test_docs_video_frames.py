@@ -35,3 +35,10 @@ def test_a_time_lapse_counts_every_rendered_frame(render_module):
 def test_bad_values_are_refused(render_module, frames, start, every):
     with pytest.raises(ValueError):
         render_module._video_frames(frames, start, every)
+
+
+@pytest.mark.parametrize("fps, video_fps", [(20, 30), (60, 25), (45, 30), (0, 30), (60, 0)])
+def test_record_visual_refuses_an_fps_that_is_not_a_multiple(render_module, fps, video_fps):
+    # Refused before any rendering: the app is never touched.
+    with pytest.raises(ValueError, match="multiple of video_fps"):
+        render_module.record_visual(None, fps=fps, video_fps=video_fps)
