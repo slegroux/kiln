@@ -18,10 +18,11 @@ ones from its two halves by Box and Muller's transform. ``self.normal`` keeps th
 and ``agents.wander(self, ...)`` both.
 
 ``units`` is written twice: with Python's integers, for a step with ``debug=True``, and
-with numba's 64-bit unsigned ones, for a compiled step, where a plain integer constant
-would turn the arithmetic signed. The two give the same bits; the rest is written once
-and is the same code in both, so a debug step draws exactly what the compiled one draws on
-one machine: both call its libm for ``log`` and ``cos``.
+with numba's 64-bit unsigned ones (``units_u64``), for a compiled step, where a plain
+integer constant would turn the arithmetic signed. The two give the same bits; the rest is
+written once and is the same code in both, so a debug step draws exactly what the compiled
+one draws on one machine: both call its libm for ``log`` and ``cos``. A compiled step
+calls the draws' twins (``_one.compiled``), in which ``units`` is ``units_u64``.
 
 This module imports numba, so only the compile path imports it.
 """
@@ -31,7 +32,7 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from numba.extending import overload, register_jitable
+from numba.extending import register_jitable
 
 _M0, _M1 = 0xD2511F53, 0xCD9E8D57  # Philox-4x32's multipliers
 _W0, _W1 = 0x9E3779B9, 0xBB67AE85  # what the key moves by each round (Weyl's sequence)
@@ -77,7 +78,8 @@ _M0U, _M1U, _W0U, _W1U, _LOWU = _U(_M0), _U(_M1), _U(_W0), _U(_W1), _U(_LOW)
 _S11, _S32 = _U(11), _U(32)
 
 
-def _units_u64(key, ident, draw):
+def units_u64(key, ident, draw):
+    """``units``, compiled: a compiled step's draws call it (``_one.compiled``)."""
     k, i, d = _U(key), _U(ident), _U(draw)
     c0, c1, c2, c3 = d & _LOWU, d >> _S32, i & _LOWU, i >> _S32
     k0, k1 = k & _LOWU, k >> _S32
@@ -91,17 +93,11 @@ def _units_u64(key, ident, draw):
     return np.float64(a) * _UNIT, np.float64(b) * _UNIT
 
 
-@overload(units, inline="always")
-def _units_compiled(key, ident, draw):
-    return _units_u64
-
-
 @register_jitable  # called, not inlined: a raise in the agents' loop keeps it off all cores
 def _refuse(message):
     raise ValueError(message)
 
 
-@register_jitable(inline="always")
 def gauss(key, ident, draw):
     """Two independent standard normal numbers from one block (Box and Muller).
 
@@ -115,7 +111,6 @@ def gauss(key, ident, draw):
     return r * math.cos(a), r * math.cos(a - _QUARTER)
 
 
-@register_jitable(inline="always")
 def take(draws, row):
     """The next draw's number of the agent in ``row``, counted on in ``draws``."""
     draw = draws[row]
@@ -123,13 +118,11 @@ def take(draws, row):
     return draw
 
 
-@register_jitable(inline="always")
 def random(key, ident, draws, row):
     """``self.random()``: a number in [0, 1), uniformly."""
     return units(key, ident, take(draws, row))[0]
 
 
-@register_jitable(inline="always")
 def normal(key, ident, draws, row, mu, sigma):
     """``self.normal(mu, sigma)``: a normal number, around ``mu`` by ``sigma``."""
     if sigma < 0:

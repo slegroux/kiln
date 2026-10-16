@@ -967,8 +967,10 @@ def _refused_call(step: kiln.agents._rewrite.Step, text: str) -> tuple[str, int]
     """The generated call numba refused (``_rewrite.call``): what it passes to, and how many.
 
     Only a call past ``MOST`` arguments, which ``_rewrite.call`` gives a keyword, can be
-    refused, and numba names it on the step's (or the tree's) ``def`` line, where the
-    generated loop and tick are written. A ``*args`` call the user wrote, such as
+    refused, and only one numba inlines: the loop's call of the step, or a tick's call of
+    a leaf, whose lines the loop of a tree runs itself (the all-cores loop's call of each
+    chunk isn't inlined). numba names it on the step's (or the tree's) ``def`` line, where
+    the generated loop and tick are written. A ``*args`` call the user wrote, such as
     ``add(*t)``, is named on its own line, and is said there as any other.
     """
     from kiln.agents._rewrite import MOST  # _rewrite imports this module
@@ -980,12 +982,12 @@ def _refused_call(step: kiln.agents._rewrite.Step, text: str) -> tuple[str, int]
     def wide(part: kiln.agents._rewrite.Step) -> bool:
         return len(part.passed) + 1 > MOST  # the row, then what it passes
 
-    if step.parts and "Failed in untyped mode pipeline" in text:  # inside the tick: a leaf's
+    if step.parts:  # a leaf's call, in the tick's lines
         part = next((p for p in step.parts if wide(p)), None)  # the first called, the first met
         return None if part is None else (part.where.split(" (")[0], len(part.passed))
     if not wide(step):
         return None
-    return ("the tree" if step.parts else "the step"), len(step.passed)
+    return "the step", len(step.passed)
 
 
 def _steering_on(step: kiln.agents._rewrite.Step, line: int) -> tuple[str, str] | None:

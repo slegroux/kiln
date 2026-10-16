@@ -276,7 +276,7 @@ def test_cache_version_is_pinned_to_the_rewrite():
     # cached by the old one aren't loaded, and pin the new digest and version here.
     text = "\n".join([_compile.loop_source(Forager._step, "loop"), Forager._step.rewritten])
     digest = hashlib.sha1(text.encode()).hexdigest()[:12]
-    assert (digest, _compile.VERSION) == ("031308595611", "9")
+    assert (digest, _compile.VERSION) == ("031308595611", "10")
 
 
 class RangeParameter(agents.Agent):
@@ -1965,24 +1965,32 @@ def test_a_call_numba_can_not_inline_is_said_on_the_class_line(monkeypatch, tmp_
         module.Wide.run(pop, 0.1, np.ones(WIDE))
 
 
-@pytest.mark.parametrize(
-    "refused, what",
-    [
-        ("loop", r"the tree its 37"),  # the loop's call of the tick, the record included
-        ("tick", r"WideTree\.look its 34"),  # the tick's call of its widest leaf
-    ],
-)
-def test_a_tree_call_numba_can_not_inline_names_that_calls_count(
-    monkeypatch, tmp_path, refused, what
-):
-    plain = lambda f, args, last: f"{f}({', '.join(args)})"  # noqa: E731
-    # the loop is generated at the first run (_compile), the tick with the class (_rewrite)
-    monkeypatch.setattr(_compile if refused == "loop" else _rewrite, "call", plain)
-    module = load_many(tmp_path / f"tree_refused_{refused}.py")
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_tree_call_numba_can_not_inline_names_that_calls_count(monkeypatch, tmp_path, cores):
+    # The tick's call of its widest leaf, made with the class (_rewrite), in the loop's lines
+    monkeypatch.setattr(_rewrite, "call", lambda f, args, last: f"{f}({', '.join(args)})")
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    module = load_many(tmp_path / f"tree_refused_{cores}.py")
     pop = many_start(module.WideTree)
-    match = rf"WideTree\.tree \(.*\), line \d+: numba can't compile the call that passes {what} "
-    with pytest.raises(TypeError, match=match + r"arrays and values.*unpack it in the leaves"):
+    match = (
+        r"WideTree\.tree \(.*\), line \d+: numba can't compile the call that passes "
+        r"WideTree\.look its 34 arrays and values.*unpack it in the leaves"
+    )
+    with pytest.raises(TypeError, match=match):
         module.WideTree.run(pop, 0.1, np.ones(WIDE))
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_trees_loop_makes_no_call_numba_must_inline(monkeypatch, tmp_path, cores):
+    # The loop runs the tick's lines itself, and on all cores calls each chunk of agents
+    # without inlining it: a plain call of 30 arguments or more (f(*args)) compiles there.
+    monkeypatch.setattr(_compile, "call", lambda f, args, last: f"{f}({', '.join(args)})")
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    module = load_many(tmp_path / f"tree_plain_{cores}.py")
+    pop = many_start(module.WideTree)
+    status = module.WideTree.run(pop, 0.1, np.ones(WIDE))
+    assert len(module.WideTree._step.passed) > 30 and len(status) == len(pop)
+    assert (module.WideTree._step.kernel_cores is not None) == cores
 
 
 @numba.njit(inline="always")

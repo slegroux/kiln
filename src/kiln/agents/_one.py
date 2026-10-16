@@ -7,11 +7,10 @@ function in ``kiln.agents.steer`` for that one row, in the same order, and gives
 as a tuple ``(fx, fy)``: a tuple costs nothing to make, where an array per call would be
 allocated and freed for every agent, three times slower in a flock.
 
-Each is a plain Python function, which a step with ``debug=True`` calls as it is, and
-compiled as itself where a compiled step calls it (``register_jitable``): numba types it
-at the call and then inlines it, so a step that calls several costs what the same lines
-written out would, and a wrong argument is said on the step's line. They write nothing but
-their own locals, so they run on all cores.
+Each is a plain Python function, which a step with ``debug=True`` calls as it is. A
+compiled step calls its twin (``compiled``): the same code as an ``@numba.njit`` function
+that numba inlines where it is called, so a step that calls several costs what the same
+lines written out would. They write nothing but their own locals, so they run on all cores.
 
 ``wander`` takes the agent's next random draw (``_rng``): the run's key, its id and its
 count of draws, and pushes with both of the draw's normal numbers.
@@ -27,26 +26,60 @@ This module imports numba, so only the compile path imports it.
 from __future__ import annotations
 
 import math
+import types
+from collections.abc import Callable
 
 import numba
 import numpy as np
 from numba.extending import overload, register_jitable
 
+from kiln.agents import _rng
 from kiln.agents._rng import gauss, take
 
 _NO_MASK = np.zeros(0, np.bool_)
+_KERNELS: list[Callable] = []  # every function below made with _kernel, for compiled()
+_TWINS: dict[Callable, Callable] = {}
 
 
 def _kernel(function):
-    """``function`` as it is, and compiled as itself where compiled code calls it, inlined.
+    """``function`` as it is, kept for ``compiled`` to make its twin."""
+    _KERNELS.append(function)
+    return function
 
-    Inlined, it compiles as the step does: an index out of range raises, x / 0 is inf.
-    numba doesn't prune an inlined ``if x is None:``, so what may be None goes through an
-    overload that picks by type (``_limit``, ``_mask``). One ``register_jitable`` per
-    function: it takes ``inline`` out of its options when it is used, so a second use of
-    the same one would compile its function as a call.
+
+def compiled(function: Callable) -> Callable:
+    """What a compiled step calls for ``function``: its twin, or ``function`` itself.
+
+    A twin is the function's code as an ``@numba.njit(inline="always")`` function whose
+    globals name the other twins, for the steering functions here and the draws of
+    ``_rng``. numba splices a twin into the step that calls it before it types the step,
+    as it splices the step into the loop, so the step is typed once, with all it calls,
+    and compiles as the step does: an index out of range raises, x / 0 is inf. (Inlined
+    after typing, through ``register_jitable``, every call was typed on its own and every
+    function also compiled on its own: a flock's first run took three times as long.)
+    numba doesn't prune a spliced ``if x is None:``, so what may be None goes through an
+    overload that picks by type (``_limit``, ``_mask``). Philox's rounds,
+    ``_rng.units_u64``, are called rather than spliced into every draw: ten rounds of
+    the same names at each draw made numba's SSA pass slow on a tree of many leaves.
+
+    Args:
+        function: A steering function or helper of this module, a draw of ``_rng``
+            (``gauss``, ``take``, ``random``, ``normal``), or anything else.
+
+    Returns:
+        Its twin; anything else as it is.
     """
-    return register_jitable(inline="always")(function)
+    if not _TWINS:
+        mine, rngs = dict(globals()), dict(vars(_rng))
+        rngs["units"] = numba.njit(_rng.units_u64)
+        draws = (_rng.gauss, _rng.take, _rng.random, _rng.normal)
+        for plain in (*draws, *_KERNELS):
+            space = rngs if plain in draws else mine
+            code = types.FunctionType(plain.__code__, space, plain.__name__, plain.__defaults__)
+            # the globals are read when numba splices the twin in: the later twins too
+            space[plain.__name__] = _TWINS[plain] = numba.njit(inline="always")(code)
+        mine["gauss"], mine["take"] = _TWINS[_rng.gauss], _TWINS[_rng.take]
+    return _TWINS.get(function, function)
 
 
 @register_jitable  # called, not inlined: a raise in the agents' loop keeps it off all cores
@@ -60,7 +93,7 @@ def _each(value, k):
     return value if np.ndim(value) == 0 else value[k]
 
 
-@overload(_each, inline="always")
+@overload(_each)
 def _each_compiled(value, k):
     if isinstance(value, numba.types.Array):
         return lambda value, k: value[k]
@@ -72,7 +105,7 @@ def _count(value):
     return -1 if np.ndim(value) == 0 else len(value)
 
 
-@overload(_count, inline="always")
+@overload(_count)
 def _count_compiled(value):
     if isinstance(value, numba.types.Array):
         return lambda value: len(value)
@@ -84,7 +117,7 @@ def _limit(value):
     return math.inf if value is None else value
 
 
-@overload(_limit, inline="always")
+@overload(_limit)
 def _limit_compiled(value):
     if isinstance(value, numba.types.NoneType):
         return lambda value: math.inf
@@ -96,7 +129,7 @@ def _mask(mask):
     return _NO_MASK if mask is None else mask
 
 
-@overload(_mask, inline="always")
+@overload(_mask)
 def _mask_compiled(mask):
     if isinstance(mask, numba.types.NoneType):
         return lambda mask: _NO_MASK
@@ -108,7 +141,7 @@ def _masked(mask):
     return mask is not None
 
 
-@overload(_masked, inline="always")
+@overload(_masked)
 def _masked_compiled(mask):
     if isinstance(mask, numba.types.NoneType):
         return lambda mask: False

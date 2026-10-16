@@ -8,8 +8,8 @@ tick of one agent: the nodes numbered in pre-order, each composite a block of ``
 that ticks its children in order, and the halts of a branch that is cut off written out
 where it can be. A class with a ``step`` too has the step called at the end of the tick,
 after the root, so the step moves each agent as its tree decided. ``Agent.run`` runs the
-tick for every agent like a step: in the same loop, on one core or all of them, compiled
-with the leaves and the step inlined into it.
+tick for every agent like a step, on one core or all of them; compiled, the loop over the
+agents runs the tick's lines itself, with the leaves and the step inlined into it.
 
 Ticking follows ``kiln.agents.tree``, the array ``Tree``, to the letter: py_trees 2.x's
 order, memory and halts, and Kiln's differences. What the array tree keeps per agent,
@@ -413,15 +413,8 @@ def make(cls: type, root: _Node, debug: bool, step: types.FunctionType | None = 
     words = range(words_for(len(walk.nodes)))
     start += [f"    _kiln_w{j} = 0" for j in words]
     seen = [f"    {column(record)}[{ROW}, {j}] = _kiln_w{j}" for j in words]
-    text = "\n".join(
-        [
-            f"def {TICK}({', '.join([ROW, *passed])}):",
-            *start,
-            *source.lines,
-            *seen,
-            f"    {OUT}[{ROW}] = _kiln_s0",
-        ]
-    )
+    body = (*start, *source.lines, *seen, f"    {OUT}[{ROW}] = _kiln_s0")
+    text = "\n".join([f"def {TICK}({', '.join([ROW, *passed])}):", *body])
     rewritten = "\n".join([text, *(p.rewritten for p in parts)])  # the tick and its leaves
     tree = ast.parse(text)
     for node in ast.walk(tree):  # at the line that sets tree, like the loop (_compile)
@@ -459,22 +452,19 @@ def make(cls: type, root: _Node, debug: bool, step: types.FunctionType | None = 
         layout=tuple(walk.layout),
         kinds=tuple(walk.kinds),
         digest=hashlib.sha1(rewritten.encode()).hexdigest()[:12],
+        tick=body,
     )
     link(tick)
     return tick
 
 
-def link(tree: Step, wrap: Callable[[Callable], Callable] | None = None) -> Callable:
-    """Gives the tick the parts as they are now; ``wrap`` turns each one into what it calls.
+def link(tree: Step) -> None:
+    """Gives the tick the parts as they are now, as plain Python: ``tree.one``.
 
-    Plain, the tick calls the rewritten parts as Python (debug mode, and finding an
-    error's line); ``_compile`` passes numba's ``njit``. Without ``wrap`` the result
-    becomes ``tree.one``.
+    It runs in debug mode, and to find an error's line; compiled, the loop runs the
+    tick's lines itself (``_compile``).
     """
     space = {"__name__": tree.one.__globals__["__name__"]}
     for j, part in enumerate(tree.parts):
-        space[PART.format(j)] = part.one if wrap is None else wrap(part.one)
-    tick = types.FunctionType(tree.one.__code__, space, tree.where.split(" (")[0])
-    if wrap is None:
-        tree.one = tick
-    return tick
+        space[PART.format(j)] = part.one
+    tree.one = types.FunctionType(tree.one.__code__, space, tree.where.split(" (")[0])

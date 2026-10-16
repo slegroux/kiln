@@ -185,6 +185,8 @@ class Step:
         kinds: The kinds the tree's ``is_kind`` nodes name, in the order of ``extras``.
         digest: For a tree, a digest of its tick, kept beside ``state`` in the population,
             so another tree's state of the same name is never read as this one's.
+        tick: For a tree, the lines of its tick for one agent, which the compiled loop
+            runs as its own body (``_compile.loop_source``).
     """
 
     one: Callable
@@ -227,6 +229,7 @@ class Step:
     layout: tuple[tuple[int, str, bool], ...] = ()
     kinds: tuple[str, ...] = ()
     digest: str = ""
+    tick: tuple[str, ...] = ()
 
 
 class _Rows(ast.NodeTransformer):
