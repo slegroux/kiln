@@ -70,6 +70,14 @@ def render(st, v, t0, left, right, n, sr):
     level = st[p + CROWD_LEVEL] * math.sqrt(count) * max(st[p + CROWD_LOUDNESS], 0.0)
     e = math.exp(-n / (CROWD_GLIDE_S * sr))
     l0 = st[q + LEVEL]
+    controls = level + st[p + CROWD_PITCH] + st[p + CROWD_SPREAD]
+    if not (math.isfinite(controls) and math.isfinite(l0 + st[q + PITCH] + st[q + SPREAD])):
+        # a NaN would stay in the level and the filters: this crowd starts afresh, and
+        # stays silent for this block
+        st[q + LEVEL] = st[q + PITCH] = st[q + SPREAD] = 0.0
+        for i in range(4):  # the two bands' filter memory
+            st[q + BAND + i] = 0.0
+        l0 = level = 0.0
     l1 = level + (l0 - level) * e
     if abs(l1 - level) <= 1e-9:
         l1 = level

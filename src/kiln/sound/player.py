@@ -195,7 +195,7 @@ class Sample:
     def _new_voices(polyphony: int) -> "_Voices":
         try:
             return _Voices(polyphony=polyphony)
-        except RuntimeError as error:
+        except _shared.SlotsExhausted as error:  # any other RuntimeError is not about slots
             raise RuntimeError(
                 f"no free instrument slot for a Sample: Samples and instruments share"
                 f" {MAX_INSTR} slots, and a stereo Sample takes 2 (a mono one takes 1)"
