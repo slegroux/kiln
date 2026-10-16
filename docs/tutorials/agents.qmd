@@ -614,31 +614,46 @@ of a box.
 
 `avoid` should win while an obstacle is ahead, so pick it over the others with an `if`
 instead of adding it to them, or the others pull the agent into the rock. Give the radii the
-agent's own size too, as the agents may cut a hair inside the edge. Here 260 agents follow a
-loop with three rocks on it, each in one of five lanes across the track; the rings are the
-radii that `avoid` gets.
+agent's own size too, as the agents may cut a hair inside the edge. Here 260 runners follow
+a loop with three rocks on it, each in one of five lanes across the track, and keep a little
+apart; the rings are the radii that `avoid` gets.
 
 ```python
 BOUNDS = ((0, 0), (W, H))  # contain's box: its lowest and highest corner
 
 
-def step(self, dt):
-    dx, dy = agents.avoid(self, CENTERS, RADII, look_ahead=0.8)  # the rocks, plus SIZE + 4
-    if dx != 0.0 or dy != 0.0:  # a rock ahead: dodge it, and nothing else
-        ax, ay = 4 * dx, 4 * dy
-    else:
-        px, py = agents.follow_path(self, LANE, 5.0, SPEED, closed=True, look_ahead=0.5)
-        wx, wy = agents.contain(self, BOUNDS, 60, SPEED)
-        ax, ay = px + wx, py + wy
-    self.vel[0] += ax * dt
-    self.vel[1] += ay * dt
+class Runner(agents.Agent):
+    lane: int = 0  # the lane it keeps to, 0 to 4 across the track
+    shade: float = 0.5  # its colour on the heat ramp
+
+    def step(self, dt):
+        dx, dy = agents.avoid(self, CENTERS, RADII, look_ahead=0.8)
+        if dx != 0.0 or dy != 0.0:  # a rock ahead: dodge it, and nothing else
+            ax, ay = DODGE * dx, DODGE * dy
+        else:
+            path = LANE_PATHS[self.lane]
+            px, py = agents.follow_path(self, path, STRAY, SPEED, closed=True, look_ahead=0.5)
+            sx, sy = agents.separate(self, 14)
+            wx, wy = agents.contain(self, BOUNDS, MARGIN, SPEED)
+            ax, ay = px + APART * sx + wx, py + APART * sy + wy
+        self.vel[0] += ax * dt
+        self.vel[1] += ay * dt
+        speed = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        if speed > SPEED * 1.2:  # a little over cruising speed at most
+            self.vel[0] *= SPEED * 1.2 / speed
+            self.vel[1] *= SPEED * 1.2 / speed
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
 ```
 
 `contain`'s bounds are the box's two corners, and its margin (60 here) is how close to a
 wall the agent starts to turn. `follow_path`'s `look_ahead` is how many seconds of its
 velocity the agent looks ahead to find its nearest point on the path, so a bigger value
-makes it cut corners earlier. The 4 makes `avoid` beat the other forces while a rock is
-ahead. The example gives each lane its own path, the track pushed sideways.
+makes it cut corners earlier; `STRAY` (5) is how far it may drift from its lane. `DODGE`
+(4) makes `avoid` beat the other forces while a rock is ahead. Each lane is its own path,
+the track pushed sideways: `LANE_PATHS` holds the five of them in one array, and
+`LANE_PATHS[self.lane]` is the runner's. Every frame the sketch senses the neighbours for
+`separate`, then runs the class: `pop.sense(30)`, `Runner.run(pop, dt)`.
 
 ```{python}
 paths = example("27_paths.py")
@@ -646,8 +661,6 @@ show_video(paths.Paths(), frames=90, start=210, size=(paths.W, paths.H), fps=30,
 ```
 
 The whole sketch is `examples/27_paths.py`: run it with `uv run python examples/27_paths.py`.
-It is still written over the arrays, as Kiln's agents were before they were written as a
-class.
 
 ## Flow fields
 
@@ -656,23 +669,40 @@ steers the agent along the direction where it is. `flow.fill_noise(scale, t)` fi
 noise that turns smoothly across the window; moving `t` a little each step makes the currents
 drift. A flow of length 1 or more asks for `max_speed`, and a weaker one for that fraction of
 it. A flow field changes as the sketch runs, so the step takes it from `run`. Here 1500
-agents ride the currents and leave trails. The window is never cleared: each frame draws a
-nearly transparent rectangle over the last, so the trails fade. Agents that have ridden for
-a few seconds start again somewhere new, or the currents would gather everyone into a few
-rivers.
+riders ride the currents and leave trails. The window is never cleared: each frame draws a
+nearly transparent rectangle over the last, so the trails fade. A rider that has ridden for
+its few seconds starts again somewhere new, at a place drawn from its own random numbers,
+or the currents would gather everyone into a few rivers.
 
 ```python
 class Rider(agents.Agent):
+    age: float = 0.0  # how long it has ridden, in seconds
+    life: float = LIFE[1]  # how long it rides before it starts again
+    shade: float = 0.5  # its colour on the heat ramp
+
     def step(self, dt, flow):
-        fx, fy = agents.follow(self, flow, SPEED)  # steer along the flow, weight 3
-        self.vel[0] += 3.0 * fx * dt
-        self.vel[1] += 3.0 * fy * dt
+        fx, fy = agents.follow(self, flow, SPEED)  # steer along the flow where it is
+        self.vel[0] += PULL * fx * dt
+        self.vel[1] += PULL * fy * dt
+        speed = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        if speed > SPEED:
+            self.vel[0] *= SPEED / speed
+            self.vel[1] *= SPEED / speed
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % W  # the world wraps around
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % H
+        self.age += dt
+        if self.age > self.life:  # ridden long enough: start again somewhere new
+            self.pos[0] = self.random() * W
+            self.pos[1] = self.random() * H
+            self.age = 0.0
 
 
 flow = agents.FlowField((50, 32), (W, H))  # 50 cells across and 32 down, over a W by H world
 flow.fill_noise(0.004, t * 0.04)           # noise scale, then time: the currents drift
-Rider.run(pop, dt, flow)
+Rider.run(pop, dt, flow, rng=rng)
 ```
+
+`PULL` (3) is how fast a rider turns into the flow.
 
 ```{python}
 flow = example("28_flow_field.py")
@@ -680,7 +710,6 @@ show_video(flow.FlowFieldExample(), frames=60, start=240, size=(flow.W, flow.H),
 ```
 
 The whole sketch is `examples/28_flow_field.py`: run it with `uv run python examples/28_flow_field.py`.
-Like the paths example, it is still written over the arrays.
 
 ## Try this
 
