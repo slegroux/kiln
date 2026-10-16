@@ -20,10 +20,13 @@ pay energy. It times the loop itself. "flock" adds neighbours: separation (12 un
 alignment and cohesion (25 units) in a world that grows with the agents, so each has
 about 10 neighbours at any size. The object versions find neighbours with their own grid
 of cells one radius wide, so their cost grows with the agents, not with their square.
-Before timing, it checks that the objects, the arrays and the class compute the same
-flocking forces (and the same positions after one step). The Agents tutorial ("Why arrays,
-not objects") quotes these numbers. The first call of a class compiles it, so each class is
-called once before it is timed; the compile is cached on disk after that.
+Before timing, it checks that the objects, the numpy objects, the arrays and the class
+compute the same flocking forces (and the same positions after one step), and exits 1 if
+they differ by more than 1e-9. The forage versions wander differently (a sideways gauss, a
+projected normal), so only their seeking is alike and they are not compared. The Agents
+tutorial ("Why arrays, not objects") quotes these numbers. The first call of a class compiles
+it, so each class is called once before it is timed; the compile is cached on disk after
+that. "as run" is the class where Kiln puts it: one core below 5,000 agents, all from there.
 """
 
 import contextlib
@@ -44,6 +47,7 @@ NEIGHBOURS = 10  # the mean neighbour count the world is sized for
 SIZES = (100, 300, 1_000, 3_000, 10_000, 30_000)
 NUMPY_OBJECTS_MAX = 10_000
 LOAD_WARN = 2.0
+AGREE = 1e-9  # the versions must agree to this, or the run exits 1
 
 
 def world_for(n):
@@ -159,7 +163,7 @@ def vectors_forage(boids, food, rng):
         b.energy -= 0.05 * DT
 
 
-def vectors_flock(boids, w, h):
+def vectors_flock_forces(boids):
     cells = {}
     for b in boids:
         cells.setdefault((int(b.pos[0] // R), int(b.pos[1] // R)), []).append(b)
@@ -182,9 +186,13 @@ def vectors_flock(boids, w, h):
                             sep += diff / d * (R_SEP - d)
         if count:
             sep += mean_vel / count - b.vel + centre / count - b.pos
-        forces.append(sep)
+        forces.append(sep.copy())
+    return forces
+
+
+def vectors_flock(boids, w, h):
     size = np.array([w, h])
-    for b, acc in zip(boids, forces, strict=True):
+    for b, acc in zip(boids, vectors_flock_forces(boids), strict=True):
         vectors_move(b, acc)
         b.pos %= size
 
@@ -242,31 +250,6 @@ class Boid(agents.Agent):
             self.vel[1] *= MAX_SPEED / s
         self.pos[0] = (self.pos[0] + self.vel[0] * dt) % w
         self.pos[1] = (self.pos[1] + self.vel[1] * dt) % h
-
-
-class FlockForce(agents.Agent):
-    """Boid's forces alone, kept in two fields, to compare with the other versions'."""
-
-    fx: float = 0.0
-    fy: float = 0.0
-
-    def step(self):
-        sx = sy = mvx = mvy = cx = cy = 0.0
-        count = 0
-        for other in self.neighbours:
-            d = other.distance
-            count += 1
-            mvx += other.vel[0]
-            mvy += other.vel[1]
-            cx += other.pos[0]
-            cy += other.pos[1]
-            if 0 < d < R_SEP:
-                sx += (self.pos[0] - other.pos[0]) / d * (R_SEP - d)
-                sy += (self.pos[1] - other.pos[1]) / d * (R_SEP - d)
-        self.fx, self.fy = sx, sy
-        if count > 0:
-            self.fx += mvx / count - self.vel[0] + cx / count - self.pos[0]
-            self.fy += mvy / count - self.vel[1] + cy / count - self.pos[1]
 
 
 class Forager(agents.Agent):
@@ -341,27 +324,33 @@ def median_ms(step, budget=4.0, most=30):
 
 
 def forces_differ(n=400):
-    """The largest difference between the forces of the objects, arrays and class versions.
+    """The largest differences between the versions' flocking forces, and in one step.
+
+    The class's force is read from its velocity change over one step, for the agents whose
+    speed the step did not cap.
 
     Returns:
-        That difference in the flocking forces, and in the positions after one flock step.
+        The difference in the flocking forces, and in positions after one flock step.
     """
     w, h, pos, vel, energy = start(n)
     boids = [PlainBoid(*p, *v, e) for p, v, e in zip(pos, vel, energy, strict=True)]
+    vboids = [VectorBoid(*p, *v, e) for p, v, e in zip(pos, vel, energy, strict=True)]
     pop = agents.Population(n)
     pop.pos[:], pop.vel[:] = pos, vel
     objects = np.array(objects_flock_forces(boids))
-    arrays = arrays_flock_forces(pop)
-    force = FlockForce.population(n, pos=pos, vel=vel)
-    force.sense(R)
-    FlockForce.run(force)
-    classes = np.stack([force.fx, force.fy], 1)
-    forces = max(np.abs(objects - arrays).max(), np.abs(objects - classes).max())
+    forces = max(
+        np.abs(objects - np.array(vectors_flock_forces(vboids))).max(),
+        np.abs(objects - arrays_flock_forces(pop)).max(),
+    )
 
-    objects_flock(boids, w, h)
     ours = Boid.population(n, pos=pos, vel=vel)
     with cores_from(1):  # all cores, to check the parallel path too
         class_flock(ours, w, h)
+    uncapped = np.hypot(*ours.vel.T) < MAX_SPEED * (1 - 1e-9)
+    class_forces = (ours.vel - vel) / DT
+    forces = max(forces, np.abs(objects - class_forces)[uncapped].max())
+
+    objects_flock(boids, w, h)
     steps = np.abs(np.array([[b.x, b.y] for b in boids]) - ours.pos).max()
     return float(forces), float(steps)
 
@@ -412,20 +401,23 @@ def main():
     if load[0] > LOAD_WARN:
         print(f"warning: load above {LOAD_WARN}; timings run high")
     forces, steps = forces_differ()
-    print(f"largest difference in flocking force, objects vs arrays vs class: {forces:.1e}")
+    print(f"largest difference in flocking force, across all four versions: {forces:.1e}")
     print(f"largest difference in position after one flock step, objects vs class: {steps:.1e}")
+    if max(forces, steps) > AGREE:
+        print(f"the versions disagree by more than {AGREE:.0e}")
+        sys.exit(1)
     for name in ("forage", "flock"):
         print(f"\n{name}: ms per step (median)")
         print(
             f"{'agents':>7} {'objects':>9} {'numpy objects':>14} {'arrays':>8} "
-            f"{'class 1 core':>13} {'class all':>10} {'objects/class':>14}"
+            f"{'class 1 core':>13} {'class all':>10} {'objects/as run':>15}"
         )
         for n in SIZES:
             objects, vectors, arrays, (one, many) = time_scenario(name, n)
             shown = f"{vectors:14.2f}" if vectors is not None else f"{'-':>14}"
             print(
                 f"{n:>7} {objects:9.2f} {shown} {arrays:8.2f} {one:13.2f} {many:10.2f} "
-                f"{objects / min(one, many):13.0f}x"
+                f"{objects / (one if n < agent_module._CORES_FROM else many):14.0f}x"
             )
 
 
