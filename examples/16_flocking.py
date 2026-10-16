@@ -55,7 +55,9 @@ FLOCK, FLEE = 0, 1  # a spark's modes
 
 class Spark(agents.Agent):
     mode: int = FLOCK
-    ax: float = 0.0  # the force the spark's mode asks for, set by its leaf
+    # The force the spark's mode asks for, set by its leaf. Every branch of the tree ends in
+    # a leaf that sets it: a branch that didn't would leave the spark last step's force.
+    ax: float = 0.0
     ay: float = 0.0
     crowd: float = 0.0  # how crowded the spark is, 0 to 1 (1 while it flees)
     glow: float = 0.0  # the spark's heat, eased toward its crowding

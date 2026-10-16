@@ -1392,7 +1392,11 @@ def test_an_inherited_step_or_tree_runs_with_the_other(one_core):
 
 
 class Planner(agents.Agent):
-    """A tree that decides and a step that moves, drawing in both."""
+    """A tree that decides and a step that moves, drawing in both.
+
+    One agent in three returns early from its leaf, with FAILURE at the root: its step runs
+    all the same.
+    """
 
     plan: float = 0.0  # the leaf's write, which the step reads in the same run
     told: float = 0.0  # what the leaf saw of the step's write in the run before
@@ -1405,6 +1409,8 @@ class Planner(agents.Agent):
     def decide(self, dt):
         self.told = self.moved
         self.plan = self.moved + dt
+        if self.id % 3 == 0:
+            return agents.FAILURE
         self.u = self.random()
         return agents.RUNNING if self.id % 2 == 0 else agents.SUCCESS
 
@@ -1429,7 +1435,9 @@ def test_a_tree_and_a_step_run_in_order(monkeypatch, mode):
     pop = kind.population(n, moved=np.arange(n, dtype=float))
     rng = np.random.default_rng(3)
     out = kind.run(pop, 1.0, rng=rng)
-    want = np.where(np.arange(n) % 2 == 0, agents.RUNNING, agents.SUCCESS)
+    ids = np.arange(n)
+    want = np.where(ids % 2 == 0, agents.RUNNING, agents.SUCCESS)
+    want[ids % 3 == 0] = agents.FAILURE
     assert out.tolist() == want.tolist()  # run returns the root's status, as for a tree
     assert pop.told.tolist() == np.arange(n).tolist()
     assert pop.seen.tolist() == (np.arange(n) + 1.0).tolist()  # the leaf's write, this run
@@ -1438,7 +1446,10 @@ def test_a_tree_and_a_step_run_in_order(monkeypatch, mode):
     assert pop.told.tolist() == first.tolist()  # the step's write, seen by the next tick
     assert pop.moved.tolist() == (2.0 * (first + 1.0)).tolist()
     assert pop.pos[:, 0].tolist() == (first + 2.0 * (first + 1.0)).tolist()
-    assert (pop.u != pop.v).all()  # the step's draw counts on from the leaf's
+    # Every agent's step ran, whatever its tree returned: the ones that failed too.
+    failed = ids % 3 == 0
+    assert failed.sum() > 0 and (pop.moved[failed] == 2.0 * (first[failed] + 1.0)).all()
+    assert (pop.u[~failed] != pop.v[~failed]).all()  # the step's draw counts on from the leaf's
     if mode == "debug":
         return
     # Compiled, one core and all cores draw the same as debug mode, bit for bit.
@@ -1447,6 +1458,27 @@ def test_a_tree_and_a_step_run_in_order(monkeypatch, mode):
     for _ in range(2):
         DebugPlanner.run(again, 1.0, rng=rng)
     assert pop.u.tolist() == again.u.tolist() and pop.v.tolist() == again.v.tolist()
+
+
+def test_step_none_in_a_subclass_drops_the_step_it_would_inherit(one_core):
+    class Decider(Planner):  # the tree alone
+        step = None
+
+    pop = Decider.population(4)
+    Decider.run(pop, 1.0, rng=np.random.default_rng(1))
+    assert pop.plan.tolist() == [1.0] * 4 and pop.moved.tolist() == [0.0] * 4
+
+    class Mover(agents.Agent):
+        x: float = 0.0
+
+        def step(self):
+            self.x = 1.0
+
+    class Still(Mover):
+        step = None
+
+    with pytest.raises(TypeError, match="Still has no step"):
+        Still.run(Still.population(2))
 
 
 def test_spawns_unknown_field_message_lists_only_the_sketchs_fields(one_core):

@@ -8,8 +8,8 @@ each agent looks over its neighbours for the nearest one of the other kind: a mi
 the nearest ember, and an ember the nearest minnow. Then a Selector branches on
 ``agents.is_kind``: a minnow that sees an ember close flees it (``agents.flee(self,
 ...)``), and the others school (``align`` and ``cohere``); an ember chases the minnow it
-sees (``seek``), or answers a call (``arrive``), or prowls. Each of those leaves leaves
-its force and its top speed in the agent's fields. Then the step adds what every agent
+sees (``seek``), or answers a call (``arrive``), or prowls. Each of those leaves sets the
+agent's force and top speed in its fields. Then the step adds what every agent
 feels, its neighbours' push (``separate``) and the arena's turn, moves the agent, and lets
 it live: it ages, an ember digests, and both take their colours. Every agent has its own
 ``max_speed``: minnows dart faster when they flee, and an ember is quick only when it
@@ -71,7 +71,10 @@ class Creature(agents.Agent):
     intent = ("goal_x", "goal_y")
     mode: int = SCHOOL
     max_speed: float = SPEEDS[SCHOOL]
-    ax: float = 0.0  # the force the agent's mode asks for, set by its leaf
+    # The force the agent's mode asks for, and its top speed, set by its leaf. Every branch
+    # of the tree ends in a leaf that sets them: a branch that didn't would leave the agent
+    # last step's.
+    ax: float = 0.0
     ay: float = 0.0
     near: float = math.inf  # how far the nearest agent of the other kind is, inf if unseen
     target_x: float = 0.0  # where the agent is heading: that agent, or the goal

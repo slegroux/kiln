@@ -437,6 +437,7 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
     module = load_example("17_predators.py")
     app = module.Predators()
     pop_after = {}
+    going = {}  # go_to_goal's counts: RUNNING on the way, SUCCESS once there
 
     frames = []
 
@@ -449,6 +450,8 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
         embers = pop.kind == module.PREDATOR
         goal = np.column_stack([pop.goal_x[embers], pop.goal_y[embers]])
         pop_after[frame] = (np.bincount(pop.mode[embers], minlength=5), goal)
+        counts = dict(zip((name for _, name in app.tree.nodes), app.tree.counts, strict=False))
+        going[frame] = counts["go_to_goal"].copy()
 
     seconds = module.GOAL_TTL
     stale = 10 + int(60 * seconds) + 30
@@ -458,6 +461,9 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
     # A click is written through the inbox: the goal lands a frame later, and they go.
     assert pop_after[20][0][module.GO] == module.N_PREDATORS
     assert (pop_after[20][1] == (300, 200)).all()
+    assert going[20][kiln.agents.RUNNING] == module.N_PREDATORS
+    arrived = [going[f][kiln.agents.SUCCESS] for f in range(20, stale - 30)]
+    assert max(arrived) > 0  # an ember within 24 points of the goal succeeds
     # The goal stays in the field, but is stale: the tree falls back to prowling.
     assert (pop_after[stale][1] == (300, 200)).all()
     assert pop_after[stale][0][module.PROWL] == module.N_PREDATORS

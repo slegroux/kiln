@@ -207,15 +207,16 @@ class Agent:
         status = Drone.run(pop, dt)  # (n,) int8: status == agents.RUNNING ...
 
     A leaf returns ``agents.SUCCESS``, ``agents.FAILURE`` or ``agents.RUNNING`` on every
-    path, and a condition True or False. Leaves, conditions and halt hooks take ``self``
-    and then ``run``'s arguments, in the same order, each as many of the first ones as it
-    needs: ``low(self)`` and ``fly_home(self, dt)`` above. Inside them, everything a step
+    path, and a condition True or False. Leaves, conditions, halt hooks and the step take
+    ``self`` and then ``run``'s arguments, in the same order, each as many of the first ones
+    as it needs: ``low(self)`` and ``fly_home(self, dt)`` above. Inside them, everything a step
     can do works: fields, neighbours, steering and ``self.random()``. The tree ticks as
     ``agents.Tree`` does (memory, halts, py_trees' order); each agent's running children
     are kept in the population, so ``spawn`` starts a newcomer at the top of the tree and
     ``kill`` keeps the survivors where they were. A class may have a tree and a step: each
-    run ticks an agent's tree and then runs its step, so the tree decides and the step
-    moves, the step seeing what the leaves wrote and the next tick what the step wrote.
+    run ticks an agent's tree and then runs its step, whatever the tree returned, so the
+    tree decides and the step moves, the step seeing what the leaves wrote and the next
+    tick what the step wrote. ``step = None`` in a subclass drops a step it would inherit.
 
     ``Drone.tree_view(pop)`` shows the tree at work: its ``nodes``, how many agents each
     node returned SUCCESS, RUNNING and FAILURE for at their last run (``counts``), and
@@ -291,6 +292,8 @@ class Agent:
         # A subclass without a step of its own shares its base's, unless it asks for debug.
         elif step is not None and ("step" in vars(cls) or debug):
             cls._step = _rewrite.rewrite(step, cls.__name__, debug)
+        elif "step" in vars(cls):  # step = None: the base's step is dropped
+            cls._step = None
 
     @classmethod
     def population(cls, n: int, **values: ArrayLike) -> Population:
@@ -416,7 +419,8 @@ class Agent:
     ) -> np.ndarray | None:
         """Runs every agent's ``step``, or ticks its tree, passing ``args`` after ``self``.
 
-        A class with both ticks each agent's tree and then runs its step, in the same pass.
+        A class with both ticks each agent's tree and then runs its step, whatever the tree
+        returned, in the same pass.
 
         The first run compiles the step, or loads it from numba's cache on disk; from
         about 5,000 agents it runs on all cores, compiled again the first time, unless the
@@ -424,7 +428,8 @@ class Agent:
 
         Args:
             pop: The agents, a population with the class's fields (``population``).
-            *args: The step's parameters after ``self``.
+            *args: The step's parameters after ``self``, or for a tree the longest of its
+                leaves' and its step's.
             rng: The sketch's random generator, such as ``np.random.default_rng(seed)``,
                 made once and passed at every run: a step that draws (``self.random()``,
                 ``self.normal()``, ``agents.wander(self, ...)``) needs it. ``run`` takes
