@@ -600,6 +600,24 @@ def test_a_frame_left_inside_with_shader_warns_and_ends_the_shader():
     assert np.array_equal(pixels[4, 4, :3], [255, 255, 255])  # frame 1 drew without it
 
 
+def test_a_shader_scope_left_open_every_frame_warns_once():
+    stack = contextlib.ExitStack()
+
+    def update(app):
+        stack.enter_context(app.shader)  # entered every frame, never closed
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        render(
+            lambda app: kiln.rect(0, 0, 8, 8),
+            lambda app: setattr(app, "shader", kiln.Shader(GRADIENT)),
+            frames=4,
+            update=update,
+        )
+    leaks = [w for w in caught if "inside a `with shader:` scope" in str(w.message)]
+    assert len(leaks) == 1
+
+
 # --- Batching and caching ---------------------------------------------------------------
 
 
