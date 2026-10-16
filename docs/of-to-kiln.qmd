@@ -637,6 +637,8 @@ These have no oF counterpart.
 senses and steering forces, and agent classes that decide with a step or a behaviour tree.
 None of it has an oF counterpart.
 The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
+[Why arrays, not objects](tutorials/agents.qmd#why-arrays-not-objects) measures one object
+per agent against a structure of arrays that you write one class for.
 
 | oF | Kiln | Notes |
 |---|---|---|

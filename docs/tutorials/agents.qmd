@@ -39,7 +39,8 @@ each with a type, and a `step` for one agent in plain Python. Kiln keeps every a
 row of arrays and runs every agent's step compiled, so a thousand of them can do it sixty
 times a second. `kiln.agents` gives you the rest: senses, Reynolds' steering forces, and a
 behaviour tree whose leaves are written for one agent too. This page builds a flock that
-runs from the mouse, then a shoal with hunters.
+runs from the mouse, then a shoal with hunters. [Why arrays, not objects](#why-arrays-not-objects)
+measures what the class saves over one object per agent (structure of arrays, SPMD).
 
 ```python
 from kiln import agents
@@ -191,6 +192,56 @@ pop.kill([0, 1, 2])  # the dots in rows 0, 1 and 2
 print(len(pop), "agents left; ids start", pop.id[:6])
 print("rows of ids 0, 3 and 299:", pop.index_of([0, 3, 299]))  # -1 if the agent has died
 ```
+
+## Why arrays, not objects
+
+Kiln keeps agents as a structure of arrays (SoA), one array per field, and you write a class
+for one agent: Kiln runs your `step` over every row, the SPMD style (single program,
+multiple data) of GPU kernels. The class is an object-style view over that storage:
+`self.energy` reads one agent's row. (If you know ECS, as in Unity DOTS or Bevy, the arrays
+are its components and the step is its system.)
+
+Most agent code does the opposite, an array of structures (AoS): one Python object per
+agent, as in Mesa, and a loop that visits them one at a time. Python pays for each
+attribute read, each method call and each tiny numpy operation on every agent, every step.
+`bench/objects_vs_arrays.py` times the same two behaviours both ways: a forager (hungry
+agents seek the food, the others wander) and a flock (separation, alignment and cohesion,
+about 10 neighbours each at every size). The objects get their best case: `__slots__`,
+plain floats, and their own grid of cells to find neighbours. All versions compute the same
+flocking forces, to 1.4e-13. Milliseconds per step (median), on a 12-core Apple Silicon
+Mac, Python 3.13, numpy 2.5, load average 3.4 (other jobs running, so timings run high):
+
+| agents | flock, objects | flock, arrays | flock, class (1 core) | flock, class (all cores) | forage, objects | forage, class (all cores) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 100 | 0.63 | 0.10 | 0.07 | 0.13 | 0.07 | 0.07 |
+| 1,000 | 7.41 | 0.36 | 0.25 | 0.32 | 0.72 | 0.09 |
+| 10,000 | 74.9 | 2.83 | 2.03 | 1.77 | 7.17 | 0.14 |
+| 30,000 | 250 | 8.67 | 6.50 | 5.10 | 21.5 | 0.27 |
+
+A frame at sixty per second has 16.7 ms for everything. A flock of objects fills it at about
+2,000 agents, before anything is drawn. The class steps 10,000 in 2 ms, 30 to 50 times
+faster than the objects' flock from a thousand agents up, and as fast as the same flock written by hand as array
+expressions or faster. Objects that hold a small numpy vector each (`self.pos =
+np.array(...)`), as ported particle code often does, are five times slower again. Kiln
+runs a class over all cores from about 5,000 agents; below that one core is faster, as the
+100-agent row shows.
+
+What that means for you:
+
+- Write one agent. Never loop over agents in the sketch: `Dot.run(pop, dt)` is the loop.
+- Keep `self.<field>` to numbers (`float`, `int`, `bool`). A string, a list or another
+  object doesn't fit in a row. Keep that in a dict keyed by `pop.id`, and visit only the
+  few agents that have it.
+- Name another agent by its `id`, not a reference: `index_of` finds its row now.
+- Every agent steps from the same state; the order of the rows decides nothing.
+
+What it costs:
+
+- The first `run` of a class compiles it, a second or so. The compiled step is cached on
+  disk, so the next launch starts at once.
+- `step` is compiled by [numba](https://numba.pydata.org), which accepts a subset of
+  Python: numbers, `math`, numpy scalars and the neighbour loop, not arbitrary objects or
+  libraries. The error names the line it cannot compile.
 
 ## Senses: look once per step
 
