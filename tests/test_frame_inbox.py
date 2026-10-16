@@ -484,3 +484,12 @@ def test_fixed_steps_in_the_setup_of_the_next_run_starts_fresh():
     left_over, fresh = seen
     assert fresh is not left_over
     assert (fresh.rate, fresh.count) == (60, 0)
+
+
+def test_a_step_hook_runs_for_the_step_a_break_leaves(stepping):
+    hooked = []
+    _state.step_hooks.append(lambda: hooked.append(kiln.clock.step_time))
+    stepping(0)
+    for _ in stepping(1):
+        break
+    assert hooked == [0 / 60]
