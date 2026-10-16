@@ -8,6 +8,7 @@ Each cell's media files (the player's audio and waveform, the video and its post
 must hash the same in both orders. Cell A also leaves an effect tail and a held note.
 """
 
+import builtins
 import json
 import subprocess
 import sys
@@ -16,6 +17,8 @@ from pathlib import Path
 import pytest
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
+_MAIN = sys.modules["__main__"]
+_HAD_DISPLAY = hasattr(builtins, "display")
 
 CELLS = '''
 import hashlib, json, sys
@@ -97,11 +100,25 @@ def test_cells_render_the_same_in_either_order(tmp_path):
 # --- the hook is wired --------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _reset_render_settings():
+    """The page settings in ``_render`` are module state: put them back after each test."""
+    yield
+    render = sys.modules.get("_render")
+    if render is not None:
+        render._video.update(frames=60, fps=30, page=None, count=0)
+        render._sound.update(page="sound", count=0, clip=None)
+
+
 @pytest.fixture
-def shell():
+def shell(monkeypatch):
     """A fresh IPython shell, with the docs reset hook and the engine cleaned up after."""
     from IPython.core.interactiveshell import InteractiveShell
 
+    # The shell swaps sys.modules["__main__"] and leaves a builtin ``display``: restore both.
+    monkeypatch.setitem(sys.modules, "__main__", sys.modules["__main__"])
+    if not hasattr(builtins, "display"):
+        monkeypatch.setattr(builtins, "display", None, raising=False)
     sys.path.insert(0, str(DOCS))
     InteractiveShell.clear_instance()
     shell = InteractiveShell.instance()
@@ -146,3 +163,9 @@ def test_sound_page_without_ipython_does_not_raise(monkeypatch):
         assert _render._sound["page"] == "plain"
     finally:
         sys.path.remove(str(DOCS))
+
+
+def test_the_shell_fixture_leaves_main_and_display_as_it_found_them():
+    """Runs after the shell tests above (file order): their teardown restored the process."""
+    assert sys.modules["__main__"] is _MAIN
+    assert hasattr(builtins, "display") == _HAD_DISPLAY

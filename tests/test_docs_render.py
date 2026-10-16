@@ -21,7 +21,9 @@ def render_module():
     spec = importlib.util.spec_from_file_location("docs_render", DOCS / "_render.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module
+    yield module
+    module._video.update(frames=60, fps=30, page=None, count=0)
+    module._sound.update(page="sound", count=0, clip=None)
 
 
 class Clocked(kiln.App):

@@ -2,10 +2,12 @@
 
 ``docs/_gallery.lua`` builds the tiles from the cards in ``docs/gallery.qmd`` at render time and
 ``docs/assets/gallery.js`` plays, filters and opens them. These tests read the rendered page,
-``docs/_site/gallery.html``, and skip when the docs have not been rendered
-(``scripts/docs_publish.sh --render``). No GPU needed.
+``docs/_site/gallery.html``. They skip when the docs have not been rendered
+(``scripts/docs_publish.sh --render``) and fail when the render is older than its sources.
+No GPU needed.
 """
 
+import os
 import re
 import shutil
 import subprocess
@@ -18,6 +20,7 @@ DOCS = Path(__file__).resolve().parent.parent / "docs"
 SITE = DOCS / "_site"
 PAGE = SITE / "gallery.html"
 EXAMPLES = DOCS.parent / "examples"
+SOURCES = (DOCS / "gallery.qmd", DOCS / "_gallery.lua", DOCS / "assets" / "gallery.js")
 EXAMPLE_LINK = re.compile(r"github\.com/slegroux/kiln/blob/main/examples/(\w+\.py)$")
 
 
@@ -84,13 +87,40 @@ class _Tree(HTMLParser):
         self.node.children.append(data)
 
 
+def _newer_sources(page, sources=SOURCES):
+    """The sources changed after ``page`` was rendered."""
+    rendered = page.stat().st_mtime
+    return [s for s in sources if s.exists() and s.stat().st_mtime > rendered]
+
+
 @pytest.fixture(scope="module")
 def page():
     if not PAGE.exists():
-        pytest.skip("docs not rendered: run scripts/docs_publish.sh --render")
+        pytest.skip(
+            "docs not rendered, so the gallery contract was NOT checked: "
+            "run scripts/docs_publish.sh --render"
+        )
+    stale = _newer_sources(PAGE)
+    if stale:
+        names = ", ".join(s.name for s in stale)
+        pytest.fail(
+            f"docs/_site/gallery.html is older than {names}: re-render the docs "
+            "(scripts/docs_publish.sh --render, or quarto render docs/gallery.qmd) "
+            "so these tests read the current page"
+        )
     tree = _Tree()
     tree.feed(PAGE.read_text(encoding="utf-8"))
     return tree.root
+
+
+def test_a_render_older_than_its_sources_is_stale(tmp_path):
+    rendered, old, new = (tmp_path / n for n in ("gallery.html", "old.qmd", "new.lua"))
+    for f in (rendered, old, new):
+        f.write_text("x")
+    os.utime(old, (1, 1))
+    os.utime(rendered, (100, 100))
+    os.utime(new, (200, 200))
+    assert _newer_sources(rendered, [old, new, tmp_path / "missing.js"]) == [new]
 
 
 @pytest.fixture(scope="module")
@@ -163,7 +193,8 @@ def test_sound_tiles_have_a_sound_badge(tiles):
 
 def test_remix_tiles_have_a_remix_badge_and_a_credit(tiles):
     remixes = [c for c in tiles if "remix" in c.classes]
-    assert len(remixes) == 9
+    expected = len(list(EXAMPLES.glob("remix_*.py")))
+    assert expected and len(remixes) == expected, f"{len(remixes)} remix tiles, {expected} examples"
     for card in tiles:
         name, is_remix = _title(card), card in remixes
         assert ("Remix" in _badges(card)) == is_remix, (
