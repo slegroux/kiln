@@ -1520,6 +1520,158 @@ def test_a_hoisted_read_out_of_range_for_every_agent_is_named_on_its_line(monkey
     assert not pop.x.any()
 
 
+class DividesThenOverreaches(agents.Agent):  # compiled, 1 / 0 is inf, which sends it out
+    x: float = 0.0
+
+    def step(self, arr):
+        d = 0.0 if self.id == 7 else 2.0
+        q = 1.0 / d
+        if q > 1e300:
+            self.x += arr[self.id + 100]
+
+
+class RootsThenOverreaches(agents.Agent):  # compiled, the root of -1 is nan
+    x: float = -1.0
+
+    def step(self, arr):
+        v = math.sqrt(self.x) if self.id == 7 else 1.0
+        if v != v:
+            self.x += arr[50]  # hoisted on all cores too
+
+
+@pytest.mark.parametrize("cores", [False, True])
+@pytest.mark.parametrize(
+    "kind, line, said",
+    [
+        (DividesThenOverreaches, 2, r"`q = 1.0 / d`: ZeroDivisionError: float division by zero"),
+        (RootsThenOverreaches, 1, r"`v = math.sqrt\(self.x\) .*`: ValueError: math domain error"),
+    ],
+)
+def test_what_only_python_raises_names_the_line_when_it_is_all_the_replay_finds(
+    monkeypatch, cores, kind, line, said
+):
+    # Python stops at the arithmetic that sends the agent out of range compiled: no other
+    # error is met, so that line is said, with the compiled error's kind.
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = kind.population(6_000)
+    at = kind.step.__code__.co_firstlineno + line
+    # On all cores numba drops the error of a step it didn't hoist: an agent's step stopped
+    error = RuntimeError if cores and kind is DividesThenOverreaches else IndexError
+    with pytest.raises(error, match=rf"line {at}: {said} as plain Python, where compiled code "
+                       r"goes on with inf, nan or 0 \(numpy's rule\); then an "):  # fmt: skip
+        kind.run(pop, np.arange(10.0))
+
+
+class CastsNanThenOverreaches(agents.Agent):
+    n: int = 0
+
+    def step(self, arr, bad):
+        v = math.nan if self.id == 7 else 1.0
+        self.n = int(v)  # Python: ValueError; compiled, a number of no meaning
+        if self.id == bad:
+            self.n += int(arr[self.id])
+
+
+@pytest.mark.parametrize("cores", [False, True])
+def test_a_nan_cast_by_an_earlier_agent_is_not_the_error(monkeypatch, cores):
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    pop = CastsNanThenOverreaches.population(6_000)
+    at = CastsNanThenOverreaches.step.__code__.co_firstlineno + 4
+    with pytest.raises(IndexError, match=rf"line {at}: `self.n \+= int\(arr\[self.id\]\)`: an "
+                       r"index is out of range: index 5990 is out of bounds"):  # fmt: skip
+        CastsNanThenOverreaches.run(pop, np.arange(10.0), 5_990)
+
+
+def falls_back(what: str) -> type:
+    """A fresh class with a hoisted read beside draws, a tree with memory, or neighbours."""
+
+    class Draws(agents.Agent):
+        x: float = 0.0
+
+        def step(self, arr):
+            self.x += self.random()
+            if len(arr) > 20:
+                self.x += arr[20]
+            self.x += self.normal() + self.random()
+
+    class DrawsOnAllCores(agents.Agent):  # the same draws, no hoisted read
+        x: float = 0.0
+
+        def step(self, arr):
+            self.x += self.random()
+            self.x += self.normal() + self.random()
+
+    class Remembers(agents.Agent):
+        x: float = 0.0
+        t: int = 0
+
+        @agents.leaf
+        def wait(self, arr):
+            self.t += 1
+            if len(arr) > 20:
+                self.x += arr[20]
+            if self.t < 2 + self.id % 3:
+                return agents.RUNNING
+            return agents.SUCCESS
+
+        @agents.leaf
+        def after(self, arr):
+            self.x += 1.0
+            return agents.SUCCESS
+
+        tree = agents.Sequence(wait, after, memory=True)
+
+    class Sums(agents.Agent):
+        x: float = 0.0
+        y: float = 0.0
+
+        def step(self, arr):
+            s = 0.0
+            for other in self.neighbours:
+                s += other.x
+            self.y = s
+            self.x += 1.0 + self.id % 7
+            if len(arr) > 20:
+                self.x += arr[20]
+
+    return {"draws": Draws, "draws on all cores": DrawsOnAllCores, "tree": Remembers,
+            "neighbours": Sums}[what]  # fmt: skip
+
+
+@pytest.mark.parametrize("what", ["draws", "tree", "neighbours"])
+def test_a_hoisted_read_falls_back_to_one_core_with_draws_a_tree_or_neighbours(monkeypatch,
+                                                                               what):  # fmt: skip
+    # The agents nobody started are as the run found them: their draws, tree state and the
+    # neighbours they read come out of one core as they would have on all cores.
+    def runs(kind, cores):
+        monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+        pos = np.random.default_rng(3).uniform(0, 400, (MANY, 2))
+        pop, rng, statuses = kind.population(MANY, pos=pos), np.random.default_rng(7), []
+        for _ in range(3):
+            if what == "neighbours":
+                pop.sense(10.0)
+            status = kind.run(pop, np.arange(10.0), rng=rng if what == "draws" else None)
+            statuses.append(None if status is None else status.tolist())
+        step = kind._step
+        if cores:
+            assert step.kernel_cores is not None and step.kernel_cores.signatures
+        kept = [getattr(pop, f).tolist() for f in ("x", "y", "t") if pop.has_field(f)]
+        state = None if step.state is None else getattr(pop, step.state).tolist()
+        return kept, statuses, state, rng.integers(2**62), step
+
+    one = runs(falls_back(what), cores=False)
+    every = runs(falls_back(what), cores=True)
+    assert every[4].kernel.signatures  # the all-cores run went to one core
+    assert every[:4] == one[:4]
+    if what == "tree":
+        assert one[2] is not None and any(s == agents.RUNNING for s in one[1][0])
+    if what == "neighbours":
+        assert any(one[0][1])  # some agent summed a neighbour
+    if what == "draws":  # the draws a real all-cores run makes
+        real = runs(falls_back("draws on all cores"), cores=True)
+        assert not real[4].kernel.signatures and real[:4] == one[:4]
+
+
 K = 1.0
 
 

@@ -392,8 +392,9 @@ def replay(
     The compiled step names no line when it fails while it runs; this finds it. Nothing
     the user holds changes: the arrays are copied, inside tuples too, and Python's and
     numpy's random generators are put back as they were. Python stops where compiled code,
-    under numpy's rule, doesn't (``1 / 0``, ``math.exp(1000)``, ``math.sqrt(-1)``): such an
-    agent's step is cut short and passed over. Given ``want``, the error the compiled step
+    under numpy's rule, doesn't (``1 / 0``, ``math.sqrt(-1)``, ``_checks.python_only``):
+    such an agent's step is cut short and passed over, and the first such error is kept, as
+    the line to say if no other error is met. Given ``want``, the error the compiled step
     raised, only that error counts.
 
     Args:
@@ -406,31 +407,25 @@ def replay(
         want: The compiled error to find, by type and message; None takes the first.
 
     Returns:
-        The error, with its traceback, or None if no agent's step raises it.
+        The error, with its traceback; else the first error only Python raises; or None.
     """
     arrays = [_copy(a) for a in arrays]
     args = _copy(args)
     states = random.getstate(), np.random.get_state()
+    hint = None  # the first error only Python raises
     try:
         for row in range(rows) if isinstance(rows, int) else rows:
             try:
                 step.one(int(row), *arrays, *args)
             except Exception as error:
-                if want is not None:
-                    if type(error) is type(want) and str(error) == str(want):
-                        return error
-                elif not _python_only(error):
+                if _checks.python_only(error):
+                    hint = hint or error
+                elif want is None or (type(error) is type(want) and str(error) == str(want)):
                     return error
-        return None
+        return hint
     finally:
         random.setstate(states[0])
         np.random.set_state(states[1])
-
-
-def _python_only(error: Exception) -> bool:
-    """Whether only Python raises ``error``: compiled, numpy's rule gives inf, nan or 0."""
-    domain = isinstance(error, ValueError) and str(error) == "math domain error"
-    return isinstance(error, ArithmeticError) or domain
 
 
 FRESH = object()  # build's ``pinned`` when it should pin the step's globals itself

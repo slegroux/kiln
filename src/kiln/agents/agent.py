@@ -825,7 +825,8 @@ def _raise(
         want = error if out_of_range else None  # only the error compiled code raised
         found = error if step.debug else _compile.replay(step, rows, arrays, args, want)
         message = _checks.stopped(step, found, error)
-        kind = type(found) if found is not None else type(error or RuntimeError())
+        hint = found is not None and _checks.python_only(found)  # only a line: not the error
+        kind = type(found) if found is not None and not hint else type(error or RuntimeError())
         try:
             new = kind(message)
         except Exception:  # an error that takes other arguments

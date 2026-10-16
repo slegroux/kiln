@@ -799,6 +799,21 @@ def calls(step: kiln.agents._rewrite.Step) -> None:
 # -- when the kernel raises: numba's error in a line --------------------------------------
 
 
+def python_only(error: BaseException) -> bool:
+    """Whether only Python raises ``error``: compiled, numpy's rule gives inf, nan or 0.
+
+    ``1 / 0`` and ``math.exp(1000)`` (an ``ArithmeticError``), ``math.sqrt(-1)`` (a math
+    domain error) and ``int(nan)`` raise in Python; compiled code goes on with inf, nan, or
+    an integer of no meaning.
+    """
+    if isinstance(error, ArithmeticError):
+        return True
+    return isinstance(error, ValueError) and str(error) in _PYTHON_ONLY
+
+
+_PYTHON_ONLY = ("math domain error", "cannot convert float NaN to integer")
+
+
 def stopped(
     step: kiln.agents._rewrite.Step, found: BaseException | None, error: BaseException | None
 ) -> str:
@@ -807,19 +822,29 @@ def stopped(
     Args:
         step: The rewritten step.
         found: What the step raised as plain Python, with its traceback; None if it ran.
+            An error only Python raises (``python_only``) is no more than a hint: the line
+            where the failing agent's Python stopped, which compiled code went past.
         error: What the compiled kernel raised; None if it stopped silently, on all cores.
 
     Returns:
         The message.
     """
+    if isinstance(error, IndexError):
+        compiled = f"an index is out of range ({text_of(error)})"
+    else:
+        compiled = text_of(error) if error is not None else "an agent's step stopped"
     if found is None:  # the replay didn't meet it: say the compiled error, without a line
-        if isinstance(error, IndexError):
-            what = f"an index is out of range ({text_of(error)})"
-        else:
-            what = text_of(error) if error is not None else "an agent's step stopped"
-        return f"{step.where}: {what}; run the class with debug=True to see the line"
+        return f"{step.where}: {compiled}; run the class with debug=True to see the line"
+    if python_only(found):
+        what = (
+            f"{type(found).__name__}: {found} as plain Python, where compiled code goes on "
+            f"with inf, nan or 0 (numpy's rule); then {compiled}"
+        )
+    elif isinstance(found, IndexError):
+        what = f"an index is out of range: {found}"
+    else:
+        what = str(found)
     frames = traceback.extract_tb(found.__traceback__)
-    what = f"an index is out of range: {found}" if isinstance(found, IndexError) else str(found)
     if step.parts:  # a tree: the innermost of its leaves the error passed through
         inner = next((f for f in reversed(frames) if holder(step, f.filename, f.lineno or 0)), None)
         if inner is None or not inner.lineno:
