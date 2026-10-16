@@ -801,7 +801,7 @@ def _raise(
         except Exception:  # an error that takes other arguments
             new = RuntimeError(message)
         raise new from found or error
-    if isinstance(error, ImportError) and "scipy" in str(error):  # np.linalg in a helper
+    if isinstance(error, ImportError) and "scipy" in _checks.text_of(error):  # np.linalg
         raise TypeError(_checks.no_scipy(step)) from error
     if isinstance(error, _tree.ReturnError):  # a leaf's return, as plain Python
         raise TypeError(_checks.unfit(step, error)) from None

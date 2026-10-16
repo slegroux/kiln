@@ -2069,6 +2069,27 @@ def test_a_star_call_the_user_wrote_is_said_on_its_own_line(kind, code):
         cls.run(cls.population(4), 0.1)
 
 
+def colour(text):
+    """``text`` as numba colours it when colorama is installed: bold, and yellow lines."""
+    return "\n".join(f"\x1b[1m\x1b[33m{line}\x1b[0m\x1b[K" for line in text.splitlines())
+
+
+def test_numbas_colour_codes_never_reach_kilns_message():
+    from numba.core.errors import TypingError
+
+    from kiln.agents import _checks
+
+    with pytest.raises(TypeError) as plain:  # numba's own text, coloured or not here
+        StarInline.run(StarInline.population(4), 0.1)
+    text = _checks.text_of(plain.value.__cause__)
+    assert "\x1b" not in text and "Calling a closure with *args" in text
+    coloured = TypingError(colour(text))
+    assert "\x1b[" in str(coloured)  # numba's error keeps the codes it was given
+    said = _checks.compile_error(StarInline, StarInline._step, coloured)
+    assert said == str(plain.value) and "\x1b" not in said
+    assert _checks.text_of(ValueError("\x1b[1;31mred\x1b[0m \x1b[2Kline")) == "red line"
+
+
 def test_a_star_call_in_a_class_past_the_limit_is_still_said_on_its_own_line(many):
     pop = many_start(many.WideStar)
     pop.sense(4.0)

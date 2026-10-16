@@ -814,9 +814,9 @@ def stopped(
     """
     if found is None:  # the replay didn't meet it: say the compiled error, without a line
         if isinstance(error, IndexError):
-            what = f"an index is out of range ({error})"
+            what = f"an index is out of range ({text_of(error)})"
         else:
-            what = str(error) if error is not None else "an agent's step stopped"
+            what = text_of(error) if error is not None else "an agent's step stopped"
         return f"{step.where}: {what}; run the class with debug=True to see the line"
     frames = traceback.extract_tb(found.__traceback__)
     what = f"an index is out of range: {found}" if isinstance(found, IndexError) else str(found)
@@ -902,6 +902,16 @@ _LONGEST = 200  # characters of numba's reason a message keeps
 # numba's refusal of a write into a read-only array, from its signature line: the array
 # written is read-only (a[i] = v, a[:] = v, a.fill(v)), or is a ufunc's out argument. A
 # read-only array elsewhere in a signature (self.x = other.vel) is some other mistake.
+# A terminal control sequence (CSI): numba colours its error text with them when
+# colorama is installed, as it is beside Jupyter.
+_CSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def text_of(error: BaseException | None) -> str:
+    """``str(error)`` without the colour codes numba may put in it; "" for None."""
+    return "" if error is None else _CSI.sub("", str(error))
+
+
 _WRITE = re.compile(
     r">>> (?:setitem|arr_fill)\(readonly array"
     r"|>>> (?!setitem|getitem)\w+\(.*, readonly array\([^()]*\)\)\s*$",
@@ -913,7 +923,7 @@ def writes_shared(error: Exception) -> bool:
     """Whether numba refused the step for writing into a read-only array."""
     from numba.core.errors import NumbaError  # loaded already
 
-    return isinstance(error, NumbaError) and _WRITE.search(str(error)) is not None
+    return isinstance(error, NumbaError) and _WRITE.search(text_of(error)) is not None
 
 
 def _shared_write(step: kiln.agents._rewrite.Step, text: str, code: str) -> str | None:
@@ -1019,7 +1029,7 @@ def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) 
 
     if not isinstance(error, (NumbaError, UnsupportedBytecodeError)):
         return None
-    text = str(error)
+    text = text_of(error)
     refused = _refused_call(step, text)
     if refused is not None:  # numba refused a call Kiln generated, not one the user wrote
         what, count = refused
