@@ -36,6 +36,8 @@ lets a model possess a few agents: off the frame loop, it sets their intent fiel
 snapshot of what they sense and hear, and speaks for them through ``Messages``.
 """
 
+from typing import TYPE_CHECKING
+
 from kiln.agents.agent import Agent, TreeView
 from kiln.agents.brains import Activation, Brains, drive
 from kiln.agents.evolve import Selection, next_generation
@@ -128,13 +130,17 @@ __all__ = [
 ]
 
 
-def __getattr__(name: str) -> object:
-    """Says what to write instead of a name Kiln no longer has."""
-    if name == "Tree":
-        raise AttributeError(
-            "kiln.agents has no Tree any more: a behaviour tree is an agents.Agent class's. "
-            "Write its leaves as methods of the class, for one agent "
-            "(@agents.leaf def flee(self): ...), set tree = agents.Selector(...) in the class, "
-            "call Cls.run(pop, ...) to tick it and Cls.tree_view(pop) to draw it"
-        )
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+# Hidden from type checkers: a module __getattr__ would make them accept any name here,
+# misspelt ones included, which they report as unknown otherwise.
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> object:
+        """Says what to write instead of a name Kiln no longer has."""
+        if name == "Tree":
+            raise AttributeError(
+                "kiln.agents has no Tree any more: a behaviour tree is an agents.Agent "
+                "class's. Write its leaves as methods of the class, for one agent "
+                "(@agents.leaf def flee(self): ...), set tree = agents.Selector(...) in the "
+                "class, call Cls.run(pop, ...) to tick it and Cls.tree_view(pop) to draw it"
+            )
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

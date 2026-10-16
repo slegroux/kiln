@@ -63,6 +63,7 @@ at the top of the tree and ``kill`` keeps the survivors where they were.
 from __future__ import annotations
 
 import enum
+import functools
 import inspect
 from collections.abc import Callable
 from typing import Any
@@ -82,27 +83,79 @@ def _node_name(name: object, default: str) -> str:
     return name
 
 
-def _for_one_agent(fn: Callable[..., Any], what: str) -> None:
-    """Refuses a leaf or condition that isn't a method written in a class body."""
-    name = getattr(fn, "__name__", what)
-    example = f"def {name if name.isidentifier() else 'go'}(self): ..."
-    try:
-        params = list(inspect.signature(fn).parameters)
-    except (TypeError, ValueError):  # a builtin, say: not a method of a class either
-        params = []
-    if params[:2] == ["pop", "idx"]:
+def _in_class_body(fn: Callable[..., Any]) -> bool:
+    """Whether ``fn`` is a function written in a class body (its qualname says so)."""
+    owner = getattr(fn, "__qualname__", "").split(".")[-2:-1]
+    return bool(owner) and owner[0] != "<locals>"
+
+
+def _wrapped(fn: Callable[..., Any]) -> Callable[..., Any] | None:
+    """The one class-body function a wrapper made without ``functools.wraps`` closes over."""
+    cells = []
+    for cell in getattr(fn, "__closure__", None) or ():
+        try:
+            cells.append(cell.cell_contents)
+        except ValueError:  # an empty cell
+            continue
+    inner = [c for c in cells if inspect.isfunction(c) and _in_class_body(c)]
+    return inner[0] if len(inner) == 1 else None
+
+
+def written_in_class_body(fn: Callable[..., Any], what: str, example: str | None = None) -> None:
+    """Refuses a step, leaf, condition or halt hook that isn't written in a class body.
+
+    Each is a method written in an ``agents.Agent`` class's body (or inherited from a class
+    that wrote it there): a function written elsewhere and assigned in the class
+    (``step = move``, ``halt=fn``, ``agents.leaf(go)``), a class made with ``type(...)``,
+    a ``functools.partial`` or a callable object is refused, with what to write.
+
+    Args:
+        fn: The function.
+        what: What it is, in a message's words: ``"step"``, ``"leaf"``, ``"condition"``
+            or ``"halt hook"``.
+        example: How to write it, ``"def step(self, ...): ..."``; by default its own name.
+
+    Raises:
+        TypeError: If ``fn`` isn't a function written in a class body, or is a leaf or a
+            condition taking ``(pop, idx)``.
+    """
+    target = inspect.unwrap(fn)
+    part = getattr(target, "func", None) if isinstance(target, functools.partial) else None
+    if part is not None:  # a functools.partial: name the function it holds
+        target = inspect.unwrap(part)
+    name = getattr(target, "__name__", None)
+    if not isinstance(name, str) or not name.isidentifier():
+        name = None
+    example = example or f"def {name or 'go'}(self): ..."
+    if part is not None or not inspect.isfunction(target):
+        got = f"a functools.partial of {name}" if part is not None and name else None
+        got = got or f"a {type(fn).__name__} object"
         raise TypeError(
-            f"{name}(pop, idx) is a {what} for the whole population, as the array agents.Tree "
+            f"a {what} is a function written in an agents.Agent class's body, as {example}, "
+            f"not {got}"
+        )
+    subject = target.__name__  # a function's own name: "<lambda>" for a lambda
+    params = list(inspect.signature(target).parameters)
+    if what in ("leaf", "condition") and params[:2] == ["pop", "idx"]:
+        raise TypeError(
+            f"{subject}(pop, idx) is a {what} for the whole population, as the array agents.Tree "
             f"took, which Kiln no longer has: a {what} is a method of an agents.Agent class, "
             f"written for one agent, as {example}; the class sets tree = agents.Selector(...) "
             "and Cls.run(pop) ticks it"
         )
-    owner = getattr(fn, "__qualname__", "").split(".")[-2:-1]
-    if not owner or owner[0] == "<locals>":
+    if _in_class_body(fn):
+        return
+    inner = _wrapped(target)
+    if inner is not None:
         raise TypeError(
-            f"{name} is written outside a class: a {what} is a method of an agents.Agent "
-            f"class, as {example}"
+            f"{subject} wraps {inner.__name__} without functools.wraps, so the {what} isn't "
+            f"written in a class body: give the decorator functools.wraps, or write "
+            f"{inner.__name__} without it"
         )
+    raise TypeError(
+        f"{subject} is written outside a class: a {what} is a method of an "
+        f"agents.Agent class, written in its body, as {example}"
+    )
 
 
 class Status(enum.IntEnum):
@@ -151,7 +204,11 @@ class _Leaf(_Node):
         self.kind = kind  # the kind an is_kind condition tests
         self.name = _node_name(name, getattr(fn, "__name__", "leaf"))
         if fn is not None:
-            _for_one_agent(fn, "condition" if is_condition else "leaf")
+            written_in_class_body(fn, "condition" if is_condition else "leaf")
+        if halt is not None:
+            hook = getattr(inspect.unwrap(halt), "__name__", "undo")
+            example = f"def {hook if hook.isidentifier() else 'undo'}(self): ..., above the leaf"
+            written_in_class_body(halt, "halt hook", example)
 
     def __repr__(self) -> str:
         return f"<{'condition' if self.is_condition else 'leaf'} {self.name}>"

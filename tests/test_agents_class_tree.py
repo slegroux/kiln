@@ -235,6 +235,22 @@ CHURN = [(seed, True) for seed in range(10)] + [
 ]
 
 
+def test_killing_half_cuts_into_running_agents():
+    # Over the debug seeds of the test below, many survivors are mid-run at the kill, so it
+    # tests that they resume: py_trees' statuses at the last tick before it, counted.
+    running = 0
+    for seed in range(10):
+        rng = np.random.default_rng(1000 + seed)
+        n, kill_at = 40, 9
+        conditions = []
+        spec = random_spec(rng, conditions)
+        script = random_scripts(rng, conditions, n)
+        keep = rng.random(n) < 0.5
+        statuses, _ = reference(spec, script, range(n), ticks=kill_at)
+        running += int((statuses[-1][keep] == R).sum())
+    assert running > 40
+
+
 @pytest.mark.parametrize(("seed", "debug"), CHURN)
 def test_killing_half_matches_a_population_of_the_survivors(tmp_path, one_core, seed, debug):
     rng = np.random.default_rng(1000 + seed)
@@ -433,6 +449,12 @@ HAND = {
         seq(sel(), leaf(0)),
         {0: [S]},
         [F],
+        [[]],
+    ),
+    "an empty sequence succeeds": (
+        sel(seq(), leaf(0)),
+        {0: [F]},
+        [S],
         [[]],
     ),
 }
@@ -1086,17 +1108,93 @@ def test_a_leaf_outside_the_class_is_refused():
 
 
 def test_a_halt_hook_outside_the_class_is_refused():
-    def hook(self):
-        pass
+    class Other(agents.Agent):
+        def hook(self):
+            pass
 
+        @agents.leaf(halt=hook)
+        def go(self):
+            return agents.SUCCESS
+
+        tree = go
+
+    # Written in another class's body: refused when the class is made.
     with pytest.raises(TypeError, match="halt hook hook isn't a method of .*Free;"):
 
         class Free(agents.Agent):
-            @agents.leaf(halt=hook)
+            @agents.leaf(halt=Other.hook)
             def go(self):
                 return agents.SUCCESS
 
             tree = agents.Sequence(go)
+
+
+def move(self, dt):
+    self.x += dt
+
+
+def undo(self):
+    self.x = 0.0
+
+
+def go(self):
+    return agents.SUCCESS
+
+
+def test_a_step_a_leaf_and_a_halt_hook_are_written_in_the_class_body():
+    # One rule for all three: a function written elsewhere and assigned in the class is
+    # refused, each with what to write.
+    with pytest.raises(
+        TypeError,
+        match=r"move is written outside a class: a step is a method of an agents.Agent "
+        r"class, written in its body, as def step\(self, \.\.\.\): \.\.\.",
+    ):
+
+        class Mover(agents.Agent):
+            x: float = 0.0
+            step = move
+
+    with pytest.raises(
+        TypeError,
+        match=r"undo is written outside a class: a halt hook is a method of an agents.Agent "
+        r"class, written in its body, as def undo\(self\): \.\.\., above the leaf",
+    ):
+
+        class Undoer(agents.Agent):
+            x: float = 0.0
+
+            @agents.leaf(halt=undo)
+            def act(self):
+                return agents.RUNNING
+
+            tree = act
+
+    with pytest.raises(
+        TypeError,
+        match=r"go is written outside a class: a leaf is a method of an agents.Agent class, "
+        r"written in its body, as def go\(self\): \.\.\.",
+    ):
+
+        class Goer(agents.Agent):
+            step_go = agents.leaf(go)
+            tree = step_go
+
+    # A class made with type(...) holds functions written outside a class body: refused.
+    with pytest.raises(TypeError, match="move is written outside a class: a step is"):
+        type("Made", (agents.Agent,), {"__annotations__": {"x": float}, "x": 0.0, "step": move})
+
+    # An inherited step was written in its class's body, so a subclass, even one made with
+    # type(...), runs it.
+    class Walker(agents.Agent):
+        x: float = 0.0
+
+        def step(self, dt):
+            self.x += dt
+
+    child = type("Child", (Walker,), {}, debug=True)
+    pop = child.population(2)
+    child.run(pop, 0.5)
+    assert pop.x.tolist() == [0.5, 0.5]
 
 
 def test_kinds_and_intent_are_checked_when_the_class_is_made():

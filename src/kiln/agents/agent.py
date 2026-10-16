@@ -22,7 +22,7 @@ from numpy.typing import ArrayLike
 from kiln.agents import _checks, _rewrite, _tree
 from kiln.agents.fields import FieldEdge, FlowField
 from kiln.agents.population import Population
-from kiln.agents.tree import _Node
+from kiln.agents.tree import _Node, written_in_class_body
 
 _BUILT_IN = ("pos", "vel")  # what population() sets after making the population
 _DTYPES = {"float": np.float64, "int": np.int64, "bool": np.bool_}
@@ -219,6 +219,12 @@ class Agent:
     tree decides and the step moves, the step seeing what the leaves wrote and the next
     tick what the step wrote. ``step = None`` in a subclass drops a step it would inherit.
 
+    The step, the leaves and conditions, and their halt hooks are all written in the class's
+    body, or inherited from a class that wrote them there. A function written elsewhere and
+    assigned in the class (``step = move``, ``@agents.leaf(halt=undo)`` with ``undo``
+    outside, ``go = agents.leaf(go)``) is refused, and so is a class made with
+    ``type(...)``: Kiln reads and compiles each one as a method of the class it was written in.
+
     ``Drone.tree_view(pop)`` shows the tree at work: its ``nodes``, how many agents each
     node returned SUCCESS, RUNNING and FAILURE for at their last run (``counts``), and
     ``draw(x, y)``, which puts both on screen in a panel::
@@ -242,8 +248,10 @@ class Agent:
             function around the class, or uses ``self`` as an object (``print(self)``,
             ``seen.append(self)``); its tree holds a leaf or a halt hook not written in
             the class, a leaf that can end without returning its status, or leaves that
-            take different arguments (its step too); or its ``kinds`` or
-            ``intent`` aren't tuples of names (``intent`` of its fields).
+            take different arguments (its step too); its step isn't written in a class
+            body; or its ``kinds`` or ``intent`` aren't tuples of names (``intent`` of its
+            fields). A leaf, a condition or a halt hook not written in a class body is
+            refused where it is decorated.
         ValueError: When the class is made, if an ``is_kind`` in its tree names a kind
             that isn't in its ``kinds``.
     """
@@ -278,6 +286,8 @@ class Agent:
         cls._fields = fields
         _check_kinds(cls)
         step, tree = getattr(cls, "step", None), getattr(cls, "tree", None)
+        if "step" in vars(cls) and step is not None:  # an inherited step was checked in its class
+            written_in_class_body(step, "step", "def step(self, ...): ...")
         if "tree" in vars(cls) and "tree" not in fields and not isinstance(tree, _Node):
             raise TypeError(
                 f"{name}: tree is a Sequence or a Selector of the class's leaves (or one leaf), "

@@ -5,6 +5,7 @@ The ticking itself, a class's tree against py_trees on random trees and by hand,
 here.
 """
 
+import functools
 import math
 
 import numpy as np
@@ -84,11 +85,58 @@ def test_a_leaf_outside_a_class_is_refused():
         with pytest.raises(
             TypeError,
             match=rf"{fn.__name__} is written outside a class: a leaf is a method of an "
-            rf"agents.Agent class, as def {fn.__name__}\(self\): \.\.\.",
+            rf"agents.Agent class, written in its body, as def {fn.__name__}\(self\): \.\.\.",
         ):
             agents.leaf(fn)
     with pytest.raises(TypeError, match=r"<lambda> is written outside a class: a condition .*"):
         agents.condition(lambda self: True)
+
+
+class Holder(agents.Agent):
+    def go(self):
+        return agents.SUCCESS
+
+    tree = agents.leaf(go)
+
+
+class Callable:
+    def __call__(self, own):
+        return S
+
+
+def unwrapped(fn):
+    """A decorator that forgets functools.wraps."""
+
+    def w(*args):
+        return fn(*args)
+
+    return w
+
+
+def test_a_refusal_names_the_function_it_holds():
+    with pytest.raises(
+        TypeError,
+        match=r"a leaf is a function written in an agents.Agent class's body, as "
+        r"def go\(self\): \.\.\., not a functools.partial of go",
+    ):
+        agents.leaf(functools.partial(Holder.go))
+    with pytest.raises(
+        TypeError,
+        match=r"a condition is a function written in .*, as def go\(self\): \.\.\., "
+        r"not a Callable object",
+    ):
+        agents.condition(Callable())
+    with pytest.raises(
+        TypeError,
+        match="w wraps act without functools.wraps, so the leaf isn't written in a class body: "
+        "give the decorator functools.wraps, or write act without it",
+    ):
+
+        class Wrapped(agents.Agent):
+            @agents.leaf
+            @unwrapped
+            def act(self):
+                return agents.SUCCESS
 
 
 def test_nodes_must_be_tree_nodes():
