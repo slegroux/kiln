@@ -782,7 +782,7 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
     seq.start()
     origin = seq._grid
     seq._tick(origin - 4000)  # the first frame: step 0 scheduled
-    monkeypatch.setitem(sequencer._clock, "heard", origin + 6000.0)  # the frame's reading
+    monkeypatch.setitem(effects._clock, "heard", origin + 6000.0)  # the frame's reading
     assert seq.beat == pytest.approx(0.25, abs=1e-9) and seq.phase == pytest.approx(0.25, abs=1e-9)
     assert seq.bar == 0  # (the float rounding depends on where the sample clock stands)
     # A reopen holds the engine lock: the read neither waits nor drops the last reading.
@@ -803,7 +803,7 @@ def test_beat_reads_the_clock_once_a_frame_and_never_waits_for_a_reopen(monkeypa
         assert effects._heard(sample_time(block)) is None
         effects._frame_clock()  # a frame's reading
         assert time.perf_counter() - t < 0.05
-        assert sequencer._clock["heard"] == origin + 6000.0
+        assert effects._clock["heard"] == origin + 6000.0
     finally:
         release.set()
         thread.join()
