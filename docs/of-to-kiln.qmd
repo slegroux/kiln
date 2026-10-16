@@ -634,11 +634,21 @@ These have no oF counterpart.
 ### Agents
 
 `kiln.agents` (`from kiln import agents`) is Kiln's own: agents kept as arrays, their
-senses, steering forces and a vectorized behaviour tree. None of it has an oF counterpart.
+senses and steering forces, and agent classes that decide with a step or a behaviour tree.
+None of it has an oF counterpart.
 The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 
 | oF | Kiln | Notes |
 |---|---|---|
+| none | `kiln.agents.Agent` | The base of an agent class: fields declared with types (float, int or bool) and a `step(self, ...)`, a `tree` of leaves, or both (the tree decides, then the step moves), written for one agent, which Kiln runs for every agent, compiled. `class Grazer(agents.Agent, debug=False)`; `debug=True` runs the step, the tree, or both, as plain Python. |
+| none | `kiln.agents.Agent.population` | `Grazer.population(n, **values)` makes an `agents.Population` with a column for every field, each at its default unless given. |
+| none | `kiln.agents.Agent.run` | `Grazer.run(pop, *args, rng=rng)` runs every agent's `step`, or ticks every agent's `tree` (then its `step`, if it has both) and returns each one's status, passing `args` after `self`; the first run compiles it, or loads it from the cache on disk. A step that draws random numbers takes them from `rng`. |
+| none | `kiln.agents.Agent.tree_view` | `Drone.tree_view(pop)` shows a class's tree at work on `pop`: `nodes` as `(depth, name)` pairs, `counts`, an array of `(len(nodes), 3)`: how many agents each node returned FAILURE, SUCCESS and RUNNING for at their last run, and `draw(x, y)`, a panel of both in the look of `Gui`. |
+| none | `kiln.agents.Agent.random` | Inside `step`, `self.random()` is this agent's next random number in [0, 1), drawn from the `rng` passed to `run`: the same seed gives the same run on one core or all cores. |
+| none | `kiln.agents.Agent.normal` | Inside `step`, `self.normal(mu, sigma)` is this agent's next normally distributed random number, drawn as `self.random()` is. |
+| none | `kiln.agents.Agent.intent_age` | Inside `step` or a leaf, `self.intent_age("goal_x")` is how many seconds ago a mind last wrote this agent's intent field `goal_x` (`pop.write`), inf if never. |
+| none | `kiln.agents.Agent.kinds` | `kinds = ("prey", "predator")` in the class names its kinds: `population` gives them to the population, and `is_kind` in its tree tests them. |
+| none | `kiln.agents.Agent.intent` | `intent = ("goal_x", "goal_y")` in the class names the fields a mind may write (`agents.Minds`, `pop.write`): the population declares them as intent fields. |
 | none | `kiln.agents.Population` | Agents kept as numpy arrays, one row per agent: `pos`, `vel`, a stable `id`, a `kind` and your own fields. `Population(n, dim=2, kinds=("agent",), intent=(), **fields)`. |
 | none | `kiln.agents.Population.pos` | `(n, dim)` positions. |
 | none | `kiln.agents.Population.vel` | `(n, dim)` velocities, in world units per second. |
@@ -737,18 +747,19 @@ The [Agents tutorial](tutorials/agents.qmd) builds a flock and a shoal with it.
 | none | `kiln.agents.Selection.TOURNAMENT` | The fittest of `tournament_size` agents drawn at random. The default. |
 | none | `kiln.agents.Selection.ROULETTE` | An agent drawn with odds in proportion to its fitness above the lowest. |
 | none | `kiln.agents.Status` | `FAILURE`, `SUCCESS` and `RUNNING`: what a tree node returns for an agent. |
+| none | `kiln.agents.SUCCESS` | What a leaf of an agent class returns when it is done: `return agents.SUCCESS` (`Status.SUCCESS`). |
+| none | `kiln.agents.FAILURE` | What a leaf of an agent class returns when it failed (`Status.FAILURE`). |
+| none | `kiln.agents.RUNNING` | What a leaf of an agent class returns while it is still at work (`Status.RUNNING`). |
 | none | `kiln.agents.Sequence` | A tree node that runs its children in order while they succeed. `memory=True` resumes at the running child. |
 | none | `kiln.agents.Selector` | A tree node that tries its children in priority order until one succeeds or runs. |
-| none | `kiln.agents.leaf` | Decorator: makes a tree leaf from `fn(pop, idx)`, which acts on the agents `idx` and returns a `Status` per agent. `halt=` runs when a higher branch cuts the leaf off. |
-| none | `kiln.agents.condition` | Decorator: makes a tree leaf from a test `fn(pop, idx)` that returns booleans: SUCCESS or FAILURE. |
-| none | `kiln.agents.is_kind` | A condition that succeeds for the agents of one kind: branches a tree by species. |
-| none | `kiln.agents.Tree` | A behaviour tree that every agent of a population runs, ticked all at once; follows the population's ids through kill and spawn. |
-| none | `kiln.agents.Tree.pop` | The population the tree ticks. |
-| none | `kiln.agents.Tree.root` | The root node. |
-| none | `kiln.agents.Tree.tick` | Ticks the tree once for every agent; returns the root's status per agent. |
-| none | `kiln.agents.Tree.nodes` | The nodes in pre-order as `(depth, name)` pairs. |
-| none | `kiln.agents.Tree.counts` | `(len(nodes), 3)` how many agents each node returned FAILURE, SUCCESS and RUNNING for at the last tick. |
-| none | `kiln.agents.Tree.draw` | `tree.draw(x, y)` draws the tree on screen with its live counts: a panel in the look of `Gui`. |
+| none | `kiln.agents.leaf` | Decorator: makes a tree leaf of a method of an `Agent` class, `def go(self, dt)`, written for one agent and returning `agents.SUCCESS`, `FAILURE` or `RUNNING`. `halt=` names a method of the class, called for an agent whose run of the leaf a higher branch cut off. |
+| none | `kiln.agents.condition` | Decorator: makes a tree leaf of a test, a method of an `Agent` class written for one agent that returns True (SUCCESS) or False (FAILURE). |
+| none | `kiln.agents.is_kind` | A condition that succeeds for the agents of one kind (the class's `kinds`): branches a tree by species. |
+| none | `kiln.agents.TreeView` | An agent class's tree at work on a population, from `Drone.tree_view(pop)`; drawn by `draw`. |
+| none | `kiln.agents.TreeView.pop` | The population the view reads. |
+| none | `kiln.agents.TreeView.nodes` | The nodes in pre-order as `(depth, name)` pairs. |
+| none | `kiln.agents.TreeView.counts` | `(len(nodes), 3)` how many agents each node returned FAILURE, SUCCESS and RUNNING for at their last run. |
+| none | `kiln.agents.TreeView.draw` | `view.draw(x, y)` draws the tree on screen with its live counts: a panel in the look of `Gui`. |
 | none | `kiln.agents.Rhythm` | A periodic quantity per agent (breathing, a wingbeat, a pulse) as a rule of time: a phase advancing at each agent's own rate, read through a `Wave`. `Rhythm(pop, rate, depth=1.0, wave=Wave.SINE, *, name="rhythm", rng=None)`; `rate` and `depth` are a number or the name of a field of `pop`. Runs on Kiln's clock (the frame's start in a running sketch, the step's time in a fixed step, `kiln.clock.time` elsewhere), and on the heard clock, `kiln.master.time`, while sound is in use (the device plays, or `kiln.sound.offline.rendering`): there a change takes effect at the render horizon, so an `agents.Voices` plays the same rule in phase. |
 | none | `kiln.agents.Rhythm.pop` | The population whose agents carry the rhythm. |
 | none | `kiln.agents.Rhythm.rate` | Cycles per second, as given: a number or a field name. |

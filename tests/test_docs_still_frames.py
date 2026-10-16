@@ -11,6 +11,7 @@ be pixel-identical. A video renders one frame here, and sound nothing.
 
 import contextlib
 import importlib.util
+import linecache
 import re
 import sys
 import traceback
@@ -93,6 +94,11 @@ def test_one_frame_stills_draw_their_second_frame_the_same(page, monkeypatch):
     monkeypatch.chdir((DOCS / page).parent)
 
     text = (DOCS / page).read_text()
+    # The kernel keeps each cell's source where inspect finds it (IPython puts it in
+    # linecache), and an agents.Agent class compiles its step from that source.
+    # numba keeps compiled code next to a source file, and these cells have none.
+    monkeypatch.setitem(linecache.cache, page, (len(text), None, text.splitlines(True), page))
+    monkeypatch.setattr("kiln.agents._compile.CACHE", False)
     namespace = {"__name__": "__main__"}
     for cell in CELL.finditer(text):
         source = cell.group(1)

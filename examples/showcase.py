@@ -8,9 +8,9 @@ room for it. Panels 12 to 15 are the GPU objects: images and textures, an Fbo,
 a Shader material, and a Mesh against a Vbo. Then come TrueType text and a
 kiln.Gui of its own, pinned inside its panel; instancing (thousands of arrows in
 one draw); GPGPU particles stepped in float Fbos; and kiln.agents, a flock and
-its predator deciding with one behaviour tree, the flock grazing a moss Field,
-breeding and dying. The wide panel along the bottom is sound: silent until you
-click it (it needs the sound extra, kiln-gl[sound]). The
+its predator written as one Agent class whose behaviour tree decides, the flock
+grazing a moss Field, breeding and dying. The wide panel along the bottom is
+sound: silent until you click it (it needs the sound extra, kiln-gl[sound]). The
 Rose Gui is pinned: it snaps back if its header is dragged, and Tab never hides it
 (a Tab mid-drag ends the drag). In a window too small for it to fit beside the rose
 it starts folded, and its chevron unfolds it.
@@ -32,7 +32,6 @@ Keys    space pause   t trails   c clear trails   b background colour
 Run: uv run python examples/showcase.py [--frames N]
 """
 
-import importlib.util
 import math
 import tempfile
 from pathlib import Path
@@ -295,15 +294,16 @@ void main() {
 """
 
 
-# Agents: a flock and its predator in one kiln.agents Population, and one behaviour tree
-# that decides for all of them each step. The flock grazes a moss Field and lives off it:
+# Agents: a flock and its predator, written as one agents.Agent class of two kinds. Its
+# behaviour tree, whose leaves are written for one agent, decides what each is doing and the
+# force that asks for, and its step moves it. The flock grazes a moss Field and lives off it:
 # it pays for living, has children with energy to spare and dies hungry or caught.
 WORLD = (298, 198)  # the agents' box in their panel, in points; it wraps round
 FLOCK_N = 199  # prey; one predator makes 200
 ROOM = FLOCK_N + 1  # the most the panel holds: children fill the places of the dead
 PREY = 0  # the index of "prey" in the population's kinds
 FLOCK, BOLT, CHASE, PROWL = range(4)  # what an agent is doing: the tree sets it
-SPEEDS = np.array([42.0, 80.0, 70.0, 34.0])  # top speed in each mode, points a second
+SPEEDS = (42.0, 80.0, 70.0, 34.0)  # top speed in each mode, points a second
 SIGHT, FEAR = 60.0, 38.0  # how far the agents see, and how close the predator scares
 MOSS_CELLS = (50, 33)  # the moss Field's grid over WORLD: about 6 points a cell
 REGROW = 0.12  # how fast the moss grows back, per second
@@ -315,37 +315,108 @@ CATCH = 4.0  # how close the predator comes to catch the prey it hunts
 MOSS = (78, 128, 80, 96)  # faint: the flock reads over it
 
 
-@agents.condition
-def predator_near(pop, idx):
-    return (pop.kind[idx] == PREY) & (pop.senses.nearest_of("predator")[1][idx] < FEAR)
+class Creature(agents.Agent):
+    """A prey of the flock or its predator: the tree picks a mode and its force, the step moves."""
+
+    kinds = ("prey", "predator")
+    mode: int = FLOCK
+    energy: float = 0.0
+    # The force the agent's mode asks for, set by its leaf: every branch of the tree ends in one.
+    ax: float = 0.0
+    ay: float = 0.0
+    # The moss's slope under the agent. A Field is read over arrays, so the sketch finds it
+    # before the run, and a hungry prey heads up it, toward thicker moss.
+    slope_x: float = 0.0
+    slope_y: float = 0.0
+
+    @agents.condition
+    def predator_near(self):
+        if self.kind != PREY:
+            return False
+        for other in self.neighbours:
+            if other.kind != PREY and other.distance < FEAR:
+                return True
+        return False
+
+    @agents.condition
+    def prey_in_sight(self):
+        for other in self.neighbours:
+            if other.kind == PREY:
+                return True
+        return False
+
+    @agents.leaf
+    def bolt(self):
+        """Evades the nearest predator, where it will be."""
+        self.mode = BOLT
+        near, x, y, vx, vy = math.inf, 0.0, 0.0, 0.0, 0.0
+        for other in self.neighbours:
+            if other.kind != PREY and other.distance < near:
+                near = other.distance
+                x, y, vx, vy = other.pos[0], other.pos[1], other.vel[0], other.vel[1]
+        fx, fy = agents.evade(self, (x, y), (vx, vy), SPEEDS[BOLT])
+        self.ax, self.ay = 3.0 * fx, 3.0 * fy
+        return agents.RUNNING
+
+    @agents.leaf
+    def flock(self):
+        """Flocks, and grazes: the hungrier the prey, the harder it heads up the moss's slope."""
+        self.mode = FLOCK
+        sx, sy = agents.separate(self, 8)
+        lx, ly = agents.align(self, 30)
+        cx, cy = agents.cohere(self, 30)
+        wx, wy = agents.wander(self, 40)
+        hungry = min(max(1 - self.energy / BREED, 0.0), 1.0)
+        if max(abs(self.slope_x), abs(self.slope_y)) <= 1e-4:
+            hungry = 0.0  # on even moss, just flock
+        up = (self.pos[0] + self.slope_x, self.pos[1] + self.slope_y)
+        gx, gy = agents.seek(self, up, SPEEDS[FLOCK])
+        self.ax = 2.5 * sx + 1.2 * lx + 0.8 * cx + wx + hungry * gx
+        self.ay = 2.5 * sy + 1.2 * ly + 0.8 * cy + wy + hungry * gy
+        return agents.RUNNING
+
+    @agents.leaf
+    def hunt(self):
+        """Pursues the nearest prey, where it will be."""
+        self.mode = CHASE
+        near, x, y, vx, vy = math.inf, 0.0, 0.0, 0.0, 0.0
+        for other in self.neighbours:
+            if other.kind == PREY and other.distance < near:
+                near = other.distance
+                x, y, vx, vy = other.pos[0], other.pos[1], other.vel[0], other.vel[1]
+        fx, fy = agents.pursue(self, (x, y), (vx, vy), SPEEDS[CHASE])
+        self.ax, self.ay = 2.0 * fx, 2.0 * fy
+        return agents.RUNNING
+
+    @agents.leaf
+    def prowl(self):
+        self.mode = PROWL
+        wx, wy = agents.wander(self, 60)
+        hx, hy = agents.arrive(self, (WORLD[0] / 2, WORLD[1] / 2), 34, 80)
+        self.ax, self.ay = wx + hx, wy + hy
+        return agents.RUNNING
+
+    tree = agents.Selector(
+        agents.Sequence(predator_near, bolt, name="scared: bolt"),
+        agents.Sequence(agents.is_kind("prey", name="is prey"), flock, name="prey: flock, graze"),
+        agents.Sequence(prey_in_sight, hunt, name="sees prey: hunt"),
+        prowl,
+        name="flock and predator",
+    )
+
+    def step(self, dt):
+        """Moves the agent by its mode's force, at most at its mode's top speed; the world wraps."""
+        self.vel[0] += self.ax * dt
+        self.vel[1] += self.ay * dt
+        top = SPEEDS[self.mode]
+        speed = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        if speed > top:
+            self.vel[0] *= top / speed
+            self.vel[1] *= top / speed
+        self.pos[0] = (self.pos[0] + self.vel[0] * dt) % WORLD[0]
+        self.pos[1] = (self.pos[1] + self.vel[1] * dt) % WORLD[1]
 
 
-@agents.condition
-def prey_in_sight(pop, idx):
-    senses: agents.Senses = pop.senses  # this step's neighbours, found once by pop.sense
-    return np.isfinite(senses.nearest_of("prey")[1][idx])
-
-
-def set_mode(mode):
-    """A leaf that puts every agent reaching it in ``mode``, named after the mode."""
-
-    def act(pop, idx):
-        pop.mode[idx] = mode
-        return agents.Status.RUNNING
-
-    act.__name__ = ("flock", "bolt", "hunt", "prowl")[mode]
-    return agents.leaf(act)
-
-
-BRAIN = agents.Selector(
-    agents.Sequence(predator_near, set_mode(BOLT), name="scared: bolt"),
-    agents.Sequence(
-        agents.is_kind("prey", name="is prey"), set_mode(FLOCK), name="prey: flock, graze"
-    ),
-    agents.Sequence(prey_in_sight, set_mode(CHASE), name="sees prey: hunt"),
-    set_mode(PROWL),
-    name="flock and predator",
-)
 TREE_SCALE = 0.72  # the tree's panel, shrunk to fit inside the agents panel
 
 
@@ -451,8 +522,10 @@ class Showcase(kiln.App):
             ("wash", kiln.Style(fill=(*TEAL, 150), rect_mode=RectMode.CENTER)),
             ("glow", kiln.Style(fill=(*EMBER, 200), blend=Blend.ADD)),
         ]
-        # Sound stays off until the first click: no audio device, and Numba is not even imported.
-        self.sound_missing = importlib.util.find_spec("numba") is None
+        # Sound stays off until the first click: no audio device is opened before it. The
+        # click finds out whether PortAudio (the sound extra) is there; if not, the panel
+        # says how to install it.
+        self.sound_missing = False
         self.sound_on = False
         self.synth = self.pluck = None
         self.groove = None  # the Sequencer, made on the first click
@@ -492,16 +565,14 @@ class Showcase(kiln.App):
         self.agent_rng = np.random.default_rng(11)
         n = FLOCK_N + 1
         heading = self.agent_rng.uniform(0, math.tau, n)
-        self.flock = agents.Population(
+        self.flock: agents.Population = Creature.population(
             n,
-            kinds=("prey", "predator"),
             kind=[PREY] * FLOCK_N + [1],
             pos=self.agent_rng.uniform((0, 0), WORLD, (n, 2)),
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * SPEEDS[FLOCK],
-            mode=np.zeros(n, np.int8),
             energy=self.agent_rng.uniform(0.4, 1.0, n),
         )
-        self.brain = agents.Tree(self.flock, BRAIN)
+        self.brain = Creature.tree_view(self.flock)  # the tree's nodes and counts, for hover
         # Moss grows back toward a patchy cap, thick in some places and thin in others.
         cx, cy = np.meshgrid(*(np.arange(c) * 0.12 for c in MOSS_CELLS), indexing="ij")
         patches = np.clip(1.6 * kiln.noise(cx, cy) - 0.35, 0.05, 1.0)
@@ -513,38 +584,18 @@ class Showcase(kiln.App):
             self.step_agents(1 / 60)
 
     def step_agents(self, dt):
-        """Sense, decide, steer, move, eat, live: one step of the flock and its predator."""
+        """Sense, decide and move, eat, live: one step of the flock and its predator."""
         pop, rng, moss = self.flock, self.agent_rng, self.moss
         pop.sense(SIGHT)  # once per step: the tree and the forces read it
-        self.brain.tick()  # every agent picks its mode
-        hunter = pop.senses.nearest_of("predator")[0]
-        quarry = pop.senses.nearest_of("prey")[0]
-        # Flocking prey graze: a hungry one heads up the moss's slope, toward thicker moss.
-        hungry = np.clip(1 - pop.energy / BREED, 0, 1) * (pop.mode == FLOCK)
-        slope = np.zeros_like(pop.pos)
-        slope[hungry > 0] = moss.gradient(pop.pos[hungry > 0])
-        hungry *= np.abs(slope).max(axis=1) > 1e-4  # on even moss, just flock
-        forces = np.select(
-            [pop.mode[:, None] == mode for mode in (FLOCK, BOLT, CHASE)],
-            [
-                2.5 * agents.separate(pop, 8)
-                + 1.2 * agents.align(pop, 30)
-                + 0.8 * agents.cohere(pop, 30)
-                + agents.wander(pop, 40, rng)
-                + hungry[:, None] * agents.seek(pop, pop.pos + slope, SPEEDS[FLOCK]),
-                3.0 * agents.evade(pop, pop.pos[hunter], pop.vel[hunter], SPEEDS[BOLT]),
-                2.0 * agents.pursue(pop, pop.pos[quarry], pop.vel[quarry], SPEEDS[CHASE]),
-            ],
-            agents.wander(pop, 60, rng) + agents.arrive(pop, np.divide(WORLD, 2), 34, 80),
-        )
-        pop.vel += forces * dt
-        pop.step(dt, SPEEDS[pop.mode])
-        pop.pos %= WORLD
+        pop.slope_x[:], pop.slope_y[:] = moss.gradient(pop.pos).T
+        Creature.run(pop, dt, rng=rng)  # each agent's tree picks its mode, its step moves it
         # Eat, pay for living, die hungry or caught, and fill the room the dead leave.
         prey = pop.kind == PREY
         pop.energy[prey] += moss.take(pop.pos[prey], BITE * dt)
         moss.step(dt)
         agents.metabolize(pop, dt, LIVE * prey)  # the predator lives on: it never tires
+        senses: agents.Senses = pop.senses  # the neighbours the run saw, found by pop.sense
+        quarry = senses.nearest_of("prey")[0]
         caught = np.zeros(len(pop), bool)
         chaser = np.flatnonzero(~prey & (pop.mode == CHASE) & (quarry >= 0))
         near = np.linalg.norm(pop.pos[quarry[chaser]] - pop.pos[chaser], axis=1) < CATCH

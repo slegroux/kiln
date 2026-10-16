@@ -20,7 +20,7 @@ them to a report (``~/.omc/reports/2026-10-10-kiln-multimodal-agents/probe-<date
    controls of every instrument moved once per 60 Hz frame, plus the Python cost of one
    control write.
 3. The whole loop at 2,000 agents with the sound running, on the audio device at gain 0:
-   per frame ``pop.sense``, a small tree, steering, ``pop.step``, ``agents.Voices.update``
+   per frame ``pop.sense``, a small class tree, steering, ``pop.step``, ``agents.Voices.update``
    (8 slots to the agents nearest a listener, the next 256 as bank partials, everyone else
    the crowd, all breathing by one ``Rhythm``), and ``kiln.circles`` sized by the rhythm.
    Over ``--seconds`` it reports the frame work (update to the end of draw) as median, p95
@@ -29,7 +29,7 @@ them to a report (``~/.omc/reports/2026-10-10-kiln-multimodal-agents/probe-<date
    renders and the frame is presented, so it excludes the GPU and present time.
 
 The header and the report carry the load average and a load gauge, ``bench/agents.py``'s
-tree tick (0.60 ms when the machine is quiet), measured before every part: timings run high
+tree tick (0.08 ms when the machine is quiet), measured before every part: timings run high
 above LOAD_QUIET, and ``--wait-load S`` waits up to S seconds for the 1-minute load to drop
 below it before starting.
 
@@ -70,6 +70,8 @@ import time
 
 import numpy as np
 
+from kiln import agents
+
 SAMPLE_RATE = 48000
 BUFFER = 256
 BUFFER_S = BUFFER / SAMPLE_RATE
@@ -88,7 +90,7 @@ MAX_SPEED = 200.0
 FRAME_GATE_MS = 1000.0 / FRAME_HZ
 LOAD_QUIET = 3.0  # the 1-minute load below which the probe counts the machine as quiet
 LOAD_INCONCLUSIVE = 6.0
-GAUGE_QUIET_MS = 0.60  # bench/agents.py's tree tick on a quiet machine
+GAUGE_QUIET_MS = 0.08  # bench/agents.py's tree tick on a quiet machine (load below 2)
 REPORT_DIR = pathlib.Path("~/.omc/reports/2026-10-10-kiln-multimodal-agents").expanduser()
 HERE = pathlib.Path(__file__).resolve().parent
 
@@ -102,7 +104,7 @@ def uptime() -> str:
 
 
 def gauge_ms() -> float:
-    """``bench/agents.py``'s tree tick (median ms): about 0.60 on a quiet machine."""
+    """``bench/agents.py``'s tree tick (median ms): about 0.08 on a quiet machine."""
     spec = importlib.util.spec_from_file_location("bench_agents", HERE / "agents.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -469,43 +471,51 @@ def sounding(voices) -> tuple[int, int, int, int]:
     return int((active & slots & gate).sum()), int((active & slots & ~gate).sum()), rows, crowd
 
 
+class Mood(agents.Agent):
+    """Scatters when crowded, flocks otherwise: the tree sets ``mode``, steering reads it."""
+
+    mode: int = 0
+
+    @agents.condition
+    def crowded(self):
+        count = 0
+        for _ in self.neighbours:
+            count += 1
+        return count > 12
+
+    @agents.leaf
+    def scatter(self):
+        self.mode = 1
+        return agents.RUNNING
+
+    @agents.leaf
+    def flock(self):
+        self.mode = 0
+        return agents.RUNNING
+
+    tree = agents.Selector(agents.Sequence(crowded, scatter), flock)
+
+
 def part_loop(seconds: float) -> dict:
     import kiln
-    from kiln import agents
     from kiln._window import GlfwWindow
     from kiln.sound import _shared
 
     block = _shared.block
     w, h = WORLD
 
-    @agents.condition
-    def crowded(pop, idx):
-        return pop.senses.count[idx] > 12
-
-    @agents.leaf
-    def scatter(pop, idx):
-        pop.mode[idx] = 1
-        return agents.Status.RUNNING
-
-    @agents.leaf
-    def flock(pop, idx):
-        pop.mode[idx] = 0
-        return agents.Status.RUNNING
-
-    tree_root = agents.Selector(agents.Sequence(crowded, scatter), flock)
-
     class Loop(kiln.App):
         def setup(self):
             kiln.clock.target_fps = FRAME_HZ
             self.rng = np.random.default_rng(1987)
             heading = self.rng.uniform(0, 2 * np.pi, AGENTS)
-            self.pop = agents.Population(
+            self.pop = Mood.population(
                 AGENTS,
                 pos=self.rng.uniform((0.2 * w, 0.2 * h), (0.8 * w, 0.8 * h), (AGENTS, 2)),
                 vel=np.column_stack([np.cos(heading), np.sin(heading)]) * CRUISE,
-                mode=np.zeros(AGENTS, np.int8),
             )
-            self.tree = agents.Tree(self.pop, tree_root)
+            self.pop.sense(SIGHT)
+            Mood.run(self.pop)  # compiled (or loaded from the cache) here, not in a frame
             self.pop.add_field("rate", self.rng.uniform(0.2, 0.6, AGENTS))
             self.pop.add_field("pitch", 110.0 * 2 ** self.rng.uniform(0, 3, AGENTS))
             self.pop.add_field("pan", np.zeros(AGENTS))
@@ -533,7 +543,7 @@ def part_loop(seconds: float) -> dict:
             t = time.perf_counter()
             pop.sense(SIGHT)
             t = self.tick("sense", t)
-            self.tree.tick()
+            Mood.run(pop)
             t = self.tick("tree", t)
             apart = 3.0 * agents.separate(pop, SPACE)
             together = apart + 1.2 * agents.align(pop, SIGHT) + 0.12 * agents.cohere(pop, SIGHT)
@@ -847,8 +857,8 @@ def report_text(r: dict) -> str:
         "- 1-minute load before each part: "
         + ", ".join(f"{k} {v['load']:.2f}" for k, v in r["gauges"].items())
         + f" (quiet: below {LOAD_QUIET})",
-        f"- load gauge, `bench/agents.py` tree tick median ms (quiet: {GAUGE_QUIET_MS:.2f}): "
-        + ", ".join(f"{k} {v['tick']:.2f}" for k, v in r["gauges"].items()),
+        f"- load gauge, `bench/agents.py` tree tick median ms (quiet: {GAUGE_QUIET_MS:.3f}): "
+        + ", ".join(f"{k} {v['tick']:.3f}" for k, v in r["gauges"].items()),
         f"- verdict: {r['verdict']}",
         f"- {BUFFER}-frame buffers at {SAMPLE_RATE} Hz = {BUFFER_S * 1e3:.3f} ms; "
         f"{os.cpu_count()} cpus",
@@ -987,7 +997,7 @@ def probe(args) -> None:
         load = os.getloadavg()[0]
         result["gauges"][name] = {"load": load, "tick": gauge_ms()}
         print(
-            f"[{name}] load {load:.2f}, gauge {result['gauges'][name]['tick']:.2f} ms", flush=True
+            f"[{name}] load {load:.2f}, gauge {result['gauges'][name]['tick']:.3f} ms", flush=True
         )
         return run_part(*part)
 
@@ -1001,7 +1011,7 @@ def probe(args) -> None:
     state = "quiet" if worst < LOAD_QUIET else "loaded"
     result["verdict"] = (
         f"{state}: worst 1-minute load {worst:.2f} (threshold {LOAD_QUIET}), "
-        f"worst gauge {tick:.2f} ms against {GAUGE_QUIET_MS:.2f} ms quiet "
+        f"worst gauge {tick:.3f} ms against {GAUGE_QUIET_MS:.3f} ms quiet "
         f"({tick / GAUGE_QUIET_MS:.1f}x)"
     )
     text = report_text(result)

@@ -95,10 +95,10 @@ PANELS = {
         [("GPGPU particles", "gpgpu")],
     ),
     "p_agents": Panel(
-        "`kiln.agents`: a flock of about 200 and a predator in one `Population`, steered by "
-        "separate, align, cohere, evade and pursue; the prey graze a moss `Field`, pay for "
-        "living (`metabolize`), breed (`reproduce`) and `die`, and a behaviour tree decides "
-        "for all of them (hover to see it)",
+        "`kiln.agents`: a flock of about 200 and a predator written as one `Agent` class, "
+        "steered by separate, align, cohere, evade and pursue; the prey graze a moss `Field`, "
+        "pay for living (`metabolize`), breed (`reproduce`) and `die`, and each one's "
+        "behaviour tree decides (hover to see it)",
         [
             ("Agents: a flock that decides", "agents"),
             ("Ecosystems: fields, life and evolved brains", "ecosystems"),

@@ -40,8 +40,8 @@ class Population:
     Agents are spawned at the end and killed anywhere: ``kill`` closes the gaps, keeping
     the survivors in order, so an agent's index can change. Its ``id`` never does, and an
     id is never given to another agent, so code outside the frame loop refers to agents by
-    id and turns ids into indices with ``index_of``. A ``Tree`` follows ``pop.id`` by
-    itself.
+    id and turns ids into indices with ``index_of``. An agent class's tree keeps each
+    agent's state in a field, so it follows kill and spawn by itself.
 
     Intent fields, declared with ``intent=``, are the ones set from outside the
     simulation (a mind, a network message) through ``write``, which is safe to call from
@@ -254,7 +254,7 @@ class Population:
         return len(self._id)
 
     def __repr__(self) -> str:
-        fields = [name for name in self._shapes if name not in _BUILT_IN]
+        fields = [name for name in self._shapes if name not in _BUILT_IN and name[0] != "_"]
         return (
             f"<Population of {len(self)} in {self.dim}D, kinds {list(self.kinds)}, "
             f"fields {fields}, intent {list(self.intent)}>"
@@ -313,7 +313,7 @@ class Population:
         if unknown:
             raise ValueError(
                 f"spawn got {unknown}, which are not fields of this population: "
-                f"{[name for name in self._shapes if name != 'kind']}"
+                f"{[name for name in self._shapes if name != 'kind' and name[0] != '_']}"
             )
         old = len(self)
         new = {"kind": self._kinds_of(self.kinds[0] if kind is None else kind, k)}
@@ -342,10 +342,10 @@ class Population:
     def kill(self, mask: ArrayLike) -> None:
         """Removes agents and closes the gaps, keeping the survivors in order.
 
-        Their ids are not given out again. Kill between ticks of a ``Tree``, never from
-        inside one of its leaves: mark the agents in a field there and kill them after
-        the tick. The tree then drops the dead agents' state at its next tick, without
-        calling any ``halt`` hook.
+        Their ids are not given out again. Kill between runs of an agent class, never
+        from inside its step or leaves: mark the agents in a field there and kill them
+        after the run. A class's tree keeps the survivors' state, and drops the dead
+        agents' without calling any ``halt`` hook.
 
         Args:
             mask: A boolean array of ``len(pop)``, True for the agents to remove, or an
@@ -461,11 +461,10 @@ class Population:
     def intent_age(self, field: str) -> np.ndarray:
         """Seconds since each agent's last ``write`` of an intent field, on Kiln's clock.
 
-        A tree can fall back to its own behaviour when an agent's intent is stale::
+        A tree can fall back to its own behaviour when an agent's intent is stale; in an
+        agent class's leaf, ``self.intent_age("goal_x")`` reads one agent's::
 
-            @agents.condition
-            def has_fresh_goal(pop, idx):
-                return pop.intent_age("goal")[idx] < 2.0
+            fresh = pop.intent_age("goal_x") < 2.0
 
         Args:
             field: An intent field.

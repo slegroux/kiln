@@ -8,7 +8,8 @@
 # Kiln against its annotations (tests/conftest.py sets KILN_TYPECHECK=1), then unchecked,
 # which is how sketches run and the only way Kiln's own messages for a wrong type are
 # reached. Tests marked `slow` (whole-track renders, large randomized checks) run locally
-# before merges, not here.
+# before merges, not here, except the agent-class ones: ci-agents-slow.yml runs those
+# nightly and on changes to the agents.
 # `import kiln` does not open a window or touch OpenGL, so no display is needed.
 # Sound tests that need an audio device are marked `audio` and run locally too; the
 # offline sound tests (the "sound" extra, no device, no libportaudio) run here.

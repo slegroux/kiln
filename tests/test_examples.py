@@ -211,6 +211,7 @@ def test_vbo_matches_mesh():
         "26_chorus.py",
         "27_paths.py",
         "28_flow_field.py",
+        "30_foragers.py",
         "showcase.py",
         "stress.py",
         "abyss.py",
@@ -414,7 +415,9 @@ def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
     assert (app.pop.mode[far] == module.FLOCK).all()
     # The tree's counts are what the overlay shows: every spark took one of the two branches.
     counts = dict(zip((name for _, name in app.tree.nodes), app.tree.counts, strict=False))
-    assert counts["flee_mouse"][2] + counts["flock"][2] == module.N
+    assert counts["flee_mouse"][kiln.agents.RUNNING] + counts["flock"][kiln.agents.RUNNING] == (
+        module.N
+    )
     # Without a mouse in the window nobody flees.
     quiet = module.Flocking()
     render_frames(quiet, frames=10, size=(module.W, module.H))
@@ -434,6 +437,7 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
     module = load_example("17_predators.py")
     app = module.Predators()
     pop_after = {}
+    going = {}  # go_to_goal's counts: RUNNING on the way, SUCCESS once there
 
     frames = []
 
@@ -444,7 +448,10 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
         if frame == 2:  # the shoal's gone: nothing in sight, so a goal is all there is
             pop.kill(pop.kind == module.PREY)
         embers = pop.kind == module.PREDATOR
-        pop_after[frame] = (np.bincount(pop.mode[embers], minlength=5), pop.goal[embers].copy())
+        goal = np.column_stack([pop.goal_x[embers], pop.goal_y[embers]])
+        pop_after[frame] = (np.bincount(pop.mode[embers], minlength=5), goal)
+        counts = dict(zip((name for _, name in app.tree.nodes), app.tree.counts, strict=False))
+        going[frame] = counts["go_to_goal"].copy()
 
     seconds = module.GOAL_TTL
     stale = 10 + int(60 * seconds) + 30
@@ -454,18 +461,22 @@ def test_predators_eat_breed_and_obey_a_fresh_goal_until_it_goes_stale(pinned_cl
     # A click is written through the inbox: the goal lands a frame later, and they go.
     assert pop_after[20][0][module.GO] == module.N_PREDATORS
     assert (pop_after[20][1] == (300, 200)).all()
+    assert going[20][kiln.agents.RUNNING] == module.N_PREDATORS
+    arrived = [going[f][kiln.agents.SUCCESS] for f in range(20, stale - 30)]
+    assert max(arrived) > 0  # an ember within 24 points of the goal succeeds
     # The goal stays in the field, but is stale: the tree falls back to prowling.
     assert (pop_after[stale][1] == (300, 200)).all()
     assert pop_after[stale][0][module.PROWL] == module.N_PREDATORS
 
-    # With a shoal: the embers eat, the shoal breeds, and the tree follows the ids.
+    # With a shoal: the embers eat, the shoal breeds, and newborns join the tree.
     app = module.Predators()
     render_frames(app, frames=600, size=(module.W, module.H))
     pop = app.pop
     assert app.eaten > 0
     assert pop.id.max() >= module.N_PREY + module.N_PREDATORS  # newborns, with fresh ids
     assert (pop.kind == module.PREDATOR).sum() == module.N_PREDATORS
-    app.tree.tick()  # the last step may have killed or spawned: tick once more, then count
+    pop.sense(module.SIGHT)  # the last step may have killed or spawned: run once more, then count
+    module.Creature.run(pop, 1 / 60, rng=app.rng)
     assert app.tree.counts[0].sum() == len(pop)
     assert np.isin(pop.mode[pop.kind == module.PREDATOR], (module.HUNT, module.PROWL)).all()
     assert np.isin(pop.mode[pop.kind == module.PREY], (module.SCHOOL, module.FLEE)).all()
@@ -512,6 +523,24 @@ def test_meadow_steps_lets_hunters_in_and_out_and_draws_moss_and_grazers(pinned_
     render_frames(out, frames=20, size=(module.W, module.H), events=events)
     assert not out.world.hunting and not (out.world.pop.kind == module.HUNTER).any()
     assert app.caption and not out.caption
+
+
+def test_foragers_written_as_a_class_feed_on_the_coal_the_mouse_leads(pinned_clock):
+    module = load_example("30_foragers.py")
+    app = module.Foragers()
+    size = (module.W, module.H)
+    lead = [(0, MouseMove(300, 200))]
+    render_frames(app, frames=1, size=size, events=lead)
+    start = app.pop.energy.copy()
+    pixels = render_frames(app, frames=121, size=size, events=lead)
+    assert not_blank(pixels)
+    assert app.coal == (300, 200)
+    # 120 steps burn the same from every moth; the ones that reached the coal filled up.
+    fed = app.pop.energy > start - 120 * module.BURN / 60 + 1e-9
+    assert fed.any() and (app.pop.energy <= module.FULL).all()
+    paused = module.Foragers()
+    render_frames(paused, frames=10, size=size, events=[(3, KeyPress(ord(" ")))])
+    assert paused.paused and paused.time == pytest.approx(2 / 60)
 
 
 def test_neuroevolution_steps_fast_forwards_pauses_and_draws(pinned_clock, monkeypatch):
@@ -856,6 +885,12 @@ def test_showcase_names_every_public_api():
     # The agents names the panel has no place for, each with where it is shown instead.
     neuroevolution = "evolution and brains: examples/24_neuroevolution.py"
     elsewhere = {
+        # The panel's leaves are always RUNNING, and its conditions return True or False.
+        "SUCCESS": "a leaf that finishes: examples/17_predators.py (go_to_goal)",
+        "FAILURE": "a leaf that fails: the agents.Agent reference",
+        "Status": "the type of SUCCESS, FAILURE and RUNNING: the agents.Agent reference",
+        # What tree_view returns: the panel gets one (Creature.tree_view) and draws it.
+        "TreeView": "the type of Creature.tree_view(pop): the behaviour-trees reference",
         "Genome": "genes and traits: examples/23_ecosystem.py and 24_neuroevolution.py",
         "Crossover": neuroevolution,
         "Selection": neuroevolution,
@@ -887,20 +922,42 @@ def test_showcase_names_every_public_api():
 
 
 def test_showcase_uses_sound():
-    """The showcase calls kiln.sound, yet a run with no clicks never imports Numba."""
+    """The showcase calls kiln.sound, yet a run with no clicks imports Numba for its agents only.
+
+    The agents panel is an ``agents.Agent`` class, which numba compiles at its first run, in
+    setup. Nothing else loads numba: importing the showcase and setting up the panels before
+    the agents don't, and with the agents panel left out 120 frames of every other panel
+    never import it.
+    """
     import ast
 
     tree = ast.parse((EXAMPLES / "showcase.py").read_text())
     assert any(isinstance(n, ast.Attribute) and n.attr == "sound" for n in ast.walk(tree))
-    code = (
+    start = (
         f"import sys; sys.path.insert(0, {str(EXAMPLES)!r})\n"
         "import showcase\n"
         "from kiln.testing import render_frames\n"
-        "render_frames(showcase.Showcase(), frames=120, size=(showcase.W, showcase.H))\n"
+        "assert 'numba' not in sys.modules, 'importing the showcase imported numba'\n"
+    )
+    first = (
+        "class Watched(showcase.Showcase):\n"
+        "    def setup_agents(self):\n"
+        "        assert 'numba' not in sys.modules, 'numba was imported before the agents'\n"
+        "        super().setup_agents()\n"
+        "        assert 'numba' in sys.modules, 'the agents ran without numba'\n"
+        "render_frames(Watched(), frames=120, size=(showcase.W, showcase.H))\n"
+    )
+    without_agents = (
+        "class NoAgents(showcase.Showcase):\n"
+        "    def setup_agents(self): pass\n"
+        "    def step_agents(self, dt): pass\n"
+        "    def p_agents(self, mx, my, hover): pass\n"
+        "render_frames(NoAgents(), frames=120, size=(showcase.W, showcase.H))\n"
         "assert 'numba' not in sys.modules, 'numba was imported'\n"
     )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr[-2000:]
+    for code in (start + first, start + without_agents):
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr[-2000:]
 
 
 def test_showcase_sound_panel_plays_on_click():
@@ -1052,14 +1109,14 @@ def test_showcase_frame_timers_run_on_the_frame_time():
 
 
 def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock):
-    from kiln import agents
+    from kiln.agents.agent import TreeView
 
     module = load_example("showcase.py")
     app = module.Showcase()
     x, y = module.origin(module.slot("p_agents"))
     events = [(0, MouseEnter()), (8, MouseMove(x + 150, y + 130))]
     frames, modes, trees = [], set(), []
-    tree_draw = agents.Tree.draw
+    tree_draw = TreeView.draw
 
     def draw_tree(tree, *at):
         trees.append(len(frames))  # the frame it was drawn in
@@ -1069,7 +1126,7 @@ def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock
         frames.append(panel_pixels(module, pixels, "p_agents"))
         modes.update(app.flock.mode.tolist())
 
-    with mock.patch.object(agents.Tree, "draw", draw_tree):
+    with mock.patch.object(TreeView, "draw", draw_tree):
         render_frames(app, frames=10, size=(module.W, module.H), events=events, on_frame=seen)
     assert {module.FLOCK, module.BOLT, module.CHASE} <= modes  # the tree sends them all ways
     failure, success, running = app.brain.counts[0]

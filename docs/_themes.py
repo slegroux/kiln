@@ -126,7 +126,7 @@ THEMES = {
         Tutorial(
             "agents",
             "Agents: a flock that decides",
-            "`kiln.agents`: a population as arrays, senses, steering forces and a behaviour tree that decides for every agent at once; a flock that runs from the mouse, then hunters and prey.",
+            "`kiln.agents`: one agent written as a class with a `step`, run for every agent; senses, steering forces and a behaviour tree of its own leaves; a flock that runs from the mouse, then hunters and prey.",
         ),
         Tutorial(
             "ecosystems",

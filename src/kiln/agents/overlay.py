@@ -1,14 +1,18 @@
 """An on-screen view of a behaviour tree: its nodes, with how many agents each returned.
 
-``Tree.draw(x, y)`` draws it in the look of ``kiln.Gui``: a dark translucent panel, Inter
-type and the ember accent. One row per node, indented by depth and joined by thin
-elbows. At the right of each row sit a bar and three counts of the agents the node
-returned SUCCESS, RUNNING and FAILURE for at the last tick.
+An agent class's ``Drone.tree_view(pop).draw(x, y)`` draws it in the look of
+``kiln.Gui``: a dark translucent panel, Inter type and the ember accent. One row per node,
+indented by depth and joined by thin elbows. At the right of each row sit a bar and three
+counts of the agents the node returned SUCCESS, RUNNING and FAILURE for at each current
+agent's last run.
 """
 
 from __future__ import annotations
 
-from kiln.agents.tree import _LEAF
+from collections.abc import Sequence
+
+import numpy as np
+
 from kiln.graphics import Blend, blend, fill, lines, rect, stroke, style, transform, translate
 from kiln.gui import theme
 from kiln.gui.widgets import Fonts, shadow
@@ -66,12 +70,23 @@ def _count(n: int) -> str:
     return f"{n:,}" if n else "·"
 
 
-def draw(tree, x: float, y: float) -> None:
-    """Draws ``tree`` with its top left corner at (x, y). See ``Tree.draw``."""
+def draw(
+    nodes: Sequence[tuple[int, str]],
+    leaf: Sequence[bool],
+    counts: np.ndarray,
+    x: float,
+    y: float,
+) -> None:
+    """Draws a tree's panel with its top left corner at (x, y). See ``TreeView.draw``.
+
+    Args:
+        nodes: The nodes in pre-order, as ``(depth, name)`` pairs.
+        leaf: Whether each node is a leaf (its name is set in the value font).
+        counts: ``(len(nodes), 3)``, how many agents each node returned each ``Status`` for.
+        x: Left edge of the panel.
+        y: Top edge of the panel.
+    """
     type_ = _fonts()
-    nodes = tree.nodes
-    counts = tree.counts
-    leaf = [kind == _LEAF for kind in tree._kind]
     cx = [PAD + INDENT * depth + (1 if depth else 0) for depth, _ in nodes]
     names = [type_.value if leaf[i] else type_.label for i in range(len(nodes))]
     shown = [_fit(names[i], name, NAME_MAX - cx[i]) for i, (_, name) in enumerate(nodes)]

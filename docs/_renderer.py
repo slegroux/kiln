@@ -7,7 +7,8 @@ renderer this one
 - writes the page title once (in front matter), with every name at level 2 (so Quarto search and the
   page outline list each name);
 - writes an index with one entry per section page and a link to every name on it;
-- shows each section page as one sidebar entry, not a section holding one link.
+- shows each section page as one sidebar entry, not a section holding one link;
+- shows, for a class made only by a call (``MADE_BY``), that call instead of its constructor.
 """
 
 import json
@@ -27,8 +28,19 @@ def _names(page):
             yield item
 
 
+# Classes made only by a call, whose constructor takes Kiln's internals: the page shows the
+# call that makes one instead of the constructor's signature.
+MADE_BY = {"agents.TreeView": "Drone.tree_view(pop)"}
+
+
 class Renderer(MdRenderer):
     style = "kiln"
+
+    @dispatch
+    def signature(self, el: layout.Doc):
+        if el.name in MADE_BY:
+            return f"```python\n{MADE_BY[el.name]}  # makes an {el.name}\n```"
+        return super().signature(el)
 
     @dispatch
     def render(self, el: layout.Page):

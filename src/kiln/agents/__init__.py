@@ -15,9 +15,17 @@ traits evolve. ``Brains`` runs a small neural network per agent, its weights rea
 from the genes, in one batched pass; ``rays`` gives it inputs (``ray_directions``
 gives the rays' directions), ``drive`` turns its outputs into velocities, and
 ``next_generation`` breeds a scored population's genes into the next one's
-(``Selection``). A ``Tree`` ticks every
-agent of a population in one pass; its nodes are ``Sequence`` and ``Selector``
-composites and leaves made with ``@agents.leaf`` and ``@agents.condition``. A ``Rhythm``
+(``Selection``). An
+``Agent`` class declares its fields with types and a ``step`` written for one agent;
+``Agent.run`` runs that step for every agent of its population, compiled. Inside a step,
+the steering functions take the agent first and give its force: ``fx, fy =
+agents.seek(self, target, max_speed)``; ``self.random()`` and ``self.normal(mu, sigma)``
+draw the agent's own random numbers from the ``rng`` passed to ``run``, so the same seed
+gives the same run on one core or all cores. A class may decide with a behaviour ``tree``
+of ``Sequence`` and ``Selector`` composites over its own methods marked ``@agents.leaf`` and
+``@agents.condition``, written for one agent and returning ``SUCCESS``, ``FAILURE`` or
+``RUNNING``; ``run`` ticks it compiled, then runs the class's step, if it has one too, and
+``tree_view`` gives a ``TreeView`` that draws it at work. A ``Rhythm``
 gives every agent a periodic quantity (breathing, a wingbeat) as a rule of time, read
 through a ``Wave`` and drawn by ``rhythm.value()``; ``Voices`` gives the most salient
 agents a voice each that plays the same rule, so what is seen breathing is heard
@@ -28,6 +36,9 @@ lets a model possess a few agents: off the frame loop, it sets their intent fiel
 snapshot of what they sense and hear, and speaks for them through ``Messages``.
 """
 
+from typing import TYPE_CHECKING
+
+from kiln.agents.agent import Agent, TreeView
 from kiln.agents.brains import Activation, Brains, drive
 from kiln.agents.evolve import Selection, next_generation
 from kiln.agents.fields import Field, FieldEdge, FlowField
@@ -54,11 +65,25 @@ from kiln.agents.steer import (
     separate,
     wander,
 )
-from kiln.agents.tree import Selector, Sequence, Status, Tree, condition, is_kind, leaf
+from kiln.agents.tree import (
+    FAILURE,
+    RUNNING,
+    SUCCESS,
+    Selector,
+    Sequence,
+    Status,
+    condition,
+    is_kind,
+    leaf,
+)
 from kiln.agents.voices import Voices
 
 __all__ = [
+    "FAILURE",
+    "RUNNING",
+    "SUCCESS",
     "Activation",
+    "Agent",
     "Brains",
     "Crossover",
     "Field",
@@ -76,7 +101,7 @@ __all__ = [
     "Senses",
     "Sequence",
     "Status",
-    "Tree",
+    "TreeView",
     "Voices",
     "Wave",
     "align",
@@ -103,3 +128,19 @@ __all__ = [
     "separate",
     "wander",
 ]
+
+
+# Hidden from type checkers: a module __getattr__ would make them accept any name here,
+# misspelt ones included, which they report as unknown otherwise.
+if not TYPE_CHECKING:
+
+    def __getattr__(name: str) -> object:
+        """Says what to write instead of a name Kiln no longer has."""
+        if name == "Tree":
+            raise AttributeError(
+                "kiln.agents has no Tree any more: a behaviour tree is an agents.Agent "
+                "class's. Write its leaves as methods of the class, for one agent "
+                "(@agents.leaf def flee(self): ...), set tree = agents.Selector(...) in the "
+                "class, call Cls.run(pop, ...) to tick it and Cls.tree_view(pop) to draw it"
+            )
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

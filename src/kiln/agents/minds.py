@@ -753,7 +753,10 @@ class Minds:
         fields = {
             name: _plain(pop.__dict__[name][i])
             for name, shape in pop._shapes.items()
-            if name not in _BUILT_IN and name not in pop.intent and math.prod(shape) <= 4
+            if name not in _BUILT_IN
+            and name not in pop.intent
+            and not name.startswith("_")  # Kiln's own, such as a class's tree's state
+            and math.prod(shape) <= 4
         }
         sees = []
         senses = pop.senses
