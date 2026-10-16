@@ -413,10 +413,9 @@ def test_flocking_tree_sends_the_sparks_near_the_mouse_fleeing(pinned_clock):
     assert (app.pop.mode[near] == module.FLEE).mean() > 0.9
     far = np.linalg.norm(app.pop.pos - centre, axis=1) > module.FEAR * 1.5
     assert (app.pop.mode[far] == module.FLOCK).all()
-    # The tree's counts are what the overlay shows: every spark took one of the two branches,
-    # whose leaves give it its mode and succeed.
+    # The tree's counts are what the overlay shows: every spark took one of the two branches.
     counts = dict(zip((name for _, name in app.tree.nodes), app.tree.counts, strict=False))
-    assert counts["flee_mouse"][kiln.agents.SUCCESS] + counts["flock"][kiln.agents.SUCCESS] == (
+    assert counts["flee_mouse"][kiln.agents.RUNNING] + counts["flock"][kiln.agents.RUNNING] == (
         module.N
     )
     # Without a mouse in the window nobody flees.

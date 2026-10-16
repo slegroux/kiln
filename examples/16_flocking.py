@@ -4,20 +4,20 @@ Every spark follows the three rules of Craig Reynolds' boids (1987): keep clear 
 sparks closest to you, fly the way your neighbours fly, and stay with them. Nothing
 leads: the flocks, their turns and their splits come from those rules and the air.
 
-A spark is a class, ``Spark``: its fields are declared with types, and it decides with a
-behaviour tree whose leaves are written for one spark. Each simulation step senses the
-neighbours once (``pop.sense``), and ``Spark.run`` ticks every spark's tree, compiled. A
-spark that finds the mouse within reach takes to fleeing, and every other spark flocks.
-Then ``fly`` turns the spark's mode into forces (``agents.flee(self, ...)``, or
-``separate``, ``align`` and ``cohere``), and gives it a little ``wander``, from random
-numbers of its own, a pull toward cruising speed, a slow swirl of air that it leans into
-and an oval arena that turns it back from the edges. Then ``pop.step`` moves the sparks.
-The air bends the flocks into ribbons; cohesion is kept weak so they stream rather than
-ball up. The air is ``kiln.noise``, which works on arrays, so the sketch finds it at every
-spark before the run. The steps run at a fixed 60 a second through
-``kiln.clock.fixed_steps``, so the flight is the same at any frame rate. A spark glows
-hotter the more neighbours crowd it, from dull red at the edge of a flock to yellow heat
-in its heart, and white-hot while it flees. It leaves a short fading trail.
+A spark is a class, ``Spark``: its fields are declared with types, a behaviour tree whose
+leaves are written for one spark decides, and its ``step`` moves it. Each simulation step
+senses the neighbours once (``pop.sense``), and ``Spark.run`` ticks every spark's tree and
+then runs its step, compiled. A spark that finds the mouse within reach flees it
+(``agents.flee(self, ...)``), and every other spark flocks (``align`` and ``cohere``,
+with a pull toward cruising speed); each leaf leaves its force in the spark's fields.
+Then the step adds what every spark feels: its neighbours' push (``separate``), a little
+``wander``, from random numbers of its own, a slow swirl of air that it leans into and
+an oval arena that turns it back from the edges; and it moves the spark. The air bends
+the flocks into ribbons; cohesion is kept weak so they stream rather than ball up. The
+steps run at a fixed 60 a second through ``kiln.clock.fixed_steps``, so the flight is the
+same at any frame rate. A spark glows hotter the more neighbours crowd it, from dull red
+at the edge of a flock to yellow heat in its heart, and white-hot while it flees. It
+leaves a short fading trail.
 
 Keys    space pause   t the tree   h caption   esc quit
 Mouse   move it near the sparks
@@ -55,73 +55,68 @@ FLOCK, FLEE = 0, 1  # a spark's modes
 
 class Spark(agents.Agent):
     mode: int = FLOCK
-    glow: float = 0.0  # the spark's heat, eased toward how crowded it is
+    ax: float = 0.0  # the force the spark's mode asks for, set by its leaf
+    ay: float = 0.0
+    crowd: float = 0.0  # how crowded the spark is, 0 to 1 (1 while it flees)
+    glow: float = 0.0  # the spark's heat, eased toward its crowding
     air: float = 0.0  # the heading of the draught where the spark is, in radians
 
+    # Leaves take run's arguments in order, each as many as it needs: dt comes first, so the
+    # ones that need the mouse take dt too.
     @agents.condition
     def mouse_close(self, dt, mx, my):
         """Is the mouse within reach? (Never while it is out of the window: mx is nan.)"""
         return math.hypot(self.pos[0] - mx, self.pos[1] - my) < FEAR
 
     @agents.leaf
-    def flee_mouse(self):
+    def flee_mouse(self, dt, mx, my):
         self.mode = FLEE
-        return agents.SUCCESS
+        fx, fy = agents.flee(self, (mx, my), MAX_SPEED)
+        self.ax, self.ay = PANIC * fx, PANIC * fy
+        self.crowd = 1.0  # a fleeing spark burns white-hot
+        return agents.RUNNING
 
     @agents.leaf
     def flock(self):
         self.mode = FLOCK
-        return agents.SUCCESS
+        lx, ly = agents.align(self, SIGHT)
+        cx, cy = agents.cohere(self, SIGHT)
+        # Ease toward cruising speed, along the spark's heading.
+        ease = (CRUISE / max(math.hypot(self.vel[0], self.vel[1]), 1e-9) - 1.0) * 0.8
+        self.ax = ALIGN * lx + COHERE * cx + self.vel[0] * ease
+        self.ay = ALIGN * ly + COHERE * cy + self.vel[1] * ease
+        count = 0
+        for _other in self.neighbours:
+            count += 1
+        self.crowd = min(count / CROWD, 1.0)
+        return agents.RUNNING
 
-    @agents.leaf
-    def fly(self, dt, mx, my):
-        """Steers the spark as its mode asks, and lets it glow as its neighbours crowd it."""
+    # Flee the mouse if it is close, else flock. The Selector tries the branches in order.
+    tree = agents.Selector(
+        agents.Sequence(mouse_close, flee_mouse, name="avoid the mouse"), flock, name="spark"
+    )
+
+    def step(self, dt):
+        """Adds what every spark feels to its mode's force, moves it, and lets it glow."""
         sx, sy = agents.separate(self, SPACE)
         wx, wy = agents.wander(self, WANDER)
-        fx, fy = SEPARATE * sx + wx, SEPARATE * sy + wy
-        if self.mode == FLEE:
-            ax, ay = agents.flee(self, (mx, my), MAX_SPEED)
-            fx += PANIC * ax
-            fy += PANIC * ay
-        else:
-            ax, ay = agents.align(self, SIGHT)
-            cx, cy = agents.cohere(self, SIGHT)
-            fx += ALIGN * ax + COHERE * cx
-            fy += ALIGN * ay + COHERE * cy
-            # Ease toward cruising speed, along the spark's heading.
-            ease = CRUISE / max(math.hypot(self.vel[0], self.vel[1]), 1e-9) - 1.0
-            fx += self.vel[0] * ease * 0.8
-            fy += self.vel[1] * ease * 0.8
         # An oval arena: a spark near its rim steers back toward the middle, harder the
         # further out, so a flock sweeps round in an arc instead of pressing on a wall.
         out = math.hypot(self.pos[0] / (W / 2) - 1.0, self.pos[1] / (H / 2) - 1.0)
         turn = min(max((out - ARENA) / (1 - ARENA), 0.0), 1.0) ** 2 * HOME
         hx, hy = agents.seek(self, (W / 2, H / 2), CRUISE)
         # The draught: a slowly changing swirl of air that the spark leans into a little.
-        fx += turn * hx + DRAUGHT * (math.cos(self.air) * CRUISE - self.vel[0])
-        fy += turn * hy + DRAUGHT * (math.sin(self.air) * CRUISE - self.vel[1])
-        self.vel[0] += fx * dt
-        self.vel[1] += fy * dt
-        crowd = 1.0  # a fleeing spark burns white-hot
-        if self.mode == FLOCK:
-            count = 0
-            for _other in self.neighbours:
-                count += 1
-            crowd = min(count / CROWD, 1.0)
-        self.glow += (crowd - self.glow) * min(1.0, 3.0 * dt)
-        return agents.RUNNING
-
-    # Flee the mouse if it is close, else flock; then fly. The Selector tries its branches
-    # in order, and the Sequence goes on to fly once the spark has its mode.
-    tree = agents.Sequence(
-        agents.Selector(
-            agents.Sequence(mouse_close, flee_mouse, name="avoid the mouse"),
-            flock,
-            name="pick a mode",
-        ),
-        fly,
-        name="spark",
-    )
+        dx = DRAUGHT * (math.cos(self.air) * CRUISE - self.vel[0])
+        dy = DRAUGHT * (math.sin(self.air) * CRUISE - self.vel[1])
+        self.vel[0] += (self.ax + SEPARATE * sx + wx + turn * hx + dx) * dt
+        self.vel[1] += (self.ay + SEPARATE * sy + wy + turn * hy + dy) * dt
+        speed = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        if speed > MAX_SPEED:
+            self.vel[0] *= MAX_SPEED / speed
+            self.vel[1] *= MAX_SPEED / speed
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
+        self.glow += (self.crowd - self.glow) * min(1.0, 3.0 * dt)
 
 
 class Flocking(kiln.App):
@@ -149,11 +144,12 @@ class Flocking(kiln.App):
         pop = self.pop
         pop.sense(SIGHT)
         t = self.steps * dt
+        # The draught at every spark. kiln.noise runs over arrays, not inside a leaf or a
+        # step, so it is found here, before the run, and the step reads self.air.
         pop.air[:] = (
             kiln.noise(pop.pos[:, 0] * 0.0025, pop.pos[:, 1] * 0.0025, t * 0.05) * 4 * np.pi
         )
-        Spark.run(pop, dt, *self.mouse, rng=self.rng)  # every spark picks its mode and flies
-        pop.step(dt, MAX_SPEED)
+        Spark.run(pop, dt, *self.mouse, rng=self.rng)  # each spark's tree decides, its step moves
         self.steps += 1
 
     def update(self):
