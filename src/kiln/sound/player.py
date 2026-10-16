@@ -196,6 +196,8 @@ class Sample:
         try:
             return _Voices(polyphony=polyphony)
         except RuntimeError as error:
+            if _shared._free_slots:  # a slot was free: this is not exhaustion (a device error)
+                raise
             raise RuntimeError(
                 f"no free instrument slot for a Sample: Samples and instruments share"
                 f" {MAX_INSTR} slots, and a stereo Sample takes 2 (a mono one takes 1)"
