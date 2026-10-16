@@ -20,6 +20,15 @@ cap. Grazers that see a hunter run from it, so with hunters about, speed pays it
 watch it climb. Size climbs with or without them: a grazer bites a share of the moss
 under it, more for a bigger mouth, while a big body costs less than its size.
 
+Both kinds are one class, ``Creature``, and its ``step`` says what one creature does: a
+grazer heads for the moss it saw and runs from the nearest hunter it sees, a hunter
+chases the nearest grazer it sees or prowls, and both meander, by random numbers of their
+own, and keep inside the walls. What the step can't read is found over the arrays before
+the run and kept in the creature's fields: its traits, from its genes, and what it sees of
+the moss, which is a field of the world rather than of the creatures. Eating, paying for
+living, dying and breeding stay array code between runs, since they change other
+creatures and the population's size.
+
 The meadow is walled (``FieldEdge.CLOSED``, with ``agents.contain``) rather than wrapped,
 because ``pop.sense`` does not wrap: in a walled world a hunter sees everything near it,
 and the moss and the agents end at the same edge.
@@ -32,6 +41,8 @@ Keys    p hunters in or out   space pause   h caption   esc quit
 
 Run: uv run python examples/23_ecosystem.py [--frames N]
 """
+
+import math
 
 import numpy as np
 from _common import run_example
@@ -67,6 +78,7 @@ FORAGE = 3.0  # how hard a grazer steers to the thickest moss it sees
 GRAZE = 0.5  # moss under it at which a grazer stops to eat
 SPACE = 9.0  # how close grazers come to each other
 FEAR = 3.0  # how hard a grazer runs from a hunter it sees
+WANDER = 40.0  # how hard every creature meanders
 
 # Hunters: bigger and hungrier, and their traits are the grazers' scaled up.
 N_HUNTERS = 36  # let in at a time: a pack nearly as big as the meadow feeds
@@ -82,6 +94,12 @@ HUNTER_BREED = 2.5  # per point of size
 FULL = 3.0  # seconds a hunter rests after eating
 
 SENSE = GENES["sight"][1] * HUNTER_SIGHT  # the widest anyone looks, for pop.sense
+BOUNDS = ((0, 0), WORLD)  # the meadow's walls, for contain
+# By kind, grazer then hunter: how its genes scale to its traits, and what living costs.
+SCALES = np.array([[1.0, 1.0, 1.0], [HUNTER_SIZE, HUNTER_SPEED, HUNTER_SIGHT]])
+LIVES = np.array([LIVE, HUNTER_LIVE])
+BREEDS = np.array([BREED, HUNTER_BREED])
+LIFESPANS = np.array([LIFESPAN, 2 * LIFESPAN])
 
 # The look.
 GROUND = (14, 12, 11)  # bare earth
@@ -100,8 +118,66 @@ LEGEND = (
 )
 
 
+class Creature(agents.Agent):
+    kinds = ("grazer", "hunter")
+    energy: float = 1.0  # in moss: a full cell holds 1
+    age: float = 0.0
+    lifespan: float = LIFESPAN
+    full: float = 0.0  # seconds a hunter still rests after eating
+    # Its traits, from its genes, found before every run (the genes are the Genome's).
+    size: float = 4.5
+    speed: float = 65.0
+    sight: float = 39.0
+    # What it sees of the moss, found before every run: the moss under it, and the way
+    # to the thickest it sees ahead and to either side.
+    here: float = 0.0
+    aim_x: float = 1.0
+    aim_y: float = 0.0
+
+    def step(self, dt):
+        """A grazer forages and runs from hunters; a hunter chases or prowls. Both move."""
+        v = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        hx, hy = 1.0, 0.0  # its heading; a still creature faces right
+        if v > 1e-6:
+            hx, hy = self.vel[0] / max(v, 1e-9), self.vel[1] / max(v, 1e-9)
+        # The nearest creature of the other kind it sees: a grazer's hunter, a hunter's prey.
+        near, tx, ty, tvx, tvy = math.inf, 0.0, 0.0, 0.0, 0.0
+        for other in self.neighbours:
+            if other.kind != self.kind and other.distance < near:
+                near = other.distance
+                tx, ty = other.pos[0], other.pos[1]
+                tvx, tvy = other.vel[0], other.vel[1]
+        wx, wy = agents.wander(self, WANDER)
+        if self.kind == GRAZER:
+            # Cross bare ground at full speed toward the moss it saw, and slow to a stop
+            # on thick moss; keep a little clear of the others; run from a hunter it sees.
+            pace = self.speed * min(max(1.0 - self.here / GRAZE, 0.15), 1.0)
+            sx, sy = agents.separate(self, SPACE)
+            ax = FORAGE * (self.aim_x * pace - self.vel[0]) + wx + 2.0 * sx
+            ay = FORAGE * (self.aim_y * pace - self.vel[1]) + wy + 2.0 * sy
+            if near < self.sight:
+                fx, fy = agents.flee(self, (tx, ty), self.speed)
+                ax += FEAR * fx
+                ay += FEAR * fy
+        elif near < self.sight and self.full <= 0:  # a hunter that sees prey, and is hungry
+            cx, cy = agents.pursue(self, (tx, ty), (tvx, tvy), self.speed, max_lead=1.0)
+            ax, ay = wx + CHASE * cx, wy + CHASE * cy
+        else:  # a hunter prowls at half its speed
+            ax = wx + 0.5 * (hx * self.speed * 0.5 - self.vel[0])
+            ay = wy + 0.5 * (hy * self.speed * 0.5 - self.vel[1])
+        kx, ky = agents.contain(self, BOUNDS, MARGIN, self.speed)
+        self.vel[0] += (ax + 3.0 * kx) * dt
+        self.vel[1] += (ay + 3.0 * ky) * dt
+        v = math.sqrt(self.vel[0] * self.vel[0] + self.vel[1] * self.vel[1])
+        if v > self.speed:
+            self.vel[0] *= self.speed / v
+            self.vel[1] *= self.speed / v
+        self.pos[0] += self.vel[0] * dt
+        self.pos[1] += self.vel[1] * dt
+
+
 class World:
-    """The meadow and everything living on it: numpy only, so it runs without a window."""
+    """The meadow and everything living on it, without a window."""
 
     def __init__(self, seed=23, grazers=N_GRAZERS):
         self.rng = np.random.default_rng(seed)
@@ -125,15 +201,13 @@ class World:
         )
         self.moss.values[:] = self.fertile
         heading = self.rng.uniform(0, 2 * np.pi, grazers)
-        self.pop = agents.Population(
+        self.pop = Creature.population(
             grazers,
-            kinds=("grazer", "hunter"),
             pos=self.rng.uniform(MARGIN, np.subtract(WORLD, MARGIN), (grazers, 2)),
             vel=np.column_stack([np.cos(heading), np.sin(heading)]) * 30,
             energy=self.rng.uniform(0.5, 1.5, grazers),
             age=np.zeros(grazers),
             lifespan=self.rng.exponential(LIFESPAN, grazers),
-            full=np.zeros(grazers),
         )
         self.genome = agents.Genome(self.pop, GENES)
         self.genome.randomize(self.rng)
@@ -150,14 +224,15 @@ class World:
         self.fertile[:] = 0.05 + 0.95 * t * t * (3 - 2 * t)
 
     def traits(self):
-        """Every agent's size, top speed and sight, hunters scaled up from their genes."""
-        hunter = self.pop.kind == HUNTER
-        size, speed, sight = (self.genome.trait(name) for name in GENES)
-        if hunter.any():
-            size = np.where(hunter, size * HUNTER_SIZE, size)
-            speed = np.where(hunter, speed * HUNTER_SPEED, speed)
-            sight = np.where(hunter, sight * HUNTER_SIGHT, sight)
-        return size, speed, sight
+        """Every creature's size, top speed and sight, hunters scaled up from their genes.
+
+        Kept in the creatures' fields, for the step, and returned.
+        """
+        pop = self.pop
+        scale = SCALES[pop.kind]
+        for column, name in enumerate(GENES):
+            getattr(pop, name)[:] = self.genome.trait(name) * scale[:, column]
+        return pop.size, pop.speed, pop.sight
 
     def let_hunters_in(self):
         """Hunters come in at the walls, with fresh genes and energy to start."""
@@ -179,14 +254,18 @@ class World:
         self.hunting = False
         self.pop.kill(self.pop.kind == HUNTER)
 
-    def forces(self, size, speed, sight):
+    def look(self):
+        """What every creature sees of the moss, kept in its fields for the step.
+
+        The moss is a field of the world, which a step can't sample, so it is read here,
+        over the arrays, before the run: the moss under each creature (``here``), and the
+        way to the thickest it sees ahead and to either side, half a sight and a sight
+        away (``aim_x``, ``aim_y``), if that is thicker than the moss here.
+        """
         pop = self.pop
-        grazer = pop.kind == GRAZER
-        hunter = ~grazer
-        # Look for moss ahead and to either side, half a sight and a sight away, and head
-        # for the thickest seen if it is thicker than the moss here.
         v = np.linalg.norm(pop.vel, axis=1, keepdims=True)
-        heading = np.where(v > 1e-6, pop.vel / np.maximum(v, 1e-9), (1.0, 0.0))
+        heading = pop.vel / np.maximum(v, 1e-9)
+        heading[v[:, 0] <= 1e-6] = (1.0, 0.0)  # a still creature faces right
         here = self.moss.sample(pop.pos)
         best = here + 0.1
         aim = heading.copy()
@@ -194,32 +273,14 @@ class World:
             c, s = np.cos(turn), np.sin(turn)
             way = heading @ np.array([[c, s], [-s, c]])
             for reach in (0.5, 1.0):
-                probe = pop.pos + way * (reach * sight)[:, None]
+                probe = pop.pos + way * (reach * pop.sight)[:, None]
                 seen = self.moss.sample(probe)
                 seen[((probe < MARGIN) | (probe > WALL)).any(axis=1)] = -1.0  # not past a wall
                 better = seen > best
-                best = np.where(better, seen, best)
+                best[better] = seen[better]
                 aim[better] = way[better]
-        # Cross bare ground at full speed, and slow to a stop on thick moss.
-        pace = speed * np.clip(1.0 - here / GRAZE, 0.15, 1.0)
-        force = FORAGE * (aim * pace[:, None] - pop.vel) * grazer[:, None]
-        force += agents.wander(pop, 40.0, self.rng)
-        force += 2.0 * agents.separate(pop, SPACE) * grazer[:, None]
-        if hunter.any():
-            # Grazers run from the nearest hunter they see; hunters chase what they see.
-            near, dist = pop.senses.nearest_of("hunter")
-            scared = grazer & (dist < sight)
-            if scared.any():
-                threat = pop.pos[np.where(scared, near, 0)]
-                force += FEAR * agents.flee(pop, threat, speed) * scared[:, None]
-            prey, dist = pop.senses.nearest_of("grazer")
-            hunting = hunter & (dist < sight) & (pop.full <= 0)
-            target = np.where(hunting, prey, 0)
-            chase = agents.pursue(pop, pop.pos[target], pop.vel[target], speed, max_lead=1.0)
-            prowl = 0.5 * (heading * speed[:, None] * 0.5 - pop.vel)
-            force += np.where(hunting[:, None], CHASE * chase, prowl * hunter[:, None])
-        bounds = ((0, 0), WORLD)
-        return force + 3.0 * agents.contain(pop, bounds, MARGIN, speed)
+        pop.here[:] = here
+        pop.aim_x[:], pop.aim_y[:] = aim.T
 
     def step(self, dt):
         pop = self.pop
@@ -227,8 +288,8 @@ class World:
         hunter = pop.kind == HUNTER
         grazer = ~hunter
         pop.sense(SENSE if hunter.any() else SPACE)
-        pop.vel += self.forces(size, speed, sight) * dt
-        pop.step(dt, speed)
+        self.look()
+        Creature.run(pop, dt, rng=self.rng)  # every creature's step, compiled
         self.moss.step(dt)
         if self.steps % 10 == 0:
             self.seasons()
@@ -242,7 +303,8 @@ class World:
             # nearest it sensed, at the distance between them now that both have moved.
             prey = pop.senses.nearest_of("grazer")[0]
             near = np.maximum(prey, 0)
-            dist = np.where(prey >= 0, np.linalg.norm(pop.pos[near] - pop.pos, axis=1), np.inf)
+            dist = np.linalg.norm(pop.pos[near] - pop.pos, axis=1)
+            dist[prey < 0] = np.inf  # it sees no grazer
             other = size[near]
             reach = hunter & (pop.full <= 0) & (dist < size + other) & (other < size)
             hunters = np.flatnonzero(reach)
@@ -256,26 +318,22 @@ class World:
         pop.age += dt
         # Pay for living: a body, a pace and a pair of eyes.
         moving = np.einsum("ij,ij->i", pop.vel, pop.vel)
-        cost = (
-            np.where(hunter, HUNTER_LIVE, LIVE) * size**0.85 + MOVE * size * moving + LOOK * sight
-        )
+        cost = LIVES[pop.kind] * size**0.85 + MOVE * size * moving + LOOK * sight
         agents.metabolize(pop, dt, cost)
         # Die of hunger, old age or a hunter; a body that is not eaten feeds the moss.
         dead = caught | (pop.energy <= 0) | (pop.age > pop.lifespan)
-        body = np.where(caught, 0.0, BODY * size)
+        body = BODY * size * ~caught
         self.died += len(agents.die(pop, dead, leave=self.moss, amount=body))
         # Breed with energy to spare.
         size, hunter = size[~dead], hunter[~dead]
-        ready = pop.energy > np.where(hunter, HUNTER_BREED, BREED) * size
+        ready = pop.energy > BREEDS[pop.kind] * size
         # Hunters breed less as they near their cap (the logistic rule above).
         room = 1.0 - hunter.sum() / HUNTER_CAP
         ready &= ~hunter | (self.rng.random(len(pop)) < room)
         children = agents.reproduce(
             pop, ready, rng=self.rng, share=SHARE, mutation=MUTATION, sigma=SIGMA, spread=3.0
         )
-        pop.lifespan[children] = self.rng.exponential(
-            np.where(pop.kind[children] == HUNTER, 2 * LIFESPAN, LIFESPAN)
-        )
+        pop.lifespan[children] = self.rng.exponential(LIFESPANS[pop.kind[children]])
         if self.hunting and not (pop.kind == HUNTER).any():
             self.let_hunters_in()  # a pack that died out is followed by another
         self.born += len(children)

@@ -1,10 +1,16 @@
 """Example 23, the Meadow, run headless: its population bands and the hunters' selection.
 
-The runs drive the example's own ``World`` with numpy only, so its constants are what is
-checked, and nothing here opens a window. They share one seeded run: the grazers alone
-for ``GRAZE`` steps, and a copy of it taken at ``WARM`` steps into which hunters are let
-in for ``HUNT`` steps. The grazers-only run over the same window is the hunters' paired
-control.
+The runs drive the example's own ``World`` headless (its ``Creature`` class steps compiled,
+and the rest is numpy), so its constants are what is checked, and nothing here opens a
+window. They share one seeded run: the grazers alone for ``GRAZE`` steps, and a copy of it
+taken at ``WARM`` steps into which hunters are let in for ``HUNT`` steps. The grazers-only
+run over the same window is the hunters' paired control.
+
+The bands are wide on purpose: they say what the Meadow does, not one run's numbers. Over
+twelve seeds, the array version and the class version (whose wander draws each creature's
+own random numbers) gave the same distributions: grazers 431 to 518 at their fewest and
+at most 1,441; hunters 20 to 36 at their fewest and at most 43; the speed gene 0.075 to
+0.24 higher with hunters than without.
 
 They take a minute or more, so they are marked ``sim`` and left out of the default run
 and of CI's; run them with ``uv run pytest -m sim``.

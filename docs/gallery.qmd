@@ -238,8 +238,9 @@ show_video(Meadow(), frames=120, size=(1280, 800), fps=30, width=720, crf=30, po
 
 The techniques: a moss [`Field`](tutorials/ecosystems.qmd#fields-a-world-that-remembers) with a
 fertility map as its cap, a `Genome`, and `metabolize`, `reproduce` and `die`
-([ecosystems](tutorials/ecosystems.qmd#the-life-cycle)); two kinds in one population, `pursue`
-and `flee`, and `contain` for the walls.
+([ecosystems](tutorials/ecosystems.qmd#the-life-cycle)); two kinds in one agent class,
+`Creature`, whose step forages, runs from the nearest hunter or chases the nearest grazer
+with `pursue` and `flee`, and keeps inside the walls with `contain`.
 
 **Controls.** `p` lets the hunters in or drives them out. `space` pauses, `h` hides the
 caption, `esc` quits.
@@ -345,9 +346,11 @@ events = [(i, MouseMove(160 + 960 * (i - 30) / 360, 420 + 120 * math.sin(i / 40)
 record_visual(example("21_breathing.py").Breathing(), frames=420, size=(1280, 800), width=640, crf=30, events=events, loudness=-18)
 ```
 
-The techniques: an `agents.Rhythm` on a `breath_rate` field, read by the drawing and by
-`agents.Voices`, which gives the most salient embers a voice each, a bank of partials and a
-crowd ([multimodal agents](tutorials/multimodal-agents.qmd#thousands-voices-partials-and-a-crowd)).
+The techniques: one agent class, `Ember`, whose step drifts and meanders each ember; an
+`agents.Rhythm` on its `breath_rate` field, read by the drawing and by `agents.Voices`,
+which gives the most salient embers a voice each, a bank of partials and a crowd, once a
+frame after the run
+([multimodal agents](tutorials/multimodal-agents.qmd#thousands-voices-partials-and-a-crowd)).
 
 **Controls.** Move the mouse among the embers to listen to them. `h` hides the caption,
 `esc` quits.
@@ -407,18 +410,24 @@ def pell(snapshot):
         time.sleep(0.002)  # a call takes time: 1.2 s on the video's clock
     fields = snapshot["self"]["fields"]
     if (fields["danger"] or 0.0) > 0.2:
-        return {"goal": fields["rock"], "mood": "afraid", "say": "The shadow! To the rock, quick!"}
-    light = protagonist.LIGHT_AT if snapshot["why"] == "possessed" else fields["light"]
-    return {"goal": list(light), "mood": "curious", "say": "Follow me to the light!"}
+        rock = {"goal_x": fields["rock_x"], "goal_y": fields["rock_y"]}
+        return {**rock, "mood": protagonist.AFRAID, "say": "The shadow! To the rock, quick!"}
+    x, y = (
+        protagonist.LIGHT_AT
+        if snapshot["why"] == "possessed"
+        else (fields["light_x"], fields["light_y"])
+    )
+    return {"goal_x": x, "goal_y": y, "mood": protagonist.CURIOUS, "say": "Follow me to the light!"}
 
 
 with contextlib.redirect_stdout(io.StringIO()):  # the example's log lines
     record_visual(protagonist.Protagonist(think=pell), frames=1020, size=(1280, 800), width=640, crf=30, loudness=-18)
 ```
 
-The techniques: `agents.Minds` possesses one agent of the `Population` and writes only its
-intent fields, `goal` and `mood`, which the steering follows while they are fresh
-(`intent_age`); its lines are `agents.Messages`, voiced by `agents.Voices.play_calls`
+The techniques: one agent class, `Fish`, whose step flocks, flees and follows; `agents.Minds`
+possesses one fish and writes only its intent fields, `goal_x`, `goal_y` and `mood`, which
+the step follows while they are fresh (`self.intent_age`); its lines are `agents.Messages`,
+voiced by `agents.Voices.play_calls`
 ([agent minds](tutorials/agent-minds.qmd#example-22-a-protagonist)).
 
 **Controls.** `h` hides the caption, `esc` quits. `--no-mind` runs it without a mind.
