@@ -1,7 +1,10 @@
 """Gui.choice: a segmented control for a few short options, a dropdown otherwise."""
 
+import functools
+
 import numpy as np
 import pytest
+from _sketch import run_events
 from conftest import raises_bad_type
 
 import kiln
@@ -16,6 +19,7 @@ from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelea
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 AWAY = MouseMove(390, 290)
 # The default panel at (16, 16), 260 wide: rows x 26..266, 24 high from y 64, 4 apart.
 SHAPE_Y, PALETTE_Y, AMOUNT_Y = 76, 104, 132
@@ -61,11 +65,6 @@ class WithB(Choices):
         super().setup()
         self.b = kiln.Gui("B", x=140, y=140)
         self.b_amount = self.b.slider("b", 0.5, 0.0, 1.0)
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def click(frame, x, y):

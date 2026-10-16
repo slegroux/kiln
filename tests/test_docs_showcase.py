@@ -7,21 +7,15 @@ deleted and the page re-rendered. No GPU needed.
 """
 
 import json
-import sys
-from pathlib import Path
 
 import pytest
-from conftest import load_module
+from conftest import DOCS, load_example, load_module
 
-ROOT = Path(__file__).resolve().parent.parent
-DOCS = ROOT / "docs"
 CROP_KB = 32  # each crop is a small JPEG (most are under 20 KB; the busiest about 26)
 
 
 panels = load_module("docs_showcase", DOCS / "_showcase.py")
-if str(ROOT / "examples") not in sys.path:  # the showcase's _common helper sits next to it
-    sys.path.insert(0, str(ROOT / "examples"))
-showcase = load_module("showcase_panels", ROOT / "examples" / "showcase.py")
+showcase = load_example("showcase.py")
 PAGES = sorted({page for panel in panels.PANELS.values() for _, page in panel.tutorials})
 
 

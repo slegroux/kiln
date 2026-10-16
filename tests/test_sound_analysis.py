@@ -207,20 +207,11 @@ def test_waveform_of_silence_and_bad_sizes():
 @pytest.mark.slow
 @pytest.mark.gpu
 def test_audio_reactive_example_draws_the_sound_and_follows_the_mouse(pinned_clock):
-    import importlib.util
-    import sys
-    from pathlib import Path
+    from conftest import load_example
 
     from kiln.testing import MouseMove, render_frames
 
-    examples = Path(__file__).resolve().parent.parent / "examples"
-    sys.path.insert(0, str(examples))
-    try:
-        spec = importlib.util.spec_from_file_location("ex11", examples / "11_audio_reactive.py")
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(examples))
+    module = load_example("11_audio_reactive.py")
 
     def run(mouse_y):
         an._reset()

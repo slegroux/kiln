@@ -4,8 +4,10 @@ The default panel sits at (16, 16), 260 wide: a knobs row spans x 26..266, is 70
 at y 64. Three knobs share it in columns 80 wide: their centres are x 66, 146 and 226, y 90.
 """
 
-import glfw
+import functools
+
 import pytest
+from _sketch import run_events
 from conftest import raises_bad_type
 
 import kiln
@@ -16,12 +18,12 @@ from kiln.testing import (
     MousePress,
     MouseRelease,
     MouseScroll,
-    render_frames,
 )
 
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
 AWAY = MouseMove(390, 290)
 CENTRES = [(66, 90), (146, 90), (226, 90)]
@@ -40,11 +42,6 @@ class Rack(kiln.App):
 
     def mouse_pressed(self, x, y, button):
         self.log.append((x, y))
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def pull(frame, knob, dy, steps=5, y_offset=0):
@@ -262,11 +259,6 @@ def test_the_width_cache_of_the_value_texts_is_bounded():
     assert max(sizes) > 10  # it did cache
 
 
-def test_the_knob_shows_a_vertical_resize_cursor(monkeypatch):
-    calls = []
-    kinds = {glfw.HAND_CURSOR: "hand", glfw.VRESIZE_CURSOR: "vresize"}
-    monkeypatch.setattr(glfw, "create_standard_cursor", lambda shape: kinds[shape])
-    monkeypatch.setattr(glfw, "destroy_cursor", lambda cursor: None)
-    monkeypatch.setattr(glfw, "set_cursor", lambda handle, cursor: calls.append(cursor))
+def test_the_knob_shows_a_vertical_resize_cursor(cursor_calls):
     run(Rack(), [(0, AWAY), (1, MouseMove(*CENTRES[0])), (2, AWAY)], frames=4)
-    assert calls == ["vresize", None]
+    assert cursor_calls == ["vresize", None]

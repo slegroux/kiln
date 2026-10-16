@@ -107,7 +107,10 @@ def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn do
 
 
 PINNED_FPS = 60.0
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES = ROOT / "examples"
+DOCS = ROOT / "docs"
+BENCH = ROOT / "bench"
 
 
 try:
@@ -138,10 +141,12 @@ def raises_bad_type(error, match=None, param=None):
         info.match(match)
 
 
-def load_module(name: str, path: Path):
-    """Imports the file at ``path`` as module ``name`` without registering it in ``sys.modules``."""
+def load_module(name: str, path: Path, *, register: bool = False):
+    """Imports the file at ``path`` as module ``name``; ``register`` adds it to ``sys.modules``."""
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
+    if register:
+        sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -151,6 +156,12 @@ def load_example(filename: str):
     if str(EXAMPLES) not in sys.path:
         sys.path.insert(0, str(EXAMPLES))
     return load_module("example_" + filename[:2], EXAMPLES / filename)
+
+
+@pytest.fixture(scope="module")
+def render_module():
+    """docs/_render.py, loaded once per test module."""
+    return load_module("docs_render", DOCS / "_render.py")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -193,6 +204,7 @@ def cursor_calls(monkeypatch):
     kinds = {
         glfw.HAND_CURSOR: "hand",
         glfw.HRESIZE_CURSOR: "resize",
+        glfw.VRESIZE_CURSOR: "vresize",
         glfw.IBEAM_CURSOR: "ibeam",
         glfw.CROSSHAIR_CURSOR: "crosshair",
     }
