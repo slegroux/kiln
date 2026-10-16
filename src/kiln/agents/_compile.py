@@ -424,7 +424,7 @@ def pin(step: Step) -> str | None:
     return fingerprint(step) if CACHE else None
 
 
-def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
+def build(step: Step, cores: bool = False, pinned: object = FRESH, typed: bool = False) -> Callable:
     """The loop over the agents, compiled, and cached on disk when what it reads is pinned.
 
     In debug mode the loop and the step stay plain Python, on one core. The step's
@@ -434,6 +434,8 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
         step: The rewritten step.
         cores: Whether the loop runs on all cores.
         pinned: ``pin(step)``, taken already in this run; by default it is taken here.
+        typed: Whether the twins are inlined after typing, to find a compile error's line
+            (``retyped``); such a kernel is never cached.
 
     Returns:
         The kernel, called as ``kernel(n, *columns, *olds, *lists, *reach, *draws, *args)``,
@@ -472,9 +474,9 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
         namespace[ONE] = one
     elif step.parts:  # the loop runs the tick's lines, which call the leaves
         for j, part in enumerate(step.parts):
-            namespace[_tree.PART.format(j)] = _inlined(_twinned(part.one))
+            namespace[_tree.PART.format(j)] = _inlined(_twinned(part.one, typed))
     else:
-        namespace[ONE] = _inlined(_twinned(one))
+        namespace[ONE] = _inlined(_twinned(one, typed))
     exec(compile(tree, step.path, "exec"), namespace)
     loop = namespace[name]
     if step.debug:
@@ -484,6 +486,7 @@ def build(step: Step, cores: bool = False, pinned: object = FRESH) -> Callable:
     # no place to cache for (a cell whose source is only in linecache) runs uncached.
     step.cached = (
         CACHE
+        and not typed
         and pinned is not None
         and inspect.getmodule(step.one) is not None
         and _locatable(loop)
@@ -510,21 +513,49 @@ def _locatable(loop: Callable) -> bool:
     return True
 
 
+def retyped(step: Step, n: int, arrays: list, args: tuple) -> Exception | None:
+    """numba's error for the one-core kernel, typed with the twins inlined after typing.
+
+    Spliced in before typing, a wrong argument to a steering function or a draw stops
+    numba inside the twin, and its error names only the twin's line in ``_one`` or
+    ``_rng``. Typed call by call, as before the twins, the same mistake is named on the
+    step's line too, which is what ``_checks.compile_error`` reads. Nothing runs: the
+    kernel is only compiled, for the types of what ``run`` passed.
+
+    Returns:
+        The error numba raised compiling it, or None if it compiled.
+    """
+    from kiln.agents.agent import _read_only  # run passes run's arrays read-only
+
+    passed = (n, *arrays, *(_read_only(a) for a in args))
+    cached = step.cached  # build sets it for the kernel it makes
+    try:
+        kernel = build(step, pinned=None, typed=True)
+        with quiet(step, kernel):
+            kernel.compile(tuple(numba.typeof(value) for value in passed))
+    except Exception as error:
+        return error
+    finally:
+        step.cached = cached
+    return None
+
+
 def _inlined(function: Callable) -> Callable:
     """``function`` compiled to be inlined where it is called, as the loop compiles."""
     return numba.njit(function, inline="always", boundscheck=True, error_model="numpy")
 
 
-def _twinned(function: Callable) -> Callable:
+def _twinned(function: Callable, typed: bool = False) -> Callable:
     """``function`` calling the compiled twins of the steering functions and draws it holds.
 
     ``arm`` fills a step's closure with the plain functions, which debug mode and the
     replay that finds an error's line run as Python; the compiled step gets a copy of the
-    closure with each one's twin (``_one.compiled``).
+    closure with each one's twin (``_one.compiled``), inlined after typing with ``typed``.
     """
     if not function.__closure__:
         return function
-    cells = tuple(types.CellType(_one.compiled(c.cell_contents)) for c in function.__closure__)
+    twin = _one.compiled
+    cells = tuple(types.CellType(twin(c.cell_contents, typed)) for c in function.__closure__)
     return types.FunctionType(
         function.__code__, function.__globals__, function.__name__, function.__defaults__, cells
     )

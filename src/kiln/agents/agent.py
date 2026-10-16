@@ -819,6 +819,11 @@ def _raise(
         raise TypeError(_checks.no_scipy(step)) from error
     if isinstance(error, _tree.ReturnError):  # a leaf's return, as plain Python
         raise TypeError(_checks.unfit(step, error)) from None
+    if not step.debug and isinstance(error, NumbaError) and _checks.in_twin(step, error):
+        from kiln.agents import _compile
+
+        again = _compile.retyped(step, rows, arrays, args)  # names the step's line too
+        error = again if isinstance(again, NumbaError) else error
     message = _checks.compile_error(cls, step, error)
     if message is None:
         raise error

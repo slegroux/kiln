@@ -999,6 +999,21 @@ def _refused_call(step: kiln.agents._rewrite.Step, text: str) -> tuple[str, int]
     return "the step", len(step.passed)
 
 
+_TWIN = re.compile(r"agents[/\\]_(one|rng)\.py")  # a steering function's or a draw's line
+
+
+def in_twin(step: kiln.agents._rewrite.Step, error: Exception) -> bool:
+    """Whether numba stopped inside a steering function or a draw, naming none of the step's lines.
+
+    A compiled step splices them in before numba types it (``_one.compiled``), so numba's
+    error names only their own line; ``run`` then types the step again call by call
+    (``_compile.retyped``) to find the step's.
+    """
+    text = str(error)
+    paths = {p.path for p in step.parts} | {step.path}
+    return bool(_TWIN.search(text)) and not any(_lines(text, path) for path in paths)
+
+
 def _steering_on(step: kiln.agents._rewrite.Step, line: int) -> tuple[str, str] | None:
     """The steering function called with ``self`` on ``line``, and the call as written."""
     glob = step.one.__globals__

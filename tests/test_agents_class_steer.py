@@ -869,6 +869,39 @@ def test_the_compiled_kernel_calls_no_steering_function_or_draw(monkeypatch, cor
     assert any("_units_u64" in c for c in called)
 
 
+class PointIsANumber(agents.Agent):
+    fx: float = 0.0
+
+    def step(self, dt):
+        gx, gy = agents.flee(self, (1.0, 2.0), 90.0)
+        fx, fy = agents.seek(self, 5.0, 90.0)  # a number where a point goes
+        self.fx = fx + gx
+
+
+class LeafPointIsANumber(agents.Agent):
+    fx: float = 0.0
+
+    @agents.leaf
+    def chase(self, dt):
+        fx, fy = agents.seek(self, 5.0, 90.0)  # a number where a point goes
+        self.fx = fx
+        return agents.RUNNING
+
+    tree = agents.Sequence(chase)
+
+
+@pytest.mark.parametrize("kind", [PointIsANumber, LeafPointIsANumber])
+def test_a_wrong_steering_argument_is_said_on_its_line_compiled(kind):
+    # Spliced in before typing, numba names only the twin's line in _one; run types the step
+    # again call by call (_compile.retyped) to name the user's, as before the twins
+    lines, first = inspect.getsourcelines(kind)
+    line = first + next(i for i, s in enumerate(lines) if "agents.seek(self, 5.0" in s)
+    match = rf"line {line}: `fx, fy = agents.seek\(self, 5.0, 90.0\).*`: agents.seek\(self, "
+    match += r"target, max_speed\) takes target: a point"
+    with pytest.raises(TypeError, match=match):
+        kind.run(kind.population(3), 0.1)
+
+
 def test_draws_are_inlined_and_philox_rounds_called():
     # Spliced into every draw before typing, Philox's rounds made numba's SSA pass slow on a
     # tree of many draws: called, a draw costs a few nanoseconds more

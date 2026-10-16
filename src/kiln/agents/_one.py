@@ -38,7 +38,7 @@ from kiln.agents._rng import gauss, take
 
 _NO_MASK = np.zeros(0, np.bool_)
 _KERNELS: list[Callable] = []  # every function below made with _kernel, for compiled()
-_TWINS: dict[Callable, Callable] = {}
+_TWINS: dict[bool, dict[Callable, Callable]] = {False: {}, True: {}}
 
 
 def _kernel(function):
@@ -47,7 +47,7 @@ def _kernel(function):
     return function
 
 
-def compiled(function: Callable) -> Callable:
+def compiled(function: Callable, typed: bool = False) -> Callable:
     """What a compiled step calls for ``function``: its twin, or ``function`` itself.
 
     A twin is the function's code as an ``@numba.njit(inline="always")`` function whose
@@ -63,25 +63,39 @@ def compiled(function: Callable) -> Callable:
     ``_one``'s and ``_rng``'s globals as they are at the first compile in a process: a
     module attribute set later reaches debug mode, not a compiled step.
 
+    Spliced in, a twin's lines are typed as the step's own, and numba's error for a wrong
+    argument names only the twin's line in this file, not the step's. With ``typed``, the
+    twin is inlined after typing instead (``register_jitable``), as before the twins:
+    numba then types each call on its own and names the step's line, so a compile that
+    stopped inside a twin is typed again this way to find the line (``_compile.retyped``).
+
     Args:
         function: A steering function or helper of this module, a draw of ``_rng``
             (``gauss``, ``take``, ``random``, ``normal``), or anything else.
+        typed: Whether the twin is inlined after typing, to find an error's line.
 
     Returns:
         Its twin; anything else as it is.
     """
-    if not _TWINS:  # all at once, so a thread that finds any finds them all
+    twins = _TWINS[typed]
+    if not twins:  # all at once, so a thread that finds any finds them all
         mine, rngs, made = dict(globals()), dict(vars(_rng)), {}
         rngs["units"] = numba.njit(_rng._units_u64)
         draws = (_rng.gauss, _rng.take, _rng.random, _rng.normal)
+        # one register_jitable per function: it takes inline out of the options it is given
+        make = (
+            (lambda f: register_jitable(inline="always")(f))
+            if typed
+            else numba.njit(inline="always")
+        )
         for plain in (*draws, *_KERNELS):
             space = rngs if plain in draws else mine
             code = types.FunctionType(plain.__code__, space, plain.__name__, plain.__defaults__)
             # the globals are read when numba splices the twin in: the later twins too
-            space[plain.__name__] = made[plain] = numba.njit(inline="always")(code)
+            space[plain.__name__] = made[plain] = make(code)
         mine["gauss"], mine["take"] = made[_rng.gauss], made[_rng.take]
-        _TWINS.update(made)
-    return _TWINS.get(function, function)
+        twins.update(made)
+    return twins.get(function, function)
 
 
 @register_jitable  # called, not inlined: a raise in the agents' loop keeps it off all cores
