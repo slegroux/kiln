@@ -360,7 +360,8 @@ Kiln is licensed under the [PolyForm Noncommercial License 1.0.0](https://github
   organisations and governments.
 - **Commercial use needs a commercial licence** from [Sisyphe](https://slegroux.github.io/sisyphe/).
   That includes companies, paid client work, commissions, performances and artworks made
-  for sale.
+  for sale. See [Using Kiln commercially](https://github.com/slegroux/kiln/blob/main/COMMERCIAL.md)
+  (a draft: commercial licences are not on sale yet).
 - The licence covers the software, not what you make with it: work you make under it is
   yours.
 - Kiln 0.2.0 and earlier were released under the Apache License 2.0, and copies of those
