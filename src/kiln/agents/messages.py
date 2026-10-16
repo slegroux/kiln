@@ -36,7 +36,7 @@ from numpy.typing import ArrayLike
 from kiln.agents.population import Population
 from kiln.agents.senses import neighbour_pairs
 
-_RESERVED = ("recipient", "sender_id", "distance")
+_RESERVED = ("recipient", "sender_id", "distance", "columns")
 
 
 class Inbox:
@@ -133,8 +133,8 @@ class Messages:
 
     Raises:
         ValueError: If ``topics`` is empty or repeats a name, or a payload column is
-            named ``recipient``, ``sender_id`` or ``distance``, is not an identifier, or
-            has a dtype numpy cannot make.
+            named ``recipient``, ``sender_id``, ``distance`` or ``columns``, is not an
+            identifier, or has a dtype numpy cannot make.
     """
 
     def __init__(
