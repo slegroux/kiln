@@ -39,6 +39,8 @@ import numpy as np
 if "--render" in sys.argv:  # a render plays to a file: never open the audio device
     os.environ["KILN_AUDIO"] = "offline"
 
+from _common import run_example
+
 import kiln
 
 BPM = 122.0
@@ -560,8 +562,6 @@ if __name__ == "__main__":
         save_audio(path, audio)
         print(f"{path}: {len(audio) / SR:.1f} s")
     else:
-        from _common import run_example
-
         if "--frames" in sys.argv:
             kiln.master.volume = 0.0  # a scripted run: play silently
         run_example(MelodicTechno(), 1280, 800, "melodic techno")

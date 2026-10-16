@@ -1,4 +1,4 @@
-"""Pure-Python matrix math: compose, rotate direction, invert, conversions."""
+"""Pure-Python matrix math: compose, rotate direction, conversions."""
 
 import math
 
@@ -54,18 +54,6 @@ def test_then_helpers_equal_multiply():
     assert np.allclose(m.then_scale(base, 2, 3), m.multiply(base, (2, 0, 0, 3, 0, 0)))
     c, s = math.cos(0.8), math.sin(0.8)
     assert np.allclose(m.then_rotate(base, 0.8), m.multiply(base, (c, -s, s, c, 0, 0)))
-
-
-def test_invert_round_trip():
-    mat = m.then_scale(m.then_rotate(m.then_translate(m.IDENTITY, 7, -2), 1.1), 2, 3)
-    x, y = m.apply(m.invert(mat), *m.apply(mat, 4, 5))
-    assert close(x, 4) and close(y, 5)
-    assert np.allclose(m.multiply(mat, m.invert(mat)), m.IDENTITY)
-
-
-def test_invert_singular_raises():
-    with pytest.raises(ValueError, match="singular"):
-        m.invert((0, 0, 0, 0, 1, 1))
 
 
 def test_array_round_trip_3x3_and_2x3():

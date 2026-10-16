@@ -90,7 +90,6 @@ class PolygonExample(kiln.App):
         with kiln.transform():
             kiln.translate(100, 300)
             kiln.fill("#ff2220")
-            kiln.fill("#ff2220")
             kiln.winding(kiln.Winding.ODD)
             with kiln.shape(close=True):
                 angle_step = math.tau / (100.0 + math.sin(kiln.clock.time / 5.0) * 60)

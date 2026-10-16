@@ -53,7 +53,6 @@ class NoiseFieldExample(kiln.App):
         self.debug_mode = False
         self.t = 0.0
         self.points = self.random_points(N_POINTS)
-        kiln.window.vsync = True
         kiln.blend(kiln.Blend.ALPHA)
         kiln.window.auto_clear = False
         kiln.background(255)
