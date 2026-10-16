@@ -885,11 +885,12 @@ def test_showcase_names_every_public_api():
     # The agents names the panel has no place for, each with where it is shown instead.
     neuroevolution = "evolution and brains: examples/24_neuroevolution.py"
     elsewhere = {
-        "Agent": "agents written as a class: examples/30_foragers.py",
-        # A class's leaves return these; the panel can't use a class (it would load numba).
-        "SUCCESS": "a class's tree: the agents.Agent reference",
-        "FAILURE": "a class's tree: the agents.Agent reference",
-        "RUNNING": "a class's tree: the agents.Agent reference",
+        # The panel's leaves are always RUNNING, and its conditions return True or False.
+        "SUCCESS": "a leaf that finishes: examples/17_predators.py (go_to_goal)",
+        "FAILURE": "a leaf that fails: the agents.Agent reference",
+        "Status": "the type of SUCCESS, FAILURE and RUNNING: the agents.Agent reference",
+        # The array tree, which a class's tree replaced: it is retiring.
+        "Tree": "the array tree, retiring: the behaviour-trees reference",
         "Genome": "genes and traits: examples/23_ecosystem.py and 24_neuroevolution.py",
         "Crossover": neuroevolution,
         "Selection": neuroevolution,
@@ -921,20 +922,42 @@ def test_showcase_names_every_public_api():
 
 
 def test_showcase_uses_sound():
-    """The showcase calls kiln.sound, yet a run with no clicks never imports Numba."""
+    """The showcase calls kiln.sound, yet a run with no clicks imports Numba for its agents only.
+
+    The agents panel is an ``agents.Agent`` class, which numba compiles at its first run, in
+    setup. Nothing else loads numba: importing the showcase and setting up the panels before
+    the agents don't, and with the agents panel left out 120 frames of every other panel
+    never import it.
+    """
     import ast
 
     tree = ast.parse((EXAMPLES / "showcase.py").read_text())
     assert any(isinstance(n, ast.Attribute) and n.attr == "sound" for n in ast.walk(tree))
-    code = (
+    start = (
         f"import sys; sys.path.insert(0, {str(EXAMPLES)!r})\n"
         "import showcase\n"
         "from kiln.testing import render_frames\n"
-        "render_frames(showcase.Showcase(), frames=120, size=(showcase.W, showcase.H))\n"
+        "assert 'numba' not in sys.modules, 'importing the showcase imported numba'\n"
+    )
+    first = (
+        "class Watched(showcase.Showcase):\n"
+        "    def setup_agents(self):\n"
+        "        assert 'numba' not in sys.modules, 'numba was imported before the agents'\n"
+        "        super().setup_agents()\n"
+        "        assert 'numba' in sys.modules, 'the agents ran without numba'\n"
+        "render_frames(Watched(), frames=120, size=(showcase.W, showcase.H))\n"
+    )
+    without_agents = (
+        "class NoAgents(showcase.Showcase):\n"
+        "    def setup_agents(self): pass\n"
+        "    def step_agents(self, dt): pass\n"
+        "    def p_agents(self, mx, my, hover): pass\n"
+        "render_frames(NoAgents(), frames=120, size=(showcase.W, showcase.H))\n"
         "assert 'numba' not in sys.modules, 'numba was imported'\n"
     )
-    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
-    assert result.returncode == 0, result.stderr[-2000:]
+    for code in (start + first, start + without_agents):
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr[-2000:]
 
 
 def test_showcase_sound_panel_plays_on_click():
@@ -1086,14 +1109,14 @@ def test_showcase_frame_timers_run_on_the_frame_time():
 
 
 def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock):
-    from kiln import agents
+    from kiln.agents.agent import TreeView
 
     module = load_example("showcase.py")
     app = module.Showcase()
     x, y = module.origin(module.slot("p_agents"))
     events = [(0, MouseEnter()), (8, MouseMove(x + 150, y + 130))]
     frames, modes, trees = [], set(), []
-    tree_draw = agents.Tree.draw
+    tree_draw = TreeView.draw
 
     def draw_tree(tree, *at):
         trees.append(len(frames))  # the frame it was drawn in
@@ -1103,7 +1126,7 @@ def test_showcase_agents_flock_decide_and_hovering_shows_their_tree(pinned_clock
         frames.append(panel_pixels(module, pixels, "p_agents"))
         modes.update(app.flock.mode.tolist())
 
-    with mock.patch.object(agents.Tree, "draw", draw_tree):
+    with mock.patch.object(TreeView, "draw", draw_tree):
         render_frames(app, frames=10, size=(module.W, module.H), events=events, on_frame=seen)
     assert {module.FLOCK, module.BOLT, module.CHASE} <= modes  # the tree sends them all ways
     failure, success, running = app.brain.counts[0]
