@@ -11,16 +11,17 @@ import importlib.util
 import math
 import os
 import random
+import re
 import subprocess
 import sys
 
 import numba
 import numpy as np
 import pytest
-from conftest import raises_bad_type
+from conftest import TYPECHECKED, raises_bad_type
 
 from kiln import agents
-from kiln.agents import _compile
+from kiln.agents import _compile, _rewrite
 from kiln.agents import agent as agent_module
 from kiln.agents import senses as agent_senses
 
@@ -1696,6 +1697,9 @@ def many_source():
             for j in range(count)
         )
 
+    def bump(count):
+        return "\n".join(f"        self.f{j} += dt" for j in range(count))
+
     def seen(count, pad):  # a neighbour's fields: as many copies passed
         return "\n".join(f"{pad}self.f{j} += 0.001 * other.f{j} * other.distance"
                          for j in range(count))  # fmt: skip
@@ -1808,6 +1812,33 @@ class WideTree(agents.Agent):
 
 class DebugWideTree(WideTree, debug=True):
     pass
+
+
+class WideStar(agents.Agent):
+{fields(WIDE)}
+
+    def step(self, dt, weights):
+{stir(WIDE, "        ")}
+
+        def add(a, b):
+            return a + b
+
+        t = (dt, 1.0)
+        self.f0 += add(*t)
+
+
+class Edge30(agents.Agent):  # 28 fields and dt: the loop's call has 30 arguments
+{fields(28)}
+
+    def step(self, dt):
+{bump(28)}
+
+
+class Edge31(agents.Agent):  # 29 fields and dt: 31, the first past the limit
+{fields(29)}
+
+    def step(self, dt):
+{bump(29)}
 """
 
 
@@ -1923,7 +1954,202 @@ def test_a_call_numba_can_not_inline_is_said_on_the_class_line(monkeypatch, tmp_
     module = load_many(tmp_path / "many_refused.py")
     pop = many_start(module.Wide)
     pop.sense(4.0)
-    with pytest.raises(TypeError, match=r"Wide\.step \(.*\), line \d+: numba can't compile the "
-                       r"call that passes the step its 42 arrays and values \(.*\*args.*\), a "
-                       r"limit of numba's.*Wide\.run\(pop, \(a, b, c\)\)"):  # fmt: skip
+    match = (
+        r"Wide\.step \(.*\), line \d+: numba can't compile the call that passes the step its 42 "
+        r"arrays and values \(.*\*args.*\), a limit of numba's rather than a mistake in the "
+        r"class; split the fields between two classes, or pass run's arrays as one tuple, as "
+        r"Wide\.run\(pop, \(a, b, c\)\), and unpack it in the step, as a, b, c = arrays \(a tuple "
+        r"holding tuples, such as points, runs on one core\)$"
+    )
+    with pytest.raises(TypeError, match=match):
         module.Wide.run(pop, 0.1, np.ones(WIDE))
+
+
+@pytest.mark.parametrize(
+    "refused, what",
+    [
+        ("loop", r"the tree its 36"),  # the loop's call of the tick
+        ("tick", r"WideTree\.look its 34"),  # the tick's call of its widest leaf
+    ],
+)
+def test_a_tree_call_numba_can_not_inline_names_that_calls_count(
+    monkeypatch, tmp_path, refused, what
+):
+    plain = lambda f, args, last: f"{f}({', '.join(args)})"  # noqa: E731
+    # the loop is generated at the first run (_compile), the tick with the class (_rewrite)
+    monkeypatch.setattr(_compile if refused == "loop" else _rewrite, "call", plain)
+    module = load_many(tmp_path / f"tree_refused_{refused}.py")
+    pop = many_start(module.WideTree)
+    match = rf"WideTree\.tree \(.*\), line \d+: numba can't compile the call that passes {what} "
+    with pytest.raises(TypeError, match=match + r"arrays and values.*unpack it in the leaves"):
+        module.WideTree.run(pop, 0.1, np.ones(WIDE))
+
+
+@numba.njit(inline="always")
+def bump_pair(a, b):
+    return a + b
+
+
+class StarClosure(agents.Agent):
+    energy: float = 1.0
+
+    def step(self, dt):
+        def add(a, b):
+            return a + b
+
+        t = (dt, 1.0)
+        self.energy += add(*t)
+
+
+class StarInline(agents.Agent):
+    energy: float = 1.0
+
+    def step(self, dt):
+        t = (dt, 1.0)
+        self.energy += bump_pair(*t)
+
+
+@pytest.mark.parametrize(
+    "kind, code",
+    [("StarClosure", "self.energy += add(*t)"), ("StarInline", "self.energy += bump_pair(*t)")],
+)
+def test_a_star_call_the_user_wrote_is_said_on_its_own_line(kind, code):
+    cls = globals()[kind]
+    line = cls._step.first + next(
+        k for k, text in enumerate(cls._step.source) if text.strip() == code
+    )
+    match = (
+        rf"{kind}\.step \(.*\), line {line}: numba can't compile `{re.escape(code)}`: "
+        r"Calling a closure with \*args is unsupported\. Run the class with debug=True"
+    )
+    with pytest.raises(TypeError, match=match):
+        cls.run(cls.population(4), 0.1)
+
+
+def test_a_star_call_in_a_class_past_the_limit_is_still_said_on_its_own_line(many):
+    pop = many_start(many.WideStar)
+    pop.sense(4.0)
+    with pytest.raises(TypeError, match=r"line \d+: numba can't compile `self\.f0 \+= add\(\*t\)`"):
+        many.WideStar.run(pop, 0.1, np.ones(WIDE))
+    assert len(many.WideStar._step.passed) + 1 > _rewrite.MOST
+
+
+@pytest.mark.parametrize("kind, arguments", [("Edge30", 30), ("Edge31", 31)])
+def test_many_fields_at_the_limit_and_one_past_it(many, kind, arguments):
+    cls = getattr(many, kind)
+    pop = cls.population(5)
+    cls.run(pop, 0.5)
+    step = cls._step
+    assert len(step.passed) + 1 == arguments
+    call = _compile.loop_source(step, "loop").splitlines()[-1]
+    assert ("dt=_kiln_arg_0" in call) == (arguments > _rewrite.MOST)
+    assert all(np.array_equal(getattr(pop, f), np.full(5, 0.5 + int(f[1:]) / 10))
+               for f in many_fields(cls))  # fmt: skip
+
+
+WIDE_MAIN = """
+from kiln import agents
+
+
+class Wide(agents.Agent):
+{fields}
+
+    def step(self, dt):
+{body}
+
+
+if __name__ == "__main__":
+    pop = Wide.population(2)
+    Wide.run(pop, 1.0)
+    print(sum(Wide._step.kernel.stats.cache_hits.values()), Wide._step.cached, pop.f30[0])
+"""
+
+
+def test_many_fields_load_from_the_cache_when_warm(tmp_path):
+    fields = "\n".join(f"    f{j}: float = 0.0" for j in range(31))
+    body = "\n".join(f"        self.f{j} += dt" for j in range(31))
+    write(tmp_path / "wide_main.py", WIDE_MAIN.format(fields=fields, body=body))
+    runs = [child(tmp_path / "wide_main.py", tmp_path / "cache", tmp_path) for _ in range(2)]
+    assert runs == [["0", "True", "1.0"], ["1", "True", "1.0"]]  # cold, then a hit
+
+
+RANDOM_SKETCH = """
+import random
+from kiln import agents
+
+
+class Plain(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        self.x += dt
+
+
+class Steers(agents.Agent):
+    x: float = 0.0
+
+    def step(self, dt):
+        sx, sy = agents.separate(self, 2.0)
+        wx, wy = agents.wander(self, 0.5)
+        self.vel[0] += (sx + wx) * dt
+        self.vel[1] += (sy + wy) * dt
+        self.x += self.normal(0.0, 1.0)
+
+
+class Treed(agents.Agent):
+    kinds = ("a", "b")
+    x: float = 0.0
+
+    @agents.condition
+    def lucky(self):
+        return self.random() < 0.5
+
+    @agents.leaf
+    def grow(self, dt):
+        self.x += dt
+        return agents.RUNNING if self.x < 1.0 else agents.SUCCESS
+
+    @agents.leaf
+    def idle(self, dt):
+        return agents.RUNNING
+
+    tree = agents.Selector(agents.Sequence(agents.is_kind("a"), lucky, grow, memory=True), idle)
+
+
+class Oops(agents.Agent):
+    def step(self, dt):
+        x = random.random()  # Python's own, in the replay: put back as it was
+        self.pos[2] = x
+"""
+
+
+@pytest.mark.skipif(not TYPECHECKED, reason="beartype draws only under KILN_TYPECHECK=1")
+@pytest.mark.parametrize("cores", [False, True])
+def test_run_leaves_pythons_random_alone_under_beartype(monkeypatch, tmp_path, cores):
+    """``run`` leaves the sketch's ``random`` stream as it found it, compiling or not.
+
+    beartype checks a ``list[X]`` or ``tuple[X, ...]`` hint on one item it picks with
+    Python's ``random``, so a hint like that on ``run``'s path would move the sketch's
+    stream under ``KILN_TYPECHECK=1``. Defining a class and ``population()`` may draw (the
+    rewrite's and ``Population``'s hints do); only ``run`` is held to none.
+    """
+    monkeypatch.setattr(agent_module, "_CORES_FROM", 1 if cores else 10**12)
+    path = tmp_path / "random_sketch.py"
+    path.write_text(RANDOM_SKETCH)
+    spec = importlib.util.spec_from_file_location(path.stem, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)  # may draw
+    rng = np.random.default_rng(3)
+    for name in ("Plain", "Steers", "Treed", "Oops"):
+        kind = getattr(module, name)
+        pop = kind.population(40, pos=np.random.default_rng(1).uniform(0, 10, (40, 2)))
+        pop.sense(3.0)
+        random.seed(5)
+        before = random.getstate()
+        for _ in range(2):  # compiling, then compiled
+            if name == "Oops":
+                with pytest.raises(IndexError):
+                    kind.run(pop, 0.1, rng=rng)
+            else:
+                kind.run(pop, 0.1, rng=rng)
+            assert random.getstate() == before, name

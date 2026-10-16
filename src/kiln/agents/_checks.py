@@ -963,6 +963,31 @@ _ONE = re.compile(r"agents[/\\]_one\.py")  # numba's message names a steering fu
 _STAR_CALL = re.compile(r"Calling a closure with \*args|CALL_FUNCTION_EX")
 
 
+def _refused_call(step: kiln.agents._rewrite.Step, text: str) -> tuple[str, int] | None:
+    """The generated call numba refused (``_rewrite.call``): what it passes to, and how many.
+
+    Only a call past ``MOST`` arguments, which ``_rewrite.call`` gives a keyword, can be
+    refused, and numba names it on the step's (or the tree's) ``def`` line, where the
+    generated loop and tick are written. A ``*args`` call the user wrote, such as
+    ``add(*t)``, is named on its own line, and is said there as any other.
+    """
+    from kiln.agents._rewrite import MOST  # _rewrite imports this module
+
+    named = _lines(text, step.path)
+    if not _STAR_CALL.search(text) or not named or named[0] != step.first:
+        return None
+
+    def wide(part: kiln.agents._rewrite.Step) -> bool:
+        return len(part.passed) + 1 > MOST  # the row, then what it passes
+
+    if step.parts and "Failed in untyped mode pipeline" in text:  # inside the tick: a leaf's
+        part = next((p for p in step.parts if wide(p)), None)  # the first called, the first met
+        return None if part is None else (part.where.split(" (")[0], len(part.passed))
+    if not wide(step):
+        return None
+    return ("the tree" if step.parts else "the step"), len(step.passed)
+
+
 def _steering_on(step: kiln.agents._rewrite.Step, line: int) -> tuple[str, str] | None:
     """The steering function called with ``self`` on ``line``, and the call as written."""
     glob = step.one.__globals__
@@ -994,13 +1019,17 @@ def compile_error(cls: type, step: kiln.agents._rewrite.Step, error: Exception) 
     if not isinstance(error, (NumbaError, UnsupportedBytecodeError)):
         return None
     text = str(error)
-    if _STAR_CALL.search(text):  # numba refused the generated call of the step (_rewrite.call)
-        what = "the tree's leaves" if step.parts else "the step"
+    refused = _refused_call(step, text)
+    if refused is not None:  # numba refused a call Kiln generated, not one the user wrote
+        what, count = refused
+        into = "the leaves" if step.parts else "the step"
         return (
             f"{step.where}, line {step.first}: numba can't compile the call that passes {what} "
-            f"its {len(step.passed)} arrays and values ({_reason(text, step)}), a limit of "
-            "numba's rather than a mistake in the class; pass run's arrays as one tuple, as "
-            f"{cls.__qualname__}.run(pop, (a, b, c)), or split the fields between two classes"
+            f"its {count} arrays and values ({_reason(text, step)}), a limit of numba's rather "
+            "than a mistake in the class; split the fields between two classes, or pass run's "
+            f"arrays as one tuple, as {cls.__qualname__}.run(pop, (a, b, c)), and unpack it in "
+            f"{into}, as a, b, c = arrays (a tuple holding tuples, such as points, runs on one "
+            "core)"
         )
     if step.parts:  # a tree: said for the leaf numba stopped in, innermost first
         for path in dict.fromkeys(p.path for p in step.parts):

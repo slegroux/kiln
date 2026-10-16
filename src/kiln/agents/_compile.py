@@ -289,7 +289,7 @@ def loop_source(step: Step, name: str, cores: bool = False) -> str:
         row=ROW,
         loop=PRANGE if cores else "range",
         count=COUNT,
-        call=call(ONE, [ROW, *passed], [ROW, *step.passed][-1]),  # the step's own names
+        call=call(ONE, [ROW, *passed], (step.passed or [ROW])[-1]),  # the step's own names
         done=f"\n        {DONE}[{ROW}] = True" if cores else "",
     )
 
