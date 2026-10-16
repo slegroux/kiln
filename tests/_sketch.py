@@ -74,6 +74,6 @@ def rgb(pixels, x, y):
 
 
 def run_events(app, events, *, size, frames=None, **kwargs):
-    """Renders ``app`` for ``frames`` (default: two past the last event) with ``events`` scripted."""
+    """Renders ``app`` with ``events`` scripted, for ``frames`` (default: two past the last)."""
     frames = frames or max(f for f, *_ in events) + 2
     return render_frames(app, frames=frames, size=size, events=events, **kwargs)
