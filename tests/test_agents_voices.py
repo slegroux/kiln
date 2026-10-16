@@ -145,7 +145,7 @@ def test_saw_and_square_cross_their_edges_without_a_step():
 
 @pytest.mark.parametrize("wave", [2, 3])
 def test_the_edge_window_meets_the_wave_on_both_sides(wave):
-    """Review 2's LOW-3: the saw's window ended at +-1 where the ramp is at 1 - 2 edge."""
+    """The saw's window ended at +-1 where the ramp is at 1 - 2 edge."""
     from kiln.sound._kernel import _rhythm_wave
 
     edge, tiny = 0.0025, 1e-9
@@ -332,7 +332,7 @@ def test_voices_import_sound_only_when_made():
     assert math.isfinite(1.0)
 
 
-# --- explicit anchors while a Voices plays the rhythm (review of item 4: probes B to E)
+# --- explicit anchors while a Voices plays the rhythm
 
 CHUNK = 8  # the audio's rule is read back from the kernel every CHUNK samples
 
@@ -524,7 +524,7 @@ def test_a_rhythm_plays_through_one_voices_at_a_time():
 
 
 def test_an_unsent_anchor_never_goes_before_the_segment_it_follows(hooks):
-    """Review 2's G1: a later change replaces an unsent anchor, earlier than a sent one."""
+    """A later change replaces an unsent anchor, earlier than a sent one."""
     state = {}
 
     def changes(frame, pop, breath):
@@ -543,7 +543,7 @@ def test_an_unsent_anchor_never_goes_before_the_segment_it_follows(hooks):
 
 
 def test_a_slot_that_changes_hands_plays_nothing_scheduled_for_its_last_agent(hooks):
-    """Review 2's B: agent 0 has an anchor sent 0.4 s ahead when agent 1 takes the slot."""
+    """Agent 0 has an anchor sent 0.4 s ahead when agent 1 takes the slot."""
 
     def ahead(frame, pop, breath):
         if frame == 30:
@@ -558,7 +558,7 @@ def test_a_slot_that_changes_hands_plays_nothing_scheduled_for_its_last_agent(ho
 
 
 def test_two_unsent_anchors_before_the_horizon_continue_from_what_was_sent(hooks):
-    """Review 2's C1: both land between the last horizon and the next; the audio played
+    """Both land between the last horizon and the next; the audio played
     neither, so the next update continues from the segment it did play."""
 
     def two(frame, pop, breath):
@@ -574,7 +574,7 @@ def test_two_unsent_anchors_before_the_horizon_continue_from_what_was_sent(hooks
 
 
 def test_a_resend_after_a_clock_switch_covers_the_anchors_queued_before_it(hooks):
-    """Review 2's LOW-2: a clock switch moves every anchor (a new time base) and sends
+    """A clock switch moves every anchor (a new time base) and sends
     them all again; whatever the slot had queued is covered by the rule sent again."""
 
     def ahead(frame, pop, breath):
@@ -595,7 +595,7 @@ def test_a_resend_after_a_clock_switch_covers_the_anchors_queued_before_it(hooks
 
 
 def test_many_anchors_ahead_neither_flood_the_queue_nor_drift(hooks):
-    """Review 2's D1': a new anchor ahead every frame for 40 frames, each one sent."""
+    """A new anchor ahead every frame for 40 frames, each one sent."""
 
     def ahead(frame, pop, breath):
         if 30 <= frame < 70:
@@ -607,7 +607,7 @@ def test_many_anchors_ahead_neither_flood_the_queue_nor_drift(hooks):
 
 
 def test_a_clock_reset_while_sound_plays_is_no_slip(hooks):
-    """Review 2's E2: Kiln's clock jumping is no step of the heard clock to absorb."""
+    """Kiln's clock jumping is no step of the heard clock to absorb."""
 
     def reset(frame, pop, breath):
         if frame == 30:
@@ -622,7 +622,7 @@ def test_a_clock_reset_while_sound_plays_is_no_slip(hooks):
 
 
 def test_two_trios_on_one_sample_are_never_resent_out_of_order(hooks):
-    """Review 3's H1: X then A on one sample (A holds); a later change must not send X
+    """X then A on one sample (A holds); a later change must not send X
     again after A."""
     state = {}
 
@@ -644,7 +644,7 @@ def test_two_trios_on_one_sample_are_never_resent_out_of_order(hooks):
 
 @pytest.mark.parametrize("before", [254, 255])
 def test_an_anchor_is_one_event_so_a_full_budget_never_tears_it(hooks, before):
-    """Item 4's LOW, carried to item 6: ``before`` other events fall due on the sample of a
+    """``before`` other events fall due on the sample of a
     rate change, just short of the ``SCHED_BUDGET`` (256) a buffer applies. The anchor is
     one event (rate and phase at sample 0), so it applies whole on its sample; sent as
     three (rate, phase, anchor sample), it straddled the budget's end and for one buffer
@@ -686,7 +686,7 @@ def noisy(monkeypatch, error):
 def test_noise_on_the_heard_clock_never_drifts_the_rhythm_nor_floods_the_queue(
     hooks, monkeypatch, noise
 ):
-    """Review 3's MEDIUM-2: a reading a little behind is transient; the rhythm keeps its
+    """A reading a little behind is transient; the rhythm keeps its
     time base (no drift), and the audio gets nothing it didn't need (a bounded queue)."""
 
     def error(frame):
@@ -719,7 +719,7 @@ def test_noise_on_the_heard_clock_never_drifts_the_rhythm_nor_floods_the_queue(
 
 
 def test_a_recording_that_renders_nothing_for_a_while_freezes_the_rhythm(hooks):
-    """Review 3's r3_frozen: offline.rendering() is on, frames run, nothing is rendered."""
+    """With offline.rendering() on, frames run, nothing is rendered."""
     pop = agents.Population(1, rate=1.0, pitch=1000.0)
     breath = agents.Rhythm(pop, rate="rate", depth=0.5)
     phases, waiting = [], 0
@@ -743,9 +743,8 @@ def test_a_recording_that_renders_nothing_for_a_while_freezes_the_rhythm(hooks):
 
 @pytest.mark.parametrize("latency", [-0.02, 0.02, -0.3])
 def test_a_change_of_display_latency_moves_the_drawing_by_it_at_once(hooks, latency):
-    """Review 3's MEDIUM-3: the knob is set live, both ways; it is no step of the clock,
-    also when it goes down by more than a step back the clock holds (review 4's LOW-1:
-    wireless speakers can need -0.3)."""
+    """The knob is set live, both ways; it is no step of the clock, also when it goes
+    down by more than a step back the clock holds (wireless speakers can need -0.3)."""
     pop = agents.Population(1, rate=1.0, pitch=1000.0)
     breath = agents.Rhythm(pop, rate="rate", depth=0.5)
     phases = []
@@ -772,7 +771,7 @@ def test_a_change_of_display_latency_moves_the_drawing_by_it_at_once(hooks, late
 
 @pytest.mark.parametrize("latency", [-0.02, 0.02])
 def test_display_latency_moves_the_drawing_and_never_the_sound(hooks, latency):
-    """Review 4's LOW-2: with a Voices bound, a change of the knob moves the drawing by it,
+    """With a Voices bound, a change of the knob moves the drawing by it,
     at once; the audio plays on with no jump; and from then on, through later changes of
     rate, the audio plays on sample ``t * sr`` what the drawing reads at ``t``. That
     sample is heard when ``master.time`` is ``t + display_latency``: the picture leads the
@@ -798,7 +797,7 @@ def test_display_latency_moves_the_drawing_and_never_the_sound(hooks, latency):
 
 @pytest.mark.parametrize("how", ["kill", "hand-over"])
 def test_a_rule_queued_ahead_for_a_new_holder_follows_its_later_changes(hooks, how):
-    """Review 4's M-B: A has an anchor 0.4 s ahead; the slot passes to B (A dies, or B is
+    """A has an anchor 0.4 s ahead; the slot passes to B (A dies, or B is
     more salient), whose rule is queued on A's sample to cover it; then B's rate changes,
     before that sample. What is queued there must follow the change."""
 
@@ -819,7 +818,7 @@ def test_a_rule_queued_ahead_for_a_new_holder_follows_its_later_changes(hooks, h
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
 
 
-# --- the foreground: hysteresis, births and deaths, click-free swaps (item 5)
+# --- the foreground: hysteresis, births and deaths, click-free swaps
 
 
 def held_notes(voices):
@@ -1135,7 +1134,7 @@ def test_foreground_drawing_and_audio_stay_in_phase_through_swaps(hooks):
     assert error_ms <= 2.0 and jump < 1e-3, (error_ms, jump)
 
 
-# --- the bank and the crowd (item 6)
+# --- the bank and the crowd
 
 
 def bank_rule(voices, s):
@@ -1626,7 +1625,7 @@ def test_a_full_bank_is_freed_by_a_voices_lost_in_a_reference_cycle():
     gc.collect()
 
 
-# --- the review of item 6: one bad value, a dropped Voices, two Voices
+# --- one bad value, a dropped Voices, two Voices
 
 
 def rms(audio):

@@ -40,13 +40,13 @@ from typing import Any
 import numpy as np
 from numpy.typing import DTypeLike
 
-from kiln.agents.minds import MindError
+from kiln.agents.minds import _TEXT_MAX, MindError
 
 EXTRA_MESSAGE = (
     'Kiln minds need the optional "minds" extra: pip install "kiln-gl[minds]" '
     '(uv: uv add "kiln-gl[minds]")'
 )
-SAY_MAX = 280
+SAY_MAX = _TEXT_MAX
 _GRACE = 30.0  # seconds a worker waits past the timeout for a loop that went quiet
 
 _INSTRUCTIONS = """\
@@ -62,8 +62,8 @@ Your fields:
 {fields}"""
 
 _SAY = (
-    " say is a short line your agent says aloud to the agents near it, at most 280 "
-    "characters; leave it out to stay quiet."
+    " say is a short line your agent says aloud to the agents near it, at most "
+    f"{SAY_MAX} characters; leave it out to stay quiet."
 )
 
 

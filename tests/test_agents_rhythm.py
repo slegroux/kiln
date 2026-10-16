@@ -397,7 +397,7 @@ def test_the_starting_phases_follow_the_seed_not_the_readings_or_other_draws():
 
 
 def run_sim(steps_per_frame, total_steps=10):
-    """The reviewer's sim: the rhythm shares the sim's generator and is read every frame."""
+    """A sim: the rhythm shares the sim's generator and is read every frame."""
     rng = np.random.default_rng(3)
     pop = agents.Population(50, pos=rng.uniform(0, 100, (50, 2)), vel=np.zeros((50, 2)))
     r = agents.Rhythm(pop, rate=0.5, rng=rng)
@@ -456,7 +456,7 @@ def test_importing_agents_does_not_import_numba():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-# --- the heard clock: sound in use (item 4 of kiln-multimodal-agents)
+# --- the heard clock: sound in use
 
 OFFSET, LAG = 0.5, 0.02  # the fake heard clock: Kiln's clock less 0.5 s, its horizon 20 ms on
 
@@ -490,7 +490,7 @@ def heard(monkeypatch):
 
 
 def written_in_step_61(fps, heard):
-    """The reviewer's H-a case: a rate changes in the step at 1 s, with sound in use."""
+    """A rate changes in the step at 1 s, with sound in use."""
     from kiln.agents import rhythm
 
     heard.update(heard=-OFFSET, kiln=0.0)  # each run starts from scratch
@@ -738,7 +738,7 @@ def test_in_a_running_sketch_recorded_as_the_docs_record_the_sound_breathes_in_p
 
 def test_only_the_frame_hook_measures_the_frames_length(heard):
     """Two anchorings a few microseconds apart, in a loop of one's own, keep the ring's
-    read-back margin (review of item 4: the frame's length came from any reading)."""
+    read-back margin."""
     from kiln.agents import rhythm
 
     pop = agents.Population(1, s=1.0)
@@ -753,7 +753,7 @@ def test_only_the_frame_hook_measures_the_frames_length(heard):
     assert rhythm._latch["frame_dt"] == pytest.approx(1 / 60)
 
 
-# --- a device stopped and started live (the live smoke of item 4)
+# --- a device stopped and started live
 
 
 @pytest.fixture
@@ -824,10 +824,10 @@ def test_a_device_stopped_and_started_live_keeps_the_drawn_phase_continuous(live
 
 
 def test_the_rest_of_update_never_moves_a_step_change_off_its_steps_time(monkeypatch):
-    """Review 3's MEDIUM-4: on Kiln's clock, with App.update going on after its steps (a
+    """On Kiln's clock, with App.update going on after its steps (a
     real clock, moving within the frame), every change lands at its step's time. The
-    frames are on the step grid, so none lands before what was drawn (review 4's LOW-3:
-    off the grid a step trails the last frame by up to a step)."""
+    frames are on the step grid, so none lands before what was drawn (off the grid a step
+    trails the last frame by up to a step)."""
     from types import SimpleNamespace
 
     from kiln import utils
@@ -873,7 +873,7 @@ def test_the_rest_of_update_never_moves_a_step_change_off_its_steps_time(monkeyp
 def test_a_step_change_after_a_switch_never_rewrites_what_the_switch_frame_drew(
     monkeypatch, switch, block
 ):
-    """Review 4's M-A: ``stop()`` (120 ms) or ``start()`` (45 ms) blocks App.update, after
+    """``stop()`` (120 ms) or ``start()`` (45 ms) blocks App.update, after
     the fixed steps, and the next frame's first step changes the rate. That step's time
     falls before the switch frame's drawn time (the hook's reading, after the block), on
     Kiln's clock after a stop, on the heard clock after a start; the change must not land
