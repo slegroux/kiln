@@ -20,7 +20,7 @@ DOCS = Path(__file__).resolve().parent.parent / "docs"
 SITE = DOCS / "_site"
 PAGE = SITE / "gallery.html"
 EXAMPLES = DOCS.parent / "examples"
-SOURCES = (DOCS / "gallery.qmd", DOCS / "_gallery.lua", DOCS / "assets" / "gallery.js")
+SOURCES = (DOCS / "gallery.qmd", DOCS / "_gallery.lua")  # gallery.js is copied, not rendered in
 EXAMPLE_LINK = re.compile(r"github\.com/slegroux/kiln/blob/main/examples/(\w+\.py)$")
 
 

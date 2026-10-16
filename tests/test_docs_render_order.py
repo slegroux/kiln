@@ -17,8 +17,6 @@ from pathlib import Path
 import pytest
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
-_MAIN = sys.modules["__main__"]
-_HAD_DISPLAY = hasattr(builtins, "display")
 
 CELLS = '''
 import hashlib, json, sys
@@ -111,7 +109,16 @@ def _reset_render_settings():
 
 
 @pytest.fixture
-def shell(monkeypatch):
+def _process_restored():
+    """Checks, after the shell's teardown and monkeypatch's undo, that the process is as it was."""
+    main, had_display = sys.modules["__main__"], hasattr(builtins, "display")
+    yield
+    assert sys.modules["__main__"] is main
+    assert hasattr(builtins, "display") == had_display
+
+
+@pytest.fixture
+def shell(_process_restored, monkeypatch):
     """A fresh IPython shell, with the docs reset hook and the engine cleaned up after."""
     from IPython.core.interactiveshell import InteractiveShell
 
@@ -163,9 +170,3 @@ def test_sound_page_without_ipython_does_not_raise(monkeypatch):
         assert _render._sound["page"] == "plain"
     finally:
         sys.path.remove(str(DOCS))
-
-
-def test_the_shell_fixture_leaves_main_and_display_as_it_found_them():
-    """Runs after the shell tests above (file order): their teardown restored the process."""
-    assert sys.modules["__main__"] is _MAIN
-    assert hasattr(builtins, "display") == _HAD_DISPLAY
