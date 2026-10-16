@@ -374,9 +374,9 @@ def static_vbo(vertices):
     return prepare
 
 
-def build_panel(gui, picker_open=False):
-    """Fills ``gui`` with 40 controls of every kind (folders, monitors, a knobs row and the sound
-    widgets count)."""
+def build_panel(gui):
+    """Fills ``gui`` with 40 controls of every kind: folders, monitors, a knobs row and the sound
+    widgets."""
     gui.slider("speed", 0.5, 0.0, 1.0)
     gui.slider("size", 40.0, 1.0, 200.0)
     gui.slider("count", 12, 1, 64)  # int sliders

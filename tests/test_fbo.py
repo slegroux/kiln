@@ -445,7 +445,7 @@ def test_release_frees_the_fbo_and_keeps_draws_made_before_it():
 
 
 def test_an_unallocated_fbo_warns_naming_the_fbo_draws_nothing_and_reads_empty():
-    # The one rule for Textures and Fbos (L2): drawing or reading one that isn't
+    # The one rule for Textures and Fbos: drawing or reading one that isn't
     # allocated warns, naming its class and the call, and does nothing.
     def draw(app):
         fbo = kiln.Fbo()

@@ -69,8 +69,8 @@ escape_quits = True
 # frame loop carries on (KeyboardInterrupt and SystemExit still propagate).
 frame_hooks: list = []
 # Called with no arguments after the body of every fixed step (``kiln.clock.fixed_steps``),
-# while ``step_time`` still reads that step's time, and never outside a step: a rhythm
-# starts the segments that step's rate changes call for there. A hook that raises is
+# while ``step_time`` still reads that step's time, and never outside a step: a hook
+# registered here acts at the step's time, not the frame's. A hook that raises is
 # warned about once and removed, as a frame hook is.
 step_hooks: list = []
 # The time of the fixed step whose body is running, on Kiln's clock; None outside a step.
@@ -88,6 +88,34 @@ def _hook_name(hook) -> str:
     return getattr(hook, "__qualname__", None) or repr(hook)
 
 
+# Kiln's own modules and beartype's call wrappers, which a warning should point past
+_INSIDE = (os.path.dirname(__file__) + os.sep, "<@beartype")
+
+
+def _run_hooks(hooks: list, kind: str, *, skip_kiln_frames: bool) -> None:
+    """Runs ``hooks``; one that raises is warned about once under ``kind`` and dropped.
+
+    With ``skip_kiln_frames`` the warning points at the first caller frame outside Kiln,
+    counted, as type checking wraps every call into Kiln in a frame of its own.
+    """
+    for hook in tuple(hooks):
+        try:
+            hook()
+        except Exception as error:
+            if hook in hooks:
+                hooks.remove(hook)
+            level = 3  # the caller of run_frame_hooks / run_step_hooks
+            if skip_kiln_frames:
+                frame = sys._getframe(2)
+                while frame is not None and frame.f_code.co_filename.startswith(_INSIDE):
+                    level, frame = level + 1, frame.f_back
+            warnings.warn(
+                f"{kind} hook {_hook_name(hook)} raised {error!r} and was removed",
+                RuntimeWarning,
+                stacklevel=level,
+            )
+
+
 def run_frame_hooks() -> None:
     """Runs ``frame_hooks``; one that raises is warned about once and dropped.
 
@@ -96,41 +124,12 @@ def run_frame_hooks() -> None:
     """
     global step_time
     step_time = None
-    for hook in tuple(frame_hooks):
-        try:
-            hook()
-        except Exception as error:
-            if hook in frame_hooks:
-                frame_hooks.remove(hook)
-            warnings.warn(
-                f"frame hook {_hook_name(hook)} raised {error!r} and was removed",
-                RuntimeWarning,
-                stacklevel=2,
-            )
-
-
-# Kiln's own modules and beartype's call wrappers, which a warning should point past
-_INSIDE = (os.path.dirname(__file__) + os.sep, "<@beartype")
+    _run_hooks(frame_hooks, "frame", skip_kiln_frames=False)
 
 
 def run_step_hooks() -> None:
     """Runs ``step_hooks``; one that raises is warned about once and dropped."""
-    for hook in tuple(step_hooks):
-        try:
-            hook()
-        except Exception as error:
-            if hook in step_hooks:
-                step_hooks.remove(hook)
-            # Point at the sketch's step loop: the first frame outside Kiln, counted, as
-            # type checking wraps every call into Kiln in a frame of its own.
-            level, frame = 2, sys._getframe(1)
-            while frame is not None and frame.f_code.co_filename.startswith(_INSIDE):
-                level, frame = level + 1, frame.f_back
-            warnings.warn(
-                f"step hook {_hook_name(hook)} raised {error!r} and was removed",
-                RuntimeWarning,
-                stacklevel=level,
-            )
+    _run_hooks(step_hooks, "step", skip_kiln_frames=True)
 
 
 def run_reset_hooks() -> None:

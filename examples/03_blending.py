@@ -4,9 +4,7 @@ Ported from openFrameworks, MIT:
 https://github.com/openframeworks/openFrameworks/tree/master/examples/graphics/blendingExample
 Copyright (c) 2025 - openFrameworks Community; see NOTICE in this directory.
 
-The original draws a rainbow image and TrueType text. This port predates
-kiln.Image and kiln.Font, so the rainbow is drawn from rectangles and
-the text is bitmap text.
+The rainbow is drawn from rectangles and the labels are bitmap text.
 Press 1 to 5 to switch between alpha, add, multiply, subtract and screen.
 
 Run: uv run python examples/03_blending.py [--frames N]

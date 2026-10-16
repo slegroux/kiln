@@ -1,9 +1,7 @@
 """The GUI's draw cost: a 40-widget panel's segments, and no GPU object growth."""
 
-import importlib.util
-from pathlib import Path
-
 import pytest
+from conftest import BENCH, load_module
 
 import kiln
 from kiln import _state
@@ -13,11 +11,7 @@ from kiln.testing import MouseMove, MousePress, MouseRelease, render_frames
 pytestmark = pytest.mark.gpu
 
 # The bench builds the panel (it is the gated scenario); load it by path, bench/ is no package.
-_spec = importlib.util.spec_from_file_location(
-    "bench_2d", Path(__file__).parent.parent / "bench" / "bench_2d.py"
-)
-bench = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(bench)
+bench = load_module("bench_2d", BENCH / "bench_2d.py")
 
 SIZE = (320, 1500)  # tall enough for every row of the panel, so each is on screen
 AWAY = (310, 10)  # clear of the panel (x 16..276)

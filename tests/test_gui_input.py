@@ -15,6 +15,7 @@ frame lasts exactly 1/60 s, so fades and double-clicks don't depend on the machi
 """
 
 import contextlib
+import functools
 import math
 import sys
 import warnings
@@ -22,6 +23,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from _sketch import run_events
 from conftest import raises_bad_type
 from PIL import Image as PILImage
 
@@ -44,6 +46,7 @@ pytestmark = pytest.mark.gpu
 
 BASELINE = Path(__file__).parent / "data" / "gui_no_gui_baseline.npz"
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
 
 # The default panel: Gui() at (16, 16), 260 wide. Header 38, then 10 of padding: the
@@ -204,11 +207,6 @@ class Sketch(NoGuiSketch):
 
     def mouse_scrolled(self, x, y, scroll_x, scroll_y):
         self.log.append(f"scrolled {x:g} {y:g} {scroll_y:g}")
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def presses(app):

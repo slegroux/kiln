@@ -107,7 +107,10 @@ def _sound_falls_silent(_sound_starts_from_silence):  # set up after it, torn do
 
 
 PINNED_FPS = 60.0
-EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+ROOT = Path(__file__).resolve().parent.parent
+EXAMPLES = ROOT / "examples"
+DOCS = ROOT / "docs"
+BENCH = ROOT / "bench"
 
 
 try:
@@ -139,7 +142,7 @@ def raises_bad_type(error, match=None, param=None):
 
 
 def load_module(name: str, path: Path):
-    """Imports the file at ``path`` as module ``name`` without registering it in ``sys.modules``."""
+    """Imports the file at ``path`` as module ``name``, without registering it in sys.modules."""
     spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -151,6 +154,12 @@ def load_example(filename: str):
     if str(EXAMPLES) not in sys.path:
         sys.path.insert(0, str(EXAMPLES))
     return load_module("example_" + filename[:2], EXAMPLES / filename)
+
+
+@pytest.fixture(scope="module")
+def render_module():
+    """docs/_render.py, loaded once per test module."""
+    return load_module("docs_render", DOCS / "_render.py")
 
 
 def pytest_collection_modifyitems(config, items):
@@ -184,6 +193,39 @@ def pinned_clock():
         yield PINNED_FPS
 
 
+@pytest.fixture(autouse=True)
+def empty_inbox():
+    """Writes that a test leaves queued must not land in a later test's first frame."""
+    from kiln import _state
+
+    _state.inbox.clear()
+    yield
+    _state.inbox.clear()
+
+
+@pytest.fixture
+def hooks(monkeypatch):
+    """A frame loop of the test's own: no frame or step hooks but the ones the test adds.
+
+    The rhythm's frame-loop latch is reset too, so each test installs it afresh.
+    """
+    from kiln import _state
+    from kiln.agents import rhythm
+
+    monkeypatch.setattr(_state, "frame_hooks", [])
+    monkeypatch.setattr(_state, "step_hooks", [])
+    monkeypatch.setattr(_state, "fixed_clocks", {})
+    monkeypatch.setattr(rhythm, "_latch", dict(rhythm._latch, kiln=None, sound=False, pair=None))
+
+
+def at(frame):
+    """Moves a pinned clock to ``frame`` (with the clock started at 0, as a run starts it)."""
+    from kiln import _state
+
+    _state.start_time = 0.0
+    _state.frame_num = frame
+
+
 @pytest.fixture
 def cursor_calls(monkeypatch):
     """Records glfw.set_cursor as a list of cursor kinds (None is the arrow)."""
@@ -193,6 +235,7 @@ def cursor_calls(monkeypatch):
     kinds = {
         glfw.HAND_CURSOR: "hand",
         glfw.HRESIZE_CURSOR: "resize",
+        glfw.VRESIZE_CURSOR: "vresize",
         glfw.IBEAM_CURSOR: "ibeam",
         glfw.CROSSHAIR_CURSOR: "crosshair",
     }

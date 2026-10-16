@@ -5,17 +5,12 @@ The table is ``docs/_themes.py``; the menu in ``docs/_quarto.yml`` is generated 
 a theme, or a menu or index out of step with the table, fails here. No GPU needed.
 """
 
-import importlib.util
 import re
-from pathlib import Path
 
 import yaml
+from conftest import DOCS, load_module
 
-DOCS = Path(__file__).resolve().parent.parent / "docs"
-
-spec = importlib.util.spec_from_file_location("docs_themes", DOCS / "_themes.py")
-themes = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(themes)
+themes = load_module("docs_themes", DOCS / "_themes.py")
 
 
 def _files():

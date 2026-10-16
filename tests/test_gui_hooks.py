@@ -5,7 +5,10 @@ widget (dropdown, text field, knobs, xy pad) uses it. A widget joins a panel wit
 ``gui._add(widget)``, exactly as the built-in controls do.
 """
 
+import functools
+
 import pytest
+from _sketch import run_events
 
 import kiln
 from kiln import _state
@@ -18,12 +21,12 @@ from kiln.testing import (
     MousePress,
     MouseRelease,
     MouseScroll,
-    render_frames,
 )
 
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 AWAY = MouseMove(390, 290)
 # The default panel at (16, 16), 260 wide: rows x 26..266, from y 64, 4 apart.
 SLIDER_Y, PROBE_Y, OPENER_Y = 76, 104, 132
@@ -131,11 +134,6 @@ class Hooks(kiln.App):
 
     def mouse_scrolled(self, x, y, scroll_x, scroll_y):
         self.log.append(("scrolled", scroll_y))
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def click(frame, y, x=100):

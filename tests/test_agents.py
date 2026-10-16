@@ -12,14 +12,6 @@ from kiln.agents import grid
 from kiln.testing import drain_calls, render_frames
 
 
-@pytest.fixture(autouse=True)
-def empty_inbox():
-    """Writes that a test leaves queued must not land in a later test's first frame."""
-    _state.inbox.clear()
-    yield
-    _state.inbox.clear()
-
-
 @pytest.fixture
 def clock(monkeypatch):
     """Kiln's clock, set by hand: ``clock[0]`` is the elapsed time in seconds."""

@@ -1,6 +1,9 @@
 """kiln.Gui keyboard and pads: notes with velocity, gliding, nothing left hanging, typed play."""
 
+import functools
+
 import pytest
+from _sketch import run_events
 from conftest import raises_bad_type
 
 import kiln
@@ -15,12 +18,12 @@ from kiln.testing import (
     MouseMove,
     MousePress,
     MouseRelease,
-    render_frames,
 )
 
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 AWAY = MouseMove(390, 290)
 # The default panel at (16, 16), 240 wide inside: the first row is at x 26..266, y 64.
 # A one-octave C3 strip: 7 white keys of 34.3 pt (C3 at x 26, D3 at 60.3, E3 at 94.6), 64 high;
@@ -67,11 +70,6 @@ class Pad(kiln.App):
 
     def mouse_pressed(self, x, y, button):
         self.app_log.append("pressed")
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def press(frame, x, y):

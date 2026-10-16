@@ -33,7 +33,6 @@ class GraphicsExample(kiln.App):
         # --- circles
         kiln.fill(255, 130, 0)
         radius = 50 + 10 * math.sin(self.counter)
-        kiln.fill(255, 130, 0)
         kiln.stroke(None)
         kiln.circle(100, 400, radius)
 
@@ -62,7 +61,7 @@ class GraphicsExample(kiln.App):
         # --- transparency
         kiln.fill("#00ff33")
         kiln.rect(400, 350, 100, 100)
-        # Alpha blending is on by default in Kiln; enabling it is harmless and mirrors the original.
+        # Alpha is the default blend; setting it explicitly pairs with the REPLACE reset below.
         kiln.blend(kiln.Blend.ALPHA)
         kiln.fill(255, 0, 0, 127)  # red, 50% transparent
         kiln.rect(450, 430, 100, 33)

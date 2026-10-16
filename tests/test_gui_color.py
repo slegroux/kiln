@@ -6,18 +6,21 @@ the hue bar and the alpha bar (10 pt each), 8 pt apart.
 """
 
 import colorsys
+import functools
 
 import numpy as np
 import pytest
+from _sketch import run_events
 
 import kiln
 from kiln.events import Key
 from kiln.gui import theme
-from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease, render_frames
+from kiln.testing import KeyPress, KeyRelease, MouseMove, MousePress, MouseRelease
 
 pytestmark = pytest.mark.gpu
 
 SIZE = (400, 300)
+run = functools.partial(run_events, size=SIZE)
 BG = (20, 24, 32)
 AWAY = MouseMove(390, 290)
 LEFT, RIGHT = 26, 266
@@ -37,11 +40,6 @@ class Picker(kiln.App):
         kiln.background(*BG)
         kiln.fill(self.color)
         kiln.rect(300, 100, 60, 60)
-
-
-def run(app, events, frames=None, **kwargs):
-    frames = frames or max(f for f, *_ in events) + 2
-    return render_frames(app, frames=frames, size=SIZE, events=events, **kwargs)
 
 
 def click(frame, x, y):

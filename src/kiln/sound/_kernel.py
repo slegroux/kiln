@@ -33,7 +33,7 @@ never collide:
 
     | Kind       | Value | DSP                                                  |
     |------------|-------|------------------------------------------------------|
-    | (free)     | 0     | was a prototype's saw kind; no voice has it          |
+    | (free)     | 0     | no voice has it                                      |
     | analog     | 1     | the classic analog voice (``Synth``), below          |
     | sample     | 2     | a sound file (``Sample``), from the sample pool, below |
     | sfx        | 3     | sfxr one-shots (``Sfx``): ``dsp.sfxr``, below        |
@@ -1738,12 +1738,10 @@ def _bank(block):
 
 @njit(**_JIT)
 def _render_agents(block, v, n, sr, t0):
-    """Renders a bank or crowd voice through the function table; a bank's right channel
-    goes to its pair instrument's bus.
-
-    The pair is fed while its slot is still the pair's (its generation), dropped or not:
-    a dropped Voices' bank fades out on both channels, and a new owner of the slot gets
-    none of it.
+    """Renders a bank or crowd voice through the function table, feeding a bank's right
+    channel to its pair instrument's bus while that slot is still the pair's (its
+    generation), dropped or not: a dropped Voices' bank fades out on both channels, and a
+    new owner of the slot gets none of it.
     """
     kind = int(block[v + V_KIND])
     address = int(block[FN_OFF + FN_BANK + kind - KIND_BANK])

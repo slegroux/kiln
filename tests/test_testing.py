@@ -49,7 +49,13 @@ class Clocked(kiln.App):
 
 
 def snapshot():
-    return {name: getattr(_state, name) for name in COUNTERS}, _state.start_run, utils.time
+    return (
+        {name: getattr(_state, name) for name in COUNTERS},
+        _state.start_run,
+        _state.restart_frame_clock,
+        _state.finish_frame,
+        utils.time,
+    )
 
 
 @pytest.mark.gpu

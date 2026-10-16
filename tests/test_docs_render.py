@@ -1,10 +1,7 @@
-"""The docs' render helpers: a clock pinned to the frame number, and animations as MP4s."""
+"""The docs' render helpers: animations as MP4s, on a clock pinned to the frame number."""
 
 import hashlib
-import importlib.util
 import subprocess
-import time
-from pathlib import Path
 
 import pytest
 
@@ -12,16 +9,6 @@ import kiln
 from kiln import _state
 
 pytestmark = pytest.mark.gpu
-
-DOCS = Path(__file__).resolve().parent.parent / "docs"
-
-
-@pytest.fixture(scope="module")
-def render_module():
-    spec = importlib.util.spec_from_file_location("docs_render", DOCS / "_render.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class Clocked(kiln.App):
@@ -51,43 +38,8 @@ class Clocked(kiln.App):
             kiln.circle(40, 30, 20)
 
 
-def test_the_pinned_clock_follows_the_frame_number(render_module):
-    app = Clocked()
-    started = time.perf_counter()
-    with render_module.pinned_clock(20):
-        kiln.testing.render_frames(app, frames=6, size=(80, 60))
-    assert time.perf_counter() - started < 5  # no pacing
-    for frame, elapsed, millis, frame_start, rate in app.seen:
-        assert elapsed == pytest.approx(frame / 20)
-        assert millis == frame * 50
-        assert frame_start == pytest.approx(frame / 20)
-        assert rate == 20
-    assert [s[0] for s in app.seen] == list(range(6))
-
-
-def test_the_real_clock_returns_after_the_block(render_module):
-    with render_module.pinned_clock(20):
-        pass
-    assert kiln.utils.time is time
-    assert _state.finish_frame.__module__ == "kiln._state"
-
-
-def test_the_pinned_clock_restores_the_clock_state_on_exit(render_module):
-    # Set by a pinned run (frame n at n / fps), so restored after the block (L9).
-    names = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
-    kiln.testing.render_frames(Clocked(), frames=2, size=(80, 60))  # a real run's values
-    before = {name: getattr(_state, name) for name in names}
-    with render_module.pinned_clock(20):
-        kiln.testing.render_frames(Clocked(), frames=6, size=(80, 60))
-    assert {name: getattr(_state, name) for name in names} == before
-    with pytest.raises(ValueError), render_module.pinned_clock(20):
-        _state.frame_rate = 1.0
-        raise ValueError  # restored on an error too
-    assert _state.frame_rate == before["frame_rate"]
-
-
-def test_render_has_no_show_gif_alias_left(render_module):
-    assert not hasattr(render_module, "show_gif")
+def test_the_docs_pinned_clock_is_kilns(render_module):
+    assert render_module.pinned_clock is kiln.testing.pinned_clock  # tested in test_testing.py
 
 
 def test_show_video_writes_the_same_h264_file_every_time(render_module, tmp_path, monkeypatch):

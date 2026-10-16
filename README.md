@@ -10,7 +10,7 @@
   <img alt="Python 3.11+" src="https://img.shields.io/badge/Python-3.11%2B-3776AB">
   <img alt="macOS, OpenGL 4.1" src="https://img.shields.io/badge/macOS-OpenGL%204.1-1F1F22">
   <a href="https://slegroux.github.io/kiln/"><img alt="Docs: Quarto" src="https://img.shields.io/badge/docs-Quarto-1F1F22"></a>
-  <img alt="Licence: Apache-2.0" src="https://img.shields.io/badge/licence-Apache--2.0-1F1F22">
+  <img alt="Licence: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/licence-PolyForm%20Noncommercial-1F1F22">
   <a href="https://slegroux.github.io/sisyphe/"><img alt="Made by Sisyphe" src="https://img.shields.io/badge/made%20by-Sisyphe-D9432B"></a>
 </p>
 
@@ -353,7 +353,20 @@ The pixel tests open a hidden OpenGL window, so they need a macOS GUI session.
 
 ## Licence
 
-Kiln is licensed under the [Apache License 2.0](https://github.com/slegroux/kiln/blob/main/LICENSE); see [NOTICE](https://github.com/slegroux/kiln/blob/main/NOTICE) for
+Kiln is licensed under the [PolyForm Noncommercial License 1.0.0](https://github.com/slegroux/kiln/blob/main/LICENSE).
+
+- **Free** for noncommercial use: personal study, hobby projects, private entertainment,
+  research and experiments, and any use by schools, universities, charities, public research
+  organisations and governments.
+- **Commercial use needs a commercial licence** from [Sisyphe](https://slegroux.github.io/sisyphe/).
+  That includes companies, paid client work, commissions, performances and artworks made
+  for sale.
+- The licence covers the software, not what you make with it: work you make under it is
+  yours.
+- Kiln 0.2.0 and earlier were released under the Apache License 2.0, and copies of those
+  versions stay under it.
+
+See [NOTICE](https://github.com/slegroux/kiln/blob/main/NOTICE) for
 third-party material: the ported examples stay MIT (see [examples/NOTICE](https://github.com/slegroux/kiln/blob/main/examples/NOTICE)), the bundled Inter
 font is under the SIL Open Font License 1.1, the bitmap font is public domain, and the
 sample image is dedicated to the public domain (CC0).
