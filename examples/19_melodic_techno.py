@@ -35,10 +35,11 @@ import os
 import sys
 
 import numpy as np
-from _common import run_example
 
 if "--render" in sys.argv:  # a render plays to a file: never open the audio device
     os.environ["KILN_AUDIO"] = "offline"
+
+from _common import run_example
 
 import kiln
 

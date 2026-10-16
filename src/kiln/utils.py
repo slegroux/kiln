@@ -66,10 +66,9 @@ class FixedSteps:
 
     Iterating gives ``dt`` once per step due, and it can be iterated again. While a
     step's body runs, ``kiln.clock.step_time`` is that step's time; after the body,
-    and also when a loop leaves it early (``break``), Kiln's step hooks run (code that
-    must act at a step's time registers one). Another
-    pass over the same frame's steps gives the same steps and step times but runs no
-    step's hooks twice.
+    and also when a loop leaves it early (``break``), Kiln's internal step hooks run,
+    so code that depends on a step's time can act at it. Another pass over the same
+    frame's steps gives the same steps and step times but runs no step's hooks twice.
 
     Attributes:
         rate: Steps per second.
