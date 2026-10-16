@@ -38,6 +38,8 @@ kernel:
     | effect memory | [FX_MEM_LEN]       | audio      | delay lines and reverb tanks         |
     | voice memory  | [MAX_VOICES, 4096] | audio      | each voice's own line (sfx)   |
 
+One region lives outside the block: the sample pool (``kiln.Sample``), below.
+
 Owner: the regions from "effect params" on belong to the effects (the stereo
 buses and the master limiter: ``dsp.fx``, ``effects`` and the bus section of
 ``_kernel.mix``). "Written by" says which thread writes each.
@@ -229,6 +231,27 @@ note's gain, which fades in from the start and out from the release over ``AG_FA
 whether the budget is fading them, and the bank's rows sounding, which is what it costs
 (``BANK_ROW_COST`` a row, ``CROWD_COST`` for the crowd, in analog voices).
 
+The sample pool
+---------------
+
+``kiln.Sample`` keeps its sound files in the sample pool: ``SAMPLE_POOL_LEN`` float32
+samples (32 MB, about 87 s of stereo at 48 kHz), a second array allocated on the first
+``Sample.load``, so a sketch that never loads a file pays nothing. It is never freed or
+moved once made: Python publishes its address in ``H_POOL`` (after its length in
+``H_POOL_LEN`` and a fence), and the kernel reads it through a float32 view of that
+address (``_fntable.float32_at``); 0 means no pool yet, and a sample voice then stops.
+Each loaded file takes a run of the pool (first fit, ``alloc_sample``), its frames
+interleaved, converted to float32 and resampled once to the stream's rate. A dropped
+``Sample``'s run is reused only once no voice reads it: no sample voice still holds it,
+and, while a stream runs, ``SAMPLE_RELEASE_S`` and ``RECLAIM_BUFFERS`` buffers of the
+sample clock have passed (a stream stuck busy never moves its clock, so nothing is freed).
+
+A ``Sample`` is an instrument (``KIND_SAMPLE``) whose controls (``SM_*``) say where its
+frames are and how to play them; a stereo file has a pair instrument that takes its right
+channel, as the bank's does (the two buses panned hard left and right). Each ``play`` is a
+note: a voice that copies the run's place at its start (``SV_*``), reads two frames on
+either side of its position, and stops at the end of the file, or wraps when looping.
+
 The analysis ring keeps the output (after the limiter, before the device gain;
 the mid ``(L + R) / 2``) in row 0 and
 the first input channel in row 1. ``H_RING_POS`` counts every sample ever
@@ -249,6 +272,7 @@ old offsets. ``offline.render`` and opening the stream raise instead, and
 ``_cache`` deletes the package's Numba cache whenever the stamp changes.
 """
 
+import ctypes
 import hashlib
 import math
 import sys
@@ -278,6 +302,8 @@ H_STEALS = 25  # held notes released, or voices reused, to make room for a new n
 H_SCHED_N = 26  # rows in use in the schedule (audio thread)
 H_BUDGET_FADES = 40  # voices the sounding-voice budget faded out (_kernel._budget, _admit)
 H_ADMIT_WAITS = 41  # new notes that waited a buffer for the budget's admission limit
+H_POOL = 42  # the sample pool's address, published last (0: no pool yet)
+H_POOL_LEN = 43  # its length, float32 samples
 HEADER_LEN = 64
 
 # Voice table.
@@ -507,7 +533,7 @@ BLOCK_LEN = VOICE_MEM_OFF + MAX_VOICES * VOICE_MEM_LEN
 # Voice kinds, pre-assigned so kinds added independently never collide (table in _kernel).
 # 0: free. No voice has it, and the kernel deactivates any kind it has no branch for.
 KIND_ANALOG = 1
-# 2: free.
+KIND_SAMPLE = 2  # a sound file (kiln.Sample), from the sample pool
 KIND_SFX = 3
 KIND_KICK = 4  # the drums, KIND_KICK to KIND_CYMBAL; dsp.drums renders them
 KIND_SNARE = 5
@@ -617,6 +643,31 @@ SFX_RESONANCE = 20
 SFX_HP_CUTOFF = 21
 SFX_HP_SWEEP = 22
 
+# The sample pool (kiln.Sample; layout and protocol above).
+SAMPLE_POOL_LEN = 2**23  # float32 samples: 32 MB, about 87 s of stereo at 48 kHz
+SAMPLE_RELEASE_S = 0.005  # a stopped voice fades out over this (raised cosine)
+# The sample kind's controls (kiln.Sample), at P_CTRL + SM_*.
+SM_OFFSET = 0  # its first float32 sample in the pool
+SM_FRAMES = 1  # its frames
+SM_CHANNELS = 2  # 1 or 2, interleaved
+SM_RATE = 3  # the rate it was resampled to at load, Hz
+SM_SPEED = 4  # playback speed (2: an octave up, half as long), glided
+SM_PAN = 5  # a stereo file's balance, -1 to 1, glided (a mono one pans on its bus, P_PAN)
+SM_LOOP = 6  # 1: wrap at the end
+SM_PAIR = 7  # the instrument slot whose bus takes the right channel (a stereo file)
+SM_PAIR_GEN = 8  # that instrument's generation (P_GEN), so a reused slot is never fed
+# A sample voice's state, from V_STATE.
+SV_POS = 0  # position in the file, frames
+SV_GAIN = 1  # glided volume
+SV_PAN = 2  # glided balance (stereo)
+SV_SPEED = 3  # glided speed
+SV_RELEASE = 4  # 0, or 1 + samples into the release (gate 0: a stop, a steal, a drop)
+SV_OFFSET = 5  # the run it plays, copied at its start: first sample, frames, channels, rate
+SV_FRAMES = 6
+SV_CHANNELS = 7
+SV_RATE = 8
+SV_LEN = 9  # the state's length (a sample voice's row uses SV_LEN slots from V_STATE)
+
 # Control glide time constant, seconds.
 GLIDE_S = 0.005
 
@@ -672,6 +723,11 @@ block[LIM_OFF + LIM_REDUCTION] = 1.0
 _free_slots = list(range(MAX_INSTR))  # first in, first out: a slot is reused as late as possible
 _free_effects = list(range(FX_SLOTS))
 _free_memory = [(0, FX_MEM_LEN)]  # (offset, length) in the effect memory, sorted, merged
+# The sample pool: None until the first Sample.load, then kept for ever (its address is in
+# the header). Its free runs, and the runs of dropped Samples: (offset, length, H_FRAMES).
+pool: np.ndarray | None = None
+_free_pool = [(0, SAMPLE_POOL_LEN)]
+_pending_samples: list = []
 # Effects dropped but not yet reusable: (slot, offset, memory, H_FRAMES when dropped).
 _pending_effects: list = []
 RECLAIM_BUFFERS = 2  # a dropped effect's slot and memory wait this many buffers
@@ -822,16 +878,101 @@ def _free_effect(slot: int, offset: int, memory: int) -> None:
     block[FXP_OFF + slot * FXP_W + FXP_TYPE] = FX_NONE
     _free_effects.append(slot)
     if memory:
-        _free_memory.append((offset - FX_MEM_OFF, memory))
-        _free_memory.sort()
-        merged = [_free_memory[0]]
-        for start, length in _free_memory[1:]:
-            last_start, last_length = merged[-1]
-            if last_start + last_length == start:
-                merged[-1] = (last_start, last_length + length)
+        _give_back(_free_memory, offset - FX_MEM_OFF, memory)
+
+
+def _give_back(free: list, offset: int, length: int) -> None:
+    """Adds the run ``(offset, length)`` to the free list ``free``, kept sorted and merged."""
+    free.append((offset, length))
+    free.sort()
+    merged = [free[0]]
+    for start, size in free[1:]:
+        last_start, last_size = merged[-1]
+        if last_start + last_size == start:
+            merged[-1] = (last_start, last_size + size)
+        else:
+            merged.append((start, size))
+    free[:] = merged
+
+
+def alloc_sample(length: int, name: str = "the file") -> int:
+    """Takes ``length`` float32 samples of the sample pool (first fit); returns the offset.
+
+    The pool is allocated by the first call that fits, so nothing is spent before a
+    file is loaded. Dropped Samples come back first (``reclaim_samples``).
+
+    Args:
+        length: Float32 samples needed (frames times channels).
+        name: What needs them, for the error message.
+
+    Raises:
+        ValueError: The pool has no free run that long; the message gives the sizes.
+    """
+    reclaim_samples()
+    for i, (offset, size) in enumerate(_free_pool):
+        if size >= length:
+            if size == length:
+                del _free_pool[i]
             else:
-                merged.append((start, length))
-        _free_memory[:] = merged
+                _free_pool[i] = (offset + length, size - length)
+            _make_pool()
+            return offset
+    free = sum(size for _, size in _free_pool)
+    megabytes = 4 / 2**20  # float32 samples to MB
+    where = "" if free < length else ", but not in one piece"
+    raise ValueError(
+        f"{name} needs {length * megabytes:.1f} MB of the sample pool, which has"
+        f" {free * megabytes:.1f} MB of {SAMPLE_POOL_LEN * megabytes:.0f} MB free{where}:"
+        " drop some Samples, or load a shorter file"
+    )
+
+
+def _make_pool() -> None:
+    """Allocates the sample pool once, touching every page, and publishes its address."""
+    global pool
+    if pool is not None:
+        return
+    from kiln.sound._atomics import publish
+
+    pool = np.empty(SAMPLE_POOL_LEN, dtype=np.float32)
+    pool.fill(0.0)  # every page now, so the audio thread never takes a page fault on it
+    block[H_POOL_LEN] = SAMPLE_POOL_LEN
+    # One reference no module owns, never dropped: a stream given up in its stop (#46) may
+    # call back while the interpreter clears the modules, and ``block`` is held by the engine
+    # as well as here, but the pool only by this module.
+    ctypes.pythonapi.Py_IncRef(ctypes.py_object(pool))
+    publish(block, H_POOL, float(pool.ctypes.data))  # 48-bit addresses: exact in float64
+
+
+def release_sample(offset: int, length: int) -> None:
+    """Queues a dropped Sample's run of the pool for reuse. Safe in ``__del__``.
+
+    It only appends to a list, as ``release_effect`` does; ``reclaim_samples`` frees it
+    once no voice reads it.
+    """
+    _pending_samples.append((offset, length, block[H_FRAMES]))
+
+
+def reclaim_samples() -> None:
+    """Frees the dropped Samples' runs that no voice reads any more.
+
+    A run is free once no sample voice holds it and, while a stream runs (or is stuck
+    busy), its voices' release and ``RECLAIM_BUFFERS`` buffers have passed on the sample
+    clock.
+    """
+    if not _pending_samples:
+        return
+    running = engine_running()
+    wait = SAMPLE_RELEASE_S * block[H_SR] + RECLAIM_BUFFERS * block[H_BUFFER]
+    voices = block[VOICE_OFF:PARAM_OFF].reshape(MAX_VOICES, VOICE_W)
+    playing = (voices[:, V_ACTIVE] != 0.0) & (voices[:, V_KIND] == KIND_SAMPLE)
+    held = set(voices[playing, V_STATE + SV_OFFSET].astype(int).tolist())
+    for _ in range(len(_pending_samples)):  # appends during the loop wait for the next call
+        offset, length, dropped = _pending_samples.pop(0)
+        if offset in held or (running and block[H_FRAMES] - dropped < wait):
+            _pending_samples.append((offset, length, dropped))
+        else:
+            _give_back(_free_pool, offset, length)
 
 
 # The bank's rows as Python last wrote them (publish_bank copies them into the free half),

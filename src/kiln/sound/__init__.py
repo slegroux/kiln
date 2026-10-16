@@ -22,6 +22,7 @@ from kiln.sound.effects import (
     mic,
 )
 from kiln.sound.instrument import Instrument, Pluck, Sfx, Synth
+from kiln.sound.player import Sample
 from kiln.sound.sequencer import Sequencer, note_to_freq
 from kiln.sound.stream import SoundStream
 
@@ -44,6 +45,7 @@ __all__ = [
     "Pluck",
     "Reverb",
     "Rimshot",
+    "Sample",
     "Sequencer",
     "Sfx",
     "Snare",

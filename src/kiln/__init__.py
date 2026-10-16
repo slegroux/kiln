@@ -254,6 +254,7 @@ if TYPE_CHECKING:
         Kick,  # noqa: F401
         Pluck,  # noqa: F401
         Rimshot,  # noqa: F401
+        Sample,  # noqa: F401
         Sequencer,  # noqa: F401
         Sfx,  # noqa: F401
         Snare,  # noqa: F401
@@ -286,6 +287,7 @@ _SOUND_NAMES = (
     "Kick",
     "Pluck",
     "Rimshot",
+    "Sample",
     "Sequencer",
     "Sfx",
     "Snare",

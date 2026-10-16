@@ -1237,6 +1237,7 @@ minds = [
 ]
 sound = [
     { name = "sounddevice" },
+    { name = "soundfile" },
 ]
 
 [package.dev-dependencies]
@@ -1269,6 +1270,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.0" },
     { name = "pillow", specifier = ">=11.0,<13" },
     { name = "sounddevice", marker = "extra == 'sound'", specifier = ">=0.5,<1" },
+    { name = "soundfile", marker = "extra == 'sound'", specifier = ">=0.13,<1" },
     { name = "zengl", specifier = ">=2.7.3,<3" },
 ]
 provides-extras = ["minds", "sound"]

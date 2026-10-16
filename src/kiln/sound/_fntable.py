@@ -15,7 +15,7 @@ registered at ``FN_USER + j`` and called the same way, with no recompile of ``mi
 """
 
 import importlib
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from llvmlite import ir
 from numba import types
@@ -75,6 +75,31 @@ else:
             length = builder.extract_value(ary.shape, 0)
             builder.call(fn, [ary.data, length, *rest])
             return context.get_dummy_value()
+
+        return sig, codegen
+
+
+if TYPE_CHECKING:
+
+    def float32_at(address: int) -> Any:
+        """A float32 pointer to ``address``; ``@intrinsic`` adds the typing context."""
+
+else:
+
+    @intrinsic
+    def float32_at(typingctx, address):
+        """A ``float32*`` to ``address`` (an integer), from ``@njit`` code.
+
+        The kernel reads the sample pool, which lives outside the block, through it:
+        ``carray(float32_at(block[H_POOL]), (length,))`` is a view, with nothing allocated.
+        The address is read at run time, so nothing about it is baked into ``mix``.
+        """
+        if not isinstance(address, types.Integer):
+            return None
+        sig = types.CPointer(types.float32)(address)
+
+        def codegen(context, builder, signature, args):
+            return builder.inttoptr(args[0], ir.FloatType().as_pointer())
 
         return sig, codegen
 
