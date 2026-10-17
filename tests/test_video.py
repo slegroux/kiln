@@ -1,6 +1,8 @@
 """kiln.Video on synthetic clips: the clock, the frame shown, playback, seeking, threads."""
 
 import gc
+import math
+import random
 import subprocess
 import sys
 import threading
@@ -904,6 +906,134 @@ def test_a_pinned_time_set_back_and_on_shows_the_exact_frame_on_every_run(
     expected = [30] * 5 + [31, 30, 31, 31]
     assert run() == expected
     assert run() == expected
+
+
+class JitterContainer(SlowContainer):
+    """A container whose decoding takes a random 0 to 2 ms a frame, drawn from ``rng``;
+    with ``nokey``, its frames never say they are keyframes."""
+
+    def __init__(self, container, rng, nokey=False):
+        super().__init__(container, 0.0)
+        self.rng, self.nokey = rng, nokey
+
+    def decode(self, *args):
+        for frame in self._container.decode(*args):
+            time.sleep(self.rng.choice((0.0, 0.0, 0.0, 0.0005, 0.001, 0.002)))
+            yield NoKeyFrame(frame) if self.nokey else frame
+
+
+def exact_frame(t, frames=90, fps=30, eps=1e-3):
+    """The frame of a ``write_clip`` clip at time ``t``: the last whose timestamp is at
+    or before it (within the slack), the last frame from the end on."""
+    d = frames / fps
+    position = min(max(t, 0.0), d - 2 * eps)
+    return min(math.floor((position + eps) * fps + 1e-9), frames - 1)
+
+
+def random_pinned_run(clip, nokey, seed, delay_seed, frames=12):
+    """Renders ``frames`` frames of a 3 s, 30 fps ``write_clip`` clip on a pinned clock,
+    with ``time`` set as drawn from ``seed`` (held, stepped forward a little or a lot, back,
+    jumps, set back and nudged, paused, played, sped up or not), the decoder taking random
+    times drawn from ``delay_seed``. Returns per frame (the time, the frame shown), or
+    None for a frame not read."""
+    plan = random.Random(seed)
+    fps, speed = plan.choice((24, 30)), plan.choice((1.0, 2.5))
+    kinds = ("none", "hold", "step", "far", "back", "jump", "nudge", "pause", "play", "speed")
+    steps = [(plan.choice(kinds), plan.random(), plan.random() < 0.15) for _ in range(frames)]
+    delays = random.Random(delay_seed)
+    open_video = video_module._open_video
+    video_module._open_video = lambda path: (
+        lambda opened: (JitterContainer(opened[0], delays, nokey), opened[1])
+    )(open_video(path))
+    seen = []
+    try:
+        with pinned_clock(fps):
+            _state.frame_num, _state.last_frame_time = 0, 0.0
+            video = kiln.Video(clip)
+            try:
+                video.speed = speed
+                video.play()
+                held = 0.0
+                for n, (kind, r, unread) in enumerate(steps, start=1):
+                    _state.frame_num, _state.last_frame_time = n, 1 / fps
+                    video_module._advance_all()
+                    t = video.time
+                    if kind == "hold":
+                        video.time = held
+                    elif kind == "step":
+                        video.time = held = t + 0.01 + 0.2 * r
+                    elif kind == "far":
+                        video.time = held = t + 0.5 + r
+                    elif kind == "back":
+                        video.time = held = t - 0.01 - r
+                    elif kind == "jump":
+                        video.time = held = 3.2 * r
+                    elif kind == "nudge":  # set back to the time held, then on a little
+                        video.time = held
+                        video.time = held = held + 0.01 + 0.1 * r
+                    elif kind == "pause":
+                        video.pause()
+                    elif kind == "play":
+                        video.play()
+                    elif kind == "speed":
+                        video.speed = 3.5 - video.speed
+                    if unread:
+                        seen.append(None)
+                    else:
+                        seen.append((video.time, shown(video)))
+                    time.sleep(delays.choice((0.0, 0.0, 0.001, 0.003)))  # the decoder runs on
+            finally:
+                video.release()
+    finally:
+        video_module._open_video = open_video
+    return seen
+
+
+@pytest.fixture(scope="module")
+def gop30_clip(tmp_path_factory):
+    """Three seconds at 30 fps, keyframes every 30 frames."""
+    return write_clip(tmp_path_factory.mktemp("clips") / "gop30.mp4", frames=90, keyframes=30)
+
+
+def test_a_pinned_clock_shows_the_exact_frame_whatever_the_times_set(
+    gop30_clip, long_gop_clip, long_clip
+):
+    """Random sequences of times set, on clips with keyframes every 30 frames, one
+    keyframe, and no key flags: every frame read is the exact one for its time, under
+    two different sets of decoder timings."""
+    clips = [(gop30_clip, False), (long_gop_clip, False), (long_clip, True)]
+    for seed in range(12):
+        clip, nokey = clips[seed % 3]
+        first = random_pinned_run(clip, nokey, seed, delay_seed=2 * seed)
+        for t_and_frame in first:
+            if t_and_frame is not None:
+                t, frame = t_and_frame
+                assert frame == exact_frame(t), (seed, first)
+        assert random_pinned_run(clip, nokey, seed, delay_seed=2 * seed + 1) == first, seed
+
+
+def test_a_pinned_time_set_back_then_played_slower_shows_the_exact_frame(long_clip):
+    """On a pinned clock at 24 fps, playing at speed 2.5 drops frames 1 and 2 on the way
+    to 0.104 s; set back to 0 (the frame shown), then played on at speed 1 to 1/24 s:
+    frame 1, which a set back without a seek would have lost."""
+    with pinned_clock(24):
+        _state.frame_num, _state.last_frame_time = 0, 0.0
+        video = kiln.Video(long_clip)
+        try:
+            video.speed = 2.5
+            video.play()
+            assert shown(video) == 0
+            time.sleep(0.05)  # the decoder fills its ring
+            _state.frame_num, _state.last_frame_time = 1, 1 / 24
+            video_module._advance_all()
+            video.time = 0.0
+            assert shown(video) == 0
+            video.speed = 1
+            _state.frame_num = 2
+            video_module._advance_all()
+            assert shown(video) == 1
+        finally:
+            video.release()
 
 
 def test_live_reads_never_wait_on_a_decoder_slower_than_a_frame(long_clip, slow_decoder, frame):

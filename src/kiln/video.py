@@ -777,8 +777,9 @@ class Video(_Frames):
         of up to a second decodes on from where the decoder is, as playing does, and
         setting the time it already has does nothing, so setting ``time`` every frame
         (scrubbing, a slider) never makes the decoder start again from the keyframe.
-        Under ``kiln.testing.pinned_clock`` every new time is a seek, and reading waits
-        for its exact frame, so a render shows the same frames on every run.
+        Under ``kiln.testing.pinned_clock`` any other new time (a step back) is a seek,
+        and reading waits for the exact frame, so a render shows the same frames on every
+        run.
         """
         self._advance()
         return self._time
@@ -796,22 +797,20 @@ class Video(_Frames):
             return  # the same time: a slider held still
         position = self._lap * d + (min(at, d - 2 * eps) if d > 0 else at)
         shown_at, exact_to = self._shown_at, self._exact_to
-        # Live, no seek back to a keyframe where the decoder can go on from where it is.
-        # A pinned clock always seeks: the frame then never depends on the decoder's timing.
-        if (
-            self._ended
-            or _state.clock_pinned is not None
-            or not (
-                # The target of the seek under way (playing moved the time on since).
-                (self._seeked and self._lap == 0 and abs(at - self._target) <= eps)
-                # A step forward, as playing makes, past every frame the reads may have dropped.
-                or max(now, self._reach) - eps <= position <= now + _CATCH_UP
-                # The frame shown is this time's (a slider held still while it plays).
-                or (
-                    exact_to is not None
-                    and shown_at is not None
-                    and shown_at - eps <= position <= exact_to + eps
-                )
+        # No seek back to a keyframe where the decoder can go on from where it is.
+        if self._ended or not (
+            # The target of the seek under way (playing moved the time on since).
+            (self._seeked and self._lap == 0 and abs(at - self._target) <= eps)
+            # A step forward, as playing makes, past every frame the reads may have dropped.
+            or max(now, self._reach) - eps <= position <= now + _CATCH_UP
+            # The frame shown is this time's (a slider held still while it plays). Live
+            # only: playing on from a time set back may need frames already dropped, so a
+            # pinned clock seeks, and the frame never depends on the decoder's timing.
+            or (
+                _state.clock_pinned is None
+                and exact_to is not None
+                and shown_at is not None
+                and shown_at - eps <= position <= exact_to + eps
             )
         ):
             self._seek(at)
