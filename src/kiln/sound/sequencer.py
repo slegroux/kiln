@@ -73,7 +73,7 @@ def _check_gate(gate) -> float:
     return gate
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Hit:
     """One note the sequencer played, as returned by ``Sequencer.heard()``.
 
@@ -84,7 +84,7 @@ class Hit:
             is its beat.
         accent: True for an accented hit (``X``); False for ``x`` and for every note.
         note: The pitch, as a MIDI number (69.0 is A4; ``note_to_freq`` gives its Hz).
-            A drum pattern without a ``note`` reports the drum's tune.
+            A drum pattern without a ``note`` reports the drum's tune, as a MIDI number.
         time: When it was heard, in seconds on ``kiln.master.time``, swing included.
     """
 
@@ -493,7 +493,7 @@ class Sequencer:
     def heard(self) -> list[Hit]:
         """The hits heard since the last call, oldest first: what to draw this frame.
 
-        Call it once a frame in ``draw()``. A hit is reported in the frame it reaches
+        Call it once a frame, in ``update()`` or ``draw()``. A hit is reported in the frame it reaches
         the speakers, on the same clock as ``beat`` (not when it was scheduled,
         ``LOOKAHEAD_S`` earlier), at its swung time. Every note of a chord is a hit of
         its own, on the same step; a rest, a tie's hold and a step the sequencer skipped
@@ -507,7 +507,14 @@ class Sequencer:
 
         The first call after ``start()`` returns the hits heard since ``start()``. Hits
         are kept until they are asked for, up to ``HITS_KEPT`` of them. After ``stop()``
-        the hits already scheduled are still heard as they play out.
+        the hits already scheduled are still heard as they play out, but ``start()``
+        again forgets those not yet asked for: ask before restarting.
+
+        ``hit.time`` is on ``kiln.master.time``'s clock. A sketch that animates on
+        ``kiln.clock`` converts it with ``clock.time - (kiln.master.time - hit.time)``,
+        the clock time at which the hit was heard. A positive ``master.display_latency``
+        above ``LOOKAHEAD_S`` (0.1 s) asks for hits before they are scheduled, so they
+        are reported when they are scheduled, late by the difference.
 
         Returns:
             The ``Hit`` of every note heard since the last call; empty if none.
@@ -640,7 +647,7 @@ class Sequencer:
 
     def _hit(self, instrument, step: int, on: int, freq: float, velocity: float) -> Hit:
         note = 69.0 + 12.0 * math.log2(freq / 440.0)
-        time = on / _shared.block[H_SR]
+        time = float(on / _shared.block[H_SR])
         return Hit(instrument, step, velocity == ACCENT_VELOCITY, note, time)
 
     def _swing_of(self, step: int, length: float) -> float:

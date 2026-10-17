@@ -941,7 +941,8 @@ class Master(_Listened):
         The sound's own delay is taken off already; what a display adds is not known to
         the audio device. Set it so a drawing lines up with the sound: positive when the
         picture is late (a slow display), negative when the sound is (wireless speakers).
-        -1 to 1 (clamped), 0 by default.
+        -1 to 1 (clamped), 0 by default. A latency above ``LOOKAHEAD_S`` (0.1 s) makes
+        ``Sequencer.heard()`` report hits late, when they are scheduled.
         """
         return self._display_latency
 

@@ -942,3 +942,56 @@ def test_heard_names_each_note_of_a_line_and_a_chord_and_skips_ties_and_rests():
     assert chord == [(0, 57.0), (0, 60.0), (4, 57.0), (4, 60.0)]
     assert not any(hit.accent for _, hit in got)
     render(0.1)
+
+
+def test_heard_swung_hits_are_reported_in_the_frame_they_are_heard():
+    seq = Sequencer(bpm=120, swing=0.12)
+    seq.pattern(Recorder(one_shot=True), "x")
+    seq.start()
+    got = heard_frames(seq, 3.0)
+    seq.stop()
+    assert len(got) >= 20
+    for frame_time, hit in got:
+        assert hit.time <= frame_time < hit.time + FRAME + 1e-9
+    render(0.1)
+
+
+def test_heard_still_gives_the_hits_scheduled_before_stop():
+    seq = Sequencer(bpm=120)
+    synth = Recorder(one_shot=True)
+    seq.pattern(synth, "x")
+    seq.start()
+    got = heard_frames(seq, 1.0)
+    seq.stop()
+    got += heard_frames(seq, 0.5)  # the scheduled tail plays out
+    played = [e for e in synth.events if e[0] == "on"]
+    assert len(got) == len(played)
+    render(0.1)
+
+
+def test_start_forgets_the_hits_not_yet_asked_for():
+    seq = Sequencer(bpm=120)
+    seq.pattern(Recorder(one_shot=True), "x")
+    seq.start()
+    render(0.3)  # hits are waiting
+    seq.stop()
+    seq.start()  # from the top: the old run's hits are gone
+    got = heard_frames(seq, 1.0)
+    seq.stop()
+    steps = [hit.step for _, hit in got]
+    assert steps == list(range(len(steps))) and steps[0] == 0
+    render(0.1)
+
+
+def test_heard_follows_a_tempo_change():
+    seq = Sequencer(bpm=120)
+    seq.pattern(Recorder(one_shot=True), "x")
+    seq.start()
+    got = heard_frames(seq, 1.0)
+    seq.bpm = 60
+    got += heard_frames(seq, 2.0)
+    seq.stop()
+    gaps = np.diff([hit.time for _, hit in got])
+    assert gaps[0] == pytest.approx(0.125, abs=1e-3) and gaps[-1] == pytest.approx(0.25, abs=1e-3)
+    assert [hit.step for _, hit in got] == list(range(len(got)))
+    render(0.1)
