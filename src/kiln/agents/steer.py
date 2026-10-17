@@ -334,10 +334,11 @@ def follow(pop: Population, flow: FlowField, max_speed: ArrayLike) -> np.ndarray
 def drift(pop: Population, flow: FlowField) -> np.ndarray:
     """The flow where each agent is: the velocity it drifts at, carried by water or wind.
 
-    Not a force, unlike the other steering functions: add it to the velocity the agent
-    moves at, so it swims or flies as it likes and is carried along as well::
+    Not a force, unlike the other steering functions: add it to where the agent moves,
+    so it swims or flies as it likes and is carried along as well::
 
-        pop.pos += (pop.vel + agents.drift(pop, water)) * dt
+        pop.step(dt, max_speed=80.0)  # its own velocity
+        pop.pos += agents.drift(pop, water) * dt  # and the water's
 
     It is ``flow.sample(pop.pos)``: the flow's ``vectors`` plus its wakes. Inside an
     ``Agent``'s ``step``, ``dx, dy = agents.drift(self, flow)`` gives this agent's, as a

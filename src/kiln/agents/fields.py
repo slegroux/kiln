@@ -742,7 +742,8 @@ class FlowField(_Grid):
     def vectors(self) -> np.ndarray:
         """The flow in each cell, an (nx, ny, 2) float64 array: edit it in place.
 
-        The wakes are not in it: ``sample`` reads ``vectors`` plus the wakes.
+        The wakes are not in it: ``sample`` reads ``vectors`` plus the wakes. With a
+        ``current``, each ``step`` rewrites them.
         """
         return self._vectors
 
@@ -800,12 +801,13 @@ class FlowField(_Grid):
     def drag(self, pos: ArrayLike, vel: ArrayLike, dt: float, rate: float = 1.6) -> None:
         """Swimmers at ``pos`` moving at ``vel`` drag the flow round them along.
 
-        Over ``dt`` seconds, the flow in each cell round the swimmers moves ``1 -
-        exp(-rate * dt)`` of the way toward their velocity, into the wakes: a fast swimmer
-        leaves a wake behind it, and one going with the flow leaves none. A cell is pulled
-        toward the mean of what its swimmers ask, weighted bilinearly as ``stir`` splits a
-        push, so a crowd in one cell pulls it no harder than one swimmer does, and the
-        flow never overshoots, for any number of swimmers and any ``dt``.
+        Over ``dt`` seconds, the flow round each swimmer moves ``1 - exp(-rate * dt)`` of
+        the way toward its velocity, into the wakes, split between the four nearest cells
+        as ``stir`` splits a push: a fast swimmer leaves a wake behind it, and one going
+        with the flow leaves none. Where the swimmers' shares in a cell add up to more
+        than one swimmer's, the cell is pulled toward their mean instead, so a crowd pulls
+        it no harder than one swimmer on its centre does, and the flow never overshoots,
+        for any number of swimmers and any ``dt``.
 
         Args:
             pos: (n, 2) positions in world units.
@@ -832,11 +834,12 @@ class FlowField(_Grid):
         pull = -math.expm1(-rate * dt)
         for axis in (0, 1):
             asked = np.bincount(index.ravel(), (weight * ask[:, axis]).ravel(), cells)
-            flat[pulled, axis] += pull * asked[pulled] / total[pulled]
+            # A crowd pulls a cell toward its mean; a lone swimmer by its bilinear share.
+            flat[pulled, axis] += pull * asked[pulled] / np.maximum(total[pulled], 1.0)
 
     def current(
         self,
-        scale: float = 480.0,
+        scale: float | None = 480.0,
         speed: float = 4.5,
         cap: float = 16.0,
         wall: float = 320.0,
@@ -859,14 +862,21 @@ class FlowField(_Grid):
         stream function tiles across the edges, so the current is seamless, and the
         drift is a uniform push sideways.
 
-        The defaults are tuned for a world in points a few hundred to a few thousand
-        wide: on average the current runs at about 5 world units a second. Hand-written
-        ``vectors`` are overwritten at each step; the wakes are kept. Each step costs
-        about 0.3 ms at 40 x 25 cells, closed, and about 1 ms wrapped (four noises
-        blended).
+        The defaults are tuned for a world in points a thousand or more wide (they were
+        set in one of 2560 x 800): on average the current runs at about 5 world units a
+        second. In a smaller closed world, give ``wall`` about a quarter of its size, or
+        the fade from the walls leaves little current in the middle. Hand-written
+        ``vectors`` are overwritten at each step; the wakes are kept. ``current(None)``
+        stops it: ``vectors`` keep the current as it was last written, and steps leave
+        them alone.
+
+        **Cost.** A step evaluates the noise on every cell corner, so it grows with the
+        number of cells: about 0.4 ms at 80 x 25 cells closed, and about 3.5 times that
+        wrapped, where four copies of the noise are blended.
 
         Args:
-            scale: The size of the eddies, in world units, above 0.
+            scale: The size of the eddies, in world units, above 0; None stops the
+                current.
             speed: How fast the current typically runs, in world units per second, 0
                 or more.
             cap: The speed the fastest spots are softly held under, above 0.
@@ -880,6 +890,9 @@ class FlowField(_Grid):
             ValueError: If a setting is out of its range or not finite (``cap`` may
                 be ``inf``, for no cap).
         """
+        if scale is None:
+            self._current = None
+            return
         settings = (scale, speed, cap, wall, drift, drift_period)
         scale, speed, cap, wall, drift, drift_period = (float(v) for v in settings)
         if not (0 < scale < math.inf and 0 < drift_period < math.inf and 0 < cap):
@@ -929,6 +942,8 @@ class FlowField(_Grid):
                 + noise(x, y - h) * (1 - u) * v
                 + noise(x - w, y - h) * u * v
             ) * (speed * scale)
+            # Averaging noises weakens them: as strong in the middle as at the edges.
+            psi /= np.sqrt(((1 - u) ** 2 + u**2) * ((1 - v) ** 2 + v**2))
         flow = self._vectors
         flow[..., 0] = (psi[:-1, 1:] + psi[1:, 1:] - psi[:-1, :-1] - psi[1:, :-1]) / (2 * ch)
         flow[..., 1] = -(psi[1:, :-1] + psi[1:, 1:] - psi[:-1, :-1] - psi[:-1, 1:]) / (2 * cw)
@@ -981,7 +996,8 @@ class FlowField(_Grid):
         Each cell's angle is ``2 * pi * signed_noise(x * scale, y * scale, t)`` at its
         centre, in radians: ``scale`` sets the size of the swirls (``0.01`` turns over
         about a hundred world units), and moving ``t`` slowly animates them. The same
-        arguments give the same field.
+        arguments give the same field. With a ``current``, the next ``step`` rewrites
+        them: stop it with ``current(None)`` first.
 
         Args:
             scale: Noise frequency per world unit.

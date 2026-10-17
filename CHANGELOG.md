@@ -49,7 +49,7 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   drift_period=240)` makes a `FlowField` a slow current, the curl of two octaves of
   `signed_noise` with a sideways drift, softly capped; with closed edges it turns along
   them, and wrapped it tiles seamlessly. `flow.step(dt, t=None)` writes it at the flow's
-  own clock, or at `t`.
+  own clock, or at `t`; `flow.current(None)` stops it.
 - `agents.drift(pop, flow)`: the flow where each agent is, a velocity to add to its own so
   water or wind carries it; `dx, dy = agents.drift(self, flow)` in a class step, compiled.
 - Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`

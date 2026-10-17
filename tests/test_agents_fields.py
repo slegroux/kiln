@@ -578,6 +578,22 @@ def test_drag_by_a_crowd_in_one_cell_never_overshoots(dt):
     np.testing.assert_allclose(flow.sample(np.array([[45.0, 45.0]])), [vel], rtol=0.02)
 
 
+def test_drag_by_a_lone_swimmer_splits_its_pull_bilinearly_and_smoothly():
+    pull = -np.expm1(-1.6 / 60)
+    before = None
+    for x in (34.999999, 35.0, 35.000001, 37.5, 41.0):  # across the centre line x = 35
+        flow = agents.FlowField((8, 8), extent=(80.0, 80.0))
+        flow.drag(np.array([[x, 22.0]]), (10.0, 0.0), 1 / 60)
+        woken = wakes(flow)
+        np.testing.assert_allclose(woken.sum(axis=(0, 1)), [10.0 * pull, 0.0], rtol=1e-12)
+        if before is not None and abs(x - 35.0) < 1e-5:
+            assert np.abs(woken - before).max() < 1e-6  # no jump across the line
+        before = woken
+    flow = agents.FlowField((8, 8), extent=(80.0, 80.0))
+    flow.drag(np.array([[37.5, 25.0]]), (10.0, 0.0), 1 / 60)  # a quarter of a cell over
+    np.testing.assert_allclose(wakes(flow)[3:5, 2, 0], [7.5 * pull, 2.5 * pull], rtol=1e-12)
+
+
 def test_drag_pulls_the_flow_toward_a_swimmers_velocity():
     flow = agents.FlowField((8, 8), extent=(80.0, 80.0), wake_decay=0.0)
     at = np.array([[25.0, 45.0]])  # a cell centre: the pull reads back whole
@@ -683,6 +699,26 @@ def test_a_current_stays_under_its_cap(edge):
         assert np.hypot(flow.vectors[..., 0], flow.vectors[..., 1]).max() < 16.0
 
 
+def test_a_wrapped_current_is_as_strong_in_the_middle_as_at_the_edges():
+    flow = agents.FlowField((80, 50), (2560.0, 1600.0))
+    flow.current(cap=np.inf, drift=0.0)
+    centre, corners = [], []
+    for _ in range(100):
+        flow.step(3.0)
+        speed = np.hypot(flow.vectors[..., 0], flow.vectors[..., 1])
+        centre.append(speed[30:50, 18:32].mean())
+        corners.append(
+            np.mean(
+                [
+                    speed[a, b].mean()
+                    for a in (np.s_[:10], np.s_[-10:])
+                    for b in (np.s_[:8], np.s_[-8:])
+                ]
+            )
+        )
+    assert np.mean(centre) == pytest.approx(np.mean(corners), rel=0.15)
+
+
 def test_a_wrapped_current_is_seamless():
     # Across the seam the current changes like neighbouring cells do inside (no tiling
     # gives more than 3 times their difference).
@@ -719,6 +755,12 @@ def test_a_current_keeps_its_own_clock_or_the_time_given():
     fresh.vectors[:] = 0.0  # hand-written vectors are overwritten at the next step
     fresh.step(0.0)
     np.testing.assert_allclose(fresh.vectors, calm)
+    fresh.current(None)  # stopped: the vectors stay as last written
+    fresh.step(30.0)
+    np.testing.assert_array_equal(fresh.vectors, calm)
+    fresh.vectors[:] = (1.0, 0.0)
+    fresh.step(1.0)
+    assert (fresh.vectors == (1.0, 0.0)).all()
 
 
 def test_a_current_checks_its_settings_and_step_its_time():
@@ -1049,9 +1091,13 @@ def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does
             if self.one_texture:
                 self.paint._images = [kiln.Image()] * 2
             self.discs = np.random.default_rng(13).uniform(0, [1280, 800], (3000, 2))
-            self.took = []
+            self.took, self.frames, self.last = [], [], None
 
         def draw(self):
+            now = time.perf_counter()
+            if self.last is not None:
+                self.frames.append(now - self.last)
+            self.last = now
             kiln.background(0)
             self.paint.values[:] += 0.001  # it changes every frame
             start = time.perf_counter()
@@ -1061,12 +1107,15 @@ def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does
             for x, y in self.discs:
                 kiln.circle(x, y, 200)
 
-    took = {}
+    took, frame = {}, {}
     for one in (True, False):
         scene = Heavy(one)
         render_frames(scene, frames=180, size=(1280, 800), fps=60)
         took[one] = np.median(scene.took[30:]) * 1e3
+        frame[one] = np.median(scene.frames[30:]) * 1e3
     print(f"\nfield draw median: one texture {took[True]:.2f} ms, two {took[False]:.2f} ms")
     if took[True] < 5.0:
         pytest.skip(f"one texture waited only {took[True]:.2f} ms here: nothing to compare")
+    if frame[False] > 1.05 * 1000 / 60:  # the GPU is over a frame behind: both must wait
+        pytest.skip(f"frames took {frame[False]:.1f} ms here: the heavy draw is too heavy")
     assert took[False] < took[True] / 4
