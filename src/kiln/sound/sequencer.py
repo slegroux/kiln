@@ -493,8 +493,8 @@ class Sequencer:
     def heard(self) -> list[Hit]:
         """The hits heard since the last call, oldest first: what to draw this frame.
 
-        Call it once a frame, in ``update()`` or ``draw()``. A hit is reported in the frame it reaches
-        the speakers, on the same clock as ``beat`` (not when it was scheduled,
+        Call it once a frame, in ``update()`` or ``draw()``. A hit is reported in the frame
+        it reaches the speakers, on the same clock as ``beat`` (not when it was scheduled,
         ``LOOKAHEAD_S`` earlier), at its swung time. Every note of a chord is a hit of
         its own, on the same step; a rest, a tie's hold and a step the sequencer skipped
         after a stall are not hits.
