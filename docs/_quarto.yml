@@ -624,6 +624,7 @@ quartodoc:
             - Sample
             - SoundStream
             - Sequencer
+            - sound.Hit
             - note_to_freq
     - title: Drums
       desc: Synthesised drums after the TR-808 and TR-909, one instrument per drum.

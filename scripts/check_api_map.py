@@ -3,7 +3,9 @@
 Three checks, run with ``uv run python scripts/check_api_map.py``:
 
 1. Every Kiln name in the tables of ``docs/of-to-kiln.qmd`` exists in ``kiln``.
-2. Every name in ``kiln.__all__`` and the lazy sound names, every public name defined in
+2. Every name in ``kiln.__all__`` and the lazy sound names, the ``kiln.sound``-only names
+   (``sound.Hit``: returned by the sequencer, never built by a sketch, so not top-level),
+   every public name defined in
    ``kiln.testing``, every name in ``kiln.typing.__all__`` and every name in
    ``kiln.agents.__all__`` appears in those tables, and so
    does every public method, property and attribute of the ``kiln.agents`` classes
@@ -32,6 +34,9 @@ PAGE = ROOT / "docs" / "of-to-kiln.qmd"
 QUARTO = ROOT / "docs" / "_quarto.yml"
 
 CODE_SPAN = re.compile(r"`([^`]+)`")
+
+# Names that live in ``kiln.sound`` only, not in ``kiln``.
+SOUND_ONLY = ("Hit",)
 
 # Attributes that agents' instances hold (set in ``__init__``, so not found on the class).
 AGENT_ATTRIBUTES = {
@@ -83,7 +88,7 @@ def table_names(text: str) -> list[str]:
 def resolve(dotted: str):
     """Looks a table name up in ``kiln``. Raises AttributeError if it is missing."""
     path = re.sub(r"\(.*\)$", "", dotted).removeprefix("kiln.").split(".")
-    if path[0] in ("testing", "typing", "agents"):
+    if path[0] in ("testing", "typing", "agents", "sound"):
         obj = getattr(kiln, path[0])
         path = path[1:]
     else:
@@ -119,6 +124,7 @@ def public_names() -> dict[str, str]:
     names = {n: n for n in (*kiln.__all__, *lazy)}
     names.update({f"agents.{n}": f"agents.{n}" for n in kiln.agents.__all__})
     names.update({f"typing.{n}": f"typing.{n}" for n in kiln.typing.__all__})
+    names.update({f"sound.{n}": f"sound.{n}" for n in SOUND_ONLY})
     for n, obj in vars(kiln.testing).items():
         owned = getattr(obj, "__module__", None) == "kiln.testing"
         if not n.startswith("_") and owned and (inspect.isclass(obj) or inspect.isfunction(obj)):
@@ -151,7 +157,7 @@ def main() -> int:
         if head[0] == "agents":
             mapped.update(".".join(head[:k]) for k in (2, 3) if len(head) >= k)
         else:
-            sub = head[0] in ("testing", "typing") and len(head) > 1
+            sub = head[0] in ("testing", "typing", "sound") and len(head) > 1
             mapped.add(f"{head[0]}.{head[1]}" if sub else head[0])
 
     public = public_names()

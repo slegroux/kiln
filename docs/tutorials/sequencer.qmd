@@ -199,6 +199,7 @@ pulse that jumps on every beat and falls away through it.
 
 Live, these follow the sound **as it reaches your speaker**: the sequencer takes the
 device's output delay off, so a shape drawn on the beat lands with the kick you hear.
+The step light in this sketch comes from `heard()`, which the next section explains.
 
 ```{python}
 class Pulse(kiln.App):
@@ -242,8 +243,13 @@ copy of the pattern strings. Each is a `kiln.sound.Hit`:
 - `time`: when it was heard, in seconds on `kiln.master.time`, swing included.
 
 Every note of a chord is a hit of its own, on the same step. Rests and ties are not
-hits, and neither is a step skipped after a stall: you hear what you see. The Pulse
+hits, and neither is a step skipped after a stall: you see what you hear. The Pulse
 sketch above lights the step of each hat as it is heard.
+
+Call it in `update()` or `draw()`, once a frame. `hit.time` is on `kiln.master.time`'s
+clock; a sketch that animates on `kiln.clock` converts it with
+`kiln.clock.time - (kiln.master.time - hit.time)`, the clock time at which the hit was
+heard. `start()` forgets hits not yet asked for, so ask before you restart.
 
 ## How it keeps time
 
