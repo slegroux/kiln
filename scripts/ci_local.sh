@@ -21,7 +21,8 @@
 #   scripts/ci_local.sh --full           # also the gpu, audio and slow tests (KILN_BACKGROUND=1)
 #   scripts/ci_local.sh --post           # and record the result on GitHub as the `local-ci`
 #                                        # status of the commit, which `gh pr checks` shows
-#   scripts/ci_local.sh --skip-docs      # leave out the docs step (the slowest, about 5 min)
+#   scripts/ci_local.sh --skip-docs      # leave out the docs step
+#   scripts/ci_local.sh --docs-only      # only the docs step
 #
 # It prints one line per step and `LOCAL CI PASSED <sha>` at the end, and exits nonzero on
 # the first failure, naming the step and its log. Logs stay in $KILN_CI_LOGS (default
@@ -33,10 +34,11 @@ root=${0:A:h:h}
 full=0
 post=0
 docs=1
+tests=1
 rev=HEAD
 
 usage() {
-  print -u2 "usage: $self [--full] [--post] [--skip-docs] [COMMIT]"
+  print -u2 "usage: $self [--full] [--post] [--skip-docs | --docs-only] [COMMIT]"
   exit 2
 }
 
@@ -45,6 +47,7 @@ while (( $# )); do
     --full) full=1 ;;
     --post) post=1 ;;
     --skip-docs) docs=0 ;;
+    --docs-only) tests=0 ;;
     -h|--help) usage ;;
     -*) usage ;;
     *) rev=$1 ;;
@@ -93,6 +96,7 @@ git -C "$root" worktree add --detach --quiet "$work" "$sha"
 cd "$work"
 
 # ci.yml: one environment per Python, side by side, so neither re-syncs the other.
+if (( tests )); then
 for py in 3.11 3.13; do
   export UV_PYTHON=$py UV_PROJECT_ENVIRONMENT="$work/.venv-$py"
   step "install-$py" uv sync --locked --extra sound --extra video
@@ -108,18 +112,18 @@ for py in 3.11 3.13; do
   step "tests-unchecked-$py" env KILN_TYPECHECK=0 \
     uv run --no-sync pytest -q -m "not gpu and not audio and not slow"
 done
-step build uv build --out-dir "$work/dist"
-
-# ci-agents-slow.yml (Python 3.13, the environment above).
-step agents-slow uv run --no-sync pytest -q -m "slow and not gpu and not audio" \
-  tests/test_agents_class*.py
+  step build uv build --out-dir "$work/dist"
+  # ci-agents-slow.yml (Python 3.13, the environment above).
+  step agents-slow uv run --no-sync pytest -q -m "slow and not gpu and not audio" \
+    tests/test_agents_class*.py
+fi
 
 # docs.yml: the reference, then every page from its frozen output. A page Quarto had to run
 # again rewrites its _freeze, which CI's runners couldn't have done: that fails here.
 if (( docs )); then
   export UV_PYTHON=3.11 UV_PROJECT_ENVIRONMENT="$work/.venv-docs"
   step docs-install uv sync --locked --extra sound --group docs
-  step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd && uv run --no-sync quartodoc build'
+  step docs-reference zsh -c 'cd docs && rm -f reference/*.qmd(N) && uv run --no-sync quartodoc build'
   step docs-render zsh -c 'cd docs && KILN_BACKGROUND=1 uv run --no-sync quarto render'
   stale=$(git status --porcelain -- docs/_freeze)
   if [[ -n $stale ]]; then
