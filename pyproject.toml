@@ -45,6 +45,9 @@ sound = [
 minds = [
     "claude-agent-sdk>=0.2.167",
 ]
+video = [
+    "av>=18,<20",
+]
 
 [dependency-groups]
 dev = [

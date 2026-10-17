@@ -566,6 +566,7 @@ quartodoc:
             - TextureFilter
             - TextureWrap
             - save_screen
+            - Video
     - title: Fbo
       desc: Drawing offscreen into an Fbo and reusing it as a texture.
       contents:

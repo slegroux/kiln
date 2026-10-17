@@ -8,6 +8,7 @@ import warnings
 from contextlib import contextmanager
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 # Every call into Kiln is checked against its annotations (beartype.claw, which
@@ -154,6 +155,40 @@ def load_example(filename: str):
     if str(EXAMPLES) not in sys.path:
         sys.path.insert(0, str(EXAMPLES))
     return load_module("example_" + filename[:2], EXAMPLES / filename)
+
+
+def clip_colour(n: int) -> tuple[int, int, int]:
+    """The colour of frame ``n`` of a ``write_clip`` clip, for n below 256."""
+    return ((n % 16) * 16 + 8, (n // 16) * 16 + 8, 128)
+
+
+def clip_frame(pixel) -> int:
+    """The frame number a ``write_clip`` colour stands for (H.264 moves it by 2 or so)."""
+    r, g = int(pixel[0]), int(pixel[1])
+    return round((r - 8) / 16) + 16 * round((g - 8) / 16)
+
+
+def write_clip(path: Path, frames: int = 30, fps: int = 30, size=(64, 48), keyframes=12) -> Path:
+    """Writes a synthetic H.264 clip with PyAV: frame n is filled with ``clip_colour(n)``.
+
+    Frame n's timestamp is n / fps. ``keyframes`` is the keyframe interval in frames:
+    with ``keyframes >= frames`` only the first frame is a keyframe (a long GOP, so a
+    seek has to decode on from frame 0).
+    """
+    av = pytest.importorskip("av")
+    options = {"g": str(keyframes), "sc_threshold": "0", "x264-params": "scenecut=0"}
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=fps, options={**options, "crf": "10"})
+        stream.width, stream.height = size
+        stream.pix_fmt = "yuv420p"
+        for n in range(frames):
+            rgb = np.empty((size[1], size[0], 3), np.uint8)
+            rgb[:] = clip_colour(n)
+            for packet in stream.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    return path
 
 
 @pytest.fixture(scope="module")
