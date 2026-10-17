@@ -182,11 +182,16 @@ def _per_point(value: ArrayLike, n: int, what: str) -> np.ndarray:
     return np.broadcast_to(value, (n, 2))
 
 
-def _amounts(amount: ArrayLike, n: int, what: str) -> np.ndarray:
+def _amounts(amount: ArrayLike, shape: tuple[int, ...], what: str) -> np.ndarray:
     amount = np.asarray(amount, np.float64)
     if not (np.isfinite(amount).all() and (amount >= 0).all()):  # NaN fails both
         raise ValueError(f"{what} amounts must be finite and 0 or more, got {amount!r}")
-    return np.broadcast_to(amount, (n,))
+    try:
+        return np.broadcast_to(amount, shape)
+    except ValueError:
+        raise ValueError(
+            f"{what} amounts must broadcast to {shape}, got shape {amount.shape}"
+        ) from None
 
 
 class Field(_Grid):
@@ -196,6 +201,16 @@ class Field(_Grid):
     cell[0], (j + 0.5) * cell[1])``, so ``values.sum()`` is the total in the world.
     The grid wraps around its edges, or is walled in with ``edge=FieldEdge.CLOSED``
     (see ``kiln.agents.fields``). ``pop.sense`` doesn't wrap, even when the field does.
+
+    **Channels.** A field with ``channels=3`` holds three amounts per cell, ``values[i,
+    j]`` an array of three: red, green and blue paint, or three species' scents. Every
+    method works on each channel on its own, the same way: ``deposit`` and ``take`` take
+    an amount per channel, ``sample`` gives one, and the rates and ``cap`` apply to each.
+    ``draw`` shows three channels as colour::
+
+        paint = agents.Field((320, 100), extent=(2560, 800), channels=3, decay=0.1)
+        paint.deposit(fish.pos, np.array([0.9, 0.4, 0.1]) * dt)  # orange, for all fish
+        paint.step(dt, flow=water)
 
     ``step(dt)`` changes it over time, in this order:
 
@@ -243,9 +258,11 @@ class Field(_Grid):
             a ``cap``.
         cap: The most a cell holds: one number above 0, or an (nx, ny) array of
             numbers 0 or more, one per cell. A deposit past it is lost, and regrowth
-            stops there. None for no limit.
+            stops there. None for no limit. With channels, the most each channel holds.
         edge: What happens at the edges of the world: ``FieldEdge.WRAP`` (the default)
             or ``FieldEdge.CLOSED``.
+        channels: How many amounts each cell holds: 1, the default, or more (3 for
+            colour).
 
     Attributes:
         shape: ``(nx, ny)``, the number of cells across and down.
@@ -254,8 +271,8 @@ class Field(_Grid):
     Raises:
         ValueError: If the shape or extent is not a 2D grid over a world of some size, a
             rate is negative or not finite, ``cap`` is not a number above 0 or an
-            (nx, ny) array of finite numbers 0 or more, ``regrowth`` has no ``cap``, or
-            ``edge`` is not a ``FieldEdge``.
+            (nx, ny) array of finite numbers 0 or more, ``regrowth`` has no ``cap``,
+            ``edge`` is not a ``FieldEdge``, or ``channels`` is less than 1.
     """
 
     def __init__(
@@ -268,15 +285,20 @@ class Field(_Grid):
         regrowth: float = 0.0,
         cap: float | ArrayLike | None = None,
         edge: FieldEdge | str = FieldEdge.WRAP,
+        channels: int = 1,
     ):
         super().__init__(shape, extent, edge)
+        if isinstance(channels, bool) or int(channels) != channels or channels < 1:
+            raise ValueError(f"channels must be a whole number, 1 or more, got {channels!r}")
+        self._channels = int(channels)
         self.diffusion = diffusion
         self.decay = decay
         self.cap = cap
         self.regrowth = regrowth
-        self._values = np.zeros(self.shape)
+        self._values = np.zeros(self.shape if channels == 1 else (*self.shape, self._channels))
         self._spare: np.ndarray | None = None  # what a step with a flow carries from
-        self._image = None
+        self._images: list | None = None  # two, drawn in turn
+        self._pixels: np.ndarray | None = None
 
     @staticmethod
     def _rate(name: str, rate: float) -> float:
@@ -352,13 +374,36 @@ class Field(_Grid):
 
     @property
     def values(self) -> np.ndarray:
-        """The amount in each cell, an (nx, ny) float64 array: edit it in place."""
+        """The amount in each cell, an (nx, ny) float64 array: edit it in place.
+
+        With channels, (nx, ny, channels).
+        """
         return self._values
+
+    @property
+    def channels(self) -> int:
+        """How many amounts each cell holds: 1, or 3 for colour."""
+        return self._channels
 
     def __repr__(self) -> str:
         nx, ny = self.shape
         w, h = self.extent
-        return f"<Field {nx}x{ny} over {w:g}x{h:g}, total {self._values.sum():g}>"
+        c = "" if self._channels == 1 else f"x{self._channels}"
+        return f"<Field {nx}x{ny}{c} over {w:g}x{h:g}, total {self._values.sum():g}>"
+
+    def _flat(self) -> np.ndarray:
+        """The values as (cells, channels), a view: row ``i * ny + j`` is cell ``(i, j)``."""
+        return self._values.reshape(self.shape[0] * self.shape[1], self._channels)
+
+    def _asked(self, amount: ArrayLike, n: int, what: str) -> np.ndarray:
+        """An amount per position and channel, (n, channels)."""
+        if self._channels == 1:
+            return _amounts(amount, (n,), what)[:, None]
+        return _amounts(amount, (n, self._channels), what)
+
+    def _out(self, got: np.ndarray) -> np.ndarray:
+        """(n, channels, ...) per position, without the channel axis for one channel."""
+        return got[:, 0] if self._channels == 1 else got
 
     def deposit(self, pos: ArrayLike, amount: ArrayLike) -> None:
         """Adds amounts at positions, each split between the four nearest cells.
@@ -371,21 +416,25 @@ class Field(_Grid):
         Args:
             pos: (n, 2) positions in world units.
             amount: The amount each position adds: one for all, or (n,). Finite, 0 or
-                more.
+                more. With channels, anything that broadcasts to (n, channels): one
+                per channel, ``(channels,)``, or one per position and channel.
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite, or an amount is
-                negative or not finite.
+                negative, not finite or of another shape.
         """
         pos = self._points(pos)
         index, weight = self._corners(pos)
-        added = weight * _amounts(amount, len(pos), "deposit")
-        flat = self._values.reshape(-1)
-        flat += np.bincount(index.ravel(), added.ravel(), flat.size)
-        if self._cap is not None:
-            touched = index.ravel()[added.ravel() > 0]
-            cap = self._cap if np.ndim(self._cap) == 0 else np.reshape(self._cap, -1)[touched]
-            flat[touched] = np.minimum(flat[touched], cap)
+        amounts = self._asked(amount, len(pos), "deposit")
+        flat = self._flat()
+        for k in range(self._channels):
+            added = weight * amounts[:, k]
+            column = flat[:, k]
+            column += np.bincount(index.ravel(), added.ravel(), len(column))
+            if self._cap is not None:
+                touched = index.ravel()[added.ravel() > 0]
+                cap = self._cap if np.ndim(self._cap) == 0 else np.reshape(self._cap, -1)[touched]
+                column[touched] = np.minimum(column[touched], cap)
 
     def sample(self, pos: ArrayLike) -> np.ndarray:
         """The field at each position, interpolated bilinearly between cell centres.
@@ -394,13 +443,13 @@ class Field(_Grid):
             pos: (n, 2) positions in world units.
 
         Returns:
-            (n,) values.
+            (n,) values; with channels, (n, channels).
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite.
         """
         index, weight = self._corners(self._points(pos))
-        return np.einsum("ij,ij->j", self._values.reshape(-1)[index], weight)
+        return self._out(np.einsum("ijk,ij->jk", self._flat()[index], weight))
 
     def gradient(self, pos: ArrayLike) -> np.ndarray:
         """The slope of the field at each position: which way it rises, and how steeply.
@@ -414,18 +463,19 @@ class Field(_Grid):
             pos: (n, 2) positions in world units.
 
         Returns:
-            (n, 2) slopes along x and y.
+            (n, 2) slopes along x and y; with channels, (n, channels, 2).
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite.
         """
         index, weight = self._corners(self._points(pos))
-        out = np.empty((len(weight[0]), 2))
+        out = np.empty((len(weight[0]), self._channels, 2))
         for axis in (0, 1):
             before, after = self._sides(self._values, axis)
             slope = (after - before) / (2 * self._cell[axis])
-            out[:, axis] = np.einsum("ij,ij->j", slope.reshape(-1)[index], weight)
-        return out
+            slope = slope.reshape(len(self._flat()), self._channels)
+            out[..., axis] = np.einsum("ijk,ij->jk", slope[index], weight)
+        return self._out(out)
 
     def take(self, pos: ArrayLike, amount: ArrayLike) -> np.ndarray:
         """Removes up to ``amount`` at each position, from the cell it lies in.
@@ -440,27 +490,31 @@ class Field(_Grid):
         Args:
             pos: (n, 2) positions in world units.
             amount: How much each agent tries to take: one for all, or (n,). Finite, 0 or
-                more.
+                more. With channels, anything that broadcasts to (n, channels), as for
+                ``deposit``; each channel is shared out on its own.
 
         Returns:
             (n,) what each agent got: at most its ``amount``, and at most what its cell
-            held.
+            held. With channels, (n, channels).
 
         Raises:
             ValueError: If the positions are not (n, 2) or not finite, or an amount is
-                negative or not finite.
+                negative, not finite or of another shape.
         """
         pos = self._points(pos)
-        asked = _amounts(amount, len(pos), "take")
+        asked = self._asked(amount, len(pos), "take")
         cell = self._cells(pos)
-        flat = self._values.reshape(-1)
-        wanted = np.bincount(cell, asked, flat.size)
-        held = np.maximum(flat, 0.0)
-        short = wanted > held
-        share = np.where(short, held / np.where(short, wanted, 1.0), 1.0)
-        got = np.minimum(asked * share[cell], held[cell])
-        flat[:] = np.where(short, flat - held, flat - wanted)
-        return got
+        flat = self._flat()
+        got = np.empty(asked.shape)
+        for k in range(self._channels):
+            column = flat[:, k]
+            wanted = np.bincount(cell, asked[:, k], len(column))
+            held = np.maximum(column, 0.0)
+            short = wanted > held
+            share = np.where(short, held / np.where(short, wanted, 1.0), 1.0)
+            got[:, k] = np.minimum(asked[:, k] * share[cell], held[cell])
+            column[:] = np.where(short, column - held, column - wanted)
+        return self._out(got)
 
     def step(self, dt: float, *, flow: FlowField | None = None) -> None:
         """Advances the field by ``dt`` seconds: carried by ``flow``, then diffusion, then
@@ -494,7 +548,10 @@ class Field(_Grid):
             keep = math.exp(-relax * dt)
             if self._regrow:
                 assert self._cap is not None  # regrowth needs a cap (see the setter)
-                settle = self._cap * (self._regrow / relax)
+                cap = self._cap
+                if isinstance(cap, np.ndarray) and self._channels > 1:
+                    cap = cap[..., None]  # a cap per cell, for every channel
+                settle = cap * (self._regrow / relax)
                 v -= settle
                 v *= keep
                 v += settle
@@ -537,8 +594,17 @@ class Field(_Grid):
         Each cell is as opaque as its amount is to ``scale``: empty cells are clear and
         cells at ``scale`` or more are the full colour, so a field draws over the scene
         like a stain. Cell ``(i, j)`` lands ``i`` cells right and ``j`` cells down from
-        the top-left corner. The pixels are smoothed when drawn larger than the grid. It
-        uploads the cells to a texture at every call; draw it once per frame.
+        the top-left corner. The pixels are smoothed when drawn larger than the grid.
+
+        A field with three channels draws as colour, red, green and blue: each channel
+        as light, ``1 - exp(-amount / scale)`` of full, so paint piled up saturates
+        toward white instead of clipping, and faint paint fades out smoothly. Its
+        pixels are opaque, black where it is empty: draw it with ``kiln.blend(Blend.ADD)``
+        to add it to the scene as light, and dim it with ``kiln.tint``.
+
+        It uploads the cells, as 8-bit pixels, at every call, to one of two textures in
+        turn, so the GPU is never still drawing from the one being written: draw it once
+        per frame, every frame if it changes.
 
         It draws as ``Image.draw`` does: ``(x, y)`` is the top-left corner, or the
         centre after ``rect_mode(RectMode.CENTER)``, and the current transform
@@ -551,25 +617,40 @@ class Field(_Grid):
             h: Drawn height; defaults to the world's height.
             scale: The amount drawn fully opaque; defaults to ``cap`` (the largest, for
                 a cap per cell), or to the field's largest value when it has no cap.
+                For colour, the amount that shows at ``1 - 1 / e`` (63%) of full light;
+                defaults to 1.
 
         Raises:
+            ValueError: If the field has channels other than three.
             RuntimeError: If no App is running.
         """
         from kiln.graphics.image import Image
 
-        if scale is None:
-            scale = float(np.max(self._cap if self._cap is not None else self._values))
-        pixels = np.empty((self.shape[1], self.shape[0], 2), np.uint8)
-        pixels[..., 0] = 255
-        level = self._values.T * (255.0 / scale) if scale > 0 else np.zeros(pixels.shape[:2])
-        np.rint(np.clip(level, 0, 255), out=level)
-        pixels[..., 1] = level
-        if self._image is None:
-            self._image = Image()
-        self._image.pixels = pixels
-        self._image.draw(
-            x, y, self.extent[0] if w is None else w, self.extent[1] if h is None else h
-        )
+        if self._channels not in (1, 3):
+            raise ValueError(
+                f"a field draws one channel, or three as colour; this one has {self._channels}"
+            )
+        nx, ny = self.shape
+        if self._pixels is None:
+            self._pixels = np.full((ny, nx, 2 if self._channels == 1 else 4), 255, np.uint8)
+        pixels = self._pixels
+        if self._channels == 1:
+            if scale is None:
+                scale = float(np.max(self._cap if self._cap is not None else self._values))
+            level = self._values.T * (255.0 / scale) if scale > 0 else np.zeros((ny, nx))
+            np.rint(np.clip(level, 0, 255), out=level)
+            pixels[..., 1] = level
+        else:
+            scale = 1.0 if scale is None else float(scale)
+            amount = np.maximum(self._values.transpose(1, 0, 2), 0.0)
+            light = -np.expm1(amount * (-1.0 / scale)) if scale > 0 else np.zeros_like(amount)
+            pixels[..., :3] = np.rint(light * 255.0)  # rounded: faint paint fades, not cut
+        if self._images is None:
+            self._images = [Image(), Image()]
+        self._images.reverse()  # the other texture than the last draw's
+        image = self._images[0]
+        image.pixels = pixels
+        image.draw(x, y, self.extent[0] if w is None else w, self.extent[1] if h is None else h)
 
 
 class FlowField(_Grid):

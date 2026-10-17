@@ -729,6 +729,70 @@ def test_advect_comes_before_decay_and_needs_a_flow_field():
     assert np.isfinite(smell.values).all()
 
 
+# Fields with channels.
+
+
+def test_a_field_with_channels_holds_one_amount_per_channel():
+    paint = agents.Field((8, 4), extent=(80.0, 20.0), channels=3)
+    assert paint.channels == 3 and paint.values.shape == (8, 4, 3)
+    assert agents.Field((8, 4), (80.0, 20.0)).channels == 1
+    assert "8x4x3 over 80x20" in repr(paint)
+    at = np.array([[15.0, 7.5], [55.0, 12.5]])  # the centres of cells (1, 1) and (5, 2)
+    paint.deposit(at, [0.9, 0.4, 0.1])  # one per channel, for both
+    paint.deposit(at[1:], np.array([[0.0, 0.0, 2.0]]))  # one per position and channel
+    paint.deposit(at, 0.5)  # one for all
+    np.testing.assert_allclose(paint.values[1, 1], [1.4, 0.9, 0.6])
+    np.testing.assert_allclose(paint.sample(at), [[1.4, 0.9, 0.6], [1.4, 0.9, 2.6]])
+    np.testing.assert_allclose(paint.values.sum(axis=(0, 1)), [2.8, 1.8, 3.2])
+    got = paint.take(at, [1.0, 0.0, 3.0])
+    np.testing.assert_allclose(got, [[1.0, 0.0, 0.6], [1.0, 0.0, 2.6]])
+    np.testing.assert_allclose(paint.values[5, 2], [0.4, 0.9, 0.0])
+    assert paint.gradient(at).shape == (2, 3, 2)
+    with pytest.raises(ValueError, match=r"broadcast to \(2, 3\), got shape \(2,\)"):
+        paint.deposit(at, [1.0, 2.0])
+    with pytest.raises(ValueError, match="0 or more"):
+        paint.deposit(at, [1.0, -2.0, 0.0])
+    for bad in (0, -1, 1.5):
+        with raises_bad_type(ValueError, match="channels must be a whole number, 1 or more"):
+            agents.Field((8, 4), (80.0, 20.0), channels=bad)
+
+
+def test_each_channel_of_a_field_with_channels_changes_as_a_field_of_its_own():
+    rng = np.random.default_rng(12)
+    cap = rng.uniform(0.5, 3.0, (32, 20))
+    kwargs = dict(diffusion=400.0, decay=0.2, regrowth=0.3, cap=cap, edge="closed")
+    paint = agents.Field((32, 20), (320.0, 200.0), channels=3, **kwargs)
+    alone = [agents.Field((32, 20), (320.0, 200.0), **kwargs) for _ in range(3)]
+    flow = swirl("closed")  # over 1280 x 800: a coarser grid than the field's
+    flow.stir(rng.uniform(0, 320, (20, 2)), rng.normal(0, 60, (20, 2)))
+    for _ in range(30):
+        pos = rng.uniform(-10, 330, (40, 2))
+        amount = rng.uniform(0, 0.5, (40, 3))
+        paint.deposit(pos, amount)
+        bite = rng.uniform(0, 0.2, (40, 3))
+        got = paint.take(pos[::2], bite[::2])
+        paint.step(1 / 30, flow=flow)
+        for k, field in enumerate(alone):
+            field.deposit(pos, amount[:, k])
+            np.testing.assert_array_equal(got[:, k], field.take(pos[::2], bite[::2, k]))
+            field.step(1 / 30, flow=flow)
+    probe = rng.uniform(0, [320, 200], (50, 2))
+    for k, field in enumerate(alone):
+        np.testing.assert_allclose(paint.values[..., k], field.values, rtol=1e-12, atol=1e-15)
+        np.testing.assert_allclose(paint.sample(probe)[:, k], field.sample(probe), rtol=1e-12)
+        np.testing.assert_allclose(paint.gradient(probe)[:, k], field.gradient(probe), rtol=1e-12)
+    assert paint.values.max() <= cap.max() and paint.values.min() >= 0.0
+
+
+def test_draw_shows_fields_of_one_or_three_channels_only():
+    for channels in (2, 4):
+        field = agents.Field((4, 4), (4.0, 4.0), channels=channels)
+        with pytest.raises(
+            ValueError, match=f"one channel, or three as colour; this one has {channels}"
+        ):
+            field.draw()
+
+
 # Drawing.
 
 
@@ -785,3 +849,68 @@ def test_a_field_draws_where_and_as_large_as_asked():
     lit = np.argwhere(pixels[..., 0] > 128)
     assert lit[:, 0].min() == 60 and lit[:, 0].max() == 99
     assert lit[:, 1].min() == 50 and lit[:, 1].max() == 149
+
+
+class LightScene(kiln.App):
+    def __init__(self, field, **draw):
+        self.field = field
+        self.draw_args = draw
+
+    def draw(self):
+        kiln.background(40)
+        kiln.blend(kiln.Blend.ADD)
+        self.field.draw(**self.draw_args)
+
+
+@pytest.mark.gpu
+def test_a_field_with_three_channels_draws_as_light_added_to_the_scene():
+    paint = agents.Field((64, 32), extent=(256.0, 128.0), channels=3)
+    paint.values[..., 0] = np.linspace(0, 4, 64)[:, None]  # red, piling up to the right
+    paint.values[..., 1] = 0.5  # a little green everywhere
+    pixels = render_frames(LightScene(paint), size=(256, 256)).astype(int)
+    for i in (2, 20, 40, 61):  # cell centres, where the picture is the cell's own colour
+        light = 255 * -np.expm1(-paint.values[i, 16])
+        expected = np.minimum(40 + np.rint(light), 255)
+        assert np.abs(pixels[66, 4 * i + 2, :3] - expected).max() <= 2, (i, pixels[66, 4 * i + 2])
+    assert pixels[200, 128, :3].tolist() == [40, 40, 40]  # below the field: the background
+    paint.values[:] = 0.0  # empty paint adds nothing
+    pixels = render_frames(LightScene(paint, scale=2.0), size=(256, 256))
+    assert (pixels[:128, :, :3] == 40).all()
+
+
+@pytest.mark.gpu
+def test_a_field_drawn_every_frame_under_a_heavy_draw_keeps_60_fps_without_a_stall():
+    """The paint is drawn first, as a background, then about three quarters of a frame of
+    GPU work on top (on the Mac this was written on). Uploading the cells into the texture
+    the GPU is still drawing from would wait for that work, about 13 ms a frame here; one
+    of two textures in turn never waits."""
+
+    class Heavy(kiln.App):
+        def setup(self):
+            self.paint = agents.Field((320, 100), (1280.0, 800.0), channels=3)
+            self.discs = np.random.default_rng(13).uniform(0, [1280, 800], (3000, 2))
+            self.frame, self.draw_ms, self.last = [], [], None
+
+        def draw(self):
+            now = time.perf_counter()
+            if self.last is not None:
+                self.frame.append(now - self.last)
+            self.last = now
+            kiln.background(0)
+            self.paint.values[:] += 0.001  # it changes every frame
+            start = time.perf_counter()
+            with kiln.style():
+                kiln.blend(kiln.Blend.ADD)
+                self.paint.draw()
+            self.draw_ms.append(time.perf_counter() - start)
+            kiln.fill(255, 255, 255, 8)
+            for x, y in self.discs:
+                kiln.circle(x, y, 200)
+
+    scene = Heavy()
+    render_frames(scene, frames=300, size=(1280, 800), fps=60)
+    frame, took = np.array(scene.frame[60:]), np.array(scene.draw_ms[60:])
+    median, p95 = np.median(frame) * 1e3, np.percentile(frame, 95) * 1e3
+    print(f"\nframe median {median:.2f} ms, p95 {p95:.2f} ms; draw {np.median(took) * 1e3:.2f} ms")
+    assert median <= 1000 / 60 * 1.05 and p95 <= 1.15 * median
+    assert np.median(took) < 2e-3  # never waits for the GPU

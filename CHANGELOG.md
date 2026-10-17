@@ -47,6 +47,12 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
 - Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
   (its vectors plus its wakes) before diffusion, decay and regrowth: semi-Lagrangian,
   compiled with numba at the first step with a flow, about 0.2 ms a step at 160 x 100 cells.
+- Fields with channels: `agents.Field(..., channels=3)` holds three amounts per cell
+  (`values` is `(nx, ny, 3)`); `deposit` and `take` take an amount per channel, `sample`
+  and `gradient` give one, and each channel steps as a field of its own. `draw` shows three
+  channels as colour light, tone-mapped (`1 - exp(-amount / scale)`), to add with
+  `Blend.ADD`. A field's `draw` now uploads 8-bit pixels to one of two textures in turn, so
+  drawing it every frame never waits for the GPU.
 
 ### Changed
 
