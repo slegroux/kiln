@@ -179,8 +179,9 @@ show(draw, size=(400, 300))
 ```
 
 `self` is not an object: the step reads and writes one row of the population's arrays.
-The first `run` compiles the step, which takes a second or so. The compiled step is kept
-on disk, so the next launch of the sketch starts at once. Drawing reads the arrays directly:
+The first `run` compiles the step, which takes about a second to a few seconds (longer for
+a large tree). The compiled step is kept on disk, so the next launch of the sketch starts at
+once. Drawing reads the arrays directly:
 `kiln.circles(pop.pos, ...)` draws every dot in one call.
 
 Each agent also has an `id` that never changes and is never reused. An index is not an
