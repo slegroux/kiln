@@ -35,7 +35,7 @@ EXTRA_MESSAGE = (
 )
 
 _RING = 4  # frames a Video's worker decodes ahead (4 RGBA frames are 133 MB at 4K)
-_EPS = 1e-6  # seconds: slack for comparing times (sums of frame durations drift in floats)
+_EPS = 1e-3  # seconds: slack for comparing times (Matroska rounds them to milliseconds)
 _FIRST_WAIT = 0.5  # seconds live playback waits for the first frame after an open or a seek
 _PINNED_WAIT = 30.0  # seconds a pinned clock waits for the exact frame before it is an error
 _CATCH_UP = 1.0  # seconds the decoder may fall behind the time shown before it seeks ahead

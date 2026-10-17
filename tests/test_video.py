@@ -482,6 +482,13 @@ def test_a_file_with_no_duration_plays_to_its_end_and_loops(tmp_path):
     assert looped == [n % 20 for n in range(45)]
 
 
+def test_a_30_fps_matroska_file_shows_each_frame_once(tmp_path):
+    """Matroska keeps milliseconds, so frame 1 of a 30 fps file sits at 0.033 s, just past
+    1/30: the pick must forgive that rounding or it shows frame 0 twice and skips one."""
+    clip = write_clip(tmp_path / "ms.mkv", 30, 30)
+    assert play(clip, 30, fps=30) == list(range(30))
+
+
 def write_marked_clip(path, rotation):
     """Three frames, black with a red square in the top left corner as stored, rotated by
     ``rotation`` degrees counterclockwise on display."""
