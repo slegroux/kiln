@@ -567,6 +567,7 @@ quartodoc:
             - TextureWrap
             - save_screen
             - Video
+            - Webcam
     - title: Fbo
       desc: Drawing offscreen into an Fbo and reusing it as a texture.
       contents:

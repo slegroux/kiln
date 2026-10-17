@@ -148,7 +148,7 @@ from kiln.math import (
     wrap,
 )
 from kiln.utils import call_soon, clock, exit, window
-from kiln.video import Video
+from kiln.video import Video, Webcam
 
 __all__ = [
     "App",
@@ -178,6 +178,7 @@ __all__ = [
     "TextureWrap",
     "Vbo",
     "Video",
+    "Webcam",
     "Winding",
     "apply_matrix",
     "background",

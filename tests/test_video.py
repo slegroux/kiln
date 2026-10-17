@@ -76,7 +76,7 @@ def test_import_kiln_loads_no_av_and_video_names_the_extra():
         "import kiln\n"
         "assert 'av' not in sys.modules, 'import kiln imported av'\n"
         "sys.modules['av'] = None  # as if the extra were not installed\n"
-        "for make in (lambda: kiln.Video('clip.mp4'),):\n"
+        "for make in (lambda: kiln.Video('clip.mp4'), kiln.Webcam):\n"
         "    try:\n"
         "        make()\n"
         "    except ImportError as error:\n"

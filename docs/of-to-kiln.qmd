@@ -397,13 +397,14 @@ Kiln name in full; it is generated from the docstrings.
 | `GL_NEAREST`, `GL_LINEAR`, `GL_LINEAR_MIPMAP_LINEAR`, ... | `kiln.TextureFilter` | `NEAREST`, `LINEAR` and the four `*_MIPMAP_*` filters, with the GL values. |
 | `GL_CLAMP_TO_EDGE`, `GL_REPEAT`, `GL_MIRRORED_REPEAT` | `kiln.TextureWrap` | `CLAMP_TO_EDGE`, `REPEAT`, `MIRRORED_REPEAT`, with the GL values. |
 
-### Video
+### Video and camera
 
 Needs the "video" extra: `pip install "kiln-gl[video]"`.
 
 | oF | Kiln | Notes |
 |---|---|---|
 | `ofVideoPlayer` | `kiln.Video` | Plays on Kiln's clock and needs no `update` call: the frame shown is uploaded on first use in each frame. A slow `draw` skips frames instead of slowing the video. `play`, `pause`, `stop`, `time` (seconds, set it to seek), `speed`, `loop`, `duration`, `playing`, `ended`, `new_frame`, `pixels` (RGBA numpy), `texture`, `draw`. No sound track. |
+| `ofVideoGrabber` | `kiln.Webcam` | Opens the camera by name (`Webcam.list_devices()`), on a worker thread, so the sketch never waits; shows the newest frame. Same `pixels`, `texture`, `draw` and `new_frame` as `Video`. |
 
 ### Offscreen drawing
 

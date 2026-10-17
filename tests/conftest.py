@@ -198,13 +198,13 @@ def render_module():
 
 
 def pytest_collection_modifyitems(config, items):
-    """Leaves out the ``sim`` and ``network`` tests unless the ``-m`` expression names them
-    (``-m sim``, ``-m network``).
+    """Leaves out the ``sim``, ``network`` and ``camera`` tests unless the ``-m`` expression
+    names them (``-m sim``, ``-m network``, ``-m camera``).
 
     A hook rather than ``-m "not sim"`` in addopts, because a ``-m`` on the command line
     (CI's ``-m "not gpu"``) replaces the one in addopts instead of adding to it.
     """
-    for marker in ("sim", "network"):
+    for marker in ("sim", "network", "camera"):
         if marker in config.getoption("markexpr", ""):
             continue
         left_out = [item for item in items if item.get_closest_marker(marker)]

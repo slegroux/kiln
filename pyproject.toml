@@ -119,6 +119,7 @@ markers = [
     "sim: long seeded simulation runs (10k-20k steps); skipped unless asked for: uv run pytest -m sim",
     "audio: needs an audio output device; CI deselects with -m 'not audio'",
     "network: calls a real model (the minds extra and a Claude login); skipped unless asked for: uv run pytest -m network",
+    "camera: opens a real camera (the video extra, a device and macOS camera permission); skipped unless asked for: uv run pytest -m camera",
 ]
 
 [tool.pyright]

@@ -606,3 +606,278 @@ class Video(_Frames):
     def height(self) -> int:
         """Height in pixels."""
         return self._info.height
+
+
+class _AvCamera:
+    """The camera through FFmpeg's avfoundation input: ``read`` gives a frame or None."""
+
+    def __init__(self, container: Any, name: str) -> None:
+        self._container = container
+        self._stream = container.streams.video[0]
+        self.name = name
+
+    def read(self) -> np.ndarray | None:
+        """The next frame as RGBA, or None when none is ready yet."""
+        try:
+            packet = next(self._container.demux(self._stream))
+        except BlockingIOError:  # EAGAIN: avfoundation has no new frame yet
+            return None
+        frames = packet.decode()
+        return frames[-1].to_ndarray(format="rgba") if frames else None
+
+    def close(self) -> None:
+        self._container.close()
+
+
+def _camera_names() -> list[str]:
+    """The cameras' names, in the order the system lists them."""
+    av = _av()
+    devices = av.enumerate_input_devices("avfoundation")
+    return [d.description for d in devices if "video" in d.media_types]
+
+
+def _find_camera(device: str | int | None, names: list[str]) -> str:
+    """Resolves ``device`` (None, an index, or a name or part of one) to a camera's name."""
+    if not names:
+        raise RuntimeError("Webcam: no camera found")
+    if device is None:
+        return names[0]
+    if isinstance(device, int):
+        if not 0 <= device < len(names):
+            raise ValueError(f"Webcam: no camera {device}; there are {len(names)}: {names}")
+        return names[device]
+    wanted = device.lower()
+    for name in names:
+        if name.lower() == wanted:
+            return name
+    for name in names:
+        if wanted in name.lower():
+            return name
+    raise ValueError(f"Webcam: no camera matching {device!r}; cameras: {names}")
+
+
+def _open_camera(device: str | int | None, size: tuple[int, int], fps: float) -> Any:
+    """Opens the camera ``device`` (on the worker thread: it can hang)."""
+    av = _av()
+    name = _find_camera(device, _camera_names())
+    options = {
+        "video_size": f"{size[0]}x{size[1]}",
+        "framerate": f"{fps:g}",
+        "pixel_format": "nv12",
+    }
+    return _AvCamera(av.open(name, format="avfoundation", options=options), name)
+
+
+class _Capture:
+    """A Webcam's worker thread: opens the camera, then keeps its newest frame in ``slot``.
+
+    The main thread reads ``slot`` (``(count, rgba)``, replaced whole, never edited),
+    ``name``, ``opened``, ``error`` and ``black``; the worker writes them and nothing else.
+    """
+
+    def __init__(self, device: str | int | None, size: tuple[int, int], fps: float) -> None:
+        self.slot: tuple[int, np.ndarray] | None = None
+        self.name: str | None = None
+        self.opened = False
+        self.error: BaseException | None = None
+        self.black = False  # the first frames were all black
+        self.started = time.monotonic()
+        self._stopping = threading.Event()
+        self._device, self._size, self._fps = device, size, fps
+        self.thread = threading.Thread(target=self._run, name="kiln-webcam", daemon=True)
+        self.thread.start()
+
+    def stop(self, wait: bool = True) -> None:
+        """Stops the worker (it closes the camera), and waits for it unless told not to.
+
+        A worker stuck opening the camera can't be stopped; it closes the camera if the
+        open ever returns.
+        """
+        self._stopping.set()
+        if wait:
+            _join(self.thread)
+
+    def _run(self) -> None:
+        try:
+            source = _open_camera(self._device, self._size, self._fps)
+        except Exception as error:
+            self.error = error
+            return
+        try:
+            if self._stopping.is_set():
+                return
+            self.name = source.name
+            self.opened = True
+            count = dark = 0
+            while not self._stopping.is_set():
+                rgba = source.read()
+                if rgba is None:
+                    self._stopping.wait(_RETRY)
+                    continue
+                count += 1
+                if count <= _BLACK_FRAMES:
+                    dark += int(rgba[::8, ::8, :3].max()) <= _BLACK
+                    self.black = count == dark == _BLACK_FRAMES
+                self.slot = (count, rgba)
+        except Exception as error:
+            self.error = error
+        finally:
+            source.close()
+
+
+class Webcam(_Frames):
+    """The live camera, drawn like a picture: always its newest frame.
+
+    Opens a camera through the system's capture input (macOS AVFoundation). Needs the
+    "video" extra: ``pip install "kiln-gl[video]"``.
+
+        class Sketch(kiln.App):
+            def setup(self):
+                self.camera = kiln.Webcam("FaceTime")
+
+            def draw(self):
+                self.camera.draw(0, 0, kiln.window.width, kiln.window.height)
+
+    Name the camera, or part of its name (``Webcam.list_devices()`` lists them):
+    indices change as cameras come and go, names don't. The camera opens on a worker
+    thread, so the sketch never waits for it: until the first frame arrives, ``draw``
+    draws nothing and ``pixels`` is empty. A camera that doesn't open within 10 seconds
+    raises a TimeoutError at the next read. The worker keeps only the newest frame, so a
+    slow ``draw`` skips frames instead of falling behind. ``new_frame`` says when one has
+    arrived.
+
+    macOS asks for camera permission for the app running Python (Terminal, iTerm, VS
+    Code), not for Python. A denied permission gives black frames instead of an error,
+    so a camera whose first frames are all black warns, saying where to allow it.
+
+    Args:
+        device: The camera: part of its name (case-insensitive), its index in
+            ``list_devices()``, or None for the first.
+        size: The frame size asked for, (width, height) in pixels; the camera must
+            offer it.
+        fps: The frame rate asked for; the camera must offer it.
+
+    Raises:
+        ImportError: The "video" extra is not installed.
+    """
+
+    def __init__(
+        self,
+        device: str | int | None = None,
+        size: tuple[int, int] = (1280, 720),
+        fps: float = 30,
+    ) -> None:
+        super().__init__()
+        _av()
+        self._device = device
+        self._size = (int(size[0]), int(size[1]))
+        self._fps = float(fps)
+        self._frame = -1  # the clock frame the newest frame was last picked in
+        self._warned = False
+        self._failed: BaseException | None = None
+        self._capture: _Capture | None = None
+        self._running()
+
+    def __repr__(self) -> str:
+        name = self.device if self.device is not None else self._device
+        return f"<Webcam {name!r} {self.width}x{self.height}>"
+
+    @staticmethod
+    def list_devices() -> list[str]:
+        """The names of the cameras, in the order the system lists them.
+
+        A name, or part of one, is what ``Webcam(device)`` takes.
+
+        Raises:
+            ImportError: The "video" extra is not installed.
+        """
+        return _camera_names()
+
+    def _running(self) -> _Capture:
+        """The worker, started again if the run that had it ended."""
+        capture = self._capture
+        if capture is None:
+            capture = _Capture(self._device, self._size, self._fps)
+            self._capture = capture
+            weakref.finalize(self, capture.stop, False)
+            _register(self)
+        return capture
+
+    def _sync(self) -> None:
+        if self._failed is not None:
+            raise self._failed
+        capture = self._running()
+        if capture.error is not None:
+            error = capture.error
+            if not isinstance(error, (ValueError, RuntimeError)):
+                error = RuntimeError(f"Webcam: couldn't open camera {self._asked}: {error}")
+                error.__cause__ = capture.error
+            self._fail(error)
+        if not capture.opened and time.monotonic() - capture.started > _OPEN_TIMEOUT:
+            self._fail(
+                TimeoutError(
+                    f"Webcam: camera {self._asked} didn't open within {_OPEN_TIMEOUT:g} s; "
+                    "it may be in use by another app or unavailable (a closed laptop lid "
+                    "turns the built-in camera off). Webcam.list_devices() lists the cameras."
+                )
+            )
+        n = _state.frame_num
+        if self._frame == n:
+            return
+        self._frame = n
+        if capture.black and not self._warned:
+            self._warned = True
+            warnings.warn(
+                f"Webcam: camera {capture.name!r} sends only black frames; {_PERMISSION}",
+                RuntimeWarning,
+                stacklevel=4,
+            )
+        slot = capture.slot
+        if slot is not None:
+            self._show(slot[1])
+
+    @property
+    def _asked(self) -> str:
+        return "(the first)" if self._device is None else repr(self._device)
+
+    def _fail(self, error: BaseException) -> None:
+        """Stops the worker without waiting (it may be stuck), and raises ``error`` from now on."""
+        self._failed = error
+        capture, self._capture = self._capture, None
+        if capture is not None:
+            capture.stop(wait=False)
+        raise error
+
+    def _end_run(self) -> None:
+        self._frame = -1
+        capture, self._capture = self._capture, None
+        if capture is not None:
+            capture.stop()
+
+    def release(self) -> None:
+        """Stops the worker thread, closes the camera and frees the texture.
+
+        Draws of it made earlier in the frame are kept. Reading a frame afterwards opens
+        the camera again.
+        """
+        self._end_run()
+        self._rgba = self._uploaded = None
+        self._texture.release()
+
+    @property
+    def device(self) -> str | None:
+        """The name of the camera opened, or None until it has opened."""
+        capture = self._capture
+        return None if capture is None else capture.name
+
+    @property
+    def width(self) -> int:
+        """Width in pixels of the newest frame; the size asked for until one arrives."""
+        rgba = self._rgba
+        return self._size[0] if rgba is None else rgba.shape[1]
+
+    @property
+    def height(self) -> int:
+        """Height in pixels, like ``width``."""
+        rgba = self._rgba
+        return self._size[1] if rgba is None else rgba.shape[0]
