@@ -5,6 +5,7 @@ The tests marked ``camera`` open a real one; they are skipped unless asked for
 """
 
 import gc
+import os
 import queue
 import threading
 import time
@@ -479,3 +480,145 @@ def test_draw_shows_the_newest_frame_and_threads_end_with_the_app(fake):
     assert [int(s[0, 0, 0]) for s in screens] == [0, 12, 12, 32, 32]
     assert threading.active_count() == baseline  # the run's end stopped the worker
     assert fake.closed.is_set()
+
+
+CAMERA = os.environ.get("KILN_CAMERA", "EMEET PIXY")
+LIVE_SECONDS = 5.0
+LIVE_WARMUP = 15  # frames before the shader and the texture are warm, left out of the timings
+
+TINT = "vec4 shade(Material m) { return vec4(m.color.rgb * vec3(1.0, 0.9, 0.8), m.color.a); }"
+
+
+def raw_latency(device: str, seconds: float = 3.0) -> tuple[float, float, float, list[float]]:
+    """Opens the camera as the worker does and reads for ``seconds``.
+
+    Returns the time from the open to the first frame, the time from ``av.open`` returning
+    to the first frame, the rate the camera itself delivers (from the frames' own
+    timestamps), and, for the frames after the first 15, how long each had been
+    waiting (the host clock when the array was ready, minus the frame's own timestamp).
+    """
+    started = time.monotonic()
+    source = video_module._open_camera(device, (1280, 720), 30)
+    opened = time.monotonic()
+    container, stream = source._container, source._stream  # type: ignore[attr-defined]
+    scale = float(stream.time_base)
+    first, ages, count, stamps = None, [], 0, []
+    try:
+        while time.monotonic() - opened < seconds:
+            try:
+                packet = next(container.demux(stream))
+            except BlockingIOError:
+                time.sleep(0.002)
+                continue
+            frames = packet.decode()
+            if not frames:
+                continue
+            frames[-1].to_ndarray(format="rgba")
+            ready = time.monotonic()
+            count += 1
+            stamps.append(frames[-1].pts * scale)
+            if first is None:
+                first = ready - started
+            if count > LIVE_WARMUP:
+                ages.append(ready - frames[-1].pts * scale)
+    finally:
+        source.close()
+    assert first is not None, "the camera sent no frame"
+    rate = (len(stamps) - 1) / (stamps[-1] - stamps[0])
+    return first, first - (opened - started), rate, ages
+
+
+@pytest.mark.camera
+def test_the_real_camera_streams_at_speed_and_the_sketch_keeps_its_frame_time():
+    """A real window draws the camera through a shader for about five seconds.
+
+    Needs the device (env KILN_CAMERA, default "EMEET PIXY"), macOS camera permission and
+    ``KILN_BACKGROUND=1`` (the test suite sets it) so the window never takes focus. Prints
+    the numbers it measured; run it with ``-s`` to see them.
+    """
+    pytest.importorskip("av")
+    names = kiln.Webcam.list_devices()
+    if not any(CAMERA.lower() in name.lower() for name in names):
+        pytest.skip(f"no camera named {CAMERA!r}: {names}")
+
+    # Camera to array, measured on the camera's own timestamps: only if they share the
+    # host's monotonic clock (checked: the age of a frame is small and positive).
+    first_raw, first_after_open, camera_fps, ages = raw_latency(CAMERA)
+
+    class Sketch(kiln.App):
+        def setup(self):
+            self.shader = kiln.Shader(TINT)
+            self.t0 = time.perf_counter()
+            self.camera = kiln.Webcam(CAMERA, (1280, 720), 30)
+            self.first_at: float | None = None
+            self.arrived: list[float] = []
+            self.work: list[float] = []
+            self.dt: list[float] = []
+            self.frame_start = 0.0
+
+        def update(self):
+            self.frame_start = time.perf_counter()
+            if self.camera.new_frame:
+                now = time.perf_counter()
+                if self.first_at is None:
+                    self.first_at = now - self.t0
+                self.arrived.append(now)
+            if self.first_at is not None and time.perf_counter() - self.t0 > (
+                self.first_at + LIVE_SECONDS
+            ):
+                kiln.exit()
+
+        def draw(self):
+            kiln.background(0)
+            with self.shader:
+                self.camera.draw(kiln.window.width, 0, -kiln.window.width, kiln.window.height)
+            if self.first_at is not None and len(self.dt) < 10**5:
+                self.work.append((time.perf_counter() - self.frame_start) * 1000)
+                self.dt.append(kiln.clock.dt * 1000)
+
+    sketch = Sketch()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        kiln.run(sketch, 960, 540, title="camera test")
+
+    assert sketch.first_at is not None, "no frame arrived"
+    span = sketch.arrived[-1] - sketch.arrived[0]
+    fps = (len(sketch.arrived) - 1) / span
+    work = np.array(sketch.work[LIVE_WARMUP:])
+    dt = np.array(sketch.dt[LIVE_WARMUP:])
+    stale = float(np.mean(np.diff(sketch.arrived) > 0.1))
+    ages_ms = np.array(ages) * 1000
+    print(
+        f"\ncamera: {CAMERA!r} at 1280x720"
+        f"\n  the camera's own rate (frame timestamps, no Kiln): {camera_fps:.1f} fps"
+        f"\n  frames reaching the sketch: {len(sketch.arrived)} in {span:.2f} s = {fps:.1f} fps"
+        f"  (gaps over 100 ms: {stale:.1%})"
+        f"\n  sketch work per frame (update+draw): median {np.median(work):.2f} ms,"
+        f" p95 {np.percentile(work, 95):.2f} ms, max {work.max():.2f} ms ({len(work)} frames)"
+        f"\n  wall time per frame: median {np.median(dt):.2f} ms,"
+        f" p95 {np.percentile(dt, 95):.2f} ms"
+        f"\n  Webcam(...) to first frame in the sketch: {sketch.first_at:.2f} s"
+        f"\n  raw open + first frame: {first_raw:.2f} s"
+        f" (av.open {first_raw - first_after_open:.2f} s,"
+        f" then {first_after_open:.2f} s to the first frame)"
+    )
+    if len(ages_ms) and 0 <= np.median(ages_ms) < 500:
+        print(
+            f"  camera-to-array: frame timestamp to RGBA array ready: median"
+            f" {np.median(ages_ms):.0f} ms, p95 {np.percentile(ages_ms, 95):.0f} ms"
+            " (the timestamp is taken when FFmpeg receives the frame, so the sensor and USB"
+            " time before it is not in this number)"
+        )
+    else:
+        print(
+            "  camera-to-array latency: not measurable, the timestamps don't share the host clock"
+        )
+
+    assert not [w for w in caught if "black" in str(w.message)], "the black-frame warning fired"
+    assert sketch.first_at < video_module._OPEN_TIMEOUT
+    assert fps >= 0.95 * camera_fps, (
+        f"Kiln lost frames: {fps:.1f} fps of the camera's {camera_fps:.1f}"
+    )
+    # The gate is relative: the camera's own rate depends on the light (many cameras slow
+    # down in a dim room), and Kiln's job is to keep every frame the camera sends.
+    assert np.median(work) < 1000 / 60, f"median frame work {np.median(work):.2f} ms"
