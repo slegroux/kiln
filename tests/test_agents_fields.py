@@ -1119,3 +1119,10 @@ def test_a_field_drawn_every_frame_does_not_wait_for_the_gpu_as_one_texture_does
     if frame[False] > 1.05 * 1000 / 60:  # the GPU is over a frame behind: both must wait
         pytest.skip(f"frames took {frame[False]:.1f} ms here: the heavy draw is too heavy")
     assert took[False] < took[True] / 4
+
+
+def test_current_none_takes_no_other_settings():
+    flow = agents.FlowField((8, 8), (80.0, 80.0), edge="closed")
+    flow.current()
+    with pytest.raises(ValueError, match="no other settings"):
+        flow.current(None, speed=2.0)

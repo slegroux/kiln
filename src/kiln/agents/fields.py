@@ -811,7 +811,10 @@ class FlowField(_Grid):
 
         Args:
             pos: (n, 2) positions in world units.
-            vel: (n, 2) velocities, in world units per second, or one ``(vx, vy)`` for all.
+            vel: (n, 2) velocities, in world units per second, or one ``(vx, vy)`` for all:
+                where the swimmers go over the ground. For agents that also ``drift``, a
+                swimmer going with the flow leaves no wake only if its drift is included;
+                passing the velocity it swims with alone drags the water the way it swims.
             dt: The step length in seconds, 0 or more.
             rate: How fast the flow round a swimmer takes its velocity, per second.
 
@@ -888,9 +891,12 @@ class FlowField(_Grid):
 
         Raises:
             ValueError: If a setting is out of its range or not finite (``cap`` may
-                be ``inf``, for no cap).
+                be ``inf``, for no cap), or ``scale`` is None and another setting is
+                given.
         """
         if scale is None:
+            if (speed, cap, wall, drift, drift_period) != (4.5, 16.0, 320.0, 5.0, 240.0):
+                raise ValueError("current(None) stops the current; it takes no other settings")
             self._current = None
             return
         settings = (scale, speed, cap, wall, drift, drift_period)

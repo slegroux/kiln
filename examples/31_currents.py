@@ -38,7 +38,7 @@ MAX_SPEED = 140.0
 MARGIN = 120.0  # how far from the glass a fish starts to turn back
 HOME = 0.15  # how hard the school is drawn back toward the middle of the tank
 WATER = dict(speed=14.0, cap=40.0, wall=240.0)  # a livelier current than the default
-GLAZE_LIFE = 10.0  # seconds for the glaze to fade to a third
+GLAZE_LIFE = 10.0  # seconds for the glaze to fade to 1/e
 GLAZE = 1.4  # how much glaze a fish leaves per second
 
 
