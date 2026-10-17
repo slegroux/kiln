@@ -165,8 +165,8 @@ fi
 if (( full )); then
   export UV_PYTHON=3.13 UV_PROJECT_ENVIRONMENT="$work/.venv-full"
   step full-install uv sync --locked --all-extras --group docs
-  step full-gpu-slow env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m "(gpu or slow) and not audio"
-  step full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio
+  step full-gpu-slow env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m "(gpu or slow) and not audio" --durations=40
+  step full-audio env KILN_BACKGROUND=1 uv run --no-sync pytest -q -m audio --durations=15
 fi
 
 summary="passed on this Mac"
