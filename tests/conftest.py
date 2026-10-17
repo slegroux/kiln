@@ -168,19 +168,33 @@ def clip_frame(pixel) -> int:
     return round((r - 8) / 16) + 16 * round((g - 8) / 16)
 
 
-def write_clip(path: Path, frames: int = 30, fps: int = 30, size=(64, 48), keyframes=12) -> Path:
+def write_clip(
+    path: Path,
+    frames: int = 30,
+    fps: int = 30,
+    size=(64, 48),
+    keyframes=12,
+    *,
+    format: str | None = None,
+    container_options: dict | None = None,
+    rotation: int | None = None,
+) -> Path:
     """Writes a synthetic H.264 clip with PyAV: frame n is filled with ``clip_colour(n)``.
 
     Frame n's timestamp is n / fps. ``keyframes`` is the keyframe interval in frames:
     with ``keyframes >= frames`` only the first frame is a keyframe (a long GOP, so a
-    seek has to decode on from frame 0).
+    seek has to decode on from frame 0). ``format`` and ``container_options`` go to the
+    muxer (``"h264"`` writes a raw stream, ``{"live": "1"}`` a Matroska file with no
+    duration); ``rotation`` sets the display rotation, in degrees counterclockwise.
     """
     av = pytest.importorskip("av")
     options = {"g": str(keyframes), "sc_threshold": "0", "x264-params": "scenecut=0"}
-    with av.open(str(path), "w") as out:
+    with av.open(str(path), "w", format=format, options=container_options or {}) as out:
         stream = out.add_stream("libx264", rate=fps, options={**options, "crf": "10"})
         stream.width, stream.height = size
         stream.pix_fmt = "yuv420p"
+        if rotation is not None:
+            stream.set_display_rotation(rotation)
         for n in range(frames):
             rgb = np.empty((size[1], size[0], 3), np.uint8)
             rgb[:] = clip_colour(n)

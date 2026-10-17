@@ -199,7 +199,8 @@ def pinned_clock(fps: float) -> Iterator[None]:
     ``1 / fps`` from the first frame on, ``clock.fps`` reads ``fps``, and
     ``clock.fixed_steps(rate)`` gives exactly ``rate`` steps per second of pinned time
     (``fps / rate`` frames). Frames are not paced: ``clock.target_fps`` waits for
-    nothing, so a long pinned run takes only as long as its drawing.
+    nothing, so a long pinned run takes only as long as its drawing. A ``kiln.Video``
+    waits for the exact frame of its time, where live it would show the newest decoded.
 
     Only an App started inside the block is pinned, and the clock moves only
     when a frame ends. On exit, including on an exception, Kiln's clock and
@@ -239,6 +240,7 @@ def pinned_clock(fps: float) -> Iterator[None]:
         (_state, "restart_frame_clock", restart_frame_clock),
         (_state, "finish_frame", finish_frame),
         (utils, "time", clock),
+        (_state, "clock_pinned", rate),
     ]
     counters = ("start_time", "frame_start", "frame_num", "frame_rate", "last_frame_time")
     saved = [(owner, name, getattr(owner, name)) for owner, name, _ in patches]

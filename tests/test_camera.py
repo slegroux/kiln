@@ -4,10 +4,12 @@ The tests marked ``camera`` open a real one; they are skipped unless asked for
 (``uv run pytest -m camera``).
 """
 
+import gc
 import queue
 import threading
 import time
 import warnings
+import weakref
 from types import SimpleNamespace
 
 import numpy as np
@@ -52,9 +54,12 @@ class FakeCamera:
 
     def read(self):
         try:
-            return self.frames.get_nowait()
+            frame = self.frames.get_nowait()
         except queue.Empty:
             return None
+        if isinstance(frame, BaseException):
+            raise frame
+        return frame
 
     def close(self):
         self.closed.set()
@@ -170,7 +175,7 @@ def test_black_frames_warn_where_to_allow_the_camera(fake, frame, monkeypatch):
         fake.push(0, 0, 0, 0, 0)
         caught_up(camera, fake, 5)
         frame(1)
-        with pytest.warns(RuntimeWarning, match="Privacy & Security > Camera"):
+        with pytest.warns(RuntimeWarning, match="privacy shutter.*Privacy & Security > Camera"):
             camera.pixels  # noqa: B018
         frame(2)
         fake.push(9)
@@ -280,6 +285,172 @@ def test_the_device_opens_by_its_full_name_and_reads_through_eagain(monkeypatch,
     finally:
         camera.release()
     assert container.closed
+
+
+def test_pixels_are_read_only(fake, frame):
+    frame(0)
+    camera = kiln.Webcam()
+    try:
+        fake.push(1)
+        caught_up(camera, fake, 1)
+        frame(1)
+        assert not camera.pixels.flags.writeable
+        with pytest.raises(ValueError, match="read-only"):
+            camera.pixels[0, 0] = 0
+    finally:
+        camera.release()
+
+
+def test_new_frame_is_not_carried_into_the_next_run(fake, frame):
+    frame(5)
+    camera = kiln.Webcam()
+    try:
+        fake.push(1)
+        caught_up(camera, fake, 1)
+        frame(6)
+        assert shown(camera) == 1 and camera.new_frame
+        video_module._end_of_run()
+        _state.start_frame_loop()  # a new App: frame numbers start again
+        frame(6)
+        assert shown(camera) == 1 and not camera.new_frame  # no picture yet in this run
+    finally:
+        camera.release()
+
+
+def test_restarts_leave_no_worker_behind(fake, frame):
+    frame(0)
+    camera = kiln.Webcam()
+    captures = []
+    for n in range(10):
+        frame(n)
+        camera.pixels  # noqa: B018 (opens it again)
+        captures.append(weakref.ref(camera._capture))
+        camera.release()
+    gc.collect()
+    assert all(ref() is None for ref in captures)
+
+
+def test_a_camera_that_opens_but_sends_nothing_times_out(fake, frame, monkeypatch):
+    monkeypatch.setattr(video_module, "_OPEN_TIMEOUT", 0.2)
+    frame(0)
+    camera = kiln.Webcam()
+    try:
+        wait_until(lambda: camera.device == "Fake Camera")
+        assert camera.pixels.shape == (0, 0, 4)
+        time.sleep(0.3)
+        with pytest.raises(TimeoutError, match="'Fake Camera' opened but sent no frame"):
+            camera.pixels  # noqa: B018
+    finally:
+        camera.release()
+
+
+def test_a_camera_that_fails_mid_stream_says_so(fake, frame):
+    frame(0)
+    camera = kiln.Webcam()
+    try:
+        fake.push(1)
+        fake.frames.put(OSError(5, "Input/output error"))
+        wait_until(lambda: camera._capture.error is not None)
+        with pytest.raises(RuntimeError, match="'Fake Camera' stopped sending frames"):
+            camera.pixels  # noqa: B018
+    finally:
+        camera.release()
+
+
+def test_a_failed_camera_opens_again_after_release(monkeypatch, frame):
+    def broken(device, size, fps):
+        raise OSError("Input/output error")
+
+    monkeypatch.setattr(video_module, "_open_camera", broken)
+    frame(0)
+    camera = kiln.Webcam()
+    wait_until(lambda: camera._capture is None or camera._capture.error is not None)
+    with pytest.raises(RuntimeError, match="couldn't open"):
+        camera.pixels  # noqa: B018
+    camera.release()
+    fake = FakeCamera()
+    monkeypatch.setattr(video_module, "_open_camera", fake.open)
+    try:
+        frame(1)
+        assert camera.pixels.shape == (0, 0, 4)  # opening again, no error
+        fake.push(4)
+        caught_up(camera, fake, 1)
+        frame(2)
+        assert shown(camera) == 4
+    finally:
+        camera.release()
+
+
+def log_lines(*lines):
+    """Logs ``lines`` through FFmpeg's log, as an FFmpeg input does: (level, text) pairs."""
+    import av
+
+    for level, text in lines:
+        av.logging.log(level, "AVFoundation indev", text + "\n")
+
+
+def test_the_device_list_leaves_out_screens_and_microphones(monkeypatch):
+    import av
+
+    opened = []
+
+    def listing(file, format=None, options=None):
+        opened.append((file, format, options))
+        info = av.logging.INFO
+        log_lines(
+            (info, "AVFoundation video devices:"),
+            (info, "[0] EMEET PIXY"),
+            (info, "[1] Sylvain\u2019s iPhone Camera"),
+            (info, "[2] Capture screen 0"),
+            (info, "AVFoundation audio devices:"),
+            (info, "[0] MacBook Pro Microphone"),
+        )
+        raise OSError(5, "Input/output error")  # the listing always ends this way
+
+    monkeypatch.setattr(av, "open", listing)
+    before = av.logging.get_level()
+    assert kiln.Webcam.list_devices() == ["EMEET PIXY", "Sylvain\u2019s iPhone Camera"]
+    assert opened == [("", "avfoundation", {"list_devices": "true"})]
+    assert av.logging.get_level() == before  # put back
+
+
+def test_an_unsupported_mode_error_says_what_the_camera_supports(monkeypatch):
+    import av
+
+    def refused(file, format=None, options=None):
+        error = av.logging.ERROR
+        log_lines(
+            (error, "Selected framerate (240.000000) is not supported by the device."),
+            (error, "Supported modes:"),
+            (error, "  1280x720@[30.000000 30.000000]fps"),
+        )
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(video_module, "_camera_names", lambda: ["EMEET PIXY"])
+    monkeypatch.setattr(av, "open", refused)
+    with pytest.raises(RuntimeError) as raised:
+        video_module._open_camera(None, (1280, 720), 240)
+    message = str(raised.value)
+    assert "couldn't open camera 'EMEET PIXY'" in message
+    assert "Supported modes:" in message and "1280x720@[30.000000 30.000000]fps" in message
+
+
+def test_the_app_end_stops_all_workers_at_once(monkeypatch, frame):
+    """Workers that can't stop (stuck opening) cost one wait in all, not one each."""
+    release = threading.Event()
+    monkeypatch.setattr(video_module, "_open_camera", FakeCamera(hang=release).open)
+    monkeypatch.setattr(video_module, "_JOIN", 0.2)
+    frame(0)
+    cameras = [kiln.Webcam() for _ in range(3)]
+    try:
+        started = time.monotonic()
+        video_module._end_of_run()
+        took = time.monotonic() - started
+        assert 0.15 < took < 0.35, took  # one 0.2 s wait, not three
+    finally:
+        release.set()
+        for camera in cameras:
+            camera.release()
 
 
 @pytest.mark.gpu

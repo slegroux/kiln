@@ -1,15 +1,18 @@
 """kiln.Video on synthetic clips: the clock, the frame shown, playback, seeking, threads."""
 
+import gc
 import subprocess
 import sys
 import threading
 import time
+import weakref
 
 import numpy as np
 import pytest
 from conftest import clip_colour, clip_frame, write_clip
 
 import kiln
+from kiln import _state
 from kiln import video as video_module
 from kiln.testing import pinned_clock, render_frames
 
@@ -40,9 +43,9 @@ def shown(video: kiln.Video) -> int:
     return clip_frame(video.pixels[0, 0])
 
 
-def play(path, frames, *, fps=30, pinned=True, setup=None, each=None, size=SIZE):
-    """Plays ``path`` from frame 0 and returns, per frame, ``each(app, frame)`` or the
-    frame number shown, with the frame number drawn on screen."""
+def play_app(path, frames, *, fps=30, setup=None, each=None, size=SIZE):
+    """Plays ``path`` from frame 0 in an App on a pinned clock and returns, per frame,
+    ``each(app, frame)`` or the frame number shown, with the frame number drawn on screen."""
     seen = []
     drawn = []
 
@@ -62,12 +65,67 @@ def play(path, frames, *, fps=30, pinned=True, setup=None, each=None, size=SIZE)
     def keep(pixels):
         drawn.append(clip_frame(pixels[0, 0]))
 
-    if pinned:
-        with pinned_clock(fps):
-            render_frames(app, frames=frames, size=size, on_frame=keep)
-    else:
+    with pinned_clock(fps):
         render_frames(app, frames=frames, size=size, on_frame=keep)
     return seen, drawn, app
+
+
+def play(path, frames, *, fps=30, setup=None, each=None):
+    """Plays ``path`` from frame 0 on a pinned clock without a window, moving the clock by
+    hand as an App does (``setup`` in frame 0, then each frame the frame hook, then the
+    reads). Returns, per frame, ``each(video, frame)`` or the frame number shown."""
+    seen = []
+    with pinned_clock(fps):
+        _state.frame_num, _state.last_frame_time = 0, 0.0
+        video = kiln.Video(path)
+        try:
+            if setup is not None:
+                setup(video)
+            video.play()
+            for n in range(frames):
+                if n:
+                    _state.frame_num, _state.last_frame_time = n, 1 / fps
+                video_module._advance_all()
+                seen.append(shown(video) if each is None else each(video, n))
+        finally:
+            video.release()
+    return seen
+
+
+class SlowContainer:
+    """A container whose decoding takes ``delay`` seconds a frame."""
+
+    def __init__(self, container, delay):
+        self._container, self._delay = container, delay
+
+    def __getattr__(self, name):
+        return getattr(self._container, name)
+
+    def decode(self, *args):
+        for frame in self._container.decode(*args):
+            time.sleep(self._delay)
+            yield frame
+
+
+@pytest.fixture
+def frame(monkeypatch):
+    """Moves Kiln's clock frame by hand: ``frame(n)``."""
+    return lambda n: monkeypatch.setattr(_state, "frame_num", n)
+
+
+@pytest.fixture
+def slow_decoder(monkeypatch):
+    """``slow_decoder(delay)``: Videos made after it decode at ``delay`` seconds a frame."""
+    open_video = video_module._open_video
+
+    def slow(delay):
+        def opened(path):
+            container, stream = open_video(path)
+            return SlowContainer(container, delay), stream
+
+        monkeypatch.setattr(video_module, "_open_video", opened)
+
+    return slow
 
 
 def test_import_kiln_loads_no_av_and_video_names_the_extra():
@@ -106,20 +164,21 @@ def test_the_file_says_its_size_and_duration(clip):
 
 
 def test_seeking_lands_on_the_exact_frame_after_a_long_gop(long_gop_clip):
-    video = kiln.Video(long_gop_clip)
-    try:
-        for frame in (47, 10, 89, 0, 61, 60):
-            video.time = frame / 30
-            assert shown(video) == frame, frame
-            assert video.time == pytest.approx(frame / 30)
-        video.time = 0.5 / 30  # between two frames: the one before
-        assert shown(video) == 0
-        video.time = 99.0  # clamped to the end: the last frame
-        assert video.time == video.duration
-        assert shown(video) == 89
-        assert video._decoder.peak <= video_module._RING
-    finally:
-        video.release()
+    with pinned_clock(30):
+        video = kiln.Video(long_gop_clip)
+        try:
+            for frame in (47, 10, 89, 0, 61, 60):
+                video.time = frame / 30
+                assert shown(video) == frame, frame
+                assert video.time == pytest.approx(frame / 30)
+            video.time = 0.5 / 30  # between two frames: the one before
+            assert shown(video) == 0
+            video.time = 99.0  # clamped to the end: the last frame
+            assert video.time == video.duration
+            assert shown(video) == 89
+            assert video._decoder.peak <= video_module._RING
+        finally:
+            video.release()
 
 
 def test_speed_and_time_reject_bad_values(clip):
@@ -138,21 +197,335 @@ def test_speed_and_time_reject_bad_values(clip):
 
 def test_release_stops_the_worker_and_a_read_starts_it_again(clip):
     baseline = threading.active_count()
+    with pinned_clock(30):
+        video = kiln.Video(clip)
+        video.time = 12 / 30
+        assert shown(video) == 12
+        video.release()
+        assert threading.active_count() == baseline
+        assert video.pixels.shape == (48, 64, 4)  # opened again, at the same time
+        assert shown(video) == 12
+        video.release()
+    assert threading.active_count() == baseline
+
+
+def test_restarts_leave_no_decoder_behind(clip):
+    decoders = []
+    with pinned_clock(30):
+        video = kiln.Video(clip)
+        for _ in range(10):
+            video.pixels  # noqa: B018 (opens it again)
+            decoders.append(weakref.ref(video._decoder))
+            video.release()
+        video.pixels  # noqa: B018
+        decoders.append(weakref.ref(video._decoder))
+    gc.collect()
+    assert sum(ref() is not None for ref in decoders) <= 1  # only the one running
+    video.release()
+    gc.collect()
+    assert all(ref() is None for ref in decoders)
+
+
+def test_pixels_are_read_only(clip):
     video = kiln.Video(clip)
-    video.time = 12 / 30
-    assert shown(video) == 12
+    try:
+        pixels = video.pixels
+        assert not pixels.flags.writeable
+        with pytest.raises(ValueError, match="read-only"):
+            pixels[0, 0] = 0
+        mine = pixels.copy()
+        mine[0, 0] = 0  # a copy can be edited
+        assert shown(video) == 0
+    finally:
+        video.release()
+
+
+def test_frame_n_shows_frame_n_the_same_on_every_run(clip):
+    first = play(clip, 30)
+    assert first == list(range(30))
+    assert play(clip, 30) == first
+
+
+def test_time_follows_the_clock_and_new_frame_marks_each_picture(clip):
+    def each(video, frame):
+        return (video.time, video.new_frame, shown(video), video.new_frame)
+
+    seen = play(clip, 12, setup=lambda v: setattr(v, "speed", 0.5), each=each)
+    assert [t for t, _, _, _ in seen] == pytest.approx([n / 60 for n in range(12)])
+    assert [n for _, _, n, _ in seen] == [n // 2 for n in range(12)]
+    assert [new for _, new, _, _ in seen] == [n % 2 == 0 for n in range(12)]
+    assert all(new == again for _, new, _, again in seen)  # all through the frame
+
+
+def test_at_speed_2_it_ends_at_half_its_duration(clip):
+    def each(video, frame):
+        return (shown(video), video.playing, video.ended, video.time)
+
+    seen = play(clip, 20, setup=lambda v: setattr(v, "speed", 2), each=each)
+    for frame, (n, playing, ended, t) in enumerate(seen):
+        if frame < 15:
+            assert (n, playing, ended) == (2 * frame, True, False), frame
+            assert t == pytest.approx(2 * frame / 30)
+        else:  # 0.5 s: the end, holding the last frame
+            assert (n, playing, ended, t) == (29, False, True, 1.0), frame
+
+
+def test_with_loop_it_wraps(clip):
+    assert play(clip, 75, setup=lambda v: setattr(v, "loop", True)) == [n % 30 for n in range(75)]
+
+
+def test_loop_set_after_the_decoder_reached_the_end_still_wraps(clip):
+    def each(video, frame):
+        if frame == 20:
+            video.loop = True
+        return shown(video)
+
+    assert play(clip, 40, each=each) == [n % 30 for n in range(40)]
+
+
+def test_pause_stop_play_and_play_after_the_end(clip):
+    def each(video, frame):
+        if frame == 10:
+            video.pause()
+        if frame == 15:
+            video.play()
+        if frame == 20:
+            video.stop()
+        if frame == 22:
+            video.time = 25 / 30
+            video.play()
+        if frame == 32:
+            assert video.ended
+            video.play()  # from the beginning again
+        return (shown(video), video.playing)
+
+    expected = (
+        [(n, True) for n in range(10)]
+        + [(10, False)] * 5
+        + [(10 + n, True) for n in range(5)]  # played on from 10 in frame 15
+        + [(0, False)] * 2
+        + [(25 + n, True) for n in range(5)]  # frames 22-26
+        + [(29, False)] * 5  # ended at frame 27
+        + [(n, True) for n in range(4)]  # frame 32: from 0
+    )
+    assert play(clip, 36, each=each) == expected
+
+
+def test_the_ring_never_holds_more_than_its_bound(long_clip):
+    peaks = []
+
+    def each(video, frame):
+        peaks.append(video._decoder.peak)
+        if frame % 7 == 3:
+            time.sleep(0.03)
+        return shown(video)
+
+    assert play(long_clip, 60, each=each) == list(range(60))
+    assert max(peaks) <= video_module._RING
+
+
+def test_a_decoder_error_raises_at_the_next_read(clip, monkeypatch):
+    def broken(self, at):
+        raise OSError("the disk went away")
+
+    video = kiln.Video(clip)
+    try:
+        monkeypatch.setattr(video_module._Decoder, "_seek", broken)
+        video.time = 0.5
+        with pytest.raises(RuntimeError, match="decoding failed: the disk went away"):
+            video.pixels  # noqa: B018
+    finally:
+        video.release()
+
+
+def live_frames(video, seconds):
+    """Plays ``video`` on Kiln's live clock, without a window, for ``seconds`` of wall time,
+    each frame about 16 ms long. Returns per frame (wall time, video time, frame shown,
+    seconds the read took)."""
+    rows = []
+    _state.frame_num, _state.last_frame_time = 0, 0.0
+    video.pixels  # noqa: B018 (the first read may wait)
+    video.play()
+    start = last = time.perf_counter()
+    n = 0
+    while last - start < seconds:
+        time.sleep(1 / 60)
+        now = time.perf_counter()
+        n += 1
+        _state.frame_num, _state.last_frame_time = n, now - last
+        last = now
+        video_module._advance_all()
+        before = time.perf_counter()
+        frame = shown(video)
+        rows.append((now - start, video.time, frame, time.perf_counter() - before))
+    return rows
+
+
+def test_a_busy_draw_drops_frames_instead_of_slowing_the_video(long_clip, monkeypatch):
+    monkeypatch.setattr(_state, "frame_num", 0)
+    video = kiln.Video(long_clip)
+    try:
+        _state.last_frame_time = 0.0
+        video.pixels  # noqa: B018
+        video.play()
+        seen = []
+        for n in range(1, 21):
+            _state.frame_num, _state.last_frame_time = n, 0.05  # a 50 ms draw
+            video_module._advance_all()
+            time.sleep(0.05)  # the decoder had the whole draw to catch up
+            seen.append((video.time, shown(video)))
+        for t, n in seen:
+            assert n == int(t * 30 + 1e-6), seen
+        assert seen[-1][1] == 30  # 20 frames of 50 ms: 30 video frames, many dropped
+    finally:
+        video.release()
+
+
+def test_live_reads_never_wait_for_a_slow_decoder(tmp_path, slow_decoder, monkeypatch):
+    """A decoder slower than real time (50 ms a frame on a 30 fps clip): reads stay
+    instant, time follows the clock, and the frame shown lags by a bounded amount."""
+    slow_decoder(0.05)
+    monkeypatch.setattr(video_module, "_CATCH_UP", 0.5)
+    monkeypatch.setattr(_state, "frame_num", 0)
+    clip = write_clip(tmp_path / "slow.mp4", frames=150)
+    video = kiln.Video(clip)
+    try:
+        rows = live_frames(video, 2.5)
+    finally:
+        video.release()
+    reads = sorted(took for _, _, _, took in rows)
+    print(
+        f"{len(reads)} reads: median {reads[len(reads) // 2] * 1e3:.3f} ms, "
+        f"p95 {reads[int(0.95 * len(reads))] * 1e3:.3f} ms, max {reads[-1] * 1e3:.3f} ms"
+    )
+    assert reads[int(0.95 * len(reads))] < 0.005 and reads[-1] < 0.025
+    for wall, t, _, _ in rows:
+        assert t == pytest.approx(wall, abs=0.02)  # the time is the clock's
+    lags = [t - n / 30 for _, t, n, _ in rows]
+    print(f"lag of the frame shown: max {max(lags):.2f} s, last {lags[-1]:.2f} s")
+    # It falls behind by up to _CATCH_UP, then seeks ahead (a GOP of 12 frames to decode).
+    assert max(lags) < 0.5 + 12 * 0.05 + 0.3
+    assert rows[-1][2] >= 45  # it kept moving: 2.5 s would be frame 75
+
+
+def test_a_pinned_clock_waits_for_the_exact_frame_of_a_slow_decoder(clip, slow_decoder):
+    slow_decoder(0.02)
+    assert play(clip, 12) == list(range(12))
+    assert play(clip, 12, setup=lambda v: setattr(v, "speed", 3)) == [3 * n for n in range(10)] + [
+        29,
+        29,
+    ]
+
+
+def test_a_pinned_clock_raises_when_the_decoder_never_gets_there(clip, slow_decoder, monkeypatch):
+    slow_decoder(0.3)
+    monkeypatch.setattr(video_module, "_PINNED_WAIT", 0.05)
+    with pinned_clock(30), pytest.raises(TimeoutError, match="didn't reach 0.500 s within 0.05 s"):
+        _state.frame_num = 0
+        video = kiln.Video(clip)
+        try:
+            video.time = 0.5
+            video.pixels  # noqa: B018
+        finally:
+            video.release()
+
+
+def test_a_seek_still_shows_its_frame_once_decoded_while_paused(long_gop_clip, slow_decoder, frame):
+    """Live, a seek waits only briefly; the frame shown is picked again in later frames
+    until the exact one arrives, even paused."""
+    slow_decoder(0.01)
+    frame(0)
+    video = kiln.Video(long_gop_clip)
+    try:
+        assert shown(video) == 0
+        video_module._FIRST_WAIT, wait = 0.0, video_module._FIRST_WAIT
+        try:
+            frame(1)
+            video.time = 80 / 30  # 80 frames to decode from the keyframe: 0.8 s
+            assert shown(video) == 0  # not decoded yet: the frame before stays up
+        finally:
+            video_module._FIRST_WAIT = wait
+        time.sleep(1.2)
+        frame(2)
+        assert shown(video) == 80 and video.new_frame and video.time == pytest.approx(80 / 30)
+        frame(3)
+        assert shown(video) == 80 and not video.new_frame
+    finally:
+        video.release()
+
+
+def test_a_raw_stream_with_no_duration_plays_to_its_end(tmp_path):
+    clip = write_clip(tmp_path / "raw.h264", frames=20, format="h264")
+    durations = []
+
+    def each(video, frame):
+        durations.append(video.duration)
+        return (shown(video), video.ended)
+
+    seen = play(clip, 24, each=each)
+    assert durations[0] == 0.0  # not known until the decoder reaches the end
+    assert durations[-1] == pytest.approx(20 / 30)
+    assert seen[:20] == [(n, False) for n in range(20)]
+    assert seen[-1] == (19, True)
+
+
+def test_a_file_with_no_duration_plays_to_its_end_and_loops(tmp_path):
+    """A Matroska file written live, as a browser's MediaRecorder writes WebM. At 25 fps,
+    as its timestamps are in milliseconds."""
+    clip = write_clip(tmp_path / "live.mkv", 20, 25, container_options={"live": "1"})
+    video = kiln.Video(clip)
+    assert video.duration == 0.0
     video.release()
-    assert threading.active_count() == baseline
-    assert video.pixels.shape == (48, 64, 4)  # opened again, at the same time
-    assert shown(video) == 12
-    video.release()
-    assert threading.active_count() == baseline
+    seen = play(clip, 24, fps=25)
+    assert seen[:20] == list(range(20)) and seen[-1] == 19
+    looped = play(clip, 45, fps=25, setup=lambda v: setattr(v, "loop", True))
+    assert looped == [n % 20 for n in range(45)]
+
+
+def write_marked_clip(path, rotation):
+    """Three frames, black with a red square in the top left corner as stored, rotated by
+    ``rotation`` degrees counterclockwise on display."""
+    import av
+
+    with av.open(str(path), "w") as out:
+        stream = out.add_stream("libx264", rate=30, options={"crf": "10"})
+        stream.width, stream.height = SIZE
+        stream.pix_fmt = "yuv444p"
+        stream.set_display_rotation(rotation)
+        rgb = np.zeros((SIZE[1], SIZE[0], 3), np.uint8)
+        rgb[:16, :16] = (255, 0, 0)
+        for _ in range(3):
+            for packet in stream.encode(av.VideoFrame.from_ndarray(rgb, format="rgb24")):
+                out.mux(packet)
+        for packet in stream.encode():
+            out.mux(packet)
+    return path
+
+
+@pytest.mark.parametrize(
+    "rotation, corner",
+    [(90, (-1, 0)), (180, (-1, -1)), (270, (0, -1)), (0, (0, 0))],
+)
+def test_rotation_metadata_shows_the_video_upright(tmp_path, rotation, corner):
+    """A phone's portrait video: the red corner lands where FFmpeg's player puts it
+    (90 degrees counterclockwise takes the top left corner to the bottom left)."""
+    video = kiln.Video(write_marked_clip(tmp_path / f"r{rotation}.mp4", rotation))
+    try:
+        upright = SIZE[::-1] if rotation % 180 else SIZE
+        assert (video.width, video.height) == upright
+        pixels = video.pixels
+        assert pixels.shape == (upright[1], upright[0], 4)
+        y, x = corner
+        assert pixels[y, x, 0] > 200 and pixels[y, x, 1] < 60, pixels[y, x]
+        assert pixels.flags.c_contiguous
+    finally:
+        video.release()
 
 
 @pytest.mark.gpu
 def test_frame_n_shows_colour_n_the_same_on_every_run(clip):
-    first, drawn, _ = play(clip, 30)
-    second, drawn_again, _ = play(clip, 30)
+    first, drawn, _ = play_app(clip, 30)
+    second, drawn_again, _ = play_app(clip, 30)
     assert first == list(range(30))
     assert drawn == first  # what draw put on screen
     assert second == first and drawn_again == drawn
@@ -196,129 +569,18 @@ def test_120_frames_upload_at_most_120_times(clip, monkeypatch):
             _ = app.video.texture, app.video.pixels
         return shown(app.video)
 
-    seen, _, _ = play(clip, 120, setup=lambda v: setattr(v, "loop", True), each=each)
+    seen, _, _ = play_app(clip, 120, setup=lambda v: setattr(v, "loop", True), each=each)
     assert seen == [n % 30 for n in range(120)]
     assert len(uploads) <= 120
     assert len(set(uploads)) == len(uploads)  # never twice in one frame
 
 
 @pytest.mark.gpu
-def test_time_follows_the_clock_and_new_frame_marks_each_picture(clip):
-    def each(app, frame):
-        return (app.video.time, app.video.new_frame, shown(app.video))
-
-    seen, _, _ = play(clip, 12, setup=lambda v: setattr(v, "speed", 0.5), each=each)
-    assert [t for t, _, _ in seen] == pytest.approx([n / 60 for n in range(12)])
-    assert [n for _, _, n in seen] == [n // 2 for n in range(12)]
-    assert [new for _, new, _ in seen] == [n % 2 == 0 for n in range(12)]
-
-
-@pytest.mark.gpu
-def test_at_speed_2_it_ends_at_half_its_duration(clip):
-    def each(app, frame):
-        video = app.video
-        return (shown(video), video.playing, video.ended, video.time)
-
-    seen, _, _ = play(clip, 20, setup=lambda v: setattr(v, "speed", 2), each=each)
-    for frame, (n, playing, ended, t) in enumerate(seen):
-        if frame < 15:
-            assert (n, playing, ended) == (2 * frame, True, False), frame
-            assert t == pytest.approx(2 * frame / 30)
-        else:  # 0.5 s: the end, holding the last frame
-            assert (n, playing, ended, t) == (29, False, True, 1.0), frame
-
-
-@pytest.mark.gpu
-def test_with_loop_it_wraps(clip):
-    seen, drawn, app = play(clip, 75, setup=lambda v: setattr(v, "loop", True))
-    assert seen == [n % 30 for n in range(75)]
-    assert drawn == seen
-    assert app.video._decoder is None  # the run's end stopped the worker
-
-
-@pytest.mark.gpu
-def test_loop_set_after_the_decoder_reached_the_end_still_wraps(clip):
-    def each(app, frame):
-        if frame == 20:
-            app.video.loop = True
-        return shown(app.video)
-
-    seen, _, _ = play(clip, 40, each=each)
-    assert seen == [n % 30 for n in range(40)]
-
-
-@pytest.mark.gpu
-def test_pause_stop_play_and_play_after_the_end(clip):
-    def each(app, frame):
-        video = app.video
-        if frame == 10:
-            video.pause()
-        if frame == 15:
-            video.play()
-        if frame == 20:
-            video.stop()
-        if frame == 22:
-            video.time = 25 / 30
-            video.play()
-        if frame == 32:
-            assert video.ended
-            video.play()  # from the beginning again
-        return (shown(video), video.playing)
-
-    seen, _, _ = play(clip, 36, each=each)
-    expected = (
-        [(n, True) for n in range(10)]
-        + [(10, False)] * 5
-        + [(10 + n, True) for n in range(5)]  # played on from 10 in frame 15
-        + [(0, False)] * 2
-        + [(25 + n, True) for n in range(5)]  # frames 22-26
-        + [(29, False)] * 5  # ended at frame 27
-        + [(n, True) for n in range(4)]  # frame 32: from 0
-    )
-    assert seen == expected
-
-
-@pytest.mark.gpu
-def test_a_busy_draw_drops_frames_instead_of_slowing_the_video(long_clip):
-    start = []
-
-    def each(app, frame):
-        video = app.video
-        now = kiln.clock.time
-        if not start:
-            start.append(now - video.time)
-        lag = (now - start[0]) - video.time
-        n = shown(video)
-        time.sleep(0.05)
-        return (lag, n, video.time)
-
-    seen, _, app = play(long_clip, 20, pinned=False, each=each)
-    for lag, n, t in seen:
-        assert abs(lag) <= 1 / 30, seen
-        assert n == int(t * 30 + 1e-6), seen
-    assert seen[-1][1] >= 25  # 20 frames of 50 ms: about 30 video frames, many dropped
-
-
-@pytest.mark.gpu
-def test_the_ring_never_holds_more_than_its_bound(long_clip, monkeypatch):
-    peaks = []
-
-    def each(app, frame):
-        peaks.append(app.video._decoder.peak)
-        if frame % 7 == 3:
-            time.sleep(0.03)
-        return shown(app.video)
-
-    seen, _, _ = play(long_clip, 60, each=each)
-    assert seen == list(range(60))
-    assert max(peaks) <= video_module._RING
-
-
-@pytest.mark.gpu
 def test_worker_threads_stop_when_the_app_ends(clip):
     baseline = threading.active_count()
-    seen, _, app = play(clip, 3)
+    seen, _, app = play_app(clip, 3)
     assert threading.active_count() == baseline
+    assert app.video._decoder is None
     assert seen == [0, 1, 2]
     # A later read starts the worker again, from where it was.
     assert shown(app.video) == 2

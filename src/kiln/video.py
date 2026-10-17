@@ -8,12 +8,14 @@ Each object has one worker thread. A Video's decodes ahead into a small ring of 
 frames; a Webcam's keeps only the newest frame, in a slot it overwrites. A worker writes
 its own ring or slot and nothing else: the main thread picks the frame to show and uploads
 it to the texture, the first time the sketch reads ``draw``, ``texture`` or ``pixels`` in
-a frame, so at most once per ``kiln.clock.frame``. Workers are daemon threads, stopped and
-joined when the App ends; the next read starts them again.
+a frame, so at most once per ``kiln.clock.frame``. Frames are handed over read-only.
+Workers are daemon threads, stopped and joined when the App ends; the next read starts
+them again.
 """
 
 import math
 import os
+import re
 import threading
 import time
 import warnings
@@ -34,18 +36,21 @@ EXTRA_MESSAGE = (
 
 _RING = 4  # frames a Video's worker decodes ahead (4 RGBA frames are 133 MB at 4K)
 _EPS = 1e-6  # seconds: slack for comparing times (sums of frame durations drift in floats)
-_WAIT = 2.0  # seconds the main thread waits for a frame the decoder hasn't reached yet
-_JOIN = 2.0  # seconds to wait for a worker to stop
-_OPEN_TIMEOUT = 10.0  # seconds a Webcam may take to open before it is an error
+_FIRST_WAIT = 0.5  # seconds live playback waits for the first frame after an open or a seek
+_PINNED_WAIT = 30.0  # seconds a pinned clock waits for the exact frame before it is an error
+_CATCH_UP = 1.0  # seconds the decoder may fall behind the time shown before it seeks ahead
+_JOIN = 2.0  # seconds to wait for the workers to stop
+_OPEN_TIMEOUT = 10.0  # seconds a Webcam may take to open, then to send a frame
 _RETRY = 0.008  # seconds between reads while the camera has no new frame
 _BLACK_FRAMES = 60  # a Webcam whose first this many frames are all black warns
 _BLACK = 2  # the brightest channel value a black frame may have
 _PERMISSION = (
-    "if camera access was denied, allow it for the app running Python (Terminal, iTerm, "
+    "camera access may be denied: allow it for the app running Python (Terminal, iTerm, "
     "VS Code) in System Settings > Privacy & Security > Camera, then restart that app"
 )
 
 _live: weakref.WeakSet = weakref.WeakSet()  # every Video and Webcam, for the hooks
+_logging = threading.Lock()  # one FFmpeg log capture at a time (the log level is global)
 
 
 def _av() -> Any:
@@ -58,9 +63,15 @@ def _av() -> Any:
 
 
 def _end_of_run() -> None:
-    """Reset hook: every Video and Webcam stops its worker, and videos pause."""
-    for media in tuple(_live):
-        media._end_run()
+    """Reset hook: every Video and Webcam stops its worker, and videos pause.
+
+    All the workers are told to stop first, then joined, so the wait is the longest one's.
+    """
+    threads = [media._end_run(wait=False) for media in tuple(_live)]
+    deadline = time.monotonic() + _JOIN
+    for thread in threads:
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(max(deadline - time.monotonic(), 0.0))
 
 
 def _advance_all() -> None:
@@ -86,13 +97,35 @@ def _join(thread: threading.Thread) -> None:
         thread.join(_JOIN)
 
 
+def _ffmpeg_log(level: int) -> Any:
+    """A context manager collecting FFmpeg's log lines, ``(level, name, text)``, from this
+    thread at ``level`` or more urgent (PyAV drops them otherwise)."""
+    from contextlib import contextmanager
+
+    from av import logging as avlog
+
+    @contextmanager
+    def capture() -> Any:
+        with _logging:
+            before = avlog.get_level()
+            avlog.set_level(level)
+            try:
+                with avlog.Capture() as logs:
+                    yield logs
+            finally:
+                avlog.set_level(before)
+
+    return capture()
+
+
 class _Frames:
     """What a Video and a Webcam share: the frame shown, its texture, and how they draw."""
 
     def __init__(self) -> None:
         self._rgba: np.ndarray | None = None  # the frame shown, (h, w, 4) uint8
         self._uploaded: np.ndarray | None = None  # the frame the texture holds
-        self._new_at = -1  # the clock frame in which the frame shown changed
+        self._new_at: tuple[int, int] | None = None  # (run, clock frame) the frame changed in
+        self._finalizer: Any = None  # stops the worker if this object is collected
         self._texture = Texture(format=TextureFormat.RGBA8)
 
     def _sync(self) -> None:
@@ -103,15 +136,16 @@ class _Frames:
         """Shows ``rgba`` from now on; ``new_frame`` reads True for the rest of the frame."""
         if rgba is not self._rgba:
             self._rgba = rgba
-            self._new_at = _state.frame_num
+            self._new_at = (_state.run_id, _state.frame_num)
 
     @property
     def pixels(self) -> np.ndarray:
-        """The frame shown, as an (h, w, 4) uint8 RGBA array, top row first.
+        """The frame shown, as a read-only (h, w, 4) uint8 RGBA array, top row first.
 
-        Each frame is a new array, so it can be kept, edited or handed to numpy, OpenCV,
-        PyTorch or MLX; editing it doesn't change what ``draw`` shows. Reading it needs no
-        window. Empty (0, 0, 4) while there is no frame yet.
+        Each picture is a new array, so it can be kept or handed to numpy, OpenCV, PyTorch
+        or MLX. It is the array ``draw`` shows, so it can't be edited: take
+        ``pixels.copy()`` to change it. Reading it needs no window. Empty (0, 0, 4) while
+        there is no frame yet.
         """
         self._sync()
         return np.zeros((0, 0, 4), np.uint8) if self._rgba is None else self._rgba
@@ -124,7 +158,7 @@ class _Frames:
         same one again, so work on ``pixels`` can run once per picture.
         """
         self._sync()
-        return self._new_at == _state.frame_num
+        return self._new_at == (_state.run_id, _state.frame_num)
 
     @property
     def texture(self) -> Texture:
@@ -166,9 +200,16 @@ class _Frames:
         if self._rgba is not None:
             texture.draw(x, y, w, h, source=source)
 
-    def _end_run(self) -> None:
-        """Stops the worker at the end of a run (main thread)."""
+    def _end_run(self, wait: bool = True) -> threading.Thread | None:
+        """Stops the worker at the end of a run (main thread), waiting for it unless told
+        not to; returns its thread, if there was one."""
         raise NotImplementedError
+
+    def _forget_worker(self) -> None:
+        """Drops the finalizer of a worker stopped, so the worker can be collected."""
+        if self._finalizer is not None:
+            self._finalizer.detach()
+            self._finalizer = None
 
 
 class _Decoder:
@@ -180,39 +221,63 @@ class _Decoder:
     ``wanted`` (the position the main thread shows: frames before it need no conversion)
     and ``loop``. A position is seconds from the video's start, plus ``duration`` per lap
     when looping, so looped frames keep their order. It never touches the Video.
+
+    ``start`` is ``(frames, first)``: a frame iterator already at the file's start and
+    the frame taken from it, if any, for a decoder starting at 0 without a seek.
     """
 
-    def __init__(self, container: Any, stream: Any, info: "_Info", at: float, loop: bool):
+    def __init__(
+        self,
+        container: Any,
+        stream: Any,
+        info: "_Info",
+        at: float,
+        loop: bool,
+        start: tuple[Any, Any] | None = None,
+    ):
         self.cond = threading.Condition()
         self.ring: deque = deque()
         self.peak = 0  # the most frames the ring has held
-        self.seek_to: float | None = at
+        self.seek_to: float | None = None if start is not None else at
         self.done = False
         self.error: BaseException | None = None
         self.stopping = False
         self.wanted = at
         self.loop = loop
         self._container, self._stream, self._info = container, stream, info
+        self._start = start
         self.thread = threading.Thread(target=self._run, name="kiln-video", daemon=True)
         self.thread.start()
 
-    def stop(self) -> None:
-        """Stops the worker and waits for it (it closes the file)."""
+    def stop(self, wait: bool = True) -> None:
+        """Stops the worker, drops its frames, and waits for it unless told not to (it
+        closes the file)."""
         with self.cond:
             self.stopping = True
+            self.ring.clear()
             self.cond.notify_all()
-        _join(self.thread)
+        if wait:
+            _join(self.thread)
 
     def _seek(self, at: float) -> Any:
         """Seeks to the keyframe at or before ``at`` and returns a new frame iterator."""
         info, stream = self._info, self._stream
         offset = int((at + info.start) / info.time_base) if info.time_base else 0
-        self._container.seek(max(offset, 0), stream=stream, backward=True, any_frame=False)
+        try:
+            self._container.seek(max(offset, 0), stream=stream, backward=True, any_frame=False)
+        except OSError as error:  # a raw stream (.h264), a pipe
+            raise RuntimeError(
+                f"the file can't seek ({error}), so it plays once, from the start"
+            ) from error
         return self._container.decode(stream)
 
     def _push(self, position: float, frame: Any) -> None:
-        """Converts ``frame`` to RGBA and adds it to the ring, waiting while it is full."""
+        """Converts ``frame`` to read-only RGBA, upright, and adds it to the ring, waiting
+        while it is full."""
         rgba = frame.to_ndarray(format="rgba")
+        if self._info.turns:
+            rgba = np.ascontiguousarray(np.rot90(rgba, self._info.turns))
+        rgba.flags.writeable = False
         with self.cond:
             while len(self.ring) >= _RING and not self.stopping and self.seek_to is None:
                 self.cond.wait()
@@ -224,11 +289,17 @@ class _Decoder:
 
     def _run(self) -> None:
         info = self._info
-        frames = None
+        frames, queued = self._start or (None, None)
+        self._start = None
         pending: tuple[float, Any] | None = None  # decoded, kept until the next one shows
         lap = 0
-        skip_until = 0.0
+        skip_until = 0.0  # the target of the last seek, a position
         lap_frames = 0  # frames decoded in this lap (a file with none must not loop)
+        last = step = 0.0  # the last frame's position, and the gap before it
+        stamp: float | None = None  # the last frame's time in the file, in this lap
+        key_at: float | None = None  # the last keyframe's position since a seek
+        gop = 0.0  # the longest gap between keyframes seen
+        catch_up = True  # off once a seek ahead fails (a file that can't seek)
         try:
             while True:
                 with self.cond:
@@ -238,16 +309,20 @@ class _Decoder:
                         return
                     if self.seek_to is not None:
                         skip_until, self.seek_to = self.seek_to, None
-                        frames, pending, lap, lap_frames = None, None, 0, 0
+                        frames, queued, pending, lap, lap_frames = None, None, None, 0, 0
+                        key_at = stamp = None
                 if frames is None:
-                    frames = self._seek(skip_until)
-                frame = next(frames, None)
+                    frames = self._seek(skip_until - lap * info.duration)
+                frame = queued if queued is not None else next(frames, None)
+                queued = None
                 if frame is None:  # the end of the file
                     if pending is not None:
                         self._push(*pending)
                         pending = None
+                    if info.duration <= 0 and lap_frames:  # the header gave none: learn it
+                        info.duration = last + step
                     if self.loop and lap_frames and info.duration > 0:
-                        lap, lap_frames = lap + 1, 0
+                        lap, lap_frames, stamp = lap + 1, 0, None
                         frames = self._seek(0.0)
                         continue
                     with self.cond:
@@ -255,15 +330,44 @@ class _Decoder:
                             self.done = True
                             self.cond.notify_all()
                     continue
-                if frame.time is None:
-                    continue
+                # A raw stream (.h264) has no timestamps: its frames come at the frame rate.
+                at = frame.time
+                if at is None:
+                    at = info.start if stamp is None else stamp + info.period
+                stamp = at
                 lap_frames += 1
-                position = lap * info.duration + (frame.time - info.start)
+                position = lap * info.duration + (at - info.start)
+                step, last = position - last, position
+                if frame.key_frame:
+                    if key_at is not None and position > key_at:
+                        gop = max(gop, position - key_at)
+                    key_at = position
+                wanted = self.wanted
                 # The frame before is skipped, not converted, when this one already
-                # replaces it: at or before a seek's target, or the time shown.
-                if pending is not None and position > max(skip_until, self.wanted) + _EPS:
-                    self._push(*pending)
+                # replaces it: at or before a seek's target, or the time shown. Behind the
+                # time shown, it still goes in an empty ring: the newest frame to show.
+                if pending is not None and position > skip_until + _EPS:
+                    if position > wanted + _EPS or not self.ring:
+                        self._push(*pending)
                 pending = (position, frame)
+                # Fallen behind by more than a second, with a keyframe in between: seek
+                # ahead to the time shown rather than decode every frame up to it.
+                if (
+                    catch_up
+                    and position >= skip_until
+                    and key_at is not None
+                    and gop > 0
+                    and wanted - position > _CATCH_UP
+                    and wanted > key_at + gop
+                ):
+                    to_lap = int(wanted // info.duration) if self.loop and info.duration > 0 else 0
+                    try:
+                        frames = self._seek(wanted - to_lap * info.duration)
+                    except RuntimeError:
+                        catch_up = False  # it can't seek: decode on
+                        continue
+                    skip_until, pending, lap, lap_frames = wanted, None, to_lap, 0
+                    key_at = stamp = None
         except Exception as error:
             with self.cond:
                 self.error = error
@@ -274,9 +378,15 @@ class _Decoder:
 
 
 class _Info:
-    """What a video file says about itself, read once when it opens."""
+    """What a video file says about itself, read once when it opens.
 
-    def __init__(self, stream: Any, container: Any) -> None:
+    ``duration`` is 0.0 while unknown (a raw stream, a browser recording), and set by the
+    decoder when it reaches the end. ``turns`` is the quarter turns counterclockwise that
+    show the frames upright (a phone's portrait video); ``width`` and ``height`` are the
+    upright size.
+    """
+
+    def __init__(self, stream: Any, container: Any, first: Any) -> None:
         self.time_base = float(stream.time_base or 0)
         self.start = float(stream.start_time * stream.time_base) if stream.start_time else 0.0
         if stream.duration and stream.time_base:
@@ -288,8 +398,11 @@ class _Info:
         else:
             duration = 0.0
         self.duration = duration
-        self.width = int(stream.codec_context.width)
-        self.height = int(stream.codec_context.height)
+        rate = stream.guessed_rate or stream.average_rate
+        self.period = 1 / float(rate) if rate else 1 / 30  # seconds a frame lasts
+        self.turns = round((first.rotation if first is not None else 0) / 90) % 4
+        width, height = int(stream.codec_context.width), int(stream.codec_context.height)
+        self.width, self.height = (height, width) if self.turns % 2 else (width, height)
 
 
 def _open_video(path: str) -> tuple[Any, Any]:
@@ -328,14 +441,20 @@ class Video(_Frames):
     Its ``time`` follows ``kiln.clock``: while it plays, each frame moves it on by the
     duration of the frame before (``kiln.clock.dt``), times ``speed``, and the frame shown
     is the last one whose timestamp is at or before ``time``. A slow ``draw`` therefore
-    skips video frames instead of slowing the video down, and under
-    ``kiln.testing.pinned_clock`` the same frame shows on every run. A worker thread
-    decodes a few frames ahead; when it falls behind (after a seek), reading the frame
-    waits for it.
+    skips video frames instead of slowing the video down. A worker thread decodes a few
+    frames ahead, and reading the frame never waits for it: when it falls behind (after a
+    seek, or on a file too heavy to decode in real time) the newest frame it has decoded
+    shows until it catches up, and a decoder more than a second behind skips ahead. Only
+    the first read after opening the file or a seek waits, briefly, for its frame.
+    Under ``kiln.testing.pinned_clock`` reading waits for the exact frame instead, so
+    the same frame shows on every run.
 
     ``draw``, ``texture`` and ``pixels`` show the same frame all through a clock frame,
     and the texture is uploaded at most once per frame, on first use: no ``update`` call
     is needed.
+
+    Rotation metadata is honoured: a phone's portrait video shows upright, and
+    ``width`` and ``height`` are its upright size.
 
     Args:
         path: The video file.
@@ -350,7 +469,13 @@ class Video(_Frames):
         super().__init__()
         self._path = os.fspath(path)
         container, stream = _open_video(self._path)
-        self._info = _Info(stream, container)
+        try:
+            frames = container.decode(stream)
+            first = next(frames, None)  # its rotation says which way up the video is
+        except Exception:
+            container.close()
+            raise
+        self._info = _Info(stream, container, first)
         self._time = 0.0
         self._lap = 0  # loops completed since the last seek
         self._speed = 1.0
@@ -358,25 +483,31 @@ class Video(_Frames):
         self._playing = False
         self._ended = False
         self._frame = _state.frame_num  # the clock frame ``time`` was last moved on in
-        self._dirty = True  # ``time`` moved since the frame shown was picked
+        self._dirty = True  # the frame shown may not be the exact one for ``time`` yet
+        self._picked = -1  # the clock frame the frame shown was last picked in
+        self._first = True  # the next pick is the first after an open or a seek: it may wait
         self._seeked = False  # a seek since: the frame shown is stale
-        self._warned = False
         self._decoder: _Decoder | None = None
-        self._start_decoder(container, stream)
+        self._start_decoder(container, stream, (frames, first))
         _register(self)
 
     def __repr__(self) -> str:
         state = "playing" if self._playing else "ended" if self._ended else "paused"
         return (
             f"<Video {self._path!r} {self.width}x{self.height}, "
-            f"{self._time:.2f}/{self.duration:.2f} s, {state}>"
+            f"{self._time:.2f}/{self._info.duration:.2f} s, {state}>"
         )
 
-    def _start_decoder(self, container: Any, stream: Any) -> _Decoder:
+    def _start_decoder(
+        self, container: Any, stream: Any, start: tuple[Any, Any] | None = None
+    ) -> _Decoder:
         self._lap = 0
-        decoder = _Decoder(container, stream, self._info, self._time, self._loop)
+        self._first = True
+        if start is None and self._time <= 0.0:
+            start = (container.decode(stream), None)  # at the start already: no seek
+        decoder = _Decoder(container, stream, self._info, self._time, self._loop, start)
         self._decoder = decoder
-        weakref.finalize(self, decoder.stop)
+        self._finalizer = weakref.finalize(self, decoder.stop)
         return decoder
 
     def _running(self) -> _Decoder:
@@ -404,7 +535,7 @@ class Video(_Frames):
         self._time += _state.last_frame_time * self._speed
         self._dirty = True
         d = self._info.duration
-        if self._time < d - _EPS:
+        if d <= 0 or self._time < d - _EPS:  # an unknown duration ends with the decoder
             return
         if self._loop and d > 0:
             while self._time >= d - _EPS:
@@ -435,40 +566,43 @@ class Video(_Frames):
 
     def _sync(self) -> None:
         self._advance()
-        if self._dirty or self._rgba is None:
-            self._dirty = False
+        # Picked at most once per clock frame, so draw, texture and pixels agree, except
+        # right after a seek; picked again in later frames until the exact frame shows.
+        if self._first or self._rgba is None or (self._dirty and self._picked != _state.frame_num):
             self._pick()
 
     def _pick(self) -> None:
-        """Shows the last frame at or before the position, waiting for the decoder if needed."""
+        """Shows the last frame decoded at or before the position.
+
+        Under a pinned clock it waits for the exact frame: the one at or before the
+        position, with a later frame (or the end of the file) decoded behind it. Live,
+        it waits only on the first pick after an open or a seek, and briefly; otherwise
+        it shows the newest frame decoded so far and leaves the frame dirty, to pick again
+        in the next clock frame.
+        """
         decoder = self._running()
         position = self._position()
         decoder.wanted = position
+        pinned = _state.clock_pinned is not None
+        wait = _PINNED_WAIT if pinned else _FIRST_WAIT if self._first else 0.0
+        self._first = False
+        self._picked = _state.frame_num
         shown = None
         # With nothing to show (the first read, or a seek), the first frame decoded shows
         # even if it starts after the position.
         anything = self._rgba is None or self._seeked
-        deadline = time.monotonic() + _WAIT
+        deadline = time.monotonic() + wait
         with decoder.cond:
             ring = decoder.ring
             while True:
                 while ring and (ring[0][0] <= position + _EPS or (anything and shown is None)):
                     shown = ring.popleft()[1]
                 decoder.cond.notify_all()
-                # Shown once a later frame is decoded (or the file ends): only then is it
-                # the last frame at or before the position.
-                if ring or decoder.done:
-                    break
+                # Exact once a later frame is decoded (or the file ends): only then is the
+                # frame shown the last one at or before the position.
+                exact = bool(ring) or decoder.done
                 remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    if not self._warned:
-                        self._warned = True
-                        warnings.warn(
-                            f"Video {self._path!r}: the decoder fell behind; showing an "
-                            "earlier frame",
-                            RuntimeWarning,
-                            stacklevel=4,
-                        )
+                if exact or (shown is not None and not pinned) or remaining <= 0:
                     break
                 decoder.cond.wait(remaining)
         if decoder.error is not None:
@@ -478,14 +612,19 @@ class Video(_Frames):
         if shown is not None:
             self._seeked = False
             self._show(shown)
+        self._dirty = not exact
+        if pinned and not exact:
+            raise TimeoutError(
+                f"Video {self._path!r}: the decoder didn't reach {position:.3f} s within "
+                f"{_PINNED_WAIT:g} s"
+            )
 
     def _seek(self, at: float) -> None:
         """Shows the frame at ``at`` seconds from the next read on."""
         self._time = at
         self._lap = 0
         self._ended = False
-        self._dirty = True
-        self._seeked = True
+        self._dirty = self._first = self._seeked = True
         decoder = self._decoder
         if decoder is not None:
             with decoder.cond:
@@ -495,12 +634,15 @@ class Video(_Frames):
                 decoder.done = False
                 decoder.cond.notify_all()
 
-    def _end_run(self) -> None:
+    def _end_run(self, wait: bool = True) -> threading.Thread | None:
         self._playing = False
-        self._frame = -1
+        self._frame = self._picked = -1
+        self._forget_worker()
         decoder, self._decoder = self._decoder, None
-        if decoder is not None:
-            decoder.stop()
+        if decoder is None:
+            return None
+        decoder.stop(wait)
+        return decoder.thread
 
     def play(self) -> None:
         """Plays from ``time``; a video that has ended starts again from the beginning.
@@ -538,8 +680,8 @@ class Video(_Frames):
     def time(self) -> float:
         """The video's time in seconds, from 0 to ``duration``; set it to seek.
 
-        A seek lands on the exact frame (decoding on from the keyframe before it), so
-        the next read can wait for the decoder.
+        A seek lands on the exact frame, decoding on from the keyframe before it: the
+        next read waits for it briefly, and the frame before stays up until it is decoded.
         """
         self._advance()
         return self._time
@@ -550,7 +692,8 @@ class Video(_Frames):
         if math.isnan(seconds):
             raise ValueError("Video.time cannot be NaN")
         self._advance()  # this frame's step is taken, so it doesn't move the new time on
-        self._seek(min(max(seconds, 0.0), self._info.duration))
+        d = self._info.duration
+        self._seek(min(max(seconds, 0.0), d) if d > 0 else max(seconds, 0.0))
 
     @property
     def speed(self) -> float:
@@ -582,7 +725,12 @@ class Video(_Frames):
 
     @property
     def duration(self) -> float:
-        """The length in seconds, as the file gives it (0.0 if it doesn't)."""
+        """The length in seconds, as the file gives it.
+
+        0.0 while unknown: a file whose header doesn't say (a raw ``.h264`` stream, some
+        browser recordings) plays until its last frame, and its duration is known from
+        then on.
+        """
         return self._info.duration
 
     @property
@@ -599,12 +747,12 @@ class Video(_Frames):
 
     @property
     def width(self) -> int:
-        """Width in pixels."""
+        """Width in pixels, upright (after the file's rotation)."""
         return self._info.width
 
     @property
     def height(self) -> int:
-        """Height in pixels."""
+        """Height in pixels, upright (after the file's rotation)."""
         return self._info.height
 
 
@@ -623,17 +771,40 @@ class _AvCamera:
         except BlockingIOError:  # EAGAIN: avfoundation has no new frame yet
             return None
         frames = packet.decode()
-        return frames[-1].to_ndarray(format="rgba") if frames else None
+        if not frames:
+            return None
+        rgba = frames[-1].to_ndarray(format="rgba")
+        rgba.flags.writeable = False
+        return rgba
 
     def close(self) -> None:
         self._container.close()
 
 
 def _camera_names() -> list[str]:
-    """The cameras' names, in the order the system lists them."""
+    """The cameras' names, in the order the system lists them, screens left out.
+
+    FFmpeg's avfoundation input logs its devices when opened with ``list_devices``, as
+    ``av.enumerate_input_devices`` does; opening it with ``av.open`` lets go of the GIL,
+    where PyAV's own listing holds it (about half a second the first time), which would
+    stall the sketch while a Webcam's worker lists the cameras.
+    """
     av = _av()
-    devices = av.enumerate_input_devices("avfoundation")
-    return [d.description for d in devices if "video" in d.media_types]
+    with _ffmpeg_log(av.logging.INFO) as logs:
+        try:
+            av.open("", format="avfoundation", options={"list_devices": "true"}).close()
+        except OSError:
+            pass  # the listing ends the open with an error, by design
+    names: list[str] = []
+    video = False
+    for _, _, text in logs:
+        text = text.strip()
+        if text.endswith("devices:"):
+            video = "video devices" in text.lower()
+        elif video and (match := re.match(r"\[\d+\] (.+)", text)):
+            if not match[1].startswith("Capture screen"):  # the screen, not a camera
+                names.append(match[1])
+    return names
 
 
 def _find_camera(device: str | int | None, names: list[str]) -> str:
@@ -657,7 +828,11 @@ def _find_camera(device: str | int | None, names: list[str]) -> str:
 
 
 def _open_camera(device: str | int | None, size: tuple[int, int], fps: float) -> Any:
-    """Opens the camera ``device`` (on the worker thread: it can hang)."""
+    """Opens the camera ``device`` (on the worker thread: it can hang).
+
+    A failed open's error carries FFmpeg's own explanation, such as the sizes and frame
+    rates the camera supports.
+    """
     av = _av()
     name = _find_camera(device, _camera_names())
     options = {
@@ -665,20 +840,32 @@ def _open_camera(device: str | int | None, size: tuple[int, int], fps: float) ->
         "framerate": f"{fps:g}",
         "pixel_format": "nv12",
     }
-    return _AvCamera(av.open(name, format="avfoundation", options=options), name)
+    with _ffmpeg_log(av.logging.ERROR) as logs:
+        try:
+            container = av.open(name, format="avfoundation", options=options)
+        except OSError as error:
+            said = "\n".join(text.rstrip() for _, _, text in logs if text.strip())
+            if not said:
+                raise
+            raise RuntimeError(
+                f"Webcam: couldn't open camera {name!r}: {error}\nFFmpeg says:\n{said}"
+            ) from error
+    return _AvCamera(container, name)
 
 
 class _Capture:
     """A Webcam's worker thread: opens the camera, then keeps its newest frame in ``slot``.
 
     The main thread reads ``slot`` (``(count, rgba)``, replaced whole, never edited),
-    ``name``, ``opened``, ``error`` and ``black``; the worker writes them and nothing else.
+    ``name``, ``opened``, ``opened_at``, ``error`` and ``black``; the worker writes them
+    and nothing else.
     """
 
     def __init__(self, device: str | int | None, size: tuple[int, int], fps: float) -> None:
         self.slot: tuple[int, np.ndarray] | None = None
         self.name: str | None = None
         self.opened = False
+        self.opened_at = 0.0  # time.monotonic() when the camera opened
         self.error: BaseException | None = None
         self.black = False  # the first frames were all black
         self.started = time.monotonic()
@@ -694,6 +881,7 @@ class _Capture:
         open ever returns.
         """
         self._stopping.set()
+        self.slot = None
         if wait:
             _join(self.thread)
 
@@ -707,6 +895,7 @@ class _Capture:
             if self._stopping.is_set():
                 return
             self.name = source.name
+            self.opened_at = time.monotonic()
             self.opened = True
             count = dark = 0
             while not self._stopping.is_set():
@@ -714,6 +903,7 @@ class _Capture:
                 if rgba is None:
                     self._stopping.wait(_RETRY)
                     continue
+                rgba.flags.writeable = False
                 count += 1
                 if count <= _BLACK_FRAMES:
                     dark += int(rgba[::8, ::8, :3].max()) <= _BLACK
@@ -741,14 +931,16 @@ class Webcam(_Frames):
     Name the camera, or part of its name (``Webcam.list_devices()`` lists them):
     indices change as cameras come and go, names don't. The camera opens on a worker
     thread, so the sketch never waits for it: until the first frame arrives, ``draw``
-    draws nothing and ``pixels`` is empty. A camera that doesn't open within 10 seconds
-    raises a TimeoutError at the next read. The worker keeps only the newest frame, so a
-    slow ``draw`` skips frames instead of falling behind. ``new_frame`` says when one has
-    arrived.
+    draws nothing and ``pixels`` is empty. A camera that doesn't open within 10 seconds,
+    or sends no frame in the 10 seconds after, raises a TimeoutError at the next read.
+    The worker keeps only the newest frame, so a slow ``draw`` skips frames instead of
+    falling behind. ``new_frame`` says when one has arrived. Screen capture devices are
+    not cameras, and are left out.
 
     macOS asks for camera permission for the app running Python (Terminal, iTerm, VS
     Code), not for Python. A denied permission gives black frames instead of an error,
-    so a camera whose first frames are all black warns, saying where to allow it.
+    as do a covered lens and a closed privacy shutter, so a camera whose first frames are
+    all black warns, saying where to allow it.
 
     Args:
         device: The camera: part of its name (case-insensitive), its index in
@@ -786,7 +978,8 @@ class Webcam(_Frames):
     def list_devices() -> list[str]:
         """The names of the cameras, in the order the system lists them.
 
-        A name, or part of one, is what ``Webcam(device)`` takes.
+        A name, or part of one, is what ``Webcam(device)`` takes. Screen capture devices
+        are left out.
 
         Raises:
             ImportError: The "video" extra is not installed.
@@ -799,7 +992,7 @@ class Webcam(_Frames):
         if capture is None:
             capture = _Capture(self._device, self._size, self._fps)
             self._capture = capture
-            weakref.finalize(self, capture.stop, False)
+            self._finalizer = weakref.finalize(self, capture.stop, False)
             _register(self)
         return capture
 
@@ -809,16 +1002,29 @@ class Webcam(_Frames):
         capture = self._running()
         if capture.error is not None:
             error = capture.error
-            if not isinstance(error, (ValueError, RuntimeError)):
+            if capture.opened:  # it opened, then failed: unplugged, or taken by another app
+                error = RuntimeError(
+                    f"Webcam: camera {capture.name!r} stopped sending frames (unplugged?): {error}"
+                )
+                error.__cause__ = capture.error
+            elif not isinstance(error, (ValueError, RuntimeError)):
                 error = RuntimeError(f"Webcam: couldn't open camera {self._asked}: {error}")
                 error.__cause__ = capture.error
             self._fail(error)
-        if not capture.opened and time.monotonic() - capture.started > _OPEN_TIMEOUT:
+        now = time.monotonic()
+        if not capture.opened and now - capture.started > _OPEN_TIMEOUT:
             self._fail(
                 TimeoutError(
                     f"Webcam: camera {self._asked} didn't open within {_OPEN_TIMEOUT:g} s; "
                     "it may be in use by another app or unavailable (a closed laptop lid "
                     "turns the built-in camera off). Webcam.list_devices() lists the cameras."
+                )
+            )
+        if capture.opened and capture.slot is None and now - capture.opened_at > _OPEN_TIMEOUT:
+            self._fail(
+                TimeoutError(
+                    f"Webcam: camera {capture.name!r} opened but sent no frame within "
+                    f"{_OPEN_TIMEOUT:g} s; it may be in use by another app, or asleep"
                 )
             )
         n = _state.frame_num
@@ -828,7 +1034,8 @@ class Webcam(_Frames):
         if capture.black and not self._warned:
             self._warned = True
             warnings.warn(
-                f"Webcam: camera {capture.name!r} sends only black frames; {_PERMISSION}",
+                f"Webcam: camera {capture.name!r} sends only black frames: its lens may "
+                f"be covered or its privacy shutter closed, or {_PERMISSION}",
                 RuntimeWarning,
                 stacklevel=4,
             )
@@ -843,24 +1050,29 @@ class Webcam(_Frames):
     def _fail(self, error: BaseException) -> None:
         """Stops the worker without waiting (it may be stuck), and raises ``error`` from now on."""
         self._failed = error
+        self._forget_worker()
         capture, self._capture = self._capture, None
         if capture is not None:
             capture.stop(wait=False)
         raise error
 
-    def _end_run(self) -> None:
+    def _end_run(self, wait: bool = True) -> threading.Thread | None:
         self._frame = -1
+        self._forget_worker()
         capture, self._capture = self._capture, None
-        if capture is not None:
-            capture.stop()
+        if capture is None:
+            return None
+        capture.stop(wait)
+        return capture.thread
 
     def release(self) -> None:
         """Stops the worker thread, closes the camera and frees the texture.
 
         Draws of it made earlier in the frame are kept. Reading a frame afterwards opens
-        the camera again.
+        the camera again, also after an error.
         """
         self._end_run()
+        self._failed = None
         self._rgba = self._uploaded = None
         self._texture.release()
 
