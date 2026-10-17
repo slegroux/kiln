@@ -52,6 +52,8 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   own clock, or at `t`; `flow.current(None)` stops it.
 - `agents.drift(pop, flow)`: the flow where each agent is, a velocity to add to its own so
   water or wind carries it; `dx, dy = agents.drift(self, flow)` in a class step, compiled.
+- `examples/31_currents.py` and the Agents tutorial's "Currents and trails" section: motes
+  and a school drifting in a current, dragging it, their glaze carried on it.
 - Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
   (its vectors plus its wakes) before diffusion, decay and regrowth: semi-Lagrangian,
   compiled with numba at the first step with a flow, about 0.2 ms a step at 160 x 100 cells.
