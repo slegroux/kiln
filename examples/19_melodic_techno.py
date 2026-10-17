@@ -279,7 +279,7 @@ class Track:
             lines["pad"] = silent
         # Held to the next chord's first sample (gate 1): the release rings over it.
         self.seq.chords(self.instruments["pad"], lines["pad"], gate=1.0)
-        self.lines = lines  # what each part plays on every step, for the visuals
+        self.lines = lines  # what each part plays on every step, for the tests
         self.passes = 0  # times through the arrangement whose moves are scheduled
 
     def _schedule(self) -> None:
@@ -430,11 +430,17 @@ class MelodicTechno(kiln.App):
             if hit.instrument is track.instruments["kick"]:
                 self.kick_beat = hit.step / track.seq.steps_per_beat
             elif hit.instrument is track.instruments["arp"]:
-                bar = hit.step // STEPS_PER_BAR
-                if bar != self.arp_bar:
-                    self.arp_before, self.arp_now, self.arp_bar = self.arp_now, {}, bar
+                self.arp_to_bar(hit.step // STEPS_PER_BAR)
                 self.arp_step = hit.step % STEPS_PER_BAR
                 self.arp_now[self.arp_step] = hit.note
+        self.arp_to_bar(track.seq.bar)  # a silent bar dims the ring; a second one clears it
+
+    def arp_to_bar(self, bar):
+        """Moves the ring on to ``bar``: last bar's notes become the outline, older ones go."""
+        gap = bar - self.arp_bar
+        if gap > 0:
+            self.arp_before, self.arp_now = ({}, {}) if gap > 1 else (self.arp_now, {})
+            self.arp_bar, self.arp_step = bar, None
 
     def update(self):
         self.track.update()
@@ -463,7 +469,8 @@ class MelodicTechno(kiln.App):
         track = self.track
         beat = track.beat
         section, bar = track.section()
-        since_kick = beat - self.kick_beat if self.kick_beat is not None else 1.0
+        # The seq's own beat, which does not wrap when the track loops, as kick_beat does not.
+        since_kick = track.seq.beat - self.kick_beat if self.kick_beat is not None else 1.0
         pulse = (1.0 - since_kick) ** 3 if 0.0 <= since_kick < 1.0 and track.seq.playing else 0.0
         cx, cy = width / 2, height * 0.46
         size = min(width, height)
