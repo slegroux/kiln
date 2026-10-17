@@ -605,6 +605,8 @@ These have no oF counterpart.
 | none | `kiln.Sequencer.ramp` | Long automation: a control moves from one bar line to another, or from bar `at_bar`, to the sample. |
 | none | `kiln.Sequencer.start` | Plays from step 0; `stop()` stops scheduling. |
 | none | `kiln.Sequencer.beat` | Beats since `start()`, as heard (output latency taken off); `bar` and `phase` too, for visuals. |
+| none | `kiln.Sequencer.heard` | The hits heard since the last call, each a `kiln.sound.Hit(instrument, step, accent, note, time)` on the swung grid, in the frame the sound reaches the speakers: for visuals that react to what played. |
+| none | `kiln.sound.Hit` | One note the sequencer played, as `heard()` returns it. It lives in `kiln.sound` only: a sketch receives it, never builds one. |
 | none | `kiln.Instrument.bind` | `bind(name, param)` makes a control follow a `kiln.Gui` `Parameter`, now and on every slider move or preset load; a `choice` Parameter drives a waveform or filter-type control. Binding a control again replaces the first binding, and the Parameter lets go when the instrument goes away. |
 | none | `kiln.Instrument.unbind` | `unbind(name)` stops a control following its Parameter. |
 | none | `kiln.Effect.bind` | `bind(name, param)` for an effect's parameters, as for an instrument's controls; a bool Parameter drives an on/off parameter such as `ping_pong`. |

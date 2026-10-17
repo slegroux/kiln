@@ -11,6 +11,7 @@ import math
 import re
 import warnings
 from collections import deque
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from kiln import _state
@@ -28,6 +29,8 @@ RAMP_ARM_S = 2.0  # how far ahead of its bar a ramp's first value is queued (see
 TIE = "-"
 _NOTE = re.compile(r"([A-Ga-g])([#b]?)(-?\d+)")
 _SEMITONE = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+
+HITS_KEPT = 4096  # hits remembered for ``heard()``; a sketch that never asks loses the oldest
 
 MIN_BPM = 20.0  # a step stays well inside how far ahead an event may be scheduled
 if TYPE_CHECKING:  # declared here, as beartype can't resolve the class before it is defined
@@ -68,6 +71,28 @@ def _check_gate(gate) -> float:
     if not 0.0 < gate <= 1.0:
         raise ValueError(f"gate is the share of a step a note is held, 0 to 1, got {gate}")
     return gate
+
+
+@dataclass(frozen=True, slots=True)
+class Hit:
+    """One note the sequencer played, as returned by ``Sequencer.heard()``.
+
+    Attributes:
+        instrument: The instrument that played it.
+        step: The step it sits on, counted from 0 at ``start()``, never wrapping: step
+            ``k`` of a 16-step pattern is ``step % 16``, and ``step / steps_per_beat``
+            is its beat.
+        accent: True for an accented hit (``X``); False for ``x`` and for every note.
+        note: The pitch, as a MIDI number (69.0 is A4; ``note_to_freq`` gives its Hz).
+            A drum pattern without a ``note`` reports the drum's tune, as a MIDI number.
+        time: When it was heard, in seconds on ``kiln.master.time``, swing included.
+    """
+
+    instrument: object
+    step: int
+    accent: bool
+    note: float
+    time: float
 
 
 class _Track:
@@ -162,6 +187,7 @@ class Sequencer:
         self._map: deque = deque(maxlen=512)  # (grid sample, step, samples per step)
         self._stopped_at = None  # where the music ends after stop(), in samples
         self._skipped = 0  # steps skipped because their time had passed
+        self._hits: deque = deque(maxlen=HITS_KEPT)  # (sample, Hit) scheduled, not yet heard()
 
     @property
     def bpm(self) -> float:
@@ -408,6 +434,7 @@ class Sequencer:
         self._step = 0
         self._map.clear()
         self._stopped_at = None
+        self._hits.clear()
         for track in self._tracks.values():
             track.open = None
         for ramp in self._ramps:
@@ -462,6 +489,41 @@ class Sequencer:
         if self._stopped_at is not None:
             heard = min(heard, self._stopped_at)
         return max(self._beat_at(heard), 0.0)
+
+    def heard(self) -> list[Hit]:
+        """The hits heard since the last call, oldest first: what to draw this frame.
+
+        Call it once a frame, in ``update()`` or ``draw()``. A hit is reported in the frame
+        it reaches the speakers, on the same clock as ``beat`` (not when it was scheduled,
+        ``LOOKAHEAD_S`` earlier), at its swung time. Every note of a chord is a hit of
+        its own, on the same step; a rest, a tie's hold and a step the sequencer skipped
+        after a stall are not hits.
+
+            for hit in seq.heard():
+                if hit.instrument is kick:
+                    pulse = 1.0
+                elif hit.accent:
+                    flash(hit.step % 16)
+
+        The first call after ``start()`` returns the hits heard since ``start()``. Hits
+        are kept until they are asked for, up to ``HITS_KEPT`` of them. After ``stop()``
+        the hits already scheduled are still heard as they play out, but ``start()``
+        again forgets those not yet asked for: ask before restarting.
+
+        ``hit.time`` is on ``kiln.master.time``'s clock. A sketch that animates on
+        ``kiln.clock`` converts it with ``clock.time - (kiln.master.time - hit.time)``,
+        the clock time at which the hit was heard. A positive ``master.display_latency``
+        above ``LOOKAHEAD_S`` (0.1 s) asks for hits before they are scheduled, so they
+        are reported when they are scheduled, late by the difference.
+
+        Returns:
+            The ``Hit`` of every note heard since the last call; empty if none.
+        """
+        heard = master.time * _shared.block[H_SR]
+        out = []
+        while self._hits and self._hits[0][0] <= heard:
+            out.append(self._hits.popleft()[1])
+        return out
 
     @property
     def bar(self) -> int:
@@ -583,6 +645,11 @@ class Sequencer:
         key = (id(ramp.instrument), ramp.control)
         self._queued[key] = max(self._queued.get(key, -1.0), round(sample))
 
+    def _hit(self, instrument, step: int, on: int, freq: float, velocity: float) -> Hit:
+        note = 69.0 + 12.0 * math.log2(freq / 440.0)
+        time = float(on / _shared.block[H_SR])
+        return Hit(instrument, step, velocity == ACCENT_VELOCITY, note, time)
+
     def _swing_of(self, step: int, length: float) -> float:
         """The swing delay of ``step``: every second step within its beat."""
         return self._swing * length if (step % self._steps_per_beat) % 2 else 0.0
@@ -628,6 +695,7 @@ class Sequencer:
         if start is not None:
             for freq, velocity in start[1]:
                 instrument._note_on_at(start[0], freq, velocity)
+                self._hits.append((start[0], self._hit(instrument, step, start[0], freq, velocity)))
         if end is not None:
             for freq in end[1]:
                 instrument._note_off_at(end[0], freq)

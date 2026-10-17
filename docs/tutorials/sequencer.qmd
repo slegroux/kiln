@@ -199,6 +199,7 @@ pulse that jumps on every beat and falls away through it.
 
 Live, these follow the sound **as it reaches your speaker**: the sequencer takes the
 device's output delay off, so a shape drawn on the beat lands with the kick you hear.
+The step light in this sketch comes from `heard()`, which the next section explains.
 
 ```{python}
 class Pulse(kiln.App):
@@ -207,19 +208,48 @@ class Pulse(kiln.App):
         self.seq.pattern(kick, "x...x...x...x...")
         self.seq.pattern(hat, "..x...x...x...xX")
         self.seq.start()
+        self.lit = 0.0                           # a hat's flash: 1 on the hit
+        self.step = 0
 
     def draw(self):
         kiln.background(18, 16, 24)
         pulse = (1 - self.seq.phase) ** 3        # 1 on the beat, then fading
         kiln.fill(255, 107, 82)
         kiln.circle(240, 135, 40 + 50 * pulse)
-        step = int(self.seq.beat * 4) % 16       # the 16th note being heard
-        kiln.fill(255, 255, 255, 120)
-        kiln.rect(48 + step * 24, 240, 20, 12)
+        for hit in self.seq.heard():             # the hits that just reached the speakers
+            if hit.instrument is hat:
+                self.lit, self.step = 1.0, hit.step % 16
+        kiln.fill(255, 255, 255, int(40 + 200 * self.lit))
+        kiln.rect(48 + self.step * 24, 240, 20, 12)
+        self.lit *= 0.9
 
 
 record_visual(Pulse(), frames=150)
 ```
+
+## Reacting to the hits
+
+`beat` tells where the music is; `heard()` tells **what was just played**. Call it once a
+frame in `draw()`: it returns the hits that reached the speakers since your last call,
+oldest first, so a picture reacts to the notes the sequencer played and never needs a
+copy of the pattern strings. Each is a `kiln.sound.Hit`:
+
+- `instrument`: the instrument that played it, so `hit.instrument is kick` picks the
+  kick out;
+- `step`: counted from 0 at `start()` and never wrapping, so `hit.step % 16` is the step
+  in a 16-step pattern and `hit.step / seq.steps_per_beat` the beat;
+- `accent`: true for an `X`, false for an `x` and for every note;
+- `note`: the pitch as a MIDI number (`69.0` is A4);
+- `time`: when it was heard, in seconds on `kiln.master.time`, swing included.
+
+Every note of a chord is a hit of its own, on the same step. Rests and ties are not
+hits, and neither is a step skipped after a stall: you see what you hear. The Pulse
+sketch above lights the step of each hat as it is heard.
+
+Call it in `update()` or `draw()`, once a frame. `hit.time` is on `kiln.master.time`'s
+clock; a sketch that animates on `kiln.clock` converts it with
+`kiln.clock.time - (kiln.master.time - hit.time)`, the clock time at which the hit was
+heard. `start()` forgets hits not yet asked for, so ask before you restart.
 
 ## How it keeps time
 
@@ -246,5 +276,6 @@ If one sequencer fails while scheduling its steps, Kiln warns, stops that sequen
 - Put an arpeggio in `notes` with 6 steps against the 16-step kick: it shifts against
   the bar every time round.
 - Draw one ring per kick that grows through the beat: radius `100 + 200 * phase`.
+- Make the accented hats (`hit.accent`) flash brighter than the others.
 - `examples/18_sequencer.py` puts it all together: four instruments, a filter
   opening over eight bars, and a picture that pulses with them.

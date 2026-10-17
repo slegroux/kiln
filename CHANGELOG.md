@@ -36,6 +36,10 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   `draw(x, y)` panel.
 - `intent = ("goal_x", ...)` in a class names its intent fields, and
   `self.intent_age("goal_x")` reads an agent's age of the last write.
+- `Sequencer.heard()`: the hits heard since the last call, each a `sound.Hit(instrument, step,
+  accent, note, time)`, on the swung grid and in the frame the sound reaches the speakers, so
+  a sketch draws what the sequencer played without a copy of its patterns. Examples 18 and 19
+  use it.
 
 ### Changed
 

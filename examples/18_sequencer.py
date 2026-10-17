@@ -2,11 +2,12 @@
 
 A kick, a hat, a bassline and an arpeggio run on `kiln.Sequencer` at 122 BPM. The
 bass filter opens over the first eight bars (`ramp`). Every frame the sketch asks the
-sequencer where the music is (`beat`, `bar`, `phase`) and draws:
+sequencer where the music is (`beat`, `bar`, `phase`) and which hits it just played
+(`heard()`), and draws:
 
 - a core that thumps on every beat and fades through it (`1 - phase`);
 - rings that ripple out from each kick;
-- a row of 16 step lights, the one playing now lit, the kick's and hat's steps marked;
+- a row of 16 step lights, each flashing when a kick or a hat is heard on it;
 - the bar counter and the bass filter opening.
 
 Live, `beat` follows the sound reaching the speaker, so a shape on the beat lands
@@ -41,6 +42,8 @@ ARP = ["A4", "C5", "E5", "A5", "E5", "C5", "A4", "E4"]
 MAX_SWING = 0.4
 BACKGROUND = (12, 10, 18)
 EMBER = (255, 107, 82)
+STEEL = (110, 120, 200)
+GLOW_FADE = 0.9  # a step light keeps this share of its flash each frame
 
 
 def make_instruments():
@@ -84,6 +87,8 @@ class SequencerExample(kiln.App):
         self.seq.notes(self.arp, ARP, gate=0.4)  # 8 steps against 16: it cycles twice a bar
         self.seq.ramp(self.bass, "cutoff", 150.0, 2400.0, bars=8)  # the filter opens
         self.seq.start()
+        self.kicks = []  # the beat of each kick heard, for the rings
+        self.glow = [(0.0, EMBER)] * 16  # each step light: its flash (1 on the hit) and colour
 
     def mouse_moved(self, x, y):
         self.seq.swing = kiln.map(x, 0, kiln.window.width, 0.0, MAX_SWING, clamp=True)
@@ -94,6 +99,7 @@ class SequencerExample(kiln.App):
                 self.seq.stop()
             else:
                 self.seq.start()
+                self.kicks.clear()
 
     def draw(self):
         kiln.background(*BACKGROUND)
@@ -102,13 +108,20 @@ class SequencerExample(kiln.App):
         beat, phase = self.seq.beat, self.seq.phase
         pulse = (1.0 - phase) ** 3  # 1 on the beat, falling away through it
 
-        # Ripples: one ring per kick (every beat), growing and fading for two beats.
+        # What was just heard: a kick starts a ring, a kick or a hat flashes its step light.
+        for hit in self.seq.heard():
+            if hit.instrument is self.kick:
+                self.kicks.append(hit.step / self.seq.steps_per_beat)
+            if hit.instrument in (self.kick, self.hat):
+                color = EMBER if hit.instrument is self.kick else STEEL
+                self.glow[hit.step % 16] = (1.0, color)
+        self.kicks = [born for born in self.kicks if beat - born < 2.0]
+
+        # Ripples: one ring per kick, growing and fading for two beats.
         kiln.fill(None)
         kiln.stroke(width=3)
-        for age in range(2):
-            t = phase + age
-            if beat - age < 0:
-                continue
+        for born in self.kicks:
+            t = beat - born
             kiln.stroke(*EMBER, int(220 * (1.0 - t / 2.0)))
             kiln.circle(cx, cy, 90 + 160 * t)
         kiln.stroke(None)
@@ -117,22 +130,16 @@ class SequencerExample(kiln.App):
         kiln.fill(kiln.Color.from_hsb(10 + 25 * pulse, 220, 120 + 135 * pulse))
         kiln.circle(cx, cy, 60 + 50 * pulse)
 
-        # The step lights: 16 sixteenth notes, the one being heard lit.
-        step = int(beat * self.seq.steps_per_beat) % 16
+        # The step lights: 16 sixteenth notes, each flashing when it is heard.
         size = width / 20
         x0 = (width - 16 * size) / 2
         for i in range(16):
             x = x0 + i * size
             y = height * 0.82
-            if i == step:
-                kiln.fill(*EMBER)
-            elif KICK[i] != ".":
-                kiln.fill(120, 70, 60)
-            elif HAT[i] != ".":
-                kiln.fill(70, 70, 100)
-            else:
-                kiln.fill(40, 36, 52)
+            flash, color = self.glow[i]
+            kiln.fill(*(int(a + (b - a) * flash) for a, b in zip((40, 36, 52), color, strict=True)))
             kiln.rect(x + 2, y, size - 4, size - 4)
+            self.glow[i] = (flash * GLOW_FADE, color)
 
         opening = kiln.map(self.bass.cutoff, 150.0, 2400.0, 0.0, 1.0, clamp=True)
         kiln.fill(255, 255, 255, 50)
