@@ -721,7 +721,8 @@ per agent against a structure of arrays that you write one class for.
 | none | `kiln.agents.FlowField.sample` | `flow.sample(pos)` is the flow at each position, `vectors` plus the wakes, interpolated bilinearly. |
 | none | `kiln.agents.FlowField.stir` | `flow.stir(pos, dv)` adds velocity at positions, split bilinearly, as a wake. |
 | none | `kiln.agents.FlowField.drag` | `flow.drag(pos, vel, dt, rate=1.6)`: swimmers drag the flow round them toward their velocity. |
-| none | `kiln.agents.FlowField.step` | `flow.step(dt)` spreads and fades the wakes over `dt` seconds. |
+| none | `kiln.agents.FlowField.step` | `flow.step(dt, t=None)` moves the flow's clock on (or to `t`), writes its `current` at that time, then spreads and fades the wakes. |
+| none | `kiln.agents.FlowField.current` | `flow.current(scale=480, speed=4.5, cap=16, wall=320, drift=5, drift_period=240)` makes it a slow curl-noise current that turns over time, along closed edges, softly capped. |
 | none | `kiln.agents.FlowField.wake_diffusion` | How fast the wakes spread, in world units squared per second. |
 | none | `kiln.agents.FlowField.wake_decay` | How fast the wakes fade, per second. |
 | none | `kiln.agents.Genome` | Genes in [0, 1] for every agent, a `genome` field of the population that follows spawn and kill, mapped to traits through ranges. `Genome(pop, genes, *, weight_count=0)`, with `genes={"size": (2, 9), ...}`; `genome["speed"]` is one gene, a writable view of its column, in [0, 1]. |

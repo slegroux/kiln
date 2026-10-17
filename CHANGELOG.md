@@ -45,6 +45,11 @@ tutorial teaches it, and examples 16, 17 and 30 and the showcase's agents panel 
   (per cell, so a crowd never overshoots);
   `flow.step(dt)` spreads the wakes (`wake_diffusion`) and fades them (`wake_decay`).
   `sample`, `follow` and a class step's `follow` read `vectors` plus the wakes.
+- Currents: `flow.current(scale=480, speed=4.5, cap=16, wall=320, drift=5,
+  drift_period=240)` makes a `FlowField` a slow current, the curl of two octaves of
+  `signed_noise` with a sideways drift, softly capped; with closed edges it turns along
+  them, and wrapped it tiles seamlessly. `flow.step(dt, t=None)` writes it at the flow's
+  own clock, or at `t`.
 - Fields carried by a flow: `field.step(dt, flow=flow)` advects the field on a `FlowField`
   (its vectors plus its wakes) before diffusion, decay and regrowth: semi-Lagrangian,
   compiled with numba at the first step with a flow, about 0.2 ms a step at 160 x 100 cells.

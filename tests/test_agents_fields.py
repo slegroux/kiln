@@ -635,6 +635,110 @@ def test_stir_drag_and_wake_rates_are_checked():
     assert flow.wake_diffusion == 0.75
 
 
+# Currents.
+
+
+def test_a_current_runs_as_the_look_dev_water_did():
+    # The look-dev measured 5.2 pt/s on average, p99 13.3 and a peak of 14.6 over 300 s,
+    # in a 1280 x 800 world of 32-point cells, at these settings (the defaults).
+    flow = agents.FlowField((40, 25), (1280.0, 800.0), edge="closed")
+    flow.current(scale=480.0, speed=4.5, cap=16.0, wall=320.0, drift=5.0, drift_period=240.0)
+    speeds = []
+    for _ in range(3000):
+        flow.step(0.1)
+        speeds.append(np.hypot(flow.vectors[..., 0], flow.vectors[..., 1]).ravel())
+    speeds = np.concatenate(speeds)
+    mean, p99, peak = speeds.mean(), np.percentile(speeds, 99), speeds.max()
+    print(f"\ncurrent over 300 s: mean {mean:.2f}, p99 {p99:.2f}, peak {peak:.2f} pt/s")
+    for got, spike in ((mean, 5.2), (p99, 13.3), (peak, 14.6)):
+        assert got == pytest.approx(spike, rel=0.1)
+
+
+def test_a_current_neither_piles_up_nor_runs_through_a_closed_wall():
+    flow = agents.FlowField((40, 25), (1280.0, 800.0), edge="closed")
+    flow.current()
+    for _ in range(60):
+        flow.step(5.0)
+        u, v = flow.vectors[..., 0], flow.vectors[..., 1]
+        div = (u[2:, 1:-1] - u[:-2, 1:-1] + v[1:-1, 2:] - v[1:-1, :-2]) / 64
+        curl = (v[2:, 1:-1] - v[:-2, 1:-1] - u[1:-1, 2:] + u[1:-1, :-2]) / 64
+        assert np.sqrt((div**2).mean() / (curl**2).mean()) < 0.2  # random vectors: about 1
+        across = max(np.abs(u[[0, -1]]).max(), np.abs(v[:, [0, -1]]).max())
+        assert across < 0.05 * np.hypot(u, v).max()  # along the walls, not into them
+    # So a field it carries keeps its total.
+    smoke = agents.Field((160, 100), (1280.0, 800.0), edge="closed")
+    smoke.values[:] = 1.0
+    for _ in range(600):
+        flow.step(1 / 60)
+        smoke.step(1 / 60, flow=flow)
+    assert smoke.values.sum() == pytest.approx(16000.0, rel=0.02)
+
+
+@pytest.mark.parametrize("edge", ["wrap", "closed"])
+def test_a_current_stays_under_its_cap(edge):
+    flow = agents.FlowField((40, 25), (1280.0, 800.0), edge=edge)
+    flow.current(speed=60.0, cap=16.0, drift=30.0)  # a torrent, held under the cap
+    for _ in range(30):
+        flow.step(10.0)
+        assert np.hypot(flow.vectors[..., 0], flow.vectors[..., 1]).max() < 16.0
+
+
+def test_a_wrapped_current_is_seamless():
+    # Across the seam the current changes like neighbouring cells do inside (no tiling
+    # gives more than 3 times their difference).
+    flow = agents.FlowField((40, 25), (1280.0, 800.0))
+    flow.current()
+    for _ in range(50):
+        flow.step(6.0)
+        vec = flow.vectors
+        for axis in (0, 1):
+            seam = np.take(vec, 0, axis) - np.take(vec, -1, axis)
+            inside = np.diff(vec, axis=axis)
+            assert np.sqrt((seam**2).mean()) < 2 * np.sqrt((inside**2).mean())
+
+
+def test_a_current_keeps_its_own_clock_or_the_time_given():
+    one, two = (agents.FlowField((20, 10), (640.0, 320.0), edge="closed") for _ in "ab")
+    one.current(drift_period=60.0)
+    two.current(drift_period=60.0)
+    for _ in range(30):
+        one.step(0.5)  # its own clock: 15 s
+    two.step(0.0, t=15.0)  # the time given
+    np.testing.assert_allclose(one.vectors, two.vectors, rtol=1e-12, atol=1e-12)
+    two.step(0.5)  # on from the time given
+    one.step(0.0, t=15.5)
+    np.testing.assert_allclose(one.vectors, two.vectors, rtol=1e-12, atol=1e-12)
+    # current() writes it at once; the wakes ride on top and fade as before.
+    fresh = agents.FlowField((20, 10), (640.0, 320.0), edge="closed")
+    assert not fresh.vectors.any()
+    fresh.current()
+    assert fresh.vectors.any()
+    calm = fresh.vectors.copy()
+    fresh.stir(np.array([[336.0, 176.0]]), (5.0, 0.0))  # the centre of cell (10, 5)
+    np.testing.assert_allclose(fresh.sample(np.array([[336.0, 176.0]])), [calm[10, 5] + (5, 0)])
+    fresh.vectors[:] = 0.0  # hand-written vectors are overwritten at the next step
+    fresh.step(0.0)
+    np.testing.assert_allclose(fresh.vectors, calm)
+
+
+def test_a_current_checks_its_settings_and_step_its_time():
+    flow = agents.FlowField((4, 4), (400.0, 400.0))
+    for bad, match in [
+        ({"scale": 0.0}, "scale"),
+        ({"drift_period": np.inf}, "drift_period"),
+        ({"cap": 0.0}, "cap"),
+        ({"speed": -1.0}, "speed"),
+        ({"wall": np.nan}, "wall"),
+        ({"drift": np.inf}, "drift must be finite"),
+    ]:
+        with raises_bad_type(ValueError, match=match):
+            flow.current(**bad)
+    assert not flow.vectors.any()  # nothing set
+    flow.current(cap=np.inf)  # no cap
+    with pytest.raises(ValueError, match="t must be finite"):
+        flow.step(0.1, t=np.nan)
+
+
 # Fields carried by a flow.
 
 

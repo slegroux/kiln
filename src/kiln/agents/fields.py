@@ -14,8 +14,9 @@ from ``(0, 0)`` to ``extent``. Agents ``deposit`` into it, ``sample`` it, follow
         trail.step(dt)
 
 A ``FlowField`` holds one vector per cell; ``agents.follow`` steers agents along it.
-Agents ``stir`` and ``drag`` wakes into it, which its ``step(dt)`` spreads and fades, and
-it carries a field stepped with it, ``smoke.step(dt, flow=wind)``.
+It can be a ``current`` that turns over time. Agents ``stir`` and ``drag`` wakes into it,
+which its ``step(dt)`` spreads and fades, and it carries a field stepped with it,
+``smoke.step(dt, flow=wind)``.
 
 Both grids are 2D. What happens at their edges is their ``edge``, a ``FieldEdge``:
 
@@ -680,6 +681,9 @@ class FlowField(_Grid):
     ``edge=FieldEdge.CLOSED`` a position outside the world samples the nearest point
     inside it.
 
+    **Currents.** ``current()`` makes it a slow current of eddies that turns over time,
+    and runs along closed edges instead of into them; each ``step`` moves it on.
+
     **Wakes.** Agents moving through the flow stir it: ``stir`` adds velocity at some
     points, and ``drag`` pulls the flow round swimmers toward their own velocity. The
     wakes are kept apart from ``vectors`` and added to them wherever the flow is read
@@ -688,6 +692,7 @@ class FlowField(_Grid):
     them (``wake_decay``)::
 
         water = agents.FlowField((80, 25), extent=(2560, 800), edge="closed")
+        water.current()
         for dt in kiln.clock.fixed_steps(60):
             water.drag(fish.pos, fish.vel, dt)  # the school drags the water along
             fish.vel += agents.follow(fish, water, 40.0) * dt
@@ -730,6 +735,8 @@ class FlowField(_Grid):
         self.wake_decay = wake_decay
         self._vectors = np.zeros((*self.shape, 2))
         self._wakes: np.ndarray | None = None  # made by the first stir
+        self._current: tuple[float, ...] | None = None  # set by current()
+        self._t = 0.0  # the flow's clock, in seconds
 
     @property
     def vectors(self) -> np.ndarray:
@@ -827,20 +834,135 @@ class FlowField(_Grid):
             asked = np.bincount(index.ravel(), (weight * ask[:, axis]).ravel(), cells)
             flat[pulled, axis] += pull * asked[pulled] / total[pulled]
 
-    def step(self, dt: float) -> None:
-        """Advances the wakes by ``dt`` seconds: they spread, then fade.
+    def current(
+        self,
+        scale: float = 480.0,
+        speed: float = 4.5,
+        cap: float = 16.0,
+        wall: float = 320.0,
+        drift: float = 5.0,
+        drift_period: float = 240.0,
+    ) -> None:
+        """Makes the flow a slow current that turns over time: water, or wind.
 
-        ``vectors`` stay as they are. The spread is ``Field``'s diffusion, at
-        ``wake_diffusion``, and the fade is by ``exp(-wake_decay * dt)``, so a wake left
-        alone falls to ``1 / e`` in ``1 / wake_decay`` seconds.
+        From now on, every ``step`` writes the current at the flow's time into
+        ``vectors`` (and this call writes it at once), before it spreads and fades the
+        wakes. The current is the curl of a stream function, two octaves of
+        ``kiln.signed_noise`` that drift slowly through time, so it swirls in eddies
+        about ``scale`` wide and never piles up or thins out. A slow sideways drift
+        reverses every ``drift_period`` seconds, and a soft cap, ``v / sqrt(1 + (|v| /
+        cap)**2)``, keeps the noise's fast spots a current rather than a torrent.
+
+        With ``FieldEdge.CLOSED``, the stream function fades to 0 within ``wall`` of each
+        edge, so the current turns along the walls instead of running into them, and
+        the drift turns into two slow gyres. With ``FieldEdge.WRAP``, nothing fades: the
+        stream function tiles across the edges, so the current is seamless, and the
+        drift is a uniform push sideways.
+
+        The defaults are tuned for a world in points a few hundred to a few thousand
+        wide: on average the current runs at about 5 world units a second. Hand-written
+        ``vectors`` are overwritten at each step; the wakes are kept. Each step costs
+        about 0.3 ms at 40 x 25 cells, closed, and about 1 ms wrapped (four noises
+        blended).
+
+        Args:
+            scale: The size of the eddies, in world units, above 0.
+            speed: How fast the current typically runs, in world units per second, 0
+                or more.
+            cap: The speed the fastest spots are softly held under, above 0.
+            wall: How far from a closed edge the current turns along it, in world
+                units, 0 or more. Unused with ``FieldEdge.WRAP``.
+            drift: The sideways drift's top speed, in world units per second.
+            drift_period: The seconds it takes the drift to go one way and back,
+                above 0.
+
+        Raises:
+            ValueError: If a setting is out of its range or not finite (``cap`` may
+                be ``inf``, for no cap).
+        """
+        settings = (scale, speed, cap, wall, drift, drift_period)
+        scale, speed, cap, wall, drift, drift_period = (float(v) for v in settings)
+        if not (0 < scale < math.inf and 0 < drift_period < math.inf and 0 < cap):
+            raise ValueError(
+                "scale and drift_period must be finite and above 0, and cap above 0, got "
+                f"scale={scale!r}, drift_period={drift_period!r}, cap={cap!r}"
+            )
+        Field._rate("speed", speed)
+        Field._rate("wall", wall)
+        if not math.isfinite(drift):
+            raise ValueError(f"drift must be finite, got {drift!r}")
+        self._current = (scale, speed, cap, wall, drift, drift_period)
+        self._flow_now()
+
+    def _flow_now(self) -> None:
+        """Writes the current at the flow's time into ``vectors``."""
+        assert self._current is not None
+        scale, speed, cap, wall, drift, period = self._current
+        nx, ny = self.shape
+        (cw, ch), (w, h), t = self.cell, self.extent, self._t
+        # The stream function on the cells' corners, so the curl at each centre takes
+        # what flows in through one side out through the other.
+        x = (np.arange(nx + 1) * cw)[:, None] + np.zeros(ny + 1)
+        y = (np.arange(ny + 1) * ch)[None, :] + np.zeros((nx + 1, 1))
+        k = 1.0 / scale
+
+        def noise(x, y):
+            return signed_noise(x * k, y * k, np.full(x.shape, 0.025 * t)) + 0.4 * signed_noise(
+                2.3 * k * x + 7.1, 2.3 * k * y, np.full(x.shape, 0.06 * t)
+            )
+
+        push = drift * math.sin(2 * math.pi * t / period)
+        if self._edge is FieldEdge.CLOSED:
+            psi = noise(x, y) * (speed * scale) + push * (y - h / 2)  # the drift: d psi/dy
+
+            def ramp(d):
+                s = np.clip(d / wall, 0.0, 1.0) if wall > 0 else np.ones_like(d)
+                return s * s * (3.0 - 2.0 * s)
+
+            psi *= ramp(x) * ramp(w - x) * ramp(y) * ramp(h - y)
+        else:  # four copies blended so the stream function tiles smoothly across the edges
+            u, v = x / w, y / h
+            u, v = u * u * (3 - 2 * u), v * v * (3 - 2 * v)  # flat at the edges: no kink
+            psi = (
+                noise(x, y) * (1 - u) * (1 - v)
+                + noise(x - w, y) * u * (1 - v)
+                + noise(x, y - h) * (1 - u) * v
+                + noise(x - w, y - h) * u * v
+            ) * (speed * scale)
+        flow = self._vectors
+        flow[..., 0] = (psi[:-1, 1:] + psi[1:, 1:] - psi[:-1, :-1] - psi[1:, :-1]) / (2 * ch)
+        flow[..., 1] = -(psi[1:, :-1] + psi[1:, 1:] - psi[:-1, :-1] - psi[:-1, 1:]) / (2 * cw)
+        if self._edge is FieldEdge.WRAP:
+            flow[..., 0] += push
+        fast = np.hypot(flow[..., 0], flow[..., 1]) / cap
+        flow /= np.sqrt(1.0 + fast * fast)[..., None]
+
+    def step(self, dt: float, t: float | None = None) -> None:
+        """Advances the flow by ``dt`` seconds: the current, then the wakes.
+
+        The flow's own clock moves on by ``dt``, or to ``t`` when it is given (such as
+        ``kiln.clock.time``). With a ``current``, ``vectors`` become the current at
+        that time; otherwise they stay as they are. Then the wakes spread, by
+        ``Field``'s diffusion at ``wake_diffusion``, and fade, by ``exp(-wake_decay *
+        dt)``, so a wake left alone falls to ``1 / e`` in ``1 / wake_decay`` seconds.
 
         Args:
             dt: The step length in seconds, 0 or more.
+            t: The time to step to, in seconds; None, the default, for the flow's own
+                clock: the sum of its steps, from 0 or from the last ``t`` given.
 
         Raises:
-            ValueError: If ``dt`` is negative.
+            ValueError: If ``dt`` is negative, or ``t`` is not finite.
         """
         _check_dt(dt)
+        if t is None:
+            self._t += dt
+        elif math.isfinite(t):
+            self._t = float(t)
+        else:
+            raise ValueError(f"t must be finite, got {t!r}")
+        if self._current is not None:
+            self._flow_now()
         w = self._wakes
         if w is None or dt == 0:
             return
